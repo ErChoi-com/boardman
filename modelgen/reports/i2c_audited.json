@@ -1,0 +1,747 @@
+{
+ "I2C.BMA180": {
+  "confidence": "verified",
+  "i2c_base": 64,
+  "note": "swarm said fixed/no straps: wrong",
+  "pin_aliases": [],
+  "source": "Bosch BST-BMA180-DS000-07 sec. I2C interface: 'either 40h for SDO-connection to VSS or 41h ... VDDIO' (electrokit mirror)",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SDO"
+   }
+  ]
+ },
+ "I2C.BMC050": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "address table not in the copy read",
+  "pin_aliases": [],
+  "source": "chipsmall partial copy of BST-BMC050-DS000",
+  "straps": []
+ },
+ "I2C.BME280": {
+  "confidence": "verified",
+  "i2c_base": 118,
+  "pin_aliases": [],
+  "source": "Bosch BST-BME280-DS002 5.2 I2C: SDO GND 0x76 / VDDIO 0x77 (sparkfun mirror)",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SDO"
+   }
+  ]
+ },
+ "I2C.LC709205F": {
+  "confidence": "verified",
+  "i2c_base": 11,
+  "pin_aliases": [],
+  "source": "onsemi LC709205F-D 'Slave Address: 0001011'",
+  "straps": []
+ },
+ "I2C.LM95245": {
+  "confidence": "verified",
+  "i2c_base": 0,
+  "note": "3-level, non-additive: encoded as base 0 + full address per level; mid-supply not detectable -> I2C_ADDR field",
+  "pin_aliases": [
+   "OS/A0"
+  ],
+  "source": "https://www.ti.com/lit/ds/symlink/lm95245.pdf SNIS148G 'SMBus INTERFACE' address table",
+  "straps": [
+   {
+    "add": {
+     "GND": 24,
+     "VCC": 76
+    },
+    "pin": "A0"
+   }
+  ],
+  "table": {
+   "A0": {
+    "High": {
+     "CIMM": 76,
+     "CIMM-1": 77
+    },
+    "Low": {
+     "CIMM": 24,
+     "CIMM-1": 25
+    },
+    "Mid-Supply": {
+     "CIMM": 41,
+     "CIMM-1": 41
+    }
+   }
+  },
+  "variants": [
+   {
+    "add": 0,
+    "re": "^LM95245CIMMX?(?![X1])"
+   },
+   {
+    "add": 1,
+    "re": "^LM95245CIMMX?1"
+   }
+  ]
+ },
+ "I2C.MB85RC1MTHi": {
+  "confidence": "verified",
+  "i2c_base": 81,
+  "note": "Hi/Lo are the A16 page relays of one chip, not separate parts; Renode class still needs the mb85rc1mt ctor param",
+  "pin_aliases": [],
+  "source": "Fujitsu DS501-00027-4v0-E 'Device Address Word': 1010 A2 A1 A16 R/W (TI e2e mirror); Renode MB85RC1MT.cs Hi = addr16 true",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 4
+    },
+    "pin": "A2"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 2
+    },
+    "pin": "A1"
+   }
+  ]
+ },
+ "I2C.MB85RC1MTI2CRelay": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "address depends on the addr16 ctor param: use the Lo/Hi classes",
+  "pin_aliases": [],
+  "source": "Renode MB85RC1MT.cs",
+  "straps": []
+ },
+ "I2C.MB85RC1MTLo": {
+  "confidence": "verified",
+  "i2c_base": 80,
+  "pin_aliases": [],
+  "source": "as MB85RC1MTHi; Lo = addr16 false (A16=0)",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 4
+    },
+    "pin": "A2"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 2
+    },
+    "pin": "A1"
+   }
+  ]
+ },
+ "I2C.PCA9548": {
+  "confidence": "verified",
+  "i2c_base": 112,
+  "pin_aliases": [],
+  "source": "https://www.ti.com/lit/ds/symlink/pca9548a.pdf 8.6.1 Figure 8-4 '1 1 1 0 A2 A1 A0'",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "A0"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 2
+    },
+    "pin": "A1"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 4
+    },
+    "pin": "A2"
+   }
+  ]
+ },
+ "I2C.SHT21": {
+  "confidence": "verified",
+  "i2c_base": 64,
+  "pin_aliases": [],
+  "source": "Sensirion SHT21 datasheet 5.3: 7-bit address '1000'000'",
+  "straps": []
+ },
+ "I2C.SHT45": {
+  "confidence": "verified",
+  "i2c_base": 68,
+  "note": "address set by part number, not a pin",
+  "pin_aliases": [],
+  "source": "Sensirion SHT4x datasheet v7.3 Table 11 nomenclature: 8th char A=0x44, B=0x45, C=0x46",
+  "straps": [],
+  "variants": [
+   {
+    "add": 0,
+    "re": "^SHT45A"
+   },
+   {
+    "add": 1,
+    "re": "^SHT45B"
+   },
+   {
+    "add": 2,
+    "re": "^SHT45C"
+   }
+  ]
+ },
+ "I2C.TAS2572": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "AD1/AD2 pins confirmed, address table absent",
+  "pin_aliases": [],
+  "source": "https://www.ti.com/lit/ds/symlink/tas2572.pdf (7-page product-preview copy)",
+  "straps": []
+ },
+ "I2C.TCA6416": {
+  "confidence": "verified",
+  "i2c_base": 32,
+  "pin_aliases": [],
+  "source": "https://www.ti.com/lit/ds/symlink/tca6416a.pdf 8.6.1 Table 8-3 'Address Reference' 0x20/0x21",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "ADDR"
+   }
+  ]
+ },
+ "Input.AR1021": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "no datasheet read",
+  "pin_aliases": [],
+  "source": "Linux DT binding example only",
+  "straps": []
+ },
+ "Input.FT5336": {
+  "confidence": "secondary",
+  "i2c_base": 56,
+  "pin_aliases": [],
+  "source": "secondary: Rust ft5336 driver; FocalTech datasheet not read",
+  "straps": []
+ },
+ "Input.FT5x06": {
+  "confidence": "secondary",
+  "i2c_base": 56,
+  "pin_aliases": [],
+  "source": "FocalTech FT5x06 datasheet v0.4 Table 2-1: A[6:4]=011, A[3:0]=I2CCON[7:4] (firmware-set); 0x38 is the common default (drivers)",
+  "straps": []
+ },
+ "Input.FusionF0710A": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "no datasheet located",
+  "pin_aliases": [],
+  "source": "none",
+  "straps": []
+ },
+ "Memory.GenericI2cEeprom": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "generic model; address pins differ by density (24LC16 A0-A2 not connected): leave to I2C_ADDR",
+  "pin_aliases": [],
+  "source": "24xx convention",
+  "straps": []
+ },
+ "Sensors.ADXL345": {
+  "confidence": "verified",
+  "i2c_base": 0,
+  "note": "encoding base 0 + full addresses is correct (swarm agrees)",
+  "pin_aliases": [
+   "SDO",
+   "ADDR"
+  ],
+  "source": "ADI ADXL345 Rev A, Serial Communications/I2C p.17: ALT ADDRESS high 0x1D, grounded 0x53",
+  "straps": [
+   {
+    "add": {
+     "GND": 83,
+     "VCC": 29
+    },
+    "aliases": [
+     "SDO",
+     "ADDR"
+    ],
+    "pin": "ALTADDRESS"
+   }
+  ],
+  "table": {
+   "ALT ADDRESS": {
+    "GND": 83,
+    "VCC": 29
+   }
+  }
+ },
+ "Sensors.ADXL372": {
+  "confidence": "verified",
+  "i2c_base": 29,
+  "pin_aliases": [],
+  "source": "ADI ADXL372 Rev B, I2C section: 'MISO pin low ... 0x1D ... 0x53 by pulling the MISO pin high' (chipdip mirror)",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 54
+    },
+    "aliases": [
+     "SDO"
+    ],
+    "pin": "MISO"
+   }
+  ]
+ },
+ "Sensors.AK09916": {
+  "confidence": "verified",
+  "i2c_base": 12,
+  "pin_aliases": [],
+  "source": "AKM AK09916 015007392-E-02 10.1.1.4 'The slave address of AK09916 is 0Ch'",
+  "straps": []
+ },
+ "Sensors.AK09918": {
+  "confidence": "secondary",
+  "i2c_base": 12,
+  "pin_aliases": [],
+  "source": "AKM AK09918 016014242-E-00 10.1.1.4 (swarm quote; not re-read)",
+  "straps": []
+ },
+ "Sensors.AS6221": {
+  "confidence": "verified",
+  "i2c_base": 72,
+  "note": "ADD1 encoded additively with SCL = -4; ALERT net shared with an MCU pin is not a level -> I2C_ADDR",
+  "pin_aliases": [],
+  "source": "ams AS6221 DS000751 v3-00 6.3.3 Figure 28",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "SCL": 3,
+     "SDA": 2,
+     "VCC": 1
+    },
+    "pin": "ADD0"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "SCL": -4,
+     "VCC": 0
+    },
+    "pin": "ADD1"
+   }
+  ],
+  "table": {
+   "ADD0": {
+    "SCL": 3,
+    "SDA": 2,
+    "VDD": 1,
+    "VSS": 0
+   },
+   "ADD1=SCL": "0x44+ADD0",
+   "ADD1=VSS or pull-up": "0x48+ADD0"
+  }
+ },
+ "Sensors.ArduCAMMini2MPPlus": {
+  "confidence": "secondary",
+  "i2c_base": 48,
+  "pin_aliases": [],
+  "source": "OmniVision OV2640 DS v1.6 p.18 'slave addresses are 60 for write and 61 for read' (board inference)",
+  "straps": []
+ },
+ "Sensors.BMP180": {
+  "confidence": "verified",
+  "i2c_base": 119,
+  "pin_aliases": [],
+  "source": "Bosch BST-BMP180 5.2 Table 7: 0xEE/0xEF",
+  "straps": []
+ },
+ "Sensors.HS3001": {
+  "confidence": "verified",
+  "i2c_base": 68,
+  "pin_aliases": [],
+  "source": "Renesas HS3xxx R36DS0045 7.2 'default I2C address is 44HEX'",
+  "straps": []
+ },
+ "Sensors.HiMaxHM01B0": {
+  "confidence": "verified",
+  "i2c_base": 36,
+  "pin_aliases": [],
+  "source": "Himax HM01B0 V05 7.1 'The address of the sensor is 0x24'",
+  "straps": []
+ },
+ "Sensors.ICM20948": {
+  "confidence": "verified",
+  "i2c_base": 104,
+  "pin_aliases": [],
+  "source": "TDK DS-000189 v1.3: 'slave address ... b110100X', AD0 sets LSB",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "AD0"
+   }
+  ]
+ },
+ "Sensors.ICP_101xx": {
+  "confidence": "verified",
+  "i2c_base": 99,
+  "pin_aliases": [],
+  "source": "TDK DS-000186 Table 12: 0x63",
+  "straps": []
+ },
+ "Sensors.IIS2MDC": {
+  "confidence": "verified",
+  "i2c_base": 30,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/iis2mdc.pdf Table 21 SAD 0011110",
+  "straps": []
+ },
+ "Sensors.INA228": {
+  "confidence": "verified",
+  "i2c_base": 64,
+  "note": "recorded values were right; swarm (i2c_6) had A0/A1 swapped",
+  "pin_aliases": [],
+  "source": "https://www.ti.com/lit/ds/symlink/ina228.pdf SLYS021A 7.5.1 Table 7-2",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "SCL": 3,
+     "SDA": 2,
+     "VCC": 1
+    },
+    "pin": "A0"
+   },
+   {
+    "add": {
+     "GND": 0,
+     "SCL": 12,
+     "SDA": 8,
+     "VCC": 4
+    },
+    "pin": "A1"
+   }
+  ]
+ },
+ "Sensors.LIS2DS12": {
+  "confidence": "verified",
+  "i2c_base": 30,
+  "note": "inverted SA0: recorded base 0x1D / VCC +1 was WRONG",
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lis2ds12.pdf DocID027753 Rev 7 6.1.1: 'SA0/SDO ... supply voltage, the address is 0011101b, otherwise ... ground ... 0011110b'",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": -1
+    },
+    "pin": "SA0"
+   }
+  ]
+ },
+ "Sensors.LIS2DW12": {
+  "confidence": "verified",
+  "i2c_base": 24,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lis2dw12.pdf 6.1.1 + Table 16",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SA0"
+   }
+  ]
+ },
+ "Sensors.LPS25HB": {
+  "confidence": "verified",
+  "i2c_base": 92,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lps25hb.pdf 5.2.1 + Table 12",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SA0"
+   }
+  ]
+ },
+ "Sensors.LSM303DLHC_Accelerometer": {
+  "confidence": "verified",
+  "i2c_base": 25,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lsm303dlhc.pdf 5.1.2: '7-bit slave address is 0011001b'",
+  "straps": []
+ },
+ "Sensors.LSM303DLHC_Gyroscope": {
+  "confidence": "verified",
+  "i2c_base": 30,
+  "note": "Renode class models the magnetometer despite its name",
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lsm303dlhc.pdf 5.1.3: magnetic '0011110xb'",
+  "straps": []
+ },
+ "Sensors.LSM6DSO_IMU": {
+  "confidence": "verified",
+  "i2c_base": 106,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lsm6dso.pdf 6.1.1 + Table 10",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SA0"
+   }
+  ]
+ },
+ "Sensors.LSM9DS1_IMU": {
+  "confidence": "verified",
+  "i2c_base": 106,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lsm9ds1.pdf Table 19",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 1
+    },
+    "pin": "SDOAG"
+   }
+  ]
+ },
+ "Sensors.LSM9DS1_Magnetic": {
+  "confidence": "verified",
+  "i2c_base": 28,
+  "pin_aliases": [],
+  "source": "https://www.st.com/resource/en/datasheet/lsm9ds1.pdf Table 20: SAD[1]=SDO/SA1",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 2
+    },
+    "pin": "SDOM"
+   }
+  ]
+ },
+ "Sensors.MAX30208": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "only GPIO1=GPIO0=0V -> A0h write (0x50) seen in search snippet",
+  "pin_aliases": [],
+  "source": "ADI MAX30208 Table 3 (not retrievable: analog.com unreachable)",
+  "straps": []
+ },
+ "Sensors.MAX77818": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "multi-target part",
+  "pin_aliases": [],
+  "source": "ADI MAX77818 (not retrieved)",
+  "straps": []
+ },
+ "Sensors.MC3635": {
+  "confidence": "secondary",
+  "i2c_base": 76,
+  "note": "recorded base 0 + 76/108 gave the same addresses; re-encoded as base 0x4C + 0x20; chip pin name unconfirmed -> aliases",
+  "pin_aliases": [
+   "DOUTA1",
+   "SDO"
+  ],
+  "source": "mCube EV3635A Quick Start Guide APS-045-0017v1.1 p.5/12: default 0x4C, DOUT to VDD -> 0x6C (chip datasheet not read)",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "VCC": 32
+    },
+    "aliases": [
+     "DOUTA1",
+     "SDO"
+    ],
+    "pin": "DOUT"
+   }
+  ]
+ },
+ "Sensors.OB1203": {
+  "confidence": "verified",
+  "i2c_base": 83,
+  "pin_aliases": [],
+  "source": "Renesas OB1203 7.7.1 'The 7 bit I2C address of the device is 53HEX'",
+  "straps": []
+ },
+ "Sensors.OV2640": {
+  "confidence": "verified",
+  "i2c_base": 48,
+  "pin_aliases": [],
+  "source": "OmniVision OV2640 DS v1.6 p.18: 60/61",
+  "straps": []
+ },
+ "Sensors.PAC1934": {
+  "confidence": "verified",
+  "i2c_base": null,
+  "note": "resistor-coded: not applied (renode_parts reads any resistor to GND as GND); use I2C_ADDR",
+  "pin_aliases": [],
+  "source": "Microchip DS20005850A Table 5-1 (sparkfun mirror)",
+  "straps": "table",
+  "table": {
+   "ADDRSEL resistor to GND (ohm)": {
+    "0": 16,
+    "1270": 19,
+    "13300": 24,
+    "140000": 29,
+    "2050": 20,
+    "21500": 25,
+    "226000": 30,
+    "3240": 21,
+    "34000": 26,
+    "499": 17,
+    "5230": 22,
+    "54900": 27,
+    "806": 18,
+    "8450": 23,
+    "88700": 28,
+    "VDD": 31
+   }
+  }
+ },
+ "Sensors.SI70xx": {
+  "confidence": "verified",
+  "i2c_base": 64,
+  "pin_aliases": [],
+  "source": "SiLabs Si7021-A20 sec 5 Table 10: 0x40 (Si7006 not read)",
+  "straps": []
+ },
+ "Sensors.SI7210": {
+  "confidence": "unverified",
+  "i2c_base": null,
+  "note": "address by part suffix; table not read",
+  "pin_aliases": [],
+  "source": "SiLabs si7210 datasheet (403)",
+  "straps": []
+ },
+ "Sensors.TMP103": {
+  "confidence": "verified",
+  "i2c_base": 112,
+  "note": "address by suffix letter; bare 'TMP103A' does not pass the name matcher (one variant letter), full MPN e.g. TMP103AYFFR does",
+  "pin_aliases": [],
+  "source": "https://www.ti.com/lit/ds/symlink/tmp103.pdf 7.5.8 Table 2: TMP103A..H = 1110000..1110111",
+  "straps": [],
+  "variants": [
+   {
+    "add": 0,
+    "re": "^TMP103A"
+   },
+   {
+    "add": 1,
+    "re": "^TMP103B"
+   },
+   {
+    "add": 2,
+    "re": "^TMP103C"
+   },
+   {
+    "add": 3,
+    "re": "^TMP103D"
+   },
+   {
+    "add": 4,
+    "re": "^TMP103E"
+   },
+   {
+    "add": 5,
+    "re": "^TMP103F"
+   },
+   {
+    "add": 6,
+    "re": "^TMP103G"
+   },
+   {
+    "add": 7,
+    "re": "^TMP103H"
+   }
+  ]
+ },
+ "Sensors.TMP108": {
+  "confidence": "verified",
+  "i2c_base": 72,
+  "note": "datasheet pin is A0; recorded ADD0 kept as alias",
+  "pin_aliases": [
+   "ADD0"
+  ],
+  "source": "https://www.ti.com/lit/ds/symlink/tmp108.pdf SBOS663A 7.3.2 Table 2 (pin 'A0')",
+  "straps": [
+   {
+    "add": {
+     "GND": 0,
+     "SCL": 3,
+     "SDA": 2,
+     "VCC": 1
+    },
+    "aliases": [
+     "ADD0"
+    ],
+    "pin": "A0"
+   }
+  ]
+ },
+ "Sensors.VEML7700": {
+  "confidence": "verified",
+  "i2c_base": 16,
+  "pin_aliases": [],
+  "source": "Vishay 84286: 'slave address (7 bit) is set to 0010000 = 0x10'",
+  "straps": []
+ },
+ "Sensors.ZMOD4xxx": {
+  "confidence": "verified",
+  "i2c_base": 0,
+  "note": "ZMOD4510 left unverified -> refused until a datasheet confirms 0x33",
+  "pin_aliases": [],
+  "source": "Renesas ZMOD4410 datasheet: 'Default 7-bit slave address: 32HEX' (farnell/chipdip copies); ZMOD4510 0x33 only in Renode ZMOD4xxx.cs comment",
+  "straps": [],
+  "variants": [
+   {
+    "add": 50,
+    "re": "^ZMOD4410"
+   }
+  ]
+ },
+ "Timers.ABRTCMC": {
+  "confidence": "secondary",
+  "i2c_base": 104,
+  "pin_aliases": [],
+  "source": "Abracon AB-RTCMC-32.768kHz-B5ZE-S3 datasheet 'I2C slave address: read D1h, write D0h' (farnell); Renode register map (Control0..2, Seconds 0x03) matches this PCF8523-type variant",
+  "straps": []
+ },
+ "Timers.RV8803_RTC": {
+  "confidence": "secondary",
+  "i2c_base": 50,
+  "pin_aliases": [],
+  "source": "Micro Crystal RV-8803-C7 app manual 'SLAVE ADDRESS' 0110010 (swarm quote; manual not re-read)",
+  "straps": []
+ }
+}

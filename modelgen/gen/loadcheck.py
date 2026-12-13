@@ -1,0 +1,41 @@
+"""Load each chip's hybrid model (compare.py's) in headless Renode; print the first load error per chip.
+usage: python -I loadcheck.py <renode dir> <pairs.tsv> <out dir> [chips...]"""
+import json, re, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+import svdrepl as G
+G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
+from compare import hybrid
+
+R, pairs, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3]).resolve()
+only = set(sys.argv[4:])
+LOAD_SECONDS = 40
+LOADED = "PLATFORM_LOADED"     # printed only when the load command returned without error
+out.mkdir(parents=True, exist_ok=True)
+cpus = R / "platforms" / "cpus"
+P = [(cpus / l.split("\t")[0], Path(l.split("\t")[1])) for l in pairs.read_text().splitlines() if l]
+cat = json.loads((Path(__file__).parent / "classes.json").read_text())
+for repl, svd in P:
+    if only and repl.stem not in only or "nvic" not in G.read_repl(repl):
+        continue
+    dev = (G.read_svd(svd)["name"] or "").upper()
+    known = G.learn([(r, s) for r, s in P if r != repl and (G.read_svd(s)["name"] or "").upper() != dev])
+    text, st = hybrid(repl, svd, known, cat, R, out)
+    f = out / f"{repl.stem}.hybrid.repl"
+    f.write_text(text, encoding="utf-8")
+    logf = out / f"{repl.stem}.log"
+    with open(logf, "w", encoding="utf-8", errors="replace") as fh:
+        pr = subprocess.Popen([str(R / "renode.exe"), "--disable-gui", "--plain", "--console", "-e",       # console: no shared telnet port
+                               f"mach create; machine LoadPlatformDescription @{f.as_posix()}; echo \"{LOADED}\"; quit"],
+                              cwd=R, stdout=fh, stderr=subprocess.STDOUT)
+        try:
+            pr.wait(timeout=LOAD_SECONDS)
+        except subprocess.TimeoutExpired:          # a failed load leaves Renode waiting at its prompt
+            pr.kill()
+            pr.wait()
+    log = logf.read_text(encoding="utf-8", errors="replace")
+    err = re.findall(r"(Error E\d+:.*?)(?:\n\S|\Z)", log, re.S)
+    at = re.findall(r"At [^\n]*:(\d+):\d+", log)
+    line = text.splitlines()[int(at[0]) - 1].strip() if at else ""
+    verdict = err[0].strip()[:160] if err else "LOADS" if re.search(rf"^{LOADED}\s*$", log, re.M) else "NO RESULT (Renode did not run)"
+    print(f"{repl.stem:20s} {verdict}  {('@ ' + line) if err else ''}", flush=True)

@@ -1,0 +1,1938 @@
+{
+ "max32652": {
+  "svd": "MAX32650.svd.gz",
+  "shipped": 25,
+  "found": 17,
+  "type_ok": 17,
+  "name_ok": 17,
+  "irq_ok": 17,
+  "gen_total": 17,
+  "unmatched_svd": 50,
+  "wrong": [
+   {
+    "ship": "tpu",
+    "addr": "0x40001000",
+    "found": false,
+    "type": "Miscellaneous.MAX32650_TPU"
+   },
+   {
+    "ship": "spi0",
+    "addr": "0x40046000",
+    "found": false,
+    "type": "SPI.MAX32650_SPI"
+   },
+   {
+    "ship": "spi1",
+    "addr": "0x40047000",
+    "found": false,
+    "type": "SPI.MAX32650_SPI"
+   },
+   {
+    "ship": "spi2",
+    "addr": "0x40048000",
+    "found": false,
+    "type": "SPI.MAX32650_SPI"
+   },
+   {
+    "ship": "gpio0",
+    "addr": "0x40008000",
+    "found": false,
+    "type": "GPIOPort.MAX32650_GPIO"
+   },
+   {
+    "ship": "gpio1",
+    "addr": "0x40009000",
+    "found": false,
+    "type": "GPIOPort.MAX32650_GPIO"
+   },
+   {
+    "ship": "gpio2",
+    "addr": "0x4000a000",
+    "found": false,
+    "type": "GPIOPort.MAX32650_GPIO"
+   },
+   {
+    "ship": "gpio3",
+    "addr": "0x4000b000",
+    "found": false,
+    "type": "GPIOPort.MAX32650_GPIO"
+   }
+  ]
+ },
+ "nrf52840": {
+  "svd": "NRF52840.svd.gz",
+  "shipped": 28,
+  "found": 28,
+  "type_ok": 26,
+  "name_ok": 26,
+  "irq_ok": 28,
+  "gen_total": 32,
+  "unmatched_svd": 41,
+  "wrong": [
+   {
+    "ship": "twi0",
+    "gen": "spi0",
+    "addr": "0x40003000",
+    "found": true,
+    "type_ok": false,
+    "type": "I2C.NRF52840_I2C",
+    "gen_type": "SPI.NRF52840_SPI",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [
+     3
+    ],
+    "gen_irqs": [
+     3
+    ],
+    "from": "library:SPI.NRF52840_SPI (0.00)"
+   },
+   {
+    "ship": "twi1",
+    "gen": "spi1",
+    "addr": "0x40004000",
+    "found": true,
+    "type_ok": false,
+    "type": "I2C.NRF52840_I2C",
+    "gen_type": "SPI.NRF52840_SPI",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [
+     4
+    ],
+    "gen_irqs": [
+     4
+    ],
+    "from": "library:SPI.NRF52840_SPI (0.00)"
+   }
+  ]
+ },
+ "nxp-k6xf": {
+  "svd": "MK64F12.svd.gz",
+  "shipped": 5,
+  "found": 0,
+  "type_ok": 0,
+  "name_ok": 0,
+  "irq_ok": 0,
+  "gen_total": 1,
+  "unmatched_svd": 67,
+  "wrong": [
+   {
+    "ship": "uart0",
+    "addr": "0x4006a000",
+    "found": false,
+    "type": "UART.K6xF_UART"
+   },
+   {
+    "ship": "mcg",
+    "addr": "0x40064000",
+    "found": false,
+    "type": "Miscellaneous.K6xF_MCG"
+   },
+   {
+    "ship": "sim",
+    "addr": "0x40047000",
+    "found": false,
+    "type": "Miscellaneous.K6xF_SIM"
+   },
+   {
+    "ship": "eth",
+    "addr": "0x400c0000",
+    "found": false,
+    "type": "Network.K6xF_Ethernet"
+   },
+   {
+    "ship": "rng",
+    "addr": "0x40029000",
+    "found": false,
+    "type": "Miscellaneous.K6xF_RNG"
+   }
+  ]
+ },
+ "s32k118": {
+  "svd": "S32K118.svd-s_4356973-8b6f35da75a942816cd0d662d28a690e8b3484e3",
+  "shipped": 9,
+  "found": 3,
+  "type_ok": 1,
+  "name_ok": 3,
+  "irq_ok": 3,
+  "gen_total": 21,
+  "unmatched_svd": 24,
+  "wrong": [
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "lpspi0",
+    "addr": "0x4002c000",
+    "found": false,
+    "type": "SPI.IMXRT_LPSPI"
+   },
+   {
+    "ship": "lpspi1",
+    "addr": "0x4002d000",
+    "found": false,
+    "type": "SPI.IMXRT_LPSPI"
+   },
+   {
+    "ship": "lpuart0",
+    "gen": "lpuart0",
+    "addr": "0x4006a000",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.NXP_LPUART",
+    "gen_type": "I2C.S32K3XX_LowPowerInterIntegratedCircuit",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [
+     31
+    ],
+    "gen_irqs": [
+     31
+    ],
+    "from": "library:I2C.S32K3XX_LowPowerInterIntegratedCircuit (0.00)"
+   },
+   {
+    "ship": "lpuart1",
+    "gen": "lpuart1",
+    "addr": "0x4006b000",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.NXP_LPUART",
+    "gen_type": "I2C.S32K3XX_LowPowerInterIntegratedCircuit",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [
+     30
+    ],
+    "gen_irqs": [
+     30
+    ],
+    "from": "library:I2C.S32K3XX_LowPowerInterIntegratedCircuit (0.00)"
+   },
+   {
+    "ship": "can0_mcr",
+    "addr": "0x40024000",
+    "found": false,
+    "type": "Python.PythonPeripheral"
+   },
+   {
+    "ship": "lpit",
+    "addr": "0x40037000",
+    "found": false,
+    "type": "Timers.S32K_LPIT"
+   },
+   {
+    "ship": "lptmr",
+    "addr": "0x40040000",
+    "found": false,
+    "type": "Timers.S32K_LPTMR"
+   }
+  ]
+ },
+ "sam_e70": {
+  "svd": "ATSAME70Q21.svd",
+  "shipped": 5,
+  "found": 5,
+  "type_ok": 5,
+  "name_ok": 5,
+  "irq_ok": 5,
+  "gen_total": 29,
+  "unmatched_svd": 25,
+  "wrong": []
+ },
+ "sifive-fe310": {
+  "svd": "FE310.svd.gz",
+  "shipped": 6,
+  "found": 0,
+  "type_ok": 0,
+  "name_ok": 0,
+  "irq_ok": 0,
+  "gen_total": 0,
+  "unmatched_svd": 18,
+  "wrong": [
+   {
+    "ship": "otp",
+    "addr": "0x20000",
+    "found": false,
+    "type": "Memory.MappedMemory"
+   },
+   {
+    "ship": "uart0",
+    "addr": "0x10013000",
+    "found": false,
+    "type": "UART.SiFive_UART"
+   },
+   {
+    "ship": "uart1",
+    "addr": "0x10023000",
+    "found": false,
+    "type": "UART.SiFive_UART"
+   },
+   {
+    "ship": "plic",
+    "addr": "0xc000000",
+    "found": false,
+    "type": "IRQControllers.PlatformLevelInterruptController"
+   },
+   {
+    "ship": "clint",
+    "addr": "0x2000000",
+    "found": false,
+    "type": "IRQControllers.CoreLevelInterruptor"
+   },
+   {
+    "ship": "gpioInputs",
+    "addr": "0x10012000",
+    "found": false,
+    "type": "GPIOPort.SiFive_GPIO"
+   }
+  ]
+ },
+ "stm32f103": {
+  "svd": "STM32F103.svd.gz",
+  "shipped": 33,
+  "found": 31,
+  "type_ok": 22,
+  "name_ok": 22,
+  "irq_ok": 23,
+  "gen_total": 45,
+  "unmatched_svd": 16,
+  "wrong": [
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40010400",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "gen_irqs": [
+     6,
+     7,
+     8,
+     9,
+     10,
+     23,
+     23,
+     23,
+     23,
+     23,
+     40,
+     40,
+     40,
+     40,
+     40,
+     40
+    ],
+    "from": "stm32f4:exti (1.01)"
+   },
+   {
+    "ship": "gpioPortA",
+    "gen": "gpioportA",
+    "addr": "0x40010800",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortB",
+    "gen": "gpioportB",
+    "addr": "0x40010c00",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortC",
+    "gen": "gpioportC",
+    "addr": "0x40011000",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortD",
+    "gen": "gpioportD",
+    "addr": "0x40011400",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortE",
+    "gen": "gpioportE",
+    "addr": "0x40011800",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortF",
+    "gen": "gpioportF",
+    "addr": "0x40011c00",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "gpioPortG",
+    "gen": "gpioportG",
+    "addr": "0x40012000",
+    "found": true,
+    "type_ok": false,
+    "type": "GPIOPort.STM32F1GPIOPort",
+    "gen_type": "GPIOPort.STM32_GPIOPort",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:GPIOPort.STM32_GPIOPort (0.00)"
+   },
+   {
+    "ship": "timer1",
+    "gen": "timer1",
+    "addr": "0x40012c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     24,
+     25,
+     26,
+     26,
+     27
+    ],
+    "gen_irqs": [
+     24,
+     27
+    ],
+    "from": "stm32f4:timer1 (1.01)"
+   },
+   {
+    "ship": "timer9",
+    "gen": "timer9",
+    "addr": "0x40014c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     24
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer9 (0.95)"
+   },
+   {
+    "ship": "timer12",
+    "gen": "timer12",
+    "addr": "0x40001800",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     43
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer12 (0.95)"
+   },
+   {
+    "ship": "timer13",
+    "gen": "timer13",
+    "addr": "0x40001c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     44
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer13 (0.91)"
+   },
+   {
+    "ship": "timer14",
+    "gen": "timer14",
+    "addr": "0x40002000",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     45
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer14 (0.91)"
+   },
+   {
+    "ship": "dma1",
+    "gen": "dma1",
+    "addr": "0x40020000",
+    "found": true,
+    "type_ok": false,
+    "type": "DMA.STM32G0DMA",
+    "gen_type": "DMA.STM32LDMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:dma1 (1.01)"
+   },
+   {
+    "ship": "dma2",
+    "gen": "dma2",
+    "addr": "0x40020400",
+    "found": true,
+    "type_ok": false,
+    "type": "DMA.STM32G0DMA",
+    "gen_type": "DMA.STM32LDMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     56,
+     57,
+     58,
+     59,
+     60
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:dma1 (1.01)"
+   },
+   {
+    "ship": "afio",
+    "addr": "0x40010000",
+    "found": false,
+    "type": "GPIOPort.STM32F1AFIO"
+   }
+  ]
+ },
+ "stm32f4": {
+  "svd": "STM32F40x.svd.gz",
+  "shipped": 47,
+  "found": 46,
+  "type_ok": 45,
+  "name_ok": 43,
+  "irq_ok": 41,
+  "gen_total": 56,
+  "unmatched_svd": 15,
+  "wrong": [
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "pwr",
+    "gen": "pwr",
+    "addr": "0x40007000",
+    "found": true,
+    "type_ok": false,
+    "type": "Miscellaneous.STM32_PWR",
+    "gen_type": "Miscellaneous.STM32L0_PWR",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     1
+    ],
+    "from": "stm32l071:pwr (0.64)"
+   },
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40013c00",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     1,
+     3,
+     6,
+     7,
+     8,
+     9,
+     10,
+     41,
+     42
+    ],
+    "gen_irqs": [
+     40,
+     40,
+     40,
+     40,
+     40
+    ],
+    "from": "stm32f103:exti (1.01)"
+   },
+   {
+    "ship": "ethernet",
+    "gen": "ethernet_mac",
+    "addr": "0x40028000",
+    "found": true,
+    "type_ok": true,
+    "type": "Network.SynopsysEthernetMAC",
+    "gen_type": "Network.SynopsysEthernetMAC",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     61
+    ],
+    "gen_irqs": [
+     61,
+     62
+    ],
+    "from": "stm32f746:ethernet (1.00)"
+   },
+   {
+    "ship": "rng",
+    "gen": "rng",
+    "addr": "0x50060800",
+    "found": true,
+    "type_ok": true,
+    "type": "Miscellaneous.STM32_RNG",
+    "gen_type": "Miscellaneous.STM32_RNG",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     80
+    ],
+    "gen_irqs": [],
+    "from": "stm32f746:rng (1.01)"
+   },
+   {
+    "ship": "rcc",
+    "gen": "rcc",
+    "addr": "0x40023800",
+    "found": true,
+    "type_ok": true,
+    "type": "Miscellaneous.STM32F4_RCC",
+    "gen_type": "Miscellaneous.STM32F4_RCC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     5
+    ],
+    "from": "stm32f746:rcc (0.71)"
+   }
+  ]
+ },
+ "stm32f429": {
+  "svd": "STM32F429x.svd.gz",
+  "shipped": 1,
+  "found": 1,
+  "type_ok": 1,
+  "name_ok": 1,
+  "irq_ok": 0,
+  "gen_total": 65,
+  "unmatched_svd": 16,
+  "wrong": [
+   {
+    "ship": "ltdc",
+    "gen": "ltdc",
+    "addr": "0x40016800",
+    "found": true,
+    "type_ok": true,
+    "type": "Video.STM32LTDC",
+    "gen_type": "Video.STM32LTDC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     88
+    ],
+    "gen_irqs": [
+     88,
+     89
+    ],
+    "from": "stm32f746:ltdc (1.01)"
+   }
+  ]
+ },
+ "stm32f746": {
+  "svd": "STM32F7x6.svd.gz",
+  "shipped": 52,
+  "found": 49,
+  "type_ok": 46,
+  "name_ok": 45,
+  "irq_ok": 34,
+  "gen_total": 66,
+  "unmatched_svd": 21,
+  "wrong": [
+   {
+    "ship": "usart6",
+    "gen": "usart6",
+    "addr": "0x40011400",
+    "found": true,
+    "type_ok": true,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     71
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:usart2 (1.01)"
+   },
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40013c00",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "gen_irqs": [
+     6,
+     7,
+     8,
+     9,
+     10,
+     23,
+     23,
+     23,
+     23,
+     23,
+     40,
+     40,
+     40,
+     40,
+     40,
+     40
+    ],
+    "from": "stm32f103:exti (1.01)"
+   },
+   {
+    "ship": "ethernet",
+    "gen": "ethernet_mac",
+    "addr": "0x40028000",
+    "found": true,
+    "type_ok": true,
+    "type": "Network.SynopsysEthernetMAC",
+    "gen_type": "Network.SynopsysEthernetMAC",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     61
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:ethernet (1.00)"
+   },
+   {
+    "ship": "ltdc",
+    "gen": "ltdc",
+    "addr": "0x40016800",
+    "found": true,
+    "type_ok": true,
+    "type": "Video.STM32LTDC",
+    "gen_type": "Video.STM32LTDC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     88
+    ],
+    "gen_irqs": [
+     88,
+     89
+    ],
+    "from": "stm32f429:ltdc (1.01)"
+   },
+   {
+    "ship": "dma2d",
+    "addr": "0x4002b000",
+    "found": false,
+    "type": "DMA.STM32DMA2D"
+   },
+   {
+    "ship": "i2c2",
+    "gen": "i2c2",
+    "addr": "0x40005800",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     33,
+     34
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c2 (1.01)"
+   },
+   {
+    "ship": "i2c3",
+    "gen": "i2c3",
+    "addr": "0x40005c00",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     72,
+     73
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c3 (1.01)"
+   },
+   {
+    "ship": "i2c4",
+    "gen": "i2c4",
+    "addr": "0x40006000",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     95,
+     96
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c1 (1.01)"
+   },
+   {
+    "ship": "lptim1Isr",
+    "gen": "lptim1",
+    "addr": "0x40002400",
+    "found": true,
+    "type_ok": false,
+    "type": "Python.PythonPeripheral",
+    "gen_type": "Timers.STM32L0_LpTimer",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "stm32l071:lptim1 (1.01)"
+   },
+   {
+    "ship": "rcc",
+    "gen": "rcc",
+    "addr": "0x40023800",
+    "found": true,
+    "type_ok": true,
+    "type": "Miscellaneous.STM32F4_RCC",
+    "gen_type": "Miscellaneous.STM32F4_RCC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     5
+    ],
+    "from": "stm32f4:rcc (0.71)"
+   },
+   {
+    "ship": "pwrCr1",
+    "gen": "pwr",
+    "addr": "0x40007000",
+    "found": true,
+    "type_ok": false,
+    "type": "Python.PythonPeripheral",
+    "gen_type": "Miscellaneous.STM32_PWR",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:Miscellaneous.STM32_PWR (0.00)"
+   },
+   {
+    "ship": "sdmmc",
+    "addr": "0x40012c00",
+    "found": false,
+    "type": "SD.STM32FSDMMC"
+   },
+   {
+    "ship": "flash_regs",
+    "gen": "flash_stm32f4flashcontroller",
+    "addr": "0x40023c00",
+    "found": true,
+    "type_ok": false,
+    "type": "Memory.MappedMemory",
+    "gen_type": "MTD.STM32F4_FlashController",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:MTD.STM32F4_FlashController (0.00)"
+   },
+   {
+    "ship": "timer1",
+    "gen": "timer1",
+    "addr": "0x40010000",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     24,
+     25,
+     26,
+     26,
+     27
+    ],
+    "gen_irqs": [
+     24,
+     26
+    ],
+    "from": "stm32f103:timer1 (0.96)"
+   },
+   {
+    "ship": "timer9",
+    "gen": "timer9",
+    "addr": "0x40014000",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     24
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer9 (0.99)"
+   },
+   {
+    "ship": "timer10",
+    "gen": "timer10",
+    "addr": "0x40014400",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     25
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:timer10 (0.82)"
+   },
+   {
+    "ship": "timer11",
+    "gen": "timer11",
+    "addr": "0x40014800",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     26
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:timer11 (0.82)"
+   },
+   {
+    "ship": "timer12",
+    "gen": "timer12",
+    "addr": "0x40001800",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     43
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer12 (0.99)"
+   },
+   {
+    "ship": "timer13",
+    "gen": "timer13",
+    "addr": "0x40001c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     44
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:timer10 (0.82)"
+   },
+   {
+    "ship": "timer14",
+    "gen": "timer14",
+    "addr": "0x40002000",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     45
+    ],
+    "gen_irqs": [],
+    "from": "stm32l151:timer10 (0.82)"
+   }
+  ]
+ },
+ "stm32f777": {
+  "svd": "STM32F7x6.svd.gz",
+  "shipped": 49,
+  "found": 47,
+  "type_ok": 41,
+  "name_ok": 40,
+  "irq_ok": 34,
+  "gen_total": 66,
+  "unmatched_svd": 21,
+  "wrong": [
+   {
+    "ship": "uart4",
+    "gen": "usart4",
+    "addr": "0x40004c00",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32_UART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     52
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:usart2 (1.00)"
+   },
+   {
+    "ship": "uart5",
+    "gen": "usart5",
+    "addr": "0x40005000",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32_UART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [
+     53
+    ],
+    "gen_irqs": [
+     53
+    ],
+    "from": "stm32l071:usart2 (1.00)"
+   },
+   {
+    "ship": "usart6",
+    "gen": "usart6",
+    "addr": "0x40011400",
+    "found": true,
+    "type_ok": true,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     71
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:usart2 (1.01)"
+   },
+   {
+    "ship": "uart7",
+    "gen": "usart8",
+    "addr": "0x40007c00",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32_UART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     82
+    ],
+    "gen_irqs": [
+     83
+    ],
+    "from": "stm32l071:usart2 (1.00)"
+   },
+   {
+    "ship": "uart8",
+    "gen": "usart7",
+    "addr": "0x40007800",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32_UART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     83
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:usart2 (1.00)"
+   },
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "adc2",
+    "gen": "adc2",
+    "addr": "0x40012100",
+    "found": true,
+    "type_ok": true,
+    "type": "Analog.STM32_ADC",
+    "gen_type": "Analog.STM32_ADC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     18
+    ],
+    "gen_irqs": [],
+    "from": "library:Analog.STM32_ADC (0.00)"
+   },
+   {
+    "ship": "adc3",
+    "gen": "adc3",
+    "addr": "0x40012200",
+    "found": true,
+    "type_ok": true,
+    "type": "Analog.STM32_ADC",
+    "gen_type": "Analog.STM32_ADC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     18
+    ],
+    "gen_irqs": [],
+    "from": "library:Analog.STM32_ADC (0.00)"
+   },
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40013c00",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "gen_irqs": [
+     6,
+     7,
+     8,
+     9,
+     10,
+     23,
+     23,
+     23,
+     23,
+     23,
+     40,
+     40,
+     40,
+     40,
+     40,
+     40
+    ],
+    "from": "stm32f103:exti (1.01)"
+   },
+   {
+    "ship": "ethernet",
+    "gen": "ethernet_mac",
+    "addr": "0x40028000",
+    "found": true,
+    "type_ok": true,
+    "type": "Network.SynopsysEthernetMAC",
+    "gen_type": "Network.SynopsysEthernetMAC",
+    "name_ok": false,
+    "irq_ok": false,
+    "irqs": [
+     61
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:ethernet (1.00)"
+   },
+   {
+    "ship": "ltdc",
+    "gen": "ltdc",
+    "addr": "0x40016800",
+    "found": true,
+    "type_ok": true,
+    "type": "Video.STM32LTDC",
+    "gen_type": "Video.STM32LTDC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     88
+    ],
+    "gen_irqs": [
+     88,
+     89
+    ],
+    "from": "stm32f429:ltdc (1.01)"
+   },
+   {
+    "ship": "dma2d",
+    "addr": "0x4002b000",
+    "found": false,
+    "type": "DMA.STM32DMA2D"
+   },
+   {
+    "ship": "i2c2",
+    "gen": "i2c2",
+    "addr": "0x40005800",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     33,
+     34
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c2 (1.01)"
+   },
+   {
+    "ship": "i2c3",
+    "gen": "i2c3",
+    "addr": "0x40005c00",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     72,
+     73
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c3 (1.01)"
+   },
+   {
+    "ship": "i2c4",
+    "gen": "i2c4",
+    "addr": "0x40006000",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     95,
+     96
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:i2c1 (1.01)"
+   },
+   {
+    "ship": "lptim1Isr",
+    "gen": "lptim1",
+    "addr": "0x40002400",
+    "found": true,
+    "type_ok": false,
+    "type": "Python.PythonPeripheral",
+    "gen_type": "Timers.STM32L0_LpTimer",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "stm32l071:lptim1 (1.01)"
+   },
+   {
+    "ship": "rcc",
+    "gen": "rcc",
+    "addr": "0x40023800",
+    "found": true,
+    "type_ok": true,
+    "type": "Miscellaneous.STM32F4_RCC",
+    "gen_type": "Miscellaneous.STM32F4_RCC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     5
+    ],
+    "from": "stm32f4:rcc (0.71)"
+   },
+   {
+    "ship": "pwrCr1",
+    "gen": "pwr",
+    "addr": "0x40007000",
+    "found": true,
+    "type_ok": false,
+    "type": "Python.PythonPeripheral",
+    "gen_type": "Miscellaneous.STM32_PWR",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "library:Miscellaneous.STM32_PWR (0.00)"
+   }
+  ]
+ },
+ "stm32l071": {
+  "svd": "STM32L0x1.svd",
+  "shipped": 32,
+  "found": 31,
+  "type_ok": 29,
+  "name_ok": 29,
+  "irq_ok": 24,
+  "gen_total": 32,
+  "unmatched_svd": 5,
+  "wrong": [
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40010400",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     1,
+     13,
+     23,
+     27,
+     28,
+     29
+    ],
+    "gen_irqs": [],
+    "from": "library:IRQControllers.STM32F4_EXTI (0.00)"
+   },
+   {
+    "ship": "i2c2",
+    "gen": "i2c2",
+    "addr": "0x40005800",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     24
+    ],
+    "gen_irqs": [],
+    "from": "stm32f746:i2c2 (1.01)"
+   },
+   {
+    "ship": "i2c3",
+    "gen": "i2c3",
+    "addr": "0x40007800",
+    "found": true,
+    "type_ok": true,
+    "type": "I2C.STM32F7_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     21
+    ],
+    "gen_irqs": [],
+    "from": "stm32f746:i2c3 (1.01)"
+   },
+   {
+    "ship": "usart1",
+    "gen": "usart1",
+    "addr": "0x40013800",
+    "found": true,
+    "type_ok": true,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     27
+    ],
+    "from": "stm32f746:usart1 (1.01)"
+   },
+   {
+    "ship": "usart4",
+    "gen": "usart4",
+    "addr": "0x40004c00",
+    "found": true,
+    "type_ok": true,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     14
+    ],
+    "from": "stm32f746:usart1 (1.01)"
+   },
+   {
+    "ship": "usart5",
+    "gen": "usart5",
+    "addr": "0x40005000",
+    "found": true,
+    "type_ok": true,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32F7_USART",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     28
+    ],
+    "from": "stm32f746:usart1 (1.01)"
+   },
+   {
+    "ship": "dma1",
+    "gen": "dma1",
+    "addr": "0x40020000",
+    "found": true,
+    "type_ok": true,
+    "type": "DMA.STM32G0DMA",
+    "gen_type": "DMA.STM32G0DMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     9
+    ],
+    "gen_irqs": [
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11
+    ],
+    "from": "stm32f103:dma1 (0.95)"
+   },
+   {
+    "ship": "pwr",
+    "gen": "pwr",
+    "addr": "0x40007000",
+    "found": true,
+    "type_ok": false,
+    "type": "Miscellaneous.STM32L0_PWR",
+    "gen_type": "Miscellaneous.STM32_PWR",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "stm32f4:pwr (0.64)"
+   },
+   {
+    "ship": "lptim1",
+    "gen": "lptim",
+    "addr": "0x40007c00",
+    "found": true,
+    "type_ok": false,
+    "type": "Timers.STM32L0_LpTimer",
+    "gen_type": "Python.PythonPeripheral",
+    "name_ok": false,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "stm32f746:lptim1Isr (1.01)"
+   },
+   {
+    "ship": "syscfg",
+    "addr": "0x40010000",
+    "found": false,
+    "type": "Memory.MappedMemory"
+   }
+  ]
+ },
+ "stm32l151": {
+  "svd": "STM32L1xx.svd.gz",
+  "shipped": 28,
+  "found": 27,
+  "type_ok": 25,
+  "name_ok": 27,
+  "irq_ok": 20,
+  "gen_total": 37,
+  "unmatched_svd": 13,
+  "wrong": [
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   },
+   {
+    "ship": "spi1",
+    "gen": "spi1",
+    "addr": "0x40013000",
+    "found": true,
+    "type_ok": true,
+    "type": "SPI.STM32SPI",
+    "gen_type": "SPI.STM32SPI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     35
+    ],
+    "from": "stm32f4:spi1 (1.01)"
+   },
+   {
+    "ship": "spi2",
+    "gen": "spi2",
+    "addr": "0x40003800",
+    "found": true,
+    "type_ok": true,
+    "type": "SPI.STM32SPI",
+    "gen_type": "SPI.STM32SPI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     36
+    ],
+    "from": "stm32f4:spi2 (1.01)"
+   },
+   {
+    "ship": "spi3",
+    "gen": "spi3",
+    "addr": "0x40003c00",
+    "found": true,
+    "type_ok": true,
+    "type": "SPI.STM32SPI",
+    "gen_type": "SPI.STM32SPI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     47
+    ],
+    "from": "stm32f4:spi3 (1.01)"
+   },
+   {
+    "ship": "exti",
+    "gen": "exti",
+    "addr": "0x40010400",
+    "found": true,
+    "type_ok": true,
+    "type": "IRQControllers.STM32F4_EXTI",
+    "gen_type": "IRQControllers.STM32F4_EXTI",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     3,
+     6,
+     7,
+     8,
+     9,
+     10
+    ],
+    "gen_irqs": [],
+    "from": "library:IRQControllers.STM32F4_EXTI (0.00)"
+   },
+   {
+    "ship": "dma1",
+    "gen": "dma1",
+    "addr": "0x40026000",
+    "found": true,
+    "type_ok": false,
+    "type": "DMA.STM32LDMA",
+    "gen_type": "DMA.STM32G0DMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     47
+    ],
+    "gen_irqs": [
+     17,
+     17,
+     17,
+     17,
+     17,
+     17,
+     17
+    ],
+    "from": "stm32f103:dma1 (1.01)"
+   },
+   {
+    "ship": "rtc",
+    "gen": "rtc",
+    "addr": "0x40002800",
+    "found": true,
+    "type_ok": false,
+    "type": "STM32L_RTC",
+    "gen_type": "Timers.STM32F4_RTC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [],
+    "gen_irqs": [
+     41
+    ],
+    "from": "stm32f746:rtc (0.71)"
+   },
+   {
+    "ship": "timer5",
+    "gen": "timer5",
+    "addr": "0x40000c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     45
+    ],
+    "gen_irqs": [
+     46
+    ],
+    "from": "stm32f103:timer5 (0.94)"
+   }
+  ]
+ },
+ "stm32l552": {
+  "svd": "STM32L552.svd",
+  "shipped": 41,
+  "found": 35,
+  "type_ok": 28,
+  "name_ok": 35,
+  "irq_ok": 30,
+  "gen_total": 90,
+  "unmatched_svd": 56,
+  "wrong": [
+   {
+    "ship": "exti",
+    "addr": "0x4002f400",
+    "found": false,
+    "type": "IRQControllers.STM32F4_EXTI"
+   },
+   {
+    "ship": "uart4",
+    "gen": "uart4",
+    "addr": "0x40004c00",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32_UART",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [
+     64
+    ],
+    "gen_irqs": [
+     64
+    ],
+    "from": "stm32f777:uart4 (0.82)"
+   },
+   {
+    "ship": "uart5",
+    "gen": "uart5",
+    "addr": "0x40005000",
+    "found": true,
+    "type_ok": false,
+    "type": "UART.STM32F7_USART",
+    "gen_type": "UART.STM32_UART",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [
+     65
+    ],
+    "gen_irqs": [
+     65
+    ],
+    "from": "stm32f777:uart5 (0.82)"
+   },
+   {
+    "ship": "dma1",
+    "gen": "dma1",
+    "addr": "0x40020000",
+    "found": true,
+    "type_ok": false,
+    "type": "DMA.STM32LDMA",
+    "gen_type": "DMA.STM32G0DMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     29,
+     30,
+     31,
+     32,
+     33,
+     34,
+     35,
+     36
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:dma1 (0.71)"
+   },
+   {
+    "ship": "dma2",
+    "gen": "dma2",
+    "addr": "0x40020400",
+    "found": true,
+    "type_ok": false,
+    "type": "DMA.STM32LDMA",
+    "gen_type": "DMA.STM32G0DMA",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     80,
+     81,
+     82,
+     83,
+     84,
+     85,
+     86,
+     87
+    ],
+    "gen_irqs": [],
+    "from": "stm32l071:dma1 (0.71)"
+   },
+   {
+    "ship": "dmamux",
+    "addr": "0x40020800",
+    "found": false,
+    "type": "Miscellaneous.STM32_DMAMUX"
+   },
+   {
+    "ship": "i2c1",
+    "gen": "i2c1",
+    "addr": "0x40005400",
+    "found": true,
+    "type_ok": false,
+    "type": "I2C.STM32F1_I2C",
+    "gen_type": "I2C.STM32F7_I2C",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [
+     55,
+     56
+    ],
+    "gen_irqs": [
+     55,
+     56
+    ],
+    "from": "stm32f746:i2c1 (1.01)"
+   },
+   {
+    "ship": "fdcan1",
+    "addr": "0x4000a400",
+    "found": false,
+    "type": "CAN.STM32_FDCAN"
+   },
+   {
+    "ship": "rtc",
+    "gen": "rtc",
+    "addr": "0x40002800",
+    "found": true,
+    "type_ok": false,
+    "type": "STM32L_RTC",
+    "gen_type": "Timers.STM32F4_RTC",
+    "name_ok": true,
+    "irq_ok": true,
+    "irqs": [],
+    "gen_irqs": [],
+    "from": "stm32l071:rtc (0.52)"
+   },
+   {
+    "ship": "timer4",
+    "gen": "timer4",
+    "addr": "0x40000800",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     47
+    ],
+    "gen_irqs": [
+     47,
+     48
+    ],
+    "from": "stm32f4:timer4 (0.91)"
+   },
+   {
+    "ship": "timer5",
+    "gen": "timer5",
+    "addr": "0x40000c00",
+    "found": true,
+    "type_ok": true,
+    "type": "Timers.STM32_Timer",
+    "gen_type": "Timers.STM32_Timer",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     48
+    ],
+    "gen_irqs": [],
+    "from": "stm32f4:timer3 (0.91)"
+   },
+   {
+    "ship": "flashController",
+    "addr": "0x40022000",
+    "found": false,
+    "type": "MTD.STM32WBA_FlashController"
+   },
+   {
+    "ship": "rng",
+    "gen": "rng",
+    "addr": "0x420c0800",
+    "found": true,
+    "type_ok": false,
+    "type": "Miscellaneous.STM32_RNG",
+    "gen_type": "Miscellaneous.STM32L5_RCC",
+    "name_ok": true,
+    "irq_ok": false,
+    "irqs": [
+     94
+    ],
+    "gen_irqs": [],
+    "from": "library:Miscellaneous.STM32L5_RCC (0.00)"
+   },
+   {
+    "ship": "adc1",
+    "addr": "0x42028000",
+    "found": false,
+    "type": "Analog.STM32L5_ADC"
+   },
+   {
+    "ship": "usb",
+    "addr": "0x4000d400",
+    "found": false,
+    "type": "USB.STM32_USB"
+   }
+  ]
+ },
+ "stm32w108": {
+  "svd": "STM32W108.svd.gz",
+  "shipped": 1,
+  "found": 0,
+  "type_ok": 0,
+  "name_ok": 0,
+  "irq_ok": 0,
+  "gen_total": 7,
+  "unmatched_svd": 18,
+  "wrong": [
+   {
+    "ship": "nvic",
+    "addr": "0xe000e000",
+    "found": false,
+    "type": "IRQControllers.NVIC"
+   }
+  ]
+ }
+}

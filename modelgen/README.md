@@ -1,0 +1,43 @@
+# modelgen: Renode models for parts and chips Renode doesn't ship
+
+Two generators, plain Python scripts run with `python -I` (only the standard library).
+
+## Peripheral stubs from a datasheet register table (`gen/stub.py`)
+
+For a sensor or peripheral with no Renode model: write its register table as JSON
+(`gen/stub_examples/lm75.json` shows the format) and generate a model Renode loads.
+
+```powershell
+python -I gen/stub.py gen/stub_examples/lm75.json out i2c1
+```
+
+I2C/SPI parts become a C# peripheral (`<Part>Stub.cs`, compiled by Renode at load), MMIO blocks a Python
+peripheral; both come with a `.repl` snippet. `run/stub/verify.py` generates the examples and reads
+them back in headless Renode (set `RENODE` to the Renode folder): every register value must match.
+
+## Chip models from SVD (`gen/svdrepl.py`)
+
+Builds a Renode `.repl` for a microcontroller from its CMSIS SVD: each SVD peripheral is matched to the
+most similar block among chips Renode already models, which gives its Renode class, constructor values
+and interrupts.
+
+| script | does |
+|---|---|
+| `gen/catalogue.py` | Renode's peripheral classes from its assemblies -> `gen/classes.json` |
+| `gen/validate.py` | indexes downloaded SVDs / ELFs -> `gen/samples.json` |
+| `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` |
+| `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file |
+| `gen/loadcheck.py` | do the generated models load in Renode |
+| `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
+| `svdx/` | extra SVD sources (vendor packs) |
+| `run/` | one-off analysis and debug scripts from the evaluation |
+
+State: leave-one-out finds 320 of 362 shipped peripherals with the right class for 286; 6 of 20
+generated chips load in Renode. Known gaps and next fixes: `reports/merge_report.md`,
+`reports/svd_audited.md`.
+
+## Inputs (not in the repo)
+
+- Renode 1.17.1 portable: https://github.com/renode/renode/releases (set `RENODE`, or unpack to `modelgen/renode/`).
+- SVDs: https://github.com/cmsis-svd/cmsis-svd-data and vendor packs, under `modelgen/dl/`.
+- Renode's test binaries for `compare.py`: `urls.txt` (all) / `small.txt` (the small ones).

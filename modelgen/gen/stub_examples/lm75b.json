@@ -1,0 +1,98 @@
+{
+ "part": "LM75B",
+ "note": "NXP LM75B: 11-bit temp (0.125 C); THYST/TOS stay 9-bit",
+ "bus": "i2c",
+ "i2c_address": "0x48",
+ "byte_order": "big",
+ "auto_increment": false,
+ "registers": [
+  {
+   "name": "TEMP",
+   "offset": 0,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 5,
+     "width": 11,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "CONF",
+   "offset": 1,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "fields": [
+    {
+     "name": "SHUTDOWN",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "OS_COMP_INT",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "OS_POL",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "OS_F_QUE",
+     "lsb": 3,
+     "width": 2,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "THYST",
+   "offset": 2,
+   "width_bits": 16,
+   "reset": "0x4B00",
+   "access": "rw",
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 7,
+     "width": 9,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TOS",
+   "offset": 3,
+   "width_bits": 16,
+   "reset": "0x5000",
+   "access": "rw",
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 7,
+     "width": 9,
+     "access": "rw"
+    }
+   ]
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "value_source",
+   "register": "TEMP",
+   "property": "Temperature",
+   "counts_per_unit": 8,
+   "shift": 5,
+   "default": 25.0
+  }
+ ]
+}

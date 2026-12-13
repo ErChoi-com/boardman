@@ -36,3 +36,9 @@ desktop.ini
 .env
 *.env
 credentials*.json
+
+# modelgen: downloads, Renode install and run output stay local
+modelgen/dl/
+modelgen/renode/
+modelgen/run/**/out/
+modelgen/run/**/logs/

@@ -1,0 +1,11335 @@
+{
+"ARM_Ethos.ARM_EthosU55": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"macsPerCycle",
+false
+]
+]
+]
+},
+"ARM_Ethos.ARM_EthosU85": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"macsPerCycle",
+false
+]
+]
+]
+},
+"ATAPI.ATAPI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"ATAPI.CDROM": {
+"outputs": [],
+"ctors": [
+[
+[
+"imageFile",
+true
+],
+[
+"persistent",
+false
+],
+[
+"size",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"compression",
+false
+]
+]
+]
+},
+"Analog.AD4011_ADC": {
+"outputs": [],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+]
+]
+]
+},
+"Analog.AD56x1_DAC": {
+"outputs": [],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"resolution",
+true
+]
+]
+]
+},
+"Analog.ADCChannelSource": {
+"outputs": [],
+"ctors": [
+[
+[
+"sample",
+true
+]
+],
+[
+[
+"defaultValueMicroVolts",
+false
+]
+]
+]
+},
+"Analog.ADCDefaultChannelSource": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Analog.AmbiqApollo4_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Analog.AnalogWire": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Analog.CAES_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Analog.EOSS3_ADC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Analog.IMXRT_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+]
+]
+]
+},
+"Analog.MAX32650_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Analog.MUX36S16_Input": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Analog.MUX36S16_Output": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Analog.NamedDiscreteValues": {
+"outputs": [],
+"ctors": [
+[
+[
+"namedMicroVoltValues",
+true
+]
+],
+[
+[
+"namedVoltValues",
+true
+]
+]
+]
+},
+"Analog.Potentiometer": {
+"outputs": [],
+"ctors": [
+[
+[
+"minMicroVolt",
+true
+],
+[
+"maxMicroVolt",
+true
+]
+],
+[
+[
+"minVolt",
+true
+],
+[
+"maxVolt",
+true
+]
+]
+]
+},
+"Analog.RenesasDA14_GPADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Analog.SAM4S_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"baseFrequency",
+false
+],
+[
+"referenceVoltage",
+false
+]
+]
+]
+},
+"Analog.STM32F0_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+]
+]
+]
+},
+"Analog.STM32F3_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+],
+[
+"dualMode",
+false
+]
+]
+]
+},
+"Analog.STM32G0_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+]
+]
+]
+},
+"Analog.STM32H7_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+]
+]
+]
+},
+"Analog.STM32L5_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+]
+]
+]
+},
+"Analog.STM32WBA_ADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+true
+],
+[
+"externalEventFrequency",
+true
+],
+[
+"dmaChannel",
+false
+],
+[
+"dmaPeripheral",
+false
+]
+]
+]
+},
+"Analog.STM32_ADC": {
+"outputs": [
+"IRQ",
+"DMARequest"
+],
+"ctors": [
+[]
+]
+},
+"Analog.Xilinx_XADC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Bus.ARM_NetworkInterconnect": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Bus.ExternalControlBusPeripheral": {
+"outputs": [],
+"ctors": [
+[
+[
+"size",
+true
+]
+]
+]
+},
+"Bus.GaislerAHBPlugAndPlayInfo": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Bus.GaislerAPBController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Bus.Redirector": {
+"outputs": [],
+"ctors": [
+[
+[
+"redirectedAddress",
+true
+]
+]
+]
+},
+"Bus.Silencer": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Bus.WindowMMUBusController": {
+"outputs": [],
+"ctors": [
+[
+[
+"emulationParent",
+true
+],
+[
+"parentController",
+true
+]
+]
+]
+},
+"Bus.Wrappers.BytePeripheralWrapper": {
+"outputs": [],
+"ctors": [
+[
+[
+"read",
+true
+],
+[
+"write",
+true
+]
+]
+]
+},
+"Bus.Wrappers.DoubleWordPeripheralWrapper": {
+"outputs": [],
+"ctors": [
+[
+[
+"read",
+true
+],
+[
+"write",
+true
+]
+]
+]
+},
+"Bus.Wrappers.QuadWordPeripheralWrapper": {
+"outputs": [],
+"ctors": [
+[
+[
+"read",
+true
+],
+[
+"write",
+true
+]
+]
+]
+},
+"Bus.Wrappers.WordPeripheralWrapper": {
+"outputs": [],
+"ctors": [
+[
+[
+"read",
+true
+],
+[
+"write",
+true
+]
+]
+]
+},
+"CAN.CANExternalControlBus": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"CAN.CANToUART": {
+"outputs": [],
+"ctors": [
+[
+[
+"rxFromCANId",
+true
+],
+[
+"txToCANId",
+true
+]
+]
+]
+},
+"CAN.CAST_CANCTRL": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"timestampClockFrequency",
+false
+]
+]
+]
+},
+"CAN.LPC_CAN": {
+"outputs": [
+"TxIRQ",
+"RxIRQ"
+],
+"ctors": [
+[]
+]
+},
+"CAN.MCAN": {
+"outputs": [
+"Line0",
+"Line1",
+"Calibration"
+],
+"ctors": [
+[
+[
+"messageRAM",
+true
+]
+]
+]
+},
+"CAN.MPFS_CAN": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"CAN.NXP_FlexCAN": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfMessageBuffers",
+false
+],
+[
+"enhancedRxFifoSize",
+false
+],
+[
+"baudRate",
+false
+]
+]
+]
+},
+"CAN.STM32_FDCAN": {
+"outputs": [
+"Int0",
+"Int1"
+],
+"ctors": [
+[
+[
+"series",
+true
+],
+[
+"messageRam",
+true
+]
+]
+]
+},
+"CAN.STMCAN": {
+"outputs": [],
+"ctors": [
+[
+[
+"master",
+false
+]
+]
+]
+},
+"CAN.SocketCANBridge": {
+"outputs": [],
+"ctors": [
+[
+[
+"canInterfaceName",
+false
+],
+[
+"ensureFdFrames",
+false
+],
+[
+"ensureXlFrames",
+false
+],
+[
+"bufferFramesWhenPaused",
+false
+]
+]
+]
+},
+"CAN.UT32_CAN": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"CPU.ARMv7A": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"genericInterruptController",
+false
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.ARMv7AExperimental": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"genericInterruptController",
+false
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.ARMv7R": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"genericInterruptController",
+false
+],
+[
+"endianness",
+false
+],
+[
+"numberOfMPURegions",
+false
+],
+[
+"signalsUnit",
+false
+]
+]
+]
+},
+"CPU.ARMv8A": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"genericInterruptController",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.ARMv8R": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"genericInterruptController",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"endianness",
+false
+],
+[
+"mpuRegionsCount",
+false
+],
+[
+"defaultHVBARValue",
+false
+],
+[
+"defaultVBARValue",
+false
+],
+[
+"mpuHyperRegionsCount",
+false
+]
+]
+]
+},
+"CPU.CV32E40P": {
+"outputs": [],
+"ctors": [
+[
+[
+"timeProvider",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"cpuType",
+false
+]
+]
+]
+},
+"CPU.Cluster": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"CPU.CoralNPU": {
+"outputs": [
+"HaltedIRQ",
+"FaultedIRQ"
+],
+"ctors": [
+[
+[
+"coreName",
+false
+]
+]
+]
+},
+"CPU.CortexM": {
+"outputs": [
+"CpuWaitSignal"
+],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"nvic",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"endianness",
+false
+],
+[
+"fpuInterruptNumber",
+false
+],
+[
+"numberOfMPURegions",
+false
+],
+[
+"enableTrustZone",
+false
+],
+[
+"numberOfSAURegions",
+false
+],
+[
+"numberOfIDAURegions",
+false
+],
+[
+"isCpuWaitSignalSet",
+false
+]
+]
+]
+},
+"CPU.ExternalCPU": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"endianness",
+true
+],
+[
+"bitness",
+false
+]
+]
+]
+},
+"CPU.IbexRiscV32": {
+"outputs": [],
+"ctors": [
+[
+[
+"timeProvider",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"cpuType",
+false
+],
+[
+"allowUnalignedAccesses",
+false
+],
+[
+"nmiVectorAddress",
+false
+],
+[
+"nmiVectorLength",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.MSP430X": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+]
+]
+]
+},
+"CPU.Minerva": {
+"outputs": [],
+"ctors": [
+[
+[
+"hartId",
+false
+],
+[
+"timeProvider",
+false
+]
+]
+]
+},
+"CPU.OpenTitan_BigNumberAcceleratorCore": {
+"outputs": [],
+"ctors": [
+[
+[
+"parent",
+true
+],
+[
+"instructionsMemory",
+true
+],
+[
+"dataMemory",
+true
+]
+]
+]
+},
+"CPU.PicoRV32": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"latchedIrqs",
+false
+],
+[
+"hartId",
+false
+],
+[
+"resetVectorAddress",
+false
+]
+]
+]
+},
+"CPU.PowerPc": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.PowerPc64": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+false
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.Ri5cy": {
+"outputs": [],
+"ctors": [
+[
+[
+"timeProvider",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"cpuType",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.RiscV32": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"timeProvider",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"nmiVectorAddress",
+false
+],
+[
+"nmiVectorLength",
+false
+],
+[
+"allowUnalignedAccesses",
+false
+],
+[
+"pmpNumberOfAddrBits",
+false
+],
+[
+"interruptMode",
+false
+],
+[
+"privilegeLevels",
+false
+],
+[
+"useMachineAtomicState",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.RiscV64": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"timeProvider",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"nmiVectorAddress",
+false
+],
+[
+"nmiVectorLength",
+false
+],
+[
+"allowUnalignedAccesses",
+false
+],
+[
+"pmpNumberOfAddrBits",
+false
+],
+[
+"interruptMode",
+false
+],
+[
+"privilegeLevels",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.SemihostingHandler": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"CPU.Sparc": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"endianness",
+false
+]
+]
+]
+},
+"CPU.VeeR_EL2": {
+"outputs": [],
+"ctors": [
+[
+[
+"timeProvider",
+false
+],
+[
+"timerFrequency",
+false
+],
+[
+"hartId",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"endianness",
+false
+],
+[
+"cpuType",
+false
+],
+[
+"privilegeLevels",
+false
+],
+[
+"allowUnalignedAccesses",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.VexRiscv": {
+"outputs": [],
+"ctors": [
+[
+[
+"hartId",
+false
+],
+[
+"timeProvider",
+false
+],
+[
+"privilegedArchitecture",
+false
+],
+[
+"cpuType",
+false
+],
+[
+"builtInIrqController",
+false
+],
+[
+"pmpEntryCount",
+false
+]
+]
+]
+},
+"CPU.X86": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"lapic",
+true
+]
+]
+]
+},
+"CPU.X86KVM": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"on64BitDetected",
+false
+]
+]
+]
+},
+"CPU.X86_64": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"lapic",
+true
+]
+]
+]
+},
+"CPU.X86_64KVM": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+]
+]
+]
+},
+"CPU.Xtensa": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpuType",
+true
+],
+[
+"cpuId",
+false
+],
+[
+"frequency",
+false
+]
+]
+]
+},
+"CRC.SAM4S_CRCCU": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"CRC.STM32_CRC": {
+"outputs": [],
+"ctors": [
+[
+[
+"series",
+true
+],
+[
+"configurablePoly",
+false
+]
+]
+]
+},
+"Cache.PL310": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Crypto.Adams_Bridge": {
+"outputs": [
+"ErrorInterrupt",
+"NotificationInterrupt"
+],
+"ctors": [
+[
+[
+"keyVault",
+true
+]
+]
+]
+},
+"Crypto.Caliptra_ECC": {
+"outputs": [],
+"ctors": [
+[
+[
+"keyVault",
+true
+]
+]
+]
+},
+"Crypto.Caliptra_HMAC": {
+"outputs": [],
+"ctors": [
+[
+[
+"keyVault",
+true
+]
+]
+]
+},
+"Crypto.Caliptra_KeyVault": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Crypto.Caliptra_SHA512": {
+"outputs": [],
+"ctors": [
+[
+[
+"keyVault",
+true
+]
+]
+]
+},
+"DMA.Arm_Dma250": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfChannels",
+false
+]
+]
+]
+},
+"DMA.Arm_Dma350": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfChannels",
+false
+]
+],
+[
+[
+"numberOfChannels",
+true
+],
+[
+"variant",
+true
+]
+]
+]
+},
+"DMA.Caliptra_AXI_DMA": {
+"outputs": [],
+"ctors": [
+[
+[
+"mailboxSramBase",
+true
+],
+[
+"requestContext",
+false
+]
+],
+[
+[
+"mailboxSramBase",
+true
+],
+[
+"requestContext",
+false
+]
+]
+]
+},
+"DMA.EFR32MG12_LDMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"DMA.EOSS3_SPI_DMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"spi",
+true
+]
+]
+]
+},
+"DMA.EOSS3_SystemDMABridge": {
+"outputs": [],
+"ctors": [
+[
+[
+"systemDma",
+true
+]
+]
+]
+},
+"DMA.IMXRT700_DmaMux": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.MPFS_PDMA": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.NPCX_MDMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"sourceAddress",
+true
+],
+[
+"destinationAddress",
+true
+]
+]
+]
+},
+"DMA.NXP_eDMA": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfChannels",
+true
+]
+]
+]
+},
+"DMA.NXP_eDMA_Channels": {
+"outputs": [],
+"ctors": [
+[
+[
+"dma",
+true
+],
+[
+"count",
+true
+],
+[
+"firstChannel",
+false
+],
+[
+"channelSize",
+false
+],
+[
+"hasMuxingRegisters",
+false
+],
+[
+"xrdc",
+false
+],
+[
+"defaultMasterId",
+false
+]
+]
+]
+},
+"DMA.OmapDma": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"DMA.PL330_DMA": {
+"outputs": [
+"AbortIRQ"
+],
+"ctors": [
+[
+[
+"numberOfSupportedEventsAndInterrupts",
+false
+],
+[
+"numberOfSupportedPeripheralRequestInterfaces",
+false
+],
+[
+"revision",
+false
+]
+]
+]
+},
+"DMA.RenesasDA14_DMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"DMA.RenesasRZG_DMAC": {
+"outputs": [
+"ErrorIRQ"
+],
+"ctors": [
+[]
+]
+},
+"DMA.S32K3XX_DMAMUX": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfSlots",
+false
+],
+[
+"numberOfChannels",
+false
+],
+[
+"numberOfChannelsWithEnable",
+false
+]
+]
+]
+},
+"DMA.STM32DMA": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.STM32DMA2D": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[],
+[]
+]
+},
+"DMA.STM32G0DMA": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfChannels",
+true
+]
+]
+]
+},
+"DMA.STM32LDMA": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.STM32WBA55_GPDMA": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfChannels",
+true
+]
+]
+]
+},
+"DMA.SiLabs_LDMA_0_1": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"context",
+false
+]
+]
+]
+},
+"DMA.SiLabs_LDMA_0_3": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"context",
+false
+],
+[
+"gateOnHostClocks",
+false
+]
+]
+]
+},
+"DMA.SiLabs_LDMA_3_3": {
+"outputs": [
+"Channel0IRQ",
+"Channel1IRQ",
+"Channel2IRQ",
+"Channel3IRQ",
+"Channel4IRQ",
+"Channel5IRQ",
+"Channel6IRQ",
+"Channel7IRQ"
+],
+"ctors": [
+[
+[
+"context",
+false
+],
+[
+"gateOnHostClocks",
+false
+]
+]
+]
+},
+"DMA.TegraDma": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.TegraDmaHost1X": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"DMA.UDMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfChannels",
+false
+]
+]
+]
+},
+"DMA.VybridDma": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"mach",
+true
+]
+]
+]
+},
+"DMA.ZynqMP_DMA": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfChannels",
+false
+]
+]
+]
+},
+"EFM32DeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashSize",
+true
+],
+[
+"sramSize",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"EfmSystemDevice": {
+"outputs": [],
+"ctors": [
+[
+[
+"family",
+true
+],
+[
+"partNo",
+true
+],
+[
+"flash",
+true
+],
+[
+"ram",
+true
+],
+[
+"rev",
+true
+]
+]
+]
+},
+"EtherBoneBridge": {
+"outputs": [],
+"ctors": [
+[
+[
+"port",
+true
+],
+[
+"host",
+false
+]
+]
+]
+},
+"GPIOPort.ARM_AHB_GPIO": {
+"outputs": [
+"CombinedIRQ",
+"DedicatedIRQ0",
+"DedicatedIRQ1",
+"DedicatedIRQ2",
+"DedicatedIRQ3",
+"DedicatedIRQ4",
+"DedicatedIRQ5",
+"DedicatedIRQ6",
+"DedicatedIRQ7"
+],
+"ctors": [
+[
+[
+"alternateFunctionResetValue",
+false
+],
+[
+"hasDedicatedIRQs",
+false
+]
+]
+]
+},
+"GPIOPort.AmbiqApollo4_GPIO": {
+"outputs": [
+"McuN0IrqBank0",
+"McuN0IrqBank1",
+"McuN0IrqBank2",
+"McuN0IrqBank3",
+"McuN1IrqBank0",
+"McuN1IrqBank1",
+"McuN1IrqBank2",
+"McuN1IrqBank3"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.AndesATCGPIO100": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.CC2538_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.DesignWare_APB_GPIO": {
+"outputs": [
+"IRQ",
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7",
+"IRQ8",
+"IRQ9",
+"IRQ10",
+"IRQ11",
+"IRQ12",
+"IRQ13",
+"IRQ14",
+"IRQ15",
+"IRQ16",
+"IRQ17",
+"IRQ18",
+"IRQ19",
+"IRQ20",
+"IRQ21",
+"IRQ22",
+"IRQ23",
+"IRQ24",
+"IRQ25",
+"IRQ26",
+"IRQ27",
+"IRQ28",
+"IRQ29",
+"IRQ30",
+"IRQ31"
+],
+"ctors": [
+[
+[
+"numberOfGPIOS",
+false
+]
+]
+]
+},
+"GPIOPort.EFMGPIOPort": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.EFR32_GPIOPort": {
+"outputs": [
+"EvenIRQ",
+"OddIRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.Emios": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.Gaisler_GPIO": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfConnections",
+true
+],
+[
+"numberOfInterrupts",
+true
+],
+[
+"inputOnlyPins",
+false
+]
+]
+]
+},
+"GPIOPort.IMXRT_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.LPC43xx_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.LiteX_ControlAndStatus": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.LiteX_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"type",
+true
+],
+[
+"enableIrq",
+false
+]
+]
+]
+},
+"GPIOPort.MAX32650_GPIO": {
+"outputs": [
+"IRQ",
+"WakeUpIRQ"
+],
+"ctors": [
+[
+[
+"numberOfPins",
+true
+]
+]
+]
+},
+"GPIOPort.MPFS_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.MiV_CoreGPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.Murax_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.NEORV32_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfPins",
+false
+]
+]
+]
+},
+"GPIOPort.NPCX_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.NRF52840_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.NRF52840_GPIOTasksEvents": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"port0",
+false
+],
+[
+"port1",
+false
+]
+]
+]
+},
+"GPIOPort.NXPGPIOPort": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfPins",
+true
+]
+]
+]
+},
+"GPIOPort.NXP_IMX_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.OpenTitan_GPIO": {
+"outputs": [
+"IRQ",
+"FatalAlert"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.PULP_APB_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.QorIQ_GPIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.RenesasDA14_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.RenesasRA2_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7",
+"IRQ8",
+"IRQ9",
+"IRQ10",
+"IRQ11",
+"IRQ12",
+"IRQ13",
+"IRQ14",
+"IRQ15"
+],
+"ctors": [
+[
+[
+"portNumber",
+true
+],
+[
+"numberOfConnections",
+true
+],
+[
+"pfsMisc",
+true
+]
+]
+]
+},
+"GPIOPort.RenesasRA4_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7",
+"IRQ8",
+"IRQ9",
+"IRQ10",
+"IRQ11",
+"IRQ12",
+"IRQ13",
+"IRQ14",
+"IRQ15"
+],
+"ctors": [
+[
+[
+"portNumber",
+true
+],
+[
+"numberOfConnections",
+true
+],
+[
+"pfsMisc",
+true
+]
+]
+]
+},
+"GPIOPort.RenesasRA6_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7",
+"IRQ8",
+"IRQ9",
+"IRQ10",
+"IRQ11",
+"IRQ12",
+"IRQ13",
+"IRQ14",
+"IRQ15"
+],
+"ctors": [
+[
+[
+"portNumber",
+true
+],
+[
+"numberOfConnections",
+true
+],
+[
+"pfsMisc",
+true
+]
+]
+]
+},
+"GPIOPort.RenesasRA8_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7",
+"IRQ8",
+"IRQ9",
+"IRQ10",
+"IRQ11",
+"IRQ12",
+"IRQ13",
+"IRQ14",
+"IRQ15"
+],
+"ctors": [
+[
+[
+"portNumber",
+true
+],
+[
+"numberOfConnections",
+true
+],
+[
+"pfsMisc",
+true
+]
+]
+]
+},
+"GPIOPort.RenesasRA_GPIOMisc": {
+"outputs": [],
+"ctors": [
+[
+[
+"version",
+false
+]
+]
+]
+},
+"GPIOPort.RenesasRZG_GPIO": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.Renesas_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.S32K3XX_eMIOS": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfChannels",
+false
+],
+[
+"clockFrequency",
+false
+]
+]
+]
+},
+"GPIOPort.SAM4S_PIO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"statusRegisterResetVal",
+false
+]
+]
+]
+},
+"GPIOPort.SAMD21_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.STM32F1AFIO": {
+"outputs": [],
+"ctors": [
+[
+[
+"gpioPorts",
+true
+]
+]
+]
+},
+"GPIOPort.STM32F1GPIOPort": {
+"outputs": [],
+"ctors": [
+[
+[
+"invertedAFPins",
+false
+]
+]
+]
+},
+"GPIOPort.STM32F4GPIOPort": {
+"outputs": [],
+"ctors": [
+[
+[
+"modeResetValue",
+false
+],
+[
+"outputSpeedResetValue",
+false
+],
+[
+"pullUpPullDownResetValue",
+false
+]
+]
+]
+},
+"GPIOPort.STM32_GPIOPort": {
+"outputs": [],
+"ctors": [
+[
+[
+"modeResetValue",
+false
+],
+[
+"outputSpeedResetValue",
+false
+],
+[
+"pullUpPullDownResetValue",
+false
+],
+[
+"numberOfAFs",
+false
+],
+[
+"invertedAFPins",
+false
+]
+]
+]
+},
+"GPIOPort.SiFive_GPIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"GPIOPort.SiLabs_GPIO_1": {
+"outputs": [
+"OddIRQ",
+"EvenIRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.SiLabs_GPIO_3": {
+"outputs": [
+"OddIRQ",
+"EvenIRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.SiLabs_GPIO_8": {
+"outputs": [
+"OddIRQ",
+"EvenIRQ"
+],
+"ctors": [
+[]
+]
+},
+"GPIOPort.XilinxGPIOPS": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"isZynqMP",
+true
+]
+]
+]
+},
+"HiFive_PWM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"I2C.BMA180": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.BMC050": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.BME280": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.BetrustedEcI2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.BetrustedSocI2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.Cadence_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.DesignWare_APB_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"dma",
+false
+],
+[
+"rxFifoSize",
+false
+],
+[
+"txFifoSize",
+false
+],
+[
+"addEncodedParameters",
+false
+],
+[
+"maxSpeedMode",
+false
+],
+[
+"componentVersion",
+false
+]
+]
+]
+},
+"I2C.EFM32GGI2CController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.EFR32_I2CController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.EFR32xG2_I2CController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.LC709205F": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.LM95245": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.LiteX_I2C": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.LiteX_I2C_Zephyr": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.MAX32650_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.MB85RC1MT": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.MB85RC1MTHi": {
+"outputs": [],
+"ctors": [
+[
+[
+"mb85rc1mt",
+true
+]
+]
+]
+},
+"I2C.MB85RC1MTI2CRelay": {
+"outputs": [],
+"ctors": [
+[
+[
+"mb85rc1mt",
+true
+],
+[
+"addr16",
+true
+]
+]
+]
+},
+"I2C.MB85RC1MTLo": {
+"outputs": [],
+"ctors": [
+[
+[
+"mb85rc1mt",
+true
+]
+]
+]
+},
+"I2C.MPFS_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.NPCX_SMBus": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.NRF52840_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.NXP_IMX_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.OpenCoresI2C": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.OpenTitan_I2C": {
+"outputs": [
+"FormatWatermarkIRQ",
+"RxWatermarkIRQ",
+"FormatOverflowIRQ",
+"RxOverflowIRQ",
+"NakIRQ",
+"SclInterfaceIRQ",
+"SdaInterfaceIRQ",
+"StretchTimeoutIRQ",
+"SdaUnstableIRQ",
+"TransactionCompleteIRQ",
+"TxEmptyIRQ",
+"TxNonEmptyIRQ",
+"TxOverflowIRQ",
+"AcqOverflowIRQ",
+"AckAfterStopIRQ",
+"HostTimeoutIRQ",
+"FatalAlert"
+],
+"ctors": [
+[]
+]
+},
+"I2C.PCA9548": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.PULP_uDMA_I2C": {
+"outputs": [
+"TxEvent",
+"RxEvent"
+],
+"ctors": [
+[]
+]
+},
+"I2C.RenesasRA_IIC": {
+"outputs": [
+"ReceiveIRQ",
+"TransmitIRQ",
+"TransmitEndIRQ",
+"ErrorOrEventIRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.RenesasRZG_IIC": {
+"outputs": [
+"ReceiveIRQ",
+"TransmitIRQ",
+"TransmitEndIRQ",
+"NackIRQ",
+"StartIRQ",
+"StopIRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.RockchipI2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.S32K3XX_LowPowerInterIntegratedCircuit": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.SAM4S_TWI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.SAMD21_I2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.SHT21": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.SHT45": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.STM32F1_I2C": {
+"outputs": [
+"EventInterrupt",
+"ErrorInterrupt",
+"RxDMARequest",
+"TxDMARequest"
+],
+"ctors": [
+[]
+]
+},
+"I2C.STM32F7_I2C": {
+"outputs": [
+"EventInterrupt",
+"ErrorInterrupt",
+"DmaReceive"
+],
+"ctors": [
+[]
+]
+},
+"I2C.TAS2572": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.TCA6416": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I2C.TegraDVC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.TegraI2CController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I2C.VybridI2C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I3C.Caliptra_I3C_Target": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"I3C.Chipsalliance_I3C": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"I3C.DesignWare_APB_I3C": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.AIC": {
+"outputs": [
+"IRQ",
+"FIQ"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.AINTC": {
+"outputs": [
+"IRQ",
+"FIQ"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.ARM_GenericInterruptController": {
+"outputs": [],
+"ctors": [
+[
+[
+"supportsTwoSecurityStates",
+false
+],
+[
+"architectureVersion",
+false
+],
+[
+"sharedPeripheralCount",
+false
+]
+]
+]
+},
+"IRQControllers.AndesNCEPLIC100": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfSources",
+true
+],
+[
+"numberOfContexts",
+true
+],
+[
+"prioritiesEnabled",
+false
+]
+]
+]
+},
+"IRQControllers.CoreLevelInterruptor": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"numberOfTargets",
+false
+],
+[
+"divider",
+false
+]
+]
+]
+},
+"IRQControllers.CoreLocalInterruptController": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"numberOfInterrupts",
+false
+],
+[
+"machineLevelBits",
+false
+],
+[
+"supervisorLevelBits",
+false
+],
+[
+"modeBits",
+false
+],
+[
+"interruptInputControlBits",
+false
+],
+[
+"configurationHasNvbits",
+false
+]
+]
+]
+},
+"IRQControllers.EOSS3_IntrCtrl": {
+"outputs": [
+"SoftwareIrq2",
+"SoftwareIrq1",
+"FFE0MessageIrq",
+"FabricIrq",
+"GPIOIrq",
+"SRAMIrq",
+"UARTIrq",
+"TimerIrq",
+"WatchdogIrq",
+"WatchdogResetIrq",
+"BusTimeoutIrq",
+"FPUIrq",
+"PacketFIFOIrq",
+"ReservedI2SIrq",
+"ReservedAudioIrq",
+"SPIMasterIrq",
+"ConfigDMAIrq",
+"PMUTimerIrq",
+"ADCIrq",
+"RTCIrq",
+"ResetIrq",
+"FFE0Irq",
+"WatchdogFFEIrq",
+"ApBootIrq",
+"LDO30Irq",
+"LDO50Irq",
+"ReservedSRAMIrq",
+"LPSDIrq",
+"DMicIrq"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.EXTI": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfOutputLines",
+false
+],
+[
+"firstDirectLine",
+false
+]
+]
+]
+},
+"IRQControllers.GaislerMIC": {
+"outputs": [],
+"ctors": [
+[
+[
+"totalNumberCPUs",
+false
+]
+]
+]
+},
+"IRQControllers.IOAPIC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.ITE_IT_INTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"version",
+false
+]
+]
+]
+},
+"IRQControllers.LAPIC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"id",
+false
+],
+[
+"lapicTimerFrequency",
+false
+]
+]
+]
+},
+"IRQControllers.MPC5567_INTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.MSCM": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.MiV_CoreLevelInterruptor": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"prescaler",
+false
+],
+[
+"numberOfTargets",
+false
+]
+]
+]
+},
+"IRQControllers.NVIC": {
+"outputs": [
+"IRQ",
+"SystemResetRequest",
+"InSleep",
+"InDeepSleep",
+"Lockup"
+],
+"ctors": [
+[
+[
+"systickFrequency",
+false
+],
+[
+"priorityMask",
+false
+],
+[
+"haltSystickOnDeepSleep",
+false
+]
+]
+]
+},
+"IRQControllers.NXP_INTMUX": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.OpenTitan_PlatformLevelInterruptController": {
+"outputs": [
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"numberOfSources",
+false
+],
+[
+"numberOfContexts",
+false
+]
+]
+]
+},
+"IRQControllers.PL190_VIC": {
+"outputs": [
+"IRQ",
+"FIQ"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.PULP_EventController": {
+"outputs": [],
+"ctors": [
+[
+[
+"parent",
+true
+]
+]
+]
+},
+"IRQControllers.PULP_InterruptController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.PlatformLevelInterruptController": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfSources",
+true
+],
+[
+"numberOfContexts",
+true
+],
+[
+"prioritiesEnabled",
+false
+]
+]
+]
+},
+"IRQControllers.RenesasRA_ICU": {
+"outputs": [],
+"ctors": [
+[
+[
+"nvic",
+true
+],
+[
+"eventToInterruptLink",
+false
+],
+[
+"numberOfExternalInterrupts",
+false
+],
+[
+"highestEventNumber",
+false
+],
+[
+"numberOfNVICOutputs",
+false
+]
+]
+]
+},
+"IRQControllers.RenesasRZG_IRQController": {
+"outputs": [
+"IRQ0",
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4",
+"IRQ5",
+"IRQ6",
+"IRQ7"
+],
+"ctors": [
+[]
+]
+},
+"IRQControllers.SIC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.STM32F4_EXTI": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfOutputLines",
+false
+],
+[
+"firstDirectLine",
+false
+]
+]
+]
+},
+"IRQControllers.STM32H7_EXTI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"IRQControllers.STM32WBA_EXTI": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfOutputLines",
+true
+]
+]
+]
+},
+"IRQControllers.VeeR_EL2_PIC": {
+"outputs": [
+"IRQ",
+"MaxPriorityIRQ"
+],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"interruptSourcesCount",
+false
+],
+[
+"notAllGatewaysAreConfigurable",
+false
+],
+[
+"fastInterruptRedirect",
+false
+]
+]
+]
+},
+"Input.AR1021": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Input.AntMouse": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Input.FT5336": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"isRotated",
+false
+],
+[
+"isInvertedX",
+false
+],
+[
+"isInvertedY",
+false
+]
+]
+]
+},
+"Input.FT5x06": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"maxPoints",
+false
+]
+]
+]
+},
+"Input.FusionF0710A": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Input.PL050": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"size",
+false
+]
+]
+]
+},
+"Input.PS2Keyboard": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Input.PS2Mouse": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"LIN.DummyLINPeripheral": {
+"outputs": [],
+"ctors": [
+[
+[
+"protectedId",
+true
+],
+[
+"frameLength",
+false
+]
+]
+]
+},
+"MTD.AMDCFIFlash": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"interleave",
+false
+],
+[
+"manufacturerId",
+false
+],
+[
+"alternateManufacturerId",
+false
+],
+[
+"deviceId",
+false
+]
+]
+]
+},
+"MTD.CC2538FlashController": {
+"outputs": [],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.CFIFlash": {
+"outputs": [],
+"ctors": [
+[
+[
+"fileName",
+true
+],
+[
+"size",
+false
+],
+[
+"bits",
+false
+],
+[
+"nonPersistent",
+false
+]
+]
+]
+},
+"MTD.DummySPIFlash": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"MTD.EFR32xg13FlashController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.FSLNAND": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"MTD.MPFS_eNVM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"memory",
+true
+]
+]
+]
+},
+"MTD.OpenTitan_FlashController": {
+"outputs": [
+"ProgramEmptyIRQ",
+"ProgramLevelIRQ",
+"ReadFullIRQ",
+"ReadLevelIRQ",
+"OperationDoneIRQ",
+"CorrectableErrorIRQ",
+"RecoverableAlert",
+"FatalStandardAlert",
+"FatalAlert",
+"FatalPrimitiveFlashAlert",
+"RecoverablePrimitiveFlashAlert"
+],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.STM32F0_FlashController": {
+"outputs": [],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.STM32F4_FlashController": {
+"outputs": [],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.STM32H7_FlashController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"flash1",
+true
+],
+[
+"flash2",
+true
+]
+]
+]
+},
+"MTD.STM32L0_FlashController": {
+"outputs": [],
+"ctors": [
+[
+[
+"flash",
+true
+],
+[
+"eeprom",
+true
+]
+]
+]
+},
+"MTD.STM32WBA_FlashController": {
+"outputs": [
+"NonSecureInterrupt"
+],
+"ctors": [
+[
+[
+"flash",
+true
+]
+]
+]
+},
+"MTD.SamsungK9NANDFlash": {
+"outputs": [],
+"ctors": [
+[
+[
+"fileName",
+true
+],
+[
+"nonPersistent",
+false
+],
+[
+"partId",
+false
+],
+[
+"manufacturerId",
+false
+],
+[
+"compression",
+false
+]
+]
+]
+},
+"Memory.ArrayMemory": {
+"outputs": [],
+"ctors": [
+[
+[
+"source",
+true
+]
+],
+[
+[
+"size",
+true
+],
+[
+"initialValue",
+false
+]
+]
+]
+},
+"Memory.ArrayMemoryWithReadonlys": {
+"outputs": [],
+"ctors": [
+[
+[
+"size",
+true
+]
+],
+[
+[
+"source",
+true
+]
+]
+]
+},
+"Memory.GenericI2cEeprom": {
+"outputs": [],
+"ctors": [
+[
+[
+"memory",
+true
+],
+[
+"addressBitSize",
+false
+],
+[
+"writable",
+false
+],
+[
+"pageSize",
+false
+]
+],
+[
+[
+"size",
+true
+],
+[
+"addressBitSize",
+false
+],
+[
+"writable",
+false
+],
+[
+"pageSize",
+false
+]
+]
+]
+},
+"Memory.MSP430F261X_DMA": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Memory.MappedMemory": {
+"outputs": [],
+"ctors": [
+[
+[
+"size",
+true
+],
+[
+"segmentSize",
+false
+],
+[
+"sharedMemoryFileRoot",
+false
+]
+],
+[]
+]
+},
+"MemoryControllers.ARM_SMMUv3": {
+"outputs": [
+"NonSecureGlobalErrorIRQ",
+"SecureGlobalErrorIRQ",
+"CommandSyncIRQ",
+"NonSecureEventQueueIRQ",
+"SecureEventQueueIRQ"
+],
+"ctors": [
+[
+[
+"context",
+false
+]
+]
+]
+},
+"MemoryControllers.ARM_SMMUv3BusController": {
+"outputs": [],
+"ctors": [
+[
+[
+"smmu",
+true
+],
+[
+"parentController",
+true
+]
+]
+]
+},
+"MemoryControllers.ARM_SMMUv3ExternalMmu": {
+"outputs": [],
+"ctors": [
+[
+[
+"smmu",
+true
+],
+[
+"cpu",
+true
+]
+]
+]
+},
+"MemoryControllers.AndesLocalMemory": {
+"outputs": [],
+"ctors": [
+[
+[
+"instructionMemory",
+true
+],
+[
+"dataMemory",
+true
+],
+[
+"cpu",
+true
+],
+[
+"instructionAddress",
+false
+],
+[
+"dataAddress",
+false
+],
+[
+"systemMemory",
+false
+],
+[
+"eccEnabled",
+false
+],
+[
+"systemAddress",
+false
+]
+]
+]
+},
+"MemoryControllers.ESAMemoryController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"MemoryControllers.Gaisler_FaultTolerantMemoryController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"MemoryControllers.LPDDR4_DRAMController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"MemoryControllers.OpenTitan_ROMController": {
+"outputs": [
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"rom",
+true
+],
+[
+"nonce",
+true
+],
+[
+"key",
+true
+]
+]
+]
+},
+"MemoryControllers.OpenTitan_SRAMController": {
+"outputs": [
+"FatalError"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.AmbiqApollo4_BootromLogger": {
+"outputs": [],
+"ctors": [
+[
+[
+"bootromBaseAddress",
+true
+]
+]
+]
+},
+"Miscellaneous.AmbiqApollo4_PowerController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.AmbiqApollo4_Security": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.ArmPerformanceMonitoringUnit": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"peripheralId",
+false
+],
+[
+"withProcessorIdMMIORegisters",
+false
+]
+]
+]
+},
+"Miscellaneous.ArmSignalsUnit": {
+"outputs": [],
+"ctors": [
+[
+[
+"unitType",
+true
+],
+[
+"snoopControlUnit",
+false
+]
+]
+]
+},
+"Miscellaneous.ArmSnoopControlUnit": {
+"outputs": [],
+"ctors": [
+[
+[
+"smpMask",
+false
+],
+[
+"signalsUnit",
+false
+]
+]
+]
+},
+"Miscellaneous.ArmSysCtl": {
+"outputs": [],
+"ctors": [
+[],
+[
+[
+"procId",
+true
+]
+]
+]
+},
+"Miscellaneous.BitAccess": {
+"outputs": [],
+"ctors": [
+[
+[
+"address",
+true
+],
+[
+"mode",
+true
+]
+]
+]
+},
+"Miscellaneous.BitBanding": {
+"outputs": [],
+"ctors": [
+[
+[
+"peripheralBase",
+true
+]
+]
+]
+},
+"Miscellaneous.Button": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"invert",
+false
+]
+]
+]
+},
+"Miscellaneous.CC2538_Cryptoprocessor": {
+"outputs": [
+"Interrupt"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.Caliptra_Mailbox": {
+"outputs": [],
+"ctors": [
+[
+[
+"backingMemory",
+true
+]
+]
+]
+},
+"Miscellaneous.CombinedInput": {
+"outputs": [
+"OutputLine"
+],
+"ctors": [
+[
+[
+"numberOfInputs",
+true
+]
+]
+]
+},
+"Miscellaneous.CortexR5SignalsUnit": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.CortexR8SignalsUnit": {
+"outputs": [],
+"ctors": [
+[
+[
+"snoopControlUnit",
+true
+]
+]
+]
+},
+"Miscellaneous.Crypto.AthenaX5200": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.Crypto.STM32H7_CRYPTO": {
+"outputs": [
+"IRQ",
+"OutDMA"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.DWT": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Miscellaneous.EFR32_CMU": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.EOSS3_FlexibleFusionEngine": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.EOSS3_PacketFIFO": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.ESP32S3_EXTMEM": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.ESP32_RTC_CNTL": {
+"outputs": [],
+"ctors": [
+[
+[
+"generation",
+false
+]
+]
+]
+},
+"Miscellaneous.EgisET171_AOSMU": {
+"outputs": [],
+"ctors": [
+[
+[
+"mtimer",
+true
+],
+[
+"pit",
+true
+],
+[
+"wdt",
+true
+]
+]
+]
+},
+"Miscellaneous.EgisET171_Crypto": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.EgisET171_SMU2": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.EmulatorController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.ExternalMmuBase": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"windowsCount",
+true
+],
+[
+"position",
+false
+]
+]
+]
+},
+"Miscellaneous.ExternalWindowMMU": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"numberOfWindows",
+true
+]
+]
+]
+},
+"Miscellaneous.FocalTechFT9001_CPM": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.FocalTechFT9001_Reset": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.FocalTechFT9001_TRNG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.IMXRT700_ClockControl": {
+"outputs": [],
+"ctors": [
+[
+[
+"instanceIndex",
+true
+]
+]
+]
+},
+"Miscellaneous.IMXRT700_MessagingUnit": {
+"outputs": [
+"AInstanceIRQ",
+"BInstanceIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.IMXRT700_SYSCON0": {
+"outputs": [],
+"ctors": [
+[
+[
+"dmaMux",
+false
+]
+]
+]
+},
+"Miscellaneous.IMXRT700_SYSCON1": {
+"outputs": [],
+"ctors": [
+[
+[
+"dmaMux",
+false
+]
+]
+]
+},
+"Miscellaneous.IMX_TRNG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.K6xF_MCG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.K6xF_RNG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.K6xF_SIM": {
+"outputs": [],
+"ctors": [
+[
+[
+"uniqueIdHigh",
+false
+],
+[
+"uniqueIdMidHigh",
+false
+],
+[
+"uniqueIdMidLow",
+false
+],
+[
+"uniqueIdLow",
+false
+]
+]
+]
+},
+"Miscellaneous.LED": {
+"outputs": [],
+"ctors": [
+[
+[
+"invert",
+false
+]
+]
+]
+},
+"Miscellaneous.LPC_Clock0": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.LiteX_MMCM": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.LiteX_MMCM_CSR32": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.LiteX_SoC_Controller": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.LiteX_SoC_Controller_CSR32": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.LogicGate": {
+"outputs": [
+"Output"
+],
+"ctors": [
+[
+[
+"mode",
+true
+],
+[
+"numberOfInputs",
+true
+],
+[
+"invertedOutput",
+false
+]
+],
+[
+[
+"mode",
+true
+],
+[
+"invertedOutput",
+false
+],
+[
+"invertedA",
+false
+],
+[
+"invertedB",
+false
+]
+]
+]
+},
+"Miscellaneous.MAX32650_GCR": {
+"outputs": [],
+"ctors": [
+[
+[
+"nvic",
+true
+]
+]
+]
+},
+"Miscellaneous.MAX32650_PWRSEQ": {
+"outputs": [],
+"ctors": [
+[
+[
+"rtc",
+true
+]
+]
+]
+},
+"Miscellaneous.MAX32650_TPU": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.MPFS_DDRMock": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.MPFS_Sysreg": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.MPFS_SystemServices": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"flashMemory",
+true
+],
+[
+"mailboxMemory",
+true
+]
+]
+]
+},
+"Miscellaneous.MSP430F2XXX_MPY": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NPCX_HFCG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NPCX_LFCG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF52840_ECB": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF52840_EGU": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF52840_PPI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF52840_RNG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF54L_CLOCK": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF_Bellboard": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfEvents",
+false
+]
+]
+]
+},
+"Miscellaneous.NRF_CLOCK": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF_SharedMemory": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF_USBREG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.NRF_VPREventInterface": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfEvents",
+false
+]
+]
+]
+},
+"Miscellaneous.NXP_IMX8MP_SystemResetController": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpus",
+true
+]
+]
+]
+},
+"Miscellaneous.NXP_XRDC": {
+"outputs": [],
+"ctors": [
+[
+[
+"busInitiators",
+true
+],
+[
+"numberOfMemoryRegionDescriptors",
+true
+],
+[
+"numberOfPeripheralsControllers",
+true
+],
+[
+"numberOfDomainIds",
+true
+],
+[
+"masterIdDomains",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_AES": {
+"outputs": [
+"FatalFaultAlert",
+"UpdateErrorAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_AlertHandler": {
+"outputs": [
+"ClassAInterrupt",
+"ClassBInterrupt",
+"ClassCInterrupt",
+"ClassDInterrupt"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_BigNumberAccelerator": {
+"outputs": [
+"DoneIRQ",
+"FatalAlert",
+"RecoverableAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_CSRNG": {
+"outputs": [
+"RequestCompletedIRQ",
+"EntropyeRequestedIRQ",
+"HardwareInstanceIRQ",
+"FatalErrorIRQ",
+"RecoverableAlert",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"entropySource",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_ClockManager": {
+"outputs": [],
+"ctors": [
+[
+[
+"otbn",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_EntropyDistributionNetwork": {
+"outputs": [
+"CommandRequestDone",
+"FatalError",
+"RecoverableAlert",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"cryptoRandomGenerator",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_EntropySource": {
+"outputs": [
+"EsEntropyValidIRQ",
+"EsHealthTestFailedIRQ",
+"EsObserveFifoReadyIRQ",
+"EsFatalErrIRQ",
+"RecoverableAlert",
+"FatalAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_HMAC": {
+"outputs": [
+"IRQ",
+"FatalAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_KMAC": {
+"outputs": [
+"KmacDoneIRQ",
+"FifoEmptyIRQ",
+"KmacErrorIRQ",
+"FatalAlert",
+"RecoverableAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_KeyManager": {
+"outputs": [
+"OperationDoneIRQ",
+"FatalAlert",
+"RecoverableAlert"
+],
+"ctors": [
+[
+[
+"romController",
+true
+],
+[
+"deviceId",
+true
+],
+[
+"lifeCycleDiversificationConstant",
+true
+],
+[
+"creatorKey",
+true
+],
+[
+"ownerKey",
+true
+],
+[
+"rootKey",
+true
+],
+[
+"softOutputSeed",
+true
+],
+[
+"hardOutputSeed",
+true
+],
+[
+"destinationNoneSeed",
+true
+],
+[
+"destinationAesSeed",
+true
+],
+[
+"destinationOtbnSeed",
+true
+],
+[
+"destinationKmacSeed",
+true
+],
+[
+"revisionSeed",
+true
+],
+[
+"creatorIdentitySeed",
+true
+],
+[
+"ownerIntermediateIdentitySeed",
+true
+],
+[
+"ownerIdentitySeed",
+true
+],
+[
+"kmacEnableMasking",
+false
+],
+[
+"randomSeed",
+false
+],
+[
+"kmac",
+false
+],
+[
+"aes",
+false
+],
+[
+"otbn",
+false
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_LifeCycleController": {
+"outputs": [
+"FatalProgAlert",
+"FatalStateAlert",
+"FatalBusAlert"
+],
+"ctors": [
+[
+[
+"resetManager",
+true
+],
+[
+"otpController",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_OneTimeProgrammableMemoryController": {
+"outputs": [
+"FatalMacroAlert",
+"FatalCheckErrorAlert",
+"FatalBusAlert",
+"FatalPrimitiveOtpAlert",
+"RecoverablePrimitiveOtpAlert"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.OpenTitan_PowerManager": {
+"outputs": [
+"IRQ",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"resetManager",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_ResetManager": {
+"outputs": [
+"LifeCycleState",
+"SystemState",
+"Resets",
+"FatalAlert",
+"FatalConsistencyAlert"
+],
+"ctors": [
+[
+[
+"resetPC",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_SystemResetControl": {
+"outputs": [
+"IRQ",
+"FatalFault"
+],
+"ctors": [
+[
+[
+"resetManager",
+true
+]
+]
+]
+},
+"Miscellaneous.OpenTitan_VerilatorSwTestStatus": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.PWMLED": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.Quark_SystemControlSubsystem": {
+"outputs": [],
+"ctors": [
+[
+[
+"gpioPort",
+true
+]
+]
+]
+},
+"Miscellaneous.RenesasDA14_ClockGenerationController": {
+"outputs": [],
+"ctors": [
+[
+[
+"xtal32m",
+true
+],
+[
+"rom",
+true
+],
+[
+"eflashDataText",
+true
+]
+]
+]
+},
+"Miscellaneous.RenesasDA14_GeneralPurposeRegisters": {
+"outputs": [],
+"ctors": [
+[
+[
+"sysWatchdog",
+true
+]
+]
+]
+},
+"Miscellaneous.RenesasDA14_XTAL32MRegisters": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.RenesasRZG_CPG_SYSC": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpu0",
+false
+],
+[
+"cpu1",
+false
+],
+[
+"cpu_m33",
+false
+]
+]
+]
+},
+"Miscellaneous.RenesasRZG_MHU": {
+"outputs": [
+"SoftwareIRQ0",
+"SoftwareIRQ1",
+"SoftwareIRQ2",
+"SoftwareIRQ3"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.ResetPin": {
+"outputs": [],
+"ctors": [
+[
+[
+"invert",
+false
+]
+]
+]
+},
+"Miscellaneous.RiscVExternalPMP": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfPMPEntries",
+false
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_FlexIO": {
+"outputs": [
+"IRQ",
+"Shifter0DMA",
+"Shifter1DMA",
+"Shifter2DMA",
+"Shifter3DMA",
+"Shifter4DMA",
+"Shifter5DMA",
+"Shifter6DMA",
+"Shifter7DMA"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.S32K3XX_FlexIO_SENT": {
+"outputs": [],
+"ctors": [
+[
+[
+"timerId",
+true
+],
+[
+"frequency",
+false
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_FlexIO_UART": {
+"outputs": [],
+"ctors": [
+[
+[
+"rxShifterId",
+false
+],
+[
+"txShifterId",
+false
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_MC_CGM": {
+"outputs": [],
+"ctors": [
+[
+[
+"coreClk",
+true
+],
+[
+"aipsSlowClk",
+true
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_MiscellaneousSystemControlModule": {
+"outputs": [],
+"ctors": [
+[
+[
+"nvics",
+true
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_PLLDIG": {
+"outputs": [],
+"ctors": [
+[
+[
+"clockGenerationModule",
+true
+],
+[
+"fxoscFrequency",
+false
+]
+]
+]
+},
+"Miscellaneous.S32K3XX_SystemIntegrationUnitLite2": {
+"outputs": [
+"IRQ1",
+"IRQ2",
+"IRQ3",
+"IRQ4"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.S32KXX_ModeEntryModule": {
+"outputs": [],
+"ctors": [
+[
+[
+"cores",
+true
+]
+]
+]
+},
+"Miscellaneous.S32K_SCG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SAM4S_DACC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"referenceVoltage",
+false
+]
+]
+]
+},
+"Miscellaneous.SAM4S_EEFC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"flashIdentifier",
+false
+],
+[
+"pageSize",
+false
+],
+[
+"sectorSize",
+false
+],
+[
+"lockRegionSize",
+false
+]
+]
+]
+},
+"Miscellaneous.SAM4S_RSTC": {
+"outputs": [
+"IRQ",
+"NRST"
+],
+"ctors": [
+[
+[
+"ignored",
+false
+]
+]
+]
+},
+"Miscellaneous.SAM_TRNG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SEMA4": {
+"outputs": [
+"CPU0",
+"CPU1"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SEMA42": {
+"outputs": [],
+"ctors": [
+[
+[
+"xrdc",
+true
+]
+]
+]
+},
+"Miscellaneous.STM32F0_RCC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32F4_RCC": {
+"outputs": [
+"Timer9Reset"
+],
+"ctors": [
+[
+[
+"rtcPeripheral",
+true
+]
+]
+]
+},
+"Miscellaneous.STM32H7_HardwareSemaphore": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32H7_RCC": {
+"outputs": [],
+"ctors": [
+[
+[
+"nvic",
+false
+],
+[
+"dwt",
+false
+],
+[
+"hseFrequency",
+false
+],
+[
+"csiFrequency",
+false
+]
+]
+]
+},
+"Miscellaneous.STM32L0_PWR": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32L0_RCC": {
+"outputs": [],
+"ctors": [
+[
+[
+"rtc",
+false
+],
+[
+"lptimer",
+false
+],
+[
+"systick",
+false
+],
+[
+"apbFrequency",
+false
+],
+[
+"lsiFrequency",
+false
+],
+[
+"lseFrequency",
+false
+],
+[
+"hseFrequency",
+false
+]
+]
+]
+},
+"Miscellaneous.STM32L5_RCC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32WBA_PWR": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32WBA_RCC": {
+"outputs": [],
+"ctors": [
+[
+[
+"nvic",
+false
+],
+[
+"lptim1",
+false
+],
+[
+"lptim2",
+false
+],
+[
+"lsiFrequency",
+false
+],
+[
+"lseFrequency",
+false
+],
+[
+"hseFrequency",
+false
+]
+]
+]
+},
+"Miscellaneous.STM32_DMAMUX": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfInputRequestChannels",
+true
+],
+[
+"numberOfOutputRequestChannels",
+true
+],
+[
+"numberOfRequestGeneratorChannels",
+true
+]
+]
+]
+},
+"Miscellaneous.STM32_PWR": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.STM32_RNG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"series",
+true
+]
+]
+]
+},
+"Miscellaneous.STM32_SYSCFG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SevenSegmentsDisplay": {
+"outputs": [],
+"ctors": [
+[
+[
+"digitsCount",
+false
+],
+[
+"invertSegments",
+false
+],
+[
+"invertDigits",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.EFM32xG1xBDeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+],
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.EFM32xGDeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+],
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.EFR32DeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+],
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.EFR32_GPCRC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.EFR32xG12DeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.EFR32xG2_GPCRC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.EZR32DeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+],
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_BUFC_1": {
+"outputs": [
+"IRQ",
+"SequencerIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_BUFC_4": {
+"outputs": [
+"IRQ",
+"SequencerIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_BUFC_5": {
+"outputs": [
+"IRQ",
+"SequencerIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_CMU_1": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxoFrequency",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_CMU_3": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxoFrequency",
+true
+]
+],
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_CMU_7": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxoFrequency",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_CMU_8": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxoFrequency",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_DCDC_2": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_DEVINFO_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_DPLL_0": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_DPLL_1": {
+"outputs": [],
+"ctors": [
+[
+[
+"instance",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_DeviceInformation": {
+"outputs": [],
+"ctors": [
+[
+[
+"deviceFamily",
+true
+],
+[
+"deviceNumber",
+true
+],
+[
+"flashDevice",
+true
+],
+[
+"sramDevice",
+true
+],
+[
+"productRevision",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_EMU_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_EMU_3": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_EMU_9": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_FlashUserData": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFRCO_1": {
+"outputs": [],
+"ctors": [
+[
+[
+"instance",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFRCO_2": {
+"outputs": [],
+"ctors": [
+[
+[
+"instance",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFRCO_3": {
+"outputs": [],
+"ctors": [
+[
+[
+"instance",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFXO_2": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"startupDelayTicks",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFXO_3": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"startupDelayTicks",
+true
+]
+],
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HFXO_5": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"startupDelayTicks",
+true
+]
+],
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_HYDRARAM_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_ITM": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_KSU_1": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFRCO_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFRCO_2": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFRCO_4": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFXO_0": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFXO_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LFXO_2": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_LockbitsData": {
+"outputs": [],
+"ctors": [
+[
+[
+"size",
+true
+],
+[
+"cbkeDataCertificate",
+false
+],
+[
+"cbkeDataCaPublicKey",
+false
+],
+[
+"cbkeDataPrivateKey",
+false
+],
+[
+"cbkeDataFlags",
+false
+],
+[
+"securityConfig",
+false
+],
+[
+"installationCodeFlags",
+false
+],
+[
+"installationCodeValue",
+false
+],
+[
+"installationCodeCrc",
+false
+],
+[
+"secureBootloaderKey",
+false
+],
+[
+"cbke283k1DataCertificate",
+false
+],
+[
+"cbke283k1DataCaPublicKey",
+false
+],
+[
+"cbke283k1DataPrivateKey",
+false
+],
+[
+"ccbke283k1DataFlags",
+false
+],
+[
+"bootloadAesKey",
+false
+],
+[
+"signedBootloaderKeyX",
+false
+],
+[
+"signedBootloaderKeyY",
+false
+],
+[
+"threadJoinKey",
+false
+],
+[
+"threadJoinKeyLength",
+false
+],
+[
+"nvm3CryptoKey",
+false
+],
+[
+"zWavePrivateKey",
+false
+],
+[
+"zWavePublicKey",
+false
+],
+[
+"zWaveQrCode",
+false
+],
+[
+"zWaveInitialized",
+false
+],
+[
+"zWaveQrCodeExtended",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_MSC_3": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"flashSize",
+true
+],
+[
+"flashPageSize",
+true
+],
+[
+"flashBaseAddress",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_PRS_1": {
+"outputs": [],
+"ctors": [
+[
+[
+"prortc",
+true
+],
+[
+"lpw",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_PRS_3": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxo",
+true
+],
+[
+"sysrtc",
+true
+],
+[
+"lpw",
+true
+]
+],
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_PRS_6": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxo",
+true
+],
+[
+"sysrtc",
+true
+],
+[
+"lpw",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_PRS_9": {
+"outputs": [],
+"ctors": [
+[
+[
+"hfxo",
+true
+],
+[
+"sysrtc",
+true
+],
+[
+"lpw",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_RNGCTRL": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_RvCfg_2": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpu",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SEMAILBOX_1": {
+"outputs": [
+"RxIRQ",
+"TxIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SEMAILBOX_2": {
+"outputs": [
+"RxIRQ",
+"TxIRQ"
+],
+"ctors": [
+[
+[
+"flashSize",
+true
+],
+[
+"flashPageSize",
+true
+],
+[
+"flashRegionSize",
+true
+],
+[
+"flashCodeRegionStart",
+true
+],
+[
+"flashCodeRegionEnd",
+true
+],
+[
+"flashDataRegionStart",
+true
+],
+[
+"ksu",
+true
+],
+[
+"peerMailbox",
+false
+]
+],
+[
+[
+"isHostSide",
+false
+],
+[
+"peerMailbox",
+false
+]
+],
+[
+[
+"mode",
+true
+],
+[
+"flashSize",
+true
+],
+[
+"flashPageSize",
+true
+],
+[
+"flashRegionSize",
+true
+],
+[
+"flashCodeRegionStart",
+true
+],
+[
+"flashCodeRegionEnd",
+true
+],
+[
+"flashDataRegionStart",
+true
+],
+[
+"ksu",
+true
+],
+[
+"isHostSide",
+true
+],
+[
+"peerMailbox",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SEMAPHORE_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SEQACC_1": {
+"outputs": [
+"HostIRQ",
+"SequencerIRQ"
+],
+"ctors": [
+[
+[
+"protocolTimer",
+true
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SMU_1": {
+"outputs": [
+"SecureIRQ",
+"SecurePriviledgedIRQ",
+"NonSecurePriviledgedIRQ"
+],
+"ctors": [
+[],
+[
+[
+"cpu0",
+true
+],
+[
+"cpu1",
+false
+],
+[
+"cpu2",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SOCPLL_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SYMCRYPTO_1": {
+"outputs": [
+"IRQ",
+"IRQ2"
+],
+"ctors": [
+[
+[
+"ksu",
+false
+],
+[
+"fetcherTransferWidth",
+false
+],
+[
+"pusherTransferWidth",
+false
+],
+[
+"cpu",
+false
+]
+]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SYSCFG_1": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SYSCFG_10": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SYSCFG_3": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_SYSCFG_9": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.SiLabs.SiLabs_WDOG_1": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"instance",
+false
+]
+]
+]
+},
+"Miscellaneous.VirtIOMMIOConsole": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"virtioConsoleFeatureMultiport",
+false
+]
+]
+]
+},
+"Miscellaneous.VirtIOMMIOEntropy": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.WindowIOMMU": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Miscellaneous.Zynq7000_SystemLevelControlRegisters": {
+"outputs": [],
+"ctors": [
+[
+[
+"cpu0",
+true
+],
+[
+"cpu1",
+false
+]
+]
+]
+},
+"Miscellaneous.ZynqMP_IPI": {
+"outputs": [],
+"ctors": [
+[
+[
+"mailbox",
+true
+]
+]
+]
+},
+"Miscellaneous.ZynqMP_PlatformManagementUnit": {
+"outputs": [],
+"ctors": [
+[
+[
+"apus",
+true
+],
+[
+"rpus",
+true
+],
+[
+"preservedOnAPUResets",
+false
+]
+]
+]
+},
+"Mocks.DummyI2CSlave": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.DummySENTTransmitter": {
+"outputs": [],
+"ctors": [
+[
+[
+"tickPeriodMicroseconds",
+true
+]
+]
+]
+},
+"Mocks.DummySPISlave": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.EchoI2CDevice": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.MockBytePeripheralWithoutTranslations": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.MockDoubleWordPeripheralWithOnlyRegionReadMethod": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.MockDoubleWordPeripheralWithoutTranslations": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.MockQuadWordPeripheralWithoutTranslations": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.MockWordPeripheralWithoutTranslations": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Mocks.SynchronizationPeripheral": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Network.CadenceGEM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"moduleRevision",
+false
+],
+[
+"moduleId",
+false
+]
+]
+]
+},
+"Network.DA16200": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Network.ENC28J60": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Network.EthernetPhysicalLayer": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Network.FastEthernetController": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Network.GaislerEth": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Network.K6xF_Ethernet": {
+"outputs": [
+"TimerIRQ",
+"PtpIRQ",
+"MiscIRQ",
+"RxIRQ",
+"TxIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Network.KS8851": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Network.LiteX_Ethernet": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfWriteSlots",
+false
+],
+[
+"numberOfReadSlots",
+false
+]
+]
+]
+},
+"Network.LiteX_Ethernet_CSR32": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfWriteSlots",
+false
+],
+[
+"numberOfReadSlots",
+false
+]
+]
+]
+},
+"Network.Quectel_BC66": {
+"outputs": [],
+"ctors": [
+[
+[
+"imeiNumber",
+false
+],
+[
+"softwareVersionNumber",
+false
+],
+[
+"serialNumber",
+false
+]
+]
+]
+},
+"Network.Quectel_BC660K": {
+"outputs": [],
+"ctors": [
+[
+[
+"imeiNumber",
+false
+],
+[
+"softwareVersionNumber",
+false
+],
+[
+"serialNumber",
+false
+]
+]
+]
+},
+"Network.Quectel_BG96": {
+"outputs": [],
+"ctors": [
+[
+[
+"imeiNumber",
+false
+],
+[
+"softwareVersionNumber",
+false
+],
+[
+"serialNumber",
+false
+]
+]
+]
+},
+"Network.S32K3XX_EMAC": {
+"outputs": [
+"Channel0TX",
+"Channel0RX",
+"Channel1TX",
+"Channel1RX",
+"IRQ"
+],
+"ctors": [
+[
+[
+"systemClockFrequency",
+true
+],
+[
+"cpuContext",
+false
+]
+]
+]
+},
+"Network.S32K3XX_GMAC": {
+"outputs": [
+"Channel0TX",
+"Channel0RX",
+"Channel1TX",
+"Channel1RX",
+"Channel2TX",
+"Channel2RX",
+"IRQ"
+],
+"ctors": [
+[
+[
+"systemClockFrequency",
+true
+],
+[
+"cpuContext",
+false
+]
+]
+]
+},
+"Network.SMC91X": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Network.SynopsysDWCEthernetQualityOfService": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"systemClockFrequency",
+true
+],
+[
+"cpuContext",
+false
+],
+[
+"dmaBusWidth",
+false
+],
+[
+"ptpClockFrequency",
+false
+],
+[
+"rxQueueSize",
+false
+],
+[
+"txQueueSize",
+false
+],
+[
+"dmaChannelCount",
+false
+],
+[
+"externalMacAddress",
+false
+]
+]
+]
+},
+"Network.SynopsysEthernetMAC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"busWidth",
+false
+],
+[
+"version",
+false
+]
+]
+]
+},
+"PCI.DesignWare_PCIe": {
+"outputs": [],
+"ctors": [
+[
+[
+"iATUInboundRegions",
+false
+],
+[
+"iATUOutboundRegions",
+false
+],
+[
+"iATUAlignmentBits",
+false
+],
+[
+"iATUHighLimitBits",
+false
+],
+[
+"isEndpoint",
+false
+],
+[
+"hasVendorStubs",
+false
+]
+]
+]
+},
+"PCI.MPFS_PCIe": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"PCI.PCIHost_Bridge": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"PCI.PCIeMemory": {
+"outputs": [],
+"ctors": [
+[
+[
+"parent",
+true
+],
+[
+"size",
+true
+]
+]
+]
+},
+"PCI.PCIeRootComplex": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"PCI.PIIX": {
+"outputs": [],
+"ctors": [
+[
+[
+"parent",
+true
+]
+]
+]
+},
+"PCI.VersatilePCI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"PWMTester": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Python.PythonPeripheral": {
+"outputs": [],
+"ctors": [
+[
+[
+"size",
+true
+],
+[
+"initable",
+false
+],
+[
+"script",
+false
+],
+[
+"filename",
+false
+]
+]
+]
+},
+"SCI.RenesasRA6M5_SCI": {
+"outputs": [
+"ReceiveIRQ",
+"TransmitIRQ",
+"TransmitEndIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"enableManchesterMode",
+true
+],
+[
+"enableFIFO",
+true
+],
+[
+"fullModel",
+false
+]
+]
+]
+},
+"SCI.RenesasRZG_SCIFA": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"SD.DeprecatedSDCard": {
+"outputs": [],
+"ctors": [
+[
+[
+"imageFile",
+true
+],
+[
+"cardSize",
+true
+],
+[
+"persistent",
+true
+]
+]
+]
+},
+"SD.LiteSDCard": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SD.LiteSDCard_CSR32": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SD.MPFS_SDController": {
+"outputs": [
+"IRQ",
+"WakeupIRQ"
+],
+"ctors": [
+[]
+]
+},
+"SD.NXP_uSDHC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SD.PULP_uDMA_SDIO": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SD.SDCard": {
+"outputs": [],
+"ctors": [
+[
+[
+"capacity",
+true
+],
+[
+"spiMode",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"emmc",
+false
+]
+],
+[
+[
+"imageFile",
+true
+],
+[
+"capacity",
+true
+],
+[
+"persistent",
+false
+],
+[
+"spiMode",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"compression",
+false
+],
+[
+"emmc",
+false
+],
+[
+"bootPartition0Image",
+false
+],
+[
+"bootPartition1Image",
+false
+],
+[
+"bootImageSize",
+false
+]
+],
+[
+[
+"dataBackend",
+true
+],
+[
+"capacity",
+true
+],
+[
+"spiMode",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"emmc",
+false
+],
+[
+"persistent",
+false
+],
+[
+"bootPartition0Image",
+false
+],
+[
+"bootPartition1Image",
+false
+],
+[
+"bootImageSize",
+false
+]
+]
+]
+},
+"SD.SDHCI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SD.STM32FSDMMC": {
+"outputs": [
+"DMAReceive",
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SD.STM32HSDMMC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SD.SunxiMMC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.AmbiqApollo4_IOMaster": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.AndesATCSPI200": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.CC2538_SSI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.Cadence_SPI": {
+"outputs": [
+"IRQ",
+"TxFifoFullIRQ",
+"TxFifoFillLevelThresholdIRQ",
+"RxFifoFullIRQ",
+"RxFifoFillLevelThresholdIRQ"
+],
+"ctors": [
+[
+[
+"txFifoCapacity",
+false
+],
+[
+"rxFifoCapacity",
+false
+]
+]
+]
+},
+"SPI.Cadence_xSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.Cypress_S25H": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"memoryFamily",
+false
+]
+]
+]
+},
+"SPI.DesignWare_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"transmitDepth",
+true
+],
+[
+"receiveDepth",
+true
+],
+[
+"idCode",
+false
+],
+[
+"componentVersion",
+false
+],
+[
+"maxTransferSize",
+false
+],
+[
+"levelTrigger",
+false
+],
+[
+"numberOfTargets",
+false
+]
+]
+]
+},
+"SPI.ESP32_SPIController": {
+"outputs": [],
+"ctors": [
+[
+[
+"generation",
+false
+]
+]
+]
+},
+"SPI.ExternalControlSPIPeripheral": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.GenericSpiFlash": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"manufacturerId",
+true
+],
+[
+"memoryType",
+true
+],
+[
+"capacityCode",
+false
+],
+[
+"writeStatusCanSetWriteEnable",
+false
+],
+[
+"extendedDeviceId",
+false
+],
+[
+"deviceConfiguration",
+false
+],
+[
+"remainingIdBytes",
+false
+],
+[
+"sectorSizeKB",
+false
+],
+[
+"useStatusRegisterStubs",
+false
+]
+]
+]
+},
+"SPI.GigaDevice_GD25LQ": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+]
+]
+]
+},
+"SPI.HiFive_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"isFlashEnabled",
+false
+],
+[
+"numberOfSupportedSlaves",
+false
+]
+]
+]
+},
+"SPI.IMXRT_FlexSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.IMXRT_LPSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"fifoSize",
+false
+]
+]
+]
+},
+"SPI.ISSI_IS25WP": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"blockSize",
+false
+]
+]
+]
+},
+"SPI.LiteX_SPI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.LiteX_SPI_Flash": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.MAX32650_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfSlaves",
+true
+],
+[
+"hushTxFifoLevelWarnings",
+false
+]
+]
+]
+},
+"SPI.MAX3421E": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.MPFS_QSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"size",
+true
+]
+]
+]
+},
+"SPI.MPFS_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.MXIC_MX66UM1G45G": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+]
+]
+]
+},
+"SPI.Macronix_MX25R": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+]
+]
+]
+},
+"SPI.Micron_MT25Q": {
+"outputs": [],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+],
+[
+"extendedDeviceId",
+false
+]
+]
+]
+},
+"SPI.NANDFlash": {
+"outputs": [],
+"ctors": [
+[
+[
+"dataMemory",
+true
+],
+[
+"spareMemory",
+true
+],
+[
+"pageSize",
+false
+],
+[
+"spareSize",
+false
+],
+[
+"pagesPerBlock",
+false
+],
+[
+"blocksPerLun",
+false
+],
+[
+"lunsPerChip",
+false
+]
+]
+]
+},
+"SPI.NPCX_FIU": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.NPCX_Flash": {
+"outputs": [
+"WriteProtect"
+],
+"ctors": [
+[
+[
+"memory",
+true
+]
+]
+]
+},
+"SPI.NPCX_SPIP": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.NRF52840_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"easyDMA",
+false
+]
+]
+]
+},
+"SPI.NXP_ECSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"externalChipSelect",
+false
+]
+]
+]
+},
+"SPI.OpenTitan_SpiDevice": {
+"outputs": [
+"FatalAlert",
+"TPMHeaderNotEmpty",
+"ReadBufferWatermark",
+"UploadPayloadOverflow",
+"UploadPayloadNotEmpty",
+"ReadBufferFlip",
+"GenericTxUnderflow",
+"GenericRxOverflow",
+"GenericRxError",
+"GenericTxWatermark",
+"GenericRxWatermark",
+"GenericRxFull",
+"UploadCmdFifoNotEmpty"
+],
+"ctors": [
+[]
+]
+},
+"SPI.OpenTitan_SpiHost": {
+"outputs": [
+"Error",
+"SpiEvent",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"numberOfCSLines",
+true
+]
+]
+]
+},
+"SPI.PULP_uDMA_SPI": {
+"outputs": [
+"RxIRQ",
+"TxIRQ",
+"CmdIRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.PicoRV_SPI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.Puya_P25Q": {
+"outputs": [
+"WriteProtect"
+],
+"ctors": [
+[
+[
+"underlyingMemory",
+true
+]
+]
+]
+},
+"SPI.RenesasDA_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"fifoDepth",
+false
+]
+]
+]
+},
+"SPI.RenesasRZG_SPI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.SAM_SPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.SPILoopback": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.SPIMultiplexer": {
+"outputs": [],
+"ctors": [
+[
+[
+"suppressExplicitFinishTransmission",
+false
+]
+]
+]
+},
+"SPI.STM32H7_QuadSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.STM32H7_SPI": {
+"outputs": [
+"IRQ",
+"DMARecieve"
+],
+"ctors": [
+[]
+]
+},
+"SPI.STM32SPI": {
+"outputs": [
+"IRQ",
+"DMAReceive",
+"DMASend"
+],
+"ctors": [
+[
+[
+"series",
+true
+],
+[
+"bufferCapacity",
+false
+]
+]
+]
+},
+"SPI.STM32WBA_SPI": {
+"outputs": [
+"IRQ",
+"DMARecieve"
+],
+"ctors": [
+[]
+]
+},
+"SPI.STP08ShiftRegister": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.SynopsysSSI": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.UARTToSpiConverter": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"SPI.XilinxQSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"SPI.ZynqMP_GQSPI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"STM32L_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.ADXL345": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.ADXL372": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.AK09916": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.AK09918": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.AS6221": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.ArduCAMMini2MPPlus": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.BMP180": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.DummySensor": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.GenericSPISensor": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.HS3001": {
+"outputs": [],
+"ctors": [
+[
+[
+"sensorIdHigh",
+false
+],
+[
+"sensorIdLow",
+false
+]
+]
+]
+},
+"Sensors.HiMaxHM01B0": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.ICM20948": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.ICP_101xx": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.IIS2MDC": {
+"outputs": [
+"InterruptAndDataReady"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.INA228": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.LIS2DS12": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.LIS2DW12": {
+"outputs": [
+"Interrupt2",
+"Interrupt1"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.LPS25HB": {
+"outputs": [],
+"ctors": [
+[
+[
+"_",
+true
+]
+]
+]
+},
+"Sensors.LSM303DLHC_Accelerometer": {
+"outputs": [
+"IRQ0",
+"IRQ1"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.LSM303DLHC_Gyroscope": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.LSM6DSO_IMU": {
+"outputs": [
+"Interrupt1"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.LSM9DS1_IMU": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.LSM9DS1_Magnetic": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.MAX30208": {
+"outputs": [
+"GPIO0",
+"GPIO1"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.MAX6682MUA": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.MAX77818": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.MAX86171": {
+"outputs": [
+"Interrupt1",
+"Interrupt2"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.MC3635": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.OB1203": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.OV2640": {
+"outputs": [],
+"ctors": [
+[
+[
+"parent",
+true
+]
+]
+]
+},
+"Sensors.PAC1934": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.PULP_uDMA_Camera": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.SI70xx": {
+"outputs": [],
+"ctors": [
+[
+[
+"model",
+true
+]
+]
+]
+},
+"Sensors.SI7210": {
+"outputs": [],
+"ctors": [
+[
+[
+"offset",
+false
+],
+[
+"gain",
+false
+]
+]
+]
+},
+"Sensors.TI_LM74": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.TMP103": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.TMP108": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sensors.VEML7700": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sensors.ZMOD4xxx": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"model",
+true
+]
+]
+]
+},
+"SimpleDMA": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Sound.EOSS3_Voice": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sound.IMXRT700_MICFIL": {
+"outputs": [
+"IRQ",
+"HWVAD",
+"DmaRequest"
+],
+"ctors": [
+[
+[
+"clockRootFrequencyHz",
+false
+]
+]
+]
+},
+"Sound.IMXRT700_SAI": {
+"outputs": [
+"IRQ",
+"DmaReceiveRequest",
+"DmaTransmitRequest"
+],
+"ctors": [
+[
+[
+"clockRootFrequencyHz",
+false
+]
+]
+]
+},
+"Sound.LiteX_I2S_Master": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"format",
+true
+],
+[
+"sampleWidthBits",
+true
+],
+[
+"samplingRateHz",
+true
+],
+[
+"numberOfChannels",
+true
+]
+]
+]
+},
+"Sound.LiteX_I2S_Slave": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"format",
+true
+],
+[
+"sampleWidthBits",
+true
+],
+[
+"samplingRateHz",
+true
+],
+[
+"numberOfChannels",
+true
+]
+]
+]
+},
+"Sound.NRF52840_I2S": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sound.NRF52840_PDM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Sound.PULP_I2S": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Storage.UFSDevice": {
+"outputs": [],
+"ctors": [
+[
+[
+"logicalUnits",
+true
+],
+[
+"logicalBlockSize",
+true
+],
+[
+"blockCount",
+true
+],
+[
+"manufacturerName",
+false
+],
+[
+"productName",
+false
+],
+[
+"serialNumber",
+false
+],
+[
+"oemID",
+false
+],
+[
+"productRevisionLevel",
+false
+],
+[
+"logicalUnitBlockCounts",
+false
+]
+]
+]
+},
+"Storage.UFSHostController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"transferRequestSlots",
+false
+],
+[
+"readyToTransferRequests",
+false
+],
+[
+"taskManagementRequestSlots",
+false
+]
+]
+]
+},
+"Storage.VirtIOBlockDevice": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"diskId",
+false
+]
+]
+]
+},
+"Storage.VirtIOFSDevice": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.ABRTCMC": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Timers.ARM_GenericTimer": {
+"outputs": [
+"EL1PhysicalTimerIRQ",
+"EL1VirtualTimerIRQ",
+"EL3PhysicalTimerIRQ",
+"NonSecureEL2PhysicalTimerIRQ",
+"NonSecureEL2VirtualTimerIRQ",
+"PL1PhysicalTimerIRQ",
+"PL2PhysicalTimerIRQ",
+"VirtualTimerIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"defaultCounterFrequencyRegister",
+false
+]
+]
+]
+},
+"Timers.ARM_GlobalTimer": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"irqController",
+true
+]
+]
+]
+},
+"Timers.ARM_PrivateTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.ARM_SP804_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.AmbiqApollo4_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.AmbiqApollo4_SystemTimer": {
+"outputs": [
+"IRQA",
+"IRQB",
+"IRQC",
+"IRQD",
+"IRQE",
+"IRQF",
+"IRQG",
+"IRQH",
+"IRQI"
+],
+"ctors": [
+[]
+]
+},
+"Timers.AmbiqApollo4_Timer": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Timers.AmbiqApollo4_Watchdog": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Timers.AndesATCPIT100": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+],
+[
+"numberOfChannels",
+false
+]
+]
+]
+},
+"Timers.AndesATCRTC100": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.AndesATCWDT200_Watchdog": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"Timers.ArmCorstone_SystemCounter": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"counterScalingEnabled",
+false
+],
+[
+"clockSwitchingEnabled",
+false
+],
+[
+"overrideCounterEnabled",
+false
+]
+]
+]
+},
+"Timers.ArmCorstone_SystemTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"counter",
+true
+],
+[
+"autoIncrementFeatureEnabled",
+false
+]
+]
+]
+},
+"Timers.ArmCorstone_SystemWatchdog": {
+"outputs": [
+"IRQ",
+"ResetRequest"
+],
+"ctors": [
+[
+[
+"counter",
+true
+]
+]
+]
+},
+"Timers.Arm_CMSDK_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"partNumber",
+false
+],
+[
+"jedecId",
+false
+],
+[
+"loadOnReloadWrite",
+false
+]
+]
+]
+},
+"Timers.Arm_CMSDK_Watchdog": {
+"outputs": [
+"IRQ",
+"ResetRequest"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"partNumber",
+false
+],
+[
+"jedecId",
+false
+],
+[
+"revision",
+false
+]
+]
+]
+},
+"Timers.Atmel91SystemTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.CC2538SleepTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.CC2538Watchdog": {
+"outputs": [],
+"ctors": [
+[
+[
+"periodInMs",
+true
+]
+]
+]
+},
+"Timers.Cadence_TTC": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.Cadence_WDT": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.ComparingTimer": {
+"outputs": [],
+"ctors": [
+[
+[
+"clockSource",
+true
+],
+[
+"frequency",
+true
+],
+[
+"owner",
+true
+],
+[
+"localName",
+true
+],
+[
+"limit",
+false
+],
+[
+"direction",
+false
+],
+[
+"enabled",
+false
+],
+[
+"workMode",
+false
+],
+[
+"eventEnabled",
+false
+],
+[
+"compare",
+false
+],
+[
+"divider",
+false
+],
+[
+"step",
+false
+]
+],
+[
+[
+"clockSource",
+true
+],
+[
+"frequency",
+true
+],
+[
+"limit",
+false
+],
+[
+"direction",
+false
+],
+[
+"enabled",
+false
+],
+[
+"workMode",
+false
+],
+[
+"eventEnabled",
+false
+],
+[
+"compare",
+false
+],
+[
+"divider",
+false
+],
+[
+"step",
+false
+]
+]
+]
+},
+"Timers.EFR32_RTCC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.EFR32_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"width",
+true
+]
+]
+]
+},
+"Timers.EFR32xG24_SYSRTC": {
+"outputs": [
+"AppIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.EFR32xG2_BURTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.EFR32xG2_RTCC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.EOSS3_SimplePeriodicTimer": {
+"outputs": [
+"FFEKickOff"
+],
+"ctors": [
+[]
+]
+},
+"Timers.ESP32_TIMG": {
+"outputs": [],
+"ctors": [
+[
+[
+"generation",
+false
+],
+[
+"xtalFrequency",
+false
+]
+]
+]
+},
+"Timers.Efm32Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.Gaisler_GPTimer": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfTimers",
+false
+],
+[
+"scalerWidth",
+false
+],
+[
+"frequency",
+false
+],
+[
+"supportsTimeLatch",
+false
+],
+[
+"separateInterrupts",
+false
+]
+]
+]
+},
+"Timers.HPET": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.IMXRT700_OSC32KNP": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Timers.IMXRT_PWM": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.IMX_GPTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.ITE_IT_ETWD": {
+"outputs": [
+"WdogReset"
+],
+"ctors": [
+[
+[
+"version2",
+false
+]
+]
+]
+},
+"Timers.LPC_CTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.LimitTimer": {
+"outputs": [],
+"ctors": [
+[
+[
+"clockSource",
+true
+],
+[
+"frequency",
+true
+],
+[
+"owner",
+true
+],
+[
+"localName",
+true
+],
+[
+"limit",
+false
+],
+[
+"direction",
+false
+],
+[
+"enabled",
+false
+],
+[
+"workMode",
+false
+],
+[
+"eventEnabled",
+false
+],
+[
+"autoUpdate",
+false
+],
+[
+"divider",
+false
+]
+],
+[
+[
+"clockSource",
+true
+],
+[
+"frequency",
+true
+],
+[
+"limit",
+false
+],
+[
+"direction",
+false
+],
+[
+"enabled",
+false
+],
+[
+"workMode",
+false
+],
+[
+"eventEnabled",
+false
+],
+[
+"autoUpdate",
+false
+],
+[
+"divider",
+false
+]
+]
+]
+},
+"Timers.LiteX_CPUTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.LiteX_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.LiteX_Timer64": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.LiteX_Timer_CSR32": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.MAX32650_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"subSecondsMSBOverwrite",
+false
+],
+[
+"baseDateTime",
+false
+],
+[
+"secondsTickOnOneSubSecond",
+false
+]
+]
+]
+},
+"Timers.MAX32650_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"gcr",
+true
+]
+]
+]
+},
+"Timers.MAX32650_WDT": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"gcr",
+true
+]
+]
+]
+},
+"Timers.MPFS_RTC": {
+"outputs": [
+"MatchIRQ",
+"WakeupIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.MPFS_Timer": {
+"outputs": [
+"Timer1IRQ",
+"Timer2IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.MPFS_Watchdog": {
+"outputs": [
+"Trigger",
+"RefreshEnable"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.MSP430F2XXX_Watchdog": {
+"outputs": [
+"IntervalIRQ"
+],
+"ctors": [
+[
+[
+"baseFrequency",
+true
+]
+]
+]
+},
+"Timers.MSP430_Timer": {
+"outputs": [
+"IRQ0",
+"IRQ_IV"
+],
+"ctors": [
+[
+[
+"cpu",
+true
+],
+[
+"acknowledgeInterrupt",
+true
+],
+[
+"baseFrequency",
+false
+],
+[
+"captureCompareCount",
+false
+]
+]
+]
+},
+"Timers.Marvell_Armada_Timer": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.MiV_CoreTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"Timers.Murax_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.NPCX_ITIM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"lfclkFrequency",
+false
+],
+[
+"apb2Frequency",
+false
+],
+[
+"is64Bit",
+false
+]
+]
+]
+},
+"Timers.NPCX_MTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.NPCX_TWD": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.NRF52840_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfEvents",
+true
+]
+]
+]
+},
+"Timers.NRF52840_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfEvents",
+true
+]
+]
+]
+},
+"Timers.NRF52840_Watchdog": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.NRF54H20_GRTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"numberOfEvents",
+false
+]
+]
+]
+},
+"Timers.NXP_IMX_Watchdog": {
+"outputs": [
+"IRQ",
+"WDOG_RESET_B"
+],
+"ctors": [
+[]
+]
+},
+"Timers.NXP_OsTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.OMAP_GPTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.OMAP_Timer": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.OpenTitan_AonTimer": {
+"outputs": [
+"WakeupTimerExpired",
+"WatchdogTimerBark",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"powerManager",
+true
+],
+[
+"resetManager",
+true
+],
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.OpenTitan_Timer": {
+"outputs": [
+"IRQ",
+"FatalAlert"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"Timers.PL031": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.PULP_Timer": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.PeriodicInterruptTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.PulseGenerator": {
+"outputs": [
+"Output"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"onTicks",
+true
+],
+[
+"offTicks",
+true
+],
+[
+"startState",
+false
+]
+]
+]
+},
+"Timers.RV8803_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.RenesasDA14_GPT": {
+"outputs": [
+"IRQ",
+"CaptureIRQ"
+],
+"ctors": [
+[
+[
+"lowPowerFrequency",
+false
+],
+[
+"extendedTimer",
+false
+]
+]
+]
+},
+"Timers.RenesasDA_Watchdog": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"nvic",
+true
+]
+]
+]
+},
+"Timers.RenesasRA_AGT": {
+"outputs": [
+"IRQ",
+"CompareMatchA",
+"CompareMatchB"
+],
+"ctors": [
+[
+[
+"lowSpeedOnChipOscillatorFrequency",
+true
+],
+[
+"subClockOscillatorFrequency",
+true
+],
+[
+"peripheralClockBFrequency",
+true
+]
+]
+]
+},
+"Timers.RenesasRA_GPT": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOf32BitChannels",
+true
+],
+[
+"numberOf16BitChannels",
+true
+],
+[
+"commonRegistersOffset",
+true
+],
+[
+"peripheralClockDFrequency",
+true
+]
+]
+]
+},
+"Timers.RenesasRZG_GPT": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOf32BitChannels",
+true
+],
+[
+"peripheralClockDFrequency",
+true
+]
+]
+]
+},
+"Timers.RenesasRZG_GTM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.RenesasRZG_SYC": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.RenesasRZG_Watchdog": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"Timers.RiscVMachineTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.S32K3XX_PeriodicInterruptTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"hasRealTimeInterrupt",
+false
+],
+[
+"hasLifetimeTimer",
+false
+]
+]
+]
+},
+"Timers.S32K3XX_RealTimeClock": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"externalFastCrystalOscillatorFrequency",
+false
+],
+[
+"externalSlowCrystalOscillatorFrequency",
+false
+]
+]
+]
+},
+"Timers.S32K3XX_SoftwareWatchdogTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.S32K3XX_SystemTimerModule": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"Timers.S32K_LPIT": {
+"outputs": [
+"IRQ",
+"TimerOutput0",
+"TimerOutput1",
+"TimerOutput2",
+"TimerOutput3"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.S32K_LPTMR": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.SAM4S_WDT": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"resetController",
+true
+],
+[
+"slowClockFrequency",
+false
+]
+]
+]
+},
+"Timers.SAMD21_RTC": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.SAMD21_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"baseFrequency",
+true
+]
+]
+]
+},
+"Timers.SAM_TC": {
+"outputs": [],
+"ctors": [
+[
+[
+"masterClockFrequency",
+false
+]
+]
+]
+},
+"Timers.STM32F4_RTC": {
+"outputs": [
+"AlarmIRQ",
+"WakeupIRQ"
+],
+"ctors": [
+[
+[
+"wakeupTimerFrequency",
+false
+]
+]
+]
+},
+"Timers.STM32H7_SystemWindowWatchdog": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"apbFrequency",
+true
+]
+]
+]
+},
+"Timers.STM32L0_LpTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.STM32_IndependentWatchdog": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"windowOption",
+false
+],
+[
+"defaultPrescaler",
+false
+]
+]
+]
+},
+"Timers.STM32_Timer": {
+"outputs": [
+"IRQ",
+"BreakInterrupt",
+"UpdateInterrupt",
+"TriggerInterrupt",
+"CommutationInterrupt",
+"CaptureCompareInterrupt"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"initialLimit",
+true
+]
+]
+]
+},
+"Timers.SiLabs_RTCC_1": {
+"outputs": [
+"IRQ",
+"SeqIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.SiLabs_SYSRTC_1": {
+"outputs": [
+"IRQ",
+"AlternateIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.SiLabs_SYSRTC_2": {
+"outputs": [
+"MsIRQ",
+"AppIRQ",
+"AppAlternateIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.SiLabs_TIMER_0": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.SiLabs_TIMER_1": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"width",
+true
+]
+],
+[]
+]
+},
+"Timers.SiLabs_TIMER_2": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"gateOnHostClocks",
+false
+]
+]
+]
+},
+"Timers.SimpleTicker": {
+"outputs": [],
+"ctors": [
+[
+[
+"periodInMs",
+true
+]
+]
+]
+},
+"Timers.SunxiHighSpeedTimer": {
+"outputs": [],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"Timers.SunxiTimer": {
+"outputs": [
+"Timer0Irq",
+"Timer1Irq"
+],
+"ctors": [
+[]
+]
+},
+"Timers.TegraTimer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Timers.TegraUsecTimer": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Timers.TexasInstrumentsTimer": {
+"outputs": [
+"IRQ12",
+"IRQ34"
+],
+"ctors": [
+[]
+]
+},
+"Timers.ZynqMP_RTC": {
+"outputs": [
+"SecondIRQ",
+"AlarmIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"UART.AescUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.AlteraJTAG_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"fifoDepth",
+false
+]
+]
+]
+},
+"UART.AppUart": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.Atmel91DebugUnit": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.AxiUartLite": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.BCM2711_AUX_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.CMSDK_APB_UART": {
+"outputs": [
+"TxInterrupt",
+"RxInterrupt"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"UART.Cadence_UART": {
+"outputs": [
+"IRQ",
+"RxFifoFullIRQ",
+"RxFifoFillLevelTriggerIRQ",
+"RxFifoEmptyIRQ",
+"TxFifoEmptyIRQ",
+"TxFifoFullIRQ",
+"TxFifoFillLevelTriggerIRQ",
+"TxFifoNearlyFullIRQ",
+"TxFifoOverflowIRQ"
+],
+"ctors": [
+[
+[
+"clearInterruptStatusOnRead",
+false
+],
+[
+"clockFrequency",
+false
+],
+[
+"fifoCapacity",
+false
+]
+]
+]
+},
+"UART.Caliptra_MCU_SemihostUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.EFM32_UART": {
+"outputs": [
+"TransmitIRQ",
+"ReceiveIRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.EFR32_USART": {
+"outputs": [
+"TransmitIRQ",
+"ReceiveIRQ",
+"RxDataAvailableRequest",
+"RxDataAvailableSingleRequest",
+"TxBufferLowRequest",
+"TxBufferLowSingleRequest",
+"TxEmptyRequest",
+"RxDataAvailableRightRequest",
+"RxDataAvailableRightSingleRequest",
+"TxBufferLowRightRequest",
+"TxBufferLowRightSingleRequest"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+false
+]
+]
+]
+},
+"UART.EFR32xG22_USART": {
+"outputs": [
+"TransmitIRQ",
+"ReceiveIRQ",
+"RxDataAvailableRequest",
+"RxDataAvailableSingleRequest",
+"TxBufferLowRequest",
+"TxBufferLowSingleRequest",
+"TxEmptyRequest",
+"RxDataAvailableRightRequest",
+"RxDataAvailableRightSingleRequest",
+"TxBufferLowRightRequest",
+"TxBufferLowRightSingleRequest"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+false
+]
+]
+]
+},
+"UART.ESP32_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.ESP32_USBSerialJTAG": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.FT9001_USART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.GD32_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"extendedMode",
+false
+]
+]
+]
+},
+"UART.GaislerAPBUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"fifoDepth",
+false
+],
+[
+"frequency",
+false
+]
+]
+]
+},
+"UART.ImxUart": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.Infineon_SCBUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.K6xF_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.KB1200_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.LEUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.LINFlexD_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.LPC_USART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+false
+]
+]
+]
+},
+"UART.LiteX_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"txFifoCapacity",
+false
+],
+[
+"flushDelayNs",
+false
+],
+[
+"timeoutNs",
+false
+]
+]
+]
+},
+"UART.LiteX_UART64": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"txFifoCapacity",
+false
+],
+[
+"flushDelayNs",
+false
+],
+[
+"timeoutNs",
+false
+]
+]
+]
+},
+"UART.LowPower_Timer": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"UART.MAX32650_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"gcr",
+true
+]
+]
+]
+},
+"UART.MAX32655_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.MPC5567_UART": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.MSP430_USCIA": {
+"outputs": [
+"RxInterrupt",
+"TxInterrupt"
+],
+"ctors": [
+[]
+]
+},
+"UART.MSP430_eUSCI": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.MesonUart": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.MiV_CoreUART": {
+"outputs": [],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"UART.Murax_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.MxcUart": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.NEORV32_UART": {
+"outputs": [
+"TxInterrupt",
+"RxInterrupt"
+],
+"ctors": [
+[]
+]
+},
+"UART.NPCX_UART": {
+"outputs": [
+"IRQ",
+"DMAReceive"
+],
+"ctors": [
+[]
+]
+},
+"UART.NRF52840_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"easyDMA",
+false
+]
+]
+]
+},
+"UART.NRF54H20_UARTE": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.NS16550": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"wideRegisters",
+false
+]
+]
+]
+},
+"UART.NXP_FLEXCOMM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"uartFifoSize",
+false
+],
+[
+"uartPresent",
+false
+],
+[
+"i2cPresent",
+false
+],
+[
+"spiPresent",
+false
+]
+]
+]
+},
+"UART.NXP_LPUART": {
+"outputs": [
+"IRQ",
+"SeparateRxIRQ",
+"ReceiveDMA",
+"TransmitDMA"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+],
+[
+"hasGlobalRegisters",
+false
+],
+[
+"hasFifoRegisters",
+false
+],
+[
+"fifoSize",
+false
+],
+[
+"separateIRQs",
+false
+]
+]
+]
+},
+"UART.OpenTitan_UART": {
+"outputs": [
+"TxWatermarkIRQ",
+"RxWatermarkIRQ",
+"TxEmptyIRQ",
+"RxOverflowIRQ",
+"RxFrameErrorIRQ",
+"RxBreakErrorIRQ",
+"RxTimeoutIRQ",
+"RxParityErrorIRQ",
+"FatalAlert"
+],
+"ctors": [
+[]
+]
+},
+"UART.PL011": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"fifoSize",
+false
+],
+[
+"frequency",
+false
+],
+[
+"sbsa",
+false
+]
+]
+]
+},
+"UART.PULP_STDOUT": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.PULP_uDMA_UART": {
+"outputs": [
+"TxIRQ",
+"RxIRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.PicoSoC_SimpleUART": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.Potato_UART": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.RCAR_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.RenesasDA14_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"systemClockFrequency",
+false
+]
+]
+]
+},
+"UART.RenesasRA8M1_SCI": {
+"outputs": [
+"ReceiveIRQ",
+"TransmitIRQ",
+"TransmitEndIRQ"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+]
+]
+]
+},
+"UART.Renesas_SCI": {
+"outputs": [
+"RxIRQ",
+"TxIRQ",
+"TxEndIRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.SAMD20_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.SAMD5_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.SAM_USART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+false
+],
+[
+"uartOnlyMode",
+false
+],
+[
+"enablePdc",
+false
+]
+]
+]
+},
+"UART.SI32_USART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.STM32F7_USART": {
+"outputs": [
+"IRQ",
+"ReceiveDmaRequest"
+],
+"ctors": [
+[
+[
+"frequency",
+true
+],
+[
+"lowPowerMode",
+false
+]
+]
+]
+},
+"UART.STM32W_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.STM32_UART": {
+"outputs": [
+"IRQ",
+"DMARequest"
+],
+"ctors": [
+[
+[
+"frequency",
+false
+]
+]
+]
+},
+"UART.SemihostingUart": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.SiFive_UART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"inputClockFrequency",
+false
+]
+]
+]
+},
+"UART.SiLabs_EUART_0": {
+"outputs": [
+"RxFifoLevelGpioSignal",
+"RxFifoLevel",
+"ReceiveIRQ",
+"TransmitIRQ",
+"TxFifoLevel"
+],
+"ctors": [
+[]
+]
+},
+"UART.SiLabs_EUSART_2": {
+"outputs": [
+"RxFifoLevelGpioSignal",
+"RxFifoLevel",
+"ReceiveIRQ",
+"TransmitIRQ",
+"TxFifoLevel"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+false
+],
+[
+"em2Capable",
+false
+]
+]
+]
+},
+"UART.SiLabs_EUSART_4": {
+"outputs": [
+"RxFifoLevelGpioSignal",
+"TxFifoLevelRequest",
+"RxFifoLevelRequest",
+"ReceiveIRQ",
+"TransmitIRQ"
+],
+"ctors": [
+[
+[
+"em2Capable",
+false
+]
+]
+]
+},
+"UART.SiLabs_USART_0": {
+"outputs": [
+"TxBufferLowRightSingleRequest",
+"TxBufferLowRightRequest",
+"RxDataAvailableRightSingleRequest",
+"RxDataAvailableRightRequest",
+"RxDataAvailableGpioSignal",
+"TxBufferLowSingleRequest",
+"TxBufferLowRequest",
+"RxDataAvailableSingleRequest",
+"RxDataAvailableRequest",
+"ReceiveIRQ",
+"TransmitIRQ",
+"TxEmptyRequest"
+],
+"ctors": [
+[
+[
+"clockFrequency",
+true
+]
+]
+]
+},
+"UART.SmartbondUART": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"UART.TrivialUart": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.UARTRESDFeeder": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.USBSerialPort_S3B": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.VirtualConsole": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"UART.XMC4XXX_UART": {
+"outputs": [
+"TxInterrupt",
+"RxInterrupt"
+],
+"ctors": [
+[]
+]
+},
+"USB.Cadence_USB": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"USB.DesignWare_USB_OTG": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"USB.MPFS_USB": {
+"outputs": [
+"MainIRQ",
+"DmaIRQ"
+],
+"ctors": [
+[
+[
+"mode",
+false
+]
+]
+]
+},
+"USB.NRF_USBD": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"maximumPacketSize",
+false
+]
+]
+]
+},
+"USB.STM32_USB": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"usbSRAM",
+true
+]
+]
+]
+},
+"USB.USBPendrive": {
+"outputs": [],
+"ctors": [
+[
+[
+"imageFile",
+true
+],
+[
+"size",
+false
+],
+[
+"persistent",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"compression",
+false
+]
+]
+]
+},
+"USB.USB_UART": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USB.ValentyUSB": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"maximumPacketSize",
+false
+]
+]
+]
+},
+"USBDeprecated.DummyUSBDevice": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.EHCIHostController": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[
+[
+"ehciBaseAddress",
+false
+],
+[
+"capabilityRegistersLength",
+false
+],
+[
+"numberOfPorts",
+false
+],
+[
+"ulpiBaseAddress",
+false
+]
+]
+]
+},
+"USBDeprecated.ISP1761": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.MassStorage": {
+"outputs": [],
+"ctors": [
+[
+[
+"numberOfBlocks",
+true
+],
+[
+"blockSize",
+false
+]
+],
+[
+[
+"underlyingFile",
+true
+],
+[
+"numberOfBlocks",
+false
+],
+[
+"blockSize",
+false
+],
+[
+"persistent",
+false
+]
+]
+]
+},
+"USBDeprecated.SMSC9500": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.USBEthernetControlModelDevice": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.USBEthernetEmulationModelDevice": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.USBKeyboard": {
+"outputs": [],
+"ctors": [
+[],
+[]
+]
+},
+"USBDeprecated.USBMouse": {
+"outputs": [],
+"ctors": [
+[],
+[]
+]
+},
+"USBDeprecated.USBTablet": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"USBDeprecated.Ulpi": {
+"outputs": [],
+"ctors": [
+[
+[
+"baseAddress",
+true
+]
+]
+]
+},
+"USBDeprecated.UsbHub": {
+"outputs": [],
+"ctors": [
+[
+[
+"nrPorts",
+true
+]
+],
+[]
+]
+},
+"Video.Allegro_E310": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Video.LiteX_Framebuffer": {
+"outputs": [],
+"ctors": [
+[
+[
+"format",
+true
+],
+[
+"memory",
+true
+]
+]
+]
+},
+"Video.LiteX_Framebuffer_CSR32": {
+"outputs": [],
+"ctors": [
+[
+[
+"format",
+true
+],
+[
+"memory",
+true
+],
+[
+"offset",
+false
+],
+[
+"hres",
+false
+],
+[
+"vres",
+false
+]
+]
+]
+},
+"Video.MusteinGenericGPU": {
+"outputs": [],
+"ctors": [
+[
+[
+"buffer",
+true
+],
+[
+"registers64bitAligned",
+false
+],
+[
+"controlBit",
+false
+],
+[
+"frameBufferSize",
+false
+]
+]
+]
+},
+"Video.PL110": {
+"outputs": [],
+"ctors": [
+[
+[
+"screenWidth",
+false
+],
+[
+"screenHeight",
+false
+]
+]
+]
+},
+"Video.ST7789": {
+"outputs": [],
+"ctors": [
+[
+[
+"height",
+false
+]
+]
+]
+},
+"Video.STM32LTDC": {
+"outputs": [
+"IRQ",
+"ErrorIRQ"
+],
+"ctors": [
+[]
+]
+},
+"Video.TegraDisplay": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Video.TegraSyncpts": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Video.VybridDCU": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Wireless.AT86RF233": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Wireless.CC1200": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Wireless.CC2520": {
+"outputs": [],
+"ctors": [
+[]
+]
+},
+"Wireless.CC2538RF": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Wireless.EmberRadio": {
+"outputs": [
+"Rx",
+"Tim",
+"Tx"
+],
+"ctors": [
+[]
+]
+},
+"Wireless.NRF52840_Radio": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+},
+"Wireless.SiLabs_xG22_LPW": {
+"outputs": [
+"FrameControllerPrioritizedIRQ",
+"FrameControllerIRQ",
+"ModulatorAndDemodulatorIRQ",
+"RadioControllerSequencerIRQ",
+"RadioControllerRadioStateMachineIRQ",
+"ProtocolTimerIRQ",
+"SynthesizerIRQ",
+"AutomaticGainControlIRQ",
+"HostMailboxIRQ",
+"SeqOffIRQ",
+"SeqRxWarmIRQ",
+"SeqRxSearchIRQ",
+"SeqRxFrameIRQ",
+"SeqRxPoweringDownIRQ",
+"SeqRx2RxIRQ",
+"SeqRxOverflowIRQ",
+"SeqRx2TxIRQ",
+"SeqTxWarmIRQ",
+"SeqTxIRQ",
+"SeqTxPoweringDownIRQ",
+"SeqTx2RxIRQ",
+"SeqTx2TxIRQ",
+"SeqShutdownIRQ",
+"SeqRadioControllerIRQ",
+"SeqFrameControllerIRQ",
+"SeqFrameControllerPriorityIRQ",
+"SeqModulatorAndDemodulatorIRQ",
+"SeqAutomaticGainControlIRQ",
+"SeqProtocolTimerIRQ",
+"SeqSynthesizerIRQ",
+"SeqRfMailboxIRQ",
+"SeqSoftware0IRQ",
+"SeqSoftware1IRQ"
+],
+"ctors": [
+[
+[
+"sequencer",
+true
+],
+[
+"bufferController",
+true
+],
+[
+"prortc",
+false
+]
+]
+]
+},
+"Wireless.SiLabs_xG24_LPW": {
+"outputs": [
+"FrameControllerPrioritizedIRQ",
+"FrameControllerIRQ",
+"ModulatorAndDemodulatorIRQ",
+"RadioControllerSequencerIRQ",
+"RadioControllerRadioStateMachineIRQ",
+"SeqTxPoweringDownIRQ",
+"ProtocolTimerIRQ",
+"SynthesizerIRQ",
+"SeqShutdownIRQ",
+"SeqRadioControllerIRQ",
+"SeqFrameControllerIRQ",
+"SeqFrameControllerPriorityIRQ",
+"SeqModulatorAndDemodulatorIRQ",
+"SeqAutomaticGainControlIRQ",
+"SeqSynthesizerIRQ",
+"SeqRfMailboxIRQ",
+"SeqSoftware0IRQ",
+"SeqSoftware1IRQ",
+"SeqTx2TxIRQ",
+"SeqProtocolTimerIRQ",
+"SeqTx2RxIRQ",
+"AutomaticGainControlIRQ",
+"SeqTxIRQ",
+"SeqRx2RxIRQ",
+"SeqOffIRQ",
+"SeqTxWarmIRQ",
+"SeqRxPoweringDownIRQ",
+"SeqRxWarmIRQ",
+"HostMailboxIRQ",
+"SeqRxOverflowIRQ",
+"SeqRxSearchIRQ",
+"SeqRx2TxIRQ",
+"SeqRxFrameIRQ"
+],
+"ctors": [
+[
+[
+"ram",
+true
+],
+[
+"sequencer",
+true
+],
+[
+"bufferController",
+true
+],
+[
+"sysrtc",
+false
+],
+[
+"pa0DbmSupport",
+false
+],
+[
+"pa10DbmSupport",
+false
+],
+[
+"pa20DbmSupport",
+false
+]
+]
+]
+},
+"Wireless.SiLabs_xG301_LPW": {
+"outputs": [
+"ModulatorAndDemodulatorIRQ",
+"RadioControllerRadioStateMachineIRQ",
+"ProtocolTimerIRQ",
+"SynthesizerIRQ",
+"AutomaticGainControlIRQ",
+"FrameControllerIRQ",
+"Lpw0PortalIRQ",
+"RfTimerIRQ",
+"FrameControllerPrioritizedIRQ",
+"RadioControllerSequencerIRQ",
+"SeqRadioControllerIRQ",
+"SeqRxSearchIRQ",
+"SeqRxWarmIRQ",
+"SeqFrameControllerIRQ",
+"SeqRxFrameIRQ",
+"SeqShutdownIRQ",
+"SeqTxWrapUpIRQ",
+"SeqTxIRQ",
+"SeqTxWarmIRQ",
+"SeqModulatorAndDemodulatorIRQ",
+"SeqRfMailboxIRQ",
+"SeqHostPortalIRQ",
+"SeqSynthesizerIRQ",
+"SeqAutomaticGainControlIRQ",
+"SeqProtocolTimerIRQ",
+"SeqOffIRQ",
+"SeqRxWrapUpIRQ",
+"SeqSoftware0IRQ",
+"SeqSoftware1IRQ"
+],
+"ctors": [
+[
+[
+"sequencer",
+false
+],
+[
+"sequencerConfig",
+false
+],
+[
+"bufferController",
+false
+],
+[
+"sysrtc",
+false
+]
+]
+]
+},
+"Wireless.SlipRadio": {
+"outputs": [],
+"ctors": [
+[
+[
+"linkName",
+true
+]
+]
+]
+},
+"X86.Quark_PWM": {
+"outputs": [
+"IRQ"
+],
+"ctors": [
+[]
+]
+}
+}

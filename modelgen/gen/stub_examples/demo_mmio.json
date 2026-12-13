@@ -1,0 +1,14 @@
+{
+  "part": "DEMO_MMIO",
+  "bus": "mmio",
+  "mmio_size": 256,
+  "registers": [
+    {"name": "ID",     "offset": 0,  "width_bits": 32, "reset": 3735928559, "access": "r"},
+    {"name": "CTRL",   "offset": 4,  "width_bits": 32, "reset": 16,         "access": "rw"},
+    {"name": "STATUS", "offset": 8,  "width_bits": 32, "reset": 255,        "access": "w1c"},
+    {"name": "MIXED",  "offset": 12, "width_bits": 32, "reset": 768,          "access": "rw",
+     "fields": [{"name": "EN",  "lsb": 0, "width": 8, "access": "rw"},
+                {"name": "VER", "lsb": 8, "width": 8, "access": "r"}]},
+    {"name": "DATA",   "offset": 16, "width_bits": 32, "reset": 0,          "access": "w"}
+  ]
+}
