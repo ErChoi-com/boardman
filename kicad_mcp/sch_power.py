@@ -1,0 +1,452 @@
+"""Power wiring that reads like a hand-drawn schematic.
+
+- connect_power joins a pin to a same-rail wire or pin close by with a real wire, instead of
+  stacking another power symbol next to the last one ("+3V3+3V3+3V3").
+- wire_power wires every group of nearby pins on one rail together and gives each group one power
+  symbol.
+- decouple places a capacitor beside an IC supply pin and wires it in parallel: one side to the
+  supply pin, the other to the IC's ground pin (or a ground symbol right at the cap).
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from . import schematic as SC
+from . import sexpr as S
+from .app import mcp
+from . import sch_router as R
+
+G = SC.GRID
+
+
+def _text_boxes(sch: SC.Sch) -> list:
+    return R.text_boxes(sch)
+
+
+def _overlap(a, b, gap=0.1) -> bool:
+    return a[0] < b[2] + gap and b[0] < a[2] + gap and a[1] < b[3] + gap and b[1] < a[3] + gap
+
+
+def _commit(m, sch, cells, src_node, blocks, new_ends):
+    pts = R._compress(cells)
+    for a, c in zip(pts, pts[1:]):
+        node = m._add_wire(a, c)
+        for cell in (a, c):
+            m.uf.union(node, ("C", cell))
+        m.uf.union(node, src_node)
+        blocks.append(SC._wire([(R._mm(a[0]), R._mm(a[1])), (R._mm(c[0]), R._mm(c[1]))]))
+        new_ends |= {a, c}
+    for cell in (pts[0], pts[-1]):
+        for _, n, _ in m.occ.get(cell, []):
+            m.uf.union(n, ("C", cell))
+
+
+def _junctions(m, new_ends, blocks):
+    have = {c for c, items in m.occ.items() if any(k == "junc" for k, _, _ in items)}
+    for cell in sorted(new_ends - have):
+        items = m.occ.get(cell, [])
+        deg = sum(1 for k, _, _ in items if k in ("wend", "pin")) + 2 * sum(1 for k, _, _ in items if k == "wint")
+        if deg >= 3:
+            blocks.append(f"(junction\n\t\t(at {S.fmt(R._mm(cell[0]))} {S.fmt(R._mm(cell[1]))})\n\t\t(diameter 0)\n"
+                          f"\t\t(color 0 0 0 0)\n\t\t(uuid {S.q(SC._uuid())})\n\t)")
+
+
+def _rail_value(lib_id: str, project_dir) -> str:
+    blk = S.parse(SC._resolve_symbol(lib_id, project_dir))
+    return SC._prop(blk, "Value") or lib_id.split(":")[1]
+
+
+def join_rail(schematic_path: str, pin: str, rail: str, reach_cells: int = 6) -> dict | None:
+    """Wire the pin to the nearest wire, pin or power symbol already on `rail` within reach, without
+    crossing anything. Returns {'segments'} or None when there is nothing close enough."""
+    sch = SC.Sch(schematic_path)
+    m = R._Model(sch)
+    if pin not in m.pins:
+        return None
+    src = m.pins[pin]
+    if ("PWR", rail) not in m.uf.p:
+        return None
+    rc = m.comp(("PWR", rail))
+    sc = m.comp(src["node"])
+    if sc == rc:
+        return {"segments": [], "already": True}
+    sx, sy = src["cell"]
+    goals = {c for c, items in m.occ.items()
+             if abs(c[0] - sx) + abs(c[1] - sy) <= reach_cells and any(m.comp(n) == rc for _, n, _ in items)}
+    if not goals:
+        return None
+    gx, gy = [c[0] for c in goals], [c[1] for c in goals]
+    lim = (sx - reach_cells - 2, sy - reach_cells - 2, sx + reach_cells + 2, sy + reach_cells + 2)
+    cells = R._astar(m, src, {rc, sc}, rc, goals, (min(gx), min(gy), max(gx), max(gy)), lim)
+    if not cells or len(cells) < 2 or len(cells) - 1 > reach_cells + 4:
+        return None
+    for c in cells[1:-1]:  # never cross another net for a power join
+        if any(m.comp(n) not in (rc, sc) for _, n, _ in m.occ.get(c, [])):
+            return None
+    if len(R._compress(cells)) > 4:  # at most two bends
+        return None
+    blocks, ends = [], set()
+    _commit(m, sch, cells, src["node"], blocks, ends)
+    _junctions(m, ends, blocks)
+    for b in blocks:
+        sch.insert(b)
+    sch.save()
+    return {"segments": [[list(map(R._mm, a)), list(map(R._mm, b))] for a, b in zip(R._compress(cells), R._compress(cells)[1:])]}
+
+
+def _clusters(cells: dict, reach: int) -> list:
+    pins = list(cells)
+    groups, seen = [], set()
+    for p in pins:
+        if p in seen:
+            continue
+        stack, g = [p], []
+        seen.add(p)
+        while stack:
+            q = stack.pop()
+            g.append(q)
+            for o in pins:
+                if o not in seen and abs(cells[o][0] - cells[q][0]) + abs(cells[o][1] - cells[q][1]) <= reach:
+                    seen.add(o)
+                    stack.append(o)
+        groups.append(g)
+    return groups
+
+
+_CAP = re.compile(r"C\d+\.\d+")
+
+
+def _merge_caps(groups: list, cells: dict) -> list:
+    """A group of nothing but capacitor pins (a decoupling bank) is never left on its own: it joins
+    the nearest group with a real load, so every decap is wired in parallel with what it decouples."""
+    def gap(a, b):
+        return min(abs(cells[p][0] - cells[q][0]) + abs(cells[p][1] - cells[q][1]) for p in a for q in b)
+    groups = [list(g) for g in groups]
+    while True:
+        loads = [g for g in groups if not all(_CAP.fullmatch(p) for p in g)]
+        lone = next((g for g in groups if all(_CAP.fullmatch(p) for p in g)), None)
+        if lone is None or not loads:
+            return groups
+        target = min(loads, key=lambda g: gap(lone, g))
+        target.extend(lone)
+        groups.remove(lone)
+
+
+@mcp.tool()
+def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float = 15.24,
+               ground_symbol: str | None = None) -> dict:
+    """Put pins on a power rail the way a person draws it: pins within reach_mm of each other are
+    wired together, and each such group gets one power symbol (power:GND, power:+3V3, ... by name).
+    Pins already wired to the rail are left alone. ground_symbol: how GND is drawn ('earth' default,
+    'gnd', 'gndref', 'chassis' or a lib_id); the net is GND either way."""
+    if not isinstance(pins, list) or not pins or not all(isinstance(p, str) and "." in p for p in pins):
+        raise ValueError("pins must be a list like ['U1.1', 'C3.1']")
+    if len(set(pins)) != len(pins):
+        raise ValueError("a pin is listed twice")
+    sch = SC.Sch(schematic_path)
+    m = R._Model(sch)
+    for p in pins:
+        if p not in m.pins:
+            SC._pin_xy(sch, p)
+            raise KeyError(f"No pin {p!r}")
+    lib_id = rail if ":" in rail else f"power:{rail}"
+    value = _rail_value(lib_id, sch.path.parent)
+    reach = max(1, int(round(reach_mm / G)))
+    groups = _clusters({p: m.pins[p]["cell"] for p in pins}, reach)
+    groups = _merge_caps(groups, {p: m.pins[p]["cell"] for p in pins})
+    out = {"rail": value, "groups": [], "symbols": []}
+    for i, g in enumerate(groups):
+        if len(g) > 1:
+            R.route_schematic(schematic_path, {f"{value}_w{i}".replace("+", "P"): g}, fallback="none",
+                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4))
+        out["groups"].append(sorted(g))
+        # one symbol per piece of wire that is not on the rail yet: what actually got joined decides,
+        # not the router's report (it stops listing a net's pins at the first one it can not reach)
+        for _ in range(len(g)):
+            sch = SC.Sch(schematic_path)
+            m = R._Model(sch)
+            on = m.comp(("PWR", value)) if ("PWR", value) in m.uf.p else None
+            left = [p for p in g if on is None or m.comp(m.pins[p]["node"]) != on]
+            if not left:
+                break
+            piece = [p for p in left if m.comp(m.pins[p]["node"]) == m.comp(m.pins[left[0]]["node"])]
+            natural = (0, 1) if _is_ground(value) else (0, -1)
+            # the symbol at the group's top (a supply) or bottom (ground), so power only flows down
+            # the page; among pins level with that, one already facing the symbol's way
+            best = max(piece, key=lambda p: (m.pins[p]["cell"][1] * natural[1], tuple(m.pins[p]["out"]) == natural))
+            res = SC.connect_power(schematic_path, best, lib_id, ground_symbol=ground_symbol)
+            out["symbols"].append(res.get("symbol"))
+    return out
+
+
+def _free_spot(sch: SC.Sch, lib_id: str, anchor, prefer, rot: float) -> tuple | None:
+    """A grid point near `anchor` (mm) where the symbol (body, pins, text) touches nothing."""
+    m = R._Model(sch)
+    lib = sch.lib_symbol_tree(lib_id)
+    texts = _text_boxes(sch)
+    bodies = [b for bs in R.body_boxes(str(sch.path)).values() for b in bs]
+    shapes = R._shape_boxes(lib, 1)
+    pins = SC._lib_pins(lib, 1)
+    ax, ay = R._c(anchor[0]), R._c(anchor[1])
+    cands = []
+    for dx in range(-8, 9):
+        for dy in range(-8, 9):
+            cx, cy = ax + dx, ay + dy
+            along = dx * prefer[0] + dy * prefer[1]
+            cands.append((abs(dx) + abs(dy) + (6 if along < 2 else 0), cx, cy))
+    for _, cx, cy in sorted(cands):
+        x, y = R._mm(cx), R._mm(cy)
+        pts = [SC._xform(px, py, x, y, rot, None) for box in shapes for px, py in box]
+        pins_xy = []
+        for p in pins:
+            a = math.radians(p["angle"])
+            pins_xy.append(SC._xform(p["x"], p["y"], x, y, rot, None))
+            pts.append(SC._xform(p["x"] + p["length"] * math.cos(a), p["y"] + p["length"] * math.sin(a), x, y, rot, None))
+        pts += pins_xy
+        box = (min(q[0] for q in pts) - 1.27, min(q[1] for q in pts) - 1.27,
+               max(q[0] for q in pts) + 4.5, max(q[1] for q in pts) + 1.27)  # room for its text on the right
+        if any(_overlap(box, b) for b in bodies + texts):
+            continue
+        l, t, r, b = (R._c(v) for v in box)
+        if any((i, j) in m.geo or (i, j) in m.occ for i in range(l, r + 1) for j in range(t, b + 1)):
+            continue
+        return x, y
+    return None
+
+
+@mcp.tool()
+def decouple(schematic_path: str, power_pin: str, ground_pin: str | None = None, value: str = "100n",
+             footprint: str | None = None, rail: str | None = None) -> dict:
+    """Decoupling capacitor in parallel with an IC's supply: placed in free space beside power_pin,
+    wired to power_pin on one side and to ground_pin (the IC's GND/VSS pin) on the other. Without
+    ground_pin the cap's ground side gets a GND symbol (joined to a GND wire close by if there is one).
+    rail names the supply (e.g. '+3V3') when the pin is not on one yet."""
+    sch = SC.Sch(schematic_path)
+    p = SC._pin_xy(sch, power_pin)
+    if ground_pin:
+        SC._pin_xy(sch, ground_pin)
+    ox, oy = p["outward"]
+    rot = 0  # power flows down the page: the cap stands upright, supply on top, ground below
+    sch.ensure_lib_symbol("Device:C")
+    sch.save()
+    # one shape for every pin: the cap upright beside the end of the pin's stub, its top pin level with
+    # that end, so the rail runs arrow -> across -> pin and the cap hangs straight down to ground
+    sx, sy = p["x_mm"] + ox * 7.62, p["y_mm"] + oy * 7.62
+    anchor, prefer = (sx + (0 if ox else 7.62), sy + 3.81), ((ox, 0) if ox else (1, 0))
+    spot = _free_spot(SC.Sch(schematic_path), "Device:C", anchor, prefer, rot)
+    if spot is None:
+        raise ValueError(f"No free room beside {power_pin} for a capacitor; move parts apart first")
+    c = SC.add_symbol(schematic_path, "Device:C", spot[0], spot[1], value=value, footprint=footprint,
+                      rotation_deg=rot)
+    ref = c["ref"]
+    pins = {q["pin"]: q for q in c["pins"]}
+    sup, gnd = sorted(pins.values(), key=lambda q: q["y_mm"])  # upper pin: supply side
+    out = {"cap": ref, "at": list(spot), "supply": SC.connect_pins(schematic_path, power_pin, sup["pin"])}
+    if rail:  # the arrow on the cap's top: the highest point of the rail, so power only flows down
+        SC.connect_power(schematic_path, sup["pin"] if "." in sup["pin"] else f"{ref}.{sup['pin']}", rail)
+    if ground_pin:
+        out["ground"] = SC.connect_pins(schematic_path, gnd["pin"], ground_pin)
+    else:
+        out["ground"] = SC.connect_power(schematic_path, gnd["pin"], "GND")
+    return out
+
+
+_GROUNDS = ("GND", "VSS", "VEE", "EARTH")
+
+# How ground rails are drawn. The net is always the rail's own name (a power symbol's Value is its
+# net), only the graphic changes: "earth" = power:Earth (stem and three bars), "gnd" = power:GND
+# (flat bar / triangle), or any power lib_id. Adjustable per call (ground_symbol=) or here.
+GROUND_SYMBOL = "earth"
+_GROUND_IDS = {"earth": "power:Earth", "gnd": "power:GND", "gndref": "power:GNDREF",
+               "chassis": "power:GNDPWR"}
+
+
+def _is_ground(name: str) -> bool:
+    u = name.upper()
+    return any(g in u for g in _GROUNDS)
+
+
+def drawn_symbol(lib_id: str, rail: str, ground_symbol: str | None = None, schematic_path=None) -> str:
+    """The lib_id to draw for `rail`: ground rails (GND, GNDA, ...) get the chosen ground graphic:
+    ground_symbol if given, else the project's style (kicad_mcp_style.json), else GROUND_SYMBOL."""
+    if lib_id.endswith("PWR_FLAG") or not rail.upper().startswith("GND"):
+        return lib_id
+    if ground_symbol is None and schematic_path is not None:
+        from .style import load
+        ground_symbol = load(schematic_path)["ground_symbol"]
+    g = GROUND_SYMBOL if ground_symbol is None else ground_symbol
+    g = _GROUND_IDS.get(g.lower(), g)
+    return g if ":" in g else f"power:{g}"
+
+
+def _rot_for(lib_id: str, d) -> int:
+    if _is_ground(lib_id):
+        return {(0, 1): 0, (1, 0): 90, (0, -1): 180, (-1, 0): 270}[tuple(d)]
+    return {(0, -1): 0, (-1, 0): 90, (0, 1): 180, (1, 0): 270}[tuple(d)]
+
+
+def _natural(lib_id: str):
+    return (0, 1) if _is_ground(lib_id) else (0, -1)
+
+
+def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cells_of=None, labels=()):
+    """Cheapest stub out of pin `src` (or out of a wire already on its net, close by) whose end item
+    touches nothing. shapes_for(d) -> [(cost, steps)]; place(end_cell, last_step) -> (rot, boxes).
+    `keep`: cells the item (not the stub: it may run along them) must leave free. Returns (corner cells, rot, junction)."""
+    pc = m.comp(src["node"])
+    starts = [(src["cell"], tuple(src["out"]), 0)]
+    sx, sy = src["cell"]
+    for c, items in sorted(m.occ.items()):
+        if c != src["cell"] and abs(c[0] - sx) + abs(c[1] - sy) <= 8 and                 any(m.comp(n) == pc and k in ("wend", "wint") for k, n, _ in items):
+            for d in R.DIRS:
+                starts.append((c, d, 3 + abs(c[0] - sx) + abs(c[1] - sy)))
+    best = None
+    for start, d, base in starts:
+        for scost, steps in shapes_for(d):
+            cost = base + scost + (0 if d == tuple(src["out"]) or base else 2)
+            if best and cost >= best[0]:
+                continue
+            cells, prev, ok = [start], start, True
+            for st in steps:
+                c = (prev[0] + st[0], prev[1] + st[1])
+                if c in m.geo or c in m.occ or (min(prev, c), max(prev, c)) in m.geo_edges:
+                    ok = False
+                    break
+                cells.append(c)
+                prev = c
+            if not ok:
+                continue
+            end = cells[-1]
+            if end in keep:  # the item itself would sit in a lane kept free
+                continue
+            rot, boxes = place(end, steps[-1])
+            if any(_overlap(q, b, 1.0) for q in boxes for b in bodies + texts):  # clean gap
+                continue
+            if any(_overlap(q, b, 0.2) for q in boxes for b in labels):  # labels may stack 2.54 apart
+                continue
+            if any(c in m.occ or c in m.geo or c in keep or c in cells[:-1]
+                   for box in boxes for c in (cells_of or R._box_cells)(box) if c != end):  # thin text too
+                continue
+            junction = base > 0 and (any(kk == "wint" for kk, _, _ in m.occ.get(start, [])) or
+                                     sum(1 for kk, _, _ in m.occ.get(start, []) if kk in ("wend", "pin")) >= 2)
+            best = (cost, R._compress(cells), rot, junction)
+    return best[1:] if best else None
+
+
+def _dogleg_shapes(d, stub_cells):
+    """Straight stubs, then dog-legs (out, sideways, out) that step aside."""
+    out = [(abs(k - stub_cells), [d] * k) for k in range(1, 7)]
+    perp = [(d[1], d[0]), (-d[1], -d[0])]
+    for k1 in (1, 2):
+        for p in perp:
+            for j in range(1, 5):
+                for k2 in (1, 2):
+                    out.append((3 + k1 + j + k2, [d] * k1 + [p] * j + [d] * k2))
+    return out
+
+
+def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
+    """Where a power symbol (or PWR_FLAG) for `pin` goes: a straight stub out of the pin, or out of
+    a wire already on the pin's net, ending where the symbol and its text touch nothing.
+    Returns (path corner cells from the start to the symbol, rotation, needs_junction) or None."""
+    sch = SC.Sch(schematic_path)
+    sch.ensure_lib_symbol(lib_id)
+    m = R._Model(sch, by_name=False)
+    if pin not in m.pins:
+        return None
+    lib = sch.lib_symbol_tree(lib_id)
+    shapes = R._shape_boxes(lib, 1)
+    val = SC._prop(lib, "Value") or ""
+    vat = next((S.first(p, "at") for p in S.find(lib, "property") if p[1] == "Value"), None)
+    bodies = [b for bs in R.body_boxes(schematic_path).values() for b in bs]
+    texts = R.text_boxes(sch)
+    nat = _natural(lib_id)
+
+    def shapes_for(d):
+        out = _dogleg_shapes(d, stub_cells)
+        perp = [(d[1], d[0]), (-d[1], -d[0])]
+        if d != nat:  # a pin that does not face the symbol's way: step out, then turn into it
+            for k1 in (1, 2, 3):
+                for k2 in (1, 2, 3):
+                    if d != (-nat[0], -nat[1]):
+                        out.append((1 + k1 + k2, [d] * k1 + [nat] * k2))
+                    else:
+                        for p in perp:
+                            for j in (2, 3, 4):
+                                out.append((2 + k1 + j + k2, [d] * k1 + [p] * j + [nat] * k2))
+        # ground always points down and a supply always up: only shapes that end that way
+        return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
+
+    def place(end, last):
+        x, y = R._mm(end[0]), R._mm(end[1])
+        rot = _rot_for(lib_id, last)
+        pts = [SC._xform(px, py, x, y, rot, None) for box in shapes for px, py in box]
+        boxes = [(min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))] if pts else []
+        if vat is not None and val:
+            vx, vy = SC._xform(float(vat[1]), float(vat[2]), x, y, rot, None)
+            w = len(val) * SC._CH
+            boxes.append((vx - w / 2, vy - 0.7, vx + w / 2, vy + 0.7))
+        return rot, boxes
+
+    # the way out of every other pin stays free, so its own wire or symbol still has room
+    lanes = frozenset((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
+                      for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
+    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
+    if found:
+        return found
+
+    def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
+        perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
+        out = [(k, [d] * k) for k in range(1, 11) if d == nat]
+        for k1 in range(1, 9):
+            for p in perp:
+                for j in range(1, 9):
+                    if p == nat:  # out, then straight on the symbol's way
+                        out.append((k1 + j + 4, [d] * k1 + [p] * j))
+                    elif p != (-nat[0], -nat[1]):  # out, aside, then the symbol's way
+                        for k2 in (1, 2, 3):
+                            out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
+        return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
+
+    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
+            or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts)
+            or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
+
+
+def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=()):
+    """Where a net / global / hierarchical label for `pin` goes: straight out of the pin when its
+    text clears everything, else a dog-leg aside. The straight run toward a pin of the same net
+    lined up in front (peers: pin names on this net, wired or not yet) is left free, so that wire
+    can still be drawn.
+    Returns (corner cells, angle, needs_junction) or None."""
+    sch = SC.Sch(schematic_path)
+    m = R._Model(sch, by_name=False)
+    if pin not in m.pins:
+        return None
+    head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+    bodies = [b for bs in R.body_boxes(schematic_path).values() for b in bs]
+    texts = R.text_boxes(sch)
+    src = m.pins[pin]
+    keep = set()
+    ox, oy = src["out"]
+    sx, sy = src["cell"]
+    for name, q in m.pins.items():  # the in-line way to a facing pin of this net
+        if q is src or (name not in peers and m.comp(q["node"]) != m.comp(src["node"])):
+            continue
+        qx, qy = q["cell"]
+        k = (qx - sx) * ox + (qy - sy) * oy
+        if k > 0 and (qx - sx) * oy == 0 and (qy - sy) * ox == 0 and tuple(q["out"]) == (-ox, -oy):
+            keep |= {(sx + ox * i, sy + oy * i) for i in range(2, k)}  # the first cell is shared
+    # the run straight out of every other pin stays free for that pin's own wire or label: a dog-leg
+    # parked there would take the spot (and a label landing on another's spot shorts the two nets)
+    for name, q in m.pins.items():
+        if q is not src:
+            keep |= {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for i in (1, 2, 3)}
+
+    def place(end, last):
+        ang = SC._DIR_ANGLE[tuple(last)]
+        return ang, [R._label_box(head, text, R._mm(end[0]), R._mm(end[1]), ang)]
+
+    return _stub_search(m, src, lambda d: sorted(_dogleg_shapes(d, stub_cells)), place, bodies, texts,
+                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch))

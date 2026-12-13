@@ -1,0 +1,264 @@
+(kicad_sch
+	(version 20250114)
+	(generator "kicad_mcp")
+	(uuid "fb83f8e2-fa06-4dc1-9405-3bf568af7182")
+	(paper "A4")
+	(lib_symbols)
+	(sheet
+		(at 30.48 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "b61f01c9-ba26-482b-82f8-c699d6429aff")
+		(property "Sheetname" "power"
+			(at 30.48 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "power.kicad_sch"
+			(at 30.48 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "aadc3105-dadc-4f72-902f-42bb666fcc44")
+		(property "Sheetname" "mcu"
+			(at 74.93 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "mcu.kicad_sch"
+			(at 74.93 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 119.38 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "d5068661-3044-4004-a02b-326c0261b352")
+		(property "Sheetname" "usb_can"
+			(at 119.38 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "usb_can.kicad_sch"
+			(at 119.38 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 165.1 39.37)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "5381cc81-f464-48f3-bb5b-cd731da82ba5")
+		(property "Sheetname" "analog"
+			(at 165.1 38.6584 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "analog.kicad_sch"
+			(at 165.1 65.3546 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 30.48 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "fbbfe532-82d8-4fb0-86d6-781fba782e43")
+		(property "Sheetname" "motor"
+			(at 30.48 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "motor.kicad_sch"
+			(at 30.48 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 74.93 80.01)
+		(size 35.56 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0.0000)
+		)
+		(uuid "9c81e3c4-ef11-48c1-aa30-44bb5ff37256")
+		(property "Sheetname" "io"
+			(at 74.93 79.2984 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "io.kicad_sch"
+			(at 74.93 105.995 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182"
+					(page "7")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+)

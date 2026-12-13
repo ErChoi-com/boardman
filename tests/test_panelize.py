@@ -1,0 +1,205 @@
+"""A panel of rows x cols copies holds exactly rows*cols copies of every footprint, keeps each
+copy's nets apart (Board_<n>-<net>), has one closed outline whose area lies between the boards
+alone and the panel's bounding box, and passes DRC with no error the source board does not already
+have. A 1x1 panel with nothing added is the source board again. Copper thieving keeps its clearance
+(DRC stays clean), adds copper, and running it twice is running it once. Hostile arguments are
+refused with an error, never a crash or a half-written panel.
+
+Each case writes a board and runs kicad-cli DRC, so few seeds.
+"""
+from __future__ import annotations
+
+import math
+
+import pcbnew
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import panelize as M
+from kicad_mcp.app import forget, load
+from kicad_mcp.board import place_footprint, set_board_outline
+from kicad_mcp.cli_tools import run_drc
+from kicad_mcp.project import create_project
+from kicad_mcp.routing import add_zone, assign_net, route_pads
+
+ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError)
+R0805 = "Resistor_SMD:R_0805_2012Metric"
+
+
+def _source(work, name="src", rounded=False):
+    """A 30 x 20 mm board: two resistors, a track, and a GND pour on B.Cu."""
+    pcb = create_project(str(work / name), "src")["board"]
+    set_board_outline(pcb, 100, 100, 30, 20, corner_radius_mm=2 if rounded else 0)
+    place_footprint(pcb, R0805, "R1", "1k", 108, 110)
+    place_footprint(pcb, R0805, "R2", "2k", 122, 110)
+    assign_net(pcb, "SIG", ["R1.2", "R2.1"])
+    assign_net(pcb, "GND", ["R1.1", "R2.2"])
+    route_pads(pcb, "R1.2", "R2.1", width_mm=0.25)
+    add_zone(pcb, "GND", "B.Cu", fill=True)
+    forget()
+    return pcb
+
+
+def _errors(drc):
+    return [d for d in drc["details"] if d["severity"] == "error"]
+
+
+def _outline(path):
+    forget(path)
+    b = load(path)
+    ps = pcbnew.SHAPE_POLY_SET()
+    ok = b.GetBoardPolygonOutlines(ps, False)
+    return ok, ps.OutlineCount(), ps.Area() / 1e12, b
+
+
+def _gen_panel(rng):
+    tabs = rng.choice(["mousebites", "mousebites", "vscore"])
+    return {"rows": rng.randint(1, 3), "cols": rng.randint(1, 3), "tabs": tabs,
+            "spacing_mm": rng.choice([2.0, 3.0, 4.0]), "rails_mm": rng.choice([0.0, 5.0, 7.0]),
+            "rail_sides": rng.choice(["tb", "tb", "lr", "all"]),
+            "fiducials": rng.random() < 0.6, "tooling_holes": rng.random() < 0.6, "rounded": rng.random() < 0.3}
+
+
+def test_panel_postcondition(work):
+    srcs = {r: _source(work, f"src{int(r)}", r) for r in (False, True)}
+    base = {}
+    for r, s in srcs.items():
+        d = run_drc(s, max_items=200)
+        base[r] = {"errors": _errors(d), "unconnected": d["unconnected"]}
+    n = [0]
+
+    def f(c):
+        n[0] += 1
+        c = dict(c)
+        src = srcs[c.pop("rounded")]
+        if c["tabs"] == "vscore" and src == srcs[True]:
+            return P.SKIP
+        out = str(work / f"panel{n[0]}" / "panel.kicad_pcb")
+        res = M.panelize(src, out, **c)
+        return res, out, src
+
+    def holds(c, got):
+        if got is P.SKIP:
+            return True
+        res, out, src = got
+        copies = c["rows"] * c["cols"]
+        sb = load(src)
+        src_refs = sorted(fp.GetReference() for fp in sb.GetFootprints())
+        src_nets = {n for n in sb.GetNetsByName().keys() if str(n)}
+        ok, outlines, area, pb = _outline(out)
+        boards = [fp for fp in pb.GetFootprints() if not fp.GetReference().startswith("PNL")]
+        assert len(boards) == copies * len(src_refs), f"{len(boards)} footprints for {copies} copies"
+        assert sorted(fp.GetReference() for fp in boards) == sorted(src_refs * copies)
+        nets = {str(n) for n in pb.GetNetsByName().keys() if str(n)}
+        want = {f"Board_{k + 1}-{n}" for k in range(copies) for n in src_nets}
+        assert want <= nets, f"missing nets {sorted(want - nets)[:5]}"
+        for fp in boards:  # every pad of a copy is on that copy's nets
+            for pad in fp.Pads():
+                if pad.GetNetname():
+                    assert pad.GetNetname().startswith("Board_"), pad.GetNetname()
+        assert ok and outlines == 1, f"outline closed={ok}, {outlines} outlines"
+        src_area = _outline(src)[2]
+        bb = pb.GetBoardEdgesBoundingBox()
+        assert copies * src_area * 0.98 <= area <= bb.GetWidth() * bb.GetHeight() / 1e12 + 1e-6, \
+            f"area {area:.1f} vs {copies} x {src_area:.1f}"
+        if c["tabs"] == "mousebites" and (copies > 1 or c["rails_mm"] > 0):  # a lone board has no tabs
+            assert res["mousebite_holes"] > 0
+        else:
+            assert res["vscore_lines"] >= (c["rows"] - 1) + (c["cols"] - 1)
+        if c["fiducials"] and c["rails_mm"] > 0:
+            assert res["fiducials"] == 3
+        if c["tooling_holes"] and c["rails_mm"] > 0:
+            assert res["tooling_holes"] == 4
+        d = run_drc(out, max_items=500)
+        rnd = src == next(s for k, s in srcs.items() if k)
+        b0 = base[rnd]
+        new = [e for e in _errors(d) if e["type"] not in {x["type"] for x in b0["errors"]}]
+        assert not new, f"new DRC errors {[(e['type'], e['description'], e['at_mm']) for e in new][:5]}"
+        assert len(_errors(d)) <= copies * len(b0["errors"])
+        assert d["unconnected"] <= copies * b0["unconnected"], f"unconnected {d['unconnected']}"
+        return True
+
+    P.postcondition(f, _gen_panel, holds, seeds=range(10))
+
+
+def test_single_copy_is_the_source(work):
+    """1x1, no rails, no extras: same footprints at the same place, same outline area."""
+    src = _source(work, rounded=True)
+
+    def f(_):
+        out = str(work / "one" / "one.kicad_pcb")
+        M.panelize(src, out, rows=1, cols=1, rails_mm=0, fiducials=False, tooling_holes=False, overwrite=True)
+        ok, n, area, b = _outline(out)
+        return (n, round(area, 1), sorted((fp.GetReference(), round(fp.GetPosition().x / 1e6, 3),
+                                           round(fp.GetPosition().y / 1e6, 3)) for fp in b.GetFootprints()))
+
+    def ref(_):
+        ok, n, area, b = _outline(src)
+        return (n, round(area, 1), sorted((fp.GetReference(), round(fp.GetPosition().x / 1e6, 3),
+                                           round(fp.GetPosition().y / 1e6, 3)) for fp in b.GetFootprints()))
+
+    P.matches_reference(f, ref, lambda rng: 0, seeds=range(1))
+
+
+def test_thieving_clean_and_idempotent(work):
+    def gen(rng):
+        return {"pattern": rng.choice(["dots", "hatch"]), "clearance_mm": rng.choice([0.5, 1.0, 1.5]),
+                "edge_clearance_mm": rng.choice([0.5, 1.0, 2.0]), "layers": rng.choice([["F.Cu"], ["F.Cu", "B.Cu"]])}
+
+    n = [0]
+
+    def system(rng):
+        n[0] += 1
+        pcb = _source(work, f"th{n[0]}")
+        return {"pcb": pcb, "unconnected": run_drc(pcb)["unconnected"], **gen(rng)}
+
+    def act(s):
+        kw = {k: v for k, v in s.items() if k not in ("pcb", "unconnected")}
+        r = M.add_copper_thieving(s["pcb"], **kw)
+        assert r["copper_area_mm2"] > 0, r
+        return {k: r[k] for k in ("items", "layers")}
+
+    def observe(s):
+        forget(s["pcb"])
+        b = load(s["pcb"])
+        d = run_drc(s["pcb"], max_items=100)
+        errs = _errors(d)
+        assert not errs, f"DRC after thieving: {[(e['type'], e['description'], e['at_mm']) for e in errs][:4]}"
+        assert d["unconnected"] <= s["unconnected"], "thieving must not break a connection"
+        return (len(list(b.Zones())), len(list(b.GetDrawings())))
+
+    P.idempotent_in_place(act, system, observe=observe, seeds=range(4))
+
+
+def _gen_hostile(rng):
+    v = lambda: rng.choice([0, -1, 1, 2, 1000, 1e9, float("nan"), None, "2", True, 2.5])  # noqa: E731
+    which = rng.choice(["panel", "panel", "thief"])
+    if which == "panel":
+        return ("panel", dict(rows=v(), cols=v(), spacing_mm=v(), rails_mm=v(),
+                              tabs=rng.choice(["mousebites", "vscore", "none", "", None, 5]),
+                              tab_width_mm=v(), mousebite_drill_mm=v(), mousebite_pitch_mm=v(),
+                              out=rng.choice(["ok", "same", "txt", "missing_src"])))
+    return ("thief", dict(pattern=rng.choice(["dots", "hatch", "zigzag", None]), clearance_mm=v(),
+                          edge_clearance_mm=v(), dot_mm=v(), pitch_mm=v(),
+                          layers=rng.choice([["F.Cu"], ["Edge.Cuts"], ["Nope"], [], "F.Cu", None])))
+
+
+def test_hostile_input_never_crashes(work):
+    src = _source(work)
+    k = [0]
+
+    def f(case):
+        kind, kw = case
+        kw = dict(kw)
+        k[0] += 1
+        if kind == "thief":
+            return M.add_copper_thieving(src, **kw)
+        o = kw.pop("out")
+        out = {"ok": str(work / f"h{k[0]}" / "p.kicad_pcb"), "same": src, "txt": str(work / "p.txt"),
+               "missing_src": str(work / f"m{k[0]}" / "p.kicad_pcb")}[o]
+        return M.panelize(src if o != "missing_src" else str(work / "nope.kicad_pcb"), out, **kw)
+
+    P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(25))
+    forget()
+    b = load(src)  # the source board survived all of that untouched
+    assert len(list(b.GetFootprints())) == 2

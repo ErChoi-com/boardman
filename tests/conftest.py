@@ -1,0 +1,83 @@
+"""Shared fixtures for tests/test_*.py, after ErChoi-com/DiscordBot's tests/conftest.py (MIT).
+
+Works under pytest when it is installed, and under tests/run_tests.py (no install needed), which
+injects these fixtures by argument name the same way.
+
+Isolation lives here, autouse, so it never depends on which file the next test lands in: every
+test runs in its own scratch folder as the working directory, and fails if it leaves files in
+the repository.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTDATA = Path(__file__).resolve().parent / "testdata"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+try:
+    import pytest
+    fixture = pytest.fixture
+except ImportError:  # run_tests.py reads the marks set below
+    pytest = None
+
+    def fixture(fn=None, *, autouse=False):
+        def mark(f):
+            f._fixture, f._autouse = True, autouse
+            return f
+        return mark(fn) if fn else mark
+
+
+def _repo_files() -> set[Path]:
+    skip = {".venv", "__pycache__", ".kicad-mcp", ".pytest_cache"}
+    return {p for p in ROOT.rglob("*") if p.is_file() and not skip & set(p.relative_to(ROOT).parts)}
+
+
+@fixture
+def work():
+    """A fresh scratch folder, removed afterwards."""
+    d = Path(tempfile.mkdtemp(prefix="kicad_test_"))
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@fixture
+def project(work):
+    """A new empty KiCad project in the scratch folder: {'project','board','schematic'} paths."""
+    import kicad_mcp  # noqa: F401  (registers every tool)
+    from kicad_mcp.project import create_project
+    return create_project(str(work), "t")
+
+
+@fixture
+def board(project):
+    """A 50 x 40 mm two-layer board with an outline, ready for parts."""
+    from kicad_mcp.board import set_board_outline
+    set_board_outline(project["board"], 100, 100, 50, 40)
+    return project["board"]
+
+
+@fixture(autouse=True)
+def _isolated_cwd(work):
+    """Run in the scratch folder, and fail a test that writes into the repository."""
+    before = _repo_files()
+    old = os.getcwd()
+    os.chdir(work)
+    yield
+    os.chdir(old)
+    stray = sorted(str(p.relative_to(ROOT)) for p in _repo_files() - before)
+    assert not stray, f"test wrote files into the repository: {stray[:10]}"
+
+
+@fixture(autouse=True)
+def _fresh_board_cache():
+    """Boards are cached between calls in production; a test must not see another test's board."""
+    from kicad_mcp import app
+    app._CACHE.clear()
+    yield
+    app._CACHE.clear()

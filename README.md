@@ -1,0 +1,239 @@
+# KiCad MCP server
+
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 108 tools (325 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+
+## Layout
+
+```
+server.py              entry point (stdio); keeps pcbnew's C++ prints off the MCP channel
+kicad_mcp/
+  app.py               shared MCP instance, paths, pcbnew helpers, footprint-library lookup
+  project.py           create_project, list_projects, open_in_kicad
+  board.py             footprints: place / move / rotate / flip / lock / align / distribute / grid,
+                       outline (rounded), text, mounting holes, footprint search
+  rules.py             net classes (widths, clearances, vias), design rules + fab presets, custom .kicad_dru rules
+  routing.py           nets, tracks, route_pads, vias, zones, fill_zones (in a child process), layer count;
+                       track and via sizes default to the net class
+  autoroute.py         export_dsn, import_ses, autoroute (Freerouting if installed, else built-in), freerouting_status
+  guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
+  _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
+  pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,
+                       bulk track edits, duplicate / array / replace footprints, groups, origins, stackup,
+                       board thickness, library footprint info (feature list after mixelpixx)
+  board_shapes.py      board outline shapes (rect / rounded / obround / circle / polygon), cutouts, DXF outline
+                       import, graphics list / add / delete, dimensions, SVG logos (holes kept), import_board
+                       (Altium, Eagle, PADS, CADSTAR, ... through kicad-cli)
+  pcb_vias_arcs.py     blind / buried / micro vias, arc tracks, round_track_corners, teardrops
+  highspeed.py         net_lengths (length, skew, coupling of diff pairs), add_length_rule; pairs and length
+                       groups are routed by route_board's plan (diff_pairs, groups)
+  pcb_models_stackup.py  footprint 3D models (list / set / remove), physical stackup read / write
+  panelize.py          panelize (mouse bites or V-score, rails, fiducials, tooling holes), add_copper_thieving
+  simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc) in a child
+                       process, optional PNG plot
+  check_voltages.py    check_voltages: every net's DC voltage from ngspice (rails from power-net names), flags pins
+                       past their chip's supply, caps past their rating, resistors past their package's power
+  design_check.py      the board's own rules, from <project>/intent.json: check_design (regulator feedback, LED
+                       current, crystal load caps, RC corners, each over its parts' tolerance corners), worst_case
+                       (ngspice with every resistor and rail at its worst edge), check_board (ERC + voltages +
+                       design + worst case + stress + signals + drawing + DRC + copper in one pass/fail list)
+  stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
+                       series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
+                       against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
+                       ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
+                       corners; unknown power-path ratings fail unless waived; a nominal power budget
+  signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
+                       tied together (fails), a driver above what a receiver takes (parts.vin_max, else its
+                       supply + 0.3 V: fails), a high level under the receiver's threshold (warns), an open-drain
+                       line with no pull-up to a rail (warns); chips with mixed or unknown supplies are listed,
+                       not guessed
+  copper_check.py      check_copper: each power net and ground solved as a DC resistor network of the copper
+                       drawn (tracks and arcs, via barrels, pads, zone fills rastered into sheet cells, thermal
+                       spokes), fed from the stress check's power tree and the intent's loads: track / via / spoke
+                       current against IPC-2221, IR drop to each load (rail + ground return), open copper, stale
+                       zone fills; an unplaced load is put at whichever consumer is worst
+  firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
+                       pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
+                       roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
+                       export_renode: board.repl / board.resc (LEDs and buttons with polarity, bus parts Renode
+                       models at their strap address (renode_parts.py), UART terminals); run_firmware: run an ELF
+                       on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
+  sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
+                       sideways power symbols, off-grid pins; overlapping text as a warning
+  circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
+  sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
+                       costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
+                       junctions; short nets first; other nets crossed only at right angles; label fallback when
+                       boxed in. connect_pins uses it.
+  calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
+                       impedance and width for a target impedance (can read the board's stackup)
+  _mixelpixx/          mixelpixx's SVG importer, vendored unchanged (its parser feeds import_svg_logo)
+  layout.py            auto_place, place_near, fit_board_outline, tidy_silkscreen, layout_report
+  placer.py            connectivity-driven placement engine (from copper-kicad-mcp)
+  place_anneal.py      auto_place's optimiser: greedy start, then seeded simulated annealing (moves, swaps,
+                       rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
+                       the board's footprint rule areas) and per-part regions are never violated
+  cli_tools.py         run_drc, run_erc
+  netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
+                       validated hierarchical schematic + ERC + synced board; every error reported at once
+  gerber_view.py       Gerber viewer: gerber_info, render_gerbers, compare_gerbers_to_board (own RS-274X / Excellon parser)
+  image_convert.py     Image converter: image_to_footprint, image_to_symbol (bitmap -> polygons with holes)
+  calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
+                       IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+  drawing_sheet.py     Drawing sheet editor: create / list / add / edit / remove items, setup, assign to a project
+  symbol_editor.py     Symbol editor in place: pins, graphics, units / De Morgan, options, derived symbols
+  footprint_editor.py  Footprint editor in place: pads and pad arrays, graphics, courtyard regeneration,
+                       attributes, 3D models
+  pcm.py               Plugin and Content Manager: list installed, install from .zip, uninstall, repositories,
+                       search (network only with allow_network=True)
+  schematic.py         add_symbol, pins, wires, labels, label_pin, power, PWR_FLAG, no-connect,
+                       junctions, fields, move/delete
+  schematic_extra.py   lint_schematic (dangling wires, floating / single-use labels, sheet pin vs label, missing
+                       footprints, duplicate / unannotated refs, off-grid), annotate_schematic, add_schematic_text,
+                       set_title_block, set_paper
+  custom_parts.py      create_symbol (box symbol from a pin list), create_footprint (pads, or row / dual / quad
+                       patterns with optional thermal pad); written to project libraries and registered
+  sch_units_buses.py   multi-unit parts (add_symbol_units, list_symbol_units, unit pins), buses, bus entries,
+                       bus labels (D[0..7], {SDA SCL}), add_bus_fanout
+  sch_graphics_variants.py  schematic rectangles / circles / arcs / polylines, assembly variants (KiCad 10 native,
+                       per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
+                       bulk field edits
+  hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
+  fab.py               fab_package: DRC/ERC gate, Gerbers + drill zip, BOM and CPL with LCSC numbers and
+                       JLCPCB rotation corrections (data/jlc_rotations.json from copper-kicad-mcp)
+  batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
+  sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
+  live.py              the live tool: drive a running PCB editor over KiCad's IPC API
+  families.py          tool families (add, set, list, get, delete, check, export, ...) and their instructions
+  exports.py           export_ (any kicad-cli export), export_fabrication, export_board_plot, export_schematic,
+                       export_netlist, export_bom, export_library_svg, upgrade_files, run_jobset, render_3d,
+                       kicad_version
+  pcb_more.py          get_ratsnest, check_courtyard_overlaps, copy_routing_pattern, edit_pad, edit_library_pad (by
+                       .kicad_mod path or project 'Lib:Name'),
+                       set_items_locked, edit_zone, layer rules, DRC exclusions, net colours, measure_clearance,
+                       find_track_crossings, footprint fields / attributes, layer config, board origins, ...
+  sch_project_more.py  library tables (list / create / register / remove / re-point), library symbols and
+                       footprints (list, inspect, copy, rename, delete, fields, validate, duplicates);
+                       schematic queries and edits (one symbol in full, flags, fields,
+                       delete / move wires and labels, connectivity at a point, region, layout check, grid snap,
+                       replace_symbol, rename_net, unconnected pins, sheet properties, net-class directives,
+                       back-annotation from the board)
+  sch_tidy.py          tidy_schematic, arrange_symbols, untangle_labels
+  diff_pairs.py        define_diff_pair (net class with pair width / gap + .kicad_dru rule: gap window, width,
+                       skew, uncoupled length), list_diff_pairs, check_diff_pairs (measured skew, edge gap,
+                       coupling and width against the rule)
+  checkpoints.py       checkpoint / list_checkpoints / restore_checkpoint (copies of every design file under
+                       <project>/.checkpoints/; a restore is itself undoable), edit_check (ERC/DRC counts by type
+                       now vs a checkpoint, what got worse, optional kicad-cli preview)
+  sexpr.py             small s-expression reader/splicer
+tests/
+  TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
+  quality/properties.py  DiscordBot's property templates (idempotent, round_trip, undoes, postcondition,
+                       never_crashes, stateful, ...), copied unchanged
+  conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
+                       into the repo" check + fresh board cache
+  run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);
+                       `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
+  test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
+                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
+  test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
+                       keep holes, dimensions measure in mm, hostile input refused
+  test_highspeed.py    routed USB pair coupled with small skew, bus length group within tolerance, DRC clean
+  test_place_anneal.py annealed placement keeps every hard constraint (keep-outs, rule areas, regions, locked /
+                       keep parts), never longer wiring than greedy, soft constraints pull their way, same seed
+                       same board, routes DRC clean, hostile constraints refused, greedy mode unchanged
+  test_pcb_vias_arcs.py  vias added iff legal, arcs survive reload, rounded corners stay connected, teardrops
+  test_sch_units_buses.py  units of a part are one part (netlist, ERC), every unit pin reachable, buses connect
+                       members across sheets, lint accepts bus labels, reused sheets keep units together
+  test_sch_graphics_variants.py, test_pcb_models_stackup.py, test_simulate.py, test_calculators.py,
+  test_sch_router.py   routed netlist is exactly the requested nets (no shorts, nothing open), no wire touches a body
+                       shape, >=95% drawn as wires, routing twice changes nothing, buses crossed never followed
+  test_panelize.py     one property test file per module (round trip, undo, reference values, monotonic, DRC)
+  test_exports.py, test_pcb_more.py, test_sch_project_more.py, test_sch_tidy.py  the same, for those modules
+  test_hierarchy.py    a sheet used 2-3 times: distinct refs per instance, each sheet pin reaches only its copy
+                       (kicad-cli netlist), child part placed before or after the copies exist
+  test_part_round_trip.py  create_symbol + create_footprint -> registered, kicad-cli loads both, add_symbol,
+                       sync puts every pad on its schematic pin's net
+  test_diff_pairs.py   measured skew / edge gap match what was routed, a moved half or wrong width is caught,
+                       kicad-cli DRC reads the rule and agrees on skew, non-pairs refused
+  test_checkpoints.py  restore undoes any mix of edits byte for byte (and is itself undone), damaged checkpoints
+                       refused, edit_check flags exactly the type a short (DRC) or a new part (ERC) made worse
+  test_firmware.py     every firmware format reads to one pin map, each planted board/firmware mismatch fails
+                       naming its pin, the clean design passes silently, Renode board wired as drawn
+  test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
+                       tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found
+  test_autoroute.py    SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
+  e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
+  pin_transform_test.py  pin positions under all 12 rotation x mirror cases, checked against KiCad's netlist
+  smoke_test.py        file-based footprint tools
+  rules_batch_test.py  sch_apply (dry run, rollback), net classes, rules, zone fill, DSN export -> DRC 0
+  pcb_batch_test.py    pcb_apply (rollback, one save), board cache invalidation, run_drc refill, timings
+  layout_test.py       ATtiny85 board: auto_place, place_near, fit outline, tidy silkscreen -> no overlap/silk DRC
+  user_sim.py          simulated users build 3 boards end to end (555 blinker THT, USB-C 3V3 regulator,
+                       4-layer BME280 I2C sensor) and log every failing step
+  hierarchy_test.py    root + power sheet + one sheet used twice: refs, cross-sheet nets, ERC 0, sync
+  sch_parts_test.py    custom SOIC/header/QFN footprints + symbol, lint finds planted faults, annotate, title
+                       block, ERC reads the project library, sync places the custom footprint with nets
+  sch_move_test.py     moving / rotating symbols keeps the netlist identical (wires dragged), lint stays clean
+  pcb_extra_test.py    keep-out, stitching (no vias in keep-outs, no dangling), queries, array, replace, stackup
+  tools_never_crash_test.py  calls every tool with schema-shaped and hostile arguments (seeded); each must
+                       answer or raise a clean error, leave the server alive, and write no stray files
+  visual_check.py      Playwright before/after PNG of footprint moves (uses tests/_render.py)
+```
+
+## Setup (already done on this machine)
+
+```powershell
+& "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+claude mcp add kicad --scope user -- "C:\Users\ernes\kicad-mcp\.venv\Scripts\python.exe" "C:\Users\ernes\kicad-mcp\server.py"
+```
+
+The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+
+## Typical flow
+
+1. `create_project`
+2. `sch_apply` with place / wire / connect / power_flag ops (or the single-edit tools: `add_symbol`, `label_pin`, ...)
+3. `get_netlist`, then `check_board` (write what you meant in `intent.json` first: rail voltages,
+   net ranges, LED currents, ADC full scale; `check_board` runs ERC, voltages, design maths,
+   worst case, stress, signals and drawing rules against it; once the board is routed it adds DRC and
+   the copper check: track / via current and IR drop through the copper as drawn)
+4. `set_board_outline`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
+5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
+6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board` (or `autoroute`); `tidy_silkscreen`.
+   Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
+7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
+
+## Conventions
+
+- Millimetres everywhere. KiCad's Y axis points down.
+- Pads and pins are written `REF.PAD`, for example `R1.2`.
+- Schematic positions snap to the 1.27 mm grid.
+- File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live_*` tools on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
+- Live tools need **Preferences > Plugins > Enable KiCad API** (already switched on here) and the board open in the PCB editor. They time out after 5 s if KiCad doesn't answer.
+
+## Speed
+
+- Boards stay loaded between calls (up to 4). A cached board is reused only while the board file and its .kicad_pro are unchanged on disk, so edits by KiCad, kicad-cli or another process force a reload; a tool that fails drops the cache. On KiCad's `video` demo (189 footprints, 8740 tracks) this saves a 0.63 s load per call.
+- `pcb_apply` loads and saves once for a whole list of edits (0.24 s save on that board), and writes nothing if any edit fails.
+- `run_drc` doesn't refill zones unless asked; DRC itself (kicad-cli, about 2 s) is the slowest common step.
+
+## Known limits
+
+- `route_pads` draws a direct route with at most one bend. Run `run_drc` after it.
+- `autoroute` uses Freerouting only when its JAR (`~/.kicad-mcp/freerouting.jar` or `FREEROUTING_JAR`) and Java 21+ or Docker are present; neither is installed here, so it runs the built-in router.
+- Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
+- Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
+- `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
+- The schematic router routes nets one at a time (no rip-up and reroute): a net boxed in by earlier ones gets net labels instead of wires (reported as `labelled`). Wires keep off symbol bodies but may run over field text.
+- No automatic schematic re-layout (copper-kicad-mcp's `sch_tidy` is a large engine on its own schematic model and was not ported).
+- Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
+- `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
+- Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
+- Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
+  track-to-track teardrops are not available from Python.
+- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
+- Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
+
+Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

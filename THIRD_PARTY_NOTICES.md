@@ -1,0 +1,89 @@
+# Third-party notices
+
+Parts of this project are adapted from the projects below, used under the MIT License.
+
+## mixelpixx/KiCAD-MCP-Server
+https://github.com/mixelpixx/KiCAD-MCP-Server
+
+Used in `kicad_mcp/rules.py` (net-class pattern escaping) and `kicad_mcp/autoroute.py`
+(Freerouting runtime discovery, SES placement stripping, track locking around SES import).
+Also informed the subprocess zone fill in `kicad_mcp/routing.py`, the hierarchical-sheet tools in
+`kicad_mcp/hierarchy.py`, and the tool list of `kicad_mcp/pcb_extra.py` (keep-outs, stitching vias,
+point/region queries, footprint arrays and replacement, stackup), `kicad_mcp/schematic_extra.py` and
+`kicad_mcp/custom_parts.py`; that code is written fresh here.
+`kicad_mcp/_mixelpixx/svg_import.py` is its `python/commands/svg_import.py`, copied unchanged; its SVG parser
+feeds `import_svg_logo` in `kicad_mcp/board_shapes.py`, whose outline shapes and graphics edit follow its
+`board/outline.py`. The unit-aware pin lookup in `kicad_mcp/sch_units_buses.py` follows its `pin_locator.py`.
+Its tool list also informed `board_shapes.py`, `pcb_vias_arcs.py`, `sch_graphics_variants.py` and
+`pcb_models_stackup.py` (written fresh).
+
+```
+MIT License
+
+Copyright (c) 2024 mixelpixx
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## claynicholson/copper-kicad-mcp
+https://github.com/claynicholson/copper-kicad-mcp
+
+Used in `kicad_mcp/batch.py` (the `sch_apply` batch-of-ops design with a check after each op
+and example-shaped error hints).
+`kicad_mcp/placer.py` is copper's `pcb/place.py` (automatic placement) with only its imports changed,
+and `kicad_mcp/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
+`kicad_mcp/_copper/pcb/guided`, `_copper/pcb/v2` and `_copper/pcb/workers/{guided_board,_kiguard}.py` are
+copper's built-in autorouter, copied unchanged; the other files in `kicad_mcp/_copper` are shims written
+for this project. The antenna-region and "PCB Edge" detection in `layout.py` follow copper's
+`pcb/workers/board.py`. `kicad_mcp/data/jlc_rotations.json` is copper's JLCPCB rotation table, copied
+unchanged, and `kicad_mcp/fab.py` follows copper's fab-package flow (gate, BOM/CPL columns, corrections).
+`kicad_mcp/highspeed.py` measures pairs with the vendored router's `coupled_stats` and `dp_complement`;
+differential-pair coupling and length tuning are that router's.
+
+```
+MIT License
+
+Copyright (c) 2026 Clay Nicholson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## ErChoi-com/DiscordBot
+https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi-com)
+
+`tests/quality/properties.py` is its `scripts/quality/properties.py` (property templates), copied
+unchanged. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
+as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
+crash" test (`tests/tools_never_crash_test.py`) follow its test suite.

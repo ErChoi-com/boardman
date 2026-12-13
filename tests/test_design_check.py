@@ -1,0 +1,619 @@
+"""Every number design_check reports is the textbook formula applied to the parts actually drawn,
+its worst-case range holds every corner of the part tolerances, and it passes exactly when that
+range lies inside what the designer wants.
+
+A design review tool that gets a formula wrong (a regulator's Rtop and Rbot swapped, an LED's
+forward drop forgotten, a crystal's load caps added instead of put in series, a corner frequency
+off by 2*pi) is worse than none: it signs off on a board that will not work. So each check is
+compared against the formula worked out here by hand, over random E-series parts, and against a
+case that must fail. worst_case is compared against the exact analytic corners of a divider.
+
+Schematics are drawn with power symbols and labels only (see test_check_voltages.py); ngspice and
+kicad-cli run per case, so seeds stay small.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import schematic as SC
+from kicad_mcp.project import create_project
+
+ALLOWED = (ValueError, TypeError, KeyError, FileNotFoundError)
+_RFP = "Resistor_SMD:R_0805_2012Metric"
+_CFP = "Capacitor_SMD:C_0805_2012Metric"
+_E24 = ["100", "120", "150", "180", "220", "240", "270", "330", "390", "470", "560", "680", "820",
+        "1k", "1.2k", "1.5k", "2k", "2.2k", "2.7k", "3k", "3.3k", "3.9k", "4.7k", "5.6k", "6.2k", "6.8k",
+        "8.2k", "10k", "15k", "22k", "33k", "47k", "100k"]
+_CAPS_PF = ["8.2p", "10p", "12p", "15p", "18p", "22p", "27p", "33p", "39p"]
+_RAILS = {"+3V3": 3.3, "+5V": 5.0, "+12V": 12.0}
+_n = [0]
+
+
+def _D():
+    from kicad_mcp import design_check as D  # imported late: the module is written in parallel
+    return D
+
+
+def _val(s):
+    from kicad_mcp.simulate import _spice_value
+    return _spice_value(s)
+
+
+def _new(work):
+    _n[0] += 1
+    return create_project(str(work / f"d{_n[0]}"), "d")["schematic"]
+
+
+def _rel(a, b, tol):
+    return abs(a - b) <= tol * max(abs(b), 1e-30)
+
+
+def _find(out, check, ref=None):
+    """The findings of one check, about `ref` when given (as `part` or in `parts`)."""
+    return [f for f in out["findings"] if f["check"] == check
+            and (ref is None or f.get("part") == ref or ref in f.get("parts", []))]
+
+
+def _one(out, check, ref=None):
+    got = _find(out, check, ref)
+    assert len(got) == 1, f"wanted one {check} finding for {ref}, got {got}; all: {out['findings']}"
+    return got[0]
+
+
+def _inside(rng_, want):
+    return want[0] <= rng_[0] and rng_[1] <= want[1]
+
+
+# ----------------------------------------------------------------------------- circuits
+
+def _regulator(sch, out_rail, rtop, rbot, vin="+24V", value="LM317", x=80):
+    """LM317 (1=ADJ, 2=VO, 3=VI): VI on vin, VO on out_rail, Rtop out_rail -> ADJ, Rbot ADJ -> GND."""
+    SC.add_symbol(sch, "Regulator_Linear:LM317_TO-220", x, 60, ref="U1", value=value,
+                  footprint="Package_TO_SOT_THT:TO-220-3_Vertical")
+    SC.add_symbol(sch, "Device:R", x + 40, 70, ref="R1", value=rtop, footprint=_RFP)
+    SC.add_symbol(sch, "Device:R", x + 40, 110, ref="R2", value=rbot, footprint=_RFP)
+    SC.connect_power(sch, "U1.3", vin)
+    SC.connect_power(sch, "U1.2", out_rail)
+    SC.connect_power(sch, "R1.1", out_rail)
+    SC.label_pin(sch, "R1.2", "ADJ")
+    SC.label_pin(sch, "U1.1", "ADJ")
+    SC.label_pin(sch, "R2.1", "ADJ")
+    SC.connect_power(sch, "R2.2", "GND")
+
+
+def _led(sch, rail, r, value="LED", rref="R3", dref="D1", x=60):
+    """rail -> R -> LED_A -> LED (2=A, 1=K) -> GND."""
+    SC.add_symbol(sch, "Device:R", x, 60, ref=rref, value=r, footprint=_RFP)
+    SC.add_symbol(sch, "Device:LED", x, 100, ref=dref, value=value, footprint="LED_SMD:LED_0805_2012Metric")
+    SC.connect_power(sch, f"{rref}.1", rail)
+    SC.label_pin(sch, f"{rref}.2", f"{dref}_A")
+    SC.label_pin(sch, f"{dref}.2", f"{dref}_A")
+    SC.connect_power(sch, f"{dref}.1", "GND")
+
+
+def _crystal(sch, c1, c2, value="16MHz", x=80):
+    """Y1 between XIN and XOUT, C1 XIN -> GND, C2 XOUT -> GND."""
+    SC.add_symbol(sch, "Device:Crystal", x, 60, ref="Y1", value=value, footprint="Crystal:Crystal_HC49-U_Vertical")
+    SC.add_symbol(sch, "Device:C", x - 20, 95, ref="C1", value=c1, footprint=_CFP)
+    SC.add_symbol(sch, "Device:C", x + 20, 95, ref="C2", value=c2, footprint=_CFP)
+    SC.label_pin(sch, "Y1.1", "XIN")
+    SC.label_pin(sch, "Y1.2", "XOUT")
+    SC.label_pin(sch, "C1.1", "XIN")
+    SC.label_pin(sch, "C2.1", "XOUT")
+    SC.connect_power(sch, "C1.2", "GND")
+    SC.connect_power(sch, "C2.2", "GND")
+
+
+def _rc(sch, net, r, c, rref, cref, x):
+    """+5V -> R -> net -> C -> GND."""
+    SC.add_symbol(sch, "Device:R", x, 60, ref=rref, value=r, footprint=_RFP)
+    SC.add_symbol(sch, "Device:C", x, 100, ref=cref, value=c, footprint=_CFP)
+    SC.connect_power(sch, f"{rref}.1", "+5V")
+    SC.label_pin(sch, f"{rref}.2", net)
+    SC.label_pin(sch, f"{cref}.1", net)
+    SC.connect_power(sch, f"{cref}.2", "GND")
+
+
+def _divider(sch, rail, r1, r2, net="MID"):
+    """rail -> R1 -> net -> R2 -> GND."""
+    SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=r1, footprint=_RFP)
+    SC.add_symbol(sch, "Device:R", 60, 100, ref="R2", value=r2, footprint=_RFP)
+    SC.connect_power(sch, "R1.1", rail)
+    SC.label_pin(sch, "R1.2", net)
+    SC.label_pin(sch, "R2.1", net)
+    SC.connect_power(sch, "R2.2", "GND")
+
+
+def _divider_corners(vmin, vnom, vmax, r1, r2, t1, t2):
+    """Exact worst case of rail -> R1 -> out -> R2 -> GND: (min, nominal, max)."""
+    lo = vmin * r2 * (1 - t2) / (r1 * (1 + t1) + r2 * (1 - t2))
+    hi = vmax * r2 * (1 + t2) / (r1 * (1 - t1) + r2 * (1 + t2))
+    return lo, vnom * r2 / (r1 + r2), hi
+
+
+_IADJ = 50e-6  # LM317 ADJ pin current
+
+
+def _adj_out(vref, rt, rb):
+    """LM317-style ADJ regulator: Vref across Rtop (OUT -> ADJ), Iadj through Rbot (ADJ -> GND)."""
+    return vref * (1 + rb / rt) + _IADJ * rb
+
+
+def _reg_corners(vref, vtol, rt, rb, t):
+    """_adj_out at its lowest and highest over vref +-vtol and both resistors +-t (Rtop high with
+    Rbot low, and the reverse)."""
+    return (_adj_out(vref * (1 - vtol), rt * (1 + t), rb * (1 - t)),
+            _adj_out(vref * (1 + vtol), rt * (1 - t), rb * (1 + t)))
+
+
+# ----------------------------------------------------------------------------- regulator_output
+
+def test_regulator_output_matches_the_feedback_formula(work):
+    """An ADJ pin (LM317): value = Vref*(1+Rbot/Rtop) + 50 uA*Rbot, Rtop from OUT to ADJ, over
+    random E24 pairs; Vref from the intent when given, else the LM317 table entry (1.25 V).
+    Catches: the FB formula (Vref*(1+Rtop/Rbot)) used on an ADJ pin, Rtop/Rbot swapped, the ADJ
+    current left out, the intent's vref ignored in favour of the table, the table value wrong."""
+    def gen(rng):
+        return {"rtop": rng.choice(_E24[:16]), "rbot": rng.choice(_E24[5:28]),
+                "vref": rng.choice([None, 1.20, 1.25, 1.30])}
+
+    def f(c):
+        sch = _new(work)
+        _regulator(sch, "+12V", c["rtop"], c["rbot"])
+        intent = {"regulators": {"U1": {"vref": c["vref"]}}} if c["vref"] else {}
+        return _one(_D().check_design(sch, intent), "regulator_output", "U1")
+
+    def ref(c):
+        return _adj_out(c["vref"] or 1.25, _val(c["rtop"]), _val(c["rbot"]))
+
+    def close(got, want):
+        assert got["unit"] == "V", got
+        assert got["range"][0] <= got["value"] <= got["range"][1], got
+        return _rel(got["value"], want, 0.002)
+
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(5))
+
+
+def test_regulator_off_target_fails(work):
+    """ok is True exactly when the worst-case output range lies inside the wanted range. Cases are
+    built far from the edge: a right one (want = nominal +-10 %) and a wrong one (want 20-40 % above).
+    Catches: ok judged on something else than the range, a wrong output reported as passing,
+    passed not following the findings."""
+    def gen(rng):
+        c = {"rtop": rng.choice(_E24[:12]), "rbot": rng.choice(_E24[10:28]), "right": rng.random() < 0.5}
+        nom = _adj_out(1.25, _val(c["rtop"]), _val(c["rbot"]))
+        c["want"] = [nom * 0.9, nom * 1.1] if c["right"] else [nom * 1.2, nom * 1.4]
+        return c
+
+    def f(c):
+        sch = _new(work)
+        _regulator(sch, "+12V", c["rtop"], c["rbot"])
+        return _D().check_design(sch, {"regulators": {"U1": {"vref": 1.25, "vref_tol": "1%", "want": c["want"]}}})
+
+    def holds(c, out):
+        fnd = _one(out, "regulator_output", "U1")
+        lo, hi = _reg_corners(1.25, 0.01, _val(c["rtop"]), _val(c["rbot"]), 0.01)
+        assert _rel(fnd["range"][0], lo, 0.005) and _rel(fnd["range"][1], hi, 0.005), (fnd, lo, hi)
+        assert _rel(fnd["want"][0], c["want"][0], 1e-4) and _rel(fnd["want"][1], c["want"][1], 1e-4), fnd
+        assert fnd["ok"] is c["right"], fnd
+        assert out["passed"] is c["right"], out
+
+    P.postcondition(f, gen, holds, seeds=range(4))
+
+
+def test_regulator_want_defaults_to_the_output_rail(work):
+    """With no `want`, the target is the output rail's own voltage +-5 %: Rtop 270 / Rbot 820 on an
+    LM317 makes 5.09 V (worst case 4.96-5.22), right on +5V and wrong on +12V; 240 / 2k makes
+    11.77 V (11.44-12.10), right on +12V, wrong on +5V. Catches: the default target taken from the
+    input rail (+24V), or no default (always passing)."""
+    cases = [("+5V", "270", "820", True), ("+12V", "270", "820", False),
+             ("+12V", "240", "2k", True), ("+5V", "240", "2k", False)]
+
+    def f(c):
+        sch = _new(work)
+        _regulator(sch, c[0], c[1], c[2])
+        return _D().check_design(sch, {"regulators": {"U1": {"vref": 1.25, "vref_tol": "1%"}}})
+
+    def holds(c, out):
+        fnd = _one(out, "regulator_output", "U1")
+        v = _RAILS[c[0]]
+        assert _rel(fnd["want"][0], v * 0.95, 1e-3) and _rel(fnd["want"][1], v * 1.05, 1e-3), fnd
+        assert fnd["ok"] is c[3], fnd
+
+    P.postcondition(f, lambda rng: cases[rng.randrange(len(cases))], holds, seeds=range(4))
+
+
+def test_regulator_range_widens_with_resistor_tolerance(work):
+    """Going from 1 % to 5 % resistors must widen the worst-case range on both sides, and both
+    ranges must hold the nominal value. Catches: tolerances ignored (range = [v, v]), the class
+    tolerance from the intent not applied, corners taken on the same side for Rtop and Rbot (which
+    cancel and give a range too narrow)."""
+    def gen(rng):
+        return {"rtop": rng.choice(_E24[:12]), "rbot": rng.choice(_E24[10:28]), "tol": "1%"}
+
+    def f(c):
+        sch = _new(work)
+        _regulator(sch, "+12V", c["rtop"], c["rbot"])
+        return _one(_D().check_design(sch, {"regulators": {"U1": {"vref": 1.25, "vref_tol": "1%"}},
+                                            "tolerance": {"R": c["tol"]}}), "regulator_output", "U1")
+
+    def expect(a, b):
+        for x in (a, b):
+            assert x["range"][0] <= x["value"] <= x["range"][1], x
+        assert _rel(a["value"], b["value"], 1e-6), (a, b)
+        return b["range"][0] < a["range"][0] and b["range"][1] > a["range"][1]
+
+    P.metamorphic(f, gen, change=lambda c: {**c, "tol": "5%"}, expect=expect, seeds=range(3))
+
+
+def test_regulator_with_unknown_vref_is_a_need_not_a_failure(work):
+    """An adjustable regulator the table does not know and the intent does not describe can not be
+    computed: it goes in `needs`, never in a failing finding. Catches: a made-up Vref, or an unknown
+    part failing the board."""
+    sch = _new(work)
+    _regulator(sch, "+12V", "2k", "240", value="XYZ9000")
+    out = _D().check_design(sch, {})
+    assert not _find(out, "regulator_output", "U1"), out
+    assert any(n["check"] == "regulator_output" and n["part"] == "U1" and n.get("why") for n in out["needs"]), out
+    assert out["passed"] is True, out
+
+
+# ----------------------------------------------------------------------------- led_current
+
+_VF = {"LED": 2.0, "red": 2.0, "green": 2.2, "blue": 3.0, "white": 3.0}
+
+
+def test_led_current_matches_ohms_law(work):
+    """I = (Vrail - Vf) / R in mA, Vf by colour in the Value (red 2.0, green 2.2, blue/white 3.0,
+    else 2.0) or from intent leds.<ref>.vf. Catches: Vf left out (I = V/R), amps instead of mA,
+    colour ignored, intent vf ignored."""
+    def gen(rng):
+        c = {"rail": rng.choice(list(_RAILS)), "r": rng.choice(_E24[4:27]), "value": rng.choice(list(_VF)),
+             "vf": rng.choice([None, None, 1.8, 2.6, 3.1])}
+        if _RAILS[c["rail"]] - (c["vf"] or _VF[c["value"]]) < 0.25:
+            return P.SKIP
+        return c
+
+    def f(c):
+        sch = _new(work)
+        _led(sch, c["rail"], c["r"], value=c["value"])
+        intent = {"leds": {"D1": {"vf": c["vf"]}}} if c["vf"] else {}
+        return _one(_D().check_design(sch, intent), "led_current", "D1")
+
+    def ref(c):
+        return (_RAILS[c["rail"]] - (c["vf"] or _VF[c["value"]])) / _val(c["r"]) * 1000
+
+    def close(got, want):
+        assert got["unit"] == "mA", got
+        assert "R3" in got["parts"] and "D1" in got["parts"], got
+        return _rel(got["value"], want, 0.005)
+
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(6), min_cases=3)
+
+
+def test_led_past_max_current_fails(work):
+    """With vf 2.0 +-0.1 and want 1-20 mA (intent leds.default), ok is True exactly when the worst
+    case [(V-2.1)/(R*1.01), (V-1.9)/(R*0.99)] lies inside [1, 20]; cases near the edge are skipped.
+    Catches: an LED run at 30+ mA passing, the max_ma/min_ma from the intent ignored, a starved LED
+    (< 1 mA) passing."""
+    leds = {"default": {"vf": 2.0, "vf_tol": 0.1, "min_ma": 1, "max_ma": 20}}
+
+    def corners(c):
+        v, r = _RAILS[c["rail"]], _val(c["r"])
+        return (v - 2.1) / (r * 1.01) * 1000, (v - 1.9) / (r * 0.99) * 1000
+
+    def gen(rng):
+        c = {"rail": rng.choice(list(_RAILS)), "r": rng.choice(_E24[:30])}
+        lo, hi = corners(c)
+        if any(abs(a - b) < 0.04 * b for a in (lo, hi) for b in (1, 20)):
+            return P.SKIP
+        return c
+
+    def f(c):
+        sch = _new(work)
+        _led(sch, c["rail"], c["r"])
+        return _D().check_design(sch, {"leds": leds})
+
+    def holds(c, out):
+        fnd = _one(out, "led_current", "D1")
+        lo, hi = corners(c)
+        assert fnd["want"] == [1, 20] or (_rel(fnd["want"][0], 1, 1e-9) and _rel(fnd["want"][1], 20, 1e-9)), fnd
+        assert _rel(fnd["range"][0], lo, 0.01) and _rel(fnd["range"][1], hi, 0.01), (fnd, lo, hi)
+        ok = 1 <= lo and hi <= 20
+        assert fnd["ok"] is ok and out["passed"] is ok, (fnd, lo, hi)
+
+    P.postcondition(f, gen, holds, seeds=range(6), min_cases=3)
+
+
+# ----------------------------------------------------------------------------- crystal_load
+
+def test_crystal_load_matches_series_caps_plus_stray(work):
+    """CL = C1*C2/(C1+C2) + stray (default 3 pF), load_pf from the intent or '18pF' in the Value,
+    want = load_pf +-15 %. Catches: caps added in parallel (C1+C2), stray forgotten, the load in the
+    Value not read."""
+    def gen(rng):
+        return {"c1": rng.choice(_CAPS_PF), "c2": rng.choice(_CAPS_PF), "load": rng.choice([8, 12.5, 18, 20]),
+                "where": rng.choice(["intent", "value"]), "stray": rng.choice([None, 2.0, 5.0])}
+
+    def f(c):
+        sch = _new(work)
+        value = f"16MHz {c['load']:g}pF" if c["where"] == "value" else "16MHz"
+        _crystal(sch, c["c1"], c["c2"], value=value)
+        y = {}
+        if c["where"] == "intent":
+            y["load_pf"] = c["load"]
+        if c["stray"] is not None:
+            y["stray_pf"] = c["stray"]
+        return _one(_D().check_design(sch, {"crystals": {"Y1": y}} if y else {}), "crystal_load", "Y1")
+
+    def ref(c):
+        a, b = _val(c["c1"]) * 1e12, _val(c["c2"]) * 1e12
+        return a * b / (a + b) + (3.0 if c["stray"] is None else c["stray"]), c["load"]
+
+    def close(got, want):
+        cl, load = want
+        assert got["unit"] == "pF", got
+        assert _rel(got["want"][0], load * 0.85, 1e-3) and _rel(got["want"][1], load * 1.15, 1e-3), got
+        return _rel(got["value"], cl, 0.002)
+
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(5))
+
+
+def test_crystal_without_load_is_a_need(work):
+    """No load_pf anywhere: the crystal goes in `needs` and the design still passes. Catches: a
+    default load_pf invented, or a crystal failing the board for missing data."""
+    def gen(rng):
+        return {"c1": rng.choice(_CAPS_PF), "c2": rng.choice(_CAPS_PF)}
+
+    def f(c):
+        sch = _new(work)
+        _crystal(sch, c["c1"], c["c2"], value="16MHz")
+        return _D().check_design(sch, None)
+
+    def holds(c, out):
+        assert any(n["check"] == "crystal_load" and n["part"] == "Y1" for n in out["needs"]), out
+        assert not [x for x in _find(out, "crystal_load", "Y1") if not x["ok"]], out
+        assert out["passed"] is True, out
+
+    P.postcondition(f, gen, holds, seeds=range(2))
+
+
+# ----------------------------------------------------------------------------- filter_corner
+
+def test_filter_corner_matches_one_over_two_pi_rc(work):
+    """f = 1/(2*pi*R*C) at the net named in intent filters, and nothing for an RC on a net that is
+    not named. Catches: the 2*pi forgotten (rad/s), R or C read in the wrong unit, every RC in the
+    schematic reported."""
+    def gen(rng):
+        return {"r": rng.choice(_E24[10:]), "c": rng.choice(["1n", "2.2n", "10n", "47n", "100n", "1u"])}
+
+    def f(c):
+        sch = _new(work)
+        _rc(sch, "FILT", c["r"], c["c"], "R1", "C1", 60)
+        _rc(sch, "OTHER", "10k", "100n", "R2", "C2", 110)
+        fc = 1 / (2 * math.pi * _val(c["r"]) * _val(c["c"]))
+        out = _D().check_design(sch, {"filters": {"FILT": f"{fc:.6g}±50%"}})
+        got = _find(out, "filter_corner")
+        assert len(got) == 1, f"one filter is listed in the intent, got {got}"
+        return got[0]
+
+    def ref(c):
+        return 1 / (2 * math.pi * _val(c["r"]) * _val(c["c"]))
+
+    def close(got, want):
+        assert got["unit"] == "Hz", got
+        assert "R1" in got["parts"] and "C1" in got["parts"], got
+        assert got["ok"] is True, got
+        return _rel(got["value"], want, 0.002)
+
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(4))
+
+
+# ----------------------------------------------------------------------------- worst_case
+
+def test_worst_case_divider_matches_analytic_corners(work):
+    """min = Vmin*R2(1-t2)/(R1(1+t1)+R2(1-t2)), max = Vmax*R2(1+t2)/(R1(1-t1)+R2(1+t2)) from
+    ngspice corners, nominal between them. Catches: rails held at nominal, both resistors moved the
+    same way (the corners cancel), per-ref tolerance ignored, nominal outside its own range."""
+    def gen(rng):
+        vnom = rng.choice([5.0, 12.0, 24.0])
+        return {"r1": rng.choice(_E24[12:]), "r2": rng.choice(_E24[12:]), "vnom": vnom,
+                "vmin": vnom * rng.choice([0.9, 0.95, 1.0]), "vmax": vnom * rng.choice([1.0, 1.05, 1.1]),
+                "t": rng.choice(["1%", "2%", "5%"]), "t2": rng.choice([None, "0.5%", "10%"])}
+
+    def f(c):
+        sch = _new(work)
+        _divider(sch, "VBUS", c["r1"], c["r2"])  # power:VBUS has no voltage in its name
+        tol = {"R": c["t"]}
+        if c["t2"]:
+            tol["R2"] = c["t2"]
+        intent = {"rails": {"VBUS": {"nom": c["vnom"], "min": c["vmin"], "max": c["vmax"]}},
+                  "nets": {"MID": [0, c["vmax"]]}, "tolerance": tol}
+        return _D().worst_case(sch, intent)
+
+    def ref(c):
+        t1 = float(c["t"][:-1]) / 100
+        t2 = float((c["t2"] or c["t"])[:-1]) / 100
+        return _divider_corners(c["vmin"], c["vnom"], c["vmax"], _val(c["r1"]), _val(c["r2"]), t1, t2), t1, t2
+
+    def close(got, want):
+        (lo, nom, hi), t1, t2 = want
+        m = got["nets"]["MID"]
+        assert _rel(got["tolerances"]["R1"], t1, 1e-6) and _rel(got["tolerances"]["R2"], t2, 1e-6), got["tolerances"]
+        assert m["min"] <= m["nominal"] <= m["max"], m
+        assert _rel(m["nominal"], nom, 0.005), (m, nom)
+        assert m["ok"] is True and got["passed"] is True, got
+        return _rel(m["min"], lo, 0.002) and _rel(m["max"], hi, 0.002)
+
+    P.matches_reference(f, ref, gen, eq=close, seeds=range(4))
+
+
+def test_tolerance_comes_from_the_right_place(work):
+    """R1's tolerance from: the default (1 %), intent tolerance.R, intent tolerance.R1, a Value
+    like '10k 5%', or a Tolerance field; R2 stays at the class default. Catches: a per-ref or
+    per-part tolerance ignored, a per-ref entry leaking onto the whole class."""
+    def gen(rng):
+        return rng.choice([("default", 0.01, 0.01), ("class", 0.02, 0.02), ("ref", 0.05, 0.01),
+                           ("value", 0.05, 0.01), ("field", 0.005, 0.01)])
+
+    def f(c):
+        sch = _new(work)
+        _divider(sch, "+5V", "10k", "10k")
+        intent = {"nets": {"MID": [0, 5]}}
+        if c[0] == "class":
+            intent["tolerance"] = {"R": "2%"}
+        elif c[0] == "ref":
+            intent["tolerance"] = {"R1": "5%"}
+        elif c[0] == "value":
+            SC.set_symbol_field(sch, "R1", "Value", "10k 5%")
+        elif c[0] == "field":
+            SC.set_symbol_field(sch, "R1", "Tolerance", "0.5%")
+        return _D().worst_case(sch, intent)["tolerances"]
+
+    def holds(c, tols):
+        assert _rel(tols["R1"], c[1], 1e-6), (c, tols)
+        assert _rel(tols["R2"], c[2], 1e-6), (c, tols)
+
+    P.postcondition(f, gen, holds, seeds=range(5))
+
+
+def test_adc_headroom_against_the_worst_case_max(work):
+    """VBUS 36-60 V (48 nominal) divided into SENSE for a 3.3 V ADC: ok exactly when the analytic
+    worst-case max (60 V, R1 low, R2 high) is <= 3.3. Cases near 3.3 are skipped. Catches: headroom
+    judged at the nominal 48 V, tolerances left out, a failing ADC not failing the run."""
+    def gen(rng):
+        c = {"r1": rng.choice(["100k", "120k", "150k", "180k", "220k"]),
+             "r2": rng.choice(["4.7k", "5.6k", "6.8k", "8.2k", "10k"])}
+        hi = _divider_corners(36, 48, 60, _val(c["r1"]), _val(c["r2"]), 0.01, 0.01)[2]
+        if abs(hi - 3.3) < 0.03:
+            return P.SKIP
+        return c
+
+    def f(c):
+        sch = _new(work)
+        _divider(sch, "VBUS", c["r1"], c["r2"], net="SENSE")
+        return _D().worst_case(sch, {"rails": {"VBUS": {"nom": 48, "min": 36, "max": 60}},
+                                     "adc": {"SENSE": {"full_scale": 3.3}}})
+
+    def holds(c, out):
+        hi = _divider_corners(36, 48, 60, _val(c["r1"]), _val(c["r2"]), 0.01, 0.01)[2]
+        a = out["adc"]["SENSE"]
+        assert _rel(a["max"], hi, 0.003) and a["full_scale"] == 3.3, (a, hi)
+        assert a["ok"] is (hi <= 3.3), (a, hi)
+        assert out["passed"] is (hi <= 3.3), out
+
+    P.postcondition(f, gen, holds, seeds=range(5), min_cases=3)
+
+
+# ----------------------------------------------------------------------------- hostile intents
+
+def _hostile(work):
+    garbage = work / "garbage.json"
+    garbage.write_text("{rails: [1, 2,,", encoding="utf-8")
+    wrong_top = work / "list.json"
+    wrong_top.write_text(json.dumps([1, 2, 3]), encoding="utf-8")
+    nan = float("nan")
+    return [
+        "not a dict", 42, [("rails", 1)], {"rails": "+5V"}, {"rails": {"+5V": "five"}},
+        {"rails": {"+5V": nan}}, {"rails": {"+5V": {"nom": 5, "min": 6, "max": 4}}},
+        {"rails": {"+5V": {"nom": 5}}}, {"rails": {"NOPE": 3.3}}, {"nets": {"MID": "abc"}},
+        {"nets": {"MID": [3, 1]}}, {"nets": {"NOPE": 1.0}}, {"nets": {"MID": [1, 2, 3]}},
+        {"regulators": {"U9": {"vref": 1.25}}}, {"regulators": {"R1": "x"}},
+        {"regulators": {"R1": {"vref": -1}}}, {"leds": {"D9": {"vf": 2}}}, {"leds": {"default": {"vf": nan}}},
+        {"crystals": {"Y9": {"load_pf": 18}}}, {"filters": {"NOPE": "1k±10%"}}, {"filters": {"MID": "abc"}},
+        {"adc": {"MID": {"full_scale": -3.3}}}, {"adc": {"MID": 3.3}}, {"tolerance": {"R": "-1%"}},
+        {"tolerance": {"R": "abc%"}}, {"tolerance": {"R": nan}}, {"tolerance": {"R9": "1%"}},
+        {"tolerance": {"R": "150%"}}, {"unknown_key": 1}, {"nets": {f"N{i}": 1.0 for i in range(5000)}},
+        {"rails": {"+5V": 1e308}}, {"nets": {"MID": "2.5±"}},
+        str(work / "missing.json"), str(garbage), str(wrong_top), {"rails": None}, {"tolerance": []},
+    ]
+
+
+def test_hostile_intents_never_crash(work):
+    """load_intent, check_design and worst_case raise only ValueError, TypeError, KeyError or
+    FileNotFoundError on hostile intents. Catches: an AttributeError on a str where a dict was
+    expected, NaN reaching ngspice, a JSONDecodeError escaping as something else, a crash deep in
+    the simulator on a 5000-net dict."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    cases = _hostile(work)
+    fns = [lambda i: _D().load_intent(i, sch), lambda i: _D().check_design(sch, i), lambda i: _D().worst_case(sch, i)]
+
+    def gen(rng):
+        return rng.randrange(len(fns)), cases[rng.randrange(len(cases))]
+
+    P.never_crashes(lambda c: fns[c[0]](c[1]), gen, allowed=ALLOWED, seeds=range(30))
+
+
+def test_load_intent_refuses_bad_shapes(work):
+    """Every clearly wrong intent is refused, not quietly accepted: wrong types, NaN, negative or
+    unparsable tolerances, unknown nets and refs, a missing or garbage file. Catches: a typo in a
+    net name silently checking nothing, a negative tolerance shrinking the worst case."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    maybe_fine = ({"rails": {"+5V": {"nom": 5}}}, {"tolerance": {"R": "150%"}}, {"rails": {"+5V": 1e308}},
+                  {"adc": {"MID": 3.3}}, {"rails": None})
+    bad = [c for c in _hostile(work) if c not in maybe_fine]
+
+    def check(c):
+        try:
+            _D().load_intent(c, sch)
+        except ALLOWED:
+            return
+        raise AssertionError(f"accepted {str(c)[:120]}")
+
+    P.for_all(lambda rng: bad[rng.randrange(len(bad))], check, seeds=range(40))
+
+
+def test_good_intent_loads_from_dict_and_file(work):
+    """A well-formed intent loads the same from a dict and from a JSON file path, and None reads
+    intent.json beside the schematic. Catches: the file path treated as a net name, None not
+    looking for intent.json."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    intent = {"rails": {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}}, "nets": {"MID": "2.5±5%"},
+              "tolerance": {"R": "1%", "R2": "5%"}}
+
+    def gen(rng):
+        return rng.choice(["dict", "file", "none"])
+
+    def f(c):
+        if c == "dict":
+            return _D().load_intent(intent, sch)
+        p = (work / "x.json") if c == "file" else (Path(sch).parent / "intent.json")
+        p.write_text(json.dumps(intent), encoding="utf-8")
+        try:
+            return _D().load_intent(str(p) if c == "file" else None, sch)
+        finally:
+            p.unlink()
+
+    P.matches_reference(f, lambda c: _D().load_intent(intent, sch), gen, seeds=range(4))
+
+
+# ----------------------------------------------------------------------------- determinism
+
+def test_check_design_is_deterministic(work):
+    """Twice on the same board gives the same dict, findings in the same order. Catches: findings
+    ordered by set or dict iteration of something unstable, a temp path leaking into the output."""
+    sch = _new(work)
+    _regulator(sch, "+12V", "240", "2k", x=60)
+    _led(sch, "+5V", "330", value="green", rref="R4", dref="D1", x=160)
+    SC.add_symbol(sch, "Device:Crystal", 210, 60, ref="Y1", value="16MHz 18pF", footprint="Crystal:Crystal_HC49-U_Vertical")
+    SC.add_symbol(sch, "Device:C", 200, 100, ref="C1", value="27p", footprint=_CFP)
+    SC.add_symbol(sch, "Device:C", 225, 100, ref="C2", value="27p", footprint=_CFP)
+    SC.label_pin(sch, "Y1.1", "XIN")
+    SC.label_pin(sch, "Y1.2", "XOUT")
+    SC.label_pin(sch, "C1.1", "XIN")
+    SC.label_pin(sch, "C2.1", "XOUT")
+    SC.connect_power(sch, "C1.2", "GND")
+    SC.connect_power(sch, "C2.2", "GND")
+
+    def gen(rng):
+        return rng.choice([None, {"regulators": {"U1": {"vref": 1.25}}, "tolerance": {"R": "5%"}}])
+
+    P.deterministic(lambda i: _D().check_design(sch, i), gen, seeds=range(2))

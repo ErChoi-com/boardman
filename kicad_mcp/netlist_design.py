@@ -1,0 +1,336 @@
+"""design_from_netlist: a whole design from a compact netlist - the token-cheap way for an agent to
+describe a board. Parts + nets (+ no-connects, + numeric intent) in, hierarchical schematic (auto
+laid out), ERC and the synced board out. Everything is validated before a file is written: every
+pin name / number exists, no pin is on two nets, every pin is on a net or marked NC, symbols and
+footprints resolve. All errors come back at once, one short line each.
+
+Text form (one statement per line, '#' starts a comment, quotes for values with spaces):
+    @power                              parts below go on sheet "power" (no @ line: one flat sheet)
+    U2 LM2596S-5 LM2596S-5 TO263-5      ref symbol value footprint (aliases below, or Lib:Name)
+    R1-R4 R 10k 0603                    a range of refs, same part
+    C1 C "100n 50V" 0603
+    +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
+    +3V3~GND: C10 C11 C12               two-pin parts: pin 1 to the first net, pin 2 to the second
+    NC: U1.PA0 U1.PA1
+    intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
+Dict form: {"parts": {ref: [symbol, value, footprint, sheet?]}, "nets": {name: [pins]}, "nc": [pins],
+            "intent": {...}}
+"""
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections import defaultdict
+from pathlib import Path
+
+from .app import mcp, resolve_fp_lib
+
+SYM = {  # symbol aliases
+    "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
+    "D": "Device:D", "DS": "Device:D_Schottky", "DZ": "Device:D_Zener", "TVS": "Device:D_TVS", "LED": "Device:LED",
+    "Y": "Device:Crystal", "Y4": "Device:Crystal_GND24", "F": "Device:Polyfuse", "SW": "Switch:SW_Push",
+    "TP": "Connector:TestPoint", "NMOS": "Device:Q_NMOS", "PMOS": "Device:Q_PMOS", "NPN": "Device:Q_NPN_BEC",
+    "PNP": "Device:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
+}
+FP = {  # footprint aliases
+    "SOT23": "Package_TO_SOT_SMD:SOT-23", "SOT23-5": "Package_TO_SOT_SMD:SOT-23-5",
+    "SOT23-6": "Package_TO_SOT_SMD:SOT-23-6", "SOT223": "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+    "TO263-5": "Package_TO_SOT_SMD:TO-263-5_TabPin3", "SOIC8": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    "SMA": "Diode_SMD:D_SMA", "SMB": "Diode_SMD:D_SMB", "SMC": "Diode_SMD:D_SMC", "SOD123": "Diode_SMD:D_SOD-123",
+    "SOD323": "Diode_SMD:D_SOD-323", "X3225": "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
+    "MH3": "MountingHole:MountingHole_3.2mm_M3", "TP1": "TestPoint:TestPoint_Pad_D1.0mm",
+}
+# size aliases depend on the part's kind: R0603 / C0603 / L0603 / LED0603 / D... ; "0603" alone = by symbol
+SIZE = {"Device:R": ("Resistor_SMD", "R"), "Device:C": ("Capacitor_SMD", "C"), "Device:L": ("Inductor_SMD", "L"),
+        "Device:FerriteBead": ("Inductor_SMD", "L"), "Device:LED": ("LED_SMD", "LED"),
+        "Device:Polyfuse": ("Fuse", "Fuse")}
+METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210": "3225", "1812": "4532",
+          "2512": "6332"}
+FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
+GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
+POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
+
+
+def _expand_refs(tok: str) -> list[str]:
+    m = re.fullmatch(r"([A-Za-z_#]+)(\d+)-(?:\1)?(\d+)", tok)
+    if m and int(m.group(3)) >= int(m.group(2)):
+        return [f"{m.group(1)}{i}" for i in range(int(m.group(2)), int(m.group(3)) + 1)]
+    return [tok]
+
+
+def _fp(alias: str, sym: str) -> str:
+    if ":" in alias:
+        return alias
+    if alias in METRIC and sym in SIZE:
+        lib, pre = SIZE[sym]
+        return f"{lib}:{pre}_{alias}_{METRIC[alias]}Metric"
+    if alias in FP:
+        return FP[alias]
+    raise KeyError(alias)
+
+
+def parse(netlist) -> dict:
+    """Text or dict -> {'parts': {ref: (symbol, value, footprint_alias, sheet)}, 'nets': {name: [pins]},
+    'nc': [pins], 'intent': dict}; syntax errors collected, raised together."""
+    errs = []
+    if isinstance(netlist, dict):
+        bad = set(netlist) - {"parts", "nets", "nc", "intent"}
+        if bad:
+            raise ValueError(f"unknown keys {sorted(bad)}")
+        parts = {}
+        for ref, v in (netlist.get("parts") or {}).items():
+            if not isinstance(v, (list, tuple)) or len(v) not in (3, 4) or not all(isinstance(x, str) for x in v):
+                errs.append(f"{ref}: want [symbol, value, footprint, sheet?]")
+                continue
+            parts[ref] = (v[0], v[1], v[2], v[3] if len(v) == 4 else "main")
+        nets = {}
+        for k, v in (netlist.get("nets") or {}).items():
+            if not isinstance(v, (list, tuple)) or not all(isinstance(x, str) for x in v):
+                errs.append(f"net {k}: want a list of 'REF.pin'")
+                continue
+            nets[k] = list(v)
+        nc = list(netlist.get("nc") or [])
+        intent = netlist.get("intent") or {}
+    elif isinstance(netlist, str):
+        parts, nets, nc, intent, sheet = {}, defaultdict(list), [], {}, "main"
+        for i, raw in enumerate(netlist.splitlines(), 1):
+            line = raw.split("#", 1)[0].strip() if not raw.strip().startswith("intent") else raw.strip()
+            if not line:
+                continue
+            try:
+                if line.startswith("@"):
+                    sheet = line[1:].strip() or "main"
+                    if not re.fullmatch(r"[A-Za-z][\w-]*", sheet):
+                        errs.append(f"L{i}: bad sheet name {sheet!r}")
+                elif line.startswith("intent"):
+                    intent = json.loads(line[len("intent"):])
+                elif re.match(r"^NC\s*:", line):
+                    nc += line.split(":", 1)[1].split()
+                elif re.match(r"^[^\s:]+\s*:", line):
+                    name, pins = line.split(":", 1)
+                    name = name.strip()
+                    if "~" in name and not name.startswith("~"):
+                        a, b = name.split("~", 1)
+                        for t in pins.split():
+                            for r in _expand_refs(t):
+                                nets[a].append(f"{r}.1")
+                                nets[b].append(f"{r}.2")
+                    else:
+                        nets[name] += [p for t in pins.split() for p in _expand_pin(t)]
+                else:
+                    tok = shlex.split(line)
+                    if len(tok) != 4:
+                        errs.append(f"L{i}: part line wants 'REF symbol value footprint', got {len(tok)} fields")
+                        continue
+                    for r in _expand_refs(tok[0]):
+                        if r in parts:
+                            errs.append(f"L{i}: {r} defined twice")
+                        parts[r] = (tok[1], tok[2], tok[3], sheet)
+            except ValueError as e:
+                errs.append(f"L{i}: {e}")
+        nets = dict(nets)
+    else:
+        raise ValueError("netlist must be text or a dict")
+    if errs:
+        raise ValueError("; ".join(errs))
+    return {"parts": parts, "nets": nets, "nc": nc, "intent": intent}
+
+
+def _expand_pin(t: str) -> list[str]:
+    """'R1-R4.2' -> R1.2 .. R4.2; 'U1.5' unchanged."""
+    if "." not in t:
+        raise ValueError(f"pin {t!r} is not REF.pin")
+    ref, pin = t.split(".", 1)
+    return [f"{r}.{pin}" for r in _expand_refs(ref)]
+
+
+def _symbol_pins(lib_id: str, project_dir: Path | None):
+    """name / number -> [numbers], units, for a library symbol (no schematic needed)."""
+    from . import schematic as SC
+    from . import sexpr as S
+    t = S.parse(SC._resolve_symbol(lib_id, project_dir))
+    t = t[0] if isinstance(t[0], list) else t
+    units = {int(m.group(1)) for s in S.find(t, "symbol") if isinstance(s[1], str)
+             for m in [re.search(r"_(\d+)_(\d+)$", s[1])] if m} - {0} or {1}
+    out, types = defaultdict(list), {}
+    for u in sorted(units):
+        for p in SC._lib_pins(t, u):
+            types.setdefault(p["number"], p["type"])
+            if p["number"] not in out[p["number"]]:
+                out[p["number"]].append(p["number"])
+            if p["name"] and p["name"] != "~" and p["number"] not in out[p["name"]]:
+                out[p["name"]].append(p["number"])
+    return out, sorted(units), types
+
+
+def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
+    """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
+    ref, nets as REF.number lists."""
+    errs, parts, pins_of, units, types = [], {}, {}, {}, {}
+    for ref, (sym, value, fp, sheet) in d["parts"].items():
+        lib = SYM.get(sym, sym)
+        if ":" not in lib:
+            errs.append(f"{ref}: symbol {sym!r} is not an alias or Lib:Name")
+            continue
+        try:
+            pins_of[ref], units[ref], types[ref] = _symbol_pins(lib, project_dir)
+        except (KeyError, FileNotFoundError) as e:
+            errs.append(f"{ref}: {e.args[0] if e.args else e}")
+            continue
+        try:
+            full = _fp(fp, lib)
+        except KeyError:
+            errs.append(f"{ref}: footprint {fp!r} is not an alias or Lib:Name")
+            continue
+        flib, fname = full.split(":", 1)
+        try:
+            if not (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").exists():
+                errs.append(f"{ref}: no footprint {full}")
+        except FileNotFoundError:
+            errs.append(f"{ref}: no footprint library {flib}")
+        parts[ref] = (lib, value, full, sheet)
+    nets, used = {}, {}
+
+    def resolve(p, where):
+        if "." not in p:
+            errs.append(f"{where}: {p!r} is not REF.pin")
+            return []
+        ref, x = p.split(".", 1)
+        if ref not in d["parts"]:
+            errs.append(f"{where}: no part {ref}")
+            return []
+        if ref not in pins_of:
+            return []
+        nums = pins_of[ref].get(x)
+        if not nums:
+            names = sorted(k for k in pins_of[ref] if not k.isdigit())
+            near = [k for k in names if k.upper().startswith(x.upper()[:2])][:4]
+            errs.append(f"{where}: {ref} has no pin {x!r}" + (f" (try {', '.join(near)})" if near else ""))
+            return []
+        return [f"{ref}.{n}" for n in nums]
+
+    for name, ps in d["nets"].items():
+        out = []
+        for p in ps:
+            for q in resolve(p, name):
+                if q in used and used[q] != name:
+                    errs.append(f"{q} on {used[q]} and {name}")
+                elif q not in used:
+                    used[q] = name
+                    out.append(q)
+        if len(out) < 2:
+            errs.append(f"net {name}: {len(out)} pin")
+        nets[name] = out
+    nc = []
+    for p in d["nc"]:
+        for q in resolve(p, "NC"):
+            if q in used:
+                errs.append(f"{q} NC but on {used[q]}")
+            used[q] = None
+            nc.append(q)
+    for ref in pins_of:
+        if SYM.get(d["parts"][ref][0], d["parts"][ref][0]).startswith("Mechanical:"):
+            continue
+        left = sorted({n for ns in pins_of[ref].values() for n in ns} - {q.split(".", 1)[1] for q in used
+                                                                          if q.split(".")[0] == ref})
+        if left:
+            errs.append(f"{ref}: unconnected {','.join(left[:12])}{'…' if len(left) > 12 else ''} (net or NC)")
+    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types}, errs
+
+
+@mcp.tool()
+def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: bool = True,
+                        check_only: bool = False, pwr_flags: bool = True) -> dict:
+    """Whole design from a compact netlist (token-cheap; see the module doc for the grammar):
+      @sheet / 'REF symbol value footprint' / 'NET: REF.pin ...' / 'A~B: R1 R2' / 'NC: ...' / intent {json}
+    or {"parts": {ref: [sym, value, fp, sheet?]}, "nets": {...}, "nc": [...], "intent": {...}}.
+    Aliases: symbols R C CP L FB D DS DZ TVS LED Y Y4 F SW TP NMOS PMOS NPN PNP MH; footprints 0402..2512
+    (by symbol kind), SOT23(-5/-6) SOT223 TO263-5 SOIC8 SMA SMB SMC SOD123 SOD323 X3225 MH3 TP1, or Lib:Name.
+    Pins: REF.number or REF.pinname. Nets named like GND / +3V3 / VCC* become power symbols.
+    Validates everything first and fails with every error (one line each) before writing a file;
+    check_only=True stops there. pwr_flags: a PWR_FLAG on each power net no power-output pin drives. Builds <directory>/<name>.kicad_pro with one sub-sheet per @sheet
+    (flat if none), auto-laid-out sheets, intent.json, ERC, and (pcb=True) the synced board.
+    Returns {ok, parts, nets, sheets, erc:{e,w}, pcb:{added, nets}} - terse by design."""
+    d = parse(netlist)
+    res, errs = check(d)
+    if errs:
+        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
+    if check_only:
+        return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"])}
+    from . import hierarchy, project, sch_autoplace
+    from . import schematic as SC
+    from .cli_tools import run_erc
+    out = Path(directory)
+    if out.exists() and any(out.iterdir()):
+        raise FileExistsError(f"{out} is not empty")
+    project.create_project(str(out), name)
+    root = out / f"{name}.kicad_sch"
+    sheets = list(dict.fromkeys(s for *_, s in res["parts"].values()))
+    flat = sheets == ["main"]
+    files = {}
+    for i, s in enumerate(sheets):
+        if flat:
+            files[s] = root
+        else:
+            hierarchy.add_sheet(str(root), s, x_mm=30 + 45 * (i % 4), y_mm=40 + 40 * (i // 4),
+                                width_mm=35.56, height_mm=25.4)
+            files[s] = out / f"{s}.kicad_sch"
+    count = defaultdict(int)
+    for ref, (lib, value, fp, sheet) in res["parts"].items():
+        k = count[sheet]
+        count[sheet] += 1
+        x, y = 30 + (k % 8) * 30, 30 + (k // 8) * 30
+        SC.add_symbol(str(files[sheet]), lib, x, y, value=value, ref=ref, footprint=fp)
+        for u in res["units"][ref][1:]:
+            SC.add_symbol(str(files[sheet]), lib, x + 12 * u, y, ref=ref, unit=u)
+    sheet_of = {ref: v[3] for ref, v in res["parts"].items()}
+    per = {s: {"nets": defaultdict(list), "power": defaultdict(list), "nc": []} for s in sheets}
+    for n, ps in res["nets"].items():
+        pw = bool(GROUND.match(n) or POWER.match(n))
+        for q in ps:
+            (per[sheet_of[q.split(".")[0]]]["power" if pw else "nets"])[n].append(q)
+    for q in res["nc"]:
+        per[sheet_of[q.split(".")[0]]]["nc"].append(q)
+    spans = defaultdict(set)
+    for s, v in per.items():
+        for n in v["nets"]:
+            spans[n].add(s)
+    lay = {}
+    for s in sheets:
+        v = per[s]
+        nets = {}
+        for n, ps in v["nets"].items():
+            if len(spans[n]) > 1:
+                SC.label_pin(str(files[s]), ps[0], n, kind="global")
+            if len(ps) > 1:
+                nets[n] = ps
+        r = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(v["power"]), v["nc"])
+        lay[s] = r.get("paper")
+    flags = []
+    if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
+        for n, ps in res["nets"].items():
+            if (GROUND.match(n) or POWER.match(n)) and not any(
+                    res["types"][q.split(".")[0]].get(q.split(".", 1)[1]) == "power_out" for q in ps):
+                # a flag hangs off a lone two-pin part's end (caps first) - connector pins sit a pitch apart
+                kind = lambda q: (0 if res["parts"][q.split(".")[0]][0] in FLAG_PREFER else
+                                  1 if len(res["types"][q.split(".")[0]]) == 2 else 2, q)
+                q = min(ps, key=kind)
+                SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
+                flags.append(n)
+    if d["intent"]:
+        (out / "intent.json").write_text(json.dumps(d["intent"], indent=1), encoding="utf-8")
+    erc = run_erc(str(root))
+    rep = json.loads(Path(erc["report"]).read_text(encoding="utf-8"))
+    viol = [v for sh in rep.get("sheets", []) for v in sh.get("violations", [])]
+    errs_ = [v for v in viol if v.get("severity") == "error"]
+    result = {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"]), "sheets": lay,
+              "erc": {"e": len(errs_), "w": len(viol) - len(errs_),
+                      "types": sorted({v.get("type") for v in viol})},
+              "flags": flags, "sch": str(root)}
+    if pcb:
+        from .sync import sync_pcb_from_schematic
+        sy = sync_pcb_from_schematic(str(root))
+        result["pcb"] = {"added": len(sy.get("added", [])), "nets": sy.get("nets"),
+                         "no_fp": sy.get("symbols_without_footprint")}
+    return result

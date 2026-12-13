@@ -1,0 +1,158 @@
+"""A schematic simulated with KiCad's ngspice gives the voltages circuit theory says: a resistor
+divider's output is Vin * R2 / (R1 + R2) within 1%, an RC low-pass is 3 dB down at 1/(2 pi R C), and
+hostile analysis parameters are refused with an error, never run.
+
+ngspice runs in a child process (it can be initialised only once per process), so each case pays a
+process start plus a kicad-cli netlist export: few seeds.
+"""
+from __future__ import annotations
+
+import math
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import schematic as SC
+from kicad_mcp import simulate as M
+from kicad_mcp.project import create_project
+
+ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
+_R = ["100", "470", "1k", "2.2k", "4.7k", "10k", "33k", "100k"]
+
+
+def _val(s):
+    return M._spice_value(s)
+
+
+def _divider(work, n, vin, r1, r2, source="Simulation_SPICE:VDC", second="Device:R"):
+    sch = create_project(str(work / f"d{n}"), "sim")["schematic"]
+    SC.add_symbol(sch, source, 50, 50, value=vin)
+    SC.add_symbol(sch, "Device:R", 80, 40, value=r1)
+    SC.add_symbol(sch, second, 80, 70, value=r2)
+    SC.label_pin(sch, "V1.1", "IN")
+    SC.label_pin(sch, "R1.1", "IN")
+    SC.label_pin(sch, "R1.2", "OUT")
+    SC.label_pin(sch, f"{'R2' if second == 'Device:R' else 'C1'}.1", "OUT")
+    SC.connect_power(sch, "V1.2", "GND")
+    SC.connect_power(sch, f"{'R2' if second == 'Device:R' else 'C1'}.2", "GND")
+    return sch
+
+
+def _gen_divider(rng):
+    return {"vin": rng.choice(["1", "3.3", "5", "12", "24", "0.5"]), "r1": rng.choice(_R), "r2": rng.choice(_R)}
+
+
+def test_divider_matches_theory(work):
+    n = [0]
+
+    def f(c):
+        n[0] += 1
+        sch = _divider(work, n[0], c["vin"], c["r1"], c["r2"])
+        return M.simulate(sch, "op", probes=["OUT", "/IN", "I(V1)"])
+
+    def ref(c):
+        return _val(c["vin"]) * _val(c["r2"]) / (_val(c["r1"]) + _val(c["r2"]))
+
+    def close(got, want):
+        return abs(got["nodes"]["OUT"] - want) <= 0.01 * abs(want)
+
+    P.matches_reference(f, ref, _gen_divider, eq=close, seeds=range(4))
+
+
+def test_dc_sweep_monotonic(work):
+    """Sweeping the source up never lowers the divider output, and ends at the op value."""
+    sch = _divider(work, 0, "10", "1k", "3k")
+
+
+    out = M.simulate(sch, "dc", {"source": "V1", "start": -5, "stop": 5, "step": 0.5}, probes=["OUT"],
+                     plot_path=str(work / "dc.png"))
+    ys, xs = out["vectors"]["OUT"], out["x"]["values"]
+    assert len(xs) == 21 and (work / "dc.png").stat().st_size > 1000
+
+    def at(v):
+        i = min(range(len(xs)), key=lambda k: abs(xs[k] - v))
+        return ys[i]
+
+    P.monotonic(at, lambda rng: tuple(sorted((rng.uniform(-5, 5), rng.uniform(-5, 5)))), seeds=range(50))
+    assert abs(ys[-1] - 3.75) < 0.01
+
+
+def test_rc_lowpass_3db(work):
+    """VSIN (ac=1) into 1k + 1u: |H| = -3.01 dB at fc = 159 Hz, and tran samples are downsampled."""
+    sch = _divider(work, 0, "VSIN", "1k", "1u", source="Simulation_SPICE:VSIN", second="Device:C")
+    fc = 1 / (2 * math.pi * 1e3 * 1e-6)
+    out = M.simulate(sch, "ac", {"variation": "lin", "points": 3, "fstart": fc / 2, "fstop": fc * 1.5},
+                     probes=["OUT"], plot_path=str(work / "ac.png"))
+    mid = out["vectors"]["OUT"][1]
+    assert abs(out["x"]["values"][1] - fc) < 0.5 and abs(mid + 3.0103) < 0.05, out
+    assert abs(out["phase_deg"]["OUT"][1] + 45) < 0.5, out["phase_deg"]
+    tr = M.simulate(sch, "tran", {"step": "10u", "stop": "5m"}, probes=["OUT"], max_points=50)
+    assert len(tr["x"]["values"]) <= 50 and tr["total_points"] > 50
+    assert max(abs(v) for v in tr["vectors"]["OUT"]) <= 1.0 + 1e-6  # low-pass never gains
+
+
+def _gen_hostile(rng):
+    bad = rng.choice([
+        {"analysis": "shell"}, {"analysis": "tran", "params": {"step": "1u; shell del *", "stop": "1m"}},
+        {"analysis": "tran", "params": {"step": 0, "stop": "1m"}}, {"analysis": "tran", "params": {}},
+        {"analysis": "tran", "params": {"step": "1p", "stop": "10"}},
+        {"analysis": "ac", "params": {"fstart": "1meg", "fstop": "1"}},
+        {"analysis": "ac", "params": {"points": True}}, {"analysis": "ac", "params": {"variation": "log"}},
+        {"analysis": "dc", "params": {"source": "V1\nshell", "start": 0, "stop": 1, "step": 1}},
+        {"analysis": "dc", "params": {"source": "V1", "start": 0, "stop": 1, "step": 0}},
+        {"analysis": "op", "probes": "OUT"}, {"analysis": "op", "probes": ["NOPE"]},
+        {"analysis": "op", "max_points": 1}, {"analysis": "op", "plot_path": "x.exe"},
+        {"analysis": "op", "params": {"step": float("nan")}}, {"analysis": None},
+        {"analysis": "op", "schematic": "missing.kicad_sch"}, {"analysis": "op", "timeout_s": -1},
+        {"analysis": "tran", "params": {"step": float("inf"), "stop": 1}},
+    ])
+    return bad
+
+
+def test_hostile_input_never_crashes(work):
+    sch = _divider(work, 0, "5", "1k", "1k")
+
+    def f(c):
+        c = dict(c)
+        path = c.pop("schematic", sch)
+        return M.simulate(path, **c)
+
+    P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(30))
+
+
+def test_parts_without_a_model_are_skipped_not_fatal(work):
+    """metamorphic: a connector, test point or mounting hole on the circuit (parts with no SPICE
+    model) doesn't change the divider's answer; simulate leaves them out and names them."""
+    n = [0]
+    extras = ["Connector_Generic:Conn_01x02", "Connector:TestPoint", "Mechanical:MountingHole",
+              "Connector_Generic:Conn_01x03"]
+
+    def gen(rng):
+        c = _gen_divider(rng)
+        c["extras"] = rng.sample(extras, rng.randint(1, 3))
+        return c
+
+    def run(c):
+        n[0] += 1
+        sch = _divider(work, f"x{n[0]}", c["vin"], c["r1"], c["r2"])
+        refs = []
+        for i, lib in enumerate(c["extras"]):
+            r = SC.add_symbol(sch, lib, 120 + 15 * i, 60)
+            refs.append(r["ref"])
+            pins = [p["pin"] for p in SC.get_symbol_pins(sch, r["ref"])]
+            for pin, net in zip(pins, ["OUT", "GND", "IN"]):
+                if net == "GND":
+                    SC.connect_power(sch, pin, "GND")
+                else:
+                    SC.label_pin(sch, pin, net)
+        return M.simulate(sch, "op", probes=["OUT"]), refs
+
+    def holds(c, out):
+        r, refs = out
+        want = _val(c["vin"]) * _val(c["r2"]) / (_val(c["r1"]) + _val(c["r2"]))
+        assert abs(r["nodes"]["OUT"] - want) <= 0.01 * abs(want), (r["nodes"], want)
+        skipped = set(r.get("skipped", []))
+        assert set(refs) <= skipped, f"model-less parts {refs} not reported as skipped: {r.get('skipped')}"
+        return True
+
+    P.postcondition(run, gen, holds, seeds=range(4))

@@ -1,0 +1,571 @@
+"""check_copper follows each power net's current through the copper actually drawn (tracks, vias,
+thermal spokes, filled zones) and fails exactly when a piece of copper carries more than IPC-2221
+allows or a load sees more drop (rail plus ground return) than the intent allows.
+
+A copper check that signs off a starved load is worse than none. The usual ways to get it wrong:
+the conductor taken at 20 C instead of at its working temperature, the ground return left out of
+the drop, a load spread evenly over its consumers (passes boards where one part draws the whole
+budget), a via's length or plating wrong, a regulator's pins taken for the wrong end of the
+current, two tracks in parallel counted once, a zone's sheet resistance or a neck in it missed,
+thermal spokes treated as solid copper, a break in the copper passing silently, a stale zone fill
+trusted. Every number here is worked out by hand from the geometry and the intent.
+
+Boards are built with the server's own tools: schematic -> sync -> move -> tracks / vias / zones.
+"""
+from __future__ import annotations
+
+import math
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import schematic as SC
+from kicad_mcp.board import move_footprint, set_board_outline
+from kicad_mcp.project import create_project
+from kicad_mcp.routing import add_track, add_via, add_zone, delete_tracks, fill_zones
+from kicad_mcp.sync import sync_pcb_from_schematic
+
+ALLOWED = (ValueError, TypeError, KeyError)
+RHO20, ALPHA = 1.724e-8, 0.00393     # annealed copper (IACS) at 20 C, and its temperature coefficient
+TA = 40.0                            # stress.AMBIENT_C_MAX, written out: the test must notice it changing
+DT_DEFAULT, DROP_DEFAULT = 10.0, 0.02
+K_OUTER = 0.048                      # IPC-2221 outer-layer constant (I = k dT^0.44 A^0.725, A in mil^2)
+MIL = 0.0254
+HDR = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+_n = [0]
+
+
+def _C():
+    from kicad_mcp import copper_check  # late: written alongside this test
+    return copper_check
+
+
+def _rho(T):
+    return RHO20 * (1 + ALPHA * (T - 20))
+
+
+def _R(L, w, t, T):
+    """ohm: a track L mm long, w mm wide, t mm thick at T C."""
+    return _rho(T) * (L * 1e-3) / (w * 1e-3 * t * 1e-3)
+
+
+def _ipc(area_mm2, dT, k=K_OUTER):
+    return k * dT ** 0.44 * (area_mm2 / MIL ** 2) ** 0.725
+
+
+def _ap(a, b, rel=2e-3, abs_=1e-12):
+    return abs(a - b) <= max(rel * max(abs(a), abs(b)), abs_)
+
+
+def _t(board, layer="F.Cu"):
+    from kicad_mcp.calculators import board_stackup
+    return next(s["thickness_mm"] for s in board_stackup(board) if s["name"] == layer)
+
+
+def _between(board, a="F.Cu", b="B.Cu"):
+    """Barrel length between two copper layers: everything in the stack strictly between them."""
+    from kicad_mcp.calculators import board_stackup
+    st = board_stackup(board)
+    i, j = sorted((next(k for k, s in enumerate(st) if s["name"] == n) for n in (a, b)))
+    return sum(s["thickness_mm"] for s in st[i + 1:j])
+
+
+def _proj(work, parts, where, footprints=()):
+    """parts: [(ref, lib symbol, footprint, value, {pin: net})]; where: {ref: (x, y)};
+    footprints: create_footprint arguments, made in the project first. -> (sch, pcb)."""
+    from kicad_mcp.custom_parts import create_footprint
+    _n[0] += 1
+    p = create_project(str(work / f"cu{_n[0]}"), "cu")
+    sch, pcb = p["schematic"], p["board"]
+    for f in footprints:
+        create_footprint(p["project"], **f)
+    for i, (ref, sym, fp, val, pins) in enumerate(parts):
+        SC.add_symbol(sch, sym, 40 + 40 * i, 50, ref=ref, value=val, footprint=fp)
+        for pin, net in pins.items():
+            if net.startswith(("+", "GND")):
+                SC.connect_power(sch, f"{ref}.{pin}", net)
+            else:
+                SC.label_pin(sch, f"{ref}.{pin}", net)
+    set_board_outline(pcb, 100, 95, 70, 40)
+    sync_pcb_from_schematic(sch)
+    for ref, (x, y) in where.items():
+        move_footprint(pcb, ref, x, y)
+    return sch, pcb
+
+
+def _hdr(ref, a="+5V", b="GND"):
+    return (ref, "Connector_Generic:Conn_01x02", HDR, ref, {"1": a, "2": b})
+
+
+def _intent(c, loads, feeds=None, rails=None):
+    cu = {k: c[k] for k in ("temp_rise_c", "drop_max") if k in c}
+    if feeds:
+        cu["feeds"] = feeds
+    return {"rails": rails or {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}}, "sources": ["+5V"],
+            "loads": loads, "copper": cu, **({"ambient_c_max": c["ta"]} if "ta" in c else {})}
+
+
+def _worst(res, check, net):
+    fs = [f for f in res["findings"] if f["check"] == check and f["net"] == net]
+    assert fs, f"no {check} finding for {net}: {res['findings']}"
+    return max(fs, key=lambda f: f["value"] / f["limit"])
+
+
+# ----------------------------------------------------------------------------- one track out, one back
+def _pair(work, w5=0.5, wg=1.0, L=30.0):
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (110 + L, 110)})
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w5, layer="F.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [110 + L, 112.54]], width_mm=wg, layer="B.Cu", net="GND")
+    return sch, pcb
+
+
+def test_track_drop_and_current_are_the_hand_formula(work):
+    w5, wg, L = 0.5, 1.0, 30.0
+    sch, pcb = _pair(work, w5, wg, L)
+    t5, tg = _t(pcb, "F.Cu"), _t(pcb, "B.Cu")
+
+    def gen(rng):
+        return {"i": rng.choice([0.05, 0.5, 1.5, 3.0]), "temp_rise_c": rng.choice([5.0, 10.0, 20.0, 40.0]),
+                "drop_max": rng.choice([0.002, 0.01, 0.02, 0.05]), "ta": rng.choice([25.0, 40.0, 70.0])}
+
+    def check(c):
+        res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": c["i"]}}, feeds={"+5V": "J1"}))
+        T = c["ta"] + c["temp_rise_c"]
+        r5, rg = _R(L, w5, t5, T), _R(L, wg, tg, T)
+        d = res["drops"]["J2"]
+        assert d["net"] == "+5V"
+        assert _ap(d["rail_v"], c["i"] * r5), (d, c["i"] * r5)
+        assert _ap(d["gnd_v"], c["i"] * rg), (d, c["i"] * rg)
+        assert _ap(d["total_v"], c["i"] * (r5 + rg))
+        assert _ap(d["limit_v"], c["drop_max"] * 5.0)
+        assert d["ok"] == (c["i"] * (r5 + rg) <= c["drop_max"] * 5.0)
+        for net, w, t in (("+5V", w5, t5), ("GND", wg, tg)):
+            f = _worst(res, "track_current", net)
+            lim = _ipc(w * t, c["temp_rise_c"])
+            assert _ap(f["value"], c["i"]) and _ap(f["limit"], lim), (net, f, lim)
+            assert f["ok"] == (c["i"] <= lim)
+        want = d["ok"] and all(c["i"] <= _ipc(w * t, c["temp_rise_c"]) for w, t in ((w5, t5), (wg, tg)))
+        assert res["passed"] == want, (res["passed"], want, [f for f in res["findings"] if not f["ok"]], res["needs"])
+    P.for_all(gen, check, seeds=range(8))
+
+
+def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
+    L, w = 30.0, 0.5
+    sch, pcb = _pair(work, w, 2.0, L)
+    add_track(pcb, [[110, 110], [110 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")  # a second, same path
+    c = {"i": 1.0, "temp_rise_c": 10.0, "drop_max": 0.05}
+    T = TA + c["temp_rise_c"]
+    t5, tg = _t(pcb), _t(pcb, "B.Cu")
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(res["drops"]["J2"]["rail_v"], _R(L, w, t5, T) / 2)
+    assert _ap(_worst(res, "track_current", "+5V")["value"], 0.5)
+    assert _ap(res["drops"]["J2"]["gnd_v"], _R(L, 2.0, tg, T))
+
+    # the +5V path again, now F.Cu -> via -> B.Cu (the B.Cu GND return moves to F.Cu, out of the way);
+    # short and wide, so the via's barrel is a good part of the drop and an error in it shows
+    L, w = 5.0, 2.0
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (110 + L, 110)})
+    xv, drill, size = 111.6, 0.3, 0.6
+    add_track(pcb, [[110, 110], [xv, 110]], width_mm=w, layer="F.Cu", net="+5V")
+    add_via(pcb, xv, 110, net="+5V", size_mm=size, drill_mm=drill)
+    add_track(pcb, [[xv, 110], [110 + L, 110]], width_mm=w, layer="B.Cu", net="+5V")
+    add_track(pcb, [[110, 112.54], [110 + L, 112.54]], width_mm=2.0, layer="F.Cu", net="GND")
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    plating = 0.025
+    barrel = math.pi / 4 * (drill ** 2 - (drill - 2 * plating) ** 2)
+    rv = _rho(T) * _between(pcb) * 1e-3 / (barrel * 1e-6)
+    want = _R(xv - 110, w, _t(pcb), T) + rv + _R(110 + L - xv, w, _t(pcb, "B.Cu"), T)
+    assert _ap(res["drops"]["J2"]["rail_v"], want), (res["drops"]["J2"], want)
+    v = _worst(res, "via_current", "+5V")
+    assert _ap(v["value"], 1.0) and _ap(v["limit"], _ipc(barrel, c["temp_rise_c"]))
+
+    # a break: the via gone, J2 is no longer fed through copper -> a failure, never a pass
+    from kicad_mcp.app import load
+    b = load(pcb)
+    via = next(t for t in b.GetTracks() if t.GetClass() == "PCB_VIA")
+    from kicad_mcp.pcb_more import delete_items
+    delete_items(pcb, [via.m_Uuid.AsString()])
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert not res["passed"]
+    assert any(f["check"] == "copper_open" and "J2" in f["item"] and not f["ok"] for f in res["findings"]), res
+
+
+def test_an_unplaced_load_is_put_at_the_worst_consumer(work):
+    """1 A on +5V, not said where: J2 halfway along, J3 at the end. Spread evenly, J3 would see 1.5 IR;
+    the whole amp at J3 (allowed by the intent, so possible) gives 2 IR. The check must take 2 IR."""
+    L, w = 20.0, 0.4
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2"), _hdr("J3")],
+                     {"J1": (110, 110), "J2": (110 + L, 110), "J3": (110 + 2 * L, 110)})
+    for x0 in (110, 110 + L):
+        add_track(pcb, [[x0, 110], [x0 + L, 110]], width_mm=w, layer="F.Cu", net="+5V")
+        add_track(pcb, [[x0, 112.54], [x0 + L, 112.54]], width_mm=w, layer="B.Cu", net="GND")
+    c = {"temp_rise_c": 10.0, "drop_max": 0.05}
+    res = _C().check_copper(sch, _intent(c, {"+5V": 1.0}, feeds={"+5V": "J1"}))
+    T = TA + 10.0
+    R = _R(L, w, _t(pcb), T) + _R(L, w, _t(pcb, "B.Cu"), T)   # one segment out and back
+    assert _ap(res["drops"]["J3"]["total_v"], 2 * R), (res["drops"], 2 * R)
+    assert _ap(res["drops"]["J2"]["total_v"], R)
+    assert "J1" not in res["drops"], "the feed is not a load"
+    # the same amp named on J2 only: J3 draws nothing, so it sees J2's drop and no more
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert _ap(res["drops"]["J2"]["total_v"], R) and _ap(res["drops"]["J3"]["total_v"], R)
+
+
+def test_a_regulator_feeds_its_output_and_loads_its_input(work):
+    """J1 5 V -> U1 AMS1117 (tab and pin 2 are one output) -> J2 draws I on +3V3. The +5V track carries
+    I + iq into U1's VI pin; J2's ground return is measured against U1's GND pin, not J1's."""
+    I, iq, w = 0.6, 0.005, 0.4
+    ldo = ("U1", "Regulator_Linear:AMS1117-3.3", "Package_TO_SOT_SMD:SOT-223-3_TabPin2", "AMS1117-3.3",
+           {"1": "GND", "2": "+3V3", "3": "+5V"})
+    sch, pcb = _proj(work, [_hdr("J1"), ldo, _hdr("J2", "+3V3")],
+                     {"J1": (110, 110), "U1": (130, 110), "J2": (145, 110)})
+    F, B = "F.Cu", "B.Cu"
+    p5 = [[110, 110], [118, 110], [118, 112.3], [126.85, 112.3]]
+    p3 = [[133.15, 110], [145, 110]]
+    ga = [[110, 112.54], [110, 116], [124, 116], [124, 107.7]]           # J1.2 -> via (B.Cu)
+    gd = [[124, 107.7], [126.85, 107.7]]                                  # via -> U1.1 (F.Cu)
+    ge = [[124, 107.7], [124, 104], [148, 104], [148, 112.54], [145, 112.54]]  # via -> J2.2 (B.Cu)
+    add_track(pcb, p5, width_mm=w, layer=F, net="+5V")
+    add_track(pcb, p3, width_mm=w, layer=F, net="+3V3")
+    add_track(pcb, ga, width_mm=w, layer=B, net="GND")
+    add_via(pcb, 124, 107.7, net="GND", size_mm=0.8, drill_mm=0.4)
+    add_track(pcb, gd, width_mm=w, layer=F, net="GND")
+    add_track(pcb, ge, width_mm=w, layer=B, net="GND")
+    rails = {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}
+    it = _intent({"drop_max": 0.05}, {"+3V3": {"J2": I}}, feeds={"+5V": "J1"}, rails=rails)
+    it["parts"] = {"U1": {"iq": iq}}
+    res = _C().check_copper(sch, it)
+    T = TA + DT_DEFAULT
+    ln = lambda pts: sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))  # noqa: E731
+    Rf = lambda pts: _R(ln(pts), w, _t(pcb, F), T)                       # noqa: E731
+    Rb = lambda pts: _R(ln(pts), w, _t(pcb, B), T)                       # noqa: E731
+    barrel = math.pi / 4 * (0.4 ** 2 - 0.35 ** 2)
+    rv = _rho(T) * _between(pcb) * 1e-3 / (barrel * 1e-6)
+    assert _ap(_worst(res, "track_current", "+5V")["value"], I + iq)
+    assert _ap(_worst(res, "track_current", "+3V3")["value"], I)
+    j2 = res["drops"]["J2"]
+    assert j2["net"] == "+3V3"
+    assert _ap(j2["rail_v"], I * Rf(p3)), (j2, I * Rf(p3))
+    assert _ap(j2["gnd_v"], I * Rb(ge) - iq * (rv + Rf(gd))), (j2, I * Rb(ge) - iq * (rv + Rf(gd)))
+    u1 = res["drops"]["U1"]
+    assert u1["net"] == "+5V"
+    assert _ap(u1["rail_v"], (I + iq) * Rf(p5))
+    assert _ap(u1["gnd_v"], (I + iq) * Rb(ga) + iq * (rv + Rf(gd))), (u1, (I + iq) * Rb(ga) + iq * (rv + Rf(gd)))
+    assert _ap(u1["limit_v"], 0.05 * 5.0) and _ap(j2["limit_v"], 0.05 * 3.3)
+
+
+# ----------------------------------------------------------------------------- zones
+def _strip(work, L, notch=None, W=2.0, conn="solid", spoke=None, I=1.0):
+    """+5V as a W mm wide zone on B.Cu from J1 to J2 (L mm apart); GND a wide F.Cu track."""
+    from kicad_mcp.pcb_more import edit_zone
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (110 + L, 110)})
+    x0, x1, y0, y1 = 110 - W / 2, 110 + L + W / 2, 110 - W / 2, 110 + W / 2
+    poly = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    if notch:  # bite the top half out over notch mm, centred
+        xm = 110 + L / 2
+        poly = [[x0, y0], [xm - notch / 2, y0], [xm - notch / 2, 110], [xm + notch / 2, 110],
+                [xm + notch / 2, y0], [x1, y0], [x1, y1], [x0, y1]]
+    add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=poly, clearance_mm=0.3, min_width_mm=0.2, fill=False)
+    edit_zone(pcb, net="+5V", pad_connection=conn, thermal_spoke_mm=spoke, thermal_gap_mm=0.5 if spoke else None)
+    fill_zones(pcb)
+    add_track(pcb, [[110, 112.54], [110 + L, 112.54]], width_mm=2.5, layer="F.Cu", net="GND")
+    c = {"temp_rise_c": 10.0, "drop_max": 0.05}
+    return sch, pcb, _C().check_copper(sch, _intent(c, {"+5V": {"J2": I}}, feeds={"+5V": "J1"}))
+
+
+ZONE_REL = 0.1   # a raster of the fill: within 10 % of the sheet formula
+
+
+def test_a_zone_strip_has_its_sheet_resistance_and_a_neck_raises_it(work):
+    W, L = 2.0, 20.0
+    _, pcb, r1 = _strip(work, L, W=W)
+    _, _, r2 = _strip(work, 2 * L, W=W)
+    T = TA + DT_DEFAULT
+    rs = _rho(T) / (_t(pcb, "B.Cu") * 1e-3)                 # ohm per square
+    got = r2["drops"]["J2"]["rail_v"] - r1["drops"]["J2"]["rail_v"]   # the pad ends cancel
+    assert abs(got - rs * L / W) <= ZONE_REL * rs * L / W, (got, rs * L / W)
+    s = 10.0
+    _, _, rn = _strip(work, 2 * L, notch=s, W=W)
+    extra = rn["drops"]["J2"]["rail_v"] - r2["drops"]["J2"]["rail_v"]
+    assert extra >= (1 - ZONE_REL) * rs * s / W, (extra, rs * s / W)   # s mm at half width: s/W more squares
+
+
+def test_thermal_spokes_carry_the_pad_current(work):
+    spoke, T = 0.25, 10.0
+    t = None
+    for I, ok in ((0.05, True), (3.0, False)):
+        _, pcb, res = _strip(work, 20.0, W=6.0, conn="thermal", spoke=spoke, I=I)
+        t = t or _t(pcb, "B.Cu")
+        f = _worst(res, "spoke_current", "+5V")
+        assert I / 4 * (1 - 1e-6) <= f["value"] <= I * (1 + 1e-6), (f, I)
+        assert _ap(f["limit"], _ipc(spoke * t, T))
+        assert f["ok"] == ok and res["passed"] == ok, (f, res["passed"])
+    # the same strip, solid: no spokes, and less drop than through four 0.25 mm spokes
+    _, _, solid = _strip(work, 20.0, W=6.0, I=3.0)
+    assert not [f for f in solid["findings"] if f["check"] == "spoke_current"]
+    assert solid["drops"]["J2"]["rail_v"] < res["drops"]["J2"]["rail_v"]
+
+
+def test_a_stale_zone_fill_fails(work):
+    _, pcb, res = _strip(work, 20.0, W=2.0)
+    assert res["passed"], res["findings"]
+    move_footprint(pcb, "J2", 120, 107.46)   # J2's GND pin now sits in the +5V strip: a refill would cut around it
+    from kicad_mcp.design_check import _project  # noqa: F401  (the project still loads)
+    sch = pcb.replace(".kicad_pcb", ".kicad_sch")
+    res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+    assert any(f["check"] == "zone_fill" and not f["ok"] for f in res["findings"]), res["findings"]
+    assert not res["passed"]
+
+
+def test_drc_refill_still_compares_with_the_schematic(work):
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.pcb_more import set_footprint_field
+    sch, pcb = _pair(work)
+    set_footprint_field(pcb, "J2", "Value", value="NOT_IN_SCHEMATIC")
+    for refill in (False, True):
+        rep = run_drc(pcb, refill_zones=refill)
+        assert rep["schematic_parity"] >= 1, (refill, rep)
+
+
+# ----------------------------------------------------------------------------- the rest
+def test_unknowns_and_breaks_never_pass(work):
+    sch, pcb = _pair(work)
+    c = {"drop_max": 0.05}
+    # two connectors on +5V, none named as the feed: where the current enters is unknown -> a need
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}))
+    assert not res["passed"]
+    assert any(n["check"] == "feed" and n["net"] == "+5V" for n in res["needs"]), res["needs"]
+    # two rails fed by two connectors, both with ground: which one is the return is a need, said once
+    sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3")],
+                       {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110)})
+    add_track(pcb2, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
+    rails = {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}
+    res = _C().check_copper(sch2, _intent(c, {"+5V": {"J3": 0.1}}, feeds={"+5V": "J1", "+3V3": "J2"}, rails=rails))
+    gnd = [n for n in res["needs"] if n["check"] == "feed" and "GND" in n["net"]]
+    assert len(gnd) == 1 and "J1" in gnd[0]["why"] and "J2" in gnd[0]["why"], res["needs"]
+    assert not res["passed"]
+    # the GND return removed: J2's ground is not connected to the feed's
+    delete_tracks(pcb, net="GND")
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
+    assert not res["passed"]
+    assert any(f["check"] == "copper_open" and f["net"] == "GND" and not f["ok"] for f in res["findings"])
+
+
+def test_bad_copper_intent_is_refused(work):
+    sch, _ = _pair(work)
+    bad = [{"copper": {"drop_max": 0}}, {"copper": {"drop_max": 1.5}}, {"copper": {"temp_rise_c": 0}},
+           {"copper": {"temp_rise_c": "hot"}}, {"copper": {"feeds": {"+5V": "J9"}}},
+           {"copper": {"feeds": {"NOPE": "J1"}}}, {"copper": {"feeds": ["J1"]}}, {"copper": {"bogus": 1}},
+           {"copper": "x"}, {"loads": {"+5V": {"J2": -1}}}, {"loads": {"+5V": {"J9": 0.1}}},
+           {"loads": {"+5V": {"J2": "lots"}}}]
+    for extra in bad:
+        it = {**_intent({}, {"+5V": 0.1}, feeds={"+5V": "J1"}), **extra}
+        try:
+            _C().check_copper(sch, it)
+        except ALLOWED:
+            continue
+        raise AssertionError(f"accepted a bad intent: {extra}")
+
+
+def test_check_board_has_a_copper_section(work):
+    from kicad_mcp.design_check import _SECTIONS, check_board
+    assert "copper" in _SECTIONS
+    sch, pcb = _pair(work, w5=0.1)
+    it = _intent({"drop_max": 0.05}, {"+5V": {"J2": 3.0}}, feeds={"+5V": "J1"})
+    res = check_board(sch, it, skip=["erc", "voltages", "design", "worst_case", "stress", "drawing", "pcb"])
+    assert not res["sections"]["copper"]["passed"]
+    assert any(f.startswith("copper: track_current") for f in res["failures"]), res["failures"]
+
+
+def test_a_zone_cut_in_two_is_open_even_on_a_coarse_raster(work):
+    """A thin GND track across the +5V strip splits its fill in two, 0.3 mm apart. The raster's cells
+    are bigger than that gap here (forced coarse, as on a big board); they must still not bridge it.
+    The cut is tried at four offsets a quarter cell apart, so cells straddle the gap in some of them."""
+    from kicad_mcp.pcb_more import edit_zone
+    C = _C()
+    keep = C.ZONE_MAX_CELLS
+    for k, cut in enumerate((None, 120.0, 120.18, 120.36, 120.54)):
+        sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+        add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[107, 107], [133, 107], [133, 111], [107, 111]],
+                 clearance_mm=0.1, min_width_mm=0.1, fill=False)
+        edit_zone(pcb, net="+5V", pad_connection="solid")
+        if cut is not None:
+            add_track(pcb, [[cut, 104], [cut, 111.2]], width_mm=0.1, layer="B.Cu", net="GND")
+        add_track(pcb, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
+        fill_zones(pcb)
+        try:
+            C.ZONE_MAX_CELLS = 200      # about 100 mm2 of fill -> 0.7 mm cells, over twice the 0.3 mm gap
+            res = C.check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
+        finally:
+            C.ZONE_MAX_CELLS = keep
+        assert res["nets"]["+5V"]["pitch_mm"] > 2 * 0.3, res["nets"]
+        opened = any(f["check"] == "copper_open" and f["item"] == "J2.1" for f in res["findings"])
+        assert opened == (cut is not None), (cut, res["findings"])   # uncut: the coarse raster still joins J1 to J2
+        assert res["passed"] == (cut is None)
+
+
+def test_a_row_of_vias_through_a_plane_only_necks_it(work):
+    """KiCad stores a fill with holes 'fractured': zero-width slits join each hole to the outline.
+    Copper either side of a slit is one sheet. A row of six 1 mm antipads across a 10 mm plane
+    leaves 4 mm of straight channels 1 mm long; keeping only those channels can only raise R,
+    so the row adds at most rs D (1/4 - 1/10)."""
+    from kicad_mcp.pcb_more import edit_zone
+    W, D, pitch, n, y = 10.0, 1.0, 1.5, 6, 117.0
+    got = {}
+    for holes in (False, True):
+        sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 106), "J2": (110, 128)})
+        add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[110 - W / 2, 104], [110 + W / 2, 104], [110 + W / 2, 129],
+                                                        [110 - W / 2, 129]], clearance_mm=0.2, min_width_mm=0.2, fill=False)
+        edit_zone(pcb, net="+5V", pad_connection="solid")
+        if holes:
+            x0 = 110 - (n - 1) * pitch / 2
+            for k in range(n):
+                add_via(pcb, x0 + pitch * k, y, net="GND", size_mm=D - 2 * 0.2, drill_mm=0.3)
+        add_track(pcb, [[110, 108.54], [116.5, 108.54], [116.5, 130.54], [110, 130.54]], width_mm=1.0, layer="F.Cu", net="GND")
+        fill_zones(pcb)
+        res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
+        assert not [f for f in res["findings"] if f["check"] == "copper_open"], res["findings"]
+        got[holes] = res["drops"]["J2"]["rail_v"]
+        pitch_mm = res["nets"]["+5V"]["pitch_mm"]
+    rs = _rho(TA + DT_DEFAULT) / (_t(pcb, "B.Cu") * 1e-3)
+    # a raster can lose a cell's width from each of the n + 1 channels
+    bound = rs * (1 / (W - n * D - (n + 1) * pitch_mm) - 1 / W) * D
+    extra = got[True] - got[False]
+    assert 0 <= extra <= bound, (got, bound)
+
+
+
+def test_a_fill_made_with_the_projects_clearances_is_not_stale(work):
+    """Net class clearances live in the .kicad_pro, not the board: a refill of the board file alone
+    would cut around a GND via with the default clearance instead and call a fresh fill stale."""
+    from kicad_mcp.pcb_more import edit_zone
+    from kicad_mcp.rules import set_net_class
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+    add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[109, 109], [131, 109], [131, 111], [109, 111]],
+             clearance_mm=0.3, min_width_mm=0.2, fill=False)
+    edit_zone(pcb, net="+5V", pad_connection="solid")
+    add_via(pcb, 120, 110, net="GND", size_mm=0.6, drill_mm=0.3)
+    add_track(pcb, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
+    set_net_class(pcb, "Default", clearance_mm=0.6)
+    fill_zones(pcb)
+    res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
+    assert not [f for f in res["findings"] if f["check"] == "zone_fill"], res["findings"]
+    # and the same board with its fill made at the default clearance is stale
+    set_net_class(pcb, "Default", clearance_mm=0.2)
+    res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
+    assert [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]], res["findings"]
+
+
+def test_nothing_checked_is_not_a_pass(work):
+    """A board whose rails have no known voltage (VSUPPLY: no intent, no voltage in the name) gives
+    the copper check nothing to solve. 'passed' with nothing checked would read as a clean board:
+    it fails with a need naming what to add instead."""
+    sch, pcb = _proj(work, [_hdr("J1", "VSUPPLY"), _hdr("J2", "VSUPPLY")], {"J1": (110, 110), "J2": (130, 110)})
+    add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="VSUPPLY")
+    res = _C().check_copper(sch, {})
+    assert not res["passed"] and not res["nets"], res
+    assert any(n["power_path"] and n["check"] == "rails" for n in res["needs"]), res["needs"]
+    # named, the same board is checked
+    it = {"rails": {"VSUPPLY": {"nom": 5, "min": 4.75, "max": 5.25}}, "sources": ["VSUPPLY"],
+          "loads": {"VSUPPLY": {"J2": 0.1}}, "copper": {"feeds": {"VSUPPLY": "J1"}}}
+    res = _C().check_copper(sch, it)
+    assert "VSUPPLY" in res["nets"] and not any(n["check"] == "rails" for n in res["needs"]), res
+    # a rail the schematic powers with no pads on the board (not synced) is not checked: it says so
+    from kicad_mcp.board import delete_footprint
+    delete_footprint(pcb, "J1")
+    delete_footprint(pcb, "J2")
+    res = _C().check_copper(sch, it)
+    assert not res["passed"] and any(n["net"] == "VSUPPLY" and n["power_path"] for n in res["needs"]), res["needs"]
+
+
+def test_a_refill_too_slow_to_wait_for_is_reported_not_raised(work):
+    """The stale-fill check refills a copy; on a very large board (KiCad's Jetson AGX Thor demo)
+    that took longer than the time allowed, and the timeout ended the whole copper check. Now the
+    rest is checked and the fill's freshness is listed as not known."""
+    C = _C()
+    keep = C.FILL_TIMEOUT_S
+    try:
+        C.FILL_TIMEOUT_S = 0.01
+        _, pcb, res = _strip(work, 20.0, W=2.0)
+    finally:
+        C.FILL_TIMEOUT_S = keep
+    assert "J2" in res["drops"], res
+    assert any(n["check"] == "zone_fill" and not n["power_path"] for n in res["needs"]), res["needs"]
+
+
+def test_pads_whose_copper_overlaps_are_one_conductor(work):
+    """A split exposed pad (KiCad's Jetson AGX Thor demo, U33: a 4.7 x 2.7 mm pad and six small
+    ones over it, all number 41) is one piece of copper: a small pad with no track of its own is
+    not open. Pads that only share a number are not joined: the same pad off to the side, on
+    nothing, is open. Each case also with the part turned 90 degrees, as U33 is on that board."""
+    from kicad_mcp.board import rotate_footprint
+    # the big pad spans -1.5..1.5. "corner": two round pads whose boxes overlap but whose copper is
+    # 0.12 mm apart (centres 2.12 mm apart, radii 1.5 + 0.5) - not one conductor
+    cases = {"over": (1.8, 0, "rect", False), "apart": (4.5, 0, "rect", True), "corner": (1.5, 1.5, "circle", True)}
+    for (case, (x2, y2, shape, opened)), turn in ((c, t) for c in cases.items() for t in (0, 90)):
+        fp = {"name": "SPLIT", "pads": [{"number": "1", "x_mm": 0, "y_mm": 0, "w_mm": 3, "h_mm": 3, "shape": shape},
+                                         {"number": "1", "x_mm": x2, "y_mm": y2, "w_mm": 1, "h_mm": 1, "shape": shape},
+                                         {"number": "2", "x_mm": 0, "y_mm": 4, "w_mm": 1, "h_mm": 1, "shape": "rect"}]}
+        part = ("U1", "Connector_Generic:Conn_01x02", "cu_lib:SPLIT", "U1", {"1": "+5V", "2": "GND"})
+        sch, pcb = _proj(work, [_hdr("J1"), part], {"J1": (110, 110), "U1": (130, 110)}, footprints=[fp])
+        add_track(pcb, [[110, 110], [130, 110]], width_mm=1.0, layer="F.Cu", net="+5V")
+        add_track(pcb, [[110, 112.54], [110, 114], [130, 114]], width_mm=1.0, layer="F.Cu", net="GND")
+        if turn:
+            rotate_footprint(pcb, "U1", turn)        # about the big pad's centre: the +5V track still ends on it
+        res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"U1": 0.1}}, feeds={"+5V": "J1"}))
+        opens = [f for f in res["findings"] if f["check"] == "copper_open" and f["net"] == "+5V"]
+        assert bool(opens) == opened, (case, turn, res["findings"])
+
+
+def test_a_via_in_a_pad_joins_it(work):
+    """A surface pad fed only through vias inside it (thermal vias under an exposed pad, U33 on the
+    Jetson AGX Thor demo) is joined to them: the track runs on the other side. A via whose copper
+    stops short of the pad joins nothing, and the pad is open. Catches: vias joined to pads only
+    at track ends, a via near a pad taken as in it, a via whose centre lies in another cell of
+    the search grid than the pad it reaches (run on a grid finer than the via)."""
+    import kicad_mcp.copper_check as C
+    fp = {"name": "EPAD", "pads": [{"number": "1", "x_mm": 0, "y_mm": 0, "w_mm": 3, "h_mm": 3, "shape": "rect"},
+                                   {"number": "2", "x_mm": 0, "y_mm": 4, "w_mm": 1, "h_mm": 1, "shape": "rect"}]}
+    part = ("U1", "Connector_Generic:Conn_01x02", "cu_lib:EPAD", "U1", {"1": "+5V", "2": "GND"})
+    # the pad spans 128.5..131.5; a via of size d at x reaches x +- d/2
+    cases = [(130.8, 0.6, False), (131.85, 0.6, True), (132.4, 2.0, False), (132.6, 2.0, True)]
+    cell = C.PAD_GRID_MM
+    try:
+        for (vx, d, opened), C.PAD_GRID_MM in ((c, g) for c in cases for g in (cell, 0.5)):
+            sch, pcb = _proj(work, [_hdr("J1"), part], {"J1": (110, 110), "U1": (130, 110)}, footprints=[fp])
+            add_via(pcb, vx, 110, net="+5V", size_mm=d, drill_mm=d / 2)
+            add_track(pcb, [[110, 110], [vx, 110]], width_mm=1.0, layer="B.Cu", net="+5V")
+            add_track(pcb, [[110, 112.54], [110, 114], [130, 114]], width_mm=1.0, layer="F.Cu", net="GND")
+            res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"U1": 0.1}}, feeds={"+5V": "J1"}))
+            opens = [f for f in res["findings"] if f["check"] == "copper_open" and f["net"] == "+5V"]
+            assert bool(opens) == opened, (vx, d, C.PAD_GRID_MM, res["findings"])
+    finally:
+        C.PAD_GRID_MM = cell
+
+
+def test_zones_with_no_uuid_are_still_checked_for_stale_fills(work):
+    """Boards from older KiCad carry zones with no UUID or one UUID repeated (KiCad then issues new
+    ones on load, and a saved copy may differ), so zones are told apart by net, outline and layer.
+    Two pours on one layer, neither with a UUID: the GND one a pad moved into is found stale, the
+    +5V one is not."""
+    import re
+    from pathlib import Path
+    from kicad_mcp.board import move_footprint
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+    add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[100, 100], [118, 100], [118, 106], [100, 106]], fill=False)
+    add_zone(pcb, "GND", layer="B.Cu", polygon_mm=[[122, 100], [140, 100], [140, 106], [122, 106]], fill=False)
+    add_track(pcb, [[110, 110], [130, 110]], width_mm=1.0, layer="F.Cu", net="+5V")
+    fill_zones(pcb)
+    move_footprint(pcb, "J2", 130, 102)          # J2's +5V pin now sits in the GND pour
+    add_track(pcb, [[110, 110], [110, 102], [130, 102]], width_mm=1.0, layer="F.Cu", net="+5V")
+    txt = Path(pcb).read_text(encoding="utf-8")
+    zs = [m.start() for m in re.finditer(r"\(zone\s", txt)]
+    assert len(zs) == 2, zs
+    for z in reversed(zs):
+        m = re.compile(r'\s*\(uuid "[^"]+"\)').search(txt, z)
+        assert m and "(zone" not in txt[z + 1:m.start()], "no uuid found in the zone"
+        txt = txt[:m.start()] + txt[m.end():]
+    Path(pcb).write_text(txt, encoding="utf-8")
+    res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
+    stale = [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]]
+    assert {f["net"] for f in stale} == {"GND"}, res["findings"]

@@ -1,0 +1,891 @@
+"""Design maths and worst case: is each value right for what the designer meant?
+
+ERC, DRC and check_voltages say whether a board is wired and powered sanely. They can not say that
+a regulator's feedback resistors give 11.4 V when 12 V was meant, that an LED runs at 35 mA, or that
+a divider clips an ADC once every resistor sits at the edge of its tolerance. This module checks
+those against an intent: a small JSON of what was meant, kept in the project as intent.json.
+
+intent = {
+  "rails":      {"VBUS": 48, "+5V": {"nom": 5, "min": 4.75, "max": 5.25}},  # a number is exact
+  "nets":       {"VREF": "2.5±2%", "MID": [1.0, 2.0]},           # DC ranges (as check_voltages expect)
+  "regulators": {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}},
+  "leds":       {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20}, "D3": {"vf": 3.0}},
+  "crystals":   {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%"}},
+  "filters":    {"FILT": "1.6k±10%"},                            # RC corner (Hz) at that net
+  "adc":        {"SENSE": {"full_scale": 3.3}},                  # worst-case max must stay below
+  "tolerance":  {"R": "1%", "C": "10%", "R5": "5%"},             # by kind or by ref
+}
+
+check_design finds the usual topologies in the netlist and computes them with fixed formulas, each
+over every corner of its parts' tolerances (the formulas are monotonic in each part, so the corners
+give the exact worst case):
+  regulator_output  Vref·(1 + Rtop/Rbot) on a FB pin,             want: the output rail ±5 %
+                    Vref·(1 + Rbot/Rtop) + Iadj·Rbot on an ADJ pin (LM317 style)
+  led_current       (Vsrc − Vf − Vsink) / R                       want: 1 to 20 mA
+  crystal_load      C1·C2/(C1 + C2) + Cstray                      want: the crystal's CL ±15 %
+  filter_corner     1 / (2π·R·C), only for nets named in filters  want: as given
+worst_case runs ngspice with every resistor at the edge of its tolerance and every rail at its min
+or max: one run to see which way each part pushes each net, one run with every net's two worst
+corners. In a resistive network each net voltage is monotonic in each resistor, so this is the
+true worst case there; with diodes in the path it is a close estimate.
+check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) into one pass/fail list.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import re
+import tempfile
+from pathlib import Path
+
+from . import check_voltages as CV
+from . import simulate as SIM
+from .app import mcp
+
+_KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance",
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals")  # the last five: stress.py
+_DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
+_GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
+_FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")
+# Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
+# (an ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one)
+_IADJ = [(re.compile(p, re.I), i) for p, i in ((r"LM317", 50e-6), (r"LM1117|AMS1117|LD1117|TLV1117", 60e-6))]
+_VREF = [(re.compile(p, re.I), v) for p, v in (
+    (r"LM317", 1.25), (r"LM1117|AMS1117|LD1117|TLV1117", 1.25), (r"LM2596|LM2576", 1.23),
+    (r"LM5017|LM5018", 1.225), (r"LMR16006|LMR16010|LMR16020", 0.8), (r"TPS6213[0-3]", 0.8),
+    (r"MP1584", 0.8), (r"TPS5430|TPS5450", 1.221), (r"LMR14020|LMR14030", 0.75),
+    (r"TPS563200|TPS562200", 0.768), (r"TPS54302|TPS54202", 0.596), (r"XL4015|XL4016", 1.25))]
+_LED_VF = (("blue", 3.0), ("white", 3.0), ("uv", 3.2), ("green", 2.2), ("yellow", 2.1), ("orange", 2.1),
+           ("amber", 2.1), ("red", 2.0))
+_PCT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
+
+
+# ----------------------------------------------------------------------------- intent
+def _num(v, what: str) -> float:
+    if isinstance(v, str):
+        try:
+            v = SIM._spice_value(v)
+        except AttributeError:
+            raise ValueError(f"{what}: {v!r} is not a number") from None
+    return CV._finite(v, what)
+
+
+def _tol(v, what: str) -> float:
+    """'1%' -> 0.01, 0.01 -> 0.01; must be in [0, 1)."""
+    if isinstance(v, str):
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*%\s*", v)
+        if not m:
+            raise ValueError(f"{what}: {v!r} is not a tolerance like '1%'")
+        t = float(m.group(1)) / 100
+    else:
+        t = CV._finite(v, what)
+    if not 0 <= t < 1:
+        raise ValueError(f"{what}: tolerance {v!r} must be from 0 % to under 100 %")
+    return t
+
+
+def _want(spec, nominal: float | None, what: str) -> tuple[float, float]:
+    """[lo, hi]; '12±5%'; '1.6k±10%'; '±15%' (around nominal); a bare number: ±1 %."""
+    if isinstance(spec, (list, tuple)):
+        if len(spec) != 2:
+            raise ValueError(f"{what}: give [min, max], got {spec!r}")
+        lo, hi = (_num(v, what) for v in spec)
+        if lo > hi:
+            raise ValueError(f"{what}: min {lo} is above max {hi}")
+        return lo, hi
+    if isinstance(spec, str):
+        m = re.fullmatch(r"\s*([+-]?[\d.]+(?:e[+-]?\d+)?[a-zA-Z]*)?\s*(?:(±|\+/?-)\s*([\d.]+)\s*(%?))?\s*", spec)
+        if not m or not (m.group(1) or m.group(2)):
+            raise ValueError(f"{what}: {spec!r} is not like '12±5%', '1.6k±10%', '±15%' or [min, max]")
+        if m.group(1):
+            v = _num(re.sub(r"(?i)(v|hz|a|f)$", "", m.group(1)) or m.group(1), what)
+        elif nominal is None:
+            raise ValueError(f"{what}: {spec!r} needs a value to be relative to")
+        else:
+            v = nominal
+        if not m.group(2):
+            d = abs(v) * 0.01
+        else:
+            t = float(m.group(3))
+            d = abs(v) * t / 100 if m.group(4) else t
+        return v - d, v + d
+    v = _num(spec, what)
+    return v - abs(v) * 0.01, v + abs(v) * 0.01
+
+
+def _dict(v, what: str) -> dict:
+    if not isinstance(v, dict):
+        raise TypeError(f"{what} must be a dict, got {type(v).__name__}")
+    return v
+
+
+def _only(d: dict, keys: tuple, what: str):
+    bad = [k for k in d if k not in keys]
+    if bad:
+        raise ValueError(f"{what}: unknown key(s) {bad}; allowed: {list(keys)}")
+
+
+_NL_CACHE: dict = {}
+
+
+def _netlist(schematic_path: str):
+    """parts, nets from kicad-cli, cached on the project's sheet files and their change times."""
+    from .hierarchy import project_root
+    root = Path(project_root(schematic_path))
+    if not root.exists():
+        raise FileNotFoundError(f"No schematic at {schematic_path}")
+    key = (str(root), tuple(sorted((f.name, f.stat().st_mtime_ns) for f in root.parent.glob("*.kicad_sch"))))
+    if key not in _NL_CACHE:
+        with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
+            _NL_CACHE.clear()
+            _NL_CACHE[key] = CV._kicad_netlist(str(root), Path(tmp))
+    return _NL_CACHE[key]
+
+
+def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
+    """Read and check an intent: a dict, a path to a JSON file, or None for <project>/intent.json
+    (an empty intent when there is none). Refs and nets must exist in the schematic; with a
+    `missing` list, one that no longer does (renamed or deleted by an edit) is left out and listed
+    there as (section, name, message) instead of raising KeyError."""
+    from .hierarchy import project_root
+    if intent is None:
+        f = Path(project_root(schematic_path)).parent / "intent.json"
+        intent = f if f.exists() else {}
+    if isinstance(intent, (str, Path)):
+        f = Path(intent)
+        if not f.is_file():
+            raise FileNotFoundError(f"No intent file at {f}")
+        try:
+            intent = json.loads(f.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise ValueError(f"{f.name} is not valid JSON: {e}") from None
+    it = _dict(intent, "intent")
+    _only(it, _KEYS, "intent")
+    parts, knets = _netlist(schematic_path)
+    nets = {n.lstrip("/") for n in knets}
+
+    gone = []
+
+    def net(n, what):
+        if not isinstance(n, str) or n.lstrip("/") not in nets:
+            if missing is not None and isinstance(n, str):
+                gone.append((what, n.lstrip("/"), f"intent {what} names net {n!r}, which is not in the schematic "
+                                                  f"(renamed or removed?)"))
+                return n.lstrip("/")
+            raise KeyError(f"{what}: no net {n!r}; nets: {sorted(nets)[:40]}")
+        return n.lstrip("/")
+
+    def ref(r, what):
+        if not isinstance(r, str) or r not in parts:
+            if missing is not None and isinstance(r, str):
+                gone.append((what, r, f"intent {what} names part {r!r}, which is not in the schematic"))
+                return r
+            raise KeyError(f"{what}: no part {r!r}; parts: {sorted(parts)[:40]}")
+        return r
+
+    out = {k: {} for k in _KEYS}
+    from . import stress
+    out.update(stress.parse_intent(it, net, ref, _num, _dict, _only))
+    from . import copper_check
+    out.update(copper_check.parse_intent(it, net, ref, _num, _dict, _only))
+    from . import signals
+    out.update(signals.parse_intent(it, net, ref, _num, _dict, _only,
+                                    {r: p.get("pins", {}) for r, p in parts.items()}))
+    for n, v in _dict(it.get("rails", {}), "rails").items():
+        n = net(n, "rails")
+        if isinstance(v, dict):
+            _only(v, ("nom", "min", "max"), f"rails[{n!r}]")
+            nom = _num(v["nom"], f"rails[{n!r}].nom") if "nom" in v else None
+            lo = _num(v.get("min", nom), f"rails[{n!r}].min") if v.get("min", nom) is not None else None
+            hi = _num(v.get("max", nom), f"rails[{n!r}].max") if v.get("max", nom) is not None else None
+            if lo is None or hi is None:
+                raise ValueError(f"rails[{n!r}]: give nom, or min and max")
+            nom = (lo + hi) / 2 if nom is None else nom
+            if not lo <= nom <= hi:
+                raise ValueError(f"rails[{n!r}]: need min <= nom <= max, got {lo}, {nom}, {hi}")
+            out["rails"][n] = (nom, lo, hi)
+        else:
+            x = _num(v, f"rails[{n!r}]")
+            out["rails"][n] = (x, x, x)
+    for n, v in _dict(it.get("nets", {}), "nets").items():
+        out["nets"][net(n, "nets")] = _want(v, None, f"nets[{n!r}]")
+    for r, v in _dict(it.get("regulators", {}), "regulators").items():
+        v = _dict(v, f"regulators[{r!r}]")
+        _only(v, ("vref", "vref_tol", "want"), f"regulators[{r!r}]")
+        out["regulators"][ref(r, "regulators")] = {
+            **({"vref": _num(v["vref"], f"regulators[{r!r}].vref")} if "vref" in v else {}),
+            **({"vref_tol": _tol(v["vref_tol"], f"regulators[{r!r}].vref_tol")} if "vref_tol" in v else {}),
+            **({"want": v["want"]} if "want" in v else {})}
+        if out["regulators"][r].get("vref", 1.0) <= 0:
+            raise ValueError(f"regulators[{r!r}].vref must be above 0 V")
+        if "want" in v:
+            _want(v["want"], 1.0, f"regulators[{r!r}].want")
+    for r, v in _dict(it.get("leds", {}), "leds").items():
+        v = _dict(v, f"leds[{r!r}]")
+        _only(v, ("vf", "vf_tol", "min_ma", "max_ma"), f"leds[{r!r}]")
+        k = r if r == "default" else ref(r, "leds")
+        d = {x: _num(v[x], f"leds[{r!r}].{x}") for x in ("vf", "vf_tol", "min_ma", "max_ma") if x in v}
+        if any(d.get(x, 0) < 0 for x in d):
+            raise ValueError(f"leds[{r!r}]: values must be >= 0")
+        out["leds"][k] = d
+    for r, v in _dict(it.get("crystals", {}), "crystals").items():
+        v = _dict(v, f"crystals[{r!r}]")
+        _only(v, ("load_pf", "stray_pf", "want"), f"crystals[{r!r}]")
+        d = {x: _num(v[x], f"crystals[{r!r}].{x}") for x in ("load_pf", "stray_pf") if x in v}
+        if any(x < 0 for x in d.values()):
+            raise ValueError(f"crystals[{r!r}]: values must be >= 0")
+        if "want" in v:
+            _want(v["want"], 1.0, f"crystals[{r!r}].want")
+            d["want"] = v["want"]
+        out["crystals"][ref(r, "crystals")] = d
+    for n, v in _dict(it.get("filters", {}), "filters").items():
+        out["filters"][net(n, "filters")] = _want(v, None, f"filters[{n!r}]")
+    for n, v in _dict(it.get("adc", {}), "adc").items():
+        v = _dict(v, f"adc[{n!r}]")
+        _only(v, ("full_scale",), f"adc[{n!r}]")
+        if "full_scale" not in v:
+            raise ValueError(f"adc[{n!r}]: give full_scale (volts)")
+        fs = _num(v["full_scale"], f"adc[{n!r}].full_scale")
+        if fs <= 0:
+            raise ValueError(f"adc[{n!r}].full_scale must be above 0 V, got {fs}")
+        out["adc"][net(n, "adc")] = {"full_scale": fs}
+    for k, v in _dict(it.get("tolerance", {}), "tolerance").items():
+        if k not in ("R", "C", "L"):
+            ref(k, "tolerance")
+        out["tolerance"][k] = _tol(v, f"tolerance[{k!r}]")
+    for what, name, msg in gone:
+        for per in out["load_parts"].values():
+            per.pop(name, None)
+        for n, r in list(out["copper"].get("feeds", {}).items()):
+            if name in (n, r):
+                out["copper"]["feeds"].pop(n)
+        out["signals"]["allow_tied"].pop(name, None)
+        if name in out["signals"]["pulled_internally"]:
+            out["signals"]["pulled_internally"].remove(name)
+        if isinstance(out[what], dict):
+            out[what].pop(name, None)
+        elif isinstance(out[what], list) and name in out[what]:
+            out[what].remove(name)
+        missing.append((what, name, msg))
+    return out
+
+
+# ----------------------------------------------------------------------------- netlist helpers
+class _Board:
+    def __init__(self, schematic_path: str, it: dict):
+        self.path = schematic_path
+        self.it = it
+        self.parts, knets = _netlist(schematic_path)
+        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        self.pins: dict = {}
+        for n, pins in self.nets.items():
+            for r, p in pins:
+                self.pins.setdefault(r, {})[p] = n
+        self._volts = None
+
+    def two_pin(self, ref):
+        p = self.pins.get(ref, {})
+        return list(p.values()) if len(p) == 2 else None
+
+    def on(self, net, kind):
+        """[(ref, other net)] for two-pin parts of kind (R, C, ...) with a pin on net."""
+        out = []
+        for r, _ in self.nets.get(net, []):
+            if r[:1] != kind or r.startswith("#"):
+                continue
+            ns = self.two_pin(r)
+            if ns and net in ns and ns[0] != ns[1]:
+                out.append((r, ns[1] if ns[0] == net else ns[0]))
+        return sorted(set(out))
+
+    def value(self, ref) -> float:
+        v = str(self.parts[ref]["value"]).split()
+        try:
+            x = SIM._spice_value(v[0]) if v else float("nan")
+        except AttributeError:
+            x = float("nan")
+        if not math.isfinite(x) or x <= 0:
+            raise ValueError(f"{ref} value {self.parts[ref]['value']!r} is not a number")
+        return x
+
+    def tol(self, ref) -> float:
+        t = self.it["tolerance"]
+        if ref in t:
+            return t[ref]
+        info = self.parts.get(ref, {})
+        m = _PCT.search(str(info.get("value", "")))
+        if m:
+            return min(float(m.group(1)) / 100, 0.99)
+        for k, v in info.get("fields", {}).items():
+            if k.lower() == "tolerance":
+                m = _PCT.search(str(v))
+                if m:
+                    return min(float(m.group(1)) / 100, 0.99)
+        if ref[:1] in t:
+            return t[ref[:1]]
+        if ref[:1] == "C":  # small caps are C0G / NP0, usually 5 %; bigger ones X7R / X5R, 10 %
+            try:
+                return 0.05 if self.value(ref) <= 1e-9 else _DEFAULT_TOL["C"]
+            except ValueError:
+                pass
+        return _DEFAULT_TOL.get(ref[:1], 0.0)
+
+    @staticmethod
+    def ground(net) -> bool:
+        n = net.lstrip("/").upper()
+        return n in _GROUNDS or n.startswith("GND")
+
+    def rail(self, net):
+        """(nom, min, max) from the intent or the net's name; None when unknown."""
+        if self.ground(net):
+            return (0.0, 0.0, 0.0)
+        if net in self.it["rails"]:
+            return self.it["rails"][net]
+        v = CV._rail_volts(net)
+        return (v, v, v) if v is not None else None
+
+    def volts(self, net):
+        """(nom, min, max): a rail, else check_voltages' nominal value (rails at nominal); else None."""
+        r = self.rail(net)
+        if r is not None:
+            return r
+        if self._volts is None:
+            res = CV.check_voltages(self.path, rails={n: v[0] for n, v in self.it["rails"].items()})
+            self._volts = res["nets"]
+        v = self._volts.get(net)
+        return (v, v, v) if v is not None else None
+
+
+def _corners(f, ranges: list[tuple[float, float]]):
+    vals = [f(*c) for c in itertools.product(*ranges)]
+    return min(vals), max(vals)
+
+
+def _finding(check, part, parts, formula, value, unit, rng, want):
+    lo, hi = rng
+    return {"check": check, "part": part, "parts": parts, "formula": formula, "value": SIM._sig(value),
+            "unit": unit, "range": [SIM._sig(lo), SIM._sig(hi)], "want": [SIM._sig(want[0]), SIM._sig(want[1])],
+            "ok": bool(want[0] - 1e-12 <= lo and hi <= want[1] + 1e-12)}
+
+
+def _regulators(b: _Board, findings, needs):
+    for ref, info in sorted(b.parts.items()):
+        fn = info.get("pinfn", {})
+        pin = next((k for k in _FB_PINS if k in fn), None)
+        fb = fn[pin].lstrip("/") if pin else None
+        if not fb or b.rail(fb) is not None:  # tied to a rail or ground: not a feedback divider
+            continue
+        rs = b.on(fb, "R")
+        top = [(r, n) for r, n in rs if not b.ground(n)]
+        bot = [(r, n) for r, n in rs if b.ground(n)]
+        if not rs:
+            continue
+        if len(top) != 1 or len(bot) != 1:
+            needs.append({"check": "regulator_output", "part": ref,
+                          "why": f"feedback net {fb} is not one resistor to the output and one to ground: {rs}"})
+            continue
+        (rt, out), (rb, _) = top[0], bot[0]
+        it = b.it["regulators"].get(ref, {})
+        vref = it.get("vref")
+        src = "intent"
+        if vref is None:  # by the part's Value: an LM317 symbol valued 'XYZ9000' is not an LM317
+            vref = next((v for p, v in _VREF if p.search(str(info.get("value", "")))), None)
+            src = "table"
+        if vref is None:
+            needs.append({"check": "regulator_output", "part": ref,
+                          "why": f"no Vref known for {info.get('value')}: give regulators.{ref}.vref"})
+            continue
+        vt = it.get("vref_tol", 0.01)
+        rail = b.rail(out)
+        try:
+            want = _want(it["want"], rail[0] if rail else None, f"regulators[{ref!r}].want") if "want" in it else \
+                _want("±5%", rail[0], "rail") if rail else None
+        except ValueError as e:
+            needs.append({"check": "regulator_output", "part": ref, "why": str(e)})
+            continue
+        if want is None:
+            needs.append({"check": "regulator_output", "part": ref,
+                          "why": f"output net {out} has no known voltage: give regulators.{ref}.want"})
+            continue
+        try:
+            Rt, Rb = b.value(rt), b.value(rb)
+        except ValueError as e:
+            needs.append({"check": "regulator_output", "part": ref, "why": str(e)})
+            continue
+        tt, tb = b.tol(rt), b.tol(rb)
+        if pin.startswith("ADJ"):  # LM317 style: Vref between OUT and ADJ
+            iadj = next((i for p, i in _IADJ if p.search(str(info.get("value", "")))), 0.0)
+            f = lambda v, a, c: v * (1 + c / a) + iadj * c  # noqa: E731
+            formula = f"{vref:g} V ({src}) · (1 + {rb} {Rb:g} / {rt} {Rt:g})" + \
+                (f" + {iadj * 1e6:g} µA · {rb}" if iadj else "") + f" on {fb}, out {out}"
+        else:  # FB pin: Vref between FB and ground
+            f = lambda v, a, c: v * (1 + a / c)  # noqa: E731
+            formula = f"{vref:g} V ({src}) · (1 + {rt} {Rt:g} / {rb} {Rb:g}) on {fb}, out {out}"
+        rng = _corners(f, [(vref * (1 - vt), vref * (1 + vt)), (Rt * (1 - tt), Rt * (1 + tt)),
+                           (Rb * (1 - tb), Rb * (1 + tb))])
+        findings.append(_finding("regulator_output", ref, [ref, rt, rb], formula, f(vref, Rt, Rb), "V", rng, want))
+
+
+def _leds(b: _Board, findings, needs):
+    led_it = b.it["leds"]
+    for ref, info in sorted(b.parts.items()):
+        if "LED" not in (info.get("lib", "") + " " + ref).upper() or ref.startswith("#"):
+            continue
+        fn = info.get("pinfn", {})
+        a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
+        if not a or not k or not b.two_pin(ref):
+            continue
+        d = {"vf": None, "vf_tol": 0.2, "min_ma": 1.0, "max_ma": 20.0, **led_it.get("default", {}), **led_it.get(ref, {})}
+        if d["vf"] is None:
+            low = str(info.get("value", "")).lower()
+            d["vf"] = next((v for c, v in _LED_VF if c in low), 2.0)
+        series = None
+        for side, net, other in (("A", a, k), ("K", k, a)):
+            pins = b.nets.get(net, [])
+            rs = b.on(net, "R")
+            if len(pins) == 2 and len(rs) == 1:
+                series = (side, rs[0][0], rs[0][1], other)
+                break
+        if not series:
+            needs.append({"check": "led_current", "part": ref, "why": "no single series resistor on the anode or cathode"})
+            continue
+        side, r, far, other = series
+        src, sink = (far, other) if side == "A" else (other, far)
+        vs, vk = b.volts(src), b.volts(sink)
+        if vs is None or vk is None:
+            needs.append({"check": "led_current", "part": ref,
+                          "why": f"no known voltage on {src if vs is None else sink}: give it in rails"})
+            continue
+        try:
+            R = b.value(r)
+        except ValueError as e:
+            needs.append({"check": "led_current", "part": ref, "why": str(e)})
+            continue
+        t, vf, vft = b.tol(r), d["vf"], d["vf_tol"]
+        f = lambda s, k_, v, rr: (s - v - k_) / rr * 1000  # noqa: E731
+        rng = _corners(f, [(vs[1], vs[2]), (vk[1], vk[2]), (vf - vft, vf + vft), (R * (1 - t), R * (1 + t))])
+        findings.append(_finding("led_current", ref, [ref, r],
+                                 f"({src} {vs[0]:g} V − Vf {vf:g} V − {sink} {vk[0]:g} V) / {r} {R:g} Ω",
+                                 f(vs[0], vk[0], vf, R), "mA", rng, (d["min_ma"], d["max_ma"])))
+
+
+def _crystals(b: _Board, findings, needs):
+    for ref, info in sorted(b.parts.items()):
+        if "CRYSTAL" not in info.get("lib", "").upper() or ref.startswith("#"):
+            continue
+        sig = sorted({n for n in b.pins.get(ref, {}).values() if not b.ground(n)})
+        if len(sig) != 2:
+            continue
+        caps = []
+        for n in sig:
+            cs = [r for r, o in b.on(n, "C") if b.ground(o)]
+            if len(cs) != 1:
+                break
+            caps.append(cs[0])
+        if len(caps) != 2:
+            needs.append({"check": "crystal_load", "part": ref, "why": "not one capacitor to ground on each crystal pin"})
+            continue
+        it = b.it["crystals"].get(ref, {})
+        load = it.get("load_pf")
+        if load is None:
+            src = " ".join([str(info.get("value", ""))] + [str(v) for v in info.get("fields", {}).values()])
+            m = re.search(r"(\d+(?:\.\d+)?)\s*pF", src, re.I)
+            load = float(m.group(1)) if m else None
+        if load is None:
+            needs.append({"check": "crystal_load", "part": ref,
+                          "why": f"no load capacitance: give crystals.{ref}.load_pf (from the crystal's datasheet)"})
+            continue
+        stray = it.get("stray_pf", 3.0)
+        try:
+            c1, c2 = (b.value(c) * 1e12 for c in caps)
+        except ValueError as e:
+            needs.append({"check": "crystal_load", "part": ref, "why": str(e)})
+            continue
+        want = _want(it.get("want", "±15%"), load, f"crystals[{ref!r}].want")
+        f = lambda x, y: x * y / (x + y) + stray  # noqa: E731
+        t1, t2 = b.tol(caps[0]), b.tol(caps[1])
+        rng = _corners(f, [(c1 * (1 - t1), c1 * (1 + t1)), (c2 * (1 - t2), c2 * (1 + t2))])
+        findings.append(_finding("crystal_load", ref, [ref, *caps],
+                                 f"{caps[0]} {c1:g}p · {caps[1]} {c2:g}p / ({c1:g}p + {c2:g}p) + {stray:g}p stray",
+                                 f(c1, c2), "pF", rng, want))
+
+
+def _filters(b: _Board, findings, needs):
+    for net, want in sorted(b.it["filters"].items()):
+        rs = [r for r, o in b.on(net, "R") if not b.ground(o)]
+        cs = [c for c, o in b.on(net, "C") if b.ground(o)]
+        if len(rs) != 1 or len(cs) != 1:
+            needs.append({"check": "filter_corner", "part": net,
+                          "why": f"not one resistor in and one capacitor to ground at {net}: R {rs}, C {cs}"})
+            continue
+        try:
+            R, C = b.value(rs[0]), b.value(cs[0])
+        except ValueError as e:
+            needs.append({"check": "filter_corner", "part": net, "why": str(e)})
+            continue
+        f = lambda r, c: 1 / (2 * math.pi * r * c)  # noqa: E731
+        tr, tc = b.tol(rs[0]), b.tol(cs[0])
+        rng = _corners(f, [(R * (1 - tr), R * (1 + tr)), (C * (1 - tc), C * (1 + tc))])
+        findings.append(_finding("filter_corner", net, [rs[0], cs[0]],
+                                 f"1 / (2π · {rs[0]} {R:g} Ω · {cs[0]} {C:g} F)", f(R, C), "Hz", rng, want))
+
+
+@mcp.tool()
+def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
+    """Check the circuit's maths against what was meant (intent: a dict, a JSON path, or None for the
+    project's intent.json). Finds regulator feedback dividers (Vref·(1+Rtop/Rbot) against the
+    output rail ±5 %), LED currents ((V − Vf)/R against 1–20 mA), crystal load caps (against the
+    crystal's CL ±15 %) and RC filters named in intent filters, each over the worst-case corners of
+    its parts' tolerances (R 1 %, C 10 % unless the Value, a Tolerance field or the intent says).
+    Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}:
+    'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
+    it = load_intent(intent, schematic_path)
+    b = _Board(schematic_path, it)
+    findings, needs = [], []
+    for step in (_regulators, _leds, _crystals, _filters):
+        step(b, findings, needs)
+    return {"passed": all(f["ok"] for f in findings), "findings": findings, "needs": needs}
+
+
+# ----------------------------------------------------------------------------- worst case (ngspice)
+_NODES = {"R": 2, "C": 2, "L": 2, "V": 2, "I": 2, "D": 2, "B": 2, "F": 2, "H": 2, "Q": 3, "J": 3,
+          "M": 4, "E": 4, "G": 4, "S": 4, "W": 2}
+
+
+def _split(netlist: list[str]):
+    """(kept once: title, models, options, subcircuits; elements: [[line, continuation...]])."""
+    once, elems, depth = [], [], 0
+    for ln in netlist:
+        s = ln.strip()
+        low = s.lower()
+        if low.startswith(".subckt"):
+            depth += 1
+        if depth or not s or s.startswith(("*", ".")):
+            if low != ".end":
+                once.append(ln)
+            if low.startswith(".ends"):
+                depth -= 1
+            continue
+        if s.startswith("+") and elems:
+            elems[-1].append(ln)
+            continue
+        elems.append([ln])
+    return once, elems
+
+
+def _copy(elem: list[str], i: int, value: str | None = None) -> list[str]:
+    t = elem[0].split()
+    k = t[0][0].upper()
+    if k == "X":
+        plain = [j for j in range(1, len(t)) if "=" not in t[j]]
+        nodes = plain[:-1]
+    elif k == "K":
+        nodes = []
+        t[1], t[2] = f"{t[1]}__{i}", f"{t[2]}__{i}"
+    else:
+        nodes = list(range(1, 1 + _NODES.get(k, 0)))
+        if k in "FH" and len(t) > 3:
+            t[3] = f"{t[3]}__{i}"
+    for j in nodes:
+        if j < len(t) and t[j] != "0":
+            t[j] = f"{t[j]}__{i}"
+    t[0] = f"{t[0]}__{i}"
+    if value is not None:
+        pos = 4 if k == "V" and len(t) > 4 and t[3].upper() == "DC" else 3
+        t[pos] = value
+    return [" ".join(t)] + elem[1:]
+
+
+@mcp.tool()
+def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s: float = 180) -> dict:
+    """Worst-case DC over part tolerances with ngspice: every resistor at the edge of its tolerance
+    (R 1 % unless the Value, a Tolerance field or intent tolerance says) and every rail at its intent
+    min / max. Checks the nets in intent nets against their ranges and the nets in intent adc against
+    full_scale. Returns {passed, nets {net: {nominal, min, max, want, ok}}, adc {net: {max,
+    full_scale, ok}}, tolerances {ref: fraction}, rails {net: [min, max]}}. A net the simulation can
+    not compute is reported with 'unknown' and ok None (not a failure)."""
+    it = load_intent(intent, schematic_path)
+    timeout = CV._finite(timeout_s, "timeout_s")
+    b = _Board(schematic_path, it)
+    targets = sorted(set(it["nets"]) | set(it["adc"]))
+    out_nets, out_adc, tols, rails_used = {}, {}, {}, {}
+
+    def then(ctx, work):
+        sp, unknown = ctx["sp"], {k.lstrip("/"): v for k, v in ctx["unknown"].items()}
+        once, elems = _split(ctx["netlist"])
+        full = {n.lstrip("/"): n for n in ctx["knets"]}
+        vars_ = []  # (element name, low value, high value, nominal)
+        for e in elems:
+            t = e[0].split()
+            name = t[0]
+            if name[:1].upper() == "R" and len(t) >= 4 and name in b.parts:
+                try:
+                    r = SIM._spice_value(t[3])
+                except AttributeError:
+                    continue
+                tl = b.tol(name)
+                tols[name] = tl
+                if tl > 0 and r > 0:
+                    vars_.append((name, r * (1 - tl), r * (1 + tl), r))
+            elif name.upper().startswith("VRAIL") and len(t) >= 5:
+                net = t[1].lstrip("/")
+                if net in it["rails"]:
+                    nom, lo, hi = it["rails"][net]
+                    rails_used[net] = [lo, hi]
+                    if hi > lo:
+                        vars_.append((name, lo, hi, nom))
+        live = [n for n in targets if n not in unknown and n in full and sp(full[n]) != "0"]
+        for n in targets:
+            if n in unknown:
+                out_nets.setdefault(n, {"unknown": unknown[n], "ok": None})
+
+        def run(copies: list[dict]) -> list[dict]:
+            lines = list(once)
+            for i, over in enumerate(copies):
+                for e in elems:
+                    name = e[0].split()[0]
+                    v = over.get(name)
+                    lines += _copy(e, i, None if v is None else f"{v:.12g}")
+            vecs = SIM._run_worker(lines + [".end"], "op", work, timeout)["vectors"]
+            low = {SIM._pretty(k).lower(): v["re"][0] for k, v in vecs.items() if v.get("re") and "#branch" not in k}
+            res = []
+            for i in range(len(copies)):
+                row = {}
+                for n in live:
+                    node = sp(full[n])
+                    key = f"{node.lstrip('/')}__{i}".lower()
+                    if key in low:
+                        row[n] = low[key]
+                    elif full[n] in ctx["rail_v"]:
+                        row[n] = copies[i].get(_rail_elem.get(node), ctx["rail_v"][full[n]])
+                res.append(row)
+            return res
+
+        _rail_elem = {e[0].split()[1]: e[0].split()[0] for e in elems if e[0].split()[0].upper().startswith("VRAIL")}
+        if not live:
+            return
+        base = {name: nom for name, _, _, nom in vars_}
+        # probe each part toward its wider edge (a rail with max == nom moves only downward)
+        up = [hi - nom >= nom - lo for _, lo, hi, nom in vars_]
+        rows = run([base] + [{**base, name: hi if u else lo} for (name, lo, hi, _), u in zip(vars_, up)])
+        nominal = rows[0]
+        corners = []
+        for n in live:
+            scale = max(abs(nominal.get(n, 0.0)), 1e-9)
+            for sign in (1, -1):
+                c = dict(base)
+                for j, (name, lo, hi, _) in enumerate(vars_):
+                    d = rows[1 + j].get(n, 0.0) - nominal.get(n, 0.0)
+                    if abs(d) < 1e-12 * scale:  # no effect on this net (float noise)
+                        d = 0.0
+                    d = d if up[j] else -d  # d > 0: raising this part raises the net
+                    c[name] = hi if d * sign >= 0 else lo
+                corners.append((n, sign, c))
+        got = run([c for _, _, c in corners]) if corners else []
+        for (n, sign, _), row in zip(corners, got):
+            e = out_nets.setdefault(n, {"nominal": SIM._sig(nominal.get(n, float("nan")))})
+            e["max" if sign > 0 else "min"] = SIM._sig(row.get(n, float("nan")))
+
+    CV._check_voltages(schematic_path, rails={n: v[0] for n, v in it["rails"].items()}, then=then,
+                       timeout_s=timeout)
+    for n, e in out_nets.items():
+        if "unknown" in e:
+            continue
+        lo, hi = min(e["min"], e["max"]), max(e["min"], e["max"])
+        e["min"], e["max"] = lo, hi
+        if n in it["nets"]:
+            w = it["nets"][n]
+            e["want"] = [SIM._sig(w[0]), SIM._sig(w[1])]
+            e["ok"] = bool(w[0] - 1e-9 <= lo and hi <= w[1] + 1e-9)
+    for n, a in it["adc"].items():
+        e = out_nets.get(n, {})
+        if "unknown" in e:
+            out_adc[n] = {"unknown": e["unknown"], "full_scale": a["full_scale"], "ok": None}
+        else:
+            out_adc[n] = {"max": e.get("max"), "min": e.get("min"), "full_scale": a["full_scale"],
+                          "ok": bool(e.get("max") is not None and e["max"] <= a["full_scale"] + 1e-9
+                                     and e["min"] >= -1e-9)}
+    nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
+    return {"passed": all(e.get("ok") is not False for e in list(nets.values()) + list(out_adc.values())),
+            "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
+            "rails": dict(sorted(rails_used.items()))}
+
+
+# ----------------------------------------------------------------------------- everything together
+_STRESS_OWNS = ("cap_voltage", "resistor_power")
+_SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "drawing", "pcb", "copper")
+
+
+def _project(path) -> tuple[Path, Path]:
+    from .hierarchy import project_root
+    p = Path(path)
+    if p.is_dir():
+        pros = sorted(p.glob("*.kicad_pro"))
+        if len(pros) != 1:
+            raise FileNotFoundError(f"{p}: expected one .kicad_pro, found {len(pros)}")
+        p = pros[0]
+    if p.suffix == ".kicad_pro":
+        p = p.with_suffix(".kicad_sch")
+    if p.suffix != ".kicad_sch" or not p.exists():
+        raise FileNotFoundError(f"No schematic at {p}")
+    root = Path(project_root(p))
+    return root, root.with_suffix(".kicad_pcb")
+
+
+def _fmt(v: dict) -> str:
+    if v.get("why"):
+        return f"{v['check']}: {v.get('pin') or v.get('part') or v.get('net')}: {v['why']}"
+    rest = ", ".join(f"{k} {x}" for k, x in v.items() if k != "check")
+    return f"{v['check']}: {rest}"
+
+
+@mcp.tool()
+def check_board(path: str, intent: dict | str | None = None, skip: list[str] | None = None) -> dict:
+    """Every check in one pass: ERC (and lint errors), DC voltages (check_voltages with the intent's
+    rails and net ranges), design maths (check_design), worst case over tolerances (worst_case),
+    component stress against derated ratings (check_stress: owns cap voltage and resistor power),
+    how the chips talk (check_signals: tied inputs, cross-domain drive, logic levels, pull-ups),
+    the drawing (wires through parts, diagonal wires, overlapping or crowded parts, sideways power
+    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch)
+    and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
+    stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
+    intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
+    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}."""
+    skip = list(skip or [])
+    if not isinstance(skip, list) or any(s not in _SECTIONS for s in skip):
+        raise ValueError(f"skip: names must be from {list(_SECTIONS)}, got {skip!r}")
+    sch, pcb = _project(path)
+    gone: list = []
+    it = load_intent(intent, str(sch), missing=gone)
+    owner = {"rails": "voltages", "nets": "voltages", "adc": "worst_case",  # the rest: design
+             "loads": "stress", "sources": "stress", "parts": "stress", "copper": "copper",
+             "signals": "signals"}
+    secs: dict = {}
+
+    def section(name, fn):
+        if name in skip:
+            secs[name] = {"passed": True, "failures": [], "warnings": [], "skipped": True}
+            return
+        fails = [msg for what, _, msg in gone if owner.get(what, "design") == name]
+        warns = []
+        try:
+            extra = fn(fails, warns) or {}
+        except Exception as e:  # one broken section must not hide the others' results
+            fails.append(f"could not run: {type(e).__name__}: {e}")
+            extra = {}
+        secs[name] = {"passed": not fails, "failures": fails, "warnings": warns, **extra}
+
+    def erc(fails, warns):
+        from .cli_tools import run_erc
+        from .schematic_extra import lint_schematic
+        rep = run_erc(str(sch), max_items=500)
+        for v in rep["details"]:
+            (fails if v.get("severity") == "error" else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+        for i in lint_schematic(str(sch)).get("issues", []):
+            if i.get("severity") == "error":
+                fails.append(f"lint {i.get('kind')}: {i.get('message') or i.get('ref') or i}")
+
+    def voltages(fails, warns):
+        res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
+                                rails={n: v[0] for n, v in it["rails"].items()})
+        mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
+        fails += [_fmt(v) for v in res["violations"] if mine(v)]
+        warns += [_fmt(v) if "check" in v else str(v) for v in res["warnings"] if mine(v)]
+        if res.get("rails_unknown"):
+            warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
+
+    def design(fails, warns):
+        res = check_design(str(sch), it_raw)
+        for f in res["findings"]:
+            if not f["ok"]:
+                u = f["unit"]
+                fails.append(f"{f['check']}: {f['part']} {f['value']} {u} "
+                             f"(worst case {f['range'][0]}–{f['range'][1]} {u}), want {f['want'][0]}–{f['want'][1]} {u}: "
+                             f"{f['formula']}")
+        warns += [f"{n['check']}: {n['part']}: {n['why']}" for n in res["needs"]]
+
+    def worst(fails, warns):
+        if not it["nets"] and not it["adc"]:
+            warns.append("nothing to check: list nets or adc in the intent")
+            return
+        res = worst_case(str(sch), it_raw)
+        for n, e in res["nets"].items():
+            if e.get("ok") is False:
+                fails.append(f"{n}: {e['min']}–{e['max']} V over tolerances, want {e['want'][0]}–{e['want'][1]} V")
+            elif e.get("ok") is None:
+                warns.append(f"{n}: {e.get('unknown')}")
+        for n, e in res["adc"].items():
+            if e.get("ok") is False:
+                fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
+            elif e.get("ok") is None:
+                warns.append(f"adc {n}: {e.get('unknown')}")
+
+    def stress_(fails, warns):
+        from .stress import check_stress
+        res = check_stress(str(sch), it_raw)
+        for f in res["findings"]:
+            if not f["ok"]:
+                fails.append(f"{f['check']}: {f['part']} {f['value']} {f['unit']}, limit {f['limit']} {f['unit']}: "
+                             f"{f['formula']} [{f['src']}]")
+        for n in res["needs"]:
+            (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
+        if res["waived"]:
+            warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
+        return {"power": res["power"]}
+
+    def signals_(fails, warns):
+        from .signals import check_signals_board
+        res = check_signals_board(_Board(str(sch), it), it)
+        fails += [f"{f['check']}: {f['why']}" for f in res["findings"] if not f["ok"]]
+        warns += [f"{w['check']}: {w['why']}" for w in res["warnings"]]
+        if res["unknown"]:
+            warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
+                         f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
+
+    def drawing(fails, warns):
+        from .sch_drawing_check import check_drawing
+        res = check_drawing(str(sch))
+        for i in res["issues"]:
+            fails.append(f"{i['kind']}: {i['what']}")
+
+    def board(fails, warns):
+        if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
+            return {"skipped": True}
+        from .cli_tools import run_drc
+        rep = run_drc(str(pcb), max_items=500)
+        for v in rep["details"]:
+            (fails if v.get("severity") == "error" else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+        if rep["unconnected"]:
+            fails.append(f"{rep['unconnected']} unrouted connection(s)")
+        if rep["schematic_parity"]:
+            fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+
+    def copper(fails, warns):
+        if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
+            return {"skipped": True}
+        from .copper_check import check_copper_board
+        res = check_copper_board(sch, pcb, it)
+        for f in res["findings"]:
+            if not f["ok"]:
+                fails.append(f"{f['check']}: {f['net']} {f['item']} {f['value']} {f['unit']}, limit {f['limit']} "
+                             f"{f['unit']}: {f['formula']}")
+        for n in res["needs"]:
+            (fails if n["power_path"] else warns).append(f"{n['check']}: {n['net']}: {n['why']}")
+        warns += res["warnings"]
+        return {"drops": res["drops"]}
+
+    from . import stress
+    it_raw = {"rails": {n: {"nom": v[0], "min": v[1], "max": v[2]} for n, v in it["rails"].items()},
+              "nets": {n: list(w) for n, w in it["nets"].items()},
+              "regulators": it["regulators"], "leds": it["leds"],
+              "crystals": it["crystals"], "filters": {n: list(w) for n, w in it["filters"].items()},
+              "adc": it["adc"], "tolerance": it["tolerance"], "copper": it["copper"], "signals": it["signals"],
+              **stress.raw_intent(it)}
+    for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
+                     ("stress", stress_), ("signals", signals_), ("drawing", drawing), ("pcb", board), ("copper", copper)):
+        section(name, fn)
+    failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
+    return {"passed": not failures, "sections": secs, "failures": failures}

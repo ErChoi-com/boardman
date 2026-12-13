@@ -1,0 +1,409 @@
+"""PCB calculators, as in KiCad's own calculator: IPC-2221 trace width for a current and temperature
+rise, trace and via resistance / voltage drop / current capacity, and the characteristic impedance
+of microstrip, stripline and their differential pairs, with the inverse (width for a target
+impedance) by bisection. Pure functions first (usable without a board), MCP tools at the bottom.
+A board's stackup can supply height, dielectric constant and copper thickness for a layer.
+
+Formulas:
+- IPC-2221 (fig. 6-4 curve fit): I = k * dT^0.44 * A^0.725, A in mil^2, k = 0.048 outer, 0.024 inner.
+- Microstrip, method 'wadell' (default): Hammerstad & Jensen (1980) with Wheeler's strip-thickness
+  correction as given in Wadell, "Transmission Line Design Handbook" (1991) sec. 3.5; within about
+  1% of field solvers for 0.05 < w/h < 20. Method 'ipc2141': 87/sqrt(er+1.41) ln(5.98h/(0.8w+t)),
+  only meant for 0.1 < w/h < 2.
+- Stripline, 'wadell': Wheeler's (1978) finite-thickness formula (Wadell sec. 3.6), centred strip
+  between planes b apart. 'ipc2141': 60/sqrt(er) ln(4b / (0.67 pi (0.8w + t))).
+- Differential (edge coupled): IPC-2141 coupling factors, Zdiff = 2 Z0 (1 - 0.48 e^(-0.96 s/h))
+  for microstrip and 2 Z0 (1 - 0.347 e^(-2.9 s/b)) for stripline.
+"""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+from .app import load, mcp
+
+OZ_MM = 0.0347  # 1 oz/ft^2 copper = 34.7 um (1.37 mil)
+RHO_CU = 1.724e-8  # ohm*m, annealed copper at 20 C (IACS)
+ALPHA_CU = 0.00393  # 1/K
+MIL = 0.0254
+C0 = 299.792458  # mm/ns
+
+
+def _pos(v, what: str, lo: float = 0.0, hi: float = 1e9, inclusive: bool = False) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"{what} must be a number, got {v!r}")
+    v = float(v)
+    if not inclusive and lo == 0:
+        lo = 1e-6  # "positive" means a real size: 1e-300 mm underflows the formulas to 0
+        inclusive = True
+    if not math.isfinite(v) or not (lo <= v if inclusive else lo < v) or v > hi:
+        raise ValueError(f"{what} must be {'>=' if inclusive else '>'} {lo:g} and <= {hi:g}, got {v!r}")
+    return v
+
+
+def _k(layer: str) -> float:
+    s = str(layer).lower()
+    if s in ("external", "outer", "top", "bottom", "f.cu", "b.cu"):
+        return 0.048
+    if s in ("internal", "inner") or re.fullmatch(r"in\d+\.cu", s):
+        return 0.024
+    raise ValueError(f"layer must be 'external' or 'internal', got {layer!r}")
+
+
+# ============================================================================= IPC-2221 current
+def ipc2221_area_mil2(current_a: float, temp_rise_c: float = 10, layer: str = "external") -> float:
+    I = _pos(current_a, "current_a", hi=1000)
+    dT = _pos(temp_rise_c, "temp_rise_c", hi=200)
+    return (I / (_k(layer) * dT ** 0.44)) ** (1 / 0.725)
+
+
+def ipc2221_current_a(area_mil2: float, temp_rise_c: float = 10, layer: str = "external") -> float:
+    A = _pos(area_mil2, "area_mil2", hi=1e9)
+    dT = _pos(temp_rise_c, "temp_rise_c", hi=200)
+    return _k(layer) * dT ** 0.44 * A ** 0.725
+
+
+def trace_width_mm(current_a: float, temp_rise_c: float = 10, copper_oz: float = 1.0,
+                   layer: str = "external") -> float:
+    """Minimum width (mm) to carry current_a with at most temp_rise_c of heating (IPC-2221)."""
+    oz = _pos(copper_oz, "copper_oz", hi=20)
+    return ipc2221_area_mil2(current_a, temp_rise_c, layer) / (oz * OZ_MM / MIL) * MIL
+
+
+def trace_current_a(width_mm: float, temp_rise_c: float = 10, copper_oz: float = 1.0,
+                    layer: str = "external") -> float:
+    """Current (A) a trace of width_mm carries at temp_rise_c (IPC-2221), the inverse of trace_width_mm."""
+    w = _pos(width_mm, "width_mm", hi=1000)
+    oz = _pos(copper_oz, "copper_oz", hi=20)
+    return ipc2221_current_a((w / MIL) * (oz * OZ_MM / MIL), temp_rise_c, layer)
+
+
+def resistance_ohm(length_mm: float, width_mm: float, thickness_mm: float, temp_c: float = 20) -> float:
+    """DC resistance of a rectangular copper conductor, corrected to temp_c."""
+    L = _pos(length_mm, "length_mm", lo=0, hi=1e6, inclusive=True)
+    w = _pos(width_mm, "width_mm", hi=1000)
+    t = _pos(thickness_mm, "thickness_mm", hi=10)
+    T = _pos(temp_c, "temp_c", lo=-200, hi=500, inclusive=True)
+    return RHO_CU * (1 + ALPHA_CU * (T - 20)) * (L * 1e-3) / (w * 1e-3 * t * 1e-3)
+
+
+def via_barrel_area_mm2(drill_mm: float, plating_mm: float = 0.025) -> float:
+    """Copper cross-section of a via barrel plated plating_mm thick inside a drill_mm hole."""
+    d = _pos(drill_mm, "drill_mm", hi=20)
+    p = _pos(plating_mm, "plating_mm", hi=d / 2)
+    return math.pi / 4 * (d * d - (d - 2 * p) ** 2)
+
+
+def via_resistance_ohm(drill_mm: float, length_mm: float = 1.6, plating_mm: float = 0.025,
+                       temp_c: float = 20) -> float:
+    L = _pos(length_mm, "length_mm", hi=100)
+    T = _pos(temp_c, "temp_c", lo=-200, hi=500, inclusive=True)
+    return RHO_CU * (1 + ALPHA_CU * (T - 20)) * (L * 1e-3) / (via_barrel_area_mm2(drill_mm, plating_mm) * 1e-6)
+
+
+def via_current_a(drill_mm: float, plating_mm: float = 0.025, temp_rise_c: float = 10) -> float:
+    """Current for temp_rise_c in a via barrel, treating its cross-section like an outer trace
+    (IPC-2221, the usual calculator convention; KiCad's calculator does the same)."""
+    return ipc2221_current_a(via_barrel_area_mm2(drill_mm, plating_mm) / MIL ** 2, temp_rise_c, "external")
+
+
+# ============================================================================= impedance
+def _check_geom(w, h, er, t):
+    w = _pos(w, "width_mm", hi=1000)
+    h = _pos(h, "height_mm", hi=1000)
+    er = _pos(er, "er", lo=1, hi=200, inclusive=True)
+    t = _pos(t, "thickness_mm", lo=0, hi=10, inclusive=True)
+    return w, h, er, t
+
+
+def _hj_z01(u: float) -> float:
+    f = 6 + (2 * math.pi - 6) * math.exp(-((30.666 / u) ** 0.7528))
+    return 59.9585 * math.log(f / u + math.sqrt(1 + 4 / (u * u)))  # eta0/(2 pi) = 59.9585
+
+
+def _hj_eeff(u: float, er: float) -> float:
+    a = 1 + math.log((u ** 4 + (u / 52) ** 2) / (u ** 4 + 0.432)) / 49 + math.log(1 + (u / 18.1) ** 3) / 18.7
+    b = 0.564 * ((er - 0.9) / (er + 3)) ** 0.053
+    return (er + 1) / 2 + (er - 1) / 2 * (1 + 10 / u) ** (-a * b)
+
+
+def microstrip(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
+               method: str = "wadell") -> dict:
+    """Surface microstrip over a plane height_mm below: Z0 (ohm), effective er, delay (ps/mm)."""
+    w, h, er, t = _check_geom(width_mm, height_mm, er, thickness_mm)
+    if method == "ipc2141":
+        arg = 5.98 * h / (0.8 * w + t)
+        if arg <= 1:
+            raise ValueError("ipc2141 microstrip needs 0.8w + t < 5.98h (it is only for w/h < 2); use method='wadell'")
+        z = 87 / math.sqrt(er + 1.41) * math.log(arg)
+        eeff = 0.475 * er + 0.67  # IPC-2141 effective dielectric constant
+    elif method == "wadell":
+        u = w / h
+        if t > 0:
+            tt = t / h
+            dw1 = tt / math.pi * math.log(4 * math.e / math.sqrt(tt ** 2 + (1 / math.pi / (w / t + 1.1)) ** 2))
+            dwr = dw1 * (1 + 1 / math.cosh(math.sqrt(er - 1))) / 2
+        else:
+            dw1 = dwr = 0.0
+        u1, ur = u + dw1, u + dwr
+        eeff = _hj_eeff(ur, er) * (_hj_z01(u1) / _hj_z01(ur)) ** 2
+        z = _hj_z01(ur) / math.sqrt(_hj_eeff(ur, er))
+    else:
+        raise ValueError("method must be 'wadell' or 'ipc2141'")
+    return {"z0_ohm": z, "er_eff": eeff, "delay_ps_per_mm": math.sqrt(eeff) / C0 * 1e3}
+
+
+def stripline(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
+              method: str = "wadell") -> dict:
+    """Symmetric stripline: strip centred between two planes height_mm (b) apart."""
+    w, b, er, t = _check_geom(width_mm, height_mm, er, thickness_mm)
+    if t >= b:
+        raise ValueError("thickness_mm must be less than the plane spacing height_mm")
+    if method == "ipc2141":
+        arg = 4 * b / (0.67 * math.pi * (0.8 * w + t))
+        if arg <= 1:
+            raise ValueError("ipc2141 stripline needs 0.67 pi (0.8w + t) < 4b; use method='wadell'")
+        z = 60 / math.sqrt(er) * math.log(arg)
+    elif method == "wadell":
+        x = t / (b - t)
+        wn = w / (b - t)
+        if t > 0:
+            m = 6 / (3 + 2 * x)
+            dwn = x / math.pi * (1 - 0.5 * math.log((x / (2 + x)) ** 2 + (0.0796 * x / (wn + 1.1 * x)) ** m))
+        else:
+            dwn = 0.0
+        wp = wn + dwn
+        q = 8 / (math.pi * wp)
+        z = 30 / math.sqrt(er) * math.log(1 + 4 / (math.pi * wp) * (q + math.sqrt(q * q + 6.27)))
+    else:
+        raise ValueError("method must be 'wadell' or 'ipc2141'")
+    return {"z0_ohm": z, "er_eff": er, "delay_ps_per_mm": math.sqrt(er) / C0 * 1e3}
+
+
+def differential(kind: str, width_mm: float, height_mm: float, spacing_mm: float, er: float = 4.5,
+                 thickness_mm: float = 0.035, method: str = "wadell") -> dict:
+    """Edge-coupled pair: kind 'microstrip' or 'stripline'; spacing_mm is the edge-to-edge gap."""
+    s = _pos(spacing_mm, "spacing_mm", hi=1000)
+    if kind == "microstrip":
+        se = microstrip(width_mm, height_mm, er, thickness_mm, method)
+        zd = 2 * se["z0_ohm"] * (1 - 0.48 * math.exp(-0.96 * s / height_mm))
+    elif kind == "stripline":
+        se = stripline(width_mm, height_mm, er, thickness_mm, method)
+        zd = 2 * se["z0_ohm"] * (1 - 0.347 * math.exp(-2.9 * s / height_mm))
+    else:
+        raise ValueError("kind must be 'microstrip' or 'stripline'")
+    return {**se, "zdiff_ohm": zd, "zodd_ohm": zd / 2}
+
+
+_KINDS = ("microstrip", "stripline", "diff_microstrip", "diff_stripline")
+
+
+def impedance(kind: str, width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
+              spacing_mm: float | None = None, method: str = "wadell") -> float:
+    """The impedance that matters for kind: Z0 for single lines, Zdiff for pairs."""
+    if kind == "microstrip":
+        return microstrip(width_mm, height_mm, er, thickness_mm, method)["z0_ohm"]
+    if kind == "stripline":
+        return stripline(width_mm, height_mm, er, thickness_mm, method)["z0_ohm"]
+    if kind in ("diff_microstrip", "diff_stripline"):
+        if spacing_mm is None:
+            raise ValueError(f"{kind} needs spacing_mm (edge-to-edge gap)")
+        return differential(kind[5:], width_mm, height_mm, spacing_mm, er, thickness_mm, method)["zdiff_ohm"]
+    raise ValueError(f"kind must be one of {_KINDS}, got {kind!r}")
+
+
+def width_for_impedance(target_ohm: float, kind: str, height_mm: float, er: float = 4.5,
+                        thickness_mm: float = 0.035, spacing_mm: float | None = None, method: str = "wadell",
+                        w_min_mm: float = 0.01, w_max_mm: float | None = None, tol_ohm: float = 1e-4) -> float:
+    """Width giving target_ohm (bisection: impedance falls as the trace widens)."""
+    target = _pos(target_ohm, "target_ohm", hi=10000)
+    h = _pos(height_mm, "height_mm", hi=1000)
+    lo = _pos(w_min_mm, "w_min_mm", hi=1000)
+    hi = _pos(w_max_mm if w_max_mm is not None else max(30 * h, 10 * lo), "w_max_mm", hi=1000)
+
+    def z(w):
+        return impedance(kind, w, h, er, thickness_mm, spacing_mm, method)
+
+    try:
+        z_lo, z_hi = z(lo), z(hi)
+    except ValueError:
+        if method == "ipc2141":
+            raise ValueError("ipc2141 is only valid for a narrow width range; use method='wadell'") from None
+        raise
+    if not z_hi <= target <= z_lo:
+        raise ValueError(f"{target:g} ohm is out of reach: widths {lo:g}..{hi:g} mm give "
+                         f"{z_hi:.1f}..{z_lo:.1f} ohm")
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        zm = z(mid)
+        if abs(zm - target) < tol_ohm or hi - lo < 1e-9:
+            return mid
+        if zm > target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+# ============================================================================= board stackup
+def _stack_from_file(board_path: str) -> list[dict]:
+    from . import sexpr as S
+    text = Path(board_path).read_text(encoding="utf-8", errors="replace")
+    i = text.find("(stackup")
+    if i < 0:
+        return []
+    tree = S.parse(text[i:S.block_end(text, i)])
+    out = []
+    for lay in S.find(tree, "layer"):
+        typ = S.first(lay, "type")
+        th = S.first(lay, "thickness")
+        er = S.first(lay, "epsilon_r")
+        typ = str(typ[1]) if typ else ""
+        if typ in ("copper", "core", "prepreg") or "dielectric" in str(lay[1]):
+            out.append({"name": str(lay[1]), "type": "copper" if typ == "copper" else "dielectric",
+                        "thickness_mm": float(th[1]) if th else (0.035 if typ == "copper" else 0.1),
+                        "er": float(er[1]) if er else 4.5})
+    return out
+
+
+def board_stackup(board_path: str) -> list[dict]:
+    """Copper and dielectric layers top to bottom; KiCad's default stack when the board has none."""
+    stack = _stack_from_file(board_path)
+    if stack:
+        return stack
+    import pcbnew
+    b = load(board_path)
+    n = b.GetCopperLayerCount()
+    total = pcbnew.ToMM(b.GetDesignSettings().GetBoardThickness())
+    diel = max(total - n * 0.035, 0.05) / max(n - 1, 1)
+    names = ["F.Cu"] + [f"In{i}.Cu" for i in range(1, n - 1)] + ["B.Cu"]
+    out = []
+    for i, nm in enumerate(names):
+        out.append({"name": nm, "type": "copper", "thickness_mm": 0.035, "er": 1.0})
+        if i < n - 1:
+            out.append({"name": f"dielectric {i + 1}", "type": "dielectric", "thickness_mm": diel, "er": 4.5})
+    return out
+
+
+def layer_geometry(board_path: str, layer: str) -> dict:
+    """For a copper layer: kind (microstrip outside, stripline inside), height_mm, er, thickness_mm.
+    An inner layer's two dielectrics are treated as a centred stripline of their total thickness."""
+    stack = board_stackup(board_path)
+    idx = next((i for i, s in enumerate(stack) if s["type"] == "copper" and s["name"].lower() == str(layer).lower()),
+               None)
+    if idx is None:
+        raise ValueError(f"No copper layer {layer!r}; stack: {[s['name'] for s in stack if s['type'] == 'copper']}")
+    t = stack[idx]["thickness_mm"]
+
+    def diel(step):
+        h, ers, j = 0.0, [], idx + step
+        while 0 <= j < len(stack) and stack[j]["type"] == "dielectric":
+            h += stack[j]["thickness_mm"]
+            ers.append((stack[j]["er"], stack[j]["thickness_mm"]))
+            j += step
+        er = sum(e * th for e, th in ers) / h if h else 4.5
+        return h, er, 0 <= j < len(stack)
+
+    up, down = diel(-1), diel(1)
+    if not up[2] or not down[2]:  # outer layer: the plane is on the side that has copper
+        h, er, _ = down if down[2] else up
+        return {"kind": "microstrip", "height_mm": h, "er": er, "thickness_mm": t}
+    h = up[0] + down[0] + t
+    er = (up[1] * up[0] + down[1] * down[0]) / (up[0] + down[0])
+    return {"kind": "stripline", "height_mm": h, "er": er, "thickness_mm": t}
+
+
+# ============================================================================= tools
+def _r(v, n=4):
+    return float(f"{v:.{n}g}")
+
+
+@mcp.tool()
+def calc_trace_width(current_a: float, temp_rise_c: float = 10, copper_oz: float = 1.0, layer: str = "external",
+                     length_mm: float | None = None, ambient_c: float = 25) -> dict:
+    """IPC-2221 trace width for a current: minimum width (mm and mil) so the trace heats at most
+    temp_rise_c. layer 'external' (outer) or 'internal' (inner layers carry about half as much).
+    With length_mm also gives resistance, voltage drop and power at the raised temperature."""
+    w = trace_width_mm(current_a, temp_rise_c, copper_oz, layer)
+    out = {"width_mm": _r(w), "width_mil": _r(w / MIL), "area_mil2": _r(ipc2221_area_mil2(current_a, temp_rise_c, layer)),
+           "copper_thickness_mm": _r(copper_oz * OZ_MM), "standard": "IPC-2221"}
+    if length_mm is not None:
+        R = resistance_ohm(length_mm, w, copper_oz * OZ_MM, _pos(ambient_c, "ambient_c", lo=-100, hi=200,
+                                                                   inclusive=True) + temp_rise_c)
+        out.update(resistance_ohm=_r(R), voltage_drop_v=_r(R * current_a), power_w=_r(R * current_a ** 2))
+    return out
+
+
+@mcp.tool()
+def calc_trace_resistance(width_mm: float, length_mm: float, copper_oz: float = 1.0, current_a: float = 0.0,
+                          temp_c: float = 25, layer: str = "external", temp_rise_c: float = 10) -> dict:
+    """Resistance, voltage drop and power of a trace, plus the current it may carry for temp_rise_c
+    (IPC-2221)."""
+    R = resistance_ohm(length_mm, width_mm, _pos(copper_oz, "copper_oz", hi=20) * OZ_MM, temp_c)
+    I = _pos(current_a, "current_a", lo=0, hi=1000, inclusive=True)
+    return {"resistance_ohm": _r(R), "voltage_drop_v": _r(R * I), "power_w": _r(R * I * I),
+            "max_current_a": _r(trace_current_a(width_mm, temp_rise_c, copper_oz, layer))}
+
+
+@mcp.tool()
+def calc_via(drill_mm: float = 0.3, length_mm: float = 1.6, plating_mm: float = 0.025, temp_rise_c: float = 10,
+             current_a: float = 0.0) -> dict:
+    """Via barrel: resistance, current for temp_rise_c (IPC-2221), voltage drop at current_a, and
+    how many vias in parallel that current needs."""
+    R = via_resistance_ohm(drill_mm, length_mm, plating_mm)
+    Imax = via_current_a(drill_mm, plating_mm, temp_rise_c)
+    I = _pos(current_a, "current_a", lo=0, hi=1000, inclusive=True)
+    return {"resistance_ohm": _r(R), "max_current_a": _r(Imax), "barrel_area_mm2": _r(via_barrel_area_mm2(drill_mm, plating_mm)),
+            "voltage_drop_v": _r(R * I), "vias_needed": max(1, math.ceil(I / Imax)) if I else 1}
+
+
+def _geom(board_path, layer, kind, height_mm, er, thickness_mm):
+    if board_path:
+        g = layer_geometry(board_path, layer or "F.Cu")
+        diff = kind is not None and kind.startswith("diff")
+        kind = ("diff_" if diff else "") + g["kind"]
+        height_mm = g["height_mm"] if height_mm is None else height_mm
+        er = g["er"] if er is None else er
+        thickness_mm = g["thickness_mm"] if thickness_mm is None else thickness_mm
+    if height_mm is None:
+        raise ValueError("Give height_mm (dielectric height; plane spacing b for stripline) or board_path + layer")
+    return kind or "microstrip", height_mm, 4.5 if er is None else er, 0.035 if thickness_mm is None else thickness_mm
+
+
+@mcp.tool()
+def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float | None = None, er: float | None = None,
+                   thickness_mm: float | None = None, spacing_mm: float | None = None, method: str = "wadell",
+                   board_path: str | None = None, layer: str | None = None) -> dict:
+    """Characteristic impedance of a trace. kind: microstrip (outer layer over a plane height_mm
+    below), stripline (inner layer centred between planes height_mm apart), diff_microstrip /
+    diff_stripline (edge-coupled pair, spacing_mm gap). method 'wadell' (Hammerstad-Jensen /
+    Wheeler, accurate) or 'ipc2141' (the classic rough formulas). With board_path + layer, height,
+    er, copper thickness and microstrip-vs-stripline come from the board's stackup ('diff' kept)."""
+    kind, h, e, t = _geom(board_path, layer, kind, height_mm, er, thickness_mm)
+    if kind.startswith("diff_"):
+        if spacing_mm is None:
+            raise ValueError(f"{kind} needs spacing_mm")
+        r = differential(kind[5:], width_mm, h, spacing_mm, e, t, method)
+    elif kind == "microstrip":
+        r = microstrip(width_mm, h, e, t, method)
+    elif kind == "stripline":
+        r = stripline(width_mm, h, e, t, method)
+    else:
+        raise ValueError(f"kind must be one of {_KINDS}")
+    return {"kind": kind, "method": method, "width_mm": width_mm, "height_mm": _r(h), "er": _r(e),
+            "thickness_mm": _r(t), **({"spacing_mm": spacing_mm} if spacing_mm is not None else {}),
+            **{k: _r(v) for k, v in r.items()}}
+
+
+@mcp.tool()
+def calc_width_for_impedance(target_ohm: float, kind: str = "microstrip", height_mm: float | None = None,
+                             er: float | None = None, thickness_mm: float | None = None,
+                             spacing_mm: float | None = None, method: str = "wadell",
+                             board_path: str | None = None, layer: str | None = None) -> dict:
+    """Trace width for a target impedance (Z0, or Zdiff for diff_* kinds with spacing_mm), found by
+    bisection on calc_impedance's formulas. Same geometry arguments as calc_impedance."""
+    kind, h, e, t = _geom(board_path, layer, kind, height_mm, er, thickness_mm)
+    w = width_for_impedance(target_ohm, kind, h, e, t, spacing_mm, method)
+    return {"width_mm": _r(w, 5), "width_mil": _r(w / MIL), "kind": kind, "height_mm": _r(h), "er": _r(e),
+            "thickness_mm": _r(t), "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method))}

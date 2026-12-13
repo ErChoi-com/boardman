@@ -1,0 +1,66 @@
+{
+  "rails": {
+    "+12V": {
+      "nom": 12,
+      "min": 9,
+      "max": 14
+    },
+    "+5V": {
+      "nom": 5,
+      "min": 4.8,
+      "max": 5.2
+    },
+    "+3V3": {
+      "nom": 3.3,
+      "min": 3.2,
+      "max": 3.4
+    },
+    "+3.3VA": {
+      "nom": 3.3,
+      "min": 3.2,
+      "max": 3.4
+    },
+    "+9V": {
+      "nom": 8.92,
+      "min": 8.6,
+      "max": 9.3
+    },
+    "VBUS": {
+      "nom": 5,
+      "min": 4.75,
+      "max": 5.25
+    }
+  },
+  "regulators": {
+    "U3": {
+      "want": [
+        8.6,
+        9.3
+      ]
+    }
+  },
+  "leds": {
+    "default": {
+      "min_ma": 1,
+      "max_ma": 10
+    }
+  },
+  "crystals": {
+    "Y1": {
+      "load_pf": 18,
+      "stray_pf": 4.5,
+      "want": "\u00b115%"
+    }
+  },
+  "adc": {
+    "VIN_SENSE": {
+      "full_scale": 3.3
+    },
+    "VM_SENSE": {
+      "full_scale": 3.3
+    },
+    "VBUS_SENSE": {
+      "full_scale": 3.3
+    }
+  }
+}

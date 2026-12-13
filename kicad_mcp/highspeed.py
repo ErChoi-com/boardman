@@ -1,0 +1,109 @@
+"""High-speed helpers around the built-in router: net length / skew / coupling report and KiCad
+length, skew and diff-pair rules. The routing itself (coupled differential pairs, serpentine length
+tuning, buses) is copper-kicad-mcp's v2 engine (vendored in _copper, MIT), driven by route_board's
+plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"tol":..}], "buses":[..]}.
+Pairs named like USB_D+/USB_D- or LVDS_P/LVDS_N are found by name without a plan (KiCad's rule)."""
+from __future__ import annotations
+
+import math
+
+import pcbnew
+
+from ._copper.pcb.v2.constraints import coupled_stats
+from ._copper.pcb.v2.oracle import dp_complement
+from .app import load, mcp, mm
+from .rules import set_custom_rules
+
+
+def _copper_of(b) -> dict:
+    """net -> {'segs': [(layer, x1, y1, x2, y2, w)], 'arc_mm': float, 'vias': int}"""
+    out: dict = {}
+    for t in b.GetTracks():
+        d = out.setdefault(t.GetNetname(), {"segs": [], "arc_mm": 0.0, "vias": 0})
+        if isinstance(t, pcbnew.PCB_VIA):
+            d["vias"] += 1
+        elif isinstance(t, pcbnew.PCB_ARC):
+            d["arc_mm"] += mm(int(t.GetLength()))
+        else:
+            s, e = t.GetStart(), t.GetEnd()
+            d["segs"].append((t.GetLayer(), mm(s.x), mm(s.y), mm(e.x), mm(e.y), mm(t.GetWidth())))
+    return out
+
+
+@mcp.tool()
+def net_lengths(board_path: str, nets: list[str] | None = None, pairs: bool = True) -> dict:
+    """Routed length of nets (track + arc copper, mm) with via counts; for differential pairs (found by
+    name: X+/X-, X_P/X_N, or both halves listed) the skew and how much of each runs coupled at its gap.
+    nets: names to report (default: every routed net). Use it to check length matching after routing,
+    or to pick a target length for a length group."""
+    b = load(board_path)
+    cu = _copper_of(b)
+    names = nets or sorted(n for n in cu if n)
+    rows = {}
+    for n in names:
+        d = cu.get(n, {"segs": [], "arc_mm": 0.0, "vias": 0})
+        L = sum(math.hypot(x2 - x1, y2 - y1) for _, x1, y1, x2, y2, _ in d["segs"]) + d["arc_mm"]
+        rows[n] = {"length_mm": round(L, 3), "vias": d["vias"], "segments": len(d["segs"])}
+    out = {"nets": rows}
+    if pairs:
+        seen, prs = set(), []
+        for n in names:
+            m = dp_complement(n)
+            if not m or n in seen or m not in cu or (m not in rows and nets):
+                continue
+            p, q = (n, m) if n.endswith(("+", "P")) or n.rstrip("0123456789_").endswith(("+", "P")) else (m, n)
+            seen |= {p, q}
+            lp = rows.get(p, {}).get("length_mm") or round(sum(math.hypot(s[3] - s[1], s[4] - s[2]) for s in cu[p]["segs"]), 3)
+            lq = rows.get(q, {}).get("length_mm") or round(sum(math.hypot(s[3] - s[1], s[4] - s[2]) for s in cu[q]["segs"]), 3)
+            sp, sq = cu[p]["segs"], cu[q]["segs"]
+            w = (sp[0][5] if sp else 0.2)
+            # gap actually used: edge to edge of the nearest parallel run, measured by copper's coupling check
+            stats = None
+            for gap in sorted({round(g / 100, 2) for g in range(8, 101)}):
+                st = coupled_stats([s for s in sp], [s for s in sq], w, gap)
+                if st["coupled_mm"][0] > 0.5 and (stats is None or st["coupled_mm"][0] > stats["coupled_mm"][0]):
+                    stats = {**st, "gap_mm": gap}
+            prs.append({"p": p, "n": q, "skew_mm": round(abs(lp - lq), 3),
+                        "coupled_mm": stats["coupled_mm"] if stats else [0, 0],
+                        "gap_mm": stats["gap_mm"] if stats else None,
+                        "coupled_pct": stats.get("coupled_pct") if stats else 0})
+        out["pairs"] = prs
+    return out
+
+
+def _cond(nets: list[str]) -> str:
+    for n in nets:
+        if "'" in n or '"' in n:
+            raise ValueError(f"Net name {n!r} can't contain quotes in a rule")
+    return " || ".join(f"A.NetName == '{n}'" for n in nets)
+
+
+@mcp.tool()
+def add_length_rule(board_path: str, name: str, nets: list[str], min_mm: float | None = None,
+                    max_mm: float | None = None, max_skew_mm: float | None = None,
+                    diff_pair_gap_mm: float | None = None, max_uncoupled_mm: float | None = None) -> dict:
+    """Add a KiCad custom rule for a set of nets: total length window (min/max), skew between them,
+    and for pairs the gap and allowed uncoupled length. DRC reports violations, and route_board reads
+    the same rules to couple pairs and tune lengths with serpentines (no plan needed)."""
+    if not name or not name.replace("_", "").replace("-", "").isalnum():
+        raise ValueError("name: letters, digits, - and _ only")
+    if not nets:
+        raise ValueError("nets is empty")
+    cons = []
+    if min_mm is not None or max_mm is not None:
+        rng = (f"(min {min_mm}mm)" if min_mm is not None else "") + (f" (max {max_mm}mm)" if max_mm is not None else "")
+        cons.append(f"(constraint length {rng.strip()})")
+    if max_skew_mm is not None:
+        cons.append(f"(constraint skew (max {max_skew_mm}mm))")
+    if diff_pair_gap_mm is not None:
+        cons.append(f"(constraint diff_pair_gap (opt {diff_pair_gap_mm}mm))")
+    if max_uncoupled_mm is not None:
+        cons.append(f"(constraint diff_pair_uncoupled (max {max_uncoupled_mm}mm))")
+    if not cons:
+        raise ValueError("Give at least one of min_mm, max_mm, max_skew_mm, diff_pair_gap_mm, max_uncoupled_mm")
+    for v in (min_mm, max_mm, max_skew_mm, diff_pair_gap_mm, max_uncoupled_mm):
+        if v is not None and not (0 <= float(v) <= 1e5):
+            raise ValueError("lengths must be between 0 and 100000 mm")
+    rule = f'(rule "{name}"\n\t(condition "{_cond(nets)}")\n\t' + "\n\t".join(cons) + ")"
+    path = set_custom_rules(board_path, rule, append=True)
+    return {"rule": name, "file": path, "constraints": cons}

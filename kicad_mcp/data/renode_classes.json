@@ -1,0 +1,1628 @@
+{
+ "classes": {
+  "Analog.AD4011_ADC": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "referenceVoltage",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "Analog.AD56x1_DAC": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "referenceVoltage",
+      true
+     ],
+     [
+      "resolution",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "I2C.BMA180": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 64,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SDO"
+    }
+   ]
+  },
+  "I2C.BMC050": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "I2C.BME280": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 118,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SDO"
+    }
+   ]
+  },
+  "I2C.LC709205F": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 11,
+   "outputs": [],
+   "straps": []
+  },
+  "I2C.LM95245": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 0,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 24,
+      "VCC": 76
+     },
+     "pin": "A0"
+    }
+   ],
+   "variants": [
+    {
+     "add": 0,
+     "re": "^LM95245CIMMX?(?![X1])"
+    },
+    {
+     "add": 1,
+     "re": "^LM95245CIMMX?1"
+    }
+   ]
+  },
+  "I2C.MB85RC1MTHi": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "mb85rc1mt",
+      true
+     ]
+    ]
+   ],
+   "i2c_base": 81,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 4
+     },
+     "pin": "A2"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 2
+     },
+     "pin": "A1"
+    }
+   ]
+  },
+  "I2C.MB85RC1MTI2CRelay": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "mb85rc1mt",
+      true
+     ],
+     [
+      "addr16",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "I2C.MB85RC1MTLo": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "mb85rc1mt",
+      true
+     ]
+    ]
+   ],
+   "i2c_base": 80,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 4
+     },
+     "pin": "A2"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 2
+     },
+     "pin": "A1"
+    }
+   ]
+  },
+  "I2C.PCA9548": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 112,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "A0"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 2
+     },
+     "pin": "A1"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 4
+     },
+     "pin": "A2"
+    }
+   ]
+  },
+  "I2C.SHT21": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 64,
+   "outputs": [],
+   "straps": []
+  },
+  "I2C.SHT45": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 68,
+   "outputs": [],
+   "straps": [],
+   "variants": [
+    {
+     "add": 0,
+     "re": "^SHT45A"
+    },
+    {
+     "add": 1,
+     "re": "^SHT45B"
+    },
+    {
+     "add": 2,
+     "re": "^SHT45C"
+    }
+   ]
+  },
+  "I2C.TAS2572": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "I2C.TCA6416": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 32,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "ADDR"
+    }
+   ]
+  },
+  "Input.AR1021": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "Input.FT5336": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "isRotated",
+      false
+     ],
+     [
+      "isInvertedX",
+      false
+     ],
+     [
+      "isInvertedY",
+      false
+     ]
+    ]
+   ],
+   "i2c_base": 56,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": []
+  },
+  "Input.FT5x06": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "maxPoints",
+      false
+     ]
+    ]
+   ],
+   "i2c_base": 56,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": []
+  },
+  "Input.FusionF0710A": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "MTD.DummySPIFlash": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Memory.GenericI2cEeprom": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "memory",
+      true
+     ],
+     [
+      "addressBitSize",
+      false
+     ],
+     [
+      "writable",
+      false
+     ],
+     [
+      "pageSize",
+      false
+     ]
+    ],
+    [
+     [
+      "size",
+      true
+     ],
+     [
+      "addressBitSize",
+      false
+     ],
+     [
+      "writable",
+      false
+     ],
+     [
+      "pageSize",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "Network.ENC28J60": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "Network.KS8851": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "SD.SDCard": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "capacity",
+      true
+     ],
+     [
+      "spiMode",
+      false
+     ],
+     [
+      "blockSize",
+      false
+     ],
+     [
+      "emmc",
+      false
+     ]
+    ],
+    [
+     [
+      "imageFile",
+      true
+     ],
+     [
+      "capacity",
+      true
+     ],
+     [
+      "persistent",
+      false
+     ],
+     [
+      "spiMode",
+      false
+     ],
+     [
+      "blockSize",
+      false
+     ],
+     [
+      "compression",
+      false
+     ],
+     [
+      "emmc",
+      false
+     ],
+     [
+      "bootPartition0Image",
+      false
+     ],
+     [
+      "bootPartition1Image",
+      false
+     ],
+     [
+      "bootImageSize",
+      false
+     ]
+    ],
+    [
+     [
+      "dataBackend",
+      true
+     ],
+     [
+      "capacity",
+      true
+     ],
+     [
+      "spiMode",
+      false
+     ],
+     [
+      "blockSize",
+      false
+     ],
+     [
+      "emmc",
+      false
+     ],
+     [
+      "persistent",
+      false
+     ],
+     [
+      "bootPartition0Image",
+      false
+     ],
+     [
+      "bootPartition1Image",
+      false
+     ],
+     [
+      "bootImageSize",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.Cypress_S25H": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ],
+     [
+      "memoryFamily",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.ExternalControlSPIPeripheral": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "SPI.GenericSpiFlash": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ],
+     [
+      "manufacturerId",
+      true
+     ],
+     [
+      "memoryType",
+      true
+     ],
+     [
+      "capacityCode",
+      false
+     ],
+     [
+      "writeStatusCanSetWriteEnable",
+      false
+     ],
+     [
+      "extendedDeviceId",
+      false
+     ],
+     [
+      "deviceConfiguration",
+      false
+     ],
+     [
+      "remainingIdBytes",
+      false
+     ],
+     [
+      "sectorSizeKB",
+      false
+     ],
+     [
+      "useStatusRegisterStubs",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.GigaDevice_GD25LQ": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.ISSI_IS25WP": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ],
+     [
+      "blockSize",
+      false
+     ]
+    ]
+   ],
+   "enums": {
+    "BlockSize": [
+     "_64KB",
+     "_256KB"
+    ]
+   },
+   "outputs": []
+  },
+  "SPI.MAX3421E": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "SPI.MXIC_MX66UM1G45G": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.Macronix_MX25R": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.Micron_MT25Q": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ],
+     [
+      "extendedDeviceId",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.NANDFlash": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "dataMemory",
+      true
+     ],
+     [
+      "spareMemory",
+      true
+     ],
+     [
+      "pageSize",
+      false
+     ],
+     [
+      "spareSize",
+      false
+     ],
+     [
+      "pagesPerBlock",
+      false
+     ],
+     [
+      "blocksPerLun",
+      false
+     ],
+     [
+      "lunsPerChip",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.NPCX_Flash": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "memory",
+      true
+     ]
+    ]
+   ],
+   "outputs": [
+    "WriteProtect"
+   ]
+  },
+  "SPI.Puya_P25Q": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "underlyingMemory",
+      true
+     ]
+    ]
+   ],
+   "outputs": [
+    "WriteProtect"
+   ]
+  },
+  "SPI.SPILoopback": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "SPI.SPIMultiplexer": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "suppressExplicitFinishTransmission",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "SPI.STP08ShiftRegister": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.ADXL345": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 0,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 83,
+      "VCC": 29
+     },
+     "aliases": [
+      "SDO",
+      "ADDR"
+     ],
+     "pin": "ALTADDRESS"
+    }
+   ]
+  },
+  "Sensors.ADXL372": {
+   "bus": [
+    "i2c",
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 29,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 54
+     },
+     "aliases": [
+      "SDO"
+     ],
+     "pin": "MISO"
+    }
+   ]
+  },
+  "Sensors.AK09916": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 12,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.AK09918": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 12,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.AS6221": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 72,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "SCL": 3,
+      "SDA": 2,
+      "VCC": 1
+     },
+     "pin": "ADD0"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "SCL": -4,
+      "VCC": 0
+     },
+     "pin": "ADD1"
+    }
+   ]
+  },
+  "Sensors.ArduCAMMini2MPPlus": {
+   "bus": [
+    "i2c",
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 48,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.BMP180": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 119,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.GenericSPISensor": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.HS3001": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "sensorIdHigh",
+      false
+     ],
+     [
+      "sensorIdLow",
+      false
+     ]
+    ]
+   ],
+   "i2c_base": 68,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.HiMaxHM01B0": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 36,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.ICM20948": {
+   "bus": [
+    "i2c",
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 104,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "AD0"
+    }
+   ]
+  },
+  "Sensors.ICP_101xx": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 99,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.IIS2MDC": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 30,
+   "outputs": [
+    "InterruptAndDataReady"
+   ],
+   "straps": []
+  },
+  "Sensors.INA228": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 64,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "SCL": 3,
+      "SDA": 2,
+      "VCC": 1
+     },
+     "pin": "A0"
+    },
+    {
+     "add": {
+      "GND": 0,
+      "SCL": 12,
+      "SDA": 8,
+      "VCC": 4
+     },
+     "pin": "A1"
+    }
+   ]
+  },
+  "Sensors.LIS2DS12": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 30,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": -1
+     },
+     "pin": "SA0"
+    }
+   ]
+  },
+  "Sensors.LIS2DW12": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 24,
+   "outputs": [
+    "Interrupt2",
+    "Interrupt1"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SA0"
+    }
+   ]
+  },
+  "Sensors.LPS25HB": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 92,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SA0"
+    }
+   ]
+  },
+  "Sensors.LSM303DLHC_Accelerometer": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 25,
+   "outputs": [
+    "IRQ0",
+    "IRQ1"
+   ],
+   "straps": []
+  },
+  "Sensors.LSM303DLHC_Gyroscope": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 30,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.LSM6DSO_IMU": {
+   "bus": [
+    "i2c",
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 106,
+   "outputs": [
+    "Interrupt1"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SA0"
+    }
+   ]
+  },
+  "Sensors.LSM9DS1_IMU": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 106,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 1
+     },
+     "pin": "SDOAG"
+    }
+   ]
+  },
+  "Sensors.LSM9DS1_Magnetic": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 28,
+   "outputs": [],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 2
+     },
+     "pin": "SDOM"
+    }
+   ]
+  },
+  "Sensors.MAX30208": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "GPIO0",
+    "GPIO1"
+   ]
+  },
+  "Sensors.MAX6682MUA": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.MAX77818": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.MAX86171": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "Interrupt1",
+    "Interrupt2"
+   ]
+  },
+  "Sensors.MC3635": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 76,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "VCC": 32
+     },
+     "aliases": [
+      "DOUTA1",
+      "SDO"
+     ],
+     "pin": "DOUT"
+    }
+   ]
+  },
+  "Sensors.OB1203": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 83,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.OV2640": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "parent",
+      true
+     ]
+    ]
+   ],
+   "i2c_base": 48,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.PAC1934": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.SI70xx": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "model",
+      true
+     ]
+    ]
+   ],
+   "enums": {
+    "Model": [
+     "SI7021",
+     "SI7006"
+    ]
+   },
+   "i2c_base": 64,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.SI7210": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "offset",
+      false
+     ],
+     [
+      "gain",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "Sensors.TI_LM74": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Sensors.TMP103": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 112,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [],
+   "variants": [
+    {
+     "add": 0,
+     "re": "^TMP103A"
+    },
+    {
+     "add": 1,
+     "re": "^TMP103B"
+    },
+    {
+     "add": 2,
+     "re": "^TMP103C"
+    },
+    {
+     "add": 3,
+     "re": "^TMP103D"
+    },
+    {
+     "add": 4,
+     "re": "^TMP103E"
+    },
+    {
+     "add": 5,
+     "re": "^TMP103F"
+    },
+    {
+     "add": 6,
+     "re": "^TMP103G"
+    },
+    {
+     "add": 7,
+     "re": "^TMP103H"
+    }
+   ]
+  },
+  "Sensors.TMP108": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 72,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [
+    {
+     "add": {
+      "GND": 0,
+      "SCL": 3,
+      "SDA": 2,
+      "VCC": 1
+     },
+     "aliases": [
+      "ADD0"
+     ],
+     "pin": "A0"
+    }
+   ]
+  },
+  "Sensors.VEML7700": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 16,
+   "outputs": [],
+   "straps": []
+  },
+  "Sensors.ZMOD4xxx": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    [
+     [
+      "model",
+      true
+     ]
+    ]
+   ],
+   "enums": {
+    "Model": [
+     "ZMOD4510",
+     "ZMOD4410"
+    ]
+   },
+   "i2c_base": 0,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": [],
+   "variants": [
+    {
+     "add": 50,
+     "re": "^ZMOD4410"
+    }
+   ]
+  },
+  "Timers.ABRTCMC": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 104,
+   "outputs": [],
+   "straps": []
+  },
+  "Timers.RV8803_RTC": {
+   "bus": [
+    "i2c"
+   ],
+   "ctors": [
+    []
+   ],
+   "i2c_base": 50,
+   "outputs": [
+    "IRQ"
+   ],
+   "straps": []
+  },
+  "Video.ST7789": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    [
+     [
+      "height",
+      false
+     ]
+    ]
+   ],
+   "outputs": []
+  },
+  "Wireless.AT86RF233": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": [
+    "IRQ"
+   ]
+  },
+  "Wireless.CC1200": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  },
+  "Wireless.CC2520": {
+   "bus": [
+    "spi"
+   ],
+   "ctors": [
+    []
+   ],
+   "outputs": []
+  }
+ },
+ "cpus": {
+  "nrf52840": {
+   "spi2": "spi",
+   "twi0": "i2c",
+   "twi1": "i2c"
+  },
+  "stm32f0": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "spi1": "spi",
+   "spi2": "spi"
+  },
+  "stm32f042": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "spi1": "spi",
+   "spi2": "spi"
+  },
+  "stm32f072": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "spi1": "spi",
+   "spi2": "spi"
+  },
+  "stm32f103": {
+   "i2c1": "i2c",
+   "i2c2": "i2c"
+  },
+  "stm32f4": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "spi1": "spi",
+   "spi2": "spi",
+   "spi3": "spi"
+  },
+  "stm32f412": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "i2cfmp1": "i2c",
+   "spi1": "spi",
+   "spi2": "spi",
+   "spi3": "spi",
+   "spi5i2s5": "spi"
+  },
+  "stm32f429": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "spi1": "spi",
+   "spi2": "spi",
+   "spi3": "spi"
+  },
+  "stm32f746": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "i2c4": "i2c",
+   "spi1": "spi",
+   "spi2": "spi",
+   "spi3": "spi"
+  },
+  "stm32f777": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "i2c4": "i2c",
+   "spi1": "spi",
+   "spi2": "spi",
+   "spi3": "spi",
+   "spi4": "spi",
+   "spi5": "spi",
+   "spi6": "spi"
+  },
+  "stm32h753": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "i2c4": "i2c",
+   "spi4": "spi"
+  },
+  "stm32l072": {
+   "i2c1": "i2c",
+   "i2c2": "i2c",
+   "i2c3": "i2c",
+   "spi1": "spi",
+   "spi2": "spi"
+  }
+ },
+ "source": "Renode 1.17.1: peripheral classes a .repl attaches to an I2C/SPI controller (bus), their GPIO outputs, constructor params [name, required], enums those params take; i2c_base: 7-bit address with every strap pin at GND (datasheet), straps: pin (normalised name, aliases: other names) -> amount added per level GND/VCC/SDA/SCL (a table that is no per-pin sum: base 0 + full address per level); variants: [{re on the normalised part number, add}] where the part number sets the address; cpus: each CPU file's I2C/SPI controller names"
+}

@@ -1,0 +1,525 @@
+"""External parts of a board that Renode can simulate, attached to the MCU's buses as .repl entries.
+
+renode_parts(schematic, mcu) looks at every part but the MCU and:
+1. matches its names (value, library symbol, MPN-like fields) to a Renode peripheral class by
+   part number: a class's token is the part number in its name (Sensors.TI_LM74 -> LM74,
+   SPI.Micron_MT25Q -> MT25Q, Sensors.SI70xx -> SI70xx, lower-case x any character); a part
+   matches when its name starts with the token and goes on with nothing, a separator, or an
+   ordering code (>= MIN_ORDER_SUFFIX characters from a letter: LIS2DW12TR, TMP108AIYFFR). A digit
+   after the token is another part (LM74 vs LM741), and so is one variant letter (LM75 vs LM75B):
+   no match rather than a wrong one. Names that match different classes are refused;
+2. finds the bus from the netlist: the part's pins reach MCU pins (directly or through a series
+   resistor) whose functions -- the symbol's alternate pin functions, the pin name, or the
+   firmware's pin map -- give both lines of one controller (I2Cn SCL+SDA, SPIn SCK+MOSI/MISO).
+   A part on a bus its Renode class does not speak, or on a controller the CPU's Renode model
+   lacks, is refused;
+3. I2C: address = the part's I2C_ADDR field, else the class's datasheet base address plus what
+   its strap pins add for the level they are tied to (GND / VCC / SDA / SCL, directly or by a
+   resistor to a rail); a strap pin left on a signal net, or two parts on one address, is refused.
+   A strap pin is found by its datasheet name or an alias (TMP108 A0 / ADD0); where the part number
+   sets the address (TMP103A..H, SHT45-A/B/C, LM95245CIMM-1) the class's variants add the offset
+   and a part number naming no known variant is refused. A level table that is not one sum per pin
+   (ADXL345 ALT ADDRESS: 0x53 / 0x1D) is written as base 0 plus each level's full address.
+   SPI: every device sits behind a SPI.SPIMultiplexer on its controller, selected by the MCU GPIO
+   its chip-select pin is wired to (active low); a lone device with CS tied to ground is attached
+   to the controller directly;
+4. wires the class's interrupt outputs (IRQ, Interrupt1, ...) to the MCU GPIO the matching pin
+   reaches (same name, or the part's one interrupt pin for the class's one interrupt output).
+Constructor params a class requires are filled when the board says how: underlyingMemory from a
+Size field or the density in the part number (MX25R3235F -> 32 Mbit), an enum (SI70xx model) from
+the member the part name starts with; otherwise the part is refused, naming the param.
+
+Data: data/renode_classes.json (Renode 1.17.1's I2C/SPI slave classes, outputs, constructors,
+enums; datasheet I2C base addresses and straps; each CPU file's I2C/SPI controller names).
+"""
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+
+DATA = Path(__file__).parent / "data" / "renode_classes.json"
+MIN_TOKEN_LEN = 4                 # a class token shorter than this is too generic to match on
+MIN_ORDER_SUFFIX = 2              # chars after a part number read as an ordering code, not a variant letter
+MAX_I2C_ADDR = 0x7F               # 7-bit addressing
+BITS_PER_BYTE = 8
+UNIT_SCALE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
+MPN_KEYS = ("MPN", "PARTNUMBER", "MFRPN", "MFGPN")          # normalised field-name fragments
+ADDR_KEYS = ("I2CADDR", "I2CADDRESS", "ADDR", "ADDRESS")     # normalised field names
+SIZE_KEYS = ("SIZE", "CAPACITY", "DENSITY", "MEMORYSIZE")
+CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN")
+INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
+INT_OUT_WORDS = ("IRQ", "INT", "ALERT", "READY")
+NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
+I2C_LINES, SPI_LINES = ("SCL", "SDA"), ("SCK", "MOSI", "MISO")
+MEM_PARAM = "underlyingMemory"
+MUX_CLASS = "SPI.SPIMultiplexer"
+VARIANTS = "variants"             # class key: [{re, add}], the part number (normalised) picks the address offset
+PIN_ALIASES = "aliases"           # strap key: other names the datasheet / symbols give the strap pin
+
+
+# ----------------------------------------------------------------------------- catalogue
+@lru_cache(maxsize=1)
+def catalogue() -> dict:
+    return json.loads(DATA.read_text(encoding="utf-8"))
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(s).replace("~{", "").replace("}", "").upper())
+
+
+def class_token(cls: str) -> str | None:
+    """The part number in a class name, x kept lower-case as a wildcard: TI_LM74 -> LM74."""
+    segs = [s for s in cls.rpartition(".")[2].split("_") if s]
+    idx = [i for i, s in enumerate(segs) if re.search(r"\d", s)]
+    if not idx:
+        return None
+    i = idx[0]
+    start = i - 1 if segs[i][0].isdigit() and i > 0 else i
+    end = i
+    while end + 1 < len(segs) and re.search(r"\d", segs[end + 1]):
+        end += 1
+    tok = "".join(segs[start:end + 1])
+    tok = "".join(c if c == "x" else c.upper() for c in tok if c.isalnum())
+    return tok if len(tok) >= MIN_TOKEN_LEN and tok[0].isalpha() else None
+
+
+@lru_cache(maxsize=1)
+def _tokens() -> dict:
+    out: dict = {}
+    for cls in catalogue()["classes"]:
+        t = class_token(cls)
+        if t:
+            out.setdefault(t, []).append(cls)
+    return out
+
+
+def _split(name: str):
+    """A name upper-cased without separators, and where separators stood."""
+    s, seps = "", set()
+    for ch in str(name).replace("~{", "").replace("}", "").upper():
+        if ch.isalnum():
+            s += ch
+        else:
+            seps.add(len(s))
+    return s, seps
+
+
+def match_name(name: str) -> str | None:
+    """The longest class token this part name is (see the module doc), or None."""
+    s, seps = _split(name)
+    best = None
+    for tok in _tokens():
+        pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
+        m = re.match(pat, s)
+        if not m:
+            continue
+        rest = s[m.end():]
+        ok = (not rest or m.end() in seps
+              or (len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha()))
+        if ok and (best is None or len(tok) > len(best)):
+            best = tok
+    return best
+
+
+def part_names(info: dict) -> list[str]:
+    names = [str(info.get("value", "")), str(info.get("lib", "")).split(":")[-1]]
+    for k, v in (info.get("fields") or {}).items():
+        if any(x in _norm(k) for x in MPN_KEYS) and str(v).strip():
+            names.append(str(v))
+    return [n for n in names if n.strip()]
+
+
+def match_part(info: dict):
+    """(token, [classes], None) or (None, None, why-not) for a part's names."""
+    hits = {}
+    for n in part_names(info):
+        t = match_name(n)
+        if t:
+            hits.setdefault(t, []).append(n)
+    if not hits:
+        return None, None, None
+    if len(hits) > 1:
+        return None, None, "names match different Renode classes: " + "; ".join(
+            f"{'/'.join(v)} -> {', '.join(_tokens()[t])}" for t, v in sorted(hits.items()))
+    t = next(iter(hits))
+    return t, sorted(_tokens()[t]), None
+
+
+# ----------------------------------------------------------------------------- the MCU's pin functions
+def _alternates(schematic: str, lib_id: str) -> dict:
+    """pin number -> alternate function names of lib_id's embedded symbol in the project."""
+    from . import sexpr as S
+    from .hierarchy import project_root
+    out: dict = {}
+    for f in sorted(Path(project_root(schematic)).parent.glob("*.kicad_sch")):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        i = text.find(f'(symbol "{lib_id}"')
+        if i < 0:
+            continue
+        node = S.parse(text[i:S.block_end(text, i)])
+        for pin in S.walk(node, "pin"):
+            num = S.first(pin, "number")
+            if num:
+                out.setdefault(str(num[1]), set()).update(str(a[1]) for a in S.find(pin, "alternate"))
+        if out:
+            return out
+    return out
+
+
+def _mcu_roles(schematic: str, S, fw: dict | None) -> dict:
+    """MCU pin number -> {(instance, line)} it can take; the firmware's choice alone where it has one."""
+    from .firmware import _role, pin_name
+    info = S.parts[S.mcu]
+    alts = _alternates(schematic, str(info.get("lib", "")))
+    roles: dict = {}
+    for num, d in info.get("pins", {}).items():
+        fns = set(alts.get(num, ())) | set(re.split(r"[/\s]+", str(d.get("name", ""))))
+        rs = {r for r in (_role(f) for f in fns if f) if r}
+        if rs:
+            roles[num] = rs
+    for pin, d in (fw or {}).get("pins", {}).items():
+        p = pin_name(pin)
+        if p in S.gpio:
+            num = S.gpio[p][0]
+            if d.get("role"):
+                roles[num] = {tuple(d["role"])}
+            else:
+                roles.pop(num, None)
+    return roles
+
+
+def _kind(inst: str) -> str:
+    from .firmware import _bus_class
+    return {"I2C": "i2c", "SPI": "spi"}.get(_bus_class(inst), "")
+
+
+def _controller(inst: str, cpu: str | None):
+    """Renode's name for an MCU bus instance (I2C1 -> i2c1, TWIM0 -> twi0 on nRF), or (None, why)."""
+    kind, num = _kind(inst), re.search(r"\d*$", inst).group()     # I2C1 -> 1, not 21
+    ctrls = catalogue()["cpus"].get(cpu) if cpu else None
+    if ctrls is None:
+        return f"{kind}{num}", None
+    hit = [n for n, k in ctrls.items() if k == kind and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)]
+    if len(hit) == 1:
+        return hit[0], None
+    return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if k == kind)) or 'none'})"
+
+
+# ----------------------------------------------------------------------------- the part on the board
+def _pin_tokens(name: str) -> list[str]:
+    raw = str(name).replace("~{", "").replace("}", "")
+    toks = [_norm(t) for t in re.split(r"[/\s,]+", raw) if _norm(t)]
+    return toks + [_norm(raw)] if _norm(raw) not in toks else toks
+
+
+def _mcu_pins_on(S, net: str):
+    """MCU pin numbers on net, or across a series resistor from it."""
+    return [p for n, _ in S.through_r(net) for r, p in S.nets.get(n, []) if r == S.mcu]
+
+
+def _bus_of(S, ref: str, roles: dict):
+    """(instance, {line: [part pin numbers]}) of the one complete MCU bus the part is on, or
+    (None, why) -- why None when the part is on no MCU bus line at all."""
+    seen: dict = {}
+    for num, d in S.parts[ref].get("pins", {}).items():
+        net = d.get("net", "")
+        if not net or S.supply(net):
+            continue
+        for mp in _mcu_pins_on(S, net):
+            for inst, line in roles.get(mp, ()):
+                seen.setdefault(inst, {}).setdefault(line, []).append(num)
+    if not seen:
+        return None, None
+    full = [i for i, ls in seen.items()
+            if (_kind(i) == "i2c" and all(x in ls for x in I2C_LINES))
+            or (_kind(i) == "spi" and "SCK" in ls and ("MOSI" in ls or "MISO" in ls))]
+    if len(full) == 1:
+        return full[0], seen[full[0]]
+    if len(full) > 1:
+        return None, f"on more than one MCU bus ({', '.join(sorted(full))}): give the firmware pin map"
+    part = ", ".join(f"{i} {'+'.join(sorted(ls))}" for i, ls in sorted(seen.items()))
+    return None, f"not on a complete MCU bus (reaches {part})"
+
+
+def _level(S, ref: str, net: str, bus_nets: dict):
+    """GND / VCC / SDA / SCL for a strap pin's net, or None for a signal."""
+    from .firmware import _ground, _head
+    for line, n in bus_nets.items():
+        if net == n:
+            return line
+    if _ground(net):
+        return "GND"
+    if S.supply(net):
+        return "VCC"
+    rails = set()
+    for r, _ in S.nets.get(net, []):
+        if r == ref:
+            continue
+        ns = S.two_pin(r)
+        if _head(r) != "R" or not ns:
+            return None
+        far = ns[1] if ns[0] == net else ns[0]
+        rails.add("GND" if _ground(far) else "VCC" if S.supply(far) else None)
+    return rails.pop() if len(rails) == 1 and None not in rails else None
+
+
+def _field(info: dict, keys) -> str | None:
+    for k, v in (info.get("fields") or {}).items():
+        if _norm(k) in keys and str(v).strip():
+            return str(v).strip()
+    return None
+
+
+def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool):
+    """(address, None) or (None, why)."""
+    info = S.parts[ref]
+    f = None if many else _field(info, ADDR_KEYS)
+    if f is not None:
+        try:
+            a = int(f, 0)
+        except ValueError:
+            return None, f"I2C address field {f!r} is not a number"
+        return (a, None) if 0 <= a <= MAX_I2C_ADDR else (None, f"I2C address field {f} is not a 7-bit address")
+    c = catalogue()["classes"][cls]
+    if "i2c_base" not in c:
+        return None, f"I2C address of {cls} unknown: add an I2C_ADDR field"
+    addr = c["i2c_base"]
+    if VARIANTS in c:
+        names = [_split(n)[0] for n in part_names(info)]
+        adds = {v["add"] for v in c[VARIANTS] for n in names if re.match(v["re"], n)}
+        if len(adds) != 1:
+            return None, (f"{cls}: the part number sets the I2C address and "
+                          f"{'names no' if not adds else 'names more than one'} known variant: add an I2C_ADDR field")
+        addr += adds.pop()
+    pins = info.get("pins", {})
+    for st in c.get("straps", []):
+        want = [st["pin"], *st.get(PIN_ALIASES, [])]
+        hit = [(num, d) for num, d in pins.items() if any(w in _pin_tokens(d.get("name", "")) for w in want)]
+        if not hit:
+            return None, f"no address pin {st['pin']} on the symbol: add an I2C_ADDR field"
+        num, d = hit[0]
+        lv = _level(S, ref, d.get("net", ""), bus_nets)
+        if lv is None or lv not in st["add"]:
+            return None, f"address pin {d.get('name')} ({ref}.{num}) on {d.get('net') or 'nothing'}: not tied to a level"
+        addr += st["add"][lv]
+    return addr, None
+
+
+def _mbit_in_name(name: str, tok: str) -> int | None:
+    """Density in Mbit the part number gives after the family token (MX25R3235F -> 32), or None."""
+    s, _ = _split(name)
+    pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
+    m = re.match(pat + r"[A-Z]?(\d+)", s)
+    if not m:
+        return None
+    digits = m.group(1)
+    for n in range(len(digits), 0, -1):
+        v = int(digits[:n])
+        if v > 0 and v & (v - 1) == 0:
+            return v
+    return None
+
+
+def _size_bytes(text: str) -> int | None:
+    m = re.fullmatch(r"\s*(0x[0-9A-Fa-f]+|\d+)\s*(?:([KMG])i?(B|b|bit)?|(B|bytes?))?\s*", text)
+    if not m:
+        return None
+    n = int(m.group(1), 0)
+    if m.group(2):
+        if not m.group(3):
+            return None                      # 16M: bits or bytes? not guessed
+        n *= UNIT_SCALE[m.group(2)]
+        return n // BITS_PER_BYTE if m.group(3) in ("b", "bit") else n
+    return n
+
+
+def _params(S, ref: str, cls: str, tok: str, name: str):
+    """(['    param: value', ...], [extra repl lines], None) or (None, None, why)."""
+    c = catalogue()["classes"][cls]
+    info = S.parts[ref]
+    why = None
+    for ctor in sorted(c["ctors"], key=lambda k: sum(r for _, r in k)):
+        lines, extra, why = [], [], None
+        for p, req in ctor:
+            if not req:
+                continue
+            if p == MEM_PARAM:
+                f = _field(info, SIZE_KEYS)
+                size = _size_bytes(f) if f else None
+                if size is None and f is None:
+                    mb = next((m for m in (_mbit_in_name(n, tok) for n in part_names(info)) if m), None)
+                    size = mb * UNIT_SCALE["M"] // BITS_PER_BYTE if mb else None
+                if not size:
+                    why = f"{cls} needs {MEM_PARAM}: memory size unknown (add a Size field, e.g. 128Mbit)"
+                    break
+                extra += [f"{name}_mem: Memory.MappedMemory", f"    size: {hex(size)}", ""]
+                lines.append(f"    {p}: {name}_mem")
+                continue
+            enum = next(((k, v) for k, v in c.get("enums", {}).items() if k.lower() == p.lower()), None)
+            member = None
+            if enum:
+                ns = [_split(n)[0] for n in part_names(info)]
+                member = next((m for m in sorted(enum[1], key=len, reverse=True)
+                               if any(n.startswith(_norm(m)) for n in ns)), None)
+            if member is None:
+                why = f"{cls} needs {p}" + (f" (one of {', '.join(enum[1])}): none is this part" if enum else "")
+                break
+            lines.append(f"    {p}: {enum[0]}.{member}")
+        if why is None:
+            return lines, extra, None
+    return None, None, why or f"{cls} has no constructor"
+
+
+def _irqs(S, ref: str, cls: str):
+    """[(output, mcu pin name)] for the class's interrupt outputs wired to MCU GPIOs."""
+    from .firmware import _renode_port, pin_name
+    outs = catalogue()["classes"][cls]["outputs"]
+    pins = S.parts[ref].get("pins", {})
+    by_tok = {}
+    for num, d in pins.items():
+        for t in _pin_tokens(d.get("name", "")):
+            by_tok.setdefault(t, []).append(num)
+    int_pins = sorted({n for t, ns in by_tok.items() if t.startswith(INT_PIN_PREFIXES) for n in ns})
+    int_outs = [o for o in outs if any(w in _norm(o).replace("INTERRUPT", "INT") for w in INT_OUT_WORDS)]
+    got = []
+    for o in outs:
+        key = _norm(o).replace("INTERRUPT", "INT")
+        num = by_tok.get(key, [None])[0] if len(by_tok.get(key, [])) == 1 else None
+        if num is None and o in int_outs and len(int_outs) == 1 and len(int_pins) == 1:
+            num = int_pins[0]
+        if num is None:
+            continue
+        net = pins[num].get("net", "")
+        for mp in _mcu_pins_on(S, net) if net and not S.supply(net) else []:
+            pn = pin_name(S.pin(S.mcu, mp).get("name"))
+            if pn and _renode_port(pn):
+                got.append((o, pn))
+                break
+    return got
+
+
+# ----------------------------------------------------------------------------- the whole board
+def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = None,
+                 cpu: str | None = None) -> dict:
+    """Renode .repl entries for the board's external parts Renode has models of.
+    mcu: the MCU's ref (found by itself if None); firmware: its pin file (as check_firmware_pins),
+    which settles the bus a pin is used as; cpu: the Renode CPU file stem (from the MCU's part name
+    if None), for the controller names. Returns {attached: [{ref, cls, bus, addr, line, ...}],
+    not_modelled: [{ref, why}], lines: the repl text lines (devices, memories, SPI multiplexers),
+    gpio: {port: [[pin, target]]} to merge into the GPIO port entries (SPI chip selects)}."""
+    from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, read_firmware, renode_cpu
+    S = _Sch(schematic, mcu)
+    fw = read_firmware(firmware) if firmware else None
+    if cpu is None:
+        cpu = next((renode_cpu(n) for n in S.part_names if renode_cpu(n)), None)
+    roles = _mcu_roles(schematic, S, fw)
+    attached, not_modelled, extra = [], [], []
+    taken: dict = {}                       # (bus, addr) -> ref
+    spi: dict = {}                         # controller -> [device dicts]
+    for ref in sorted(S.parts):
+        info = S.parts[ref]
+        if ref == S.mcu or ref.startswith("#") or _head(ref) in NOT_ICS or _head(ref) in CONNECTOR_PREFIXES:
+            continue
+        tok, classes, why = match_part(info)
+        inst, lines_of = _bus_of(S, ref, roles)
+        if why:
+            not_modelled.append({"ref": ref, "why": why})
+            continue
+        if tok is None:
+            if inst:
+                not_modelled.append({"ref": ref, "why": f"no Renode model for {info.get('value') or ref} on {inst}"})
+            continue
+        if inst is None:
+            not_modelled.append({"ref": ref, "why": f"matches {', '.join(classes)} but " +
+                                 (lines_of or "is on no MCU I2C/SPI bus")})
+            continue
+        kind = _kind(inst)
+        ok = [c for c in classes if kind in catalogue()["classes"][c]["bus"]]
+        if not ok:
+            not_modelled.append({"ref": ref, "why": f"on {inst} ({kind.upper()}); Renode's {', '.join(classes)} "
+                                 f"speaks {'/'.join(sorted({b.upper() for c in classes for b in catalogue()['classes'][c]['bus']}))} only"})
+            continue
+        ctrl, why = _controller(inst, cpu)
+        if why:
+            not_modelled.append({"ref": ref, "why": why})
+            continue
+        if kind == "spi" and len(ok) > 1:
+            not_modelled.append({"ref": ref, "why": f"one SPI part, several Renode classes ({', '.join(ok)}): chip selects not mapped"})
+            continue
+        bus_nets = {ln: info["pins"][ns[0]].get("net", "") for ln, ns in lines_of.items()}
+        part_out = []
+        for cls in ok:
+            name = _ident(ref) + ("" if len(ok) == 1 else "_" + cls.rpartition(".")[2].split("_")[-1].lower())
+            params, mem, why = _params(S, ref, cls, tok, name)
+            if why:
+                break
+            d = {"ref": ref, "cls": cls, "bus": ctrl, "addr": None, "name": name}
+            if kind == "i2c":
+                addr, why = _i2c_addr(S, ref, cls, bus_nets, len(ok) > 1)
+                if why:
+                    break
+                if (ctrl, addr) in taken:
+                    why = f"{ctrl} address {hex(addr)} already taken by {taken[(ctrl, addr)]}"
+                    break
+                d["addr"] = addr
+            irq = _irqs(S, ref, cls)
+            body = params + [f"    {o} -> {_renode_port(p)[0]}@{_renode_port(p)[1]}" for o, p in irq]
+            d.update(irq={o: p for o, p in irq}, body=body, mem=mem)
+            part_out.append(d)
+        if why:
+            not_modelled.append({"ref": ref, "why": why})
+            continue
+        for d in part_out:
+            if kind == "i2c":
+                taken[(ctrl, d["addr"])] = ref
+                attached.append(d)
+            else:
+                cs = [n for n, p in info["pins"].items() if any(t in CS_NAMES for t in _pin_tokens(p.get("name", "")))]
+                d["cs"] = None
+                if len(cs) == 1:
+                    net = info["pins"][cs[0]].get("net", "")
+                    from .firmware import _ground, pin_name
+                    if _ground(net):
+                        d["cs"] = "GND"
+                    else:
+                        mp = [pin_name(S.pin(S.mcu, p).get("name")) for p in _mcu_pins_on(S, net)] if net else []
+                        mp = [p for p in mp if p and _renode_port(p)]
+                        d["cs"] = mp[0] if mp else None
+                if d["cs"] is None:
+                    not_modelled.append({"ref": ref, "why": f"SPI chip select of {ref} not wired to an MCU GPIO or GND"})
+                    continue
+                spi.setdefault(ctrl, []).append(d)
+    gpio: dict = {}
+    for ctrl, devs in sorted(spi.items()):
+        if len(devs) == 1 and devs[0]["cs"] == "GND":
+            attached.append(devs[0])
+            continue
+        tied = [d for d in devs if d["cs"] == "GND"]
+        for d in tied:
+            not_modelled.append({"ref": d["ref"], "why": f"CS tied to GND but {ctrl} has other devices"})
+        devs = [d for d in devs if d["cs"] != "GND"]
+        if not devs:
+            continue
+        mux = f"{ctrl}_cs"
+        extra += [f"{mux}: {MUX_CLASS} @ {ctrl}", "    init:"]
+        extra += [f"        SetActiveLow {i}" for i in range(len(devs))] + [""]
+        for i, d in enumerate(devs):
+            d.update(bus=mux, addr=i)
+            port, n = _renode_port(d["cs"])
+            gpio.setdefault(port, []).append([n, f"{mux}@{i}"])
+            attached.append(d)
+    lines = []
+    for d in attached:
+        at = f"{d['bus']}" + ("" if d["addr"] is None else f" {hex(d['addr'])}" if d["cls"] != MUX_CLASS and _kind_of(d) == "i2c" else f" {d['addr']}")
+        d["line"] = "\n".join([f"{d['name']}: {d['cls']} @ {at}"] + d["body"])
+        lines += d["line"].split("\n") + [""] + d["mem"]
+    lines += extra
+    out = [{k: v for k, v in d.items() if k not in ("body", "mem", "name") and v not in (None, {})} | {"addr": d["addr"]}
+           for d in attached]
+    return {"attached": out, "not_modelled": not_modelled, "lines": lines, "gpio": gpio}
+
+
+def _kind_of(d: dict) -> str:
+    return "spi" if "cs" in d else "i2c"

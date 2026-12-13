@@ -1,0 +1,672 @@
+"""Firmware against the board: do the pins the firmware sets up match the schematic, and a Renode
+simulation of this board built from the schematic.
+
+Firmware pin choices come in many formats; each reader turns one into the same pin map, so the
+checks and the export work for any chip:
+  {"mcu": "STM32F401CCUx" | None, "pins": {"PA5": {"function": "GPIO_Output", "label": "LED_A",
+   "pull": "up"|"down"|None, "dir": "out"|"in"|"analog"|"periph", "role": ("I2C1", "SCL")|None}}}
+Readers: STM32CubeMX .ioc; Zephyr devicetree (.overlay / .dts: gpios = <&gpioa 5 ...>, STM32
+pinctrl &i2c1_scl_pb6, nRF NRF_PSEL(UART_TX, 0, 6)); pins.json in the form above (function, label,
+pull per pin): the way in for any other chip or toolchain.
+
+Pin names are normalised across vendors (pin_name): PA5 / PA05 / PC13-ANTI_TAMP -> PA5,
+AIN5/P0.29 / P0_29 -> P0.29, GPIO8 / GP8 / IO8 -> GPIO8; power and special pins -> None.
+
+check_firmware_pins fails on (each finding names the pin):
+- 'mcu': the firmware is for another part (CubeMX's lower-case 'x' is any letter);
+- 'pin': a pin the chip on the board does not have;
+- 'unwired': a pin the firmware uses that goes nowhere on the board;
+- 'label': the firmware's name for a pin is a net the board wires to another pin (swapped pins);
+- 'role': a bus line meets the wrong line of the part at the far end (SCL on SDA, TX on TXD);
+- 'contention': a firmware output on a net another part drives;
+and warns on 'floating' (an input nothing drives or pulls, firmware pull included), 'unused' (a
+wired GPIO the firmware never sets up) and 'label' (a name differing from the net's).
+
+export_renode writes board.repl (the chip's Renode CPU file plus the board's LEDs and buttons on
+their pins, polarity from the schematic, and the bus parts renode_parts finds a Renode model for)
+and board.resc (load the board and the firmware ELF, open a terminal on each UART the firmware
+uses). Parts on the buses with no (usable) Renode model are listed in not_modelled with why.
+run_firmware runs an ELF on that board in Renode headless for a span of virtual time and returns
+each UART's output, the LEDs' changes (virtual time) and Renode's errors.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .app import mcp
+
+MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
+FW_SUFFIXES = (".ioc", ".json", ".overlay", ".dts")
+PULLS = ("up", "down")
+IOC_PULL = {"GPIO_PULLUP": "up", "GPIO_PULLDOWN": "down"}
+DTS_PULL = {"GPIO_PULL_UP": "up", "GPIO_PULL_DOWN": "down"}
+# STM32 pinctrl label <instance>_<signal...>_p<port><pin>: i2c1_scl_pb6, tim2_ch1_pa0, usb_otg_fs_dm_pa11
+DTS_PINCTRL_LABEL = r"(?P<inst>[a-z][a-z0-9]*)_(?P<line>[a-z0-9_]+?)_p(?P<port>[a-k])(?P<num>\d+)"
+# a node named for a peripheral instance (first name token ends in its number): i2c0_default, uart1
+DTS_INSTANCE = r"([a-z][a-z0-9]*\d)(?:_|$)"
+BUS_CLASS = {"I2C": "I2C", "TWI": "I2C", "TWIM": "I2C", "TWIS": "I2C", "USART": "UART", "UART": "UART",
+             "LPUART": "UART", "UARTE": "UART", "SPI": "SPI", "SPIM": "SPI"}
+LINE_ALIAS = {"TX": "TX", "TXD": "TX", "RX": "RX", "RXD": "RX", "SCL": "SCL", "SDA": "SDA", "MOSI": "MOSI",
+              "MISO": "MISO", "SCK": "SCK", "NSS": "CS", "CS": "CS", "CSN": "CS"}
+# a far-end pin name -> its line, and the far lines a firmware line must not meet
+FAR_LINE = {"SCL": "SCL", "SDA": "SDA", "TX": "TX", "TXD": "TX", "TXO": "TX", "RX": "RX", "RXD": "RX", "RXI": "RX",
+            "MOSI": "MOSI", "SDI": "MOSI", "DIN": "MOSI", "COPI": "MOSI", "MISO": "MISO", "SDO": "MISO",
+            "DOUT": "MISO", "CIPO": "MISO"}
+CONTRA = {("I2C", "SCL"): {"SDA"}, ("I2C", "SDA"): {"SCL"}, ("UART", "TX"): {"TX"}, ("UART", "RX"): {"RX"},
+          ("SPI", "MOSI"): {"MISO"}, ("SPI", "MISO"): {"MOSI"}}
+DRIVER_TYPES = ("output", "open_collector", "open_emitter", "power_out", "tri_state")
+CONNECTOR_PREFIXES = ("J", "P", "CN", "CON")
+SWITCH_PREFIXES = ("SW", "S", "BTN", "KEY")
+# Renode CPU files, most specific first (platforms/cpus/<file>.repl in Renode 1.17)
+RENODE_CPUS = [
+    (r"^STM32F4(?:2[79]|3[79])", "stm32f429"), (r"^STM32F412", "stm32f412"), (r"^STM32F4", "stm32f4"),
+    (r"^STM32F042", "stm32f042"), (r"^STM32F072", "stm32f072"), (r"^STM32F0", "stm32f0"),
+    (r"^STM32F10[0-3]", "stm32f103"), (r"^STM32F7[45]", "stm32f746"), (r"^STM32F7[67]", "stm32f777"),
+    (r"^STM32H753", "stm32h753"), (r"^STM32L072", "stm32l072"), (r"^NRF52840", "nrf52840"),
+]
+RENODE_FAMILIES = ("STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439), STM32F746, "
+                   "STM32F777, STM32H753, STM32L072, nRF52840")
+# running firmware (run_firmware)
+RENODE_ENV = "RENODE"                 # renode executable, or the folder holding it
+RENODE_EXES = ("renode.exe", "renode")
+RENODE_ARGS = ("--disable-gui", "--plain", "--console")
+RUN_SECONDS = 2.0                     # default virtual time to emulate
+MAX_RUN_SECONDS = 600.0
+RENODE_START_S = 60.0                 # wall-clock allowance for Renode to start and load the board
+WALL_PER_VIRTUAL = 30.0               # wall seconds allowed per virtual second (a fast core runs below real time)
+RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log
+RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort")
+MAX_ERRORS = 20
+
+
+# ----------------------------------------------------------------------------- names
+def pin_name(raw) -> str | None:
+    """A vendor's pin name in one form (PA5, P0.29, GPIO8), or None for a power / special pin."""
+    if not isinstance(raw, str):
+        return None
+    for tok in re.split(r"[/\s(),\-]+", raw.replace("~{", "").replace("}", "")):
+        t = tok.upper()
+        m = re.fullmatch(r"P([A-K])0*(\d{1,2})", t)
+        if m:
+            return f"P{m.group(1)}{int(m.group(2))}"
+        m = re.fullmatch(r"P(\d)[._](\d{1,2})", t)
+        if m:
+            return f"P{m.group(1)}.{int(m.group(2))}"
+        m = re.fullmatch(r"(?:GPIO|GP|IO)0*(\d{1,3})", t)
+        if m:
+            return f"GPIO{int(m.group(1))}"
+    return None
+
+
+def _role(function: str):
+    m = re.fullmatch(r"(I2C|TWIM|TWIS|TWI|LPUART|USART|UARTE|UART|SPIM|SPI)(\d*)_(\w+)", function.upper())
+    if not m or m.group(3) not in LINE_ALIAS:
+        return None
+    return (m.group(1) + m.group(2), LINE_ALIAS[m.group(3)])
+
+
+def _bus_class(inst: str) -> str:
+    return BUS_CLASS[re.sub(r"\d+$", "", inst)]
+
+
+def _dir(function: str, role) -> str:
+    f = function.upper()
+    if role or not f.startswith("GPIO"):
+        return "periph"
+    if "OUTPUT" in f:
+        return "out"
+    if "ANALOG" in f:
+        return "analog"
+    return "in"
+
+
+def _entry(pin, function, label=None, pull=None, where="pins"):
+    if not isinstance(function, str) or not function.strip():
+        raise ValueError(f"{where}: pin {pin} needs a function (GPIO_Output, GPIO_Input, I2C1_SCL, ...)")
+    if label is not None and not isinstance(label, str):
+        raise TypeError(f"{where}: pin {pin} label must be text")
+    if pull is not None and pull not in PULLS:
+        raise ValueError(f"{where}: pin {pin} pull must be one of {PULLS} or absent")
+    role = _role(function.strip())
+    return {"function": function.strip(), "label": label or None, "pull": pull, "role": role,
+            "dir": _dir(function.strip(), role)}
+
+
+# ----------------------------------------------------------------------------- readers
+def _read_ioc(text: str) -> dict:
+    kv = {}
+    for line in text.splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+    pins = {}
+    for k, v in kv.items():
+        if not k.endswith(".Signal"):
+            continue
+        key = k[:-len(".Signal")]
+        pin = pin_name(key)
+        if pin is None:
+            continue                  # virtual pins (VP_SYS_VS_Systick) and shared signals
+        pins[pin] = _entry(pin, v, kv.get(f"{key}.GPIO_Label"), IOC_PULL.get(kv.get(f"{key}.GPIO_PuPd", "")), "ioc")
+    return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins}
+
+
+def _dts_pin(ctrl: str, num: int) -> str | None:
+    m = re.fullmatch(r"gpio([a-k])", ctrl.lower())
+    if m:
+        return f"P{m.group(1).upper()}{num}"
+    m = re.fullmatch(r"gpio(\d)", ctrl.lower())
+    if m:
+        return f"P{m.group(1)}.{num}"
+    return None
+
+
+def _dts_instance(node_name: str, kind: str) -> str | None:
+    """The peripheral instance a pinctrl node is named after, if it is the psel's peripheral
+    (i2c0_default for TWIM -> i2c0; group1 -> None), else None."""
+    m = re.match(DTS_INSTANCE, node_name.split(":")[-1].strip().lower())
+    if not m:
+        return None
+    base, kind = re.sub(r"\d+$", "", m.group(1)).upper(), kind.upper()
+    same_bus = BUS_CLASS.get(base) is not None and BUS_CLASS.get(base) == BUS_CLASS.get(kind)
+    return m.group(1) if same_bus or kind.startswith(base) else None
+
+
+def _read_dts(text: str) -> dict:
+    pins = {}
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+    # nodes: walk braces, keeping each node's name and its compatible
+    stack = []
+    for tok in re.finditer(r"([^{};]*)\{|\}|([^{};]*);", text):
+        if tok.group(0) == "}":
+            if stack:
+                stack.pop()
+            continue
+        if tok.group(1) is not None:
+            stack.append({"name": tok.group(1).strip(), "compatible": ""})
+            continue
+        stmt = tok.group(2).strip()
+        if not stack:
+            continue
+        node = stack[-1]
+        m = re.match(r'compatible\s*=\s*"([^"]+)"', stmt)
+        if m:
+            node["compatible"] = m.group(1)
+            continue
+        m = re.match(r'label\s*=\s*"([^"]+)"', stmt)
+        if m:
+            node["label"] = m.group(1)
+            for pin in node.get("pins", []):
+                pins[pin]["label"] = m.group(1)
+            continue
+        m = re.match(r"gpios\s*=\s*<&(\w+)\s+(\d+)\s+([\w|() ]+)>", stmt)
+        if m:
+            pin = _dts_pin(m.group(1), int(m.group(2)))
+            if pin is None:
+                continue
+            parent = stack[-2] if len(stack) > 1 else {"name": "", "compatible": ""}
+            keys = "keys" in parent["compatible"] or "button" in parent["name"].lower() or "key" in parent["name"].lower()
+            pull = next((p for f, p in DTS_PULL.items() if f in m.group(3)), None)
+            label = node.get("label") or node["name"].split(":")[-1].strip()
+            pins[pin] = _entry(pin, "GPIO_Input" if keys else "GPIO_Output", label, pull, "dts")
+            node.setdefault("pins", []).append(pin)
+            continue
+        m = re.match(r"pinctrl-\d+\s*=\s*<([^>]*)>", stmt)
+        if m:
+            for ref in re.findall(r"&(\w+)", m.group(1)):
+                mm = re.fullmatch(DTS_PINCTRL_LABEL, ref.lower())
+                if mm:
+                    pin = f"P{mm.group('port').upper()}{int(mm.group('num'))}"
+                    pins[pin] = _entry(pin, f"{mm.group('inst')}_{mm.group('line')}".upper(), None, None, "dts")
+            continue
+        for mm in re.finditer(r"NRF_PSEL\(\s*(\w+)\s*,\s*(\d)\s*,\s*(\d+)\s*\)", stmt):
+            kind, _, line = mm.group(1).partition("_")
+            inst = next(filter(None, (_dts_instance(s["name"], kind) for s in reversed(stack))), None)
+            func = f"{inst.upper()}_{line}" if inst and line else mm.group(1)
+            pin = f"P{mm.group(2)}.{int(mm.group(3))}"
+            pins[pin] = _entry(pin, func, None, None, "dts")
+    return {"mcu": None, "pins": pins}
+
+
+def _read_json(text: str, name: str) -> dict:
+    try:
+        d = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{name} is not valid JSON: {e}") from None
+    if not isinstance(d, dict) or not isinstance(d.get("pins"), dict):
+        raise TypeError(f"{name}: expected {{\"mcu\": ..., \"pins\": {{pin: {{function, label, pull}}}}}}")
+    mcu = d.get("mcu")
+    if mcu is not None and not isinstance(mcu, str):
+        raise TypeError(f"{name}: mcu must be text")
+    pins = {}
+    for raw, v in d["pins"].items():
+        pin = pin_name(raw)
+        if pin is None:
+            raise ValueError(f"{name}: {raw!r} is not a GPIO pin name (PA5, P0.13, GPIO8)")
+        if not isinstance(v, dict):
+            raise TypeError(f"{name}: pin {raw} must be {{function, label, pull}}")
+        unknown = set(v) - {"function", "label", "pull"}
+        if unknown:
+            raise KeyError(f"{name}: pin {raw}: unknown keys {sorted(unknown)}")
+        pins[pin] = _entry(pin, v.get("function"), v.get("label"), v.get("pull"), name)
+    return {"mcu": mcu, "pins": pins}
+
+
+def read_firmware(path: str) -> dict:
+    """The pin map of a firmware project: a .ioc, .overlay / .dts or pins.json file, or a folder
+    holding one (searched in that order)."""
+    p = Path(path)
+    if p.is_dir():
+        found = [f for suf in FW_SUFFIXES for f in sorted(p.rglob(f"*{suf}"))
+                 if suf != ".json" or f.name == "pins.json"]
+        if not found:
+            raise FileNotFoundError(f"No firmware pin file (.ioc, pins.json, .overlay, .dts) under {p}")
+        p = found[0]
+    if not p.is_file():
+        raise FileNotFoundError(f"No firmware file at {p}")
+    if p.suffix.lower() not in FW_SUFFIXES:
+        raise ValueError(f"{p.name}: firmware pins are read from {FW_SUFFIXES}")
+    text = p.read_text(encoding="utf-8", errors="replace")
+    if p.suffix.lower() == ".ioc":
+        out = _read_ioc(text)
+    elif p.suffix.lower() == ".json":
+        out = _read_json(text, p.name)
+    else:
+        out = _read_dts(text)
+    out["source"] = str(p)
+    return out
+
+
+# ----------------------------------------------------------------------------- the board
+def _ground(net: str) -> bool:
+    from .design_check import _GROUNDS
+    n = net.lstrip("/").upper()
+    return n in _GROUNDS or n.startswith("GND")
+
+
+def _head(ref: str) -> str:
+    return "".join(ch for ch in ref if ch.isalpha()).upper()
+
+
+class _Sch:
+    def __init__(self, schematic: str, mcu: str | None):
+        from .design_check import _netlist
+        from .signals import SUPPLY_NAME
+        self.parts, knets = _netlist(schematic)
+        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        self.supply_name = SUPPLY_NAME
+        gp = {r: {pin_name(d.get("name")): (num, d.get("net", "").lstrip("/"))
+                  for num, d in info.get("pins", {}).items() if pin_name(d.get("name"))}
+              for r, info in self.parts.items() if not r.startswith("#")}
+        if mcu is not None:
+            if mcu not in self.parts:
+                raise KeyError(f"no part {mcu!r} in the schematic")
+            self.mcu = mcu
+        else:
+            cands = sorted(((len(v), r) for r, v in gp.items() if len(v) >= MIN_GPIO_PINS), reverse=True)
+            if not cands:
+                raise ValueError("no microcontroller found (no part with GPIO-named pins); give mcu=<ref>")
+            if len(cands) > 1 and cands[0][0] == cands[1][0]:
+                raise ValueError(f"more than one microcontroller ({cands[0][1]}, {cands[1][1]}): give mcu=<ref>")
+            self.mcu = cands[0][1]
+        self.gpio = gp.get(self.mcu, {})           # PA5 -> (pin number, net)
+        info = self.parts[self.mcu]
+        self.part_names = [str(info.get("value", "")), str(info.get("lib", "")).split(":")[-1]]
+
+    def pin(self, ref, num) -> dict:
+        return self.parts.get(ref, {}).get("pins", {}).get(num, {})
+
+    def others(self, net, num):
+        return [(r, p) for r, p in self.nets.get(net, []) if not (r == self.mcu and p == num)]
+
+    def wired(self, net, num) -> bool:
+        return bool(net) and not net.startswith("unconnected-") and bool(self.others(net, num))
+
+    def supply(self, net) -> bool:
+        if _ground(net) or self.supply_name.search(net.rsplit("/", 1)[-1]):
+            return True
+        return any(self.pin(r, p).get("type") in ("power_in", "power_out") for r, p in self.nets.get(net, []))
+
+    def two_pin(self, ref):
+        ps = self.parts.get(ref, {}).get("pins", {})
+        return [d.get("net", "").lstrip("/") for d in ps.values()] if len(ps) == 2 else None
+
+    def through_r(self, net):
+        """net, plus the far side of each resistor on it: the nets a part 'on this pin' may sit on."""
+        out = [(net, None)]
+        for r, _ in self.nets.get(net, []):
+            ns = self.two_pin(r)
+            if _head(r) == "R" and ns and net in ns and ns[0] != ns[1]:
+                other = ns[1] if ns[0] == net else ns[0]
+                if not self.supply(other):
+                    out.append((other, r))
+        return out
+
+
+def _same_chip(fw: str, names) -> bool:
+    a = re.split(r"[-/ ]", fw.strip())[0]
+    for s in names:
+        b = re.split(r"[-/ ]", s.strip())[0]
+        if b and len(a) == len(b) and all(x.upper() == y.upper() or x == "x" or y == "x" for x, y in zip(a, b)):
+            return True
+    return False
+
+
+def _norm(name: str) -> str:
+    return name.rsplit("/", 1)[-1].upper()
+
+
+def check_pins(S: _Sch, fw: dict) -> dict:
+    findings, warnings, unknown = [], [], []
+    if fw.get("mcu"):
+        if not _same_chip(fw["mcu"], S.part_names):
+            findings.append({"check": "mcu", "pin": None, "ok": False, "value": fw["mcu"], "limit": S.part_names[0],
+                             "why": f"firmware is for {fw['mcu']}; {S.mcu} on the board is {S.part_names[0]}"})
+    else:
+        unknown.append({"check": "mcu", "why": "the firmware file does not name its chip: not compared"})
+    by_net = {}
+    for p, (num, net) in S.gpio.items():
+        if S.wired(net, num):
+            by_net.setdefault(_norm(net), []).append(p)
+    for pin, d in sorted(fw["pins"].items()):
+        if pin not in S.gpio:
+            findings.append({"check": "pin", "pin": pin, "ok": False,
+                             "why": f"firmware uses {pin}; {S.mcu} ({S.part_names[0]}) has no such pin"})
+            continue
+        num, net = S.gpio[pin]
+        if not S.wired(net, num):
+            findings.append({"check": "unwired", "pin": pin, "ok": False,
+                             "why": f"firmware uses {pin} ({d['function']}); on the board {S.mcu}.{num} goes nowhere"})
+            continue
+        if d["label"] and _norm(d["label"]) != _norm(net):
+            elsewhere = [p for p in by_net.get(_norm(d["label"]), []) if p != pin]
+            if elsewhere:
+                findings.append({"check": "label", "pin": pin, "pins": [pin] + elsewhere, "ok": False,
+                                 "why": f"firmware calls {pin} {d['label']}; the board wires {d['label']} to "
+                                        f"{', '.join(elsewhere)} and {pin} to {net}"})
+            elif not net.startswith("Net-("):
+                warnings.append({"check": "label", "pin": pin, "why": f"firmware calls {pin} {d['label']}; its net is {net}"})
+        others = S.others(net, num)
+        if d["role"]:
+            cls = _bus_class(d["role"][0])
+            bad = CONTRA.get((cls, d["role"][1]), set())
+            for r, p in others:
+                pd = S.pin(r, p)
+                toks = re.split(r"[/\s()]+", str(pd.get("name", "")).replace("~{", "").replace("}", "").upper())
+                lines = {FAR_LINE[t] for t in toks if t in FAR_LINE}
+                if lines & bad:
+                    findings.append({"check": "role", "pin": pin, "ok": False, "part": f"{r}.{p}",
+                                     "why": f"{pin} is {d['role'][0]}_{d['role'][1]} in firmware and meets "
+                                            f"{r}.{p} ({pd.get('name')}) on {net}"})
+        if d["dir"] == "out":
+            drv = [f"{r}.{p}" for r, p in others if S.pin(r, p).get("type") in DRIVER_TYPES]
+            if drv:
+                findings.append({"check": "contention", "pin": pin, "ok": False,
+                                 "why": f"firmware drives {pin} as an output; {', '.join(drv)} also drive {net}"})
+        if d["dir"] == "in" and not d["pull"]:
+            drv = [r for r, p in others if S.pin(r, p).get("type") in DRIVER_TYPES]
+            pulled = [r for r, _ in S.nets.get(net, []) if _head(r) == "R" and S.two_pin(r)
+                      and any(S.supply(n) for n in S.two_pin(r) if n != net)]
+            conn = [r for r, _ in others if _head(r) in CONNECTOR_PREFIXES]
+            if not drv and not pulled and not conn:
+                warnings.append({"check": "floating", "pin": pin,
+                                 "why": f"{pin} is an input with nothing driving or pulling {net} (set a pull in firmware or fit a resistor)"})
+    for p, (num, net) in sorted(S.gpio.items()):
+        if p not in fw["pins"] and S.wired(net, num) and not S.supply(net):
+            warnings.append({"check": "unused", "pin": p, "why": f"{p} is wired to {net} but the firmware never sets it up"})
+    return {"passed": not findings, "mcu": S.mcu, "findings": findings, "warnings": warnings, "unknown": unknown}
+
+
+@mcp.tool()
+def check_firmware_pins(schematic: str, firmware: str, mcu: str | None = None) -> dict:
+    """Do the firmware's pins match the board? firmware: a CubeMX .ioc, a Zephyr .overlay/.dts, a
+    pins.json ({mcu, pins: {PA5: {function, label, pull}}}) or a folder holding one. Fails on the
+    wrong chip, a pin the chip lacks, a used pin wired nowhere, swapped pins (firmware's label is a
+    net on another pin), crossed bus lines (SCL-SDA, TX-TXD), an output on a driven net; warns on
+    floating inputs, wired pins never set up, labels unlike the net. mcu: the MCU's ref if not
+    found by itself."""
+    fw = read_firmware(firmware)
+    return check_pins(_Sch(schematic, mcu), fw)
+
+
+# ----------------------------------------------------------------------------- Renode
+def renode_cpu(part: str) -> str | None:
+    """Renode's CPU file (platforms/cpus/<name>.repl) for a part name, or None."""
+    for pat, f in RENODE_CPUS:
+        if re.match(pat, str(part).strip(), re.I):
+            return f
+    return None
+
+
+def _renode_port(pin: str):
+    m = re.fullmatch(r"P([A-K])(\d+)", pin)
+    if m:
+        return f"gpioPort{m.group(1)}", int(m.group(2))
+    m = re.fullmatch(r"P(\d)\.(\d+)", pin)
+    if m:
+        return f"gpio{m.group(1)}", int(m.group(2))
+    return None
+
+
+def _renode_uart(inst: str, cpu: str) -> str:
+    if cpu.startswith("nrf"):
+        return "uart" + re.sub(r"\D", "", inst)
+    return inst.lower()
+
+
+def _ident(ref: str) -> str:
+    return re.sub(r"\W", "_", ref)
+
+
+def _leds_buttons(S: _Sch):
+    leds, buttons = {}, {}
+    for pin, (num, net) in S.gpio.items():
+        if not S.wired(net, num) or _renode_port(pin) is None:
+            continue
+        for n, via in S.through_r(net):
+            for r, p in S.nets.get(n, []):
+                info = S.parts.get(r, {})
+                ps = info.get("pins", {})
+                if len(ps) != 2 or r == S.mcu:
+                    continue
+                lib = str(info.get("lib", "")).upper()
+                here = ps[p].get("name", "")
+                far = next(d.get("net", "").lstrip("/") for q, d in ps.items() if q != p)
+                if "LED" in lib or _head(r).startswith("LED"):
+                    if here.upper() in ("A", "K"):
+                        leds[r] = {"pin": pin, "active": "high" if here.upper() == "A" else "low", "via": via}
+                elif _head(r) in SWITCH_PREFIXES or "SWITCH" in lib:
+                    if _ground(far):
+                        buttons[r] = {"pin": pin, "pressed": "low", "via": via}
+                    elif S.supply(far):
+                        buttons[r] = {"pin": pin, "pressed": "high", "via": via}
+    return leds, buttons
+
+
+@mcp.tool()
+def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf: str | None = None,
+                  mcu: str | None = None) -> dict:
+    """Write a Renode simulation of this board: out_dir/board.repl (the chip's Renode CPU file, the
+    board's LEDs and buttons on their pins with polarity from the schematic, I2C/SPI parts Renode
+    models at their strap address) and board.resc (load
+    it, load elf, a terminal on each UART the firmware uses). Run: renode <out_dir>/board.resc.
+    firmware: its pin file (as check_firmware_pins), for the UARTs and the bus parts listed in
+    not_modelled. Fails for a chip Renode has no CPU file for, naming what it supports."""
+    S = _Sch(schematic, mcu)
+    part = next((n for n in S.part_names if renode_cpu(n)), None)
+    if part is None:
+        raise ValueError(f"Renode has no CPU file for {S.mcu} ({S.part_names[0]}); supported here: {RENODE_FAMILIES}")
+    cpu = renode_cpu(part)
+    fw = read_firmware(firmware) if firmware else {"mcu": None, "pins": {}}
+    leds, buttons = _leds_buttons(S)
+    lines = [f"// {Path(schematic).stem}: generated by kicad-mcp export_renode from the schematic",
+             f'using "platforms/cpus/{cpu}.repl"', ""]
+    ports: dict = {}
+    for ref, d in sorted(leds.items()):
+        port, n = _renode_port(d["pin"])
+        lines.append(f"{_ident(ref)}: Miscellaneous.LED @ {port} {n}")
+        if d["active"] == "low":
+            lines.append("    invert: true")
+        lines.append("")
+        ports.setdefault(port, []).append((n, f"{_ident(ref)}@0"))
+        d.update(port=port, line=n)
+    for ref, d in sorted(buttons.items()):
+        port, n = _renode_port(d["pin"])
+        lines.append(f"{_ident(ref)}: Miscellaneous.Button @ {port} {n}")
+        if d["pressed"] == "low":
+            lines.append("    invert: true")
+        lines.append(f"    -> {port}@{n}")
+        lines.append("")
+        d.update(port=port, line=n)
+    from .renode_parts import renode_parts
+    rp = renode_parts(schematic, S.mcu, firmware, cpu)
+    lines += rp["lines"]
+    for port, conns in rp["gpio"].items():
+        ports.setdefault(port, []).extend(conns)
+    for port, conns in sorted(ports.items()):
+        lines.append(f"{port}:")
+        lines += [f"    {n} -> {target}" for n, target in sorted(conns)]
+        lines.append("")
+    uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
+                    if d["role"] and _bus_class(d["role"][0]) == "UART"})
+    not_modelled = [f"{d['ref']}: {d['why']}" for d in rp["not_modelled"]]
+    said = {d["ref"] for d in rp["not_modelled"]} | {d["ref"] for d in rp["attached"]}
+    for pin, d in sorted(fw["pins"].items()):
+        if not d["role"] or _bus_class(d["role"][0]) == "UART" or pin not in S.gpio:
+            continue
+        num, net = S.gpio[pin]
+        for r, _ in S.others(net, num):
+            if (_head(r) in ("R", "C", "L", "FB", "D", "TP") or _head(r) in CONNECTOR_PREFIXES or r.startswith("#")
+                    or r in said):
+                continue
+            item = f"{r} ({S.parts[r].get('value', '')}) on {d['role'][0]}: no Renode model; the firmware will get no answer from it"
+            if item not in not_modelled:
+                not_modelled.append(item)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    repl = out / "board.repl"
+    repl.write_text("\n".join(lines), encoding="utf-8")
+    name = re.sub(r"\W", "_", Path(schematic).stem)
+    resc = [f":name: {name}", ":description: generated by kicad-mcp export_renode", "", "using sysbus",
+            f'$name?="{name}"', "mach create $name", f"machine LoadPlatformDescription @{repl.resolve().as_posix()}"]
+    resc.append(f"sysbus LoadELF @{elf}" if elf else "# sysbus LoadELF @<path to your firmware .elf>")
+    resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
+    (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
+    return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu,
+            "leds": leds, "buttons": buttons, "uarts": uarts, "attached": rp["attached"], "not_modelled": not_modelled,
+            "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}
+
+
+def renode_exe() -> Path:
+    """The Renode executable: the RENODE environment variable (the executable or its folder),
+    else renode on PATH."""
+    v = os.environ.get(RENODE_ENV)
+    if v:
+        p = Path(v)
+        if p.is_dir():
+            p = next((p / n for n in RENODE_EXES if (p / n).is_file()), p / RENODE_EXES[0])
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"{RENODE_ENV}={v}: no Renode there (give renode's executable or its folder)")
+    w = shutil.which("renode")
+    if w:
+        return Path(w)
+    raise FileNotFoundError(f"Renode not found: set the {RENODE_ENV} environment variable to the renode "
+                            f"executable or its folder, or put renode on PATH")
+
+
+# IronPython run inside Renode (the monitor reads escapes in it: chr(10), not a backslash-n): every UART's bytes to uart_<name>.txt, each LED change (virtual
+# time) to leds.txt, the virtual time reached to ran.txt
+_TAP = '''python """
+from Antmicro.Renode.Peripherals.UART import IUART
+_m = monitor.Machine
+_files = []
+def _open(p):
+    f = open(p, 'wb')
+    _files.append(f)
+    return f
+def _uart_tap(f):
+    def h(c):
+        f.write(bytes(bytearray([c])))
+        f.flush()
+    return h
+for _u in _m.GetPeripheralsOfType[IUART]():
+    _u.CharReceived += _uart_tap(_open(%(dir)r + '/uart_' + _m.GetLocalName(_u) + '.txt'))
+_leds = _open(%(dir)r + '/leds.txt')
+def _led_tap(name):
+    def h(led, on):
+        _leds.write(('%%r %%s %%d' %% (_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds, name, on) + chr(10)).encode())
+        _leds.flush()
+    return h
+for _name, _path in %(leds)r:
+    _m[_path].StateChanged += _led_tap(_name)
+"""
+'''
+_DONE = '''python """
+_f = open(%(dir)r + '/ran.txt', 'w')
+_f.write(repr(_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds))
+_f.close()
+for _f in _files:
+    _f.close()
+"""
+'''
+
+
+@mcp.tool()
+def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
+                 out_dir: str | None = None, mcu: str | None = None) -> dict:
+    """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
+    file, LEDs and buttons, the bus parts Renode models at their strap addresses) for `seconds`
+    of virtual time. Returns {uart: {name: text}, leds: [{led, t, on}], errors, not_modelled,
+    ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder) or PATH.
+    firmware: its pin file, which settles which bus a part is on. out_dir: default
+    <project>/renode."""
+    if not 0 < seconds <= MAX_RUN_SECONDS:
+        raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
+    if not Path(elf).is_file():
+        raise FileNotFoundError(f"No firmware ELF at {elf}")
+    out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
+    ex = export_renode(schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), mcu)
+    exe = renode_exe()
+    for f in out.glob("*.txt"):
+        f.unlink()
+    d = out.resolve().as_posix()
+    leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
+    resc = [f"mach create {json.dumps(Path(schematic).stem)}",
+            f"machine LoadPlatformDescription @{Path(ex['repl']).resolve().as_posix()}",
+            f"sysbus LoadELF @{Path(elf).resolve().as_posix()}", f"logLevel {RENODE_LOG_LEVEL}",
+            _TAP % {"dir": d, "leds": leds}, "emulation SetGlobalAdvanceImmediately true",
+            f'emulation RunFor "{seconds}"', _DONE % {"dir": d}, "quit"]
+    run = out / "run.resc"
+    run.write_text("\n".join(resc) + "\n", encoding="utf-8")
+    log = out / "renode.log"
+    limit = RENODE_START_S + WALL_PER_VIRTUAL * seconds
+    errors = []
+    with open(log, "wb") as fh:
+        try:
+            subprocess.run([str(exe), *RENODE_ARGS, str(run.resolve())], cwd=exe.parent, stdin=subprocess.DEVNULL,
+                           stdout=fh, stderr=subprocess.STDOUT, timeout=limit, check=False)
+        except subprocess.TimeoutExpired:
+            errors.append(f"Renode still running after {limit:g} s wall time: killed")
+    text = log.read_text(encoding="utf-8", errors="replace")
+    errors += list(dict.fromkeys(ln.strip() for ln in text.splitlines() if RENODE_ERROR.search(ln)))[:MAX_ERRORS]
+    uart = {}
+    for f in sorted(out.glob("uart_*.txt")):
+        t = f.read_bytes().decode("utf-8", errors="replace").replace("\r", "")
+        if t:
+            uart[f.stem[len("uart_"):]] = t
+    transitions = []
+    if (out / "leds.txt").is_file():
+        for ln in (out / "leds.txt").read_text(encoding="utf-8").splitlines():
+            t, ref, on = ln.split()
+            transitions.append({"led": ref, "t": float(t), "on": on == "1"})
+    ran = out / "ran.txt"
+    if not ran.is_file():
+        errors.append(f"Renode stopped before the run ended: see {log}")
+    return {"uart": uart, "leds": transitions, "errors": errors, "not_modelled": ex["not_modelled"],
+            "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0, "dir": str(out)}

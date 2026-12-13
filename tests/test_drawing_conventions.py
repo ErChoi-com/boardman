@@ -1,0 +1,491 @@
+"""Standard schematic drawing practice is checked on every sheet: check_drawing (check_board's
+'drawing' section, so every exported board suite too) fails a sheet that breaks it, naming the part:
+
+- floating_cap   a capacitor whose non-ground side is not wired to a chip / crystal / connector pin
+                 on its net when that net has such a pin on the sheet (a decap joined only through
+                 power symbols, a crystal load cap joined only by a label)
+- text_overlap   a reference, value or label on another text, on a body, or under a wire (a failure,
+                 not a cosmetic warning)
+- too_close      two part bodies closer than the clearance (default 1.27 mm), not only overlapping
+- power_sideways a power symbol not upright (GND points down, supplies up)
+
+Mistakes these catch: a check that misses a floating decap because its netlist is right, a text
+collision reported only as a warning, two parts drawn touching, an upside-down GND passing.
+Each case builds a small sheet with the tools, checks it passes as made, then puts one mistake in.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import sch_drawing_check as D
+from kicad_mcp import sch_power as SP
+from kicad_mcp import schematic as SC
+from kicad_mcp import sch_router as R
+from kicad_mcp.design_check import check_board
+from kicad_mcp.project import create_project
+
+# (lib id, supply pin, ground pin)
+CHIPS = [("Regulator_Linear:AMS1117-3.3", "3", "1"),
+         ("Interface_CAN_LIN:TJA1051T-3", "3", "2"),
+         ("Memory_Flash:W25Q32JVSS", "8", "4")]
+RAILS = ["+3V3", "+5V"]
+_n = [0]
+
+
+def _sheet(work, c):
+    """A chip with its decap wired beside its supply pin, ground pin to GND: clean as made."""
+    _n[0] += 1
+    sch = create_project(str(work / f"d{_n[0]}"), "brd")["schematic"]
+    lib, vcc, gnd = c["chip"]
+    SC.add_symbol(sch, lib, c["x"], c["y"], ref="U1", value=lib.split(":")[1])
+    SP.decouple(sch, f"U1.{vcc}", rail=c["rail"])
+    SC.connect_power(sch, f"U1.{gnd}", "GND")
+    return sch
+
+
+def _gen(rng):
+    return {"chip": rng.choice(CHIPS), "rail": rng.choice(RAILS),
+            "x": rng.choice([101.6, 127.0, 152.4]), "y": rng.choice([88.9, 101.6, 114.3])}
+
+
+def _kinds(sch, *kinds, **kw):
+    return [i for i in D.check_drawing(str(sch), **kw)["issues"] if i["kind"] in kinds]
+
+
+def _clean_of(*kinds, **kw):
+    def check(x):
+        bad = _kinds(x["sch"], *kinds, **kw)
+        assert not bad, "; ".join(f"{i['kind']}: {i['what']}" for i in bad)
+    return check
+
+
+def _case(work):
+    def gen(rng):
+        c = _gen(rng)
+        c["sch"] = _sheet(work, c)
+        return c
+    return gen
+
+
+def _far_cap(x):
+    """A second cap on the chip's rail, far off on its own, joined only by power symbols."""
+    sch = x["sch"]
+    r = SC.add_symbol(sch, "Device:C", 40.64, 40.64, value="100n")["ref"]
+    SC.connect_power(sch, f"{r}.1", x["rail"])
+    SC.connect_power(sch, f"{r}.2", "GND")
+    x["bad"] = r
+
+
+def test_floating_decap_fails(work):
+    P.catches(_clean_of("floating_cap"), _case(work), break_it=_far_cap, named=lambda x: [x["bad"]],
+              seeds=range(4))
+
+
+def test_crystal_load_cap_joined_by_label_fails(work):
+    """Crystal caps wired to the crystal pass; one joined to its crystal pin only by a net label fails."""
+    def gen(rng):
+        _n[0] += 1
+        sch = create_project(str(work / f"x{_n[0]}"), "brd")["schematic"]
+        x0 = rng.choice([101.6, 127.0])
+        SC.add_symbol(sch, "Device:Crystal", x0, 76.2, ref="Y1", value="8MHz")
+        for i, pin in enumerate(("1", "2")):
+            p = SC._pin_xy(SC.Sch(sch), f"Y1.{pin}")
+            cx = p["x_mm"] + p["outward"][0] * 5.08
+            SC.add_symbol(sch, "Device:C", cx, 88.9, ref=f"C{i + 1}", value="18p")
+            top = SC._pin_xy(SC.Sch(sch), f"C{i + 1}.1")
+            SC.add_wire(sch, [[p["x_mm"], p["y_mm"]], [cx, p["y_mm"]], [top["x_mm"], top["y_mm"]]])
+            SC.connect_power(sch, f"C{i + 1}.2", "GND")
+        return {"sch": sch}
+
+    def break_it(x):
+        sch = x["sch"]
+        SC.add_symbol(sch, "Device:C", 50.8, 139.7, ref="C9", value="18p")
+        SC.label_pin(sch, "C9.1", "XTAL_IN")
+        SC.label_pin(sch, "Y1.1", "XTAL_IN")
+        SC.connect_power(sch, "C9.2", "GND")
+        x["bad"] = "C9"
+
+    P.catches(_clean_of("floating_cap"), gen, break_it=break_it, named=lambda x: [x["bad"]], seeds=range(3))
+
+
+def test_bulk_cap_with_no_chip_on_its_rail_is_not_floating(work):
+    """A cap on a rail no chip on the sheet uses (bulk cap at a connector sheet) is not a floating
+    decap: nothing to wire it to. Mistake: the rule firing on every rail-to-GND cap."""
+    def f(c):
+        _n[0] += 1
+        sch = create_project(str(work / f"b{_n[0]}"), "brd")["schematic"]
+        SC.add_symbol(sch, "Device:C", 101.6, 101.6, ref="C1", value=c["v"])
+        SC.connect_power(sch, "C1.1", c["rail"])
+        SC.connect_power(sch, "C1.2", "GND")
+        return _kinds(sch, "floating_cap")
+
+    P.postcondition(f, lambda rng: {"v": rng.choice(["10u", "100n"]), "rail": rng.choice(RAILS)},
+                    lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
+
+
+def _move_field_onto(sch, ref, field, onto_ref, onto_field):
+    """Put one text's position on another's (a test-only edit of the file)."""
+    text = Path(sch).read_text(encoding="utf-8")
+    s = SC.Sch(sch)
+    at_of = {}
+    for _, _, t in s.placed():
+        r = SC._prop(t, "Reference")
+        for p in t:
+            if isinstance(p, list) and p and p[0] == "property" and p[1] in ("Reference", "Value"):
+                a = next(q for q in p if isinstance(q, list) and q and q[0] == "at")
+                at_of[(r, p[1])] = a
+    src, dst = at_of[(ref, field)], at_of[(onto_ref, onto_field)]
+    val = next(SC._prop(t, field) for _, _, t in s.placed() if SC._prop(t, "Reference") == ref)
+    pat = re.compile(r'(\(property "%s" "%s"\s*\(at )[-\d.]+ [-\d.]+' % (field, re.escape(val)))
+    new, n = pat.subn(lambda m: f"{m.group(1)}{dst[1]} {dst[2]}", text, count=1)
+    assert n == 1, (ref, field, src)
+    Path(sch).write_text(new, encoding="utf-8")
+
+
+def test_text_on_text_fails(work):
+    def break_it(x):
+        cap = next(r for r in R.body_boxes(x["sch"]) if r.startswith("C"))
+        _move_field_onto(x["sch"], cap, "Value", "U1", "Reference")
+        x["bad"] = cap
+    P.catches(_clean_of("text_overlap"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(3))
+
+
+def test_parts_closer_than_the_clearance_fail(work):
+    """A resistor drawn 0.6 mm off the chip's body (not overlapping) breaks the clearance."""
+    def break_it(x):
+        sch = x["sch"]
+        box = R.symbol_boxes(sch)["U1"]
+        r = SC.add_symbol(sch, "Device:R", 0, 0, ref="R9", value="10k", rotation_deg=90)["ref"]
+        rb = R.symbol_boxes(sch)[r]  # its body with the symbol at the origin
+        # the tools snap to the grid, so the off-grid spot (left edge 0.6 mm right of the chip) is
+        # written into the file directly
+        px, py = round(box[2] + 0.6 - rb[0], 3), round(((box[1] + box[3]) / 2) / 1.27) * 1.27
+        text = Path(sch).read_text(encoding="utf-8")
+        i = text.index('(property "Reference" "R9"')
+        j = text.rindex("(at 0 0 90)", 0, i)
+        Path(sch).write_text(text[:j] + f"(at {px} {py} 90)" + text[j + len("(at 0 0 90)"):], encoding="utf-8")
+        nb = R.symbol_boxes(sch)[r]
+        gap = nb[0] - box[2]
+        assert 0 < gap < 1.27, f"setup: gap {gap}"
+        x["bad"] = r
+    P.catches(_clean_of("too_close", "parts_overlap"), _case(work), break_it=break_it,
+              named=lambda x: [x["bad"]], seeds=range(3))
+
+
+def test_clearance_is_a_parameter(work):
+    """The same sheet passes at a small clearance and fails at a huge one: the gap is not hard-coded."""
+    def f(c):
+        sch = _sheet(work, c)
+        return (_kinds(sch, "too_close", clearance_mm=0.0), _kinds(sch, "too_close", clearance_mm=60.0))
+
+    def holds(c, out):
+        small, huge = out
+        assert not small, small
+        assert huge, "a 60 mm clearance found nothing too close"
+    P.postcondition(f, _gen, holds, seeds=range(2))
+
+
+def test_upside_down_ground_fails(work):
+    def break_it(x):
+        sch = x["sch"]
+        text = Path(sch).read_text(encoding="utf-8")
+        new, n = re.subn(r'(\(lib_id "power:(?:GND|Earth)"\)\s*\(at [-\d.]+ [-\d.]+ )0\)', r"\g<1>180)", text, count=1)
+        assert n == 1
+        Path(sch).write_text(new, encoding="utf-8")
+    P.catches(_clean_of("power_sideways"), _case(work), break_it=break_it, named=lambda x: ["GND"],
+              seeds=range(2))
+
+
+def test_check_board_fails_on_text_overlap(work):
+    """check_board's drawing section treats overlapping text as a failure, not a warning."""
+    def check(x):
+        res = check_board(str(x["sch"]), skip=["erc", "voltages", "design", "worst_case", "pcb"])
+        sec = res["sections"]["drawing"]
+        assert sec["passed"], sec["failures"]
+
+    def break_it(x):
+        cap = next(r for r in R.body_boxes(x["sch"]) if r.startswith("C"))
+        _move_field_onto(x["sch"], cap, "Value", "U1", "Reference")
+        x["bad"] = cap
+    P.catches(check, _case(work), break_it=break_it, named=lambda x: [x["bad"]], seeds=range(2))
+
+
+# ----------------------------------------------------------------------------- style config
+def test_ground_symbol_follows_the_project_style(work):
+    """set_schematic_style picks the ground graphic every tool draws; the net stays GND either way.
+    Mistakes: a tool ignoring the config (hard-coded symbol), the setting renaming the net."""
+    from kicad_mcp import style as ST
+    from kicad_mcp.check_voltages import _kicad_netlist
+
+    def f(c):
+        _n[0] += 1
+        sch = create_project(str(work / f"g{_n[0]}"), "brd")["schematic"]
+        ST.set_schematic_style(sch, {"ground_symbol": c["g"]})
+        SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1", value="10k")
+        SC.connect_power(sch, "R1.2", "GND")
+        SC.connect_power(sch, "R1.1", "+3V3")
+        libs = re.findall(r'\(lib_id "(power:[^"]+)"\)', Path(sch).read_text(encoding="utf-8"))
+        nets = _kicad_netlist(sch, Path(sch).parent)[1]
+        return libs, nets
+
+    def holds(c, out):
+        libs, nets = out
+        want = ST.ground_lib_id(c["g"])
+        assert want in libs, f"style {c['g']!r}: drew {libs}, not {want}"
+        assert any(("R1", "2") == (r, p) for r, p, _ in nets.get("GND", [])), f"R1.2 not on GND: {nets}"
+    P.postcondition(f, lambda rng: {"g": rng.choice(["earth", "gnd", "gndref"])}, holds, seeds=range(3))
+
+
+def test_explicit_argument_beats_the_style(work):
+    from kicad_mcp import style as ST
+
+    def f(c):
+        _n[0] += 1
+        sch = create_project(str(work / f"e{_n[0]}"), "brd")["schematic"]
+        ST.set_schematic_style(sch, {"ground_symbol": "earth"})
+        SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1", value="10k")
+        SC.connect_power(sch, "R1.2", "GND", ground_symbol="gnd")
+        return re.findall(r'\(lib_id "(power:[^"]+)"\)', Path(sch).read_text(encoding="utf-8"))
+    P.postcondition(f, lambda rng: {}, lambda c, libs: "power:GND" in libs and "power:Earth" not in libs
+                    or (_ for _ in ()).throw(AssertionError(libs)), seeds=range(1))
+
+
+def test_bad_style_refused_before_writing(work):
+    """A bad setting is refused with ValueError and the file is left as it was."""
+    from kicad_mcp import style as ST
+    _n[0] += 1
+    sch = create_project(str(work / f"s{_n[0]}"), "brd")["schematic"]
+    ST.set_schematic_style(sch, {"clearance": 7.62})
+    f = Path(sch).parent / ST.FILE
+    before = f.read_text(encoding="utf-8")
+    bad = [{"clearance": -1}, {"clearance": float("nan")}, {"clearance": True}, {"ground_symbol": "lolwut"},
+           {"ground_symbol": ""}, {"nope": 1}, {}, {"min_clearance": 1e9}, {"clearance": 2.54, "nope": 1}]
+
+    def f_(c):
+        return ST.set_schematic_style(sch, c)
+    P.never_crashes(f_, lambda rng: rng.choice(bad), allowed=(ValueError,), seeds=range(12))
+    for c in bad:
+        try:
+            ST.set_schematic_style(sch, c)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted {c}")
+    assert f.read_text(encoding="utf-8") == before, "a refused setting still changed the file"
+    assert ST.load(sch)["clearance"] == 7.62
+
+
+# ----------------------------------------------------------------------------- signal flow
+def _chain(work, xs, wired=False):
+    """Inverters U1 -> U2 -> ... (each output into the next input), U_i placed at xs[i]; nets by
+    local label (wired=False) or drawn wire runs (wired=True)."""
+    _n[0] += 1
+    sch = create_project(str(work / f"f{_n[0]}"), "brd")["schematic"]
+    for i, x in enumerate(xs):
+        SC.add_symbol(sch, "74xGxx:74LVC1G04", x, 101.6 + (i % 2) * 25.4, ref=f"U{i + 1}")
+    for i in range(len(xs) - 1):
+        SC.label_pin(sch, f"U{i + 1}.4", f"S{i}")
+        SC.label_pin(sch, f"U{i + 2}.2", f"S{i}")
+    return sch
+
+
+def _flow_issues(sch, **kw):
+    return _kinds(sch, "flow_backwards", **kw)
+
+
+def test_backward_signal_flow_fails(work):
+    """A chain drawn left to right passes; the same chain drawn right to left (each driver right of
+    what it drives) fails, naming a part. Mistake: a check that ignores which pin drives."""
+    def gen(rng):
+        n = rng.randint(4, 6)
+        step = rng.choice([45.72, 50.8])
+        return {"n": n, "step": step, "sch": _chain(work, [40.64 + i * step for i in range(n)])}
+
+    def break_it(x):
+        x["sch"] = _chain(work, [40.64 + (x["n"] - 1 - i) * x["step"] for i in range(x["n"])])
+    P.catches(lambda x: (not _flow_issues(x["sch"])) or (_ for _ in ()).throw(
+        AssertionError("; ".join(i["what"] for i in _flow_issues(x["sch"])))), gen, break_it=break_it,
+        named=lambda x: ["U1"], seeds=range(3))
+
+
+def test_mostly_forward_flow_passes(work):
+    """One backward hop in a long forward chain is 'most cases': it passes at the default share.
+    Mistake: demanding every single net flow forward (real sheets have feedback paths)."""
+    def f(c):
+        xs = [40.64 + i * 45.72 for i in range(c["n"])]
+        xs[c["swap"]], xs[c["swap"] + 1] = xs[c["swap"] + 1], xs[c["swap"]]
+        return _flow_issues(_chain(work, xs))
+    P.postcondition(f, lambda rng: {"n": 6, "swap": rng.randint(1, 3)},
+                    lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
+
+
+def test_flow_direction_is_a_style_setting(work):
+    """flow 'right_to_left' accepts the mirrored chain and rejects the normal one; 'none' accepts both."""
+    from kicad_mcp import style as ST
+
+    def f(c):
+        fwd = _chain(work, [40.64 + i * 45.72 for i in range(5)])
+        back = _chain(work, [40.64 + (4 - i) * 45.72 for i in range(5)])
+        out = {}
+        for name, sch in (("fwd", fwd), ("back", back)):
+            ST.set_schematic_style(sch, {"flow": c["flow"]})
+            out[name] = bool(_flow_issues(sch))
+        return out
+
+    def holds(c, out):
+        want = {"left_to_right": {"fwd": False, "back": True}, "right_to_left": {"fwd": True, "back": False},
+                "none": {"fwd": False, "back": False}}[c["flow"]]
+        assert out == want, f"flow {c['flow']}: failed = {out}, want {want}"
+    P.postcondition(f, lambda rng: {"flow": rng.choice(["left_to_right", "right_to_left", "none"])}, holds,
+                    seeds=range(4))
+
+
+# ----------------------------------------------------------------------------- power flows down
+def _cap_case(work):
+    def gen(rng):
+        _n[0] += 1
+        sch = create_project(str(work / f"p{_n[0]}"), "brd")["schematic"]
+        x, y = rng.choice([76.2, 101.6, 127.0]), rng.choice([76.2, 101.6])
+        SC.add_symbol(sch, "Device:C", x, y, ref="C1", value="100n")
+        SC.connect_power(sch, "C1.1", rng.choice(RAILS))
+        SC.connect_power(sch, "C1.2", "GND")
+        return {"sch": sch, "x": x, "y": y}
+    return gen
+
+
+def test_supply_below_its_cap_fails(work):
+    """A decap drawn the normal way (supply arrow above, ground below) passes. The same cap fed from a
+    supply symbol below its top (the rail runs up to the cap, then down through it) fails, naming the
+    cap. Mistake: a layout that hangs the arrow off a low pin and wires up to the cap bank."""
+    def break_it(x):
+        sch = x["sch"]
+        top = SC._pin_xy(SC.Sch(sch), "C1.1")
+        bot = SC._pin_xy(SC.Sch(sch), "C1.2")
+        text = Path(sch).read_text(encoding="utf-8")
+        m = re.search(r'\(lib_id "power:\+[^"]+"\)\s*\(at ([-\d.]+) ([-\d.]+) 0\)', text)
+        assert m, "setup: no supply symbol"
+        nx, ny = round(top["x_mm"] + 5.08, 2), round(bot["y_mm"] + 2.54, 2)
+        text = text[:m.start(1)] + f"{nx} {ny}" + text[m.end(2):]
+        Path(sch).write_text(text, encoding="utf-8")
+        # the old stub up from C1.1 now ends in the air: run it across and down to the moved arrow
+        SC.add_wire(sch, [[top["x_mm"], top["y_mm"]], [nx, top["y_mm"]], [nx, ny]])
+    P.catches(_clean_of("power_upside_down"), _cap_case(work), break_it=break_it, named=lambda x: ["C1"],
+              seeds=range(3))
+
+
+def test_cap_drawn_ground_up_fails(work):
+    """A decap with its ground on top (ground symbol at the upper pin, supply at the lower) fails:
+    power flows down the page. Mistake: a cap wired the wrong way round."""
+    def break_it(x):
+        sch = x["sch"]
+        text = Path(sch).read_text(encoding="utf-8")
+        at = re.compile(r'(\(lib_id "power:[^"]+"\)\s*\(at )([-\d.]+ [-\d.]+)( \d+\))')
+        ms = list(at.finditer(text))
+        assert len(ms) == 2, "setup: two power symbols"
+        a, b = ms  # swap where the two symbols stand; each keeps its own direction
+        text = (text[:a.start(2)] + b.group(2) + text[a.end(2):b.start(2)] + a.group(2) + text[b.end(2):])
+        Path(sch).write_text(text, encoding="utf-8")
+    P.catches(_clean_of("power_upside_down"), _cap_case(work), break_it=break_it, named=lambda x: ["C1"],
+              seeds=range(2))
+
+
+def test_cap_on_its_side_fails(work):
+    """A decap lying on its side (supply and ground pins level) fails: the cap stands upright."""
+    def break_it(x):
+        _n[0] += 1
+        sch = create_project(str(work / f"q{_n[0]}"), "brd")["schematic"]
+        SC.add_symbol(sch, "Device:C", x["x"], x["y"], ref="C1", value="100n", rotation_deg=90)
+        SC.connect_power(sch, "C1.1", "+3V3")
+        SC.connect_power(sch, "C1.2", "GND")
+        x["sch"] = sch
+    P.catches(_clean_of("power_upside_down"), _cap_case(work), break_it=break_it, named=lambda x: ["C1"],
+              seeds=range(2))
+
+
+def test_decouple_draws_power_downward(work):
+    """decouple on any chip's supply pin, side- or top-facing, leaves no power_upside_down."""
+    def holds(x, bad):
+        assert not bad, [i["what"] for i in bad]
+    P.postcondition(lambda x: _kinds(x["sch"], "power_upside_down"), _case(work), holds=holds, seeds=range(6))
+
+
+# ----------------------------------------------------------------------------- wires do not cross
+def _cross_case(work):
+    """R1 -> R2 wired straight across; R3 above and R4 below the middle of that wire, not joined."""
+    def gen(rng):
+        _n[0] += 1
+        sch = create_project(str(work / f"x{_n[0]}"), "brd")["schematic"]
+        x, y = rng.choice([76.2, 101.6, 127.0]), rng.choice([76.2, 101.6])
+        SC.add_symbol(sch, "Device:R", x, y, ref="R1", value="1k", rotation_deg=90)
+        SC.add_symbol(sch, "Device:R", x + 20.32, y, ref="R2", value="1k", rotation_deg=90)
+        SC.add_symbol(sch, "Device:R", x + 10.16, y - 15.24, ref="R3", value="1k")
+        SC.add_symbol(sch, "Device:R", x + 10.16, y + 15.24, ref="R4", value="1k")
+        s = SC.Sch(sch)
+        a, b = sorted((SC._pin_xy(s, "R1.1"), SC._pin_xy(s, "R1.2")), key=lambda q: q["x_mm"])
+        c, d = sorted((SC._pin_xy(s, "R2.1"), SC._pin_xy(s, "R2.2")), key=lambda q: q["x_mm"])
+        SC.add_wire(sch, [[b["x_mm"], b["y_mm"]], [c["x_mm"], c["y_mm"]]])
+        from kicad_mcp import style as ST
+        ST.set_schematic_style(sch, {"max_crossings": 0})  # the default allows a few; these sheets allow none
+        return {"sch": sch, "left": b["pin"], "right": c["pin"]}
+    return gen
+
+
+def _cross_it(x):
+    """Wire R3's lower pin straight down to R4's upper pin, across the R1-R2 wire."""
+    sch = x["sch"]
+    s = SC.Sch(sch)
+    up = max((SC._pin_xy(s, "R3.1"), SC._pin_xy(s, "R3.2")), key=lambda q: q["y_mm"])
+    dn = min((SC._pin_xy(s, "R4.1"), SC._pin_xy(s, "R4.2")), key=lambda q: q["y_mm"])
+    SC.add_wire(sch, [[up["x_mm"], up["y_mm"]], [dn["x_mm"], dn["y_mm"]]])
+    x["bad"] = up["pin"]
+
+
+def test_wires_crossing_fail(work):
+    """Two different wires crossing at right angles fail, naming a pin on each. Mistake: a layout
+    that routes one net straight across another when it could go round or be placed apart."""
+    P.catches(_clean_of("wires_cross"), _cross_case(work), break_it=_cross_it,
+              named=lambda x: [x["bad"], x["left"]], seeds=range(3))
+
+
+def test_wires_joined_at_a_tee_do_not_count(work):
+    """A wire ending on another (a T: one net, joined) is not a crossing."""
+    def tee(x):
+        sch = x["sch"]
+        s = SC.Sch(sch)
+        up = max((SC._pin_xy(s, "R3.1"), SC._pin_xy(s, "R3.2")), key=lambda q: q["y_mm"])
+        left = SC._pin_xy(s, x["left"])
+        SC.add_wire(sch, [[up["x_mm"], up["y_mm"]], [up["x_mm"], left["y_mm"]]])
+        return _kinds(sch, "wires_cross")
+
+    def holds(x, bad):
+        assert not bad, [i["what"] for i in bad]
+    P.postcondition(tee, _cross_case(work), holds=holds, seeds=range(2))
+
+
+def test_max_crossings_is_a_style_setting(work):
+    """With max_crossings 1 in the project style, one crossing passes; 0 fails it.
+    Bad values (negative, a fraction, true) are refused before anything is written."""
+    from kicad_mcp import style as ST
+
+    def f(x):
+        _cross_it(x)
+        before = _kinds(x["sch"], "wires_cross")
+        ST.set_schematic_style(x["sch"], {"max_crossings": 1})
+        return before, _kinds(x["sch"], "wires_cross")
+
+    def holds(x, out):
+        before, after = out
+        assert before and not after, (before, after)
+        for v in (-1, 1.5, True, "2"):
+            try:
+                ST.set_schematic_style(x["sch"], {"max_crossings": v})
+            except ValueError:
+                continue
+            raise AssertionError(f"max_crossings {v!r} was accepted")
+        assert ST.load(x["sch"])["max_crossings"] == 1
+    P.postcondition(f, _cross_case(work), holds=holds, seeds=range(2))

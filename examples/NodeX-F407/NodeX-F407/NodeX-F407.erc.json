@@ -1,0 +1,567 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-10T16:41:40",
+    "ignored_checks": [
+        {
+            "description": "Global label only appears once in the schematic",
+            "key": "single_global_label"
+        },
+        {
+            "description": "Four connection points are joined together",
+            "key": "four_way_junction"
+        },
+        {
+            "description": "SPICE model issue",
+            "key": "simulation_model_issue"
+        },
+        {
+            "description": "Assigned footprint doesn't match footprint filters",
+            "key": "footprint_filter"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.8",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182",
+            "violations": [
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U8 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 57.15,
+                                "y": 86.36
+                            },
+                            "uuid": "7e7d5059-7822-4248-83ce-117b1856ce17"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U8 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 96.52,
+                                "y": 38.1
+                            },
+                            "uuid": "14475a15-ea75-4645-8794-b4144b746b8e"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U9 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 114.3,
+                                "y": 87.63
+                            },
+                            "uuid": "64658d86-485b-4589-990b-585230f547ea"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U9 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 153.67,
+                                "y": 39.37
+                            },
+                            "uuid": "b9c8f4f8-f11c-4712-a0b7-57464f16540f"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U8 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 248.92,
+                                "y": 144.78
+                            },
+                            "uuid": "e2938113-10ad-447a-8d23-a6fbdcf4a771"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Symbol 'MCP6002-xSN' doesn't match copy in library 'Amplifier_Operational'",
+                    "items": [
+                        {
+                            "description": "Symbol U9 [MCP6002-xSN]",
+                            "pos": {
+                                "x": 259.08,
+                                "y": 105.41
+                            },
+                            "uuid": "e5e8e7be-19ec-4a72-b76f-64a847cccc27"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                }
+            ]
+        },
+        {
+            "path": "/power/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff",
+            "violations": [
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR01 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 30.48,
+                                "y": 102.87
+                            },
+                            "uuid": "e29ce53a-6fd9-4774-97a7-831942211ecd"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                },
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR015 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 30.48,
+                                "y": 115.57
+                            },
+                            "uuid": "87779815-40ab-4e86-bb87-c8ff4c83237f"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                },
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR09 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 176.53,
+                                "y": 107.95
+                            },
+                            "uuid": "4ff45351-3eda-4560-a496-59bf22cced11"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                },
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR012 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 204.47,
+                                "y": 41.91
+                            },
+                            "uuid": "678d43d3-42c2-4fc0-a33b-b63e9e7fa944"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                },
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR04 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 219.71,
+                                "y": 99.06
+                            },
+                            "uuid": "4088abe6-cde7-424d-93e9-7f1dffc5fa96"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                }
+            ]
+        },
+        {
+            "path": "/mcu/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/aadc3105-dadc-4f72-902f-42bb666fcc44",
+            "violations": [
+                {
+                    "description": "Both USB_DM_MCU and USB_DP_MCU are attached to the same items; USB_DM_MCU will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'USB_DM_MCU'",
+                            "pos": {
+                                "x": 45.72,
+                                "y": 125.73
+                            },
+                            "uuid": "861c6f22-532e-4e5c-9314-40f74a0eabe6"
+                        },
+                        {
+                            "description": "Global Label 'USB_DP_MCU'",
+                            "pos": {
+                                "x": 45.72,
+                                "y": 125.73
+                            },
+                            "uuid": "b9ae14f6-651e-4c48-95a4-a275a81a5db1"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PC8 and EXP_PC9 are attached to the same items; EXP_PC8 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PC8'",
+                            "pos": {
+                                "x": 45.72,
+                                "y": 204.47
+                            },
+                            "uuid": "a6b91370-71eb-4406-8524-b666335ef2b7"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PC9'",
+                            "pos": {
+                                "x": 45.72,
+                                "y": 204.47
+                            },
+                            "uuid": "da364c4a-50f7-4fd3-b15b-9928ecfb1521"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE2 and EXP_PE3 are attached to the same items; EXP_PE2 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE2'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 125.73
+                            },
+                            "uuid": "de47ca87-2b1a-407d-9757-0e955ed1c6ea"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE3'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 125.73
+                            },
+                            "uuid": "d57ca02a-8759-4da2-8af3-e54d6f349dad"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE5 and EXP_PE6 are attached to the same items; EXP_PE5 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE5'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 133.35
+                            },
+                            "uuid": "f5b0a690-28cb-4af9-a264-76601953899f"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE6'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 133.35
+                            },
+                            "uuid": "3f5c0a95-00e3-4ff2-8b37-eb0a324777eb"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE8 and EXP_PE9 are attached to the same items; EXP_PE8 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE8'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 140.97
+                            },
+                            "uuid": "d5b566b2-70ba-49b8-883a-5e585d07bc7d"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE9'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 140.97
+                            },
+                            "uuid": "a5d45526-3c02-4fbb-9423-8a6dd773aaed"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE11 and EXP_PE12 are attached to the same items; EXP_PE11 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE11'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 148.59
+                            },
+                            "uuid": "5444e4ad-5460-42bf-abf9-51fc4afc518f"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE12'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 148.59
+                            },
+                            "uuid": "177288d9-b92e-4748-b967-f157c5f6c032"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both DRV_BIN1 and DRV_BIN2 are attached to the same items; DRV_BIN1 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'DRV_BIN1'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 199.39
+                            },
+                            "uuid": "50f4908a-d5b9-4f4f-ac03-425f6e823d49"
+                        },
+                        {
+                            "description": "Global Label 'DRV_BIN2'",
+                            "pos": {
+                                "x": 101.6,
+                                "y": 199.39
+                            },
+                            "uuid": "dd9fc686-61f8-4bf7-95db-8da0139cdaee"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                }
+            ]
+        },
+        {
+            "path": "/usb_can/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/d5068661-3044-4004-a02b-326c0261b352",
+            "violations": [
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol #PWR082 Pin 1 [Power input, Line]",
+                            "pos": {
+                                "x": 63.5,
+                                "y": 26.67
+                            },
+                            "uuid": "303d2e49-4f8a-4198-8776-731b213e3c24"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                }
+            ]
+        },
+        {
+            "path": "/analog/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/5381cc81-f464-48f3-bb5b-cd731da82ba5",
+            "violations": []
+        },
+        {
+            "path": "/motor/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/fbbfe532-82d8-4fb0-86d6-781fba782e43",
+            "violations": [
+                {
+                    "description": "Input Power pin not driven by any Output Power pins",
+                    "items": [
+                        {
+                            "description": "Symbol U11 Pin 14 [VINT, Power input, Line]",
+                            "pos": {
+                                "x": 105.41,
+                                "y": 46.99
+                            },
+                            "uuid": "6d2e72d6-7c3e-4a40-b875-0299e396759e"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "power_pin_not_driven"
+                },
+                {
+                    "description": "Both DRV_BIN1 and DRV_BIN2 are attached to the same items; DRV_BIN1 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'DRV_BIN1'",
+                            "pos": {
+                                "x": 85.09,
+                                "y": 72.39
+                            },
+                            "uuid": "23e85329-6eb3-42ff-9b84-056296f6d740"
+                        },
+                        {
+                            "description": "Global Label 'DRV_BIN2'",
+                            "pos": {
+                                "x": 85.09,
+                                "y": 72.39
+                            },
+                            "uuid": "38af78c3-bb81-4004-901a-551b31f20a7e"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                }
+            ]
+        },
+        {
+            "path": "/io/",
+            "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/9c81e3c4-ef11-48c1-aa30-44bb5ff37256",
+            "violations": [
+                {
+                    "description": "Both EXP_PE4 and EXP_PE6 are attached to the same items; EXP_PE4 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE4'",
+                            "pos": {
+                                "x": 29.21,
+                                "y": 41.91
+                            },
+                            "uuid": "a7067c5b-9ed0-477e-a27f-cf09ca316d84"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE6'",
+                            "pos": {
+                                "x": 29.21,
+                                "y": 41.91
+                            },
+                            "uuid": "c9439ce6-7b9b-4527-8a18-73891826a26a"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE10 and EXP_PE12 are attached to the same items; EXP_PE10 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE10'",
+                            "pos": {
+                                "x": 29.21,
+                                "y": 49.53
+                            },
+                            "uuid": "a2260edf-3e0e-44a6-bcb0-d14c501044f9"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE12'",
+                            "pos": {
+                                "x": 29.21,
+                                "y": 49.53
+                            },
+                            "uuid": "49aa7bc8-8f80-498e-b567-76bb693f183c"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE5 and EXP_PE7 are attached to the same items; EXP_PE5 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE5'",
+                            "pos": {
+                                "x": 46.99,
+                                "y": 41.91
+                            },
+                            "uuid": "42ec2cd1-4cf1-4b6e-be82-2e955e465936"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE7'",
+                            "pos": {
+                                "x": 46.99,
+                                "y": 41.91
+                            },
+                            "uuid": "9ef44eb9-9719-45c8-a887-d6bb4afbc781"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PE11 and EXP_PE13 are attached to the same items; EXP_PE11 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PE11'",
+                            "pos": {
+                                "x": 46.99,
+                                "y": 49.53
+                            },
+                            "uuid": "303c4808-1eb1-4fab-8264-4671f8beaca5"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PE13'",
+                            "pos": {
+                                "x": 46.99,
+                                "y": 49.53
+                            },
+                            "uuid": "38ac5b6d-1dfa-4476-9a54-c28399d6b1d7"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                },
+                {
+                    "description": "Both EXP_PC11 and EXP_PC9 are attached to the same items; EXP_PC11 will be used in the netlist",
+                    "items": [
+                        {
+                            "description": "Global Label 'EXP_PC11'",
+                            "pos": {
+                                "x": 83.82,
+                                "y": 46.99
+                            },
+                            "uuid": "bcf03558-738d-422f-9ac0-399f8306c497"
+                        },
+                        {
+                            "description": "Global Label 'EXP_PC9'",
+                            "pos": {
+                                "x": 83.82,
+                                "y": 46.99
+                            },
+                            "uuid": "2f30d50b-2a65-4e42-bde5-0747440630f2"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "multiple_net_names"
+                }
+            ]
+        }
+    ],
+    "source": "NodeX-F407.kicad_sch"
+}

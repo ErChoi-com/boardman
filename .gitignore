@@ -1,0 +1,38 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Claude Code local state
+.claude/
+
+# KiCad lock, backup and cache files
+~*.lck
+*.lck
+*-backups/
+*.kicad_prl
+fp-info-cache
+*.bak
+*.bck
+_autosave-*
+\#auto_saved_files#
+
+# Generated output
+*.log
+tests/_out/
+tests/**/out/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Secrets
+.env
+*.env
+credentials*.json

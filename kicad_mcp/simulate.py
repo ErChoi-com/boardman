@@ -1,0 +1,454 @@
+"""SPICE simulation of a schematic: kicad-cli writes the netlist, ngspice (KiCad's own ngspice.dll,
+driven through its shared-library API with ctypes) runs it, and the result comes back as numbers and
+an optional PNG plot drawn with PIL.
+
+ngspice can be initialised only once per process, keeps global state between circuits and may call
+exit() on a fatal error, so it never runs inside the server: every simulation starts this file as a
+script (`python simulate.py <job.json>`) in a fresh process of the same interpreter. The worker loads
+the DLL, registers its callbacks (kept referenced for the life of the process, since ngspice calls
+them from its own threads), loads the code models KiCad ships, sources the circuit, runs one
+analysis in the foreground (no bg_run, so no background thread to wait for), reads every vector of
+the new plot with ngGet_Vec_Info and writes them to a JSON file. A crash, hang or exit() in ngspice
+only ends that process.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+try:  # as part of the package; run as a script (the ngspice worker) there is no package
+    from .app import KICAD_BIN, cli, mcp
+    _tool = mcp.tool
+except ImportError:
+    KICAD_BIN = cli = mcp = None
+
+    def _tool(*a, **k):
+        return lambda f: f
+
+
+# ============================================================================= worker (subprocess)
+def _worker(job_path: str) -> int:
+    import ctypes as C
+
+    job = json.loads(Path(job_path).read_text(encoding="utf-8"))
+    out_path = job["out"]
+    log: list[str] = []
+    state = {"exit": None}
+
+    def emit(result: dict):
+        result["log"] = log[-200:]
+        Path(out_path).write_text(json.dumps(result), encoding="utf-8")
+
+    dll_dir = job["dll_dir"]
+    if hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(dll_dir)
+    os.environ["PATH"] = dll_dir + os.pathsep + os.environ.get("PATH", "")
+    name = "ngspice.dll" if os.name == "nt" else "libngspice.so"
+    try:
+        ng = C.CDLL(str(Path(dll_dir) / name))
+    except OSError as e:
+        emit({"error": f"cannot load ngspice: {e}"})
+        return 2
+
+    SendChar = C.CFUNCTYPE(C.c_int, C.c_char_p, C.c_int, C.c_void_p)
+    SendStat = C.CFUNCTYPE(C.c_int, C.c_char_p, C.c_int, C.c_void_p)
+    ControlledExit = C.CFUNCTYPE(C.c_int, C.c_int, C.c_bool, C.c_bool, C.c_int, C.c_void_p)
+    SendData = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.c_int, C.c_void_p)
+    SendInitData = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.c_void_p)
+    BGThreadRunning = C.CFUNCTYPE(C.c_int, C.c_bool, C.c_int, C.c_void_p)
+
+    def on_char(s, _id, _u):
+        log.append((s or b"").decode("utf-8", "replace"))
+        return 0
+
+    def on_stat(_s, _id, _u):
+        return 0
+
+    def on_exit(status, _unload, _quit, _id, _u):
+        state["exit"] = status
+        return 0
+
+    def on_data(_d, _n, _id, _u):
+        return 0
+
+    def on_init(_d, _id, _u):
+        return 0
+
+    def on_bg(_running, _id, _u):
+        return 0
+
+    # ngspice calls these from its own code (and threads): keep every one referenced until exit.
+    cbs = (SendChar(on_char), SendStat(on_stat), ControlledExit(on_exit), SendData(on_data),
+           SendInitData(on_init), BGThreadRunning(on_bg))
+    _worker.callbacks = cbs
+
+    class VecInfo(C.Structure):
+        _fields_ = [("vname", C.c_char_p), ("vtype", C.c_int), ("vflags", C.c_short),
+                    ("vrealdata", C.POINTER(C.c_double)), ("vcompdata", C.POINTER(C.c_double)),
+                    ("vlength", C.c_int)]
+
+    ng.ngSpice_Init.argtypes = [SendChar, SendStat, ControlledExit, SendData, SendInitData, BGThreadRunning,
+                                C.c_void_p]
+    ng.ngSpice_Init.restype = C.c_int
+    ng.ngSpice_Command.argtypes = [C.c_char_p]
+    ng.ngSpice_Command.restype = C.c_int
+    ng.ngSpice_Circ.argtypes = [C.POINTER(C.c_char_p)]
+    ng.ngSpice_Circ.restype = C.c_int
+    ng.ngSpice_CurPlot.restype = C.c_char_p
+    ng.ngSpice_AllVecs.argtypes = [C.c_char_p]
+    ng.ngSpice_AllVecs.restype = C.POINTER(C.c_char_p)
+    ng.ngGet_Vec_Info.argtypes = [C.c_char_p]
+    ng.ngGet_Vec_Info.restype = C.POINTER(VecInfo)
+
+    ng.ngSpice_Init(*cbs, None)
+
+    def cmd(c: str) -> int:
+        return ng.ngSpice_Command(c.encode())
+
+    for c in ("set noaskquit", "set nomoremode", "set ngbehavior=ps"):
+        cmd(c)
+    for cm in job.get("codemodels", []):
+        cmd(f"codemodel {cm}")
+
+    lines = [ln.encode("utf-8", "replace") for ln in job["netlist"]]
+    arr = (C.c_char_p * (len(lines) + 1))(*lines, None)
+    rc = ng.ngSpice_Circ(arr)
+    if rc != 0 or state["exit"] is not None:
+        emit({"error": "ngspice rejected the netlist"})
+        return 3
+    before = (ng.ngSpice_CurPlot() or b"").decode()
+    cmd(job["analysis"])
+    plot = (ng.ngSpice_CurPlot() or b"").decode()
+    if state["exit"] is not None or not plot or plot == before or plot == "const":
+        emit({"error": "ngspice analysis failed"})
+        return 4
+
+    vecs = {}
+    names = ng.ngSpice_AllVecs(plot.encode())
+    i = 0
+    while names and names[i]:
+        vn = names[i].decode("utf-8", "replace")
+        i += 1
+        info = ng.ngGet_Vec_Info(f"{plot}.{vn}".encode())
+        if not info:
+            continue
+        v = info.contents
+        n = v.vlength
+        if v.vrealdata:
+            vecs[vn] = {"re": [v.vrealdata[k] for k in range(n)]}
+        elif v.vcompdata:
+            vecs[vn] = {"re": [v.vcompdata[2 * k] for k in range(n)],
+                        "im": [v.vcompdata[2 * k + 1] for k in range(n)]}
+    emit({"plot": plot, "vectors": vecs})
+    sys.stdout.flush()
+    os._exit(0)  # skip ngspice's own teardown: it is not needed and can hang at exit
+
+
+# ============================================================================= server side
+_NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(meg|mil|[fpnumkgt])?[a-z]*$", re.I)
+_ANALYSES = ("op", "tran", "ac", "dc")
+_UNSAFE = re.compile(r"^\s*\.(control|endc)\b", re.I)
+
+
+def _num(v, what: str) -> str:
+    """A SPICE number ('1u', '10k', 2.5e-3) as text; anything else is refused (no command injection)."""
+    if isinstance(v, bool) or v is None:
+        raise ValueError(f"{what} must be a number, got {v!r}")
+    if isinstance(v, (int, float)):
+        if not math.isfinite(v):
+            raise ValueError(f"{what} must be finite, got {v!r}")
+        return repr(float(v))
+    s = str(v).strip()
+    if not _NUM.match(s) or len(s) > 32:
+        raise ValueError(f"{what} {v!r} is not a SPICE number like 1u, 10k, 2.5e-3")
+    return s
+
+
+def _spice_value(s: str) -> float:
+    m = re.match(r"^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|mil|[fpnumkgt])?", s.strip(), re.I)
+    mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6, "g": 1e9,
+            "t": 1e12, "mil": 25.4e-6}
+    return float(m.group(1)) * mult.get((m.group(2) or "").lower(), 1.0)
+
+
+def _analysis_cmd(analysis: str, params: dict) -> str:
+    p = dict(params or {})
+    if analysis == "op":
+        return "op"
+    if analysis == "tran":
+        step = _num(p.get("step", p.get("tstep")), "tran step")
+        stop = _num(p.get("stop", p.get("tstop")), "tran stop")
+        if _spice_value(stop) <= 0 or _spice_value(step) <= 0:
+            raise ValueError("tran step and stop must be > 0")
+        if _spice_value(stop) / _spice_value(step) > 5e6:
+            raise ValueError("tran stop/step is over 5 million points; use a larger step")
+        start = p.get("start", p.get("tstart"))
+        return f"tran {step} {stop}" + (f" {_num(start, 'tran start')}" if start is not None else "")
+    if analysis == "ac":
+        var = str(p.get("variation", "dec")).lower()
+        if var not in ("dec", "oct", "lin"):
+            raise ValueError("ac variation must be dec, oct or lin")
+        pts = p.get("points", 20)
+        if isinstance(pts, bool) or not isinstance(pts, (int, float)) or not 1 <= pts <= 10000:
+            raise ValueError("ac points must be a number from 1 to 10000")
+        f0 = _num(p.get("fstart", 1), "ac fstart")
+        f1 = _num(p.get("fstop", "1meg"), "ac fstop")
+        if not 0 < _spice_value(f0) <= _spice_value(f1):
+            raise ValueError("ac needs 0 < fstart <= fstop")
+        return f"ac {var} {int(pts)} {f0} {f1}"
+    if analysis == "dc":
+        src = str(p.get("source", ""))
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,30}", src):
+            raise ValueError("dc needs params.source, the name of a V or I source like 'V1'")
+        a, b, s = (_num(p.get(k), f"dc {k}") for k in ("start", "stop", "step"))
+        if _spice_value(s) == 0 or abs((_spice_value(b) - _spice_value(a)) / _spice_value(s)) > 1e6:
+            raise ValueError("dc step must be non-zero and give at most a million points")
+        return f"dc {src.lower()} {a} {b} {s}"  # ngspice lower-cases instance names
+    raise ValueError(f"analysis must be one of {_ANALYSES}, got {analysis!r}")
+
+
+_NO_MODEL = re.compile(r"^\s*(\S+)\s+__\S*\s*$")  # kicad-cli's line for a part with no SPICE model
+
+
+def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> list[str]:
+    sch = Path(schematic_path)
+    if not sch.exists() or sch.suffix != ".kicad_sch":
+        raise FileNotFoundError(f"No schematic at {sch}")
+    from .hierarchy import project_root
+    root = Path(project_root(str(sch)))
+    out = work / "circuit.cir"
+    cli("sch", "export", "netlist", "--format", "spice", "-o", str(out), str(root))
+    lines = out.read_text(encoding="utf-8", errors="replace").splitlines()
+    body, in_ctl = [], False
+    for ln in lines:  # drop .control blocks and old analysis lines: the analysis is ours to run
+        if _UNSAFE.match(ln):
+            in_ctl = ln.strip().lower().startswith(".control")
+            continue
+        if in_ctl:
+            continue
+        if re.match(r"^\s*\.(op|tran|ac|dc|noise|tf|sens|pz|disto|end)\b", ln, re.I):
+            continue
+        m = _NO_MODEL.match(ln)
+        if m:  # connectors, test points, holes...: nothing to simulate, and ngspice can't parse the line
+            if skipped is not None:
+                skipped.append(m.group(1))
+            continue
+        body.append(ln)
+    if not any(ln.strip() and not ln.lstrip().startswith(("*", ".")) for ln in body[1:]):
+        raise ValueError("The schematic has no simulatable parts (the SPICE netlist is empty)")
+    # KiCad names the ground net GND; ngspice's ground is node 0. Rename unless 0 is already used.
+    has0 = any(re.search(r"\s0(\s|$)", ln) for ln in body[1:])
+    if not has0:
+        body = [body[0]] + [re.sub(r"(?<=\s)GND(?=\s|$)", "0", ln) for ln in body[1:]]
+    if not body or not body[0].lstrip().startswith((".title", "*")):
+        body.insert(0, ".title kicad-mcp")
+    return body + [".end"]
+
+
+def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float) -> dict:
+    job = work / "job.json"
+    out = work / "result.json"
+    cm_dir = Path(KICAD_BIN).parent / "lib" / "ngspice"
+    job.write_text(json.dumps({
+        "dll_dir": str(KICAD_BIN), "netlist": netlist, "analysis": analysis_cmd, "out": str(out),
+        "codemodels": [str(p).replace("\\", "/") for p in sorted(cm_dir.glob("*.cm"))]}), encoding="utf-8")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # own console: a stray Ctrl-C event can't stop it
+    for _ in range(3):
+        out.unlink(missing_ok=True)  # never read an earlier run's answer as this one's
+        try:
+            r = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), str(job)], capture_output=True,
+                               text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=str(work),
+                               creationflags=flags)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"ngspice did not finish in {timeout:g} s (stopped)")
+        if out.exists() or r.returncode != 0xC000013A:  # 0xC000013A: stopped by a console Ctrl-C: run again
+            break
+    if not out.exists():
+        raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
+    res = json.loads(out.read_text(encoding="utf-8"))
+    if "error" in res:
+        errs = [ln for ln in res.get("log", []) if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
+        raise RuntimeError(f"{res['error']}: " + " | ".join((errs or res.get("log", []))[-12:]))
+    return res
+
+
+def _pretty(vn: str) -> str:
+    """ngspice vector name -> what a user writes: '/out' -> 'OUT' style is kept lower-case by ngspice."""
+    m = re.fullmatch(r"(.+)#branch", vn)
+    if m:
+        return f"I({m.group(1).upper()})"
+    vn = re.sub(r"^v\((.*)\)$", r"\1", vn)
+    return vn.lstrip("/")
+
+
+def _probe_key(p: str) -> str:
+    s = str(p).strip()
+    m = re.fullmatch(r"[iI]\((.+)\)", s)
+    if m:
+        return f"I({m.group(1).strip().upper()})"
+    m = re.fullmatch(r"[vV]\((.+)\)", s)
+    if m:
+        s = m.group(1)
+    return s.strip().lstrip("/").lower()
+
+
+def _downsample(n: int, max_points: int) -> list[int]:
+    if n <= max_points:
+        return list(range(n))
+    step = (n - 1) / (max_points - 1)
+    return sorted({round(i * step) for i in range(max_points)})
+
+
+def _sig(v: float) -> float:
+    return float(f"{v:.6g}") if math.isfinite(v) else v
+
+
+def _plot_png(path: Path, x: list[float], xname: str, series: dict[str, list[float]], ylabel: str,
+              logx: bool, title: str):
+    from PIL import Image as PImage, ImageDraw
+    W, H, L, R, T, B = 900, 520, 80, 170, 40, 60
+    img = PImage.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(img)
+    xs = [math.log10(v) if logx else v for v in x if (v > 0 or not logx)]
+    if logx:
+        x = [v for v in x if v > 0]
+    ys = [v for s in series.values() for v in s if math.isfinite(v)]
+    if not xs or not ys:
+        img.save(path)
+        return
+    x0, x1 = min(xs), max(xs)
+    y0, y1 = min(ys), max(ys)
+    if x1 == x0:
+        x1 = x0 + 1
+    if y1 == y0:
+        y0, y1 = y0 - (abs(y0) or 1) * 0.1, y1 + (abs(y1) or 1) * 0.1
+    pad = (y1 - y0) * 0.05
+    y0, y1 = y0 - pad, y1 + pad
+
+    def X(v):
+        return L + (v - x0) / (x1 - x0) * (W - L - R)
+
+    def Y(v):
+        return H - B - (v - y0) / (y1 - y0) * (H - T - B)
+
+    d.rectangle([L, T, W - R, H - B], outline="black")
+    for k in range(6):
+        gx = x0 + (x1 - x0) * k / 5
+        gy = y0 + (y1 - y0) * k / 5
+        d.line([X(gx), T, X(gx), H - B], fill=(225, 225, 225))
+        d.line([L, Y(gy), W - R, Y(gy)], fill=(225, 225, 225))
+        d.text((X(gx) - 20, H - B + 6), f"{(10 ** gx if logx else gx):.3g}", fill="black")
+        d.text((6, Y(gy) - 6), f"{gy:.4g}", fill="black")
+    d.text(((W - R + L) / 2 - 30, H - 25), xname + (" (log)" if logx else ""), fill="black")
+    d.text((6, 12), ylabel, fill="black")
+    d.text((L, 12), title, fill="black")
+    colors = [(31, 119, 180), (214, 39, 40), (44, 160, 44), (148, 103, 189), (255, 127, 14), (23, 190, 207),
+              (140, 86, 75), (227, 119, 194)]
+    for i, (name, ys_) in enumerate(series.items()):
+        c = colors[i % len(colors)]
+        pts = [(X(xv), Y(yv)) for xv, yv in zip(xs, ys_ if not logx else ys_[-len(xs):]) if math.isfinite(yv)]
+        if len(pts) == 1:
+            d.ellipse([pts[0][0] - 3, pts[0][1] - 3, pts[0][0] + 3, pts[0][1] + 3], fill=c)
+        elif pts:
+            d.line(pts, fill=c, width=2)
+        d.line([W - R + 10, T + 10 + 18 * i, W - R + 30, T + 10 + 18 * i], fill=c, width=3)
+        d.text((W - R + 35, T + 4 + 18 * i), name[:20], fill="black")
+    img.save(path)
+
+
+@_tool()
+def simulate(schematic_path: str, analysis: str = "op", params: dict | None = None,
+             probes: list[str] | None = None, max_points: int = 200, plot_path: str | None = None,
+             timeout_s: float = 120) -> dict:
+    """Run a SPICE simulation of the schematic with KiCad's ngspice.
+
+    analysis: 'op' (DC operating point), 'tran' (params step, stop[, start], e.g. {"step":"1u",
+    "stop":"5m"}), 'ac' (params variation dec|oct|lin, points, fstart, fstop) or 'dc' (params source,
+    start, stop, step: sweep a source). Values are SPICE numbers ('10k', '1u', 2e-3).
+    probes: node names ('OUT', '/OUT', 'V(OUT)') or source currents ('I(V1)'); default all.
+    Parts need SPICE models: Device:R/C/L work from their Value; sources come from the
+    Simulation_SPICE library (VDC, VSIN, VPULSE, ...) or a Sim.* field. The ground net (GND) is
+    node 0. op returns {"nodes": {name: volts}, "currents": {...}}; the others return the sweep
+    variable and each probe sampled down to max_points (ac gives magnitude in dB and phase in
+    degrees). plot_path (.png) also draws the curves."""
+    analysis = str(analysis).lower().strip()
+    cmd = _analysis_cmd(analysis, params or {})
+    if isinstance(max_points, bool) or not isinstance(max_points, int) or not 2 <= max_points <= 100000:
+        raise ValueError("max_points must be an integer from 2 to 100000")
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not 1 <= timeout_s <= 3600:
+        raise ValueError("timeout_s must be 1..3600")
+    if probes is not None and (not isinstance(probes, (list, tuple)) or not all(isinstance(p, str) for p in probes)):
+        raise ValueError("probes must be a list of node names like ['OUT', 'I(V1)']")
+    if plot_path is not None and Path(plot_path).suffix.lower() != ".png":
+        raise ValueError("plot_path must end in .png")
+    with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
+        work = Path(tmp)
+        skipped: list[str] = []
+        netlist = _netlist(schematic_path, work, skipped)
+        res = _run_worker(netlist, cmd, work, float(timeout_s))
+
+    vecs = res["vectors"]
+    scale_names = {"op": None, "tran": "time", "ac": "frequency", "dc": None}
+    scale = scale_names[analysis]
+    if analysis == "dc":  # the sweep vector is named after the source (v-sweep / i-sweep)
+        scale = next((k for k in vecs if k.endswith("-sweep")), None)
+    case = {}  # ngspice lower-cases node names; give them back as the schematic spells them
+    for ln in netlist[1:]:
+        if ln.strip() and not ln.lstrip().startswith(("*", ".", "+")):
+            for tok in ln.split()[1:]:
+                case.setdefault(tok.lstrip("/").lower(), tok.lstrip("/"))
+    signals = {}
+    for k, v in vecs.items():
+        if k != scale:
+            n = _pretty(k)
+            signals[n if n.startswith("I(") else case.get(n.lower(), n)] = v
+    signals = {k: v for k, v in signals.items() if k.lower() not in ("v-sweep", "i-sweep", "frequency", "time")}
+    if probes:
+        want = {_probe_key(p): p for p in probes}
+        have = {(_probe_key(k) if not k.startswith("I(") else k): k for k in signals}
+        missing = [p for key, p in want.items() if key not in have]
+        if missing:
+            raise KeyError(f"No such node/current {missing}; available: {sorted(signals)[:40]}")
+        signals = {want[key]: signals[have[key]] for key in want}
+    out = {"analysis": analysis, "command": cmd, "netlist": netlist, "skipped": skipped}
+
+    if analysis == "op":
+        nodes = {k: _sig(v["re"][0]) for k, v in signals.items() if not k.startswith("I(") and v["re"]}
+        cur = {k: _sig(v["re"][0]) for k, v in signals.items() if k.startswith("I(") and v["re"]}
+        out.update(nodes=nodes, currents=cur)
+        return out
+
+    xv = vecs[scale]["re"] if scale in vecs else list(range(len(next(iter(vecs.values()))["re"])))
+    idx = _downsample(len(xv), max_points)
+    out["x"] = {"name": scale or "index", "values": [_sig(xv[i]) for i in idx]}
+    out["total_points"] = len(xv)
+    series, phases = {}, {}
+    for name, v in signals.items():
+        if "im" in v:
+            mag = [math.hypot(v["re"][i], v["im"][i]) for i in idx]
+            series[name] = [_sig(20 * math.log10(m)) if m > 0 else -400.0 for m in mag]
+            phases[name] = [_sig(math.degrees(math.atan2(v["im"][i], v["re"][i]))) for i in idx]
+        else:
+            series[name] = [_sig(v["re"][i]) for i in idx]
+    out["vectors"] = series
+    if phases:
+        out["phase_deg"] = phases
+        out["units"] = "dB / degrees (-400 dB means exactly zero)"
+        if all(v <= -399 for s in series.values() for v in s):
+            out["note"] = ("Every AC response is zero: no source has an AC magnitude. Use a Simulation_SPICE "
+                           "VSIN source or add ac=1 to a source's Sim.Params field.")
+    if plot_path:
+        _plot_png(Path(plot_path), out["x"]["values"], out["x"]["name"], series,
+                  "dB" if analysis == "ac" else "value", analysis == "ac", f"{analysis}: {cmd}")
+        out["plot"] = str(plot_path)
+    return out
+
+
+if __name__ == "__main__":
+    sys.exit(_worker(sys.argv[1]))

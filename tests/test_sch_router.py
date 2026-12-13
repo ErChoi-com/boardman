@@ -1,0 +1,232 @@
+"""The schematic wire router draws real wires between pins: the netlist afterwards is exactly the
+nets that were asked for (no accidental shorts, nothing left open), no wire runs through a symbol
+body, most connections are wires (labels only where no path exists), routing twice changes nothing,
+and hostile input is refused cleanly.
+
+Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality/properties.py).
+"""
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import sch_router as R
+from kicad_mcp import schematic as SC
+from kicad_mcp import sexpr as S
+from kicad_mcp.project import create_project
+from kicad_mcp.sync import get_netlist
+
+ALLOWED = (ValueError, KeyError, FileNotFoundError)
+PARTS = [("Device:R", None), ("Device:C", None), ("Device:LED", None), ("Device:R", None),
+         ("Amplifier_Operational:LM358", 1), ("Device:C", None)]
+_n = itertools.count()
+
+
+def _fresh(work):
+    return create_project(str(work / f"r{next(_n)}"), "t")["schematic"]
+
+
+def _gen_layout(rng):
+    """3-6 parts in distinct slots of a 25.4 mm lattice (so bodies never overlap), random rotation,
+    then random nets of 2-3 pins over most of their pins."""
+    slots = rng.sample([(x, y) for x in range(4) for y in range(3)], rng.randint(3, 6))
+    parts = [(rng.choice(PARTS), 50.8 + 25.4 * x, 50.8 + 25.4 * y, rng.choice([0, 90, 180, 270]))
+             for x, y in slots]
+    return {"parts": parts, "seed": rng.random(), "frac": rng.choice([0.6, 0.8, 1.0])}
+
+
+def _build(work, c):
+    import random
+    sch = _fresh(work)
+    pins = []
+    for (lib, unit), x, y, rot in c["parts"]:
+        r = SC.add_symbol(sch, lib, x, y, rotation_deg=rot, **({"unit": unit} if unit else {}))
+        pins += [p["pin"] for p in SC.get_symbol_pins(sch, r["ref"])]
+    rng = random.Random(c["seed"])
+    rng.shuffle(pins)
+    pins = pins[:max(2, int(len(pins) * c["frac"]))]
+    nets, i = {}, 0
+    while len(pins) - i >= 2:
+        k = 3 if len(pins) - i >= 5 and rng.random() < 0.35 else 2
+        nets[f"N{len(nets) + 1}"] = pins[i:i + k]
+        i += k
+    return sch, nets
+
+
+def _groups(sch) -> set:
+    return {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1}
+
+
+def _segments(sch):
+    tree = S.parse(Path(sch).read_text(encoding="utf-8"))
+    out = []
+    for w in S.find(tree, "wire"):
+        pts = [(float(p[1]), float(p[2])) for p in S.find(S.first(w, "pts"), "xy")]
+        out += list(zip(pts, pts[1:]))
+    return out
+
+
+def _through_body(seg, box) -> bool:
+    """The wire's interior (its two ends excluded) touches the shape: crossing a drawn line counts,
+    so does running along one. A wire may end on a pin, never inside or on a body."""
+    (x1, y1), (x2, y2) = seg
+    l, t, r, b = box
+    e = 0.01
+    if x1 == x2:
+        lo, hi = min(y1, y2) + e, max(y1, y2) - e
+        return l - e <= x1 <= r + e and lo <= b + e and hi >= t - e and lo < hi
+    if y1 == y2:
+        lo, hi = min(x1, x2) + e, max(x1, x2) - e
+        return t - e <= y1 <= b + e and lo <= r + e and hi >= l - e and lo < hi
+    return True  # a diagonal wire is a failure on its own
+
+
+stats = {"wired": 0, "total": 0}
+
+
+def test_routed_netlist_is_exactly_the_requested_nets(work):
+    def run(c):
+        sch, nets = _build(work, c)
+        out = R.route_schematic(sch, nets)
+        return sch, nets, out
+
+    def holds(c, res):
+        sch, nets, out = res
+        want = {frozenset(p) for p in nets.values()}
+        got = _groups(sch)
+        assert got == want, f"netlist {sorted(map(sorted, got))} != requested {sorted(map(sorted, want))}; {out}"
+        shapes = R.body_boxes(sch)
+        for seg in _segments(sch):
+            hit = [ref for ref, bs in shapes.items() for box in bs if _through_body(seg, box)]
+            assert not hit, f"wire {seg} runs through {hit}"
+            assert seg[0][0] == seg[1][0] or seg[0][1] == seg[1][1], f"diagonal wire {seg}"
+        stats["wired"] += out["wired"]
+        stats["total"] += out["connections"]
+        return True
+
+    P.postcondition(run, _gen_layout, holds, seeds=range(25))
+    assert stats["total"] and stats["wired"] / stats["total"] >= 0.95, \
+        f"only {stats['wired']}/{stats['total']} connections drawn as wires"
+
+
+def test_routing_twice_changes_nothing(work):
+    def act(c):
+        sch, nets = c["built"]
+        R.route_schematic(sch, nets)
+        return sch
+
+    def gen(rng):
+        c = _gen_layout(rng)
+        c["built"] = _build(work, c)
+        R.route_schematic(*c["built"])
+        return c
+
+    P.idempotent_in_place(act, gen, observe=lambda c: Path(c["built"][0]).read_text(encoding="utf-8"), seeds=range(6))
+
+
+def test_connect_pins_routes_around_parts(work):
+    """connect_pins (the plain tool) now uses the router: the two pins and nothing else join."""
+    def run(c):
+        sch, nets = _build(work, c)
+        a, b = next(iter(nets.values()))[:2]
+        SC.connect_pins(sch, a, b)
+        return sch, a, b
+
+    def holds(c, res):
+        sch, a, b = res
+        assert _groups(sch) == {frozenset((a, b))}, _groups(sch)
+        return True
+
+    P.postcondition(run, _gen_layout, holds, seeds=range(8))
+
+
+def test_hostile_routes_refused(work):
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8)
+    SC.add_symbol(sch, "Device:R", 76.2, 50.8)
+    before = Path(sch).read_text(encoding="utf-8")
+    bad = [{"N1": ["R1.1"]}, {"N1": []}, {"N1": ["R9.1", "R1.1"]}, {"N1": ["R1.7", "R2.1"]},
+           {"N1": ["R1.1", "R2.1"], "N2": ["R1.1", "R2.2"]}, {"": ["R1.1", "R2.1"]}, {"N1": "R1.1"},
+           {"N1": [None, "R2.1"]}, [], {}, None, {"N1": ["R1.1", "R1.1"]}, {"a b(": ["R1.1", "R2.1"]}]
+    P.never_crashes(lambda nets: R.route_schematic(sch, nets), lambda rng: rng.choice(bad),
+                    allowed=ALLOWED, seeds=range(40))
+    assert Path(sch).read_text(encoding="utf-8") == before, "a refused route changed the file"
+    P.never_crashes(lambda p: R.route_schematic(p, {"N": ["R1.1", "R2.1"]}),
+                    lambda rng: rng.choice([str(work / "missing.kicad_sch"), str(work), ""]),
+                    allowed=ALLOWED + (IsADirectoryError, PermissionError), seeds=range(6))
+
+
+def test_wires_cross_buses_but_never_run_along_or_end_on_them(work):
+    """A bus across the path: the wire may cross it at right angles, never overlap it or end on it
+    (and the netlist is still exactly the requested pair)."""
+    from kicad_mcp import sch_units_buses as B
+
+    def run(c):
+        sch = _fresh(work)
+        a = SC.add_symbol(sch, "Device:R", 50.8, 50.8, rotation_deg=90)["ref"]
+        b = SC.add_symbol(sch, "Device:R", 50.8 + c["gap"], 50.8 + c["dy"], rotation_deg=90)["ref"]
+        x = 50.8 + c["bx"]
+        B.add_bus(sch, [[x, 30.48], [x, 88.9]])
+        B.add_bus(sch, [[58.42, 50.8 + c["by"]], [x, 50.8 + c["by"]]])
+        out = R.route_schematic(sch, {"N": [f"{a}.2", f"{b}.1"]})
+        return sch, a, b, x, out
+
+    def holds(c, res):
+        sch, a, b, x, out = res
+        assert _groups(sch) == {frozenset((f"{a}.2", f"{b}.1"))}
+        assert out["wired"] == 1, out
+        tree = S.parse(Path(sch).read_text(encoding="utf-8"))
+        buses = [[(float(p[1]), float(p[2])) for p in S.find(S.first(w, "pts"), "xy")] for w in S.find(tree, "bus")]
+        for (p, q) in _segments(sch):
+            for bus in buses:
+                for (u, v) in zip(bus, bus[1:]):
+                    for end in (p, q):  # no wire end anywhere on a bus
+                        assert not _on_seg(end, u, v), f"wire end {end} on bus {u}-{v}"
+                    if (p[0] == q[0] == u[0] == v[0]) or (p[1] == q[1] == u[1] == v[1]):
+                        lo, hi = max(min(p[0] + p[1], q[0] + q[1]), min(u[0] + u[1], v[0] + v[1])), \
+                            min(max(p[0] + p[1], q[0] + q[1]), max(u[0] + u[1], v[0] + v[1]))
+                        assert lo >= hi, f"wire {p}-{q} runs along bus {u}-{v}"
+        return True
+
+    P.postcondition(run, lambda rng: {"gap": rng.choice([20.32, 25.4, 30.48]), "dy": rng.choice([0, 7.62, -10.16]),
+                                      "bx": rng.choice([10.16, 12.7]), "by": rng.choice([0, 0, 1.27, -2.54])},
+                    holds, seeds=range(8))
+
+
+def _on_seg(pt, u, v, e=0.01):
+    return (min(u[0], v[0]) - e <= pt[0] <= max(u[0], v[0]) + e and
+            min(u[1], v[1]) - e <= pt[1] <= max(u[1], v[1]) + e and
+            abs((v[0] - u[0]) * (pt[1] - u[1]) - (v[1] - u[1]) * (pt[0] - u[0])) < e)
+
+
+def test_nets_tapping_one_bus_stay_separate(work):
+    """Two nets each fanned onto the same bus are still two nets to the router: both get routed."""
+    from kicad_mcp import sch_units_buses as B
+
+    def run(c):
+        sch = _fresh(work)
+        refs = [SC.add_symbol(sch, "Device:R", 50.8 + 25.4 * i, 76.2, rotation_deg=90)["ref"] for i in range(4)]
+        B.add_bus(sch, [[38.1, 60.96], [140.97, 60.96]])
+        for i, ref in enumerate(refs[:2]):  # left pin of R1, R2 tapped onto the bus by an entry + stub
+            x = 50.8 + 25.4 * i - 3.81
+            B.add_bus_entry(sch, x - 2.54, 60.96, 2.54, 2.54)
+            SC.add_wire(sch, [[x, 63.5], [x, 76.2]])
+        nets = {"A": [f"{refs[0]}.1", f"{refs[2]}.2"], "B": [f"{refs[1]}.1", f"{refs[3]}.2"]}
+        if c["join"]:  # the two tapped pins themselves: not connected yet, so it must be routed
+            nets = {"A": [f"{refs[0]}.1", f"{refs[1]}.1"]}
+        if c["swap"]:
+            nets = dict(reversed(list(nets.items())))
+        return sch, nets, R.route_schematic(sch, nets)
+
+    def holds(c, res):
+        sch, nets, out = res
+        assert not out["skipped_already_connected"], f"bus merged separate nets: {out}"
+        assert out["connections"] == len(nets), out
+        assert _groups(sch) == {frozenset(v) for v in nets.values()}, _groups(sch)
+        return True
+
+    P.postcondition(run, lambda rng: {"swap": rng.random() < 0.5, "join": rng.random() < 0.4}, holds,
+                    seeds=range(5))
