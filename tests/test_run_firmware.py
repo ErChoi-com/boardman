@@ -10,8 +10,10 @@ The ELFs are untrusted downloads and are only ever executed inside Renode.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import urllib.request
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
@@ -19,9 +21,16 @@ from kicad_mcp import firmware as F
 from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
-# this machine's Renode and Renode's test ELFs (the server itself only reads RENODE)
-os.environ.setdefault("RENODE", r"C:\Users\ernes\renode-sim\renode\renode_1.17.1-portable")
-ELF_DIR = Path(r"C:\Users\ernes\renode-sim\dl\elf")
+# Renode comes from the RENODE env var or PATH, as in the server. The test ELFs are Renode's own,
+# fetched once from Antmicro's server into ELF_DIR; each name carries its size and SHA-1, checked on download.
+ELF_DIR = Path(os.environ.get("KICAD_MCP_ELF_DIR", Path.home() / ".kicad-mcp" / "elf"))
+ELF_URL = "https://dl.antmicro.com/projects/renode/"
+ELF_FILES = (
+    "96b_neonkey--zephyr-hello_world.elf-s_501484-9ae96ed2a646347a7642504654956afa75923832",
+    "b_l072z_lrwan1--zephyr-blinky.elf-s_395652-4d2c6106335435629d3611d2a732e37ca9f17eeb",
+    "nucleo_h753zi--zephyr-ina228.elf-s_759988-169383ab8780027b435f6d7ed4289188247949da",
+)
+ELF_NAME = re.compile(r".*-s_(\d+)-([0-9a-f]{40})$")
 
 # tests/peripherals/ArrayMemory.robot: 96b_neonkey hello_world, "Wait For Line On Uart  Hello World!"
 NEONKEY = "96b_neonkey--zephyr-hello_world.elf-*"
@@ -51,7 +60,18 @@ H753_OVERLAY = """&usart3 { pinctrl-0 = <&usart3_tx_pd8 &usart3_rx_pd9>; status 
 _n = [0]
 
 
+def _fetch(name):
+    size, sha = ELF_NAME.match(name).groups()
+    data = urllib.request.urlopen(ELF_URL + name).read()
+    assert len(data) == int(size) and hashlib.sha1(data).hexdigest() == sha, f"{name}: size or SHA-1 mismatch"
+    ELF_DIR.mkdir(parents=True, exist_ok=True)
+    (ELF_DIR / name).write_bytes(data)
+
+
 def _elf(pattern):
+    for name in ELF_FILES:
+        if Path(name).match(pattern) and not (ELF_DIR / name).exists():
+            _fetch(name)
     hits = sorted(ELF_DIR.glob(pattern))
     assert len(hits) == 1, f"want one ELF {pattern} under {ELF_DIR}, found {hits}"
     return str(hits[0])
@@ -196,7 +216,7 @@ def test_run_firmware_names_how_to_find_renode(work):
     """With no RENODE setting and no renode on PATH the tool says how to point it at Renode.
     Catches: a hard-coded install path, or a bare 'file not found' from the subprocess."""
     saved = {k: os.environ.get(k) for k in ("RENODE", "PATH")}
-    os.environ.pop("RENODE")
+    os.environ.pop("RENODE", None)
     os.environ["PATH"] = ""
     try:
         F.run_firmware(_neonkey_board(work), _elf(NEONKEY), seconds=1.0)

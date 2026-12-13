@@ -1,4 +1,6 @@
-# KiCad MCP server
+# Tracewright
+
+A KiCad 10 MCP server.
 
 Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 108 tools (325 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
@@ -181,15 +183,29 @@ tests/
   visual_check.py      Playwright before/after PNG of footprint moves (uses tests/_render.py)
 ```
 
-## Setup (already done on this machine)
+## Setup
+
+Needs KiCad 10 (Windows paths below; on Linux/macOS use KiCad's Python the same way).
 
 ```powershell
+git clone https://github.com/ErChoi-com/tracewright
+cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-claude mcp add kicad --scope user -- "C:\Users\ernes\kicad-mcp\.venv\Scripts\python.exe" "C:\Users\ernes\kicad-mcp\server.py"
+claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 ```
 
 The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+
+Optional:
+- **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
+  (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
+- **Freerouting** (for `autoroute`): see Known limits; without it the built-in router is used.
+
+Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
+`.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
+`.venv\Scripts\python.exe tests\run_tests.py`. `test_run_firmware` needs Renode and downloads three of
+Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first run.
 
 ## Typical flow
 
@@ -237,3 +253,7 @@ The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: v
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+MIT (see LICENSE). Code adapted from other projects keeps its own license; see THIRD_PARTY_NOTICES.md.

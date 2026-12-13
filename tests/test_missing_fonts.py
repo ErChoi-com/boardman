@@ -32,7 +32,7 @@ def _run(code, *args):
     root = str(Path(__file__).resolve().parents[1])        # the child imports kicad_mcp from this checkout
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
     try:
-        r = subprocess.run([sys.executable, "-c", code, *args], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, "-c", code, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=env)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"hung for {TIMEOUT_S} s on a board with a missing font") from None

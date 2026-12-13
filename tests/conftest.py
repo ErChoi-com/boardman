@@ -22,15 +22,18 @@ if str(ROOT) not in sys.path:
 
 try:
     import pytest
-    fixture = pytest.fixture
-except ImportError:  # run_tests.py reads the marks set below
+except ImportError:
     pytest = None
 
-    def fixture(fn=None, *, autouse=False):
-        def mark(f):
-            f._fixture, f._autouse = True, autouse
-            return f
-        return mark(fn) if fn else mark
+# run_tests.py reads the plain functions from here, whether or not pytest is installed
+FIXTURES: dict[str, tuple] = {}     # name -> (function, autouse)
+
+
+def fixture(fn=None, *, autouse=False):
+    def mark(f):
+        FIXTURES[f.__name__] = (f, autouse)
+        return pytest.fixture(autouse=autouse)(f) if pytest else f
+    return mark(fn) if fn else mark
 
 
 def _repo_files() -> set[Path]:

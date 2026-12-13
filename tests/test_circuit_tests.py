@@ -66,7 +66,7 @@ def _intent(c):
 
 
 def _run(path):
-    r = subprocess.run([sys.executable, "-I", str(path)], capture_output=True, text=True, timeout=900,
+    r = subprocess.run([sys.executable, "-I", str(path)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900,
                        stdin=subprocess.DEVNULL, cwd=str(Path(path).parent))
     return r.returncode, r.stdout + r.stderr
 

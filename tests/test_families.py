@@ -156,7 +156,7 @@ def test_profile_naming_a_kind_advertises_only_that_kind():
             "a = kinds(); tool_profiles.enable_tools('add.symbol'); print(json.dumps([a, kinds()]))\n")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = {**os.environ, "KICAD_MCP_TOOLS": "add.zone", "PYTHONPATH": root}
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=300)
+    out = subprocess.run([sys.executable, "-c", code], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=300)
     assert out.returncode == 0, out.stderr[-2000:]
     before, after = json.loads(out.stdout.strip().splitlines()[-1])
     assert before == ["zone"], before

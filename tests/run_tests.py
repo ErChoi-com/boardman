@@ -25,8 +25,8 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import conftest  # noqa: E402
 
-FIXTURES = {n: f for n, f in vars(conftest).items() if getattr(f, "_fixture", False)}
-AUTOUSE = [n for n, f in FIXTURES.items() if getattr(f, "_autouse", False)]
+FIXTURES = {n: f for n, (f, _) in conftest.FIXTURES.items()}
+AUTOUSE = [n for n, (_, auto) in conftest.FIXTURES.items() if auto]
 
 
 def _resolve(name, cache, teardown, stack=()):
