@@ -480,6 +480,9 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         ns, _, typ = c.rpartition(".")
         vendor, _, block = typ.partition("_")
         v = _alnum(vendor)
+        n = _prefix(v, dev)
+        if not block and n >= MIN_VENDOR_PREFIX:    # one word (STM32F1GPIOPort): the block word follows what the
+            block = vendor[n:]                       # device's name spells (STM32F1 of STM32F103: GPIOPort)
         p = max(_common(v, dev), kin.get(v, 0))
         if p < MIN_VENDOR_PREFIX:
             continue
@@ -489,6 +492,9 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         if not same_ip and (not _same_family(v, dev) or (seen and v not in dev and ns in CATCH_ALL)):
             continue                             # another family's IP, or a catch-all class of another series
         b = _alnum(block)
+        own = v in dev and b in (_alnum(stem), _alnum(group))   # the device's vendor's class for this very block
+        if seen and not own and not any(_jaccard(layout, x["layout"]) >= MIN_CLASS_SIMILARITY for x in seen):
+            continue                             # its examples show what it models, and it is not this block
         word = _block_word(b, stem, group)
         named = word >= MIN_VENDOR_PREFIX or (bool(b) and b in (_alnum(stem), _alnum(group)))
         kind = (ns in kinds and ns not in CATCH_ALL) or \
