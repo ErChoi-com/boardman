@@ -108,7 +108,8 @@ def test_read_pairs_takes_the_first_two_columns(work):
 
 
 def test_renode_is_found_in_every_layout(work):
-    """The folder given, else $RENODE, else modelgen/renode/<version>, else the folder of the renode on PATH;
+    """The folder given, else $RENODE, else modelgen/renode/<version> (one holding platforms/), else the folder
+    of the renode on PATH, else the package's install folder when a renode is on PATH;
     the command is the portable launcher, else dotnet with bin/Renode.dll (the Linux package), else renode on
     PATH; the robot runner's server is the launcher or the dll's folder. None of these: an error that says
     how to point at Renode. Catches: a Linux package (no launcher in the folder) taken for no Renode, the
@@ -125,16 +126,22 @@ def test_renode_is_found_in_every_layout(work):
         os.environ[CM.RENODE_ENV] = str(package)
         assert CM.renode_root() == package.resolve()
         del os.environ[CM.RENODE_ENV]
+        (home / "renode" / "1.16").mkdir()                     # an older download, unpacked elsewhere
         with C.patched(CM, MODELGEN=home):
             assert CM.renode_root() == home / "renode" / "1.17"
         with C.patched(CM, MODELGEN=work / "none"), C.patched(CM.shutil, which={"renode": str(portable / "renode")}.get):
             assert CM.renode_root() == portable.resolve()
-        with C.patched(CM, MODELGEN=work / "none"), C.patched(CM.shutil, which=lambda n: None):
-            try:
-                CM.renode_root()
-                raise AssertionError("no Renode, yet one was found")
-            except FileNotFoundError as e:
-                assert CM.RENODE_ENV in str(e)
+        (work / "usr" / "bin").mkdir(parents=True)              # the package's launcher, away from its folder
+        launcher = {"renode": str(work / "usr" / "bin" / "renode")}.get
+        with C.patched(CM, MODELGEN=work / "none", INSTALL_DIRS=(package,)), C.patched(CM.shutil, which=launcher):
+            assert CM.renode_root() == package
+        for which in (lambda n: None, launcher):
+            with C.patched(CM, MODELGEN=work / "none", INSTALL_DIRS=()), C.patched(CM.shutil, which=which):
+                try:
+                    CM.renode_root()
+                    raise AssertionError("no Renode, yet one was found")
+                except FileNotFoundError as e:
+                    assert CM.RENODE_ENV in str(e)
     finally:
         if old is not None:
             os.environ[CM.RENODE_ENV] = old

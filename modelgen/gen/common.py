@@ -14,6 +14,7 @@ MODELGEN = Path(__file__).resolve().parents[1]
 RENODE_ENV = "RENODE"
 LAUNCHERS = ("renode.exe", "renode", "Renode.exe")   # portable Windows / portable Linux packages
 DOTNET_DLL = Path("bin") / "Renode.dll"               # the .deb / dotnet package: no launcher in the folder
+INSTALL_DIRS = (Path("/opt/renode"),)                 # where the Linux package puts Renode beside a launcher elsewhere
 
 
 def local_path(p: str | Path) -> Path:
@@ -25,7 +26,7 @@ def local_path(p: str | Path) -> Path:
 
 def renode_root(arg: str | Path | None = None) -> Path:
     """The Renode folder (the one holding platforms/): the argument, else $RENODE, else modelgen/renode/*,
-    else the folder of the renode on PATH."""
+    else the folder of the renode on PATH or, with a renode on PATH, an INSTALL_DIRS folder."""
     for cand in (arg, os.environ.get(RENODE_ENV)):
         if cand:
             return Path(cand).resolve()
@@ -34,7 +35,7 @@ def renode_root(arg: str | Path | None = None) -> Path:
             return d
     w = shutil.which("renode")
     if w:
-        for d in (Path(w).resolve().parent, Path("/opt/renode")):
+        for d in (Path(w).resolve().parent, *INSTALL_DIRS):
             if (d / "platforms").is_dir():
                 return d
     raise FileNotFoundError(f"Renode not found: pass its folder or set {RENODE_ENV}")

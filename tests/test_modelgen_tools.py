@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sys
+import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -150,7 +151,8 @@ def test_evaluate_scores_a_leave_one_out_rebuild(work):
     """demo_b rebuilt from demo_a alone, and demo_a from demo_b: every shipped peripheral at an SVD address is
     found with its class and interrupt, and its name except PWR's, which the generator names after the SVD block
     (pwr) where the shipped file names its shim after the register (pwrCr1); the PWR shim on CSR1 sits inside PWR, not at an SVD base, so it is
-    not judged; a chip whose file applies an SVD (ApplySVD) pairs with it before pairs.tsv's row. Catches: the
+    not judged; a chip whose file applies an SVD (ApplySVD) pairs with it before pairs.tsv's row, one applying an
+    SVD the folder lacks does not pair, and pairs.tsv's comment and blank lines are no pairs. Catches: the
     chip's own blocks used as its examples (not leave-one-out), shims at no SVD base counted as missing,
     pairs.tsv overriding the SVD Renode's own file applies."""
     R, pairs, svds = C.demo_family(work)
@@ -168,6 +170,11 @@ def test_evaluate_scores_a_leave_one_out_rebuild(work):
     for chip, n in (("demo_a", 4), ("demo_b", 6)):
         v = s[chip]
         assert (v["shipped"], v["found"], v["type_ok"], v["name_ok"], v["irq_ok"], v["wrong"]) == (n, n, n, n - 1, n, []), (chip, v)
+    (R / "platforms/cpus/demo_c.repl").write_text("sysbus:\n    init:\n        ApplySVD @https://example.com/svd/GONE.svd\n")
+    assert [s.name for _, s in EV.pairs(R, svd_dir)] == ["DEMOA_APPLIED.svd"]
+    noted = work / "noted.tsv"
+    noted.write_text("# repl\tsvd\n\n" + pairs.read_text())
+    assert EV.pairs(R, svd_dir, noted) == EV.pairs(R, svd_dir, pairs)
 
 
 def test_a_generated_chip_loads_in_renode(work):
@@ -177,11 +184,7 @@ def test_a_generated_chip_loads_in_renode(work):
         root = CM.renode_root()
         CM.renode_cmd(root)
     except FileNotFoundError:
-        try:
-            import pytest
-        except ImportError:
-            return
-        pytest.skip("Renode is not installed")
+        raise unittest.SkipTest("Renode is not installed")      # a skip under pytest and run_tests.py alike
     R, pairs, svds = C.demo_family(work)
     known = G.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
     import compare
