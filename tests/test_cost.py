@@ -82,7 +82,63 @@ def test_concurrent_writers_keep_every_record(work):
     with ThreadPoolExecutor(8) as ex:
         list(ex.map(lambda i: C.record_price(f"C{i}", "lcsc", [[1, i / 100]], "s", store=store), range(20)))
     assert all(C.lookup_price(f"C{i}", store=store)["found"][0]["unit_price"] == i / 100 for i in range(20))
-    assert sorted(p.name for p in work.iterdir()) == ["p.json"]
+    assert sorted(p.name for p in work.iterdir()) == ["p.json", "p.json.lock"]
+
+
+def test_a_lock_file_left_by_a_crash_does_not_block_and_a_failed_write_leaves_nothing(work):
+    """The .lock file a crashed server leaves is no lock (the OS lock went with it), and a write that
+    fails half way keeps the old file and leaves no temp file. Fails on a wait, a lost record or
+    a stray file."""
+    import time
+    store = work / "p.json"
+    (work / "p.json.lock").write_text("", encoding="utf-8")
+    t = time.monotonic()
+    C.record_price("C1", "lcsc", [[1, 1.0]], "x", store=str(store))
+    assert time.monotonic() - t < 2
+    text = store.read_text(encoding="utf-8")
+    real = C.json.dump
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+    C.json.dump = broken
+    try:
+        C.record_price("C2", "lcsc", [[1, 2.0]], "y", store=str(store))
+        raise AssertionError("the failed write was not reported")
+    except OSError:
+        pass
+    finally:
+        C.json.dump = real
+    assert store.read_text(encoding="utf-8") == text
+    assert sorted(p.name for p in work.iterdir()) == ["p.json", "p.json.lock"]
+
+
+def test_the_store_must_be_a_json_price_file(work):
+    """A store path that isn't .json, or a .json file that doesn't hold {part: {vendor: record}}:
+    a plain ValueError naming the file, and the file left as it was. Fails on a crash of another
+    kind or an overwritten file."""
+    for name, body in (("p.txt", None), ("list.json", "[1, 2]"), ("bad.json", "{not json"),
+                       ("flat.json", '{"C1": 5}')):
+        f = work / name
+        if body is not None:
+            f.write_text(body, encoding="utf-8")
+        for call in (lambda: C.record_price("C1", "lcsc", [[1, 1.0]], "x", store=str(f)),
+                     lambda: C.lookup_price("C1", store=str(f))):
+            try:
+                call()
+                raise AssertionError(f"accepted {name}")
+            except ValueError as e:
+                assert name in str(e), e
+        assert (f.read_text(encoding="utf-8") if body is not None else not f.exists()) in (body, True)
+
+
+def test_the_cheapest_for_the_quantity_comes_first(work):
+    """A lower unit price with a minimum order of 1000 is dearer for 10 parts than a higher price
+    from 1: lookup_price lists by what the quantity costs. Fails if the unit price decides."""
+    store = str(work / "p.json")
+    C.record_price("C7", "lcsc", [[1000, 0.005]], "a", store=store)
+    C.record_price("C7", "digikey", [[1, 0.01]], "b", store=store)
+    assert [r["vendor"] for r in C.lookup_price("C7", quantity=10, store=store)["found"]] == ["digikey", "lcsc"]
+    assert [r["vendor"] for r in C.lookup_price("C7", quantity=5000, store=store)["found"]] == ["lcsc", "digikey"]
 
 
 def test_missing_or_stale_prices_say_where_to_look(work):
@@ -175,6 +231,30 @@ def test_estimate_cost_totals_the_bom_and_names_what_it_could_not_price(work):
     r = C.estimate_cost(b, 50, store=store)
     assert r["total"] == {"USD": 0.11, "EUR": 4.0}
     assert r["above_need_minimum"] == ["C14663"] and r["short_stock"] == ["C14663"]
+
+
+def test_one_part_on_several_lines_is_bought_together(work):
+    """Two BOM lines on one LCSC number (a 10k and a 10k_PULLUP, so fab_package keeps them apart):
+    the price break is chosen for their combined quantity and a minimum order is bought once, on
+    the first line. Catches: each line priced at its own quantity (a missed break, the minimum
+    order counted twice), a shared part named twice."""
+    b = _board(work)
+    set_footprint_field(b, "R3", "LCSC", "C25804")   # R3 is a 1k with another value: its own line
+    store = str(work / "p.json")
+    C.record_price("C25804", "lcsc", [[1, 0.002], [100, 0.0011]], "lcsc", store=store)
+    r = C.estimate_cost(b, 40, store=store)        # 80 + 40 = 120 together: the 100 break
+    lines = {tuple(x["refs"]): x for x in r["lines"]}
+    assert lines[("R1", "R2")]["unit_price"] == lines[("R3",)]["unit_price"] == 0.0011, r["lines"]
+    assert r["total"] == {"USD": round(120 * 0.0011, 2)} and r["no_price"] == ["C14663"], r
+    C.record_price("C25804", "lcsc", [[500, 0.001]], "lcsc", store=store)   # a 500 minimum order
+    r = C.estimate_cost(b, 40, store=store)
+    lines = {tuple(x["refs"]): x for x in r["lines"]}
+    assert lines[("R1", "R2")]["buy_qty"] == 500 - 40 and lines[("R3",)]["buy_qty"] == 40, r["lines"]
+    assert r["total"] == {"USD": 0.5} and r["above_need_minimum"] == ["C25804"], r
+    C.record_price("C14663", "lcsc", [[1, 0.01]], "lcsc", store=store)
+    set_footprint_field(b, "C1", "LCSC", "C25804")   # a third line on it, still named once
+    r = C.estimate_cost(b, 40, store=store)
+    assert r["above_need_minimum"] == ["C25804"] and r["total"] == {"USD": 0.5}, r
 
 
 def test_estimate_cost_keeps_currencies_apart_and_refuses_bad_input(work):

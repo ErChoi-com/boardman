@@ -183,6 +183,28 @@ def remove_3d_model(board_path: str, ref: str, index: int | None = None) -> dict
     return {"ref": ref, "removed": removed, "models": _fp_models(fp, board_path)}
 
 
+@mcp.tool()
+def check_3d_models(board_path: str) -> dict:
+    """Which parts a 3D render or STEP export would draw without a body: a footprint with no 3D
+    model, or whose shown models' files don't resolve on this machine (KiCad's 3D model library,
+    kicad-packages3d on Linux, not installed, or KICAD10_3DMODEL_DIR pointing elsewhere). Board-only
+    footprints (logos, fiducials) and models hidden on purpose are not counted.
+    Returns {passed, parts, missing: [{ref, footprint, why}]}."""
+    b = load(board_path)
+    missing, n = [], 0
+    for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+        if fp.IsBoardOnly():
+            continue
+        n += 1
+        ms = [m for m in _fp_models(fp, board_path) if m["show"]]
+        if any(m["exists"] for m in ms):
+            continue
+        why = (f"no 3D model file at {', '.join(m['resolved'] for m in ms)}" if ms
+               else "its 3D models are hidden" if len(fp.Models()) else "no 3D model")
+        missing.append({"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "why": why})
+    return {"passed": not missing, "parts": n, "missing": missing}
+
+
 # ----------------------------------------------------------------------------- stackup
 _DIELECTRIC_TYPES = ("core", "prepreg")
 _MASK_MM, _CU_MM, _TOTAL_MM = 0.01, 0.035, 1.6

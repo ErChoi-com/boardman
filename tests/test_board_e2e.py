@@ -1,7 +1,8 @@
 """SenseNode-F103 from its netlist to a JLCPCB order-ready package, one stage per test.
 
 The board (tests/testdata/e2e_board/board.net): STM32F103 + BME280 on I2C, USB-C power through an
-AP2112K 3.3 V LDO, an 8 MHz crystal, a reset button, a status LED and an SWD/UART header, every
+AP2112K 3.3 V LDO, an 8 MHz crystal, a reset button, a user button, a status LED and an SWD/UART
+header, every
 part with its LCSC number. It is built once per run in a temporary folder and every stage checks
 its own step, so a failure names the stage that broke:
 
@@ -13,9 +14,17 @@ its own step, so a failure names the stage that broke:
   06 routing      every connection routed; DRC clean with zones refilled
   07 checks       check_board: ERC, voltages, design maths, worst case, stress, signals,
                   drawing, PCB, copper (the intent carries the loads and the LDO's datasheet data)
+  07b maths       every design formula the board calls for is worked out from datasheet values and
+                  in range: LED current, crystal load and start-up margin, I2C rise time and sink
+                  current, USB-C Rd and the USB pull-up; capacitors within their voltage rating
   08 pins         the firmware's pin file matches the board
-  09 firmware     the test firmware boots on a Renode model of the board, reads the BME280 and blinks
+  09 firmware     the test firmware on a Renode model built from the board: the LED blinks on the
+                  pin D1 is wired to, the sensor answers at its strap address and its temperature
+                  comes through, the console is on the UART that reaches the header, and the
+                  button and typed text are read
+  09b mismatch    firmware built for another LED pin, button pin, UART or sensor address fails 09
   10 package      Gerbers + drill match the board; BOM and CPL are complete and right
+  10b 3D          every part has a 3D model on this machine, but the one KiCad's library lacks (named)
   11 cost         the cost of a batch, from a price record, adds up
   12 edits        value, footprint, position and a pin's net changed, routing repaired, package
                   and firmware run regenerated: each change shows up where it should
@@ -27,6 +36,7 @@ from __future__ import annotations
 import atexit
 import csv
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -49,13 +59,39 @@ INTENT_ADD = {
     # AP2112K-3.3, Diodes Inc. datasheet DS39724 rev 2-2: 600 mA, dropout 400 mV max at 600 mA,
     # Iq 80 uA max, Tj 150 C, theta-JA 184 C/W (SOT25)
     "parts": {"U2": {"kind": "linear", "i_max": 0.6, "vdo": 0.4, "iq": 0.00008, "tj_max": 150, "theta_ja": 184}},
+    "nets": {"BOOT0": [0, 0.3], "NRST": [3.0, 3.4]},  # boots from flash; out of reset
 }
+# DC voltages: the rails, and the two straps the chip reads at reset (RM0008: BOOT0 low boots
+# from flash; NRST is held high by R7 until SW1 pulls it low)
+# the drawing bar a person reading the schematic holds it to: on top of the check's own rules (power
+# up, ground down, decaps wired at their pins, no text on text, power entering on the left, flow left
+# to right), no wires crossing: a net that would cross is a pair of labels
+STYLE = {"max_crossings": 0}
+VOLTS = {"VBUS": [4.75, 5.25], "+3V3": [3.2, 3.4], "BOOT0": [0, 0.3], "NRST": [3.0, 3.4]}
+# Nets ngspice can't solve: each is driven by U1 or J1, which have no SPICE model (LED_A through
+# D1 from U1's LED_K, BTN by U1's internal pull-up). Not checked by voltage; the design maths stage
+# works out the LED current, and the firmware stage drives LED_K, BTN, I2C and UART.
+NO_MODEL = {"USB_DP", "USB_DN", "DP", "DN", "UART_TX", "UART_RX", "SWDIO", "SWCLK", "OSC_IN", "OSC_OUT",
+            "LED_K", "LED_A", "I2C_SDA", "I2C_SCL", "CC1", "CC2", "BTN"}
+# The design maths this board calls for (check, where), each worked out from datasheet values in the
+# intent (board.net's intent line says where each value comes from)
+MATHS = {("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
+         ("i2c_rise", "I2C_SCL"), ("i2c_sink", "I2C_SCL"), ("i2c_bus_capacitance", "I2C_SCL"),
+         ("i2c_rise", "I2C_SDA"), ("i2c_sink", "I2C_SDA"), ("i2c_bus_capacitance", "I2C_SDA"),
+         ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3")}
+# Passives on nets ngspice can't solve: check_stress names them as unchecked
+UNSIMULATED = {("cap_voltage", "C10"), ("cap_voltage", "C11"),
+               *(("resistor_power", f"R{i}") for i in (1, 2, 3, 4, 5, 8, 9, 10))}
+# the firmware run: a temperature the simulated BME280 reads, then the user button and the console
+TEMP_C = 23.45
+FW_INPUTS = [{"at": 0.2, "press": "SW2"}, {"at": 0.3, "release": "SW2"}, {"at": 0.35, "text": "ping\r"}]
 PINS = {"mcu": "STM32F103C8Tx", "pins": {
     "PC13": {"function": "GPIO_Output", "label": "LED_K"},
     "PB6": {"function": "I2C1_SCL"}, "PB7": {"function": "I2C1_SDA"},
     "PA9": {"function": "USART1_TX"}, "PA10": {"function": "USART1_RX"},
     "PA13": {"function": "SYS_JTMS-SWDIO"}, "PA14": {"function": "SYS_JTCK-SWCLK"},
-    "PA11": {"function": "USB_DM"}, "PA12": {"function": "USB_DP"}}}
+    "PA11": {"function": "USB_DM"}, "PA12": {"function": "USB_DP"},
+    "PA0": {"function": "GPIO_Input", "label": "BTN", "pull": "up"}}}
 
 _ROOT = Path(tempfile.mkdtemp(prefix="tracewright_e2e_"))
 atexit.register(shutil.rmtree, _ROOT, ignore_errors=True)
@@ -88,12 +124,36 @@ def _request() -> dict:
                   (parse((DATA / "board.net").read_text(encoding="utf-8")),))
 
 
+def _fit_usb(d: Path) -> None:
+    """KiCad's HRO USB-C footprint has no "PCB Edge" marker, so auto_place would keep its mouth inside
+    the edge margin. The fit_edge_connector recipe: a project copy with the marker at the mouth and
+    the silk past it removed (the fab would clip it), used for J1."""
+    from kicad_mcp.footprint_editor import fp_add_graphic, fp_delete_graphic, get_library_footprint
+    from kicad_mcp.schematic import set_symbol_field
+    from kicad_mcp.sch_project_more import copy_library_footprint
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    pro, sch = str(d / f"{NAME}.kicad_pro"), str(d / f"{NAME}.kicad_sch")
+    fpn = copy_library_footprint("Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", pro, NAME)["footprint"]
+    g = get_library_footprint(fpn, pro)["graphics"]
+    mouth = max(x["bbox_mm"][3] for x in g if x["layer"] == "F.Fab" and x["kind"] == "line")  # pads at -y
+    past = [x["index"] for x in g if x["layer"] == "F.Silkscreen" and x["bbox_mm"][3] > mouth]
+    assert len(past) == 3, g   # the front line and the two side lines that run past the mouth
+    for i in sorted(past, reverse=True):
+        fp_delete_graphic(fpn, i, pro)
+    fp_add_graphic(fpn, "text", "Dwgs.User", [[0, mouth]], text="PCB Edge", text_size_mm=0.5, project=pro)
+    set_symbol_field(sch, "J1", "Footprint", fpn)
+    sync_pcb_from_schematic(sch, str(d / f"{NAME}.kicad_pcb"))
+
+
 def _project() -> dict:
     def build():
         from kicad_mcp.netlist_design import design_from_netlist
+        from kicad_mcp.style import set_schematic_style
         need("kicad-cli")
         r = design_from_netlist(str(_ROOT / "p"), NAME, (DATA / "board.net").read_text(encoding="utf-8"))
         d = _ROOT / "p"
+        _fit_usb(d)
+        set_schematic_style(str(d / f"{NAME}.kicad_sch"), STYLE)
         it = json.loads((d / "intent.json").read_text(encoding="utf-8"))
         it.update(INTENT_ADD)
         (d / "intent.json").write_text(json.dumps(it, indent=1), encoding="utf-8")
@@ -130,13 +190,13 @@ def _routed() -> dict:
     return _stage("routing", build)
 
 
-def _elf(out: Path) -> str:
+def _elf(out: Path, defines: tuple = ()) -> str:
     gcc = need("arm-none-eabi-gcc")
     out.mkdir(parents=True, exist_ok=True)
     elf = out / "fw.elf"
     subprocess.run([gcc, "-mcpu=cortex-m3", "-mthumb", "-Os", "-nostdlib", "-ffreestanding",
-                    f"-Wl,-T,{FW / 'fw.ld'}", "-Wl,--build-id=none", "-o", str(elf), str(FW / "fw.c")],
-                   check=True, capture_output=True, text=True)
+                    *(f"-D{d}" for d in defines), f"-Wl,-T,{FW / 'fw.ld'}", "-Wl,--build-id=none",
+                    "-o", str(elf), str(FW / "fw.c")], check=True, capture_output=True, text=True)
     return str(elf)
 
 
@@ -146,10 +206,54 @@ def _pins_file() -> str:
     return str(f)
 
 
-def _run(sch: str, out: Path) -> dict:
+def _run(sch: str, out: Path, defines: tuple = (), inputs: list | None = None) -> dict:
     from kicad_mcp.firmware import run_firmware
     need("renode")
-    return run_firmware(sch, _elf(out), firmware=_pins_file(), seconds=0.5, out_dir=str(out / "renode"))
+    return run_firmware(sch, _elf(out, defines), firmware=_pins_file(), seconds=0.5, out_dir=str(out / "renode"),
+                        inputs=inputs)
+
+
+def _board_sim(sch: str) -> dict:
+    """What the board itself says the simulation must show, from export_renode: the LED and button
+    on their wired pins, the sensor Renode models on its bus at its strap address, and the UART whose
+    TX and RX reach the header."""
+    from kicad_mcp.firmware import export_renode
+    ex = export_renode(sch, str(_ROOT / "renode_board"), firmware=_pins_file())
+    assert ex["not_modelled"] == [], ex["not_modelled"]
+    header = [u for u, d in ex["uart_connectors"].items() if d.get("TX") and d.get("RX")]
+    assert len(header) == 1, ex["uart_connectors"]
+    return {**ex, "header": header[0]}
+
+
+def _behaviour(sch: str, out: Path, defines: tuple = ()) -> list[str]:
+    """Run the firmware on the board with FW_INPUTS and the sensor at TEMP_C; what disagrees with
+    the board's wiring, as sentences (empty: it behaves as the board is wired)."""
+    ex = _board_sim(sch)
+    led, btn = ex["leds"]["D1"], ex["buttons"]["SW2"]
+    assert (led["pin"], led["active"], btn["pin"], btn["pressed"]) == ("PC13", "low", "PA0", "low"), (led, btn)
+    u3 = next(d for d in ex["attached"] if d["ref"] == "U3")
+    inputs = [{"at": 0, "part": "U3", "set": {"Temperature": TEMP_C}}] + \
+        [{**x, "uart": ex["header"]} if "text" in x else x for x in FW_INPUTS]
+    r = _run(sch, out, defines, inputs)
+    bad = [f"Renode: {e}" for e in r["errors"]]
+    con = r["uart"].get(ex["header"], "")
+    elsewhere = {u: t for u, t in r["uart"].items() if u != ex["header"]}
+    if "tracewright e2e: hello" not in con:
+        bad.append(f"no console on {ex['header']}, the UART wired to the header ({ex['uart_connectors']}); "
+                   f"output went to {sorted(elsewhere) or 'no UART'}")
+    if elsewhere:
+        bad.append(f"output on {sorted(elsewhere)}, which no connector carries")
+    if "BME280 id 0x60" not in con:
+        bad.append(f"the BME280 did not answer at {hex(u3['addr'])} on {u3['bus']}")
+    elif f"BME280 T {round(TEMP_C * 100)} cC" not in con:
+        bad.append(f"the temperature read is not the {TEMP_C} C the sensor holds")
+    if len({x["on"] for x in r["leds"] if x["led"] == "D1"}) != 2:
+        bad.append(f"D1 never changes: the firmware does not drive {led['pin']}, where D1 is wired")
+    if [ln for ln in con.splitlines() if ln.startswith("button")] != ["button pressed", "button released"]:
+        bad.append(f"SW2's press and release on {btn['pin']} were not both read, in order")
+    if "echo: ping" not in con:
+        bad.append(f"text typed into {ex['header']} (the header's RX) was not read")
+    return bad
 
 
 def _package(pcb: str) -> dict:
@@ -186,7 +290,7 @@ def test_01_netlist_parses_with_a_part_number_on_every_part():
     error or a part the fab would have to ask about."""
     res, errs, d = _request()
     assert errs == [], errs
-    assert (len(res["parts"]), len(res["nets"])) == (29, 21), (len(res["parts"]), len(res["nets"]))
+    assert (len(res["parts"]), len(res["nets"])) == (30, 22), (len(res["parts"]), len(res["nets"]))
     missing = sorted(set(res["parts"]) - {r for r, f in d["fields"].items() if f.get("LCSC", "").startswith("C")})
     assert not missing, f"no LCSC number: {missing}"
 
@@ -213,6 +317,21 @@ def test_03_schematic_netlist_is_the_request():
     assert not extra, f"nets the request doesn't have: {sorted(extra)}"
 
 
+def test_03b_rail_and_strap_voltages_are_in_range():
+    """check_voltages (ngspice DC, VBUS at 5 V, +3V3 at 3.3 V from its name: the AP2112K has no
+    SPICE model, so its output is taken, not computed; its dropout and heat are design checks):
+    the rails and the boot straps sit in VOLTS, no pin is past its chip's supply, no part past
+    its rating. The nets it can't solve are exactly NO_MODEL (and unconnected pins), so a net
+    that silently drops out of the check fails here."""
+    from kicad_mcp.check_voltages import check_voltages
+    _request()
+    r = check_voltages(_project()["sch"], expect=VOLTS, rails={"VBUS": 5})
+    assert r["passed"] and not r["violations"], r["violations"]
+    assert all(lo <= r["nets"][n] <= hi for n, (lo, hi) in VOLTS.items()), {n: r["nets"].get(n) for n in VOLTS}
+    unknown = {n for n in r["unknown"] if not n.startswith("unconnected-")}
+    assert unknown == NO_MODEL, {"not solved, not expected": unknown - NO_MODEL, "solved now": NO_MODEL - unknown}
+
+
 def test_04_board_is_synced_with_nets_and_part_numbers():
     """Every requested pin's pad is on its net on the board, and each footprint carries the LCSC
     number of its symbol. Fails on a pad on the wrong net or a lost part number."""
@@ -228,11 +347,16 @@ def test_04_board_is_synced_with_nets_and_part_numbers():
 
 
 def test_05_placement_keeps_every_part_on_the_board_without_overlap():
-    """auto_place puts every footprint's courtyard inside the outline with none overlapping another.
-    Fails on a part off the board or an overlap."""
+    """auto_place puts every footprint's courtyard inside the outline with none overlapping another,
+    and the USB socket's mouth sits on the board edge. An edge connector may pass the edge on its
+    mouth side only. Fails on a part off the board, an overlap or a mouth set back from the edge."""
     import pcbnew
+    from kicad_mcp.edge_check import check_edge_connectors
     r = _placed()
     assert not r.get("overlaps_after") and not r.get("unplaced"), {k: r.get(k) for k in ("overlaps_after", "unplaced")}
+    edge = check_edge_connectors(_project()["pcb"])
+    assert edge["passed"] and not edge["notes"], edge
+    assert [(e["ref"], e["marked"], e["set_back_mm"]) for e in edge["connectors"]] == [("J1", True, 0.0)], edge
     x, y, w, h = (v * 1e6 for v in OUTLINE)
     b = load(_project()["pcb"])
     out = []
@@ -240,7 +364,10 @@ def test_05_placement_keeps_every_part_on_the_board_without_overlap():
         bb = fp.GetCourtyard(pcbnew.F_CrtYd if not fp.IsFlipped() else pcbnew.B_CrtYd).BBox()
         if bb.GetWidth() == 0:
             bb = fp.GetBoundingBox(False)
-        if bb.GetLeft() < x or bb.GetTop() < y or bb.GetRight() > x + w or bb.GetBottom() > y + h:
+        past = {"left": bb.GetLeft() < x, "top": bb.GetTop() < y, "right": bb.GetRight() > x + w,
+                "bottom": bb.GetBottom() > y + h}
+        mouth = next((e["faces"] for e in edge["connectors"] if e["ref"] == fp.GetReference()), None)
+        if any(v and side != mouth for side, v in past.items()):
             out.append(fp.GetReference())
     assert not out, f"outside the outline: {out}"
 
@@ -252,18 +379,43 @@ def test_06_routing_completes_with_a_clean_drc():
     r = _routed()
     left = {k: r["route"].get(k) for k in ("failed", "drc")}
     assert r["repair"]["failed"] == [], (r["repair"]["failed"], left)
+    # repair may finish a connection or trim a stub the time budget left, but must not have had to
+    # rip up copper: that would mean route_board laid a short or a clearance error
+    assert r["repair"]["ripped_up"] == 0, (r["repair"], left)
     d = r["drc"]
     assert (d["violations"], d["unconnected"]) == (0, 0), (d["details"][:10], left)
 
 
 def test_07_board_checks_pass():
-    """check_board with the design intent: every section passes. Fails with each section's
-    failures."""
+    """check_board with the design intent and the STYLE drawing bar: every section passes (ERC,
+    voltages, design maths, stress, signals, a clean drawing, DRC, edge connectors on the edge,
+    copper). Fails with each section's failures."""
     from kicad_mcp.design_check import check_board
     _routed()
     r = check_board(_project()["sch"])
     bad = {n: s["failures"] for n, s in r["sections"].items() if not s["passed"]}
     assert r["passed"] and not bad, bad
+
+
+def test_07b_design_maths_are_worked_out_and_in_range():
+    """check_design works out every formula in MATHS from the intent's datasheet values, over every
+    corner of the parts' tolerances, and each is in range; nothing is left uncomputed ('needs'), so a
+    check that silently stops running fails here. check_stress knows every capacitor's voltage
+    rating (from its Voltage field) and each it can simulate sees at most its derated rating; the
+    passives it can't simulate are named, exactly UNSIMULATED."""
+    from kicad_mcp.design_check import check_design
+    from kicad_mcp.stress import check_stress
+    sch = _project()["sch"]
+    d = check_design(sch)
+    assert d["needs"] == [], d["needs"]
+    assert {(f["check"], f["part"]) for f in d["findings"]} == MATHS, d["findings"]
+    assert all(f["ok"] for f in d["findings"]), [f for f in d["findings"] if not f["ok"]]
+    s = check_stress(sch)
+    assert s["passed"], s
+    caps = {f["part"] for f in s["findings"] if f["check"] == "cap_voltage"}
+    assert caps == {f"C{i}" for i in range(1, 10)} and all(f["ok"] for f in s["findings"]), s["findings"]
+    # what ngspice can't reach (each net driven only by U1 or J1, no SPICE model) is named, not skipped
+    assert {(n["check"], n["part"]) for n in s["needs"]} == UNSIMULATED, s["needs"]
 
 
 def test_08_firmware_pins_match_the_board():
@@ -274,14 +426,27 @@ def test_08_firmware_pins_match_the_board():
     assert r["passed"], r["findings"]
 
 
-def test_09_firmware_boots_reads_the_sensor_and_blinks():
-    """The test firmware runs on Renode's model of this board: it prints its banner, reads the
-    BME280's chip id (0x60) at the address its SDO strap sets (0x76), and toggles the LED. Fails if
-    it doesn't boot, the sensor doesn't answer or the LED never changes."""
-    r = _stage("firmware", lambda: _run(_project()["sch"], _ROOT / "fw"))
-    text = "".join(r["uart"].values())
-    assert "tracewright e2e: hello" in text and "BME280 id 0x60" in text, (text, r["errors"])
-    assert len({x["on"] for x in r["leds"] if x["led"] == "D1"}) == 2, r["leds"]
+def test_09_firmware_runs_on_the_board_as_wired():
+    """The test firmware on a Renode model built from the schematic (export_renode: the MCU, D1 and
+    SW2 on the pins they are wired to, the BME280 on I2C1 at the address its SDO strap sets). With
+    the simulated sensor at TEMP_C, SW2 pressed and released and a line typed into the header's RX:
+    the console is on the UART whose TX and RX reach J2 and nowhere else, the sensor answers and
+    the compensated temperature read is the one it holds, D1 blinks, the press and release are
+    read in order, and the line is echoed. Fails naming each thing that disagrees with the wiring."""
+    bad = _stage("firmware", lambda: _behaviour(_project()["sch"], _ROOT / "fw"))
+    assert bad == [], bad
+
+
+def test_09b_firmware_built_for_other_wiring_fails():
+    """The same firmware built for a board wired differently: the LED on PC14, the button on PA1,
+    the console on USART2, the sensor at 0x77. Each run fails stage 09 with the reason that names
+    what was moved, so a firmware/board mismatch can't pass."""
+    _stage("firmware", lambda: _behaviour(_project()["sch"], _ROOT / "fw"))
+    sch = _project()["sch"]
+    for define, why in (("LED_PIN=14", "D1 never changes"), ("BTN_PIN=1", "SW2's press and release"),
+                        ("UART=USART2", "no console on usart1"), ("BME280_ADDR=0x77", "did not answer at 0x76")):
+        bad = _behaviour(sch, _ROOT / f"fw_{define.split('=')[0]}", (define,))
+        assert any(why in b for b in bad), (define, bad)
 
 
 def _check_package(pcb: str) -> dict:
@@ -302,35 +467,68 @@ def _check_package(pcb: str) -> dict:
     for row in bom:
         for ref in row["Designator"].split(","):
             fp = fps[ref]
-            assert (row["Comment"], row["LCSC Part #"]) == (fp.GetValue(), fp.GetFieldText("LCSC")), (ref, row)
+            assert (row["Comment"], row["LCSC Part #"], row["Footprint"]) == \
+                (fp.GetValue(), fp.GetFieldText("LCSC"), str(fp.GetFPID().GetLibItemName())), (ref, row)
     cpl = _csv(r["cpl"])
     assert sorted(c["Designator"] for c in cpl) == sorted(fps), "CPL must place every part once"
+    corr = {c["ref"]: c["by"] for c in r.get("rotation_corrections", [])}
     for c in cpl:
-        cx, cy = _pad_centre(fps[c["Designator"]])
+        fp = fps[c["Designator"]]
+        cx, cy = _pad_centre(fp)
         assert abs(float(c["Mid X"]) - cx) < 1e-3 and abs(float(c["Mid Y"]) + cy) < 1e-3, (c, cx, -cy)
+        # every part is on top: the board's turn plus the fab's correction for that footprint, if any
+        assert c["Layer"] == "Top" and not fp.IsFlipped(), c
+        want = (fp.GetOrientationDegrees() + corr.get(c["Designator"], 0)) % 360
+        assert abs((float(c["Rotation"]) - want + 180) % 360 - 180) < 1e-2, (c, want)
     return {**r, "bom_rows": bom, "cpl_rows": cpl}
 
 
+# KiCad 10's 3D library has no model for the HRO TYPE-C-31-M-12 (C165948, the in-stock basic USB-C
+# part), though its footprint names one. Pinned so the day the library ships it, this fails and the
+# pin goes.
+NO_KICAD_MODEL = {"J1": "Connector_USB.3dshapes/USB_C_Receptacle_HRO_TYPE-C-31-M-12.step"}
+
+
+def test_10b_every_part_has_a_3d_model():
+    """check_3d_models: every footprint, the project's own USB-C copy included, has a 3D model file
+    that resolves on this machine, so renders and STEP exports show bodies; the one exception is a
+    part whose model KiCad's own library doesn't ship (NO_KICAD_MODEL), and that one must be named.
+    Fails naming the part (and, when no model resolves at all, KiCad's 3D model library is not
+    installed: see the README)."""
+    from kicad_mcp.pcb_models_stackup import check_3d_models
+    _routed()
+    r = check_3d_models(_project()["pcb"])
+    assert r["parts"] == len(load(_project()["pcb"]).GetFootprints()), r
+    lib = Path(os.environ.get("KICAD10_3DMODEL_DIR", "/usr/share/kicad/3dmodels"))
+    assert lib.is_dir() and not any((lib / f).exists() for f in NO_KICAD_MODEL.values()), \
+        "KiCad's library has this model now (or isn't installed): update NO_KICAD_MODEL"
+    assert {m["ref"]: m["why"] for m in r["missing"]}.keys() == NO_KICAD_MODEL.keys(), r["missing"]
+    assert all(NO_KICAD_MODEL[m["ref"]] in m["why"] for m in r["missing"]), r["missing"]
+
+
 def test_10_order_package_is_complete_and_matches_the_board():
-    """Gerbers and drill zipped and matching the board (outline, holes, copper); the BOM lists
-    every part once with its value and LCSC number; the CPL places every part once at the middle of
-    its pads with Y negated. Fails on any mismatch."""
+    """Gerbers and drill zipped, with the outline, holes and copper layer count matching the board
+    (compare_gerbers_to_board); the BOM lists every part once with its value, footprint and LCSC
+    number; the CPL places every part once at the middle of its pads with Y negated, on the top
+    layer, turned as the board has it plus the fab's correction. Fails on any mismatch."""
     _routed()
     _stage("package", lambda: _check_package(_project()["pcb"]))
 
 
 def test_11_cost_of_a_batch_adds_up():
     """Every BOM line priced from a price record (test prices, not real ones): for 10 boards the
-    total is the sum of each line's parts at its price break plus the PCB quote, with nothing
-    missing. Fails on a wrong sum or a line left unpriced."""
+    total is the sum of each part's quantity, over all its lines, at its price break plus the PCB
+    quote, with nothing missing. Fails on a wrong sum or a line left unpriced."""
     from kicad_mcp.cost import estimate_cost, record_price
     pkg = _stage("package", lambda: _check_package(_project()["pcb"]))
     store = str(_ROOT / "prices.json")
+    need: dict = {}   # SW1 and SW2 are one part on two lines: bought together, at one break
+    for row in pkg["bom_rows"]:
+        need[row["LCSC Part #"]] = need.get(row["LCSC Part #"], 0) + 10 * len(row["Designator"].split(","))
     want = 0.0
-    for i, row in enumerate(pkg["bom_rows"]):
+    for i, (part, n) in enumerate(need.items()):
         unit, bulk = 0.01 * (i + 1), 0.005 * (i + 1)
-        record_price(row["LCSC Part #"], "lcsc", [[1, unit], [50, bulk]], "test price", store=store)
-        n = 10 * len(row["Designator"].split(","))
+        record_price(part, "lcsc", [[1, unit], [50, bulk]], "test price", store=store)
         want += n * (bulk if n >= 50 else unit)
     pcb = {"item": "PCB, 10 pcs", "cost": 5.0, "currency": "USD", "source": "test quote"}
     r = estimate_cost(_project()["pcb"], 10, extra=[pcb], store=store)

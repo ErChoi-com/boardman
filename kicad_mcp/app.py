@@ -40,7 +40,9 @@ mcp = FastMCP(
         "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
         "add(symbol=...)/label_pin in the schematic -> sync_pcb_from_schematic -> place/move footprints -> "
         "route_pads/add(zone=...) -> fill_zones -> run_drc -> render_3d(show=True) to look at the result. "
-        "Use pcb_apply / sch_apply to make many edits in one call."
+        "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
+        "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
+        "same name: checkpoint, smallest change, sync, repair_routing, check."
     ),
 )
 
@@ -60,7 +62,7 @@ GROUP_OF_MODULE = {
     "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "autoroute": "pcb",
-    "guided_route": "pcb", "board_repair": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
+    "guided_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
@@ -75,6 +77,7 @@ DESIGN_TOOLS = {
     "tidy_silkscreen", "autoroute", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
     "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
+    "check_edge_connectors", "check_3d_models", "estimate_cost", "lookup_price", "record_price",
 }
 DESC_MAX_CHARS = 160        # short docs: whole sentences up to this many characters ...
 DESC_CORE_MAX_CHARS = 900   # ... more for the core group (design_from_netlist's grammar, the flow tools)
@@ -487,12 +490,17 @@ _LAYER_ALIASES = {  # KiCad 5/6 short names, still what most people (and other t
 
 
 def layer_id(board, name: str) -> int:
-    lid = board.GetLayerID(name)
+    """board None: KiCad's standard names alone. Don't pass a throwaway pcbnew.BOARD(): freeing one
+    breaks the boards already open in this process (the next GetBoardEdgesBoundingBox segfaults)."""
+    lid = board.GetLayerID(name) if board is not None else pcbnew.LSET.NameToLayer(name)
+    if not 0 <= lid < pcbnew.PCB_LAYER_ID_COUNT:   # NameToLayer('In99.Cu') is 200
+        lid = -1
     if lid < 0 and isinstance(name, str):
         want = _LAYER_ALIASES.get(name.strip().lower(), name.strip()).lower()
         for i in range(pcbnew.PCB_LAYER_ID_COUNT):
-            if want in (board.GetLayerName(i).lower(), pcbnew.LayerName(i).lower(),
-                        board.GetStandardLayerName(i).lower()):
+            names = (pcbnew.LayerName(i), pcbnew.BOARD.GetStandardLayerName(i),
+                     *((board.GetLayerName(i),) if board is not None else ()))
+            if want in (n.lower() for n in names):
                 lid = i
                 break
     if lid < 0:

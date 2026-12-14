@@ -281,6 +281,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 if ref in skipped and typ in _DRIVES:
                     drivers.setdefault(full, f"driven by {ref}.{pin} ({parts.get(ref, {}).get('value', '')}), "
                                              f"which has no SPICE model")
+        for full, pins in knets.items():   # a connector's pin: whatever is plugged in drives it
+            for ref, pin, typ in pins:
+                if ref in skipped and re.match(r"(J|P|CN|CON|USB)\d", ref) and full not in rail_v:
+                    drivers.setdefault(full, f"on connector pin {ref}.{pin}: driven from off the board")
         for full, pins in knets.items():
             for ref, pin, typ in pins:
                 if ref in dropped:

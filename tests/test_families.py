@@ -161,3 +161,11 @@ def test_profile_naming_a_kind_advertises_only_that_kind():
     before, after = json.loads(out.stdout.strip().splitlines()[-1])
     assert before == ["zone"], before
     assert after == ["symbol", "zone"], after
+
+
+def test_every_design_profile_tool_is_a_real_tool():
+    """The design profile is the tools a netlist-first agent needs from request to order package
+    (cost included); each name in it is a registered tool. Catches: a renamed or misspelt tool
+    dropped from the profile without a word (the profile keeps only names it finds)."""
+    assert app.DESIGN_TOOLS <= set(app._ALL), sorted(app.DESIGN_TOOLS - set(app._ALL))
+    assert {"estimate_cost", "lookup_price", "record_price", "check_board", "fab_package"} <= app.DESIGN_TOOLS

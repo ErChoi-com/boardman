@@ -289,3 +289,40 @@ def test_get_stackup_agrees_with_the_file(board):
         return True
 
     P.postcondition(run, _gen_stackup, holds, seeds=range(10))
+
+
+def test_check_3d_models_names_each_part_drawn_without_a_body(board):
+    """check_3d_models names the parts a 3D render would draw bare: no model, model files that don't
+    resolve, or only hidden models. A part with one model file present passes, and a board-only
+    footprint is not a part. render_3d reports the same list."""
+    from kicad_mcp.exports import render_3d
+    for i, ref in enumerate(("R1", "R2", "R3", "R4", "R5", "R6")):
+        place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "10k", 110 + 5 * i, 110)
+    model = Path(board).parent / "models" / "r.step"
+    model.parent.mkdir()
+    model.write_text("ISO-10303-21;", encoding="utf-8")
+    here, gone = "${KIPRJMOD}/models/r.step", "${KIPRJMOD}/models/gone.step"
+    M.set_3d_model(board, "R1", path=here, replace=True)
+    M.set_3d_model(board, "R2", path=gone, replace=True)
+    M.remove_3d_model(board, "R3")
+    M.set_3d_model(board, "R4", path=here, show=False, replace=True)
+    M.set_3d_model(board, "R5", path=gone, replace=True)
+    M.set_3d_model(board, "R5", path=here)                   # one of two files present is enough
+    M.remove_3d_model(board, "R6")
+    b = app.load(board)
+    r6 = app.find_fp(b, "R6")
+    r6.SetAttributes(r6.GetAttributes() | pcbnew.FP_BOARD_ONLY)
+    app.save(b, board)
+    r = M.check_3d_models(_fresh(board))
+    want = {"R2": f"no 3D model file at {Path(board).parent / 'models' / 'gone.step'}",
+            "R3": "no 3D model", "R4": "its 3D models are hidden"}
+    assert not r["passed"] and r["parts"] == 5, r
+    assert {m["ref"]: m["why"] for m in r["missing"]} == want, r
+    assert all(m["footprint"] == "Resistor_SMD:R_0805_2012Metric" for m in r["missing"]), r
+    out = render_3d(board, width=64, height=64, output=str(Path(board).parent / "r.png"))
+    assert out["parts_without_3d_model"] == r["missing"], out
+    for ref in ("R2", "R3", "R4"):
+        M.set_3d_model(board, ref, path=here, replace=True)
+    assert M.check_3d_models(_fresh(board)) == {"passed": True, "parts": 5, "missing": []}
+    assert "parts_without_3d_model" not in render_3d(board, width=64, height=64,
+                                                     output=str(Path(board).parent / "r.png"))

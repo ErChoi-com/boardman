@@ -8,6 +8,7 @@ junction tee in its middle, PWR_FLAGs on every rail, an unnamed net, a pin given
 """
 from __future__ import annotations
 
+import atexit
 import shutil
 import tempfile
 from pathlib import Path
@@ -49,6 +50,7 @@ def _template() -> Path:
     for pin in ("R1.1", "R2.2", "R4.2"):
         SC.add_power_flag(sch, pin)
     _BUILT.append(d)
+    atexit.register(shutil.rmtree, d, True)
     return d
 
 
@@ -108,7 +110,8 @@ def test_name_net_names_without_rewiring(work):
         assert errs == [], errs
 
     cases = [{"pin": "R2.1", "name": "MID"}, {"pin": "D1.A", "name": "LED_A"}, {"pin": "R4.2", "name": "X1"}]
-    P.postcondition(f, lambda rng: cases[rng.randrange(len(cases))], holds, seeds=range(3))
+    for case in cases:  # every case, each on a fresh copy
+        holds(case, f(case))
 
 
 def test_name_net_refuses_what_would_join_or_double(work):
@@ -128,6 +131,12 @@ def test_name_net_refuses_what_would_join_or_double(work):
         else:
             raise AssertionError(f"name_net({pin}, {name!r}) was not refused")
         assert Path(sch).read_text(encoding="utf-8") == text, f"name_net({pin}, {name!r}) wrote the file"
+    try:  # two names for one net in one call (R2.1 and R3.1 are both on MID's net)
+        N.name_nets(_copy(work), {"R2.1": "AAA", "R3.1": "BBB"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("name_nets gave one net two names")
 
 
 def _move_cases():
@@ -168,7 +177,8 @@ def test_reconnect_pin_moves_one_pin_only(work):
         assert all(t == "pin_not_connected" and any(d.startswith(o) for o in ok) for t, d in errs), errs
 
     cases = _move_cases()
-    P.postcondition(f, lambda rng: cases[rng.randrange(len(cases))], holds, seeds=range(6), min_cases=6)
+    for case in cases:  # every case, each on a fresh copy
+        holds(case, f(case))
 
 
 def test_reconnect_pin_restores_the_file_when_the_result_is_wrong(work):
@@ -220,5 +230,22 @@ def test_a_new_label_is_drawn_where_its_text_is_clear(work):
         assert mine(sch, [name]) == [], name
     sch = _copy(work)
     names = {"R4.2": "LED_ANODE_SIDE", "R1.2": "MIDDLE_OF_THE_DIVIDER"}
-    N.name_nets(sch, names)
+    got = N.name_nets(sch, names)
     assert mine(sch, names.values()) == []
+    assert [g for g in got if "overlaps" in g] == [], got      # each found a clear spot, and says so
+
+
+def test_a_label_with_no_clear_spot_is_drawn_and_said_to_overlap(work):
+    """When every point on the net would put the label's text over something, the label still
+    goes on (the net is named as asked) and the result says it overlaps, naming the tool that
+    tidies it. Catches: the crowded case refused, or drawn over a part with nothing said."""
+    real = N.label_claimer
+    N.label_claimer = lambda sch: (lambda *a: False)
+    try:
+        sch = _copy(work)
+        got = N.name_net(sch, "R4.2", "LED_A")
+    finally:
+        N.label_claimer = real
+    assert got["added"] and "untangle_labels" in got.get("overlaps", ""), got
+    assert "/LED_A" in {n["name"] for n in _read_netlist(sch)[1]}, _read_netlist(sch)[1]
+

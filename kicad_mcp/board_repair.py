@@ -31,6 +31,7 @@ def _trim_stubs(board_path: str) -> int:
 
         def joined(q) -> bool:  # another track end, a via or a pad of the net is at q
             return any((u.GetPosition() - q).EuclideanNorm() <= 1000 if u.Type() == pcbnew.PCB_VIA_T else
+                       u.HitTest(q, 1000) if u.Type() == pcbnew.PCB_ARC_T else   # on the curve, not its chord
                        pcbnew.SEG(u.GetStart(), u.GetEnd()).Distance(q) <= 1000 for u in mine) or \
                 any(p.GetNetCode() == net and p.IsOnLayer(layer) and p.HitTest(q) for p in pads)
         for free, other, setter in ((t.GetStart(), t.GetEnd(), t.SetStart), (t.GetEnd(), t.GetStart(), t.SetEnd)):

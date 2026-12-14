@@ -28,7 +28,7 @@ def _label_spot(c: _Conn, root, fits=lambda at, ang: True):
     """A point of the net `root` where a label joins it and nothing else: a wire end or bend first
     (the text then clears the part), else the pin's own end. Of those, the first where
     fits(point, angle) holds, trying the wire's own direction first, then the others; if none
-    fits, the first such point. Returns ((x, y), angle) or None."""
+    fits, the first such point. Returns ((x, y), angle, fits) or None."""
     def safe(k):
         if any(c.find(nd) != root for nd in c.at.get(k, [])):
             return False
@@ -44,8 +44,8 @@ def _label_spot(c: _Conn, root, fits=lambda at, ang: True):
     for k, ang in spots:
         for a in (ang, ang + 180, (ang + 90) % 360, (ang + 270) % 360):
             if fits(k, a):
-                return k, a
-    return spots[0] if spots else None
+                return k, a, True
+    return (*spots[0], False) if spots else None
 
 
 @mcp.tool()
@@ -75,12 +75,13 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
                 for nd in c.at.get(_key(q["x_mm"], q["y_mm"]), []):
                     rails[c.find(nd)] = v
     fits = label_claimer(sch)  # where a label's text clears every other text, body and wire
-    out = []
+    out, added = [], {}  # net -> the name this call gave it
     for pin, name in names.items():
         pin = _pin_number(sch, pin)
         _, node = _pin_node(c, pin)
         root = c.find(node)
-        has = sorted({t for _, t, _, nd in c.labels if c.find(nd) == root} | ({rails[root]} if root in rails else set()))
+        has = sorted({t for _, t, _, nd in c.labels if c.find(nd) == root} | ({rails[root]} if root in rails else set())
+                     | ({added[root]} if root in added else set()))
         if name in has:
             out.append({"pin": pin, "net": name, "added": False})
             continue
@@ -93,10 +94,13 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         spot = _label_spot(c, root, lambda at, ang: fits("label", name, at, ang))
         if spot is None:
             raise ValueError(f"No free point on the net of {pin} to put a label on")
-        (x, y), ang = spot
+        (x, y), ang, clear = spot
         sch.insert(SC._label_block("local", name, x, y, ang))
         taken[name.casefold()] = root
-        out.append({"pin": pin, "net": name, "added": True, "at": [x, y]})
+        added[root] = name
+        out.append({"pin": pin, "net": name, "added": True, "at": [x, y],
+                    **({} if clear else {"overlaps": "no point on this net leaves the label's text clear of "
+                                                    "other text, bodies and wires: tidy it (untangle_labels)"})})
     sch.save()
     return out
 
@@ -142,6 +146,7 @@ def _cut_at(sch: SC.Sch, pts: set) -> tuple[int, set]:
                 if mid:
                     j = min(mid, key=lambda q: abs(q[0] - here[0]) + abs(q[1] - here[1]))
                     cut.append((s, e, SC._wire([j, there])))
+                    far.add(j)  # what remains past the joint may now reach nothing
                     continue
                 cut.append((s, e))
                 far |= set(ends) - pts
@@ -157,11 +162,11 @@ def _cut_at(sch: SC.Sch, pts: set) -> tuple[int, set]:
     return len(cut), far
 
 
-def _detach(sch: SC.Sch, pin: str) -> int:
+def _detach(sch: SC.Sch, pin: str) -> tuple[int, int]:
     """Take away what ties `pin` to its net on this sheet (wires ending on it, labels, no-connects,
     junctions and power symbols at its end), then trim back what that leaves hanging: a wire end,
     local label or power symbol that now reaches nothing goes too, wire by wire. Returns how many
-    items went."""
+    items went, and how many of them were PWR_FLAGs."""
     c = _Conn(sch, by_name=False)
     p, node = _pin_node(c, pin)
     k = _key(p["x_mm"], p["y_mm"])
@@ -169,6 +174,7 @@ def _detach(sch: SC.Sch, pin: str) -> int:
     if any(c.kinds[nd] == "pin" and nd != node and nd not in power_pins for nd in c.at.get(k, [])):
         raise ValueError(f"{pin} touches another pin directly; move one of the parts apart first")
     n, frontier = _cut_at(sch, {k})
+    seen = set(frontier)
     while frontier:
         c = _Conn(sch, by_name=False)
         power_pins = {n2 for _, n2, pw in c.pins if pw}
@@ -187,8 +193,42 @@ def _detach(sch: SC.Sch, pin: str) -> int:
         if not loose:
             break
         m, frontier = _cut_at(sch, loose)
+        seen |= frontier
         n += m
-    return n
+    m, flags = _drop_orphans(sch, seen)
+    return n + m, flags
+
+
+def _drop_orphans(sch: SC.Sch, near: set) -> tuple[int, int]:
+    """Remove each drawn piece touching `near` that no longer reaches a part's pin, a sheet pin or
+    a global / hierarchical label: what is left of a cut net past a tee, such as a power symbol and
+    a PWR_FLAG wired only to each other. Returns how many items went, and how many were PWR_FLAGs."""
+    c = _Conn(sch, by_name=False)
+    power_pins = {nd for _, nd, pw in c.pins if pw}
+    ports = {nd for h, _, _, nd in c.labels if h != "label"}
+    dead = set()
+    for r in {c.find(nd) for k in near for nd in c.at.get(k, [])}:
+        pts = {k for k, nds in c.at.items() if any(c.find(nd) == r for nd in nds)}
+        nds = {nd for k in pts for nd in c.at[k] if c.find(nd) == r}
+        if not any((c.kinds[nd] == "pin" and nd not in power_pins) or c.kinds[nd] == "spin" or nd in ports
+                   for nd in nds):
+            dead |= pts
+    if not dead:
+        return 0, 0
+    cut, flags = [], 0
+    for s, e, h, t in _blocks(sch.text, ("wire", "label", "no_connect", "junction")):
+        ends = [_key(*q) for q in _wire_pts(t)] if h == "wire" else [_at(t)]
+        if ends[0] in dead and ends[-1] in dead:
+            cut.append((s, e))
+    for s, e, t in sch.placed():
+        if _is_power(sch, t) and any(_key(q["x_mm"], q["y_mm"]) in dead for q in SC._pin_positions(sch, t)):
+            cut.append((s, e))
+            flags += SC._prop(t, "Value") == "PWR_FLAG"
+    text = sch.text
+    for s, e in sorted(cut, reverse=True):
+        text = _cut_line(text, s, e)
+    sch.text = text
+    return len(cut), flags
 
 
 def _at(t):
@@ -203,6 +243,23 @@ def _named(net: str) -> bool:
 
 def _power_names(sch: SC.Sch) -> set:
     return {SC._prop(t, "Value") for _, _, t in sch.placed() if _is_power(sch, t)} - {"PWR_FLAG"}
+
+
+def _label_pin_clear(path: str, pin: str, name: str, kind: str) -> dict:
+    """label_pin with the shortest stub (2.54 mm steps) whose wire and label touch nothing else:
+    no pin, wire end, junction or label on the stub, and its end on no other wire. A stub onto
+    what detaching left behind (a power symbol past a tee, say) would join the two nets."""
+    sch = SC.Sch(path)
+    c = _Conn(sch, by_name=False)
+    p, _ = _pin_node(c, pin)
+    x, y = p["x_mm"], p["y_mm"]
+    ox, oy = (round(v) for v in p["outward"])
+    for steps in range(1, 6):
+        end = _key(x + ox * 2.54 * steps, y + oy * 2.54 * steps)
+        on_stub = [k for k in c.at if k != _key(x, y) and _on_segment(k[0], k[1], (x, y), end, 1e-3)]
+        if not on_stub and not any(_on_segment(end[0], end[1], a, b, 1e-3) for _, a, b in c.wires):
+            return SC.label_pin(path, pin, name, kind=kind, stub_mm=2.54 * steps)
+    raise ValueError(f"No clear room beside {pin} for a {name} label: move what is drawn there first")
 
 
 @mcp.tool()
@@ -235,7 +292,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
     power = tname in _power_names(sch) or any(tname in _power_names(SC.Sch(str(f)))
                                                for f in sch.path.parent.glob("*.kicad_sch"))
     try:
-        removed = _detach(sch, pin)
+        removed, flags = _detach(sch, pin)
         sch.save()
         # the old net, split by taking the pin out: name every piece the same so it stays one net
         retied = []
@@ -252,6 +309,8 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
                     SC.connect_power(path, q, oname)
             else:
                 name_nets(path, {q: oname for q in retied}, join=True)
+        if flags and rest:  # the old net's PWR_FLAG went with the pin's branch: the net keeps one
+            SC.add_power_flag(path, ".".join(sorted(rest)[0]))
         if power:
             SC.connect_power(path, pin, tname)
             how = "power"
@@ -268,7 +327,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
                     name_net(path, ".".join(on_sheet[0]), tname)
             else:
                 glob = False
-            SC.label_pin(path, pin, tname, kind="global" if glob else "local")
+            _label_pin_clear(path, pin, tname, "global" if glob else "local")
             how = "label"
         after = _nets(path)
         want = {ns - {node} for ns in before.values()} - {frozenset()}

@@ -718,6 +718,10 @@ def _passives(self, tree):
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]
         if not vals:
+            dark = sorted({n for r in rows for n in (n1, n2) if v_at(r, n) is None})
+            self.need("cap_voltage" if ref[0] == "C" else "resistor_power", ref,
+                      f"no DC voltage for {', '.join(dark)} (driven by a part with no SPICE model): unchecked",
+                      ref in self.power_parts)
             continue
         if ref[:1] == "C":
             dv = max(abs(x - y) for x, y in vals)
@@ -744,6 +748,7 @@ def _passives(self, tree):
             try:
                 R = b.value(ref)
             except ValueError:
+                self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False)
                 continue
             p = max((x - y) ** 2 / R for x, y in vals)
             if p == 0:

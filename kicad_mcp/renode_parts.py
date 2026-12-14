@@ -506,12 +506,13 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         extra += [f"{mux}: {MUX_CLASS} @ {ctrl}", "    init:"]
         extra += [f"        SetActiveLow {i}" for i in range(len(devs))] + [""]
         for i, d in enumerate(devs):
-            d.update(bus=mux, addr=i)
+            d.update(bus=mux, addr=i, path=f"sysbus.{ctrl}.{mux}.{d['name']}")
             port, n = _renode_port(d["cs"])
             gpio.setdefault(port, []).append([n, f"{mux}@{i}"])
             attached.append(d)
     lines = []
     for d in attached:
+        d.setdefault("path", f"sysbus.{d['bus']}.{d['name']}")   # the monitor's name for it (run_firmware inputs)
         at = f"{d['bus']}" + ("" if d["addr"] is None else f" {hex(d['addr'])}" if d["cls"] != MUX_CLASS and _kind_of(d) == "i2c" else f" {d['addr']}")
         d["line"] = "\n".join([f"{d['name']}: {d['cls']} @ {at}"] + d["body"])
         lines += d["line"].split("\n") + [""] + d["mem"]

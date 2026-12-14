@@ -1,0 +1,158 @@
+"""Edge connectors: a cable plugs into a USB, barrel, RJ45, audio or edge-mount coax socket from
+outside the board, so the socket's mouth must sit on the board edge (flush or past it). The mouth
+is the footprint's "PCB Edge" marker where the library gives one, otherwise the body side away from
+its pads (the pads sit at the back)."""
+from __future__ import annotations
+
+from .app import load, mcp
+
+# footprint libraries whose parts take a cable from outside the board
+EDGE_LIBS = ("Connector_USB", "Connector_BarrelJack", "Connector_RJ", "Connector_Audio", "Connector_Coaxial")
+_TOL = 0.1   # mm the mouth may sit inside the edge (rounding, grid)
+_DIRS = {(-1, 0): "left", (1, 0): "right", (0, -1): "top", (0, 1): "bottom"}
+
+
+def _mm(v) -> float:
+    return v / 1e6
+
+
+def _body(fp):
+    """The part's body box on the board, (x0, y0, x1, y1) mm: its F.Fab outline (B.Fab on the
+    bottom), else its courtyard, else its bounding box."""
+    import pcbnew
+    fab, crt = (pcbnew.B_Fab, pcbnew.B_CrtYd) if fp.IsFlipped() else (pcbnew.F_Fab, pcbnew.F_CrtYd)
+    for layer in (fab, crt):
+        boxes = []
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == layer and g.GetClass() == "PCB_SHAPE":
+                bb = g.GetBoundingBox()
+                bb.Inflate(-(g.GetWidth() // 2))   # the drawn line's centre, not its stroke
+                boxes.append(bb)
+        if boxes:
+            return (min(_mm(b.GetLeft()) for b in boxes), min(_mm(b.GetTop()) for b in boxes),
+                    max(_mm(b.GetRight()) for b in boxes), max(_mm(b.GetBottom()) for b in boxes))
+    b = fp.GetBoundingBox(False)
+    return _mm(b.GetLeft()), _mm(b.GetTop()), _mm(b.GetRight()), _mm(b.GetBottom())
+
+
+def _mouth(fp):
+    """(face midpoint (x, y), outward unit direction (dx, dy)) in board mm, or None when the mouth
+    can't be told (a vertical socket: its pads all round the body) or the part isn't square to the
+    board."""
+    import pcbnew
+    rot = fp.GetOrientationDegrees() % 90
+    if min(rot, 90 - rot) > 1e-6:
+        return None
+    x0, y0, x1, y1 = _body(fp)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    marker = next((g for g in fp.GraphicalItems() if g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower()),
+                  None)
+    pads = [p for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    px = sum(_mm(p.GetPosition().x) for p in pads) / len(pads) if pads else cx
+    py = sum(_mm(p.GetPosition().y) for p in pads) / len(pads) if pads else cy
+    if marker is not None:   # the library's own mark: it lies on the edge line, away from the pads
+        fx, fy = _mm(marker.GetPosition().x), _mm(marker.GetPosition().y)
+        mx, my = fx - px, fy - py
+        if abs(mx) < 1e-3 and abs(my) < 1e-3:
+            return None
+        return (fx, fy), ((1 if mx > 0 else -1, 0) if abs(mx) >= abs(my) else (0, 1 if my > 0 else -1))
+    if not pads:
+        return None
+    px, py = px - cx, py - cy
+    # the pads must clearly sit at one end: a quarter of the body's length along that axis
+    if abs(px) >= abs(py) and abs(px) >= (x1 - x0) / 4:
+        d = (-1 if px > 0 else 1, 0)
+    elif abs(py) > abs(px) and abs(py) >= (y1 - y0) / 4:
+        d = (0, -1 if py > 0 else 1)
+    else:
+        return None
+    return (x0 if d[0] < 0 else x1 if d[0] > 0 else cx, y0 if d[1] < 0 else y1 if d[1] > 0 else cy), d
+
+
+def _outline_segments(b):
+    import pcbnew
+    poly = pcbnew.SHAPE_POLY_SET()
+    if not b.GetBoardPolygonOutlines(poly, False) or poly.OutlineCount() == 0:
+        return []
+    segs = []
+    for i in range(poly.OutlineCount()):
+        ol = poly.Outline(i)
+        n = ol.PointCount()
+        pts = [(_mm(ol.CPoint(k).x), _mm(ol.CPoint(k).y)) for k in range(n)]
+        segs += [(pts[k], pts[(k + 1) % n]) for k in range(n)]
+    return segs
+
+
+def _to_edge(segs, at, d):
+    """Signed distance from `at` along d to the board edge it faces: positive when the edge lies
+    ahead (the mouth is set back), negative when the mouth is already past it. None if no edge."""
+    x, y = at
+    best = None
+    for (ax, ay), (bx, by) in segs:
+        if d[0]:   # a horizontal ray meets the segment where its y = the ray's y
+            if (ay - y) * (by - y) > 0 or ay == by:
+                continue
+            t = ax + (y - ay) * (bx - ax) / (by - ay) - x
+            s = t * d[0]
+        else:
+            if (ax - x) * (bx - x) > 0 or ax == bx:
+                continue
+            t = ay + (x - ax) * (by - ay) / (bx - ax) - y
+            s = t * d[1]
+        # the nearest crossing ahead, or (when none is ahead) the one just behind
+        if best is None or (s >= -_TOL and (best < -_TOL or s < best)) or (best < -_TOL and s > best):
+            best = s
+    return best
+
+
+def edge_connectors(board) -> list[dict]:
+    """Each edge connector on a loaded board: ref, footprint, mouth side, how far its mouth sits
+    inside the board edge (mm, negative = past it) and the move that makes it flush."""
+    segs = _outline_segments(board)
+    out = []
+    for fp in board.GetFootprints():
+        lib = fp.GetFPIDAsString().split(":")[0]
+        marked = any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
+        if lib not in EDGE_LIBS and not marked:
+            continue
+        m = _mouth(fp)
+        e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "marked": marked}
+        if m is None:
+            e["note"] = "its mouth can't be told from the footprint (vertical or not square to the board)"
+        else:
+            at, d = m
+            gap = _to_edge(segs, at, d)
+            e.update(faces=_DIRS[d], mouth=[round(at[0], 3), round(at[1], 3)])
+            if gap is None:
+                e["note"] = f"no board edge lies {_DIRS[d]} of its mouth"
+            else:
+                e["set_back_mm"] = round(gap, 3) + 0.0   # + 0.0: no -0.0
+                e["move_mm"] = [round(gap * d[0], 3) + 0.0, round(gap * d[1], 3) + 0.0]
+        out.append(e)
+    return out
+
+
+@mcp.tool()
+def check_edge_connectors(board_path: str) -> dict:
+    """Is every edge connector's mouth on the board edge? A socket a cable plugs into (USB, barrel
+    jack, RJ45, audio, edge coax, or any footprint with a "PCB Edge" marker) must have its mouth
+    flush with the edge or past it, or the plug can't seat. Fails each one whose mouth sits more
+    than 0.1 mm inside the edge, or faces no edge, with move_mm, the move (move footprint by) that
+    makes it flush. A socket whose mouth can't be told (vertical) is a note, not a pass.
+    A footprint with no "PCB Edge" marker keeps its silk past the mouth, so moving it flush leaves
+    DRC "silkscreen clipped by board edge": follow the fit_edge_connector prompt instead (a project
+    copy with the marker, which auto_place then puts on the edge).
+    Returns {passed, connectors [{ref, footprint, faces, set_back_mm, move_mm}], failures, notes}."""
+    b = load(board_path)
+    rows = edge_connectors(b)
+    fails, notes = [], []
+    for e in rows:
+        if "note" in e:
+            (fails if "no board edge" in e["note"] else notes).append(f"{e['ref']}: {e['note']}")
+        elif e["set_back_mm"] > _TOL:
+            fails.append(f"{e['ref']} ({e['footprint']}): its mouth faces {e['faces']} but sits {e['set_back_mm']} mm "
+                         f"inside the board edge, so a plug may not seat: move it by {e['move_mm']} mm"
+                         + ("" if e["marked"] else ", or follow the fit_edge_connector prompt (its footprint has no "
+                            "PCB Edge marker)"))
+    return {"passed": not fails, "connectors": rows, "failures": fails, "notes": notes}
+

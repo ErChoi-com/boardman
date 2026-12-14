@@ -12,7 +12,6 @@ import contextlib
 import json
 import os
 import tempfile
-import time
 from datetime import date
 from pathlib import Path
 
@@ -24,31 +23,45 @@ _VENDORS = Path(__file__).parent / "data" / "vendors.json"
 def _store(store) -> Path:
     if store is not None and not isinstance(store, str):
         raise ValueError("store is the path of a price file")
-    return Path(store or os.environ.get("KICAD_MCP_PRICES") or Path.home() / ".kicad-mcp" / "prices.json")
+    p = Path(store or os.environ.get("KICAD_MCP_PRICES") or Path.home() / ".kicad-mcp" / "prices.json")
+    if p.suffix.lower() != ".json":
+        raise ValueError(f"the price file is a .json file, got {str(p)!r}")
+    return p
 
 
 def _read(p: Path) -> dict:
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise ValueError(f"{p} is not a price file (not JSON: {e})") from None
+    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+        raise ValueError(f"{p} is not a price file: it holds {{part: {{vendor: record}}}}")
+    return data
 
 
 @contextlib.contextmanager
-def _locked(p: Path, wait_s: float = 10.0):
-    """Hold <store>.lock while reading and rewriting the store, so two servers never lose a record."""
-    lock = p.with_name(p.name + ".lock")
-    end = time.monotonic() + wait_s
-    while True:
+def _locked(p: Path):
+    """Hold an OS lock on <store>.lock while reading and rewriting the store, so two servers never
+    lose a record. The OS lets go when the holder exits, so a crash leaves nothing stuck; the empty
+    .lock file stays."""
+    with open(p.with_name(p.name + ".lock"), "a+b") as f:
+        if os.name == "nt":  # pragma: no cover - Windows: retries for about 10 s, then OSError
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
         try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            if time.monotonic() > end:
-                raise TimeoutError(f"{lock} is held; remove it if no other server is writing prices") from None
-            time.sleep(0.02)
-    try:
-        yield
-    finally:
-        os.close(fd)
-        os.unlink(lock)
+            yield
+        finally:
+            if os.name == "nt":  # pragma: no cover
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def _vendors() -> list[dict]:
@@ -125,9 +138,13 @@ def record_price(part: str, vendor: str, price_breaks: list[list[float]], source
         data = _read(p)
         data.setdefault(rec["part"].upper(), {})[rec["vendor"]] = rec
         fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=p.name, suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, sort_keys=True)
-        os.replace(tmp, p)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=1, sort_keys=True)
+            os.replace(tmp, p)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
     return rec
 
 
@@ -137,8 +154,8 @@ def lookup_price(part: str, vendor: str | None = None, quantity: int = 1, max_ag
     """What the price record holds for a part: each vendor's record with what quantity costs there
     (unit price at that break, how many you must buy, short_stock when the stock seen was less),
     where and when it was seen, and whether it is older than max_age_days. Fresh records come first,
-    cheapest first within a currency. With no fresh record, 'look_at' says where to look it up;
-    then record_price what you find."""
+    then cheapest for that quantity within a currency (cost counts a minimum order). With no fresh
+    record, 'look_at' says where to look it up; then record_price what you find."""
     _whole(quantity, "quantity", 1)
     _whole(max_age_days, "max_age_days", 0)
     if not isinstance(part, str) or not part.strip() or not (vendor is None or isinstance(vendor, str)):
@@ -147,7 +164,7 @@ def lookup_price(part: str, vendor: str | None = None, quantity: int = 1, max_ag
     today = date.today()
     found = [{**rec, **_price(rec, quantity, today, max_age_days), "quantity": quantity}
              for vid, rec in _read(_store(store)).get(part.strip().upper(), {}).items() if v in (None, vid)]
-    found.sort(key=lambda r: (r["stale"], r["currency"], r["unit_price"]))
+    found.sort(key=lambda r: (r["stale"], r["currency"], r["cost"], r["unit_price"]))
     out = {"part": part.strip(), "found": found}
     if all(r["stale"] for r in found):
         out["look_at"] = _look_at(v)
@@ -159,7 +176,8 @@ def estimate_cost(board_path: str, quantity: int, vendor: str = "lcsc", extra: l
                   max_age_days: int = 30, store: str | None = None) -> dict:
     """Total what building `quantity` boards costs from the price record. Each BOM line (grouped as
     fab_package groups it, by value, footprint and part number) is priced at `vendor` for
-    refs x quantity, buying at least the smallest break. extra: other costs you looked up, e.g. the
+    refs x quantity, buying at least the smallest break; a part number on several lines is priced at
+    their combined quantity, its minimum order counted once (on its first line). extra: other costs you looked up, e.g. the
     PCB and assembly quote, [{"item": "PCB, 5 pcs", "cost": 7.0, "currency": "USD", "source": "..."}].
     Returns each line, totals per currency, the per-board cost, and what needs a look: no part
     number or no price (left out of the totals), stale prices, minimum orders above the need and
@@ -184,20 +202,34 @@ def estimate_cost(board_path: str, quantity: int, vendor: str = "lcsc", extra: l
     records = _read(_store(store))
     lines, totals = [], {}
     no_part, no_price, stale, moq, short = [], [], [], [], []
-    for (value, fp, part), refs in bom_lines(load(board_path)).items():
+    rows = list(bom_lines(load(board_path)).items())
+    need: dict = {}   # one part on several lines (two 10k with different names) is bought together
+    for (_, _, part), refs in rows:
+        if part:
+            need[part.upper()] = need.get(part.upper(), 0) + len(refs) * quantity
+    seen = set()
+    for (value, fp, part), refs in rows:
         line = {"refs": refs, "value": value, "footprint": fp, "part": part, "qty": len(refs) * quantity}
         lines.append(line)
         rec = records.get(part.upper(), {}).get(v) if part else None
         if rec is None:
-            (no_price if part else no_part).append(part or refs)
+            if not part:
+                no_part.append(refs)
+            elif part.upper() not in seen:
+                no_price.append(part)
+                seen.add(part.upper())
             continue
-        pr = _price(rec, line["qty"], today, max_age_days)
-        line.update({k: pr[k] for k in ("unit_price", "buy_qty", "cost")}, currency=rec["currency"],
-                    source=rec["source"], checked=rec["checked"])
-        stale += [part] if pr["stale"] else []
-        moq += [part] if pr["buy_qty"] > line["qty"] else []
-        short += [part] if "short_stock" in pr else []
-        totals[rec["currency"]] = totals.get(rec["currency"], 0.0) + pr["cost"]
+        pr = _price(rec, need[part.upper()], today, max_age_days)
+        first = part.upper() not in seen   # the part's first line carries any minimum-order extra
+        seen.add(part.upper())
+        buy = line["qty"] + (pr["buy_qty"] - need[part.upper()] if first else 0)
+        line.update(unit_price=pr["unit_price"], buy_qty=buy, cost=round(pr["unit_price"] * buy, 4),
+                    currency=rec["currency"], source=rec["source"], checked=rec["checked"])
+        if first:
+            stale += [part] if pr["stale"] else []
+            moq += [part] if pr["buy_qty"] > need[part.upper()] else []
+            short += [part] if "short_stock" in pr else []
+        totals[rec["currency"]] = totals.get(rec["currency"], 0.0) + line["cost"]
     for o in others:
         totals[o["currency"]] = totals.get(o["currency"], 0.0) + o["cost"]
     out = {"quantity": quantity, "vendor": v, "lines": lines, "extra": others,

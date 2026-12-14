@@ -13,6 +13,9 @@ sheet can be put through (check_board's 'drawing' section):
 - wires_cross       more right-angle crossings between different wires than the style's max_crossings
 - flow_backwards    fewer than the style's flow_share of output-to-input hops between parts run
                     the style's flow direction (left to right by default)
+- power_entry_late  a connector that brings a rail onto the board (no part on the sheet makes that
+                    rail) not in the first quarter of the drawing along the style's flow: power
+                    enters where the flow starts (on the left by default)
 - floating_cap      a capacitor whose non-ground side is not wired (by wire, not by name) to any
                     chip, crystal or connector pin on its net, when the net has one on the sheet:
                     a decap joined to its IC only through power symbols, a load cap only by a label
@@ -342,6 +345,42 @@ def _flow(conn, bodies, flow, share) -> list[str]:
             f"(want {share:.0%}): " + "; ".join(back[:6])]
 
 
+def _power_entry(conn, bodies, flow) -> list[str]:
+    """Power enters where the flow starts: a connector on a rail that nothing on the sheet makes
+    (no power_out pin of a real part on it) sits in the first quarter of the part centres along the
+    flow. A rail a regulator makes may run to a connector anywhere (it leaves, not enters)."""
+    from .style import FLOWS
+    d = FLOWS.get(flow)
+    if d is None:
+        return []
+    pins, parts, phys, full = conn
+    rails: dict = {}
+    for ref, pk, pt, pw, _, _ in pins:
+        if pw and not pw.upper().endswith("PWR_FLAG") and not any(g in pw.upper() for g in _GROUND):
+            rails.setdefault(full.find(("P", pk)), pw)
+    made = {full.find(("P", pk)) for ref, pk, _, pw, _, typ in pins
+            if typ == "power_out" and pw is None and not ref.startswith("#")}
+    along = {}
+    for ref, bs in bodies.items():
+        if bs and not ref.startswith("#"):
+            along[ref] = ((min(b[0] for b in bs) + max(b[2] for b in bs)) / 2 * d[0]
+                          + (min(b[1] for b in bs) + max(b[3] for b in bs)) / 2 * d[1])
+    if len(along) < 2:
+        return []
+    lo, hi = min(along.values()), max(along.values())
+    out = []
+    for ref, d_ in sorted(parts.items()):
+        if ref not in along or not (d_["lib"].startswith("Connector") or ref[:1] in ("J", "P") or ref[:2] == "CN"):
+            continue
+        entry = sorted({rails[n] for r, pk, _, pw, _, _ in pins if r == ref and pw is None
+                        for n in [full.find(("P", pk))] if n in rails and n not in made})
+        if entry and along[ref] > lo + 0.25 * (hi - lo) + 0.01:
+            out.append(f"{ref} brings {', '.join(entry)} onto the board but sits "
+                       f"{(along[ref] - lo) / (hi - lo):.0%} of the way along the {flow.replace('_', ' ')} flow: "
+                       f"draw it first, where the flow starts")
+    return out
+
+
 def _gap(a, b) -> float:
     return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
 
@@ -398,6 +437,8 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         add("power_upside_down", why)
     for why in _flow(conn, bodies, flow, flow_share):
         add("flow_backwards", why)
+    for why in _power_entry(conn, bodies, flow):
+        add("power_entry_late", why)
     cross = _crossings(conn, segs)
     if len(cross) > max_crossings:
         for pt, (a, b) in cross:
