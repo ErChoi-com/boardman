@@ -126,7 +126,7 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
     """Create or update a net class (name 'Default' edits the default class), and optionally
     assign nets to it. nets are exact net names (e.g. ['VCC', '+5V']); patterns are KiCad
     wildcard/regex patterns (e.g. ['/PWR_*']). Saved in the .kicad_pro; DRC, route_pads, add_track,
-    add_via and autoroute use these widths."""
+    add_via and route_board use these widths."""
     _require_project(board_path)
     b = load(board_path)
     ns = _net_settings(b)

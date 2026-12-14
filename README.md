@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 108 tools (325 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 106 tools (323 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -16,7 +16,8 @@ kicad_mcp/
   rules.py             net classes (widths, clearances, vias), design rules + fab presets, custom .kicad_dru rules
   routing.py           nets, tracks, route_pads, vias, zones, fill_zones (in a child process), layer count;
                        track and via sizes default to the net class
-  autoroute.py         export_dsn, import_ses, autoroute (Freerouting if installed, else built-in), freerouting_status
+  specctra.py          export_dsn, import_ses: hand a board to an external autorouter and read its session back
+  legacy/freerouting.py archived Freerouting runner (no tool; kept so it can come back)
   guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
   _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
   pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,
@@ -163,7 +164,7 @@ tests/
                        naming its pin, the clean design passes silently, Renode board wired as drawn
   test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
                        tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found
-  test_autoroute.py    SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
+  test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
   pin_transform_test.py  pin positions under all 12 rotation x mirror cases, checked against KiCad's netlist
@@ -200,7 +201,6 @@ The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: v
 Optional:
 - **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
   (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
-- **Freerouting** (for `autoroute`): see Known limits; without it the built-in router is used.
 
 Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
 `.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
@@ -217,7 +217,7 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
    the copper check: track / via current and IR drop through the copper as drawn)
 4. `set_board_outline`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
 5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
-6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board` (or `autoroute`); `tidy_silkscreen`.
+6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board`; `tidy_silkscreen`.
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 
@@ -238,7 +238,8 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 ## Known limits
 
 - `route_pads` draws a direct route with at most one bend. Run `run_drc` after it.
-- `autoroute` uses Freerouting only when its JAR (`~/.kicad-mcp/freerouting.jar` or `FREEROUTING_JAR`) and Java 21+ or Docker are present; neither is installed here, so it runs the built-in router.
+- Freerouting is archived in `kicad_mcp/legacy/freerouting.py` and is no longer a tool: on a 44-part two-layer board it ran
+  about 35 minutes and still failed DRC, where `route_board` took 42 s with no errors. That file says how to bring it back.
 - Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
 - `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.

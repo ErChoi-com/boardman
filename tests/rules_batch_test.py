@@ -127,8 +127,6 @@ async def main():
         dsn = await call("export_dsn", board_path=pcb)
         text = Path(dsn).read_text(encoding="utf-8")
         check("(class Power" in text and "(width 600" in text, "DSN carries the Power class at 0.6 mm")
-        st = await call("freerouting_status")
-        print("   freerouting:", st.get("will_use"), "|", st.get("problem", "")[:100])
         print("\nFILES:", work)
     print("\nRESULT:", "PASS" if not FAIL else f"{len(FAIL)} FAILURES: {FAIL}")
     sys.exit(1 if FAIL else 0)

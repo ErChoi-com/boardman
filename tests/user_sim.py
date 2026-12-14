@@ -191,12 +191,12 @@ async def run_board(s, name, spec, work):
             if name == "usbc":  # top GND pour too, so the stitching vias have two layers to tie
                 await sim.call("add_zone", board_path=pcb, net="GND", layer="F.Cu", priority=0)
         try:
-            ar = await sim.call("autoroute", board_path=pcb)
-            print("   autoroute:", ar.get("runtime"), f"{ar.get('routed')}/{ar.get('total')}",
+            ar = await sim.call("route_board", board_path=pcb)
+            print("   route_board:", f"{ar.get('routed')}/{ar.get('total')}",
                   "failed", [(f.get("net"), f.get("reason")) for f in ar.get("failed", [])][:6],
                   "drc", {k: ar.get("drc", {}).get(k) for k in ("errors", "unconnected")}, f"{ar.get('seconds')}s")
         except Exception as e:
-            sim.issue(f"autoroute failed: {str(e)[:300]}")
+            sim.issue(f"route_board failed: {str(e)[:300]}")
             n = await naive_route(sim, pcb)
             print(f"   manual route: {n} route_pads calls")
         st = await sim.call("add_stitching_vias", board_path=pcb, net="GND", pitch_mm=6)

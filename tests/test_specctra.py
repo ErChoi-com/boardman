@@ -1,4 +1,4 @@
-"""Importing an autorouter session (import_ses / autoroute's last step) adds the session's wires
+"""Importing an autorouter session (import_ses) adds the session's wires
 and, with keep_existing_tracks, keeps every track already on the board with its lock flag as it
 was; a session's (placement ...) block never aborts the import or moves a part.
 
@@ -14,7 +14,7 @@ from pathlib import Path
 import pcbnew
 from quality import properties as P
 
-from kicad_mcp import autoroute as A
+from kicad_mcp import specctra as A
 
 
 def _ses(wires, placement=True) -> str:
@@ -138,3 +138,28 @@ def test_strip_placement_removes_only_the_placement_block(work):
         assert " ".join(out.split()) == " ".join(case["want"].split()), f"{out!r} != {case['want']!r}"
 
     P.postcondition(lambda c: A._strip_ses_placement(c["text"]), _gen_ses_text, holds, seeds=range(40))
+
+
+def test_freerouting_is_archived_and_route_board_is_the_router():
+    """Freerouting is no tool any more: neither autoroute nor freerouting_status is registered, the
+    server never imports the archived module, and route_board, export_dsn and import_ses still are.
+    The archived runner still says what is missing when its JAR isn't there. Mistake caught: the
+    slow external router left as a tool agents reach for, or the archive deleted rather than kept."""
+    import importlib
+    import sys
+    from kicad_mcp import app
+    names = set(app._ALL)
+    assert {"route_board", "export_dsn", "import_ses"} <= names
+    assert not {"autoroute", "freerouting_status"} & names
+    assert "kicad_mcp.legacy.freerouting" not in sys.modules     # importing the server leaves it alone
+    assert not [n for n, (f, *_) in app._ALL.items() if f.__module__.startswith("kicad_mcp.legacy")]
+    F = importlib.import_module("kicad_mcp.legacy.freerouting")
+    missing = Path("/nonexistent") / "freerouting.jar"
+    try:
+        F._runtime(missing, "auto")
+    except FileNotFoundError as e:
+        assert str(missing) in str(e) and "FREEROUTING_JAR" in str(e)
+    else:
+        raise AssertionError("a missing JAR was not reported")
+    st = F.freerouting_status()
+    assert st["jar"] and "will_use" in st

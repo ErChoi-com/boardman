@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 SKIP = {"open_in_kicad", "run_firmware"}          # launch the KiCad GUI / Renode
 SKIP_PREFIX = ("live_",)                          # need an open KiCad (they'd only time out)
-SLOW = {"autoroute": 120, "route_board": 120, "route_analyze": 60, "auto_place": 60, "fill_zones": 60,
+SLOW = {"route_board": 120, "route_analyze": 60, "auto_place": 60, "fill_zones": 60,
         "run_drc": 60, "render_3d": 60, "export_3d": 60, "pcb_apply": 60, "sch_apply": 60}
 LIMIT_S = 30
 
