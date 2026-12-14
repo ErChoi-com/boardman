@@ -44,7 +44,8 @@ from . import simulate as SIM
 from .app import mcp
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance",
-         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals")  # the last five: stress.py
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # these five: stress.py
+         "layout")  # the layout constraints (explore_core.load); the design checks ignore it
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")

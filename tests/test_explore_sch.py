@@ -1,0 +1,155 @@
+"""Schematic side of the candidate search: each term counts what it names, and explore_schematic only
+writes a layout that keeps every hard limit and scores better than the sheet as it is.
+
+Why: a term blind to its rule lets the search keep a messy sheet while reporting it as checked, and a
+search that writes a worse sheet undoes the user's own drawing. The schematic side is kept light (clean
+labels, spacing, no crossings), so the tests cover what makes a sheet readable.
+
+Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality/properties.py), reusing
+test_drawing_conventions' sheets and the planted mistakes it already checks by hand.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+import test_drawing_conventions as TD
+from kicad_mcp import explore_core as E
+from kicad_mcp import explore_sch as XS
+from kicad_mcp import schematic as SC
+from kicad_mcp import sexpr as S
+
+ALLOWED = (ValueError, TypeError, FileNotFoundError)
+
+
+def _counts(sch, cons=None):
+    return XS.measure(str(sch), cons or E.load(str(sch), "schematic"))
+
+
+def _hand_length(sch):
+    total = 0.0
+    for w in S.find(SC.Sch(sch).tree, "wire"):
+        pts = [(float(p[1]), float(p[2])) for p in S.find(S.first(w, "pts"), "xy")]
+        total += sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in zip(pts, pts[1:]))
+    return round(total, 1)
+
+
+def test_a_crossing_and_an_overlap_are_counted_once_each(work):
+    """Mistake caught: a crossing or a text on text the search doesn't see (it would keep the messy sheet),
+    or the count not matching check_drawing's own (the search would chase something else)."""
+    gen = TD._cross_case(work)
+
+    def check(x):
+        before = _counts(x["sch"])
+        assert before["wire_crossings"] == 0 and before["text_overlap"] == 0, before
+        assert before["wire_length"] == _hand_length(x["sch"]) and before["bends"] == 0, before
+        TD._cross_it(x)
+        after = _counts(x["sch"])
+        assert after["wire_crossings"] == 1, after
+        assert after["wire_length"] == _hand_length(x["sch"]), after
+        TD._move_field_onto(x["sch"], "R3", "Value", "R4", "Reference")
+        assert _counts(x["sch"])["text_overlap"] == len(TD._kinds(x["sch"], "text_overlap")) > 0
+
+    P.for_all(gen, check, seeds=range(2))
+
+
+def test_a_zero_length_wire_adds_no_length_or_bend(work):
+    """Mistake caught: a stray zero-length wire (KiCad leaves them after drags) counted as a bend or as
+    length, so a sheet scores worse than it looks."""
+    x = TD._cross_case(work)(__import__("random").Random(5))
+    before = _counts(x["sch"])
+    s = SC.Sch(x["sch"])
+    p = SC._pin_xy(s, x["left"])
+    s.insert(SC._wire([(p["x_mm"], p["y_mm"]), (p["x_mm"], p["y_mm"])]))
+    s.save()
+    after = _counts(x["sch"])
+    assert (after["wire_length"], after["bends"]) == (before["wire_length"], before["bends"]), (before, after)
+
+
+def test_groups_spread_follows_the_parameter(work):
+    """Mistake caught: params.groups ignored (a function block spread over the sheet scores the same)."""
+    x = TD._cross_case(work)(__import__("random").Random(0))
+    s = SC.Sch(x["sch"])
+    pos = {SC._prop(t, "Reference"): (float(S.first(t, "at")[1]), float(S.first(t, "at")[2]))
+           for _, _, t in s.placed()}
+    xs, ys = [pos[r][0] for r in ("R1", "R2")], [pos[r][1] for r in ("R1", "R2")]
+    cons = E.load(x["sch"], "schematic", {"params": {"groups": {"pair": ["R1", "R2"]}}})
+    assert _counts(x["sch"], cons)["group_spread"] == round(max(xs) - min(xs) + max(ys) - min(ys), 1)
+    assert _counts(x["sch"])["group_spread"] == 0
+
+
+def test_explore_writes_only_a_cleaner_sheet(work):
+    """Mistake caught: a candidate written that breaks a hard limit or is no better, the file changed without
+    apply, no checkpoint before writing, or a cleaner candidate found but not written."""
+    x = TD._cross_case(work)(__import__("random").Random(1))
+    TD._cross_it(x)
+    TD._move_field_onto(x["sch"], "R3", "Value", "R4", "Reference")
+    sch = Path(x["sch"])
+    text = sch.read_text(encoding="utf-8")
+    cur = E.score(_counts(sch), E.load(str(sch), "schematic"))["total"]
+    dry = XS.explore_schematic(str(sch), candidates=2, out_dir=str(work / "dry"))
+    assert sch.read_text(encoding="utf-8") == text and dry["written"] is False
+    assert [c["name"] for c in dry["candidates"]] and len(dry["candidates"]) == 2
+    assert dry["current"]["score"] == cur and dry["better_than_current"], dry   # tidy clears the overlap
+    assert "netlist_changed" in E.load(str(sch), "schematic")["hard"]
+    for c in dry["candidates"]:   # tidying only moves things: every net stays as it was
+        assert "error" in c or "netlist_changed" not in c["hard_failures"], c
+    r = XS.explore_schematic(str(sch), candidates=2, apply=True, out_dir=str(work / "wet"))
+    assert r["written"] and r["checkpoint"] and not r["best"]["hard_failures"], r
+    assert r["best"]["score"] == dry["best"]["score"] < cur
+    assert E.score(_counts(sch), E.load(str(sch), "schematic"))["total"] == r["best"]["score"]
+    after = sch.read_text(encoding="utf-8")
+    again = XS.explore_schematic(str(sch), candidates=2, apply=True, out_dir=str(work / "again"))
+    assert not again["written"] and sch.read_text(encoding="utf-8") == after, again   # nothing better left
+
+
+def test_netlist_changed_counts_split_and_joined_nets(work):
+    """Mistake caught: a layout that cuts a net in two, or wires two nets together, scored as clean (it
+    would be written over a sheet that worked)."""
+    x = TD._cross_case(work)(__import__("random").Random(4))
+    TD._cross_it(x)
+    sch = x["sch"]
+    nets = XS.connectivity(sch)
+    assert len(nets) == 2 and XS.netlist_changed(sch, nets) == 0, nets
+    alone = [p for p in ("R1.1", "R1.2", "R3.1", "R3.2") if not any(p in n for n in nets)]
+    assert XS.netlist_changed(sch, nets + [alone[:2]]) == 1          # two unwired pins expected together
+    assert XS.netlist_changed(sch, [nets[0] + [alone[0]], nets[1]]) == 1   # a pin left off a net
+    a = TD.SC._pin_xy(TD.SC.Sch(sch), x["left"])
+    b = TD.SC._pin_xy(TD.SC.Sch(sch), x["bad"])
+    TD.SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [a["x_mm"], b["y_mm"]], [b["x_mm"], b["y_mm"]]])
+    assert len(XS.connectivity(sch)) == 1 and XS.netlist_changed(sch, nets) == 1   # the two nets joined
+
+
+def test_explore_with_nets_lays_the_sheet_out(work):
+    """Mistake caught: the auto-layout generator not run, its candidates not scored, or a layout that
+    doesn't make the nets asked for not caught."""
+    x = TD._cross_case(work)(__import__("random").Random(2))
+    r = XS.explore_schematic(x["sch"], nets={"MID": ["R1.2", "R2.1"], "UPDN": ["R3.1", "R4.2"]}, candidates=2,
+                             out_dir=str(work / "al"))
+    assert r["generator"] == "auto_layout" and len(r["candidates"]) == 2, r
+    ok = [c for c in r["candidates"] if "error" not in c]
+    assert ok and all("netlist_changed" not in c["hard_failures"] for c in ok), r["candidates"]
+    assert r["current"]["terms"]["netlist_changed"]["count"] > 0   # the sheet as it is lacks UPDN
+
+
+def test_hostile_arguments_are_refused(work):
+    sch = TD._cross_case(work)(__import__("random").Random(3))["sch"]
+    n_tidy, n_auto = len(E.variants("schematic", "tidy")), len(E.variants("schematic", "auto_layout"))
+    assert (n_tidy, n_auto) == (2, 7)
+    for kw in ({"candidates": 0}, {"candidates": n_tidy + 1}, {"candidates": True},
+               {"candidates": n_auto + 1, "nets": {"MID": ["R1.2", "R2.1"]}}, {"workers": -1}, {"apply": "yes"},
+               {"nets": ["R1.1"]}, {"constraints": {"weights": {"nope": 1}}}):
+        try:
+            XS.explore_schematic(sch, **kw)
+        except ALLOWED:
+            continue
+        raise AssertionError(f"accepted {kw}")
+    assert len(XS.explore_schematic(sch, out_dir=str(work / "dflt"))["candidates"]) == n_tidy   # the default: all
+    for bad in (str(Path(sch).with_suffix(".kicad_pcb")), str(work / "none.kicad_sch")):
+        try:
+            XS.explore_schematic(bad)
+        except ALLOWED:
+            continue
+        raise AssertionError(f"accepted {bad}")
