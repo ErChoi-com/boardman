@@ -21,7 +21,7 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
-SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "drawing", "pcb", "copper")
+SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper")
 _RFP = "Resistor_SMD:R_0805_2012Metric"
 G = 2.54  # every part on a 2.54 mm multiple, >= 30 mm apart, so the drawing section has nothing to say
 INTENT = {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%"}}

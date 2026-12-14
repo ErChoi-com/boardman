@@ -91,6 +91,20 @@ def test_rc_lowpass_3db(work):
     assert max(abs(v) for v in tr["vectors"]["OUT"]) <= 1.0 + 1e-6  # low-pass never gains
 
 
+def test_noise_total_matches_resistor_thermal_noise(work):
+    """noise of R into C from a source with an AC value: the total output noise over the sweep is
+    sqrt(4kTR*fc*(atan(f2/fc) - atan(f1/fc))) at 27 C, the spectrum flat below fc at sqrt(4kTR).
+    Catches: only the spectrum plot read (no totals), the output node passed in capitals (libngspice
+    then answers zero noise with no error), the source's name mangled."""
+    sch = _divider(work, 0, "VSIN", "10k", "10n", source="Simulation_SPICE:VSIN", second="Device:C")
+    out = M.simulate(sch, "noise", {"output": "/OUT", "source": "V1", "fstart": 1, "fstop": "100k", "points": 50})
+    fc = 1 / (2 * math.pi * 10e3 * 10e-9)
+    k, t = 1.380649e-23, 300.15
+    want = math.sqrt(4 * k * t * 10e3 * fc * (math.atan(1e5 / fc) - math.atan(1 / fc)))
+    assert abs(out["totals"]["onoise_total"] - want) <= 0.005 * want, (out["totals"], want)
+    assert abs(out["vectors"]["onoise_spectrum"][0] - math.sqrt(4 * k * t * 10e3)) <= 0.005 * math.sqrt(4 * k * t * 10e3)
+
+
 def _gen_hostile(rng):
     bad = rng.choice([
         {"analysis": "shell"}, {"analysis": "tran", "params": {"step": "1u; shell del *", "stop": "1m"}},
@@ -105,6 +119,11 @@ def _gen_hostile(rng):
         {"analysis": "op", "params": {"step": float("nan")}}, {"analysis": None},
         {"analysis": "op", "schematic": "missing.kicad_sch"}, {"analysis": "op", "timeout_s": -1},
         {"analysis": "tran", "params": {"step": float("inf"), "stop": 1}},
+        {"analysis": "noise", "params": {"output": "OUT"}}, {"analysis": "noise", "params": {"source": "V1"}},
+        {"analysis": "noise", "params": {"output": "OUT", "source": "V1; shell"}},
+        {"analysis": "noise", "params": {"output": ["OUT", "IN", "X"], "source": "V1"}},
+        {"analysis": "noise", "params": {"output": "NOPE", "source": "V1"}},
+        {"analysis": "noise", "params": {"output": "OUT", "source": "R1"}},
     ])
     return bad
 
