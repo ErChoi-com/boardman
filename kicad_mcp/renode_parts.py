@@ -7,7 +7,9 @@ renode_parts(schematic, mcu) looks at every part but the MCU and:
    matches when its name starts with the token and goes on with nothing, a separator, or an
    ordering code (>= MIN_ORDER_SUFFIX characters from a letter: LIS2DW12TR, TMP108AIYFFR). A digit
    after the token is another part (LM74 vs LM741), and so is one variant letter (LM75 vs LM75B):
-   no match rather than a wrong one. Names that match different classes are refused;
+   no match rather than a wrong one; nor does a shorter token win through an ordering code when a
+   longer one starts the name (LM75BD is not LM75 + BD when LM75B is known). Names that match
+   different classes are refused;
 2. finds the bus from the netlist: the part's pins reach MCU pins (directly or through a series
    resistor) whose functions -- the symbol's alternate pin functions, the pin name, or the
    firmware's pin map -- give both lines of one controller (I2Cn SCL+SDA, SPIn SCK+MOSI/MISO).
@@ -26,10 +28,14 @@ renode_parts(schematic, mcu) looks at every part but the MCU and:
 4. wires the class's interrupt outputs (IRQ, Interrupt1, ...) to the MCU GPIO the matching pin
    reaches (same name, or the part's one interrupt pin for the class's one interrupt output).
 A part with no Renode class but a register table (renode_stub's format) is matched to the table's
-part number by the same rule and placed by steps 2-3 (address: I2C_ADDR field, else the table's
-i2c_address plus its straps); export_renode generates its model from the table. Tables: the shipped
+part numbers (`parts`, else `part`) by the same rule, or to its ordering-code prefixes (`order_codes`;
+a table that lists them matches no other ordering code), and placed by steps 2-3 (address: I2C_ADDR
+field, else the table's i2c_address plus its straps); export_renode generates its model from the
+table. One part number in several makers' tables (TI's 9-bit LM75B, NXP's 11-bit one) is settled by
+the maker the part's Datasheet link or Manufacturer field names, each table's maker being its own
+datasheet link's site; a part that names none of them is refused, saying so. Tables: the shipped
 ones in data/register_tables/, then <project>/register_tables/*.json, then the caller's; a later
-table for the same part number replaces an earlier one.
+table for the same part replaces an earlier one.
 Constructor params a class requires are filled when the board says how: underlyingMemory from a
 Size field or the density in the part number (MX25R3235F -> 32 Mbit), an enum (SI70xx model) from
 the member the part name starts with; otherwise the part is refused, naming the param.
@@ -45,6 +51,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import register_check as RC
 from . import renode_stub as RS
 
 DATA = Path(__file__).parent / "data" / "renode_classes.json"
@@ -59,6 +66,8 @@ BITS_PER_BYTE = 8
 UNIT_SCALE = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30}
 MPN_KEYS = ("MPN", "PARTNUMBER", "MFRPN", "MFGPN")          # normalised field-name fragments
 ADDR_KEYS = ("I2CADDR", "I2CADDRESS", "ADDR", "ADDRESS")     # normalised field names
+MAKER_KEYS = ("MANUFACTURER", "MANUFACTURERNAME", "MFR", "MFRNAME", "MFG", "MAKER", "VENDOR")
+DATASHEET_KEY = "DATASHEET"
 SIZE_KEYS = ("SIZE", "CAPACITY", "DENSITY", "MEMORYSIZE")
 CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN")
 INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
@@ -118,22 +127,31 @@ def _split(name: str):
     return s, seps
 
 
-def match_name(name: str, tokens=None) -> str | None:
-    """The longest class token (or of tokens, e.g. register tables') this part name is (see the
-    module doc), or None."""
+def _lead(name: str, rules) -> list:
+    """[(token, rule)] of the longest tokens (rules: (token, rule) pairs) the name starts with that also
+    end where the name may: at its end or a separator ('exact'), there or before an ordering code
+    ('part', see the module doc), or anywhere ('code': the token is an ordering-code prefix). A
+    shorter token never wins over a longer one the name starts with: LM75BD is not LM75 + ordering
+    code BD when an LM75B is known."""
     s, seps = _split(name)
-    best = None
-    for tok in (_tokens() if tokens is None else tokens):
-        pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
-        m = re.match(pat, s)
-        if not m:
-            continue
-        rest = s[m.end():]
-        ok = (not rest or m.end() in seps
-              or (len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha()))
-        if ok and (best is None or len(tok) > len(best)):
-            best = tok
-    return best
+    ends = {}
+    for tok, rule in rules:
+        m = re.match("".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok), s)
+        if m:
+            ends.setdefault(m.end(), []).append((tok, rule))
+    if not ends:
+        return []
+    end = max(ends)
+    rest = s[end:]
+    code = len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha()
+    ok = {"code": True, "exact": not rest or end in seps, "part": not rest or end in seps or code}
+    return sorted((tok, rule) for tok, rule in ends[end] if ok[rule])
+
+
+def match_name(name: str) -> str | None:
+    """The Renode class token this part name is (see the module doc), or None."""
+    hit = _lead(name, [(t, "part") for t in _tokens()])
+    return hit[0][0] if hit else None
 
 
 def part_names(info: dict) -> list[str]:
@@ -144,19 +162,13 @@ def part_names(info: dict) -> list[str]:
     return [n for n in names if n.strip()]
 
 
-def _hits(info: dict, tokens=None) -> dict:
-    """token -> the part's names that match it."""
-    hits: dict = {}
-    for n in part_names(info):
-        t = match_name(n, tokens)
-        if t:
-            hits.setdefault(t, []).append(n)
-    return hits
-
-
 def match_part(info: dict):
     """(token, [classes], None) or (None, None, why-not) for a part's names."""
-    hits = _hits(info)
+    hits: dict = {}
+    for n in part_names(info):
+        t = match_name(n)
+        if t:
+            hits.setdefault(t, []).append(n)
     if not hits:
         return None, None, None
     if len(hits) > 1:
@@ -173,11 +185,23 @@ def table_token(part: str) -> str | None:
     return tok if len(tok) >= MIN_TOKEN_LEN and tok[0].isalpha() else None
 
 
+def table_rules(t: dict) -> dict:
+    """token -> rule (_lead) of a loaded table: its part numbers (`parts`, else `part`), and its
+    ordering-code prefixes (`order_codes`). A table that lists its ordering codes matches no other:
+    LM75ADP is not an LM75 with ordering code ADP when the LM75's are LM75BIM / LM75CIM."""
+    rule = "exact" if t["order_codes"] else "part"
+    out = {table_token(p): rule for p in t["parts"]}
+    out.update({table_token(c): "code" for c in t["order_codes"]})
+    return out
+
+
 def load_register_tables(schematic: str | None = None, extra=None) -> dict:
-    """token -> {path, table} of the I2C/SPI register tables: the shipped ones, then
+    """part -> {path, table, rules, maker} of the I2C/SPI register tables: the shipped ones, then
     <project>/register_tables/*.json next to schematic's root sheet, then extra (a .json file or a
-    folder of them, or a list of either); a later table for the same part number replaces an
-    earlier one. A table that does not load raises ValueError naming its file."""
+    folder of them, or a list of either); a later table for the same part replaces an earlier one.
+    maker: whose site the table's datasheet link is on (data/datasheet_hosts.json), which chooses
+    between tables of one part number from different makers. A table that does not load raises
+    ValueError naming its file."""
     from .hierarchy import project_root
     srcs = [(TABLES_DIR, False)]
     if schematic:
@@ -191,26 +215,59 @@ def load_register_tables(schematic: str | None = None, extra=None) -> dict:
         for f in sorted(src.glob("*.json")) if src.is_dir() else [src] if src.is_file() else []:
             try:
                 t = RS.load(str(f))
+                if t["bus"] in SERIAL_BUSES and None in (rules := table_rules(t)):
+                    raise ValueError(f"a part number or ordering code in {t['parts'] + t['order_codes']} is too short "
+                                     f"to match ({MIN_TOKEN_LEN}+ letters and digits, a letter first)")
             except (ValueError, KeyError, TypeError) as e:          # JSONDecodeError is a ValueError
                 raise ValueError(f"register table {f}: {e}") from None
-            if t["bus"] not in SERIAL_BUSES:
-                continue
-            tok = table_token(t["part"])
-            if tok is None:
-                raise ValueError(f"register table {f}: part {t['part']!r} is too short to match a part number")
-            out[tok] = {"path": str(f.resolve()), "table": t}
+            if t["bus"] in SERIAL_BUSES:
+                maker = RC.datasheet_host(t["datasheet"])["manufacturer"] if t["datasheet"] else None
+                out[RS.ident(t["part"])] = {"path": str(f.resolve()), "table": t, "rules": rules, "maker": maker}
     return out
 
 
+def part_makers(info: dict) -> set:
+    """The makers a part's fields name: its Datasheet link's site, its Manufacturer field."""
+    out = set()
+    for k, v in (info.get("fields") or {}).items():
+        key, v = _norm(k), str(v).strip()
+        if key == DATASHEET_KEY and RS.DATASHEET_URL.fullmatch(v):
+            out.add(RC.datasheet_host(v)["manufacturer"])
+        elif key in MAKER_KEYS:
+            out.add(RC.maker_named(v))
+    return out - {None}
+
+
 def match_table(info: dict, tables: dict):
-    """(table entry, None), (None, why-not) or (None, None) for a part's names against tables."""
-    hits = _hits(info, tables)
+    """(table entry, None), (None, why-not) or (None, None) for a part's names against tables: the
+    tables every matching name matches; of several (one part number, different makers), the one by
+    the maker the part's Datasheet or Manufacturer field names."""
+    rules: dict = {}                                    # (token, rule) -> the tables that have it
+    for key, e in tables.items():
+        for pair in e["rules"].items():
+            rules.setdefault(pair, []).append(key)
+    hits = {}
+    for n in part_names(info):
+        keys = {k for pair in _lead(n, rules) for k in rules[pair]}
+        if keys:
+            hits[n] = keys
     if not hits:
         return None, None
-    if len(hits) > 1:
+    common = set.intersection(*hits.values())
+    if not common:
         return None, "names match different register tables: " + "; ".join(
-            f"{'/'.join(v)} -> {Path(tables[t]['path']).name}" for t, v in sorted(hits.items()))
-    return tables[next(iter(hits))], None
+            f"{n} -> {', '.join(Path(tables[k]['path']).name for k in sorted(ks))}" for n, ks in hits.items())
+    if len(common) > 1:
+        makers = part_makers(info)
+        chosen = {k for k in common if tables[k]["maker"] in makers}
+        if len(chosen) != 1:
+            return None, (f"{'/'.join(hits)} is the part number of more than one maker's register table ("
+                          + ", ".join(f"{Path(tables[k]['path']).name}: {tables[k]['maker'] or 'maker unknown'}"
+                                      for k in sorted(common))
+                          + f"); the part's fields name {', '.join(sorted(makers)) or 'no maker'}: give a Manufacturer "
+                            "field or the maker's Datasheet link")
+        common = chosen
+    return tables[common.pop()], None
 
 
 def _table_spec(t: dict) -> dict:

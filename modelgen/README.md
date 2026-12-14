@@ -24,12 +24,16 @@ installed without `modelgen/`; `gen/stub.py` loads it by path and stays a standa
 register table matches its part number: the model is generated into the export folder, included by
 `board.resc` before the board loads, and placed at the part's strap address or SPI chip select. Tables:
 `kicad_mcp/data/register_tables/` (LM75, LM75B, TMP102, INA219, TCA9555, MCP9808, LIS3DH), the project's
-`register_tables/` folder, and the tools' `register_tables` argument. Two table keys serve the export:
-`straps` (what each I2C address pin adds for the level it is tied to) and `datasheet` (a link on the
-manufacturer's own site, written into the generated code's header and the part's `attached` entry); each
-register may carry the datasheet `page` it was read from. Tables are written from a datasheet PDF with
-the server's `read_datasheet_tables` (`kicad_mcp/pdf_tables.py` finds the tables, `register_draft.py`
-drafts the registers) and checked with `check(register_table=...)` (`register_check.py`: cited pages,
+`register_tables/` folder, and the tools' `register_tables` argument. Table keys that serve the export:
+`straps` (what each I2C address pin adds for the level it is tied to), `datasheet` (a link on the
+manufacturer's own site, written into the generated code's header and the part's `attached` entry; its
+site is the table's maker, which settles one part number in two makers' tables), `parts` and
+`order_codes` (the part numbers and ordering-code prefixes a board part is matched by); each register
+may carry the datasheet `page` it was read from. Access kinds beyond `r` / `w` / `rw` / `w1c` (`w1s`,
+`w1t`, `w0c`, `w0s`, `w0t`, `wclr`, `wset`, `rclr`, `rset`) follow SystemRDL's onread / onwrite as
+PeakRDL-renode maps them to Renode field modes; the generated C# and Python apply them bit by bit.
+Tables are written from a datasheet PDF with the server's `read_datasheet_tables`
+(`kicad_mcp/pdf_tables.py` finds the tables, `register_draft.py` drafts the registers) and checked with `check(register_table=...)` (`register_check.py`: cited pages,
 link, field-by-field comparison with a reference table). `tests/test_datasheet_models.py` runs every
 shipped model in Renode against its datasheet's values.
 

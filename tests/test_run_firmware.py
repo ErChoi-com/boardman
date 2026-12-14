@@ -100,7 +100,8 @@ def _neonkey_board(work):
 
 
 def _neonkey_with_lm75b(work):
-    """The Neonkey board plus an LM75B (no Renode class: modelled from its register table) on I2C1
+    """The Neonkey board plus an LM75B (TI's, as KiCad's symbol: no Renode class, modelled from TI's
+    LM75 table) on I2C1
     (PB6 SCL / PB7 SDA, 4k7 pull-ups), A0-A2 on GND (0x48)."""
     sch = _neonkey_board(work)
     SC.add_symbol(sch, "Sensor_Temperature:LM75B", 160, 130, ref="U2", value="LM75B",
@@ -241,9 +242,9 @@ def test_a_part_from_a_register_table_runs_with_the_firmware(work):
     assert out["errors"] == [] and out["not_modelled"] == [], out
     assert any(ln.startswith(HELLO) for ln in _lines(out["uart"].get("usart1", ""))), out
     run = (Path(out["dir"]) / "run.resc").read_text(encoding="utf-8").splitlines()
-    inc = [i for i, ln in enumerate(run) if ln.startswith("include @") and ln.endswith("/LM75BStub.cs")]
+    inc = [i for i, ln in enumerate(run) if ln.startswith("include @") and ln.endswith("/LM75Stub.cs")]
     assert inc and inc[0] < next(i for i, ln in enumerate(run) if ln.startswith("mach create")), run
-    assert "U2: I2C.LM75BStub @ i2c1 0x48" in (Path(out["dir"]) / "board.repl").read_text(encoding="utf-8")
+    assert "U2: I2C.LM75Stub @ i2c1 0x48" in (Path(out["dir"]) / "board.repl").read_text(encoding="utf-8")
 
 
 def test_run_firmware_names_how_to_find_renode(work):

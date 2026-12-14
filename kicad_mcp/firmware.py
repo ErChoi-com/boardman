@@ -445,6 +445,45 @@ def renode_cpu(part: str) -> str | None:
     return None
 
 
+@mcp.tool()
+def list_renode_models(part: str | None = None) -> dict:
+    """What a Renode simulation of a board (export_renode, run_firmware) can hold, to ask before
+    choosing parts: the MCUs it runs (each Renode CPU file, the part numbers it takes, its I2C / SPI
+    controllers) and the I2C / SPI parts with a Renode model or a shipped register table (tables in a
+    project's register_tables/ folder count too, on that project's board). part: one part number to
+    look up instead: the CPU file of an MCU, or the Renode classes / register table a bus part gets,
+    or why it gets none."""
+    from .renode_parts import catalogue, load_register_tables, match_part, match_table, _tokens
+
+    def ctrls(cpu):
+        c = catalogue()["cpus"].get(cpu, {})
+        return {k: sorted(n for n, b in c.items() if b == k) for k in ("i2c", "spi")}
+
+    tables = load_register_tables()
+    if part is not None:
+        info = {"value": part, "fields": {}}
+        cpu = renode_cpu(part)
+        tok, classes, why = match_part(info)
+        out = {"part": part, "mcu": cpu and {"cpu": cpu, **ctrls(cpu)}, "renode_classes": classes or []}
+        if tok is None and why is None:
+            t, why = match_table(info, tables)
+            out["register_table"] = t and {"part": t["table"]["part"], "path": t["path"], "maker": t["maker"],
+                                           "datasheet": t["table"]["datasheet"], "bus": t["table"]["bus"]}
+        if not (cpu or classes or out.get("register_table") or why):
+            why = "no Renode CPU file, Renode class or shipped register table has this part number"
+        if why:
+            out["why"] = why
+        return out
+    cls = catalogue()["classes"]
+    return {"mcus": [{"cpu": f, "part_numbers": pat, **ctrls(f)} for pat, f in RENODE_CPUS],
+            "mcu_families": RENODE_FAMILIES,
+            "renode_classes": [{"part": t, "classes": cs, "bus": sorted({b for c in cs for b in cls[c]["bus"]})}
+                               for t, cs in sorted(_tokens().items())],
+            "register_tables": [{"part": e["table"]["part"], "parts": e["table"]["parts"],
+                                 "order_codes": e["table"]["order_codes"], "bus": e["table"]["bus"], "maker": e["maker"],
+                                 "datasheet": e["table"]["datasheet"]} for e in tables.values()]}
+
+
 def _renode_port(pin: str):
     m = re.fullmatch(r"P([A-K])(\d+)", pin)
     if m:
@@ -503,10 +542,12 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     from its datasheet; format in kicad_mcp/renode_stub.py) matches its part number: its model is
     generated into out_dir/<Part>Stub.cs and attached at its I2C address (I2C_ADDR field, else the
     table's i2c_address plus its straps) or SPI chip select; its `attached` entry says
-    model='register_table' with the table's path and datasheet link. Tables: shipped
-    (kicad_mcp/data/register_tables: LM75, LM75B, TMP102, INA219, TCA9555, MCP9808, LIS3DH), the project's register_tables/ folder, then
-    register_tables (a .json file or folder, or a list of them); later ones replace earlier ones
-    for the same part number."""
+    model='register_table' with the table's path and datasheet link. One part number in two makers'
+    tables goes by the maker the part's Datasheet link or Manufacturer field names. Tables: shipped
+    (kicad_mcp/data/register_tables: LM75 (TI, 9-bit), LM75B (NXP, 11-bit), TMP102, INA219, TCA9555,
+    MCP9808, LIS3DH), the project's register_tables/ folder, then register_tables (a .json file or
+    folder, or a list of them); later ones replace earlier ones for the same part. What can be
+    simulated at all: list(renode_models={})."""
     S = _Sch(schematic, mcu)
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:

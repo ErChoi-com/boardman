@@ -2,15 +2,24 @@
 
 A register table is JSON written from a part's datasheet:
   part, bus (mmio|i2c|spi), mmio_size | i2c_address,
-  registers: [{name, offset, width_bits, reset, access (r|w|rw|w1c), fields?:[{name,lsb,width,access}],
+  registers: [{name, offset, width_bits, reset, access, fields?:[{name,lsb,width,access}],
               page?: the datasheet page (1-based, as the PDF counts) the register was read from}]
+    name: letters, digits and _ (it is written into the generated code); offset: from 0, one byte on
+    I2C, within spi_addr_mask on SPI, inside mmio_size on MMIO; width_bits: 8..64 in whole bytes.
+    access (a register's, or a field's for its bits; ACCESS): r, w, rw; w1c / w1s / w1t (writing 1
+    clears / sets / toggles a bit), w0c / w0s / w0t (writing 0 does), wclr / wset (any write clears /
+    sets the bits); rclr / rset (reading clears / sets them). All but w are readable.
   optional: datasheet (http(s) URL of the part's datasheet, on the manufacturer's own site: copied into
             the generated code's header and, on a board export, into the part's `attached` entry),
             note (free text: where a value came from if not the datasheet's tables),
+            parts (the part numbers the table models, default [part]: ["LM75", "LM75B", "LM75C"]),
+            order_codes (ordering-code prefixes of those parts: ["LM75BIM", "LM75CIM"]; a board part
+            whose number goes on past a part number matches only through these when they are given),
             straps (i2c: [{pin, add: {GND|VCC|SDA|SCL: n}, aliases?: [pin names]}], what each address pin
             adds to i2c_address for the level it is tied to, as data/renode_classes.json writes them),
             byte_order (big|little), auto_increment (bool), spi_read_bit, spi_addr_mask, spi_cs,
-            unmapped_read, hooks: [{kind: value_source, register, property, counts_per_unit, shift, default}]
+            unmapped_read, hooks: [{kind: value_source, register, property (a C# property name: A-Z first,
+            then letters, digits, _), counts_per_unit, shift, default}]
 Output: <part>_stub.py (mmio, Python.PythonPeripheral) or <Part>Stub.cs (i2c/spi, compiled by Renode at
         load with `include @<Part>Stub.cs`), plus a <part>.repl snippet.
 Used by renode_parts / export_renode for board parts with no Renode class (tables in
@@ -24,10 +33,24 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-ACCESS = ("r", "w", "rw", "w1c")
+# access kind -> what a read or a write does to its bits, one mask per action (MASKS). The kinds past
+# r / w / rw / w1c are SystemRDL's onread / onwrite properties as PeakRDL-renode (Antmicro, Apache-2.0)
+# maps them to Renode FieldModes: rclr, rset, woset, woclr, wot, wzs, wzc, wzt, wclr, wset; the idea is
+# theirs, this code is not.
+ACCESS = {"r": ("read",), "w": ("write",), "rw": ("read", "write"),
+          "w1c": ("read", "w1c"), "w1s": ("read", "w1s"), "w1t": ("read", "w1t"),
+          "w0c": ("read", "w0c"), "w0s": ("read", "w0s"), "w0t": ("read", "w0t"),
+          "wclr": ("read", "wclr"), "wset": ("read", "wset"), "rclr": ("read", "rclr"), "rset": ("read", "rset")}
+MASKS = ("read", "write", "w1c", "w1s", "w1t", "w0c", "w0s", "w0t", "wclr", "wset", "rclr", "rset")
+WRITE_MASKS = MASKS[1:10]                       # a register with none of these ignores writes
 BUSES = ("mmio", "i2c", "spi")
 BITS_PER_BYTE = 8
 BYTE_MASK = (1 << BITS_PER_BYTE) - 1
+MAX_WIDTH = 64                                  # the C# model keeps a register in a ulong
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")    # a register name, written into a C# string and Python
+PROPERTY = re.compile(r"[A-Z][A-Za-z0-9_]*")    # a hook's C# property: capitalised, so never a keyword
+                                                # or one of the generated class's own (lower-case) fields
+MEMBERS = ("Reset", "PeekRegister", "PokeRegister", "Pointer", "Write", "Read", "Transmit", "FinishTransmission")
 DEFAULTS = {
     "byte_order": "big",          # multi-byte register order on serial buses
     "auto_increment": True,        # serial pointer moves to next register after a full register
@@ -50,22 +73,35 @@ def num(v):
 
 
 def masks(reg):
-    """Return (read_mask, write_mask, w1c_mask) from register- or field-level access."""
+    """{action: mask} (MASKS, the non-zero ones) from register- or field-level access."""
     full = (1 << reg["width_bits"]) - 1
     parts = [(f["access"], ((1 << f["width"]) - 1) << f["lsb"]) for f in reg.get("fields") or []]
     if not parts:
         parts = [(reg["access"], full)]
-    r = w = c = 0
+    out = {}
     for acc, m in parts:
         if acc not in ACCESS:
-            raise ValueError("%s: bad access %r" % (reg["name"], acc))
-        if acc in ("r", "rw", "w1c"):
-            r |= m
-        if acc in ("w", "rw"):
-            w |= m
-        if acc == "w1c":
-            c |= m
-    return r & full, w & full, c & full
+            raise ValueError("%s: bad access %r (one of %s)" % (reg["name"], acc, ", ".join(ACCESS)))
+        for action in ACCESS[acc]:
+            out[action] = out.get(action, 0) | m
+    return {a: out[a] & full for a in MASKS if out.get(a, 0) & full}
+
+
+def _int(v, what, lo, hi=None):
+    """v as an int (0x.. strings too) within lo..hi, else ValueError naming what."""
+    try:
+        n = num(v) if not isinstance(v, (bool, float)) else None
+    except (TypeError, ValueError):
+        n = None
+    if n is None or n < lo or (hi is not None and n > hi):
+        raise ValueError("%s must be a whole number from %s%s, got %r" % (what, lo, "" if hi is None else " to 0x%X" % hi, v))
+    return n
+
+
+def _finite(v, what):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        raise ValueError("%s must be a finite number, got %r" % (what, v))
+    return v
 
 
 def _check_straps(t):
@@ -99,10 +135,15 @@ def load(path):
         raise ValueError("a register table is a JSON object")
     for k, v in DEFAULTS.items():
         t.setdefault(k, v)
-    if not isinstance(t.get("part"), str) or not t["part"].strip() or not t["part"].isprintable():
-        raise ValueError("part must be a name on one line")
+    if not isinstance(t.get("part"), str) or not t["part"].isprintable() or not ident(t["part"])[:1].isalpha():
+        raise ValueError("part must be a name on one line starting with a letter (it names the generated class)")
     if t["bus"] not in BUSES:
         raise ValueError("bus must be one of %s" % (BUSES,))
+    for key, default in (("parts", [t["part"]]), ("order_codes", [])):
+        v = t.setdefault(key, default)
+        if not (isinstance(v, list) and (v or key == "order_codes")
+                and all(isinstance(x, str) and x.strip() and x.isprintable() for x in v)):
+            raise ValueError("%s must be a list of part numbers, got %r" % (key, v))
     url = t.get("datasheet")
     if url not in (None, "") and not _is_url(url):
         raise ValueError("datasheet must be an http(s) URL, got %r" % (url,))
@@ -112,30 +153,84 @@ def load(path):
     if t.get("straps") and t["bus"] != "i2c":
         raise ValueError("straps are for i2c tables")
     _check_straps(t)
-    seen = set()
+    _check_bus(t)
+    seen, names = set(), set()
     for r in t["registers"]:
-        r["offset"], r["reset"], r["width_bits"] = num(r["offset"]), num(r.get("reset", 0)), num(r["width_bits"])
+        if not isinstance(r.get("name"), str) or not NAME.fullmatch(r["name"]) or r["name"] in names:
+            raise ValueError("register name %r: want a new name of letters, digits and _ (not first a digit)" % (r.get("name"),))
+        names.add(r["name"])
+        r["width_bits"] = _int(r["width_bits"], r["name"] + ": width_bits", BITS_PER_BYTE, MAX_WIDTH)
+        if r["width_bits"] % BITS_PER_BYTE:
+            raise ValueError("%s: width must be whole bytes" % r["name"])
+        r["offset"] = _int(r["offset"], r["name"] + ": offset", 0, _max_offset(t, r))
+        if t["bus"] == "spi" and r["offset"] & ~t["spi_addr_mask"]:
+            raise ValueError("%s: offset 0x%X has bits outside spi_addr_mask 0x%X" % (r["name"], r["offset"], t["spi_addr_mask"]))
+        r["reset"] = _int(r.get("reset", 0), r["name"] + ": reset", 0, (1 << r["width_bits"]) - 1)
         if r["offset"] in seen:
             raise ValueError("duplicate offset 0x%x" % r["offset"])
         seen.add(r["offset"])
-        if r["width_bits"] % BITS_PER_BYTE:
-            raise ValueError("%s: width must be whole bytes" % r["name"])
         page = r.get("page")
         if page is not None and not (type(page) is int and page >= 1):
             raise ValueError("%s: page must be a page number from 1, got %r" % (r["name"], page))
+        _check_fields(r)
         r["masks"] = masks(r)
     t["registers"].sort(key=lambda r: r["offset"])
-    names = {r["name"] for r in t["registers"]}
+    regs = {r["name"]: r for r in t["registers"]}
+    props = set()
     for h in t.get("hooks", []):
         for k, v in HOOK_DEFAULTS.items():
             h.setdefault(k, v)
-        if h["kind"] != "value_source" or h["register"] not in names:
-            raise ValueError("bad hook %r" % h)
+        if h.get("kind") != "value_source" or h.get("register") not in regs:
+            raise ValueError("bad hook %r: want kind value_source on a register of the table" % h)
+        p = h.get("property")
+        if not isinstance(p, str) or not PROPERTY.fullmatch(p) or p in MEMBERS or p in props:
+            raise ValueError("hook property %r: want a new C# property name (A-Z first, then letters, digits, _; "
+                             "not one of %s)" % (p, ", ".join(MEMBERS)))
+        props.add(p)
+        _finite(h["counts_per_unit"], p + ": counts_per_unit")
+        _finite(h["default"], p + ": default")
+        h["shift"] = _int(h["shift"], p + ": shift", 0, regs[h["register"]]["width_bits"] - 1)
     return t
 
 
+def _check_bus(t):
+    """The bus settings a model is built from: byte values on a serial bus, a read bit outside the
+    address bits, an MMIO block size."""
+    if t["byte_order"] not in ("big", "little") or not isinstance(t["auto_increment"], bool):
+        raise ValueError("byte_order must be big or little and auto_increment true or false")
+    if t["bus"] == "spi":
+        rbit = _int(t["spi_read_bit"], "spi_read_bit", 1, BYTE_MASK)
+        amask = _int(t["spi_addr_mask"], "spi_addr_mask", 1, BYTE_MASK)
+        if rbit & amask:
+            raise ValueError("spi_read_bit 0x%X overlaps spi_addr_mask 0x%X" % (rbit, amask))
+        t["spi_read_bit"], t["spi_addr_mask"] = rbit, amask
+        if "spi_cs" in t:
+            t["spi_cs"] = _int(t["spi_cs"], "spi_cs", 0)
+    t["mmio_size"] = _int(t["mmio_size"], "mmio_size", 1)
+    t["unmapped_read"] = _int(t["unmapped_read"], "unmapped_read", 0, None if t["bus"] == "mmio" else BYTE_MASK)
+
+
+def _max_offset(t, r):
+    """The highest offset a register can have and still be reached on the table's bus."""
+    if t["bus"] == "spi":
+        return t["spi_addr_mask"]
+    if t["bus"] == "mmio":
+        return t["mmio_size"] - r["width_bits"] // BITS_PER_BYTE
+    return BYTE_MASK                    # I2C: the pointer is the first byte written
+
+
+def _check_fields(r):
+    used = 0
+    for f in r.get("fields") or []:
+        lsb = _int(f.get("lsb"), "%s.%s: lsb" % (r["name"], f.get("name")), 0, r["width_bits"] - 1)
+        span = ((1 << _int(f.get("width"), "%s.%s: width" % (r["name"], f.get("name")), 1)) - 1) << lsb
+        if span & used:
+            raise ValueError("%s.%s overlaps another field" % (r["name"], f.get("name")))
+        used |= span
+
+
 def ident(s):
-    return "".join(c if c.isalnum() else "_" for c in s)
+    return "".join(c if c.isascii() and c.isalnum() else "_" for c in s)
 
 
 def class_name(t):
@@ -156,12 +251,16 @@ def _header(t, comment):
 
 
 # ---------------------------------------------------------------- mmio (Python)
+def _py_masks(m):
+    return "{%s}" % ", ".join("'%s': 0x%X" % kv for kv in m.items())
+
+
 def gen_mmio(t):
     if t.get("hooks"):
         print("warning: hooks are not supported for mmio stubs (Python peripheral has no properties)", file=sys.stderr)
-    rows = "\n".join("    0x%X: (%r, %d, 0x%X, 0x%X, 0x%X, 0x%X)," % ((r["offset"], r["name"], r["width_bits"], r["reset"]) + r["masks"])
+    rows = "\n".join("    0x%X: (%r, %d, 0x%X, %s)," % (r["offset"], r["name"], r["width_bits"], r["reset"], _py_masks(r["masks"]))
                      for r in t["registers"])
-    return '''%(header)s# offset: (name, width_bits, reset, read_mask, write_mask, w1c_mask)
+    return '''%(header)s# offset: (name, width_bits, reset, {action: mask}); actions as kicad_mcp/renode_stub.py's MASKS
 REGS = {
 %(rows)s
 }
@@ -170,13 +269,23 @@ if request.IsInit:
     state = dict((o, REGS[o][2]) for o in REGS)
 elif request.IsRead:
     o = request.Offset
-    request.Value = (state[o] & REGS[o][3]) if o in REGS else UNMAPPED_READ
+    if o in REGS:
+        m = REGS[o][3]
+        request.Value = state[o] & m.get('read', 0)
+        state[o] = (state[o] & ~m.get('rclr', 0)) | m.get('rset', 0)
+    else:
+        request.Value = UNMAPPED_READ
 elif request.IsWrite:
     o = request.Offset
     if o in REGS:
-        name, width, reset, rmask, wmask, cmask = REGS[o]
-        v = request.Value
-        state[o] = ((state[o] & ~wmask) | (v & wmask)) & ~(v & cmask)
+        name, width, reset, m = REGS[o]
+        v, x = request.Value, state[o]
+        nv = ~v & ((1 << width) - 1)
+        g = lambda k: m.get(k, 0)
+        x = (x & ~g('write')) | (v & g('write'))
+        x = (x & ~(v & g('w1c')) & ~(nv & g('w0c'))) | (v & g('w1s')) | (nv & g('w0s'))
+        x ^= (v & g('w1t')) | (nv & g('w0t'))
+        state[o] = (x & ~g('wclr')) | g('wset')
 ''' % {"header": _header(t, "#"), "rows": rows, "unm": t["unmapped_read"]}
 
 
@@ -201,7 +310,8 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
 
         private class Reg
         {
-            public string Name; public long Offset; public int Bytes; public ulong Reset, ReadMask, WriteMask, W1cMask, Value;
+            public string Name; public long Offset; public int Bytes; public ulong Reset, Value;
+            public ulong %(maskfields)s;
             public Func<ulong> Source;
         }
 
@@ -254,7 +364,11 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
             var r = Find(pointer);
             if(r == null) { this.Log(LogLevel.Warning, "read of unmapped register 0x{0:X}", pointer); return UnmappedRead; }
             writing = false;
-            if(byteIndex == 0) { latched = Current(r) & r.ReadMask; }
+            if(byteIndex == 0)
+            {
+                latched = Current(r) & r.ReadMask;
+                r.Value = (r.Value & ~r.RclrMask) | r.RsetMask;
+            }
             var b = (byte)(latched >> Shift(r, byteIndex));
             if(++byteIndex == r.Bytes) { Advance(); }
             return b;
@@ -267,8 +381,12 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
             writing = true;
             pending |= (ulong)b << Shift(r, byteIndex);
             if(++byteIndex < r.Bytes) { return; }
-            if(r.WriteMask == 0 && r.W1cMask == 0) { this.Log(LogLevel.Warning, "write to read-only {0} ignored", r.Name); }
-            r.Value = ((r.Value & ~r.WriteMask) | (pending & r.WriteMask)) & ~(pending & r.W1cMask);
+            if((%(writemasks)s) == 0) { this.Log(LogLevel.Warning, "write to read-only {0} ignored", r.Name); }
+            ulong v = pending, nv = ~pending, x = r.Value;
+            x = (x & ~r.WriteMask) | (v & r.WriteMask);
+            x = (x & ~(v & r.W1cMask) & ~(nv & r.W0cMask)) | (v & r.W1sMask) | (nv & r.W0sMask);
+            x ^= (v & r.W1tMask) | (nv & r.W0tMask);
+            r.Value = (x & ~r.WclrMask) | r.WsetMask;
             Advance();
         }
 
@@ -312,11 +430,17 @@ SPI_API = r'''        // first byte of a transfer is the command: address | read
         }'''
 
 
+def _cs_mask(action):
+    """The C# Reg field of an action's mask: w1c -> W1cMask."""
+    return action.capitalize() + "Mask"
+
+
 def gen_cs(t, cls):
     bus = t["bus"]
     regs = ",\n".join(
-        '                new Reg { Name = "%s", Offset = 0x%X, Bytes = %d, Reset = 0x%X, ReadMask = 0x%X, WriteMask = 0x%X, W1cMask = 0x%X }'
-        % ((r["name"], r["offset"], r["width_bits"] // BITS_PER_BYTE, r["reset"]) + r["masks"]) for r in t["registers"])
+        '                new Reg { Name = "%s", Offset = 0x%X, Bytes = %d, Reset = 0x%X%s }'
+        % (r["name"], r["offset"], r["width_bits"] // BITS_PER_BYTE, r["reset"],
+           "".join(", %s = 0x%X" % (_cs_mask(a), m) for a, m in r["masks"].items())) for r in t["registers"])
     byname = {r["name"]: r for r in t["registers"]}
     props, hookinit = [], []
     for h in t.get("hooks", []):
@@ -332,7 +456,8 @@ def gen_cs(t, cls):
         "big": str(t["byte_order"] == "big").lower(), "autoinc": str(bool(t["auto_increment"])).lower(),
         "rbit": t["spi_read_bit"], "amask": t["spi_addr_mask"], "unm": t["unmapped_read"] & BYTE_MASK, "bpb": BITS_PER_BYTE,
         "regs": regs, "props": "".join(props), "hookinit": "".join(hookinit),
-        "busapi": I2C_API if bus == "i2c" else SPI_API,
+        "busapi": I2C_API if bus == "i2c" else SPI_API, "maskfields": ", ".join(_cs_mask(a) for a in MASKS),
+        "writemasks": " | ".join("r." + _cs_mask(a) for a in WRITE_MASKS),
     }
 
 

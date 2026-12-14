@@ -1,6 +1,15 @@
 {
  "part": "LM75",
- "note": "TI LM75B / LM75C (SNIS153D): 9-bit temperature (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement; the pointer is kept between reads. NXP's LM75A is an 11-bit part and does not fit this table.",
+ "note": "TI LM75B / LM75C (SNIS153D), which KiCad's Sensor_Temperature:LM75B / LM75C symbols are: 9-bit temperature (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement; the pointer is kept between reads. NXP's LM75A / LM75B are 11-bit parts (lm75b.json is NXP's LM75B); TI's own LM75A adds a product ID register this table lacks, so neither is claimed here.",
+ "parts": [
+  "LM75",
+  "LM75B",
+  "LM75C"
+ ],
+ "order_codes": [
+  "LM75BIM",
+  "LM75CIM"
+ ],
  "datasheet": "https://www.ti.com/lit/ds/symlink/lm75b.pdf",
  "bus": "i2c",
  "i2c_address": "0x48",

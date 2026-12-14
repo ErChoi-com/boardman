@@ -44,6 +44,10 @@ def _regs(t: dict) -> dict:
     return out
 
 
+def _hex(masks: dict) -> dict:
+    return {k: hex(m) for k, m in masks.items()}
+
+
 def compare(candidate: dict, reference: dict) -> dict:
     """{registers: {reference, found, missing, extra}, scores: {key: [right, total]}, accuracy:
     {key: fraction}, mismatches: [{offset, register, key, got, want}]}."""
@@ -61,9 +65,9 @@ def compare(candidate: dict, reference: dict) -> dict:
     for off, w in sorted(ref.items()):
         c = cand.get(off)
         values = {"name": norm(w["name"]), "width": w["width_bits"], "reset": w["reset"], "access": w["access"],
-                  "masks": [hex(m) for m in w["masks"]]}
+                  "masks": _hex(w["masks"])}
         have = None if c is None else {"name": norm(c["name"]), "width": c["width_bits"], "reset": c["reset"],
-                                        "access": c["access"], "masks": [hex(m) for m in c["masks"]]}
+                                        "access": c["access"], "masks": _hex(c["masks"])}
         for k in REGISTER_KEYS:
             score(k, off, w["name"], have and have[k], values[k])
         cf = {(f["lsb"], f["width"]): f for f in (c or {}).get("fields") or []}
@@ -103,8 +107,24 @@ def check_pages(table: dict, texts: dict) -> list[dict]:
 
 
 @lru_cache(maxsize=1)
+def _data() -> dict:
+    return json.loads(HOSTS.read_text(encoding="utf-8"))
+
+
 def _hosts() -> dict:
-    return json.loads(HOSTS.read_text(encoding="utf-8"))["manufacturers"]
+    return _data()["manufacturers"]
+
+
+def maker_named(text: str) -> str | None:
+    """The manufacturer (as data/datasheet_hosts.json names it) a Manufacturer field's text names:
+    the text's words start with its name or one of its aliases (Texas Instruments Inc., TI), or None."""
+    words = re.findall(r"[a-z0-9]+", str(text).lower())
+    names = [(m, m) for m in sorted(set(_hosts().values()))] + list(_data()["aliases"].items())
+    for alias, who in names:
+        want = re.findall(r"[a-z0-9]+", alias.lower())
+        if want and words[:len(want)] == want:
+            return who
+    return None
 
 
 def datasheet_host(url: str) -> dict:

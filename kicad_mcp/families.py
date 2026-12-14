@@ -26,7 +26,8 @@ _family("list", """List what something holds, without changing it. Board kinds (
     footprints, graphics, teardrops, diff_pairs, vias_by_type, drc_exclusions, 3d_models) take board_path;
     schematic kinds (schematic_symbols, schematic_items, schematic_graphics, sheets, buses, symbol_units,
     unconnected_pins, variants) take schematic_path; library kinds (symbol_libraries, footprint_libraries,
-    library_symbols, library_footprints, library_table) take a library or project. Example:
+    library_symbols, library_footprints, library_table) take a library or project; renode_models: the MCUs and
+    I2C / SPI parts a Renode simulation of a board can hold (or, given a part, whether it can). Example:
     list(nets={'board_path': 'b.kicad_pcb'}).""", _kinds("list_"))
 _family("get", """Read the details of one thing. Board kinds (pads, net_at_point, ratsnest, design_rules,
     stackup, stackup_layers, board_origins, net_colors) take board_path, pads also a footprint ref;

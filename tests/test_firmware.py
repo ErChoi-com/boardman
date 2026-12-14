@@ -414,8 +414,10 @@ FIXTURE_URL = "https://example.com/fixture-datasheet.pdf"   # a well-formed link
 RENODE_TIMEOUT_S = 180
 MARK = "@@"                         # echoed before each monitor command, with its label
 UNREAD = "unread"                   # the label of a command whose answer is not checked
-# the `peripherals` tree: "U2 (LM75BStub)", then tree drawing and line breaks, then "Address: 72"
-LM75B_ADDR = 0x48                   # NXP LM75B: 1001 A2 A1 A0, all three on GND in _mcu
+# the `peripherals` tree: "U2 (LM75Stub)", then tree drawing and line breaks, then "Address: 72"
+LM75B_ADDR = 0x48                   # LM75B: 1001 A2 A1 A0, all three on GND in _mcu
+TI_LM75B = "https://www.ti.com/lit/ds/symlink/lm75b.pdf"           # KiCad's LM75B symbol's Datasheet (http there)
+NXP_LM75B = "https://www.nxp.com/docs/en/data-sheet/LM75B.pdf"
 DS1621_ADDR_ALL_HIGH = 0x4F         # 1001 A2 A1 A0 with the three tied to VCC
 INA228_ADDR = 0x40                  # SLYS021A Table 7-2, A0 = A1 = GND
 FIRMWARE_SPI = {"PB12": {"function": "GPIO_Output", "label": "RTD_CS"}, "PB13": {"function": "SPI2_SCK"},
@@ -470,47 +472,130 @@ def _by_ref(res):
     return {d["ref"]: d for d in res["attached"]}
 
 
-def test_lm75b_is_attached_from_its_register_table(work):
-    """The LM75B on I2C1 (no Renode class) gets its model from the shipped LM75B table: generated
-    into out_dir, attached at its strap address 0x48 on i2c1, included by board.resc before the
-    board is loaded, listed in attached with its table, not in not_modelled. Catches: the table
-    never consulted, the LM75 table taken for the LM75B (11-bit vs 9-bit temperature), the
+def test_lm75b_is_attached_from_its_makers_register_table(work):
+    """KiCad's LM75B symbol is TI's part (its Datasheet field is TI's lm75b.pdf), so the board's
+    LM75B on I2C1 (no Renode class) gets TI's 9-bit table: generated into out_dir, attached at its
+    strap address 0x48 on i2c1, included by board.resc before the board is loaded, listed in
+    attached with its table, not in not_modelled. With NXP's datasheet link in the field it gets
+    NXP's 11-bit LM75B table; with no link it is refused, naming both tables. Catches: NXP's 11-bit
+    model given to TI's 9-bit part (or the reverse), a guess between two makers' tables, the
     address from the table's base with the straps ignored, the .cs included after the board that
     names its class (Renode then cannot load the board), a part both attached and not modelled."""
     out = work / "sim"
-    res = _F().export_renode(_mcu(work), str(out), firmware=_write(work, GOOD, "ioc"))
+    sch = _mcu(work)
+    fw = _write(work, GOOD, "ioc")
+    res = _F().export_renode(sch, str(out), firmware=fw)
     u2 = _by_ref(res)["U2"]
-    assert (u2["cls"], u2["bus"], u2["addr"], u2["model"]) == ("I2C.LM75BStub", "i2c1", LM75B_ADDR, "register_table"), u2
-    assert Path(u2["table"]) == TABLE_DIR / "lm75b.json" and u2["datasheet"] == "https://www.nxp.com/docs/en/data-sheet/LM75B.pdf", u2
+    assert (u2["cls"], u2["bus"], u2["addr"], u2["model"]) == ("I2C.LM75Stub", "i2c1", LM75B_ADDR, "register_table"), u2
+    assert Path(u2["table"]) == TABLE_DIR / "lm75.json" and u2["datasheet"] == TI_LM75B, u2
     code = Path(u2["code"])
-    assert code == (out / "LM75BStub.cs").resolve() and res["includes"] == [code.as_posix()], (u2, res["includes"])
-    assert "public class LM75BStub : II2CPeripheral" in code.read_text(encoding="utf-8")
+    assert code == (out / "LM75Stub.cs").resolve() and res["includes"] == [code.as_posix()], (u2, res["includes"])
+    assert "public class LM75Stub : II2CPeripheral" in code.read_text(encoding="utf-8")
     repl = (out / "board.repl").read_text(encoding="utf-8")
-    assert re.search(r"^U2: I2C\.LM75BStub @ i2c1 0x48$", repl, re.M), repl
+    assert re.search(r"^U2: I2C\.LM75Stub @ i2c1 0x48$", repl, re.M), repl
     resc = (out / "board.resc").read_text(encoding="utf-8").splitlines()
     inc = resc.index(f"include @{code.as_posix()}")
     assert inc < resc.index("mach create $name") < next(i for i, ln in enumerate(resc) if "LoadPlatformDescription" in ln), resc
     assert not any(u.startswith("U2") for u in res["not_modelled"]), res
 
+    SC.set_symbol_field(sch, "U2", "Datasheet", NXP_LM75B)
+    u2 = _by_ref(_F().export_renode(sch, str(work / "nxp"), firmware=fw))["U2"]
+    assert (u2["cls"], Path(u2["table"]).name) == ("I2C.LM75BStub", "lm75b.json"), u2
+    SC.set_symbol_field(sch, "U2", "Datasheet", "")
+    res = _F().export_renode(sch, str(work / "unknown"), firmware=fw)
+    assert "U2" not in _by_ref(res), res["attached"]
+    why = next(u for u in res["not_modelled"] if u.startswith("U2: "))
+    assert "lm75.json: Texas Instruments" in why and "lm75b.json: NXP" in why and "Manufacturer" in why, why
 
-def test_register_tables_match_by_part_number(work):
-    """Tables match part numbers as Renode classes do: LM75B is not LM75 and LM75 is not LM75B
-    (one variant letter is another part), an ordering code (LM75BD,118) is the same part, LM75A
-    (no table) matches nothing; names that match two tables are refused. Catches: prefix
-    matching (an LM75 table served for an LM75B), an ordering code read as a variant, a guess
-    between two tables."""
+
+def _table_of(tables, name, fields=None):
+    """The file name of the table a part called name (value and symbol) gets, or (None, why)."""
+    from kicad_mcp import renode_parts as RP
+    e, why = RP.match_table({"value": name, "lib": f"x:{name}", "fields": fields or {}}, tables)
+    return Path(e["path"]).name if e else (None, why and why.split(":")[0])
+
+
+def test_register_tables_match_by_part_number_and_maker(work):
+    """Tables match part numbers as Renode classes do (one variant letter or digit is another part,
+    an ordering code is the same part), a table that lists its ordering codes matches no other, the
+    longest part number a name starts with wins, and one part number in two makers' tables is
+    settled by the part's Datasheet link or Manufacturer field. Catches: NXP's LM75BD served TI's
+    LM75 through the ordering-code rule, NXP's 11-bit LM75A served the 9-bit LM75 (LM75ADP), TI's
+    LM75BIM-3 / LM75BIMM-5/NOPB served NXP's 11-bit LM75B, a guess between makers, prefix
+    matching (LM751, XLM75B), names that match two tables taken as one."""
     from kicad_mcp import renode_parts as RP
     tables = RP.load_register_tables()
     assert {"LM75", "LM75B"} <= set(tables), sorted(tables)
-    for name, want in (("LM75B", "LM75B"), ("LM75", "LM75"), ("LM75BD,118", "LM75B"), ("LM75BDP", "LM75B"),
-                       ("LM75A", None), ("LM751", None), ("XLM75B", None)):
-        assert RP.match_name(name, tables) == want, (name, RP.match_name(name, tables))
-    only_lm75 = {"LM75": tables["LM75"]}
-    assert RP.match_name("LM75B", only_lm75) is None
-    one, why = RP.match_table({"value": "LM75B", "lib": "Sensor_Temperature:LM75B", "fields": {}}, tables)
-    assert why is None and Path(one["path"]).name == "lm75b.json", (one, why)
-    two, why = RP.match_table({"value": "LM75", "lib": "x:LM75B", "fields": {}}, tables)
-    assert two is None and "different register tables" in why, why
+    ti, nxp = "lm75.json", "lm75b.json"
+    for name, want in (("LM75", ti), ("LM75C", ti), ("LM75BIM-3", ti), ("LM75BIMM-5/NOPB", ti), ("LM75CIMX-3/NOPB", ti),
+                       ("LM75BD", nxp), ("LM75BD,118", nxp), ("LM75BDP", nxp),
+                       ("LM75ADP", (None, None)), ("LM75A", (None, None)), ("LM751", (None, None)),
+                       ("XLM75B", (None, None)), ("TMP102AIDRLR", "tmp102.json"), ("TMP1021", (None, None))):
+        assert _table_of(tables, name) == want, (name, _table_of(tables, name))
+    two = (None, "LM75B is the part number of more than one maker's register table (lm75.json")
+    for fields, want in (({}, two), ({"Datasheet": TI_LM75B}, ti), ({"Datasheet": "http://www.ti.com/lit/ds/symlink/lm75b.pdf"}, ti),
+                         ({"Datasheet": NXP_LM75B}, nxp), ({"Manufacturer": "Texas Instruments Inc."}, ti),
+                         ({"MFR": "TI"}, ti), ({"Manufacturer": "NXP Semiconductors"}, nxp),
+                         ({"Manufacturer": "Timex"}, two), ({"Datasheet": "https://example.com/lm75b.pdf"}, two),
+                         ({"Datasheet": "~"}, two)):
+        assert _table_of(tables, "LM75B", fields) == want, (fields, _table_of(tables, "LM75B", fields))
+    e, why = RP.match_table({"value": "LM75", "lib": "x:LM75BD", "fields": {}}, tables)
+    assert e is None and "different register tables" in why, why
+    e, _ = RP.match_table({"value": "LM75B", "lib": "x:LM75B", "fields": {"MPN": "LM75BIMM-3/NOPB"}}, tables)
+    assert Path(e["path"]).name == ti, e                # the order code settles what the bare number cannot
+
+
+def test_class_matching_takes_the_longest_part_number(work):
+    """Renode classes match by the same rule: the longest class token a name starts with decides,
+    and a shorter one does not win through the ordering-code rule. Catches: a name taken for a
+    shorter token when a longer one starts it (LM75BD read as LM75 + ordering code BD when LM75B
+    is known: D alone is a variant letter of LM75B, so no match); a part whose names match two
+    classes given one of them; a table whose part number is too short to match safely loaded."""
+    from kicad_mcp import renode_parts as RP
+    for name, want in (("TMP108AIYFFR", "TMP108"), ("LIS2DW12TR", "LIS2DW12"), ("LM74CIM-3", "LM74"), ("LM741", None),
+                       ("SI7021-A20", "SI70xx"), ("LM75B", None)):
+        assert RP.match_name(name) == want, (name, RP.match_name(name))
+    toks = [("LM75", "part"), ("LM75B", "part")]
+    assert RP._lead("LM75BD", toks) == [] and RP._lead("LM75BDP", toks) == [("LM75B", "part")]
+    assert RP._lead("LM75XY", toks) == [("LM75", "part")]
+    assert RP.match_part({"value": "BME280", "lib": "x:BME280", "fields": {"MPN": "SHT21"}})[2] == (
+        "names match different Renode classes: BME280/BME280 -> I2C.BME280; SHT21 -> I2C.SHT21")
+    (work / "short.json").write_text(json.dumps({"part": "TMP4X", "bus": "i2c", "parts": ["TMP4X", "TM"],
+                                                 "registers": [{"name": "T", "offset": 0, "width_bits": 8, "access": "r"}]}),
+                                         encoding="utf-8")
+    try:
+        RP.load_register_tables(extra=str(work / "short.json"))
+    except ValueError as e:
+        assert "short.json" in str(e) and "'TM'" in str(e) and "too short" in str(e), e
+    else:
+        raise AssertionError("loaded a table whose part number TM would match half the catalogue")
+
+
+def test_renode_models_lists_what_the_export_can_simulate(work):
+    """list(renode_models) answers, before a board exists, what export_renode can run: every CPU
+    file it maps an MCU to (with that file's I2C / SPI controllers), every Renode bus class and
+    shipped register table; and, for one part number, the CPU file, classes or table the export
+    would give it, or why none. Catches: a list kept apart from export_renode's own (a chip listed
+    that the export refuses, or the reverse), a table or class missing from the list, a lookup
+    that guesses between two makers' tables instead of saying why."""
+    F = _F()
+    from kicad_mcp import renode_parts as RP
+    out = F.list_renode_models()
+    assert [(m["cpu"], m["part_numbers"]) for m in out["mcus"]] == [(f, p) for p, f in F.RENODE_CPUS], out["mcus"]
+    f4 = next(m for m in out["mcus"] if m["cpu"] == "stm32f4")
+    assert f4["i2c"] == ["i2c1", "i2c2", "i2c3"] and f4["spi"] == ["spi1", "spi2", "spi3"], f4
+    assert {t["part"] for t in out["register_tables"]} == {e["table"]["part"] for e in RP.load_register_tables().values()}
+    assert {c["part"] for c in out["renode_classes"]} == set(RP._tokens()), out["renode_classes"]
+    assert {"part": "TMP108", "classes": ["Sensors.TMP108"], "bus": ["i2c"]} in out["renode_classes"]
+    for part, cpu in (("STM32F411CEU6", "stm32f4"), ("STM32F429ZITx", "stm32f429"), ("nRF52840", "nrf52840"), ("RP2040", None)):
+        got = F.list_renode_models(part)
+        assert (got["mcu"] or {}).get("cpu") == cpu == F.renode_cpu(part), (part, got)
+    assert F.list_renode_models("RP2040")["why"].startswith("no Renode CPU file"), F.list_renode_models("RP2040")
+    assert F.list_renode_models("TMP108AIYFFR")["renode_classes"] == ["Sensors.TMP108"]
+    ti = F.list_renode_models("LM75BIMM-5/NOPB")["register_table"]
+    assert (Path(ti["path"]).name, ti["maker"], ti["bus"]) == ("lm75.json", "Texas Instruments", "i2c"), ti
+    both = F.list_renode_models("LM75B")
+    assert both["register_table"] is None and "lm75.json" in both["why"] and "lm75b.json" in both["why"], both
 
 
 def test_a_bus_part_with_no_model_is_said_until_a_table_is_given(work):
@@ -548,7 +633,7 @@ def test_a_bus_part_with_no_model_is_said_until_a_table_is_given(work):
         assert re.search(rf"^{re.escape(line)}$", repl, re.M), (line, repl)
     assert re.search(r"^gpioPortB:\n(?:    .*\n)*?    12 -> spi2_cs@0$", repl, re.M), repl
     assert f"// Datasheet: {FIXTURE_URL}" in (out / "DS1621Stub.cs").read_text(encoding="utf-8")
-    assert sorted(Path(c).name for c in res["includes"]) == ["DS1621Stub.cs", "LM75BStub.cs", "MAX31865Stub.cs"], res
+    assert sorted(Path(c).name for c in res["includes"]) == ["DS1621Stub.cs", "LM75Stub.cs", "MAX31865Stub.cs"], res
 
     _ds1621_table(Path(sch).parent / "register_tables")            # the project's own folder: no argument needed
     res = _F().export_renode(sch, str(work / "project"), firmware=fw)
@@ -616,13 +701,13 @@ def _monitor(exe, work, board_resc, commands):
 
 
 def test_board_with_table_models_loads_and_answers_in_renode(work):
-    """The exported board.resc runs in headless Renode: the generated LM75BStub compiles, sits on
-    i2c1 at address 72 (0x48), and its temperature register reads 25 C (0x19 0x00) at reset and
-    30.125 C as 0x1E 0x20 (11-bit: an LM75 model would give 0x1E 0x00); the DS1621 fixture and the
-    SPI part behind its chip-select multiplexer answer their reset values. Catches: generated C#
-    that does not compile, the .cs included after the board (unknown type), the model on another
-    controller or address, the LM75 table used for the LM75B, an SPI model unreachable through
-    the multiplexer."""
+    """The exported board.resc runs in headless Renode: the generated LM75Stub (TI's LM75B, the
+    KiCad symbol's part) compiles, sits on i2c1 at address 72 (0x48), and its temperature register
+    reads 25 C (0x19 0x00) at reset and 30.125 C as 0x1E 0x00 (9-bit: NXP's 11-bit LM75B would give
+    0x1E 0x20); the DS1621 fixture and the SPI part behind its chip-select multiplexer answer their
+    reset values. Catches: generated C# that does not compile, the .cs included after the board
+    (unknown type), the model on another controller or address, NXP's table used for TI's LM75B, an
+    SPI model unreachable through the multiplexer."""
     exe = _renode_or_skip()
     if exe is None:
         return
@@ -643,7 +728,7 @@ def test_board_with_table_models_loads_and_answers_in_renode(work):
             (None, f"{u6} FinishTransmission")]
     log, got = _monitor(exe, work, res["resc"], cmds)
     assert not re.search(r"\[ERROR\]|There was an error", log), log[-3000:]
-    assert re.search(r"U2 \(LM75BStub\)[^A-Za-z]*Address: 72\b", log), log[-3000:]
+    assert re.search(r"U2 \(LM75Stub\)[^A-Za-z]*Address: 72\b", log), log[-3000:]
     assert re.search(r"U4 \(DS1621Stub\)[^A-Za-z]*Address: 79\b", log), log[-3000:]
-    assert got == {"temp25": [0x19, 0x00], "temp30": [0x1E, 0x20], "th": [0x0F, 0x00],
+    assert got == {"temp25": [0x19, 0x00], "temp30": [0x1E, 0x00], "th": [0x0F, 0x00],
                    "hft_hi": [0xFF], "hft_lo": [0xFF]}, (got, log[-3000:])

@@ -1,5 +1,19 @@
 {
  "_doc": "Manufacturers' own web domains (a subdomain counts). register_check.datasheet_host names the manufacturer a register table's datasheet link points to; a link elsewhere (a distributor, a datasheet aggregator) is reported as such. Add a manufacturer here, not in code.",
+ "_aliases": "Other names a Manufacturer field gives a manufacturer (register_check.maker_named): alias -> the name used under manufacturers.",
+ "aliases": {
+  "TI": "Texas Instruments",
+  "National Semiconductor": "Texas Instruments",
+  "NXP Semiconductors": "NXP",
+  "Philips": "NXP",
+  "ST": "STMicroelectronics",
+  "ADI": "Analog Devices",
+  "Maxim": "Maxim Integrated (Analog Devices)",
+  "ON Semiconductor": "onsemi",
+  "Bosch": "Bosch Sensortec",
+  "InvenSense": "TDK InvenSense",
+  "Nordic": "Nordic Semiconductor"
+ },
  "manufacturers": {
   "ti.com": "Texas Instruments",
   "nxp.com": "NXP",

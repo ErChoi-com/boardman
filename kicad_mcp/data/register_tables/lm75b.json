@@ -1,6 +1,12 @@
 {
  "part": "LM75B",
- "note": "NXP LM75B (rev 6.1, Feb 2015): 11-bit temp (0.125 C); THYST/TOS stay 9-bit. Link found by a web search restricted to nxp.com and its text read there; the PDF could not be downloaded here, so no pages are cited.",
+ "note": "NXP LM75B (rev 6.1, Feb 2015): 11-bit temp (0.125 C); THYST/TOS stay 9-bit. Link found by a web search restricted to nxp.com and its text read there; the PDF could not be downloaded here, so no pages are cited. Ordering code LM75BD (LM75BD, LM75BDP) only: NXP's other package codes were not checked here, so a part named by one of them is not matched.",
+ "parts": [
+  "LM75B"
+ ],
+ "order_codes": [
+  "LM75BD"
+ ],
  "datasheet": "https://www.nxp.com/docs/en/data-sheet/LM75B.pdf",
  "bus": "i2c",
  "i2c_address": "0x48",
