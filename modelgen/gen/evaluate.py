@@ -27,7 +27,7 @@ def pairs():
     if len(sys.argv) > 3:
         for line in Path(sys.argv[3]).read_text().splitlines():
             if line.strip() and not line.startswith("#"):
-                r, s = line.split("\t")
+                r, s = line.split("\t")[:2]          # a third column lists other cores' SVDs
                 if all(x.name != r for x, _ in out):     # the SVD Renode's authors applied wins
                     out.append((CPUS / r, local_path(s)))
     return out
