@@ -7,8 +7,9 @@ the only router the tools and docs point to.
 
 Nothing in the server imports this module and it registers no tool. To compare it with route_board,
 call route() from Python on a machine with the JAR (FREEROUTING_JAR or ~/.kicad-mcp/freerouting.jar).
-To bring it back as a tool, decorate route() and freerouting_status() with @mcp.tool() and import this
-module from kicad_mcp/__init__.py.
+To bring it back as a tool: add `from ..app import mcp`, decorate route() with
+@mcp.tool(name="autoroute") and freerouting_status() with @mcp.tool(), add "freerouting": "pcb" to
+app.GROUP_OF_MODULE, and import kicad_mcp.legacy.freerouting from kicad_mcp/__init__.py.
 
 Runtime discovery adapted from mixelpixx/KiCAD-MCP-Server (python/commands/freerouting.py, MIT,
 Copyright (c) 2024 mixelpixx).

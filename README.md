@@ -17,7 +17,7 @@ kicad_mcp/
   routing.py           nets, tracks, route_pads, vias, zones, fill_zones (in a child process), layer count;
                        track and via sizes default to the net class
   specctra.py          export_dsn, import_ses: hand a board to an external autorouter and read its session back
-  legacy/freerouting.py archived Freerouting runner (no tool; kept so it can come back)
+  legacy/              freerouting.py: the archived Freerouting runner (no tool; kept so it can come back)
   guided_route.py      route_board, route_analyze: built-in autorouter; removes dangling stubs afterwards
   _copper/             copper-kicad-mcp's guided/v2 router, vendored unchanged, plus small shims
   pcb_extra.py         keep-outs, list/delete zones, stitching vias, net at point, items in region, via report,

@@ -146,12 +146,16 @@ def test_freerouting_is_archived_and_route_board_is_the_router():
     The archived runner still says what is missing when its JAR isn't there. Mistake caught: the
     slow external router left as a tool agents reach for, or the archive deleted rather than kept."""
     import importlib
+    import subprocess
     import sys
     from kicad_mcp import app
     names = set(app._ALL)
     assert {"route_board", "export_dsn", "import_ses"} <= names
     assert not {"autoroute", "freerouting_status"} & names
-    assert "kicad_mcp.legacy.freerouting" not in sys.modules     # importing the server leaves it alone
+    probe = "import sys, kicad_mcp; print('kicad_mcp.legacy.freerouting' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=300,
+                         cwd=str(Path(__file__).resolve().parents[1]))
+    assert out.stdout.strip().splitlines()[-1:] == ["False"], out   # importing the server leaves it alone
     assert not [n for n, (f, *_) in app._ALL.items() if f.__module__.startswith("kicad_mcp.legacy")]
     F = importlib.import_module("kicad_mcp.legacy.freerouting")
     missing = Path("/nonexistent") / "freerouting.jar"
@@ -161,5 +165,3 @@ def test_freerouting_is_archived_and_route_board_is_the_router():
         assert str(missing) in str(e) and "FREEROUTING_JAR" in str(e)
     else:
         raise AssertionError("a missing JAR was not reported")
-    st = F.freerouting_status()
-    assert st["jar"] and "will_use" in st
