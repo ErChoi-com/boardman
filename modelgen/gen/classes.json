@@ -29,7 +29,8 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "ATAPI.CDROM": {
 "outputs": [],
@@ -56,7 +57,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.AD4011_ADC": {
 "outputs": [],
@@ -67,7 +69,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.AD56x1_DAC": {
 "outputs": [],
@@ -82,7 +85,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.ADCChannelSource": {
 "outputs": [],
@@ -99,13 +103,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.ADCDefaultChannelSource": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Analog.AmbiqApollo4_ADC": {
 "outputs": [
@@ -113,13 +119,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Analog.AnalogWire": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Analog.CAES_ADC": {
 "outputs": [
@@ -132,13 +140,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.EOSS3_ADC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Analog.IMXRT_ADC": {
 "outputs": [
@@ -151,7 +161,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.MAX32650_ADC": {
 "outputs": [
@@ -159,19 +170,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Analog.MUX36S16_Input": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Analog.MUX36S16_Output": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Analog.NamedDiscreteValues": {
 "outputs": [],
@@ -188,7 +202,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.Potentiometer": {
 "outputs": [],
@@ -213,7 +228,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Analog.RenesasDA14_GPADC": {
 "outputs": [
@@ -221,7 +237,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Analog.SAM4S_ADC": {
 "outputs": [
@@ -238,7 +255,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32F0_ADC": {
 "outputs": [
@@ -263,7 +281,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32F3_ADC": {
 "outputs": [
@@ -292,7 +311,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32G0_ADC": {
 "outputs": [
@@ -317,7 +337,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32H7_ADC": {
 "outputs": [
@@ -342,7 +363,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32L5_ADC": {
 "outputs": [
@@ -367,7 +389,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32WBA_ADC": {
 "outputs": [
@@ -392,7 +415,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Analog.STM32_ADC": {
 "outputs": [
@@ -401,7 +425,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Analog.Xilinx_XADC": {
 "outputs": [
@@ -409,13 +434,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Bus.ARM_NetworkInterconnect": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Bus.ExternalControlBusPeripheral": {
 "outputs": [],
@@ -426,19 +453,22 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Bus.GaislerAHBPlugAndPlayInfo": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Bus.GaislerAPBController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Bus.Redirector": {
 "outputs": [],
@@ -449,13 +479,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Bus.Silencer": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Bus.WindowMMUBusController": {
 "outputs": [],
@@ -470,7 +502,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Bus.Wrappers.BytePeripheralWrapper": {
 "outputs": [],
@@ -485,7 +518,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Bus.Wrappers.DoubleWordPeripheralWrapper": {
 "outputs": [],
@@ -500,7 +534,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Bus.Wrappers.QuadWordPeripheralWrapper": {
 "outputs": [],
@@ -515,7 +550,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Bus.Wrappers.WordPeripheralWrapper": {
 "outputs": [],
@@ -530,13 +566,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "CAN.CANExternalControlBus": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "CAN.CANToUART": {
 "outputs": [],
@@ -551,7 +589,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "CAN.CAST_CANCTRL": {
 "outputs": [
@@ -573,7 +612,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "CAN.MCAN": {
 "outputs": [
@@ -588,7 +628,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "CAN.MPFS_CAN": {
 "outputs": [
@@ -596,7 +637,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "CAN.NXP_FlexCAN": {
 "outputs": [
@@ -617,7 +659,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "CAN.STM32_FDCAN": {
 "outputs": [
@@ -635,7 +678,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "CAN.STMCAN": {
 "outputs": [],
@@ -646,7 +690,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "CAN.SocketCANBridge": {
 "outputs": [],
@@ -669,7 +714,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CAN.UT32_CAN": {
 "outputs": [
@@ -677,7 +723,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "CPU.ARMv7A": {
 "outputs": [],
@@ -700,7 +747,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.ARMv7AExperimental": {
 "outputs": [],
@@ -723,7 +771,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.ARMv7R": {
 "outputs": [],
@@ -754,7 +803,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.ARMv8A": {
 "outputs": [],
@@ -777,7 +827,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.ARMv8R": {
 "outputs": [],
@@ -816,7 +867,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.CV32E40P": {
 "outputs": [],
@@ -843,13 +895,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.Cluster": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "CPU.CoralNPU": {
 "outputs": [
@@ -863,7 +917,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "CPU.CortexM": {
 "outputs": [
@@ -912,7 +967,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.ExternalCPU": {
 "outputs": [],
@@ -931,7 +987,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.IbexRiscV32": {
 "outputs": [],
@@ -974,7 +1031,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.MSP430X": {
 "outputs": [],
@@ -985,7 +1043,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.Minerva": {
 "outputs": [],
@@ -1000,7 +1059,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.OpenTitan_BigNumberAcceleratorCore": {
 "outputs": [],
@@ -1019,7 +1079,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.PicoRV32": {
 "outputs": [],
@@ -1042,7 +1103,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.PowerPc": {
 "outputs": [],
@@ -1057,7 +1119,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.PowerPc64": {
 "outputs": [],
@@ -1072,7 +1135,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.Ri5cy": {
 "outputs": [],
@@ -1103,7 +1167,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.RiscV32": {
 "outputs": [],
@@ -1162,7 +1227,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.RiscV64": {
 "outputs": [],
@@ -1217,13 +1283,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.SemihostingHandler": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "CPU.Sparc": {
 "outputs": [],
@@ -1238,7 +1306,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.VeeR_EL2": {
 "outputs": [],
@@ -1281,7 +1350,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.VexRiscv": {
 "outputs": [],
@@ -1312,7 +1382,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.X86": {
 "outputs": [],
@@ -1327,7 +1398,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.X86KVM": {
 "outputs": [],
@@ -1346,7 +1418,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.X86_64": {
 "outputs": [],
@@ -1361,7 +1434,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.X86_64KVM": {
 "outputs": [],
@@ -1376,7 +1450,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CPU.Xtensa": {
 "outputs": [],
@@ -1395,7 +1470,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "CRC.SAM4S_CRCCU": {
 "outputs": [
@@ -1403,7 +1479,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "CRC.STM32_CRC": {
 "outputs": [],
@@ -1418,13 +1495,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Cache.PL310": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Crypto.Adams_Bridge": {
 "outputs": [
@@ -1546,7 +1625,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.EOSS3_SPI_DMA": {
 "outputs": [
@@ -1559,7 +1639,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.EOSS3_SystemDMABridge": {
 "outputs": [],
@@ -1570,19 +1651,22 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.IMXRT700_DmaMux": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "DMA.MPFS_PDMA": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.NPCX_MDMA": {
 "outputs": [
@@ -1599,7 +1683,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.NXP_eDMA": {
 "outputs": [],
@@ -1610,7 +1695,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.NXP_eDMA_Channels": {
 "outputs": [],
@@ -1645,7 +1731,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.OmapDma": {
 "outputs": [
@@ -1653,7 +1740,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.PL330_DMA": {
 "outputs": [
@@ -1674,7 +1762,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.RenesasDA14_DMA": {
 "outputs": [
@@ -1682,7 +1771,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.RenesasRZG_DMAC": {
 "outputs": [
@@ -1690,7 +1780,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.S32K3XX_DMAMUX": {
 "outputs": [],
@@ -1709,13 +1800,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.STM32DMA": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.STM32DMA2D": {
 "outputs": [
@@ -1724,7 +1817,8 @@ false
 "ctors": [
 [],
 []
-]
+],
+"bus": true
 },
 "DMA.STM32G0DMA": {
 "outputs": [],
@@ -1735,13 +1829,15 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.STM32LDMA": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.STM32WBA55_GPDMA": {
 "outputs": [],
@@ -1752,7 +1848,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.SiLabs_LDMA_0_1": {
 "outputs": [
@@ -1812,13 +1909,15 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.TegraDmaHost1X": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "DMA.UDMA": {
 "outputs": [
@@ -1831,7 +1930,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.VybridDma": {
 "outputs": [
@@ -1844,7 +1944,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "DMA.ZynqMP_DMA": {
 "outputs": [],
@@ -1882,7 +1983,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "EfmSystemDevice": {
 "outputs": [],
@@ -1909,7 +2011,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "EtherBoneBridge": {
 "outputs": [],
@@ -1924,7 +2027,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.ARM_AHB_GPIO": {
 "outputs": [
@@ -1949,7 +2053,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.AmbiqApollo4_GPIO": {
 "outputs": [
@@ -1964,7 +2069,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.AndesATCGPIO100": {
 "outputs": [
@@ -1972,7 +2078,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.CC2538_GPIO": {
 "outputs": [
@@ -1980,7 +2087,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.DesignWare_APB_GPIO": {
 "outputs": [
@@ -2025,13 +2133,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.EFMGPIOPort": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.EFR32_GPIOPort": {
 "outputs": [
@@ -2040,13 +2150,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.Emios": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.Gaisler_GPIO": {
 "outputs": [],
@@ -2065,7 +2177,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.IMXRT_GPIO": {
 "outputs": [
@@ -2073,13 +2186,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.LPC43xx_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.LiteX_ControlAndStatus": {
 "outputs": [
@@ -2087,7 +2202,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.LiteX_GPIO": {
 "outputs": [
@@ -2104,7 +2220,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.MAX32650_GPIO": {
 "outputs": [
@@ -2118,7 +2235,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.MPFS_GPIO": {
 "outputs": [
@@ -2126,7 +2244,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.MiV_CoreGPIO": {
 "outputs": [
@@ -2134,13 +2253,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.Murax_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.NEORV32_GPIO": {
 "outputs": [
@@ -2159,13 +2280,15 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.NRF52840_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.NRF52840_GPIOTasksEvents": {
 "outputs": [
@@ -2182,7 +2305,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.NXPGPIOPort": {
 "outputs": [
@@ -2195,7 +2319,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "GPIOPort.NXP_IMX_GPIO": {
 "outputs": [
@@ -2204,7 +2329,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.OpenTitan_GPIO": {
 "outputs": [
@@ -2213,13 +2339,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.PULP_APB_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.QorIQ_GPIO": {
 "outputs": [
@@ -2227,13 +2355,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasDA14_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRA2_GPIO": {
 "outputs": [
@@ -2269,7 +2399,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRA4_GPIO": {
 "outputs": [
@@ -2305,7 +2436,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRA6_GPIO": {
 "outputs": [
@@ -2341,7 +2473,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRA8_GPIO": {
 "outputs": [
@@ -2377,7 +2510,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRA_GPIOMisc": {
 "outputs": [],
@@ -2388,7 +2522,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.RenesasRZG_GPIO": {
 "outputs": [
@@ -2403,13 +2538,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.Renesas_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.S32K3XX_eMIOS": {
 "outputs": [],
@@ -2424,7 +2561,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.SAM4S_PIO": {
 "outputs": [
@@ -2437,13 +2575,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.SAMD21_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.STM32F1AFIO": {
 "outputs": [],
@@ -2454,7 +2594,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.STM32F1GPIOPort": {
 "outputs": [],
@@ -2465,7 +2606,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.STM32F4GPIOPort": {
 "outputs": [],
@@ -2484,7 +2626,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.STM32_GPIOPort": {
 "outputs": [],
@@ -2511,13 +2654,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "GPIOPort.SiFive_GPIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "GPIOPort.SiLabs_GPIO_1": {
 "outputs": [
@@ -2557,7 +2702,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "HiFive_PWM": {
 "outputs": [
@@ -2570,25 +2716,29 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "I2C.BMA180": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.BMC050": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.BME280": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.BetrustedEcI2C": {
 "outputs": [
@@ -2596,7 +2746,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.BetrustedSocI2C": {
 "outputs": [
@@ -2604,7 +2755,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.Cadence_I2C": {
 "outputs": [
@@ -2612,7 +2764,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.DesignWare_APB_I2C": {
 "outputs": [
@@ -2645,7 +2798,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "I2C.EFM32GGI2CController": {
 "outputs": [
@@ -2653,7 +2807,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.EFR32_I2CController": {
 "outputs": [
@@ -2661,7 +2816,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.EFR32xG2_I2CController": {
 "outputs": [
@@ -2669,31 +2825,36 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.LC709205F": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.LM95245": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.LiteX_I2C": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.LiteX_I2C_Zephyr": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.MAX32650_I2C": {
 "outputs": [
@@ -2701,13 +2862,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.MB85RC1MT": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.MB85RC1MTHi": {
 "outputs": [],
@@ -2718,7 +2881,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "I2C.MB85RC1MTI2CRelay": {
 "outputs": [],
@@ -2733,7 +2897,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "I2C.MB85RC1MTLo": {
 "outputs": [],
@@ -2744,7 +2909,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "I2C.MPFS_I2C": {
 "outputs": [
@@ -2752,7 +2918,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.NPCX_SMBus": {
 "outputs": [
@@ -2760,7 +2927,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.NRF52840_I2C": {
 "outputs": [
@@ -2768,7 +2936,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.NXP_IMX_I2C": {
 "outputs": [
@@ -2776,13 +2945,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.OpenCoresI2C": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.OpenTitan_I2C": {
 "outputs": [
@@ -2806,13 +2977,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.PCA9548": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.PULP_uDMA_I2C": {
 "outputs": [
@@ -2821,7 +2994,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.RenesasRA_IIC": {
 "outputs": [
@@ -2832,7 +3006,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.RenesasRZG_IIC": {
 "outputs": [
@@ -2845,7 +3020,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.RockchipI2C": {
 "outputs": [
@@ -2853,7 +3029,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.S32K3XX_LowPowerInterIntegratedCircuit": {
 "outputs": [
@@ -2861,7 +3038,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.SAM4S_TWI": {
 "outputs": [
@@ -2869,7 +3047,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.SAMD21_I2C": {
 "outputs": [
@@ -2877,19 +3056,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.SHT21": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.SHT45": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.STM32F1_I2C": {
 "outputs": [
@@ -2900,7 +3082,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.STM32F7_I2C": {
 "outputs": [
@@ -2910,19 +3093,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.TAS2572": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.TCA6416": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "I2C.TegraDVC": {
 "outputs": [
@@ -2930,7 +3116,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.TegraI2CController": {
 "outputs": [
@@ -2938,7 +3125,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I2C.VybridI2C": {
 "outputs": [
@@ -2946,7 +3134,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I3C.Caliptra_I3C_Target": {
 "outputs": [
@@ -2960,7 +3149,8 @@ true
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "I3C.DesignWare_APB_I3C": {
 "outputs": [
@@ -2968,7 +3158,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.AIC": {
 "outputs": [
@@ -2977,7 +3168,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.AINTC": {
 "outputs": [
@@ -2986,7 +3178,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.ARM_GenericInterruptController": {
 "outputs": [],
@@ -3005,7 +3198,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "IRQControllers.AndesNCEPLIC100": {
 "outputs": [],
@@ -3024,7 +3218,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.CoreLevelInterruptor": {
 "outputs": [],
@@ -3043,7 +3238,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.CoreLocalInterruptController": {
 "outputs": [],
@@ -3078,7 +3274,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.EOSS3_IntrCtrl": {
 "outputs": [
@@ -3114,7 +3311,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.EXTI": {
 "outputs": [],
@@ -3129,7 +3327,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.GaislerMIC": {
 "outputs": [],
@@ -3140,13 +3339,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.IOAPIC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.ITE_IT_INTC": {
 "outputs": [
@@ -3180,7 +3381,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.MPC5567_INTC": {
 "outputs": [
@@ -3188,13 +3390,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.MSCM": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.MiV_CoreLevelInterruptor": {
 "outputs": [],
@@ -3213,7 +3417,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.NVIC": {
 "outputs": [
@@ -3238,13 +3443,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.NXP_INTMUX": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.OpenTitan_PlatformLevelInterruptController": {
 "outputs": [
@@ -3261,7 +3468,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.PL190_VIC": {
 "outputs": [
@@ -3270,7 +3478,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.PULP_EventController": {
 "outputs": [],
@@ -3281,13 +3490,15 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "IRQControllers.PULP_InterruptController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.PlatformLevelInterruptController": {
 "outputs": [],
@@ -3306,7 +3517,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.RenesasRA_ICU": {
 "outputs": [],
@@ -3333,7 +3545,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.RenesasRZG_IRQController": {
 "outputs": [
@@ -3348,13 +3561,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.SIC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.STM32F4_EXTI": {
 "outputs": [],
@@ -3369,13 +3584,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.STM32H7_EXTI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "IRQControllers.STM32WBA_EXTI": {
 "outputs": [],
@@ -3386,7 +3603,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "IRQControllers.VeeR_EL2_PIC": {
 "outputs": [
@@ -3412,7 +3630,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Input.AR1021": {
 "outputs": [
@@ -3420,7 +3639,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Input.AntMouse": {
 "outputs": [
@@ -3428,7 +3648,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Input.FT5336": {
 "outputs": [
@@ -3449,7 +3670,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Input.FT5x06": {
 "outputs": [
@@ -3462,7 +3684,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Input.FusionF0710A": {
 "outputs": [
@@ -3470,7 +3693,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Input.PL050": {
 "outputs": [
@@ -3483,19 +3707,22 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Input.PS2Keyboard": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Input.PS2Mouse": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "LIN.DummyLINPeripheral": {
 "outputs": [],
@@ -3510,7 +3737,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "MTD.AMDCFIFlash": {
 "outputs": [],
@@ -3537,7 +3765,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.CC2538FlashController": {
 "outputs": [],
@@ -3548,7 +3777,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.CFIFlash": {
 "outputs": [],
@@ -3571,13 +3801,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.DummySPIFlash": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "MTD.EFR32xg13FlashController": {
 "outputs": [
@@ -3590,7 +3822,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.FSLNAND": {
 "outputs": [
@@ -3598,7 +3831,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "MTD.MPFS_eNVM": {
 "outputs": [
@@ -3611,7 +3845,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.OpenTitan_FlashController": {
 "outputs": [
@@ -3634,7 +3869,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.STM32F0_FlashController": {
 "outputs": [],
@@ -3645,7 +3881,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.STM32F4_FlashController": {
 "outputs": [],
@@ -3656,7 +3893,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.STM32H7_FlashController": {
 "outputs": [
@@ -3673,7 +3911,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.STM32L0_FlashController": {
 "outputs": [],
@@ -3688,7 +3927,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.STM32WBA_FlashController": {
 "outputs": [
@@ -3701,7 +3941,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MTD.SamsungK9NANDFlash": {
 "outputs": [],
@@ -3728,7 +3969,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Memory.ArrayMemory": {
 "outputs": [],
@@ -3749,7 +3991,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Memory.ArrayMemoryWithReadonlys": {
 "outputs": [],
@@ -3766,7 +4009,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Memory.GenericI2cEeprom": {
 "outputs": [],
@@ -3807,7 +4051,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Memory.MSP430F261X_DMA": {
 "outputs": [
@@ -3815,7 +4060,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Memory.MappedMemory": {
 "outputs": [],
@@ -3835,7 +4081,8 @@ false
 ]
 ],
 []
-]
+],
+"bus": true
 },
 "MemoryControllers.ARM_SMMUv3": {
 "outputs": [
@@ -3852,7 +4099,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "MemoryControllers.ARM_SMMUv3BusController": {
 "outputs": [],
@@ -3867,7 +4115,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "MemoryControllers.ARM_SMMUv3ExternalMmu": {
 "outputs": [],
@@ -3882,7 +4131,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "MemoryControllers.AndesLocalMemory": {
 "outputs": [],
@@ -3927,19 +4177,22 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "MemoryControllers.Gaisler_FaultTolerantMemoryController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "MemoryControllers.LPDDR4_DRAMController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "MemoryControllers.OpenTitan_ROMController": {
 "outputs": [
@@ -3960,7 +4213,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "MemoryControllers.OpenTitan_SRAMController": {
 "outputs": [
@@ -3968,7 +4222,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.AmbiqApollo4_BootromLogger": {
 "outputs": [],
@@ -3979,19 +4234,22 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.AmbiqApollo4_PowerController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.AmbiqApollo4_Security": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.ArmPerformanceMonitoringUnit": {
 "outputs": [
@@ -4008,7 +4266,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.ArmSignalsUnit": {
 "outputs": [],
@@ -4023,7 +4282,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.ArmSnoopControlUnit": {
 "outputs": [],
@@ -4038,7 +4298,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.ArmSysCtl": {
 "outputs": [],
@@ -4050,7 +4311,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.BitAccess": {
 "outputs": [],
@@ -4065,7 +4327,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.BitBanding": {
 "outputs": [],
@@ -4076,7 +4339,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.Button": {
 "outputs": [
@@ -4089,7 +4353,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.CC2538_Cryptoprocessor": {
 "outputs": [
@@ -4097,7 +4362,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.Caliptra_Mailbox": {
 "outputs": [],
@@ -4121,13 +4387,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.CortexR5SignalsUnit": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Miscellaneous.CortexR8SignalsUnit": {
 "outputs": [],
@@ -4138,13 +4406,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.Crypto.AthenaX5200": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.Crypto.STM32H7_CRYPTO": {
 "outputs": [
@@ -4153,7 +4423,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.DWT": {
 "outputs": [],
@@ -4164,19 +4435,22 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.EFR32_CMU": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.EOSS3_FlexibleFusionEngine": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.EOSS3_PacketFIFO": {
 "outputs": [
@@ -4184,7 +4458,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.ESP32S3_EXTMEM": {
 "outputs": [],
@@ -4220,25 +4495,29 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.EgisET171_Crypto": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.EgisET171_SMU2": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.EmulatorController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.ExternalMmuBase": {
 "outputs": [],
@@ -4257,7 +4536,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.ExternalWindowMMU": {
 "outputs": [
@@ -4274,25 +4554,29 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.FocalTechFT9001_CPM": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.FocalTechFT9001_Reset": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.FocalTechFT9001_TRNG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.IMXRT700_ClockControl": {
 "outputs": [],
@@ -4303,7 +4587,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.IMXRT700_MessagingUnit": {
 "outputs": [
@@ -4312,7 +4597,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Miscellaneous.IMXRT700_SYSCON0": {
 "outputs": [],
@@ -4323,7 +4609,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.IMXRT700_SYSCON1": {
 "outputs": [],
@@ -4334,7 +4621,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.IMX_TRNG": {
 "outputs": [
@@ -4342,13 +4630,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.K6xF_MCG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.K6xF_RNG": {
 "outputs": [
@@ -4356,7 +4646,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.K6xF_SIM": {
 "outputs": [],
@@ -4379,7 +4670,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.LED": {
 "outputs": [],
@@ -4390,37 +4682,43 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.LPC_Clock0": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.LiteX_MMCM": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.LiteX_MMCM_CSR32": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.LiteX_SoC_Controller": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.LiteX_SoC_Controller_CSR32": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.LogicGate": {
 "outputs": [
@@ -4459,7 +4757,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.MAX32650_GCR": {
 "outputs": [],
@@ -4470,7 +4769,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.MAX32650_PWRSEQ": {
 "outputs": [],
@@ -4481,7 +4781,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.MAX32650_TPU": {
 "outputs": [
@@ -4489,19 +4790,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.MPFS_DDRMock": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.MPFS_Sysreg": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.MPFS_SystemServices": {
 "outputs": [
@@ -4518,25 +4822,29 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.MSP430F2XXX_MPY": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NPCX_HFCG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NPCX_LFCG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF52840_ECB": {
 "outputs": [
@@ -4544,7 +4852,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF52840_EGU": {
 "outputs": [
@@ -4552,13 +4861,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF52840_PPI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF52840_RNG": {
 "outputs": [
@@ -4566,7 +4877,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF54L_CLOCK": {
 "outputs": [
@@ -4574,7 +4886,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF_Bellboard": {
 "outputs": [],
@@ -4585,7 +4898,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF_CLOCK": {
 "outputs": [
@@ -4593,13 +4907,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF_SharedMemory": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF_USBREG": {
 "outputs": [
@@ -4607,7 +4923,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.NRF_VPREventInterface": {
 "outputs": [],
@@ -4618,7 +4935,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.NXP_IMX8MP_SystemResetController": {
 "outputs": [],
@@ -4629,7 +4947,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.NXP_XRDC": {
 "outputs": [],
@@ -4656,7 +4975,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_AES": {
 "outputs": [
@@ -4665,7 +4985,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_AlertHandler": {
 "outputs": [
@@ -4676,7 +4997,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_BigNumberAccelerator": {
 "outputs": [
@@ -4686,7 +5008,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_CSRNG": {
 "outputs": [
@@ -4704,7 +5027,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_ClockManager": {
 "outputs": [],
@@ -4715,7 +5039,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_EntropyDistributionNetwork": {
 "outputs": [
@@ -4731,7 +5056,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_EntropySource": {
 "outputs": [
@@ -4744,7 +5070,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_HMAC": {
 "outputs": [
@@ -4753,7 +5080,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_KMAC": {
 "outputs": [
@@ -4765,7 +5093,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_KeyManager": {
 "outputs": [
@@ -4860,7 +5189,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_LifeCycleController": {
 "outputs": [
@@ -4879,7 +5209,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_OneTimeProgrammableMemoryController": {
 "outputs": [
@@ -4891,7 +5222,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_PowerManager": {
 "outputs": [
@@ -4905,7 +5237,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_ResetManager": {
 "outputs": [
@@ -4922,7 +5255,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_SystemResetControl": {
 "outputs": [
@@ -4936,13 +5270,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.OpenTitan_VerilatorSwTestStatus": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.PWMLED": {
 "outputs": [],
@@ -4959,7 +5295,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.RenesasDA14_ClockGenerationController": {
 "outputs": [],
@@ -4978,7 +5315,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.RenesasDA14_GeneralPurposeRegisters": {
 "outputs": [],
@@ -4989,13 +5327,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.RenesasDA14_XTAL32MRegisters": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.RenesasRZG_CPG_SYSC": {
 "outputs": [],
@@ -5014,7 +5354,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.RenesasRZG_MHU": {
 "outputs": [
@@ -5025,7 +5366,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.ResetPin": {
 "outputs": [],
@@ -5036,7 +5378,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.RiscVExternalPMP": {
 "outputs": [],
@@ -5047,7 +5390,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.S32K3XX_FlexIO": {
 "outputs": [
@@ -5063,7 +5407,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.S32K3XX_FlexIO_SENT": {
 "outputs": [],
@@ -5078,7 +5423,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.S32K3XX_FlexIO_UART": {
 "outputs": [],
@@ -5093,7 +5439,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.S32K3XX_MC_CGM": {
 "outputs": [],
@@ -5108,7 +5455,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.S32K3XX_MiscellaneousSystemControlModule": {
 "outputs": [],
@@ -5119,7 +5467,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.S32K3XX_PLLDIG": {
 "outputs": [],
@@ -5134,7 +5483,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.S32K3XX_SystemIntegrationUnitLite2": {
 "outputs": [
@@ -5145,7 +5495,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.S32KXX_ModeEntryModule": {
 "outputs": [],
@@ -5156,13 +5507,15 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.S32K_SCG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SAM4S_DACC": {
 "outputs": [
@@ -5175,7 +5528,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SAM4S_EEFC": {
 "outputs": [
@@ -5204,7 +5558,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SAM4S_RSTC": {
 "outputs": [
@@ -5218,13 +5573,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SAM_TRNG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SEMA4": {
 "outputs": [
@@ -5233,7 +5590,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SEMA42": {
 "outputs": [],
@@ -5244,13 +5602,15 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32F0_RCC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32F4_RCC": {
 "outputs": [
@@ -5263,7 +5623,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32H7_HardwareSemaphore": {
 "outputs": [
@@ -5271,7 +5632,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32H7_RCC": {
 "outputs": [],
@@ -5294,7 +5656,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32L0_PWR": {
 "outputs": [
@@ -5302,7 +5665,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32L0_RCC": {
 "outputs": [],
@@ -5337,13 +5701,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32L5_RCC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32WBA_PWR": {
 "outputs": [
@@ -5351,7 +5717,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32WBA_RCC": {
 "outputs": [],
@@ -5382,7 +5749,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32_DMAMUX": {
 "outputs": [],
@@ -5401,13 +5769,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32_PWR": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32_RNG": {
 "outputs": [
@@ -5420,13 +5790,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.STM32_SYSCFG": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SevenSegmentsDisplay": {
 "outputs": [],
@@ -5445,7 +5817,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Miscellaneous.SiLabs.EFM32xG1xBDeviceInformation": {
 "outputs": [],
@@ -5494,7 +5867,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EFM32xGDeviceInformation": {
 "outputs": [],
@@ -5543,7 +5917,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EFR32DeviceInformation": {
 "outputs": [],
@@ -5592,13 +5967,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EFR32_GPCRC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EFR32xG12DeviceInformation": {
 "outputs": [],
@@ -5625,13 +6002,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EFR32xG2_GPCRC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.EZR32DeviceInformation": {
 "outputs": [],
@@ -5680,7 +6059,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.SiLabs.SiLabs_BUFC_1": {
 "outputs": [
@@ -6415,7 +6795,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.VirtIOMMIOEntropy": {
 "outputs": [
@@ -6423,7 +6804,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.WindowIOMMU": {
 "outputs": [
@@ -6431,7 +6813,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Miscellaneous.Zynq7000_SystemLevelControlRegisters": {
 "outputs": [],
@@ -6446,7 +6829,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.ZynqMP_IPI": {
 "outputs": [],
@@ -6457,7 +6841,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Miscellaneous.ZynqMP_PlatformManagementUnit": {
 "outputs": [],
@@ -6476,13 +6861,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Mocks.DummyI2CSlave": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Mocks.DummySENTTransmitter": {
 "outputs": [],
@@ -6493,55 +6880,64 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Mocks.DummySPISlave": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Mocks.EchoI2CDevice": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Mocks.MockBytePeripheralWithoutTranslations": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Mocks.MockDoubleWordPeripheralWithOnlyRegionReadMethod": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Mocks.MockDoubleWordPeripheralWithoutTranslations": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Mocks.MockQuadWordPeripheralWithoutTranslations": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Mocks.MockWordPeripheralWithoutTranslations": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Mocks.SynchronizationPeripheral": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Network.CadenceGEM": {
 "outputs": [
@@ -6558,13 +6954,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.DA16200": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Network.ENC28J60": {
 "outputs": [
@@ -6572,19 +6970,22 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Network.EthernetPhysicalLayer": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Network.FastEthernetController": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Network.GaislerEth": {
 "outputs": [
@@ -6592,7 +6993,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Network.K6xF_Ethernet": {
 "outputs": [
@@ -6604,7 +7006,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Network.KS8851": {
 "outputs": [
@@ -6612,7 +7015,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Network.LiteX_Ethernet": {
 "outputs": [
@@ -6629,7 +7033,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.LiteX_Ethernet_CSR32": {
 "outputs": [
@@ -6646,7 +7051,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.Quectel_BC66": {
 "outputs": [],
@@ -6665,7 +7071,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Network.Quectel_BC660K": {
 "outputs": [],
@@ -6684,7 +7091,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Network.Quectel_BG96": {
 "outputs": [],
@@ -6703,7 +7111,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Network.S32K3XX_EMAC": {
 "outputs": [
@@ -6724,7 +7133,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.S32K3XX_GMAC": {
 "outputs": [
@@ -6747,7 +7157,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.SMC91X": {
 "outputs": [
@@ -6755,7 +7166,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Network.SynopsysDWCEthernetQualityOfService": {
 "outputs": [
@@ -6796,7 +7208,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Network.SynopsysEthernetMAC": {
 "outputs": [
@@ -6813,7 +7226,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "PCI.DesignWare_PCIe": {
 "outputs": [],
@@ -6850,13 +7264,15 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "PCI.PCIHost_Bridge": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "PCI.PCIeMemory": {
 "outputs": [],
@@ -6871,13 +7287,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "PCI.PCIeRootComplex": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "PCI.PIIX": {
 "outputs": [],
@@ -6888,19 +7306,22 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "PCI.VersatilePCI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "PWMTester": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Python.PythonPeripheral": {
 "outputs": [],
@@ -6923,7 +7344,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SCI.RenesasRA6M5_SCI": {
 "outputs": [
@@ -6950,7 +7372,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SCI.RenesasRZG_SCIFA": {
 "outputs": [],
@@ -6961,7 +7384,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "SD.DeprecatedSDCard": {
 "outputs": [],
@@ -6980,19 +7404,22 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SD.LiteSDCard": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.LiteSDCard_CSR32": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.MPFS_SDController": {
 "outputs": [
@@ -7001,7 +7428,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.NXP_uSDHC": {
 "outputs": [
@@ -7009,13 +7437,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.PULP_uDMA_SDIO": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.SDCard": {
 "outputs": [],
@@ -7118,13 +7548,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SD.SDHCI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.STM32FSDMMC": {
 "outputs": [
@@ -7133,7 +7565,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.STM32HSDMMC": {
 "outputs": [
@@ -7141,7 +7574,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SD.SunxiMMC": {
 "outputs": [
@@ -7149,7 +7583,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.AmbiqApollo4_IOMaster": {
 "outputs": [
@@ -7157,7 +7592,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.AndesATCSPI200": {
 "outputs": [
@@ -7165,7 +7601,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.CC2538_SSI": {
 "outputs": [
@@ -7173,7 +7610,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.Cadence_SPI": {
 "outputs": [
@@ -7194,7 +7632,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.Cadence_xSPI": {
 "outputs": [
@@ -7202,7 +7641,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.Cypress_S25H": {
 "outputs": [],
@@ -7217,7 +7657,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.DesignWare_SPI": {
 "outputs": [
@@ -7254,7 +7695,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.ESP32_SPIController": {
 "outputs": [],
@@ -7271,7 +7713,8 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "SPI.GenericSpiFlash": {
 "outputs": [],
@@ -7318,7 +7761,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.GigaDevice_GD25LQ": {
 "outputs": [],
@@ -7329,7 +7773,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.HiFive_SPI": {
 "outputs": [
@@ -7346,7 +7791,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.IMXRT_FlexSPI": {
 "outputs": [
@@ -7354,7 +7800,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.IMXRT_LPSPI": {
 "outputs": [
@@ -7367,7 +7814,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.ISSI_IS25WP": {
 "outputs": [],
@@ -7382,19 +7830,22 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.LiteX_SPI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.LiteX_SPI_Flash": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.MAX32650_SPI": {
 "outputs": [
@@ -7411,7 +7862,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.MAX3421E": {
 "outputs": [
@@ -7419,7 +7871,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "SPI.MPFS_QSPI": {
 "outputs": [
@@ -7432,7 +7885,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.MPFS_SPI": {
 "outputs": [
@@ -7440,7 +7894,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.MXIC_MX66UM1G45G": {
 "outputs": [],
@@ -7451,7 +7906,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.Macronix_MX25R": {
 "outputs": [],
@@ -7462,7 +7918,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.Micron_MT25Q": {
 "outputs": [],
@@ -7477,7 +7934,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.NANDFlash": {
 "outputs": [],
@@ -7512,13 +7970,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.NPCX_FIU": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.NPCX_Flash": {
 "outputs": [
@@ -7531,7 +7991,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.NPCX_SPIP": {
 "outputs": [
@@ -7539,7 +8000,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.NRF52840_SPI": {
 "outputs": [
@@ -7552,7 +8014,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.NXP_ECSPI": {
 "outputs": [
@@ -7565,7 +8028,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.OpenTitan_SpiDevice": {
 "outputs": [
@@ -7585,7 +8049,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.OpenTitan_SpiHost": {
 "outputs": [
@@ -7600,7 +8065,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.PULP_uDMA_SPI": {
 "outputs": [
@@ -7610,13 +8076,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.PicoRV_SPI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.Puya_P25Q": {
 "outputs": [
@@ -7629,7 +8097,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.RenesasDA_SPI": {
 "outputs": [
@@ -7642,13 +8111,15 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.RenesasRZG_SPI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.SAM_SPI": {
 "outputs": [
@@ -7656,13 +8127,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.SPILoopback": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "SPI.SPIMultiplexer": {
 "outputs": [],
@@ -7673,7 +8146,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "SPI.STM32H7_QuadSPI": {
 "outputs": [
@@ -7681,7 +8155,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.STM32H7_SPI": {
 "outputs": [
@@ -7690,7 +8165,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.STM32SPI": {
 "outputs": [
@@ -7709,7 +8185,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "SPI.STM32WBA_SPI": {
 "outputs": [
@@ -7718,25 +8195,29 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.STP08ShiftRegister": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "SPI.SynopsysSSI": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.UARTToSpiConverter": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "SPI.XilinxQSPI": {
 "outputs": [
@@ -7744,7 +8225,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "SPI.ZynqMP_GQSPI": {
 "outputs": [
@@ -7752,7 +8234,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "STM32L_RTC": {
 "outputs": [
@@ -7760,61 +8243,71 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sensors.ADXL345": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.ADXL372": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.AK09916": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.AK09918": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.AS6221": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.ArduCAMMini2MPPlus": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.BMP180": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.DummySensor": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sensors.GenericSPISensor": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.HS3001": {
 "outputs": [],
@@ -7829,13 +8322,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Sensors.HiMaxHM01B0": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.ICM20948": {
 "outputs": [
@@ -7843,13 +8338,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.ICP_101xx": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.IIS2MDC": {
 "outputs": [
@@ -7857,13 +8354,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.INA228": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LIS2DS12": {
 "outputs": [
@@ -7871,7 +8370,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LIS2DW12": {
 "outputs": [
@@ -7880,7 +8380,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LPS25HB": {
 "outputs": [],
@@ -7891,7 +8392,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Sensors.LSM303DLHC_Accelerometer": {
 "outputs": [
@@ -7900,13 +8402,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LSM303DLHC_Gyroscope": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LSM6DSO_IMU": {
 "outputs": [
@@ -7914,19 +8418,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sensors.LSM9DS1_IMU": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.LSM9DS1_Magnetic": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.MAX30208": {
 "outputs": [
@@ -7935,19 +8442,22 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.MAX6682MUA": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.MAX77818": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.MAX86171": {
 "outputs": [
@@ -7956,7 +8466,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.MC3635": {
 "outputs": [
@@ -7964,13 +8475,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.OB1203": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.OV2640": {
 "outputs": [],
@@ -7981,13 +8494,15 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Sensors.PAC1934": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.PULP_uDMA_Camera": {
 "outputs": [
@@ -7995,7 +8510,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sensors.SI70xx": {
 "outputs": [],
@@ -8006,7 +8522,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "Sensors.SI7210": {
 "outputs": [],
@@ -8021,13 +8538,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Sensors.TI_LM74": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.TMP103": {
 "outputs": [
@@ -8035,7 +8554,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.TMP108": {
 "outputs": [
@@ -8043,13 +8563,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.VEML7700": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Sensors.ZMOD4xxx": {
 "outputs": [
@@ -8062,13 +8584,15 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "SimpleDMA": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sound.EOSS3_Voice": {
 "outputs": [
@@ -8076,7 +8600,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sound.IMXRT700_MICFIL": {
 "outputs": [
@@ -8091,7 +8616,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Sound.IMXRT700_SAI": {
 "outputs": [
@@ -8106,7 +8632,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Sound.LiteX_I2S_Master": {
 "outputs": [
@@ -8131,7 +8658,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Sound.LiteX_I2S_Slave": {
 "outputs": [
@@ -8156,7 +8684,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Sound.NRF52840_I2S": {
 "outputs": [
@@ -8164,7 +8693,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sound.NRF52840_PDM": {
 "outputs": [
@@ -8172,13 +8702,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Sound.PULP_I2S": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Storage.UFSDevice": {
 "outputs": [],
@@ -8221,7 +8753,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Storage.UFSHostController": {
 "outputs": [
@@ -8242,7 +8775,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Storage.VirtIOBlockDevice": {
 "outputs": [
@@ -8255,7 +8789,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Storage.VirtIOFSDevice": {
 "outputs": [
@@ -8263,13 +8798,15 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.ABRTCMC": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Timers.ARM_GenericTimer": {
 "outputs": [
@@ -8293,7 +8830,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Timers.ARM_GlobalTimer": {
 "outputs": [],
@@ -8308,7 +8846,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ARM_PrivateTimer": {
 "outputs": [
@@ -8321,7 +8860,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ARM_SP804_Timer": {
 "outputs": [
@@ -8334,7 +8874,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.AmbiqApollo4_RTC": {
 "outputs": [
@@ -8342,7 +8883,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.AmbiqApollo4_SystemTimer": {
 "outputs": [
@@ -8358,19 +8900,22 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.AmbiqApollo4_Timer": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.AmbiqApollo4_Watchdog": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.AndesATCPIT100": {
 "outputs": [
@@ -8387,7 +8932,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.AndesATCRTC100": {
 "outputs": [
@@ -8395,7 +8941,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.AndesATCWDT200_Watchdog": {
 "outputs": [
@@ -8408,7 +8955,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ArmCorstone_SystemCounter": {
 "outputs": [
@@ -8433,7 +8981,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Timers.ArmCorstone_SystemTimer": {
 "outputs": [
@@ -8450,7 +8999,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ArmCorstone_SystemWatchdog": {
 "outputs": [
@@ -8464,7 +9014,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Arm_CMSDK_Timer": {
 "outputs": [
@@ -8489,7 +9040,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Arm_CMSDK_Watchdog": {
 "outputs": [
@@ -8515,7 +9067,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Atmel91SystemTimer": {
 "outputs": [
@@ -8523,7 +9076,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.CC2538SleepTimer": {
 "outputs": [
@@ -8531,7 +9085,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.CC2538Watchdog": {
 "outputs": [],
@@ -8542,7 +9097,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Cadence_TTC": {
 "outputs": [],
@@ -8553,7 +9109,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Cadence_WDT": {
 "outputs": [
@@ -8566,7 +9123,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ComparingTimer": {
 "outputs": [],
@@ -8663,7 +9221,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Timers.EFR32_RTCC": {
 "outputs": [
@@ -8676,7 +9235,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.EFR32_Timer": {
 "outputs": [
@@ -8693,7 +9253,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.EFR32xG24_SYSRTC": {
 "outputs": [
@@ -8706,7 +9267,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.EFR32xG2_BURTC": {
 "outputs": [
@@ -8719,7 +9281,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.EFR32xG2_RTCC": {
 "outputs": [
@@ -8732,7 +9295,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.EOSS3_SimplePeriodicTimer": {
 "outputs": [
@@ -8740,7 +9304,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.ESP32_TIMG": {
 "outputs": [],
@@ -8763,7 +9328,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.Gaisler_GPTimer": {
 "outputs": [],
@@ -8790,7 +9356,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.HPET": {
 "outputs": [],
@@ -8801,13 +9368,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.IMXRT700_OSC32KNP": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.IMXRT_PWM": {
 "outputs": [],
@@ -8818,7 +9387,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.IMX_GPTimer": {
 "outputs": [
@@ -8831,7 +9401,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.ITE_IT_ETWD": {
 "outputs": [
@@ -8857,7 +9428,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.LimitTimer": {
 "outputs": [],
@@ -8946,7 +9518,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Timers.LiteX_CPUTimer": {
 "outputs": [
@@ -8959,7 +9532,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.LiteX_Timer": {
 "outputs": [
@@ -8972,7 +9546,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.LiteX_Timer64": {
 "outputs": [
@@ -8985,7 +9560,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.LiteX_Timer_CSR32": {
 "outputs": [
@@ -8998,7 +9574,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MAX32650_RTC": {
 "outputs": [
@@ -9019,7 +9596,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MAX32650_Timer": {
 "outputs": [
@@ -9032,7 +9610,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MAX32650_WDT": {
 "outputs": [
@@ -9045,7 +9624,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MPFS_RTC": {
 "outputs": [
@@ -9054,7 +9634,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.MPFS_Timer": {
 "outputs": [
@@ -9068,7 +9649,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MPFS_Watchdog": {
 "outputs": [
@@ -9082,7 +9664,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MSP430F2XXX_Watchdog": {
 "outputs": [
@@ -9095,7 +9678,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MSP430_Timer": {
 "outputs": [
@@ -9121,7 +9705,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Marvell_Armada_Timer": {
 "outputs": [],
@@ -9132,7 +9717,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.MiV_CoreTimer": {
 "outputs": [
@@ -9145,7 +9731,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.Murax_Timer": {
 "outputs": [
@@ -9158,7 +9745,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.NPCX_ITIM": {
 "outputs": [
@@ -9179,7 +9767,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.NPCX_MTC": {
 "outputs": [
@@ -9187,7 +9776,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.NPCX_TWD": {
 "outputs": [
@@ -9195,7 +9785,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.NRF52840_RTC": {
 "outputs": [
@@ -9208,7 +9799,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.NRF52840_Timer": {
 "outputs": [
@@ -9221,7 +9813,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.NRF52840_Watchdog": {
 "outputs": [
@@ -9229,7 +9822,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.NRF54H20_GRTC": {
 "outputs": [
@@ -9242,7 +9836,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.NXP_IMX_Watchdog": {
 "outputs": [
@@ -9251,7 +9846,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.NXP_OsTimer": {
 "outputs": [
@@ -9264,7 +9860,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.OMAP_GPTimer": {
 "outputs": [
@@ -9272,7 +9869,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.OMAP_Timer": {
 "outputs": [],
@@ -9283,7 +9881,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.OpenTitan_AonTimer": {
 "outputs": [
@@ -9306,7 +9905,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.OpenTitan_Timer": {
 "outputs": [
@@ -9320,7 +9920,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.PL031": {
 "outputs": [
@@ -9328,7 +9929,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.PULP_Timer": {
 "outputs": [],
@@ -9339,7 +9941,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.PeriodicInterruptTimer": {
 "outputs": [
@@ -9347,7 +9950,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.PulseGenerator": {
 "outputs": [
@@ -9372,7 +9976,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Timers.RV8803_RTC": {
 "outputs": [
@@ -9380,7 +9985,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Timers.RenesasDA14_GPT": {
 "outputs": [
@@ -9398,7 +10004,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasDA_Watchdog": {
 "outputs": [
@@ -9415,7 +10022,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRA_AGT": {
 "outputs": [
@@ -9438,7 +10046,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRA_GPT": {
 "outputs": [],
@@ -9461,7 +10070,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRZG_GPT": {
 "outputs": [],
@@ -9476,7 +10086,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRZG_GTM": {
 "outputs": [
@@ -9489,7 +10100,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRZG_SYC": {
 "outputs": [],
@@ -9500,7 +10112,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RenesasRZG_Watchdog": {
 "outputs": [
@@ -9513,7 +10126,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.RiscVMachineTimer": {
 "outputs": [
@@ -9526,7 +10140,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.S32K3XX_PeriodicInterruptTimer": {
 "outputs": [
@@ -9543,7 +10158,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.S32K3XX_RealTimeClock": {
 "outputs": [
@@ -9560,7 +10176,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.S32K3XX_SoftwareWatchdogTimer": {
 "outputs": [
@@ -9568,7 +10185,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.S32K3XX_SystemTimerModule": {
 "outputs": [
@@ -9581,7 +10199,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.S32K_LPIT": {
 "outputs": [
@@ -9598,7 +10217,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.S32K_LPTMR": {
 "outputs": [
@@ -9611,7 +10231,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SAM4S_WDT": {
 "outputs": [
@@ -9628,7 +10249,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SAMD21_RTC": {
 "outputs": [
@@ -9636,7 +10258,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.SAMD21_Timer": {
 "outputs": [
@@ -9649,7 +10272,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SAM_TC": {
 "outputs": [],
@@ -9660,7 +10284,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.STM32F4_RTC": {
 "outputs": [
@@ -9674,7 +10299,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.STM32H7_SystemWindowWatchdog": {
 "outputs": [
@@ -9687,7 +10313,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.STM32L0_LpTimer": {
 "outputs": [
@@ -9700,7 +10327,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.STM32_IndependentWatchdog": {
 "outputs": [],
@@ -9719,7 +10347,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.STM32_Timer": {
 "outputs": [
@@ -9741,7 +10370,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SiLabs_RTCC_1": {
 "outputs": [
@@ -9830,7 +10460,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SunxiHighSpeedTimer": {
 "outputs": [],
@@ -9841,7 +10472,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Timers.SunxiTimer": {
 "outputs": [
@@ -9850,7 +10482,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.TegraTimer": {
 "outputs": [
@@ -9858,13 +10491,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.TegraUsecTimer": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.TexasInstrumentsTimer": {
 "outputs": [
@@ -9873,7 +10508,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Timers.ZynqMP_RTC": {
 "outputs": [
@@ -9887,7 +10523,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.AescUART": {
 "outputs": [
@@ -9895,7 +10532,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.AlteraJTAG_UART": {
 "outputs": [
@@ -9908,13 +10546,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.AppUart": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.Atmel91DebugUnit": {
 "outputs": [
@@ -9922,7 +10562,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.AxiUartLite": {
 "outputs": [
@@ -9930,7 +10571,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.BCM2711_AUX_UART": {
 "outputs": [
@@ -9938,7 +10580,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.CMSDK_APB_UART": {
 "outputs": [
@@ -9952,7 +10595,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.Cadence_UART": {
 "outputs": [
@@ -9981,7 +10625,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.Caliptra_MCU_SemihostUART": {
 "outputs": [
@@ -9998,7 +10643,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.EFR32_USART": {
 "outputs": [
@@ -10021,7 +10667,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.EFR32xG22_USART": {
 "outputs": [
@@ -10044,7 +10691,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.ESP32_UART": {
 "outputs": [
@@ -10052,7 +10700,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.ESP32_USBSerialJTAG": {
 "outputs": [],
@@ -10066,7 +10715,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.GD32_UART": {
 "outputs": [
@@ -10079,7 +10729,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.GaislerAPBUART": {
 "outputs": [
@@ -10096,7 +10747,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.ImxUart": {
 "outputs": [
@@ -10104,7 +10756,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.Infineon_SCBUART": {
 "outputs": [
@@ -10112,7 +10765,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.K6xF_UART": {
 "outputs": [
@@ -10120,7 +10774,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.KB1200_UART": {
 "outputs": [
@@ -10128,7 +10783,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.LEUART": {
 "outputs": [
@@ -10136,7 +10792,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.LINFlexD_UART": {
 "outputs": [
@@ -10144,7 +10801,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.LPC_USART": {
 "outputs": [
@@ -10157,7 +10815,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.LiteX_UART": {
 "outputs": [
@@ -10178,7 +10837,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.LiteX_UART64": {
 "outputs": [
@@ -10199,7 +10859,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.LowPower_Timer": {
 "outputs": [
@@ -10212,7 +10873,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.MAX32650_UART": {
 "outputs": [
@@ -10225,7 +10887,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.MAX32655_UART": {
 "outputs": [
@@ -10233,13 +10896,15 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MPC5567_UART": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MSP430_USCIA": {
 "outputs": [
@@ -10248,7 +10913,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MSP430_eUSCI": {
 "outputs": [
@@ -10256,7 +10922,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MesonUart": {
 "outputs": [
@@ -10264,7 +10931,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MiV_CoreUART": {
 "outputs": [],
@@ -10275,7 +10943,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.Murax_UART": {
 "outputs": [
@@ -10283,7 +10952,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.MxcUart": {
 "outputs": [
@@ -10291,7 +10961,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.NEORV32_UART": {
 "outputs": [
@@ -10300,7 +10971,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.NPCX_UART": {
 "outputs": [
@@ -10309,7 +10981,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.NRF52840_UART": {
 "outputs": [
@@ -10322,7 +10995,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.NRF54H20_UARTE": {
 "outputs": [
@@ -10330,7 +11004,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.NS16550": {
 "outputs": [
@@ -10343,7 +11018,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.NXP_FLEXCOMM": {
 "outputs": [
@@ -10368,7 +11044,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.NXP_LPUART": {
 "outputs": [
@@ -10400,7 +11077,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.OpenTitan_UART": {
 "outputs": [
@@ -10416,7 +11094,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.PL011": {
 "outputs": [
@@ -10437,13 +11116,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.PULP_STDOUT": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.PULP_uDMA_UART": {
 "outputs": [
@@ -10452,19 +11133,22 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.PicoSoC_SimpleUART": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.Potato_UART": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.RCAR_UART": {
 "outputs": [
@@ -10472,7 +11156,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.RenesasDA14_UART": {
 "outputs": [
@@ -10485,7 +11170,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.RenesasRA8M1_SCI": {
 "outputs": [
@@ -10500,7 +11186,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.Renesas_SCI": {
 "outputs": [
@@ -10510,7 +11197,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.SAMD20_UART": {
 "outputs": [
@@ -10518,7 +11206,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.SAMD5_UART": {
 "outputs": [
@@ -10526,7 +11215,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.SAM_USART": {
 "outputs": [
@@ -10547,7 +11237,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.SI32_USART": {
 "outputs": [
@@ -10555,7 +11246,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.STM32F7_USART": {
 "outputs": [
@@ -10573,7 +11265,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.STM32W_UART": {
 "outputs": [
@@ -10581,7 +11274,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.STM32_UART": {
 "outputs": [
@@ -10595,13 +11289,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.SemihostingUart": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "UART.SiFive_UART": {
 "outputs": [
@@ -10614,7 +11310,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "UART.SiLabs_EUART_0": {
 "outputs": [
@@ -10696,31 +11393,36 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.TrivialUart": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.UARTRESDFeeder": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "UART.USBSerialPort_S3B": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "UART.VirtualConsole": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "UART.XMC4XXX_UART": {
 "outputs": [
@@ -10729,7 +11431,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "USB.Cadence_USB": {
 "outputs": [
@@ -10737,7 +11440,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "USB.DesignWare_USB_OTG": {
 "outputs": [
@@ -10759,7 +11463,8 @@ true
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "USB.NRF_USBD": {
 "outputs": [
@@ -10772,7 +11477,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "USB.STM32_USB": {
 "outputs": [
@@ -10812,13 +11518,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "USB.USB_UART": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USB.ValentyUSB": {
 "outputs": [
@@ -10831,13 +11539,15 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "USBDeprecated.DummyUSBDevice": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USBDeprecated.EHCIHostController": {
 "outputs": [
@@ -10862,7 +11572,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "USBDeprecated.ISP1761": {
 "outputs": [
@@ -10870,7 +11581,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "USBDeprecated.MassStorage": {
 "outputs": [],
@@ -10903,25 +11615,29 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "USBDeprecated.SMSC9500": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USBDeprecated.USBEthernetControlModelDevice": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USBDeprecated.USBEthernetEmulationModelDevice": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USBDeprecated.USBKeyboard": {
 "outputs": [],
@@ -10941,7 +11657,8 @@ false
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "USBDeprecated.Ulpi": {
 "outputs": [],
@@ -10952,7 +11669,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "USBDeprecated.UsbHub": {
 "outputs": [],
@@ -10964,7 +11682,8 @@ true
 ]
 ],
 []
-]
+],
+"bus": false
 },
 "Video.Allegro_E310": {
 "outputs": [
@@ -10972,7 +11691,8 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Video.LiteX_Framebuffer": {
 "outputs": [],
@@ -10987,7 +11707,8 @@ true
 true
 ]
 ]
-]
+],
+"bus": true
 },
 "Video.LiteX_Framebuffer_CSR32": {
 "outputs": [],
@@ -11014,7 +11735,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": false
 },
 "Video.MusteinGenericGPU": {
 "outputs": [],
@@ -11037,7 +11759,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Video.PL110": {
 "outputs": [],
@@ -11052,7 +11775,8 @@ false
 false
 ]
 ]
-]
+],
+"bus": true
 },
 "Video.ST7789": {
 "outputs": [],
@@ -11072,25 +11796,29 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Video.TegraDisplay": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Video.TegraSyncpts": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Video.VybridDCU": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Wireless.AT86RF233": {
 "outputs": [
@@ -11098,19 +11826,22 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Wireless.CC1200": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Wireless.CC2520": {
 "outputs": [],
 "ctors": [
 []
-]
+],
+"bus": false
 },
 "Wireless.CC2538RF": {
 "outputs": [
@@ -11118,7 +11849,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Wireless.EmberRadio": {
 "outputs": [
@@ -11128,7 +11860,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Wireless.NRF52840_Radio": {
 "outputs": [
@@ -11136,7 +11869,8 @@ false
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 },
 "Wireless.SiLabs_xG22_LPW": {
 "outputs": [
@@ -11322,7 +12056,8 @@ false
 true
 ]
 ]
-]
+],
+"bus": false
 },
 "X86.Quark_PWM": {
 "outputs": [
@@ -11330,6 +12065,7 @@ true
 ],
 "ctors": [
 []
-]
+],
+"bus": true
 }
 }

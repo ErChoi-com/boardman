@@ -1,10 +1,27 @@
-"""Renode's peripheral classes, read from its assemblies: usage python -I catalogue.py <renode dir> -> gen/classes.json
+"""Renode's peripheral classes, read from its assemblies: usage python -I catalogue.py <renode dir> [--extend]
+-> gen/classes.json, gen/enums.json (--extend: add missing fields to the existing classes.json only)
 Each entry: "UART.NRF52840_UART" (namespace under Antmicro.Renode.Peripherals + type), as a .repl names it."""
-import json, sys
+import functools, json, sys
 from pathlib import Path
 import dnfile
 
 PREFIX = "Antmicro.Renode.Peripherals."
+ASSEMBLIES = ("Infrastructure.dll", "Renode.dll")
+# A class takes a plain '@ sysbus <address>' registration only through one of these (SystemBus
+# FillAccessMethodsWithDefaultMethods); IBusPeripheral alone needs per-region methods, IPeripheral '@ sysbus'.
+ACCESS_INTERFACES = {"IBytePeripheral", "IWordPeripheral", "IDoubleWordPeripheral", "IQuadWordPeripheral"}
+
+
+@functools.lru_cache(maxsize=None)
+def assemblies(R: Path):
+    """Metadata tables of Renode's assemblies, in the Renode folder (portable) or its bin/ (package)."""
+    out = []
+    for dll in ASSEMBLIES:
+        f = next((d / dll for d in (R, R / "bin") if (d / dll).is_file()), None)
+        if f is None:
+            raise FileNotFoundError(f"{dll} not in {R} or {R / 'bin'}")
+        out.append(dnfile.dnPE(str(f)).net.mdtables)
+    return out
 
 
 def _name(ref):
@@ -43,9 +60,7 @@ def _prop_type(T, blob):
 def gpio_outputs(R: Path):
     """class name -> names of its own GPIO-typed properties (the interrupt / signal outputs a .repl connects)."""
     out = {}
-    for dll in ("Infrastructure.dll", "Renode.dll"):
-        pe = dnfile.dnPE(str(R / dll))
-        T = pe.net.mdtables
+    for T in assemblies(R):
         for pm in T.PropertyMap or []:
             names = [str(ix.row.Name) for ix in (pm.PropertyList or [])
                      if _prop_type(T, ix.row.Type.value) == "GPIO"]
@@ -55,29 +70,34 @@ def gpio_outputs(R: Path):
 
 
 def classes(R: Path):
-    """Concrete classes that are bus peripherals: they implement an I...Peripheral interface themselves or
-    through a base class."""
-    types, base, peri = {}, {}, set()
-    for dll in ("Infrastructure.dll", "Renode.dll"):
-        pe = dnfile.dnPE(str(R / dll))
-        T = pe.net.mdtables
+    """Concrete peripheral classes (an I...Peripheral interface, themselves or through a base class) ->
+    whether they take a plain bus registration (an ACCESS_INTERFACES interface, or one derived from it)."""
+    types, base, impl = {}, {}, {}
+    for T in assemblies(R):
         for t in T.TypeDef or []:
             name = str(t.TypeName)
             types[name] = t
             base[name] = _name(t.Extends)
         for ii in T.InterfaceImpl or []:
-            if _name(ii.Interface).endswith("Peripheral"):
-                peri.add(_name(ii.Class))
+            impl.setdefault(_name(ii.Class), set()).add(_name(ii.Interface))
 
-    def is_peri(n, depth=0):
-        return n in peri or (depth < 12 and base.get(n) and is_peri(base[n], depth + 1))
-    out = set()
+    def ancestry(n):                     # the type, its base classes and every interface they implement
+        seen, todo = set(), [n]
+        while todo:
+            x = todo.pop()
+            if x and x not in seen and len(seen) < 200:
+                seen.add(x)
+                todo += [base.get(x)] + sorted(impl.get(x, ()))
+        return seen
+    out = {}
     for name, t in types.items():
         ns = str(t.TypeNamespace)
         if ((ns.startswith(PREFIX) or ns == PREFIX[:-1]) and not name.startswith("<") and "`" not in name
-                and not t.Flags.tdInterface and not t.Flags.tdAbstract and is_peri(name)):
-            out.add((ns[len(PREFIX):] + "." + name) if ns != PREFIX[:-1] else name)
-    return sorted(out)
+                and not t.Flags.tdInterface and not t.Flags.tdAbstract):
+            up = ancestry(name)
+            if any(i.endswith("Peripheral") for x in up for i in impl.get(x, ())):
+                out[(ns[len(PREFIX):] + "." + name) if ns != PREFIX[:-1] else name] = bool(up & ACCESS_INTERFACES)
+    return dict(sorted(out.items()))
 
 
 INJECTED = ("machine",)          # constructor arguments Renode supplies itself
@@ -86,8 +106,8 @@ INJECTED = ("machine",)          # constructor arguments Renode supplies itself
 def constructors(R: Path):
     """class -> list of constructors, each [(parameter, required)] without the injected ones."""
     out = {}
-    for dll in ("Infrastructure.dll", "Renode.dll"):
-        for t in dnfile.dnPE(str(R / dll)).net.mdtables.TypeDef or []:
+    for T in assemblies(R):
+        for t in T.TypeDef or []:
             for ix in t.MethodList or []:
                 m = ix.row
                 if str(m.Name) != ".ctor":
@@ -99,35 +119,45 @@ def constructors(R: Path):
 
 
 def catalogue(R: Path):
-    """{class: {"outputs": [GPIO outputs, inherited included], "ctors": [[(param, required)]]}}."""
+    """{class: {"outputs": [GPIO outputs, inherited included], "ctors": [[(param, required)]],
+    "bus": takes '@ sysbus <address>'}}."""
     gpio, base, ctors = gpio_outputs(R), {}, constructors(R)
-    for dll in ("Infrastructure.dll", "Renode.dll"):
-        for t in dnfile.dnPE(str(R / dll)).net.mdtables.TypeDef or []:
+    for T in assemblies(R):
+        for t in T.TypeDef or []:
             base[str(t.TypeName)] = _name(t.Extends)
     out = {}
-    for c in classes(R):
+    for c, bus in classes(R).items():
         n, outs, depth = c.rpartition(".")[2], [], 0
         while n and depth < 12:
             outs += [g for g in gpio.get(n, []) if g not in outs]
             n, depth = base.get(n), depth + 1
-        out[c] = {"outputs": outs, "ctors": ctors.get(c.rpartition(".")[2], [])}
+        out[c] = {"outputs": outs, "ctors": ctors.get(c.rpartition(".")[2], []), "bus": bus}
     return out
 
 
 def enums(R: Path):
     """enum name -> member names (STM32Series -> F0, F4, ...): values a .repl property may take."""
     out = {}
-    for dll in ("Infrastructure.dll", "Renode.dll"):
-        for t in dnfile.dnPE(str(R / dll)).net.mdtables.TypeDef or []:
+    for T in assemblies(R):
+        for t in T.TypeDef or []:
             if _name(t.Extends) == "Enum":
                 out[str(t.TypeName)] = [str(f.row.Name) for f in (t.FieldList or []) if str(f.row.Name) != "value__"]
     return out
 
 
 if __name__ == "__main__":
-    (Path(__file__).parent / "enums.json").write_text(json.dumps(enums(Path(sys.argv[1])), indent=0))
-    c = catalogue(Path(sys.argv[1]))
-    (Path(__file__).parent / "classes.json").write_text(json.dumps(c, indent=0))
+    # --extend: keep every class and enum already in classes.json / enums.json (read from another Renode
+    # version) and only add the fields an entry lacks, for the classes this Renode has.
+    R, extend, here = Path(sys.argv[1]), "--extend" in sys.argv[2:], Path(__file__).parent
+    c = catalogue(R)
+    if extend:
+        old = json.loads((here / "classes.json").read_text())
+        for k, v in old.items():
+            v.update({f: x for f, x in c.get(k, {}).items() if f not in v})
+        c = old
+    else:
+        (here / "enums.json").write_text(json.dumps(enums(R), indent=0))
+    (here / "classes.json").write_text(json.dumps(c, indent=0))
     print({k: c[k] for k in ("CAN.STM32_FDCAN", "USB.STM32_USB") if k in c})
     print({k: c[k]["outputs"] for k in ("I2C.STM32F7_I2C", "SPI.STM32SPI", "UART.STM32F7_USART", "Timers.STM32_Timer") if k in c})
-    print(len(c), [x for x in c if "NRF52840" in x or "MAX32650" in x or "SAM" in x.upper()][:40])
+    print(len(c), "classes,", sum("bus" not in v for v in c.values()), "without a bus flag (not in this Renode)")

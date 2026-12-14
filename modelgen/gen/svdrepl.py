@@ -435,6 +435,8 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
     kinds = set(vocab.get(stem, {})) | set(vocab.get((group or "").upper(), {}))
     dev, scored = _alnum(device), []
     for c in catalogue:
+        if not _on_bus(c, catalogue):
+            continue
         ns, _, typ = c.rpartition(".")
         vendor, _, block = typ.partition("_")
         v = _alnum(vendor)
@@ -496,6 +498,12 @@ def _conn(k, role, known, catalogue):
     if "IRQ" in outs:
         return "IRQ"
     return outs[0] if len(outs) == 1 else None
+
+
+def _on_bus(cls, catalogue):
+    """The class takes a plain '@ sysbus <address>' registration (catalogue "bus"; a class the catalogue
+    has no flag for is not judged).  Others register per region, under another block, or with no address."""
+    return not isinstance(catalogue, dict) or catalogue.get(cls, {}).get("bus", True)
 
 
 def _constructible(g, catalogue):
@@ -777,6 +785,9 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
                 missing.append(sn)
                 continue
             k, score = {"type": c, "prefix": None, "props": {}, "conns": {}, "chip": "library", "renode_name": c}, 0.0
+        if not _on_bus(k["type"], catalogue):     # the example registers it per region (NXPGPIOPort: gpio + port)
+            missing.append(f"{sn} ({k['type']}: no plain bus registration)")
+            continue
         name = _name(k, stem, idx, sn, word)
         if name in used or name in reserved:
             name = sn.lower()
