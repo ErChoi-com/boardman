@@ -41,8 +41,8 @@ def _gen_counts(rng):
 
 def test_score_is_weighted_sum_and_hard_limits_follow_base():
     """Mistake caught: a hard term compared to its limit with >= instead of >, the base ignored (rejecting
-    what the design already had) or the base applied to soft terms, a weight-0 term still rejecting, or a
-    penalty that isn't weight x count."""
+    what the design already had) or the base applied to soft terms, a hard term let through because its
+    weight is 0, or a penalty that isn't weight x count."""
     def f(c):
         return E.score(c["counts"], E.load(None, c["side"]), c["base"])
 
@@ -50,7 +50,7 @@ def test_score_is_weighted_sum_and_hard_limits_follow_base():
         cons = E.load(None, c["side"])
         want = sum(cons["weights"][t] * float(v) for t, v in c["counts"].items())
         assert abs(s["total"] - want) < 1e-3, (s["total"], want)
-        hard = [t for t, v in c["counts"].items() if t in cons["hard"] and cons["weights"][t] > 0]
+        hard = [t for t, v in c["counts"].items() if t in cons["hard"] and v is not None]
         fails = sorted(t for t in hard if c["counts"][t] > cons["params"].get(f"{t}_max", 0))
         worse = sorted(t for t in fails if c["counts"][t] > c["base"].get(t, 0))
         assert s["hard_failures"] == fails, (s["hard_failures"], fails)
@@ -66,11 +66,33 @@ def test_score_is_weighted_sum_and_hard_limits_follow_base():
     assert s["worse_than_current"] == ["drc_errors"] and s["rejected"]
     s = E.score({"vias": 3, "netlist_changed": 5, "drc_errors": None}, pcb)   # another side's term, a term not run
     assert (s["total"], set(s["terms"]), s["rejected"]) == (3.0, {"vias"}, False), s
-    off = E.load(None, "pcb", {"weights": {"drc_errors": 0}})
-    assert E.score({"drc_errors": 9}, off, {})["hard_failures"] == []
-    lim = E.load(None, "pcb", {"params": {"drc_errors_max": 2}})
-    assert E.score({"drc_errors": 2}, lim, {})["hard_failures"] == []
-    assert E.score({"drc_errors": 3}, lim, {})["hard_failures"] == ["drc_errors"]
+    free = E.load(None, "pcb", {"weights": {"keepout_copper": 0}})       # weight 0: no penalty, still a limit
+    s = E.score({"keepout_copper": 9}, free, {})
+    assert (s["total"], s["hard_failures"]) == (0.0, ["keepout_copper"]), s
+    soft = E.load(None, "pcb", {"soft": ["keepout_copper"]})              # "soft" is what drops the limit
+    assert E.score({"keepout_copper": 9}, soft, {})["hard_failures"] == []
+    lim = E.load(None, "pcb", {"params": {"keepout_copper_max": 2}})
+    assert E.score({"keepout_copper": 2}, lim, {})["hard_failures"] == []
+    assert E.score({"keepout_copper": 3}, lim, {})["hard_failures"] == ["keepout_copper"]
+
+
+def test_fixed_limits_cant_be_switched_off():
+    """Mistake caught: a fixed rule (DRC, fab minimums, unrouted, overlapping or off-board parts, the
+    schematic's netlist) turned off by a weight of 0, by listing it as soft or by raising its limit, so the
+    search writes a board the fab rejects."""
+    fixed = {side: sorted(t for t, d in E.REGISTRY[side].terms.items() if d.fixed) for side in SIDES}
+    assert {"drc_errors", "fab_minimums", "unrouted", "courtyard_overlap", "off_board"} <= set(fixed["pcb"])
+    assert "netlist_changed" in fixed["schematic"]
+    for side, ts in fixed.items():
+        for t in ts:
+            assert t in E.load(None, side)["hard"]
+            for bad in ({"weights": {t: 0}}, {"soft": [t]}, {"params": {f"{t}_max": 1}}):
+                try:
+                    E.load(None, side, bad)
+                except ValueError:
+                    continue
+                raise AssertionError(f"{side} {bad} was accepted")
+            assert E.load(None, side, {"weights": {t: 500}})["weights"][t] == 500   # a heavier weight is fine
 
 
 def test_score_grows_with_any_count():
@@ -143,6 +165,20 @@ def test_constraints_layer_in_order(work):
     P.postcondition(f, gen, holds, seeds=range(30))
 
 
+def test_a_sheet_in_a_sub_folder_gets_the_projects_constraints(work):
+    """Mistake caught: constraints read from the file's own folder, so a sheet kept in a sub-folder of the
+    project is searched with the defaults instead of the project's own rules."""
+    import kicad_mcp.project as project
+    proj = project.create_project(str(work), "t")
+    pd = Path(proj["project"]).parent
+    _write(pd, {"schematic": {"weights": {"wire_length": 7.0}}}, {"schematic": {"weights": {"bends": 9.0}}})
+    (pd / "sheets").mkdir()
+    (pd / "sheets" / "power.kicad_sch").write_text("(kicad_sch)", encoding="utf-8")
+    cons = E.load(str(pd / "sheets" / "power.kicad_sch"), "schematic")
+    assert (cons["weights"]["wire_length"], cons["weights"]["bends"]) == (7.0, 9.0), cons["weights"]
+    assert cons["sources"] == ["defaults", "intent.json layout", E.FILE]
+
+
 def _gen_bad(rng):
     """A constraints override with exactly one mistake in it."""
     side = rng.choice(SIDES)
@@ -198,7 +234,10 @@ def test_typed_params_keep_their_types():
     <term>_max accepted for a term that doesn't exist."""
     cons = E.load(None, "pcb", {"params": {"keepouts": [[0, 0, 1, 1]], "vias_max": 3, "fab": "jlcpcb"}})
     assert cons["params"]["vias_max"] == 3 and cons["params"]["keepouts"] == [[0, 0, 1, 1]]
-    for bad in ({"keepouts": 3}, {"fab": 1}, {"nonterm_max": 1}, {"groups": []}):
+    for bad in ({"keepouts": 3}, {"fab": 1}, {"nonterm_max": 1}, {"groups": []}, {"fab": "nofab"},
+                {"keepouts": [[1, 1, 0, 0]]}, {"keepouts": [[0, 0, 1]]}, {"keepouts": [["0", 0, 1, 1]]},
+                {"high_speed": [1]}, {"hot": "U1"}, {"groups": {"a": "U1"}}, {"groups": {"a": [2]}},
+                {"impedance": {"USB*": 0}}, {"impedance": {"USB*": "90"}}, {"proxy_weights": {"ratsnest_mm": -1}}):
         try:
             E.load(None, "pcb", {"params": bad})
         except ValueError:
@@ -243,9 +282,14 @@ def test_measure_runs_only_the_asked_stages_and_keeps_named_terms():
         side.measurers[:] = saved
 
 
-def _row(name, total, worse, f):
-    return {"name": name, "score": total, "hard_failures": worse, "worse_than_current": worse, "rejected": bool(worse),
-            "terms": {}, "f": str(f)}
+def _row(name, total, hard, f):
+    """hard: (failing, worse than now)."""
+    fails, worse = hard
+    return {"name": name, "score": total, "hard_failures": fails, "worse_than_current": worse,
+            "rejected": bool(fails), "terms": {}, "f": str(f)}
+
+
+CLEAN, FAILS, WORSE = ([], []), (["drc_errors"], []), (["drc_errors"], ["drc_errors"])
 
 
 def test_choose_writes_only_a_clean_better_candidate(work):
@@ -260,7 +304,8 @@ def test_choose_writes_only_a_clean_better_candidate(work):
 
     def gen(rng):
         return {"cur": rng.choice([5.0, 50.0]), "rows": [(f"r{i}", rng.choice([1.0, 20.0, 80.0]),
-                                                           rng.choice([[], [], ["drc_errors"]])) for i in range(3)],
+                                                           rng.choice([CLEAN, CLEAN, FAILS, WORSE]))
+                         for i in range(3)],
                 "err": rng.random() < 0.2, "apply": rng.random() < 0.8}
 
     def f(c):
@@ -277,23 +322,29 @@ def test_choose_writes_only_a_clean_better_candidate(work):
         if c["err"]:
             assert out["best"] is None and "not_written" in out
             return
-        best = min((r for r in c["rows"]), key=lambda r: (len(r[2]), r[1], r[0]))
+        # a failure the design already had (not worse) still ranks behind a clean one, but may be written
+        best = min((r for r in c["rows"]), key=lambda r: (len(r[2][1]), len(r[2][0]), r[1], r[0]))
         assert out["best"]["name"] == best[0]
-        should = c["apply"] and not best[2] and best[1] < c["cur"]
-        assert ("worse than now" in out.get("not_written", "")) == (c["apply"] and bool(best[2]))
+        should = c["apply"] and not best[2][1] and best[1] < c["cur"]
+        assert ("worse than now" in out.get("not_written", "")) == (c["apply"] and bool(best[2][1]))
         assert out["written"] == should, (out, best)
-        assert out["better_than_current"] == (not best[2] and best[1] < c["cur"])
+        assert out["better_than_current"] == (not best[2][1] and best[1] < c["cur"])
         if should:
             assert (Path(proj["project"]).parent / ".checkpoints" / out["checkpoint"]).is_dir()
         elif c["apply"]:
             assert out["not_written"]
     P.postcondition(f, gen, holds, seeds=range(25))
     # every candidate worse than now on a hard limit: the cheapest is still reported, nothing is written
-    fixed = {"cur": 50.0, "rows": [("r0", 1.0, ["drc_errors"]), ("r1", 2.0, ["unrouted"])], "err": False,
+    fixed = {"cur": 50.0, "rows": [("r0", 1.0, WORSE), ("r1", 2.0, (["unrouted"], ["unrouted"]))], "err": False,
              "apply": True}
     out = f(fixed)
     holds(fixed, out)
     assert out["best"]["name"] == "r0" and not out["written"] and "worse than now" in out["not_written"]
+    # a hard failure the design already has, no worse: the better score is written
+    kept = {"cur": 50.0, "rows": [("r0", 9.0, FAILS)], "err": False, "apply": True}
+    out = f(kept)
+    holds(kept, out)
+    assert out["written"] and out["best"]["hard_failures"] == ["drc_errors"]
 
 
 def test_scored_rows():
@@ -318,6 +369,10 @@ def test_run_all_reports_failures_and_refuses_other_modules(work):
     assert "TypeError" in out[2]["error"] or "KeyError" in out[2]["error"]
     assert "timed out" in out[3]["error"]
     assert all("seconds" in o for o in out)
+    # a reused folder: an earlier run's result file is never read for a worker that failed this time
+    (work / "runs" / "result-b.json").write_text('{"name": "b", "counts": {"vias": 0}}', encoding="utf-8")
+    again = E.run_all(specs[1:2], 1, work / "runs")
+    assert "error" in again[0] and "counts" not in again[0], again
 
 
 def test_copy_design_copies_the_project_but_not_earlier_copies(work):

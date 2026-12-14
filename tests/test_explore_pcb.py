@@ -14,6 +14,7 @@ calls are slow, so few seeds; positions are drawn from rng within ranges that ke
 """
 from __future__ import annotations
 
+import json
 import math
 import shutil
 from pathlib import Path
@@ -190,11 +191,19 @@ def test_groups_from_sheet_names_reach_the_placer(work):
     assert _counts(pcb, cons, routed=False)["zone_separation"] > 0
     pc, _ = X._placer_inputs(Path(pcb), cons["params"])
     assert pc["together"] == [["J1", "Y1"], ["C1", "U1"]], pc
+    B_ = X.Board(pcb)
+
+    def half(r):
+        x0, y0, x1, y1 = B_.courtyard(r)
+        return math.hypot(x1 - x0, y1 - y0) / 2
+    # each part held clear of the other group's biggest part (J1, U1), the gap plus both half-diagonals
+    assert [(a["refs"], a["min_mm"]) for a in pc["apart"]] == [
+        (list(k), round(40.0 + half(k[0]) + half(k[1]), 3)) for k in (("C1", "J1"), ("J1", "U1"), ("U1", "Y1"))], pc
     ko = E.load(pcb, "pcb", {"params": {"keepouts": [[104, 102, 110, 106]]}})
     assert X._placer_inputs(Path(pcb), ko["params"])[0]["keepouts"] == [[104.0, 102.0, 110.0, 106.0]]
     _edit(pcb, sheets({"Y1": "mcu", "J1": "mcu"}))   # only switching left: nothing to keep apart
     assert X._groups(X.Board(pcb), cons["params"]) == {}
-    assert "together" not in X._placer_inputs(Path(pcb), cons["params"])[0]
+    assert not {"together", "apart"} & set(X._placer_inputs(Path(pcb), cons["params"])[0])
 
 
 def test_part_spacing_counts_close_pairs_not_touching_or_far(work):
@@ -371,42 +380,57 @@ def test_each_copper_mistake_moves_only_its_own_term_by_one(work):
         assert not moved, (kind, {k: (clean[k], got[k]) for k in moved})
 
 
+HOLE = (135.0, 125.0, 1.6)    # H1's hole: centre, radius
 COPPER_CASES = {
-    # name: (term, its count, how to plant it); the grid case straddles a 10 mm cell edge at y=105
-    "close across a grid edge": ("tight_spacing", 1, lambda b, j: (
+    # name: ({term: what it adds}, how to plant it[, constraints]); every case is checked on fab_minimums,
+    # tight_spacing and keepout_copper. The grid case straddles a 5 mm cell edge at y=105
+    "close across a grid edge": ({"tight_spacing": 1}, lambda b, j: (
         _track(b, "SIG", F, [(104, 104.75), (108, 104.75)]), _track(b, "AUX", F, [(104, 105.2), (108, 105.2)]))),
-    "via close to a track, same layer": ("fab_minimums", 1, lambda b, j: (
+    "via close to a track, same layer": ({"fab_minimums": 1}, lambda b, j: (
         _track(b, "SIG", F, [(104, 104), (108, 104)]), _via(b, "AUX", 106, 104.55))),
-    "via close to a track, back layer": ("fab_minimums", 1, lambda b, j: (
+    "via close to a track, back layer": ({"fab_minimums": 1}, lambda b, j: (
         _track(b, "SIG", B, [(104, 104), (108, 104)]), _via(b, "AUX", 106, 104.55))),
-    "track closer to a pad than the fab gap": ("fab_minimums", 1, lambda b, j: _track(
+    "track closer to a pad than the fab gap": ({"fab_minimums": 1}, lambda b, j: _track(
         b, "AUX", F, [(j[0] + 0.85 + 0.125 + 0.08, j[1] - 0.5), (j[0] + 0.85 + 0.125 + 0.08, j[1] + 0.5)])),
-    "via closer to a pad than the fab gap": ("fab_minimums", 1, lambda b, j: _via(
+    "via closer to a pad than the fab gap": ({"fab_minimums": 1}, lambda b, j: _via(
         b, "AUX", j[0] + 0.85 + 0.3 + 0.08, j[1])),
     # J1.4 is round: a diagonal track 0.32 mm from its rim lies inside its bounding box's corner
-    "track past a round pad's corner": ("tight_spacing", 0, lambda b, j: _track(b, "AUX", F, [
+    "track past a round pad's corner": ({}, lambda b, j: _track(b, "AUX", F, [
         (j[0] + (0.85 + 0.32 + 0.125) * math.sqrt(2) - 1.5, j[1] + 1.5),
         (j[0] + (0.85 + 0.32 + 0.125) * math.sqrt(2) + 1.5, j[1] - 1.5)])),
-    "track at the preferred gap from a pad": ("fab_minimums", 0, lambda b, j: _track(
+    "track at the preferred gap from a pad": ({}, lambda b, j: _track(
         b, "AUX", F, [(j[0] + 0.85 + 0.125 + 0.3, j[1] - 0.5), (j[0] + 0.85 + 0.125 + 0.3, j[1] + 0.5)])),
+    # a preferred gap set below the fab's: a pad 0.1 mm off is still under the fab's 0.127
+    "pad under the fab gap when preferred is smaller": ({"fab_minimums": 1}, lambda b, j: _track(
+        b, "AUX", F, [(j[0] + 0.85 + 0.125 + 0.1, j[1] - 0.5), (j[0] + 0.85 + 0.125 + 0.1, j[1] + 0.5)]),
+        {"params": {"preferred_gap_mm": 0.05}}),
+    # the hole is round: a via 0.4 mm off its rim counts, one 0.9 mm off it along the diagonal (inside the
+    # pad's bounding box grown by the keep-out) doesn't
+    "via by a hole's rim": ({"keepout_copper": 1}, lambda b, j: _via(b, "SIG", HOLE[0] + HOLE[2] + 0.3 + 0.4, HOLE[1])),
+    "via off a hole's corner": ({}, lambda b, j: _via(b, "SIG", HOLE[0] + (HOLE[2] + 0.3 + 0.9) / math.sqrt(2),
+                                                     HOLE[1] + (HOLE[2] + 0.3 + 0.9) / math.sqrt(2))),
 }
+GAP_TERMS = ("fab_minimums", "tight_spacing", "keepout_copper")
 
 
 def test_copper_gaps_across_cells_vias_and_pads(work):
     """Mistake caught: two close tracks missed when they sit in neighbouring grid cells, a via's gap to a
     track on either layer not checked, a track closer to a pad than JLCPCB allows not counted (or one at
-    a legal gap counted)."""
+    a legal gap counted, or one past a round pad's corner measured to its box), a pad under the fab gap
+    skipped because the preferred gap is smaller, a mounting hole's keep-out measured to its pad's box."""
     base = _board(work)
     j = find_pad(load(base), "J1.4").GetPosition()
     j = (j.x / 1e6, j.y / 1e6)   # a 1.7 mm round pad: its rim 0.85 mm from the centre
-    clean = _counts(base)
-    for name, (term, n, fn) in COPPER_CASES.items():
-        d = work / name.replace(" ", "_").replace(",", "")
+    for name, (want, fn, *over) in COPPER_CASES.items():
+        d = work / name.replace(" ", "_").replace(",", "").replace("'", "")
         d.mkdir()
         src = str(d / "t.kicad_pcb")
         shutil.copy2(base, src)
+        cons = E.load(src, "pcb", over[0] if over else None)
+        before = _counts(src, cons)
         _edit(src, lambda b: fn(b, j))
-        assert _counts(src)[term] == clean[term] + n, (name, term)
+        got = _counts(src, cons)
+        assert {t: got[t] - before[t] for t in GAP_TERMS} == {t: want.get(t, 0) for t in GAP_TERMS}, (name, got)
 
 
 def test_length_and_vias_match_the_planted_copper(work):
@@ -508,6 +532,16 @@ def _zone(b, net, layer, rect, rule_area=False):
     return z
 
 
+def _teardrop(pcb, net, rect):
+    """Add a small zone on F.Cu and mark it a teardrop (Python can't set the type: the file is edited)."""
+    import re
+    _edit(pcb, lambda b: _zone(b, net, F, rect))
+    text = Path(pcb).read_text(encoding="utf-8")
+    at = [m.start() for m in re.finditer(r"\(zone\b", text) if f'"{net}"' in text[m.start():m.start() + 200]][-1]
+    Path(pcb).write_text(text[:at] + "(zone (attr (teardrop (type padvia)))" + text[at + len("(zone"):],
+                         encoding="utf-8")
+
+
 def test_a_pour_into_a_keepout_counts_once_per_layer(work):
     """Mistake caught: a ground pour filling a keep-out (an antenna area) not counted because it has no
     tracks, a rule area (itself a keep-out) counted as copper, or a pour that stops short counted."""
@@ -541,6 +575,24 @@ def test_board_silkscreen_text_and_vias_under_it(work):
     assert _counts(pcb)["copper_over_text"] == 1
     _edit(pcb, lambda b: _via(b, "SIG", 106, 109.5))                    # a via in the clear adds nothing
     assert _counts(pcb)["copper_over_text"] == 1
+
+
+def test_a_via_just_past_a_text_in_the_next_grid_cell_counts(work):
+    """Mistake caught: a via looked up by its centre only, so one whose rim reaches a text from across a grid
+    cell edge (5 mm cells, an edge at x=110) is missed."""
+    pcb = _board(work)
+
+    def text(b):
+        t = pcbnew.PCB_TEXT(b)
+        t.SetText("REV A")
+        t.SetLayer(pcbnew.F_SilkS)
+        t.SetPosition(pt(106, 104))
+        b.Add(t)
+        t.Move(pcbnew.VECTOR2I(pcbnew.FromMM(109.95 - X._bb(t)[2]), 0))   # its right edge just short of x=110
+    _edit(pcb, text)
+    before = _counts(pcb)["copper_over_text"]
+    _edit(pcb, lambda b: _via(b, "SIG", 110.2, 104))      # centre past the edge, rim (0.3 mm) over the text
+    assert _counts(pcb)["copper_over_text"] == before + 1
 
 
 def test_only_power_caps_by_a_chip_are_decaps_and_bare_parts_have_a_box(work):
@@ -585,27 +637,23 @@ def test_a_crystal_with_no_chip_on_its_nets_is_left_alone(work):
 def test_strip_tracks_keeps_locked_copper_and_pours(work):
     """Mistake caught: a candidate routed on top of the old tracks (both kept), a track the user locked
     deleted, a pour deleted, or a teardrop left behind on a pad its track no longer reaches."""
-    import re
     pcb = _board(work)
 
     def copper(b):
         _track(b, "SIG", F, [(104, 103), (108, 103)])
         _via(b, "SIG", 108, 103)
         _track(b, "AUX", F, [(104, 105), (108, 105)])
+        _via(b, "GND", 115, 104)                    # a stitching via: no track ends on it
         for t in b.GetTracks():
             t.SetLocked(t.GetNetname() == "AUX")
         _zone(b, "GND", B, (X0, Y0, X0 + W, Y0 + H))
-        _zone(b, "SIG", F, (107.5, 102.5, 108.5, 103.5))
     _edit(pcb, copper)
-    text = Path(pcb).read_text(encoding="utf-8")
-    at = next(m.start() for m in re.finditer(r"\(zone\b", text) if '"SIG"' in text[m.start():m.start() + 200])
-    text = text[:at] + "(zone (attr (teardrop (type padvia)))" + text[at + len("(zone"):]   # the SIG one: a teardrop
-    Path(pcb).write_text(text, encoding="utf-8")
+    _teardrop(pcb, "SIG", (107.5, 102.5, 108.5, 103.5))
     assert sum(z.IsTeardropArea() for z in pcbnew.LoadBoard(pcb).Zones()) == 1
     assert X.strip_tracks(pcb) == 2
     b = pcbnew.LoadBoard(pcb)
-    left = list(b.GetTracks())
-    assert len(left) == 1 and left[0].IsLocked() and left[0].GetNetname() == "AUX"
+    left = sorted((t.GetNetname(), t.Type() == pcbnew.PCB_VIA_T, t.IsLocked()) for t in b.GetTracks())
+    assert left == [("AUX", False, True), ("GND", True, False)], left
     assert [(z.GetNetname(), z.IsTeardropArea()) for z in b.Zones()] == [("GND", False)]
 
 
@@ -626,7 +674,9 @@ def test_router_regions_follow_constraints(work):
     pcb = _board(work)
     P_ = E.load(pcb, "pcb", {"params": {"keepouts": [[104, 102, 110, 106]]}})["params"]
     r = X.router_regions(pcb, P_, False)
-    assert any(x["forbid"] and x["rect"] == [104.0, 102.0, 110.0, 106.0] for x in r)
+    k = X._reach(pcb)       # the default net class's 0.6 mm via: its centre kept 0.3 mm further out
+    assert k == 0.3 and X._reach(str(work / "none.kicad_pcb")) == 0.3
+    assert any(x["forbid"] and x["rect"] == [104.0 - k, 102.0 - k, 110.0 + k, 106.0 + k] for x in r), r
     assert any(x["name"] == "hole H1" and "except" not in x for x in r)   # an unplated hole: nothing may pass
     assert not any(x["name"] == "silkscreen text" for x in r)
     t = X.router_regions(pcb, P_, True)
@@ -634,6 +684,42 @@ def test_router_regions_follow_constraints(work):
     _edit(pcb, lambda b: [p.SetNet(get_or_create_net(b, "GND")) for p in b.FindFootprintByReference("H1").Pads()])
     h = [x for x in X.router_regions(pcb, P_, False) if x["name"] == "hole H1"]
     assert h and all(x["except"] == ["GND"] for x in h), h   # its own net may still reach a grounded hole
+
+
+def test_fab_minimums_reach_the_router(work):
+    """Mistake caught: the project's own net classes (here 0.1 mm tracks and gaps, a 0.4 / 0.2 mm via)
+    handed to the router as they are, so every candidate it draws breaks the fab's minimums."""
+    pcb = _board(work)
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    for c in d["net_settings"]["classes"]:
+        c.update(track_width=0.1, clearance=0.1, via_diameter=0.4, via_drill=0.2)
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    fab = X.FABS["jlcpcb"]
+    assert X.fab_netclasses(pcb, fab) == 4 * len(d["net_settings"]["classes"])
+    got = json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][0]
+    assert (got["track_width"], got["clearance"], got["via_diameter"], got["via_drill"]) == \
+        (fab["track"], fab["gap"], fab["via_pad"], fab["via_drill"])
+    assert X.fab_netclasses(pcb, fab) == 0                       # already at the minimums: left as it is
+    assert X.fab_netclasses(str(work / "none.kicad_pcb"), fab) == 0
+
+
+def test_a_candidate_is_routed_with_the_fab_rules_and_round_the_keepouts(work):
+    """Mistake caught: the router given the net classes below the fab's minimums, or not given the keep-outs
+    (both are set in the worker; a candidate routed without them breaks a hard limit every time)."""
+    pcb = _board(work)
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    for c in d["net_settings"]["classes"]:
+        c.update(track_width=0.1, clearance=0.1)
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    _edit(pcb, lambda b: [p.SetTeardropsEnabled(True) for p in b.GetPads()])
+    _teardrop(pcb, "SIG", (101.0, 119.0, 102.6, 121.0))       # the board has teardrops: the candidate gets its own
+    cons = E.load(pcb, "pcb", {"params": {"keepouts": [[115.0, 106.0, 116.2, 118.0]]}})   # between Y1 and U1
+    r = X.route_worker({"pcb": pcb, "cons": cons, "settings": {}, "budget_s": 30})
+    assert r["router"]["failed"] == 0, r
+    assert (r["counts"]["fab_minimums"], r["counts"]["keepout_copper"], r["counts"]["unrouted"]) == (0, 0, 0), r
+    assert sum(z.IsTeardropArea() for z in pcbnew.LoadBoard(pcb).Zones()) >= 2, "no teardrops on the new tracks"
 
 
 def test_explore_layouts_routes_and_writes_only_a_better_board(work):

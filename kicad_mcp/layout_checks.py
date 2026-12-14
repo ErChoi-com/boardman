@@ -129,7 +129,8 @@ def check_impedance(board_path: str, targets: dict | None = None, tolerance_pct:
 def check_part_heat(path: str, intent: dict | str | None = None, hot_w: float = 0.25) -> dict:
     """Each part's dissipation and junction temperature (ambient + P · θja against tj_max less the margin),
     from the power tree with the intent's loads: linear regulators, series FETs and diodes (check_stress's
-    heat checks). path: project folder, .kicad_pro, .kicad_sch or .kicad_pcb. Parts dissipating at least
+    heat checks). θja is the part's datasheet figure: it ignores the board's copper area and heat from
+    neighbouring parts, so treat tj_c as a first estimate. path: project folder, .kicad_pro, .kicad_sch or .kicad_pcb. Parts dissipating at least
     hot_w watts are listed in hot (the layout search keeps them apart). Returns {passed, parts [{part, check,
     power_w, tj_c, limit_c, ok}], hot, needs}."""
     from .design_check import _project

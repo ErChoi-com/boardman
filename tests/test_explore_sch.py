@@ -68,6 +68,17 @@ def test_a_zero_length_wire_adds_no_length_or_bend(work):
     assert (after["wire_length"], after["bends"]) == (before["wire_length"], before["bends"]), (before, after)
 
 
+def test_each_local_label_counts_one(work):
+    """Mistake caught: labels not counted (or global labels counted as local), so a layout that swaps wires
+    for label jumps looks free."""
+    x = TD._cross_case(work)(__import__("random").Random(6))
+    before = _counts(x["sch"])["labels"]
+    p = SC._pin_xy(SC.Sch(x["sch"]), x["left"])
+    SC.add_label(x["sch"], "MID", p["x_mm"], p["y_mm"])
+    SC.add_label(x["sch"], "MID", p["x_mm"] + 2.54, p["y_mm"])
+    assert _counts(x["sch"])["labels"] == before + 2
+
+
 def test_groups_spread_follows_the_parameter(work):
     """Mistake caught: params.groups ignored (a function block spread over the sheet scores the same)."""
     x = TD._cross_case(work)(__import__("random").Random(0))
@@ -120,6 +131,11 @@ def test_netlist_changed_counts_split_and_joined_nets(work):
     b = TD.SC._pin_xy(TD.SC.Sch(sch), x["bad"])
     TD.SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [a["x_mm"], b["y_mm"]], [b["x_mm"], b["y_mm"]]])
     assert len(XS.connectivity(sch)) == 1 and XS.netlist_changed(sch, nets) == 1   # the two nets joined
+    c = TD.SC._pin_xy(TD.SC.Sch(sch), alone[0])
+    TD.SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [c["x_mm"], a["y_mm"]], [c["x_mm"], c["y_mm"]]])
+    joined = XS.connectivity(sch)[0]
+    assert alone[0] in joined and XS.netlist_changed(sch, [joined]) == 0
+    assert XS.netlist_changed(sch, [[p for p in joined if p != alone[0]]]) == 1   # joined to a free pin
 
 
 def test_explore_with_nets_lays_the_sheet_out(work):
@@ -132,6 +148,23 @@ def test_explore_with_nets_lays_the_sheet_out(work):
     ok = [c for c in r["candidates"] if "error" not in c]
     assert ok and all("netlist_changed" not in c["hard_failures"] for c in ok), r["candidates"]
     assert r["current"]["terms"]["netlist_changed"]["count"] > 0   # the sheet as it is lacks UPDN
+
+
+def test_nets_drawn_on_the_sheet_but_not_named_are_kept(work):
+    """Mistake caught (auditor): auto-layout given only some of the nets, so the nets already drawn on the
+    sheet but not named in the call were dropped and the result scored clean and written."""
+    x = TD._cross_case(work)(__import__("random").Random(7))
+    TD._cross_it(x)
+    drawn = XS.connectivity(x["sch"])
+    assert len(drawn) == 2
+    mid = next(n for n in drawn if "R1.2" in n or "R1.1" in n)
+    other = next(n for n in drawn if n is not mid)
+    r = XS.explore_schematic(x["sch"], nets={"MID": mid}, candidates=3, out_dir=str(work / "kept"))
+    for c in r["candidates"]:
+        if "error" in c or c["hard_failures"]:
+            continue
+        got = XS.connectivity(c["sch"])
+        assert any(set(other) <= set(g) for g in got), (c["name"], got)
 
 
 def test_hostile_arguments_are_refused(work):

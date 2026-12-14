@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 108 tools (325 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 113 tools (330 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -43,6 +43,17 @@ kicad_mcp/
                        against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                        ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
                        corners; unknown power-path ratings fail unless waived; a nominal power budget
+  explore_core.py      the candidate search engine both sides share: constraint terms (weights, hard limits, fixed
+                       rules that can't be switched off), parameters, candidate variants, measurers, scoring,
+                       ranking, workers in their own processes, and writing the best candidate after a checkpoint
+  explore_pcb.py       explore_layouts: many placement and routing candidates (auto_place seeds, route_board plan
+                       variants), each scored on DRC, JLCPCB minimums, unrouted, keep-outs, crossings, spacing,
+                       decaps / crystal / connectors, return path, 45-degree bends, switching / analog groups,
+                       heat sources, silkscreen, impedance and copper current; get_layout_constraints
+  explore_sch.py       explore_schematic: tidy or auto-layout candidates of a sheet, scored on overlaps, crossings,
+                       labels and wire length; a candidate that changes the netlist is never kept
+  layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
+                       dissipation and junction temperature, hot parts passed to the search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
                        tied together (fails), a driver above what a receiver takes (parts.vin_max, else its
                        supply + 0.3 V: fails), a high level under the receiver's threshold (warns), an open-drain
@@ -135,6 +146,9 @@ tests/
                        into the repo" check + fresh board cache
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
+  test_explore_core.py, test_explore_pcb.py, test_explore_sch.py, test_layout_checks.py  every term counts
+                       exactly its planted mistake and nothing else, fixed limits can't be switched off,
+                       constraints layer in order, only a better candidate that breaks no hard limit is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
                        symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
@@ -202,6 +216,10 @@ Optional:
   (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
 - **Freerouting** (for `autoroute`): see Known limits; without it the built-in router is used.
 
+Install every dependency before running the tests, and before reading a failure as a bug: most failures on
+a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
+simulation, worst-case and stress tests need it; Windows uses the one bundled with KiCad).
+
 Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
 `.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
 `.venv\Scripts\python.exe tests\run_tests.py`. `test_run_firmware` needs Renode and downloads three of
@@ -219,6 +237,10 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
 6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board` (or `autoroute`); `tidy_silkscreen`.
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
+   Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
+   constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 
 ## Conventions
@@ -250,6 +272,10 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
+- `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
+  (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
+- `explore_schematic`'s auto-layout gives up on very dense sheets (on the NodeX example's MCU sheet it finds no
+  room to re-attach a global label); the sheet is then left as it is.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

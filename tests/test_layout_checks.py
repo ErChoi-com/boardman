@@ -198,6 +198,8 @@ def test_hot_parts_reach_the_search(work):
     assert "U2" in heat["hot"] and "U2" in cons["params"]["hot"], heat
     sync_pcb_from_schematic(chain)
     assert "U2" in X._placer_inputs(Path(board), cons["params"])[0]["hot"]   # and on to the placer
+    r = X.explore_layouts(board, candidates=1, budget_s=5, out_dir=str(work / "heat"))   # the search itself
+    assert "U2" in r["part_heat"]["hot"], r["part_heat"]
     bare = TB._board(work, "bare")
     Path(bare).with_suffix(".kicad_sch").unlink()
     assert X.with_part_heat(bare, E.load(bare, "pcb"))[1] is None

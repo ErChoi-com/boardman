@@ -3,16 +3,20 @@
 Generate many candidates, measure each one, score it against the constraints, keep the best. The engine
 knows nothing about boards or schematics; each side plugs in three kinds of thing:
 
-  terms       term(side, name, weight, hard, doc): one rule. Hard terms reject a candidate when their
-              count is above the limit (params "<name>_max", default 0); the rest add weight x count to a
-              penalty (lower is better). Every term is reported on its own.
+  terms       term(side, name, weight, hard, doc, fixed=False): one rule. Hard terms reject a candidate when
+              their count is above the limit (params "<name>_max", default 0); every term adds weight x
+              count to a penalty (lower is better) and is reported on its own. A fixed term is a hard limit
+              no layer of constraints can lift (no soft, no <name>_max, weight above 0): fab minimums, DRC.
+  params      param(side, name, default, check=None, what=""): a setting the measurers read; check(value)
+              refuses a value of the right type but wrong shape (what says what it must be).
   measurers   @measurer(side, stage, "term", ...): a function (ctx, params) -> {term: count} for the terms it
               names. A stage groups measurers that need the same input ("place": an unrouted board, "routed",
               "sheet"). One function may measure several terms that share work.
   variants    variant(side, kind, name, settings): one way to make a candidate (a router plan, a placer seed,
               a set of schematic spacings). Candidates cycle through a kind's variants in registration order.
 
-Adding a rule is one term() call plus a measurer; adding a way to make candidates is one variant() call.
+Adding a rule is one term() call plus a measurer; adding a way to make candidates of an existing kind is one
+variant() call.
 Nothing in the engine or the tools changes.
 
 Constraints come in two layers: the registered defaults (the fixed rules), then the designer's own
@@ -51,12 +55,14 @@ class Term:
     weight: float
     hard: bool
     doc: str
+    fixed: bool = False
 
 
 @dataclass
 class Side:
     terms: dict = field(default_factory=dict)        # name -> Term
     params: dict = field(default_factory=dict)       # name -> default value
+    checks: dict = field(default_factory=dict)       # name -> (check(value) -> bool, what it must be)
     measurers: list = field(default_factory=list)    # (stage, fn, names)
     variants: dict = field(default_factory=dict)     # kind -> [(name, settings)]
 
@@ -64,12 +70,33 @@ class Side:
 REGISTRY = {s: Side() for s in SIDES}
 
 
-def term(side: str, name: str, weight: float, hard: bool, doc: str) -> None:
-    REGISTRY[side].terms[name] = Term(name, float(weight), bool(hard), doc)
+def term(side: str, name: str, weight: float, hard: bool, doc: str, fixed: bool = False) -> None:
+    REGISTRY[side].terms[name] = Term(name, float(weight), bool(hard or fixed), doc, bool(fixed))
 
 
-def param(side: str, name: str, default) -> None:
+def param(side: str, name: str, default, check=None, what: str = "") -> None:
     REGISTRY[side].params[name] = default
+    if check is not None:
+        REGISTRY[side].checks[name] = (check, what)
+
+
+# shapes a container parameter's value may have (param(..., check=...))
+def is_names(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def is_groups(v) -> bool:
+    return isinstance(v, dict) and all(isinstance(k, str) and is_names(g) for k, g in v.items())
+
+
+def is_rects(v) -> bool:
+    return isinstance(v, list) and all(isinstance(r, list) and len(r) == 4 and all(_num(x) for x in r)
+                                       and r[0] < r[2] and r[1] < r[3] for r in v)
+
+
+def is_amounts(v, positive: bool = False) -> bool:
+    return isinstance(v, dict) and all(isinstance(k, str) and _num_ok(x) and (x > 0 or not positive)
+                                       for k, x in v.items())
 
 
 def measurer(side: str, stage: str, *names: str):
@@ -108,8 +135,12 @@ def _defaults(side: str) -> dict:
             "params": copy.deepcopy(R.params)}
 
 
+def _num(v) -> bool:
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
 def _num_ok(v) -> bool:
-    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
+    return _num(v) and v >= 0
 
 
 def _merge(base: dict, over: dict, side: str, where: str) -> dict:
@@ -129,6 +160,8 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
             raise ValueError(f"{where}.{side}.weights: unknown term {k!r}; terms: {sorted(R.terms)}")
         if not _num_ok(v):
             raise ValueError(f"{where}.{side}.weights.{k} must be a number >= 0, got {v!r}")
+        if R.terms[k].fixed and v <= 0:
+            raise ValueError(f"{where}.{side}.weights.{k}: {k} is a fixed hard limit; its weight must stay above 0")
         out["weights"][k] = float(v)
     hard = set(out["hard"])
     for key, add in (("hard", True), ("soft", False)):
@@ -138,6 +171,8 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
         for t in v:
             if t not in R.terms:
                 raise ValueError(f"{where}.{side}.{key}: unknown term {t!r}; terms: {sorted(R.terms)}")
+            if not add and R.terms[t].fixed:
+                raise ValueError(f"{where}.{side}.soft: {t} is a fixed hard limit and can't be made soft")
             (hard.add if add else hard.discard)(t)
     out["hard"] = sorted(hard)
     p = over.get("params", {})
@@ -145,6 +180,8 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
         raise ValueError(f"{where}.{side}.params must be an object")
     for k, v in p.items():
         if k.endswith("_max") and k[:-4] in R.terms:
+            if R.terms[k[:-4]].fixed:
+                raise ValueError(f"{where}.{side}.params.{k}: {k[:-4]} is a fixed hard limit; its limit is 0")
             want = 0
         elif k in R.params:
             want = R.params[k]
@@ -156,6 +193,9 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
                 raise ValueError(f"{where}.{side}.params.{k} must be a number >= 0, got {v!r}")
         elif type(want) is not type(v):
             raise ValueError(f"{where}.{side}.params.{k} must be a {type(want).__name__}, got {v!r}")
+        check, what = R.checks.get(k, (None, ""))
+        if check is not None and not check(v):
+            raise ValueError(f"{where}.{side}.params.{k} must be {what}, got {v!r}")
         out["params"][k] = copy.deepcopy(v)
     return out
 
@@ -168,7 +208,13 @@ def load(path: str | None, side: str, override: dict | None = None) -> dict:
     out = _defaults(side)
     sources = ["defaults"]
     layers = []
-    folder = Path(path).parent if path else None
+    folder = None
+    if path:     # the project's folder (a sheet may sit in a sub-folder), else the file's own
+        from .checkpoints import project_dir
+        try:
+            folder = project_dir(path)
+        except FileNotFoundError:
+            folder = Path(path).resolve().parent
     if folder is not None:
         intent = folder / "intent.json"
         if intent.exists():
@@ -218,7 +264,8 @@ def score(counts: dict, cons: dict, base: dict | None = None) -> dict:
     any is rejected. Their counts are still scored, so rejected candidates are still ordered among themselves.
     worse_than_current: with base (the counts of the design as it is), the hard terms the candidate makes
     worse than that; only a candidate with none may be written (a design that already breaks a rule can
-    still be improved, never made worse). A term with weight 0 is off, and so is its hard limit."""
+    still be improved, never made worse). A weight of 0 takes a term out of the penalty only: a hard term
+    still rejects (list it in "soft" to drop its limit; a fixed term can't be)."""
     terms, total, fails, worse = {}, 0.0, [], []
     for t, c in counts.items():
         if c is None or t not in cons["weights"]:
@@ -229,7 +276,7 @@ def score(counts: dict, cons: dict, base: dict | None = None) -> dict:
         terms[t] = {"count": round(c, 3) if isinstance(c, float) else c, "weight": w, "penalty": round(pen, 3),
                     "hard": hard}
         limit = cons["params"].get(f"{t}_max", 0)
-        if hard and w > 0 and c > limit:
+        if hard and c > limit:
             fails.append(t)
             if base is not None and c > max(limit, base.get(t) or 0):
                 worse.append(t)
@@ -290,6 +337,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
         f = work / f"spec-{spec['name']}.json"
         f.write_text(json.dumps(spec), encoding="utf-8")
         o = f.with_name(f"result-{spec['name']}.json")
+        o.unlink(missing_ok=True)          # a reused out_dir: never read an earlier run's result
         env = dict(os.environ)
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         t0 = time.time()
@@ -298,9 +346,10 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
                                capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                timeout=int(spec.get("timeout", 3600)))
             tail = (r.stderr or r.stdout)[-400:]
+            ok = r.returncode == 0
         except subprocess.TimeoutExpired:
-            tail = f"timed out after {spec.get('timeout', 3600)} s"
-        if o.exists():
+            tail, ok = f"timed out after {spec.get('timeout', 3600)} s", False
+        if ok and o.exists():
             return json.loads(o.read_text(encoding="utf-8"))
         return {"name": spec["name"], "error": f"worker failed: {tail}", "seconds": round(time.time() - t0, 1)}
 
@@ -341,7 +390,9 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
     elif not out["better_than_current"]:
         out["not_written"] = "no candidate scored better than it is now: nothing written"
     else:
+        from .app import check_not_open
         from .checkpoints import checkpoint
+        check_not_open(str(target))          # the run can take long: KiCad may have opened it since
         cp = checkpoint(str(target), "before-explore")
         tmp = target.with_name(target.name + ".tw-tmp")
         shutil.copy2(best[file_key], tmp)

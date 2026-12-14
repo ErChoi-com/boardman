@@ -40,16 +40,16 @@ POWER = re.compile(r"^(\+?\d+V\d*\w*|\+\d+\.\d+V\w*|VCC\w*|VDD\w*|VBUS|VBAT\w*|V
 # ----------------------------------------------------------------------------- terms (the fixed rules)
 T = E.term
 T(SIDE, "drc_errors", 100, True, "KiCad DRC errors with a track or via in them (clearance, short, width, annular "
-                                 "ring, hole, ...)")
+                                 "ring, hole, ...)", fixed=True)
 T(SIDE, "fab_minimums", 100, True, "track widths, gaps between nets (track, via, pad), via drills, via pads and "
-                                   "annular rings below the fab's minimums (params.fab)")
+                                   "annular rings below the fab's minimums (params.fab)", fixed=True)
 T(SIDE, "keepout_copper", 20, True, "tracks and vias inside params.keepouts (rectangles [x0, y0, x1, y1] mm, "
                                     "e.g. under an antenna) or within params.hole_keepout_mm of a mounting hole of "
                                     "another net, plus each pour layer filled into a keep-out")
-T(SIDE, "courtyard_overlap", 30, True, "pairs of parts on one side whose courtyards overlap")
-T(SIDE, "off_board", 30, True, "parts whose courtyard's middle is outside the board outline")
+T(SIDE, "courtyard_overlap", 30, True, "pairs of parts on one side whose courtyards overlap", fixed=True)
+T(SIDE, "off_board", 30, True, "parts whose courtyard's middle is outside the board outline", fixed=True)
 T(SIDE, "unrouted", 50, True, "connections left open (KiCad's ratsnest); hard, so the search never trades a "
-                              "finished connection for a lower score elsewhere")
+                              "finished connection for a lower score elsewhere", fixed=True)
 T(SIDE, "vias", 1, False, "vias")
 T(SIDE, "length", 0.05, False, "track length, mm")
 T(SIDE, "crossings", 2, False, "places where tracks of two nets cross each other on different layers (each one "
@@ -89,7 +89,9 @@ for _k, _v in {"fab": "jlcpcb", "preferred_gap_mm": 0.3, "part_gap_mm": 0.25, "d
                "hole_keepout_mm": 0.5, "high_speed": ["*USB*D*", "*CLK*", "*SCK*"], "groups": {}, "hot": [],
                "keepouts": [], "impedance": {}, "impedance_tolerance_pct": 10.0, "hot_w": 0.25,
                "proxy_weights": {"airwire_crossings": 2.0, "ratsnest_mm": 0.05}}.items():
-    E.param(SIDE, _k, _v)
+    E.param(SIDE, _k, _v, {"fab": lambda v: v in FABS, "high_speed": E.is_names, "hot": E.is_names,
+                           "groups": E.is_groups, "keepouts": E.is_rects,
+                           "impedance": lambda v: E.is_amounts(v, True), "proxy_weights": E.is_amounts}.get(_k))
 
 # fab minimums, mm, for JLCPCB's standard 2-layer service: 5 mil (0.127) track and gap, 0.075 annular ring
 # ("3 mil"); vias held at 0.3 drill / 0.45 pad, above JLCPCB's 0.15 / 0.25 absolute minimums (smaller holes
@@ -222,19 +224,19 @@ class Board:
         eb = self.b.GetBoardEdgesBoundingBox()
         self.edge = (mm(eb.GetLeft()), mm(eb.GetTop()), mm(eb.GetRight()), mm(eb.GetBottom()))
         self.copper = list(self.b.GetEnabledLayers().CuStack())
-        self._segs = self._drc = self._cy = None
+        self._segs = self._vias = self._drc = self._cy = None
         self.side = {}       # side data one measurer leaves for a later one
 
     @property
     def segs(self):
         """[(net, layer, (x1, y1, x2, y2), width)]; an arc as two chords. Vias in self.vias."""
         if self._segs is None:
-            self._segs, self.vias = [], []
+            self._segs, self._vias = [], []
             for t in self.b.GetTracks():
                 ty = t.Type()
                 if ty == pcbnew.PCB_VIA_T:
                     p = t.GetPosition()
-                    self.vias.append((t.GetNetname(), mm(p.x), mm(p.y), mm(t.GetWidth(pcbnew.F_Cu)),
+                    self._vias.append((t.GetNetname(), mm(p.x), mm(p.y), mm(t.GetWidth(pcbnew.F_Cu)),
                                       mm(t.GetDrillValue())))
                     continue
                 pts = [t.GetStart(), t.GetMid(), t.GetEnd()] if ty == pcbnew.PCB_ARC_T else [t.GetStart(), t.GetEnd()]
@@ -242,6 +244,12 @@ class Board:
                     self._segs.append((t.GetNetname(), t.GetLayer(), (mm(p.x), mm(p.y), mm(q.x), mm(q.y)),
                                        mm(t.GetWidth())))
         return self._segs
+
+    @property
+    def vias(self):
+        """[(net, x, y, pad diameter, drill)], mm."""
+        self.segs
+        return self._vias
 
     def courtyard(self, ref: str):
         if self._cy is None:
@@ -469,18 +477,19 @@ def m_copper(B: Board, P: dict) -> dict:
             bad += 1
         elif gap < pref - 1e-6:
             tight += 1
+    far = max(pref, fab["gap"])            # pads past this gap can't count either way
     gp = Grid()
     for f in B.fps:
         for p in f.Pads():
-            gp.add(_grow(_bb(p), pref), p)
+            gp.add(_grow(_bb(p), far), p)
     shapes = {}
     vias = [(net, None, (x, y, x, y), d) for net, x, y, d, _ in B.vias]   # a via meets a pad on any layer
     for net, on, s, w in segs + vias:
-        for p in gp.near(_sbox(s, w / 2 + pref)):
+        for p in gp.near(_sbox(s, w / 2 + far)):
             lay = on if on is not None else next((c for c in (pcbnew.F_Cu, pcbnew.B_Cu) if p.IsOnLayer(c)), None)
             if p.GetNetname() == net or lay is None or not p.IsOnLayer(lay):
                 continue
-            if _seg_box_dist(s, _bb(p)) - w / 2 >= pref - 1e-6:
+            if _seg_box_dist(s, _bb(p)) - w / 2 >= far - 1e-6:
                 continue
             k = (id(p), lay)                           # the pad's own outline: round corners are not copper
             if k not in shapes:
@@ -521,7 +530,7 @@ def m_text(B: Board, P: dict) -> dict:
             n += 1
     for net, x, y, d, _ in B.vias:
         r = d / 2
-        if any(box[0] - r <= x <= box[2] + r and box[1] - r <= y <= box[3] + r for _, box in g.near((x, y, x, y))):
+        if any(box[0] - r <= x <= box[2] + r and box[1] - r <= y <= box[3] + r for _, box in g.near(_sbox((x, y, x, y), r))):
             n += 1
     return {"copper_over_text": n}
 
@@ -549,12 +558,18 @@ def m_corners(B: Board, P: dict) -> dict:
 @E.measurer(SIDE, "routed", "keepout_copper")
 def m_keepouts(B: Board, P: dict) -> dict:
     rects = [tuple(map(float, r)) for r in P.get("keepouts") or []]
-    holes = [(p.GetNetname(), _bb(p)) for f in B.fps if is_hole(f) for p in f.Pads()]
+    holes = []                               # (net, the hole's centre line, its radius), slots included
+    for f in B.fps:
+        for p in f.Pads() if is_hole(f) else ():
+            if p.GetDrillSize().x > 0:
+                h = p.GetEffectiveHoleShape()
+                a, b = h.GetSeg().A, h.GetSeg().B
+                holes.append((p.GetNetname(), (mm(a.x), mm(a.y), mm(b.x), mm(b.y)), mm(h.GetWidth()) / 2))
     hk = P["hole_keepout_mm"]
 
     def hit(s, half, net):
         return any(_seg_box_dist(s, r) < half for r in rects) or \
-            any((not hn or hn != net) and _seg_box_dist(s, hb) < half + hk for hn, hb in holes)
+            any((not hn or hn != net) and _seg_dist(s, hs) - hr < half + hk for hn, hs, hr in holes)
     n = sum(1 for net, _, s, w in B.segs if hit(s, w / 2, net))
     n += sum(1 for net, x, y, d, _ in B.vias if hit((x, y, x, y), d / 2, net))
     for z in B.b.Zones():                    # a pour reaching into a keep-out (filled area as saved)
@@ -672,11 +687,23 @@ def measure(board_path: str, cons: dict, routed: bool = True) -> dict:
 
 # ----------------------------------------------------------------------------- candidates
 def strip_tracks(pcb: str) -> int:
-    """Delete every unlocked track, arc and via, and the teardrops that went with them."""
+    """Delete every unlocked track and arc, the vias they end on, and the teardrops that went with them. A via
+    no track reaches (stitching, a shield fence, a thermal via under a pad) stays: the router would not put it
+    back."""
     b = pcbnew.LoadBoard(pcb)
+    ends = defaultdict(list)                 # track ends by 1 mm cell
+    for t in b.GetTracks():
+        if t.GetClass() != "PCB_VIA" and not t.IsLocked():
+            for q in (t.GetStart(), t.GetEnd()):
+                ends[(q.x // 1000000, q.y // 1000000)].append(q)
+
+    def reached(v):
+        c, r = v.GetPosition(), v.GetWidth(pcbnew.F_Cu) / 2
+        return any(math.hypot(q.x - c.x, q.y - c.y) <= r for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                   for q in ends[(c.x // 1000000 + dx, c.y // 1000000 + dy)])
     n = 0
     for t in list(b.GetTracks()):
-        if not t.IsLocked():
+        if not t.IsLocked() and (t.GetClass() != "PCB_VIA" or reached(t)):
             b.Delete(t)
             n += 1
     for z in list(b.Zones()):
@@ -686,17 +713,30 @@ def strip_tracks(pcb: str) -> int:
     return n
 
 
+def _reach(pcb: str) -> float:
+    """Half the widest track or via the project's net classes draw, mm (0.3 if the project doesn't say)."""
+    try:
+        classes = json.loads(Path(pcb).with_suffix(".kicad_pro").read_text(encoding="utf-8"))["net_settings"]["classes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.3
+    sizes = [c[k] for c in classes if isinstance(c, dict) for k in ("via_diameter", "track_width")
+             if isinstance(c.get(k), (int, float))] if isinstance(classes, list) else []
+    return max(sizes, default=0.6) / 2
+
+
 def router_regions(pcb: str, P: dict, avoid_text: bool) -> list:
-    """The constraints as router regions: keep-outs and mounting-hole clearance forbidden; with avoid_text,
+    """The constraints as router regions: keep-outs and mounting-hole clearance forbidden (grown by half the
+    widest track or via, as the router keeps only track centres out); with avoid_text,
     silkscreen text on an outer layer made 4x as expensive to cross on that layer."""
     B = Board(pcb)
-    out = [{"rect": [float(v) for v in r], "forbid": True, "name": f"keepout {i}"}
+    reach = _reach(pcb)      # the router keeps track centres out: grown so no track or via edge gets in
+    out = [{"rect": list(_grow([float(v) for v in r], reach)), "forbid": True, "name": f"keepout {i}"}
            for i, r in enumerate(P.get("keepouts") or [])]
     hk = float(P["hole_keepout_mm"])
     for f in B.fps:
         if is_hole(f) and hk > 0:
             for p in f.Pads():
-                r = {"rect": list(_grow(_bb(p), hk)), "forbid": True, "name": f"hole {f.GetReference()}"}
+                r = {"rect": list(_grow(_bb(p), hk + reach)), "forbid": True, "name": f"hole {f.GetReference()}"}
                 if p.GetNetname():
                     r["except"] = [p.GetNetname()]
                 out.append(r)
@@ -717,16 +757,42 @@ def place_worker(spec: dict) -> dict:
             "counts": measure(spec["pcb"], spec["cons"], routed=False)}
 
 
+def fab_netclasses(pcb: str, fab: dict) -> int:
+    """Raise the net classes' track width, clearance and via sizes in the project file beside `pcb` (a
+    candidate's copy) to the fab's minimums, so the router never draws what fab_minimums rejects. Returns the
+    number of values raised."""
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    try:
+        d = json.loads(pro.read_text(encoding="utf-8"))
+        classes = d["net_settings"]["classes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+    n = 0
+    for c in classes if isinstance(classes, list) else ():
+        for k, lo in (("track_width", fab["track"]), ("clearance", fab["gap"]), ("via_diameter", fab["via_pad"]),
+                      ("via_drill", fab["via_drill"])):
+            if isinstance(c, dict) and isinstance(c.get(k), (int, float)) and c[k] < lo - 1e-9:
+                c[k], n = lo, n + 1
+    if n:
+        pro.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return n
+
+
 def route_worker(spec: dict) -> dict:
     from .guided_route import route_board
     s = dict(spec["settings"])
     avoid = bool(s.pop("avoid_text", False))
     plan = {"global": {"time_budget_s": spec["budget_s"], **s}}
+    fab_netclasses(spec["pcb"], FABS[spec["cons"]["params"]["fab"]])
     regions = router_regions(spec["pcb"], spec["cons"]["params"], avoid)
     if regions:
         plan["regions"] = regions
+    teardrops = any(z.IsTeardropArea() for z in pcbnew.LoadBoard(spec["pcb"]).Zones())
     strip_tracks(spec["pcb"])
     r = route_board(spec["pcb"], ripup="none", plan=plan)
+    if teardrops:                 # the board had them: the candidate gets them on its own tracks
+        from .pcb_vias_arcs import generate_teardrops
+        generate_teardrops(spec["pcb"])
     if any(not z.GetIsRuleArea() for z in pcbnew.LoadBoard(spec["pcb"]).Zones()):
         from .routing import _fill
         _fill(spec["pcb"])     # the candidate is measured, and written, with its pours filled
@@ -754,9 +820,27 @@ def _placer_inputs(pcb: Path, P: dict) -> tuple[dict, dict]:
         refs = sorted(r for r in B.by_ref if E.matches(r, P["hot"]))
         if refs:
             pc["hot"], pc["hot_spacing_mm"] = refs, float(P["hot_gap_mm"])
-    together = [sorted(r for r in B.by_ref if E.matches(r, pats)) for _, pats in sorted(_groups(B, P).items())]
-    if any(len(g) > 1 for g in together):      # each group kept together, which keeps the groups apart
-        pc["together"] = [g for g in together if len(g) > 1]
+    groups = [g for g in (sorted(r for r in B.by_ref if E.matches(r, pats))
+                          for _, pats in sorted(_groups(B, P).items())) if g]
+    if any(len(g) > 1 for g in groups):        # each group kept together
+        pc["together"] = [g for g in groups if len(g) > 1]
+
+    def size(r):
+        x0, y0, x1, y1 = B.courtyard(r)
+        return math.hypot(x1 - x0, y1 - y0) / 2
+
+    # and every part kept group_gap_mm clear of each other group's biggest part (centre to centre, plus both
+    # half-diagonals): parts x groups pairs, not parts x parts
+    apart = {}
+    for i, g in enumerate(groups):
+        anchor = max(g, key=lambda r: (size(r), r))
+        for h in groups[:i] + groups[i + 1:]:
+            for r in h:
+                if r != anchor:
+                    apart[tuple(sorted((anchor, r)))] = round(float(P["group_gap_mm"]) + size(anchor) + size(r),
+                                                              3)
+    if apart:
+        pc["apart"] = [{"refs": list(k), "min_mm": d} for k, d in sorted(apart.items())]
     return pc, {"decap_max_mm": float(P["decap_max_mm"]), "crystal_max_mm": float(P["crystal_max_mm"])}
 
 
@@ -780,8 +864,8 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
     constraints: overrides on top of the project's (get_layout_constraints shows them):
       {"weights": {term: w}, "hard": [term], "soft": [term], "params": {...}}.
     budget_s (5..600): router budget per candidate. workers: candidates run at once (0 = CPUs / 2).
-    apply: write the best candidate to the board, after a checkpoint, if it passes every hard limit and
-      scores better than the board as it is.
+    apply: write the best candidate to the board, after a checkpoint, if it makes no hard limit worse than the
+      board has it now and scores better than the board as it is.
     Returns each candidate's score with every term on its own, the best one and where its files are."""
     check_not_open(board_path)
     pcb = Path(board_path)

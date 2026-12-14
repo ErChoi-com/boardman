@@ -40,8 +40,8 @@ T(SIDE, "labels", 0.3, False, "local net labels (each is a jump the reader has t
 T(SIDE, "group_spread", 0.02, False, "for each of params.groups, the width plus height of the box round its parts, mm")
 T(SIDE, "netlist_changed", 100, True, "connections the layout broke or made: nets of the sheet split in two, plus nets "
                                      "joined that should not be (against the sheet as it was, or against the nets / "
-                                     "power given to explore_schematic)")
-E.param(SIDE, "groups", {})
+                                     "power given to explore_schematic)", fixed=True)
+E.param(SIDE, "groups", {}, E.is_groups)
 
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
@@ -106,24 +106,49 @@ def measure(path: str, cons: dict) -> dict:
     return E.measure(SIDE, path, cons, ("sheet",))
 
 
-def connectivity(path: str) -> list:
-    """The project's nets as sets of 'REF.PIN', those with two pins or more (kicad-cli's netlist)."""
+def connectivity(path: str, singles: bool = False) -> list:
+    """The project's nets as sorted 'REF.PIN' lists (kicad-cli's netlist): those with two pins or more, or
+    with singles every net, an unconnected pin being a net of its own."""
     from .design_check import _netlist
     _, nets = _netlist(path)
-    return [sorted({f"{r}.{p}" for r, p, _ in nodes}) for nodes in nets.values() if len(nodes) > 1]
+    return [sorted({f"{r}.{p}" for r, p, _ in nodes}) for nodes in nets.values() if singles or len(nodes) > 1]
+
+
+def merged(*groupings) -> list:
+    """Pin groups joined wherever they share a pin (union-find)."""
+    root = {}
+
+    def top(a):
+        while root.setdefault(a, a) != a:
+            a = root[a]
+        return a
+    for groups in groupings:
+        for g in groups:
+            for p in g[1:]:
+                root[top(p)] = top(g[0])
+    out = {}
+    for p in root:
+        out.setdefault(top(p), []).append(p)
+    return sorted(sorted(g) for g in out.values() if len(g) > 1)
 
 
 def netlist_changed(path: str, expect: list) -> int:
-    """How many of the expected nets (lists of 'REF.PIN') the sheet splits, plus how many it joins to another."""
-    group = {pin: i for i, g in enumerate(connectivity(path)) for pin in g}
-    n = 0
-    owners = {}
-    for k, pins in enumerate(expect):
-        ids = {group.get(p, ("alone", p)) for p in pins}
-        n += len(ids) > 1
-        for i in ids:
-            owners.setdefault(i, set()).add(k)
-    return n + sum(len(ks) - 1 for i, ks in owners.items() if not isinstance(i, tuple))
+    """How far the sheet's connections are from the expected nets (lists of 'REF.PIN'): each expected net it
+    splits, plus, for each net on the sheet, each further expected net it joins and any pin it takes in that
+    no expected net has."""
+    want = {pin: k for k, g in enumerate(expect) for pin in g}
+    parts = {k: set() for k in range(len(expect))}
+    n, present = 0, set()
+    for i, g in enumerate(connectivity(path, singles=True)):
+        present.update(g)
+        ks = {want[p] for p in g if p in want}
+        for k in ks:
+            parts[k].add(i)
+        if ks:
+            n += len(ks) - 1 + any(p not in want for p in g)
+    for k, g in enumerate(expect):      # a pin gone from the sheet altogether is a piece of its own
+        n += len(parts[k]) + sum(p not in present for p in g) > 1
+    return n
 
 
 def worker(spec: dict) -> dict:
@@ -150,8 +175,9 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     best. Nothing is written unless apply=True.
     With nets (and power / no_connect / anchors / ground_symbol, as auto_layout_schematic takes them), the
     candidates are auto_layout_schematic runs with different spacings (the project style's, roomy, compact,
-    wide pin lanes, more text room, shorter / longer wires before labels). Without nets they are
-    tidy_schematic runs, which keep the connectivity as drawn.
+    wide pin lanes, more text room, shorter / longer wires before labels); a candidate must make those nets
+    and keep every net already drawn (auto_layout redraws all wires, so a drawn net left out of nets is lost
+    and the candidate rejected). Without nets they are tidy_schematic runs, which keep the connectivity.
     candidates (1..7 with nets, 1..2 without; default all of them): how many layouts to try.
     constraints: overrides on top of the project's ({"weights", "hard", "soft", "params"};
     get_layout_constraints(path, side='schematic') shows them).
@@ -178,10 +204,9 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     cons = E.load(str(sch), SIDE, constraints)
     t0 = time.time()
     work = Path(out_dir).resolve() if out_dir else Path(tempfile.mkdtemp(prefix="tw-explore-sch-"))
+    expect = connectivity(str(sch))     # auto_layout redraws every wire: what is drawn now must come back too
     if kind == "auto_layout":
-        expect = [sorted(set(p)) for p in list(nets.values()) + list((power or {}).values()) if len(set(p)) > 1]
-    else:
-        expect = connectivity(str(sch))
+        expect = merged(expect, [sorted(set(p)) for p in list(nets.values()) + list((power or {}).values())])
     base = {**measure(str(sch), cons), "netlist_changed": netlist_changed(str(sch), expect)}
     cur = E.score(base, cons)
     vs = E.variants(SIDE, kind)[:candidates]
