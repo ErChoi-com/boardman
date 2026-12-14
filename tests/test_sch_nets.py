@@ -1,0 +1,204 @@
+"""name_net gives a wired net a name without changing what connects to what, and reconnect_pin
+moves exactly one pin onto another net: every other pin keeps the company it had.
+
+Both edit a drawn schematic, where a wrong cut silently joins or splits nets. So each result is
+judged by kicad-cli's own netlist (which pins share a net), never by what the tools report, and
+ERC must not gain an error. The sheet has the shapes that broke earlier versions: a wire with a
+junction tee in its middle, PWR_FLAGs on every rail, an unnamed net, a pin given by name.
+"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+from pathlib import Path
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import schematic as SC
+from kicad_mcp import sch_nets as N
+from kicad_mcp.project import create_project
+from kicad_mcp.sync import _read_netlist
+
+G = 2.54
+_RFP = "Resistor_SMD:R_0603_1608Metric"
+_BUILT: list[Path] = []
+ALLOWED = (ValueError, KeyError, TypeError, FileNotFoundError)
+
+
+def _template() -> Path:
+    """+3V3 - R1 - MID, where MID is one wire from R1.2's bend across to R3 with a junction tee down
+    to R2 in its middle; R2, R3 to GND. +3V3 - R4 - (unnamed) - LED D1 - GND. PWR_FLAGs on +3V3,
+    GND and the unnamed net. Built once, copied for each case."""
+    if _BUILT:
+        return _BUILT[0]
+    d = Path(tempfile.mkdtemp(prefix="sch_nets_tpl_"))
+    p = create_project(str(d), "t")
+    sch = p["schematic"]
+    for ref, x, y in (("R1", 24, 24), ("R2", 32, 32), ("R3", 40, 32), ("R4", 56, 24)):
+        SC.add_symbol(sch, "Device:R", x * G, y * G, ref=ref, value="10k", footprint=_RFP)
+    SC.add_symbol(sch, "Device:LED", 56 * G, 36 * G, ref="D1", value="red",
+                  footprint="LED_SMD:LED_0603_1608Metric", rotation_deg=90)
+    SC.add_wire(sch, [[24 * G, 25.5 * G], [24 * G, 28 * G], [40 * G, 28 * G]])  # one wire past the tee
+    SC.add_wire(sch, [[32 * G, 28 * G], [32 * G, 30.5 * G]])
+    SC.add_wire(sch, [[40 * G, 28 * G], [40 * G, 30.5 * G]])
+    SC.add_junction(sch, 32 * G, 28 * G)
+    SC.connect_pins(sch, "R4.2", "D1.2")
+    for pin, rail in (("R1.1", "+3V3"), ("R4.1", "+3V3"), ("R2.2", "GND"), ("R3.2", "GND"), ("D1.1", "GND")):
+        SC.connect_power(sch, pin, rail)
+    for pin in ("R1.1", "R2.2", "R4.2"):
+        SC.add_power_flag(sch, pin)
+    _BUILT.append(d)
+    return d
+
+
+def _copy(work: Path) -> str:
+    d = work / f"c{len(list(work.iterdir()))}"
+    shutil.copytree(_template(), d)
+    return str(d / "t.kicad_sch")
+
+
+def _groups(sch: str) -> dict:
+    """{(ref, pin): frozenset of every pin on its net}, from kicad-cli."""
+    out = {}
+    for n in _read_netlist(sch)[1]:
+        g = frozenset(n["nodes"])
+        for q in g:
+            out[q] = g
+    return out
+
+
+def _erc_errors(sch: str) -> list:
+    """ERC errors as (type, first item's description)."""
+    import json
+    from kicad_mcp.cli_tools import run_erc
+    rep = json.loads(Path(run_erc(sch)["report"]).read_text(encoding="utf-8"))
+    return [(v["type"], v["items"][0]["description"]) for s in rep.get("sheets", []) for v in s.get("violations", [])
+            if v.get("severity") == "error"]
+
+
+def test_template_is_what_the_cases_assume(work):
+    """The sheet really has MID across a tee and an unnamed LED net, ERC clean (else every case
+    below tests something else)."""
+    sch = _copy(work)
+    g = _groups(sch)
+    assert g[("R1", "2")] == {("R1", "2"), ("R2", "1"), ("R3", "1")}, g[("R1", "2")]
+    assert g[("R4", "2")] == {("R4", "2"), ("D1", "2")}
+    names = {n["name"] for n in _read_netlist(sch)[1]}
+    assert "Net-(D1-A)" in names and any(n.startswith("Net-(R1") or n.startswith("Net-(R2") for n in names), names
+    assert _erc_errors(sch) == []
+
+
+def test_name_net_names_without_rewiring(work):
+    """name_net turns a pin-named net into '/<name>' and nothing joins or splits. Fails if the label
+    lands on another net's wire or on a point that joins two nets (a merge), or misses the net."""
+    def f(case):
+        sch = _copy(work)
+        before = _groups(sch)
+        out = N.name_net(sch, case["pin"], case["name"])
+        nets = {n["name"]: frozenset(n["nodes"]) for n in _read_netlist(sch)[1]}
+        return before, out, nets, _groups(sch), _erc_errors(sch)
+
+    def holds(case, r):
+        before, out, nets, after, errs = r
+        assert out["added"], out
+        assert before == after, "connectivity changed"
+        node = tuple(out["pin"].split("."))
+        assert nets.get("/" + case["name"]) == before[node], f"/{case['name']} is not {node}'s net: {sorted(nets)}"
+        assert errs == [], errs
+
+    cases = [{"pin": "R2.1", "name": "MID"}, {"pin": "D1.A", "name": "LED_A"}, {"pin": "R4.2", "name": "X1"}]
+    P.postcondition(f, lambda rng: cases[rng.randrange(len(cases))], holds, seeds=range(3))
+
+
+def test_name_net_refuses_what_would_join_or_double(work):
+    """Refused, file untouched: a power net (GND, also a net with only a PWR_FLAG is not one), a net
+    that already has a label, a name another net has (also in other case), a slash, junk. Fails if
+    one of these writes a label (two names on a net, or two nets joined)."""
+    sch = _copy(work)
+    N.name_net(sch, "R1.2", "MID")
+    text = Path(sch).read_text(encoding="utf-8")
+    bad = [("R2.2", "G2"), ("R1.1", "P3"), ("R3.1", "OTHER"), ("D1.A", "MID"), ("D1.A", "mid"),
+           ("D1.A", "A/B"), ("D1.A", "two words"), ("D1.A", ""), ("R9.1", "X"), ("D1.Q", "X"), (5, "X")]
+    for pin, name in bad:
+        try:
+            N.name_net(sch, pin, name)
+        except ALLOWED:
+            pass
+        else:
+            raise AssertionError(f"name_net({pin}, {name!r}) was not refused")
+        assert Path(sch).read_text(encoding="utf-8") == text, f"name_net({pin}, {name!r}) wrote the file"
+
+
+def _move_cases():
+    return [("R1.2", "NEW"),            # the pin at the tee wire's end: R2, R3 stay joined
+            ("R2.1", "+3V3"),           # onto a rail, in a sheet with PWR_FLAGs on every rail
+            ("R3.1", "Net-(D1-A)"),     # onto a net KiCad named after a pin
+            ("D1.K", "+3V3"),           # a pin given by name
+            ("R4.2", "GND"),            # off a net with a PWR_FLAG
+            ("R2.2", "MID")]            # onto a net by its bare label name (named first)
+
+
+def test_reconnect_pin_moves_one_pin_only(work):
+    """After reconnect_pin, kicad-cli shows the pin on the target net (with every pin that was on
+    it) and every other pin with exactly the pins it had. Fails on a cut that splits the old net,
+    a label that joins two nets, or a move to the wrong net. ERC gains no error."""
+    def f(case):
+        pin, net = case
+        sch = _copy(work)
+        if net == "MID":
+            N.name_net(sch, "R1.2", "MID")
+        before = _groups(sch)
+        node = tuple(N._pin_number(SC.Sch(sch), pin).split("."))
+        names = {n["name"]: frozenset(n["nodes"]) for n in _read_netlist(sch)[1]}
+        tgt = next((g for n, g in names.items() if n == net or n.lstrip("/") == net), frozenset())
+        out = N.reconnect_pin(sch, pin, net)
+        return node, before, tgt, out, _groups(sch), _erc_errors(sch)
+
+    def holds(case, r):
+        node, before, tgt, out, after, errs = r
+        assert out["changed"], out
+        assert after[node] == tgt | {node}, f"{node} is with {sorted(after[node])}, wanted {sorted(tgt | {node})}"
+        for q, g in before.items():
+            if q != node:
+                assert after[q] - {node} == g - {node}, f"{q} was with {sorted(g)}, now {sorted(after[q])}"
+        # the one error a move may bring: a pin it leaves alone on the old net is now unconnected
+        alone = before[node] - {node}
+        ok = {f"Symbol {r} Pin {n} " for r, n in alone} if len(alone) == 1 else set()
+        assert all(t == "pin_not_connected" and any(d.startswith(o) for o in ok) for t, d in errs), errs
+
+    cases = _move_cases()
+    P.postcondition(f, lambda rng: cases[rng.randrange(len(cases))], holds, seeds=range(6), min_cases=6)
+
+
+def test_reconnect_pin_restores_the_file_when_the_result_is_wrong(work):
+    """When attaching the pin goes wrong (simulated: the pin is put on GND instead of a label), the
+    netlist check catches it, says so, and leaves the file byte for byte as it was. Fails if the
+    check is missing or the file is left half edited."""
+    sch = _copy(work)
+    text = Path(sch).read_text(encoding="utf-8")
+    real = SC.label_pin
+    SC.label_pin = lambda path, pin, net, kind="local", stub_mm=2.54: SC.connect_power(path, pin, "GND")
+    try:
+        N.reconnect_pin(sch, "R1.2", "NEW")
+    except RuntimeError as e:
+        assert "changed other nets" in str(e), e
+    else:
+        raise AssertionError("a wrong result was not caught")
+    finally:
+        SC.label_pin = real
+    assert Path(sch).read_text(encoding="utf-8") == text, "file not restored"
+
+
+def test_reconnect_pin_hostile_arguments(work):
+    """Bad pins, bad net names, wrong types: refused with a plain error, never a crash, and the file
+    unchanged. Fails on an unhandled exception or a half-made edit."""
+    sch = _copy(work)
+    text = Path(sch).read_text(encoding="utf-8")
+    bad = [("R9.1", "X"), ("R1.7", "X"), ("R1", "X"), ("R1.2", "two words"), ("R1.2", "a/b"), ("R1.2", ""),
+           (None, "X"), ("R1.2", 3), ("R1.2", "(x)"), ("R1.2", "/a/b")]
+    P.never_crashes(lambda c: N.reconnect_pin(sch, *c), lambda rng: bad[rng.randrange(len(bad))],
+                    allowed=ALLOWED, seeds=range(len(bad) * 2))
+    assert Path(sch).read_text(encoding="utf-8") == text
+    assert N.reconnect_pin(sch, "R1.1", "+3V3")["changed"] is False  # already there: a no-op, not an edit
+    assert Path(sch).read_text(encoding="utf-8") == text

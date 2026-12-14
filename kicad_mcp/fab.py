@@ -199,16 +199,12 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
 
     if assembly:
         rules = _rules(pcb.parent)
-        groups: dict[tuple, list] = {}
-        rows, no_part, corrected = [], [], []
+        groups = bom_lines(b)
+        no_part = sorted((r for (_, _, part), refs in groups.items() if not part for r in refs), key=_natkey)
+        rows, corrected = [], []
         for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
             if not _assembled(fp):
                 continue
-            part = _field(fp, _PART_FIELDS)
-            if not part:
-                no_part.append(fp.GetReference())
-            key = (fp.GetValue(), fp.GetFPID().GetLibItemName().wx_str(), part)
-            groups.setdefault(key, []).append(fp.GetReference())
             row = _placement(fp, rules, prof)
             rows.append(row)
             if row["source"]:
@@ -217,8 +213,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
         with bom.open("w", newline="", encoding="utf-8") as f:
             wr = csv.writer(f)
             wr.writerow(prof["bom"])
-            for (val, fpname, part), refs in sorted(groups.items(), key=lambda kv: _natkey(kv[1][0])):
-                wr.writerow([val, ",".join(sorted(refs, key=_natkey)), fpname, part])
+            for (val, fpname, part), refs in groups.items():
+                wr.writerow([val, ",".join(refs), fpname, part])
         cpl = out / f"{pcb.stem}-CPL-{fab.upper()}.csv"
         with cpl.open("w", newline="", encoding="utf-8") as f:
             wr = csv.writer(f)
@@ -237,6 +233,19 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
         res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
     return res
+
+
+def bom_lines(b) -> dict[tuple, list[str]]:
+    """The assembled parts of a loaded board grouped into BOM lines: {(value, footprint, part number):
+    [refs]}, refs in natural order, lines ordered by their first ref."""
+    groups: dict[tuple, list] = {}
+    for fp in b.GetFootprints():
+        if _assembled(fp):
+            key = (fp.GetValue(), fp.GetFPID().GetLibItemName().wx_str(), _field(fp, _PART_FIELDS))
+            groups.setdefault(key, []).append(fp.GetReference())
+    for refs in groups.values():
+        refs.sort(key=_natkey)
+    return dict(sorted(groups.items(), key=lambda kv: _natkey(kv[1][0])))
 
 
 def _natkey(ref: str):

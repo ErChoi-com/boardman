@@ -11,8 +11,8 @@ from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_se
 def _name_ok(name: str) -> str:
     from .sch_router import _NAME_OK
     _text(name, "net name", 200)
-    if not _NAME_OK.fullmatch(name):
-        raise ValueError(f"Bad net name {name!r}: no spaces, quotes, braces, parentheses or backslashes")
+    if not _NAME_OK.fullmatch(name) or "/" in name:
+        raise ValueError(f"Bad net name {name!r}: no spaces, slashes, quotes, braces, parentheses or backslashes")
     return name
 
 
@@ -52,7 +52,6 @@ def name_net(schematic_path: str, pin: str, name: str) -> dict:
     Net-(D1-A)): puts a local label on one of its wires, so the net becomes '/<name>'. Nothing else
     moves. A net that already has a label keeps it (rename_net changes that one), and a name another
     net on this sheet already uses is refused (that would join the two nets)."""
-    _text(pin, "pin", 100)
     return name_nets(schematic_path, {pin: name})[0]
 
 
@@ -64,10 +63,10 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         _name_ok(n_)
     sch = _sch(schematic_path)
     c = _Conn(sch, by_name=False)
-    taken = {t: c.find(nd) for _, t, _, nd in c.labels}
+    taken = {t.casefold(): c.find(nd) for _, t, _, nd in c.labels}  # KiCad flags names that differ by case
     power, rails = set(), {}  # power-symbol values, and the rail each power symbol's net is
     for _, _, t in sch.placed():
-        if _is_power(sch, t):
+        if _is_power(sch, t) and SC._prop(t, "Value") != "PWR_FLAG":  # a flag marks a rail, it names none
             v = SC._prop(t, "Value")
             power.add(v)
             for q in SC._pin_positions(sch, t):
@@ -85,14 +84,15 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         if has:
             raise ValueError(f"The net of {pin} is already named {has[0]!r}"
                              + ("" if root in rails else "; rename_net changes that name"))
-        if name in power or (name in taken and taken[name] != root and not join):
+        if name.casefold() in {v.casefold() for v in power} or (
+                name.casefold() in taken and taken[name.casefold()] != root and not join):
             raise ValueError(f"{name!r} already names another net on this sheet; naming this one so would join them")
         spot = _label_spot(c, root)
         if spot is None:
             raise ValueError(f"No free point on the net of {pin} to put a label on")
         (x, y), ang = spot
         sch.insert(SC._label_block("local", name, x, y, ang))
-        taken[name] = root
+        taken[name.casefold()] = root
         out.append({"pin": pin, "net": name, "added": True, "at": [x, y]})
     sch.save()
     return out
@@ -103,7 +103,9 @@ def _pin_number(sch: SC.Sch, pin: str) -> str:
     try:
         return SC._pin_xy(sch, pin)["pin"]
     except KeyError:
-        ref, name = pin.rsplit(".", 1) if "." in pin else (pin, "")
+        if "." not in pin:
+            raise KeyError(f"No pin {pin!r}: give REF.number or REF.name (R1.2, U3.SDO)") from None
+        ref, name = pin.rsplit(".", 1)
         hits = [p["pin"] for _, _, t in sch.find_units(ref) for p in SC._pin_positions(sch, t) if p["name"] == name]
         if len(hits) != 1:
             raise KeyError(f"No pin {pin!r}" + (f" (the name fits {hits})" if hits else "")) from None
@@ -121,12 +123,23 @@ def _base(name: str) -> str:
 
 def _cut_at(sch: SC.Sch, pts: set) -> tuple[int, set]:
     """Remove every wire with an end on one of the points, and the local labels, junctions,
-    no-connects and power symbols there. Returns (items removed, the far ends of the cut wires)."""
+    no-connects and power symbols there. A straight wire that something joins along its middle (a
+    junction tee or a label) is cut back only to the joint nearest the point, so the rest of the net
+    keeps its wire. Returns (items removed, the far ends of the cut wires)."""
+    blocks = _blocks(sch.text, ("wire", "label", "no_connect", "junction"))
+    joints = [_at(t) for _, _, h, t in blocks if h != "wire" and h != "no_connect"]
     cut, far = [], set()
-    for s, e, h, t in _blocks(sch.text, ("wire", "label", "no_connect", "junction")):
+    for s, e, h, t in blocks:
         if h == "wire":
             ends = [_key(*q) for q in _wire_pts(t)]
             if ends[0] in pts or ends[-1] in pts:
+                here, there = (ends[0], ends[-1]) if ends[0] in pts else (ends[-1], ends[0])
+                mid = [j for j in joints if len(ends) == 2 and j not in (here, there)
+                       and _on_segment(j[0], j[1], here, there, 1e-3)]
+                if mid:
+                    j = min(mid, key=lambda q: abs(q[0] - here[0]) + abs(q[1] - here[1]))
+                    cut.append((s, e, SC._wire([j, there])))
+                    continue
                 cut.append((s, e))
                 far |= set(ends) - pts
         elif _at(t) in pts:
@@ -135,8 +148,8 @@ def _cut_at(sch: SC.Sch, pts: set) -> tuple[int, set]:
         if _is_power(sch, t) and any(_key(q["x_mm"], q["y_mm"]) in pts for q in SC._pin_positions(sch, t)):
             cut.append((s, e))
     text = sch.text
-    for s, e in sorted(cut, reverse=True):
-        text = _cut_line(text, s, e)
+    for s, e, *keep in sorted(cut, reverse=True):
+        text = text[:s] + keep[0] + text[e:] if keep else _cut_line(text, s, e)
     sch.text = text
     return len(cut), far
 
@@ -180,8 +193,13 @@ def _at(t):
     return _key(at[1], at[2])
 
 
+def _named(net: str) -> bool:
+    """A name someone gave (a label or power symbol), not one KiCad made up from a pin."""
+    return not net.startswith(("Net-(", "unconnected-"))
+
+
 def _power_names(sch: SC.Sch) -> set:
-    return {SC._prop(t, "Value") for _, _, t in sch.placed() if _is_power(sch, t)}
+    return {SC._prop(t, "Value") for _, _, t in sch.placed() if _is_power(sch, t)} - {"PWR_FLAG"}
 
 
 @mcp.tool()
@@ -202,9 +220,11 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
     before = _nets(path)
     old = next(n for n, ns in before.items() if node in ns)
     target = next((n for n in before if n == net), None) or next((n for n in before if _base(n) == _base(net)), None)
-    tname = _base(target or net)
+    tname = _base(target) if target else net.lstrip("/")
     if target == old or (target is None and _base(old) == tname):
         return {"pin": pin, "from": old, "to": old, "changed": False}
+    if target is not None and not _named(tname):  # Net-(D1-K): it gets a name of its own first
+        tname = "N_{}_{}".format(*sorted(before[target])[0])
     _name_ok(tname)
     power = tname in _power_names(sch) or any(tname in _power_names(SC.Sch(str(f)))
                                                for f in sch.path.parent.glob("*.kicad_sch"))
@@ -218,7 +238,8 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
         pieces = [ns for ns in mid.values() if ns & rest]
         if len(pieces) > 1:
             oname = _base(old)
-            oname = oname if not oname.startswith(("Net-(", "unconnected-")) else f"N_{node[0]}_{node[1]}"
+            if not _named(oname):  # named after a pin that stays on it
+                oname = "N_{}_{}".format(*sorted(rest)[0])
             retied = [".".join(sorted(ns & rest)[0]) for ns in pieces]
             if oname in _power_names(SC.Sch(path)):
                 for q in retied:

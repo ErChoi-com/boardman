@@ -63,7 +63,7 @@ GROUP_OF_MODULE = {
     "guided_route": "pcb", "board_repair": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
-    "fab": "fab", "exports": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
+    "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
     "signals": "check", "stress": "check", "firmware": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
@@ -72,7 +72,7 @@ LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_du
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
     "board_info", "set_board_outline", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
-    "tidy_silkscreen", "autoroute", "route_board", "repair_routing", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
+    "tidy_silkscreen", "autoroute", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
     "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
 }

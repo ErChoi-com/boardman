@@ -303,8 +303,8 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
         count[sheet] += 1
         x, y = 30 + (k % 8) * 30, 30 + (k // 8) * 30
         SC.add_symbol(str(files[sheet]), lib, x, y, value=value, ref=ref, footprint=fp)
-        for k, v in d["fields"].get(ref, {}).items():
-            SC.set_symbol_field(str(files[sheet]), ref, k, v)
+        for fk, fv in d["fields"].get(ref, {}).items():
+            SC.set_symbol_field(str(files[sheet]), ref, fk, fv)
         for u in res["units"][ref][1:]:
             SC.add_symbol(str(files[sheet]), lib, x + 12 * u, y, ref=ref, unit=u)
     sheet_of = {ref: v[3] for ref, v in res["parts"].items()}

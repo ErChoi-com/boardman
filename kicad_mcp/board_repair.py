@@ -10,29 +10,36 @@ _COPPER = {"shorting_items", "clearance", "tracks_crossing", "solder_mask_bridge
 
 
 def _trim_stubs(board_path: str) -> int:
-    """Shorten each track whose free end hangs past the last point where its net joins it (a stub
-    left by a tee onto its middle) back to that point. Returns how many were shortened."""
+    """Shorten each track DRC calls dangling whose free end hangs past the last point where its net
+    joins it (a stub left by a tee onto its middle) back to that point. Kept only when no connection
+    opens. Returns how many were shortened."""
     import pcbnew
     from .guided_route import _drc_json
-    ends = [(v["items"][0]["pos"]["x"], v["items"][0]["pos"]["y"]) for v in _drc_json(board_path).get("violations", [])
-            if v.get("type") == "track_dangling" and v.get("items") and "pos" in v["items"][0]]
-    if not ends:
+    uu = {i["uuid"] for v in _drc_json(board_path).get("violations", []) if v.get("type") == "track_dangling"
+          for i in v.get("items", []) if i.get("uuid")}
+    if not uu:
         return 0
     b = load(board_path)
     b.BuildConnectivity()
     before = b.GetConnectivity().GetUnconnectedCount(False)
-    nm = lambda p: (p.x / 1e6, p.y / 1e6)
+    tracks = list(b.GetTracks())
+    pads = [p for fp in b.GetFootprints() for p in fp.Pads()]
     n = 0
-    for t in [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T]:
+    for t in [t for t in tracks if t.Type() == pcbnew.PCB_TRACE_T and t.m_Uuid.AsString() in uu]:
+        net, layer = t.GetNetCode(), t.GetLayer()
+        mine = [u for u in tracks if u is not t and u.GetNetCode() == net and u.IsOnLayer(layer)]
+
+        def joined(q) -> bool:  # another track end, a via or a pad of the net is at q
+            return any((u.GetPosition() - q).EuclideanNorm() <= 1000 if u.Type() == pcbnew.PCB_VIA_T else
+                       pcbnew.SEG(u.GetStart(), u.GetEnd()).Distance(q) <= 1000 for u in mine) or \
+                any(p.GetNetCode() == net and p.IsOnLayer(layer) and p.HitTest(q) for p in pads)
         for free, other, setter in ((t.GetStart(), t.GetEnd(), t.SetStart), (t.GetEnd(), t.GetStart(), t.SetEnd)):
-            if not any(abs(nm(free)[0] - x) < 1e-3 and abs(nm(free)[1] - y) < 1e-3 for x, y in ends):
+            if joined(free) or not joined(other):
                 continue
             seg = pcbnew.SEG(free, other)
-            # points on this track where something else of its net connects, nearest the free end first
-            hits = [q for u in b.GetTracks() if u is not t and u.GetNetCode() == t.GetNetCode()
-                    and u.IsOnLayer(t.GetLayer())
+            hits = [q for u in mine
                     for q in ((u.GetPosition(),) if u.Type() == pcbnew.PCB_VIA_T else (u.GetStart(), u.GetEnd()))
-                    if seg.Distance(q) <= 1000 and q != free]
+                    if seg.Distance(q) <= 1000 and (q - other).EuclideanNorm() > 1000]
             if hits:
                 setter(min(hits, key=lambda q: (q - free).EuclideanNorm()))
                 n += 1
