@@ -19,8 +19,34 @@ MIN_CLASS_SIMILARITY = 0.1    # a library class whose examples share this much w
 
 # ----------------------------------------------------------------------------- .repl
 def _num(s: str) -> int:
-    """repl numbers: 0x40, 040 (decimal; Renode reads a leading zero as decimal), 64."""
+    """repl numbers: 0x40, 040 (decimal; Renode reads a leading zero as decimal), 64, 0x4000_1400."""
+    s = s.replace("_", "")
     return int(s, 16) if s.lower().startswith("0x") else int(s, 10)
+
+
+NUM = r"0x[0-9A-Fa-f][0-9A-Fa-f_]*|\d[\d_]*"     # a repl number, '_' digit separators allowed
+
+
+def _bus_addresses(at: str) -> list[tuple[int, int | None]]:
+    """Every (address, size) at which a registration puts the block on sysbus:
+    'sysbus 0x40000000', 'sysbus <0x40000000, +0x400>', '{ sysbus 0x4..; sysbus 0x5.. }',
+    'sysbus new Bus.BusPointRegistration { address: 0x4..; cpu: cpu0 }'."""
+    out = []
+    for m in re.finditer(rf"sysbus\s+(?:<\s*({NUM})\s*,\s*\+?\s*({NUM})\s*>|({NUM})(?![\w.])|new\s+[\w.]+\s*\{{([^}}]*)\}})", at):
+        if m.group(1):
+            out.append((_num(m.group(1)), _num(m.group(2))))
+        elif m.group(3):
+            out.append((_num(m.group(3)), None))
+        else:
+            a = re.search(rf"address\s*:\s*({NUM})", m.group(4))
+            if a:
+                out.append((_num(a.group(1)), None))
+    return out
+
+
+def resolve_using(target: str, including: Path, renode_root: Path) -> Path:
+    """Where a 'using' line points: './x' and '../x' from the including file, else from the Renode folder."""
+    return (including.parent / target) if target.startswith(".") else (renode_root / target)
 
 
 def _expand(spec: str) -> list[int]:
@@ -44,7 +70,16 @@ def read_repl(path: Path, seen=None) -> dict:
     while root.name != "platforms" and root.parent != root:
         root = root.parent
     out: dict = {}
-    cur = string = None                                 # string: (block, property) of an open multi-line string
+    cur = string = brace = None                         # string: (block, property) of an open multi-line string
+
+    def _register(e, at):
+        where = _bus_addresses(at)
+        if where:
+            e["addr"], e["size"] = where[0]
+            if len(where) > 1:
+                e["addrs"] = [a for a, _ in where]
+        elif at.strip() != "sysbus":
+            e["at"] = at.strip()
     for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if string:                                      # a multi-line value (a Python script) is kept verbatim
             string[0]["props"][string[1]] += "\n" + raw
@@ -54,9 +89,15 @@ def read_repl(path: Path, seen=None) -> dict:
         line = raw.split("//")[0].rstrip()
         if not line.strip():
             continue
+        if brace is not None:                            # inside a multi-line '@ { ... }' registration
+            brace[1] += " " + line.strip()
+            if brace[1].count("{") <= brace[1].count("}"):
+                _register(brace[0], brace[1])
+                brace = None
+            continue
         m = re.match(r'^using\s+"([^"]+)"', line)
         if m:
-            inc = root.parent / m.group(1)
+            inc = resolve_using(m.group(1), path, root.parent)
             for k, v in read_repl(inc, seen).items():
                 out[k] = v
             continue
@@ -70,14 +111,10 @@ def read_repl(path: Path, seen=None) -> dict:
             if typ:
                 e["type"] = typ
             if at:
-                a = re.match(r"sysbus\s+<\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*\+?\s*(0x[0-9A-Fa-f]+|\d+)\s*>", at)
-                b = re.match(r"sysbus\s+(0x[0-9A-Fa-f]+|\d+)\b", at)
-                if a:
-                    e["addr"], e["size"] = _num(a.group(1)), _num(a.group(2))
-                elif b:
-                    e["addr"] = _num(b.group(1))
-                elif at.strip() != "sysbus":
-                    e["at"] = at.strip()
+                if at.count("{") > at.count("}"):
+                    brace = [e, at]
+                else:
+                    _register(e, at)
             cur = e
             continue
         if cur is None:
@@ -89,7 +126,7 @@ def read_repl(path: Path, seen=None) -> dict:
             conn = m.group(1) or ""                     # "" = the block's default (single) interrupt
             nv = []
             for t in m.group(2).split("|"):
-                mm = re.match(r"(\w+)@(?:(0x[0-9A-Fa-f]+|\d+)|\[([\dA-Fa-fx\-, ]+)\])$", t.strip())
+                mm = re.match(r"(\w+)@(?:(0x[0-9A-Fa-f_]+|\d[\d_]*)|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
                 if not mm:
                     continue
                 idx = [_num(mm.group(2))] if mm.group(2) else _expand(mm.group(3))
@@ -699,3 +736,91 @@ def repl_text(model: dict, core: bool = True) -> str:
             out.append(f"    -> {line}" if conn == "" else f"    {conn} -> {line}")
         out.append("")
     return "\n".join(out)
+
+
+# ----------------------------------------------------------------------------- consistency
+LITERALS = {"true", "false", "empty", "null", "sysbus"}   # bare words a repl value may be that name no block
+
+
+def _blocks(text: str) -> list[list[str]]:
+    """Top-level repl entries, each the header line and its indented lines (comments and 'using' lines alone)."""
+    out, string = [], False
+    for line in text.splitlines():
+        if not string and line and not line[0].isspace():
+            out.append([line])
+        elif out:
+            out[-1].append(line)
+        else:
+            out.append([line])
+        string ^= line.count(MULTILINE) % 2 == 1
+    return out
+
+
+def prune_dangling(text: str, outside: set = frozenset()) -> tuple[str, list[str]]:
+    """Drop what refers to a block the file does not declare (Renode rejects the whole file for one):
+    an interrupt target or a property naming a missing block loses that line (or that target of a
+    '|' list); a block registered on a missing parent goes.  outside: names declared elsewhere (a
+    'using' parent).  Returns the text and a note per removal; repeats until nothing dangles."""
+    notes = []
+    while True:
+        blocks = _blocks(text)
+        declared = set(outside)
+        for b in blocks:
+            m = re.match(r"^(\w+)\s*:", b[0])
+            if m:
+                declared.add(m.group(1))
+        known = declared | LITERALS
+        out, changed = [], False
+        for b in blocks:
+            head = re.match(r"^(\w+)\s*:\s*(?:[\w.]+)?\s*@\s*(\w+)\b", b[0])
+            if head and head.group(2) not in known:
+                notes.append(f"{head.group(1)}: parent {head.group(2)} missing, block dropped")
+                changed = True
+                continue
+            keep, string = [b[0]], b[0].count(MULTILINE) % 2 == 1
+            for line in b[1:]:
+                if string:
+                    keep.append(line)
+                    string ^= line.count(MULTILINE) % 2 == 1
+                    continue
+                s = line.split("//")[0].strip()
+                arrow = re.match(r"^(\[[^\]]*\]|\w*)\s*->\s*(.*)$", s)
+                prop = re.match(r"^(\w+)\s*:\s*([A-Za-z_]\w*)\s*$", s)
+                if arrow:
+                    targets = [t.strip() for t in arrow.group(2).split("|")]
+                    good = [t for t in targets if t.split("@")[0].strip() in known]
+                    if len(good) != len(targets):
+                        notes.append(f"{b[0].split(':')[0]}: {arrow.group(1) or 'IRQ'} -> "
+                                     f"{', '.join(t for t in targets if t not in good)} missing")
+                        changed = True
+                        if not good:
+                            continue
+                        indent = line[: len(line) - len(line.lstrip())]
+                        line = f"{indent}{arrow.group(1) + ' ' if arrow.group(1) else ''}-> {' | '.join(good)}"
+                elif prop and prop.group(2) not in known:
+                    notes.append(f"{b[0].split(':')[0]}: {prop.group(1)} -> {prop.group(2)} missing")
+                    changed = True
+                    continue
+                string ^= line.count(MULTILINE) % 2 == 1
+                keep.append(line)
+            out.append(keep)
+        text = "\n".join(l for b in out for l in b)
+        if not changed:
+            return text + ("\n" if text and not text.endswith("\n") else ""), notes
+
+
+def rename(model: dict, mapping: dict) -> None:
+    """Rename generated blocks in place (old -> new), and every property and link that names them."""
+    gen = model["peripherals"]
+    mapping = {o: n for o, n in mapping.items() if o in gen}
+    targets = set(mapping.values())
+    for n in gen:                               # an unrenamed block already called a new name steps aside
+        if n in targets and n not in mapping:
+            k = 1
+            while f"{n}_{k}" in gen or f"{n}_{k}" in targets:
+                k += 1
+            mapping[n] = f"{n}_{k}"
+    model["peripherals"] = gen = {mapping.get(n, n): g for n, g in gen.items()}
+    for g in gen.values():
+        g["props"] = {k: mapping.get(v, v) if isinstance(v, str) else v for k, v in g["props"].items()}
+        g["links"] = [(c, mapping.get(t, t), ix) for c, t, ix in g.get("links", [])]

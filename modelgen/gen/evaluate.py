@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
+from common import local_path
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
 
 REN, SVD = Path(sys.argv[1]), Path(sys.argv[2])
@@ -28,7 +29,7 @@ def pairs():
             if line.strip() and not line.startswith("#"):
                 r, s = line.split("\t")
                 if all(x.name != r for x, _ in out):     # the SVD Renode's authors applied wins
-                    out.append((CPUS / r, Path(s)))
+                    out.append((CPUS / r, local_path(s)))
     return out
 
 

@@ -70,8 +70,19 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
     dependents = declared_by_dependents(chip_repl.stem, root)
     model, missing = G.generate(svd, known, catalogue, reserved=G.outside_svd(ship, G.read_svd(svd)))
     bases |= {g["addr"] for g in model["peripherals"].values()}     # a block placed at its register window
-    replaced = {n for n, e in ship.items() if e.get("addr") in bases and e["addr"] < CORE_PRIVATE}
+    at = lambda e: e.get("addrs") or ([e["addr"]] if e.get("addr") is not None else [])
+    replaced = {n for n, e in ship.items() if any(a in bases and a < CORE_PRIVATE for a in at(e))}
     keep = (set(ship) - replaced) | dependents
+    # the platform's other files and the tests name blocks as the shipped file does: a generated block
+    # standing where a shipped one stood takes its name
+    by_addr = {a: n for n in sorted(replaced) for a in at(ship[n])}
+    taken, mapping = set(), {}
+    for gname, g in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
+        sname = by_addr.get(g["addr"])
+        if sname and sname not in taken and sname not in dependents:
+            mapping[gname] = sname
+            taken.add(sname)
+    G.rename(model, mapping)
     text = drop_blocks(flatten(chip_repl, root), replaced)
     G.write_repl(model, Path(out or sys.argv[5]) / f"{chip_repl.stem}.gen.repl")
     blocks = [b for b in G.repl_text(model, core=False).split("\n\n") if b.strip()]   # the shipped core stays
@@ -81,8 +92,9 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
         if name in keep:
             b = f"{name}_gen" + b[len(name):]
         renamed.append(b)
-    return text.rstrip() + "\n\n" + "\n\n".join(renamed) + "\n", {"replaced": len(replaced), "generated":
-                                                                 len(model["peripherals"]), "missing": len(missing)}
+    text, pruned = G.prune_dangling(text.rstrip() + "\n\n" + "\n\n".join(renamed) + "\n")
+    return text, {"replaced": len(replaced), "generated": len(model["peripherals"]), "missing": len(missing),
+                  "renamed": len(mapping), "pruned": pruned}
 
 
 def official(xml_path: Path):
