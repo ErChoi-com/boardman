@@ -130,7 +130,8 @@ def _page_plan(bench) -> dict:
             "picture_error": getattr(bench, "picture_error", None)}
 
 
-def _since(bench, query: str) -> dict:
+def _cursors(query: str) -> dict:
+    """'usart1:120,usart2:0' -> {'usart1': 120, 'usart2': 0}"""
     cur = {}
     for item in filter(None, query.split(",")):
         name, _, n = item.partition(":")
@@ -138,15 +139,7 @@ def _since(bench, query: str) -> dict:
             cur[name] = int(n)
         except ValueError:
             pass
-    out = {}
-    for u, total in bench.uart_total.items():
-        have = cur.get(u, 0)
-        if have > total:                # the board restarted: its counts began again
-            have = 0
-        if total > have:
-            text = bench.uart_text[u]
-            out[u] = text[-min(total - have, len(text)):]
-    return out
+    return cur
 
 
 def _act(bench, a: dict) -> dict:
@@ -186,6 +179,9 @@ def _handler(bench):
         def _send(self, code: int, body: bytes, kind: str):
             self.send_response(code)
             self.send_header("Content-Type", kind)
+            self.send_header("X-Frame-Options", "DENY")             # no framing by another site (clickjacking)
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -194,7 +190,18 @@ def _handler(bench):
         def _json(self, obj, code: int = 200):
             self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
 
+        def _host_ok(self) -> bool:
+            """Only this server's own name: a page on another site that re-points its name at
+            127.0.0.1 (DNS rebinding) sends its own name here, and is refused."""
+            port = self.server.server_port
+            if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return True
+            self._json({"error": "wrong host"}, 403)
+            return False
+
         def do_GET(self):
+            if not self._host_ok():
+                return
             u = urlparse(self.path)
             try:
                 if u.path in ("/", "/index.html"):
@@ -209,7 +216,7 @@ def _handler(bench):
                     self._json(_page_plan(bench))
                 elif u.path == "/api/state":
                     s = bench.state()
-                    s["uart"] = _since(bench, parse_qs(u.query).get("since", [""])[0])
+                    s["uart"], s["uart_total"] = bench.uart_since(_cursors(parse_qs(u.query).get("since", [""])[0]))
                     self._json(s)
                 else:
                     self._send(404, b"not found", "text/plain")
@@ -217,6 +224,8 @@ def _handler(bench):
                 self._json({"error": str(e)}, 500)
 
         def do_POST(self):
+            if not self._host_ok():
+                return
             if urlparse(self.path).path != "/api/act":
                 return self._send(404, b"not found", "text/plain")
             # the page is same-origin; refuse requests a web page on another origin could forge
@@ -225,9 +234,12 @@ def _handler(bench):
                 return self._json({"error": "cross-origin request refused"}, 403)
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 return self._json({"error": "send application/json"}, 415)
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY:
-                return self._json({"error": "request too large"}, 413)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if not 0 <= n <= MAX_BODY:
+                return self._json({"error": "give a Content-Length up to 64 KiB"}, 413)
             try:
                 a = json.loads(self.rfile.read(n) or b"{}")
                 self._json(_act(bench, a))

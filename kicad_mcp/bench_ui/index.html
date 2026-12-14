@@ -128,15 +128,20 @@ const el = (tag, attrs = {}, parent) => {
 const COLOURS = { red:"#ff3b30", green:"#34c759", blue:"#2f7bff", yellow:"#ffd60a", orange:"#ff9f0a", white:"#ffffff", amber:"#ffb000", pink:"#ff6fb5", purple:"#b36bff", ir:"#a05050", uv:"#9b5cff" };
 const colour = (c) => COLOURS[(c || "").toLowerCase()] || "#ffd84f";
 
-async function act(body) {
-  try {
-    const r = await fetch("/api/act", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (j.error) showError(j.error);
-  } catch (e) { showError(String(e)); }
+// actions go one after another, in the order they were made (a quick tap's release never overtakes its press)
+let queue = Promise.resolve();
+function act(body) {
+  queue = queue.then(async () => {
+    try {
+      const r = await fetch("/api/act", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (j.error) showError(j.error); else if (!pollError) lastError = "";
+    } catch (e) { showError(String(e)); }
+  });
+  return queue;
 }
-let lastError = "";
-function showError(msg) { lastError = msg; $("errors").innerHTML = ""; el("div", { class:"err", text: msg }, $("errors")); }
+let lastError = "", lastErrorAt = 0, pollError = false;
+function showError(msg) { lastError = msg; lastErrorAt = Date.now(); $("errors").innerHTML = ""; el("div", { class:"err", text: msg }, $("errors")); }
 
 // ------------------------------------------------------------------ the board
 function partOf(ref) { return plan.picture && plan.picture.parts[ref]; }
@@ -235,7 +240,7 @@ function paintPressed() {
 }
 
 const sliders = {};
-let pendingSet = null, setTimer = null;
+let pendingSet = null, setTimer = null, dragging = false;
 function queueSet(values) {                  // at most ~20 sets a second while dragging
   pendingSet = Object.assign(pendingSet || {}, values);
   for (const [k, v] of Object.entries(values)) if (sliders[k]) { sliders[k].input.value = v; sliders[k].val.textContent = v.toFixed(3) + " V"; }
@@ -254,11 +259,12 @@ function stickDrag(svg, knob, p, R, s) {
     queueSet(vals);
   };
   knob.addEventListener("pointerdown", (e) => {
-    e.preventDefault(); knob.setPointerCapture(e.pointerId);
+    e.preventDefault(); knob.setPointerCapture(e.pointerId); dragging = true;
     const move = (ev) => { const q = toSvg(ev); place(q.x - p.cx, q.y - p.cy); };
     const up = () => {
       knob.removeEventListener("pointermove", move); knob.removeEventListener("pointerup", up); knob.removeEventListener("pointercancel", up);
       place(0, 0);                            // spring back to the middle
+      dragging = false;
     };
     knob.addEventListener("pointermove", move); knob.addEventListener("pointerup", up); knob.addEventListener("pointercancel", up);
     move(e);
@@ -289,13 +295,10 @@ function buildPanel() {
   for (const d of digital) {
     const r = el("div", { class:"row" }, ins);
     el("label", { text: d.net, title: `${d.pin} (${d.parts.join(", ")})` }, r);
-    const seg = el("span", { class:"seg" }, r);
+    const seg = el("span", { class:"seg", "data-pin": d.pin }, r);
     for (const v of ["auto", "low", "high"]) {
       const b = el("button", { text:v, "data-pin":d.pin, "data-v":v, class: v === "auto" ? "sel" : "" }, seg);
-      b.addEventListener("click", () => {
-        for (const x of seg.children) x.classList.toggle("sel", x === b);
-        act({ do:"set", name:d.pin, value:v });
-      });
+      b.addEventListener("click", () => act({ do:"set", name:d.pin, value:v }));
     }
   }
   if (!plan.buttons.length && !plan.analog.length && !digital.length) el("div", { class:"note", text:"This board has no inputs the bench can drive." }, ins);
@@ -319,7 +322,7 @@ function buildPanel() {
 
 function render() {
   if (!state) return;
-  $("time").textContent = `t = ${state.t.toFixed(3)} s`;
+  $("time").textContent = `t = ${(state.t || 0).toFixed(3)} s`;
   $("run").textContent = state.running ? "Pause" : "Run";
   $("run").classList.toggle("primary", !state.running);
   const outs = $("outs"); outs.innerHTML = "";
@@ -369,7 +372,22 @@ function render() {
   }
   const errs = $("errors"); errs.innerHTML = "";
   for (const e of state.errors || []) el("div", { class:"err", text:e }, errs);
+  if (lastError && Date.now() - lastErrorAt > 8000 && !pollError) lastError = "";
   if (lastError) el("div", { class:"err", text:lastError }, errs);
+  // the side panel follows the board: a pin held or a voltage set by a tool call shows here too
+  for (const seg of document.querySelectorAll(".seg[data-pin]")) {
+    const q = (state.pins || {})[seg.dataset.pin] || {};
+    const want = q.held || "auto";
+    for (const b of seg.children) b.classList.toggle("sel", b.dataset.v === want);
+    const output = q.mode && q.mode !== "in" && !q.held;
+    seg.parentElement.style.opacity = output ? 0.5 : 1;
+    seg.title = output ? `the firmware has this pin as ${q.mode === "af" ? "a peripheral pin" : "an " + q.mode}, so holding it does nothing until it reads it` : "";
+  }
+  for (const a of plan.analog) {
+    const sl = sliders[a.id], v = (state.analog || {})[a.net];
+    if (!sl || v == null || document.activeElement === sl.input || (pendingSet && a.id in pendingSet) || dragging) continue;
+    sl.input.value = v; sl.val.textContent = v.toFixed(3) + " V";
+  }
 }
 function pinOrder(a, b) {
   const k = (s) => s.replace(/(\d+)/, (m) => m.padStart(3, "0"));
@@ -383,9 +401,12 @@ async function poll() {
       const since = Object.entries(cursors).map(([u, n]) => `${u}:${n}`).join(",");
       const r = await fetch(`/api/state?since=${encodeURIComponent(since)}`);
       const s = await r.json();
-      if (s.error) showError(s.error);
-      else { state = s; for (const [u, n] of Object.entries(s.uart_total || {})) cursors[u] = n; render(); }
-    } catch (e) { showError("lost the bench: " + e); }
+      if (s.error) { pollError = true; showError(s.error); }
+      else {
+        if (pollError) { pollError = false; lastError = ""; }
+        state = s; for (const [u, n] of Object.entries(s.uart_total || {})) cursors[u] = n; render();
+      }
+    } catch (e) { pollError = true; showError("lost the bench: " + e); }
     busy = false;
   }
   setTimeout(poll, 100);
@@ -393,10 +414,7 @@ async function poll() {
 
 $("run").addEventListener("click", () => act({ do: state && state.running ? "pause" : "run" }));
 $("step").addEventListener("click", () => act({ do:"step", seconds:0.1 }));
-$("restart").addEventListener("click", () => {
-  for (const u of Object.keys(cursors)) { const pre = $(`uart-${u}`); if (pre) pre.textContent += "\n--- board restarted ---\n"; }
-  act({ do:"restart" });
-});
+$("restart").addEventListener("click", () => act({ do:"restart" }));
 $("speed").addEventListener("change", (e) => act({ do:"speed", value: +e.target.value }));
 window.addEventListener("blur", () => { for (const n of [...pressed]) if (!latched.has(n)) release(n); });
 

@@ -39,8 +39,8 @@ import time
 from pathlib import Path
 
 from .app import mcp
-from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, pin_name,
-                       read_firmware, renode_exe)
+from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _renode_port, _Sch, export_renode,
+                       pin_name, read_firmware, renode_exe)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
 SLICE_S = 0.02                  # virtual seconds per step of the run loop (inputs apply between steps)
@@ -51,9 +51,10 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 MAX_STEP_S = 600.0              # longest single run(seconds) call
 UART_KEEP = 64 * 1024           # characters of each UART's output kept
 LED_EVENTS_KEEP = 2000
-RENODE_ARGS = ("--disable-gui", "--plain", "--console")
-PROMPT = re.compile(rb"\r?\n?\r?\([\w.\-]+\) $")
-MONITOR_ERROR = re.compile(r"There was an error executing command|Could not find|not provide a field|Error:")
+# the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
+PROMPT = re.compile(rb"(?:^|\n)\r?\([\w.\-]+\) (?=[^\n]*$)")
+MONITOR_ERROR = re.compile(r"There was an error executing command|Could not find|not provide a field|Error:|"
+                           r"Could not tokenize")
 # ADC1 input channel of each pin on the STM32 families Renode models (F0, F1, F4, F7, L0): PA0-7 = 0-7,
 # PB0-1 = 8-9, PC0-5 = 10-15. A pin file's ADC_IN<n> overrides it.
 STM32_ADC_CH = {**{f"PA{i}": i for i in range(8)}, "PB0": 8, "PB1": 9, **{f"PC{i}": 10 + i for i in range(6)}}
@@ -335,14 +336,21 @@ class RenodeError(RuntimeError):
     pass
 
 
+def _mon_path(path) -> str:
+    """A file argument for the monitor: forward slashes, spaces escaped (it can't take a quoted @path)."""
+    return "@" + Path(path).resolve().as_posix().replace(" ", "\\ ")
+
+
 class Renode:
     """A Renode process driven through its monitor on stdin / stdout, one command at a time."""
 
     def __init__(self, exe: Path | None = None, log: Path | None = None):
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None
+        # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.p = subprocess.Popen([str(exe), *RENODE_ARGS], cwd=exe.parent, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
         self._eof = False
         self._got = threading.Condition()
@@ -398,12 +406,18 @@ class Renode:
         with self._lock:
             if self.p.poll() is not None:
                 raise RenodeError("Renode is not running")
-            self.p.stdin.write((line + "\n").encode("utf-8"))
-            self.p.stdin.flush()
-            out = self._read_prompt(limit)
+            try:
+                self.p.stdin.write((line + "\n").encode("utf-8"))
+                self.p.stdin.flush()
+                out = self._read_prompt(limit)
+            except (RenodeError, OSError) as e:
+                # a command still in flight would answer the next one: this Renode can't be trusted again
+                self.kill()
+                raise RenodeError(f"Renode stopped answering ({line[:60]}): {e}; restart the board") from None
         out = out.replace("\r", "")
-        if out.startswith(line):
-            out = out[len(line):]
+        i = out.find(line)              # the echoed command (log lines may come before it)
+        if i >= 0:
+            out = out[:i] + out[i + len(line):]
         out = out.strip("\n")
         if check and MONITOR_ERROR.search(out):
             raise RenodeError(f"{line!r}: {out.strip()}")
@@ -415,6 +429,14 @@ class Renode:
             raise ValueError("no double quotes in monitor Python")
         return self.cmd(f'python "{code}"', limit)
 
+    def kill(self):
+        if self.p.poll() is None:
+            self.p.kill()
+            try:
+                self.p.wait(10)
+            except subprocess.TimeoutExpired:
+                pass
+
     def close(self):
         with self._lock:
             if self.p.poll() is None:
@@ -423,7 +445,7 @@ class Renode:
                     self.p.stdin.flush()
                     self.p.wait(10)
                 except (OSError, subprocess.TimeoutExpired):
-                    self.p.kill()
+                    self.kill()
             self._rthread.join(5)       # it reads to the end of Renode's output first
             for f in (self.p.stdin, self.p.stdout):
                 try:
@@ -542,9 +564,18 @@ class Bench:
         self.schematic, self.elf, self.firmware, self.mcu = str(schematic), str(elf), firmware, mcu
         self.pcb = pcb
         self.mips = float(mips)
+        self._own_dir = not work_dir
         self.dir = Path(work_dir or tempfile.mkdtemp(prefix="tracewright-bench-"))
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.plan = plan_bench(self.schematic, str(self.dir), firmware, mcu)
+        try:
+            self.plan = plan_bench(self.schematic, str(self.dir), firmware, mcu)
+            used = {q["port"] for q in self.plan["pins"].values()}
+            if not self.plan["gpio_layout"] or not used or not used <= set(self.plan["ports"]):
+                raise ValueError(f"the bench reads STM32 GPIO registers, and {self.plan['cpu']} "
+                                 f"({self.plan['mcu_part']}) isn't one it can read yet; run_firmware still runs it")
+        except BaseException:
+            self._remove_dir()
+            raise
         self._lock = threading.RLock()
         self._waiting, self._wlock = 0, threading.Lock()
         self._renode: Renode | None = None
@@ -553,9 +584,22 @@ class Bench:
         self._thread: threading.Thread | None = None
         self.speed = 1.0                # free run: virtual seconds per wall second (0 = as fast as it goes)
         self.errors: list = []
+        self._closed = False
+        self._ulock = threading.Lock()  # serial text and its counts change together
         self._reset_inputs()
+        self.uart_text = {u: "" for u in self.plan["uarts"]}
+        self.uart_total = {u: 0 for u in self.plan["uarts"]}       # characters ever received (never reset)
         self._addr_list()
-        self._boot()
+        try:
+            self._boot()
+        except BaseException:
+            self._remove_dir()
+            raise
+
+    def _remove_dir(self):
+        if self._own_dir:
+            import shutil
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     # -- inputs and their defaults
     def _reset_inputs(self):
@@ -565,10 +609,8 @@ class Bench:
         self._applied_pin: dict = {}
         self._applied_volts: dict = {}
         self._applied_hooks: dict = {}
-        self.uart_text = {u: "" for u in self.plan["uarts"]}
-        self.uart_total = {u: 0 for u in self.plan["uarts"]}       # characters ever received
         self.led_events: list = []
-        self.last: dict = {}
+        self.last: dict = {"t": 0.0}
         self.t = 0.0
 
     def _addr_list(self):
@@ -595,19 +637,29 @@ class Bench:
         with self._lock:
             if self._renode:
                 self._renode.close()
+                self._renode = None
             self._renode = Renode(log=self.dir / "renode.log")
+            try:
+                self._load()
+            except BaseException:
+                self._renode.close()
+                self._renode = None
+                raise
+
+    def _load(self):
             r = self._renode
             r.cmd("logLevel 3")
             name = re.sub(r"\W", "_", Path(self.schematic).stem) or "board"
             r.cmd(f'mach create "{name}"', RENODE_START_S)
-            r.cmd(f"machine LoadPlatformDescription @{Path(self.plan['repl']).resolve().as_posix()}", RENODE_START_S)
-            r.cmd(f"sysbus LoadELF @{Path(self.elf).resolve().as_posix()}", RENODE_START_S)
+            r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
+            r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
             r.cmd(f"cpu PerformanceInMips {int(self.mips)}")
             r.cmd("emulation SetGlobalAdvanceImmediately true")
             setup = self.dir / "bench_setup.py"
             leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
             setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\n" + _SETUP_PY, encoding="utf-8")
-            r.py(f"execfile('{setup.resolve().as_posix()}')")
+            codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
+            r.py(f"execfile(''.join(map(unichr, {codes})))")
             self._apply(force=True)
             self._read()
 
@@ -649,12 +701,14 @@ class Bench:
         pulls in, for the pins nothing else drives (not a button, not held by the user): the firmware's
         own pull as it is set in the registers, else a pull resistor on the board."""
         p = self.plan
+        if p["gpio_layout"] not in ("v2", "f1"):
+            return {}
         by_port: dict = {}
         for d in p["digital"] + p["analog"]:    # an analog input the firmware reads as a plain input gets them too
-            if d["pin"] in self.held:
-                continue
             q = p["pins"][d["pin"]]
-            by_port.setdefault(q["port"], []).append((q["line"], q["pull_external"]))
+            lines = by_port.setdefault(q["port"], [])   # a port whose pins are all held keeps a hook that pulls none
+            if d["pin"] not in self.held:
+                lines.append((q["line"], q["pull_external"]))
         out = {}
         for port, lines in sorted(by_port.items()):
             auto = sorted(n for n, _ in lines)
@@ -691,16 +745,30 @@ class Bench:
         for (owner, name), v in zip(self._reg_index, s["regs"]):
             regs.setdefault(owner, {})[name] = v
         for name, codes in s["uart"].items():
-            text = bytes(codes).decode("utf-8", errors="replace").replace("\r", "")
-            if name not in self.uart_text:
-                self.uart_text[name], self.uart_total[name] = "", 0
-            self.uart_text[name] = (self.uart_text[name] + text)[-UART_KEEP:]
-            self.uart_total[name] += len(text)
+            self._uart_add(name, bytes(codes).decode("utf-8", errors="replace").replace("\r", ""))
         for e in s["ev"]:
             t, ref, on = e.split()
             self.led_events.append({"t": float(t), "led": ref, "on": on == "1"})
         del self.led_events[:-LED_EVENTS_KEEP]
         self.last = self._decode(regs, s["leds"])
+
+    def _uart_add(self, name: str, text: str):
+        with self._ulock:
+            if name not in self.uart_text:
+                self.uart_text[name], self.uart_total[name] = "", 0
+            self.uart_text[name] = (self.uart_text[name] + text)[-UART_KEEP:]
+            self.uart_total[name] += len(text)
+
+    def uart_since(self, cursors: dict) -> tuple[dict, dict]:
+        """Serial text after each cursor (characters received so far, as a previous call returned),
+        and the new cursors, from one consistent read."""
+        with self._ulock:
+            out = {}
+            for u, total in self.uart_total.items():
+                n = total - min(max(int(cursors.get(u, 0)), 0), total)
+                if n > 0:
+                    out[u] = self.uart_text[u][-n:]
+            return out, dict(self.uart_total)
 
     def _decode(self, regs: dict, led_states: list) -> dict:
         p = self.plan
@@ -741,7 +809,7 @@ class Bench:
                 "analog": {a["net"]: self.volts[a["pin"]] for a in p["analog"]}}
 
     @contextlib.contextmanager
-    def _turn(self):
+    def _turn(self, closing: bool = False):
         """The machine, taken ahead of the free run (it would otherwise take the lock straight back)."""
         with self._wlock:
             self._waiting += 1
@@ -750,6 +818,9 @@ class Bench:
         finally:
             with self._wlock:
                 self._waiting -= 1
+        if self._closed and not closing:
+            self._lock.release()
+            raise RuntimeError("this bench is closed")
         try:
             yield
         finally:
@@ -757,6 +828,8 @@ class Bench:
 
     def _step(self, seconds: float):
         with self._lock:
+            if self._renode is None:
+                raise RenodeError("the board isn't running (its last start failed); restart it")
             self._apply()
             self._renode.cmd(f'emulation RunFor "{seconds:.6f}"', COMMAND_S + 30 * seconds)
             self._read()
@@ -783,8 +856,10 @@ class Bench:
     def state(self) -> dict:
         # no lock: `last` is replaced whole after each step, so the page never waits on a running step
         s = dict(self.last)
+        with self._ulock:
+            totals = dict(self.uart_total)
         s.update(running=self._running.is_set(), speed=self.speed, mips=self.mips, errors=list(self.errors),
-                 uart_total=dict(self.uart_total))
+                 uart_total=totals, closed=self._closed)
         return s
 
     def _find(self, name: str, kinds=("button", "analog", "digital")):
@@ -863,14 +938,17 @@ class Bench:
         was = self._running.is_set()
         self.pause()
         with self._turn():
-            pressed, held, volts = dict(self.pressed), dict(self.held), dict(self.volts)
+            pressed, held, volts, last = dict(self.pressed), dict(self.held), dict(self.volts), self.last
             self._reset_inputs()
+            self.last = dict(last, t=0.0)   # the page keeps showing the board while it boots
+            for u in self.plan["firmware_uarts"] or self.uart_text:
+                self._uart_add(u, "\n--- board restarted ---\n")
             self.pressed.update(pressed)
             self.held.update(held)
             self.volts.update(volts)
             self.errors = []
             self._boot()
-        if was:
+        if was and not self._closed:
             self.resume()
 
     def _loop(self):
@@ -896,6 +974,8 @@ class Bench:
                     wall0, virt0 = time.monotonic(), self.t
 
     def resume(self):
+        if self._closed:
+            raise RuntimeError("this bench is closed")
         if self._thread is None or not self._thread.is_alive():
             self._stop.clear()
             self._thread = threading.Thread(target=self._loop, name="bench-run", daemon=True)
@@ -904,18 +984,21 @@ class Bench:
 
     def pause(self):
         self._running.clear()
-        with self._turn():                # wait for the step in flight
+        with self._turn(closing=True):    # wait for the step in flight
             pass
 
     def close(self):
+        with self._turn(closing=True):    # after a restart in flight, which may resume the run
+            self._closed = True
         self._stop.set()
         self._running.clear()
         if self._thread:
             self._thread.join(5)
-        with self._turn():
+        with self._turn(closing=True):
             if self._renode:
                 self._renode.close()
                 self._renode = None
+        self._remove_dir()
 
 
 def _truthy(v) -> bool:
@@ -978,16 +1061,24 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     if run:
         b.resume()
     if open_browser:
-        import webbrowser
-        try:
-            webbrowser.open(url)
-        except Exception:               # noqa: BLE001  (no browser on this machine: the url is returned)
-            pass
+        _open_browser(url)
     return {"id": bid, "url": url, "mcu": f"{b.plan['mcu']} ({b.plan['mcu_part']})", "controls": controls(b),
             "outputs": {"leds": [d["id"] for d in b.plan["leds"]] + [d["ref"] for d in b.plan["rail_leds"]],
                         "loads": [f"{d['ref']} ({d['kind']}, from {d['pin']} via {d['via']})" for d in b.plan["loads"]],
                         "uarts": b.plan["firmware_uarts"] or b.plan["uarts"]},
             "not_simulated": b.plan["not_simulated"], "running": run, "dir": str(b.dir)}
+
+
+def _open_browser(url: str):
+    """Open the page in the user's browser, in a child process whose output goes nowhere: a browser
+    started from here would otherwise print into the MCP server's stdout, which is the protocol."""
+    import sys
+    try:
+        subprocess.Popen([sys.executable, "-c", "import sys, webbrowser; webbrowser.open(sys.argv[1])", url],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:                     # no browser to open: the url is returned
+        pass
 
 
 def _bench(bid: str) -> Bench:
@@ -998,14 +1089,18 @@ def _bench(bid: str) -> Bench:
 
 @mcp.tool()
 def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
-          uart: dict | None = None, run_s: float | None = None, pause: bool | None = None) -> dict:
+          uart: dict | None = None, run_s: float | None = None, pause: bool | None = None,
+          restart: bool = False) -> dict:
     """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
     switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a
     button to true / false; uart: {name: text} typed into a UART; run_s: virtual seconds to run first
-    (also while it free-runs); pause: true stops the free run (the page's Run), false starts it.
+    (also while it free-runs); pause: true stops the free run (the page's Run), false starts it;
+    restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
     Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, and
     the UART output since the last bench call."""
     b = _bench(id)
+    if restart:
+        b.restart()
     for n in press or []:
         b.press(n, True)
     for n in release or []:
@@ -1019,14 +1114,7 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     elif pause is False:
         b.resume()
     s = b.run(run_s) if run_s else b.state()
-    cur = getattr(b, "_tool_cursor", {})
-    new = {}
-    for u, total in b.uart_total.items():
-        have = cur.get(u, 0)
-        n = total - (0 if have > total else have)   # counts begin again after a restart
-        if n > 0:
-            new[u] = b.uart_text[u][-n:]
-    b._tool_cursor = dict(b.uart_total)
+    new, b._tool_cursor = b.uart_since(getattr(b, "_tool_cursor", {}))
     s = dict(s)
     s.pop("uart_total", None)
     s["uart"] = new

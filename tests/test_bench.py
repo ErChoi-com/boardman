@@ -109,23 +109,56 @@ def test_bench_page_refuses_cross_origin_and_non_json_posts(work):
         assert post({"do": "press", "name": "SW1"}, Origin="https://evil.example")[0] == 403
         assert post({"do": "press", "name": "SW1"}, **{"Content-Type": "text/plain"})[0] == 415
         assert post({"do": "fly"})[0] == 400
+        assert post({"do": "press", "name": "SW1"}, Host="evil.example:80")[0] == 403    # DNS rebinding
         assert fake.done == [("SW1", True)]
+        req = urllib.request.Request(url + "api/plan", headers={"Host": "attacker.example"})
+        try:
+            urllib.request.urlopen(req).close()
+            raise AssertionError("served a page asked for under another site's name")
+        except urllib.error.HTTPError as e:
+            e.close()
+            assert e.code == 403
         with urllib.request.urlopen(url) as r:
             assert b"Test bench" in r.read()
+            assert r.headers["X-Frame-Options"] == "DENY"
     finally:
         W.stop(fake)
 
 
-def test_uart_text_since_a_cursor_survives_a_restart():
-    """The page asks for serial output after what it has; after a board restart the counts begin
-    again, and the page must get the new boot text, not wait for the count to catch up."""
+def test_uart_text_since_a_cursor():
+    """The page and the bench tool ask for serial output after what they have, and get the new
+    cursor from the same read as the text, so nothing comes twice or goes missing.
+    Catches: text and count read at different moments, a cursor from the page that is garbage."""
+    import threading
+
     class Fake:
-        uart_total = {"usart1": 5}
-        uart_text = {"usart1": "boot\n"}
-    assert W._since(Fake, "usart1:3") == {"usart1": "t\n"}
-    assert W._since(Fake, "usart1:5") == {}
-    assert W._since(Fake, "usart1:900") == {"usart1": "boot\n"}
-    assert W._since(Fake, "") == {"usart1": "boot\n"}
+        _ulock = threading.Lock()
+        uart_total = {"usart1": 5, "usart2": 0}
+        uart_text = {"usart1": "boot\n", "usart2": ""}
+    since = B.Bench.uart_since
+    assert since(Fake, {"usart1": 3}) == ({"usart1": "t\n"}, {"usart1": 5, "usart2": 0})
+    assert since(Fake, {"usart1": 5}) == ({}, {"usart1": 5, "usart2": 0})
+    assert since(Fake, {"usart1": 900})[0] == {}
+    assert since(Fake, {"usart1": -4})[0] == {"usart1": "boot\n"}
+    assert since(Fake, {})[0] == {"usart1": "boot\n"}
+    assert W._cursors("usart1:3,usart2:x,bad") == {"usart1": 3}
+
+
+def test_pull_hook_stays_on_a_port_whose_pins_are_all_held():
+    """Each port's read hook puts in the pulls of the pins nobody holds; when the user holds the
+    last such pin on a port, the port must get a hook that pulls nothing, not keep its old one
+    (which would go on pulling the held pin back up)."""
+    class Fake:
+        plan = {"gpio_layout": "v2", "digital": [{"pin": "PA7"}], "analog": [],
+                "pins": {"PA7": {"port": "gpioPortA", "line": 7, "pull_external": None}}}
+        held = {}
+    free = B.Bench._pull_hooks(Fake)["gpioPortA"]
+    assert "[7]" in free
+    Fake.held = {"PA7": False}
+    held = B.Bench._pull_hooks(Fake)["gpioPortA"]
+    assert "[7]" not in held and "for n in []" in held
+    Fake.plan = dict(Fake.plan, gpio_layout=None)
+    assert B.Bench._pull_hooks(Fake) == {}      # registers it can't read: no hooks at all
 
 
 # ---------------------------------------------------------------------------- with Renode
@@ -189,9 +222,12 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
         assert s["loads"]["M1"]["drive"] == 0.6
         assert b.errors == []
 
+        before = b.uart_total["usart1"]
         b.restart()                     # power-cycle with START and SELECT still held
         b.run(1.2)
-        assert b.uart_text["usart1"].count("GAMEPAD fw") == 1
+        after = b.uart_text["usart1"].split("--- board restarted ---")
+        assert len(after) == 2 and after[1].count("GAMEPAD fw") == 1, after[-1][:300]
+        assert b.uart_total["usart1"] > before                       # counts go on: cursors stay valid
         assert _last_report(b)[3:] == (60, "SELECT+START")
     finally:
         b.close()
@@ -210,10 +246,16 @@ def test_bench_page_shows_the_board_and_takes_presses(work):
             plan = json.load(f)
         pic = plan["picture"]
         assert 150 < pic["width"] < 170 and 60 < pic["height"] < 72, pic          # 160 x 66 mm board
-        sw5 = pic["parts"]["SW5"]
-        assert 0 < sw5["cx"] < pic["width"] and 0 < sw5["cy"] < pic["height"]
         with urllib.request.urlopen(url + "board.svg") as f:
-            assert f.read().startswith(b"<svg")
+            svg = f.read().decode()
+        assert svg.startswith("<svg")
+        # the parts' places line up with the drawing: a small part's pads are within a mm of its centre
+        cu = svg[svg.index('id="F_Cu"'):svg.index('id="F_Mask"')]
+        pts = [(float(x), float(y)) for x, y in re.findall(r"(\d+\.\d+),(\d+\.\d+)", cu)]
+        for ref in ("D1", "D2", "R5", "C14"):
+            q = pic["parts"][ref]
+            near = min((x - q["cx"]) ** 2 + (y - q["cy"]) ** 2 for x, y in pts) ** 0.5
+            assert near < 1.2, (ref, q, near)
 
         def act(body):
             req = urllib.request.Request(url + "api/act", data=json.dumps(body).encode(),
