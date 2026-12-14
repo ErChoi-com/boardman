@@ -161,6 +161,8 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     below its ground, chips with a dead supply pin, capacitors past their rating (Value '100n 16V' or
     a Voltage field), resistors past their package's power (0402 1/16 W ... 2512 1 W).
     Parts without a SPICE model are left out; nets they drive, or with no DC path, are 'unknown'.
+    A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
+    then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
     Returns {passed, nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 

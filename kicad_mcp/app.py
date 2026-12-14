@@ -27,8 +27,8 @@ KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "k
 KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
 FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
 SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-_CONFIG_ROOT = (os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME")   # KiCad's own choice
-                or ("~/Library/Preferences" if sys.platform == "darwin" else "~/.config"))
+_CONFIG_ROOT = ("~/Library/Preferences" if sys.platform == "darwin"   # KiCad's own choice; macOS ignores XDG
+                else os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or "~/.config")
 KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(_CONFIG_ROOT) / "kicad" / "10.0")).expanduser()
 
 mcp = FastMCP(

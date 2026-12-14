@@ -733,8 +733,9 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
             e = out_nets.setdefault(n, {"nominal": SIM._sig(nominal.get(n, float("nan")))})
             e["max" if sign > 0 else "min"] = SIM._sig(row.get(n, float("nan")))
 
-    CV._check_voltages(schematic_path, rails={n: v[0] for n, v in it["rails"].items()}, then=then,
-                       timeout_s=timeout)
+    # expect: a net the intent gives a range keeps its value when it is also on a connector pin
+    CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
+                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
     for n, e in out_nets.items():
         if "unknown" in e:
             continue

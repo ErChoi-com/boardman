@@ -727,3 +727,25 @@ def test_check_board_passes_every_intent_key_on_unchanged(work):
     again = D.load_intent(back, sch)
     assert {k: again[k] for k in raw if again[k] != it[k]} == {}, (again, it)
     assert again == it, (again, it)
+
+
+def test_worst_case_checks_a_range_on_a_net_brought_out_to_a_header(work):
+    """A divider's midpoint that also goes to a header pin, with a range in intent nets: worst_case
+    still works it out (with nothing plugged in) over the resistors' tolerance, so a corner outside
+    the range fails though the nominal is inside. Catches: the header net taken as driven from off
+    the board and its range left unchecked."""
+    D = _D()
+    sch = _new(work)
+    for i, (ref, a, b) in enumerate((("R1", "+5V", "MID"), ("R2", "MID", "GND"))):
+        SC.add_symbol(sch, "Device:R", 60 + 30 * i, 60, ref=ref, value="10k", footprint=_RFP)
+        for pin, n in (("1", a), ("2", b)):
+            (SC.connect_power if n.startswith("+") or n == "GND" else SC.label_pin)(sch, f"{ref}.{pin}", n)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 120, 60, ref="J1", value="IN",
+                  footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    SC.label_pin(sch, "J1.1", "MID")
+    SC.connect_power(sch, "J1.2", "GND")
+    for want, ok in (([2.4, 2.6], True), ([2.49, 2.6], False)):
+        out = D.worst_case(sch, {"nets": {"MID": want}, "tolerance": {"R": "1%"}})
+        m = out["nets"]["MID"]
+        assert _rel(m["nominal"], 2.5, 1e-3) and _rel(m["min"], 2.475, 1e-3), m
+        assert m["ok"] is ok and out["passed"] is ok, out

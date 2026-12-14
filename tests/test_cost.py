@@ -119,7 +119,8 @@ def test_the_store_must_be_a_json_price_file(work):
     Fails on a crash of another kind or an overwritten file."""
     for name, body in (("p.txt", None), ("list.json", "[1, 2]"), ("bad.json", "{not json"),
                        ("flat.json", '{"C1": 5}'),
-                       ("intent.json", '{"rails": {"+3V3": {"nom": 3.3}}, "leds": {"default": {"vf": 2}}}')):
+                       ("intent.json", '{"rails": {"+3V3": {"nom": 3.3}}, "leds": {"default": {"vf": 2}}}'),
+                       ("empty.json", '{"nets": {}}')):
         f = work / name
         if body is not None:
             f.write_text(body, encoding="utf-8")

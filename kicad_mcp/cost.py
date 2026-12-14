@@ -36,7 +36,7 @@ def _read(p: Path) -> dict:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError) as e:
         raise ValueError(f"{p} is not a price file (not JSON: {e})") from None
-    if not isinstance(data, dict) or not all(isinstance(v, dict) and all(
+    if not isinstance(data, dict) or not all(isinstance(v, dict) and v and all(
             isinstance(r, dict) and "price_breaks" in r for r in v.values()) for v in data.values()):
         raise ValueError(f"{p} is not a price file: it holds {{part: {{vendor: record}}}}")
     return data
