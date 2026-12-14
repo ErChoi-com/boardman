@@ -165,7 +165,8 @@ def _t(el, tag, default=None):
 
 
 def read_svd(path: Path) -> dict:
-    """{"name", "cpu": {name, fpu, nvicPrioBits}, "peripherals": {NAME: {base, size, group, regs, irqs: {name: n}}}}."""
+    """{"name", "vendor": [vendor, vendorID as given], "cpu": {name, fpu, nvicPrioBits},
+    "peripherals": {NAME: {base, size, group, regs, irqs: {name: n}}}}."""
     path = Path(path)
     data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
     root = ET.fromstring(data)
@@ -258,7 +259,8 @@ def read_svd(path: Path) -> dict:
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
                      "layout": layout(p)}
-    return {"name": _t(root, "name"), "cpu": cpu_d, "peripherals": out}
+    return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
+            "cpu": cpu_d, "peripherals": out}
 
 
 # ----------------------------------------------------------------------------- learning

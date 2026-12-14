@@ -7,8 +7,9 @@ bit-band regions are left out (no SVD lists them).  An address counts when the S
 based there, based at its TrustZone secure alias (Armv8-M SVDs list one of the two), or covering it
 inside its address block (a Python shim, a register sub-block); the shared count and name agreement are
 judged on the peripherals based there only.  An SVD whose cpu is not the model's is never paired (an EZH-V coprocessor
-file for a Cortex-M33 model); the SVDs of one chip's cores (_cm33_core0 / _cm33_core1) may pair together
-as one description.  Of the covering SVDs the best ranked must agree on names: a stronger source
+file for a Cortex-M33 model), nor one whose names (device, vendor, vendor folder) share nothing with the
+model's (its file, its classes' vendor tokens): same addresses alone do not make the same part.  The SVDs
+of one chip's cores (_cm33_core0 / _cm33_core1) may pair together as one description.  Of the covering SVDs the best ranked must agree on names: a stronger source
 (samples.json "source") first, then the name closest to the model's, then a file for one device over a
 family union (STM32H753x over STM32H7x5), then a single file over a multi-core union.
 A row is "<repl>\t<svd>" plus, for a multi-core pair, "\t<the other cores' SVDs, ';'-separated>".
@@ -18,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
+from common import local_path
 from validate import STRENGTH
 
 CORE_PRIVATE = 0xE0000000       # NVIC, SysTick, debug: in no vendor SVD
@@ -30,6 +32,32 @@ SECURE_ALIAS_BIT = 1 << 28      # Armv8-M TrustZone: a peripheral is also at its
 TRUSTZONE_CPUS = ("CM23", "CM33", "CM35P", "CM55", "CM85")
 CORE_SUFFIX = re.compile(r"_(?:CM\d+[A-Z]*(?:_CORE\d+)?|CORE\d+)$", re.I)   # one core's view of a chip
 FAMILY_WILDCARD = re.compile(r"x+[0-9A-Za-wyz]")   # the x of STM32F0x2 stands for parts; STM32F103xx(_v2): packages
+PART_WILDCARD = re.compile(r"(?<=[A-Z0-9])x(?=[A-Z0-9])")   # K6xF, STM32F7x6: an x among capitals is any part
+
+
+def _part(n):
+    """Capitals and digits of a name; an x standing for parts (K6xF) becomes '?', which matches anything."""
+    return re.sub(r"[^A-Z0-9?]", "", PART_WILDCARD.sub("?", n or "").upper())
+
+
+def _run(a, b):
+    """Longest run on which a and b agree ('?' agrees with anything)."""
+    best = 0
+    for i in range(len(a)):
+        for j in range(len(b)):
+            k = 0
+            while i + k < len(a) and j + k < len(b) and (a[i + k] == b[j + k] or "?" in (a[i + k], b[j + k])):
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def _related(model_names, svd_names):
+    """Some name of the model (its file, the vendor token of a class it uses) and some name of the SVD (its
+    device, vendor, the vendor folder it is filed under) share a run of G.MIN_VENDOR_PREFIX letters or digits:
+    the file describes a part of the model's maker or family (K6xF ~ MK64F12, sifive-fu540 ~ SiFive-Community),
+    not only one with blocks at the same addresses (ut32m0r500's Gaisler/ARM/CAES blocks vs STM32F7x)."""
+    return any(_run(_part(m), _part(n)) >= G.MIN_VENDOR_PREFIX for m in model_names for n in svd_names)
 
 
 def _alike(a, b):
@@ -76,7 +104,8 @@ def _index(keep):
     """Per kept SVD: peripheral names by base, sorted address blocks, cpu, name as written, TrustZone or not."""
     out = []
     for s in keep:
-        S = G.read_svd(Path(s["file"]))
+        f = local_path(s["file"])
+        S = G.read_svd(f)
         bases = collections.defaultdict(list)
         for pn, p in S["peripherals"].items():
             bases[p["base"]].append(pn)
@@ -86,7 +115,8 @@ def _index(keep):
         out.append({"bases": dict(bases), "spans": spans, "cpu": cpu,
                     "name": S["name"] or Path(s["file"]).stem, "tz": cpu.replace("_", "") in TRUSTZONE_CPUS,
                     "device": s["device"], "strength": STRENGTH.get(s.get("source", "unknown"), 0),
-                    "score": s["score"], "file": s["file"]})
+                    "score": s["score"], "file": s["file"],
+                    "names": [S["name"], s["device"], *S["vendor"], f.parent.name]})
     return out
 
 
@@ -146,7 +176,9 @@ def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
             if len(group) > 1:
                 cands.append(group)
         judged = [(c, *_judge([X[i] for i in c], M)) for c in cands]
-        covering = [t for t in judged if len(t[1]) / len(M) >= MIN_COVER and len(t[2]) >= MIN_SHARED]
+        mine = [repl.stem] + [G._cls(e.get("type")).partition("_")[0] for e in blocks.values() if e.get("type")]
+        covering = [t for t in judged if len(t[1]) / len(M) >= MIN_COVER and len(t[2]) >= MIN_SHARED
+                    and _related(mine, [n for i in t[0] for n in X[i]["names"]])]
 
         def rank(t):
             xs = [X[i] for i in t[0]]
