@@ -5,15 +5,28 @@ Two generators, plain Python scripts run with `python -I` (only the standard lib
 ## Peripheral stubs from a datasheet register table (`gen/stub.py`)
 
 For a sensor or peripheral with no Renode model: write its register table as JSON
-(`gen/stub_examples/lm75.json` shows the format) and generate a model Renode loads.
+(`../kicad_mcp/data/register_tables/lm75.json` shows the format, `gen/stub_examples/demo_mmio.json` an
+MMIO block) and generate a model Renode loads.
 
 ```powershell
-python -I gen/stub.py gen/stub_examples/lm75.json out i2c1
+python -I gen/stub.py ../kicad_mcp/data/register_tables/lm75.json out i2c1
 ```
 
 I2C/SPI parts become a C# peripheral (`<Part>Stub.cs`, compiled by Renode at load), MMIO blocks a Python
 peripheral; both come with a `.repl` snippet. `run/stub/verify.py` generates the examples and reads
 them back in headless Renode (set `RENODE` to the Renode folder): every register value must match.
+
+### Register tables in the board export (`kicad_mcp/renode_stub.py`)
+
+The generator itself lives in `kicad_mcp/renode_stub.py` so the KiCad MCP server can use it when
+installed without `modelgen/`; `gen/stub.py` loads it by path and stays a standard-library script.
+`export_renode` / `run_firmware` attach a board's I2C/SPI part that Renode has no class for when a
+register table matches its part number: the model is generated into the export folder, included by
+`board.resc` before the board loads, and placed at the part's strap address or SPI chip select. Tables:
+`kicad_mcp/data/register_tables/` (LM75, LM75B), the project's `register_tables/` folder, and the tools'
+`register_tables` argument. Two table keys serve the export: `straps` (what each I2C address pin adds for
+the level it is tied to) and `datasheet` (a link written into the generated code's header and the
+part's `attached` entry; the shipped tables leave it empty, as no manufacturer link was confirmed).
 
 ## Chip models from SVD (`gen/svdrepl.py`)
 

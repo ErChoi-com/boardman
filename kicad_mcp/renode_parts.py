@@ -25,6 +25,11 @@ renode_parts(schematic, mcu) looks at every part but the MCU and:
    to the controller directly;
 4. wires the class's interrupt outputs (IRQ, Interrupt1, ...) to the MCU GPIO the matching pin
    reaches (same name, or the part's one interrupt pin for the class's one interrupt output).
+A part with no Renode class but a register table (renode_stub's format) is matched to the table's
+part number by the same rule and placed by steps 2-3 (address: I2C_ADDR field, else the table's
+i2c_address plus its straps); export_renode generates its model from the table. Tables: the shipped
+ones in data/register_tables/, then <project>/register_tables/*.json, then the caller's; a later
+table for the same part number replaces an earlier one.
 Constructor params a class requires are filled when the board says how: underlyingMemory from a
 Size field or the density in the part number (MX25R3235F -> 32 Mbit), an enum (SI70xx model) from
 the member the part name starts with; otherwise the part is refused, naming the param.
@@ -35,11 +40,18 @@ enums; datasheet I2C base addresses and straps; each CPU file's I2C/SPI controll
 from __future__ import annotations
 
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import renode_stub as RS
+
 DATA = Path(__file__).parent / "data" / "renode_classes.json"
+TABLES_DIR = Path(__file__).parent / "data" / "register_tables"
+PROJECT_TABLES = "register_tables"   # folder next to the project's root schematic for the user's own tables
+REGISTER_TABLE = "register_table"    # `model` of an attached part whose Renode model is generated from a table
+SERIAL_BUSES = ("i2c", "spi")        # tables for board parts; an MMIO table is a block inside a chip
 MIN_TOKEN_LEN = 4                 # a class token shorter than this is too generic to match on
 MIN_ORDER_SUFFIX = 2              # chars after a part number read as an ordering code, not a variant letter
 MAX_I2C_ADDR = 0x7F               # 7-bit addressing
@@ -106,11 +118,12 @@ def _split(name: str):
     return s, seps
 
 
-def match_name(name: str) -> str | None:
-    """The longest class token this part name is (see the module doc), or None."""
+def match_name(name: str, tokens=None) -> str | None:
+    """The longest class token (or of tokens, e.g. register tables') this part name is (see the
+    module doc), or None."""
     s, seps = _split(name)
     best = None
-    for tok in _tokens():
+    for tok in (_tokens() if tokens is None else tokens):
         pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
         m = re.match(pat, s)
         if not m:
@@ -131,13 +144,19 @@ def part_names(info: dict) -> list[str]:
     return [n for n in names if n.strip()]
 
 
-def match_part(info: dict):
-    """(token, [classes], None) or (None, None, why-not) for a part's names."""
-    hits = {}
+def _hits(info: dict, tokens=None) -> dict:
+    """token -> the part's names that match it."""
+    hits: dict = {}
     for n in part_names(info):
-        t = match_name(n)
+        t = match_name(n, tokens)
         if t:
             hits.setdefault(t, []).append(n)
+    return hits
+
+
+def match_part(info: dict):
+    """(token, [classes], None) or (None, None, why-not) for a part's names."""
+    hits = _hits(info)
     if not hits:
         return None, None, None
     if len(hits) > 1:
@@ -145,6 +164,61 @@ def match_part(info: dict):
             f"{'/'.join(v)} -> {', '.join(_tokens()[t])}" for t, v in sorted(hits.items()))
     t = next(iter(hits))
     return t, sorted(_tokens()[t]), None
+
+
+# ----------------------------------------------------------------------------- register tables
+def table_token(part: str) -> str | None:
+    """A register table's part number as a match token (as class_token: x is any character)."""
+    tok = "".join(c if c == "x" else c.upper() for c in str(part) if c.isalnum())
+    return tok if len(tok) >= MIN_TOKEN_LEN and tok[0].isalpha() else None
+
+
+def load_register_tables(schematic: str | None = None, extra=None) -> dict:
+    """token -> {path, table} of the I2C/SPI register tables: the shipped ones, then
+    <project>/register_tables/*.json next to schematic's root sheet, then extra (a .json file or a
+    folder of them, or a list of either); a later table for the same part number replaces an
+    earlier one. A table that does not load raises ValueError naming its file."""
+    from .hierarchy import project_root
+    srcs = [(TABLES_DIR, False)]
+    if schematic:
+        srcs.append((Path(project_root(schematic)).parent / PROJECT_TABLES, False))
+    if extra:
+        srcs += [(Path(p), True) for p in ([extra] if isinstance(extra, (str, os.PathLike)) else extra)]
+    out: dict = {}
+    for src, given in srcs:
+        if given and not src.exists():
+            raise FileNotFoundError(f"no register table at {src}")
+        for f in sorted(src.glob("*.json")) if src.is_dir() else [src] if src.is_file() else []:
+            try:
+                t = RS.load(str(f))
+            except (ValueError, KeyError, TypeError) as e:          # JSONDecodeError is a ValueError
+                raise ValueError(f"register table {f}: {e}") from None
+            if t["bus"] not in SERIAL_BUSES:
+                continue
+            tok = table_token(t["part"])
+            if tok is None:
+                raise ValueError(f"register table {f}: part {t['part']!r} is too short to match a part number")
+            out[tok] = {"path": str(f.resolve()), "table": t}
+    return out
+
+
+def match_table(info: dict, tables: dict):
+    """(table entry, None), (None, why-not) or (None, None) for a part's names against tables."""
+    hits = _hits(info, tables)
+    if not hits:
+        return None, None
+    if len(hits) > 1:
+        return None, "names match different register tables: " + "; ".join(
+            f"{'/'.join(v)} -> {Path(tables[t]['path']).name}" for t, v in sorted(hits.items()))
+    return tables[next(iter(hits))], None
+
+
+def _table_spec(t: dict) -> dict:
+    """A table in the shape of a catalogue class, for the bus and address readers."""
+    spec = {"bus": [t["bus"]], "straps": t.get("straps") or []}
+    if "i2c_address" in t:
+        spec["i2c_base"] = RS.num(t["i2c_address"])
+    return spec
 
 
 # ----------------------------------------------------------------------------- the MCU's pin functions
@@ -272,8 +346,8 @@ def _field(info: dict, keys) -> str | None:
     return None
 
 
-def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool):
-    """(address, None) or (None, why)."""
+def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool, spec: dict | None = None):
+    """(address, None) or (None, why). spec: a register table's (_table_spec) in place of cls's."""
     info = S.parts[ref]
     f = None if many else _field(info, ADDR_KEYS)
     if f is not None:
@@ -282,7 +356,7 @@ def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool):
         except ValueError:
             return None, f"I2C address field {f!r} is not a number"
         return (a, None) if 0 <= a <= MAX_I2C_ADDR else (None, f"I2C address field {f} is not a 7-bit address")
-    c = catalogue()["classes"][cls]
+    c = catalogue()["classes"][cls] if spec is None else spec
     if "i2c_base" not in c:
         return None, f"I2C address of {cls} unknown: add an I2C_ADDR field"
     addr = c["i2c_base"]
@@ -402,19 +476,22 @@ def _irqs(S, ref: str, cls: str):
 
 # ----------------------------------------------------------------------------- the whole board
 def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = None,
-                 cpu: str | None = None) -> dict:
-    """Renode .repl entries for the board's external parts Renode has models of.
-    mcu: the MCU's ref (found by itself if None); firmware: its pin file (as check_firmware_pins),
-    which settles the bus a pin is used as; cpu: the Renode CPU file stem (from the MCU's part name
-    if None), for the controller names. Returns {attached: [{ref, cls, bus, addr, line, ...}],
-    not_modelled: [{ref, why}], lines: the repl text lines (devices, memories, SPI multiplexers),
-    gpio: {port: [[pin, target]]} to merge into the GPIO port entries (SPI chip selects)}."""
+                 cpu: str | None = None, register_tables=None) -> dict:
+    """Renode .repl entries for the board's external parts Renode has models of, or a register
+    table for. mcu: the MCU's ref (found by itself if None); firmware: its pin file (as
+    check_firmware_pins), which settles the bus a pin is used as; cpu: the Renode CPU file stem
+    (from the MCU's part name if None), for the controller names; register_tables: more tables
+    (load_register_tables' extra). Returns {attached: [{ref, cls, bus, addr, line, ...; a part from
+    a table also model: 'register_table', table: its path, datasheet}], not_modelled: [{ref, why}],
+    lines: the repl text lines (devices, memories, SPI multiplexers), gpio: {port: [[pin, target]]}
+    to merge into the GPIO port entries (SPI chip selects)}."""
     from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, read_firmware, renode_cpu
     S = _Sch(schematic, mcu)
     fw = read_firmware(firmware) if firmware else None
     if cpu is None:
         cpu = next((renode_cpu(n) for n in S.part_names if renode_cpu(n)), None)
     roles = _mcu_roles(schematic, S, fw)
+    tables = load_register_tables(schematic, register_tables)
     attached, not_modelled, extra = [], [], []
     taken: dict = {}                       # (bus, addr) -> ref
     spi: dict = {}                         # controller -> [device dicts]
@@ -423,23 +500,33 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         if ref == S.mcu or ref.startswith("#") or _head(ref) in NOT_ICS or _head(ref) in CONNECTOR_PREFIXES:
             continue
         tok, classes, why = match_part(info)
+        table = None
+        if tok is None and why is None:                 # a Renode class always wins over a table
+            table, why = match_table(info, tables)
+            if table:
+                tok, classes = table_token(table["table"]["part"]), [RS.repl_type(table["table"])]
         inst, lines_of = _bus_of(S, ref, roles)
         if why:
             not_modelled.append({"ref": ref, "why": why})
             continue
         if tok is None:
             if inst:
-                not_modelled.append({"ref": ref, "why": f"no Renode model for {info.get('value') or ref} on {inst}"})
+                not_modelled.append({"ref": ref, "why": f"no Renode model or register table for "
+                                     f"{info.get('value') or ref} on {inst}"})
             continue
+        spec = _table_spec(table["table"]) if table else None
+        what = f"register table {Path(table['path']).name}" if table else ", ".join(classes)
         if inst is None:
-            not_modelled.append({"ref": ref, "why": f"matches {', '.join(classes)} but " +
+            not_modelled.append({"ref": ref, "why": f"matches {what} but " +
                                  (lines_of or "is on no MCU I2C/SPI bus")})
             continue
         kind = _kind(inst)
-        ok = [c for c in classes if kind in catalogue()["classes"][c]["bus"]]
+        buses = {c: (spec or catalogue()["classes"][c])["bus"] for c in classes}
+        ok = [c for c in classes if kind in buses[c]]
         if not ok:
-            not_modelled.append({"ref": ref, "why": f"on {inst} ({kind.upper()}); Renode's {', '.join(classes)} "
-                                 f"speaks {'/'.join(sorted({b.upper() for c in classes for b in catalogue()['classes'][c]['bus']}))} only"})
+            who = what if table else f"Renode's {what}"
+            not_modelled.append({"ref": ref, "why": f"on {inst} ({kind.upper()}); {who} "
+                                 f"speaks {'/'.join(sorted({b.upper() for c in classes for b in buses[c]}))} only"})
             continue
         ctrl, why = _controller(inst, cpu)
         if why:
@@ -452,21 +539,23 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
         part_out = []
         for cls in ok:
             name = _ident(ref) + ("" if len(ok) == 1 else "_" + cls.rpartition(".")[2].split("_")[-1].lower())
-            params, mem, why = _params(S, ref, cls, tok, name)
+            params, mem, why = ([], [], None) if table else _params(S, ref, cls, tok, name)
             if why:
                 break
             d = {"ref": ref, "cls": cls, "bus": ctrl, "addr": None, "name": name}
             if kind == "i2c":
-                addr, why = _i2c_addr(S, ref, cls, bus_nets, len(ok) > 1)
+                addr, why = _i2c_addr(S, ref, cls, bus_nets, len(ok) > 1, spec)
                 if why:
                     break
                 if (ctrl, addr) in taken:
                     why = f"{ctrl} address {hex(addr)} already taken by {taken[(ctrl, addr)]}"
                     break
                 d["addr"] = addr
-            irq = _irqs(S, ref, cls)
+            irq = [] if table else _irqs(S, ref, cls)    # a generated model has no interrupt outputs
             body = params + [f"    {o} -> {_renode_port(p)[0]}@{_renode_port(p)[1]}" for o, p in irq]
             d.update(irq={o: p for o, p in irq}, body=body, mem=mem)
+            if table:
+                d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
         if why:
             not_modelled.append({"ref": ref, "why": why})

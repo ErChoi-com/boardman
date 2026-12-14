@@ -99,6 +99,25 @@ def _neonkey_board(work):
     return sch
 
 
+def _neonkey_with_lm75b(work):
+    """The Neonkey board plus an LM75B (no Renode class: modelled from its register table) on I2C1
+    (PB6 SCL / PB7 SDA, 4k7 pull-ups), A0-A2 on GND (0x48)."""
+    sch = _neonkey_board(work)
+    SC.add_symbol(sch, "Sensor_Temperature:LM75B", 160, 130, ref="U2", value="LM75B",
+                  footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    for pin, net in (("U1.42", "SCL"), ("U1.43", "SDA"), ("U2.2", "SCL"), ("U2.1", "SDA")):
+        SC.label_pin(sch, pin, net)
+    for i, net in enumerate(("SCL", "SDA")):
+        SC.add_symbol(sch, "Device:R", 200 + 15 * i, 110, ref=f"R{i + 1}", value="4k7",
+                      footprint="Resistor_SMD:R_0603_1608Metric")
+        SC.label_pin(sch, f"R{i + 1}.1", net)
+        SC.connect_power(sch, f"R{i + 1}.2", "+3V3")
+    SC.connect_power(sch, "U2.8", "+3V3")
+    for p in ("4", "5", "6", "7"):
+        SC.connect_power(sch, f"U2.{p}", "GND")
+    return sch
+
+
 def _blinky_board(work, active):
     """STM32L072CZTx, LED D1 on PA5 through R1: anode on the pin (active high, as on
     B-L072Z-LRWAN1) or cathode on the pin and anode to +3V3 (active low)."""
@@ -210,6 +229,21 @@ def test_ina228_strapped_elsewhere_is_not_found(work):
     lines = _lines(out["uart"].get("usart3", ""))
     assert NOT_READY in lines, out
     assert not any(INA228_LINE.fullmatch(ln) for ln in lines), out
+
+
+def test_a_part_from_a_register_table_runs_with_the_firmware(work):
+    """hello_world on the Neonkey board with an LM75B on I2C1: run.resc includes the LM75B model
+    generated from its register table before loading the board, so Renode loads the board, runs
+    the ELF and prints the robot's line with no errors. Catches: run_firmware's script not
+    including the generated model (Renode then rejects the board: an error and no output), the
+    part left out of the simulation (listed as not modelled)."""
+    out = F.run_firmware(_neonkey_with_lm75b(work), _elf(NEONKEY), seconds=1.0)
+    assert out["errors"] == [] and out["not_modelled"] == [], out
+    assert any(ln.startswith(HELLO) for ln in _lines(out["uart"].get("usart1", ""))), out
+    run = (Path(out["dir"]) / "run.resc").read_text(encoding="utf-8").splitlines()
+    inc = [i for i, ln in enumerate(run) if ln.startswith("include @") and ln.endswith("/LM75BStub.cs")]
+    assert inc and inc[0] < next(i for i, ln in enumerate(run) if ln.startswith("mach create")), run
+    assert "U2: I2C.LM75BStub @ i2c1 0x48" in (Path(out["dir"]) / "board.repl").read_text(encoding="utf-8")
 
 
 def test_run_firmware_names_how_to_find_renode(work):
