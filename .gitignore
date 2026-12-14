@@ -42,8 +42,3 @@ modelgen/dl/
 modelgen/renode/
 modelgen/run/**/out/
 modelgen/run/**/logs/
-
-# modelgen inputs and outputs (downloaded SVDs, Renode, generated models)
-modelgen/dl/
-modelgen/renode/
-modelgen/run/stub/out/
