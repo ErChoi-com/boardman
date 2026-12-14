@@ -2,3 +2,4 @@ mcp>=1.2,<2
 kicad-python>=0.9
 pillow>=10
 numpy>=1.26
+# optional: pdfplumber>=0.11 for read_datasheet_tables (reading register tables from a datasheet PDF)

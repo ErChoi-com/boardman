@@ -1,0 +1,24 @@
+{
+ "_doc": "Manufacturers' own web domains (a subdomain counts). register_check.datasheet_host names the manufacturer a register table's datasheet link points to; a link elsewhere (a distributor, a datasheet aggregator) is reported as such. Add a manufacturer here, not in code.",
+ "manufacturers": {
+  "ti.com": "Texas Instruments",
+  "nxp.com": "NXP",
+  "microchip.com": "Microchip",
+  "st.com": "STMicroelectronics",
+  "analog.com": "Analog Devices",
+  "onsemi.com": "onsemi",
+  "infineon.com": "Infineon",
+  "renesas.com": "Renesas",
+  "rohm.com": "ROHM",
+  "bosch-sensortec.com": "Bosch Sensortec",
+  "sensirion.com": "Sensirion",
+  "melexis.com": "Melexis",
+  "maximintegrated.com": "Maxim Integrated (Analog Devices)",
+  "silabs.com": "Silicon Labs",
+  "diodes.com": "Diodes",
+  "nordicsemi.com": "Nordic Semiconductor",
+  "espressif.com": "Espressif",
+  "tdk.com": "TDK",
+  "invensense.tdk.com": "TDK InvenSense"
+ }
+}

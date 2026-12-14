@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+from pathlib import Path
 
 from quality import properties as P
 
@@ -55,6 +58,19 @@ def _gen_call(rng):
 
 
 def _outcome(fn):
+    """fn's answer or error type, run in a fresh empty folder (the same path every time), so a call
+    that writes files (create.project) meets the same state on the member's side and the family's."""
+    here, box = os.getcwd(), Path("call").resolve()
+    shutil.rmtree(box, ignore_errors=True)
+    box.mkdir()
+    os.chdir(box)
+    try:
+        return _answer(fn)
+    finally:
+        os.chdir(here)
+
+
+def _answer(fn):
     try:
         return ("ok", json.dumps(fn(), sort_keys=True, default=str))
     except ALLOWED as e:

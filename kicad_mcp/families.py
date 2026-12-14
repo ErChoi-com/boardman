@@ -58,8 +58,9 @@ _family("edit", """Change an existing item in place, keeping its identity: pad, 
         {k: v for k, v in _kinds("edit_").items() if k != "check"})
 _family("check", """Check a design and report problems without changing it. board / copper / courtyard_overlaps /
     diff_pairs / signals / stress: the board; design / voltages / schematic_layout: the schematic and its
-    circuit; firmware_pins: the firmware's pin setup against the schematic; edit: re-run ERC or DRC and
-    compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
+    circuit; firmware_pins: the firmware's pin setup against the schematic; register_table: a register
+    table written from a datasheet (format, cited pages, link, against a reference); edit: re-run ERC or
+    DRC and compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={"edit": "edit_check"}))
 _family("export", """Write files from a design: fabrication (gerbers, drill, positions), board_plot (PDF/SVG),
     3d (STEP/VRML), dsn (for an external router), bom and variant_bom, netlist, schematic (PDF/SVG),

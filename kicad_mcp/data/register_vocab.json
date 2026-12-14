@@ -1,0 +1,29 @@
+{
+ "_doc": "How datasheets word register tables, read by kicad_mcp/register_draft.py. Lower-case phrases; a new vendor's wording is a new entry here, not new code. roles: header phrases per column role (the longest phrase over all roles is placed first). access: cell or parenthesis wording per access type. bit_access: the access prefix of a bit-layout access row (R/W-0). Regular expressions are matched case-insensitively.",
+ "roles": {
+  "name": ["register name", "register", "name", "mnemonic"],
+  "offset": ["pointer address", "register address", "register pointer", "command byte", "pointer", "address", "offset", "addr"],
+  "reset": ["power-up default", "power-on reset", "power-on res", "reset value", "por state", "default", "reset"],
+  "access": ["type", "access", "protocol", "r/w"],
+  "byte": ["msb/ lsb", "msb/lsb"]
+ },
+ "offset_bit_column": "^[pb]\\d$",
+ "access": {
+  "rw": ["r/w", "rw", "read/write", "read-write", "read-write byte", "read/write byte"],
+  "r": ["r", "ro", "read only", "read-only", "read byte", "readonly"],
+  "w": ["w", "wo", "write only", "write-only", "write byte"],
+  "w1c": ["w1c", "rc", "r/c", "rwc"]
+ },
+ "unknown_value": "^(output|n/?a|undefined|[x—–-]+)$",
+ "skip_row": "reserved|do not modify",
+ "name_noise": "\\bregisters?\\b",
+ "bit_label": "^(?:d|bit ?|p)?(\\d{1,2})$",
+ "bit_range_row": "bit ?(\\d{1,2}) +bit ?(\\d{1,2})",
+ "bit_access": {"r/w": "rw", "r": "r", "w": "w", "rc": "w1c", "r/c": "w1c", "w1c": "w1c", "u": null},
+ "bit_access_token": "^(r/w|r/c|rc|w1c|r|w|u)-([01x])$",
+ "reserved_bit": "^(|[\u2014\u2013\\- ]+|0|1|x|reserved|rfu)$",
+ "data_bit": "^(msb|lsb|bit ?\\d+|sign|.*°c)$",
+ "layout_label": "^(bit|default|reset|type|name)$",
+ "high_byte_caption": "byte ?1\\b",
+ "offset_in_caption": "\\b([0-9a-f]{2})h\\b|‘([01]{4} ?[01]{4})’b"
+}
