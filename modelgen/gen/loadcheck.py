@@ -1,4 +1,8 @@
-"""Load each chip's hybrid model (compare.py's) in headless Renode; print the first load error per chip.
+"""Load each chip's hybrid model (compare.py's) in headless Renode; print the first load error per chip,
+and what the model gave up: SVD peripherals the generator left out, references and windows it dropped
+or changed (adjusted), shipped blocks that stood inside a generated block's registers (covered), and
+references to replaced blocks the hybrid pruned from the shipped file.  Details per chip go to
+<out dir>/loadcheck.json.
 usage: python -I loadcheck.py <renode dir> <pairs.tsv> <out dir> [chips...]"""
 import json, re, subprocess, sys
 from pathlib import Path
@@ -16,6 +20,7 @@ out.mkdir(parents=True, exist_ok=True)
 cpus = R / "platforms" / "cpus"
 P = read_pairs(pairs, cpus)
 cat = json.loads((Path(__file__).parent / "classes.json").read_text())
+report = {}
 for repl, svd in P:
     if only and repl.stem not in only or "nvic" not in G.read_repl(repl):
         continue
@@ -39,4 +44,9 @@ for repl, svd in P:
     at = re.findall(r"At [^\n]*:(\d+):\d+", log)
     line = text.splitlines()[int(at[0]) - 1].strip() if at else ""
     verdict = err[0].strip()[:160] if err else "LOADS" if re.search(rf"^{LOADED}\s*$", log, re.M) else "NO RESULT (Renode did not run)"
+    report[repl.stem] = {"verdict": verdict, "at": line if err else "", "left_out": st["left_out"],
+                         "adjusted": st["adjusted"], "covered": st["covered"], "pruned": st["pruned"]}
     print(f"{repl.stem:20s} {verdict}  {('@ ' + line) if err else ''}", flush=True)
+    print(f"{'':20s} left out {len(st['left_out'])}, adjusted {len(st['adjusted'])}, shipped blocks inside "
+          f"generated ones {len(st['covered'])}, references pruned {len(st['pruned'])}", flush=True)
+(out / "loadcheck.json").write_text(json.dumps(report, indent=1), encoding="utf-8")

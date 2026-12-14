@@ -15,6 +15,9 @@ MULTILINE = "'''"             # repl multi-line string delimiter (Python periphe
 CORE_BLOCKS = ("nvic", "cpu") # names the core part of every generated model provides
 MIN_VENDOR_PREFIX = 3         # a library class is the chip's own when its vendor token shares this much with the device
 MIN_CLASS_SIMILARITY = 0.1    # a library class whose examples share this much with a block is its kind of block
+MIN_LAYOUT_SIMILARITY = 0.5   # (register, offset) Jaccard at which another family's class is taken as the same IP
+MIN_ABBREVIATION_GAP = 2      # an abbreviation drops at least this many letters (WDT ~ WATCHDOG, not RTC ~ RSTC)
+CATCH_ALL = ("Miscellaneous",)  # Renode namespaces of every kind of block: being in one says nothing of a kind
 
 
 # ----------------------------------------------------------------------------- .repl
@@ -227,6 +230,11 @@ def read_svd(path: Path) -> dict:
         regs = own(p).find("registers")
         return span(regs) if regs is not None else None
 
+    def layout(p):
+        """(register, offset) pairs: same-named registers at other offsets are another IP (L0 vs L1 RCC)."""
+        return frozenset((re.sub(r"\d+", "#", _t(r, "name").upper()), _int(_t(r, "addressOffset")))
+                         for r in own(p).iter("register") if _t(r, "name") and _t(r, "addressOffset"))
+
     def arrays(p):
         """Register array name -> element count: TIMER EVENTS_COMPARE[%s] -> 6."""
         return {re.sub(r"\[%s\]|%s", "", _t(r, "name")).upper(): _int(_t(r, "dim"))
@@ -240,7 +248,8 @@ def read_svd(path: Path) -> dict:
         regs = [re.sub(r"\d+", "#", r.upper()) for r in regs_of(p)]
         out[name] = {"base": _int(base), "size": size_of(p), "group": field(p, "groupName"), "desc": field(p, "description"),
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
-                     "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p)}
+                     "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
+                     "layout": layout(p)}
     return {"name": _t(root, "name"), "cpu": cpu_d, "peripherals": out}
 
 
@@ -280,8 +289,10 @@ def learn(pairs) -> list[dict]:
                     if iname:
                         conns[_irq_role(iname, sn)] = conn
             known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
+                          "layout": sp["layout"],
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
+                          "reftypes": {k: R[v]["type"] for k, v in e["props"].items() if v in R and R[v].get("type")},
                           "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
                                     for c, tn, idx in e.get("links", [])
                                     if tn in R and R[tn].get("addr") in by_addr],
@@ -361,8 +372,9 @@ def vocabulary(known):
 
 
 def _abbreviates(short, long):
-    """WDT abbreviates WATCHDOG: same first letter, and every letter of the short word is in the long one."""
-    if len(short) < 2 or not long or short[0] != long[0]:
+    """WDT abbreviates WATCHDOG: same first letter, every letter of the short word is in the long one, and
+    the long one is clearly longer (RTC is another block than RSTC, not its abbreviation)."""
+    if len(short) < 2 or not long or short[0] != long[0] or len(long) - len(short) < MIN_ABBREVIATION_GAP:
         return False
     return all(short.count(ch) <= long.count(ch) for ch in set(short))
 
@@ -381,15 +393,35 @@ def _acronym(text):
     return "".join(w[0] for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", text or "")).upper()
 
 
-def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozenset(), known=(), idx=""):
+def _same_family(vendor, device):
+    """A class's vendor token and the device are of one family unless their longest shared run ends on a
+    letter and both go on with different digits: the family number differs from its first digit
+    (IMXRT700 vs MIMXRT1064, STM32L0 vs STM32L151).  A later digit (NRF52840 vs NRF52833) is a sibling
+    part, and a differing series letter (STM32WBA vs STM32U5) is not judged: Renode's ST classes span series."""
+    best, end = 0, None
+    for i in range(len(vendor)):
+        for j in range(len(device)):
+            n = _prefix(vendor[i:], device[j:])
+            if n > best:
+                best, end = n, (i + n, j + n)
+    if not best:
+        return False
+    i, j = end
+    return not (vendor[i - 1].isalpha() and i < len(vendor) and j < len(device)
+                and vendor[i].isdigit() and device[j].isdigit())
+
+
+def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozenset(), known=(), idx="",
+                 layout=frozenset()):
     """The chip's own Renode class for a block no example shows, and the word to name it by (or None):
     the class's block word for an instance of the same kind (UARTE1 -> uart for NRF52840_UART).
-    Vendor token: one the device name spells out whole (NRF in NRF52840) beats one that only shares a run
-    with it (NRF54L), then the longer.  Then a block word naming the SVD block (TIMER -> NRF52840_Timer;
+    Vendor token: of the device's family (not IMXRT700 for an MIMXRT1064) unless the class's examples have
+    this block's registers at the same offsets (same names alone: L0 RCC is not L1 RCC); one the device name
+    spells out whole (NRF in NRF52840) beats one that only shares a run with it (NRF54L), then the longer.  Then a block word naming the SVD block (TIMER -> NRF52840_Timer;
     TC for TC0: short, but the very name), the right kind (namespace), a class whose examples look somewhat
     like this block, the closer block word.  A class that matches only by kind is taken only when it is the
-    vendor's one such class.  Failing all, a class named by the description's initials (licensed IP:
-    Gigabit Ethernet MAC -> CadenceGEM)."""
+    vendor's one such class, and a catch-all namespace (Miscellaneous: a TRNG, an RCC) names no kind.
+    Failing all, a class named by the description's initials (licensed IP: Gigabit Ethernet MAC -> CadenceGEM)."""
     kinds = set(vocab.get(stem, {})) | set(vocab.get((group or "").upper(), {}))
     dev, scored = _alnum(device), []
     for c in catalogue:
@@ -399,13 +431,17 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         p = _common(v, dev)
         if p < MIN_VENDOR_PREFIX:
             continue
+        like = any(_jaccard(regs, x["regs"]) >= MIN_CLASS_SIMILARITY for x in known if x["type"] == c)
+        same_ip = any(_jaccard(layout, x["layout"]) >= MIN_LAYOUT_SIMILARITY for x in known if x["type"] == c)
+        if not (_same_family(v, dev) or same_ip):
+            continue                             # another family's class, and nothing says it is this IP
         b = _alnum(block)
         word = _block_word(b, stem, group)
         named = word >= MIN_VENDOR_PREFIX or (bool(b) and b in (_alnum(stem), _alnum(group)))
-        kind = ns in kinds or max(_prefix(_alnum(stem), _alnum(ns)), _prefix(_alnum(group), _alnum(ns))) >= MIN_VENDOR_PREFIX
+        kind = (ns in kinds and ns not in CATCH_ALL) or \
+            max(_prefix(_alnum(stem), _alnum(ns)), _prefix(_alnum(group), _alnum(ns))) >= MIN_VENDOR_PREFIX
         if not kind and not named:
             continue
-        like = any(_jaccard(regs, x["regs"]) >= MIN_CLASS_SIMILARITY for x in known if x["type"] == c)
         same = idx and max(_prefix(b, _alnum(stem)), _prefix(b, _alnum(group))) >= MIN_VENDOR_PREFIX
         scored.append(((v in dev, p), named, kind, like, word, -len(b), c, ns, block.lower() if same else None))
     if scored:
@@ -461,14 +497,16 @@ def _constructible(g, catalogue):
 ENUMS: dict = {}                 # enum -> members, set by the caller from Renode's assemblies
 
 
-def _enum_for(value, device):
-    """STM32Series.F4 for an STM32F091 -> STM32Series.F0: the member the device name spells out."""
+def _enum_for(value, device, accepted=None):
+    """STM32Series.F4 for an STM32F091 -> STM32Series.F0: the member the device name spells out, if the class
+    is known to accept it (accepted: the members its examples use; a class may reject others at
+    construction: STM32_CRC takes F0, F4 and WBA only).  Else the example's value stays."""
     enum, _, member = value.partition(".")
     members = ENUMS.get(enum)
     if not members or not member:
         return value
     dev = _alnum(device)
-    named = [m for m in members if len(_alnum(m)) >= 2 and _alnum(m) in dev]
+    named = [m for m in members if len(_alnum(m)) >= 2 and _alnum(m) in dev and (accepted is None or m in accepted)]
     return f"{enum}.{max(named, key=lambda m: len(m))}" if named else value
 
 
@@ -491,18 +529,48 @@ def _links_for(k, known):
     return out
 
 
-def _props_for(k, known, device):
+MIN_INSTANCE_EXAMPLES = 2     # examples that must all number a property by their instance to make it per-instance
+
+
+def _number(v):
+    """A repl value as a number, or None: '0x3' -> 3."""
+    try:
+        return _num(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _instance_props(same):
+    """Properties every numbered example of a class sets to its own instance number (portNumber 0x3 on
+    PORT3; lettered instances like PORTA say nothing)."""
+    out, n = None, 0
+    for x in same:
+        idx = _stem(x["svd_name"])[1]
+        if not idx.isdigit():
+            continue
+        n += 1
+        props = {p for p, v in x["props"].items() if _number(v) == int(idx)}
+        out = props if out is None else out & props
+    return out if out and n >= MIN_INSTANCE_EXAMPLES else set()
+
+
+def _props_for(k, known, device, idx=""):
     """Constructor properties: a value that differs between chips using this class comes from the chip
-    whose name is closest to this device (series: F0 for an STM32F0, not the F7 the registers matched)."""
+    whose name is closest to this device (series: F0 for an STM32F0, not the F7 the registers matched);
+    a property the examples set to their instance number takes this block's (portNumber of PORT3)."""
     props = dict(k["props"])
     same = [x for x in known if x["type"] == k["type"]]
+    inst = _instance_props(same) & set(props) if idx.isdigit() else set()
+    for prop in inst:
+        props[prop] = f"0x{int(idx):X}" if props[prop].lower().startswith("0x") else str(int(idx))
     dev = _alnum(device)
-    for prop in list(props):
+    for prop in [p for p in props if p not in inst]:
         values = {x["props"].get(prop) for x in same if prop in x["props"]}
         if len(values) > 1:
             best = max((x for x in same if prop in x["props"]), key=lambda x: (_common(_alnum(x["chip"]), dev), x is k))
             props[prop] = best["props"][prop]
-    return {p: _enum_for(v, device) for p, v in props.items()}
+    return {p: _enum_for(v, device, {x["props"][p].partition(".")[2] for x in same if p in x["props"]} or None)
+            for p, v in props.items()}
 
 
 def _line_groups(irqs, stem):
@@ -548,22 +616,143 @@ def _range_targets(pattern, irqs, pname):
     return None
 
 
-def outside_svd(repl: dict, svd: dict) -> set:
-    """Names of a platform's blocks no SVD address block covers (memories, core): the platform's own,
-    not the generator's to rename or replace."""
+def outside_svd(repl: dict, svd: dict) -> dict:
+    """The platform's blocks no SVD address block covers (memories, core), name -> class: the platform's
+    own, not the generator's to rename or replace."""
     spans = [(p["base"], p["base"] + (p["size"] or 1)) for p in svd["peripherals"].values()]
-    return {n for n, e in repl.items()
+    return {n: e.get("type") for n, e in repl.items()
             if e.get("addr") is None or e["addr"] >= CORE_PRIVATE or not any(lo <= e["addr"] < hi for lo, hi in spans)}
 
 
+def _cls(t):
+    """Class name without namespace: shipped files write both Timers.STM32L_RTC and STM32L_RTC."""
+    return (t or "").rpartition(".")[2]
+
+
+def _build(sn, sp, k, score, known, catalogue, device):
+    """The block for SVD peripheral sn as an instance of example k: its class, constructor properties,
+    interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
+    stem, idx = _stem(sn)
+    irqs, taken = {}, set()
+    named = _line_groups(sp["irqs"], stem) if k.get("ranges") else {}
+    for conn, src in _chunks(sorted(named)):
+        irqs[conn] = [named[i] for i in src]
+        taken |= set(irqs[conn])
+    for conn, pattern in (k.get("ranges") or {}).items():
+        numeric = re.fullmatch(r"[\d\-, ]+", conn[1:-1])
+        if numeric and any(i in named for i in _expand(conn[1:-1])):
+            continue                                 # the SVD names say where these lines go
+        tg = _range_targets(pattern, sp["irqs"], sn)
+        if tg:
+            irqs[conn] = tg
+            taken |= set(tg)
+    for iname, v in sorted(sp["irqs"].items(), key=lambda t: t[1]):
+        if v in taken:
+            continue
+        conn = _conn(k, _irq_role(iname, sn), known, catalogue)
+        if conn is None:
+            continue                                 # no output of this class fits: leave the line unwired
+        irqs.setdefault(conn, []).append(v)
+    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": _props_for(k, known, device, idx),
+            "irqs": irqs, "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
+            "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
+            "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
+
+
+def _wanted(g, prop, known):
+    """Classes the examples of g's class give a reference property (rtcPeripheral -> STM32F4_RTC): a
+    constructor takes only a block of its parameter's type (Renode rejects the file otherwise)."""
+    return {_cls(x["reftypes"][prop]) for x in known if x["type"] == g["type"] and prop in x.get("reftypes", {})}
+
+
+def _coupled(g, prop, known):
+    """Properties that only mean something with reference prop (dmaChannel with dmaPeripheral: Renode
+    rejects a channel with no DMA to use it): named with the reference's first word, and no example
+    of the class has them without it."""
+    lead = re.match(r"[a-z]+", prop)
+    same = [x for x in known if x["type"] == g["type"]]
+    return [q for q in g["props"] if q != prop and lead and q.startswith(lead.group(0))
+            and all(prop in x["props"] for x in same if q in x["props"])]
+
+
+def _resolve_refs(gen, known, catalogue, device, reserved):
+    """Every property naming another block must name one of the class its constructor takes: keep a
+    target of the right class; else give the target that class when its registers match an example of
+    it (an F4 RTC matched as STM32L_RTC that STM32F4_RCC needs as STM32F4_RTC); else point to the chip's
+    one block of that class (dmaPeripheral: dma1, not the example's dma); else drop the property and the
+    ones coupled to it.  Returns notes of what changed."""
+    notes, retyped = [], set()
+    pending = [n for n in gen if gen[n].get("refprops")]
+    while pending:
+        n = pending.pop(0)
+        if n not in gen:
+            continue
+        g = gen[n]
+        for prop in g.pop("refprops", ()):
+            tgt, want = g["props"].get(prop), _wanted(g, prop, known)
+            have = gen[tgt]["type"] if tgt in gen else reserved.get(tgt) if isinstance(reserved, dict) else None
+            if tgt in gen or tgt in reserved or tgt in CORE_BLOCKS:
+                if not want or have is None or _cls(have) in want:
+                    g.setdefault("refs", set()).add(prop)
+                    continue
+            if tgt in gen and tgt not in retyped:
+                sn, sp = gen[tgt]["svd"]
+                cands = [(_jaccard(sp["regs"], x["regs"]), x) for x in known if _cls(x["type"]) in want]
+                score, x = max(cands, key=lambda t: t[0], default=(0.0, None))
+                if x is not None and score >= MIN_SIMILARITY:
+                    old = gen[tgt]["type"]
+                    gen[tgt] = {**_build(sn, sp, x, score, known, catalogue, device), "addr": gen[tgt]["addr"],
+                                "size": gen[tgt]["size"]}
+                    gen[tgt].pop("deps", None)
+                    retyped.add(tgt)
+                    pending.append(tgt)
+                    notes.append(f"{tgt}: {old} -> {x['type']} ({n}.{prop} takes that class)")
+                    g.setdefault("refs", set()).add(prop)
+                    continue
+            fit = [m for m, h in gen.items() if m != n and _cls(h["type"]) in want]
+            if want and len(fit) == 1:
+                g["props"][prop] = fit[0]
+                g.setdefault("refs", set()).add(prop)
+                notes.append(f"{n}.{prop}: {tgt} -> {fit[0]} (the chip's one {'/'.join(sorted(want))})")
+                continue
+            for q in [prop] + _coupled(g, prop, known):
+                g["props"].pop(q, None)
+            notes.append(f"{n}.{prop}: no {'/'.join(sorted(want)) or tgt} here, dropped")
+    return notes
+
+
+def _drop_dangling(gen, known, reserved, notes):
+    """A reference to a block that was left out afterwards points to the chip's one other block of the
+    class it takes, or goes, with the properties coupled to it."""
+    changed = False
+    for n, g in gen.items():
+        for prop in sorted(g.get("refs", ())):
+            tgt = g["props"].get(prop)
+            if tgt not in gen and tgt not in reserved and tgt not in CORE_BLOCKS:
+                changed = True
+                want = _wanted(g, prop, known)
+                fit = [m for m, h in gen.items() if m != n and _cls(h["type"]) in want]
+                if len(fit) == 1:
+                    g["props"][prop] = fit[0]
+                    notes.append(f"{n}.{prop}: {tgt} left out -> {fit[0]} (the chip's one {'/'.join(sorted(want))})")
+                    continue
+                for q in [prop] + _coupled(g, prop, known):
+                    g["props"].pop(q, None)
+                notes.append(f"{n}.{prop}: {tgt} left out, dropped")
+                g["refs"].discard(prop)
+    return changed
+
+
 def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str]]:
-    """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from"}}, and the SVD
+    """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "registers": (first, end)
+    address of its registers}}, and the SVD
     peripherals with no known block (left out: Renode treats their addresses as unimplemented).
     A block no example matches may still get the chip's own class from Renode's library (catalogue).
-    reserved: names the rest of the platform declares (memories): peripherals do not take them, and a
-    required constructor argument of that name is linked to them."""
+    reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
+    their names, and a reference or required constructor argument of that name is linked to them."""
     S = read_svd(svd_path)
     vocab = vocabulary(known)
+    device = S["name"] or Path(svd_path).name
     gen, missing, used = {}, [], set()
     for sn, sp in sorted(S["peripherals"].items(), key=lambda t: t[1]["base"]):
         if sp["base"] >= CORE_PRIVATE:
@@ -572,7 +761,7 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
         k, score, word = *nearest(known, stem, sp["regs"], sn), None
         if k is None:
             c, word = from_library(S["name"] or Path(svd_path).name.split(".")[0], stem, sp["group"], vocab,
-                                   catalogue, sp.get("desc"), sp["regs"], known, idx)
+                                   catalogue, sp.get("desc"), sp["regs"], known, idx, sp["layout"])
             if c is None:
                 missing.append(sn)
                 continue
@@ -583,49 +772,23 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
         if name in used or name in reserved:
             name = f"{name}_{_alnum(k['type'].rpartition('.')[2]).lower()}"
         used.add(name)
-        irqs, taken = {}, set()
-        named = _line_groups(sp["irqs"], stem) if k.get("ranges") else {}
-        for conn, src in _chunks(sorted(named)):
-            irqs[conn] = [named[i] for i in src]
-            taken |= set(irqs[conn])
-        for conn, pattern in (k.get("ranges") or {}).items():
-            numeric = re.fullmatch(r"[\d\-, ]+", conn[1:-1])
-            if numeric and any(i in named for i in _expand(conn[1:-1])):
-                continue                                 # the SVD names say where these lines go
-            tg = _range_targets(pattern, sp["irqs"], sn)
-            if tg:
-                irqs[conn] = tg
-                taken |= set(tg)
-        for iname, v in sorted(sp["irqs"].items(), key=lambda t: t[1]):
-            if v in taken:
-                continue
-            conn = _conn(k, _irq_role(iname, sn), known, catalogue)
-            if conn is None:
-                continue                                 # no output of this class fits: leave the line unwired
-            irqs.setdefault(conn, []).append(v)
-        gen[name] = {"type": k["type"], "addr": sp["base"], "size": sp["size"],
-                     "props": _props_for(k, known, S["name"] or Path(svd_path).name),
-                     "irqs": irqs, "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
-                     "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
-                     "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"]}
+        gen[name] = _build(sn, sp, k, score, known, catalogue, device)
     spans = [(g["addr"], g["addr"] + (g["size"] or 1)) for g in gen.values()]
-    for g in list(gen.values()):                 # a memory a block needs is placed where the example had it
-        for dep, d in g.pop("deps", {}).items():
+    for g in list(gen.values()):                 # a memory a block needs is placed where the example had it,
+        for dep, d in g.pop("deps", {}).items():  # unless the platform has its own of that name (flash)
             a = g["addr"] + d["rel"]
             free = all(not (lo < a + (d["size"] or 1) and a < hi) for lo, hi in spans)
-            if dep not in gen and free:
+            if dep not in gen and dep not in reserved and free:
                 gen[dep] = {"type": d["type"], "addr": a, "size": d["size"], "props": dict(d["props"]), "irqs": {},
                             "from": f"dependency of {g['type']}"}
                 spans.append((a, a + (d["size"] or 1)))
-    for g in gen.values():                       # a link to another block holds only if that block is here
-        for prop in g.pop("refprops", ()):
-            if g["props"].get(prop) not in gen:
-                g["props"].pop(prop, None)
+    notes = _resolve_refs(gen, known, catalogue, device, reserved)
     for n, g in gen.items():                     # a required argument naming another block: link it when it exists
         for ctor in (catalogue.get(g["type"], {}).get("ctors", []) if isinstance(catalogue, dict) else []):
             for prm, req in ctor:
                 if req and prm not in g["props"] and prm != n and (prm in gen or prm in CORE_BLOCKS or prm in reserved):
                     g["props"][prm] = prm
+                    g.setdefault("refs", set()).add(prm)
                 elif req and prm not in g["props"] and _count(prm, g.get("arrays", {})):
                     g["props"][prm] = _count(prm, g["arrays"])
     by_stem = {}
@@ -643,16 +806,30 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
             if "" in g["irqs"]:
                 g["irqs"].setdefault(outs[0], []).extend(g["irqs"].pop(""))
             g["links"] = [(outs[0] if c == "" else c, tg, ix) for c, tg, ix in g["links"]]
-    for name in [n for n, g in gen.items() if not _constructible(g, catalogue)]:
-        missing.append(f"{name} ({gen.pop(name)['type']}: constructor arguments unknown)")
-    for name in _alternates(gen):
-        missing.append(f"{name} (alternate view of an address another block takes)")
-        gen.pop(name)
-    _windows(gen)
+    while True:                                  # leaving a block out can strand a reference to it: repeat
+        gone = [n for n, g in gen.items() if not _constructible(g, catalogue)]
+        for name in gone:
+            missing.append(f"{name} ({gen.pop(name)['type']}: constructor arguments unknown)")
+        alts = _alternates(gen)
+        for name in alts:
+            missing.append(f"{name} (alternate view of an address another block takes)")
+            gen.pop(name)
+        dangling = _drop_dangling(gen, known, reserved, notes)
+        if not (gone or alts or dangling):
+            break
+    for n, g in gen.items():                     # a link to a block left out goes with it
+        for c, t, ix in g.get("links", []):
+            if t not in gen:
+                notes.append(f"{n}: {c or 'IRQ'} -> {t} left out, link dropped")
+        g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t in gen]
+    _windows(gen, S["peripherals"])
     for g in gen.values():
-        for key in ("arrays", "alt", "window"):
+        if g.get("window") and g.get("svd"):      # where the registers are: what the block really models
+            base = g["svd"][1]["base"]
+            g["registers"] = (base + g["window"][0], base + g["window"][1])
+        for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "peripherals": gen}, missing
+    return {"cpu": S["cpu"], "peripherals": gen, "notes": notes}, missing
 
 
 COUNT_PARAM = "numberOf"      # constructor argument counting a register array: numberOfEvents <- EVENTS_COMPARE[6]
@@ -685,23 +862,39 @@ def _alternates(gen):
 
 
 REGISTER_WINDOW_ALIGN = 0x100   # a block narrowed to its registers starts and ends on this boundary
+WORD = 4                        # unless that still overlaps a neighbour: then it ends on a word boundary
 
 
-def _windows(gen):
-    """Blocks at different bases whose SVD address blocks overlap (P0 0x50000000 +0x1000, P1 0x50000300):
-    the address blocks cannot both be true, so each takes the window its registers occupy (P0 at +0x500)."""
-    items = [(n, g) for n, g in gen.items() if g.get("size") and g.get("window")]
-    clash = set()
-    for i, (a, ga) in enumerate(items):
-        for b, gb in items[i + 1:]:
-            if ga["addr"] != gb["addr"] and ga["addr"] < gb["addr"] + gb["size"] and gb["addr"] < ga["addr"] + ga["size"]:
-                clash |= {a, b}
-    for n in clash:
-        g = gen[n]
-        lo, hi = g["window"]
-        lo -= lo % REGISTER_WINDOW_ALIGN
-        hi += -hi % REGISTER_WINDOW_ALIGN
-        g["addr"], g["size"] = g["addr"] + lo, hi - lo
+def _overlapping(boxes):
+    """Names whose (addr, size) boxes overlap another's at a different base."""
+    items, out = list(boxes.items()), set()
+    for i, (a, (aa, sa)) in enumerate(items):
+        for b, (ab, sb) in items[i + 1:]:
+            if aa != ab and aa < ab + sb and ab < aa + sa:
+                out |= {a, b}
+    return out
+
+
+def _windows(gen, svd_peripherals):
+    """SVD peripherals at different bases whose address blocks overlap (P0 0x50000000 +0x1000, P1 0x50000300):
+    the address blocks cannot both be true, so each such block takes the window its registers occupy (P0
+    at +0x500), widened to REGISTER_WINDOW_ALIGN; where the widened windows still overlap (SAM4S RSTC
+    0x400E1400 and RTC 0x400E1460, 0x10 apart in 0x200 blocks), the exact register window.  Judged on all
+    the SVD's peripherals: a block must not cover a neighbour's registers even when that one is left out."""
+    boxes = {n: (p["base"], p["size"]) for n, p in svd_peripherals.items() if p.get("size") and p.get("window")}
+    clash = _overlapping(boxes)
+
+    def narrow(n, align):
+        lo, hi = svd_peripherals[n]["window"]
+        lo -= lo % align
+        hi += -hi % align
+        return boxes[n][0] + lo, hi - lo
+    wide = {n: narrow(n, REGISTER_WINDOW_ALIGN) if n in clash else boxes[n] for n in boxes}
+    tight = _overlapping(wide) & clash
+    for g in gen.values():
+        n = g.get("svd", ("",))[0]
+        if n in clash and g["addr"] == boxes[n][0]:
+            g["addr"], g["size"] = narrow(n, WORD) if n in tight else wide[n]
 
 
 def write_repl(model: dict, path: Path) -> str:
@@ -739,19 +932,24 @@ def repl_text(model: dict, core: bool = True) -> str:
 
 
 # ----------------------------------------------------------------------------- consistency
-LITERALS = {"true", "false", "empty", "null", "sysbus"}   # bare words a repl value may be that name no block
+LITERALS = {"true", "false", "empty", "null", "none", "sysbus"}   # bare words naming no block ("@ none": unregistered)
 
 
 def _blocks(text: str) -> list[list[str]]:
-    """Top-level repl entries, each the header line and its indented lines (comments and 'using' lines alone)."""
-    out, string = [], False
+    """Top-level repl entries, each the header line and its indented lines (comments and 'using' lines alone;
+    a multi-line '@ { ... }' registration, whose '}' may stand in the first column, is part of its entry)."""
+    out, string, depth = [], False, 0
     for line in text.splitlines():
-        if not string and line and not line[0].isspace():
+        if not string and depth <= 0 and line and not line[0].isspace():
             out.append([line])
+            depth = 0
         elif out:
             out[-1].append(line)
         else:
             out.append([line])
+        if not string:
+            code = line.split("//")[0]
+            depth += code.count("{") - code.count("}")
         string ^= line.count(MULTILINE) % 2 == 1
     return out
 

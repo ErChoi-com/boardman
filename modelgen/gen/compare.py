@@ -37,11 +37,17 @@ def flatten(repl: Path, root: Path, seen=None) -> str:
 
 
 def drop_blocks(text: str, names: set) -> str:
-    out, skip, string = [], False, False
+    """The repl text without the named entries; an entry runs to the next declaration (a multi-line string
+    and a multi-line '@ { ... }' registration, whose '}' may stand in the first column, belong to it)."""
+    out, skip, string, depth = [], False, False, 0
     for line in text.splitlines():
-        if line and not string and not line[0].isspace() and not line.startswith("//"):
+        code = line.split("//")[0]
+        if line and not string and depth <= 0 and not line[0].isspace() and not line.startswith("//"):
             m = re.match(r"^(\w+)\s*:", line)
             skip = bool(m and m.group(1) in names)
+            depth = 0
+        if not string:
+            depth += code.count("{") - code.count("}")
         string ^= line.count(G.MULTILINE) % 2 == 1         # lines of a multi-line string declare nothing
         if not skip:
             out.append(line)
@@ -64,6 +70,30 @@ def declared_by_dependents(chip: str, R: Path) -> set:
     return names
 
 
+def fit_inside(model: dict, rest: dict, at) -> set:
+    """Shipped blocks left standing inside a generated block's SVD address block: one among the generated
+    block's registers (a Python shim for one register, pwrCsr1 inside PWR) is modelled by it and goes; for
+    one past them (FDCAN message RAM inside FDCAN1's 0xC00 block) the generated block is narrowed to its
+    register window, as _windows does for SVD blocks that overlap.  Returns the names that go; the model
+    records what was narrowed in its notes."""
+    gone = set()
+    for gname, g in model["peripherals"].items():
+        lo, hi = g["addr"], g["addr"] + (g.get("size") or 1)
+        inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < CORE_PRIVATE and a != lo}
+        regs = g.get("registers")
+        past = {n: a for n, a in inside.items() if regs and not regs[0] <= a < regs[1]}
+        gone |= set(inside) - set(past)
+        if past:
+            for align in (G.REGISTER_WINDOW_ALIGN, G.WORD):
+                a0, a1 = regs[0] - regs[0] % align, regs[1] + -regs[1] % align
+                if not any(a0 <= a < a1 for a in past.values()):
+                    break
+            g["addr"], g["size"] = a0, a1 - a0
+            model.setdefault("notes", []).append(f"{gname}: narrowed to its registers <0x{a0:X}, +0x{a1 - a0:X}> "
+                                                 f"clear of {', '.join(sorted(past))}")
+    return gone
+
+
 def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path = None) -> tuple[str, dict]:
     ship = G.read_repl(chip_repl)
     bases = {p["base"] for p in G.read_svd(svd)["peripherals"].values()}
@@ -72,6 +102,7 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
     bases |= {g["addr"] for g in model["peripherals"].values()}     # a block placed at its register window
     at = lambda e: e.get("addrs") or ([e["addr"]] if e.get("addr") is not None else [])
     replaced = {n for n, e in ship.items() if any(a in bases and a < CORE_PRIVATE for a in at(e))}
+    replaced |= fit_inside(model, {n: e for n, e in ship.items() if n not in replaced}, at)
     keep = (set(ship) - replaced) | dependents
     # the platform's other files and the tests name blocks as the shipped file does: a generated block
     # standing where a shipped one stood takes its name
@@ -94,7 +125,8 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
         renamed.append(b)
     text, pruned = G.prune_dangling(text.rstrip() + "\n\n" + "\n\n".join(renamed) + "\n")
     return text, {"replaced": len(replaced), "generated": len(model["peripherals"]), "missing": len(missing),
-                  "renamed": len(mapping), "pruned": pruned}
+                  "covered": sorted(replaced - {n for n, e in ship.items() if any(a in bases for a in at(e))}),
+                  "renamed": len(mapping), "pruned": pruned, "left_out": missing, "adjusted": model.get("notes", [])}
 
 
 def official(xml_path: Path):
