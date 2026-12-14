@@ -156,26 +156,77 @@ def test_nets_drawn_on_the_sheet_but_not_named_are_kept(work):
     """Mistake caught (auditor): auto-layout given only some of the nets, so nets already drawn on the sheet
     but not named in the call are dropped and the result written; or, when the call also asks for a net the
     sheet lacks (so the sheet as it is already scores a netlist change), a candidate that makes the new net
-    but drops a drawn one counted as no worse and written."""
-    for i, extra in enumerate(({}, {"NEW": ["R1.1", "R2.2"]})):
+    but drops a drawn one counted as no worse and written. With every net named, a candidate that keeps them
+    all (and makes the new one) is written."""
+    new = {"NEW": ["R1.1", "R2.2"]}
+    for i, (with_other, extra) in enumerate(((False, {}), (True, {}), (False, new), (True, new))):
         x = TD._cross_case(work)(__import__("random").Random(7))
         TD._cross_it(x)
         drawn = XS.connectivity(x["sch"])
         assert len(drawn) == 2
         mid = next(n for n in drawn if "R1.2" in n or "R1.1" in n)
         other = next(n for n in drawn if n is not mid)
-        r = XS.explore_schematic(x["sch"], nets={"MID": mid, **extra}, candidates=7, apply=True,
-                                 out_dir=str(work / f"kept{i}"))
+        nets = {"MID": mid, **({"OTHER": other} if with_other else {}), **extra}
+        r = XS.explore_schematic(x["sch"], nets=nets, candidates=3, apply=True, out_dir=str(work / f"kept{i}"))
         ok = [c for c in r["candidates"] if "error" not in c]
         assert ok, r["candidates"]
+        kept = []
         for c in ok:
             got = XS.connectivity(c["sch"])
-            keeps = any(set(other) <= set(g) for g in got) and all(any(set(n) <= set(g) for g in got)
-                                                                  for n in [mid, *extra.values()])
+            keeps = all(any(set(n) <= set(g) for g in got) for n in [mid, other, *extra.values()])
+            kept.append(keeps)
             assert ("netlist_changed" in c["worse_than_current"]) == (not keeps), (c["name"], got)
+        assert any(kept) == with_other, (i, kept)
         after = XS.connectivity(x["sch"])
         assert any(set(other) <= set(g) for g in after), after          # never written without it
         assert r["written"] == any(not c["worse_than_current"] and c["score"] < r["current"]["score"] for c in ok)
+        assert r["written"] == with_other, (i, r["current"], [(c["name"], c["score"]) for c in ok])
+
+
+def test_a_rail_named_here_is_the_same_rail_on_other_sheets(work):
+    """Mistake caught (benchmark): a rail given to auto-layout was expected to stay a net of this sheet's pins
+    alone, so tying them to the rail, which joins the rail's pins on every other sheet, read as a netlist
+    change and every candidate on a real multi-sheet board was rejected."""
+    from kicad_mcp import hierarchy as H
+    x = TD._cross_case(work)(__import__("random").Random(5))
+    sch = x["sch"]
+    sub = H.add_sheet(sch, "sub", x_mm=30.48, y_mm=30.48, file="sub.kicad_sch")
+    sub = str(Path(sch).parent / "sub.kicad_sch")
+    SC.add_symbol(sub, "Device:R", 101.6, 101.6, ref="R9", value="1k")
+    SC.connect_power(sub, "R9.2", "GND")
+    drawn = XS.connectivity(sch)
+    nets = {f"N{k}": n for k, n in enumerate(drawn)}
+    r = XS.explore_schematic(sch, nets=nets, power={"GND": ["R3.1", "R4.2"]}, candidates=2,
+                             out_dir=str(work / "rail"))
+    ok = [c for c in r["candidates"] if "error" not in c]
+    assert ok and r["current"]["terms"]["netlist_changed"]["count"] > 0, r["current"]   # the sheet lacks the rail
+    for c in ok:
+        gnd = next(g for g in XS.connectivity(c["sch"]) if "R9.2" in g)
+        assert {"R3.1", "R4.2"} <= set(gnd), gnd
+        assert "netlist_changed" not in c["hard_failures"] + c["worse_than_current"], c
+
+
+def test_the_netlist_cache_follows_the_sheets_in_use(work):
+    """Mistake caught (review): the project netlist was cached on every .kicad_sch under the folder, so the
+    search's own candidate copies kept throwing it away, while a sheet in a sub-folder is part of the key."""
+    import os
+    from kicad_mcp import design_check as DC
+    from kicad_mcp import hierarchy as H
+    sch = TD._cross_case(work)(__import__("random").Random(5))["sch"]
+    (Path(sch).parent / "parts").mkdir()
+    H.add_sheet(sch, "sub", x_mm=30.48, y_mm=30.48, file="parts/sub.kicad_sch")
+    sub = str(Path(sch).parent / "parts" / "sub.kicad_sch")
+    SC.add_symbol(sub, "Device:R", 101.6, 101.6, ref="R9", value="1k")
+    first = DC._netlist(sch)
+    stray = Path(sch).parent / "explore" / "c1.kicad_sch"
+    stray.parent.mkdir()
+    stray.write_text(Path(sub).read_text(encoding="utf-8"), encoding="utf-8")
+    assert DC._netlist(sch) is first                       # a copy outside the hierarchy changes nothing
+    SC.connect_power(sub, "R9.2", "GND")
+    st = os.stat(sub)
+    os.utime(sub, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    nets = DC._netlist(sch)[1]
+    assert nets is not first[1] and any(r == "R9" and q == "2" for r, q, _ in nets["GND"]), nets.get("GND")
 
 
 def test_hostile_arguments_are_refused(work):

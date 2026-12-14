@@ -1026,6 +1026,20 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
             spot = label_spot(path, pin, kind, name, 1, peers=peers)
             sch = SC.Sch(path)
             pi = SC._pin_xy(sch, pin)
+            ox, oy = pi["outward"]
+            if not spot:
+                # nowhere clean: a longer straight stub, on a free run only. Never onto a cell
+                # something else connects at (that would join two nets)
+                m = R._Model(sch, by_name=False)
+                c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
+                run = next((r for k in range(2, 21) for r in [[(c0[0] + ox * i, c0[1] + oy * i)
+                                                               for i in range(1, k + 1)]]
+                            if not any(c in m.occ or c in m.geo for c in r)), None)
+                if run is None:   # no free run either: a dog-leg that may cross another pin's first cells
+                    spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
+                    if not spot:
+                        raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
+                                         f"give the layout more room (block_gap, pin_lane) or move the label")
             if spot:
                 cells, ang, junction = spot
                 pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
@@ -1033,18 +1047,6 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
                 if junction:
                     sch.insert(SC._junction_block(pts[0]))
             else:
-                # nowhere clean: a longer straight stub, on a free run only. Never onto a cell
-                # something else connects at (that would join two nets)
-                ox, oy = pi["outward"]
-                m = R._Model(sch, by_name=False)
-                c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
-                for k in range(2, 21):
-                    run = [(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)]
-                    if not any(c in m.occ or c in m.geo for c in run):
-                        break
-                else:
-                    raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
-                                     f"give the layout more room (block_gap, pin_lane) or move the label")
                 end = run[-1]
                 pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(end[0]), R._mm(end[1]))]
                 ang = SC._DIR_ANGLE.get((ox, oy), 0)

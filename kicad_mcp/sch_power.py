@@ -416,11 +416,13 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
             or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
 
 
-def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=()):
+def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=(),
+               strict: bool = True):
     """Where a net / global / hierarchical label for `pin` goes: straight out of the pin when its
     text clears everything, else a dog-leg aside. The straight run toward a pin of the same net
     lined up in front (peers: pin names on this net, wired or not yet) is left free, so that wire
-    can still be drawn.
+    can still be drawn; with strict, so are the two cells out of every other pin (the stub may not
+    cross them).
     Returns (corner cells, angle, needs_junction) or None."""
     sch = SC.Sch(schematic_path)
     m = R._Model(sch, by_name=False)
@@ -442,12 +444,14 @@ def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: 
             keep |= {(sx + ox * i, sy + oy * i) for i in range(2, k)}  # the first cell is shared
     # the run straight out of every other pin stays free for that pin's own wire or label: a dog-leg
     # parked there would take the spot (and a label landing on another's spot shorts the two nets)
-    fronts = set()   # the two cells straight out of every other pin: no stub crosses them (that pin's own
-    for name, q in m.pins.items():      # wire or label starts there; a stub across them boxes the pin in)
+    # the two cells straight out of every other pin are where that pin's own wire or label starts: with
+    # strict, no stub crosses them (one across boxes the pin in)
+    fronts = set()
+    for name, q in m.pins.items():
         if q is not src:
             run = [(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for i in (1, 2, 3)]
             keep |= set(run)
-            fronts |= set(run[:2])
+            fronts |= set(run[:2]) if strict else set()
 
     def place(end, last):
         ang = SC._DIR_ANGLE[tuple(last)]

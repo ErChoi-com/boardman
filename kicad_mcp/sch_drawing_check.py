@@ -17,7 +17,7 @@ sheet can be put through (check_board's 'drawing' section):
                     chip, crystal or connector pin on its net, when the net has one on the sheet:
                     a decap joined to its IC only through power symbols, a load cap only by a label
 - cap_far_from_pin  a capacitor with a ground side further than the style's decap_max (across plus down)
-                    from the nearest chip power pin on its net: wired, but parked away from its pin
+                    from the nearest chip, crystal or connector pin on its net: wired, but parked away
 - unwired_part      a part none of whose pins is joined to anything or marked not connected
 
 Every kind is a failure: these are how schematics are drawn, not taste. The knobs (clearance,
@@ -199,7 +199,8 @@ def _connectivity(s, segs, labels):
 
 
 def _rail_caps(conn):
-    """(cap ref, its non-ground pin, that pin's net) for each two-pin capacitor with one side on ground."""
+    """(cap ref, its non-ground pin, its ground pin, the non-ground pin's net, {net: power names}) for each
+    two-pin capacitor with one side on ground."""
     pins, parts, phys, full = conn
     comp_power: dict = {}
     for ref, pk, pt, pw, _, _ in pins:
@@ -216,8 +217,8 @@ def _rail_caps(conn):
         a, b = sorted(d["pins"])
         ga, gb = is_ground(a), is_ground(b)
         if ga != gb:
-            sig = b if ga else a
-            yield ref, sig, full.find(("P", sig)), comp_power
+            sig, gnd = (b, a) if ga else (a, b)
+            yield ref, sig, gnd, full.find(("P", sig)), comp_power
 
 
 def _serves(parts, ref) -> bool:
@@ -232,7 +233,7 @@ def _floating_caps(conn, labels) -> list[tuple[str, str]]:
     by name (power symbols, labels), never by wire."""
     pins, parts, phys, full = conn
     out = []
-    for ref, sig, net, comp_power in _rail_caps(conn):
+    for ref, sig, _, net, comp_power in _rail_caps(conn):
         want = sorted({pk for r, pk, _, _, _, _ in pins if r != ref and _serves(parts, r) and full.find(("P", pk)) == net})
         if not want:
             continue
@@ -248,17 +249,17 @@ def _floating_caps(conn, labels) -> list[tuple[str, str]]:
 
 def _caps_far(conn, max_mm: float) -> list[tuple[str, str]]:
     """(cap ref, why) for capacitors with a ground side whose other pin is further than max_mm (across plus
-    down) from the nearest power pin of a chip on its net: a decap parked away from the pin it serves."""
-    pins, parts, phys, full = conn
+    down) from the nearest pin on its net it is placed for (a chip, crystal or connector pin, as for
+    floating_cap): a decap parked away from the pin it serves."""
+    pins, parts, _, full = conn
     at = {pk: pt for _, pk, pt, _, _, _ in pins}
     out = []
-    for ref, sig, net, _ in _rail_caps(conn):
-        far = [(abs(pt[0] - at[sig][0]) + abs(pt[1] - at[sig][1]), pk) for r, pk, pt, _, _, kind in pins
-               if r != ref and kind in ("power_in", "power_out") and len(parts[r]["pins"]) > 2
-               and not r.startswith("#") and full.find(("P", pk)) == net]
-        if far and min(far)[0] > max_mm + 0.01:
-            d, pk = min(far)
-            out.append((ref, f"{ref} is {d:.1f} mm from {pk}, the nearest power pin it serves (most {max_mm} mm): "
+    for ref, sig, _, net, _ in _rail_caps(conn):
+        gaps = [(abs(pt[0] - at[sig][0]) + abs(pt[1] - at[sig][1]), pk) for r, pk, pt, _, _, _ in pins
+                if r != ref and _serves(parts, r) and full.find(("P", pk)) == net]
+        if gaps and min(gaps)[0] > max_mm + 0.01:
+            d, pk = min(gaps)
+            out.append((ref, f"{ref} is {d:.1f} mm from {pk}, the nearest pin it serves (most {max_mm} mm): "
                              f"put it beside that pin"))
     return out
 
@@ -271,8 +272,7 @@ def _unwired(conn, marks) -> list[str]:
     for a in list(full.p):
         size[full.find(a)] = size.get(full.find(a), 0) + 1
     joined = {pk for _, pk, pt, _, _, _ in pins if size.get(full.find(("P", pk)), 1) > 1 or pt in marks}
-    return [ref for ref, d in sorted(parts.items())
-            if not ref.startswith("#") and d["pins"] and not d["pins"] & joined]
+    return [ref for ref, d in sorted(parts.items()) if not ref.startswith("#") and not d["pins"] & joined]
 
 
 def _power_down(conn) -> list[tuple[str, str]]:
@@ -280,27 +280,13 @@ def _power_down(conn) -> list[tuple[str, str]]:
     on a rail the supply symbol feeding a cap by wire is not below the cap's supply pin (no running
     the rail up to a cap bank and back down)."""
     pins, parts, phys, full = conn
-    comp_power: dict = {}
-    for ref, pk, pt, pw, _, _ in pins:
-        if pw:
-            comp_power.setdefault(full.find(("P", pk)), set()).add(pw)
-
-    def ground(pk):
-        return any(any(g in v.upper() for g in _GROUND) for v in comp_power.get(full.find(("P", pk)), ()))
     at = {pk: pt for _, pk, pt, _, _, _ in pins}
     arrows: dict = {}  # physical group -> heights of the supply symbols on it
     for ref, pk, pt, pw, _, _ in pins:
         if pw and not pw.upper().endswith("PWR_FLAG") and not any(g in pw.upper() for g in _GROUND):
             arrows.setdefault(phys.find(("P", pk)), []).append((pt[1], pw))
     out = []
-    for ref, d in sorted(parts.items()):
-        if ref.startswith("#") or len(d["pins"]) != 2 or not (d["lib"].startswith("Device:C") or
-                                                              (ref[:1] == "C" and ref[1:2].isdigit())):
-            continue
-        a, b = sorted(d["pins"])
-        if ground(a) == ground(b):
-            continue
-        s, g = (b, a) if ground(a) else (a, b)
+    for ref, s, g, _, _ in _rail_caps(conn):
         if at[s][1] > at[g][1] + 0.01:
             out.append((ref, f"{ref} is drawn ground side up ({g} above {s}): turn it so ground is at the bottom"))
             continue

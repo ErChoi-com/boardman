@@ -769,7 +769,8 @@ def place_worker(spec: dict) -> dict:
 
 
 def fab_rules(pcb: str, fab: dict) -> int:
-    """Raise the project file beside `pcb` (a candidate's copy) to the fab's minimums, so the router never
+    """Raise the project file beside `pcb` (a copy: a candidate, or the board as it is so both are checked
+    under the same rules) to the fab's minimums, so the router never
     draws what fab_minimums rejects: each net class's track and diff-pair widths, clearance and diff-pair gap,
     via drill and via diameter (drill plus both annular rings at least), and the board's own minimum track,
     clearance, via and annular ring. Returns the number of values raised."""
@@ -789,8 +790,9 @@ def fab_rules(pcb: str, fab: dict) -> int:
         for k, lo in (("track_width", fab["track"]), ("diff_pair_width", fab["track"]), ("clearance", fab["gap"]),
                       ("diff_pair_gap", fab["gap"]), ("via_drill", fab["via_drill"])):
             lift(c, k, lo)
-        if isinstance(c, dict) and isinstance(c.get("via_drill"), (int, float)):
-            lift(c, "via_diameter", max(fab["via_pad"], c["via_drill"] + 2 * fab["annular"]))
+        if isinstance(c, dict):     # a class with no drill of its own drills at least the fab's minimum
+            drill = c["via_drill"] if isinstance(c.get("via_drill"), (int, float)) else fab["via_drill"]
+            lift(c, "via_diameter", max(fab["via_pad"], drill + 2 * fab["annular"]))
     rules = ((d.get("board") or {}).get("design_settings") or {}).get("rules")
     for k, lo in (("min_track_width", fab["track"]), ("min_clearance", fab["gap"]),
                   ("min_via_diameter", fab["via_pad"]), ("min_via_annular_width", fab["annular"])):
@@ -903,6 +905,7 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
     workers = workers or max(1, (os.cpu_count() or 2) // 2)
 
     p0 = str(E.copy_design(str(pcb), work / "p0-current"))
+    fab_rules(p0, FABS[cons["params"]["fab"]])    # the board as it is, checked under the rules candidates get
     if any(not z.GetIsRuleArea() for z in pcbnew.LoadBoard(p0).Zones()):
         from .routing import _fill
         _fill(p0)        # scored with its pours filled, as every candidate is

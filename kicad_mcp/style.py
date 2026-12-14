@@ -35,7 +35,7 @@ FIELDS = {
     "min_clearance": (1.27, "mm", 0.0, 50.8, "the drawing check: part bodies closer than this fail"),
     "decap_max": (38.1, "mm", 0.0, 254.0,
                   "the drawing check: a cap with a ground side may be at most this far (across plus down) "
-                  "from the nearest chip power pin on its net (0: not checked)"),
+                  "on the sheet from the nearest chip, crystal or connector pin on its net (0: not checked)"),
     "flow": ("left_to_right", "choice", None, None,
              "which way signals run, driver to what it drives: 'left_to_right', 'right_to_left', "
              "'top_to_bottom', 'bottom_to_top', or 'none' to not check it"),

@@ -35,15 +35,15 @@ T(SIDE, "power_sideways", 2, False, "power symbols turned sideways")
 T(SIDE, "flow_backwards", 2, False, "signals flowing against the style's flow (inputs left, outputs right)")
 T(SIDE, "floating_cap", 5, False, "decoupling caps joined to the chip they serve only by name, not by wire")
 T(SIDE, "cap_far_from_pin", 5, False, "caps with a ground side further than the style's decap_max from the "
-                                      "nearest chip power pin on their net")
+                                      "nearest chip, crystal or connector pin on their net")
 T(SIDE, "unwired_part", 20, True, "parts with nothing wired to any pin")
 T(SIDE, "wire_length", 0.01, False, "wire length, mm")
 T(SIDE, "bends", 0.2, False, "wire corners")
 T(SIDE, "labels", 0.3, False, "local net labels (each is a jump the reader has to follow)")
 T(SIDE, "group_spread", 0.02, False, "for each of params.groups, the width plus height of the box round its parts, mm")
-T(SIDE, "netlist_changed", 100, True, "connections the layout broke or made: nets of the sheet split in two, plus nets "
-                                     "joined that should not be (against the sheet as it was, or against the nets / "
-                                     "power given to explore_schematic)", fixed=True)
+T(SIDE, "netlist_changed", 100, True, "connections the layout broke or made against the expected nets (the sheet "
+                                     "as drawn, plus the nets / power given to explore_schematic): nets split in two, "
+                                     "plus nets joined that should not be", fixed=True)
 E.param(SIDE, "groups", {}, E.is_groups)
 
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
@@ -189,7 +189,8 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     get_layout_constraints(path, side='schematic') shows them).
     workers: candidates run at once (0 = CPUs / 2).
     apply: write the best layout over the sheet, after a checkpoint, if it makes no hard limit worse than the
-    sheet has it now (connections broken or made count as a hard limit) and scores better than it.
+    sheet has it now and scores better than it; its connections must be exactly the expected ones (a sheet
+    that lacks a net asked for can't trade a drawn net for it).
     Returns each candidate's score with every term on its own, the best one and where its files are."""
     check_not_open(schematic_path)
     sch = Path(schematic_path)
@@ -211,8 +212,11 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     t0 = time.time()
     work = Path(out_dir).resolve() if out_dir else Path(tempfile.mkdtemp(prefix="tw-explore-sch-"))
     expect = connectivity(str(sch))     # auto_layout redraws every wire: what is drawn now must come back too
-    if kind == "auto_layout":
-        expect = merged(expect, [sorted(set(p)) for p in list(nets.values()) + list((power or {}).values())])
+    if kind == "auto_layout":        # a rail is one net across the project: its pins here join the rail's pins there
+        from .design_check import _netlist
+        rails = {name: {f"{r}.{q}" for r, q, _ in nodes} for name, nodes in _netlist(str(sch))[1].items()}
+        expect = merged(expect, [sorted(set(p)) for p in nets.values()],
+                        [sorted(set(p) | rails.get(r, set())) for r, p in (power or {}).items()])
     base = {**measure(str(sch), cons), "netlist_changed": netlist_changed(str(sch), expect)}
     cur = E.score(base, cons)
     vs = E.variants(SIDE, kind)[:candidates]

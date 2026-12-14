@@ -111,7 +111,8 @@ def test_decap_wired_but_parked_away_fails(work):
 
 def test_a_part_with_nothing_wired_fails(work):
     """A resistor dropped on the sheet with no wire, label or power symbol on either pin fails; one with
-    both pins marked not connected, or with a label on one pin, does not."""
+    both pins marked not connected, with a label on one pin, or with a label or a power symbol sat right
+    on a pin end (no wire at all), does not."""
     def break_it(x):
         x["bad"] = SC.add_symbol(x["sch"], "Device:R", 50.8, 139.7, value="10k")["ref"]
     P.catches(_clean_of("unwired_part"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
@@ -124,6 +125,10 @@ def test_a_part_with_nothing_wired_fails(work):
         for q in ("1", "2"):
             SC.add_no_connect(sch, f"{a}.{q}")
         SC.label_pin(sch, f"{b}.1", "SPARE")
+        for x, put in ((101.6, lambda q: SC.add_label(sch, "TAP", q["x_mm"], q["y_mm"])),
+                       (127.0, lambda q: SC.add_symbol(sch, "power:GND", q["x_mm"], q["y_mm"]))):
+            r = SC.add_symbol(sch, "Device:R", x, 139.7, value="10k")["ref"]
+            put(SC._pin_xy(SC.Sch(sch), f"{r}.2"))
         return _kinds(sch, "unwired_part")
     P.postcondition(f, _gen, lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
 

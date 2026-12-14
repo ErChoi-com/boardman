@@ -237,7 +237,8 @@ def test_typed_params_keep_their_types():
     for bad in ({"keepouts": 3}, {"fab": 1}, {"nonterm_max": 1}, {"groups": []}, {"fab": "nofab"},
                 {"keepouts": [[1, 1, 0, 0]]}, {"keepouts": [[0, 0, 1]]}, {"keepouts": [["0", 0, 1, 1]]},
                 {"high_speed": [1]}, {"hot": "U1"}, {"groups": {"a": "U1"}}, {"groups": {"a": [2]}},
-                {"impedance": {"USB*": 0}}, {"impedance": {"USB*": "90"}}, {"proxy_weights": {"ratsnest_mm": -1}}):
+                {"impedance": {"USB*": 0}}, {"impedance": {"USB*": "90"}}, {"proxy_weights": {"ratsnest_mm": -1}},
+                {"proxy_weights": {"nope": 1}}):
         try:
             E.load(None, "pcb", {"params": bad})
         except ValueError:
@@ -403,10 +404,13 @@ def test_copy_design_copies_the_project_but_not_earlier_copies(work):
     pd = Path(proj["project"]).parent
     (pd / E.FILE).write_text("{}", encoding="utf-8")
     (pd / "notes.txt").write_text("x", encoding="utf-8")
+    (pd / "lib").mkdir()                                  # a sub-folder that isn't a project: the design's own
+    (pd / "lib" / "parts.kicad_sym").write_text("(kicad_symbol_lib)", encoding="utf-8")
     out = E.copy_design(proj["board"], pd / "explore" / "c1")
     assert out == (pd / "explore" / "c1" / Path(proj["board"]).name).resolve() and out.exists()
     got = {p.name for p in (pd / "explore" / "c1").rglob("*") if p.is_file()}
     assert {Path(proj["board"]).name, Path(proj["schematic"]).name, E.FILE} <= got and "notes.txt" not in got
+    assert (pd / "explore" / "c1" / "lib" / "parts.kicad_sym").is_file()
     again = E.copy_design(proj["board"], pd / "explore" / "c2")
     assert not (again.parent / "explore").exists()
     import tempfile

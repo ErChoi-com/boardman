@@ -942,3 +942,31 @@ def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
     assert sorted(report) == sorted(mod.SHEETS) and all(r["placed"] for r in report.values()), report
     issues = D.check_drawing(str(work / "NodeX-F407" / "NodeX-F407.kicad_sch"))["issues"]
     assert not [i for i in issues if i["kind"] == "unwired_part"], issues
+
+
+def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_way(work):
+    """Two resistors end to end, R1.2 facing R2.1 a few cells away, and a global label for R1.2. A dog-leg
+    for the label never crosses the two cells straight out of R2.1 while it has a choice (one across them
+    boxes R2.1 in); when the gap is too short for that, the relaxed search still finds the dog-leg, so the
+    layout doesn't give up. Mistake caught (checker): the strict search alone made auto-layout raise when
+    two pins faced each other two cells apart."""
+    from kicad_mcp import sch_power as SP
+    from kicad_mcp.project import create_project
+    for gap in (2, 3, 4, 6):
+        sch = create_project(str(work / f"f{gap}"), "b")["schematic"]
+        SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1", value="1k", rotation_deg=90)
+        SC.add_symbol(sch, "Device:R", 101.6 + 7.62 + gap * 1.27, 101.6, ref="R2", value="1k", rotation_deg=90)
+        s = SC.Sch(sch)
+        a, b = SC._pin_xy(s, "R1.2"), SC._pin_xy(s, "R2.1")
+        assert round((b["x_mm"] - a["x_mm"]) / 1.27) == gap, (a, b)
+        ends = {(round(b["x_mm"] / 1.27) - i, round(b["y_mm"] / 1.27)) for i in (1, 2)}
+        strict = SP.label_spot(sch, "R1.2", "global", "SIG_OUT", 1)
+        loose = SP.label_spot(sch, "R1.2", "global", "SIG_OUT", 1, strict=False)
+        assert loose, gap
+        if strict:
+            cells = strict[0]
+            path = {(x, y) for (x0, y0), (x1, y1) in zip(cells, cells[1:])
+                    for x in range(min(x0, x1), max(x0, x1) + 1) for y in range(min(y0, y1), max(y0, y1) + 1)}
+            assert not path & ends, (gap, cells)
+        else:
+            assert gap <= 3, gap                          # only a short gap leaves no strict way out

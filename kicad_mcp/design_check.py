@@ -131,13 +131,13 @@ _NL_CACHE: dict = {}
 
 
 def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the project's sheet files and their change times."""
-    from .hierarchy import project_root
+    """parts, nets from kicad-cli, cached on the sheet files the hierarchy uses and their change times."""
+    from .hierarchy import project_root, tree
     root = Path(project_root(schematic_path))
     if not root.exists():
         raise FileNotFoundError(f"No schematic at {schematic_path}")
-    key = (str(root), tuple(sorted((str(f.relative_to(root.parent)), f.stat().st_mtime_ns)
-                                    for f in root.parent.rglob("*.kicad_sch"))))
+    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0)
+                                    for f in (s["file"] for s in tree(root))})))
     if key not in _NL_CACHE:
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()

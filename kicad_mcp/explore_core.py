@@ -370,14 +370,16 @@ def scored(r: dict, cons: dict, base: dict, **extra) -> dict:
 
 
 def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool, after=None) -> dict:
-    """Pick the best row (the best-ranked one that may be written, when there is one); with apply, write its file (row[file_key]) over target after a checkpoint, only if
-    it makes no hard limit worse than the target has it now and its penalty is below `cur`'s (the target
-    as it is, scored)."""
+    """Pick the best row: the best-ranked one that may be written (no hard limit worse than the target has
+    it now and a penalty below `cur`'s, the target as it is, scored), else the best-ranked one. With apply,
+    write its file (row[file_key]) over target after a checkpoint, only if it may be written."""
+    def writable(r):
+        return not r["worse_than_current"] and r["score"] < cur["total"]
     good = sorted((r for r in rows if "error" not in r),
                   key=lambda r: rank_key({**r, "total": r["score"]}, r["name"]))
-    # the best-ranked one that may be written comes first: no hard limit worse than now and a lower penalty
-    # (one with a failure the design already has can rank behind a clean one that scores worse than now)
-    good.sort(key=lambda r: bool(r["worse_than_current"]) or r["score"] >= cur["total"])
+    # writable ones first (one with a failure the design already has can rank behind a clean one that
+    # scores worse than now)
+    good.sort(key=lambda r: not writable(r))
     out = {"current": {"score": cur["total"], "hard_failures": cur["hard_failures"], "terms": cur["terms"]},
            "candidates": [{k: v for k, v in r.items() if k != "terms"} for r in rows],
            "best": good[0] if good else None, "written": False}
@@ -385,7 +387,7 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
     if best is None:
         out["not_written"] = "every candidate failed (see candidates[].error)"
         return out
-    out["better_than_current"] = not best["worse_than_current"] and best["score"] < cur["total"]
+    out["better_than_current"] = writable(best)
     if not apply:
         return out
     if best["worse_than_current"]:

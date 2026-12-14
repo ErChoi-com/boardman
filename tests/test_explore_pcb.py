@@ -230,6 +230,19 @@ def test_groups_and_heat_sources_follow_params(work):
     cf, cn = _counts(pcb, far, routed=False), _counts(pcb, near, routed=False)
     assert cf["zone_separation"] == 0 and cf["hot_spacing"] == 0, cf
     assert cn["zone_separation"] > 0 and abs(cn["hot_spacing"] - (40.0 - 7.0)) < 0.01, cn
+    bd = X.Board(pcb)
+    for gap in (3.0, 12.0):        # every pair of parts in different groups, one by one, against the measure
+        mid = E.load(pcb, "pcb", {"params": {"groups": {"a": ["U1", "C*"], "b": ["J1", "Y1", "U*"]},
+                                             "group_gap_mm": gap}})
+        member = X._members(bd, mid["params"])
+        assert member["U1"] == "a", member      # matched by both: the first group by name
+        refs = sorted(member)
+        want = sum(max(0.0, gap - X._box_gap(bd.courtyard(p), bd.courtyard(q)))
+                   for i, p in enumerate(refs) for q in refs[i + 1:] if member[p] != member[q])
+        assert abs(_counts(pcb, mid, routed=False)["zone_separation"] - round(want, 2)) < 0.011, (gap, want)
+        pc = X._placer_inputs(Path(pcb), mid["params"])[0]
+        assert not any("U1" in g for g in pc["together"] if "J1" in g), pc["together"]
+        assert all(member[a] != member[b] for a, b in (d["refs"] for d in pc["apart"])), pc["apart"]
 
 
 def test_ratsnest_proxies_grow_when_parts_spread(work):
@@ -730,6 +743,29 @@ def test_fab_minimums_reach_the_router(work):
     _low_rules(pcb, via_drill=0.5, via_diameter=0.6)          # a drill above the minimum: the ring sets the pad
     X.fab_rules(pcb, fab)
     assert json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][0]["via_diameter"] == 0.65
+    d = json.loads(pro.read_text(encoding="utf-8"))      # a class with no drill of its own still gets its pad raised
+    d["net_settings"]["classes"].append({"name": "Thin", "via_diameter": 0.3})
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    assert X.fab_rules(pcb, fab) == 1
+    assert json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][-1]["via_diameter"] == fab["via_pad"]
+
+
+def test_the_board_as_it_is_is_checked_under_the_candidates_rules(work):
+    """Mistake caught (checker): the fab's minimums raised in each candidate's project but not in the copy of
+    the board as it is, so copper the search keeps (a locked track thinner than the fab allows) is a DRC error
+    in every candidate and not in the current board: every candidate then reads as worse and none is written."""
+    pcb = _board(work)
+
+    def thin(b):
+        _track(b, "AUX", F, [(104, 105), (108, 105)], w=0.1)
+        for t in b.GetTracks():
+            t.SetLocked(True)
+    _edit(pcb, thin)
+    _low_rules(pcb)
+    r = X.explore_layouts(pcb, candidates=1, budget_s=30, workers=1, out_dir=str(work / "run"))
+    assert "drc_errors" in r["current"]["hard_failures"], r["current"]       # held to the fab's rules here too
+    c = r["candidates"][0]
+    assert "error" not in c and "drc_errors" not in c["worse_than_current"], c
 
 
 def test_a_candidate_is_routed_with_the_fab_rules_and_round_the_keepouts(work):
