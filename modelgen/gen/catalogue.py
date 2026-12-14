@@ -3,7 +3,6 @@
 Each entry: "UART.NRF52840_UART" (namespace under Antmicro.Renode.Peripherals + type), as a .repl names it."""
 import functools, json, sys
 from pathlib import Path
-import dnfile
 
 PREFIX = "Antmicro.Renode.Peripherals."
 ASSEMBLIES = ("Infrastructure.dll", "Renode.dll")
@@ -15,6 +14,7 @@ ACCESS_INTERFACES = {"IBytePeripheral", "IWordPeripheral", "IDoubleWordPeriphera
 @functools.lru_cache(maxsize=None)
 def assemblies(R: Path):
     """Metadata tables of Renode's assemblies, in the Renode folder (portable) or its bin/ (package)."""
+    import dnfile                        # only reading assemblies needs it
     out = []
     for dll in ASSEMBLIES:
         f = next((d / dll for d in (R, R / "bin") if (d / dll).is_file()), None)
@@ -145,19 +145,25 @@ def enums(R: Path):
     return out
 
 
-if __name__ == "__main__":
-    # --extend: keep every class and enum already in classes.json / enums.json (read from another Renode
-    # version) and only add the fields an entry lacks, for the classes this Renode has.
-    R, extend, here = Path(sys.argv[1]), "--extend" in sys.argv[2:], Path(__file__).parent
-    c = catalogue(R)
-    if extend:
-        old = json.loads((here / "classes.json").read_text())
-        for k, v in old.items():
-            v.update({f: x for f, x in c.get(k, {}).items() if f not in v})
-        c = old
+def extend(old: dict, new: dict) -> dict:
+    """old's classes, each with the fields of new's entry for it that it lacks: a catalogue read from another
+    Renode version keeps every class and value it has, and gains what this Renode adds (the bus flag)."""
+    for k, v in old.items():
+        v.update({f: x for f, x in new.get(k, {}).items() if f not in v})
+    return old
+
+
+def main(R, *flags, here=Path(__file__).parent):
+    """--extend: keep classes.json / enums.json and only add missing fields (extend); else write both anew."""
+    R, c = Path(R), catalogue(Path(R))
+    if "--extend" in flags:
+        c = extend(json.loads((here / "classes.json").read_text()), c)
     else:
         (here / "enums.json").write_text(json.dumps(enums(R), indent=0))
     (here / "classes.json").write_text(json.dumps(c, indent=0))
-    print({k: c[k] for k in ("CAN.STM32_FDCAN", "USB.STM32_USB") if k in c})
-    print({k: c[k]["outputs"] for k in ("I2C.STM32F7_I2C", "SPI.STM32SPI", "UART.STM32F7_USART", "Timers.STM32_Timer") if k in c})
     print(len(c), "classes,", sum("bus" not in v for v in c.values()), "without a bus flag (not in this Renode)")
+    return c
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

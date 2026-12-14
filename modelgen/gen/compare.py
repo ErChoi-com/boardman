@@ -137,7 +137,8 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
             taken.add(sname)
     G.rename(model, mapping)
     text = drop_blocks(flatten(chip_repl, root), replaced)
-    G.write_repl(model, Path(out or sys.argv[5]) / f"{chip_repl.stem}.gen.repl")
+    if out:
+        G.write_repl(model, Path(out) / f"{chip_repl.stem}.gen.repl")
     blocks = [b for b in G.repl_text(model, core=False).split("\n\n") if b.strip()]   # the shipped core stays
     renamed = []
     for b in blocks:
@@ -220,12 +221,12 @@ def run_suites(shadow: Path, suites, out: Path):
     return official(x) if x.exists() else {}
 
 
-def main(R, shadow, off_xml, pairs_tsv, out):
+def main(R, shadow, off_xml, pairs_tsv, out, *chips):
     R, shadow, out = Path(R).resolve(), Path(shadow).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     P = read_pairs(pairs_tsv, R / "platforms" / "cpus")
     catalogue = json.loads((Path(__file__).parent / "classes.json").read_text())
-    only = set(sys.argv[6:])
+    only = set(chips)
     nvic = [(r, s) for r, s in P if "nvic" in G.read_repl(r)]          # the generator writes NVIC wiring only
     chosen = [(r, s) for r, s in nvic if not only or r.stem in only]
     off_xml = Path(off_xml)
@@ -241,7 +242,7 @@ def main(R, shadow, off_xml, pairs_tsv, out):
     for repl, svd in chosen:
         dev = (G.read_svd(svd)["name"] or "").upper()
         known = G.learn([(r, s) for r, s in P if r != repl and (G.read_svd(s)["name"] or "").upper() != dev])
-        text, stats = hybrid(repl, svd, known, catalogue, R)
+        text, stats = hybrid(repl, svd, known, catalogue, R, out)
         suites = suites_loading(repl.stem, shadow / "tests", shadow)
         passed = {k for k, v in base.items() if v == "PASS" and k[0] in {s.name for s in suites}}
         if not passed:
@@ -265,4 +266,4 @@ def main(R, shadow, off_xml, pairs_tsv, out):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:6])
+    main(*sys.argv[1:])
