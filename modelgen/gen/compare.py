@@ -1,10 +1,15 @@
 """Does a generated chip model run the same firmware as the shipped one?
 
-usage: python -I compare.py <renode dir> <shadow renode dir> <official robot_output.xml> <pairs.tsv> <out dir>
+usage: python -I compare.py <renode dir> <shadow renode dir> <official robot_output.xml> <pairs.tsv> <out dir> [chips...]
+(Renode's robot runner needs robotframework etc. from Renode's tests/requirements.txt in the Python running this.)
+If the official results file does not exist, the suites are first run on the unmodified shadow and their
+results written there.
 
 For each paired Cortex-M chip: learn from every other chip (leave-one-out), generate its peripherals from
 its SVD, and build a hybrid model = the shipped file with every peripheral the SVD describes replaced by
-the generated one (memories, core, and blocks outside the SVD stay: an SVD does not describe them).
+the generated one (memories, core, and blocks outside the SVD stay: an SVD does not describe them).  A shipped
+block at an SVD peripheral the generator left out is not kept: it is missing from the hybrid, as from a
+generated model, and counted in "left_out".
 The hybrid is written over platforms/cpus/<chip>.repl in a shadow copy of Renode, and every robot test
 that passed officially and loads that chip is rerun there.  Same verdict = recreated.
 """
@@ -15,8 +20,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 
+from common import HOST_TAG, read_pairs, renode_server
+
 CORE_PRIVATE = 0xE0000000
-RUNNER_ARGS = ["--exclude", "exclude_windows", "--exclude", "exclude_portable", "--skip", "skip_windows",
+SUITE_SECONDS = 900                 # runner time allowed per suite file
+RUNNER_ARGS = ["--exclude", f"exclude_{HOST_TAG}", "--exclude", "exclude_portable", "--skip", f"skip_{HOST_TAG}",
                "--test-timeout", "300", "-j", "2", "-P", "0"]
 
 
@@ -186,10 +194,12 @@ def run_suites(shadow: Path, suites, out: Path):
     out = out / f"try{n}"                       # Renode's log naming fails on reused absolute result dirs
     out.mkdir(parents=True)
     py = Path(sys.executable)
+    server_dir, server = renode_server(shadow)
     cmd = [str(py), str(shadow / "tests" / "run_tests.py"), "--css-file", str(shadow / "tests" / "robot.css"),
-           *RUNNER_ARGS, "--robot-framework-remote-server-full-directory", str(shadow),
-           "--robot-framework-remote-server-name=renode.exe", "-r", ".", *map(str, suites)]
-    p = subprocess.run(cmd, cwd=out, capture_output=True, text=True, errors="replace", timeout=3600)
+           *RUNNER_ARGS, "--robot-framework-remote-server-full-directory", str(server_dir),
+           f"--robot-framework-remote-server-name={server}", "-r", ".", *map(str, suites)]
+    p = subprocess.run(cmd, cwd=out, capture_output=True, text=True, errors="replace",
+                       timeout=SUITE_SECONDS * len(suites))
     (out / "runner.log").write_text(p.stdout + p.stderr, encoding="utf-8")
     x = out / "robot_output.xml"
     return official(x) if x.exists() else {}
@@ -198,17 +208,22 @@ def run_suites(shadow: Path, suites, out: Path):
 def main(R, shadow, off_xml, pairs_tsv, out):
     R, shadow, out = Path(R).resolve(), Path(shadow).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    cpus = R / "platforms" / "cpus"
-    P = [(cpus / l.split("\t")[0], Path(l.split("\t")[1])) for l in Path(pairs_tsv).read_text().splitlines() if l]
+    P = read_pairs(pairs_tsv, R / "platforms" / "cpus")
     catalogue = json.loads((Path(__file__).parent / "classes.json").read_text())
-    base = official(Path(off_xml))
-    report = {}
     only = set(sys.argv[6:])
-    for repl, svd in P:
-        if only and repl.stem not in only:
-            continue
-        if "nvic" not in G.read_repl(repl):
-            continue                                                # generator writes NVIC wiring only
+    nvic = [(r, s) for r, s in P if "nvic" in G.read_repl(r)]          # the generator writes NVIC wiring only
+    chosen = [(r, s) for r, s in nvic if not only or r.stem in only]
+    off_xml = Path(off_xml)
+    if not off_xml.exists():     # no reference results: run every NVIC chip's suites on the unmodified shadow
+        suites = sorted({s for r, _ in nvic for s in suites_loading(r.stem, shadow / "tests", shadow)})
+        res = run_suites(shadow, suites, out / "reference")
+        if not res:
+            sys.exit(f"reference run produced no results: see {out / 'reference'}")
+        newest = max((out / "reference").glob("try*"), key=lambda d: int(d.name[3:]))
+        off_xml.write_bytes((newest / "robot_output.xml").read_bytes())
+    base = official(off_xml)
+    report = {}
+    for repl, svd in chosen:
         dev = (G.read_svd(svd)["name"] or "").upper()
         known = G.learn([(r, s) for r, s in P if r != repl and (G.read_svd(s)["name"] or "").upper() != dev])
         text, stats = hybrid(repl, svd, known, catalogue, R)

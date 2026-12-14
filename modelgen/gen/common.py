@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 MODELGEN = Path(__file__).resolve().parents[1]
@@ -51,6 +52,21 @@ def renode_cmd(root: str | Path) -> list[str]:
     if w:
         return [w]
     raise FileNotFoundError(f"no Renode launcher in {root}")
+
+
+def renode_server(root: str | Path) -> tuple[Path, str]:
+    """Folder and file name of the Renode binary Renode's robot test runner starts: the launcher of a portable
+    package, or bin/Renode.dll of the dotnet package (the runner puts dotnet before a .dll)."""
+    root = Path(root)
+    for n in LAUNCHERS:
+        if (root / n).is_file():
+            return root, n
+    if (root / DOTNET_DLL).is_file():
+        return (root / DOTNET_DLL).parent, DOTNET_DLL.name
+    raise FileNotFoundError(f"no Renode binary in {root}")
+
+
+HOST_TAG = {"win32": "windows", "darwin": "osx"}.get(sys.platform, "linux")   # Renode's per-host test tags
 
 
 def read_pairs(tsv: str | Path, cpus: Path) -> list[tuple[Path, Path]]:
