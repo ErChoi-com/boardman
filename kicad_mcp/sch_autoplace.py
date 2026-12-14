@@ -390,10 +390,10 @@ def _rotations(part):
     return out
 
 
-def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False):
+def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False, wide=1):
     sp = sp or DEFAULT
     """(cost, x, y, rot, reserve boxes) spots for a satellite whose pin `near` connects at point P,
-    where o is the direction away from what it serves."""
+    where o is the direction away from what it serves. wide: how many times further out to look."""
     cands = []
     perp = (o[1], o[0])
     for rot, mir in _rotations(part):
@@ -411,9 +411,9 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
             if n != near and hit and hit[1]:
                 ex, ey = px + po[0] * 5.08, py + po[1] * 5.08
                 reserve.append((min(px, ex) - 1.9, min(py, ey) - 1.9, max(px, ex) + 1.9, max(py, ey) + 1.9))
-        reach = (12 if mode == "decap" and o[1] == 0 else 6) + math.ceil(sp.clearance / 2.54)  # cap banks line up along a sideways rail
+        reach = wide * (12 if mode == "decap" and o[1] == 0 else 6) + math.ceil(sp.clearance / 2.54)  # cap banks line up along a sideways rail
         for a in [2.54 * i for i in range(1, reach + 1)]:
-            for b in [0.0] + [s * 2.54 * i for i in range(1, 9) for s in (1, -1)]:
+            for b in [0.0] + [s * 2.54 * i for i in range(1, 8 * wide + 1) for s in (1, -1)]:
                 if mode == "decap" and o == (0, -1) and abs(b) < 5.08:
                     continue  # beside the wire up from its pin, so the rail runs across into its top
                 if mode == "series" and a < min_a:
@@ -441,7 +441,7 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
         # below the rail may be full of the next pins' parts: the rail can also step out and rise,
         # the cap standing beside the riser as on an upward supply pin (one more bend)
         for c in _sat_candidates(part, mode, near, (P[0] + o[0] * 2.54, P[1]), (0, -1), pin_net, sp, min_a,
-                                 _riser=True):
+                                 _riser=True, wide=wide):
             cands.append((c[0] + 6,) + c[1:])
     cands.sort(key=lambda c: (c[0], c[3], c[1], c[2]))
     return cands
@@ -514,18 +514,31 @@ def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None):
         shunt_too = any(a and a[0] == "decap" and a[1] == pk and a[2] == pn and k != sk and mode == "series"
                         for k, a in att.items())
         min_a = 10.16 + (sp or DEFAULT).clearance / 2 if shunt_too else 5.08
-        for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (px, py), po, pin_net, sp, min_a):
-            it = _Item(part, x, y, rot, mir, lanes=False, reserve=reserve, sp=sp)
-            clash = False
-            for ok, other in items.items():
-                skip = pn if ok == pk else None
-                # the anchor's own text moves out of the way afterwards (retext)
-                if it.clashes(other, near, skip, their_texts=ok != anchor.key):
-                    clash = True
+        # a decap with no room by its own pin goes by another supply pin of the chip on the same rail
+        # (nearest first), then further out from those: on a chip with its supply pins side by side the
+        # caps line up in a bank along the rail, still wired to it, not parked as orphans
+        rail = pin_net.get(f"{parent.part.ref}.{pn}")
+        alts = [pn] + (sorted((q for q in parent.pins if q != pn and pin_net.get(f"{parent.part.ref}.{q}") == rail),
+                              key=lambda q: (abs(parent.pins[q][0] - px) + abs(parent.pins[q][1] - py), q))
+                       if mode == "decap" else [])
+        for pin, wide in [(q, 1) for q in alts] + [(q, 2) for q in alts[1:]]:   # then further out along the rail
+            qx, qy, qo = parent.pins[pin]
+            for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (qx, qy), qo, pin_net, sp, min_a,
+                                                                 wide=wide):
+                it = _Item(part, x, y, rot, mir, lanes=False, reserve=reserve, sp=sp)
+                clash = False
+                for ok, other in items.items():
+                    skip = pin if ok == pk else None
+                    # the anchor's own text moves out of the way afterwards (retext)
+                    if it.clashes(other, near, skip, their_texts=ok != anchor.key):
+                        clash = True
+                        break
+                if not clash:
+                    items[sk] = it
+                    att[sk] = (mode, pk, pin, near)
+                    placed = True
                     break
-            if not clash:
-                items[sk] = it
-                placed = True
+            if placed:
                 break
         if not placed:  # no room near its pin: an orphan spot on the block's edge, found below
             att[sk] = None

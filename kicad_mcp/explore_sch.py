@@ -33,7 +33,7 @@ T(SIDE, "too_close", 2, False, "pairs of parts closer than the style's min_clear
 T(SIDE, "power_upside_down", 2, False, "ground symbols pointing up or supply symbols pointing down")
 T(SIDE, "power_sideways", 2, False, "power symbols turned sideways")
 T(SIDE, "flow_backwards", 2, False, "signals flowing against the style's flow (inputs left, outputs right)")
-T(SIDE, "floating_cap", 5, False, "decoupling caps joined to the chip they serve only by name, not by wire")
+T(SIDE, "floating_cap", 20, True, "decoupling caps joined to the chip they serve only by name, not by wire")
 T(SIDE, "cap_far_from_pin", 5, False, "caps with a ground side further than the style's decap_max from the "
                                       "nearest chip, crystal or connector pin on their net")
 T(SIDE, "unwired_part", 20, True, "parts with nothing wired to any pin")

@@ -944,6 +944,21 @@ def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
     assert not [i for i in issues if i["kind"] == "unwired_part"], issues
 
 
+def test_a_row_of_supply_pins_gets_its_decaps_wired_in_a_bank(work):
+    """A chip with seven supply pins side by side on one rail, one 100 nF cap each: every cap is drawn by
+    the chip and wired to the rail, none left joined only by name. Mistake caught (NodeX MCU sheet): the
+    caps for the middle pins found no room by their own pin and were parked in a row across the top."""
+    from kicad_mcp import sch_drawing_check as D
+    sch = _fresh(work)
+    SC.add_symbol(sch, "MCU_ST_STM32F4:STM32F407VGTx", 152.4, 101.6, ref="U1", value="STM32F407VGT6")
+    vdd = ["U1.6", "U1.11", "U1.19", "U1.28", "U1.50", "U1.75", "U1.100"]
+    caps = [SC.add_symbol(sch, "Device:C", 30.48 + 10.16 * i, 30.48, ref=f"C{i + 1}", value="100n")["ref"]
+            for i in range(len(vdd))]
+    _layout(sch, {}, {"+3V3": vdd + [f"{c}.1" for c in caps], "GND": ["U1.10", "U1.20"] + [f"{c}.2" for c in caps]})
+    issues = D.check_drawing(sch)["issues"]
+    assert not [i for i in issues if i["kind"] in ("floating_cap", "cap_far_from_pin", "unwired_part")], issues
+
+
 def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_way(work):
     """Two resistors end to end, R1.2 facing R2.1 a few cells away, and a global label for R1.2. A dog-leg
     for the label never crosses the two cells straight out of R2.1 while it has a choice (one across them
