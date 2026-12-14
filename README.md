@@ -199,7 +199,7 @@ missing fails and names it.
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
 | `run_firmware`, the end-to-end test | Renode | 1.17.0 |
 | the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
-| optional: `autoroute`, router benchmarks | Java 21+ and `~/.kicad-mcp/freerouting.jar` | OpenJDK 21 |
+| optional: `autoroute`, router benchmarks | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | optional: 3D exports and renders | KiCad's 3D models (`kicad-packages3d`) | |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
@@ -207,7 +207,7 @@ Ubuntu 24.04:
 
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
-sudo apt install kicad kicad-symbols kicad-footprints libngspice0 ngspice gcc-arm-none-eabi libnewlib-arm-none-eabi
+sudo apt install kicad kicad-symbols kicad-footprints libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
 # Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.0_amd64.deb)
 sudo apt install ./renode_1.17.0_amd64.deb
 # optional: sudo apt install kicad-packages3d openjdk-21-jre
@@ -237,7 +237,8 @@ executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
 The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
 Freerouting is optional (see Known limits); without it the built-in router is used.
 
-Tests: `.venv/bin/python -m playwright install chromium` for the visual check, then
+Tests: `.venv/bin/python -m playwright install --with-deps chromium` for the visual check (on Windows
+without `--with-deps`), then
 `.venv/bin/python tests/run_tests.py` (or `pytest`). `test_run_firmware` downloads three of
 Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first
 run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a

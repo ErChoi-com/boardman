@@ -57,26 +57,28 @@ def run_one(fn) -> tuple[bool, str]:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ResourceWarning)
-            for a in AUTOUSE:
-                _resolve(a, cache, teardown)
-            args = {a: _resolve(a, cache, teardown) for a in inspect.signature(fn).parameters}
-            for params in getattr(fn, "_cases", [None]):  # @cases(...) from the template
-                fn(**args, **(params or {}))
+            try:
+                for a in AUTOUSE:
+                    _resolve(a, cache, teardown)
+                args = {a: _resolve(a, cache, teardown) for a in inspect.signature(fn).parameters}
+                for params in getattr(fn, "_cases", [None]):  # @cases(...) from the template
+                    fn(**args, **(params or {}))
+            except Exception:
+                ok, msg = False, traceback.format_exc(limit=6)
+            for gen in reversed(teardown):
+                try:
+                    next(gen)
+                except StopIteration:
+                    pass
+                except Exception:
+                    ok, msg = False, msg + traceback.format_exc(limit=4)
+            # collect here, failed or not, so a leak is blamed on this test and not a later one
             gc.collect()
-    except Exception:
-        ok, msg = False, traceback.format_exc(limit=6)
     finally:
         sys.unraisablehook = hook
     if unraisable:
         ok, msg = False, msg + "".join(f"unraisable in {u.object!r}: {u.exc_type.__name__}: {u.exc_value}\n"
                                        for u in unraisable)
-    for gen in reversed(teardown):
-        try:
-            next(gen)
-        except StopIteration:
-            pass
-        except Exception:
-            ok, msg = False, msg + traceback.format_exc(limit=4)
     return ok, msg
 
 

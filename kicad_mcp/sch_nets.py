@@ -5,6 +5,7 @@ from __future__ import annotations
 from . import schematic as SC
 from . import sexpr as S
 from .app import mcp
+from .sch_drawing_check import label_claimer
 from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_segment, _sch, _text, _wire_pts
 
 
@@ -23,9 +24,11 @@ def _pin_node(c: _Conn, pin: str):
     raise KeyError(f"No pin {pin!r} on this sheet")
 
 
-def _label_spot(c: _Conn, root):
+def _label_spot(c: _Conn, root, fits=lambda at, ang: True):
     """A point of the net `root` where a label joins it and nothing else: a wire end or bend first
-    (the text then clears the part), else the pin's own end. Returns ((x, y), angle) or None."""
+    (the text then clears the part), else the pin's own end. Of those, the first where
+    fits(point, angle) holds, trying the wire's own direction first, then the others; if none
+    fits, the first such point. Returns ((x, y), angle) or None."""
     def safe(k):
         if any(c.find(nd) != root for nd in c.at.get(k, [])):
             return False
@@ -36,14 +39,13 @@ def _label_spot(c: _Conn, root):
         if c.find(nd) == root:
             ang = 0 if abs(a[1] - b[1]) < 1e-6 else 90
             ends += [(_key(*a), ang), (_key(*b), ang)]
-    for k, ang in sorted(ends, key=lambda e: (e[0] in pin_pts, e[0])):
-        if safe(k):
-            return k, ang
-    for p, nd, _ in c.pins:
-        k = _key(p["x_mm"], p["y_mm"])
-        if c.find(nd) == root and safe(k):
-            return k, 0
-    return None
+    spots = [e for e in sorted(ends, key=lambda e: (e[0] in pin_pts, e[0])) if safe(e[0])]
+    spots += [(k, 0) for k in (_key(p["x_mm"], p["y_mm"]) for p, nd, _ in c.pins if c.find(nd) == root) if safe(k)]
+    for k, ang in spots:
+        for a in (ang, ang + 180, (ang + 90) % 360, (ang + 270) % 360):
+            if fits(k, a):
+                return k, a
+    return spots[0] if spots else None
 
 
 @mcp.tool()
@@ -72,6 +74,7 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
             for q in SC._pin_positions(sch, t):
                 for nd in c.at.get(_key(q["x_mm"], q["y_mm"]), []):
                     rails[c.find(nd)] = v
+    fits = label_claimer(sch)  # where a label's text clears every other text, body and wire
     out = []
     for pin, name in names.items():
         pin = _pin_number(sch, pin)
@@ -87,7 +90,7 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         if name.casefold() in {v.casefold() for v in power} or (
                 name.casefold() in taken and taken[name.casefold()] != root and not join):
             raise ValueError(f"{name!r} already names another net on this sheet; naming this one so would join them")
-        spot = _label_spot(c, root)
+        spot = _label_spot(c, root, lambda at, ang: fits("label", name, at, ang))
         if spot is None:
             raise ValueError(f"No free point on the net of {pin} to put a label on")
         (x, y), ang = spot

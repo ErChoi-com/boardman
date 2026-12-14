@@ -540,7 +540,9 @@ def flip(fp):
 
 
 # ----------------------------------------------------------------------------- kicad-cli
-def cli(*args: str, timeout: int = 300) -> str:
+def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
+    """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
+    named, with where to get it."""
     # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
     # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -551,11 +553,16 @@ def cli(*args: str, timeout: int = 300) -> str:
         except FileNotFoundError:
             raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
                                     "or set KICAD_BIN to its bin folder") from None
-        out = (r.stdout + r.stderr).strip()
         # 0xC000013A with no output: the process was stopped while starting (seen when several
         # kicad-cli start at once), not a real failure: try again
-        if not (r.returncode == 0xC000013A and not out):
+        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
             break
+    return r
+
+
+def cli(*args: str, timeout: int = 300) -> str:
+    r = run_cli(*args, timeout=timeout)
+    out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:
         raise RuntimeError(f"kicad-cli {' '.join(args[:3])} failed ({r.returncode}): {out}")
     return out

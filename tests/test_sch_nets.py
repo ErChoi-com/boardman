@@ -203,3 +203,22 @@ def test_reconnect_pin_hostile_arguments(work):
     assert Path(sch).read_text(encoding="utf-8") == text
     assert N.reconnect_pin(sch, "R1.1", "+3V3")["changed"] is False  # already there: a no-op, not an edit
     assert Path(sch).read_text(encoding="utf-8") == text
+
+
+def test_a_new_label_is_drawn_where_its_text_is_clear(work):
+    """name_net and name_nets put a label's text where the drawing check finds it on no other
+    text, label, part body or wire, also when its first spot is crowded: a long name there would
+    reach over D1. Two labels named in one call keep clear of each other too."""
+    from kicad_mcp.sch_drawing_check import check_drawing
+
+    def mine(sch, names):
+        return [i["what"] for i in check_drawing(sch)["issues"]
+                if i["kind"] == "text_overlap" and any(f"label {n} " in i["what"] for n in names)]
+    for name in ("LED_A", "A_LONG_NAME_THAT_REACHES_OVER_THE_LED_NEXT_TO_IT"):
+        sch = _copy(work)
+        N.name_net(sch, "R4.2", name)
+        assert mine(sch, [name]) == [], name
+    sch = _copy(work)
+    names = {"R4.2": "LED_ANODE_SIDE", "R1.2": "MIDDLE_OF_THE_DIVIDER"}
+    N.name_nets(sch, names)
+    assert mine(sch, names.values()) == []

@@ -356,15 +356,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
 
     s = SC.Sch(str(path))
     tree = s.tree
-    segs = []
-    for w in S.find(tree, "wire"):
-        pts = [_k(p[1], p[2]) for p in S.find(S.first(w, "pts"), "xy")]
-        segs += [(a, b) for a, b in zip(pts, pts[1:]) if a != b]
-    labels = []
-    for head in ("label", "global_label", "hierarchical_label"):
-        for lb in S.find(tree, head):
-            at = S.first(lb, "at")
-            labels.append((head, str(lb[1]), _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
+    segs, labels = _wires_and_labels(tree)
     for _, _, t in s.placed():
         info = SC._sym_summary(t)
         lib = str(info.get("lib_id", ""))
@@ -378,7 +370,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
             if not (_on_grid(p["x_mm"]) and _on_grid(p["y_mm"])):
                 add("off_grid", f"pin {p['pin']} end {_k(p['x_mm'], p['y_mm'])} is off the 1.27 mm grid")
     bodies = R.body_boxes(str(path))
-    shapes = [(ref, (l - 0.2, t - 0.2, r + 0.2, b + 0.2)) for ref, bs in bodies.items() for l, t, r, b in bs]
+    shapes = _shapes(bodies)
     for seg in segs:
         if seg[0][0] != seg[1][0] and seg[0][1] != seg[1][1]:
             add("diagonal_wire", f"wire {seg[0]}–{seg[1]}")
@@ -423,6 +415,42 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         if wires:
             add("text_overlap", f"{ref} {field} crossed by wire {wires[0][0]}–{wires[0][1]}")
     return issues
+
+
+def _wires_and_labels(tree) -> tuple[list, list]:
+    """The sheet's wire segments ((x, y), (x, y)) and labels (head, text, (x, y), angle)."""
+    segs = []
+    for w in S.find(tree, "wire"):
+        pts = [_k(p[1], p[2]) for p in S.find(S.first(w, "pts"), "xy")]
+        segs += [(a, b) for a, b in zip(pts, pts[1:]) if a != b]
+    labels = []
+    for head in ("label", "global_label", "hierarchical_label"):
+        for lb in S.find(tree, head):
+            at = S.first(lb, "at")
+            labels.append((head, str(lb[1]), _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
+    return segs, labels
+
+
+def _shapes(bodies: dict) -> list:
+    return [(ref, (l - 0.2, t - 0.2, r + 0.2, b + 0.2)) for ref, bs in bodies.items() for l, t, r, b in bs]
+
+
+def label_claimer(s: SC.Sch):
+    """For drawing new labels on sheet `s` (as saved): claim(head, text, (x, y), angle) is True,
+    and keeps that box for later claims, when the label's text would pass text_overlap here (no
+    other text, label, body or wire in its box)."""
+    tree = s.tree
+    segs, labels = _wires_and_labels(tree)
+    taken = [b for _, _, b in _text_boxes(tree) + _label_boxes(labels)]
+    taken += [b for _, b in _shapes(R.body_boxes(str(s.path)))]
+
+    def claim(head: str, text: str, at: tuple, ang: int) -> bool:
+        box = _label_boxes([(head, text, at, ang)])[0][2]
+        if any(_overlap(box, b) for b in taken) or any(_seg_in_box(sg, box) for sg in segs):
+            return False
+        taken.append(box)
+        return True
+    return claim
 
 
 def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dict:

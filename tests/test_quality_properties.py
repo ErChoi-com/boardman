@@ -3,7 +3,7 @@ catches one that does not, naming the seed that broke it.
 
 Copied from ErChoi-com/DiscordBot tests/test_quality_properties.py (MIT), with pytest.raises and
 monkeypatch replaced by the two helpers below so tests/run_tests.py runs it, plus tests for the
-templates tracewright added or changed (catches, order_independent, a numpy-style False)."""
+templates tracewright added or changed (catches, order_independent, numpy's False)."""
 from __future__ import annotations
 
 import contextlib
@@ -335,14 +335,36 @@ def test_order_independent_tries_an_order_that_differs():
     assert "order_independent broken" in _broken(P.order_independent, lambda x: x[0], pairs)
 
 
-def test_a_numpy_style_false_is_a_failure():
-    """A check that returns a false value of another bool type (numpy's False_) fails like False."""
-    class Bool:
-        def __init__(self, v): self.v = v
-        def __bool__(self): return self.v
-    Bool.__name__ = "bool_"
-    P.for_all(ints, lambda x: Bool(True))
-    assert "for_all broken" in _broken(P.for_all, ints, lambda x: Bool(False))
+def test_a_numpy_false_is_a_failure_in_every_template():
+    """np.False_ fails like False wherever a template reads a check's answer (its type is
+    numpy.bool in numpy 2, so a test of the type's name would miss it); np.True_ passes."""
+    import numpy as np
+    P.for_all(ints, lambda x: np.True_)
+    assert "for_all broken" in _broken(P.for_all, ints, lambda x: np.False_)
+    assert "fails the postcondition" in _broken(P.postcondition, sorted, int_lists, lambda xs, out: np.False_)
+    lists = lambda rng: [rng.randint(0, 9) for _ in range(rng.randint(1, 5))]  # noqa: E731
+    P.catches(lambda x: np.bool_(min(x) >= 0), lists, break_it=lambda x: x + [-1])
+    drift = _broken(P.stateful, _BoundedQueue, list, _queue_steps(), agree=lambda q, m: np.False_)
+    assert "real and model disagree" in drift
+
+
+def test_stateful_fails_when_the_state_drifts_though_every_step_returns_the_same():
+    """Steps that return nothing can't show a bug by their result; agree() must catch it."""
+    push = P.Step("push", lambda rng: (rng.randint(0, 9),), lambda q, x: q.items.append(x * 2),
+                  lambda m, x: m.append(x))
+    message = _broken(P.stateful, _BoundedQueue, list, [push], agree=lambda q, m: q.items == m)
+    assert "real and model disagree" in message and "push(" in message
+
+
+def test_stateful_without_compare_still_checks_that_both_refuse_alike():
+    """compare=False skips comparing results, not refusals: a step that refuses only on one side fails."""
+    def model_pop(m):
+        if not m:
+            raise IndexError("empty")
+        return m.pop(0)
+    lax = P.Step("pop", lambda rng: (), lambda q: q.pop(), model_pop, compare=False)
+    message = _broken(P.stateful, _BoundedQueue, list, [lax], length=(1, 3))
+    assert "pop: real None, model raised IndexError" in message, message
 
 
 def test_catches_needs_the_check_to_fail_once_broken_and_to_name_the_fault():
@@ -358,6 +380,9 @@ def test_catches_needs_the_check_to_fail_once_broken_and_to_name_the_fault():
     P.catches(check, lists, break_it=break_it, named=lambda y: [str(len(y) - 1)])
     assert "still passes after the mistake" in _broken(P.catches, lambda x: None, lists, break_it=break_it)
     assert "fails before anything was broken" in _broken(P.catches, check, lambda rng: [-1], break_it=break_it)
+    returns_false = lambda x: min(x) >= 0  # noqa: E731  (fails by returning False, not by raising)
+    P.catches(returns_false, lists, break_it=break_it)
+    assert "fails before anything was broken" in _broken(P.catches, returns_false, lambda rng: [-1], break_it=break_it)
     assert "without naming" in _broken(P.catches, lambda x: check(x) or None, lists, break_it=break_it,
                                        named=lambda y: ["nowhere"])
 
