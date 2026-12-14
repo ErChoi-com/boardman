@@ -697,7 +697,7 @@ def test_check_board_passes_every_intent_key_on_unchanged(work):
     """check_board loads the intent once, then hands it back in intent form to check_design,
     worst_case and check_stress: load_intent(raw_intent(it)) must give the same intent, for every
     key that changes form when loaded (rail ranges, LED levels, I2C capacitance, tolerances, stress
-    loads). Catches: a key left out (its checks silently become needs), a loaded value handed back
+    loads; cb_pf 23, which pF -> F -> pF doesn't give back exactly). Catches: a key left out (its checks silently become needs), a loaded value handed back
     that load_intent can't read again (the section can't run)."""
     D = _D()
     sch = _new(work)
@@ -709,7 +709,7 @@ def test_check_board_passes_every_intent_key_on_unchanged(work):
     SC.label_pin(sch, "D1.1", "PIN")
     raw = {"rails": {"+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}, "nets": {"LED_A": [1.5, 3.3]},
            "leds": {"default": {"vf": 2.0, "vf_tol": 0.2}, "D1": {"vf": 1.9, "cathode_v": [0, 0.4]}},
-           "i2c": {"PIN": {"mode": "fast", "cb_pf": 50}}, "usb": {"rd_tol": "10%"},
+           "i2c": {"PIN": {"mode": "fast", "cb_pf": 23}}, "usb": {"rd_tol": "10%"},
            "filters": {"LED_A": "1k±10%"}, "tolerance": {"R": "1%", "R3": "5%"},
            "loads": {"LED_A": 0.002}, "derating": {"cap_voltage_ceramic": 0.8}, "ambient_c_max": 60}
     it = D.load_intent(raw, sch)

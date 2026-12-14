@@ -23,14 +23,15 @@ def _with_font(board):
     """Add a text in a font that is not installed, written into the board file as KiCad saves it."""
     text = (f'\t(gr_text "font test" (at 10 10 0) (layer "F.SilkS")\n'
             f'\t\t(effects (font (face "{FONT}") (size 1.5 1.5) (thickness 0.2)))\n\t)\n')
-    s = open(board, encoding="utf-8").read().rstrip()
+    s = Path(board).read_text(encoding="utf-8").rstrip()
     assert s.endswith(")")
-    open(board, "w", encoding="utf-8").write(s[:-1] + text + ")\n")
+    Path(board).write_text(s[:-1] + text + ")\n", encoding="utf-8")
 
 
 def _run(code, *args):
     root = str(Path(__file__).resolve().parents[1])        # the child imports kicad_mcp from this checkout
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    code = f"import sys; sys.path.insert(0, {root!r})\n" + code   # KiCad's Windows python ignores PYTHONPATH
     try:
         r = subprocess.run([sys.executable, "-c", code, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=TIMEOUT_S, env=env)

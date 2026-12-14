@@ -54,7 +54,7 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
         cb = num(v["cb_pf"], f"i2c[{n!r}].cb_pf")
         if cb <= 0:
             raise ValueError(f"i2c[{n!r}].cb_pf must be above 0")
-        out["i2c"][net(n, "i2c")] = {"mode": mode, "cb": cb * 1e-12}
+        out["i2c"][net(n, "i2c")] = {"mode": mode, "cb": cb * 1e-12, "cb_pf": cb}
     u = dictv(it.get("usb", {}), "usb")
     only(u, ("rd_tol",), "usb")
     if "rd_tol" in u:
@@ -64,7 +64,7 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
 
 def raw_intent(it: dict) -> dict:
     """The i2c and usb keys of a loaded intent, back in intent form."""
-    return {"i2c": {n: {"mode": d["mode"], "cb_pf": d["cb"] * 1e12} for n, d in it["i2c"].items()},
+    return {"i2c": {n: {"mode": d["mode"], "cb_pf": d["cb_pf"]} for n, d in it["i2c"].items()},
             "usb": dict(it["usb"])}
 
 

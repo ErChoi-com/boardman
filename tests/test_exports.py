@@ -385,7 +385,8 @@ def test_fabrication_files_name_every_part_net_and_pad(work):
 
     # Placement: one row per footprint at its position (Y up)
     res = exports.export_fabrication(d["board"], "pos", options={"format": "csv", "units": "mm"})
-    rows = list(csv.DictReader(open(res["file"], encoding="utf-8", newline="")))
+    with open(res["file"], encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
     assert {r["Ref"] for r in rows} == refs
     for r in rows:
         pos = facts["fps"][r["Ref"]].GetPosition()

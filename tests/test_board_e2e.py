@@ -36,7 +36,6 @@ from __future__ import annotations
 import atexit
 import csv
 import json
-import os
 import shutil
 import subprocess
 import tempfile
@@ -499,7 +498,8 @@ def test_10b_every_part_has_a_3d_model():
     _routed()
     r = check_3d_models(_project()["pcb"])
     assert r["parts"] == len(load(_project()["pcb"]).GetFootprints()), r
-    lib = Path(os.environ.get("KICAD10_3DMODEL_DIR", "/usr/share/kicad/3dmodels"))
+    from kicad_mcp.pcb_models_stackup import _resolve
+    lib = Path(_resolve("${KICAD10_3DMODEL_DIR}/x", _project()["pcb"])).parent   # where check_3d_models looked
     assert lib.is_dir() and not any((lib / f).exists() for f in NO_KICAD_MODEL.values()), \
         "KiCad's library has this model now (or isn't installed): update NO_KICAD_MODEL"
     assert {m["ref"]: m["why"] for m in r["missing"]}.keys() == NO_KICAD_MODEL.keys(), r["missing"]
@@ -527,9 +527,9 @@ def test_11_cost_of_a_batch_adds_up():
         need[row["LCSC Part #"]] = need.get(row["LCSC Part #"], 0) + 10 * len(row["Designator"].split(","))
     want = 0.0
     for i, (part, n) in enumerate(need.items()):
-        unit, bulk = 0.01 * (i + 1), 0.005 * (i + 1)
-        record_price(part, "lcsc", [[1, unit], [50, bulk]], "test price", store=store)
-        want += n * (bulk if n >= 50 else unit)
+        unit, bulk = 0.01 * (i + 1), 0.004 * (i + 1)   # not half: 20 at half price is 10 at full
+        record_price(part, "lcsc", [[1, unit], [20, bulk]], "test price", store=store)
+        want += n * (bulk if n >= 20 else unit)   # SW1 + SW2: 20 together, 10 a line
     pcb = {"item": "PCB, 10 pcs", "cost": 5.0, "currency": "USD", "source": "test quote"}
     r = estimate_cost(_project()["pcb"], 10, extra=[pcb], store=store)
     assert r["complete"] and not (r["no_price"] or r["no_part_number"] or r["stale"]), r

@@ -188,7 +188,8 @@ def check_3d_models(board_path: str) -> dict:
     """Which parts a 3D render or STEP export would draw without a body: a footprint with no 3D
     model, or whose shown models' files don't resolve on this machine (KiCad's 3D model library,
     kicad-packages3d on Linux, not installed, or KICAD10_3DMODEL_DIR pointing elsewhere). Board-only
-    footprints (logos, fiducials) and models hidden on purpose are not counted.
+    footprints (logos, fiducials) are not counted; a part whose models are all hidden is listed,
+    since a render draws it without a body.
     Returns {passed, parts, missing: [{ref, footprint, why}]}."""
     b = load(board_path)
     missing, n = [], 0
