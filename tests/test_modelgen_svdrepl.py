@@ -211,3 +211,461 @@ def test_rename_carries_every_reference_and_moves_a_taken_name_aside():
     assert g["uart"]["props"] == {"dma": "dma", "baud": 9600} and g["uart"]["links"] == [("", "exti", [1])], g["uart"]
     assert g["uart_1"]["props"] == {"peer": "uart"} and g["uart_1"]["links"] == [("IRQ", "dma", [0, 1])], g["uart_1"]
     assert g["dma"]["props"] == {"owner": "uart_1"}, g["dma"]
+
+
+# ============================================================================ generating
+import random  # noqa: E402
+
+from quality import properties as P  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _modelgen_chips as C  # noqa: E402
+
+K = C.known
+
+
+def test_core_of_names_every_cortex_m_and_cannot_judge_an_unknown_one():
+    """CMSIS cpu names and Renode's cpuType values name the same cores: CM85, CM35P, CM52, Alif's M55-HE /
+    M55-HP (a configuration suffix), CM0PLUS / CM0+ / cortex-m0+, cortex-m4f (the FPU names no other core),
+    SecurCore SC300; a Cortex-M-class name the table lacks (ARMV81MML, STAR-MC1) or CMSIS 'other' cannot be
+    judged; RISC-V, Xtensa and Cortex-A names are not Cortex-M; reading a result again gives it back
+    (idempotent). Catches: CM85 / M55-HE taken for 'not a Cortex-M' (pair.py then refuses the right SVD),
+    the F of cortex-m4f read as another core, an unknown Armv8-M name taken for another kind of core."""
+    want = {"CM85": "cortex-m85", "CM35P": "cortex-m35p", "CM52": "cortex-m52", "M55-HE": "cortex-m55",
+            "M55-HP": "cortex-m55", "CM0PLUS": "cortex-m0+", "CM0_PLUS": "cortex-m0+", "CM0+": "cortex-m0+",
+            "cortex-m0+": "cortex-m0+", "cortex-m4f": "cortex-m4", '"cortex-m33"': "cortex-m33", "CM4": "cortex-m4",
+            "SC300": "cortex-m3", "ARMV81MML": M.UNKNOWN_CORE, "STAR-MC1": M.UNKNOWN_CORE, "other": M.UNKNOWN_CORE,
+            "RV32IMAC": None, "Xtensa LX6": None, "CA7": None, "": None, None: None}
+    got = {n: M.core_of(n) for n in want}
+    assert got == want, {n: (got[n], want[n]) for n in want if got[n] != want[n]}
+    P.idempotent(M.core_of, lambda rng: rng.choice(sorted(M.CORES) + ["M55-HE", "cortex-m7", "ARMV8MML", "E31"]),
+                 seeds=range(60))
+
+
+def test_abbreviation_needs_a_gap_so_rtc_is_not_rstc():
+    """WDT abbreviates WATCHDOG, RTC is not short for RSTC (one letter apart: another block), a one-letter
+    word abbreviates nothing. from_library then gives a SAM RTC no SAM4S_RSTC class, and does once the gap is
+    lowered to one letter (catches proves the rule decides it). Catches: the sam4s RTC built as the reset
+    controller (Renode rejects rtc registration)."""
+    assert M._abbreviates("WDT", "WATCHDOG") and not M._abbreviates("RTC", "RSTC") and not M._abbreviates("W", "WDT")
+    cat = {"Miscellaneous.SAM4S_RSTC": {"outputs": [], "ctors": [[]], "bus": True}}
+
+    def check(case):
+        with C.patched(M, MIN_ABBREVIATION_GAP=case["gap"]):
+            cls, _ = M.from_library("ATSAM4SD16C", "RTC", "RTC", {}, cat)
+        assert cls is None, f"RTC took {cls}"
+    P.catches(check, lambda rng: {"gap": M.MIN_ABBREVIATION_GAP}, break_it=lambda c: {"gap": 1}, seeds=range(1))
+
+
+def test_same_family_splits_on_the_family_number_only():
+    """IMXRT700 is not an MIMXRT1064 and STM32L0 not an STM32L151 (the family number differs from its first
+    digit); NRF52840 / NRF52833 differ in a later digit (siblings), STM32WBA / STM32U5 in a series letter (not
+    judged: Renode's ST classes span series). Catches: IMXRT700 classes given to an RT1064, NRF52840 classes
+    refused to an NRF52833."""
+    assert not M._same_family("IMXRT700", "MIMXRT1064") and not M._same_family("STM32L0", "STM32L151")
+    assert M._same_family("NRF52840", "NRF52833") and M._same_family("STM32WBA", "STM32U5")
+    assert not M._same_family("ABC", "XYZ")
+
+
+def _lib(device, stem, cat, known=(), group=None, regs=frozenset(), layout=frozenset(), vocab=None, desc=None, idx=""):
+    return M.from_library(device, stem, group or stem, vocab or {}, cat, desc, regs, known, idx, layout)
+
+
+BUS = {"outputs": [], "ctors": [[]], "bus": True}
+
+
+def test_from_library_takes_another_familys_class_only_with_the_same_register_layout():
+    """An IMXRT700 class for an MIMXRT1064 GPT: refused while its example's (register, offset) layout differs,
+    taken when it is the same IP. A catch-all (Miscellaneous) class of another series (STM32L5_RCC for an
+    STM32G0 RCC): the same. Catches: IMXRT700_GPT on an RT1064 from the name alone, STM32L5_RCC for any RCC."""
+    lay = frozenset({("CR", 0), ("PR", 4), ("SR", 8)})
+    other = frozenset({("CR", 0), ("SR", 0x10), ("IR", 0x14)})
+    for cls, chip, device, stem in (("Timers.IMXRT700_GPT", "imxrt700", "MIMXRT1064", "GPT"),
+                                    ("Miscellaneous.STM32L5_RCC", "stm32l552", "STM32G0C1", "RCC")):
+        cat = {cls: BUS}
+        regs = frozenset({"CR", "PR", "SR"})
+        ex = K(type=cls, chip=chip, layout=other, regs=regs)
+        assert _lib(device, stem, cat, [ex], regs=regs, layout=lay) == (None, None), cls
+        same = K(type=cls, chip=chip, layout=lay, regs=regs)
+        assert _lib(device, stem, cat, [same], regs=regs, layout=lay)[0] == cls, cls
+
+
+def test_from_library_refuses_a_class_whose_examples_are_another_block():
+    """An L552 DMA1 no example matches: STM32_DMAMUX shares the block word's first letters (DMA) but its
+    example (an H7 DMAMUX) has none of DMA1's (register, offset) layout, so the DMA-kind class whose example
+    looks like DMA1 is taken; with DMAMUX the only class there is, nothing is. A G0 SPI is not built as
+    STM32WBA_SPI, another series' class whose example is another SPI. The device vendor's own class named by the
+    block itself (STM32_ADC for an F7 ADC) is the vendor's model of that block in every series, so an example of
+    another series' ADC does not refuse it. Catches: DMA1 built as a DMAMUX (it then needs channel counts the
+    chip does not give and is left out), G0 SPI as a WBA SPI, the F7 ADCs left out."""
+    lay = frozenset({("ISR", 0), ("IFCR", 4), ("CCR1", 8), ("CNDTR1", 0xC)})
+    cat = {"Miscellaneous.STM32_DMAMUX": BUS, "DMA.STM32LDMA": BUS, "DMA.STM32G0DMA": BUS}
+    mux = K(type="Miscellaneous.STM32_DMAMUX", chip="stm32h7", layout=frozenset({("C0CR", 0), ("CSR", 0x80)}))
+    ldma = K(type="DMA.STM32LDMA", chip="stm32l151", layout=lay | {("CMAR1", 0x14)})
+    vocab = {"DMA": {"DMA": 3}}
+    assert _lib("STM32L552", "DMA", cat, [mux, ldma], layout=lay, vocab=vocab) == ("DMA.STM32LDMA", None)
+    assert _lib("STM32L552", "DMA", {"Miscellaneous.STM32_DMAMUX": BUS}, [mux], layout=lay, vocab=vocab) == (None, None)
+    spi = K(type="SPI.STM32WBA_SPI", chip="stm32wba52", layout=frozenset({("CR1", 0)} | {(f"R{i}", 0x8 + 4 * i) for i in range(10)}))
+    g0 = frozenset({("CR1", 0), ("CR2", 4), ("SR", 8), ("DR", 0xC)})
+    assert _lib("STM32G071", "SPI", {"SPI.STM32WBA_SPI": BUS}, [spi], layout=g0, idx="1") == (None, None)
+    l0 = K(type="Analog.STM32_ADC", chip="stm32l071", layout=frozenset({("ISR", 0), ("IER", 4)}))
+    f7 = frozenset({("SR", 0), ("CR1", 4), ("CR2", 8)})
+    assert _lib("STM32F7x7", "ADC", {"Analog.STM32_ADC": BUS}, [l0], layout=f7, idx="1") == ("Analog.STM32_ADC", "adc")
+
+
+def test_from_library_reads_the_block_word_of_a_one_word_class_after_the_device_name():
+    """STM32F1GPIOPort has no '_': its block word is what follows the part the device's name spells (STM32F1 of
+    STM32F103: GPIOPort), so it names an F103 GPIOA where STM32F1AFIO does not; STM32SPI names a G0 SPI.
+    Catches: the F103 GPIO ports left out as ambiguous between AFIO and GPIOPort, a G0 SPI with no class."""
+    cat = {"GPIOPort.STM32F1AFIO": BUS, "GPIOPort.STM32F1GPIOPort": BUS}
+    vocab = {"GPIO": {"GPIOPort": 3}}
+    assert _lib("STM32F103xx", "GPIO", cat, vocab=vocab, idx="A") == ("GPIOPort.STM32F1GPIOPort", "gpioport")
+    assert _lib("STM32G071", "SPI", {"SPI.STM32SPI": BUS}, idx="1") == ("SPI.STM32SPI", "spi")
+
+
+def test_from_library_needs_a_plain_bus_registration_and_a_vendor_the_device_names():
+    """NXPGPIOPort registers per region (catalogue bus false): never taken from the library, even as the
+    vendor's one GPIO class; a vendor token the device does not spell (RenesasRA for R7FA6M5BH) counts when an
+    example chip it names shares the device's run (renesas-r7fa2e1a9: R7FA), not for a licensed-IP token on a
+    chip it does not name (Synopsys on stm32f746). Catches: GPIO built as NXPGPIOPort '@ sysbus' (Renode
+    rejects it), the RA6M5 ICU left out, Synopsys classes offered to any chip that uses one."""
+    cat = {"GPIOPort.NXPGPIOPort": dict(BUS, bus=False)}
+    assert _lib("MK64F12", "GPIO", cat, vocab={"GPIO": {"GPIOPort": 2}}, idx="A") == (None, None)
+    cat = {"IRQControllers.RenesasRA_ICU": BUS}
+    ex = K(type="IRQControllers.RenesasRA_GPT", chip="renesas-r7fa2e1a9")
+    assert _lib("R7FA6M5BH", "ICU", cat) == (None, None)
+    assert _lib("R7FA6M5BH", "ICU", cat, [ex]) == ("IRQControllers.RenesasRA_ICU", None)
+    cat = {"Network.Synopsys_EthernetMAC": BUS}
+    syn = K(type="Network.Synopsys_EthernetMAC", chip="stm32f746")
+    assert _lib("STM32H753", "ETHERNET_MAC", cat, [syn]) == (None, None)
+
+
+def test_from_library_by_kind_only_when_unambiguous_and_by_initials_last():
+    """A class matching only by kind (namespace) is taken when it is the vendor's one such class, refused
+    when there are two; with no vendor class at all, licensed IP named by the description's initials
+    (Gigabit Ethernet MAC -> CadenceGEM) is taken and named gem. Catches: a guess among two UARTs, the
+    GEM left out of a SAM E70."""
+    vocab = {"SERCOM": {"UART": 2}}
+    one = {"UART.ATSAM_SERCOM_X": BUS}
+    assert _lib("ATSAMD21", "SERCOM", one, vocab=vocab)[0] == "UART.ATSAM_SERCOM_X"
+    two = {"UART.ATSAM_A": BUS, "UART.ATSAM_B": BUS}
+    assert _lib("ATSAMD21", "SERCOM", two, vocab=vocab) == (None, None)
+    gem = {"Network.CadenceGEM": BUS}
+    assert _lib("ATSAME70Q21", "GMAC", gem, desc="Gigabit Ethernet MAC") == ("Network.CadenceGEM", "gem")
+
+
+def test_enum_values_only_from_members_the_class_accepts():
+    """STM32Series.F4 for an STM32F091 becomes F0 when the class's examples use F0, stays the example's F4
+    when they do not (STM32_CRC rejects other series at construction), and takes the longest member the device
+    spells (WBA, not W). Catches: E38 'unsupported series' on load (CRC built with series L5)."""
+    with C.patched(M, ENUMS={"STM32Series": ["F0", "F4", "L5", "W", "WBA"]}):
+        assert M._enum_for("STM32Series.F4", "STM32F091", {"F0", "F4"}) == "STM32Series.F0"
+        assert M._enum_for("STM32Series.F4", "STM32L552", {"F0", "F4", "WBA"}) == "STM32Series.F4"
+        assert M._enum_for("STM32Series.F4", "STM32WBA52", None) == "STM32Series.WBA"
+        assert M._enum_for("Other.X", "STM32F091", None) == "Other.X" and M._enum_for("3", "X", None) == "3"
+        ex = [K(type="CRC.STM32_CRC", chip="stm32f0", props={"series": "STM32Series.F0"}),
+              K(type="CRC.STM32_CRC", chip="stm32f4", props={"series": "STM32Series.F4"})]
+        assert M._props_for(ex[1], ex, "STM32L552") == {"series": "STM32Series.F4"}
+        assert M._props_for(ex[1], ex, "STM32F091") == {"series": "STM32Series.F0"}
+
+
+def test_per_instance_properties_need_two_numbered_examples():
+    """portNumber equal to the instance number on PORT1 and PORT2 makes it per-instance: PORT3 gets 0x3; with
+    one numbered example it is the example's value (could be chance); lettered instances (PORTA) say nothing.
+    Catches: every port numbered like the example, or a coincidence taken for a rule."""
+    ex = [K(type="GPIOPort.P", svd_name="PORT1", props={"portNumber": "0x1"}),
+          K(type="GPIOPort.P", svd_name="PORT2", props={"portNumber": "0x2"}),
+          K(type="GPIOPort.P", svd_name="PORTA", props={"portNumber": "0x7"})]
+    assert M._props_for(ex[0], ex, "DEV", "3") == {"portNumber": "0x3"}
+    assert M._props_for(ex[0], ex[:1], "DEV", "3") == {"portNumber": "0x1"}
+
+
+# ---------------------------------------------------------------------------- typed references
+def _svd_block(name, base, regs=()):
+    return (name, {"base": base, "size": 0x400, "regs": frozenset(regs), "irqs": {}, "arrays": {}, "alt": None, "window": None,
+                   "layout": frozenset()})
+
+
+def _gen(name, typ, base, regs=(), **kw):
+    g = {"type": typ, "addr": base, "size": 0x400, "props": {}, "irqs": {}, "from": "t", "links": [],
+         "svd": _svd_block(name.upper(), base, regs)}
+    g.update(kw)
+    return g
+
+
+ADC = "Analog.STM32_ADC"
+MUX = "Miscellaneous.STM32_DMAMUX"
+
+
+def _adc_example(target_addr=0x40020800):
+    return K(type=ADC, chip="stm32l552", props={"dmaPeripheral": "dmamux", "dmaChannel": "5", "referenceVoltage": "3.3"},
+             refprops=["dmaPeripheral"], reftypes={"dmaPeripheral": MUX}, refaddrs={"dmaPeripheral": target_addr})
+
+
+def _adc(base=0x40022000, target="dmamux"):
+    return _gen("adc", ADC, base, props={"dmaPeripheral": target, "dmaChannel": "5", "referenceVoltage": "3.3"},
+                refprops=["dmaPeripheral"])
+
+
+def test_reference_kept_when_its_target_has_the_class_the_constructor_takes():
+    """adc.dmaPeripheral names dmamux, a block of the STM32_DMAMUX class the examples give it: nothing
+    changes and nothing is noted. Catches: a valid reference rewritten or dropped."""
+    gen = {"adc": _adc(), "dmamux": _gen("dmamux", MUX, 0x40020800)}
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32L552", {})
+    assert notes == [] and gen["adc"]["props"]["dmaPeripheral"] == "dmamux" and gen["adc"]["refs"] == {"dmaPeripheral"}
+
+
+def test_reference_target_retyped_when_its_registers_match_the_wanted_class():
+    """rcc.rtcPeripheral needs an STM32F4_RTC; the chip's rtc was matched as STM32L_RTC but its registers are
+    an F4 RTC example's: it is rebuilt as STM32F4_RTC, keeping its address, and noted. Catches: E25 on
+    load (the RCC given an RTC of another class), the target rebuilt at the example's address."""
+    rcc = K(type="Miscellaneous.STM32F4_RCC", chip="stm32f4", props={"rtcPeripheral": "rtc"}, refprops=["rtcPeripheral"],
+            reftypes={"rtcPeripheral": "Timers.STM32F4_RTC"})
+    rtc = K(type="Timers.STM32F4_RTC", chip="stm32f4", regs=frozenset({"TR", "DR", "CR", "ISR"}), renode_name="rtc")
+    gen = {"rcc": _gen("rcc", rcc["type"], 0x40023800, props={"rtcPeripheral": "rtc"}, refprops=["rtcPeripheral"]),
+           "rtc": _gen("rtc", "Timers.STM32L_RTC", 0x40002800, regs={"TR", "DR", "CR", "ISR"}, addr=0x40002810)}
+    notes = M._resolve_refs(gen, [rcc, rtc], {}, "STM32F469", {})
+    assert gen["rtc"]["type"] == "Timers.STM32F4_RTC" and gen["rtc"]["addr"] == 0x40002810, gen["rtc"]
+    assert notes == ["rtc: Timers.STM32L_RTC -> Timers.STM32F4_RTC (rcc.rtcPeripheral takes that class)"], notes
+
+
+def test_reference_retargeted_to_the_chips_one_block_of_the_class():
+    """The example's target name (dmamux) is not on this chip, which has one STM32_DMAMUX (dmamux1): the
+    reference points there. Catches: dmaChannel without dmaPeripheral (E38) or a reference to a missing name."""
+    gen = {"adc": _adc(), "dmamux1": _gen("dmamux1", MUX, 0x40020800)}
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32H753", {})
+    assert gen["adc"]["props"]["dmaPeripheral"] == "dmamux1", gen["adc"]
+    assert notes == ["adc.dmaPeripheral: dmamux -> dmamux1 (the chip's one STM32_DMAMUX)"], notes
+
+
+def test_reference_among_several_candidates_by_name_address_then_secure_side():
+    """Several blocks of the wanted class: the one named like the examples' target (dma, not bdma), else the
+    one at the examples' target address (an H7's dmamux1 at the L552 DMAMUX's 0x40020800, not dmamux2), else
+    on a TrustZone chip the one on the referring block's side of the secure alias (sec_adc -> sec_dmamux, adc
+    -> dmamux); not on a chip without TrustZone. Catches: the H7 ADCs built without DMA ('no STM32_DMAMUX
+    here' while there are two), a secure ADC wired to the non-secure DMAMUX."""
+    dma = K(type=ADC, props={"dmaPeripheral": "dma"}, refprops=["dmaPeripheral"], reftypes={"dmaPeripheral": "DMA.STM32DMA"},
+            refaddrs={"dmaPeripheral": 0x1000})
+    gen = {"adc": _adc(target="dma"), "bdma": _gen("bdma", "DMA.STM32DMA", 0x58025400),
+           "dma1": _gen("dma1", "DMA.STM32DMA", 0x40020000)}
+    M._resolve_refs(gen, [dma], {}, "D", {})
+    assert gen["adc"]["props"]["dmaPeripheral"] == "dma1", gen["adc"]
+
+    gen = {"adc": _adc(), "dmamux1": _gen("dmamux1", MUX, 0x40020800), "dmamux2": _gen("dmamux2", MUX, 0x58025800)}
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32H753", {})
+    assert gen["adc"]["props"]["dmaPeripheral"] == "dmamux1", notes
+    assert "of dmamux1, dmamux2, the one at the examples' target address" in notes[0], notes
+
+    def tz_chip():
+        return {"adc": _adc(0x42028000, "mux"), "sec_adc": _adc(0x52028000, "mux"),
+                "dmamux": _gen("dmamux", MUX, 0x40020800), "sec_dmamux": _gen("sec_dmamux", MUX, 0x50020800)}
+    gen = tz_chip()
+    M._resolve_refs(gen, [_adc_example(0x40020C00)], {}, "STM32L552", {}, tz=True)
+    assert (gen["adc"]["props"]["dmaPeripheral"], gen["sec_adc"]["props"]["dmaPeripheral"]) == ("dmamux", "sec_dmamux")
+    gen = tz_chip()
+    notes = M._resolve_refs(gen, [_adc_example(0x40020C00)], {}, "STM32L552", {}, tz=False)
+    assert "dmaPeripheral" not in gen["sec_adc"]["props"] and "several STM32_DMAMUX here (dmamux, sec_dmamux)" in notes[1], notes
+
+
+def test_reference_dropped_with_its_coupled_properties_and_a_note_saying_why():
+    """No block of the wanted class: dmaPeripheral goes with dmaChannel (no example has a channel without a
+    DMA; Renode rejects one), referenceVoltage stays; the note says there is none. Two that nothing tells
+    apart: dropped, the note names both (not 'none here'). Catches: dmaChannel left behind (E38), the
+    'no STM32_DMAMUX here' note on a chip that has two."""
+    gen = {"adc": _adc()}
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "X", {})
+    assert gen["adc"]["props"] == {"referenceVoltage": "3.3"} and notes == ["adc.dmaPeripheral: dmamux; no STM32_DMAMUX here, dropped"]
+    gen = {"adc": _adc(), "mux_a": _gen("mux_a", MUX, 0x1000), "mux_b": _gen("mux_b", MUX, 0x2000)}
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "X", {})
+    assert notes == ["adc.dmaPeripheral: dmamux; several STM32_DMAMUX here (mux_a, mux_b), none singled out: dropped"]
+    assert gen["adc"]["props"] == {"referenceVoltage": "3.3"}
+
+
+def test_reference_to_a_block_left_out_later_is_retargeted_or_dropped():
+    """A reference that was valid until its target was left out (constructor arguments unknown) moves to the
+    chip's other block of the class, else goes with its coupled properties; either way it is noted and
+    reported as a change. Catches: a reference to a block the file no longer declares (Renode rejects it)."""
+    gen = {"adc": dict(_adc(target="dmamux"), refs={"dmaPeripheral"}), "sec_dmamux": _gen("sec_dmamux", MUX, 0x50020800)}
+    notes = []
+    assert M._drop_dangling(gen, [_adc_example()], {}, notes)
+    assert gen["adc"]["props"]["dmaPeripheral"] == "sec_dmamux" and "dmamux left out -> sec_dmamux" in notes[0], notes
+    gen = {"adc": dict(_adc(target="dmamux"), refs={"dmaPeripheral"})}
+    notes = []
+    assert M._drop_dangling(gen, [_adc_example()], {}, notes) and gen["adc"]["props"] == {"referenceVoltage": "3.3"}
+    assert notes == ["adc.dmaPeripheral: dmamux left out; no STM32_DMAMUX here, dropped"] and not gen["adc"]["refs"]
+    assert not M._drop_dangling(gen, [_adc_example()], {}, [])
+
+
+# ---------------------------------------------------------------------------- windows
+def _layout(rng):
+    """SVD peripherals with word-aligned, disjoint register windows inside their address blocks, some of those
+    blocks reaching over a neighbour (as vendor SVDs write them)."""
+    n, at, out = rng.randint(2, 6), 0x40000000, {}
+    for i in range(n):
+        lo = rng.choice([0, 0x10, 0x100, 0x500])
+        hi = lo + 4 * rng.randint(1, 0x40)
+        out[f"P{i}"] = {"base": at, "size": rng.choice([s for s in (0x400, 0x1000, 0x2000) if s >= hi]), "window": (lo, hi)}
+        at += hi + 4 * rng.randint(0, 0x80)
+    return out
+
+
+def test_windows_leave_no_two_blocks_overlapping_and_keep_every_register():
+    """For any layout of SVD blocks whose address blocks overlap a neighbour's, the generated blocks keep all
+    their registers and no two overlap (Renode refuses overlapping registrations). Catches: a block keeping an
+    address block that covers a neighbour (E39), a window cut inside a block's registers."""
+    def run(svd):
+        gen = {n.lower(): {"addr": p["base"], "size": p["size"], "svd": (n, p)} for n, p in svd.items()}
+        M._windows(gen, svd)
+        return gen
+
+    def holds(svd, gen):
+        boxes = sorted((g["addr"], g["addr"] + g["size"], n) for n, g in gen.items())
+        for (a0, a1, an), (b0, b1, bn) in zip(boxes, boxes[1:]):
+            assert a1 <= b0, f"{an} [{a0:#x}, {a1:#x}) overlaps {bn} at {b0:#x}"
+        for n, g in gen.items():
+            lo, hi = svd[n.upper()]["window"]
+            base = svd[n.upper()]["base"]
+            assert g["addr"] <= base + lo and base + hi <= g["addr"] + g["size"], f"{n} lost registers"
+    P.postcondition(run, _layout, holds, seeds=range(150))
+
+
+def test_windows_aligned_unless_the_aligned_windows_still_overlap():
+    """P0's block (0x1000) covers P1 at +0x300: P0 takes its register window widened to 0x100 (0x500 +0x100), P1
+    keeps... its own block, as it overlaps nothing else. SAM4S RSTC 0x400E1400 and RTC 0x400E1460 in 0x200
+    blocks: widened windows still overlap, so both take their exact (word) windows. Catches: exact windows where
+    aligned ones fit (a register past the SVD's last listed one cut off), aligned windows that overlap."""
+    svd = {"P0": {"base": 0x50000000, "size": 0x1000, "window": (0x500, 0x520)},
+           "P1": {"base": 0x50000300, "size": 0x100, "window": (0, 0x40)},
+           "RSTC": {"base": 0x400E1400, "size": 0x200, "window": (0, 0x10)},
+           "RTC": {"base": 0x400E1460, "size": 0x200, "window": (0, 0x30)}}
+    gen = {n.lower(): {"addr": p["base"], "size": p["size"], "svd": (n, p)} for n, p in svd.items()}
+    M._windows(gen, svd)
+    got = {n: (g["addr"], g["size"]) for n, g in gen.items()}
+    assert got == {"p0": (0x50000500, 0x100), "p1": (0x50000300, 0x100), "rstc": (0x400E1400, 0x10),
+                   "rtc": (0x400E1460, 0x30)}, {n: (hex(a), hex(s)) for n, (a, s) in got.items()}
+
+
+def test_alternate_views_keep_the_kind_with_fewest_other_homes():
+    """UART0 and UARTE0 share an address, and UARTE1 is a UARTE too: the UART view stays at UART0's address
+    (it has no other home), UARTE0 goes; with equal homes the primary view (no alternatePeripheral) stays.
+    Catches: two blocks at one address (E39), a kind of block the chip has dropped entirely."""
+    gen = {"uart0": {"addr": 1, "type": "U.UART"}, "uarte0": {"addr": 1, "type": "U.UARTE", "alt": "UART0"},
+           "uarte1": {"addr": 2, "type": "U.UARTE"},
+           "spi0": {"addr": 3, "type": "S.SPI", "alt": "TWI0"}, "twi0": {"addr": 3, "type": "I.TWI"}}
+    assert sorted(M._alternates(gen)) == ["spi0", "uarte0"]
+
+
+# ---------------------------------------------------------------------------- end to end
+def test_generate_builds_a_chip_from_another_chips_examples(work):
+    """demo_b from demo_a alone: USART3 (no own example) is a usart like USART1 (name usart3, interrupt 39 by
+    role, frequency carried), TIM3 a timer3 on line 29, PWR the PythonPeripheral shim the example was, each
+    with its SVD base and register window; a block whose class needs constructor arguments the chip does not
+    give (RNG), one with no plain bus registration (GPIO as NXPGPIOPort) and one nothing matches are left
+    out, each with its reason; the core part names the SVD's core. Catches: a block silently missing from
+    the left-out list, a wrong name or line, the core guessed as cortex-m4 for an M33."""
+    R, _, svds = C.demo_family(work)
+    gpio = {"name": "GPIOA", "base": 0x48000000, "regs": [C.reg("PDOR", 0), C.reg("PSOR", 4)], "group": "GPIO"}
+    rng = {"name": "RNG", "base": 0x50060800, "regs": [C.reg("RNGCR", 0), C.reg("RNGDR", 8)], "group": "RNG"}
+    odd = {"name": "ODD", "base": 0x50070000, "regs": [C.reg("Q", 0)]}
+    a_svd = C.chip_svd("DEMOA", extra=[gpio, dict(rng, regs=[C.reg("RNGCR", 0), C.reg("RNGDR", 8)])])
+    svds["demo_a"].write_text(a_svd, encoding="utf-8")
+    a = C.chip_repl() + ("\ngpioPortA: GPIOPort.NXPGPIOPort @ sysbus 0x48000000\n\n"
+                         "rng: Miscellaneous.STM32_RNG @ sysbus 0x50060800\n    series: STM32Series.F4\n")
+    (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
+    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3), usarts=(1, 2, 3), cpu="CM33",
+                                         extra=[gpio, rng, odd]), encoding="utf-8")
+    known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    cat = dict(C.CATALOGUE, **{"Miscellaneous.STM32_RNG": {"outputs": [], "ctors": [[["series", True]]], "bus": True}})
+    with C.patched(M, ENUMS={"STM32Series": ["F4", "L5"]}):
+        model, missing = M.generate(svds["demo_b"], known, cat, reserved={"flash": "Memory.MappedMemory"})
+    g = model["peripherals"]
+    assert set(g) == {"usart1", "usart2", "usart3", "timer2", "timer3", "pwr", "rng"}, sorted(g)
+    assert g["usart3"]["irqs"] == {"IRQ": [39]} and g["usart3"]["props"] == {"frequency": "8000000"}, g["usart3"]
+    assert g["timer3"]["irqs"] == {"IRQ": [29]} and g["timer3"]["base"] == 0x40000400, g["timer3"]
+    assert g["timer3"]["registers"] == (0x40000400, 0x40000430), g["timer3"]["registers"]
+    assert g["pwr"]["type"] == "Python.PythonPeripheral" and g["rng"]["props"] == {"series": "STM32Series.F4"}
+    assert missing == ["GPIOA (GPIOPort.NXPGPIOPort: no plain bus registration)", "ODD"], missing
+    assert 'cpuType: "cortex-m33"' in M.repl_text(model)
+    assert M.models(g["timer3"], 0x40000424, known) and not M.models(g["pwr"], 0x40007004, known)
+    assert not M.models({"type": "Memory.MappedMemory", "addr": 0}, 0, known)
+
+
+# ---------------------------------------------------------------------------- interrupt ranges and the rest
+def _sp(irqs, base=0x40010400):
+    return {"base": base, "size": 0x400, "irqs": irqs, "arrays": {}, "alt": None, "window": None, "regs": frozenset(),
+            "layout": frozenset()}
+
+
+def test_build_wires_an_interrupt_range_by_svd_names_then_role_then_order():
+    """An example's '[0-1] -> nvic@[5, 6]' carried to this chip: where the SVD names say which lines share an
+    interrupt (EXTI0_1, EXTI2_3, EXTI4_15) one range covers every named line; else each source keeps the
+    interrupt of its role (LPTIM1_A -> A), else of its order (the k-th lowest); a range neither fits is not
+    wired, and a line no output of the class can take stays unwired. Catches: EXTI lines 2-15 left
+    unwired, A and B swapped, a line wired to an output the class lacks (Renode rejects the file)."""
+    cat = {"X.Exti": {"outputs": ["IRQ"], "ctors": [], "bus": True}, "X.None": {"outputs": [], "ctors": [], "bus": True}}
+    exti = K(type="X.Exti", ranges={"[0-1]": [(5, "EXTI0"), (6, "EXTI1")]})
+    g = M._build("EXTI", _sp({"EXTI0_1": 5, "EXTI2_3": 6, "EXTI4_15": 7}), exti, 1.0, [exti], cat, "DEV")
+    assert g["irqs"] == {"[0-15]": [5, 5, 6, 6] + [7] * 12}, g["irqs"]
+    lp = K(type="X.Exti", ranges={"[0-1]": [(41, "LPTIM1_B"), (40, "LPTIM1_A")]})
+    g = M._build("LPTIM1", _sp({"LPTIM1_A": 50, "LPTIM1_B": 51, "LPTIM1_W": 52}), lp, 1.0, [lp], cat, "DEV")
+    assert g["irqs"] == {"[0-1]": [51, 50], "IRQ": [52]}, g["irqs"]
+    anon = K(type="X.None", ranges={"[0-1]": [(41, None), (40, None)]})
+    assert M._build("T", _sp({"X": 61, "Y": 60}), anon, 1.0, [anon], cat, "DEV")["irqs"] == {"[0-1]": [61, 60]}
+    assert M._build("T", _sp({"X": 60}), anon, 1.0, [anon], cat, "DEV")["irqs"] == {}
+
+
+def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_build(work):
+    """demo_b from demo_a: QSPI's memory window, a memory block its example names, is placed at the same
+    distance from the new QSPI; a constructor's numberOfEvents is the size of the SVD's EVENTS array, and a
+    required argument named like a block the model has (nvic) is linked to it; a block
+    whose class needs an argument nothing gives (CNTR's clockSource) is left out with that reason, and the
+    timer's link to it is dropped with a note; of two SVD views of one address (USART2 / UARTE2) one block is
+    kept and the other is listed as an alternate view. Catches: a QSPI with no memory, numberOfEvents
+    missing (the block then left out), a link to a block that is not there (Renode rejects the file), two
+    blocks at one address."""
+    R, _, svds = C.demo_family(work)
+    qspi = {"name": "QUADSPI", "base": 0x50080000, "regs": [C.reg("QCR", 0), C.reg("QSR", 8)], "group": "QUADSPI"}
+    egu = {"name": "EGU0", "base": 0x50085000, "regs": [C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=6)]}
+    cntr = {"name": "CNTR", "base": 0x50090000, "regs": [C.reg("CNT", 0), C.reg("LOAD", 4)]}
+    svds["demo_a"].write_text(C.chip_svd("DEMOA", extra=[qspi, egu, cntr]), encoding="utf-8")
+    a = C.chip_repl().replace("    -> nvic@28", "    -> nvic@28\n    UpdateInterrupt -> cntr@0")
+    a += ("\nqspi: SPI.Demo_QSPI @ sysbus 0x50080000\n    memory: qspiMem\n\nqspiMem: Memory.MappedMemory @ sysbus 0x90000000\n"
+          "    size: 0x1000\n\negu0: Miscellaneous.Demo_EGU @ sysbus 0x50085000\n    numberOfEvents: 6\n\n"
+          "cntr: Timers.Demo_Counter @ sysbus 0x50090000\n")
+    (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
+    uarte = {"name": "UARTE2", "base": 0x40004800, "derived": "USART1", "irqs": {"USART2": 38}}
+    egu2 = dict(egu, name="EGU1", base=0x50086000, regs=[C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=8)])
+    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3), usarts=(1, 2, 3), extra=[dict(qspi, base=0x50088000), egu2, cntr, uarte]),
+                              encoding="utf-8")
+    known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    for k in known:
+        if k["type"] == "Miscellaneous.Demo_EGU":
+            k["props"] = {}                      # as if no example set it: the SVD's array gives it
+    cat = dict(C.CATALOGUE, **{"SPI.Demo_QSPI": {"outputs": [], "ctors": [[["memory", True]]], "bus": True},
+                                "Miscellaneous.Demo_EGU": {"outputs": [], "ctors": [[["numberOfEvents", True], ["nvic", True]]], "bus": True},
+                                "Timers.Demo_Counter": {"outputs": [], "ctors": [[["clockSource", True]]], "bus": True}})
+    model, missing = M.generate(svds["demo_b"], known, cat, reserved={"flash": "Memory.MappedMemory"})
+    g = model["peripherals"]
+    assert g["quadspi"]["props"] == {"memory": "qspiMem"}, g["quadspi"]
+    assert (g["qspiMem"]["type"], g["qspiMem"]["addr"], g["qspiMem"]["props"]) == ("Memory.MappedMemory", 0x90008000, {"size": "0x1000"}), g["qspiMem"]
+    assert g["egu1"]["props"] == {"numberOfEvents": 8, "nvic": "nvic"}, g["egu1"]
+    assert "cntr (Timers.Demo_Counter: constructor arguments unknown)" in missing, missing
+    assert sum("alternate view" in m for m in missing) == 1 and ("usart2" in g) != ("uarte2" in g), (missing, sorted(g))
+    assert "timer2: UpdateInterrupt -> cntr left out, link dropped" in model["notes"], model["notes"]
+    assert all(t != "cntr" for b in g.values() for _, t, _ in b["links"])
+
+
+def test_small_readers_registration_forms_entries_and_names():
+    """A BusPointRegistration's address is read, one with no address adds none; an entry before any header (an
+    indented first line) is its own entry; a renamed block's old name steps aside past names already taken
+    (uart_1 taken: uart_2); a property that is no number is no instance number. Catches: a point registration
+    taken for no address, a first indented line lost, two blocks called uart_1, a crash on a string value."""
+    assert M._bus_addresses("sysbus new Bus.BusPointRegistration { address: 0x4000_0000; cpu: cpu0 }") == [(0x40000000, None)]
+    assert M._bus_addresses("sysbus new Bus.BusMultiRegistration { size: 0x10 }") == []
+    assert M._blocks("  stray\nuart: UART.X @ sysbus 0x1") == [["  stray"], ["uart: UART.X @ sysbus 0x1"]]
+    model = {"peripherals": {"usart1": {"props": {}, "links": []}, "uart": {"props": {}, "links": []},
+                             "uart_1": {"props": {}, "links": []}}}
+    M.rename(model, {"usart1": "uart"})
+    assert set(model["peripherals"]) == {"uart", "uart_1", "uart_2"}, sorted(model["peripherals"])
+    ex = [K(type="P", svd_name=f"PORT{i}", props={"portNumber": str(i), "label": '"p"'}) for i in (1, 2)]
+    assert M._props_for(ex[0], ex, "DEV", "3")["portNumber"] == "3"
