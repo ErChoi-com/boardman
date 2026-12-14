@@ -32,17 +32,20 @@ def _g(typ, addr, size, registers=None, base=None):
 def test_fit_inside_drops_only_what_the_generated_block_models():
     """A ticker shim on CNT (+0x24) inside a TIM5 built as STM32_Timer goes: the class's example has CNT there
     and nothing else of its chip stands on it. A flipflop shim on PWR CSR1 (+4) inside a PWR built from another
-    chip's CR1 shim stays (that example had its own CSR1 shim: shadowed), and PWR is narrowed to what lies
+    chip's CR1 shim stays (that example had its own CSR1 shim: shadowed; another chip's shim of the same generic
+    class, covering all of its PWR, says nothing of this one), and PWR is narrowed to what lies
     before it; FDCAN message RAM past FDCAN1's registers stays and FDCAN1 takes its aligned register window; a
     block with no example of its class models nothing, whatever its registers. Catches: the f777 pwrCsr1 and
     every shim under a register-less block dropped as 'covered', a narrowed block that still covers what
     stays."""
     known = [K(type="Timers.STM32_Timer", layout=TIM_LAYOUT),
-             K(type="Python.PythonPeripheral", layout=frozenset({("CR1", 0), ("CSR1", 4)}), shadowed={4}),
+             K(type="Python.PythonPeripheral", layout=frozenset({("CR1", 0), ("CSR1", 4)}), shadowed={4},
+               chip="stm32f746", renode_name="pwrCr1"),
+             K(type="Python.PythonPeripheral", layout=frozenset({("CR1", 0), ("CSR1", 4)}), chip="stm32h7", renode_name="pwr"),
              K(type="CAN.FDCAN", layout=frozenset({("CCCR", 0x18)}))]
     model = {"peripherals": {
         "timer5": _g("Timers.STM32_Timer", 0x40000C00, 0x400, (0x40000C00, 0x40000C50)),
-        "pwr": _g("Python.PythonPeripheral", 0x40007000, 0x400, (0x40007000, 0x40007008)),
+        "pwr": dict(_g("Python.PythonPeripheral", 0x40007000, 0x400, (0x40007000, 0x40007008)), example=("stm32f746", "pwrCr1")),
         "fdcan1": _g("CAN.FDCAN", 0x4000A400, 0xC00, (0x4000A400, 0x4000A700)),
         "lone": _g("Misc.Lone", 0x50000000, 0x400)}}
     rest = {"tick": {"addr": 0x40000C24}, "pwrCsr1": {"addr": 0x40007004}, "ram": {"addr": 0x4000AC00},

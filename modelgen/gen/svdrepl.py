@@ -725,6 +725,7 @@ def _build(sn, sp, k, score, known, catalogue, device):
         irqs.setdefault(conn, []).append(v)
     return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": _props_for(k, known, device, idx),
             "irqs": irqs, "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
+            "example": (k["chip"], k["renode_name"]),
             "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
             "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
 
@@ -924,14 +925,16 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
 
 
 def models(g, addr, known):
-    """Generated block g models the register at addr: an example of its class has a register at that offset
-    of its SVD block, and the example's own chip registers no other block there (the f746's PWR example is a
-    flipflop shim for CR1 with another shim on CSR1: a PWR built from it models CSR1 no more than it did)."""
+    """Generated block g models the register at addr: the example it was built from (any example of its class
+    for a library class) has a register at that offset of its SVD block, and the example's own chip registers
+    no other block there (f746's pwrCr1 is a flipflop shim for PWR's CR1 with another shim on CSR1: a PWR built
+    from it models CSR1 no more than it did; another chip's PWR shim says nothing of this one)."""
     if g.get("base") is None:
         return False
     o = addr - g["base"]
-    return any(o in {off for _, off in x["layout"]} and o not in x.get("shadowed", ())
-               for x in known if x["type"] == g["type"])
+    xs = [x for x in known if (x["chip"], x["renode_name"]) == g.get("example")] or \
+        [x for x in known if x["type"] == g["type"]]
+    return any(o in {off for _, off in x["layout"]} and o not in x.get("shadowed", ()) for x in xs)
 
 
 COUNT_PARAM = "numberOf"      # constructor argument counting a register array: numberOfEvents <- EVENTS_COMPARE[6]
