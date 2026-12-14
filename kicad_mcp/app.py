@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+import shutil
 import subprocess
 from collections import OrderedDict
 from pathlib import Path
@@ -17,12 +18,16 @@ wx.Log.SetActiveTarget(wx.LogStderr())
 import pcbnew  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
-KICAD_BIN = Path(os.environ.get("KICAD_BIN", r"C:\Program Files\KiCad\10.0\bin"))
+# Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
+_CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
+KICAD_BIN = Path(os.environ.get("KICAD_BIN") or (Path(_CLI_ON_PATH).parent if _CLI_ON_PATH
+                                                 else r"C:\Program Files\KiCad\10.0\bin"))
 KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "kicad"))
 KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
 FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
 SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(os.environ.get("APPDATA", "~")) / "kicad" / "10.0")).expanduser()
+_CONFIG_ROOT = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or "~/.config"   # KiCad's own choice
+KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(_CONFIG_ROOT) / "kicad" / "10.0")).expanduser()
 
 mcp = FastMCP(
     "kicad",
@@ -52,10 +57,10 @@ GROUP_OF_MODULE = {
     "netlist_design": "core", "tool_profiles": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
-    "sch_project_more": "sch", "sch_tidy": "sch", "style": "sch",
+    "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "autoroute": "pcb",
-    "guided_route": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
+    "guided_route": "pcb", "board_repair": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
@@ -67,7 +72,7 @@ LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_du
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
     "board_info", "set_board_outline", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
-    "tidy_silkscreen", "autoroute", "route_board", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
+    "tidy_silkscreen", "autoroute", "route_board", "repair_routing", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
     "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
 }

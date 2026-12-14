@@ -33,7 +33,7 @@ def _run(code, *args):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
     try:
         r = subprocess.run([sys.executable, "-c", code, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=TIMEOUT_S, env=env)
+                           timeout=TIMEOUT_S, env=env)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"hung for {TIMEOUT_S} s on a board with a missing font") from None
     assert r.returncode == 0, (r.stdout + r.stderr)[-1500:]

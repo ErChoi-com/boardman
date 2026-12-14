@@ -7,6 +7,7 @@ footprints resolve. All errors come back at once, one short line each.
 Text form (one statement per line, '#' starts a comment, quotes for values with spaces):
     @power                              parts below go on sheet "power" (no @ line: one flat sheet)
     U2 LM2596S-5 LM2596S-5 TO263-5      ref symbol value footprint (aliases below, or Lib:Name)
+    U1 STM32F103C8Tx STM32F103C8T6 LQFP48 LCSC=C8734   then any fields as NAME=value (part numbers, MPN)
     R1-R4 R 10k 0603                    a range of refs, same part
     C1 C "100n 50V" 0603
     +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
@@ -14,7 +15,7 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     NC: U1.PA0 U1.PA1
     intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
 Dict form: {"parts": {ref: [symbol, value, footprint, sheet?]}, "nets": {name: [pins]}, "nc": [pins],
-            "intent": {...}}
+            "intent": {...}, "fields": {ref: {name: value}}}
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210"
           "2512": "6332"}
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
+FIXED_FIELDS = {"reference", "value", "footprint"}   # set by the part line itself, not NAME=value
 POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
 
 
@@ -75,7 +77,7 @@ def parse(netlist) -> dict:
     'nc': [pins], 'intent': dict}; syntax errors collected, raised together."""
     errs = []
     if isinstance(netlist, dict):
-        bad = set(netlist) - {"parts", "nets", "nc", "intent"}
+        bad = set(netlist) - {"parts", "nets", "nc", "intent", "fields"}
         if bad:
             raise ValueError(f"unknown keys {sorted(bad)}")
         parts = {}
@@ -92,8 +94,14 @@ def parse(netlist) -> dict:
             nets[k] = list(v)
         nc = list(netlist.get("nc") or [])
         intent = netlist.get("intent") or {}
+        fields = {}
+        for ref, fs in (netlist.get("fields") or {}).items():
+            if not isinstance(fs, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in fs.items()):
+                errs.append(f"fields {ref}: want {{name: value}} of strings")
+                continue
+            fields[ref] = dict(fs)
     elif isinstance(netlist, str):
-        parts, nets, nc, intent, sheet = {}, defaultdict(list), [], {}, "main"
+        parts, nets, nc, intent, sheet, fields = {}, defaultdict(list), [], {}, "main", {}
         for i, raw in enumerate(netlist.splitlines(), 1):
             line = raw.split("#", 1)[0].strip() if not raw.strip().startswith("intent") else raw.strip()
             if not line:
@@ -120,21 +128,32 @@ def parse(netlist) -> dict:
                         nets[name] += [p for t in pins.split() for p in _expand_pin(t)]
                 else:
                     tok = shlex.split(line)
-                    if len(tok) != 4:
-                        errs.append(f"L{i}: part line wants 'REF symbol value footprint', got {len(tok)} fields")
+                    extra = [t for t in tok[4:] if "=" in t]
+                    if len(tok) < 4 or len(extra) != len(tok) - 4:
+                        errs.append(f"L{i}: part line wants 'REF symbol value footprint [NAME=value ...]', "
+                                    f"got {len(tok)} fields")
                         continue
+                    fs = dict(t.split("=", 1) for t in extra)
                     for r in _expand_refs(tok[0]):
                         if r in parts:
                             errs.append(f"L{i}: {r} defined twice")
                         parts[r] = (tok[1], tok[2], tok[3], sheet)
+                        if fs:
+                            fields[r] = fs
             except ValueError as e:
                 errs.append(f"L{i}: {e}")
         nets = dict(nets)
     else:
         raise ValueError("netlist must be text or a dict")
+    for ref, fs in fields.items():
+        if ref not in parts:
+            errs.append(f"fields for {ref}: no such part")
+        for k in fs:
+            if not k.strip() or k.strip().lower() in FIXED_FIELDS:
+                errs.append(f"{ref}: field name {k!r} is empty or set by the part line itself")
     if errs:
         raise ValueError("; ".join(errs))
-    return {"parts": parts, "nets": nets, "nc": nc, "intent": intent}
+    return {"parts": parts, "nets": nets, "nc": nc, "intent": intent, "fields": fields}
 
 
 def _expand_pin(t: str) -> list[str]:
@@ -243,8 +262,10 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
 def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: bool = True,
                         check_only: bool = False, pwr_flags: bool = True) -> dict:
     """Whole design from a compact netlist (token-cheap; see the module doc for the grammar):
-      @sheet / 'REF symbol value footprint' / 'NET: REF.pin ...' / 'A~B: R1 R2' / 'NC: ...' / intent {json}
-    or {"parts": {ref: [sym, value, fp, sheet?]}, "nets": {...}, "nc": [...], "intent": {...}}.
+      @sheet / 'REF symbol value footprint [NAME=value ...]' / 'NET: REF.pin ...' / 'A~B: R1 R2' / 'NC: ...' /
+      intent {json}
+    or {"parts": {ref: [sym, value, fp, sheet?]}, "nets": {...}, "nc": [...], "intent": {...},
+        "fields": {ref: {name: value}}}. Fields (LCSC=C8734, MPN=...) go on the symbol and travel to the board.
     Aliases: symbols R C CP L FB D DS DZ TVS LED Y Y4 F SW TP NMOS PMOS NPN PNP MH; footprints 0402..2512
     (by symbol kind), SOT23(-5/-6) SOT223 TO263-5 SOIC8 SMA SMB SMC SOD123 SOD323 X3225 MH3 TP1, or Lib:Name.
     Pins: REF.number or REF.pinname. Nets named like GND / +3V3 / VCC* become power symbols.
@@ -258,7 +279,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
         raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
     if check_only:
         return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"])}
-    from . import hierarchy, project, sch_autoplace
+    from . import hierarchy, project, sch_autoplace, sch_nets
     from . import schematic as SC
     from .cli_tools import run_erc
     out = Path(directory)
@@ -282,6 +303,8 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
         count[sheet] += 1
         x, y = 30 + (k % 8) * 30, 30 + (k // 8) * 30
         SC.add_symbol(str(files[sheet]), lib, x, y, value=value, ref=ref, footprint=fp)
+        for k, v in d["fields"].get(ref, {}).items():
+            SC.set_symbol_field(str(files[sheet]), ref, k, v)
         for u in res["units"][ref][1:]:
             SC.add_symbol(str(files[sheet]), lib, x + 12 * u, y, ref=ref, unit=u)
     sheet_of = {ref: v[3] for ref, v in res["parts"].items()}
@@ -307,6 +330,8 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
                 nets[n] = ps
         r = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(v["power"]), v["nc"])
         lay[s] = r.get("paper")
+        # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
+        sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
     flags = []
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
         for n, ps in res["nets"].items():
