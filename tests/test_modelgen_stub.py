@@ -11,6 +11,8 @@ tests/test_firmware.py also run generated models in Renode).
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import random
 import re
@@ -127,7 +129,11 @@ def test_bad_tables_are_refused(work):
     table lacks or of an unknown kind, a datasheet that is not one http(s) URL with a host (it is
     written into a code comment: a newline would end the comment; a falsy non-string such as 0 is
     not "no link"), a register page that is not a page number from 1, straps that are not
-    level -> number tables, an I2C address past 7 bits, a file that is not a table at all."""
+    level -> number tables (or whose aliases are one string, which would read as one alias per
+    letter), an I2C address past 7 bits or not a whole number (72.9 cut to 72 attaches the model
+    where the part is not), a file that is not a table at all, a register, field or hook that is
+    not an object (an AttributeError that the export does not report as a bad table), a register
+    with no access or width (a KeyError), a no_pages that gives no reason."""
     regs = lambda extra: [{"name": "VAL", "offset": 0, "width_bits": 8, "access": "r"}] + extra  # noqa: E731
     _refused(work, "bad access", registers=regs([{"name": "X", "offset": 1, "width_bits": 8, "access": "rx"}]))
     _refused(work, "bad access", registers=regs([{"name": "X", "offset": 1, "width_bits": 8, "access": "rw",
@@ -148,14 +154,34 @@ def test_bad_tables_are_refused(work):
     _refused(work, "straps are for i2c", bus="spi", straps=[{"pin": "A0", "add": {"VCC": 1}}])
     _refused(work, "one line", part="LM\n75")
     _refused(work, "7-bit", i2c_address="0x80")
+    for addr in (72.9, "0x4A.8", True, None):
+        _refused(work, "i2c_address", i2c_address=addr)
+    _refused(work, "bad strap", straps=[{"pin": "A0", "add": {"VCC": 1}, "aliases": "A0"}])
+    _refused(work, "straps must be a list", straps={"pin": "A0", "add": {"VCC": 1}})
+    for bad in ("VAL", ["VAL"], [5], None):
+        _refused(work, "registers must be a list of objects", registers=bad)
+    _refused(work, "X: fields must be a list of objects", registers=regs([{"name": "X", "offset": 1, "width_bits": 8,
+                                                                          "access": "r", "fields": ["A"]}]))
+    _refused(work, "X: fields must be a list", registers=regs([{"name": "X", "offset": 1, "width_bits": 8, "access": "r",
+                                                               "fields": {"name": "A"}}]))
+    for hooks in ([5], ["Temperature"], {"kind": "value_source"}, None):
+        _refused(work, "hooks must be a list of objects", hooks=hooks)
+    for why in ("", "  ", 5):
+        _refused(work, "no_pages", no_pages=why)
+    _refused(work, "bad access None", registers=[{"name": "VAL", "offset": 0, "width_bits": 8}])
+    _refused(work, "width_bits", registers=[{"name": "VAL", "offset": 0, "access": "r"}])
 
 
 def test_tables_that_would_make_broken_or_unreachable_code_are_refused(work):
     """Every value the generator writes into C# or Python, or that decides whether firmware can
     reach a register, is checked: a refused table names what is wrong. Catches: a register name
     with a quote pasted into a C# string literal (a third-party table injecting code Renode
-    compiles), a hook property that is not a C# identifier, clashes with the class's own members
-    or another hook, or is not finite (nan is not C#); a zero-width or 72-bit register; a negative
+    compiles), a hook property that is not a C# identifier, clashes with a name the generated class
+    uses (Math, Find, BigEndian ...: each loaded and then failed to compile, CS0102 / CS0176) or its
+    class name or another hook, or a scale or default that is not finite (nan is not C#) or an int
+    too large for a double (10**400 raised OverflowError in the generator); a zero-width or 72-bit
+    register; a field wider than its register or running past its top bit (it was cut silently); a
+    negative
     offset written as 0x-1; an I2C offset past the one-byte pointer, an SPI offset outside
     spi_addr_mask (no command byte reaches it), an MMIO register past mmio_size; a reset value
     wider than its register; overlapping or misplaced fields; an SPI read bit inside the address
@@ -175,8 +201,12 @@ def test_tables_that_would_make_broken_or_unreachable_code_are_refused(work):
     _refused(work, "offset", bus="mmio", mmio_size=8, registers=reg(offset=6, width_bits=32))
     for reset in (0x100, -1, "0x1FF"):
         _refused(work, "reset", registers=reg(reset=reset))
-    for prop in ('T"x', "temperature", "Reset", "Pointer", "Read", "int", "", 5, None):
+    for prop in ('T"x', "temperature", "Reset", "Pointer", "Read", "int", "", 5, None, "Math", "Find", "Reg",
+                 "EndTransaction", "Advance", "BigEndian", "Current", "Shift", "DEMO7Stub"):
         _refused(work, "hook property", hooks=hook(property=prop))
+    for big in (10 ** 400, -(10 ** 400)):
+        _refused(work, "counts_per_unit", hooks=hook(counts_per_unit=big))
+        _refused(work, "default", hooks=hook(default=big))
     _refused(work, "hook property", hooks=hook() + hook())
     _refused(work, "counts_per_unit", hooks=hook(counts_per_unit=float("nan")))
     _refused(work, "counts_per_unit", hooks=hook(counts_per_unit="2"))
@@ -188,6 +218,9 @@ def test_tables_that_would_make_broken_or_unreachable_code_are_refused(work):
     _refused(work, "lsb", registers=reg(fields=[{"name": "A", "lsb": -1, "width": 4, "access": "r"}]))
     _refused(work, "lsb", registers=reg(fields=[{"name": "A", "lsb": 8, "width": 1, "access": "r"}]))
     _refused(work, "width", registers=reg(fields=[{"name": "A", "lsb": 0, "width": 0, "access": "r"}]))
+    _refused(work, "VAL.A: width", registers=reg(fields=[{"name": "A", "lsb": 0, "width": 9, "access": "r"}]))
+    _refused(work, "VAL.A: bits 4..11 run past its 8-bit register",
+             registers=reg(fields=[{"name": "A", "lsb": 4, "width": 8, "access": "r"}]))
     _refused(work, "overlaps spi_addr_mask", bus="spi", spi_read_bit=0x40, spi_addr_mask=0x7F)
     _refused(work, "spi_read_bit", bus="spi", spi_read_bit=0x100)
     _refused(work, "spi_cs", bus="spi", spi_cs=-1)
@@ -210,6 +243,21 @@ def test_tables_that_would_make_broken_or_unreachable_code_are_refused(work):
         raise AssertionError("accepted a JSON list as a table")
 
 
+def test_every_name_the_generated_class_uses_is_reserved(work):
+    """Every identifier in the generated C# of an I2C and an SPI table with a hook (code outside
+    comments and strings), other than the class's own name and the hook's property, is in RESERVED,
+    so no hook property can clash with it. RESERVED is read from the templates; this reads the
+    generated code instead. Catches: a template name left out of RESERVED (a hook named like it
+    loads, then does not compile and leaves Renode at the monitor prompt), the fillers of a template
+    (the interface, the mask fields) not counted."""
+    hook = [{"kind": "value_source", "register": "VAL", "property": "Pressure"}]
+    for bus in ("i2c", "spi"):
+        t = stub.load(_table(work, bus, bus=bus, hooks=hook))
+        cls = stub.class_name(t)
+        names = {n for n in stub._identifiers(stub.gen_cs(t, cls)) if n[0].isupper()} - {cls, "Pressure"}
+        assert names and names <= stub.RESERVED, sorted(names - stub.RESERVED)
+
+
 def test_a_good_table_loads_with_defaults(work):
     """Catches: hex strings left as text, registers not sorted by offset, defaults missing, a null
     datasheet or a register's page refused."""
@@ -218,7 +266,7 @@ def test_a_good_table_loads_with_defaults(work):
     assert [(r["name"], r["offset"], r["reset"]) for r in t["registers"]] == [("A", 2, 0xBEEF), ("B", 0x10, 0)]
     assert t["byte_order"] == "big" and t["auto_increment"] is True and t["datasheet"] == ""
     t = stub.load(_table(work, "p", datasheet=None, registers=[{"name": "A", "offset": 0, "width_bits": 8, "access": "r", "page": 7}]))
-    assert t["datasheet"] == "" and t["registers"][0]["page"] == 7
+    assert t["datasheet"] == "" and t["registers"][0]["page"] == 7 and t["i2c_address"] == 0x4A and t["hooks"] == []
 
 
 # ---------------------------------------------------------------------------- generated code
@@ -291,6 +339,17 @@ def test_generated_python_mmio_behaves_as_its_masks(work):
     run("write", 8, 0xFFFF)
     run("write", 12, 0xAA)
     assert [run("read", o) for o in (0, 4, 8, 12)] == [0xDEADBEEF, 0xF0, 0x3FF, 0]
+
+
+def test_an_mmio_table_with_hooks_warns_that_they_are_dropped(work):
+    """The Python MMIO model has no properties to set, so a hook in an MMIO table is not generated
+    and a warning says so. Catches: a hook dropped without a word (the table's author expects to
+    set the value), or the warning given for an MMIO table without hooks."""
+    for hooks, warned in (([{"kind": "value_source", "register": "VAL", "property": "Level"}], True), ([], False)):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = stub.gen_mmio(stub.load(_table(work, "h", bus="mmio", hooks=hooks)))
+        assert ("hooks are not supported for mmio" in err.getvalue()) is warned and "Level" not in code, err.getvalue()
 
 
 def test_every_access_kind_reads_and_writes_as_its_bits_say(work):
@@ -419,10 +478,21 @@ def test_datasheet_link_is_carried_into_the_code(work):
 def test_stub_runs_as_a_standard_library_script(work):
     """python -I modelgen/gen/stub.py table out parent writes the model and prints its paths, with
     no package installed (-I: no site-packages, no current folder). Catches: the wrapper importing
-    the kicad_mcp package (KiCad, MCP) instead of loading the generator by path."""
+    the kicad_mcp package (KiCad, MCP) instead of loading the generator by path; run with too few
+    arguments, the script printing nothing (or a traceback) instead of its usage."""
     r = subprocess.run([sys.executable, "-I", "-S", str(STUB_SCRIPT), _table(work), str(work / "cli"), "i2c2"],
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     g = json.loads(r.stdout)
     assert Path(g["include"]).name == "DEMO7Stub.cs" and Path(g["include"]).is_file(), g
     assert Path(g["repl"]).read_text(encoding="utf-8") == "demo7: I2C.DEMO7Stub @ i2c2 0x4A\n"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):               # the same entry point in this process, for coverage
+        stub.main([_table(work), str(work / "cli")])
+    assert json.loads(out.getvalue())["repl"] == g["repl"]
+    try:
+        stub.main([_table(work)])
+    except SystemExit as e:
+        assert "python -I modelgen/gen/stub.py" in str(e.code), e.code
+    else:
+        raise AssertionError("ran with no output folder")

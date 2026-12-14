@@ -12,6 +12,8 @@ A register table is JSON written from a part's datasheet:
   optional: datasheet (http(s) URL of the part's datasheet, on the manufacturer's own site: copied into
             the generated code's header and, on a board export, into the part's `attached` entry),
             note (free text: where a value came from if not the datasheet's tables),
+            no_pages (why the registers cite no datasheet page, when they cannot: say a PDF that could
+            not be downloaded),
             parts (the part numbers the table models, default [part]: ["LM75", "LM75B", "LM75C"]),
             order_codes (ordering-code prefixes of those parts: ["LM75BIM", "LM75CIM"]; a board part
             whose number goes on past a part number matches only through these when they are given),
@@ -19,7 +21,9 @@ A register table is JSON written from a part's datasheet:
             adds to i2c_address for the level it is tied to, as data/renode_classes.json writes them),
             byte_order (big|little), auto_increment (bool), spi_read_bit, spi_addr_mask, spi_cs,
             unmapped_read, hooks: [{kind: value_source, register, property (a C# property name: A-Z first,
-            then letters, digits, _), counts_per_unit, shift, default}]
+            then letters, digits, _; not a name the generated class uses, RESERVED, nor its class name),
+            counts_per_unit, shift, default}]
+    fields: lsb and width inside the register (lsb + width <= width_bits), no two overlapping.
 Output: <part>_stub.py (mmio, Python.PythonPeripheral) or <Part>Stub.cs (i2c/spi, compiled by Renode at
         load with `include @<Part>Stub.cs`), plus a <part>.repl snippet.
 Used by renode_parts / export_renode for board parts with no Renode class (tables in
@@ -28,6 +32,7 @@ data/register_tables/), and by modelgen/gen/stub.py, the command-line wrapper:
 Verified in Renode by modelgen/run/stub/verify.py.
 """
 import json
+import math
 import os
 import re
 import sys
@@ -50,7 +55,6 @@ MAX_WIDTH = 64                                  # the C# model keeps a register 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")    # a register name, written into a C# string and Python
 PROPERTY = re.compile(r"[A-Z][A-Za-z0-9_]*")    # a hook's C# property: capitalised, so never a keyword
                                                 # or one of the generated class's own (lower-case) fields
-MEMBERS = ("Reset", "PeekRegister", "PokeRegister", "Pointer", "Write", "Read", "Transmit", "FinishTransmission")
 DEFAULTS = {
     "byte_order": "big",          # multi-byte register order on serial buses
     "auto_increment": True,        # serial pointer moves to next register after a full register
@@ -75,9 +79,9 @@ def num(v):
 def masks(reg):
     """{action: mask} (MASKS, the non-zero ones) from register- or field-level access."""
     full = (1 << reg["width_bits"]) - 1
-    parts = [(f["access"], ((1 << f["width"]) - 1) << f["lsb"]) for f in reg.get("fields") or []]
+    parts = [(f.get("access"), ((1 << f["width"]) - 1) << f["lsb"]) for f in reg.get("fields") or []]
     if not parts:
-        parts = [(reg["access"], full)]
+        parts = [(reg.get("access"), full)]
     out = {}
     for acc, m in parts:
         if acc not in ACCESS:
@@ -99,8 +103,20 @@ def _int(v, what, lo, hi=None):
 
 
 def _finite(v, what):
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+    """v if it is a number a C# double holds (not nan, inf, or an int past float's range), else ValueError."""
+    try:
+        ok = not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+    except OverflowError:           # an int too large for a float
+        ok = False
+    if not ok:
         raise ValueError("%s must be a finite number, got %r" % (what, v))
+    return v
+
+
+def _objects(v, what):
+    """v if it is a list of JSON objects, else ValueError naming what."""
+    if not isinstance(v, list) or not all(isinstance(x, dict) for x in v):
+        raise ValueError("%s must be a list of objects, got %r" % (what, v))
     return v
 
 
@@ -111,7 +127,7 @@ def _check_straps(t):
     for st in straps:
         ok = (isinstance(st, dict) and isinstance(st.get("pin"), str) and isinstance(st.get("add"), dict)
               and st["add"] and all(lv in STRAP_LEVELS and isinstance(v, int) for lv, v in st["add"].items())
-              and all(isinstance(a, str) for a in st.get("aliases", [])))
+              and isinstance(st.get("aliases", []), list) and all(isinstance(a, str) for a in st.get("aliases", [])))
         if not ok:
             raise ValueError("bad strap %r: want {pin, add: {%s: n}, aliases?}" % (st, "|".join(STRAP_LEVELS)))
 
@@ -148,21 +164,23 @@ def load(path):
     if url not in (None, "") and not _is_url(url):
         raise ValueError("datasheet must be an http(s) URL, got %r" % (url,))
     t["datasheet"] = url or ""
-    if "i2c_address" in t and not 0 <= num(t["i2c_address"]) <= MAX_I2C_ADDR:
-        raise ValueError("i2c_address %r is not a 7-bit address" % (t["i2c_address"],))
+    if "no_pages" in t and not (isinstance(t["no_pages"], str) and t["no_pages"].strip()):
+        raise ValueError("no_pages must say why the registers cite no page, got %r" % (t["no_pages"],))
+    if "i2c_address" in t:
+        t["i2c_address"] = _int(t["i2c_address"], "i2c_address (a 7-bit address)", 0, MAX_I2C_ADDR)
     if t.get("straps") and t["bus"] != "i2c":
         raise ValueError("straps are for i2c tables")
     _check_straps(t)
     _check_bus(t)
     seen, names = set(), set()
-    for r in t["registers"]:
+    for r in _objects(t.get("registers"), "registers"):
         if not isinstance(r.get("name"), str) or not NAME.fullmatch(r["name"]) or r["name"] in names:
             raise ValueError("register name %r: want a new name of letters, digits and _ (not first a digit)" % (r.get("name"),))
         names.add(r["name"])
-        r["width_bits"] = _int(r["width_bits"], r["name"] + ": width_bits", BITS_PER_BYTE, MAX_WIDTH)
+        r["width_bits"] = _int(r.get("width_bits"), r["name"] + ": width_bits", BITS_PER_BYTE, MAX_WIDTH)
         if r["width_bits"] % BITS_PER_BYTE:
             raise ValueError("%s: width must be whole bytes" % r["name"])
-        r["offset"] = _int(r["offset"], r["name"] + ": offset", 0, _max_offset(t, r))
+        r["offset"] = _int(r.get("offset"), r["name"] + ": offset", 0, _max_offset(t, r))
         if t["bus"] == "spi" and r["offset"] & ~t["spi_addr_mask"]:
             raise ValueError("%s: offset 0x%X has bits outside spi_addr_mask 0x%X" % (r["name"], r["offset"], t["spi_addr_mask"]))
         r["reset"] = _int(r.get("reset", 0), r["name"] + ": reset", 0, (1 << r["width_bits"]) - 1)
@@ -177,15 +195,16 @@ def load(path):
     t["registers"].sort(key=lambda r: r["offset"])
     regs = {r["name"]: r for r in t["registers"]}
     props = set()
-    for h in t.get("hooks", []):
+    for h in _objects(t.setdefault("hooks", []), "hooks"):
         for k, v in HOOK_DEFAULTS.items():
             h.setdefault(k, v)
         if h.get("kind") != "value_source" or h.get("register") not in regs:
             raise ValueError("bad hook %r: want kind value_source on a register of the table" % h)
         p = h.get("property")
-        if not isinstance(p, str) or not PROPERTY.fullmatch(p) or p in MEMBERS or p in props:
-            raise ValueError("hook property %r: want a new C# property name (A-Z first, then letters, digits, _; "
-                             "not one of %s)" % (p, ", ".join(MEMBERS)))
+        if not isinstance(p, str) or not PROPERTY.fullmatch(p) or p in RESERVED or p == class_name(t) or p in props:
+            raise ValueError("hook property %r: want a new C# property name (A-Z first, then letters, digits, _), not "
+                             "another hook's, the class name %s or a name the generated class already uses "
+                             "(renode_stub.RESERVED)" % (p, class_name(t)))
         props.add(p)
         _finite(h["counts_per_unit"], p + ": counts_per_unit")
         _finite(h["default"], p + ": default")
@@ -220,12 +239,19 @@ def _max_offset(t, r):
 
 
 def _check_fields(r):
+    """Fields inside their register (a field past it would be cut silently), none overlapping."""
     used = 0
+    if "fields" in r:
+        _objects(r["fields"], r["name"] + ": fields")
     for f in r.get("fields") or []:
-        lsb = _int(f.get("lsb"), "%s.%s: lsb" % (r["name"], f.get("name")), 0, r["width_bits"] - 1)
-        span = ((1 << _int(f.get("width"), "%s.%s: width" % (r["name"], f.get("name")), 1)) - 1) << lsb
+        what = "%s.%s" % (r["name"], f.get("name"))
+        lsb = _int(f.get("lsb"), what + ": lsb", 0, r["width_bits"] - 1)
+        width = _int(f.get("width"), what + ": width", 1, r["width_bits"])
+        if lsb + width > r["width_bits"]:
+            raise ValueError("%s: bits %d..%d run past its %d-bit register" % (what, lsb, lsb + width - 1, r["width_bits"]))
+        span = ((1 << width) - 1) << lsb
         if span & used:
-            raise ValueError("%s.%s overlaps another field" % (r["name"], f.get("name")))
+            raise ValueError("%s overlaps another field" % what)
         used |= span
 
 
@@ -430,9 +456,27 @@ SPI_API = r'''        // first byte of a transfer is the command: address | read
         }'''
 
 
+# a value_source hook: a settable property, and the register's read taken from it
+HOOK_PROP = "        // %s raw = round(%s * %s) << %d\n        public double %s { get; set; } = %r;\n"
+HOOK_INIT = "            Find(0x%X).Source = () => (ulong)(((long)Math.Round(%s * %r)) << %d) & 0x%XUL;\n"
+IFACE = {"i2c": "II2CPeripheral", "spi": "ISPIPeripheral"}  # the Renode interface per serial bus
+
+
 def _cs_mask(action):
     """The C# Reg field of an action's mask: w1c -> W1cMask."""
     return action.capitalize() + "Mask"
+
+
+def _identifiers(code):
+    """The identifiers C# code names, leaving out comments, string literals and %-placeholders."""
+    return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", re.sub(r'//[^\n]*|"(?:\\.|[^"\\])*"|%(?:\(\w+\))?[sdrX]', " ", code)))
+
+
+# Every name the generated C# uses, from the templates themselves and what they are filled with: a hook
+# property named like one does not compile (CS0102 a second BigEndian, CS0176 Math.Round on a property
+# named Math), so load refuses it. Computed, so a name added to a template is reserved with it.
+RESERVED = frozenset(_identifiers("\n".join([CS, I2C_API, SPI_API, HOOK_PROP, HOOK_INIT] + list(IFACE.values())
+                                            + list(NAMESPACE.values()) + [_cs_mask(a) for a in MASKS])))
 
 
 def gen_cs(t, cls):
@@ -443,16 +487,14 @@ def gen_cs(t, cls):
            "".join(", %s = 0x%X" % (_cs_mask(a), m) for a, m in r["masks"].items())) for r in t["registers"])
     byname = {r["name"]: r for r in t["registers"]}
     props, hookinit = [], []
-    for h in t.get("hooks", []):
+    for h in t["hooks"]:
         r, p = byname[h["register"]], ident(h["property"])
         wmask = (1 << r["width_bits"]) - 1
-        props.append("        // %s raw = round(%s * %s) << %d\n        public double %s { get; set; } = %r;\n"
-                     % (r["name"], p, h["counts_per_unit"], num(h["shift"]), p, float(h["default"])))
-        hookinit.append('            Find(0x%X).Source = () => (ulong)(((long)Math.Round(%s * %r)) << %d) & 0x%XUL;\n'
-                        % (r["offset"], p, float(h["counts_per_unit"]), num(h["shift"]), wmask))
+        props.append(HOOK_PROP % (r["name"], p, h["counts_per_unit"], h["shift"], p, float(h["default"])))
+        hookinit.append(HOOK_INIT % (r["offset"], p, float(h["counts_per_unit"]), h["shift"], wmask))
     return CS % {
         "header": _header(t, "//"), "cls": cls, "ns": NAMESPACE[bus],
-        "iface": "II2CPeripheral" if bus == "i2c" else "ISPIPeripheral",
+        "iface": IFACE[bus],
         "big": str(t["byte_order"] == "big").lower(), "autoinc": str(bool(t["auto_increment"])).lower(),
         "rbit": t["spi_read_bit"], "amask": t["spi_addr_mask"], "unm": t["unmapped_read"] & BYTE_MASK, "bpb": BITS_PER_BYTE,
         "regs": regs, "props": "".join(props), "hookinit": "".join(hookinit),
