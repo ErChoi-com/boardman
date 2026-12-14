@@ -189,8 +189,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         elems = _elements(body)
         spice_nodes = {nd for _, _, ns, _ in elems for nd in ns}
 
-        def sp(name):  # kicad net name -> spice node
-            return "0" if name == "GND" and "GND" not in spice_nodes else name
+        def sp(name):  # kicad net name -> spice node (kicad-cli writes Net-(D1-A) as Net-_D1-A_)
+            return "0" if name == "GND" and "GND" not in spice_nodes else name.replace("(", "_").replace(")", "_")
 
         driven = {nd for _, k, ns, _ in elems if k in "VEHB" for nd in ns}
         names = {n.lstrip("/"): n for n in knets}
@@ -210,8 +210,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 rail_v[full] = v
             elif full in power:
                 rails_unknown.append(short)
-        extra = [f"VRAIL{i} {n} 0 DC {SIM._num(v, f'rail {n}')}"
-                 for i, (n, v) in enumerate(sorted(rail_v.items()), 1) if n in spice_nodes]
+        extra = [f"VRAIL{i} {sp(n)} 0 DC {SIM._num(v, f'rail {n}')}"
+                 for i, (n, v) in enumerate(sorted(rail_v.items()), 1) if sp(n) in spice_nodes]
         if body and body[-1].strip() == ".end":
             body = body[:-1]
         # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything
@@ -265,7 +265,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 for b in ns:
                     if a != b:
                         adj.setdefault(a, set()).add(b)
-        fixed = {"0"} | set(rail_v) | driven
+        fixed = {"0"} | {sp(n) for n in rail_v} | driven  # spice nodes, as adj is
+        back = {sp(n): n for n in knets}  # spice node -> kicad net name
         seen, todo = set(), ["0"] + sorted(fixed - {"0"})
         while todo:
             a = todo.pop()
@@ -292,7 +293,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             if a in unknown or sp(a) in fixed:
                 continue
             unknown[a] = drivers.get(a) or "joined through parts to a net driven by a part with no SPICE model"
-            todo += [b for b in adj.get(a, ()) if b not in unknown and b not in fixed]
+            todo += [back.get(b, b) for b in adj.get(sp(a), ()) if back.get(b, b) not in unknown and b not in fixed]
         for full in knets:
             if full in unknown or sp(full) in fixed:
                 continue
@@ -314,8 +315,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             volts[short] = 0.0
         elif full in rail_v:  # set from its name or rails=, whatever it touches
             volts[short] = rail_v[full]
-        elif short.lower() in low:
-            volts[short] = SIM._sig(low[short.lower()])
+        elif sp(full).lstrip("/").lower() in low:
+            volts[short] = SIM._sig(low[sp(full).lstrip("/").lower()])
     unknown_out = {k.lstrip("/"): why for k, why in unknown.items()}
     violations, warnings = [], []
 
