@@ -1,8 +1,9 @@
 """Check a register table against other sources: a reference table (field by field), the datasheet
 pages its registers cite, and where its datasheet link points. Standard library only.
 
-compare(candidate, reference) matches registers by offset and scores every reference register and
-field; a register the candidate lacks scores wrong on every count, and nothing is skipped.
+compare(candidate, reference) matches registers by offset and fields by their bits, and scores every
+register and field of either: one the candidate lacks, or one it has that the reference does not
+(an invented register or field), scores wrong on every count, so a draft gains nothing by guessing.
 A reference is read by its file type (READERS): a register table (.json). Another source, such as
 an SVD peripheral, is one more reader returning the same {registers: [...]} shape.
 """
@@ -49,36 +50,44 @@ def _hex(masks: dict) -> dict:
     return {k: hex(m) for k, m in masks.items()}
 
 
+def _values(r: dict | None) -> dict | None:
+    """What REGISTER_KEYS compare of a register (None: no such register)."""
+    return r and {"name": norm(r["name"]), "width": r["width_bits"], "reset": r["reset"], "access": r.get("access"),
+                  "masks": _hex(r["masks"])}
+
+
+def _field_values(f: dict | None) -> dict | None:
+    """What FIELD_KEYS compare of a field (None: no such field)."""
+    return f and {"field_range": [f["lsb"], f["width"]], "field_name": norm(f["name"]), "field_access": f.get("access")}
+
+
 def compare(candidate: dict, reference: dict) -> dict:
     """{registers: {reference, found, missing, extra}, scores: {key: [right, total]}, accuracy:
-    {key: fraction}, mismatches: [{offset, register, key, got, want}]}."""
+    {key: fraction}, mismatches: [{offset, register, key, got, want}]}. Every register and field of
+    the reference and every one the candidate invents (extra) counts once per key, so accuracy is
+    right / (reference + invented): a missing one scores wrong (got None), and so does an invented
+    one (want None)."""
     cand, ref = _regs(candidate), _regs(reference)
     scores = {k: [0, 0] for k in REGISTER_KEYS + FIELD_KEYS}
     bad = []
 
-    def score(key, off, name, got, want):
-        scores[key][1] += 1
-        if got == want:
-            scores[key][0] += 1
-        else:
-            bad.append({"offset": off, "register": name, "key": key, "got": got, "want": want})
+    def score(keys, off, name, got, want):
+        for k in keys:
+            scores[k][1] += 1
+            g, w = got and got[k], want and want[k]
+            if got is not None and want is not None and g == w:
+                scores[k][0] += 1
+            else:
+                bad.append({"offset": off, "register": name, "key": k, "got": g, "want": w})
 
-    for off, w in sorted(ref.items()):
-        c = cand.get(off)
-        values = {"name": norm(w["name"]), "width": w["width_bits"], "reset": w["reset"], "access": w["access"],
-                  "masks": _hex(w["masks"])}
-        have = None if c is None else {"name": norm(c["name"]), "width": c["width_bits"], "reset": c["reset"],
-                                        "access": c["access"], "masks": _hex(c["masks"])}
-        for k in REGISTER_KEYS:
-            score(k, off, w["name"], have and have[k], values[k])
+    for off in sorted(set(ref) | set(cand)):
+        c, w = cand.get(off), ref.get(off)
+        score(REGISTER_KEYS, off, (w or c)["name"], _values(c), _values(w))
         cf = {(f["lsb"], f["width"]): f for f in (c or {}).get("fields") or []}
-        for f in w.get("fields") or []:
-            span = (f["lsb"], f["width"])
-            g = cf.get(span)
-            label = f"{w['name']}.{f['name']}"
-            score("field_range", off, label, list(span) if g else None, list(span))
-            score("field_name", off, label, g and norm(g["name"]), norm(f["name"]))
-            score("field_access", off, label, g and g.get("access"), f.get("access"))
+        wf = {(f["lsb"], f["width"]): f for f in (w or {}).get("fields") or []}
+        for span in sorted(set(wf) | set(cf), reverse=True):
+            label = f"{(w or c)['name']}.{(wf.get(span) or cf.get(span))['name']}"
+            score(FIELD_KEYS, off, label, _field_values(cf.get(span)), _field_values(wf.get(span)))
     return {"registers": {"reference": len(ref), "found": len(set(ref) & set(cand)),
                           "missing": [hex(o) for o in sorted(set(ref) - set(cand))],
                           "extra": [hex(o) for o in sorted(set(cand) - set(ref))]},
@@ -90,7 +99,13 @@ def compare(candidate: dict, reference: dict) -> dict:
 def check_pages(table: dict, texts: dict) -> list[dict]:
     """Registers whose cited page is not in texts ({page: text}) or does not show their name (or,
     failing that, their address as 0x0F / 0Fh): [{register, page, why}]. A name set with a subscript
-    (T over HYST on the next line, other words between) counts as shown."""
+    (T over HYST on the next line, other words between) counts as shown, and so does a name inside a
+    longer word (TEMP in Temperature: tables abbreviate). So a page that passes mentions the register;
+    it does not show that the values were read there. Measured on the six shipped tables with their
+    PDFs, citing each register on every other page of its datasheet passes 13.6% of the time (484 of
+    3560). A stricter rule (the name as whole words, and the address or reset printed on the page)
+    passes 4.3% but refuses 17 of the 73 correct citations: TI prints addresses as pointer bits (P1 P0)
+    and resets in prose (T = 80 C) or as bit rows, so it is not used."""
     out = []
     for r in table.get("registers", []):
         page = r.get("page")
@@ -128,19 +143,18 @@ def _hosts() -> dict:
 
 def maker_named(text: str) -> str | None:
     """The manufacturer (as data/datasheet_hosts.json names it) a Manufacturer field's text names:
-    the text's words start with its name or one of its aliases (Texas Instruments Inc., TI), or None."""
+    the text's words start with its name or one of its aliases (Texas Instruments Inc., TI), the
+    longest that fits winning (TDK InvenSense is not TDK when both are names), or None."""
     words = re.findall(r"[a-z0-9]+", str(text).lower())
     names = [(m, m) for m in sorted(set(_hosts().values()))] + list(_data()["aliases"].items())
-    for alias, who in names:
-        want = re.findall(r"[a-z0-9]+", alias.lower())
-        if want and words[:len(want)] == want:
-            return who
-    return None
+    fits = [(len(want), who) for alias, who in names
+            if (want := re.findall(r"[a-z0-9]+", alias.lower())) and words[:len(want)] == want]
+    return max(fits)[1] if fits else None
 
 
 def datasheet_host(url: str) -> dict:
-    """{host, manufacturer}: whose site a datasheet link is on (manufacturer None if not one of
-    data/datasheet_hosts.json's manufacturer domains)."""
+    """{host, manufacturer}: whose site a datasheet link is on, by the longest of
+    data/datasheet_hosts.json's domains the host is or is under (manufacturer None if none)."""
     host = (urlsplit(url).hostname or "").lower()
-    who = next((m for dom, m in _hosts().items() if host == dom or host.endswith("." + dom)), None)
-    return {"host": host, "manufacturer": who}
+    doms = [d for d in _hosts() if host == d or host.endswith("." + d)]
+    return {"host": host, "manufacturer": _hosts()[max(doms, key=len)] if doms else None}

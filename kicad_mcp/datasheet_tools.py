@@ -49,10 +49,12 @@ def read_datasheet_tables(pdf: str, pages: str | None = None, include_text: bool
 def check_register_table(table: str, reference: str | None = None, pdf: str | None = None) -> dict:
     """Validate a register table (JSON, renode_stub's format) and cross-check it: the format's
     checks; whether its datasheet link is on a manufacturer's own site; with pdf, that each
-    register's page shows its name or address; with reference (another table of the same part,
-    e.g. a hand-written one), a field-by-field comparison with accuracy per field (name, width,
-    reset, access, masks, field ranges / names / access) and every mismatch. ok: loads and every
-    cited page checks out."""
+    register's page shows its name or address (it mentions the register: that does not prove the
+    values were read there); with reference (another table of the same part, e.g. a hand-written
+    one), a field-by-field comparison with accuracy per field (name, width, reset, access, masks,
+    field ranges / names / access; a register or field the table invents counts wrong, as does one
+    it lacks) and every mismatch. ok: the table loads and, with pdf, every cited page exists and
+    mentions its register; it says nothing about the reference comparison."""
     try:
         t = renode_stub.load(table)
     except (ValueError, KeyError, TypeError) as e:          # JSONDecodeError is a ValueError

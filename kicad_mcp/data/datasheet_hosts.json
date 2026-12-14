@@ -1,6 +1,6 @@
 {
- "_doc": "Manufacturers' own web domains (a subdomain counts). register_check.datasheet_host names the manufacturer a register table's datasheet link points to; a link elsewhere (a distributor, a datasheet aggregator) is reported as such. Add a manufacturer here, not in code.",
- "_aliases": "Other names a Manufacturer field gives a manufacturer (register_check.maker_named): alias -> the name used under manufacturers.",
+ "_doc": "Manufacturers' own web domains (a subdomain counts; the longest domain a host is under decides). register_check.datasheet_host names the manufacturer a register table's datasheet link points to; a link elsewhere (a distributor, a datasheet aggregator) is reported as such. Add a manufacturer here, not in code.",
+ "_aliases": "Other names a Manufacturer field gives a manufacturer (register_check.maker_named): alias -> the one name the manufacturer has under manufacturers (a company bought by another takes the buyer's name, as its datasheets moved to the buyer's site).",
  "aliases": {
   "TI": "Texas Instruments",
   "National Semiconductor": "Texas Instruments",
@@ -8,10 +8,10 @@
   "Philips": "NXP",
   "ST": "STMicroelectronics",
   "ADI": "Analog Devices",
-  "Maxim": "Maxim Integrated (Analog Devices)",
+  "Maxim": "Analog Devices",
   "ON Semiconductor": "onsemi",
   "Bosch": "Bosch Sensortec",
-  "InvenSense": "TDK InvenSense",
+  "InvenSense": "TDK",
   "Nordic": "Nordic Semiconductor"
  },
  "manufacturers": {
@@ -27,12 +27,11 @@
   "bosch-sensortec.com": "Bosch Sensortec",
   "sensirion.com": "Sensirion",
   "melexis.com": "Melexis",
-  "maximintegrated.com": "Maxim Integrated (Analog Devices)",
+  "maximintegrated.com": "Analog Devices",
   "silabs.com": "Silicon Labs",
   "diodes.com": "Diodes",
   "nordicsemi.com": "Nordic Semiconductor",
   "espressif.com": "Espressif",
-  "tdk.com": "TDK",
-  "invensense.tdk.com": "TDK InvenSense"
+  "tdk.com": "TDK"
  }
 }

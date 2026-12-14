@@ -484,7 +484,27 @@ def test_compare_scores_every_reference_field_and_names_each_mismatch():
     cand["registers"].append({"name": "X", "offset": 9, "width_bits": 8, "access": "r"})
     c = RC.compare(cand, _ref())
     assert c["registers"] == {"reference": 3, "found": 2, "missing": ["0x2"], "extra": ["0x9"]}
-    assert all(c["scores"][k][0] == c["scores"][k][1] - 1 for k in RC.REGISTER_KEYS), c["scores"]
+    assert all(c["scores"][k] == [2, 4] for k in RC.REGISTER_KEYS), c["scores"]     # one missing, one invented
+
+
+def test_invented_registers_and_fields_count_as_wrong():
+    """A candidate that has every reference register and field right but adds ten registers and a
+    field the datasheet does not have scores below 1.0 on every key those touch, each invention
+    listed with want None. Catches: a draft that guesses registers or fields scoring as well as one
+    that does not (accuracy counted over the reference alone: ten invented registers left name /
+    width / reset / access at 1.0)."""
+    cand = _ref()
+    cand["registers"] += [{"name": f"MADE{i}", "offset": 0x10 + i, "width_bits": 8, "access": "rw"} for i in range(10)]
+    cand["registers"][1]["fields"].append({"name": "INVENTED", "lsb": 7, "width": 1, "access": "rw"})
+    c = RC.compare(cand, _ref())
+    want = {k: [3, 13] for k in RC.REGISTER_KEYS}
+    want["masks"] = [2, 13]                         # the invented field makes Configuration's bit 7 writable
+    assert {k: c["scores"][k] for k in RC.REGISTER_KEYS} == want, c["scores"]
+    assert all(c["scores"][k] == [4, 5] for k in RC.FIELD_KEYS), c["scores"]
+    assert c["accuracy"]["name"] == round(3 / 13, 3) and c["registers"]["extra"] == [hex(0x10 + i) for i in range(10)]
+    made = {(m["register"], m["key"]) for m in c["mismatches"] if m["want"] is None}
+    assert ("Configuration.INVENTED", "field_range") in made and ("MADE9", "reset") in made, made
+    assert [(m["register"], m["key"]) for m in c["mismatches"] if m["want"] is not None] == [("Configuration", "masks")]
 
 
 def test_cited_pages_must_show_the_register(work):
@@ -504,6 +524,25 @@ def test_cited_pages_must_show_the_register(work):
     sub = {"registers": [{"name": "T HYST", "offset": 2, "page": 5}, {"name": "T OS", "offset": 3, "page": 6}]}
     texts = {5: "0 1 0 T (Read/Write)\nHYST\n0 1 1 T", 6: "0 1 0 T (Read/Write)\nOS LIMIT"}
     assert RC.check_pages(sub, texts) == [{"register": "T OS", "page": 6, "why": "neither its name nor its address is on that page"}]
+
+
+def test_a_maker_has_one_name_whoever_names_it(monkeypatch):
+    """A part's Manufacturer field and a table's datasheet link name a maker by the same one name
+    (aliases point at names the domains give), and the longest name or domain that fits wins.
+    Catches: Maxim's text and analog.com's link naming two makers (a Maxim part refused a table on
+    ADI's site), an alias pointing at a name no domain gives, the first match winning over the
+    longest (invensense.tdk.com read as tdk.com's maker, TDK InvenSense text read as TDK)."""
+    hosts = RC._data()
+    names = set(hosts["manufacturers"].values())
+    assert set(hosts["aliases"].values()) <= names, set(hosts["aliases"].values()) - names
+    assert RC.maker_named("Maxim Integrated") == RC.datasheet_host("https://www.analog.com/x.pdf")["manufacturer"]
+    assert RC.maker_named("InvenSense") == RC.datasheet_host("https://invensense.tdk.com/x.pdf")["manufacturer"]
+    data = {"aliases": {"Big": "Big Co"}, "manufacturers": {"big.com": "Big Co", "sub.big.com": "Big Sub", "co.com": "Big"}}
+    monkeypatch.setattr(RC, "_data", lambda: data)
+    assert RC.datasheet_host("https://www.sub.big.com/a.pdf")["manufacturer"] == "Big Sub"
+    assert RC.datasheet_host("https://www.big.com/a.pdf")["manufacturer"] == "Big Co"
+    assert RC.maker_named("Big Sub Inc.") == "Big Sub" and RC.maker_named("Big Co Ltd") == "Big Co"
+    assert RC.maker_named("Bigger") is None
 
 
 def test_datasheet_links_are_placed_by_host(work):
@@ -540,11 +579,13 @@ def test_read_datasheet_tables_gives_tables_draft_schema_and_text(work):
 
 
 def test_check_register_table_validates_and_cross_checks(work):
-    """Catches: a broken table reported ok, a missing or non-manufacturer link or a register with
-    no page passed silently, a wrong page cited passing, the reference comparison not run."""
+    """Catches: a broken or malformed table reported ok (or raising: a register that is not an
+    object), a missing or non-manufacturer link or a register with no page passed silently, a wrong page cited passing, the reference comparison not run."""
     pdf = _demo_pdf(work / "demo.pdf")
     bad = D.check_register_table(_write(work, "bad.json", {"part": "X", "bus": "uart", "registers": []}))
     assert bad["ok"] is False and "bus must be" in bad["errors"][0]
+    junk = D.check_register_table(_write(work, "junk.json", {"part": "X", "bus": "i2c", "registers": [7]}))
+    assert junk["ok"] is False and "registers must be a list of objects" in junk["errors"][0], junk
     t = dict(_ref(), datasheet=TI)
     t["registers"][2].update(name="TOS", page=1)    # page 1 names neither TOS nor 02h
     good = D.check_register_table(_write(work, "t.json", t), _write(work, "ref.json", _ref()), pdf)

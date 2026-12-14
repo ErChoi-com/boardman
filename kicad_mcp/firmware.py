@@ -544,10 +544,9 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     table's i2c_address plus its straps) or SPI chip select; its `attached` entry says
     model='register_table' with the table's path and datasheet link. One part number in two makers'
     tables goes by the maker the part's Datasheet link or Manufacturer field names. Tables: shipped
-    (kicad_mcp/data/register_tables: LM75 (TI, 9-bit), LM75B (NXP, 11-bit), TMP102, INA219, TCA9555,
-    MCP9808, LIS3DH), the project's register_tables/ folder, then register_tables (a .json file or
-    folder, or a list of them); later ones replace earlier ones for the same part. What can be
-    simulated at all: list(renode_models={})."""
+    (kicad_mcp/data/register_tables; list(renode_models={}) lists them with what else can be
+    simulated), the project's register_tables/ folder, then register_tables (a .json file or folder,
+    or a list of them); later ones replace earlier ones for the same part."""
     S = _Sch(schematic, mcu)
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:
