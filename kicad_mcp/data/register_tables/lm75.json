@@ -1,8 +1,32 @@
 {
  "part": "LM75",
  "note": "TI LM75 / NXP LM75A: 9-bit temp (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement",
+ "datasheet": "",
  "bus": "i2c",
  "i2c_address": "0x48",
+ "straps": [
+  {
+   "pin": "A0",
+   "add": {
+    "GND": 0,
+    "VCC": 1
+   }
+  },
+  {
+   "pin": "A1",
+   "add": {
+    "GND": 0,
+    "VCC": 2
+   }
+  },
+  {
+   "pin": "A2",
+   "add": {
+    "GND": 0,
+    "VCC": 4
+   }
+  }
+ ],
  "byte_order": "big",
  "auto_increment": false,
  "registers": [

@@ -1,4 +1,5 @@
-"""Generate the example stubs (gen/stub_examples) and check them in headless Renode. Usage: python -I run/stub/verify.py"""
+"""Generate the example stubs (gen/stub_examples, and the LM75 / LM75B tables shipped in
+kicad_mcp/data/register_tables) and check them in headless Renode. Usage: python -I run/stub/verify.py"""
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from common import renode_cmd, renode_root  # noqa: E402
 RENODE_DIR = str(renode_root())
 OUT = os.path.join(ROOT, "run", "stub", "out")
 EX = os.path.join(ROOT, "gen", "stub_examples")
+TABLES = os.path.join(ROOT, "..", "kicad_mcp", "data", "register_tables")
 MMIO_BASE = 0x50000000
 PLATFORM = "platforms/cpus/stm32f4.repl"   # shipped platform providing i2c1 / spi1
 I2C_ADDR = 0x48
@@ -87,7 +89,7 @@ def mmio():
 
 def i2c(example, expect_extra):
     """LM75-family stub on the platform's i2c1 at I2C_ADDR; I2C transaction = Write [ptr(, data..)] + FinishTransmission."""
-    g = stub.generate(os.path.join(EX, example), OUT)
+    g = stub.generate(os.path.join(TABLES, example), OUT)
     dev = "sysbus.i2c1." + g["instance"]
     wr = lambda *b: ["%s Write [%s]" % (dev, ", ".join("0x%02X" % x for x in b)), "%s FinishTransmission" % dev]
     rd = lambda lbl, reg, n: wr(PTR[reg]) + probe(lbl, "%s Read %d" % (dev, n))
@@ -114,8 +116,9 @@ def i2c(example, expect_extra):
 
 def spi():
     """Same LM75 table on SPI: command byte = read bit | register address."""
-    t = json.load(open(os.path.join(EX, "lm75.json")))
+    t = json.load(open(os.path.join(TABLES, "lm75.json")))
     t.update(part="LM75SPI", bus="spi")
+    t.pop("straps")                                     # I2C address pins: not on the SPI variant
     path = os.path.join(OUT, "lm75spi.json")
     json.dump(t, open(path, "w"), indent=1)
     g = stub.generate(path, OUT)
