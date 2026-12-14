@@ -347,8 +347,35 @@ def nearest(known, stem, regs, name=None):
 
 
 # ----------------------------------------------------------------------------- generating
-CORES = {"CM0": "cortex-m0", "CM0PLUS": "cortex-m0+", "CM0+": "cortex-m0+", "CM3": "cortex-m3", "CM4": "cortex-m4",
-         "CM7": "cortex-m7", "CM33": "cortex-m33", "CM23": "cortex-m23", "CM55": "cortex-m55"}
+CORES = {"CM0": "cortex-m0", "CM0PLUS": "cortex-m0+", "CM0+": "cortex-m0+", "CM1": "cortex-m1", "CM3": "cortex-m3",
+         "CM4": "cortex-m4", "CM7": "cortex-m7", "CM23": "cortex-m23", "CM33": "cortex-m33", "CM35P": "cortex-m35p",
+         "CM52": "cortex-m52", "CM55": "cortex-m55", "CM85": "cortex-m85",
+         "SC000": "cortex-m0", "SC300": "cortex-m3"}          # CMSIS <cpu><name> -> Renode cpuType (SecurCores: their M)
+CORTEX_M_NAME = re.compile(r"^(?:C?M\d|SC\d|ARMV\d+(?:\.\d+)?M|STAR)")   # names of the Cortex-M class of cores
+UNKNOWN_CORE = "cortex-m?"     # a Cortex-M-class name CORES does not list (ARMV81MML, STAR-MC1, a newer CMxx)
+NO_CPU_NAME = ("OTHER",)       # CMSIS's "other": says nothing of the core
+DEFAULT_CORE = "cortex-m4"     # a generated model's core when the SVD names none Renode knows
+TRUSTZONE_CORES = {"cortex-m23", "cortex-m33", "cortex-m35p", "cortex-m52", "cortex-m55", "cortex-m85"}   # Armv8-M
+SECURE_ALIAS_BIT = 1 << 28     # TrustZone: a peripheral is also at its base with this bit flipped (secure alias)
+
+
+def core_of(name):
+    """Renode cpuType a cpu name stands for: SVD names ('CM4', 'CM0PLUS'; 'M55-HE': a suffix after - or _ names a
+    configuration of the core, not another core) and Renode's own ('cortex-m4f': the FPU names no other core).
+    UNKNOWN_CORE for a Cortex-M-class name not in CORES, or a name that says nothing (cannot judge); None for
+    another kind of core (RISC-V, Xtensa, Cortex-A) or no name."""
+    n = (name or "").strip().strip('"').upper()
+    if not n:
+        return None
+    renode = n.startswith("CORTEX-M")            # Renode's own spelling: a Cortex-M whatever follows
+    if renode:
+        n = "CM" + n[len("CORTEX-M"):]
+    n = re.sub(r"[_\s]+(?=PLUS)", "", n)
+    m = re.match(r"^C?(M\d+(?:PLUS|\+|P)?)F?(?:[-_\s].*)?$", n)
+    key = "C" + m.group(1) if m else n.replace("_", "")
+    if key in CORES:
+        return CORES[key]
+    return UNKNOWN_CORE if renode or CORTEX_M_NAME.match(n) or n in NO_CPU_NAME else None
 
 
 def _alnum(s):
@@ -936,7 +963,8 @@ def write_repl(model: dict, path: Path) -> str:
 def repl_text(model: dict, core: bool = True) -> str:
     out = []
     cpu = model["cpu"]
-    ctype = CORES.get((cpu.get("name") or "").upper().replace("_", ""), "cortex-m4")
+    ctype = core_of(cpu.get("name"))
+    ctype = DEFAULT_CORE if ctype in (None, UNKNOWN_CORE) else ctype
     out += [] if not core else ["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}", "    IRQ -> cpu@0", "",
             "cpu: CPU.CortexM @ sysbus", f'    cpuType: "{ctype}"', "    nvic: nvic", ""]

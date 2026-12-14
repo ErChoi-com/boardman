@@ -28,8 +28,6 @@ MIN_SHARED = 5                  # and at least this many
 MEMORY_TYPES = ("Memory.",)     # RAM / flash / ROM: no SVD lists them
 BITBAND = "BitBanding"          # bit-band alias regions (Miscellaneous.BitBanding): no SVD lists them either
 MIN_NAME_AGREE = 0.5            # share of shared addresses whose SVD and Renode names name the same block
-SECURE_ALIAS_BIT = 1 << 28      # Armv8-M TrustZone: a peripheral is also at its base with this bit flipped
-TRUSTZONE_CPUS = ("CM23", "CM33", "CM35P", "CM55", "CM85")
 CORE_SUFFIX = re.compile(r"_(?:CM\d+[A-Z]*(?:_CORE\d+)?|CORE\d+)$", re.I)   # one core's view of a chip
 FAMILY_WILDCARD = re.compile(r"x+[0-9A-Za-wyz]")   # the x of STM32F0x2 stands for parts; STM32F103xx(_v2): packages
 PART_WILDCARD = re.compile(r"(?<=[A-Z0-9])x(?=[A-Z0-9])")   # K6xF, STM32F7x6: an x among capitals is any part
@@ -79,25 +77,16 @@ def _same_block(svd_names, rname, rtype):
     return False
 
 
-def _core(name):
-    """'cortex-m4f' / 'CM4' -> 'cortex-m4' (the FPU suffix names no other core); None when unknown."""
-    if not name:
-        return None
-    n = name.strip().strip('"').lower()
-    if n.startswith("cortex-"):
-        return n[:-1] if n.endswith("f") and n[-2].isdigit() else n
-    return G.CORES.get(name.upper().replace("_", ""))
-
-
 def _cpu_fits(svd_cpu, repl_cores):
     """An SVD may describe the model only if its cpu is one of the model's: a Cortex-M SVD needs that
-    core in the model, an SVD for another kind of core (EZHV, RISC-V) a model with no Cortex-M."""
+    core in the model, an SVD for another kind of core (EZHV, RISC-V) a model with no Cortex-M.  A
+    Cortex-M-class name svdrepl.CORES does not know, or no name on either side: cannot judge."""
     if not svd_cpu or not repl_cores:
-        return True                    # one side does not say: cannot judge
-    c = _core(svd_cpu)
-    if c is not None:
-        return c in repl_cores
-    return not any(r.startswith("cortex-m") for r in repl_cores)
+        return True
+    c = G.core_of(svd_cpu)
+    if c is None:
+        return not any(r.startswith("cortex-m") for r in repl_cores)
+    return G.UNKNOWN_CORE in (c, *repl_cores) or c in repl_cores
 
 
 def _index(keep):
@@ -113,7 +102,7 @@ def _index(keep):
                  for p in S["peripherals"].values()]                                     # pass the 1st block
         cpu = (S["cpu"]["name"] or "").upper()
         out.append({"bases": dict(bases), "spans": spans, "cpu": cpu,
-                    "name": S["name"] or Path(s["file"]).stem, "tz": cpu.replace("_", "") in TRUSTZONE_CPUS,
+                    "name": S["name"] or Path(s["file"]).stem, "tz": G.core_of(cpu) in G.TRUSTZONE_CORES,
                     "device": s["device"], "strength": STRENGTH.get(s.get("source", "unknown"), 0),
                     "score": s["score"], "file": s["file"],
                     "names": [S["name"], s["device"], *S["vendor"], f.parent.name]})
@@ -127,7 +116,7 @@ def _inside(x, a):
 
 def _based(x, a):
     """Names of SVD x's peripherals based at a, or at a's secure alias on a TrustZone part."""
-    return x["bases"].get(a) or (x["bases"].get(a ^ SECURE_ALIAS_BIT) if x["tz"] else None)
+    return x["bases"].get(a) or (x["bases"].get(a ^ G.SECURE_ALIAS_BIT) if x["tz"] else None)
 
 
 def _judge(members, M):
@@ -138,6 +127,18 @@ def _judge(members, M):
     covered = set(based) | {a for a in M if any(_inside(x, a) for x in members)}
     agree = sum(_same_block(v, *M[a]) for a, v in based.items()) / len(based) if based else 0.0
     return covered, based, agree
+
+
+def rank_key(model, X):
+    """How covering candidates (SVD indices into X, addresses covered, ...) of the model named model rank: the
+    weakest member's source strength, then the name closest to the model's, then device files over family
+    (x) files, then fewer files (one over a multi-core union), then coverage, then the validation score."""
+    def rank(t):
+        xs = [X[i] for i in t[0]]
+        return (min(x["strength"] for x in xs), max(G._common(G._alnum(model), G._alnum(x["device"])) for x in xs),
+                all(not FAMILY_WILDCARD.search(x["name"]) for x in xs), -len(xs), len(t[1]),
+                max(x["score"] for x in xs))
+    return rank
 
 
 def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
@@ -151,7 +152,7 @@ def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
         for b in x["bases"]:
             at[b].add(i)
             if x["tz"]:
-                at[b ^ SECURE_ALIAS_BIT].add(i)
+                at[b ^ G.SECURE_ALIAS_BIT].add(i)
         if CORE_SUFFIX.search(x["name"]):
             family[CORE_SUFFIX.sub("", x["name"]).upper()].append(i)
     rows = []
@@ -159,7 +160,7 @@ def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
         if re.search(r'^using\s+"[^"]*cpus/[^"]+\.repl"', repl.read_text(errors="replace"), re.M):
             continue                       # a variant of another model: not an independent reference
         blocks = G.read_repl(repl)
-        cores = {_core(e["props"].get("cpuType")) for e in blocks.values()
+        cores = {G.core_of(e["props"].get("cpuType")) for e in blocks.values()
                  if (e.get("type") or "").startswith("CPU.") and e["props"].get("cpuType")} - {None}
         M = {a: (n, e.get("type") or "") for n, e in blocks.items()
              for a in (e.get("addrs") or [e.get("addr")]) if a is not None and a < CORE_PRIVATE
@@ -180,12 +181,7 @@ def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
         covering = [t for t in judged if len(t[1]) / len(M) >= MIN_COVER and len(t[2]) >= MIN_SHARED
                     and _related(mine, [n for i in t[0] for n in X[i]["names"]])]
 
-        def rank(t):
-            xs = [X[i] for i in t[0]]
-            return (min(x["strength"] for x in xs), max(G._common(G._alnum(repl.stem), G._alnum(x["device"]))
-                                                        for x in xs),
-                    all(not FAMILY_WILDCARD.search(x["name"]) for x in xs), -len(xs), len(t[1]),
-                    max(x["score"] for x in xs))
+        rank = rank_key(repl.stem, X)
         best = max(covering, key=rank) if covering else max(judged, key=lambda t: (len(t[1]), rank(t)))
         c, covered, based, agree = best
         good = bool(covering) and agree >= MIN_NAME_AGREE
