@@ -294,10 +294,13 @@ def test_from_library_refuses_a_class_whose_examples_are_another_block():
     """An L552 DMA1 no example matches: STM32_DMAMUX shares the block word's first letters (DMA) but its
     example (an H7 DMAMUX) has none of DMA1's (register, offset) layout, so the DMA-kind class whose example
     looks like DMA1 is taken; with DMAMUX the only class there is, nothing is. A G0 SPI is not built as
-    STM32WBA_SPI, another series' class whose example is another SPI. The device vendor's own class named by the
-    block itself (STM32_ADC for an F7 ADC) is the vendor's model of that block in every series, so an example of
-    another series' ADC does not refuse it. Catches: DMA1 built as a DMAMUX (it then needs channel counts the
-    chip does not give and is left out), G0 SPI as a WBA SPI, the F7 ADCs left out."""
+    STM32WBA_SPI, another series' class whose example is another SPI. Examples refute only a class named like the
+    block: the device vendor's own class named by the block itself (STM32_ADC for an F7 ADC) is the vendor's
+    model of that block in every series, and a class matched by kind (SAM_USART, filed under UART, for a SAM4S
+    UART: Renode models it in UART-only mode) is not refuted by examples of its other variants, unless another
+    class's examples are this block (STMCAN, an F4 bxCAN, beats STM32_FDCAN for an F0 CAN). Catches: DMA1
+    built as a DMAMUX (it then needs channel counts the chip does not give and is left out), G0 SPI as a WBA
+    SPI, the F7 ADCs left out, the SAM4S UARTs built as another family's SAMD5_UART, an F0 bxCAN as an FDCAN."""
     lay = frozenset({("ISR", 0), ("IFCR", 4), ("CCR1", 8), ("CNDTR1", 0xC)})
     cat = {"Miscellaneous.STM32_DMAMUX": BUS, "DMA.STM32LDMA": BUS, "DMA.STM32G0DMA": BUS}
     mux = K(type="Miscellaneous.STM32_DMAMUX", chip="stm32h7", layout=frozenset({("C0CR", 0), ("CSR", 0x80)}))
@@ -308,6 +311,15 @@ def test_from_library_refuses_a_class_whose_examples_are_another_block():
     spi = K(type="SPI.STM32WBA_SPI", chip="stm32wba52", layout=frozenset({("CR1", 0)} | {(f"R{i}", 0x8 + 4 * i) for i in range(10)}))
     g0 = frozenset({("CR1", 0), ("CR2", 4), ("SR", 8), ("DR", 0xC)})
     assert _lib("STM32G071", "SPI", {"SPI.STM32WBA_SPI": BUS}, [spi], layout=g0, idx="1") == (None, None)
+    usart = K(type="UART.SAM_USART", chip="sam_e70", layout=frozenset({("US_CR_USART_MODE", 0), ("US_MR_USART_MODE", 4)}))
+    uart = frozenset({("CR", 0), ("MR", 4), ("SR", 0x14)})
+    assert _lib("ATSAM4SD16C", "UART", {"UART.SAM_USART": BUS}, [usart], layout=uart, vocab={"UART": {"UART": 2}},
+                idx="0") == ("UART.SAM_USART", None)
+    bx = frozenset({("MCR", 0), ("MSR", 4), ("TSR", 8)})
+    can = {"CAN.STMCAN": BUS, "CAN.STM32_FDCAN": BUS}
+    fd = K(type="CAN.STM32_FDCAN", chip="stm32l552", layout=frozenset({("FDCAN_CREL", 0), ("FDCAN_ENDN", 4)}))
+    stm = K(type="CAN.STMCAN", chip="stm32f4", layout=bx)
+    assert _lib("STM32F0x2", "CAN", can, [fd, stm], layout=bx, vocab={"CAN": {"CAN": 3}}) == ("CAN.STMCAN", None)
     l0 = K(type="Analog.STM32_ADC", chip="stm32l071", layout=frozenset({("ISR", 0), ("IER", 4)}))
     f7 = frozenset({("SR", 0), ("CR1", 4), ("CR2", 8)})
     assert _lib("STM32F7x7", "ADC", {"Analog.STM32_ADC": BUS}, [l0], layout=f7, idx="1") == ("Analog.STM32_ADC", "adc")

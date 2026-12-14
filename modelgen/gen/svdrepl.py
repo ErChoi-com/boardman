@@ -492,17 +492,22 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         if not same_ip and (not _same_family(v, dev) or (seen and v not in dev and ns in CATCH_ALL)):
             continue                             # another family's IP, or a catch-all class of another series
         b = _alnum(block)
-        own = v in dev and b in (_alnum(stem), _alnum(group))   # the device's vendor's class for this very block
-        if seen and not own and not any(_jaccard(layout, x["layout"]) >= MIN_CLASS_SIMILARITY for x in seen):
-            continue                             # its examples show what it models, and it is not this block
         word = _block_word(b, stem, group)
         named = word >= MIN_VENDOR_PREFIX or (bool(b) and b in (_alnum(stem), _alnum(group)))
+        own = v in dev and b in (_alnum(stem), _alnum(group))   # the device's vendor's class for this very block
+        alike = any(_jaccard(layout, x["layout"]) >= MIN_CLASS_SIMILARITY for x in seen)
+        refuted = bool(seen) and not alike       # its examples show what it models, and it is not this block
+        if refuted and named and not own:
+            continue                             # only named like it (DMAMUX for DMA)
         kind = (ns in kinds and ns not in CATCH_ALL) or \
             max(_prefix(_alnum(stem), _alnum(ns)), _prefix(_alnum(group), _alnum(ns))) >= MIN_VENDOR_PREFIX
         if not kind and not named:
             continue
         same = idx and max(_prefix(b, _alnum(stem)), _prefix(b, _alnum(group))) >= MIN_VENDOR_PREFIX
-        scored.append(((v in dev, p), named, kind, like, word, -len(b), c, ns, block.lower() if same else None))
+        scored.append(((v in dev, p), named, kind, like, word, -len(b), c, ns, block.lower() if same else None,
+                       refuted, alike))
+    if any(x[10] for x in scored):               # a class whose examples are this block outranks every class
+        scored = [x for x in scored if not x[9]]  # whose examples are another (STMCAN, not STM32_FDCAN, for a bxCAN)
     if scored:
         best = max(scored)
         rivals = [x for x in scored if x[:4] == best[:4] and x[7] == best[7]]
