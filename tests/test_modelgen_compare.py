@@ -107,12 +107,15 @@ def test_hybrid_keeps_shipped_names_and_yields_to_variants(work):
     variant declares its own rng, is left out and counted as yielded; a generated block named like a variant's
     block (timer2) is suffixed _gen; ODD (no class) is gone and counted left out, and the board button hung on
     it is pruned; the PWR shims stay (the PWR example models neither) with the generated pwr narrowed to CR1.
-    Catches: a board's 'uart3' reference broken, two blocks at the variant's address (E39), two timer2 blocks,
-    a block on a missing parent (Renode rejects the file), pwrCsr1 dropped under a shim."""
+    When the variant declares a uart3 of its own, the generated USART3 keeps its own name (the variant's block
+    is the one boards mean by uart3). Catches: a board's 'uart3' reference broken, two blocks at the variant's
+    address (E39), two timer2 blocks, a block on a missing parent (Renode rejects the file), pwrCsr1 dropped
+    under a shim, a generated block taking (and then suffixing) a name a variant declares."""
     R, pairs, svds = _family(work)
     known = G.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
     text, st = M.hybrid(R / "platforms/cpus/demo_b.repl", svds["demo_b"], known, C.CATALOGUE, R, work)
     assert st["yielded"] == ["timer4"] and st["left_out"] == ["ODD"], st
+    assert "timer4" not in text and "0x40000800" not in text, text
     assert "uart3: UART.STM32F7_USART @ sysbus <0x40004C00, +0x400>" in text and "usart3" not in text
     assert "timer2_gen: Timers.STM32_Timer" in text and "\ntimer2:" not in text
     assert "button" not in text and any("button" in n for n in st["pruned"]), st["pruned"]
@@ -120,6 +123,10 @@ def test_hybrid_keeps_shipped_names_and_yields_to_variants(work):
     assert "pwrCr1: Python.PythonPeripheral @ sysbus <0x40007000, +0x4>" in text, text
     assert (work / "demo_b.gen.repl").is_file()
     G.read_repl(work / "demo_b.gen.repl")
+    variant = R / "platforms/cpus/demo_bplus.repl"         # the variant declares a uart3 of its own
+    variant.write_text(variant.read_text() + "uart3: Python.PythonPeripheral @ sysbus 0x60001000\n    size: 0x4\n")
+    text, st = M.hybrid(R / "platforms/cpus/demo_b.repl", svds["demo_b"], known, C.CATALOGUE, R)
+    assert "usart3: UART.STM32F7_USART @ sysbus <0x40004C00, +0x400>" in text and "uart3" not in text, text
 
 
 RUNNER = '''
@@ -143,8 +150,9 @@ def test_compare_main_runs_reference_then_hybrid_suites(work):
     (a stand-in runner: a test passes when the chip file declares the block it requires), then each chip's hybrid is put in
     the shadow, its officially passing suites rerun, and the shipped file put back; demo_b's test that needs
     pwrCsr1 still passes, one that needs odd (left out) does not. Suites are found through a .resc and a board.
-    Catches: the shadow left holding the hybrid, a suite reached only through a board not run, a lost test
-    reported as kept, the reference run skipped."""
+    Run again with those results and one chip named: only that chip's hybrid suites run. Catches: the shadow
+    left holding the hybrid, a suite reached only through a board not run, a lost test reported as kept, the
+    reference run skipped, or rerun when its results exist."""
     R, pairs, svds = _family(work)
     shadow = work / "shadow"
     import shutil
@@ -173,6 +181,10 @@ def test_compare_main_runs_reference_then_hybrid_suites(work):
     assert rep["demo_b"]["lost"] == ["demo_b.robot::Needs Odd"] and rep["demo_a"]["note"].startswith("no officially")
     assert (shadow / "platforms/cpus/demo_b.repl").read_text() == (R / "platforms/cpus/demo_b.repl").read_text()
     assert M.official(off)[("demo_b.robot", "Keeps Shim")] == "PASS"
+    with C.patched(M, run_suites=lambda *a: runs.append(a) or run(*a)):
+        M.main(R, shadow, off, pairs, work / "cmp1", "demo_b")       # reference results exist: not rerun
+    assert len(runs) == 3 and len(runs[2]) == 4, runs
+    assert set(json.loads((work / "cmp1" / "compare.json").read_text())) == {"demo_b"}
     (shadow / "tests" / "run_tests.py").write_text("")       # a runner that runs nothing: no reference results
     try:
         C.run_script("compare.py", R, shadow, work / "none.xml", pairs, work / "cmp2")

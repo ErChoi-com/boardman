@@ -8,6 +8,8 @@ writes a small Renode folder, SVDs and samples.json, so what should pair is read
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 from pathlib import Path
 
@@ -117,3 +119,38 @@ def test_rank_prefers_source_then_name_then_device_file_then_one_file():
     assert max([(2,), (0,)], key=lambda c: key((c, {1, 2}))) == (0,)
     assert max([(3,), (0,)], key=lambda c: key((c, {1, 2}))) == (0,)
     assert max([(4, 0), (0,)], key=lambda c: key((c, {1, 2}))) == (0,)
+
+
+def test_pair_counts_secure_aliases_shims_inside_a_block_and_leaves_out_bit_band(work):
+    """demo_s (cortex-m33) is described by a TrustZone SVD that lists every block at its secure alias only
+    (0x5...): the model's 0x4... addresses find it there. demo_p (cortex-m4) has five blocks at SVD bases, two
+    PWR shims inside the PWR block and two bit-band regions: the shims count as covered, the bit-band regions
+    are no SVD's to cover. demo_w shares only half its addresses with DEMOP (judged, not paired); demo_tiny has
+    too few blocks to judge. DEMOS_CM33 names one core of a chip whose other core has no file: it pairs alone.
+    Catches: an L5 / U5 model with no candidate SVD because an SVD's blocks were indexed only at the secure
+    bases it lists, a model refused for its shims (5 of 7 based) or for its bit-band regions (7 of 9), a
+    half-matching model paired."""
+    regs = dict(timers=(2, 3), usarts=(1, 2))
+    p = C.chip_repl(**regs).replace("pwrCsr1", "pwrCr2").replace("0x40007004", "0x40007008")
+    p += "".join(f"\nbb{i}: Miscellaneous.BitBanding @ sysbus 0x{a:X}\n    peripheralBase: 0x{a - 0x2000000:X}\n"
+                 for i, a in enumerate((0x22000000, 0x42000000)))
+    p += "\npwrCsr1: Python.PythonPeripheral @ sysbus 0x40007004\n    size: 0x4\n"
+    R = C.renode_tree(work / "renode", {
+        "demo_s": C.chip_repl(timers=TIMERS, usarts=USARTS).replace("cortex-m4", "cortex-m33"),
+        "demo_p": p,
+        "demo_w": C.chip_repl(**regs, shims=False) + "".join(f"\nw{i}: Timers.T @ sysbus 0x{0x60000000 + 0x1000 * i:X}\n"
+                                                           for i in range(4)),
+        "demo_tiny": "a: Timers.T @ sysbus 0x40000000\nb: Timers.T @ sysbus 0x40000400\n"})
+    tz = _svd(work, "DEMOS_CM33", cpu="CM33")
+    tz.write_text(tz.read_text().replace("<baseAddress>0x4", "<baseAddress>0x5"))
+    plain = _svd(work, "DEMOP", **regs)
+    samples = C.write_json(work / "samples.json", {"svd": [_sample(tz, "DEMOS_CM33"), _sample(plain, "DEMOP")]})
+    out = work / "pairs.tsv"
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        M.main(R, samples, out)
+    rows = sorted(line.split("\t") for line in out.read_text().splitlines() if line)
+    assert rows == [["demo_p.repl", str(plain)], ["demo_s.repl", str(tz)]], (rows, log.getvalue())
+    lines = {line.split()[0]: line for line in log.getvalue().splitlines() if line.strip()}
+    assert lines["demo_p"].split()[3] == "7/7" and lines["demo_w"].split()[1] == "no", lines
+    assert "demo_tiny" not in lines, lines

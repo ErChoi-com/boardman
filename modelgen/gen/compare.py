@@ -92,12 +92,13 @@ def fit_inside(model: dict, rest: dict, at, known) -> set:
     generated block models (svdrepl.models: a ticker shim on CNT inside a TIM5 built as STM32_Timer) goes; any
     other stays (FDCAN message RAM past FDCAN1's registers; a flipflop shim on CSR1 inside a PWR built from
     another chip's CR1 shim), and the generated block is narrowed clear of those: to its register window,
-    aligned as _windows does, else to what lies before the first of them.  Returns the names that go; the
-    model's notes record each narrowing."""
+    aligned as _windows does, else to what lies before the first of them.  rest holds no block at a generated
+    block's own address (hybrid replaces those first).  Returns the names that go; the model's notes record
+    each narrowing."""
     gone = set()
     for gname, g in model["peripherals"].items():
         lo, hi = g["addr"], g["addr"] + (g.get("size") or 1)
-        inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < CORE_PRIVATE and a != lo}
+        inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < CORE_PRIVATE}
         stay = {n: a for n, a in inside.items() if not G.models(g, a, known)}
         a0, a1 = lo, hi
         if stay:

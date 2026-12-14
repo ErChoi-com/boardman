@@ -84,6 +84,22 @@ def test_read_svd_inherits_from_derived_from_and_reads_arrays_and_interrupts(wor
         assert t["window"] == (0x10, 0x10C), t["window"]
 
 
+def test_read_svd_layout_drops_a_register_prefix_naming_the_block(work):
+    """Some SVDs put the block's name or group on every register (I2C1's I2C_CR1, I2C_OAR1): the layout reads
+    them as CR#, OAR#, like an SVD that writes CR1, OAR1, so the two are one IP; a register that only starts
+    like another name keeps its prefix (TIM2's TIMX_CR1 is not TIM-prefixed by the group I2C). Catches: the
+    same I2C block of two SVDs judged another IP (another family's class refused), a prefix cut from any
+    register."""
+    regs = [C.reg("I2C_CR1", 0), C.reg("I2C_OAR1", 8)]
+    plain = [C.reg("CR1", 0), C.reg("OAR1", 8)]
+    svd = C.svd_text("DEMO", [{"name": "I2C1", "base": 0x40005400, "regs": regs, "group": "I2C"},
+                              {"name": "I2C2", "base": 0x40005800, "regs": plain, "group": "I2C"},
+                              {"name": "TIM2", "base": 0x40000000, "regs": [C.reg("I2C_CR1", 0)], "group": "TIM"}])
+    p = M.read_svd(_write(work, "pfx.svd", svd))["peripherals"]
+    assert p["I2C1"]["layout"] == p["I2C2"]["layout"] == {("CR#", 0), ("OAR#", 8)}, p["I2C1"]["layout"]
+    assert p["TIM2"]["layout"] == {("I#C_CR#", 0)}, p["TIM2"]["layout"]
+
+
 def test_read_svd_drops_xml_namespaces(work):
     """A vendor SVD in a default XML namespace reads like a plain one. Catches: every lookup missing
     because tags read as '{uri}peripheral'."""
@@ -227,14 +243,14 @@ K = C.known
 def test_core_of_names_every_cortex_m_and_cannot_judge_an_unknown_one():
     """CMSIS cpu names and Renode's cpuType values name the same cores: CM85, CM35P, CM52, Alif's M55-HE /
     M55-HP (a configuration suffix), CM0PLUS / CM0+ / cortex-m0+, cortex-m4f (the FPU names no other core),
-    SecurCore SC300; a Cortex-M-class name the table lacks (ARMV81MML, STAR-MC1) or CMSIS 'other' cannot be
+    SecurCores SC000 / SC300 (their M0 / M3); a Cortex-M-class name the table lacks (ARMV81MML, STAR-MC1) or CMSIS 'other' cannot be
     judged; RISC-V, Xtensa and Cortex-A names are not Cortex-M; reading a result again gives it back
     (idempotent). Catches: CM85 / M55-HE taken for 'not a Cortex-M' (pair.py then refuses the right SVD),
     the F of cortex-m4f read as another core, an unknown Armv8-M name taken for another kind of core."""
     want = {"CM85": "cortex-m85", "CM35P": "cortex-m35p", "CM52": "cortex-m52", "M55-HE": "cortex-m55",
             "M55-HP": "cortex-m55", "CM0PLUS": "cortex-m0+", "CM0_PLUS": "cortex-m0+", "CM0+": "cortex-m0+",
             "cortex-m0+": "cortex-m0+", "cortex-m4f": "cortex-m4", '"cortex-m33"': "cortex-m33", "CM4": "cortex-m4",
-            "SC300": "cortex-m3", "ARMV81MML": M.UNKNOWN_CORE, "STAR-MC1": M.UNKNOWN_CORE, "other": M.UNKNOWN_CORE,
+            "SC000": "cortex-m0", "SC300": "cortex-m3", "ARMV81MML": M.UNKNOWN_CORE, "STAR-MC1": M.UNKNOWN_CORE, "other": M.UNKNOWN_CORE,
             "RV32IMAC": None, "Xtensa LX6": None, "CA7": None, "": None, None: None}
     got = {n: M.core_of(n) for n in want}
     assert got == want, {n: (got[n], want[n]) for n in want if got[n] != want[n]}
@@ -369,13 +385,16 @@ def test_from_library_needs_a_plain_bus_registration_and_a_vendor_the_device_nam
 def test_from_library_by_kind_only_when_unambiguous_and_by_initials_last():
     """A class matching only by kind (namespace) is taken when it is the vendor's one such class, refused
     when there are two; with no vendor class at all, licensed IP named by the description's initials
-    (Gigabit Ethernet MAC -> CadenceGEM) is taken and named gem. Catches: a guess among two UARTs, the
-    GEM left out of a SAM E70."""
+    (Gigabit Ethernet MAC -> CadenceGEM) is taken and named gem. A catch-all namespace names no kind: an RNG
+    whose examples are Miscellaneous is not the vendor's one Miscellaneous class (an RCC). Catches: a guess
+    among two UARTs, the GEM left out of a SAM E70, an RNG built as the RCC."""
     vocab = {"SERCOM": {"UART": 2}}
     one = {"UART.ATSAM_SERCOM_X": BUS}
     assert _lib("ATSAMD21", "SERCOM", one, vocab=vocab)[0] == "UART.ATSAM_SERCOM_X"
     two = {"UART.ATSAM_A": BUS, "UART.ATSAM_B": BUS}
     assert _lib("ATSAMD21", "SERCOM", two, vocab=vocab) == (None, None)
+    rcc = {"Miscellaneous.STM32F4_RCC": BUS}
+    assert _lib("STM32F407", "RNG", rcc, vocab={"RNG": {"Miscellaneous": 2}}) == (None, None)
     gem = {"Network.CadenceGEM": BUS}
     assert _lib("ATSAME70Q21", "GMAC", gem, desc="Gigabit Ethernet MAC") == ("Network.CadenceGEM", "gem")
 
@@ -443,8 +462,10 @@ def test_reference_kept_when_its_target_has_the_class_the_constructor_takes():
 
 def test_reference_target_retyped_when_its_registers_match_the_wanted_class():
     """rcc.rtcPeripheral needs an STM32F4_RTC; the chip's rtc was matched as STM32L_RTC but its registers are
-    an F4 RTC example's: it is rebuilt as STM32F4_RTC, keeping its address, and noted. Catches: E25 on
-    load (the RCC given an RTC of another class), the target rebuilt at the example's address."""
+    an F4 RTC example's: it is rebuilt as STM32F4_RTC, keeping its address, and noted. An RTC whose registers
+    share too little with the example (below MIN_SIMILARITY) keeps its class, and the reference goes. Catches:
+    E25 on load (the RCC given an RTC of another class), the target rebuilt at the example's address, any RTC
+    rebuilt as an F4 one whatever its registers."""
     rcc = K(type="Miscellaneous.STM32F4_RCC", chip="stm32f4", props={"rtcPeripheral": "rtc"}, refprops=["rtcPeripheral"],
             reftypes={"rtcPeripheral": "Timers.STM32F4_RTC"})
     rtc = K(type="Timers.STM32F4_RTC", chip="stm32f4", regs=frozenset({"TR", "DR", "CR", "ISR"}), renode_name="rtc")
@@ -453,6 +474,11 @@ def test_reference_target_retyped_when_its_registers_match_the_wanted_class():
     notes = M._resolve_refs(gen, [rcc, rtc], {}, "STM32F469", {})
     assert gen["rtc"]["type"] == "Timers.STM32F4_RTC" and gen["rtc"]["addr"] == 0x40002810, gen["rtc"]
     assert notes == ["rtc: Timers.STM32L_RTC -> Timers.STM32F4_RTC (rcc.rtcPeripheral takes that class)"], notes
+    gen = {"rcc": _gen("rcc", rcc["type"], 0x40023800, props={"rtcPeripheral": "rtc"}, refprops=["rtcPeripheral"]),
+           "rtc": _gen("rtc", "Timers.STM32L_RTC", 0x40002800, regs={"TR", "SSR", "WUTR", "BKP#R"})}
+    notes = M._resolve_refs(gen, [rcc, rtc], {}, "STM32L151", {})
+    assert gen["rtc"]["type"] == "Timers.STM32L_RTC" and "rtcPeripheral" not in gen["rcc"]["props"], gen
+    assert notes == ["rcc.rtcPeripheral: rtc; no STM32F4_RTC here, dropped"], notes
 
 
 def test_reference_retargeted_to_the_chips_one_block_of_the_class():
@@ -491,6 +517,7 @@ def test_reference_among_several_candidates_by_name_address_then_secure_side():
     gen = tz_chip()
     notes = M._resolve_refs(gen, [_adc_example(0x40020C00)], {}, "STM32L552", {}, tz=False)
     assert "dmaPeripheral" not in gen["sec_adc"]["props"] and "several STM32_DMAMUX here (dmamux, sec_dmamux)" in notes[1], notes
+
 
 def test_reference_on_a_trustzone_chip_takes_the_block_on_its_own_side():
     """stm32l552: the examples' target dmamux is on the chip, so adc keeps it; sec_adc, on the secure side, takes
@@ -582,8 +609,10 @@ def test_windows_leave_no_two_blocks_overlapping_and_keep_every_register():
 def test_windows_aligned_unless_the_aligned_windows_still_overlap():
     """P0's block (0x1000) covers P1 at +0x300: P0 takes its register window widened to 0x100 (0x500 +0x100), P1
     keeps... its own block, as it overlaps nothing else. SAM4S RSTC 0x400E1400 and RTC 0x400E1460 in 0x200
-    blocks: widened windows still overlap, so both take their exact (word) windows. Catches: exact windows where
-    aligned ones fit (a register past the SVD's last listed one cut off), aligned windows that overlap."""
+    blocks: widened windows still overlap, so both take their exact (word) windows. P0 is narrowed the same
+    when P1 is left out: its registers' addresses are unimplemented, not P0's. Catches: exact windows where
+    aligned ones fit (a register past the SVD's last listed one cut off), aligned windows that overlap, a block
+    covering a left-out neighbour's registers (Renode then answers for them as P0)."""
     svd = {"P0": {"base": 0x50000000, "size": 0x1000, "window": (0x500, 0x520)},
            "P1": {"base": 0x50000300, "size": 0x100, "window": (0, 0x40)},
            "RSTC": {"base": 0x400E1400, "size": 0x200, "window": (0, 0x10)},
@@ -593,6 +622,9 @@ def test_windows_aligned_unless_the_aligned_windows_still_overlap():
     got = {n: (g["addr"], g["size"]) for n, g in gen.items()}
     assert got == {"p0": (0x50000500, 0x100), "p1": (0x50000300, 0x100), "rstc": (0x400E1400, 0x10),
                    "rtc": (0x400E1460, 0x30)}, {n: (hex(a), hex(s)) for n, (a, s) in got.items()}
+    gen = {"p0": {"addr": 0x50000000, "size": 0x1000, "svd": ("P0", svd["P0"])}}     # P1 left out
+    M._windows(gen, svd)
+    assert (gen["p0"]["addr"], gen["p0"]["size"]) == (0x50000500, 0x100), gen["p0"]
 
 
 def test_alternate_views_keep_the_kind_with_fewest_other_homes():
@@ -669,23 +701,30 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
     distance from the new QSPI; a constructor's numberOfEvents is the size of the SVD's EVENTS array, and a
     required argument named like a block the model has (nvic) is linked to it; a block
     whose class needs an argument nothing gives (CNTR's clockSource) is left out with that reason, and the
-    timer's link to it is dropped with a note; of two SVD views of one address (USART2 / UARTE2) one block is
-    kept and the other is listed as an alternate view. Catches: a QSPI with no memory, numberOfEvents
-    missing (the block then left out), a link to a block that is not there (Renode rejects the file), two
-    blocks at one address."""
+    timer's link to it is dropped with a note, and USER, whose required counter was CNTR, loses that reference
+    and then is left out too (repeated until nothing dangles); a memory the example's flash controller names
+    (flash) is not placed again when the platform has its own: the controller names the platform's; of two SVD
+    views of one address (USART2 / UARTE2) one block is kept and the other is listed as an alternate view.
+    Catches: a QSPI with no memory, numberOfEvents missing (the block then left out), a link to a block that is
+    not there (Renode rejects the file), a block kept without a required argument (E38), a second flash over
+    the platform's (stm32l151's E39), two blocks at one address."""
     R, _, svds = C.demo_family(work)
     qspi = {"name": "QUADSPI", "base": 0x50080000, "regs": [C.reg("QCR", 0), C.reg("QSR", 8)], "group": "QUADSPI"}
     egu = {"name": "EGU0", "base": 0x50085000, "regs": [C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=6)]}
     cntr = {"name": "CNTR", "base": 0x50090000, "regs": [C.reg("CNT", 0), C.reg("LOAD", 4)]}
-    svds["demo_a"].write_text(C.chip_svd("DEMOA", extra=[qspi, egu, cntr]), encoding="utf-8")
+    user = {"name": "USER", "base": 0x500A0000, "regs": [C.reg("UCR", 0), C.reg("USR", 4)]}
+    flash = {"name": "FLASH", "base": 0x40022000, "regs": [C.reg("FKEYR", 4), C.reg("FSR", 0xC)]}
+    svds["demo_a"].write_text(C.chip_svd("DEMOA", extra=[qspi, egu, cntr, user, flash]), encoding="utf-8")
     a = C.chip_repl().replace("    -> nvic@28", "    -> nvic@28\n    UpdateInterrupt -> cntr@0")
     a += ("\nqspi: SPI.Demo_QSPI @ sysbus 0x50080000\n    memory: qspiMem\n\nqspiMem: Memory.MappedMemory @ sysbus 0x90000000\n"
           "    size: 0x1000\n\negu0: Miscellaneous.Demo_EGU @ sysbus 0x50085000\n    numberOfEvents: 6\n\n"
-          "cntr: Timers.Demo_Counter @ sysbus 0x50090000\n")
+          "cntr: Timers.Demo_Counter @ sysbus 0x50090000\n\nuser: Timers.Demo_User @ sysbus 0x500A0000\n    counter: cntr\n\n"
+          "flashCtrl: MTD.Demo_FlashCtrl @ sysbus 0x40022000\n    flash: flash\n")
     (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
     uarte = {"name": "UARTE2", "base": 0x40004800, "derived": "USART1", "irqs": {"USART2": 38}}
     egu2 = dict(egu, name="EGU1", base=0x50086000, regs=[C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=8)])
-    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3), usarts=(1, 2, 3), extra=[dict(qspi, base=0x50088000), egu2, cntr, uarte]),
+    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3), usarts=(1, 2, 3),
+                                         extra=[dict(qspi, base=0x50088000), egu2, cntr, uarte, user, flash]),
                               encoding="utf-8")
     known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
     for k in known:
@@ -693,7 +732,8 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
             k["props"] = {}                      # as if no example set it: the SVD's array gives it
     cat = dict(C.CATALOGUE, **{"SPI.Demo_QSPI": {"outputs": [], "ctors": [[["memory", True]]], "bus": True},
                                 "Miscellaneous.Demo_EGU": {"outputs": [], "ctors": [[["numberOfEvents", True], ["nvic", True]]], "bus": True},
-                                "Timers.Demo_Counter": {"outputs": [], "ctors": [[["clockSource", True]]], "bus": True}})
+                                "Timers.Demo_Counter": {"outputs": [], "ctors": [[["clockSource", True]]], "bus": True},
+                                "Timers.Demo_User": {"outputs": [], "ctors": [[["counter", True]]], "bus": True}})
     model, missing = M.generate(svds["demo_b"], known, cat, reserved={"flash": "Memory.MappedMemory"})
     g = model["peripherals"]
     assert g["quadspi"]["props"] == {"memory": "qspiMem"}, g["quadspi"]
@@ -703,6 +743,10 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
     assert sum("alternate view" in m for m in missing) == 1 and ("usart2" in g) != ("uarte2" in g), (missing, sorted(g))
     assert "timer2: UpdateInterrupt -> cntr left out, link dropped" in model["notes"], model["notes"]
     assert all(t != "cntr" for b in g.values() for _, t, _ in b["links"])
+    assert "user (Timers.Demo_User: constructor arguments unknown)" in missing, missing
+    assert "user.counter: cntr left out; no Demo_Counter here, dropped" in model["notes"], model["notes"]
+    ctrl = [b for b in g.values() if b["type"] == "MTD.Demo_FlashCtrl"]
+    assert "flash" not in g and len(ctrl) == 1 and ctrl[0]["props"] == {"flash": "flash"}, (sorted(g), ctrl)
 
 
 def test_small_readers_registration_forms_entries_and_names():
