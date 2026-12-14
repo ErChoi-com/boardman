@@ -69,7 +69,7 @@ def _layer(name: str) -> str:
     from .app import layer_id
     if not isinstance(name, str):
         raise TypeError("layer must be a string")
-    return pcbnew.LSET.Name(layer_id(pcbnew.BOARD(), name))
+    return pcbnew.LSET.Name(layer_id(None, name))
 
 
 # ----------------------------------------------------------------------------- bitmap -> mask

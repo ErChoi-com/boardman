@@ -144,7 +144,7 @@ _STD_LAYERS: dict[str, str] = {}
 
 
 def _layer_names(board, layers, what="layers") -> str:
-    """Validate a layer list (str 'F.Cu,B.Cu' or list) against the board; return canonical names."""
+    """Validate a layer list (str 'F.Cu,B.Cu' or list) against the board (None: any layer); return canonical names."""
     if isinstance(layers, str):
         items = [x.strip() for x in layers.split(",") if x.strip()]
     elif isinstance(layers, (list, tuple)):
@@ -157,9 +157,9 @@ def _layer_names(board, layers, what="layers") -> str:
     for name in items:
         _text(name, "layer")
         lid = layer_id(board, name)
-        if not board.IsLayerEnabled(lid):
+        if board is not None and not board.IsLayerEnabled(lid):
             raise ValueError(f"layer {name!r} is not enabled on this board")
-        out.append(board.GetStandardLayerName(lid))
+        out.append(pcbnew.BOARD.GetStandardLayerName(lid))
     return ",".join(dict.fromkeys(out))
 
 
@@ -973,9 +973,7 @@ def export_library_svg(library_path: str, item: str | None = None, output: str |
                 lib = src
                 if item is not None and not (lib / f"{item}.kicad_mod").exists():
                     raise KeyError(f"no footprint {item!r} in {src.name}")
-            ctx = {"src": src, "board": pcbnew.BOARD()}
-            if options and options.get("layers") is not None:
-                ctx["board"].SetEnabledLayers(pcbnew.LSET.AllLayersMask())
+            ctx = {"src": src, "board": None}   # a footprint can use any layer
             args = ["fp", "export", "svg", *_build(_FP_SVG, options, ctx)]
             if item:
                 args.append(f"--footprint={item}")

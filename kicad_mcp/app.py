@@ -482,12 +482,17 @@ _LAYER_ALIASES = {  # KiCad 5/6 short names, still what most people (and other t
 
 
 def layer_id(board, name: str) -> int:
-    lid = board.GetLayerID(name)
+    """board None: KiCad's standard names alone. Don't pass a throwaway pcbnew.BOARD(): freeing one
+    breaks the boards already open in this process (the next GetBoardEdgesBoundingBox segfaults)."""
+    lid = board.GetLayerID(name) if board is not None else pcbnew.LSET.NameToLayer(name)
+    if not 0 <= lid < pcbnew.PCB_LAYER_ID_COUNT:   # NameToLayer('In99.Cu') is 200
+        lid = -1
     if lid < 0 and isinstance(name, str):
         want = _LAYER_ALIASES.get(name.strip().lower(), name.strip()).lower()
         for i in range(pcbnew.PCB_LAYER_ID_COUNT):
-            if want in (board.GetLayerName(i).lower(), pcbnew.LayerName(i).lower(),
-                        board.GetStandardLayerName(i).lower()):
+            names = (pcbnew.LayerName(i), pcbnew.BOARD.GetStandardLayerName(i),
+                     *((board.GetLayerName(i),) if board is not None else ()))
+            if want in (n.lower() for n in names):
                 lid = i
                 break
     if lid < 0:

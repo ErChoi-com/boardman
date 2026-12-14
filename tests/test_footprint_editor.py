@@ -185,3 +185,49 @@ def test_hostile_edits_refused_file_untouched(project):
         pass
     else:
         raise AssertionError("a stock library footprint was edited")
+
+
+def test_several_deletes_in_a_row_keep_pcbnew_working(project):
+    """Delete silk lines, a pad and the courtyard one after another in one process, then load the
+    footprint again: each edit lands and pcbnew keeps working. Fails if a removed item is left
+    orphaned (pcbnew's later calls then fail with "'SwigPyObject' object has no attribute ...")."""
+    from kicad_mcp.sch_project_more import copy_library_footprint
+    fpn = copy_library_footprint("Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", project["project"],
+                                 "mine")["footprint"]
+    silk = lambda: [g["index"] for g in M.get_library_footprint(fpn, project["project"])["graphics"]  # noqa: E731
+                    if g["layer"] == "F.Silkscreen"]
+    n = len(silk())
+    for _ in range(3):
+        M.fp_delete_graphic(fpn, silk()[-1], project["project"])
+    M.fp_delete_pad(fpn, "A1", project=project["project"])
+    M.fp_regenerate_courtyard(fpn, project=project["project"])
+    M.fp_regenerate_courtyard(fpn, project=project["project"])
+    info = M.get_library_footprint(fpn, project["project"])
+    assert len(silk()) == n - 3 and "A1" not in {p["number"] for p in info["pads"]}, info["pads"]
+
+
+def test_layer_lookups_leave_open_boards_working(board, project, work):
+    """With a board open (outline and project), run every tool that looks up a layer name with no
+    board of its own (a footprint edit, the image converter, a footprint library export), then use
+    the open board again. Fails if a lookup builds and frees a throwaway pcbnew.BOARD(): that breaks
+    the open boards, and the next GetBoardEdgesBoundingBox segfaults (so this runs in a child process)."""
+    import subprocess
+    import sys
+    fp = _make(project)
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "from kicad_mcp.app import load\n"
+        "from kicad_mcp import footprint_editor as M, image_convert as I, exports as E\n"
+        "b, fp, out = sys.argv[2:]\n"
+        "load(b).GetBoardEdgesBoundingBox()\n"
+        "M.fp_add_graphic(fp, 'line', 'F.SilkS', [[0, 0], [1, 1]])\n"
+        "I._layer('B.SilkS')\n"
+        "E.export_library_svg(str(__import__('pathlib').Path(fp).parent), options={'layers': 'F.Cu'}, output=out)\n"
+        "for _ in range(3):\n"
+        "    print(load(b).GetBoardEdgesBoundingBox().GetWidth())\n"
+    )
+    r = subprocess.run([sys.executable, "-c", script, str(Path(M.__file__).parent.parent), board, fp, str(work / "svg2")],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
+    w = r.stdout.split()
+    assert len(w) == 3 and len(set(w)) == 1 and 50e6 <= int(w[0]) <= 50.2e6, r.stdout   # the 50 mm outline

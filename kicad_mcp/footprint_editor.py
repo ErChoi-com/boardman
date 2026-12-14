@@ -57,7 +57,7 @@ def _save(p, fp) -> None:
 
 def _layer(name) -> int:
     """'F.SilkS' or 'F.Silkscreen' style names (KiCad 10 reports the long ones)."""
-    return layer_id(pcbnew.BOARD(), _str(name, "layer"))
+    return layer_id(None, _str(name, "layer"))
 
 
 def _pt(v, what):
@@ -195,7 +195,7 @@ def fp_delete_pad(footprint: str, pad: str, at_mm: list[float] | None = None, pr
         raise KeyError(f"{p.stem} has no pad {num!r}" + (f" at {at_mm}" if at_mm is not None else "")
                        + f"; pads: {sorted({q.GetNumber() for q in fp.Pads()})}")
     for q in hit:
-        fp.Remove(q)
+        fp.Delete(q)   # Delete, not Remove: an orphaned item breaks later pcbnew calls
     _save(p, fp)
     return {"file": str(p), "deleted": len(hit), "pads": len(list(fp.Pads()))}
 
@@ -255,7 +255,7 @@ def fp_delete_graphic(footprint: str, index: int, project: str | None = None) ->
     g = _graphics(fp)
     if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(g):
         raise ValueError(f"index must be 0..{len(g) - 1}")
-    fp.Remove(g[index])
+    fp.Delete(g[index])
     _save(p, fp)
     return {"file": str(p), "graphics": len(g) - 1}
 
@@ -278,7 +278,7 @@ def fp_regenerate_courtyard(footprint: str, clearance_mm: float | None = None, p
            math.ceil(round((ex[2] + cl) / g_, 6)) * g_, math.ceil(round((ex[3] + cl) / g_, 6)) * g_]
     old = [g for g in _graphics(fp) if g.GetLayer() == pcbnew.F_CrtYd]
     for g in old:
-        fp.Remove(g)
+        fp.Delete(g)
     s = pcbnew.PCB_SHAPE(fp)
     s.SetShape(pcbnew.SHAPE_T_RECTANGLE)
     s.SetStart(pcbnew.VECTOR2I(iu(box[0]), iu(box[1])))
