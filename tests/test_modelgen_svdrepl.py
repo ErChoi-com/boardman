@@ -335,6 +335,20 @@ def test_from_library_reads_the_block_word_of_a_one_word_class_after_the_device_
     assert _lib("STM32G071", "SPI", {"SPI.STM32SPI": BUS}, idx="1") == ("SPI.STM32SPI", "spi")
 
 
+def test_from_library_reads_an_x_in_a_class_family_as_any_character():
+    """K6xF is the family written with x for a digit: on an MK64F12 it reads K64F, so K6xF_UART is the chip's own
+    UART class; only an x after a digit or capital is a wildcard (Xilinx, Murax keep theirs), and a family the
+    device does not spell keeps its letters (K6xF on an STM32F4 stays K6XF and is not the chip's).
+    Catches: the K64F's UARTs, MCG, SIM and RNG left out because K6xF shares only K6 with MK64F12 (its board
+    then names a missing uart0), a part-number x taken for a wildcard in a vendor name."""
+    assert M._instance("K6xF", "MK64F12") == "K64F" and M._instance("LPC43xx", "LPC4357") == "LPC4357"
+    assert M._instance("Xilinx", "XC7Z020") == "XILINX" and M._instance("Murax", "MURAX") == "MURAX"
+    assert M._instance("K6xF", "STM32F407") == "K6XF" and M._instance("STM32F4", "STM32F407") == "STM32F4"
+    cat = {"UART.K6xF_UART": BUS, "UART.NXP_LPUART": BUS}
+    assert _lib("MK64F12", "UART", cat, vocab={"UART": {"UART": 2}}, idx="0") == ("UART.K6xF_UART", "uart")
+    assert _lib("STM32F407", "UART", {"UART.K6xF_UART": BUS}, idx="4") == (None, None)
+
+
 def test_from_library_needs_a_plain_bus_registration_and_a_vendor_the_device_names():
     """NXPGPIOPort registers per region (catalogue bus false): never taken from the library, even as the
     vendor's one GPIO class; a vendor token the device does not spell (RenesasRA for R7FA6M5BH) counts when an

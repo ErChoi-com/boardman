@@ -387,6 +387,21 @@ def _alnum(s):
     return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
 
 
+def _instance(token, device):
+    """A class family written with x for any one character after a digit or capital (K6xF, LPC43xx, EFR32xG2;
+    not Xilinx or Murax), read as the device spells it: K6xF on an MK64F12 -> K64F.  Otherwise, and when the
+    device does not spell it, the token as _alnum gives it."""
+    pat, wild = "", False
+    for i, ch in enumerate(token or ""):
+        wild = ch == "x" and i > 0 and (token[i - 1].isdigit() or token[i - 1].isupper() or wild)
+        pat += "." if wild else ch
+    if "." not in pat:
+        return _alnum(token)
+    pat = re.sub(r"[^A-Z0-9.]", "", pat.upper())
+    m = re.search(pat, device)
+    return m.group(0) if m else _alnum(token)
+
+
 def _prefix(a, b):
     n = 0
     while n < min(len(a), len(b)) and a[n] == b[n]:
@@ -479,11 +494,11 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
             continue
         ns, _, typ = c.rpartition(".")
         vendor, _, block = typ.partition("_")
-        v = _alnum(vendor)
+        v = _instance(vendor, dev)
         n = _prefix(v, dev)
         if not block and n >= MIN_VENDOR_PREFIX:    # one word (STM32F1GPIOPort): the block word follows what the
             block = vendor[n:]                       # device's name spells (STM32F1 of STM32F103: GPIOPort)
-        p = max(_common(v, dev), kin.get(v, 0))
+        p = max(_common(v, dev), kin.get(_alnum(vendor), 0))
         if p < MIN_VENDOR_PREFIX:
             continue
         like = any(_jaccard(regs, x["regs"]) >= MIN_CLASS_SIMILARITY for x in known if x["type"] == c)
