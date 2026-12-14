@@ -433,16 +433,22 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
     TC for TC0: short, but the very name), the right kind (namespace), a class whose examples look somewhat
     like this block, the closer block word.  A class that matches only by kind is taken only when it is the
     vendor's one such class, and a catch-all namespace (Miscellaneous: a TRNG, an RCC) names no kind.
+    A vendor token also counts as the device's when a chip of a related name uses it and is named by it
+    (RenesasRA on renesas-r7fa2e1a9, for an R7FA6M5BH: part numbers that do not spell the class family).
     Failing all, a class named by the description's initials (licensed IP: Gigabit Ethernet MAC -> CadenceGEM)."""
     kinds = set(vocab.get(stem, {})) | set(vocab.get((group or "").upper(), {}))
-    dev, scored = _alnum(device), []
+    dev, scored, kin = _alnum(device), [], {}
+    for x in known:          # vendor tokens naming the example's chip: RenesasRA on renesas-r7fa2e1a9 (not Synopsys)
+        v, chip = _alnum(_cls(x["type"]).partition("_")[0]), _alnum(x["chip"])
+        if _common(v, chip) >= MIN_VENDOR_PREFIX:
+            kin[v] = max(kin.get(v, 0), _common(chip, dev))
     for c in catalogue:
         if not _on_bus(c, catalogue):
             continue
         ns, _, typ = c.rpartition(".")
         vendor, _, block = typ.partition("_")
         v = _alnum(vendor)
-        p = _common(v, dev)
+        p = max(_common(v, dev), kin.get(v, 0))
         if p < MIN_VENDOR_PREFIX:
             continue
         like = any(_jaccard(regs, x["regs"]) >= MIN_CLASS_SIMILARITY for x in known if x["type"] == c)
