@@ -481,7 +481,7 @@ def test_lm75b_is_attached_from_its_register_table(work):
     res = _F().export_renode(_mcu(work), str(out), firmware=_write(work, GOOD, "ioc"))
     u2 = _by_ref(res)["U2"]
     assert (u2["cls"], u2["bus"], u2["addr"], u2["model"]) == ("I2C.LM75BStub", "i2c1", LM75B_ADDR, "register_table"), u2
-    assert Path(u2["table"]) == TABLE_DIR / "lm75b.json" and u2["datasheet"] == "", u2   # no URL confirmed: left empty
+    assert Path(u2["table"]) == TABLE_DIR / "lm75b.json" and u2["datasheet"] == "https://www.nxp.com/docs/en/data-sheet/LM75B.pdf", u2
     code = Path(u2["code"])
     assert code == (out / "LM75BStub.cs").resolve() and res["includes"] == [code.as_posix()], (u2, res["includes"])
     assert "public class LM75BStub : II2CPeripheral" in code.read_text(encoding="utf-8")

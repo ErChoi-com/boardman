@@ -504,7 +504,7 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     generated into out_dir/<Part>Stub.cs and attached at its I2C address (I2C_ADDR field, else the
     table's i2c_address plus its straps) or SPI chip select; its `attached` entry says
     model='register_table' with the table's path and datasheet link. Tables: shipped
-    (kicad_mcp/data/register_tables: LM75, LM75B), the project's register_tables/ folder, then
+    (kicad_mcp/data/register_tables: LM75, LM75B, TMP102, INA219, TCA9555, MCP9808, LIS3DH), the project's register_tables/ folder, then
     register_tables (a .json file or folder, or a list of them); later ones replace earlier ones
     for the same part number."""
     S = _Sch(schematic, mcu)

@@ -1,0 +1,232 @@
+{
+ "part": "MCP9808",
+ "note": "Microchip MCP9808 (DS20005095B). TA: 13-bit two's complement (0.0625 C per count, sign in bit 12); its alert flags (bits 15:13) are not modelled and read 0. RFU (0x00) reads 0x001F as Table 5-1 gives it. No sequential register access: the pointer is kept.",
+ "datasheet": "https://ww1.microchip.com/downloads/en/DeviceDoc/MCP9808-0.5C-Maximum-Accuracy-Digital-Temperature-Sensor-Data-Sheet-DS20005095B.pdf",
+ "bus": "i2c",
+ "i2c_address": "0x18",
+ "straps": [
+  {
+   "pin": "A0",
+   "add": {
+    "GND": 0,
+    "VCC": 1
+   }
+  },
+  {
+   "pin": "A1",
+   "add": {
+    "GND": 0,
+    "VCC": 2
+   }
+  },
+  {
+   "pin": "A2",
+   "add": {
+    "GND": 0,
+    "VCC": 4
+   }
+  }
+ ],
+ "byte_order": "big",
+ "auto_increment": false,
+ "registers": [
+  {
+   "name": "RFU",
+   "offset": 0,
+   "width_bits": 16,
+   "reset": "0x001F",
+   "access": "r",
+   "page": 17
+  },
+  {
+   "name": "CONFIG",
+   "offset": 1,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "rw",
+   "page": 18,
+   "fields": [
+    {
+     "name": "THYST",
+     "lsb": 9,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "SHDN",
+     "lsb": 8,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "CRIT_LOCK",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "WIN_LOCK",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "INT_CLEAR",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ALERT_STAT",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ALERT_CNT",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ALERT_SEL",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ALERT_POL",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ALERT_MOD",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TUPPER",
+   "offset": 2,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "rw",
+   "page": 22,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 2,
+     "width": 11,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TLOWER",
+   "offset": 3,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "rw",
+   "page": 22,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 2,
+     "width": 11,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TCRIT",
+   "offset": 4,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "rw",
+   "page": 22,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 2,
+     "width": 11,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TA",
+   "offset": 5,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 24,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 0,
+     "width": 13,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "MANUFACTURER_ID",
+   "offset": 6,
+   "width_bits": 16,
+   "reset": "0x0054",
+   "access": "r",
+   "page": 27
+  },
+  {
+   "name": "DEVICE_ID",
+   "offset": 7,
+   "width_bits": 16,
+   "reset": "0x0400",
+   "access": "r",
+   "page": 28,
+   "fields": [
+    {
+     "name": "DEVICE_ID",
+     "lsb": 8,
+     "width": 8,
+     "access": "r"
+    },
+    {
+     "name": "DEVICE_REVISION",
+     "lsb": 0,
+     "width": 8,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "RESOLUTION",
+   "offset": 8,
+   "width_bits": 8,
+   "reset": "0x03",
+   "access": "rw",
+   "page": 29,
+   "fields": [
+    {
+     "name": "RESOLUTION",
+     "lsb": 0,
+     "width": 2,
+     "access": "rw"
+    }
+   ]
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "value_source",
+   "register": "TA",
+   "property": "Temperature",
+   "counts_per_unit": 16,
+   "shift": 0,
+   "default": 25.0
+  }
+ ]
+}

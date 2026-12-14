@@ -1,0 +1,144 @@
+{
+ "part": "TMP102",
+ "note": "TI TMP102 (SBOS397I, Jun 2024). 12-bit mode (EM=0) only: 0.0625 C per count, left-justified in bits 15:4, two's complement; TLOW 75 C, THIGH 80 C. The pointer is kept between reads (no auto-increment).",
+ "datasheet": "https://www.ti.com/lit/ds/symlink/tmp102.pdf",
+ "bus": "i2c",
+ "i2c_address": "0x48",
+ "straps": [
+  {
+   "pin": "ADD0",
+   "add": {
+    "GND": 0,
+    "VCC": 1,
+    "SDA": 2,
+    "SCL": 3
+   }
+  }
+ ],
+ "byte_order": "big",
+ "auto_increment": false,
+ "registers": [
+  {
+   "name": "TEMPERATURE",
+   "offset": 0,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 17,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 4,
+     "width": 12,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "CONFIGURATION",
+   "offset": 1,
+   "width_bits": 16,
+   "reset": "0x60A0",
+   "access": "rw",
+   "page": 17,
+   "fields": [
+    {
+     "name": "OS",
+     "lsb": 15,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "R",
+     "lsb": 13,
+     "width": 2,
+     "access": "r"
+    },
+    {
+     "name": "F",
+     "lsb": 11,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "POL",
+     "lsb": 10,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "TM",
+     "lsb": 9,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "SD",
+     "lsb": 8,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "CR",
+     "lsb": 6,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "AL",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "EM",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TLOW",
+   "offset": 2,
+   "width_bits": 16,
+   "reset": "0x4B00",
+   "access": "rw",
+   "page": 16,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 4,
+     "width": 12,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "THIGH",
+   "offset": 3,
+   "width_bits": 16,
+   "reset": "0x5000",
+   "access": "rw",
+   "page": 16,
+   "fields": [
+    {
+     "name": "T",
+     "lsb": 4,
+     "width": 12,
+     "access": "rw"
+    }
+   ]
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "value_source",
+   "register": "TEMPERATURE",
+   "property": "Temperature",
+   "counts_per_unit": 16,
+   "shift": 4,
+   "default": 25.0
+  }
+ ]
+}

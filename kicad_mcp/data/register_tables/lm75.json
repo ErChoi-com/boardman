@@ -1,7 +1,7 @@
 {
  "part": "LM75",
- "note": "TI LM75 / NXP LM75A: 9-bit temp (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement",
- "datasheet": "",
+ "note": "TI LM75B / LM75C (SNIS153D): 9-bit temperature (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement; the pointer is kept between reads. NXP's LM75A is an 11-bit part and does not fit this table.",
+ "datasheet": "https://www.ti.com/lit/ds/symlink/lm75b.pdf",
  "bus": "i2c",
  "i2c_address": "0x48",
  "straps": [
@@ -43,7 +43,8 @@
      "width": 9,
      "access": "r"
     }
-   ]
+   ],
+   "page": 16
   },
   {
    "name": "CONF",
@@ -76,7 +77,8 @@
      "width": 2,
      "access": "rw"
     }
-   ]
+   ],
+   "page": 16
   },
   {
    "name": "THYST",
@@ -91,7 +93,8 @@
      "width": 9,
      "access": "rw"
     }
-   ]
+   ],
+   "page": 17
   },
   {
    "name": "TOS",
@@ -106,7 +109,8 @@
      "width": 9,
      "access": "rw"
     }
-   ]
+   ],
+   "page": 17
   }
  ],
  "hooks": [

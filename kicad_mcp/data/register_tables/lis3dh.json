@@ -1,0 +1,1100 @@
+{
+ "part": "LIS3DH",
+ "note": "ST LIS3DH (DocID17530 Rev 2), SPI: command byte = RW (bit 7) | MS (bit 6) | address (bits 5:0). The model always steps to the next register in a multi-byte transfer, as with MS = 1; with MS = 0 the part would stay on one register. Output registers (OUT_*) are not fed and read 0.",
+ "datasheet": "https://www.st.com/resource/en/datasheet/lis3dh.pdf",
+ "bus": "spi",
+ "spi_read_bit": 128,
+ "spi_addr_mask": 63,
+ "auto_increment": true,
+ "byte_order": "little",
+ "registers": [
+  {
+   "name": "STATUS_REG_AUX",
+   "offset": 7,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31,
+   "fields": [
+    {
+     "name": "321OR",
+     "lsb": 7,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "3OR",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "2OR",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "1OR",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "321DA",
+     "lsb": 3,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "3DA",
+     "lsb": 2,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "2DA",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "1DA",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "OUT_ADC1_L",
+   "offset": 8,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_ADC1_H",
+   "offset": 9,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_ADC2_L",
+   "offset": 10,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_ADC2_H",
+   "offset": 11,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_ADC3_L",
+   "offset": 12,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_ADC3_H",
+   "offset": 13,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "WHO_AM_I",
+   "offset": 15,
+   "width_bits": 8,
+   "reset": "0x33",
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "CTRL_REG0",
+   "offset": 30,
+   "width_bits": 8,
+   "reset": "0x10",
+   "access": "rw",
+   "page": 31
+  },
+  {
+   "name": "TEMP_CFG_REG",
+   "offset": 31,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "ADC_EN",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "TEMP_EN",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG1",
+   "offset": 32,
+   "width_bits": 8,
+   "reset": "0x07",
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "ODR",
+     "lsb": 4,
+     "width": 4,
+     "access": "rw"
+    },
+    {
+     "name": "LPEN",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZEN",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YEN",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XEN",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG2",
+   "offset": 33,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "HPM",
+     "lsb": 6,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "HPCF",
+     "lsb": 4,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "FDS",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "HPCLICK",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "HP_IA2",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "HP_IA1",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG3",
+   "offset": 34,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "I1_CLICK",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_IA1",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_IA2",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_ZYXDA",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_321DA",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_WTM",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I1_OVERRUN",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG4",
+   "offset": 35,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "BDU",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "BLE",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "FS",
+     "lsb": 4,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "HR",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ST",
+     "lsb": 1,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "SIM",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG5",
+   "offset": 36,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "BOOT",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "FIFO_EN",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "LIR_INT1",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "D4D_INT1",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "LIR_INT2",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "D4D_INT2",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CTRL_REG6",
+   "offset": 37,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "I2_CLICK",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I2_IA1",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I2_IA2",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I2_BOOT",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "I2_ACT",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "INT_POLARITY",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "REFERENCE",
+   "offset": 38,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "REF",
+     "lsb": 0,
+     "width": 8,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "STATUS_REG",
+   "offset": 39,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31,
+   "fields": [
+    {
+     "name": "ZYXOR",
+     "lsb": 7,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZOR",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YOR",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XOR",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZYXDA",
+     "lsb": 3,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZDA",
+     "lsb": 2,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YDA",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XDA",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "OUT_X_L",
+   "offset": 40,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_X_H",
+   "offset": 41,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_Y_L",
+   "offset": 42,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_Y_H",
+   "offset": 43,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_Z_L",
+   "offset": 44,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "OUT_Z_H",
+   "offset": 45,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31
+  },
+  {
+   "name": "FIFO_CTRL_REG",
+   "offset": 46,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 31,
+   "fields": [
+    {
+     "name": "FM",
+     "lsb": 6,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "TR",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "FTH",
+     "lsb": 0,
+     "width": 5,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "FIFO_SRC_REG",
+   "offset": 47,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 31,
+   "fields": [
+    {
+     "name": "WTM",
+     "lsb": 7,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "OVRN_FIFO",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "EMPTY",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "FSS",
+     "lsb": 0,
+     "width": 5,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "INT1_CFG",
+   "offset": 48,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "AOI",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "6D",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZHIE",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZLIE",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YHIE",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YLIE",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XHIE",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XLIE",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "INT1_SRC",
+   "offset": 49,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 32,
+   "fields": [
+    {
+     "name": "IA",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZH",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZL",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YH",
+     "lsb": 3,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YL",
+     "lsb": 2,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XH",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XL",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "INT1_THS",
+   "offset": 50,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "THS",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "INT1_DURATION",
+   "offset": 51,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "D",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "INT2_CFG",
+   "offset": 52,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "AOI",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "6D",
+     "lsb": 6,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZHIE",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZLIE",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YHIE",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YLIE",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XHIE",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XLIE",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "INT2_SRC",
+   "offset": 53,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 32,
+   "fields": [
+    {
+     "name": "IA",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZH",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "ZL",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YH",
+     "lsb": 3,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "YL",
+     "lsb": 2,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XH",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "XL",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "INT2_THS",
+   "offset": 54,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "THS",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "INT2_DURATION",
+   "offset": 55,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "D",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CLICK_CFG",
+   "offset": 56,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "ZD",
+     "lsb": 5,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "ZS",
+     "lsb": 4,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YD",
+     "lsb": 3,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "YS",
+     "lsb": 2,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XD",
+     "lsb": 1,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "XS",
+     "lsb": 0,
+     "width": 1,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "CLICK_SRC",
+   "offset": 57,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 32,
+   "fields": [
+    {
+     "name": "IA",
+     "lsb": 6,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "DCLICK",
+     "lsb": 5,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "SCLICK",
+     "lsb": 4,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "SIGN",
+     "lsb": 3,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "Z",
+     "lsb": 2,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "Y",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "X",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "CLICK_THS",
+   "offset": 58,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "LIR_CLICK",
+     "lsb": 7,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "THS",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TIME_LIMIT",
+   "offset": 59,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "TLI",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TIME_LATENCY",
+   "offset": 60,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "TLA",
+     "lsb": 0,
+     "width": 8,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "TIME_WINDOW",
+   "offset": 61,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "TW",
+     "lsb": 0,
+     "width": 8,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "ACT_THS",
+   "offset": 62,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "ACTH",
+     "lsb": 0,
+     "width": 7,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "ACT_DUR",
+   "offset": 63,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 32,
+   "fields": [
+    {
+     "name": "ACTD",
+     "lsb": 0,
+     "width": 8,
+     "access": "rw"
+    }
+   ]
+  }
+ ]
+}

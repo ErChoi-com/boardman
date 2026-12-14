@@ -282,8 +282,25 @@ board loads, and it is placed like any other part: at its `I2C_ADDR` field, else
 its strap pins, or behind its SPI controller's chip-select multiplexer. Its `attached` entry says
 `model: register_table` with the table's path and datasheet link. A Renode class always wins over a table.
 
-Tables are read from `kicad_mcp/data/register_tables/` (LM75 and LM75B; their `datasheet` is left
-empty because no manufacturer link could be confirmed), then the project's `register_tables/` folder
-next to the root schematic, then the tools' `register_tables` argument (a `.json` file or folder, or a
-list of them); a later table for the same part number replaces an earlier one. A generated model has
-registers only: no interrupt outputs.
+Tables are read from `kicad_mcp/data/register_tables/` (LM75, LM75B, TMP102, INA219, TCA9555, MCP9808,
+LIS3DH, each with its datasheet link on the manufacturer's own site and, per register, the datasheet
+`page` it was read from), then the project's `register_tables/` folder next to the root schematic, then
+the tools' `register_tables` argument (a `.json` file or folder, or a list of them); a later table for
+the same part number replaces an earlier one. A generated model has registers only: no interrupt or
+alert outputs, no conversion timing, no values computed from other registers (INA219 current and
+power), no saturation at the end of a range (a TMP102 set to 128 C reads -128 C, not 127.9375 C), and
+one auto-increment rule (TCA9555 register pairs, the LIS3DH's MS bit and the MCP9808's alert flags are
+not modelled); each table's `note` says which. `tests/test_datasheet_models.py` checks every shipped
+model in Renode against its datasheet (reset values, read-only registers, encodings, pointer), citing
+the page of each expected value.
+
+Writing a table from a datasheet PDF: `read_datasheet_tables(pdf, pages?, include_text?)` returns the
+PDF's register maps and bit layouts with their pages and captions, a draft table built from them, and
+the table format (needs `pdfplumber`); Claude writes the table from that, and `check(register_table=
+{table, reference?, pdf?})` validates it, checks that each register's cited page shows its name or
+address and that the link is on a manufacturer's site (`kicad_mcp/data/datasheet_hosts.json`), and
+compares it field by field with a reference table (say a hand-written one). The draft is a start, not
+an answer: on the seven datasheets it was built against it found every register of each map, but
+names, widths, resets and fields still need checking against the text (wordings it reads are data, in
+`kicad_mcp/data/register_vocab.json`), and on two datasheets it had not seen it found 10 of 10 and 0 of
+10 registers.
