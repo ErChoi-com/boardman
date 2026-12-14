@@ -649,13 +649,54 @@ def test_a_bus_part_with_no_model_is_said_until_a_table_is_given(work):
     assert any(u.startswith("U4: I2C address of I2C.DS1621Stub unknown") for u in res["not_modelled"]), res["not_modelled"]
 
 
+def test_table_parts_off_the_bus_on_the_wrong_bus_and_sharing_a_table(work):
+    """A part a table matches but that reaches no MCU bus, or reaches an I2C bus with a table that
+    speaks SPI only (the shipped LIS3DH table, on a LIS3DH wired for I2C), is listed in
+    not_modelled saying which; two parts of one table get one generated model, which both entries
+    name and board.resc includes once; an MMIO table in the folder is no board part and is skipped.
+    Catches: a table part dropped silently when it is off the bus, an SPI-only model attached to an
+    I2C controller (Renode would refuse the board), one table's .cs generated and included twice (a
+    second definition of the class), an MMIO block taken for a board part."""
+    from kicad_mcp import renode_parts as RP
+    sch = _bus_parts(_mcu(work))
+    A = SC.add_symbol
+    A(sch, "Sensor_Motion:LIS3DH", 320, 130, ref="U7", value="LIS3DH", footprint="Package_LGA:LGA-16_3x3mm_P0.5mm_LayoutBorder3x5y")
+    for pin, net in (("U7.4", "SCL"), ("U7.6", "SDA")):              # SPC / SDI: the LIS3DH's I2C wiring
+        SC.label_pin(sch, pin, net)
+    A(sch, "Sensor_Temperature:DS1621", 320, 170, ref="U8", value="DS1621", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    for pin, net in (("U8.1", "SDA"), ("U8.2", "SCL")):
+        SC.label_pin(sch, pin, net)
+    SC.set_symbol_field(sch, "U8", "I2C_ADDR", "0x4C")
+    A(sch, "Sensor_Temperature:DS1621", 320, 210, ref="U9", value="DS1621", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    mine = work / "my_tables"
+    _ds1621_table(mine)
+    _fixture_table(mine, "BLOCK", "mmio", [{"name": "R", "offset": 0, "width_bits": 32, "access": "rw"}])
+    assert "BLOCK" not in RP.load_register_tables(extra=str(mine)) and "DS1621" in RP.load_register_tables(extra=str(mine))
+    out = work / "out"
+    res = _F().export_renode(sch, str(out), firmware=_write(work, _edit(GOOD, **FIRMWARE_SPI), "json"),
+                             register_tables=str(mine))
+    got = _by_ref(res)
+    assert "U9: matches register table ds1621.json but is on no MCU I2C/SPI bus" in res["not_modelled"], res["not_modelled"]
+    assert "U7: on I2C1 (I2C); register table lis3dh.json speaks SPI only" in res["not_modelled"], res["not_modelled"]
+    assert "U7" not in got and "U9" not in got, got
+    u4, u8 = got["U4"], got["U8"]
+    assert (u4["addr"], u8["addr"]) == (DS1621_ADDR_ALL_HIGH, 0x4C) and u4["code"] == u8["code"], (u4, u8)
+    assert [Path(c).name for c in res["includes"]].count("DS1621Stub.cs") == 1, res["includes"]
+    resc = (out / "board.resc").read_text(encoding="utf-8")
+    assert resc.count("DS1621Stub.cs") == 1, resc
+
+
 def test_a_broken_register_table_is_refused_naming_its_file(work):
     """A user's table that does not load stops the export with the file's name rather than
-    leaving the part out unexplained; a register_tables path that does not exist is an error.
-    Catches: a typo in a table hidden as 'no model', a mistyped folder silently ignored."""
+    leaving the part out unexplained, a malformed one (a register that is not an object) too; a
+    register_tables path that does not exist is an error. Catches: a typo in a table hidden as 'no
+    model', a malformed table crashing the export with an AttributeError that names no file, a
+    mistyped folder silently ignored."""
     sch = _mcu(work)
     bad = _fixture_table(work / "bad", "DS1621", "i2c", [{"name": "R", "offset": 0, "width_bits": 12, "access": "r"}])
-    for arg, err, words in ((str(bad), ValueError, "ds1621.json"), (str(work / "nowhere"), FileNotFoundError, "nowhere")):
+    junk = _fixture_table(work / "junk", "DS1621", "i2c", ["R"])        # a register that is not an object
+    for arg, err, words in ((str(bad), ValueError, "ds1621.json"), (str(junk), ValueError, "ds1621.json: registers"),
+                            (str(work / "nowhere"), FileNotFoundError, "nowhere")):
         try:
             _F().export_renode(sch, str(work / "out"), register_tables=arg)
         except err as e:
