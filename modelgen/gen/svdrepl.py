@@ -766,21 +766,35 @@ def _base(h):
     return h["svd"][1]["base"] if h.get("svd") else h["addr"]
 
 
+def _same_side(a, b):
+    """Two blocks on one side of the TrustZone secure alias (both secure, or both non-secure)."""
+    return not (_base(a) ^ _base(b)) & SECURE_ALIAS_BIT
+
+
+def _twin(gen, m, among):
+    """The block of among based at block m's secure alias (sec_dmamux1 for dmamux1), or None."""
+    return next((o for o in among if o != m and _base(gen[o]) == _base(gen[m]) ^ SECURE_ALIAS_BIT), None)
+
+
 def _retarget(gen, n, prop, tgt, known, tz, why=""):
     """Point block n's reference prop at the chip's block of the class its constructor takes, or drop it with
     the properties coupled to it.  One such block is the one; of several, the one named like the examples'
     target (dma for dma, not bdma), else the one at the examples' target address (a family keeps its address
     map: dmamux1 of an H7, not dmamux2), else on a TrustZone chip the one on n's side of the secure alias
-    (dmamux for adc, sec_dmamux for sec_adc).  Still several, or none: dropped.  Returns the note."""
+    (dmamux for adc, sec_dmamux for sec_adc).  On a TrustZone chip a block also answers to the name and address
+    of its twin at the secure alias (sec_dmamux1 is named like dmamux), so the side decides between the two.
+    Still several, or none: dropped.  Returns the note."""
     g = gen[n]
     want = _wanted(g, prop, known)
     kind = "/".join(sorted(want)) or tgt
     fit = sorted(m for m, h in gen.items() if m != n and _cls(h["type"]) in want)
     at = {x["refaddrs"][prop] for x in known if x["type"] == g["type"] and prop in x.get("refaddrs", {})}
+    views = lambda m: [m] + [t for t in [_twin(gen, m, fit) if tz else None] if t]
     pick, rule = fit, f"the chip's one {kind}"
-    for label, keep in (("named like the examples' target", lambda m: _stem(m)[0] == _stem(tgt or "")[0]),
-                        ("at the examples' target address", lambda m: _base(gen[m]) in at),
-                        ("on its side of the secure alias", lambda m: not (_base(gen[m]) ^ _base(g)) & SECURE_ALIAS_BIT)):
+    for label, keep in (("named like the examples' target",
+                         lambda m: any(_stem(v)[0] == _stem(tgt or "")[0] for v in views(m))),
+                        ("at the examples' target address", lambda m: any(_base(gen[v]) in at for v in views(m))),
+                        ("on its side of the secure alias", lambda m: _same_side(gen[m], g))):
         if len(pick) <= 1 or label.endswith("alias") and not tz:
             break
         pick, rule = [m for m in pick if keep(m)] or pick, f"of {', '.join(fit)}, the one {label}"
@@ -801,7 +815,9 @@ def _resolve_refs(gen, known, catalogue, device, reserved, tz=False):
     target of the right class; else give the target that class when its registers match an example of
     it (an F4 RTC matched as STM32L_RTC that STM32F4_RCC needs as STM32F4_RTC); else point to the chip's
     block of that class (dmaPeripheral: dma1, not the example's dma; _retarget); else drop the property and
-    the ones coupled to it.  tz: the chip has TrustZone secure aliases.  Returns notes of what changed."""
+    the ones coupled to it.  tz: the chip has TrustZone secure aliases; a kept target on the other side of the
+    alias gives way to its twin on the referring block's side (sec_adc1: sec_dmamux1, not dmamux), when the
+    chip has one of the same class.  Returns notes of what changed."""
     notes, retyped = [], set()
     pending = [n for n in gen if gen[n].get("refprops")]
     while pending:
@@ -812,6 +828,11 @@ def _resolve_refs(gen, known, catalogue, device, reserved, tz=False):
             have = gen[tgt]["type"] if tgt in gen else reserved.get(tgt) if isinstance(reserved, dict) else None
             if tgt in gen or tgt in reserved or tgt in CORE_BLOCKS:
                 if not want or have is None or _cls(have) in want:
+                    twin = _twin(gen, tgt, [m for m, h in gen.items() if m != n and h["type"] == have]) \
+                        if tz and tgt in gen and not _same_side(gen[tgt], g) else None
+                    if twin:                     # a secure block uses the secure view (sec_adc: sec_dmamux)
+                        g["props"][prop] = twin
+                        notes.append(f"{n}.{prop}: {tgt} -> {twin} (its twin on {n}'s side of the secure alias)")
                     g.setdefault("refs", set()).add(prop)
                     continue
             if tgt in gen and tgt not in retyped:

@@ -492,6 +492,30 @@ def test_reference_among_several_candidates_by_name_address_then_secure_side():
     notes = M._resolve_refs(gen, [_adc_example(0x40020C00)], {}, "STM32L552", {}, tz=False)
     assert "dmaPeripheral" not in gen["sec_adc"]["props"] and "several STM32_DMAMUX here (dmamux, sec_dmamux)" in notes[1], notes
 
+def test_reference_on_a_trustzone_chip_takes_the_block_on_its_own_side():
+    """stm32l552: the examples' target dmamux is on the chip, so adc keeps it; sec_adc, on the secure side, takes
+    dmamux's twin at the secure alias (sec_dmamux), and the note says so. With the target missing and the
+    chip's DMAMUXes named dmamux1 / sec_dmamux1, sec_dmamux1 answers to its twin's name and the side decides.
+    No twin of the target's class on the secure side: the target stays. Catches: a secure ADC wired to the
+    non-secure DMAMUX (stm32l552.gen.repl's sec_adc1 had dmaPeripheral: dmamux), sec_dmamux1 passed over for
+    not being named like dmamux."""
+    def chip(mux="dmamux", twin=True):
+        g = {"adc": _adc(0x42028000), "sec_adc": _adc(0x52028000), mux: _gen(mux, MUX, 0x40020800)}
+        if twin:
+            g["sec_" + mux] = _gen("sec_" + mux, MUX, 0x50020800)
+        return g
+    gen = chip()
+    notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32L552", {}, tz=True)
+    assert (gen["adc"]["props"]["dmaPeripheral"], gen["sec_adc"]["props"]["dmaPeripheral"]) == ("dmamux", "sec_dmamux")
+    assert notes == ["sec_adc.dmaPeripheral: dmamux -> sec_dmamux (its twin on sec_adc's side of the secure alias)"], notes
+    assert gen["sec_adc"]["refs"] == {"dmaPeripheral"}
+    gen = chip("dmamux1")
+    M._resolve_refs(gen, [_adc_example()], {}, "STM32L552", {}, tz=True)
+    assert (gen["adc"]["props"]["dmaPeripheral"], gen["sec_adc"]["props"]["dmaPeripheral"]) == ("dmamux1", "sec_dmamux1")
+    gen = chip(twin=False)
+    assert M._resolve_refs(gen, [_adc_example()], {}, "STM32L552", {}, tz=True) == []
+    assert gen["sec_adc"]["props"]["dmaPeripheral"] == "dmamux"
+
 
 def test_reference_dropped_with_its_coupled_properties_and_a_note_saying_why():
     """No block of the wanted class: dmaPeripheral goes with dmaChannel (no example has a channel without a
