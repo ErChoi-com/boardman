@@ -138,8 +138,8 @@ def test_pair_counts_secure_aliases_shims_inside_a_block_and_leaves_out_bit_band
     R = C.renode_tree(work / "renode", {
         "demo_s": C.chip_repl(timers=TIMERS, usarts=USARTS).replace("cortex-m4", "cortex-m33"),
         "demo_p": p,
-        "demo_w": C.chip_repl(**regs, shims=False) + "".join(f"\nw{i}: Timers.T @ sysbus 0x{0x60000000 + 0x1000 * i:X}\n"
-                                                           for i in range(4)),
+        "demo_w": C.chip_repl(**regs, shims=False)
+        + "".join(f"\nw{i}: Timers.T @ sysbus 0x{0x60000000 + 0x1000 * i:X}\n" for i in range(4)),
         "demo_tiny": "a: Timers.T @ sysbus 0x40000000\nb: Timers.T @ sysbus 0x40000400\n"})
     tz = _svd(work, "DEMOS_CM33", cpu="CM33")
     tz.write_text(tz.read_text().replace("<baseAddress>0x4", "<baseAddress>0x5"))

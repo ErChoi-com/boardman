@@ -243,14 +243,15 @@ K = C.known
 def test_core_of_names_every_cortex_m_and_cannot_judge_an_unknown_one():
     """CMSIS cpu names and Renode's cpuType values name the same cores: CM85, CM35P, CM52, Alif's M55-HE /
     M55-HP (a configuration suffix), CM0PLUS / CM0+ / cortex-m0+, cortex-m4f (the FPU names no other core),
-    SecurCores SC000 / SC300 (their M0 / M3); a Cortex-M-class name the table lacks (ARMV81MML, STAR-MC1) or CMSIS 'other' cannot be
-    judged; RISC-V, Xtensa and Cortex-A names are not Cortex-M; reading a result again gives it back
+    SecurCores SC000 / SC300 (their M0 / M3); a Cortex-M-class name the table lacks (ARMV81MML, STAR-MC1) or
+    CMSIS 'other' cannot be judged; RISC-V, Xtensa and Cortex-A names are not Cortex-M; reading a result again gives it back
     (idempotent). Catches: CM85 / M55-HE taken for 'not a Cortex-M' (pair.py then refuses the right SVD),
     the F of cortex-m4f read as another core, an unknown Armv8-M name taken for another kind of core."""
     want = {"CM85": "cortex-m85", "CM35P": "cortex-m35p", "CM52": "cortex-m52", "M55-HE": "cortex-m55",
             "M55-HP": "cortex-m55", "CM0PLUS": "cortex-m0+", "CM0_PLUS": "cortex-m0+", "CM0+": "cortex-m0+",
             "cortex-m0+": "cortex-m0+", "cortex-m4f": "cortex-m4", '"cortex-m33"': "cortex-m33", "CM4": "cortex-m4",
-            "SC000": "cortex-m0", "SC300": "cortex-m3", "ARMV81MML": M.UNKNOWN_CORE, "STAR-MC1": M.UNKNOWN_CORE, "other": M.UNKNOWN_CORE,
+            "SC000": "cortex-m0", "SC300": "cortex-m3",
+            "ARMV81MML": M.UNKNOWN_CORE, "STAR-MC1": M.UNKNOWN_CORE, "other": M.UNKNOWN_CORE,
             "RV32IMAC": None, "Xtensa LX6": None, "CA7": None, "": None, None: None}
     got = {n: M.core_of(n) for n in want}
     assert got == want, {n: (got[n], want[n]) for n in want if got[n] != want[n]}

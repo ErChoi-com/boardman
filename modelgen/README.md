@@ -36,7 +36,9 @@ State: leave-one-out finds 320 of 362 shipped peripherals with the right class f
 generated chips load in Renode (Windows, Renode 1.17.1, with the vendor and Antmicro-hosted SVDs).
 On the user's pair set (Linux, Renode 1.17.0, `dl/svd` and cmsis-svd-data, no `svd_extra` or vendor
 packs; 2026-12-14) leave-one-out finds 644 of 735 with the right class for 571; 21 of 21 hybrid
-models load (766 SVD blocks left out, each counted per chip by `loadcheck.py`); and 196 of 373 reference
+models load (766 SVD blocks left out, 14 references adjusted, 2 shipped blocks replaced by the generated
+block that covers them and 6 generated blocks yielded to a variant's or board's block, each counted per
+chip by `loadcheck.py`); and 196 of 373 reference
 tests still pass on the 17 chips that have them (`compare.py`).
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 

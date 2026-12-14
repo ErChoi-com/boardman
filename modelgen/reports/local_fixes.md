@@ -193,8 +193,9 @@ the 362-peripheral / 20-chip figures measured on Windows with Renode 1.17.1.
   matches. "Class unbuildable": a class was found but the generator cannot supply its required
   constructor arguments (STM32_USB `usbSRAM`, STM32_DMAMUX channel counts, STM32_RNG/CRC `series`
   when no example of that class uses the chip's series, FDCAN message RAM, ...), or (nrf52840) the
-  block is an alternate view of an address another block takes. These blocks stay as Renode ships them
-  in the hybrid model; in a generated-only model they are missing.
+  block is an alternate view of an address another block takes. **Correction:** these blocks do not
+  stay as Renode ships them in the hybrid model. The hybrid drops the shipped block at every SVD base
+  (`compare.hybrid`), so a left-out block is missing from the hybrid, as from a generated-only model.
 - **adjusted** (generator changed or dropped something; all listed in `loadcheck.json`):
   - stm32f4: rtc retyped STM32L_RTC -> STM32F4_RTC because `rcc.rtcPeripheral` takes that class
     (the shipped file uses STM32F4_RTC).
@@ -221,7 +222,9 @@ the 362-peripheral / 20-chip figures measured on Windows with Renode 1.17.1.
 ## What fixed the load failures (no per-chip code)
 
 - Enum values: `_enum_for` takes the chip-spelled member only if an example of the class uses it
-  (STM32_CRC accepts F0/F4/WBA only, STM32_RNG F4/F7/H7/L0/L5); otherwise the block is unbuildable.
+  (STM32_CRC accepts F0/F4/WBA only, STM32_RNG F4/F7/H7/L0/L5). **Correction:** otherwise the block is
+  not called unbuildable: it keeps the example's value. Renode itself does the same: it ships l071's
+  and f777's crc with `STM32Series.F0`.
 - Typed references: each reference must point to a block of the class the examples point to. Keep,
   else retype the target via its best example, else retarget to the chip's one block of that class,
   else drop the reference with the properties that never appear without it (dmaChannel).
@@ -275,5 +278,9 @@ Local samples.json (`validate.py`, not committed): 1928 SVDs, 1837 devices, 1 de
 - Classes that register without an address (IMXRT700_DmaMux is not a bus peripheral): no longer
   picked for an RT1064, but `classes.json` does not record which classes are bus peripherals, so a
   chip of their own family could still get one at an SVD address. Needs `catalogue.py` to record the
-  interfaces (it needs dnfile, not installed here).
-- Runtime behaviour: `compare.py` needs Renode's test binaries, not available here.
+  interfaces (it needs dnfile, not installed here). **Correction:** done. `catalogue.py` records a
+  `bus` flag per class (56a5b57), and the generator takes no class flagged as having no plain bus
+  registration.
+- Runtime behaviour: `compare.py` needs Renode's test binaries, not available here. **Correction:**
+  done. `compare.py` runs on Linux (07cb260) and was run on the 17 chips with reference tests (top
+  section).
