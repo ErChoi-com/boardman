@@ -303,6 +303,8 @@ def learn(pairs) -> list[dict]:
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
                           "reftypes": {k: R[v]["type"] for k, v in e["props"].items() if v in R and R[v].get("type")},
+                          "refaddrs": {k: R[v]["addr"] for k, v in e["props"].items()
+                                       if v in R and R[v].get("addr") is not None},
                           "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
                                     for c, tn, idx in e.get("links", [])
                                     if tn in R and R[tn].get("addr") in by_addr],
@@ -729,18 +731,51 @@ def _coupled(g, prop, known):
             and all(prop in x["props"] for x in same if q in x["props"])]
 
 
-def _resolve_refs(gen, known, catalogue, device, reserved):
+def _base(h):
+    """The SVD base address of a generated block (its address may be narrowed to its register window)."""
+    return h["svd"][1]["base"] if h.get("svd") else h["addr"]
+
+
+def _retarget(gen, n, prop, tgt, known, tz, why=""):
+    """Point block n's reference prop at the chip's block of the class its constructor takes, or drop it with
+    the properties coupled to it.  One such block is the one; of several, the one named like the examples'
+    target (dma for dma, not bdma), else the one at the examples' target address (a family keeps its address
+    map: dmamux1 of an H7, not dmamux2), else on a TrustZone chip the one on n's side of the secure alias
+    (dmamux for adc, sec_dmamux for sec_adc).  Still several, or none: dropped.  Returns the note."""
+    g = gen[n]
+    want = _wanted(g, prop, known)
+    kind = "/".join(sorted(want)) or tgt
+    fit = sorted(m for m, h in gen.items() if m != n and _cls(h["type"]) in want)
+    at = {x["refaddrs"][prop] for x in known if x["type"] == g["type"] and prop in x.get("refaddrs", {})}
+    pick, rule = fit, f"the chip's one {kind}"
+    for label, keep in (("named like the examples' target", lambda m: _stem(m)[0] == _stem(tgt or "")[0]),
+                        ("at the examples' target address", lambda m: _base(gen[m]) in at),
+                        ("on its side of the secure alias", lambda m: not (_base(gen[m]) ^ _base(g)) & SECURE_ALIAS_BIT)):
+        if len(pick) <= 1 or label.endswith("alias") and not tz:
+            break
+        pick, rule = [m for m in pick if keep(m)] or pick, f"of {', '.join(fit)}, the one {label}"
+    if len(pick) == 1:
+        g["props"][prop] = pick[0]
+        g.setdefault("refs", set()).add(prop)
+        return f"{n}.{prop}: {tgt}{why} -> {pick[0]} ({rule})"
+    for q in [prop] + _coupled(g, prop, known):
+        g["props"].pop(q, None)
+    g.get("refs", set()).discard(prop)
+    if fit:
+        return f"{n}.{prop}: {tgt}{why}; several {kind} here ({', '.join(fit)}), none singled out: dropped"
+    return f"{n}.{prop}: {tgt}{why}; no {kind} here, dropped"
+
+
+def _resolve_refs(gen, known, catalogue, device, reserved, tz=False):
     """Every property naming another block must name one of the class its constructor takes: keep a
     target of the right class; else give the target that class when its registers match an example of
     it (an F4 RTC matched as STM32L_RTC that STM32F4_RCC needs as STM32F4_RTC); else point to the chip's
-    one block of that class (dmaPeripheral: dma1, not the example's dma); else drop the property and the
-    ones coupled to it.  Returns notes of what changed."""
+    block of that class (dmaPeripheral: dma1, not the example's dma; _retarget); else drop the property and
+    the ones coupled to it.  tz: the chip has TrustZone secure aliases.  Returns notes of what changed."""
     notes, retyped = [], set()
     pending = [n for n in gen if gen[n].get("refprops")]
     while pending:
         n = pending.pop(0)
-        if n not in gen:
-            continue
         g = gen[n]
         for prop in g.pop("refprops", ()):
             tgt, want = g["props"].get(prop), _wanted(g, prop, known)
@@ -763,43 +798,26 @@ def _resolve_refs(gen, known, catalogue, device, reserved):
                     notes.append(f"{tgt}: {old} -> {x['type']} ({n}.{prop} takes that class)")
                     g.setdefault("refs", set()).add(prop)
                     continue
-            fit = [m for m, h in gen.items() if m != n and _cls(h["type"]) in want]
-            if want and len(fit) == 1:
-                g["props"][prop] = fit[0]
-                g.setdefault("refs", set()).add(prop)
-                notes.append(f"{n}.{prop}: {tgt} -> {fit[0]} (the chip's one {'/'.join(sorted(want))})")
-                continue
-            for q in [prop] + _coupled(g, prop, known):
-                g["props"].pop(q, None)
-            notes.append(f"{n}.{prop}: no {'/'.join(sorted(want)) or tgt} here, dropped")
+            notes.append(_retarget(gen, n, prop, tgt, known, tz))
     return notes
 
 
-def _drop_dangling(gen, known, reserved, notes):
-    """A reference to a block that was left out afterwards points to the chip's one other block of the
-    class it takes, or goes, with the properties coupled to it."""
+def _drop_dangling(gen, known, reserved, notes, tz=False):
+    """A reference to a block that was left out afterwards points to the chip's other block of the class it
+    takes (_retarget), or goes, with the properties coupled to it."""
     changed = False
     for n, g in gen.items():
         for prop in sorted(g.get("refs", ())):
             tgt = g["props"].get(prop)
             if tgt not in gen and tgt not in reserved and tgt not in CORE_BLOCKS:
                 changed = True
-                want = _wanted(g, prop, known)
-                fit = [m for m, h in gen.items() if m != n and _cls(h["type"]) in want]
-                if len(fit) == 1:
-                    g["props"][prop] = fit[0]
-                    notes.append(f"{n}.{prop}: {tgt} left out -> {fit[0]} (the chip's one {'/'.join(sorted(want))})")
-                    continue
-                for q in [prop] + _coupled(g, prop, known):
-                    g["props"].pop(q, None)
-                notes.append(f"{n}.{prop}: {tgt} left out, dropped")
-                g["refs"].discard(prop)
+                notes.append(_retarget(gen, n, prop, tgt, known, tz, " left out"))
     return changed
 
 
 def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str]]:
-    """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "registers": (first, end)
-    address of its registers}}, and the SVD
+    """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "base": its SVD base address,
+    "registers": (first, end) address of its registers}}, and the SVD
     peripherals with no known block (left out: Renode treats their addresses as unimplemented).
     A block no example matches may still get the chip's own class from Renode's library (catalogue).
     reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
@@ -839,7 +857,8 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
                 gen[dep] = {"type": d["type"], "addr": a, "size": d["size"], "props": dict(d["props"]), "irqs": {},
                             "from": f"dependency of {g['type']}"}
                 spans.append((a, a + (d["size"] or 1)))
-    notes = _resolve_refs(gen, known, catalogue, device, reserved)
+    tz = core_of(S["cpu"]["name"]) in TRUSTZONE_CORES
+    notes = _resolve_refs(gen, known, catalogue, device, reserved, tz)
     for n, g in gen.items():                     # a required argument naming another block: link it when it exists
         for ctor in (catalogue.get(g["type"], {}).get("ctors", []) if isinstance(catalogue, dict) else []):
             for prm, req in ctor:
@@ -871,7 +890,7 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
         for name in alts:
             missing.append(f"{name} (alternate view of an address another block takes)")
             gen.pop(name)
-        dangling = _drop_dangling(gen, known, reserved, notes)
+        dangling = _drop_dangling(gen, known, reserved, notes, tz)
         if not (gone or alts or dangling):
             break
     for n, g in gen.items():                     # a link to a block left out goes with it
