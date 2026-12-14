@@ -86,27 +86,28 @@ def declared_by_dependents(chip: str, R: Path) -> dict:
     return found
 
 
-def fit_inside(model: dict, rest: dict, at) -> set:
-    """Shipped blocks left standing inside a generated block's SVD address block: one among the generated
-    block's registers (a Python shim for one register, pwrCsr1 inside PWR) is modelled by it and goes; for
-    one past them (FDCAN message RAM inside FDCAN1's 0xC00 block) the generated block is narrowed to its
-    register window, as _windows does for SVD blocks that overlap.  Returns the names that go; the model
-    records what was narrowed in its notes."""
+def fit_inside(model: dict, rest: dict, at, known) -> set:
+    """Shipped blocks left standing inside a generated block's SVD address block: one at a register the
+    generated block models (svdrepl.models: a ticker shim on CNT inside a TIM5 built as STM32_Timer) goes; any
+    other stays (FDCAN message RAM past FDCAN1's registers; a flipflop shim on CSR1 inside a PWR built from
+    another chip's CR1 shim), and the generated block is narrowed clear of those: to its register window,
+    aligned as _windows does, else to what lies before the first of them.  Returns the names that go; the
+    model's notes record each narrowing."""
     gone = set()
     for gname, g in model["peripherals"].items():
         lo, hi = g["addr"], g["addr"] + (g.get("size") or 1)
         inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < CORE_PRIVATE and a != lo}
-        regs = g.get("registers")
-        past = {n: a for n, a in inside.items() if regs and not regs[0] <= a < regs[1]}
-        gone |= set(inside) - set(past)
-        if past:
-            for align in (G.REGISTER_WINDOW_ALIGN, G.WORD):
-                a0, a1 = regs[0] - regs[0] % align, regs[1] + -regs[1] % align
-                if not any(a0 <= a < a1 for a in past.values()):
-                    break
+        stay = {n: a for n, a in inside.items() if not G.models(g, a, known)}
+        a0, a1 = lo, hi
+        if stay:
+            regs = g.get("registers")
+            windows = [(regs[0] - regs[0] % al, regs[1] + -regs[1] % al) for al in (G.REGISTER_WINDOW_ALIGN, G.WORD)
+                       if regs] + [(lo, min(stay.values()))]
+            a0, a1 = next(w for w in windows if not any(w[0] <= a < w[1] for a in stay.values()))
             g["addr"], g["size"] = a0, a1 - a0
-            model.setdefault("notes", []).append(f"{gname}: narrowed to its registers <0x{a0:X}, +0x{a1 - a0:X}> "
-                                                 f"clear of {', '.join(sorted(past))}")
+            model.setdefault("notes", []).append(f"{gname}: narrowed to <0x{a0:X}, +0x{a1 - a0:X}> "
+                                                 f"clear of {', '.join(sorted(stay))}")
+        gone |= {n for n, a in inside.items() if n not in stay and a0 <= a < a1}
     return gone
 
 
@@ -123,7 +124,7 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
     bases |= {g["addr"] for g in model["peripherals"].values()}     # a block placed at its register window
     at = lambda e: e.get("addrs") or ([e["addr"]] if e.get("addr") is not None else [])
     replaced = {n for n, e in ship.items() if any(a in bases and a < CORE_PRIVATE for a in at(e))}
-    replaced |= fit_inside(model, {n: e for n, e in ship.items() if n not in replaced}, at)
+    replaced |= fit_inside(model, {n: e for n, e in ship.items() if n not in replaced}, at, known)
     keep = (set(ship) - replaced) | set(dependents)
     # the platform's other files and the tests name blocks as the shipped file does: a generated block
     # standing where a shipped one stood takes its name

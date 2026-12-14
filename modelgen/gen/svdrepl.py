@@ -305,6 +305,9 @@ def learn(pairs) -> list[dict]:
                           "reftypes": {k: R[v]["type"] for k, v in e["props"].items() if v in R and R[v].get("type")},
                           "refaddrs": {k: R[v]["addr"] for k, v in e["props"].items()
                                        if v in R and R[v].get("addr") is not None},
+                          "shadowed": {a - e["addr"] for o, x in R.items() if o != rn
+                                       for a in (x.get("addrs") or [x.get("addr")])
+                                       if a is not None and e["addr"] < a < e["addr"] + (sp["size"] or 0)},
                           "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
                                     for c, tn, idx in e.get("links", [])
                                     if tn in R and R[tn].get("addr") in by_addr],
@@ -900,12 +903,24 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
         g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t in gen]
     _windows(gen, S["peripherals"])
     for g in gen.values():
+        if g.get("svd"):
+            g["base"] = _base(g)
         if g.get("window") and g.get("svd"):      # where the registers are: what the block really models
-            base = g["svd"][1]["base"]
-            g["registers"] = (base + g["window"][0], base + g["window"][1])
+            g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
     return {"cpu": S["cpu"], "peripherals": gen, "notes": notes}, missing
+
+
+def models(g, addr, known):
+    """Generated block g models the register at addr: an example of its class has a register at that offset
+    of its SVD block, and the example's own chip registers no other block there (the f746's PWR example is a
+    flipflop shim for CR1 with another shim on CSR1: a PWR built from it models CSR1 no more than it did)."""
+    if g.get("base") is None:
+        return False
+    o = addr - g["base"]
+    return any(o in {off for _, off in x["layout"]} and o not in x.get("shadowed", ())
+               for x in known if x["type"] == g["type"])
 
 
 COUNT_PARAM = "numberOf"      # constructor argument counting a register array: numberOfEvents <- EVENTS_COMPARE[6]
