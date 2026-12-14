@@ -6,7 +6,8 @@ ELF / firmware : size and sha1 equal the ones Antmicro put in the file name; ELF
 SVD            : parses; has a cpu; enough peripherals with base addresses, registers and interrupts;
                  no two distinct blocks at one base; interrupt numbers in range.  Graded by completeness;
                  the best file per device is kept (a stronger source first), the rest are marked as superseded.
-                 Each SVD records its SHA-256 and its source strength (SOURCES).
+                 Each SVD records its SHA-256 and its source strength; which files are graded and how
+                 far each source is trusted is data (sources.json): a new source needs no code.
 """
 import hashlib, json, re, struct, sys
 from pathlib import Path
@@ -25,33 +26,39 @@ MIN_PERIPHERALS = 3               # fewer than this is a stub, not a device desc
 MIN_REG_SHARE = 0.8               # share of peripherals that must describe registers
 MIN_IRQ_SHARE = 0.2               # share of peripherals that must declare an interrupt (MCUs have many)
 
-# Where an SVD came from says how far to trust it (reports/svd_audited.md): a vendor's own file, a copy of
-# vendor files collected by others, a mechanical conversion of vendor data, or a community-written file.
-# A weaker source may pair a chip no stronger one covers, but never outranks a stronger one.
-STRENGTH = {"vendor": 3, "vendor-mirror": 2, "converted": 1, "community": 0, "unknown": 0}
-SOURCES = [                       # (path prefix under the dl folder, strength); the first match wins
-    ("cmsis-svd-data/data/*-Community/", "community"),   # cmsis-svd-data marks community-written files so
-    ("cmsis-svd-data/", "vendor-mirror"),                # the rest are vendor files it collected
-    ("svd/", "vendor-mirror"),                           # Antmicro's copies, the files Renode's scripts apply
-    ("svd_extra/ti/", "converted"),                      # tixml2svd conversion of TI's CCS XML
-    ("svd_extra/renesas2/", "vendor-mirror"),            # Renesas-authored, fetched from an unofficial mirror
-    ("svd_extra/", "vendor"),                            # vendor packs (NXP mcux-soc-svd, Renesas FSP, ...)
-]
+SOURCES_FILE = Path(__file__).parent / "sources.json"     # where each SVD source sits under dl, and its strength
+_SRC = json.loads(SOURCES_FILE.read_text())
+STRENGTH = _SRC["strength"]
+SOURCES = [(s["path"], s["source"]) for s in _SRC["sources"]]
 
 
-def source_of(path: Path) -> str:
-    """Source strength of an SVD from where it sits under a dl folder (SOURCES); "unknown" elsewhere."""
+def _pattern(path: str) -> re.Pattern:
+    """A source's path pattern as a regex over paths under dl: * is one name, ** any depth."""
+    out = re.escape(path).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+    return re.compile(out + "$")
+
+
+def source_of(path: Path, sources=SOURCES) -> str:
+    """Source strength class of an SVD from where it sits under a dl folder (the first source whose pattern
+    matches); "unknown" elsewhere."""
     m = re.match(r".*(?:^|/)dl/(.*)$", str(path).replace("\\", "/"))
     rel = m.group(1) if m else ""
-    for prefix, strength in SOURCES:
-        head, star, tail = prefix.partition("*")
-        parts = rel.split("/")
-        depth = head.count("/")
-        if star and rel.startswith(head) and len(parts) > depth + 1 and parts[depth].endswith(tail.rstrip("/")):
-            return strength
-        if not star and rel.startswith(prefix):
-            return strength
-    return "unknown"
+    return next((src for pat, src in sources if _pattern(pat).match(rel)), "unknown")
+
+
+def svd_files(dl: Path, sources=SOURCES) -> list[Path]:
+    """Every SVD (.svd in the name) a source names under dl, source by source; a .gz beside its unpacked
+    copy is the same file."""
+    out, seen = [], set()
+    for pat, _ in sources:
+        head = dl / pat.split("*")[0].rpartition("/")[0]      # the folder the pattern starts in
+        for p in sorted(head.rglob("*")) if head.is_dir() else []:
+            rel = p.relative_to(dl).as_posix()
+            if (p.is_file() and ".svd" in p.name and p not in seen and _pattern(pat).match(rel)
+                    and not (p.suffix == ".gz" and p.with_suffix("").exists())):
+                seen.add(p)
+                out.append(p)
+    return out
 
 
 def grade_blob(path: Path) -> dict:
@@ -133,9 +140,7 @@ def _files(d: Path):
 
 def main(dl: Path, out: Path = Path(__file__).parent / "samples.json"):
     elfs = [grade_blob(p) for p in _files(dl / "elf")]
-    svds = [grade_svd(p) for p in _files(dl / "svd") if ".svd" in p.name
-            and not (p.suffix == ".gz" and p.with_suffix("").exists())]
-    svds += [grade_svd(p) for p in sorted((dl / "cmsis-svd-data" / "data").rglob("*.svd"))]
+    svds = [grade_svd(p) for p in svd_files(dl)]
     best = {}
     for s in svds:
         if s["defects"] or "device" not in s:
