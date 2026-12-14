@@ -322,13 +322,16 @@ def test_choose_writes_only_a_clean_better_candidate(work):
         if c["err"]:
             assert out["best"] is None and "not_written" in out
             return
-        # a failure the design already had (not worse) still ranks behind a clean one, but may be written
-        best = min((r for r in c["rows"]), key=lambda r: (len(r[2][1]), len(r[2][0]), r[1], r[0]))
+        # ranked: no worse than now, fewest failures, lowest score; but the first that may be written (no worse,
+        # cheaper than now) goes ahead of the rest, even one with a failure the design already has
+        ranked = sorted(c["rows"], key=lambda r: (len(r[2][1]), len(r[2][0]), r[1], r[0]))
+        allowed = [r for r in ranked if not r[2][1] and r[1] < c["cur"]]
+        best = (allowed or ranked)[0]
         assert out["best"]["name"] == best[0]
-        should = c["apply"] and not best[2][1] and best[1] < c["cur"]
+        should = c["apply"] and bool(allowed)
         assert ("worse than now" in out.get("not_written", "")) == (c["apply"] and bool(best[2][1]))
         assert out["written"] == should, (out, best)
-        assert out["better_than_current"] == (not best[2][1] and best[1] < c["cur"])
+        assert out["better_than_current"] == bool(allowed)
         if should:
             assert (Path(proj["project"]).parent / ".checkpoints" / out["checkpoint"]).is_dir()
         elif c["apply"]:
@@ -345,6 +348,23 @@ def test_choose_writes_only_a_clean_better_candidate(work):
     out = f(kept)
     holds(kept, out)
     assert out["written"] and out["best"]["hard_failures"] == ["drc_errors"]
+    # a clean candidate that scores worse than now ranks first but can't be written: the allowed one is
+    mixed = {"cur": 900.0, "rows": [("a", 1000.0, CLEAN), ("c", 800.0, FAILS)], "err": False, "apply": True}
+    out = f(mixed)
+    holds(mixed, out)
+    assert out["best"]["name"] == "c" and out["written"]
+    # opened in KiCad while the search ran: refused, nothing written
+    lock = target.parent / f"~{target.name}.lck"
+    lock.write_text("", encoding="utf-8")
+    try:
+        f(kept)
+    except RuntimeError as e:
+        assert "open in KiCad" in str(e)
+    else:
+        raise AssertionError("written over a file open in KiCad")
+    finally:
+        lock.unlink()
+    assert target.read_text(encoding="utf-8") == original
 
 
 def test_scored_rows():

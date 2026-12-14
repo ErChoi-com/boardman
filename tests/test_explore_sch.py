@@ -136,6 +136,8 @@ def test_netlist_changed_counts_split_and_joined_nets(work):
     joined = XS.connectivity(sch)[0]
     assert alone[0] in joined and XS.netlist_changed(sch, [joined]) == 0
     assert XS.netlist_changed(sch, [[p for p in joined if p != alone[0]]]) == 1   # joined to a free pin
+    assert XS.netlist_changed(sch, [joined, ["R9.1", "R9.2"]]) == 1   # an expected net whose pins aren't there
+    assert XS.netlist_changed(sch, []) == 1      # pins no net expects, wired to each other
 
 
 def test_explore_with_nets_lays_the_sheet_out(work):
@@ -151,20 +153,29 @@ def test_explore_with_nets_lays_the_sheet_out(work):
 
 
 def test_nets_drawn_on_the_sheet_but_not_named_are_kept(work):
-    """Mistake caught (auditor): auto-layout given only some of the nets, so the nets already drawn on the
-    sheet but not named in the call were dropped and the result scored clean and written."""
-    x = TD._cross_case(work)(__import__("random").Random(7))
-    TD._cross_it(x)
-    drawn = XS.connectivity(x["sch"])
-    assert len(drawn) == 2
-    mid = next(n for n in drawn if "R1.2" in n or "R1.1" in n)
-    other = next(n for n in drawn if n is not mid)
-    r = XS.explore_schematic(x["sch"], nets={"MID": mid}, candidates=3, out_dir=str(work / "kept"))
-    for c in r["candidates"]:
-        if "error" in c or c["hard_failures"]:
-            continue
-        got = XS.connectivity(c["sch"])
-        assert any(set(other) <= set(g) for g in got), (c["name"], got)
+    """Mistake caught (auditor): auto-layout given only some of the nets, so nets already drawn on the sheet
+    but not named in the call are dropped and the result written; or, when the call also asks for a net the
+    sheet lacks (so the sheet as it is already scores a netlist change), a candidate that makes the new net
+    but drops a drawn one counted as no worse and written."""
+    for i, extra in enumerate(({}, {"NEW": ["R1.1", "R2.2"]})):
+        x = TD._cross_case(work)(__import__("random").Random(7))
+        TD._cross_it(x)
+        drawn = XS.connectivity(x["sch"])
+        assert len(drawn) == 2
+        mid = next(n for n in drawn if "R1.2" in n or "R1.1" in n)
+        other = next(n for n in drawn if n is not mid)
+        r = XS.explore_schematic(x["sch"], nets={"MID": mid, **extra}, candidates=7, apply=True,
+                                 out_dir=str(work / f"kept{i}"))
+        ok = [c for c in r["candidates"] if "error" not in c]
+        assert ok, r["candidates"]
+        for c in ok:
+            got = XS.connectivity(c["sch"])
+            keeps = any(set(other) <= set(g) for g in got) and all(any(set(n) <= set(g) for g in got)
+                                                                  for n in [mid, *extra.values()])
+            assert ("netlist_changed" in c["worse_than_current"]) == (not keeps), (c["name"], got)
+        after = XS.connectivity(x["sch"])
+        assert any(set(other) <= set(g) for g in after), after          # never written without it
+        assert r["written"] == any(not c["worse_than_current"] and c["score"] < r["current"]["score"] for c in ok)
 
 
 def test_hostile_arguments_are_refused(work):

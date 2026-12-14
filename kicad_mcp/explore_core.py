@@ -278,7 +278,7 @@ def score(counts: dict, cons: dict, base: dict | None = None) -> dict:
         limit = cons["params"].get(f"{t}_max", 0)
         if hard and c > limit:
             fails.append(t)
-            if base is not None and c > max(limit, base.get(t) or 0):
+            if base is not None and c > (base.get(t) or 0):
                 worse.append(t)
         total += pen
     return {"total": round(total, 3), "rejected": bool(fails), "hard_failures": sorted(fails),
@@ -316,8 +316,10 @@ def copy_design(path: str, dst: Path) -> Path:
         pd = src.parent
     dst = Path(dst).resolve()
 
+    others = {q.parent.relative_to(pd) for q in pd.glob("*/**/*.kicad_pro")}   # sub-folders that are projects
+
     def own(r: Path) -> bool:   # not inside a folder that is a project of its own (an earlier copy)
-        return not any(list((pd / q).glob("*.kicad_pro")) for q in r.parents if q != Path("."))
+        return not any(q in others for q in r.parents)
     rel = [r for r in _tracked(pd) if own(r)]
     rel += [Path(n) for n in EXTRA_FILES if (pd / n).is_file()]
     for r in rel:
@@ -337,7 +339,6 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
         f = work / f"spec-{spec['name']}.json"
         f.write_text(json.dumps(spec), encoding="utf-8")
         o = f.with_name(f"result-{spec['name']}.json")
-        o.unlink(missing_ok=True)          # a reused out_dir: never read an earlier run's result
         env = dict(os.environ)
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         t0 = time.time()
@@ -349,7 +350,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
             ok = r.returncode == 0
         except subprocess.TimeoutExpired:
             tail, ok = f"timed out after {spec.get('timeout', 3600)} s", False
-        if ok and o.exists():
+        if ok and o.exists():           # a failed run never hands back an earlier run's result file
             return json.loads(o.read_text(encoding="utf-8"))
         return {"name": spec["name"], "error": f"worker failed: {tail}", "seconds": round(time.time() - t0, 1)}
 
@@ -369,11 +370,14 @@ def scored(r: dict, cons: dict, base: dict, **extra) -> dict:
 
 
 def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool, after=None) -> dict:
-    """Pick the best row; with apply, write its file (row[file_key]) over target after a checkpoint, only if
+    """Pick the best row (the best-ranked one that may be written, when there is one); with apply, write its file (row[file_key]) over target after a checkpoint, only if
     it makes no hard limit worse than the target has it now and its penalty is below `cur`'s (the target
     as it is, scored)."""
     good = sorted((r for r in rows if "error" not in r),
                   key=lambda r: rank_key({**r, "total": r["score"]}, r["name"]))
+    # the best-ranked one that may be written comes first: no hard limit worse than now and a lower penalty
+    # (one with a failure the design already has can rank behind a clean one that scores worse than now)
+    good.sort(key=lambda r: bool(r["worse_than_current"]) or r["score"] >= cur["total"])
     out = {"current": {"score": cur["total"], "hard_failures": cur["hard_failures"], "terms": cur["terms"]},
            "candidates": [{k: v for k, v in r.items() if k != "terms"} for r in rows],
            "best": good[0] if good else None, "written": False}

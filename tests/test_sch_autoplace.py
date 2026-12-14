@@ -923,3 +923,22 @@ def test_dense_chip_meets_the_drawing_conventions(work):
         return True
 
     P.postcondition(lambda c: _laid_out(work, c), _gen_dense, holds, seeds=range(3))
+
+
+def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
+    """The NodeX-F407 example builds end to end: every sheet, the 100-pin MCU sheet included, lays out
+    and has no part left with nothing wired. Mistake caught (seen on that MCU sheet): a port label's
+    dog-leg stub drawn straight across the end of another pin, so the later pin's own label had no
+    room and the whole layout gave up."""
+    import importlib.util
+    import shutil
+    from kicad_mcp import sch_drawing_check as D
+    src = Path(__file__).resolve().parents[1] / "examples" / "NodeX-F407" / "build.py"
+    shutil.copy2(src, work / "build.py")          # build() writes beside its own file
+    spec = importlib.util.spec_from_file_location("nodex_build_test", work / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    report = mod.build()
+    assert sorted(report) == sorted(mod.SHEETS) and all(r["placed"] for r in report.values()), report
+    issues = D.check_drawing(str(work / "NodeX-F407" / "NodeX-F407.kicad_sch"))["issues"]
+    assert not [i for i in issues if i["kind"] == "unwired_part"], issues

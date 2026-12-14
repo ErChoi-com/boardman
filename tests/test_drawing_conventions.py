@@ -8,6 +8,9 @@
                  not a cosmetic warning)
 - too_close      two part bodies closer than the clearance (default 1.27 mm), not only overlapping
 - power_sideways a power symbol not upright (GND points down, supplies up)
+- cap_far_from_pin a cap wired to its chip but parked further than the style's decap_max from the
+                 chip's power pin (a row of decaps off in a corner)
+- unwired_part   a part with nothing joined to any of its pins
 
 Mistakes these catch: a check that misses a floating decap because its netlist is right, a text
 collision reported only as a warning, two parts drawn touching, an upside-down GND passing.
@@ -83,6 +86,46 @@ def _far_cap(x):
 def test_floating_decap_fails(work):
     P.catches(_clean_of("floating_cap"), _case(work), break_it=_far_cap, named=lambda x: [x["bad"]],
               seeds=range(4))
+
+
+def test_decap_wired_but_parked_away_fails(work):
+    """A second decap wired to the chip's supply pin, but drawn off in a corner: wired, so not floating,
+    still too far from the pin it serves. The distance is the style's decap_max."""
+    def break_it(x):
+        sch, (_, vcc, _) = x["sch"], x["chip"]
+        r = SC.add_symbol(sch, "Device:C", 40.64, 40.64, value="100n")["ref"]
+        SC.connect_pins(sch, f"U1.{vcc}", f"{r}.1")
+        SC.connect_power(sch, f"{r}.2", "GND")
+        assert not _kinds(sch, "floating_cap")
+        x["bad"] = r
+    P.catches(_clean_of("cap_far_from_pin"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(3))
+
+    def f(c):
+        sch = _sheet(work, c)
+        far = D._sheet(Path(sch), decap_max=1.0)
+        return [i for i in far if i["kind"] == "cap_far_from_pin"], D._sheet(Path(sch), decap_max=0.0)
+    P.postcondition(f, _gen, lambda c, out: (out[0] and not any(i["kind"] == "cap_far_from_pin" for i in out[1]))
+                    or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
+
+
+def test_a_part_with_nothing_wired_fails(work):
+    """A resistor dropped on the sheet with no wire, label or power symbol on either pin fails; one with
+    both pins marked not connected, or with a label on one pin, does not."""
+    def break_it(x):
+        x["bad"] = SC.add_symbol(x["sch"], "Device:R", 50.8, 139.7, value="10k")["ref"]
+    P.catches(_clean_of("unwired_part"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(2))
+
+    def f(c):
+        sch = _sheet(work, c)
+        a = SC.add_symbol(sch, "Device:R", 50.8, 139.7, value="10k")["ref"]
+        b = SC.add_symbol(sch, "Device:R", 76.2, 139.7, value="10k")["ref"]
+        for q in ("1", "2"):
+            SC.add_no_connect(sch, f"{a}.{q}")
+        SC.label_pin(sch, f"{b}.1", "SPARE")
+        return _kinds(sch, "unwired_part")
+    P.postcondition(f, _gen, lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
 
 
 def test_crystal_load_cap_joined_by_label_fails(work):

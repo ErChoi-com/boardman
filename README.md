@@ -51,7 +51,8 @@ kicad_mcp/
                        decaps / crystal / connectors, return path, 45-degree bends, switching / analog groups,
                        heat sources, silkscreen, impedance and copper current; get_layout_constraints
   explore_sch.py       explore_schematic: tidy or auto-layout candidates of a sheet, scored on overlaps, crossings,
-                       labels and wire length; a candidate that changes the netlist is never kept
+                       flow direction, caps away from their chip's power pin, unwired parts, labels and wire length;
+                       a candidate that changes the netlist is never kept
   layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
                        dissipation and junction temperature, hot parts passed to the search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
@@ -71,7 +72,8 @@ kicad_mcp/
                        models at their strap address (renode_parts.py), UART terminals); run_firmware: run an ELF
                        on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
-                       sideways power symbols, off-grid pins; overlapping text as a warning
+                       sideways power symbols, off-grid pins, overlapping text, caps joined only by name or parked
+                       further than the style's decap_max from their chip's power pin, parts with nothing wired
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
@@ -274,8 +276,8 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
-- `explore_schematic`'s auto-layout gives up on very dense sheets (on the NodeX example's MCU sheet it finds no
-  room to re-attach a global label); the sheet is then left as it is.
+- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout still leaves a few decaps away from
+  their pins and some text crowded; the drawing check names each one.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

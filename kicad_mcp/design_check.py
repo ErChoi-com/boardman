@@ -136,7 +136,8 @@ def _netlist(schematic_path: str):
     root = Path(project_root(schematic_path))
     if not root.exists():
         raise FileNotFoundError(f"No schematic at {schematic_path}")
-    key = (str(root), tuple(sorted((f.name, f.stat().st_mtime_ns) for f in root.parent.glob("*.kicad_sch"))))
+    key = (str(root), tuple(sorted((str(f.relative_to(root.parent)), f.stat().st_mtime_ns)
+                                    for f in root.parent.rglob("*.kicad_sch"))))
     if key not in _NL_CACHE:
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()

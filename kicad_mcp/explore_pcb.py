@@ -40,7 +40,8 @@ POWER = re.compile(r"^(\+?\d+V\d*\w*|\+\d+\.\d+V\w*|VCC\w*|VDD\w*|VBUS|VBAT\w*|V
 # ----------------------------------------------------------------------------- terms (the fixed rules)
 T = E.term
 T(SIDE, "drc_errors", 100, True, "KiCad DRC errors with a track or via in them (clearance, short, width, annular "
-                                 "ring, hole, ...)", fixed=True)
+                                 "ring, hole, ...), at the severity the project gives each rule: a rule the project rates as a "
+                                 "warning or ignores isn't counted", fixed=True)
 T(SIDE, "fab_minimums", 100, True, "track widths, gaps between nets (track, via, pad), via drills, via pads and "
                                    "annular rings below the fab's minimums (params.fab)", fixed=True)
 T(SIDE, "keepout_copper", 20, True, "tracks and vias inside params.keepouts (rectangles [x0, y0, x1, y1] mm, "
@@ -91,7 +92,9 @@ for _k, _v in {"fab": "jlcpcb", "preferred_gap_mm": 0.3, "part_gap_mm": 0.25, "d
                "proxy_weights": {"airwire_crossings": 2.0, "ratsnest_mm": 0.05}}.items():
     E.param(SIDE, _k, _v, {"fab": lambda v: v in FABS, "high_speed": E.is_names, "hot": E.is_names,
                            "groups": E.is_groups, "keepouts": E.is_rects,
-                           "impedance": lambda v: E.is_amounts(v, True), "proxy_weights": E.is_amounts}.get(_k))
+                           "impedance": lambda v: E.is_amounts(v, True),
+                           "proxy_weights": lambda v: E.is_amounts(v) and set(v) <= set(E.REGISTRY[SIDE].terms)
+                           }.get(_k))
 
 # fab minimums, mm, for JLCPCB's standard 2-layer service: 5 mil (0.127) track and gap, 0.075 annular ring
 # ("3 mil"); vias held at 0.3 drill / 0.45 pad, above JLCPCB's 0.15 / 0.25 absolute minimums (smaller holes
@@ -394,16 +397,24 @@ def _groups(B: Board, P: dict) -> dict:
     return dict(g) if len(g) == 2 else {}
 
 
-@E.measurer(SIDE, "place", "zone_separation", "hot_spacing")
-def m_groups_heat(B: Board, P: dict) -> dict:
+def _members(B: Board, P: dict) -> dict:
+    """{ref: its group}; a part two groups' patterns match belongs to the first by name."""
     member = {}
     for name, pats in sorted(_groups(B, P).items()):
-        for f in B.fps:
-            if f.GetReference() not in member and E.matches(f.GetReference(), pats):
-                member[f.GetReference()] = name
-    refs = sorted(member)
-    sep = sum(max(0.0, P["group_gap_mm"] - _box_gap(B.courtyard(a), B.courtyard(b)))
-              for i, a in enumerate(refs) for b in refs[i + 1:] if member[a] != member[b])
+        for r in B.by_ref:
+            if r not in member and E.matches(r, pats):
+                member[r] = name
+    return member
+
+
+@E.measurer(SIDE, "place", "zone_separation", "hot_spacing")
+def m_groups_heat(B: Board, P: dict) -> dict:
+    member = _members(B, P)
+    gap = float(P["group_gap_mm"])
+    g = Grid(max(5.0, gap))
+    for r in sorted(member):                   # boxes grown by half the gap: a pair closer than it shares a cell
+        g.add(_grow(B.courtyard(r), gap / 2), r)
+    sep = sum(max(0.0, gap - _box_gap(B.courtyard(a), B.courtyard(b))) for a, b in g.pairs() if member[a] != member[b])
     hot = sorted(r for r in B.by_ref if E.matches(r, P.get("hot") or []))
     hs = 0.0
     for i, a in enumerate(hot):
@@ -757,10 +768,11 @@ def place_worker(spec: dict) -> dict:
             "counts": measure(spec["pcb"], spec["cons"], routed=False)}
 
 
-def fab_netclasses(pcb: str, fab: dict) -> int:
-    """Raise the net classes' track width, clearance and via sizes in the project file beside `pcb` (a
-    candidate's copy) to the fab's minimums, so the router never draws what fab_minimums rejects. Returns the
-    number of values raised."""
+def fab_rules(pcb: str, fab: dict) -> int:
+    """Raise the project file beside `pcb` (a candidate's copy) to the fab's minimums, so the router never
+    draws what fab_minimums rejects: each net class's track and diff-pair widths, clearance and diff-pair gap,
+    via drill and via diameter (drill plus both annular rings at least), and the board's own minimum track,
+    clearance, via and annular ring. Returns the number of values raised."""
     pro = Path(pcb).with_suffix(".kicad_pro")
     try:
         d = json.loads(pro.read_text(encoding="utf-8"))
@@ -768,11 +780,21 @@ def fab_netclasses(pcb: str, fab: dict) -> int:
     except (OSError, ValueError, KeyError, TypeError):
         return 0
     n = 0
+
+    def lift(c, k, lo):
+        nonlocal n
+        if isinstance(c, dict) and isinstance(c.get(k), (int, float)) and c[k] < lo - 1e-9:
+            c[k], n = round(lo, 4), n + 1
     for c in classes if isinstance(classes, list) else ():
-        for k, lo in (("track_width", fab["track"]), ("clearance", fab["gap"]), ("via_diameter", fab["via_pad"]),
-                      ("via_drill", fab["via_drill"])):
-            if isinstance(c, dict) and isinstance(c.get(k), (int, float)) and c[k] < lo - 1e-9:
-                c[k], n = lo, n + 1
+        for k, lo in (("track_width", fab["track"]), ("diff_pair_width", fab["track"]), ("clearance", fab["gap"]),
+                      ("diff_pair_gap", fab["gap"]), ("via_drill", fab["via_drill"])):
+            lift(c, k, lo)
+        if isinstance(c, dict) and isinstance(c.get("via_drill"), (int, float)):
+            lift(c, "via_diameter", max(fab["via_pad"], c["via_drill"] + 2 * fab["annular"]))
+    rules = ((d.get("board") or {}).get("design_settings") or {}).get("rules")
+    for k, lo in (("min_track_width", fab["track"]), ("min_clearance", fab["gap"]),
+                  ("min_via_diameter", fab["via_pad"]), ("min_via_annular_width", fab["annular"])):
+        lift(rules, k, lo)
     if n:
         pro.write_text(json.dumps(d, indent=2), encoding="utf-8")
     return n
@@ -783,7 +805,7 @@ def route_worker(spec: dict) -> dict:
     s = dict(spec["settings"])
     avoid = bool(s.pop("avoid_text", False))
     plan = {"global": {"time_budget_s": spec["budget_s"], **s}}
-    fab_netclasses(spec["pcb"], FABS[spec["cons"]["params"]["fab"]])
+    fab_rules(spec["pcb"], FABS[spec["cons"]["params"]["fab"]])
     regions = router_regions(spec["pcb"], spec["cons"]["params"], avoid)
     if regions:
         plan["regions"] = regions
@@ -820,8 +842,8 @@ def _placer_inputs(pcb: Path, P: dict) -> tuple[dict, dict]:
         refs = sorted(r for r in B.by_ref if E.matches(r, P["hot"]))
         if refs:
             pc["hot"], pc["hot_spacing_mm"] = refs, float(P["hot_gap_mm"])
-    groups = [g for g in (sorted(r for r in B.by_ref if E.matches(r, pats))
-                          for _, pats in sorted(_groups(B, P).items())) if g]
+    member = _members(B, P)
+    groups = [sorted(r for r in member if member[r] == n) for n in sorted(set(member.values()))]
     if any(len(g) > 1 for g in groups):        # each group kept together
         pc["together"] = [g for g in groups if len(g) > 1]
 
@@ -836,9 +858,7 @@ def _placer_inputs(pcb: Path, P: dict) -> tuple[dict, dict]:
         anchor = max(g, key=lambda r: (size(r), r))
         for h in groups[:i] + groups[i + 1:]:
             for r in h:
-                if r != anchor:
-                    apart[tuple(sorted((anchor, r)))] = round(float(P["group_gap_mm"]) + size(anchor) + size(r),
-                                                              3)
+                apart[tuple(sorted((anchor, r)))] = round(float(P["group_gap_mm"]) + size(anchor) + size(r), 3)
     if apart:
         pc["apart"] = [{"refs": list(k), "min_mm": d} for k, d in sorted(apart.items())]
     return pc, {"decap_max_mm": float(P["decap_max_mm"]), "crystal_max_mm": float(P["crystal_max_mm"])}
@@ -882,10 +902,6 @@ def explore_layouts(board_path: str, candidates: int = 8, place: bool = False, p
     work = Path(out_dir).resolve() if out_dir else Path(tempfile.mkdtemp(prefix="tw-explore-"))
     workers = workers or max(1, (os.cpu_count() or 2) // 2)
 
-    pw = cons["params"]["proxy_weights"]
-    if not isinstance(pw, dict) or any(k not in cons["weights"] or isinstance(v, bool)
-                                       or not isinstance(v, (int, float)) for k, v in pw.items()):
-        raise ValueError(f"params.proxy_weights must be {{term: number}} over this side's terms, got {pw!r}")
     p0 = str(E.copy_design(str(pcb), work / "p0-current"))
     if any(not z.GetIsRuleArea() for z in pcbnew.LoadBoard(p0).Zones()):
         from .routing import _fill

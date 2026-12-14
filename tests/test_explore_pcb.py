@@ -641,7 +641,7 @@ def test_strip_tracks_keeps_locked_copper_and_pours(work):
 
     def copper(b):
         _track(b, "SIG", F, [(104, 103), (108, 103)])
-        _via(b, "SIG", 108, 103)
+        _via(b, "SIG", 107.95, 103)                # the track's end is in the next 1 mm cell over
         _track(b, "AUX", F, [(104, 105), (108, 105)])
         _via(b, "GND", 115, 104)                    # a stitching via: no track ends on it
         for t in b.GetTracks():
@@ -684,40 +684,67 @@ def test_router_regions_follow_constraints(work):
     _edit(pcb, lambda b: [p.SetNet(get_or_create_net(b, "GND")) for p in b.FindFootprintByReference("H1").Pads()])
     h = [x for x in X.router_regions(pcb, P_, False) if x["name"] == "hole H1"]
     assert h and all(x["except"] == ["GND"] for x in h), h   # its own net may still reach a grounded hole
+    hk = P_["hole_keepout_mm"]
+    assert sorted(x["rect"] for x in h) == sorted(list(X._grow(X._bb(p), hk + k))
+                                                  for p in pcbnew.LoadBoard(pcb).FindFootprintByReference("H1").Pads())
+    pro = Path(pcb).with_suffix(".kicad_pro")      # a wider via class: the keep-outs grow with it
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    d["net_settings"]["classes"].append({"name": "Power", "via_diameter": 0.8, "track_width": 0.5})
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    assert X._reach(pcb) == 0.4
+    assert any(x["rect"] == [103.6, 101.6, 110.4, 106.4] for x in X.router_regions(pcb, P_, False))
+
+
+LOW = {"track_width": 0.1, "diff_pair_width": 0.1, "clearance": 0.1, "diff_pair_gap": 0.1, "via_diameter": 0.4,
+       "via_drill": 0.2}
+LOW_RULES = {"min_track_width": 0.1, "min_clearance": 0.1, "min_via_diameter": 0.3, "min_via_annular_width": 0.05}
+
+
+def _low_rules(pcb, **cls):
+    """The project file's net classes and board minimums set below JLCPCB's (edited last: pcbnew writes its
+    own copy of the project back on every board save in this process)."""
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    for c in d["net_settings"]["classes"]:
+        c.update(LOW, **cls)
+    d["board"]["design_settings"]["rules"].update(LOW_RULES)
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    return pro, d
 
 
 def test_fab_minimums_reach_the_router(work):
-    """Mistake caught: the project's own net classes (here 0.1 mm tracks and gaps, a 0.4 / 0.2 mm via)
-    handed to the router as they are, so every candidate it draws breaks the fab's minimums."""
+    """Mistake caught: the project's own net classes and board minimums (here 0.1 mm tracks and gaps, a
+    0.4 / 0.2 mm via) handed to the router as they are, a via left with a ring under the fab's 0.075 mm, or a
+    diff pair left thinner than a track may be; so every candidate the router draws breaks the fab's minimums."""
     pcb = _board(work)
-    pro = Path(pcb).with_suffix(".kicad_pro")
-    d = json.loads(pro.read_text(encoding="utf-8"))
-    for c in d["net_settings"]["classes"]:
-        c.update(track_width=0.1, clearance=0.1, via_diameter=0.4, via_drill=0.2)
-    pro.write_text(json.dumps(d), encoding="utf-8")
+    pro, d = _low_rules(pcb)
     fab = X.FABS["jlcpcb"]
-    assert X.fab_netclasses(pcb, fab) == 4 * len(d["net_settings"]["classes"])
-    got = json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][0]
-    assert (got["track_width"], got["clearance"], got["via_diameter"], got["via_drill"]) == \
-        (fab["track"], fab["gap"], fab["via_pad"], fab["via_drill"])
-    assert X.fab_netclasses(pcb, fab) == 0                       # already at the minimums: left as it is
-    assert X.fab_netclasses(str(work / "none.kicad_pcb"), fab) == 0
+    assert X.fab_rules(pcb, fab) == 6 * len(d["net_settings"]["classes"]) + 4
+    got = json.loads(pro.read_text(encoding="utf-8"))
+    c = got["net_settings"]["classes"][0]
+    assert [c[k] for k in LOW] == [fab["track"], fab["track"], fab["gap"], fab["gap"], fab["via_pad"], fab["via_drill"]]
+    assert [got["board"]["design_settings"]["rules"][k] for k in LOW_RULES] == \
+        [fab["track"], fab["gap"], fab["via_pad"], fab["annular"]]
+    assert X.fab_rules(pcb, fab) == 0                       # already at the minimums: left as it is
+    assert X.fab_rules(str(work / "none.kicad_pcb"), fab) == 0
+    _low_rules(pcb, via_drill=0.5, via_diameter=0.6)          # a drill above the minimum: the ring sets the pad
+    X.fab_rules(pcb, fab)
+    assert json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][0]["via_diameter"] == 0.65
 
 
 def test_a_candidate_is_routed_with_the_fab_rules_and_round_the_keepouts(work):
-    """Mistake caught: the router given the net classes below the fab's minimums, or not given the keep-outs
-    (both are set in the worker; a candidate routed without them breaks a hard limit every time)."""
+    """Mistake caught: the router given net classes and board minimums below the fab's, not given the
+    keep-outs, or teardrops not rebuilt on the new tracks (all set in the worker; a candidate routed without
+    them breaks a hard limit every time). Run in its own process, as explore_layouts runs it."""
     pcb = _board(work)
-    pro = Path(pcb).with_suffix(".kicad_pro")
-    d = json.loads(pro.read_text(encoding="utf-8"))
-    for c in d["net_settings"]["classes"]:
-        c.update(track_width=0.1, clearance=0.1)
-    pro.write_text(json.dumps(d), encoding="utf-8")
     _edit(pcb, lambda b: [p.SetTeardropsEnabled(True) for p in b.GetPads()])
     _teardrop(pcb, "SIG", (101.0, 119.0, 102.6, 121.0))       # the board has teardrops: the candidate gets its own
+    forget()
+    _low_rules(pcb)
     cons = E.load(pcb, "pcb", {"params": {"keepouts": [[115.0, 106.0, 116.2, 118.0]]}})   # between Y1 and U1
-    r = X.route_worker({"pcb": pcb, "cons": cons, "settings": {}, "budget_s": 30})
-    assert r["router"]["failed"] == 0, r
+    r = E.run_all([{"worker": "kicad_mcp.explore_pcb:route_worker", "name": "c", "pcb": pcb, "cons": cons,
+                    "settings": {}, "budget_s": 30}], 1, work / "runs")[0]
+    assert r.get("router", {}).get("failed") == 0, r
     assert (r["counts"]["fab_minimums"], r["counts"]["keepout_copper"], r["counts"]["unrouted"]) == (0, 0, 0), r
     assert sum(z.IsTeardropArea() for z in pcbnew.LoadBoard(pcb).Zones()) >= 2, "no teardrops on the new tracks"
 

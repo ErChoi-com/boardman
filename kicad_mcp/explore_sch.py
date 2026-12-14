@@ -33,7 +33,10 @@ T(SIDE, "too_close", 2, False, "pairs of parts closer than the style's min_clear
 T(SIDE, "power_upside_down", 2, False, "ground symbols pointing up or supply symbols pointing down")
 T(SIDE, "power_sideways", 2, False, "power symbols turned sideways")
 T(SIDE, "flow_backwards", 2, False, "signals flowing against the style's flow (inputs left, outputs right)")
-T(SIDE, "floating_cap", 5, False, "decoupling caps not tied to a rail and ground")
+T(SIDE, "floating_cap", 5, False, "decoupling caps joined to the chip they serve only by name, not by wire")
+T(SIDE, "cap_far_from_pin", 5, False, "caps with a ground side further than the style's decap_max from the "
+                                      "nearest chip power pin on their net")
+T(SIDE, "unwired_part", 20, True, "parts with nothing wired to any pin")
 T(SIDE, "wire_length", 0.01, False, "wire length, mm")
 T(SIDE, "bends", 0.2, False, "wire corners")
 T(SIDE, "labels", 0.3, False, "local net labels (each is a jump the reader has to follow)")
@@ -46,7 +49,8 @@ E.param(SIDE, "groups", {}, E.is_groups)
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
                "wires_cross": "wire_crossings", "too_close": "too_close", "power_upside_down": "power_upside_down",
-               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards", "floating_cap": "floating_cap"}
+               "power_sideways": "power_sideways", "flow_backwards": "flow_backwards", "floating_cap": "floating_cap",
+               "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part"}
 
 # auto_layout_schematic spacings (mm); every other spacing stays the project style's
 for _n, _s in (("style", {}), ("roomy", {"clearance": 7.62, "pin_lane": 7.62, "block_gap": 17.78}),
@@ -65,7 +69,7 @@ def m_drawing(path: str, P: dict) -> dict:
     from .style import load
     st = load(path)
     out = dict.fromkeys(CHECK_KINDS.values(), 0)
-    for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0):
+    for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0, st["decap_max"]):
         out[CHECK_KINDS[i["kind"]]] += 1
     return out
 
@@ -135,7 +139,7 @@ def merged(*groupings) -> list:
 def netlist_changed(path: str, expect: list) -> int:
     """How far the sheet's connections are from the expected nets (lists of 'REF.PIN'): each expected net it
     splits, plus, for each net on the sheet, each further expected net it joins and any pin it takes in that
-    no expected net has."""
+    no expected net has, and each net it makes of such pins alone."""
     want = {pin: k for k, g in enumerate(expect) for pin in g}
     parts = {k: set() for k in range(len(expect))}
     n, present = 0, set()
@@ -146,6 +150,8 @@ def netlist_changed(path: str, expect: list) -> int:
             parts[k].add(i)
         if ks:
             n += len(ks) - 1 + any(p not in want for p in g)
+        elif len(g) > 1:                # free pins wired to each other
+            n += 1
     for k, g in enumerate(expect):      # a pin gone from the sheet altogether is a piece of its own
         n += len(parts[k]) + sum(p not in present for p in g) > 1
     return n
@@ -215,6 +221,9 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     specs = [{"worker": "kicad_mcp.explore_sch:worker", "name": n, "kind": kind, "settings": s, "cons": cons,
               "layout": layout, "expect": expect, "sch": str(E.copy_design(str(sch), work / n))} for n, s in vs]
     runs = E.run_all(specs, workers or max(1, (os.cpu_count() or 2) // 2), work / "_runs")
-    rows = [E.scored(r, cons, base, sch=spec["sch"], settings=spec["settings"]) for spec, r in zip(specs, runs)]
+    # the netlist is held to what is expected outright, not to the sheet as it is: a sheet that lacks a net
+    # asked for would otherwise let a candidate trade one of its drawn nets for it
+    allowed = {**base, "netlist_changed": 0}
+    rows = [E.scored(r, cons, allowed, sch=spec["sch"], settings=spec["settings"]) for spec, r in zip(specs, runs)]
     return {"constraints": {"sources": cons["sources"], "hard": cons["hard"]}, "generator": kind,
             **E.choose(rows, cur, sch, "sch", apply), "work_dir": str(work), "seconds": round(time.time() - t0, 1)}
