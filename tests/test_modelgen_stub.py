@@ -76,9 +76,10 @@ def test_bad_tables_are_refused(work):
     """Each mistake is refused with a reason, not turned into a model that answers wrongly.
     Catches: an unknown access read as no access, two registers at one offset (the second
     unreachable; 0x1 and 1 are the same), a 12-bit register on a byte bus, a hook on a register the
-    table lacks or of an unknown kind, a datasheet that is not one http(s) URL (it is written into a
-    code comment: a newline would end the comment), straps that are not level -> number tables,
-    an I2C address past 7 bits, a file that is not a table at all."""
+    table lacks or of an unknown kind, a datasheet that is not one http(s) URL with a host (it is
+    written into a code comment: a newline would end the comment; a falsy non-string such as 0 is
+    not "no link"), a register page that is not a page number from 1, straps that are not
+    level -> number tables, an I2C address past 7 bits, a file that is not a table at all."""
     regs = lambda extra: [{"name": "VAL", "offset": 0, "width_bits": 8, "access": "r"}] + extra  # noqa: E731
     _refused(work, "bad access", registers=regs([{"name": "X", "offset": 1, "width_bits": 8, "access": "rx"}]))
     _refused(work, "bad access", registers=regs([{"name": "X", "offset": 1, "width_bits": 8, "access": "rw",
@@ -88,8 +89,11 @@ def test_bad_tables_are_refused(work):
     _refused(work, "bad hook", hooks=[{"kind": "value_source", "register": "NOPE", "property": "Temperature"}])
     _refused(work, "bad hook", hooks=[{"kind": "noise", "register": "VAL", "property": "Temperature"}])
     _refused(work, "bus must be", bus="uart")
-    for url in ("ftp://example.com/a.pdf", "https://example.com/a b.pdf", "https://example.com/a\nusing X;", "example.com"):
+    for url in ("ftp://example.com/a.pdf", "https://example.com/a b.pdf", "https://example.com/a\nusing X;", "example.com",
+                "https://", "https:///a.pdf", "https://[::1/a.pdf", "https://example.com/a\x00.pdf", 0, [], False):
         _refused(work, "datasheet", datasheet=url)
+    for page in (0, -3, "16", 1.0, True):
+        _refused(work, "page must be", registers=[{"name": "VAL", "offset": 0, "width_bits": 8, "access": "r", "page": page}])
     _refused(work, "bad strap", straps=[{"pin": "A0", "add": {"HIGH": 1}}])
     _refused(work, "bad strap", straps=[{"pin": "A0", "add": {"VCC": "1"}}])
     _refused(work, "bad strap", straps=[{"add": {"VCC": 1}}])
@@ -106,11 +110,14 @@ def test_bad_tables_are_refused(work):
 
 
 def test_a_good_table_loads_with_defaults(work):
-    """Catches: hex strings left as text, registers not sorted by offset, defaults missing."""
+    """Catches: hex strings left as text, registers not sorted by offset, defaults missing, a null
+    datasheet or a register's page refused."""
     t = stub.load(_table(work, registers=[{"name": "B", "offset": "0x10", "width_bits": 8, "access": "rw"},
                                           {"name": "A", "offset": 2, "width_bits": 16, "reset": "0xBEEF", "access": "r"}]))
     assert [(r["name"], r["offset"], r["reset"]) for r in t["registers"]] == [("A", 2, 0xBEEF), ("B", 0x10, 0)]
     assert t["byte_order"] == "big" and t["auto_increment"] is True and t["datasheet"] == ""
+    t = stub.load(_table(work, "p", datasheet=None, registers=[{"name": "A", "offset": 0, "width_bits": 8, "access": "r", "page": 7}]))
+    assert t["datasheet"] == "" and t["registers"][0]["page"] == 7
 
 
 # ---------------------------------------------------------------------------- generated code

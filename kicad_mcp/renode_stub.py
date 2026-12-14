@@ -2,9 +2,11 @@
 
 A register table is JSON written from a part's datasheet:
   part, bus (mmio|i2c|spi), mmio_size | i2c_address,
-  registers: [{name, offset, width_bits, reset, access (r|w|rw|w1c), fields?:[{name,lsb,width,access}]}]
-  optional: datasheet (http(s) URL of the part's datasheet: copied into the generated code's header and,
-            on a board export, into the part's `attached` entry),
+  registers: [{name, offset, width_bits, reset, access (r|w|rw|w1c), fields?:[{name,lsb,width,access}],
+              page?: the datasheet page (1-based, as the PDF counts) the register was read from}]
+  optional: datasheet (http(s) URL of the part's datasheet, on the manufacturer's own site: copied into
+            the generated code's header and, on a board export, into the part's `attached` entry),
+            note (free text: where a value came from if not the datasheet's tables),
             straps (i2c: [{pin, add: {GND|VCC|SDA|SCL: n}, aliases?: [pin names]}], what each address pin
             adds to i2c_address for the level it is tied to, as data/renode_classes.json writes them),
             byte_order (big|little), auto_increment (bool), spi_read_bit, spi_addr_mask, spi_cs,
@@ -20,6 +22,7 @@ import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 ACCESS = ("r", "w", "rw", "w1c")
 BUSES = ("mmio", "i2c", "spi")
@@ -77,6 +80,17 @@ def _check_straps(t):
             raise ValueError("bad strap %r: want {pin, add: {%s: n}, aliases?}" % (st, "|".join(STRAP_LEVELS)))
 
 
+def _is_url(url):
+    """One http(s) URL with a host and no spaces (it is written into a code comment)."""
+    if not isinstance(url, str) or not url.isprintable() or not DATASHEET_URL.fullmatch(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:              # a malformed host, e.g. https://[::1
+        return False
+
+
 def load(path):
     """The table at path, checked, with defaults filled and each register's masks."""
     with open(path, encoding="utf-8") as f:
@@ -89,10 +103,10 @@ def load(path):
         raise ValueError("part must be a name on one line")
     if t["bus"] not in BUSES:
         raise ValueError("bus must be one of %s" % (BUSES,))
-    url = t.get("datasheet") or ""
-    if url and not (isinstance(url, str) and DATASHEET_URL.fullmatch(url)):
+    url = t.get("datasheet")
+    if url not in (None, "") and not _is_url(url):
         raise ValueError("datasheet must be an http(s) URL, got %r" % (url,))
-    t["datasheet"] = url
+    t["datasheet"] = url or ""
     if "i2c_address" in t and not 0 <= num(t["i2c_address"]) <= MAX_I2C_ADDR:
         raise ValueError("i2c_address %r is not a 7-bit address" % (t["i2c_address"],))
     if t.get("straps") and t["bus"] != "i2c":
@@ -106,6 +120,9 @@ def load(path):
         seen.add(r["offset"])
         if r["width_bits"] % BITS_PER_BYTE:
             raise ValueError("%s: width must be whole bytes" % r["name"])
+        page = r.get("page")
+        if page is not None and not (type(page) is int and page >= 1):
+            raise ValueError("%s: page must be a page number from 1, got %r" % (r["name"], page))
         r["masks"] = masks(r)
     t["registers"].sort(key=lambda r: r["offset"])
     names = {r["name"] for r in t["registers"]}
