@@ -110,9 +110,10 @@ def test_decap_wired_but_parked_away_fails(work):
 
 
 def test_a_part_with_nothing_wired_fails(work):
-    """A resistor dropped on the sheet with no wire, label or power symbol on either pin fails; one with
-    both pins marked not connected, with a label on one pin, or with a label or a power symbol sat right
-    on a pin end (no wire at all), does not."""
+    """A resistor dropped on the sheet with no wire, label or power symbol on either pin fails, and so does
+    one whose only connections are a stub to nowhere or a local label used nowhere else; one with both
+    pins marked not connected, with a global label on one pin, or with a global label or a power symbol
+    sat right on a pin end (no wire at all), or two sharing a local label, does not."""
     def break_it(x):
         x["bad"] = SC.add_symbol(x["sch"], "Device:R", 50.8, 139.7, value="10k")["ref"]
     P.catches(_clean_of("unwired_part"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
@@ -124,12 +125,20 @@ def test_a_part_with_nothing_wired_fails(work):
         b = SC.add_symbol(sch, "Device:R", 76.2, 139.7, value="10k")["ref"]
         for q in ("1", "2"):
             SC.add_no_connect(sch, f"{a}.{q}")
-        SC.label_pin(sch, f"{b}.1", "SPARE")
-        for x, put in ((101.6, lambda q: SC.add_label(sch, "TAP", q["x_mm"], q["y_mm"])),
+        SC.label_pin(sch, f"{b}.1", "SPARE", kind="global")
+        for x, put in ((101.6, lambda q: SC.add_label(sch, "TAP", q["x_mm"], q["y_mm"], kind="global")),
                        (127.0, lambda q: SC.add_symbol(sch, "power:GND", q["x_mm"], q["y_mm"]))):
             r = SC.add_symbol(sch, "Device:R", x, 139.7, value="10k")["ref"]
             put(SC._pin_xy(SC.Sch(sch), f"{r}.2"))
-        return _kinds(sch, "unwired_part")
+        pair = [SC.add_symbol(sch, "Device:R", x, 165.1, value="10k")["ref"] for x in (50.8, 76.2)]
+        for r in pair:
+            SC.label_pin(sch, f"{r}.1", "SHARED")
+        bad = [SC.add_symbol(sch, "Device:R", x, 190.5, value="10k")["ref"] for x in (50.8, 76.2)]
+        SC.label_pin(sch, f"{bad[0]}.1", "LONELY")              # a local label used nowhere else
+        q = SC._pin_xy(SC.Sch(sch), f"{bad[1]}.1")
+        SC.add_wire(sch, [[q["x_mm"], q["y_mm"]], [q["x_mm"], q["y_mm"] - 5.08]])   # a stub to nowhere
+        got = {w["what"].split()[0] for w in _kinds(sch, "unwired_part")}
+        return sorted(got ^ set(bad))
     P.postcondition(f, _gen, lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
 
 
@@ -158,6 +167,22 @@ def test_crystal_load_cap_joined_by_label_fails(work):
         x["bad"] = "C9"
 
     P.catches(_clean_of("floating_cap"), gen, break_it=break_it, named=lambda x: [x["bad"]], seeds=range(3))
+
+
+def test_cap_grounded_by_a_label_is_still_checked(work):
+    """A cap whose ground side reaches GND through a net label (not a power symbol) is still a decap: left
+    on its own and joined to the rail by name, it fails. Mistake: only power symbols counted as ground."""
+    def break_it(x):
+        sch = x["sch"]
+        r = SC.add_symbol(sch, "Device:C", 40.64, 40.64, value="100n")["ref"]
+        SC.connect_power(sch, f"{r}.1", x["rail"])
+        SC.label_pin(sch, f"{r}.2", "AGND")       # its only ground: a label shared with a resistor
+        t = SC.add_symbol(sch, "Device:R", 66.04, 40.64, value="0")["ref"]
+        SC.label_pin(sch, f"{t}.1", "AGND")
+        SC.add_no_connect(sch, f"{t}.2")
+        x["bad"] = r
+    P.catches(_clean_of("floating_cap"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(2))
 
 
 def test_bulk_cap_with_no_chip_on_its_rail_is_not_floating(work):

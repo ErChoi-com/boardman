@@ -206,6 +206,22 @@ def test_groups_from_sheet_names_reach_the_placer(work):
     assert not {"together", "apart"} & set(X._placer_inputs(Path(pcb), cons["params"])[0])
 
 
+def test_overlap_counts_even_when_the_project_ignores_it(work):
+    """Mistake caught: courtyard_overlap read from KiCad's DRC, so a project that rates the rule as ignore
+    (or excludes the marker) lets parts on top of each other through a fixed hard limit."""
+    pcb = _board(work)
+    _edit(pcb, PLACE_FAULTS["courtyard_overlap"](__import__("random").Random(0)))
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    d.setdefault("board", {}).setdefault("design_settings", {}).setdefault("rule_severities", {})[
+        "courtyards_overlap"] = "ignore"
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    forget()
+    bd = X.Board(pcb)
+    assert not [v for v in bd.drc.get("violations", []) if v.get("type") == "courtyards_overlap"]
+    assert _counts(pcb, routed=False)["courtyard_overlap"] == 1
+
+
 def test_part_spacing_counts_close_pairs_not_touching_or_far(work):
     """Mistake caught: part_spacing counting overlapping parts again (they are courtyard_overlap's), or
     missing a pair just under params.part_gap_mm, or counting one above it."""

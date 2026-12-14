@@ -174,6 +174,9 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
             if not add and R.terms[t].fixed:
                 raise ValueError(f"{where}.{side}.soft: {t} is a fixed hard limit and can't be made soft")
             (hard.add if add else hard.discard)(t)
+    both = sorted(set(over.get("hard", [])) & set(over.get("soft", [])))
+    if both:
+        raise ValueError(f"{where}.{side}: {both} named as both hard and soft")
     out["hard"] = sorted(hard)
     p = over.get("params", {})
     if not isinstance(p, dict):

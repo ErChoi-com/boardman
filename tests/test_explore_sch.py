@@ -91,6 +91,15 @@ def test_groups_spread_follows_the_parameter(work):
     assert _counts(x["sch"])["group_spread"] == 0
 
 
+def test_decap_distance_follows_the_parameter(work):
+    """Mistake caught: params.decap_max_mm ignored (a project that wants caps hugging the pin can't ask)."""
+    c = TD._gen(__import__("random").Random(0))
+    sch = TD._sheet(work, c)
+    assert _counts(sch)["cap_far_from_pin"] == 0
+    tight = E.load(sch, "schematic", {"params": {"decap_max_mm": 1.0}})
+    assert _counts(sch, tight)["cap_far_from_pin"] == 1
+
+
 def test_explore_writes_only_a_cleaner_sheet(work):
     """Mistake caught: a candidate written that breaks a hard limit or is no better, the file changed without
     apply, no checkpoint before writing, or a cleaner candidate found but not written."""

@@ -188,7 +188,7 @@ def _gen_bad(rng):
         {"weight": {t: 1}},                         # misspelt key
         {"weights": {t + "x": 1}},                  # unknown term
         {"weights": {t: -1}}, {"weights": {t: "2"}}, {"weights": {t: True}}, {"weights": {t: float("nan")}},
-        {"weights": [t]}, {"hard": t}, {"hard": [t + "_"]}, {"soft": [1]},
+        {"weights": [t]}, {"hard": t}, {"hard": [t + "_"]}, {"soft": [1]}, {"hard": [t], "soft": [t]},
         {"params": {p + "_typo": 1}}, {"params": {t + "_max": -2}},
         {"params": {p: object()}}, {"params": []}, "vias", [], 3,
     ])}

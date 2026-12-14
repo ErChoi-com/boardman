@@ -74,7 +74,9 @@ kicad_mcp/
                        on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
                        sideways power symbols, off-grid pins, overlapping text, caps joined only by name or parked
-                       further than the style's decap_max from the pins they serve, parts with nothing wired
+                       further than decap_max from the pins they serve (38.1 mm: it catches a cap parked across
+                       the sheet, not one a row or two away; `params.decap_max_mm` tightens it), parts with
+                       nothing wired to another part, a power symbol or a global label
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
@@ -151,7 +153,8 @@ tests/
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
   test_explore_core.py, test_explore_pcb.py, test_explore_sch.py, test_layout_checks.py  every term counts
                        exactly its planted mistake and nothing else, fixed limits can't be switched off,
-                       constraints layer in order, only a better candidate that breaks no hard limit is written
+                       constraints layer in order, a term named both hard and soft is refused, and only a better
+                       candidate with no hard limit worse than the design has now is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
                        symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
@@ -278,9 +281,10 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
-- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires most decaps in a bank by the
-  supply pins but still leaves one or two, and the crystal's load cap, away from their pins, and some text
-  crowded; the drawing check names each one.
+- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires the decaps in a bank by the
+  supply pins, but the bank is crowded, some text overlaps, and a cap can still end up joined only by name. The
+  drawing check names those caps and the overlapping text; caps a row or two from their pin are within the
+  default decap_max and are not named.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

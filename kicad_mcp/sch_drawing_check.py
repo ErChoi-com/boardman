@@ -207,8 +207,11 @@ def _rail_caps(conn):
         if pw:
             comp_power.setdefault(full.find(("P", pk)), set()).add(pw)
 
-    def is_ground(pk):
-        return any(any(g in v.upper() for g in _GROUND) for v in comp_power.get(full.find(("P", pk)), ()))
+    grounded = {full.find(n) for n in full.p if n[0] == "N" and any(g in str(n[-1]).upper() for g in _GROUND)}
+
+    def is_ground(pk):   # a ground power symbol or a ground label on its net
+        r = full.find(("P", pk))
+        return r in grounded or any(any(g in v.upper() for g in _GROUND) for v in comp_power.get(r, ()))
     for ref, d in sorted(parts.items()):
         lib = d["lib"]
         if ref.startswith("#") or len(d["pins"]) != 2 or not (lib.startswith("Device:C") or
@@ -270,13 +273,17 @@ def _caps_far(conn, max_mm: float) -> list[tuple[str, str]]:
 
 
 def _unwired(conn, marks) -> list[str]:
-    """Parts with pins none of which is joined to anything (wire, pin, label, power symbol) or marked not
+    """Parts with pins none of which reaches another part's pin, a power symbol or a global / hierarchical
+    label (a stub to nowhere or a local label used nowhere else doesn't count), or is marked not
     connected: parts left floating on the sheet."""
     pins, parts, phys, full = conn
-    size: dict = {}
-    for a in list(full.p):
-        size[full.find(a)] = size.get(full.find(a), 0) + 1
-    joined = {pk for _, pk, pt, _, _, _ in pins if size.get(full.find(("P", pk)), 1) > 1 or pt in marks}
+    reach: dict = {}    # net -> the parts' pins and global / hierarchical labels on it
+    for r, pk, _, _, _, _ in pins:
+        reach.setdefault(full.find(("P", pk)), set()).add(r)
+    for n in list(full.p):
+        if n[0] == "N" and n[1] == "global":
+            reach.setdefault(full.find(n), set()).add(n)
+    joined = {pk for r, pk, pt, _, _, _ in pins if reach.get(full.find(("P", pk)), set()) - {r} or pt in marks}
     return [ref for ref, d in sorted(parts.items()) if not ref.startswith("#") and not d["pins"] & joined]
 
 

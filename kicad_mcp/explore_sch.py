@@ -45,6 +45,7 @@ T(SIDE, "netlist_changed", 100, True, "connections the layout broke or made agai
                                      "as drawn, plus the nets / power given to explore_schematic): nets split in two, "
                                      "plus nets joined that should not be", fixed=True)
 E.param(SIDE, "groups", {}, E.is_groups)
+E.param(SIDE, "decap_max_mm", 0.0)   # how far a cap may sit from the pin it serves; 0: the project style's decap_max
 
 CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_through_part",
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
@@ -64,12 +65,14 @@ for _n, _s in (("tidy", {"orient_passives": True}), ("tidy_keep_turns", {"orient
 
 @E.measurer(SIDE, "sheet", *CHECK_KINDS.values())
 def m_drawing(path: str, P: dict) -> dict:
-    """check_drawing's rules on this sheet, every crossing counted (max_crossings 0)."""
+    """check_drawing's rules on this sheet, every crossing counted (max_crossings 0); a cap may sit
+    params.decap_max_mm from the pin it serves, or the project style's decap_max when that is 0."""
     from .sch_drawing_check import _sheet
     from .style import load
     st = load(path)
     out = dict.fromkeys(CHECK_KINDS.values(), 0)
-    for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0, st["decap_max"]):
+    for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0,
+                    float(P["decap_max_mm"]) or st["decap_max"]):
         out[CHECK_KINDS[i["kind"]]] += 1
     return out
 

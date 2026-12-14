@@ -32,6 +32,7 @@ import pcbnew
 
 from . import explore_core as E
 from .app import check_not_open, cli, forget, mcp
+from .courtyard import courtyard_poly
 
 SIDE = "pcb"
 GROUND = re.compile(r"^(GND|AGND|DGND|PGND|GNDA|GNDD|GNDPWR|VSS|VSSA|0V|EARTH|CHASSIS)\w*$", re.I)
@@ -365,15 +366,23 @@ def m_connectors(B: Board, P: dict) -> dict:
 
 @E.measurer(SIDE, "place", "part_spacing", "courtyard_overlap", "off_board")
 def m_part_spacing(B: Board, P: dict) -> dict:
-    """Overlaps as KiCad's DRC finds them; the spacing on courtyard boxes; off the board: the middle of the
-    courtyard box outside the board outline (parts made to hang over an edge still count as on it)."""
+    """Overlaps and spacing on courtyard boxes, so neither can be waved off by a DRC exclusion; off the
+    board: the middle of the courtyard box outside the board outline (parts made to hang over an edge still
+    count as on it)."""
     g = Grid()
     for f in B.fps:
         if not is_hole(f):
             g.add(_grow(B.courtyard(f.GetReference()), P["part_gap_mm"]), f)
     close = sum(1 for a, b in g.pairs() if a.IsFlipped() == b.IsFlipped() and
                 0 < _box_gap(B.courtyard(a.GetReference()), B.courtyard(b.GetReference())) < P["part_gap_mm"] - 1e-6)
-    over = sum(1 for v in B.drc.get("violations", []) if v.get("type") == "courtyards_overlap")
+    over = 0
+    for a, b in g.pairs():
+        if a.IsFlipped() == b.IsFlipped():
+            lid = pcbnew.B_CrtYd if a.IsFlipped() else pcbnew.F_CrtYd
+            pa, pb = courtyard_poly(a, lid), courtyard_poly(b, lid)
+            if pa.OutlineCount() and pb.OutlineCount():
+                pa.BooleanIntersection(pb)
+                over += pa.OutlineCount() > 0 and pa.Area() / 1e12 > 1e-6
     outline = pcbnew.SHAPE_POLY_SET()
     off = 0
     if B.b.GetBoardPolygonOutlines(outline, False) and outline.OutlineCount():
