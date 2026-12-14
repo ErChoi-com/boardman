@@ -23,9 +23,10 @@ G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 from common import HOST_TAG, read_pairs, renode_server
 
 CORE_PRIVATE = 0xE0000000
-SUITE_SECONDS = 900                 # runner time allowed per suite file
+SUITE_SECONDS = 900                 # runner time allowed per suite file, beyond its tests' own limit
+TEST_SECONDS = 300                  # the runner stops a test after this long
 RUNNER_ARGS = ["--exclude", f"exclude_{HOST_TAG}", "--exclude", "exclude_portable", "--skip", f"skip_{HOST_TAG}",
-               "--test-timeout", "300", "-j", "2", "-P", "0"]
+               "--test-timeout", str(TEST_SECONDS), "-j", "2", "-P", "0"]
 
 
 def flatten(repl: Path, root: Path, seen=None) -> str:
@@ -203,7 +204,9 @@ def suites_loading(chip: str, tests: Path, R: Path):
     return [rb for rb in tests.rglob("*.robot") if references(rb, R) & reach]
 
 
-def run_suites(shadow: Path, suites, out: Path):
+def run_suites(shadow: Path, suites, out: Path, tests: int = 0):
+    """Robot results of the suites, run in the shadow. tests: how many tests they hold, so that a model whose
+    firmware hangs (each test running to the runner's own limit) still gets every test's verdict."""
     n = 0
     while (out / f"try{n}").exists():
         n += 1
@@ -215,7 +218,7 @@ def run_suites(shadow: Path, suites, out: Path):
            *RUNNER_ARGS, "--robot-framework-remote-server-full-directory", str(server_dir),
            f"--robot-framework-remote-server-name={server}", "-r", ".", *map(str, suites)]
     p = subprocess.run(cmd, cwd=out, capture_output=True, text=True, errors="replace",
-                       timeout=SUITE_SECONDS * len(suites))
+                       timeout=SUITE_SECONDS * len(suites) + TEST_SECONDS * tests)
     (out / "runner.log").write_text(p.stdout + p.stderr, encoding="utf-8")
     x = out / "robot_output.xml"
     return official(x) if x.exists() else {}
@@ -254,7 +257,9 @@ def main(R, shadow, off_xml, pairs_tsv, out, *chips):
         original = target.read_text(errors="replace")
         try:
             target.write_text(text, encoding="utf-8")
-            got = run_suites(shadow, sorted({s for s in suites if s.name in {k[0] for k in passed}}), out / repl.stem)
+            names = {k[0] for k in passed}
+            got = run_suites(shadow, sorted(s for s in suites if s.name in names), out / repl.stem,
+                             sum(k[0] in names for k in base))
         finally:
             target.write_text(original, encoding="utf-8")
         same = sorted(f"{s}::{t}" for (s, t) in passed if got.get((s, t)) == "PASS")

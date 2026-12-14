@@ -164,7 +164,10 @@ def test_compare_main_runs_reference_then_hybrid_suites(work):
                                                     .replace("${RENODEKEYWORDS}/", ""))
     off = work / "official.xml"
     out = work / "cmp"
-    M.main(R, shadow, off, pairs, out)
+    runs, run = [], M.run_suites
+    with C.patched(M, run_suites=lambda *a: runs.append(a) or run(*a)):
+        M.main(R, shadow, off, pairs, out)
+    assert [len(a) for a in runs] == [3, 4] and runs[1][3] == 2, runs     # the hybrid run counts its 2 tests
     rep = json.loads((out / "compare.json").read_text())
     assert off.is_file() and rep["demo_b"]["reference_tests"] == 2 and rep["demo_b"]["still_pass"] == 1, rep["demo_b"]
     assert rep["demo_b"]["lost"] == ["demo_b.robot::Needs Odd"] and rep["demo_a"]["note"].startswith("no officially")
@@ -176,3 +179,21 @@ def test_compare_main_runs_reference_then_hybrid_suites(work):
         raise AssertionError("compare went on with no reference results")
     except SystemExit as e:
         assert str(e.code).startswith("reference run produced no results"), e.code
+
+
+def test_run_suites_gives_every_test_its_own_limit(work):
+    """The runner is allowed its per-suite time plus the runner's own per-test limit for every test the suites hold.
+    Catches: a model whose firmware hangs (every test running to the limit, as on stm32l552's ramn suite) killing
+    the run, and with it the chip's results, before its tests have their verdicts."""
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return type("P", (), {"stdout": "", "stderr": ""})()
+
+    with C.patched(M.subprocess, run=fake_run), C.patched(M, renode_server=lambda shadow: (work, "Renode.dll")):
+        assert M.run_suites(work, [work / "a.robot", work / "b.robot"], work / "o", 23) == {}
+        assert seen["timeout"] == 2 * M.SUITE_SECONDS + 23 * M.TEST_SECONDS, seen
+        assert M.run_suites(work, [work / "a.robot"], work / "o") == {} and seen["timeout"] == M.SUITE_SECONDS
+    assert sorted(d.name for d in (work / "o").iterdir()) == ["try0", "try1"]
+    assert str(M.TEST_SECONDS) == M.RUNNER_ARGS[M.RUNNER_ARGS.index("--test-timeout") + 1]
