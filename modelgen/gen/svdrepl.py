@@ -231,9 +231,17 @@ def read_svd(path: Path) -> dict:
         return span(regs) if regs is not None else None
 
     def layout(p):
-        """(register, offset) pairs: same-named registers at other offsets are another IP (L0 vs L1 RCC)."""
-        return frozenset((re.sub(r"\d+", "#", _t(r, "name").upper()), _int(_t(r, "addressOffset")))
-                         for r in own(p).iter("register") if _t(r, "name") and _t(r, "addressOffset"))
+        """(register, offset) pairs: same-named registers at other offsets are another IP (L0 vs L1 RCC).
+        A block-name prefix some SVDs put on every register is dropped (I2C_CR1 is CR1)."""
+        norm = lambda x: re.sub(r"\d+", "#", (x or "").upper())
+        prefixes = tuple(norm(x) + "_" for x in (_t(p, "name"), field(p, "groupName")) if x)
+        out = set()
+        for r in own(p).iter("register"):
+            if _t(r, "name") and _t(r, "addressOffset"):
+                n = norm(_t(r, "name"))
+                n = next((n[len(x):] for x in prefixes if n.startswith(x)), n)
+                out.add((n, _int(_t(r, "addressOffset"))))
+        return frozenset(out)
 
     def arrays(p):
         """Register array name -> element count: TIMER EVENTS_COMPARE[%s] -> 6."""
@@ -415,9 +423,11 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
                  layout=frozenset()):
     """The chip's own Renode class for a block no example shows, and the word to name it by (or None):
     the class's block word for an instance of the same kind (UARTE1 -> uart for NRF52840_UART).
-    Vendor token: of the device's family (not IMXRT700 for an MIMXRT1064) unless the class's examples have
-    this block's registers at the same offsets (same names alone: L0 RCC is not L1 RCC); one the device name
-    spells out whole (NRF in NRF52840) beats one that only shares a run with it (NRF54L), then the longer.  Then a block word naming the SVD block (TIMER -> NRF52840_Timer;
+    Vendor token: of the device's family (not IMXRT700 for an MIMXRT1064), and for a catch-all class of
+    another series with examples (STM32L5_RCC for a G0: only the word RCC links them), only when an example
+    has this block's registers at the same offsets (same names alone: L0 RCC is not L1 RCC); one the
+    device name spells out whole (NRF in NRF52840) beats one that only shares a run with it (NRF54L),
+    then the longer.  Then a block word naming the SVD block (TIMER -> NRF52840_Timer;
     TC for TC0: short, but the very name), the right kind (namespace), a class whose examples look somewhat
     like this block, the closer block word.  A class that matches only by kind is taken only when it is the
     vendor's one such class, and a catch-all namespace (Miscellaneous: a TRNG, an RCC) names no kind.
@@ -432,9 +442,10 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         if p < MIN_VENDOR_PREFIX:
             continue
         like = any(_jaccard(regs, x["regs"]) >= MIN_CLASS_SIMILARITY for x in known if x["type"] == c)
-        same_ip = any(_jaccard(layout, x["layout"]) >= MIN_LAYOUT_SIMILARITY for x in known if x["type"] == c)
-        if not (_same_family(v, dev) or same_ip):
-            continue                             # another family's class, and nothing says it is this IP
+        seen = [x for x in known if x["type"] == c]
+        same_ip = any(_jaccard(layout, x["layout"]) >= MIN_LAYOUT_SIMILARITY for x in seen)
+        if not same_ip and (not _same_family(v, dev) or (seen and v not in dev and ns in CATCH_ALL)):
+            continue                             # another family's IP, or a catch-all class of another series
         b = _alnum(block)
         word = _block_word(b, stem, group)
         named = word >= MIN_VENDOR_PREFIX or (bool(b) and b in (_alnum(stem), _alnum(group)))
