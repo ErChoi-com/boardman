@@ -20,6 +20,7 @@ HOSTS = Path(__file__).parent / "data" / "datasheet_hosts.json"
 REGISTER_KEYS = ("name", "width", "reset", "access", "masks")       # scored per reference register
 FIELD_KEYS = ("field_range", "field_name", "field_access")          # scored per reference field
 READERS = {".json": RS.load}
+SUBSCRIPT_MAX = 5        # a line of one word this short is the subscript of a word on the line above
 
 
 def norm(s) -> str:
@@ -88,7 +89,8 @@ def compare(candidate: dict, reference: dict) -> dict:
 
 def check_pages(table: dict, texts: dict) -> list[dict]:
     """Registers whose cited page is not in texts ({page: text}) or does not show their name (or,
-    failing that, their address as 0x0F / 0Fh): [{register, page, why}]."""
+    failing that, their address as 0x0F / 0Fh): [{register, page, why}]. A name set with a subscript
+    (T over HYST on the next line, other words between) counts as shown."""
     out = []
     for r in table.get("registers", []):
         page = r.get("page")
@@ -101,9 +103,18 @@ def check_pages(table: dict, texts: dict) -> list[dict]:
         off = RS.num(r["offset"])
         forms = (f"0x{off:02x}", f"{off:02x}h")
         flat = text.lower().replace(" ", "")
-        if norm(r["name"]) not in norm(text) and not any(f in flat for f in forms):
+        name = norm(r["name"])
+        if name not in norm(text) and name not in _subscripted(text) and not any(f in flat for f in forms):
             out.append({"register": r["name"], "page": page, "why": "neither its name nor its address is on that page"})
     return out
+
+
+def _subscripted(text: str) -> set[str]:
+    """Each word of a line joined to the next line, where that line is one short word (its subscript),
+    as norm gives them: '0 1 0 T (Read/Write)' over 'HYST' gives THYST (and 0HYST, READWRITEHYST ...)."""
+    lines = text.splitlines()
+    return {norm(w + sub) for above, sub in zip(lines, lines[1:])
+            if len(sub.split()) == 1 and len(sub.strip()) <= SUBSCRIPT_MAX for w in above.split()}
 
 
 @lru_cache(maxsize=1)

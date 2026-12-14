@@ -89,6 +89,36 @@ def test_a_pdf_gives_its_tables_with_pages_captions_and_cells(work):
     assert only["tables"] == [] and set(only["text"]) == {2}
 
 
+def test_a_table_ruled_only_between_rows_has_its_words_dealt_to_columns(work):
+    """TI's newer register maps rule rows but not columns, so each row's text comes back in its first
+    cell. Catches: a row left as one cell (no register read from it: TMP117 gave 0 of 10), words dealt
+    to the wrong column, a two-line cell's lines run together, a section-title row split up, a table
+    with one column or a column no row draws touched. (A merged cell whose text runs across the
+    columns stays whole: the demo layout's access row, above.)"""
+    head = [["ADDRESS", "TYPE", "RESET", "ACRONYM"]]
+    rows = head + [["00h R 8000h(1) Temp_Result"] + [None] * 3, ["Read types"] + [None] * 3,
+                   ["0Fh R 0117h Device"] + [None] * 3]
+    xs, tops = [50, 110, 160, 230], [80 + 24 * k for k in range(4)]
+    words = [("00h", 0, 1), ("R", 1, 1), ("8000h(1)", 2, 1), ("Temp_Result", 3, 1),
+             ("0Fh", 0, 3), ("R", 1, 3), ("0117h", 2, 3), ("Device", 3, 3)]
+    page = G.table(50, 80, [60, 50, 70, 90], rows, row_h=24)
+    page = page.replace(" (00h R 8000h\\(1\\) Temp_Result) Tj", " () Tj").replace(" (0Fh R 0117h Device) Tj", " () Tj")
+    page += "".join(G.text(xs[c] + G.PAD_PT, tops[r] + G.PAD_PT, [w]) for w, c, r in words)
+    page += G.text(xs[3] + G.PAD_PT, tops[3] + G.PAD_PT + G.LINE_PT, ["ID"])
+    G.write(work / "rows.pdf", [page])
+    t = PT.read(work / "rows.pdf")["tables"][0]
+    assert t["rows"] == head + [["00h", "R", "8000h(1)", "Temp_Result"], ["Read types", None, None, None],
+                                ["0Fh", "R", "0117h", "Device\nID"]]
+    assert t["cells"][1] == t["cells"][0] and t["cells"][2][1:] == [None] * 3
+    regs = RD.draft([dict(t, caption="")])["registers"]
+    assert [(r["name"], r["offset"], r["reset"], r["access"]) for r in regs] == [
+        ("Temp_Result", 0, 0x8000, "r"), ("DeviceID", 0x0F, 0x117, "r")]
+    one, merged = [["a"]], [["a", None], ["b", None]]
+    PT._deal(None, one, [[(0, 0, 9, 9)]])
+    PT._deal(None, merged, [[(0, 0, 9, 9), None], [(0, 9, 9, 18), None]])
+    assert one == [["a"]] and merged == [["a", None], ["b", None]]
+
+
 def test_a_missing_pdf_or_pdfplumber_is_named(work):
     """Catches: a missing file reported as an empty datasheet, a bare ModuleNotFoundError that
     does not say what to install."""
@@ -260,6 +290,80 @@ def test_values_and_access_words():
     assert RD.access_of("Limit (C) (Read Only)", V) == "r"
 
 
+def test_values_with_footnotes_alternatives_and_hex_unknowns():
+    """Catches: a footnote mark read into a value (8000h(1) unread, so the reset lost), the second of
+    two alternative values read or the two run together, an unknown hex reset (xxxxh) taken as no
+    width, 'R/ W' (a line break inside the word) not read as read/write."""
+    assert RD.value_of("8000h(1)", V) == (0x8000, 16) and RD.value_of("xxxxh(1)", V) == (None, 16)
+    assert RD.value_of("0010001001100000\nor 0010001001", V) == (0x2260, 16) and RD.value_of("2260\nor 2261(3)", V) == (0x2260, 16)
+    assert RD.access_of("R/ W", V) == "rw" and RD.access_of("R /W", V) == "rw"
+
+
+def test_a_header_row_under_gaps_and_the_preferred_name_column():
+    """Catches: a second header row of long labels (REGISTER NAME, TYPE under empty cells) dropped,
+    so the map has no name or access column; a register's long-hand name taken over its acronym."""
+    labels, n = RD.header([["POINTER\nADDRESS", "", "", "POWER-ON RESET", None, ""],
+                           ["HEX", "REGISTER NAME", "FUNCTION", "BINARY", "HEX", "TYPE(1)"], ["00h"] * 6], V)
+    assert n == 2 and labels == ["pointer address hex", "register name", "function", "power-on reset binary",
+                                 "power-on reset hex", "type(1)"]
+    r = RD.roles(labels, V)
+    assert (r["offset"], r["name"], r["reset"], r["access"]) == (0, 1, 3, 5)
+    assert RD.header([["Address", "Name"], ["00h", "CTRL"]], V) == (["address", "name"], 1)
+    assert RD.roles(["address", "register name", "acronym"], V)["name"] == 2
+
+
+def test_ti_maps_layouts_with_label_columns_reset_rows_and_halves():
+    """INA226's map (two-row header) after a table of programming steps that also names registers
+    and addresses; its layouts with a label column (BIT NO., BIT NAME, POR VALUE), footnoted bit
+    numbers and a row of reset bits; TMP117's layout that numbers 15..8 and 7..0 in one table, with a
+    field running across the two; Microchip's caption naming three registers' addresses and, by
+    accident of subscripts, one register's name. Catches: the steps table taken as the register map
+    (a register's name and access from it), a label column read as a bit, a footnoted bit number not
+    read, the reset row read as names or dropped, the low half of one table ignored, a field split at
+    the halves, a caption's addresses lost to a name it happens to contain."""
+    steps = {"page": 16, "caption": "", "rows": [["STEP", "REGISTER NAME", "ADDRESS", "CONTENTS"], ["1", "Shunt", "01h", "x"]]}
+    ina = {"page": 22, "caption": "Table 7-1. Register Set", "rows": [
+        ["POINTER\nADDRESS", "", "", "POWER-ON RESET", None, ""], ["HEX", "REGISTER NAME", "FUNCTION", "BINARY", "HEX", "TYPE(1)"],
+        ["00h", "Configuration Register", "All-register reset", "01000001 00100111", "4127", "R/ W"],
+        ["01h", "Shunt Voltage Register", "Shunt voltage", "00000000 00000000", "0000", "R"],
+        ["FFh", "Die ID Register", "Die ID", "0010001001100000\nor 0010001001", "2260\nor 2261(3)", "R"]]}
+    names = ["RST", "—", "—", "—", "AVG2", "AVG1", "AVG0", "VBUSCT2", "VBUSCT1", "VBUSCT0", "VSHCT2", "VSHCT1", "VSHCT0",
+             "MODE3", "MODE2", "MODE1"]
+    por = "0100000100100111"
+    cells = [[0, 30]] + [[30 + 10 * k, 40 + 10 * k] for k in range(16)]
+    conf = {"page": 22, "caption": "Table 7-2. Configuration Register (00h) (Read/Write)", "bbox": [0, 0, 190, 30],
+            "rows": [["BIT NO.", "D15(1)"] + [f"D{b}" for b in range(14, -1, -1)], ["BIT\nNAME"] + names, ["POR\nVALUE"] + list(por)],
+            "cells": [cells] * 3}
+    tmp = {"page": 25, "caption": "", "rows": [["ADDRESS", "TYPE", "RESET", "ACRONYM", "REGISTER NAME"],
+                                               ["01h", "R/W", "0220h(1)", "Configuration", "Configuration register"],
+                                               ["05h", "R/W", "xxxxh(1)", "EEPROM1", "EEPROM1 register"]]}
+    halves = {"page": 27, "caption": "7.6.3 Configuration Register (address = 01h) [reset = 0220h] / Figure 7-14",
+              "rows": [[str(b) for b in range(15, 7, -1)],
+                       ["HIGH_Alert", "LOW_Alert", "Data_Ready", "EEPROM_Busy", "MOD1(2)", "MOD0(1)", "CONV2(1)", "CONV1(1)"],
+                       ["R-0"] * 4 + ["R/W-0"] * 4, [str(b) for b in range(7, -1, -1)],
+                       ["CONV0(1)", "AVG1(1)", "AVG0(1)", "T/nA(1)", "POL(1)", "DR/Alert(1)", "Soft_Reset", "—"],
+                       ["R/W-0", "R/W-0", "R/W-1", "R/W-0", "R/W-0", "R/W-0", "R-0", "R-0"]]}
+    d = RD.draft([steps, ina, conf])
+    got = {r["offset"]: r for r in d["registers"]}
+    assert [(r["name"], r["reset"], r["access"], r["width_bits"]) for r in got.values()] == [
+        ("Configuration", 0x4127, "rw", 16), ("Shunt Voltage", 0, "r", 16), ("Die ID", 0x2260, "r", 16)]
+    assert [(f["name"], f["lsb"], f["width"]) for f in got[0]["fields"]] == [
+        ("RST", 15, 1), ("AVG", 9, 3), ("VBUSCT", 6, 3), ("VSHCT", 3, 3), ("MODE", 0, 3)]
+    assert RD.layout_fields(conf)["reset_bits"] == int(por, 2)
+    d = RD.draft([tmp, halves])
+    c = d["registers"][0]
+    assert [(f["name"], f["lsb"], f["width"], f["access"]) for f in c["fields"]] == [
+        ("HIGHALERT", 15, 1, "r"), ("LOWALERT", 14, 1, "r"), ("DATAREADY", 13, 1, "r"), ("EEPROMBUSY", 12, 1, "r"),
+        ("MOD", 10, 2, "rw"), ("CONV", 7, 3, "rw"), ("AVG", 5, 2, "rw"), ("TNA", 4, 1, "rw"), ("POL", 3, 1, "rw"),
+        ("DRALERT", 2, 1, "rw"), ("SOFTRESET", 1, 1, "r")]
+    assert (c["reset"], c["width_bits"]) == (0x220, 16) and d["registers"][1]["width_bits"] == 16
+    assert d["tables"][1]["registers"] == ["Configuration"]
+    lim = {"page": 3, "caption": "", "rows": [["Address", "Register"], ["02h", "TUPPER"], ["03h", "TLOWER"]]}
+    lay = {"page": 4, "caption": "REGISTER 5-3: T /T UPPER/LOWER LIMIT / ( ADDRESS ‘0000 0010’b/‘0000 0011’b)",
+           "rows": [[f"D{b}" for b in range(7, -1, -1)], ["A"] * 8]}
+    assert [r.get("fields") for r in RD.draft([lim, lay])["registers"]] == [[{"name": "A", "lsb": 0, "width": 8, "access": "rw"}]] * 2
+
+
 def test_layouts_without_bit_numbers_and_split_over_two_tables():
     """ST's caption-only layouts (one row of 8 names, no bit numbers), Microchip's 16-bit register
     printed as two byte-wide layouts (the second captioned by the first), TI's 'Byte 1' / 'Byte 2'
@@ -327,7 +431,8 @@ def test_merged_cells_mixed_access_and_unknown_resets():
 def test_ambiguous_or_foreign_tables_give_nothing_rather_than_a_guess():
     """Catches: a layout whose names do not fill its bits given fields anyway, a bit row that counts
     up read as bits, a caption naming no register attached to one, a table with no rows classified,
-    a lone 'bit 3 bit 3' range taken for a layout, numbered names merged across a gap."""
+    a lone 'bit 3 bit 3' range taken for a layout, numbered names merged across a gap, a repeated bit
+    row with no names under it read as a second layout (or as failing the first)."""
     assert RD.header([]) == ([], 0) and RD.classify({"rows": []}) is None
     assert RD.layout_fields({"rows": [["D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0"], ["A", "B"]], "caption": ""})["fields"] == []
     assert RD.layout_fields({"rows": [["0", "1", "2", "3", "4", "5", "6", "7"], ["A"] * 8], "caption": ""}) is None
@@ -339,6 +444,9 @@ def test_ambiguous_or_foreign_tables_give_nothing_rather_than_a_guess():
     regs = {"page": 5, "caption": "", "rows": [["Address", "Name"], ["00h", "CTRL"]]}
     d = RD.draft([regs, lay])
     assert "fields" not in d["registers"][0] and d["tables"][1]["registers"] == []
+    d70 = [f"D{b}" for b in range(7, -1, -1)]
+    stray = {"page": 5, "caption": "CTRL register (00h)", "rows": [d70, ["A"] * 8, d70]}   # a second bit row, nothing under it
+    assert RD.draft([regs, stray])["registers"][0]["fields"] == [{"name": "A", "lsb": 0, "width": 8, "access": "rw"}]
 
 
 # ----------------------------------------------------------------------------- register_check
@@ -381,7 +489,9 @@ def test_compare_scores_every_reference_field_and_names_each_mismatch():
 
 def test_cited_pages_must_show_the_register(work):
     """Catches: a page past the end accepted, a register cited on a page that never mentions it,
-    a page that gives only the address (0x0F or 0Fh) refused, a register with no page checked."""
+    a page that gives only the address (0x0F or 0Fh) refused, a register with no page checked, a
+    name printed with a subscript on the next line (T over HYST, words between) refused, a next line
+    of more than one word taken for a subscript."""
     t = {"registers": [{"name": "WHO_AM_I", "offset": 15, "page": 3}, {"name": "CTRL", "offset": 0x20, "page": 3},
                        {"name": "OUT", "offset": 1, "page": 9}, {"name": "ODD", "offset": 2},
                        {"name": "MISS", "offset": 0x1F, "page": 4}]}
@@ -391,6 +501,9 @@ def test_cited_pages_must_show_the_register(work):
         {"register": "MISS", "page": 4, "why": "neither its name nor its address is on that page"}]
     texts[4] += "; 1f h"
     assert RC.check_pages(t, texts) == [{"register": "OUT", "page": 9, "why": "no such page"}]
+    sub = {"registers": [{"name": "T HYST", "offset": 2, "page": 5}, {"name": "T OS", "offset": 3, "page": 6}]}
+    texts = {5: "0 1 0 T (Read/Write)\nHYST\n0 1 1 T", 6: "0 1 0 T (Read/Write)\nOS LIMIT"}
+    assert RC.check_pages(sub, texts) == [{"register": "T OS", "page": 6, "why": "neither its name nor its address is on that page"}]
 
 
 def test_datasheet_links_are_placed_by_host(work):

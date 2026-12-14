@@ -1,7 +1,7 @@
 {
- "_doc": "How datasheets word register tables, read by kicad_mcp/register_draft.py. Lower-case phrases; a new vendor's wording is a new entry here, not new code. roles: header phrases per column role (the longest phrase over all roles is placed first). access: cell or parenthesis wording per access type. bit_access: the access prefix of a bit-layout access row (R/W-0). Regular expressions are matched case-insensitively.",
+ "_doc": "How datasheets word register tables, read by kicad_mcp/register_draft.py. Lower-case phrases; a new vendor's wording is a new entry here, not new code. roles: header phrases per column role, most wanted first (a column takes the role of the longest phrase it holds; of two columns with one role, the one whose phrase comes first wins). access: cell or parenthesis wording per access type. bit_access: the access prefix of a bit-layout access row (R/W-0). footnote: a footnote mark (8000h(1), D15(1)), dropped. alternative: what parts a value from another (2260 or 2261); the first is read. reset_row_label: a bit layout's row of reset bits (POR VALUE 0 1 0 0). Regular expressions are matched case-insensitively.",
  "roles": {
-  "name": ["register name", "register", "name", "mnemonic"],
+  "name": ["acronym", "register name", "register", "name", "mnemonic"],
   "offset": ["pointer address", "register address", "register pointer", "command byte", "pointer", "address", "offset", "addr"],
   "reset": ["power-up default", "power-on reset", "power-on res", "reset value", "por state", "default", "reset"],
   "access": ["type", "access", "protocol", "r/w"],
@@ -23,7 +23,10 @@
  "bit_access_token": "^(r/w|r/c|rc|w1c|r|w|u)-([01x])$",
  "reserved_bit": "^(|[\u2014\u2013\\- ]+|0|1|x|reserved|rfu)$",
  "data_bit": "^(msb|lsb|bit ?\\d+|sign|.*°c)$",
- "layout_label": "^(bit|default|reset|type|name)$",
+ "layout_label": "^(bit|bit no\\.?|bit #|bit name|default|reset|type|name|por value)$",
+ "reset_row_label": "^(por value|default|reset)$",
+ "footnote": "\\(\\d\\)",
+ "alternative": "\\s+or\\s+",
  "high_byte_caption": "byte ?1\\b",
  "offset_in_caption": "\\b([0-9a-f]{2})h\\b|‘([01]{4} ?[01]{4})’b"
 }

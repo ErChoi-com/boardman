@@ -319,7 +319,8 @@ the table format (needs `pdfplumber`); Claude writes the table from that, and `c
 {table, reference?, pdf?})` validates it, checks that each register's cited page shows its name or
 address and that the link is on a manufacturer's site (`kicad_mcp/data/datasheet_hosts.json`), and
 compares it field by field with a reference table (say a hand-written one). The draft is a start, not
-an answer: on the seven datasheets it was built against it found every register of each map, but
-names, widths, resets and fields still need checking against the text (wordings it reads are data, in
-`kicad_mcp/data/register_vocab.json`), and on two datasheets it had not seen it found 10 of 10 and 0 of
-10 registers.
+an answer: on the nine datasheets it was built against it finds every register of each map, but names,
+widths, resets and fields still need checking against the text (wordings it reads are data, in
+`kicad_mcp/data/register_vocab.json`). On two datasheets it had not seen (ST LPS22HB, TI ADS1115) it
+found 23 of 23 registers (25 of 41 fields) and 0 of 4: ADS1115 prints no register map, naming its
+registers only in section headings, which the draft does not read.

@@ -64,9 +64,12 @@ def norm(s) -> str:
 
 
 # ----------------------------------------------------------------------------- headers and roles
-def header(rows: list) -> tuple[list[str], int]:
+def header(rows: list, v: dict | None = None) -> tuple[list[str], int]:
     """Column labels (a merged header cell's label carried right, a sub-header row appended) and how
-    many rows they took."""
+    many rows they took. A second row is a sub-header when it holds only short labels under a header
+    with gaps (HEX, BINARY), or when appending it gives the columns more roles (POINTER ADDRESS over
+    HEX, then REGISTER NAME, TYPE under empty cells)."""
+    v = v or vocab()
     if not rows:
         return [], 0
     labels, last = [], ""
@@ -77,25 +80,30 @@ def header(rows: list) -> tuple[list[str], int]:
     if len(rows) > 1:
         sub = rows[1]
         short = all(len(c or "") <= MAX_SUBHEADER_CELL for c in sub)
-        if short and any(not c for c in sub) and any(c for c in sub):
-            labels = [f"{a} {_low(b)}".strip() for a, b in zip(labels, sub)]
-            n = 2
+        both = [f"{a} {_low(b)}".strip() for a, b in zip(labels, sub)]
+        if (short and any(not c for c in sub) and any(c for c in sub)) or _role_count(both, v) > _role_count(labels, v):
+            labels, n = both, 2
     return labels, n
+
+
+def _role_count(labels, v) -> int:
+    r = roles(labels, v)
+    return len(r) - 1 + bool(r["offset_bits"])
 
 
 def roles(labels: list[str], v: dict) -> dict:
     """{role: column}: each column is read by the longest header phrase it holds (Register address
-    is an address, not a register name), the leftmost such column taking the role. 'offset_bits':
+    is an address, not a register name); of the columns read as one role, the one whose phrase comes
+    first in that role's list takes it (ACRONYM before REGISTER NAME), then the leftmost. 'offset_bits':
     pointer-bit columns (P1 P0, B2 B1 B0)."""
-    phrases = sorted(((p, r) for r, ps in v["roles"].items() for p in ps), key=lambda pr: -len(pr[0]))
+    phrases = sorted(((p, r, k) for r, ps in v["roles"].items() for k, p in enumerate(ps)), key=lambda pr: -len(pr[0]))
     best = []
     for lab in labels:
-        hit = next(((len(p), r) for p, r in phrases if re.search(r"(?<![a-z])" + re.escape(p) + r"(?![a-z])", lab)), None)
+        hit = next(((k, r) for p, r, k in phrases if re.search(r"(?<![a-z])" + re.escape(p) + r"(?![a-z])", lab)), None)
         best.append(hit)
     out: dict = {}
-    for col in sorted(range(len(labels)), key=lambda c: (-(best[c] or (0,))[0], c)):
-        if best[col] and best[col][1] not in out:
-            out[best[col][1]] = col
+    for col in sorted((c for c in range(len(labels)) if best[c]), key=lambda c: (best[c][0], c)):
+        out.setdefault(best[col][1], col)
     bits = _rx(v, "offset_bit_column")
     out["offset_bits"] = [i for i, lab in enumerate(labels) if bits.match(lab.split()[-1] if lab else "")]
     return out
@@ -104,7 +112,7 @@ def roles(labels: list[str], v: dict) -> dict:
 def classify(table: dict, v: dict | None = None) -> str | None:
     """register_map, bit_layout or None (a table of anything else)."""
     v = v or vocab()
-    labels, _ = header(table["rows"])
+    labels, _ = header(table["rows"], v)
     r = roles(labels, v)
     if ("offset" in r or r["offset_bits"]) and any(k in r for k in ("name", "reset", "byte")) and len(table["rows"]) > 1:
         return REGISTER_MAP
@@ -114,7 +122,7 @@ def classify(table: dict, v: dict | None = None) -> str | None:
 # ----------------------------------------------------------------------------- values
 def access_of(text, v: dict) -> str | None:
     """The access type a cell's words name, or None."""
-    t = _low(text).strip("() ")
+    t = re.sub(r" ?/ ?", "/", _low(text)).strip("() ")
     for acc, words in v["access"].items():
         if t in words:
             return acc
@@ -126,9 +134,13 @@ def access_of(text, v: dict) -> str | None:
 
 
 def value_of(text, v: dict) -> tuple[int | None, int | None]:
-    """(value, width in bits) of a reset cell: binary 0011 1001, hex 399F / 0x00, all-x (unknown, its
-    width still counted), or (None, None)."""
-    t = re.sub(r"\s+", "", str(text or ""))
+    """(value, width in bits) of a reset cell: binary 0011 1001, hex 399F / 0x00 / 8000h, all-x
+    (unknown, its width still counted: xxxx xxxx, xxxxh), or (None, None). A footnote mark is dropped,
+    and of alternatives (2260 or 2261) the first is read."""
+    t = _rx(v, "alternative").split(_rx(v, "footnote").sub("", str(text or "")))[0]
+    t = re.sub(r"\s+", "", t)
+    if re.fullmatch(r"[0-9A-Fa-f]*[xX][0-9A-Fa-fxX]*h", t):
+        return None, 4 * (len(t) - 1)
     if not t or (_rx(v, "unknown_value").match(t) and not re.fullmatch(r"[xX]{8,}", t)):
         return None, None
     if re.fullmatch(r"[01xX]{8,}", t):
@@ -153,7 +165,7 @@ def _bytes(width: int | None) -> int | None:
 def map_registers(table: dict, v: dict | None = None) -> list[dict]:
     """The registers a register_map table lists: {name, offset, width_bits, reset, access, page}."""
     v = v or vocab()
-    labels, n = header(table["rows"])
+    labels, n = header(table["rows"], v)
     r = roles(labels, v)
     skip = _rx(v, "skip_row")
     out: dict = {}
@@ -188,20 +200,35 @@ def map_registers(table: dict, v: dict | None = None) -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- bit layouts
+def _bit_of(cell, v) -> int | None:
+    """The bit a cell numbers (D15, D15(1), bit 7, 3), or None."""
+    m = _rx(v, "bit_label").match(_low(_rx(v, "footnote").sub("", str(cell or ""))))
+    return int(m.group(1)) if m else None
+
+
+def _labelled(row, v) -> bool:
+    """The row starts with a label cell (BIT #, BIT NAME, POR VALUE)."""
+    return bool(row) and bool(_rx(v, "layout_label").match(_low(row[0])))
+
+
 def _bit_row(row, v):
-    """(high bit, bit count) if the row numbers bits, else None."""
-    texts = [_low(c) for c in row if c]
+    """(high bit, bit count) if the row numbers bits (after any label cell), else None."""
+    texts = [_low(c) for c in row[_labelled(row, v):] if c]
     m = _rx(v, "bit_range_row").search(" ".join(texts))
     if m and len(texts) <= 2:
         hi, lo = int(m.group(1)), int(m.group(2))
         return (hi, hi - lo + 1) if hi > lo else None
-    lab = _rx(v, "bit_label")
-    nums = [lab.match(t) for t in texts]
-    if len(nums) >= BITS_PER_BYTE and all(nums):
-        bits = [int(x.group(1)) for x in nums]
-        if all(a - b == 1 for a, b in zip(bits, bits[1:])):
-            return bits[0], len(bits)
+    bits = [_bit_of(t, v) for t in texts]
+    if len(bits) >= BITS_PER_BYTE and None not in bits and all(a - b == 1 for a, b in zip(bits, bits[1:])):
+        return bits[0], len(bits)
     return None
+
+
+def _reset_row(row, v):
+    """The reset bits of a labelled row of them (POR VALUE 0 1 0 0 ...), else None."""
+    bits = [c for c in row[1:] if c is not None]
+    ok = row and _rx(v, "reset_row_label").match(_low(row[0])) and bits and all(c in ("0", "1") for c in bits)
+    return [int(c) for c in bits] if ok else None
 
 
 def _access_row(row, v):
@@ -216,7 +243,8 @@ def _layout_rows(table: dict, v: dict):
     rows = table["rows"]
     bit = next(((i, b) for i, row in enumerate(rows) if (b := _bit_row(row, v))), None)
     acc = next(((i, a) for i, row in enumerate(rows) if (a := _access_row(row, v))), None)
-    used = {x[0] for x in (bit, acc) if x}
+    por = next(((i, r) for i, row in enumerate(rows) if (r := _reset_row(row, v))), None)
+    used = {x[0] for x in (bit, acc, por) if x}
     names = next((i for i in range(len(rows)) if i not in used and any(rows[i])), None)
     if names is None:
         return None
@@ -227,7 +255,8 @@ def _layout_rows(table: dict, v: dict):
     else:
         return None
     tokens = acc[1] if acc and len(acc[1]) == count else None
-    return {"names": names, "bits": bit and bit[0], "high": hi, "count": count, "tokens": tokens}
+    resets = por[1] if por and len(por[1]) == count else None
+    return {"names": names, "bits": bit and bit[0], "high": hi, "count": count, "tokens": tokens, "resets": resets}
 
 
 def _bit_columns(table, lay, v):
@@ -237,13 +266,12 @@ def _bit_columns(table, lay, v):
     hi, count = lay["high"], lay["count"]
     b = lay["bits"]
     if b is not None and b < len(cells):
-        own = [(int(_rx(v, "bit_label").match(_low(c)).group(1)), x[0], x[1])
-               for c, x in zip(rows[b], cells[b]) if c and x and _rx(v, "bit_label").match(_low(c))]
+        own = [(_bit_of(c, v), x[0], x[1]) for c, x in zip(rows[b], cells[b]) if x and _bit_of(c, v) is not None]
         if len(own) == count:
             return own
     row = rows[lay["names"]]
     xs = cells[lay["names"]] if lay["names"] < len(cells) else None
-    x0 = xs[1][0] if xs and len(xs) > 1 and xs[1] and _rx(v, "layout_label").match(_low(row[0])) else table["bbox"][0]
+    x0 = xs[1][0] if xs and len(xs) > 1 and xs[1] and _labelled(row, v) else table["bbox"][0]
     w = (table["bbox"][2] - x0) / count
     return [(hi - k, x0 + k * w, x0 + (k + 1) * w) for k in range(count)]
 
@@ -253,7 +281,7 @@ def _spans(table, lay, v):
     under it. Without cell positions, one cell per bit."""
     row, cells = table["rows"][lay["names"]], table.get("cells") or []
     xs = cells[lay["names"]] if lay["names"] < len(cells) and len(cells[lay["names"]]) == len(row) else None
-    first = 1 if row and _rx(v, "layout_label").match(_low(row[0])) else 0
+    first = int(_labelled(row, v))
     one_per_bit = lay["bits"] is None and sum(c is not None for c in row[first:]) == lay["count"]
     if one_per_bit or xs is None or any(x is None for x, c in zip(xs, row) if c is not None) or "bbox" not in table:
         filled = [i for i in range(first, len(row)) if row[i] is not None or xs is None]
@@ -316,54 +344,63 @@ def layout_fields(table: dict, v: dict | None = None) -> dict | None:
                 f["access"] = kinds.pop()
         if all(t[-1] in "01" for t in tokens):
             out["reset_bits"] = sum(int(t[-1]) << (hi - k) for k, t in enumerate(tokens))
+    elif lay["resets"]:
+        out["reset_bits"] = sum(b << (hi - k) for k, b in enumerate(lay["resets"]))
     elif len(cell_resets) == count:
         out["reset_bits"] = sum(b << k for k, b in cell_resets.items())
     return out
 
 
 def _owners(caption: str, regs: list[dict], v: dict) -> list[dict]:
-    """Registers a layout's caption names: by the longest name in it, else by the addresses in it."""
+    """Registers a layout's caption names: by the addresses in it (exact, and a caption may give
+    several: TUPPER/TLOWER/TCRIT at 02h/03h/04h), else by the longest name in it."""
+    offs = set()
+    for m in _rx(v, "offset_in_caption").finditer(caption or ""):
+        offs.add(int(m.group(1), 16) if m.group(1) else int(m.group(2).replace(" ", ""), 2))
+    if at := [r for r in regs if r["offset"] in offs]:
+        return at
     for line in reversed((caption or "").split(CAPTION_SEP)):
         cap = norm(line)
         named = [r for r in regs if len(norm(r["name"])) >= MIN_NAME and norm(r["name"]) in cap]
         if named:
             best = max(len(norm(r["name"])) for r in named)
             return [r for r in named if len(norm(r["name"])) == best]
-    offs = set()
-    for m in _rx(v, "offset_in_caption").finditer(caption or ""):
-        offs.add(int(m.group(1), 16) if m.group(1) else int(m.group(2).replace(" ", ""), 2))
-    return [r for r in regs if r["offset"] in offs]
+    return []
 
 
 # ----------------------------------------------------------------------------- the draft
 def draft(tables: list[dict], v: dict | None = None) -> dict:
     """{registers: [...], tables: [{index, page, kind, registers}]} from all of a datasheet's tables:
-    the registers of its register maps (first mention of an offset wins), each with the fields, width
-    and reset of the bit layout its caption names (the first layout per register)."""
+    the registers of its register maps (of two maps giving an offset, the one whose columns have more
+    roles wins, then the first: a register map over a table of programming steps), each with the
+    fields, width and reset of the bit layout its caption names (the first layout per register)."""
     v = v or vocab()
     kinds = [classify(t, v) for t in tables]
     regs: dict = {}
-    for t, k in zip(tables, kinds):
-        if k == REGISTER_MAP:
-            for r in map_registers(t, v):
-                regs.setdefault(r["offset"], r)
+    maps = [t for t, k in zip(tables, kinds) if k == REGISTER_MAP]
+    for t in sorted(maps, key=lambda t: -_role_count(header(t["rows"], v)[0], v)):
+        for r in map_registers(t, v):
+            regs.setdefault(r["offset"], r)
     ordered = sorted(regs.values(), key=lambda r: r["offset"])
     report, laid, last = [], set(), None
     for i, (t, k) in enumerate(zip(tables, kinds)):
         if k is None:
             continue
         owners = []
-        if k == BIT_LAYOUT and (lay := layout_fields(t, v)):
+        for part in (_halves(t, v) if k == BIT_LAYOUT else ()):
+            if not (lay := layout_fields(part, v)):
+                continue
             cap = t.get("caption", "")
             shift = _shift(lay, cap, v)
-            owners = _owners(cap, ordered, v)
-            if not owners and last and last[0] == t["page"] and lay["high"] == last[1]["high"] - last[1]["count"]:
-                owners = last[2]             # the low half of a register split over two layouts
-            owners = [r for r in owners if (r["offset"], shift, lay["high"]) not in laid]
-            for r in owners:
+            mine = _owners(cap, ordered, v)
+            if not mine and last and last[0] == t["page"] and lay["high"] == last[1]["high"] - last[1]["count"]:
+                mine = last[2]             # the low half of a register split over two layouts
+            mine = [r for r in mine if (r["offset"], shift, lay["high"]) not in laid]
+            for r in mine:
                 _apply(r, lay, shift)
                 laid.add((r["offset"], shift, lay["high"]))
-            last = (t["page"], lay, owners) if owners else None
+            last = (t["page"], lay, mine) if mine else None
+            owners += [r for r in mine if r not in owners]
         report.append({"index": i, "page": t["page"], "kind": k, "registers": [r["name"] for r in owners]})
     for r in ordered:
         r["width_bits"] = r["width_bits"] or DEFAULT_WIDTH
@@ -375,12 +412,25 @@ def draft(tables: list[dict], v: dict | None = None) -> dict:
     return {"registers": ordered, "tables": report}
 
 
+def _halves(table: dict, v: dict) -> list[dict]:
+    """A layout that numbers its bits more than once (15..8 with names and access, then 7..0 with
+    theirs) as one layout per bit-number row, each the rows from its bit row to the next."""
+    rows, cells = table["rows"], table.get("cells") or []
+    at = [i for i, row in enumerate(rows) if _bit_row(row, v)]
+    if len(at) < 2:
+        return [table]
+    cuts = [0] + at[1:] + [len(rows)]
+    return [dict(table, rows=rows[a:b], cells=cells[a:b]) for a, b in zip(cuts, cuts[1:])]
+
+
 def _join(fields: list[dict]) -> list[dict]:
-    """Fields high bit first, a field continued in the next layout (byte 1 / byte 2) made one."""
+    """Fields high bit first, a field continued in the next layout (byte 1 / byte 2) made one: by its
+    name, or by its last numbered bit (CONV over bits 9..8, then CONV0)."""
     out: list[dict] = []
     for f in sorted(fields, key=lambda f: -f["lsb"]):
         p = out[-1] if out else None
-        if p and p["name"] == f["name"] and p["access"] == f["access"] and p["lsb"] == f["lsb"] + f["width"]:
+        same = p and p["name"] in (f["name"], re.sub(r"[._]?\d+$", "", f["name"]))
+        if same and p["access"] == f["access"] and p["lsb"] == f["lsb"] + f["width"]:
             p["lsb"], p["width"] = f["lsb"], p["width"] + f["width"]
         else:
             out.append(dict(f))
