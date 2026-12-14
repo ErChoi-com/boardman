@@ -40,7 +40,10 @@ base, base with the TrustZone secure-alias bit (1<<28) flipped, or inside a peri
   0x4xxx_xxxx (non-secure) and 0x5xxx_xxxx (secure); SVDs list only one. core0 exact-only = 31/92,
   with bit-28 flip = 61/92, with containment 64/92.
 
-## Recommendations for gen/pair.py (and gen/svdrepl.read_repl) -- not applied
+## Recommendations for gen/pair.py (and gen/svdrepl.read_repl)
+Applied: 1 in 3cc0c27 (read_repl); 2-7 in pair.py / validate.py, results in `local_fixes.md`.
+Not applied: the generator reads only the first SVD of a multi-core union.
+
 1. `read_repl` sees almost nothing on several repls (`gen read_repl sees N` in cover_all.txt:
    mimxrt798s 8/106, imxrt500 0/48, r7fa2l1a 3/37, stm32f412 3/60, stm32h753 1/90, stm32l072 1/38,
    atsamd21j17d 1/11). Causes:

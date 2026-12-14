@@ -24,17 +24,20 @@ and interrupts.
 | script | does |
 |---|---|
 | `gen/catalogue.py` | Renode's peripheral classes from its assemblies -> `gen/classes.json` |
-| `gen/validate.py` | indexes downloaded SVDs / ELFs -> `gen/samples.json` |
-| `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` |
+| `gen/validate.py` | indexes downloaded SVDs / ELFs, with source strength and SHA-256 -> `gen/samples.json` (or a path given) |
+| `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` (or a path given); a third column lists other cores' SVDs |
 | `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file |
-| `gen/loadcheck.py` | do the generated models load in Renode |
+| `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
 | `svdx/` | extra SVD sources (vendor packs) |
 | `run/` | one-off analysis and debug scripts from the evaluation |
 
 State: leave-one-out finds 320 of 362 shipped peripherals with the right class for 286; 6 of 20
-generated chips load in Renode. Known gaps and next fixes: `reports/merge_report.md`,
-`reports/svd_audited.md`.
+generated chips load in Renode (Windows, Renode 1.17.1, with the vendor and Antmicro-hosted SVDs).
+On the local 19-chip set (Linux, Renode 1.17.0, cmsis-svd-data only: three chips re-paired, three
+without an SVD) leave-one-out finds 564 of 640 with the right class for 476, and 19 of 19 hybrid
+models load; every block left out or reference dropped is counted per chip by `loadcheck.py`.
+Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)
 
