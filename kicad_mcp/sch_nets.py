@@ -219,7 +219,10 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
     node = tuple(pin.rsplit(".", 1))
     before = _nets(path)
     old = next(n for n, ns in before.items() if node in ns)
-    target = next((n for n in before if n == net), None) or next((n for n in before if _base(n) == _base(net)), None)
+    target = next((n for n in before if n == net), None)
+    if target is None and "/" in net.lstrip("/"):  # a sheet path names one existing net, exactly
+        raise ValueError(f"No net {net!r}. A new net's name has no '/'.")
+    target = target or next((n for n in before if _base(n) == net.lstrip("/")), None)
     tname = _base(target) if target else net.lstrip("/")
     if target == old or (target is None and _base(old) == tname):
         return {"pin": pin, "from": old, "to": old, "changed": False}

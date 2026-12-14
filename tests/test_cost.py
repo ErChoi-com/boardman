@@ -65,6 +65,24 @@ def test_a_new_record_replaces_the_old_one_for_that_vendor_only(work):
     assert [(x["vendor"], x["unit_price"], x["source"]) for x in r["found"]] == \
         [("lcsc", 0.002, "b"), ("digikey", 0.10, "c")]
     assert [x["vendor"] for x in C.lookup_price("C25804", vendor="digikey", store=store)["found"]] == ["digikey"]
+    C.record_price("C25804", "mouser", [[1, 0.001]], "d", currency="EUR", store=store)
+    assert [x["vendor"] for x in C.lookup_price("C25804", store=store)["found"]] == ["mouser", "lcsc", "digikey"]
+    # names that share an "@" or a case stay apart
+    C.record_price("C1@2", "a", [[1, 1.0]], "e", store=store)
+    C.record_price("C1", "2@a", [[1, 2.0]], "f", store=store)
+    assert [x["source"] for x in C.lookup_price("c1@2", store=store)["found"]] == ["e"]
+    assert [x["source"] for x in C.lookup_price("C1", store=store)["found"]] == ["f"]
+
+
+def test_concurrent_writers_keep_every_record(work):
+    """Twenty writers at once, as when two servers share the price file: every record is kept and
+    the file stays valid JSON. Fails on a lost record, a crash or a lock left behind."""
+    from concurrent.futures import ThreadPoolExecutor
+    store = str(work / "p.json")
+    with ThreadPoolExecutor(8) as ex:
+        list(ex.map(lambda i: C.record_price(f"C{i}", "lcsc", [[1, i / 100]], "s", store=store), range(20)))
+    assert all(C.lookup_price(f"C{i}", store=store)["found"][0]["unit_price"] == i / 100 for i in range(20))
+    assert sorted(p.name for p in work.iterdir()) == ["p.json"]
 
 
 def test_missing_or_stale_prices_say_where_to_look(work):
@@ -72,13 +90,27 @@ def test_missing_or_stale_prices_say_where_to_look(work):
     and a stale record is marked stale. Fails if a stale price reads as fresh or no vendor is offered."""
     store = str(work / "p.json")
     r = C.lookup_price("C1", store=store)
-    assert r["found"] == [] and {v["id"] for v in r["look_at"]} >= {"lcsc", "digikey", "mouser"}
+    assert r["found"] == [] and [v["id"] for v in r["look_at"]] == ["lcsc", "digikey", "mouser"]
     assert all(v["site"].startswith("https://") for v in r["look_at"])
-    assert [v["id"] for v in C.lookup_price("C1", vendor="lcsc", store=store)["look_at"]] == ["lcsc"]
+    assert [v["id"] for v in C.lookup_price("C1", vendor="jlcpcb", store=store)["look_at"]] == ["jlcpcb"]
+    assert [v["id"] for v in C.lookup_price("C1", vendor="nobody", store=store)["look_at"]] == ["lcsc", "digikey", "mouser"]
     C.record_price("C1", "lcsc", [[1, 1.0]], "x", checked=OLD, store=store)
     r = C.lookup_price("C1", store=store)
     assert r["found"][0]["stale"] and r["found"][0]["age_days"] == 90 and r["look_at"]
-    assert not C.lookup_price("C1", max_age_days=100, store=store)["found"][0]["stale"]
+    assert not C.lookup_price("C1", max_age_days=90, store=store)["found"][0]["stale"]
+    r = C.lookup_price("C1", max_age_days=89, store=store)
+    assert r["found"][0]["stale"] and r["look_at"]
+
+
+def test_minimum_order_and_short_stock_are_priced_and_named(work):
+    """Below the smallest break you buy that many, and the cost says so; stock below what you buy is
+    named. Fails if a minimum order is priced as the quantity asked for, or short stock is silent."""
+    store = str(work / "p.json")
+    C.record_price("C9", "lcsc", [[100, 0.5], [1000, 0.4]], "x", stock=150, store=store)
+    (r,) = C.lookup_price("C9", quantity=1, store=store)["found"]
+    assert (r["buy_qty"], r["unit_price"], r["cost"]) == (100, 0.5, 50.0) and "short_stock" not in r
+    (r,) = C.lookup_price("C9", quantity=200, store=store)["found"]
+    assert (r["buy_qty"], r["cost"], r["short_stock"]) == (200, 100.0, 150)
 
 
 def test_record_price_refuses_bad_records_and_keeps_the_file(work):
@@ -91,7 +123,10 @@ def test_record_price_refuses_bad_records_and_keeps_the_file(work):
     bad = [dict(source=""), dict(source=None), dict(price_breaks=[]), dict(price_breaks=[[0, 1.0]]),
            dict(price_breaks=[[1, -1]]), dict(price_breaks=[[1, 1], [1, 2]]), dict(price_breaks=[[1, float("nan")]]),
            dict(price_breaks="cheap"), dict(price_breaks=[[1]]), dict(checked=future), dict(checked="yesterday"),
-           dict(currency="dollars"), dict(stock=-1), dict(stock=True), dict(part=""), dict(vendor=None)]
+           dict(currency="dollars"), dict(stock=-1), dict(stock=True), dict(part=""), dict(vendor=None),
+           dict(price_breaks=[[float("inf"), 1]]), dict(price_breaks=[[1, 10**400]]), dict(price_breaks=[[1.7, 1]]),
+           dict(price_breaks=[["5", "0.1"]]), dict(price_breaks=[[True, 1]]), dict(checked="20261201"),
+           dict(checked=[]), dict(checked={}), dict(store=5), dict(store=[]), dict(stock=10**400)]
 
     def call(kw):
         args = dict(part="C2", vendor="lcsc", price_breaks=[[1, 1.0]], source="s", store=str(store)) | kw
@@ -133,8 +168,13 @@ def test_estimate_cost_totals_the_bom_and_names_what_it_could_not_price(work):
     assert "cost" not in lines[("R3",)] and "cost" not in lines[("C1",)]
     C.record_price("C14663", "lcsc", [[1, 0.005]], "lcsc", checked=OLD, store=store)
     r = C.estimate_cost(b, 50, store=store)
-    assert r["stale"] == ["C14663"] and r["no_price"] == []
+    assert r["stale"] == ["C14663"] and r["no_price"] == [] and [v["id"] for v in r["look_at"]] == ["lcsc"]
     assert r["total"] == {"USD": round(100 * 0.0011 + 50 * 0.005, 2)}
+    # a part priced in another currency is totalled in it; a minimum order and short stock are named
+    C.record_price("C14663", "lcsc", [[4000, 0.001]], "lcsc", currency="EUR", stock=10, store=store)
+    r = C.estimate_cost(b, 50, store=store)
+    assert r["total"] == {"USD": 0.11, "EUR": 4.0}
+    assert r["above_need_minimum"] == ["C14663"] and r["short_stock"] == ["C14663"]
 
 
 def test_estimate_cost_keeps_currencies_apart_and_refuses_bad_input(work):
@@ -145,13 +185,23 @@ def test_estimate_cost_keeps_currencies_apart_and_refuses_bad_input(work):
     C.record_price("C25804", "lcsc", [[1, 0.01]], "lcsc", store=store)
     r = C.estimate_cost(b, 1, extra=[{"item": "stencil", "cost": 5, "currency": "eur", "source": "q"}], store=store)
     assert r["total"] == {"USD": 0.02, "EUR": 5.0}
-    for q, extra in ((0, None), (True, None), (1, [{"item": "x", "cost": -1, "source": "q"}]),
-                     (1, [{"item": "x", "cost": 1}]), (1, ["x"])):
+    bad = [dict(quantity=0), dict(quantity=True), dict(quantity=10**400), dict(extra=5),
+           dict(extra=[{"item": "x", "cost": -1, "source": "q"}]), dict(extra=[{"item": "x", "cost": 1}]),
+           dict(extra=["x"]), dict(extra=[{"item": "x", "cost": 10**400, "source": "q"}]),
+           dict(extra=[{"item": "x", "cost": 1, "source": "q", "currency": "dollars"}]), dict(max_age_days=None),
+           dict(max_age_days="30"), dict(store=5), dict(vendor=None)]
+    for kw in bad:
         try:
-            C.estimate_cost(b, q, extra=extra, store=store)
+            C.estimate_cost(**(dict(board_path=b, quantity=1, store=store) | kw))
         except ValueError:
             continue
-        raise AssertionError(f"accepted {q}, {extra}")
+        raise AssertionError(f"accepted {kw}")
+    for kw in (dict(quantity=0), dict(max_age_days=None), dict(store=5), dict(vendor=3), dict(part=None)):
+        try:
+            C.lookup_price(**(dict(part="C1", store=store) | kw))
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {kw}")
 
 
 def test_vendor_list_is_guidance_only():

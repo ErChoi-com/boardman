@@ -196,7 +196,8 @@ def test_reconnect_pin_hostile_arguments(work):
     sch = _copy(work)
     text = Path(sch).read_text(encoding="utf-8")
     bad = [("R9.1", "X"), ("R1.7", "X"), ("R1", "X"), ("R1.2", "two words"), ("R1.2", "a/b"), ("R1.2", ""),
-           (None, "X"), ("R1.2", 3), ("R1.2", "(x)"), ("R1.2", "/a/b")]
+           (None, "X"), ("R1.2", 3), ("R1.2", "(x)"), ("R1.2", "/a/b"), ("R1.2", "a/b"),
+           ("R1.2", "FOO/+3V3"), ("R1.2", "/x/GND")]
     P.never_crashes(lambda c: N.reconnect_pin(sch, *c), lambda rng: bad[rng.randrange(len(bad))],
                     allowed=ALLOWED, seeds=range(len(bad) * 2))
     assert Path(sch).read_text(encoding="utf-8") == text
