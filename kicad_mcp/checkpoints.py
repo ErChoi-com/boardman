@@ -92,11 +92,12 @@ def checkpoint(project: str, label: str | None = None) -> dict:
     """Save a copy of the project's design files (every .kicad_sch, .kicad_pcb, .kicad_pro,
     .kicad_dru, sym/fp-lib-table and the project's own .kicad_sym / .pretty libraries) to
     <project>/.checkpoints/<id>/. project: the project folder or any file in it. label: a short
-    name (letters, digits, - _ .). Use before a risky edit; restore_checkpoint undoes it and
-    edit_check(path, since=id) shows what the edit changed in ERC/DRC."""
+    name (letters, digits, - _ ., not ending in .). Use before a risky edit; restore_checkpoint
+    undoes it and edit_check(path, since=id) shows what the edit changed in ERC/DRC."""
     pd = project_dir(project)
-    if label is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", label):
-        raise ValueError("label: 1-40 letters, digits, '-', '_' or '.'")
+    # no trailing '.': Windows drops it from folder names, so the id would not match its folder
+    if label is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{0,39}[A-Za-z0-9_-]", label):
+        raise ValueError("label: 1-40 letters, digits, '-', '_' or '.', not ending in '.'")
     files = _tracked(pd)
     if not files:
         raise FileNotFoundError(f"No design files in {pd}")

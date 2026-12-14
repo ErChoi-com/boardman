@@ -911,6 +911,12 @@ def _paper_of(text):
     return (name, h, w, True) if m.group(3) else (name, w, h, False)
 
 
+def _anchor_axis(cl) -> float:
+    """x of the middle of a cluster's first (main) part."""
+    a = _shift(cl[0][0].box, *cl[0][1])
+    return (a[0] + a[2]) / 2
+
+
 def _pack(clusters: list, text: str, grow: bool):
     """Place the clusters [(band, placed list)] in columns: left connectors, ICs, right connectors,
     loose parts. Returns ({layout key: absolute origin}, paper name or None if unchanged)."""
@@ -938,18 +944,26 @@ def _pack(clusters: list, text: str, grow: bool):
                 col.append(cl)
             if col:
                 columns.append(col)
-        widths = [max(_placed_box(c)[2] - _placed_box(c)[0] for c in col) for col in columns]
-        total = sum(widths) + CLUSTER_GAP * max(0, len(widths) - 1)
+        # each column lines its clusters' main parts up on one vertical axis, so the parts around
+        # one IC don't drift under the next IC down the column; centred boxes if that is too wide
+        for aligned in (True, False):
+            axis = _anchor_axis if aligned else (lambda c: (_placed_box(c)[0] + _placed_box(c)[2]) / 2)
+            reach = [(max(axis(c) - _placed_box(c)[0] for c in col), max(_placed_box(c)[2] - axis(c) for c in col))
+                     for col in columns]
+            widths = [lft + rgt for lft, rgt in reach]
+            total = sum(widths) + CLUSTER_GAP * max(0, len(widths) - 1)
+            if total <= uw:
+                break
         if not ok or total > uw:
             continue
         out = {}
         x = MARGIN + max(0.0, (uw - total) / 2)
-        for col, cw in zip(columns, widths):
+        for col, cw, (lft, _) in zip(columns, widths, reach):
             hs = [_placed_box(c)[3] - _placed_box(c)[1] for c in col]
             y = MARGIN + max(0.0, (uh - (sum(hs) + CLUSTER_GAP * (len(hs) - 1))) / 2)
             for cl, h in zip(col, hs):
                 bx = _placed_box(cl)
-                ax = _snap_up(x + (cw - (bx[2] - bx[0])) / 2 - bx[0])
+                ax = _snap_up(x + lft - axis(cl))
                 ay = _snap_up(y - bx[1])
                 for lay, (ox, oy) in cl:
                     out[lay.key] = (round(ax + ox, 4), round(ay + oy, 4))

@@ -501,16 +501,37 @@ _DIR_ANGLE = {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}
 
 @mcp.tool()
 def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub_mm: float = 2.54) -> dict:
-    """Attach a pin to a named net: draws a short wire stub out of the pin and puts a net label on it.
+    """Attach a pin to a named net: draws a short wire stub out of the pin and puts a net label on it
+    (on the pin itself, with no stub, when the stub would touch a wire or label already there).
     Every pin labelled with the same net name is connected. Simplest way to wire a schematic."""
     sch = Sch(schematic_path)
     p = _pin_xy(sch, pin)
     ox, oy = p["outward"]
     end = (_snap(p["x_mm"] + ox * stub_mm), _snap(p["y_mm"] + oy * stub_mm))
-    sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
+    c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+    n = round(abs(end[0] - p["x_mm"] + end[1] - p["y_mm"]) / GRID)
+    if _taken(sch.tree) & {(c0[0] + round(ox) * k, c0[1] + round(oy) * k) for k in range(1, n + 1)}:
+        end = (p["x_mm"], p["y_mm"])
+    else:
+        sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], _DIR_ANGLE.get((ox, oy), 0)))
     sch.save()
-    return {"pin": pin, "net": net, "label_at": end}
+    return {"pin": pin, "net": net, "label_at": end, "stub": end != (p["x_mm"], p["y_mm"])}
+
+
+def _taken(tree) -> set:
+    """Grid cells already holding a wire (every cell along it), a label, a junction or a no-connect."""
+    def cell(at):
+        return round(float(at[1]) / GRID), round(float(at[2]) / GRID)
+    out = set()
+    for w in S.find(tree, "wire"):
+        pts = [cell(q) for q in S.find(S.first(w, "pts"), "xy")]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            k = max(abs(x1 - x0), abs(y1 - y0))
+            out |= {(x0 + (x1 - x0) * i // max(k, 1), y0 + (y1 - y0) * i // max(k, 1)) for i in range(k + 1)}
+    for head in ("label", "global_label", "hierarchical_label", "junction", "no_connect"):
+        out |= {cell(S.first(e, "at")) for e in S.find(tree, head)}
+    return out
 
 
 @mcp.tool()
