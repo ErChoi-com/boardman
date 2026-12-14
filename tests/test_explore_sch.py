@@ -204,6 +204,14 @@ def test_a_rail_named_here_is_the_same_rail_on_other_sheets(work):
         gnd = next(g for g in XS.connectivity(c["sch"]) if "R9.2" in g)
         assert {"R3.1", "R4.2"} <= set(gnd), gnd
         assert "netlist_changed" not in c["hard_failures"] + c["worse_than_current"], c
+    H.add_sheet(sch, "sub2", x_mm=76.2, y_mm=30.48, file="sub.kicad_sch")   # the same sheet twice: refused
+    try:
+        XS.explore_schematic(sub, nets={}, out_dir=str(work / "twice"))
+    except ValueError as e:
+        assert "more than once" in str(e)
+    else:
+        raise AssertionError("auto-layout of a sheet placed twice was accepted")
+    assert XS.explore_schematic(sub, candidates=1, out_dir=str(work / "tidy"))["candidates"]   # tidy still runs
 
 
 def test_the_netlist_cache_follows_the_sheets_in_use(work):
@@ -231,6 +239,7 @@ def test_the_netlist_cache_follows_the_sheets_in_use(work):
 
 def test_hostile_arguments_are_refused(work):
     sch = TD._cross_case(work)(__import__("random").Random(3))["sch"]
+    assert {"floating_cap", "unwired_part", "netlist_changed"} <= set(E.load(sch, "schematic")["hard"])
     n_tidy, n_auto = len(E.variants("schematic", "tidy")), len(E.variants("schematic", "auto_layout"))
     assert (n_tidy, n_auto) == (2, 7)
     for kw in ({"candidates": 0}, {"candidates": n_tidy + 1}, {"candidates": True},

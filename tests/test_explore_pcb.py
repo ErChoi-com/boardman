@@ -743,11 +743,13 @@ def test_fab_minimums_reach_the_router(work):
     _low_rules(pcb, via_drill=0.5, via_diameter=0.6)          # a drill above the minimum: the ring sets the pad
     X.fab_rules(pcb, fab)
     assert json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][0]["via_diameter"] == 0.65
-    d = json.loads(pro.read_text(encoding="utf-8"))      # a class with no drill of its own still gets its pad raised
-    d["net_settings"]["classes"].append({"name": "Thin", "via_diameter": 0.3})
+    d = json.loads(pro.read_text(encoding="utf-8"))      # a class with no drill of its own drills Default's 0.5:
+    assert d["net_settings"]["classes"][0]["name"] == "Default"    # its pad is raised to that drill's ring
+    d["net_settings"]["classes"] += [{"name": "Thin", "via_diameter": 0.3}, {"name": "Mid", "via_diameter": 0.6}]
     pro.write_text(json.dumps(d), encoding="utf-8")
-    assert X.fab_rules(pcb, fab) == 1
-    assert json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][-1]["via_diameter"] == fab["via_pad"]
+    assert X.fab_rules(pcb, fab) == 2
+    assert [c["via_diameter"] for c in json.loads(pro.read_text(encoding="utf-8"))["net_settings"]["classes"][-2:]] \
+        == [0.65, 0.65]
 
 
 def test_the_board_as_it_is_is_checked_under_the_candidates_rules(work):

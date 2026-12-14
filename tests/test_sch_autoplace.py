@@ -963,8 +963,10 @@ def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_w
     """Two resistors end to end, R1.2 facing R2.1 a few cells away, and a global label for R1.2. A dog-leg
     for the label never crosses the two cells straight out of R2.1 while it has a choice (one across them
     boxes R2.1 in); when the gap is too short for that, the relaxed search still finds the dog-leg, so the
-    layout doesn't give up. Mistake caught (checker): the strict search alone made auto-layout raise when
-    two pins faced each other two cells apart."""
+    layout doesn't give up, and re-attaching the label never parks it on R2.1's run. Mistakes caught
+    (checker): the strict search alone made auto-layout raise when two pins faced each other two cells
+    apart; then a straight stub tried before the relaxed dog-leg put the label on R2.1's first cell."""
+    from kicad_mcp import sch_autoplace as A
     from kicad_mcp import sch_power as SP
     from kicad_mcp.project import create_project
     for gap in (2, 3, 4, 6):
@@ -985,3 +987,10 @@ def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_w
             assert not path & ends, (gap, cells)
         else:
             assert gap <= 3, gap                          # only a short gap leaves no strict way out
+        A._reattach_port(sch, "global", "SIG_OUT", "output", "R1.2")   # what auto-layout does with it
+        d = _drawing(sch)
+        lb = next(lb for lb in d["labels"] if lb[1] == "SIG_OUT")
+        at = (round(lb[2][0] / 1.27), round(lb[2][1] / 1.27))
+        assert at not in ends, (gap, at)                # never parked on the end of R2.1's own run
+        uf, _ = _physical(d)
+        assert uf.find(lb[2]) == uf.find(d["pins"]["R1.2"]) != uf.find(d["pins"]["R2.1"]), gap

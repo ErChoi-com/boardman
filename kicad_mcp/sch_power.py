@@ -443,19 +443,18 @@ def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: 
         if k > 0 and (qx - sx) * oy == 0 and (qy - sy) * ox == 0 and tuple(q["out"]) == (-ox, -oy):
             keep |= {(sx + ox * i, sy + oy * i) for i in range(2, k)}  # the first cell is shared
     # the run straight out of every other pin stays free for that pin's own wire or label: a dog-leg
-    # parked there would take the spot (and a label landing on another's spot shorts the two nets)
-    # the two cells straight out of every other pin are where that pin's own wire or label starts: with
-    # strict, no stub crosses them (one across boxes the pin in)
+    # parked there would take the spot (and a label landing on another's spot shorts the two nets); with
+    # strict, no stub crosses its first two cells either (one across boxes the pin in)
     fronts = set()
     for name, q in m.pins.items():
         if q is not src:
             run = [(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for i in (1, 2, 3)]
             keep |= set(run)
-            fronts |= set(run[:2]) if strict else set()
+            fronts |= set(run[:2])
 
     def place(end, last):
         ang = SC._DIR_ANGLE[tuple(last)]
         return ang, [R._label_box(head, text, R._mm(end[0]), R._mm(end[1]), ang)]
 
     return _stub_search(m, src, lambda d: sorted(_dogleg_shapes(d, stub_cells)), place, bodies, texts,
-                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch), block=frozenset(fronts))
+                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch), block=frozenset(fronts) if strict else frozenset())

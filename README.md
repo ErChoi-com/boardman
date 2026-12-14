@@ -52,7 +52,8 @@ kicad_mcp/
                        heat sources, silkscreen, impedance and copper current; get_layout_constraints
   explore_sch.py       explore_schematic: tidy or auto-layout candidates of a sheet, scored on overlaps, crossings,
                        flow direction, caps away from their chip's pins, labels and wire length; a candidate that
-                       changes the netlist, leaves a part unwired or a decap joined only by name is never kept
+                       changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
+                       name than the sheet has now
   layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
                        dissipation and junction temperature, hot parts passed to the search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
@@ -276,6 +277,7 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
+- `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
 - On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires most decaps in a bank by the
   supply pins but still leaves one or two, and the crystal's load cap, away from their pins, and some text
   crowded; the drawing check names each one.

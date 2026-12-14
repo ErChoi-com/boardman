@@ -474,8 +474,8 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
                 mine.append(c)
                 stack.append(c)
         for sk in mine:
-            a = att[sk]
-            if sk not in items or a[1] not in items:
+            a = a2.get(sk)              # the pin it was placed by (a decap may bank by another on its rail)
+            if sk not in items or a is None or a[1] not in items:
                 score += 1000.0
                 far += 1
                 continue
@@ -520,8 +520,9 @@ def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None):
         rail = pin_net.get(f"{parent.part.ref}.{pn}")
         alts = [pn] + (sorted((q for q in parent.pins if q != pn and pin_net.get(f"{parent.part.ref}.{q}") == rail),
                               key=lambda q: (abs(parent.pins[q][0] - px) + abs(parent.pins[q][1] - py), q))
-                       if mode == "decap" else [])
-        for pin, wide in [(q, 1) for q in alts] + [(q, 2) for q in alts[1:]]:   # then further out along the rail
+                       if mode == "decap" and rail is not None else [])
+        tries = [(q, 1) for q in alts] + ([(q, 2) for q in alts] if mode == "decap" else [])
+        for pin, wide in tries:   # then further out along the rail
             qx, qy, qo = parent.pins[pin]
             for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (qx, qy), qo, pin_net, sp, min_a,
                                                                  wide=wide):
@@ -971,6 +972,54 @@ def _port_labels(sch):
     return out
 
 
+def _reattach_port(path, kind, name, shape, pin, peers=()):
+    """Put a port label back on its pin after the layout moved the part: straight out when the text clears
+    everything, else a dog-leg aside that keeps off the cells straight out of every other pin, else a
+    longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
+    a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
+    top of a part in line with the pin, never onto a cell another net connects at)."""
+    from .sch_power import label_spot
+    spot = label_spot(path, pin, kind, name, 1, peers=peers)
+    sch = SC.Sch(path)
+    pi = SC._pin_xy(sch, pin)
+    ox, oy = pi["outward"]
+    ang = SC._DIR_ANGLE.get((ox, oy), 0)
+    run = None
+    if not spot:
+        m = R._Model(sch, by_name=False)
+        c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
+        head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+        fronts = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
+                  for n, q in m.pins.items() if n != pin for i in (1, 2)}
+
+        def clear(r):
+            text = R._label_cells(R._label_box(head, name, R._mm(r[-1][0]), R._mm(r[-1][1]), ang))
+            return not any(c in m.occ or c in m.geo or c in fronts for c in r) and \
+                not any(c in m.occ or c in m.geo for c in text)
+        runs = [[(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)] for k in range(2, 21)]
+        run = next((r for r in runs if clear(r)), None)
+        if run is None:
+            spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
+        if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
+            run = next((r for r in runs if not any(c in m.occ or c in m.geo for c in r)), None)
+            if run is None:
+                raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
+                                 f"give the layout more room (block_gap, pin_lane) or move the label")
+    if spot:
+        cells, ang, junction = spot
+        pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
+        pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
+        if junction:
+            sch.insert(SC._junction_block(pts[0]))
+    else:
+        pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(run[-1][0]), R._mm(run[-1][1]))]
+    for u, v in zip(pts, pts[1:]):
+        sch.insert(SC._wire([u, v]))
+    sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
+                                                                              f"(shape {shape})"))
+    sch.save()
+
+
 @mcp.tool()
 def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = None,
                           no_connect: list | None = None, anchors: dict | None = None, seed: int = 0,
@@ -1029,45 +1078,8 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     for p in no_connect:
         SC.add_no_connect(path, p)
     if ports:
-        sch = SC.Sch(path)
-        from .sch_power import label_spot
-        sch.save()
         for kind, name, shape, pin in ports:
-            # straight out when the text clears everything, else a dog-leg aside: never on top of a
-            # part in line with the pin (that wire still has to be drawn)
-            peers = next((ps for ps in nets.values() if pin in ps), [])
-            spot = label_spot(path, pin, kind, name, 1, peers=peers)
-            sch = SC.Sch(path)
-            pi = SC._pin_xy(sch, pin)
-            ox, oy = pi["outward"]
-            if not spot:
-                # nowhere clean: a longer straight stub, on a free run only. Never onto a cell
-                # something else connects at (that would join two nets)
-                m = R._Model(sch, by_name=False)
-                c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
-                run = next((r for k in range(2, 21) for r in [[(c0[0] + ox * i, c0[1] + oy * i)
-                                                               for i in range(1, k + 1)]]
-                            if not any(c in m.occ or c in m.geo for c in r)), None)
-                if run is None:   # no free run either: a dog-leg that may cross another pin's first cells
-                    spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
-                    if not spot:
-                        raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
-                                         f"give the layout more room (block_gap, pin_lane) or move the label")
-            if spot:
-                cells, ang, junction = spot
-                pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
-                pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
-                if junction:
-                    sch.insert(SC._junction_block(pts[0]))
-            else:
-                end = run[-1]
-                pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(end[0]), R._mm(end[1]))]
-                ang = SC._DIR_ANGLE.get((ox, oy), 0)
-            for u, v in zip(pts, pts[1:]):
-                sch.insert(SC._wire([u, v]))
-            blk = SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang)
-            sch.insert(blk.replace("(shape bidirectional)", f"(shape {shape})"))
-            sch.save()
+            _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     symbols = 0
     for rail in sorted(power):
         r = wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol=ground_symbol)

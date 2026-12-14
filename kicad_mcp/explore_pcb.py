@@ -769,9 +769,8 @@ def place_worker(spec: dict) -> dict:
 
 
 def fab_rules(pcb: str, fab: dict) -> int:
-    """Raise the project file beside `pcb` (a copy: a candidate, or the board as it is so both are checked
-    under the same rules) to the fab's minimums, so the router never
-    draws what fab_minimums rejects: each net class's track and diff-pair widths, clearance and diff-pair gap,
+    """Raise the project file beside `pcb` (a copy: a candidate, or the board as it is, so both are checked
+    under the same rules) to the fab's minimums, so the router never draws what fab_minimums rejects: each net class's track and diff-pair widths, clearance and diff-pair gap,
     via drill and via diameter (drill plus both annular rings at least), and the board's own minimum track,
     clearance, via and annular ring. Returns the number of values raised."""
     pro = Path(pcb).with_suffix(".kicad_pro")
@@ -786,13 +785,17 @@ def fab_rules(pcb: str, fab: dict) -> int:
         nonlocal n
         if isinstance(c, dict) and isinstance(c.get(k), (int, float)) and c[k] < lo - 1e-9:
             c[k], n = round(lo, 4), n + 1
-    for c in classes if isinstance(classes, list) else ():
+    classes = [c for c in classes if isinstance(c, dict)] if isinstance(classes, list) else []
+    for c in classes:
         for k, lo in (("track_width", fab["track"]), ("diff_pair_width", fab["track"]), ("clearance", fab["gap"]),
                       ("diff_pair_gap", fab["gap"]), ("via_drill", fab["via_drill"])):
             lift(c, k, lo)
-        if isinstance(c, dict):     # a class with no drill of its own drills at least the fab's minimum
-            drill = c["via_drill"] if isinstance(c.get("via_drill"), (int, float)) else fab["via_drill"]
-            lift(c, "via_diameter", max(fab["via_pad"], drill + 2 * fab["annular"]))
+    # a class with no drill of its own drills what Default does (KiCad's inheritance), and at least the fab's
+    dflt = next((c["via_drill"] for c in classes if c.get("name") == "Default"
+                 and isinstance(c.get("via_drill"), (int, float))), fab["via_drill"])
+    for c in classes:
+        drill = c["via_drill"] if isinstance(c.get("via_drill"), (int, float)) else max(dflt, fab["via_drill"])
+        lift(c, "via_diameter", max(fab["via_pad"], drill + 2 * fab["annular"]))
     rules = ((d.get("board") or {}).get("design_settings") or {}).get("rules")
     for k, lo in (("min_track_width", fab["track"]), ("min_clearance", fab["gap"]),
                   ("min_via_diameter", fab["via_pad"]), ("min_via_annular_width", fab["annular"])):

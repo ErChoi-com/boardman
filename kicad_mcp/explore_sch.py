@@ -183,7 +183,8 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     candidates are auto_layout_schematic runs with different spacings (the project style's, roomy, compact,
     wide pin lanes, more text room, shorter / longer wires before labels); a candidate must make those nets
     and keep every net already drawn (auto_layout redraws all wires, so a drawn net left out of nets is lost
-    and the candidate rejected). Without nets they are tidy_schematic runs, which keep the connectivity.
+    and the candidate rejected); not for a sheet placed more than once. Without nets they are
+    tidy_schematic runs, which keep the connectivity.
     candidates (1..7 with nets, 1..2 without; default all of them): how many layouts to try.
     constraints: overrides on top of the project's ({"weights", "hard", "soft", "params"};
     get_layout_constraints(path, side='schematic') shows them).
@@ -197,6 +198,11 @@ def explore_schematic(schematic_path: str, nets: dict | None = None, power: dict
     if sch.suffix != ".kicad_sch" or not sch.exists():
         raise FileNotFoundError(f"{schematic_path} is not an existing .kicad_sch")
     kind = "auto_layout" if nets is not None else "tidy"
+    if kind == "auto_layout":
+        from .hierarchy import instance_paths
+        if len(instance_paths(sch)[1]) > 1:   # nets given by one copy's refs can't be held for the others
+            raise ValueError(f"{sch.name} is placed more than once in the hierarchy: auto-layout candidates "
+                             f"can't be checked against one copy's nets; leave nets out to tidy it instead")
     if candidates is None:
         candidates = len(E.variants(SIDE, kind))
     for name, v, lo, hi in (("candidates", candidates, 1, len(E.variants(SIDE, kind))), ("workers", workers, 0, 64)):

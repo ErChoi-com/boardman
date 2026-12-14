@@ -228,13 +228,20 @@ def _serves(parts, ref) -> bool:
     return len(parts[ref]["pins"]) > 2 or ref[:1] in ("Y", "X", "J", "P") or ref[:2] == "CN"
 
 
+def _served(conn, ref, net) -> list[tuple[str, tuple]]:
+    """(pin key, point) of the pins on `net` that cap `ref` is there for: chips, crystals and connectors
+    (a bulk cap by the connector a rail comes in on is in its place too)."""
+    pins, parts, _, full = conn
+    return sorted((pk, pt) for r, pk, pt, _, _, _ in pins if r != ref and _serves(parts, r) and full.find(("P", pk)) == net)
+
+
 def _floating_caps(conn, labels) -> list[tuple[str, str]]:
     """(cap ref, why) for capacitors whose non-ground side is joined to the chip pins on its net only
     by name (power symbols, labels), never by wire."""
-    pins, parts, phys, full = conn
+    _, _, phys, full = conn
     out = []
     for ref, sig, _, net, comp_power in _rail_caps(conn):
-        want = sorted({pk for r, pk, _, _, _, _ in pins if r != ref and _serves(parts, r) and full.find(("P", pk)) == net})
+        want = [pk for pk, _ in _served(conn, ref, net)]
         if not want:
             continue
         mine = phys.find(("P", sig))
@@ -251,12 +258,10 @@ def _caps_far(conn, max_mm: float) -> list[tuple[str, str]]:
     """(cap ref, why) for capacitors with a ground side whose other pin is further than max_mm (across plus
     down) from the nearest pin on its net it is placed for (a chip, crystal or connector pin, as for
     floating_cap): a decap parked away from the pin it serves."""
-    pins, parts, _, full = conn
-    at = {pk: pt for _, pk, pt, _, _, _ in pins}
+    at = {pk: pt for _, pk, pt, _, _, _ in conn[0]}
     out = []
     for ref, sig, _, net, _ in _rail_caps(conn):
-        gaps = [(abs(pt[0] - at[sig][0]) + abs(pt[1] - at[sig][1]), pk) for r, pk, pt, _, _, _ in pins
-                if r != ref and _serves(parts, r) and full.find(("P", pk)) == net]
+        gaps = [(abs(pt[0] - at[sig][0]) + abs(pt[1] - at[sig][1]), pk) for pk, pt in _served(conn, ref, net)]
         if gaps and min(gaps)[0] > max_mm + 0.01:
             d, pk = min(gaps)
             out.append((ref, f"{ref} is {d:.1f} mm from {pk}, the nearest pin it serves (most {max_mm} mm): "
