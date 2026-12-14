@@ -114,10 +114,12 @@ def test_a_lock_file_left_by_a_crash_does_not_block_and_a_failed_write_leaves_no
 
 def test_the_store_must_be_a_json_price_file(work):
     """A store path that isn't .json, or a .json file that doesn't hold {part: {vendor: record}}:
-    a plain ValueError naming the file, and the file left as it was. Fails on a crash of another
-    kind or an overwritten file."""
+    a plain ValueError naming the file, and the file left as it was (a design intent.json too, whose
+    values are dicts of dicts but not price records). A store under ~ is under the home folder.
+    Fails on a crash of another kind or an overwritten file."""
     for name, body in (("p.txt", None), ("list.json", "[1, 2]"), ("bad.json", "{not json"),
-                       ("flat.json", '{"C1": 5}')):
+                       ("flat.json", '{"C1": 5}'),
+                       ("intent.json", '{"rails": {"+3V3": {"nom": 3.3}}, "leds": {"default": {"vf": 2}}}')):
         f = work / name
         if body is not None:
             f.write_text(body, encoding="utf-8")
@@ -129,6 +131,7 @@ def test_the_store_must_be_a_json_price_file(work):
             except ValueError as e:
                 assert name in str(e), e
         assert (f.read_text(encoding="utf-8") if body is not None else not f.exists()) in (body, True)
+    assert C._store("~/p.json") == Path.home() / "p.json"
 
 
 def test_the_cheapest_for_the_quantity_comes_first(work):

@@ -696,11 +696,13 @@ def test_crystal_start_up_margin_follows_an2867(work):
 def test_check_board_passes_every_intent_key_on_unchanged(work):
     """check_board loads the intent once, then hands it back in intent form to check_design,
     worst_case and check_stress: load_intent(raw_intent(it)) must give the same intent, for every
-    key that changes form when loaded (rail ranges, LED levels, I2C capacitance, tolerances, stress
-    loads; cb_pf 23, which pF -> F -> pF doesn't give back exactly). Catches: a key left out (its checks silently become needs), a loaded value handed back
-    that load_intent can't read again (the section can't run)."""
+    intent key (rail ranges, LED levels, I2C capacitance, tolerances, stress loads; cb_pf 23, which
+    pF -> F -> pF doesn't give back exactly). Each key carries a value here, so one handed back
+    empty fails. Catches: a key left out or emptied (its checks silently become needs), a loaded
+    value handed back that load_intent can't read again (the section can't run)."""
     D = _D()
     sch = _new(work)
+    _crystal(sch, "22p", "22p", value="8MHz", x=140)
     SC.add_symbol(sch, "Device:R", 60, 60, ref="R3", value="470", footprint=_RFP)
     SC.add_symbol(sch, "Device:LED", 60, 100, ref="D1", value="LED", footprint="LED_SMD:LED_0805_2012Metric")
     SC.connect_power(sch, "R3.1", "+3V3")
@@ -708,11 +710,20 @@ def test_check_board_passes_every_intent_key_on_unchanged(work):
     SC.label_pin(sch, "D1.2", "LED_A")
     SC.label_pin(sch, "D1.1", "PIN")
     raw = {"rails": {"+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}, "nets": {"LED_A": [1.5, 3.3]},
+           "regulators": {"R3": {"vref": 1.25, "vref_tol": "1%", "want": "3.3±5%"}},
            "leds": {"default": {"vf": 2.0, "vf_tol": 0.2}, "D1": {"vf": 1.9, "cathode_v": [0, 0.4]}},
+           "crystals": {"Y1": {"load_pf": 12, "stray_pf": 3, "want": "±15%", "esr_ohm": 60, "c0_pf": 5,
+                               "gm_ma_v": 10}},
            "i2c": {"PIN": {"mode": "fast", "cb_pf": 23}}, "usb": {"rd_tol": "10%"},
-           "filters": {"LED_A": "1k±10%"}, "tolerance": {"R": "1%", "R3": "5%"},
-           "loads": {"LED_A": 0.002}, "derating": {"cap_voltage_ceramic": 0.8}, "ambient_c_max": 60}
+           "filters": {"LED_A": "1k±10%"}, "adc": {"LED_A": {"full_scale": 3.3}},
+           "tolerance": {"R": "1%", "R3": "5%"}, "loads": {"LED_A": 0.002}, "sources": ["LED_A"],
+           "parts": {"R3": {"p_max": 0.125}}, "derating": {"cap_voltage_ceramic": 0.8},
+           "ambient_c_max": 60, "copper": {"temp_rise_c": 20, "drop_max": 0.05, "feeds": {"+3V3": "R3"}},
+           "signals": {"allow_tied": {"Y1": ["1", "2"]}, "pulled_internally": ["PIN"]}}
     it = D.load_intent(raw, sch)
+    assert all(it[k] not in ({}, [], None) for k in raw), [k for k in raw if it[k] in ({}, [], None)]
     back = D.raw_intent(it)
     assert set(back) >= {k for k in raw}, sorted(set(raw) - set(back))
-    assert D.load_intent(back, sch) == it, (D.load_intent(back, sch), it)
+    again = D.load_intent(back, sch)
+    assert {k: again[k] for k in raw if again[k] != it[k]} == {}, (again, it)
+    assert again == it, (again, it)

@@ -293,8 +293,8 @@ def test_get_stackup_agrees_with_the_file(board):
 
 def test_check_3d_models_names_each_part_drawn_without_a_body(board):
     """check_3d_models names the parts a 3D render would draw bare: no model, model files that don't
-    resolve, or only hidden models. A part with one model file present passes, and a board-only
-    footprint is not a part. render_3d reports the same list."""
+    resolve, or only hidden models. A part with one model file present passes, and neither a
+    board-only footprint nor a mounting hole (out of the BOM, no model) is a part. render_3d reports the same list."""
     from kicad_mcp.exports import render_3d
     for i, ref in enumerate(("R1", "R2", "R3", "R4", "R5", "R6")):
         place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "10k", 110 + 5 * i, 110)
@@ -313,6 +313,7 @@ def test_check_3d_models_names_each_part_drawn_without_a_body(board):
     r6 = app.find_fp(b, "R6")
     r6.SetAttributes(r6.GetAttributes() | pcbnew.FP_BOARD_ONLY)
     app.save(b, board)
+    place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "", 150, 130)
     r = M.check_3d_models(_fresh(board))
     want = {"R2": f"no 3D model file at {Path(board).parent / 'models' / 'gone.step'}",
             "R3": "no 3D model", "R4": "its 3D models are hidden"}

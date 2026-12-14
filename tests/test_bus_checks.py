@@ -79,6 +79,25 @@ def test_i2c_line_without_its_capacitance_or_pullup_is_a_need(work):
     assert not [f for f in out["findings"] if f["check"].startswith("i2c")] and out["passed"], out
 
 
+def test_i2c_pullup_rail_voltage_and_its_tolerance(work):
+    """A pull-up to a power net of unknown voltage (+VDC) is a need naming the rail to give, with no
+    finding; given as a rail of 3.0 to 3.6 V, the sink current's range runs over the rail's corners
+    as well as the resistor's: (3.0 − 0.4) / (Rp · 1.01) to (3.6 − 0.4) / (Rp · 0.99). Catches: the
+    line skipped silently, the rail taken at its nominal voltage only."""
+    sch = _new(work)
+    _r(sch, "R1", "+VDC", "I2C_SDA", "2.2k", 40)
+    spec = {"i2c": {"I2C_SDA": {"mode": "fast", "cb_pf": 50}}}
+    out = _D().check_design(sch, spec)
+    assert [(n["check"], n["part"]) for n in out["needs"]] == [("i2c_rise", "I2C_SDA")], out["needs"]
+    assert "rails.+VDC" in out["needs"][0]["why"], out["needs"]
+    assert not [f for f in out["findings"] if f["check"].startswith("i2c")], out["findings"]
+    out = _D().check_design(sch, {**spec, "rails": {"+VDC": {"nom": 3.3, "min": 3.0, "max": 3.6}}})
+    assert out["needs"] == [], out["needs"]
+    fnd = _one(out, "i2c_sink", "I2C_SDA")
+    assert _rel(fnd["value"], 2.9 / 2.2, 1e-3), fnd
+    assert _rel(fnd["range"][0], 2.6 / (2.2 * 1.01), 2e-3) and _rel(fnd["range"][1], 3.2 / (2.2 * 0.99), 2e-3), fnd
+
+
 def test_usb_c_rd_is_5k1_within_the_sink_tolerance(work):
     """The resistor from CC1 to ground against 5.1 kΩ ± 20 % (± rd_tol from the intent), worst case
     over its 1 %. Catches: the tolerance from the intent ignored, a 10k Rd (a USB-C mistake that
@@ -117,17 +136,20 @@ def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resisto
     """D+ through a 22 Ω series resistor, then a pull-up to a rail: the pull-up against 1.5 kΩ ± 5 %
     and its rail against 3.0–3.6 V. No pull-up on either line is a need. Catches: the pull-up not
     found behind the series resistor, the series resistor taken for the pull-up, a pull-up to 5 V
-    passing."""
-    for rp, rail in (("1.5k", "+3V3"), ("1.8k", "+3V3"), ("1.5k", "+5V")):
+    passing, a rail whose tolerance reaches below 3.0 V passing on its nominal voltage."""
+    for rp, rail, rng in (("1.5k", "+3V3", None), ("1.8k", "+3V3", None), ("1.5k", "+5V", None),
+                          ("1.5k", "+3V3", (2.9, 3.4))):
         sch = _new(work)
         _usb_c(sch)
         SC.label_pin(sch, "J1.A6", "DP")
         _r(sch, "R1", "DP", "USB_DP", "22", 60)
         _r(sch, "R2", rail, "USB_DP", rp, 90)
-        out = _D().check_design(sch, {})
+        rails = {rail: {"nom": 3.3, "min": rng[0], "max": rng[1]}} if rng else {}
+        out = _D().check_design(sch, {"rails": rails})
         up, rv = _one(out, "usb_pullup", "USB_DP"), _one(out, "usb_pullup_rail", rail)
         assert up["parts"] == ["R2"] and _rel(up["value"], _val(rp), 1e-9), up
-        assert up["ok"] is (rp == "1.5k") and rv["ok"] is (rail == "+3V3"), (up, rv)
+        assert up["ok"] is (rp == "1.5k") and rv["ok"] is (rail == "+3V3" and not rng), (up, rv)
+        assert tuple(rv["range"]) == (rng or (rv["value"],) * 2), rv
         assert out["needs"] == [], out["needs"]
     sch = _new(work)
     _usb_c(sch)

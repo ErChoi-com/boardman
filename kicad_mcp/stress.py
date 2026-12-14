@@ -720,7 +720,8 @@ def _passives(self, tree):
         if not vals:
             dark = sorted({n for r in rows for n in (n1, n2) if v_at(r, n) is None})
             self.need("cap_voltage" if ref[0] == "C" else "resistor_power", ref,
-                      f"no DC voltage for {', '.join(dark)} (driven by a part with no SPICE model): unchecked",
+                      f"no DC voltage for {', '.join(dark)} (no DC path to a source, or driven by a part with no "
+                      f"SPICE model): unchecked",
                       ref in self.power_parts)
             continue
         if ref[:1] == "C":

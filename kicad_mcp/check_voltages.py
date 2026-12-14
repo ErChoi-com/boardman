@@ -29,6 +29,9 @@ _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
 
 
+CONNECTOR_REF = re.compile(r"(J|P|CN|CON|USB)\d")   # a connector's reference: J1, P2, CN3, USB1
+
+
 def _rail_volts(name: str) -> float | None:
     """+3V3 -> 3.3, +5V -> 5, -12V -> -12, +1V8 -> 1.8, +3.3V -> 3.3; anything else None."""
     n = name.lstrip("/")
@@ -281,9 +284,12 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 if ref in skipped and typ in _DRIVES:
                     drivers.setdefault(full, f"driven by {ref}.{pin} ({parts.get(ref, {}).get('value', '')}), "
                                              f"which has no SPICE model")
-        for full, pins in knets.items():   # a connector's pin: whatever is plugged in drives it
+        # a connector's pin: whatever is plugged in drives it. A net named in expect keeps its value
+        # with nothing plugged in, so its range is still checked.
+        for full, pins in knets.items():
             for ref, pin, typ in pins:
-                if ref in skipped and re.match(r"(J|P|CN|CON|USB)\d", ref) and full not in rail_v:
+                if (ref in skipped and CONNECTOR_REF.match(ref) and full not in rail_v
+                        and full.lstrip("/") not in want):
                     drivers.setdefault(full, f"on connector pin {ref}.{pin}: driven from off the board")
         for full, pins in knets.items():
             for ref, pin, typ in pins:

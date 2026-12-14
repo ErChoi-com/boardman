@@ -23,7 +23,7 @@ _VENDORS = Path(__file__).parent / "data" / "vendors.json"
 def _store(store) -> Path:
     if store is not None and not isinstance(store, str):
         raise ValueError("store is the path of a price file")
-    p = Path(store or os.environ.get("KICAD_MCP_PRICES") or Path.home() / ".kicad-mcp" / "prices.json")
+    p = Path(store or os.environ.get("KICAD_MCP_PRICES") or Path.home() / ".kicad-mcp" / "prices.json").expanduser()
     if p.suffix.lower() != ".json":
         raise ValueError(f"the price file is a .json file, got {str(p)!r}")
     return p
@@ -36,7 +36,8 @@ def _read(p: Path) -> dict:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError) as e:
         raise ValueError(f"{p} is not a price file (not JSON: {e})") from None
-    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+    if not isinstance(data, dict) or not all(isinstance(v, dict) and all(
+            isinstance(r, dict) and "price_breaks" in r for r in v.values()) for v in data.values()):
         raise ValueError(f"{p} is not a price file: it holds {{part: {{vendor: record}}}}")
     return data
 

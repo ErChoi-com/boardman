@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import re
 
+from .check_voltages import CONNECTOR_REF
+
 I2C_MODES = {  # tr max (s), IOL (A) at VOL, VOL (V), Cb max (F): NXP UM10204 rev 7, tables 10 and 11
     "standard": (1000e-9, 3e-3, 0.4, 400e-12),
     "fast": (300e-9, 3e-3, 0.4, 400e-12),
@@ -101,13 +103,22 @@ def _corner_ranges(b, refs):
 
 
 def i2c(b, findings, needs, corners, finding):
-    seen = set()
+    seen, power = set(), None
     for net in sorted(b.nets):
         if not (set(I2C_LINES) & (_tokens(net) | _pin_names(b, net))) and net not in b.it["i2c"]:
             continue
         ups = _rails_on(b, net)
         if not ups:
-            continue          # check_signals warns of an open-drain line with no pull-up
+            if power is None:
+                from .check_voltages import _power_names
+                power = _power_names(b.path)
+            odd = sorted((r, o) for r, o in b.on(net, "R") if o in power and b.rail(o) is None)
+            if odd:           # pulled up to a power net of unknown voltage: the maths can't be done
+                seen.add(net)
+                needs.append({"check": "i2c_rise", "part": net,
+                              "why": ", ".join(f"{r} pulls {net} up to {o}" for r, o in odd)
+                              + f", whose voltage isn't known: give rails.{odd[0][1]}"})
+            continue          # no pull-up: check_signals warns of an open-drain line without one
         seen.add(net)
         spec = b.it["i2c"].get(net)
         if spec is None:
@@ -140,7 +151,7 @@ def _connector_pins(b, names):
     """{net: (connector, line)} for connector pins named in names {pin name: line}."""
     out = {}
     for r, info in sorted(b.parts.items()):
-        if r.startswith("#") or not re.match(r"(J|P|CN|CON|USB)\d", r):
+        if r.startswith("#") or not CONNECTOR_REF.match(r):
             continue
         for p, d in info.get("pins", {}).items():
             lab = str(d.get("name", "")).upper()

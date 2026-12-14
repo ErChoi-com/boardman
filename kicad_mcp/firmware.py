@@ -636,8 +636,9 @@ def _inputs(inputs, ex: dict, seconds: float) -> list:
             cmds = [f"sysbus.{ex['buttons'][ref]['port']}.{_ident(ref)} {'Press' if k == 'press' else 'Release'}"]
         elif k == "uart":
             _only_keys(x, ("at", "uart", "text"), w)
-            if not isinstance(x["uart"], str) or not _IDENT.fullmatch(x["uart"]):
-                raise ValueError(f"{w}.uart: a Renode UART name such as usart1")
+            known = sorted(set(ex["uarts"]) | set(ex["uart_connectors"]))
+            if not isinstance(x["uart"], str) or x["uart"] not in known:
+                raise ValueError(f"{w}.uart: {x['uart']!r} is not a UART of this board's MCU ({known})")
             if not isinstance(x.get("text"), str) or not x["text"]:
                 raise ValueError(f"{w}.text: the characters to type")
             cmds = [f"sysbus.{x['uart']} WriteChar {b}" for b in x["text"].encode("utf-8")]
@@ -713,8 +714,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder) or PATH.
     inputs: what happens to the board at a virtual time `at` (seconds, 0 = before it starts):
     {at, press: SW1} / {at, release: SW1} for a button export_renode found; {at, uart: usart1,
-    text: "ping\r"} typed into a UART; {at, part: U3, set: {Temperature: 23.5}} for a property of
-    a bus part Renode models (the BME280's Temperature, Pressure, Humidity, ...).
+    text: "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
+    uart_connectors); {at, part: U3, set: {Temperature: 23.5}} for a property of a bus part
+    Renode models (the BME280's Temperature, Pressure, Humidity, ...).
     firmware: its pin file, which settles which bus a part is on. out_dir: default
     <project>/renode."""
     if not 0 < seconds <= MAX_RUN_SECONDS:

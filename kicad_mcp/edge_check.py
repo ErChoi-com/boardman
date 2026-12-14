@@ -4,7 +4,9 @@ is the footprint's "PCB Edge" marker where the library gives one, otherwise the 
 its pads (the pads sit at the back)."""
 from __future__ import annotations
 
-from .app import load, mcp
+import functools
+
+from .app import FOOTPRINT_DIR, load, mcp
 
 # footprint libraries whose parts take a cable from outside the board
 EDGE_LIBS = ("Connector_USB", "Connector_BarrelJack", "Connector_RJ", "Connector_Audio", "Connector_Coaxial")
@@ -105,15 +107,21 @@ def _to_edge(segs, at, d):
     return best
 
 
+@functools.lru_cache(maxsize=None)
+def _edge_name(name: str) -> bool:
+    """Is `name` a footprint of one of the EDGE_LIBS in KiCad's library?"""
+    return any((FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").is_file() for lib in EDGE_LIBS)
+
+
 def edge_connectors(board) -> list[dict]:
     """Each edge connector on a loaded board: ref, footprint, mouth side, how far its mouth sits
     inside the board edge (mm, negative = past it) and the move that makes it flush."""
     segs = _outline_segments(board)
     out = []
     for fp in board.GetFootprints():
-        lib = fp.GetFPIDAsString().split(":")[0]
+        lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
         marked = any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
-        if lib not in EDGE_LIBS and not marked:
+        if not (marked or lib in EDGE_LIBS or _edge_name(name)):   # a project copy keeps the library's name
             continue
         m = _mouth(fp)
         e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "marked": marked}
@@ -138,7 +146,9 @@ def check_edge_connectors(board_path: str) -> dict:
     jack, RJ45, audio, edge coax, or any footprint with a "PCB Edge" marker) must have its mouth
     flush with the edge or past it, or the plug can't seat. Fails each one whose mouth sits more
     than 0.1 mm inside the edge, or faces no edge, with move_mm, the move (move footprint by) that
-    makes it flush. A socket whose mouth can't be told (vertical) is a note, not a pass.
+    makes it flush. A socket whose mouth can't be told (vertical, which takes its plug from above,
+    or not square to the board) is listed in notes and doesn't fail. A project copy of a library
+    socket (same footprint name) counts as that socket.
     A footprint with no "PCB Edge" marker keeps its silk past the mouth, so moving it flush leaves
     DRC "silkscreen clipped by board edge": follow the fit_edge_connector prompt instead (a project
     copy with the marker, which auto_place then puts on the edge).

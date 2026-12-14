@@ -12,11 +12,13 @@ its own step, so a failure names the stage that broke:
   04 board        synced: every pad on its net, LCSC numbers on the footprints
   05 placement    every part inside the outline, no courtyard overlap
   06 routing      every connection routed; DRC clean with zones refilled
-  07 checks       check_board: ERC, voltages, design maths, worst case, stress, signals,
-                  drawing, PCB, copper (the intent carries the loads and the LDO's datasheet data)
+  07 checks       check_board: ERC, voltages, design maths, worst case, stress, signals, PCB
+                  (edge connectors on the edge), copper (the intent carries the loads and the
+                  LDO's datasheet data)
   07b maths       every design formula the board calls for is worked out from datasheet values and
                   in range: LED current, crystal load and start-up margin, I2C rise time and sink
                   current, USB-C Rd and the USB pull-up; capacitors within their voltage rating
+  07c drawing     the schematic drawing is clean under the STYLE bar
   08 pins         the firmware's pin file matches the board
   09 firmware     the test firmware on a Renode model built from the board: the LED blinks on the
                   pin D1 is wired to, the sensor answers at its strap address and its temperature
@@ -44,6 +46,7 @@ from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import load
+from kicad_mcp.design_check import _SECTIONS
 from kicad_mcp.netlist_design import check, parse
 
 HERE = Path(__file__).parent
@@ -386,14 +389,26 @@ def test_06_routing_completes_with_a_clean_drc():
 
 
 def test_07_board_checks_pass():
-    """check_board with the design intent and the STYLE drawing bar: every section passes (ERC,
-    voltages, design maths, stress, signals, a clean drawing, DRC, edge connectors on the edge,
-    copper). Fails with each section's failures."""
+    """check_board with the design intent: every section but the drawing passes (ERC, voltages,
+    design maths, stress, signals, DRC, edge connectors on the edge, copper). The drawing has its
+    own stage, 07c, so a failure there doesn't hide one here. Fails with each section's failures."""
     from kicad_mcp.design_check import check_board
     _routed()
-    r = check_board(_project()["sch"])
+    r = check_board(_project()["sch"], skip=["drawing"])
+    ran = {n for n, s in r["sections"].items() if not s.get("skipped")}
+    assert ran == set(_SECTIONS) - {"drawing"}, sorted(ran)   # pcb and copper too: the board has parts
     bad = {n: s["failures"] for n, s in r["sections"].items() if not s["passed"]}
     assert r["passed"] and not bad, bad
+
+
+def test_07c_schematic_drawing_is_clean():
+    """The drawing section of check_board under the STYLE bar (no wire crossings, no floating caps,
+    power entering at the start of the flow, no overlapping text) passes. Fails with each problem."""
+    from kicad_mcp.design_check import check_board
+    _routed()
+    r = check_board(_project()["sch"], skip=[n for n in _SECTIONS if n != "drawing"])
+    assert not r["sections"]["drawing"].get("skipped"), r["sections"]["drawing"]
+    assert r["passed"], r["sections"]["drawing"]["failures"]
 
 
 def test_07b_design_maths_are_worked_out_and_in_range():
@@ -565,7 +580,7 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
     line), C7 moves to an 0805 footprint (LCSC C1779), a part is moved into open board, and the BME280's SDO strap is
     moved from GND to +3V3. After a sync and repair_routing: ERC has no error, DRC is clean, the
     package is complete again, the BOM and CPL show each change, and the firmware no longer finds
-    the sensor at 0x76 (it now answers at 0x77). Fails on any change that doesn't arrive."""
+    the sensor at 0x76, while firmware built for 0x77 does. Fails on any change that doesn't arrive."""
     from kicad_mcp.board import move_footprint
     from kicad_mcp.board_repair import repair_routing
     from kicad_mcp.schematic import set_symbol_field
@@ -597,6 +612,9 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
     fw = _run(sch, d / "fw")
     text = "".join(fw["uart"].values())
     assert "tracewright e2e: hello" in text and "BME280: no answer" in text, (text, fw["errors"])
+    fw = _run(sch, d / "fw77", ("BME280_ADDR=0x77",))     # the sensor is still there, at its new address
+    text = "".join(fw["uart"].values())
+    assert "BME280 id 0x60" in text, (text, fw["errors"])
 
 
 def _pad_centre(fp) -> tuple[float, float]:

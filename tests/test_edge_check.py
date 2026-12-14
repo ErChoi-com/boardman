@@ -61,7 +61,7 @@ def test_a_bottom_side_socket_is_judged_on_its_own_body(board):
     assert e["faces"] == "bottom" and e["set_back_mm"] == pytest.approx(1, abs=1e-3), e
 
 
-def test_an_unknown_mouth_is_a_note_not_a_pass_and_other_parts_are_not_listed(board):
+def test_an_unknown_mouth_is_a_note_that_does_not_fail_and_other_parts_are_not_listed(board):
     place_footprint(board, "Connector_USB:USB_A_Molex_105057_Vertical", "J1", "USB_A", 125, 120)
     place_footprint(board, USB_C, "J2", "USB_C", 115, 120, rotation_deg=45)
     place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical", "J3", "HDR", 140, 120)
@@ -74,3 +74,21 @@ def test_a_board_with_no_outline_fails_a_socket_that_faces_no_edge(project):
     place_footprint(project["board"], USB_C, "J1", "USB_C", 120, 120, rotation_deg=-90)
     r = check_edge_connectors(project["board"])
     assert not r["passed"] and "no board edge lies left" in r["failures"][0], r
+
+
+def test_a_project_copy_of_a_library_socket_is_still_checked(board):
+    """A USB-C socket whose footprint was copied into a project library (another library name, no
+    "PCB Edge" marker) is judged like the library's own: set back 2 mm, it fails. Catches: only
+    KiCad's library names counted, so a project copy slips through unchecked."""
+    import pcbnew
+    from kicad_mcp import app
+    side, at, _ = SIDES[0]
+    place_footprint(board, USB_C, "J1", "USB_C", *at)
+    b = app.load(board)
+    fp = app.find_fp(b, "J1")
+    fp.SetFPID(pcbnew.LIB_ID("myproj", fp.GetFPID().GetLibItemName().wx_str()))
+    app.save(b, board)
+    r = check_edge_connectors(board)
+    e = _row(r, "J1")
+    assert e["footprint"].startswith("myproj:") and e["faces"] == side, e
+    assert not r["passed"] and e["set_back_mm"] == pytest.approx(2, abs=1e-3), r

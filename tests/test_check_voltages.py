@@ -192,8 +192,10 @@ def test_nets_without_a_dc_path_are_unknown(work):
 def test_a_net_on_a_connector_pin_is_driven_from_off_the_board(work):
     """A net that reaches a connector pin is set by whatever is plugged in: unknown, with the pin
     named, and so is what it reaches through parts (an LED's cathode on a header pin would
-    otherwise take a meaningless leakage voltage). A rail on the connector stays the rail.
-    Catches: the divider's no-load value reported for a net something else can drive."""
+    otherwise take a meaningless leakage voltage). A rail on the connector stays the rail. A net
+    named in expect keeps its value with nothing plugged in and is checked against its range.
+    Catches: the divider's no-load value reported for a net something else can drive, an expected
+    range on a header net turned into a warning that can't fail."""
     sch = _new(work)
     _divider(sch, "+5V", "10k", "10k")
     SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 100, 60, ref="J1", value="IN",
@@ -203,6 +205,10 @@ def test_a_net_on_a_connector_pin_is_driven_from_off_the_board(work):
     out = M.check_voltages(sch)
     assert "J1.1" in out["unknown"].get("MID", "") and "MID" not in out["nets"], out
     assert out["nets"]["+5V"] == 5.0 and "+5V" not in out["unknown"], out
+    for rng, ok in (([2.4, 2.6], True), ([3.0, 4.0], False)):   # named in expect: checked with nothing plugged in
+        out = M.check_voltages(sch, expect={"MID": rng})
+        assert abs(out["nets"]["MID"] - 2.5) < 0.01 and out["passed"] is ok, out
+        assert [v["net"] for v in out["violations"] if v["check"] == "expected"] == ([] if ok else ["MID"]), out
 
 
 def test_unnamed_rail_needs_rails_argument(work):
