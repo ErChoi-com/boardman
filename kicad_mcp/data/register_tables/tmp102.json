@@ -104,7 +104,7 @@
    "width_bits": 16,
    "reset": "0x4B00",
    "access": "rw",
-   "page": 16,
+   "page": 19,
    "fields": [
     {
      "name": "T",
@@ -120,7 +120,7 @@
    "width_bits": 16,
    "reset": "0x5000",
    "access": "rw",
-   "page": 16,
+   "page": 19,
    "fields": [
     {
      "name": "T",

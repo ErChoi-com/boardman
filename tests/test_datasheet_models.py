@@ -6,8 +6,9 @@ The tables in kicad_mcp/data/register_tables/ were written from the manufacturer
 link in each); a table that looks right but models the part wrongly (a 9-bit encoding for an 11-bit
 part, a read-only bit left writable, a lost reset value, auto-increment on a part that keeps its
 pointer) shows here as a byte that differs from the datasheet. Every expected value cites its
-datasheet page. All models run in one headless Renode session (Renode from $RENODE or PATH, as in
-the server), on the stm32f4 platform's I2C1-3 and SPI1. What the tables cannot model (alerts,
+datasheet page (NXP's LM75B, whose PDF could not be downloaded, its table or section). All models run
+in one headless Renode session (Renode from $RENODE or PATH, as in the server), on the stm32f4
+platform's I2C1-3 and SPI1. What the tables cannot model (alerts,
 saturation at the top of a range, conversion timing, computed registers) is listed in the README.
 """
 from __future__ import annotations
@@ -30,7 +31,8 @@ from quality import properties as P  # noqa: E402
 
 TABLES = ROOT / "kicad_mcp" / "data" / "register_tables"
 PLATFORM = "platforms/cpus/stm32f4.repl"
-PARENT = {"lm75": "i2c1", "tmp102": "i2c2", "ina219": "i2c1", "tca9555": "i2c1", "mcp9808": "i2c1", "lis3dh": "spi1"}
+PARENT = {"lm75": "i2c1", "tmp102": "i2c2", "lm75b": "i2c3", "ina219": "i2c1", "tca9555": "i2c1", "mcp9808": "i2c1",
+          "lis3dh": "spi1"}
 TIMEOUT_S = 300
 MARK = "@@"
 END = "-"                           # marks the end of a check's read
@@ -38,7 +40,7 @@ READ = 0x80                         # LIS3DH: RW bit of the SPI command byte
 MS = 0x40                           # LIS3DH: auto-increment bit of the SPI command byte
 TREE_GAP = 40                       # chars of tree drawing between "name (Class)" and "Address:" in `peripherals`
 
-# (table, check, steps, expected bytes of the last read, datasheet page) -- steps:
+# (table, check, steps, expected bytes of the last read, datasheet page or table / section) -- steps:
 #   ("w", b...) I2C write transaction (pointer, data...); ("r", n) I2C read of n bytes;
 #   ("x", b...) SPI transfer (command, data...): the bytes it returns after the command count as a read;
 #   ("set", property, value) the model's input (temperature, voltage).
@@ -53,6 +55,19 @@ CHECKS = [
     ("lm75", "temp_m55", [("set", "Temperature", -55), ("w", 0), ("r", 2)], [0xC9, 0x00], 14),      # 192h
     ("lm75", "temp_read_only", [("set", "Temperature", 25), ("w", 0, 0x12, 0x34), ("w", 0), ("r", 2)], [0x19, 0x00], 16),
     ("lm75", "pointer_latched", [("w", 3), ("r", 2), ("r", 2)], [0x50, 0x00], 15),
+    # NXP LM75B (rev 6.1): 11-bit, 0.125 C per count in D15..D5 (Table 9, examples Table 10); Tos / Thyst
+    # 9-bit (7.4.4); POR Table 5; the pointer is kept (7.4.1). Values that tell 11 bits from TI's 9.
+    ("lm75b", "conf_reset", [("w", 1), ("r", 1)], [0x00], "Table 5"),
+    ("lm75b", "thyst_reset", [("w", 2), ("r", 2)], [0x4B, 0x00], "Table 5"),
+    ("lm75b", "tos_reset", [("w", 3), ("r", 2)], [0x50, 0x00], "Table 5"),
+    ("lm75b", "temp_126p125", [("set", "Temperature", 126.125), ("w", 0), ("r", 2)], [0x7E, 0x20], "Table 10"),  # 3F1h
+    ("lm75b", "temp_0p125", [("set", "Temperature", 0.125), ("w", 0), ("r", 2)], [0x00, 0x20], "Table 10"),     # 001h
+    ("lm75b", "temp_m0p125", [("set", "Temperature", -0.125), ("w", 0), ("r", 2)], [0xFF, 0xE0], "Table 10"),   # 7FFh
+    ("lm75b", "temp_m54p875", [("set", "Temperature", -54.875), ("w", 0), ("r", 2)], [0xC9, 0x20], "Table 10"),  # 649h
+    ("lm75b", "temp_read_only", [("set", "Temperature", 25), ("w", 0, 0x12, 0x34), ("w", 0), ("r", 2)], [0x19, 0x00],
+     "Table 5"),
+    ("lm75b", "thyst_9_bits", [("w", 2, 0xFF, 0xFF), ("w", 2), ("r", 2)], [0xFF, 0x80], "7.4.4"),
+    ("lm75b", "pointer_latched", [("w", 3), ("r", 2), ("r", 2)], [0x50, 0x00], "7.4.1"),
     # TI TMP102 (SBOS397I): 12-bit left-justified, 0.0625 C per count; R1/R0 and AL read-only
     ("tmp102", "config_reset", [("w", 1), ("r", 2)], [0x60, 0xA0], 17),
     ("tmp102", "tlow_reset", [("w", 2), ("r", 2)], [0x4B, 0x00], 19),
@@ -166,7 +181,7 @@ def _wrong(work, tables):
     """The checks whose bytes differ from the datasheet's, and the models not on their address."""
     models, log = _run(work, tables)
     got = _results(log)
-    bad = [f"{n}.{lbl} (datasheet p{page}): want {[hex(b) for b in want]}, got "
+    bad = [f"{n}.{lbl} (datasheet {f'p{page}' if isinstance(page, int) else page}): want {[hex(b) for b in want]}, got "
            f"{[hex(b) for b in got.get(f'{n}.{lbl}', [])] or 'nothing'}"
            for n, lbl, _, want, page in CHECKS if got.get(f"{n}.{lbl}") != want]
     for n, g in models.items():
@@ -190,6 +205,7 @@ def test_models_answer_as_their_datasheets_say(work):
 MISTAKES = {
     "lm75": (lambda t: (t["hooks"][0].update(counts_per_unit=8, shift=5),                           # LM75B's 11 bits
                         t["registers"][0]["fields"][0].update(lsb=5, width=11)), "lm75.temp_30p125_9bit"),
+    "lm75b": (lambda t: t["hooks"][0].update(counts_per_unit=2, shift=7), "lm75b.temp_0p125"),        # TI's 9 bits
     "tmp102": (lambda t: t.update(auto_increment=True), "tmp102.pointer_kept"),
     "ina219": (lambda t: t["registers"][5]["fields"][1].update(access="rw"), "ina219.calibration_fs0_void"),
     "tca9555": (lambda t: t["registers"][2].update(reset=0), "tca9555.output_reset"),
@@ -200,7 +216,7 @@ MISTAKES = {
 
 def test_the_checks_catch_a_wrong_table(work):
     """The Renode checks fail, naming the check, when a table carries a plausible mistake: an 11-bit
-    encoding on the 9-bit LM75, auto-increment on the TMP102, the INA219's void FS0 made writable, a
+    encoding on the 9-bit LM75 and a 9-bit one on NXP's 11-bit LM75B, auto-increment on the TMP102, the INA219's void FS0 made writable, a
     lost TCA9555 reset value, a writable MCP9808 ID, a wrong LIS3DH WHO_AM_I. Catches a check
     harness that passes whatever the model answers (markers not parsed, every read empty)."""
     runs = iter(("ok", "broken"))
@@ -221,10 +237,11 @@ def test_the_checks_catch_a_wrong_table(work):
 
 def test_every_shipped_table_cites_a_manufacturer_datasheet():
     """Every shipped table links its datasheet on the manufacturer's own site (not a distributor or
-    aggregator), and every register of a table with an extracted PDF cites its page. Catches: a
-    distributor link, an empty link, a register added without its page."""
+    aggregator), and every register cites its page unless the table says why none can (no_pages);
+    every shipped table has its Renode checks here. Catches: a distributor link, an empty link, a
+    register added without its page, a table left out of the Renode checks."""
     for p in sorted(TABLES.glob("*.json")):
         t = RS.load(str(p))
         assert RC.datasheet_host(t["datasheet"])["manufacturer"], (p.name, t["datasheet"])
-        if p.stem != "lm75b":       # NXP's PDF could not be fetched here: no pages (said in its note)
-            assert all(isinstance(r.get("page"), int) for r in t["registers"]), p.name
+        assert t.get("no_pages") or all(isinstance(r.get("page"), int) for r in t["registers"]), p.name
+        assert p.stem in PARENT and p.stem in {n for n, *_ in CHECKS}, p.name
