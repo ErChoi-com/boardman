@@ -545,8 +545,12 @@ def cli(*args: str, timeout: int = 300) -> str:
     # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for _ in range(3):
-        r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL, creationflags=flags)
+        try:
+            r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL, creationflags=flags)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
+                                    "or set KICAD_BIN to its bin folder") from None
         out = (r.stdout + r.stderr).strip()
         # 0xC000013A with no output: the process was stopped while starting (seen when several
         # kicad-cli start at once), not a real failure: try again

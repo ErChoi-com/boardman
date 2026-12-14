@@ -50,6 +50,10 @@ def _resolve(name, cache, teardown, stack=()):
 def run_one(fn) -> tuple[bool, str]:
     cache, teardown = {}, []
     ok, msg = True, ""
+    unraisable, hook = [], sys.unraisablehook
+    # a ResourceWarning raised in __del__ (a file or subprocess left to the garbage collector)
+    # never reaches the warnings filter: it goes to sys.unraisablehook, so catch it there too
+    sys.unraisablehook = unraisable.append
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ResourceWarning)
@@ -61,6 +65,11 @@ def run_one(fn) -> tuple[bool, str]:
             gc.collect()
     except Exception:
         ok, msg = False, traceback.format_exc(limit=6)
+    finally:
+        sys.unraisablehook = hook
+    if unraisable:
+        ok, msg = False, msg + "".join(f"unraisable in {u.object!r}: {u.exc_type.__name__}: {u.exc_value}\n"
+                                       for u in unraisable)
     for gen in reversed(teardown):
         try:
             next(gen)

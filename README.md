@@ -130,10 +130,13 @@ kicad_mcp/
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
   quality/properties.py  DiscordBot's property templates (idempotent, round_trip, undoes, postcondition,
-                       never_crashes, stateful, ...), copied unchanged
+                       never_crashes, stateful, ...), plus catches; order_independent also tries the
+                       reversed order, and a numpy False fails like False. test_quality_properties.py
+                       checks every template passes a true rule and catches a false one
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
-  run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);
+  run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
+                       when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
                        symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
@@ -185,27 +188,60 @@ tests/
 
 ## Setup
 
-Needs KiCad 10 (Windows paths below; on Linux/macOS use KiCad's Python the same way).
+**Install every dependency first, before running the server or the tests.** The tools call
+KiCad, ngspice, Renode and the ARM compiler as programs or libraries; a test that needs one that is
+missing fails and names it.
+
+| Needed for | What | Tested with |
+|---|---|---|
+| everything | KiCad 10: `kicad-cli` and the `pcbnew` Python module | 10.0.9 |
+| everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
+| voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
+| `run_firmware`, the end-to-end test | Renode | 1.17.0 |
+| the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| optional: `autoroute`, router benchmarks | Java 21+ and `~/.kicad-mcp/freerouting.jar` | OpenJDK 21 |
+| optional: 3D exports and renders | KiCad's 3D models (`kicad-packages3d`) | |
+| tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
+
+Ubuntu 24.04:
+
+```bash
+sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
+sudo apt install kicad kicad-symbols kicad-footprints libngspice0 ngspice gcc-arm-none-eabi libnewlib-arm-none-eabi
+# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.0_amd64.deb)
+sudo apt install ./renode_1.17.0_amd64.deb
+# optional: sudo apt install kicad-packages3d openjdk-21-jre
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
+python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
+.venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
+claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
+
+On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-table` and
+`fp-lib-table` from `/usr/share/kicad/template/` to `~/.config/kicad/10.0/`.
+
+Windows (PowerShell):
 
 ```powershell
 git clone https://github.com/ErChoi-com/tracewright
 cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 ```
 
-The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+KiCad's Windows install includes ngspice. Renode: the portable build from
+https://github.com/renode/renode/releases (tested with 1.17), with `RENODE` set to its folder or
+executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
 
-Optional:
-- **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
-  (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
-- **Freerouting** (for `autoroute`): see Known limits; without it the built-in router is used.
+The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+Freerouting is optional (see Known limits); without it the built-in router is used.
 
-Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
-`.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
-`.venv\Scripts\python.exe tests\run_tests.py`. `test_run_firmware` needs Renode and downloads three of
-Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first run.
+Tests: `.venv/bin/python -m playwright install chromium` for the visual check, then
+`.venv/bin/python tests/run_tests.py` (or `pytest`). `test_run_firmware` downloads three of
+Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first
+run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
+Renode run, one stage per test (about 15 minutes).
 
 ## Typical flow
 
