@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 from compare import hybrid
+from common import read_pairs, renode_cmd
 
 R, pairs, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3]).resolve()
 only = set(sys.argv[4:])
@@ -13,7 +14,7 @@ LOAD_SECONDS = 40
 LOADED = "PLATFORM_LOADED"     # printed only when the load command returned without error
 out.mkdir(parents=True, exist_ok=True)
 cpus = R / "platforms" / "cpus"
-P = [(cpus / l.split("\t")[0], Path(l.split("\t")[1])) for l in pairs.read_text().splitlines() if l]
+P = read_pairs(pairs, cpus)
 cat = json.loads((Path(__file__).parent / "classes.json").read_text())
 for repl, svd in P:
     if only and repl.stem not in only or "nvic" not in G.read_repl(repl):
@@ -25,7 +26,7 @@ for repl, svd in P:
     f.write_text(text, encoding="utf-8")
     logf = out / f"{repl.stem}.log"
     with open(logf, "w", encoding="utf-8", errors="replace") as fh:
-        pr = subprocess.Popen([str(R / "renode.exe"), "--disable-gui", "--plain", "--console", "-e",       # console: no shared telnet port
+        pr = subprocess.Popen(renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e",       # console: no shared telnet port
                                f"mach create; machine LoadPlatformDescription @{f.as_posix()}; echo \"{LOADED}\"; quit"],
                               cwd=R, stdout=fh, stderr=subprocess.STDOUT)
         try:
