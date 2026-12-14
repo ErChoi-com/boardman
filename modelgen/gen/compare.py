@@ -62,9 +62,15 @@ def drop_blocks(text: str, names: set) -> str:
     return "\n".join(out)
 
 
-def declared_by_dependents(chip: str, R: Path) -> set:
-    """Names declared in repl files that build on this chip (variants, boards): generated names must not take them."""
-    names, reach, changed = set(), {f"cpus/{chip}.repl", f"./{chip}.repl"}, True
+DECLARATION = re.compile(r"^(\w+)\s*:\s*[\w.]+\s*@(.*)$", re.M)          # declarations, not updates
+SYSBUS_AT = re.compile(r"^\s*sysbus\s+<?\s*(0x[0-9A-Fa-f_]+)")
+
+
+def declared_by_dependents(chip: str, R: Path) -> dict:
+    """Blocks declared in repl files that build on this chip (variants, boards) -> the sysbus address they
+    are declared at (None elsewhere).  Generated blocks take neither their names nor their addresses: a
+    variant or board adds what the shipped chip leaves out (stm32l072's rng, ramn's pwr shim)."""
+    found, reach, changed = {}, {f"cpus/{chip}.repl", f"./{chip}.repl"}, True
     files = list((R / "platforms").rglob("*.repl"))
     while changed:
         changed = False
@@ -73,9 +79,11 @@ def declared_by_dependents(chip: str, R: Path) -> set:
             key = f.relative_to(R / "platforms").as_posix()
             if key not in reach and any(r in t for r in reach):
                 reach |= {key, "./" + f.name}
-                names |= set(re.findall(r"^(\w+)\s*:\s*[\w.]+\s*@", t, re.M))   # declarations, not updates
+                for name, where in DECLARATION.findall(t):
+                    m = SYSBUS_AT.match(where)
+                    found.setdefault(name, int(m.group(1).replace("_", ""), 16) if m else None)
                 changed = True
-    return names
+    return found
 
 
 def fit_inside(model: dict, rest: dict, at) -> set:
@@ -107,11 +115,16 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
     bases = {p["base"] for p in G.read_svd(svd)["peripherals"].values()}
     dependents = declared_by_dependents(chip_repl.stem, root)
     model, missing = G.generate(svd, known, catalogue, reserved=G.outside_svd(ship, G.read_svd(svd)))
+    claimed = [a for a in dependents.values() if a is not None]
+    yielded = sorted(n for n, g in model["peripherals"].items()
+                     if any(g["addr"] <= a < g["addr"] + (g.get("size") or 1) for a in claimed))
+    for n in yielded:                            # a variant or board declares its own block there
+        model["peripherals"].pop(n)
     bases |= {g["addr"] for g in model["peripherals"].values()}     # a block placed at its register window
     at = lambda e: e.get("addrs") or ([e["addr"]] if e.get("addr") is not None else [])
     replaced = {n for n, e in ship.items() if any(a in bases and a < CORE_PRIVATE for a in at(e))}
     replaced |= fit_inside(model, {n: e for n, e in ship.items() if n not in replaced}, at)
-    keep = (set(ship) - replaced) | dependents
+    keep = (set(ship) - replaced) | set(dependents)
     # the platform's other files and the tests name blocks as the shipped file does: a generated block
     # standing where a shipped one stood takes its name
     by_addr = {a: n for n in sorted(replaced) for a in at(ship[n])}
@@ -134,7 +147,8 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
     text, pruned = G.prune_dangling(text.rstrip() + "\n\n" + "\n\n".join(renamed) + "\n")
     return text, {"replaced": len(replaced), "generated": len(model["peripherals"]), "missing": len(missing),
                   "covered": sorted(replaced - {n for n, e in ship.items() if any(a in bases for a in at(e))}),
-                  "renamed": len(mapping), "pruned": pruned, "left_out": missing, "adjusted": model.get("notes", [])}
+                  "renamed": len(mapping), "pruned": pruned, "left_out": missing, "adjusted": model.get("notes", []),
+                  "yielded": yielded}
 
 
 def official(xml_path: Path):

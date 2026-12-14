@@ -1,8 +1,9 @@
 """Load each chip's hybrid model (compare.py's) in headless Renode; print the first load error per chip,
 and what the model gave up: SVD peripherals the generator left out, references and windows it dropped
-or changed (adjusted), shipped blocks that stood inside a generated block's registers (covered), and
-references to replaced blocks the hybrid pruned from the shipped file.  Details per chip go to
-<out dir>/loadcheck.json.
+or changed (adjusted), shipped blocks that stood inside a generated block's registers (covered),
+references to replaced blocks the hybrid pruned from the shipped file, and generated blocks left out
+because a variant or board of the chip declares its own block at their address (yielded).
+Details per chip go to <out dir>/loadcheck.json.
 usage: python -I loadcheck.py <renode dir> <pairs.tsv> <out dir> [chips...]"""
 import json, re, subprocess, sys
 from pathlib import Path
@@ -45,8 +46,10 @@ for repl, svd in P:
     line = text.splitlines()[int(at[0]) - 1].strip() if at else ""
     verdict = err[0].strip()[:160] if err else "LOADS" if re.search(rf"^{LOADED}\s*$", log, re.M) else "NO RESULT (Renode did not run)"
     report[repl.stem] = {"verdict": verdict, "at": line if err else "", "left_out": st["left_out"],
-                         "adjusted": st["adjusted"], "covered": st["covered"], "pruned": st["pruned"]}
+                         "adjusted": st["adjusted"], "covered": st["covered"], "pruned": st["pruned"],
+                         "yielded": st["yielded"]}
     print(f"{repl.stem:20s} {verdict}  {('@ ' + line) if err else ''}", flush=True)
     print(f"{'':20s} left out {len(st['left_out'])}, adjusted {len(st['adjusted'])}, shipped blocks inside "
-          f"generated ones {len(st['covered'])}, references pruned {len(st['pruned'])}", flush=True)
+          f"generated ones {len(st['covered'])}, references pruned {len(st['pruned'])}, "
+          f"yielded to a variant's or board's block {len(st['yielded'])}", flush=True)
 (out / "loadcheck.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
