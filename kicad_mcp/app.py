@@ -17,6 +17,7 @@ import wx  # noqa: E402  (before pcbnew: its first wx log must not become a dial
 wx.Log.SetActiveTarget(wx.LogStderr())
 
 import pcbnew  # noqa: E402
+import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
 KICAD_BIN = Path(os.environ.get("KICAD_BIN", r"C:\Program Files\KiCad\10.0\bin"))
@@ -189,6 +190,7 @@ def _register(names):
         fn, args, kwargs, group = _ALL[n]
         _orig_tool(*args, **kwargs)(fn)
         t = mcp._tool_manager.get_tool(n)
+        t.fn_metadata = _Meta(t.fn_metadata, n if n in FAMILIES else None)
         t.parameters = slim_schema(t.parameters)
         if docs != "full":
             lim = DESC_CORE_MAX_CHARS if group == "core" or n in FAMILIES else DESC_MAX_CHARS
@@ -297,28 +299,37 @@ def _member_args(member: str, args) -> dict:
 
 
 def _family_tool(name: str):
-    """Swap the placeholder registration of a family for its real schema and dispatch."""
-    t = mcp._tool_manager.get_tool(name)
-    t.parameters = family_schema(name, _KINDS.get(name))
-    if isinstance(t.fn_metadata, _FamilyMeta):
-        return
-    t.fn_metadata = _FamilyMeta(t.fn_metadata, name)
+    """Swap the placeholder schema of a family for the real one (_Meta already dispatches it)."""
+    mcp._tool_manager.get_tool(name).parameters = family_schema(name, _KINDS.get(name))
 
 
-class _FamilyMeta:
-    """FastMCP's own metadata for a family tool, except the call goes to call_family."""
-    def __init__(self, base, name):
-        self._base, self._name = base, name
+class _Meta:
+    """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and a returned
+    list is one text block holding the JSON list. FastMCP sends one block per item, which a client
+    that joins blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d
+    show=True) keeps its blocks."""
+    def __init__(self, base, family_name=None):
+        self._base, self._name = base, family_name
 
     def __getattr__(self, attr):
         return getattr(self._base, attr)
 
-    @staticmethod
-    def pre_parse_json(a):
-        return a
+    def pre_parse_json(self, a):
+        return a if self._name else self._base.pre_parse_json(a)
 
-    async def call_fn_with_arg_validation(self, _fn, _is_async, arguments, _direct):
-        return call_family(self._name, **arguments)
+    async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
+        if self._name:
+            return call_family(self._name, **arguments)
+        return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+
+    def convert_result(self, result):
+        from mcp.server.fastmcp.utilities.types import Audio, Image
+        from mcp.types import ContentBlock, TextContent
+        out = self._base.convert_result(result)
+        if not isinstance(result, (list, tuple)) or any(isinstance(i, (ContentBlock, Image, Audio)) for i in result):
+            return out
+        block = [TextContent(type="text", text=pydantic_core.to_json(result, fallback=str, indent=2).decode())]
+        return (block, out[1]) if isinstance(out, tuple) else block
 
 
 _HIDDEN: dict = {}           # old member name -> its Tool, built on first call, never listed
@@ -332,6 +343,7 @@ def _get_tool(name, _orig=mcp._tool_manager.get_tool):
         if name not in _HIDDEN:
             from mcp.server.fastmcp.tools import Tool
             _HIDDEN[name] = Tool.from_function(_ALL[name][0], name=name)
+            _HIDDEN[name].fn_metadata = _Meta(_HIDDEN[name].fn_metadata)
         t = _HIDDEN[name]
     return t
 
