@@ -751,7 +751,19 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
     stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
-    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}."""
+    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}.
+
+    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
+      rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
+      nets {"VREF": "2.5±2%", "ADC_IN": [0, 3.3]}       DC ranges (what check_voltages calls expect)
+      regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}
+      leds {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20}, "D3": {"vf": 3.0}}
+      crystals {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%"}}   filters {"FILT": "1.6k±10%"} (Hz)
+      adc {"SENSE": {"full_scale": 3.3}}   tolerance {"R": "1%", "C": "10%", "R5": "5%"}
+      loads {"+3V3": 0.25} (A)   sources ["Net-(J1-Pin_1)"]   ambient_c_max 50   derating {"semi_voltage": 0.7}
+      parts {"L1": {"isat": 3.2, "irms": 2.8}, "Q9": {"waive": "why"}}   (ratings for check_stress)
+      copper {"temp_rise_c": 10, "drop_max": 0.05, "feeds": {"+3V3": "U2"}}
+      signals {"allow_tied": {"U1": ["A0", "A1"]}, "pulled_internally": ["NRST"]}"""
     skip = list(skip or [])
     if not isinstance(skip, list) or any(s not in _SECTIONS for s in skip):
         raise ValueError(f"skip: names must be from {list(_SECTIONS)}, got {skip!r}")

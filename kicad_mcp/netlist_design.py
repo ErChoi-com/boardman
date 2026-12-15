@@ -132,6 +132,12 @@ def parse(netlist) -> dict:
         nets = dict(nets)
     else:
         raise ValueError("netlist must be text or a dict")
+    from .design_check import _KEYS   # intent.json is what check_board reads: refuse what it would refuse
+    if not isinstance(intent, dict):
+        errs.append(f"intent must be a JSON object, got {type(intent).__name__}")
+    elif set(intent) - set(_KEYS):
+        errs.append(f"intent: unknown key(s) {sorted(set(intent) - set(_KEYS))}; allowed: {list(_KEYS)} "
+                    "(check.board's help says what each holds)")
     if errs:
         raise ValueError("; ".join(errs))
     return {"parts": parts, "nets": nets, "nc": nc, "intent": intent}
