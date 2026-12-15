@@ -507,6 +507,22 @@ def test_invented_registers_and_fields_count_as_wrong():
     assert [(m["register"], m["key"]) for m in c["mismatches"] if m["want"] is not None] == [("Configuration", "masks")]
 
 
+def test_a_second_register_at_one_offset_counts_as_invented():
+    """A raw draft that gives offset 0 twice, a wrong register then the right one, scores the
+    second as invented (want None) and the first against the reference. Catches: the later
+    register at an offset silently replacing the earlier one, so a draft that lists a wrong
+    register and then the right one scores as if it had only the right one."""
+    cand = _ref()
+    wrong = dict(cand["registers"][0], name="Bogus", width_bits=8, access="rw")
+    cand["registers"].insert(0, wrong)
+    c = RC.compare(cand, _ref())
+    assert c["registers"]["extra"] == ["0x0#2"] and c["registers"]["found"] == 3, c["registers"]
+    assert c["scores"]["name"] == [2, 4] and c["scores"]["access"] == [2, 4], c["scores"]
+    at0 = [m for m in c["mismatches"] if m["offset"] == 0]
+    assert {m["got"] for m in at0 if m["key"] == "name"} == {"BOGUS", "TEMPERATURE"}, at0
+    assert sum(m["want"] is None for m in at0) == len(RC.REGISTER_KEYS), at0      # the repeat, invented
+
+
 def test_cited_pages_must_show_the_register(work):
     """Catches: a page past the end accepted, a register cited on a page that never mentions it,
     a page that gives only the address (0x0F or 0Fh) refused, a register with no page checked, a

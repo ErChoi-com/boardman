@@ -37,13 +37,28 @@ def read_reference(path) -> dict:
 
 
 def _regs(t: dict) -> dict:
-    """offset -> register with ints, width, masks and fields (a draft or a loaded table alike)."""
+    """offset -> register with ints, width, masks and fields (a draft or a loaded table alike). A
+    raw draft can give one offset twice: the first keeps the offset, and each later one is keyed
+    (offset, n) so compare scores it as invented rather than dropping it unseen."""
     out = {}
     for r in t.get("registers", []):
         r = dict(r, offset=RS.num(r["offset"]), reset=RS.num(r.get("reset", 0)), width_bits=RS.num(r["width_bits"]))
         r["masks"] = RS.masks(r)
-        out[r["offset"]] = r
+        key, n = r["offset"], 1
+        while key in out:
+            key, n = (r["offset"], n), n + 1
+        out[key] = r
     return out
+
+
+def _order(key) -> tuple:
+    """Sort key for offset keys: an offset, then its repeats."""
+    return (key, 0) if isinstance(key, int) else key
+
+
+def _hx(key) -> str:
+    """An offset key as hex (a repeated offset keeps its count: 0x0#2)."""
+    return hex(key) if isinstance(key, int) else f"{hex(key[0])}#{key[1] + 1}"
 
 
 def _hex(masks: dict) -> dict:
@@ -75,12 +90,12 @@ def compare(candidate: dict, reference: dict) -> dict:
         for k in keys:
             scores[k][1] += 1
             g, w = got and got[k], want and want[k]
-            if got is not None and want is not None and g == w:
+            if g == w:                  # a missing side is None; RS.masks refuses a None value on the other
                 scores[k][0] += 1
             else:
-                bad.append({"offset": off, "register": name, "key": k, "got": g, "want": w})
+                bad.append({"offset": off if isinstance(off, int) else off[0], "register": name, "key": k, "got": g, "want": w})
 
-    for off in sorted(set(ref) | set(cand)):
+    for off in sorted(set(ref) | set(cand), key=_order):
         c, w = cand.get(off), ref.get(off)
         score(REGISTER_KEYS, off, (w or c)["name"], _values(c), _values(w))
         cf = {(f["lsb"], f["width"]): f for f in (c or {}).get("fields") or []}
@@ -89,8 +104,8 @@ def compare(candidate: dict, reference: dict) -> dict:
             label = f"{(w or c)['name']}.{(wf.get(span) or cf.get(span))['name']}"
             score(FIELD_KEYS, off, label, _field_values(cf.get(span)), _field_values(wf.get(span)))
     return {"registers": {"reference": len(ref), "found": len(set(ref) & set(cand)),
-                          "missing": [hex(o) for o in sorted(set(ref) - set(cand))],
-                          "extra": [hex(o) for o in sorted(set(cand) - set(ref))]},
+                          "missing": [_hx(o) for o in sorted(set(ref) - set(cand), key=_order)],
+                          "extra": [_hx(o) for o in sorted(set(cand) - set(ref), key=_order)]},
             "scores": scores,
             "accuracy": {k: round(r / n, 3) if n else None for k, (r, n) in scores.items()},
             "mismatches": bad}
