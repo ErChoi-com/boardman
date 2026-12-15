@@ -41,6 +41,45 @@ def _repo_files() -> set[Path]:
     return {p for p in ROOT.rglob("*") if p.is_file() and not skip & set(p.relative_to(ROOT).parts)}
 
 
+class _MonkeyPatch:
+    """pytest's monkeypatch for tests/run_tests.py (pytest's own is used under pytest): setattr,
+    setenv and delenv, all undone after the test."""
+
+    def __init__(self):
+        self._undo = []
+
+    def setattr(self, obj, name, value):
+        old = getattr(obj, name)
+        self._undo.append(lambda: setattr(obj, name, old))
+        setattr(obj, name, value)
+
+    def setenv(self, name, value):
+        old = os.environ.get(name)
+        self._undo.append(lambda: os.environ.pop(name, None) if old is None else os.environ.__setitem__(name, old))
+        os.environ[name] = str(value)
+
+    def delenv(self, name, raising=True):
+        if name not in os.environ:
+            if raising:
+                raise KeyError(name)
+            return
+        self.setenv(name, os.environ[name])
+        del os.environ[name]
+
+    def undo(self):
+        while self._undo:
+            self._undo.pop()()
+
+
+def _monkeypatch():
+    mp = _MonkeyPatch()
+    yield mp
+    mp.undo()
+
+
+FIXTURES["monkeypatch"] = (_monkeypatch, False)    # read by run_tests.py only; pytest brings its own
+
+
 @fixture
 def work():
     """A fresh scratch folder, removed afterwards."""

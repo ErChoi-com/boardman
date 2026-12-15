@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import tempfile
 
 from quality import properties as P
 
@@ -55,6 +57,18 @@ def _gen_call(rng):
 
 
 def _outcome(fn):
+    """fn's verdict, run in a fresh empty folder: the family call and the member call each start from the
+    same state, so a create that worked once doesn't make the other side see FileExistsError."""
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            return _verdict(fn)
+        finally:
+            os.chdir(here)
+
+
+def _verdict(fn):
     try:
         return ("ok", json.dumps(fn(), sort_keys=True, default=str))
     except ALLOWED as e:
