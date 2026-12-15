@@ -156,3 +156,92 @@ def test_check_only_and_nonempty_dir(work):
     else:
         raise AssertionError("built into a non-empty folder")
     assert os.listdir(out) == ["keep.txt"]
+
+
+def _scaffold(d: Path) -> dict:
+    """What an agent makes before design_from_netlist when a part isn't in KiCad's libraries:
+    create.project, then create.symbol / create.footprint in that project."""
+    from kicad_mcp.custom_parts import create_footprint, create_symbol
+    from kicad_mcp.project import create_project
+    create_project(str(d), "pad")
+    s = create_symbol(str(d), "Stick", [{"number": "1", "name": "X"}, {"number": "2", "name": "Y"},
+                                        {"number": "3", "name": "GND", "type": "power_in"}])
+    f = create_footprint(str(d), "StickFP", pattern={"kind": "row", "pins": 3, "pitch_mm": 2.54,
+                                                     "pad_mm": [1.7, 1.7], "drill_mm": 1.0})
+    return {"parts": {"U1": [s["lib_id"], "Stick", f["footprint"]], "R1": ["R", "10k", "0603"],
+                      "R2": ["R", "10k", "0603"]},
+            "nets": {"X": ["U1.X", "R1.1"], "Y": ["U1.Y", "R2.1"], "GND": ["U1.GND", "R1.2", "R2.2"]}}
+
+
+def _files(d: Path) -> dict:
+    return {str(q.relative_to(d)): q.read_bytes() if q.is_file() else None for q in d.rglob("*")}
+
+
+def test_fills_a_create_project_folder_with_its_own_library_parts(work):
+    """Catches (practice run01 F4, F5): a symbol/footprint made with create.symbol/create.footprint in
+    the project 'not found'; check_only passing where the build then refuses the folder; a second
+    build over a finished design."""
+    d = Path(work) / "pad"
+    net = _scaffold(d)
+    assert ND.design_from_netlist(str(d), "pad", net, check_only=True)["ok"] == 1
+    out = ND.design_from_netlist(str(d), "pad", net)
+    assert out["ok"] == 1 and out["erc"]["e"] == 0 and out["pcb"]["added"] == 3, out
+    nl = get_netlist(out["sch"])
+    assert {c["ref"]: c["footprint"] for c in nl["components"]}["U1"] == "pad_lib:StickFP"
+    assert frozenset({"U1.3", "R1.2", "R2.2"}) in _partition(nl)
+    snap = _files(d)
+    for check_only in (True, False):     # now holds a design: both refuse it, the same way
+        try:
+            ND.design_from_netlist(str(d), "pad", net, check_only=check_only)
+        except FileExistsError as e:
+            assert "already has symbols" in str(e), e
+        else:
+            raise AssertionError(f"check_only={check_only} accepted a folder with a design in it")
+    assert _files(d) == snap
+
+
+def test_failed_build_leaves_the_folder_as_it_was(work):
+    """Catches (F5): a build that fails half way leaving sheets behind, so every retry needs a new
+    folder. The failure is put in at the last step (the board sync), after every sheet is written."""
+    from kicad_mcp import sync
+
+    def boom(*a, **k):
+        raise RuntimeError("sync failed")
+    real = sync.sync_pcb_from_schematic
+    sync.sync_pcb_from_schematic = boom
+    try:
+        d = Path(work) / "pad"
+        net = _scaffold(d)
+        snap = _files(d)
+        for where, text in ((d, net), (Path(work) / "new", BASE)):
+            try:
+                ND.design_from_netlist(str(where), "pad", text)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("the failure did not surface")
+        assert _files(d) == snap, sorted(set(_files(d)) ^ set(snap))
+        assert not (Path(work) / "new").exists()
+    finally:
+        sync.sync_pcb_from_schematic = real
+    assert ND.design_from_netlist(str(d), "pad", net)["ok"] == 1     # and the retry works in place
+
+
+def test_stacked_same_name_pins_count_as_one(work):
+    """Catches (F12(2)): demanding every hidden pin stacked under USB-C's VBUS/GND be listed. KiCad
+    joins pins stacked at one position, so wiring A4 wires A9/B4/B9: the built netlist must show them."""
+    t = """J1 Connector:USB_C_Receptacle_USB2.0_16P USB Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal
+R1-R2 R 5.1k 0603
+C1 C 10u 0805
+VBUS: J1.A4 C1.1
+GND: J1.A1 J1.SH R1.2 R2.2 C1.2
+CC1: J1.CC1 R1.1
+CC2: J1.CC2 R2.1
+NC: J1.D+ J1.D- J1.SBU1 J1.SBU2
+"""
+    out = ND.design_from_netlist(str(Path(work) / "u"), "u", t, pcb=False)
+    nets = {n["name"].lstrip("/"): set(n["pins"]) for n in get_netlist(out["sch"])["nets"]}
+    assert {"J1.A4", "J1.A9", "J1.B4", "J1.B9", "C1.1"} <= nets["VBUS"], nets["VBUS"]
+    assert {"J1.A1", "J1.A12", "J1.B1", "J1.B12"} <= nets["GND"], nets["GND"]
+    _, errs = ND.check(ND.parse(t.replace("NC: J1.D+", "FOO: J1.A9 J1.D+")))
+    assert "J1.A9 on VBUS and FOO" in errs, errs     # a stacked pin can't go to another net
