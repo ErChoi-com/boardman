@@ -15,6 +15,7 @@ Boards are built with the server's own tools: schematic -> sync -> move -> track
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from quality import properties as P
 
@@ -569,3 +570,25 @@ def test_zones_with_no_uuid_are_still_checked_for_stale_fills(work):
     res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 0.1}}, feeds={"+5V": "J1"}))
     stale = [f for f in res["findings"] if f["check"] == "zone_fill" and not f["ok"]]
     assert {f["net"] for f in stale} == {"GND"}, res["findings"]
+
+
+def test_a_custom_rule_making_pads_solid_is_seen_in_the_fill(work):
+    """catches: a pad that a custom rule (zone_connection solid) joins solidly to its zone taken as
+    unconnected (copper_open) or as hanging on thermal spokes because the zone's own setting says
+    thermal. pcbnew does not read a .kicad_dru, so the fill is the only witness (practice run F24:
+    three MCU ground pins reported open on a board with 0 DRC errors)."""
+    from kicad_mcp.cli_tools import run_drc
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
+    Path(pcb).with_suffix(".kicad_dru").write_text(
+        '(version 1)\n(rule "pads solid" (condition "A.Type == \'Pad\'") (constraint zone_connection solid))\n',
+        encoding="utf-8")
+    from kicad_mcp.pcb_more import edit_zone
+    add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[107, 107], [133, 107], [133, 111], [107, 111]],
+             clearance_mm=0.3, min_width_mm=0.2, fill=False)
+    edit_zone(pcb, net="+5V", pad_connection="thermal", thermal_spoke_mm=0.25, thermal_gap_mm=0.5)
+    run_drc(pcb, refill_zones=True)     # kicad-cli fills with the custom rules, as KiCad does
+    add_track(pcb, [[110, 112.54], [130, 112.54]], width_mm=2.5, layer="F.Cu", net="GND")
+    c = {"temp_rise_c": 10.0, "drop_max": 0.05}
+    res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 3.0}}, feeds={"+5V": "J1"}))
+    bad = [f for f in res["findings"] if not f["ok"] and f["net"] == "+5V"]
+    assert not bad, bad   # 3 A on solid 4 mm copper is fine; 3 A on 0.25 mm spokes would fail

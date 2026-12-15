@@ -9,10 +9,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from .app import check_not_open, forget, mcp
+from ._copper.mcp.registry import ours
 from ._copper.project import Project
 
 
 def _clean(d):
+    """The router's answer minus private keys, its hints naming this server's tools."""
+    if isinstance(d, str):
+        return ours(d)
     if isinstance(d, dict):
         return {k: _clean(v) for k, v in d.items() if not str(k).startswith("_")}
     if isinstance(d, list):
@@ -38,7 +42,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     nets: only these nets (names or globs, e.g. ["SDA","SCL","/USB_D?"]).
     ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over).
     plan (optional, mm): {"order":[nets], "global":{"grid":0.1,"via_cost":..,"layers":[..],
-      "time_budget_s":..}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
+      "time_budget_s": 5..600 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
       route_analyze returns a suggested plan to start from.
     Ground/power nets with a zone are left to the pour; add the zone (add_zone) before or after.
