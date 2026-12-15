@@ -22,7 +22,6 @@ G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
 
 from common import HOST_TAG, read_pairs, renode_server
 
-CORE_PRIVATE = 0xE0000000
 SUITE_SECONDS = 900                 # runner time allowed per suite file, beyond its tests' own limit
 TEST_SECONDS = 300                  # the runner stops a test after this long
 RUNNER_ARGS = ["--exclude", f"exclude_{HOST_TAG}", "--exclude", "exclude_portable", "--skip", f"skip_{HOST_TAG}",
@@ -38,8 +37,7 @@ def flatten(repl: Path, root: Path, seen=None) -> str:
     for line in repl.read_text(errors="replace").splitlines():
         m = re.match(r'^using\s+"([^"]+)"', line)
         if m:
-            inc = (repl.parent / m.group(1)) if m.group(1).startswith(".") else (root / m.group(1))
-            out.append(flatten(inc.resolve(), root, seen))
+            out.append(flatten(G.resolve_using(m.group(1), repl, root).resolve(), root, seen))
         else:
             out.append(line)
     return "\n".join(out)
@@ -64,7 +62,7 @@ def drop_blocks(text: str, names: set) -> str:
 
 
 DECLARATION = re.compile(r"^(\w+)\s*:\s*[\w.]+\s*@(.*)$", re.M)          # declarations, not updates
-SYSBUS_AT = re.compile(r"^\s*sysbus\s+<?\s*(0x[0-9A-Fa-f_]+)")
+SYSBUS_AT = re.compile(rf"^\s*sysbus\s+<?\s*({G.NUM})")
 
 
 def declared_by_dependents(chip: str, R: Path) -> dict:
@@ -82,7 +80,7 @@ def declared_by_dependents(chip: str, R: Path) -> dict:
                 reach |= {key, "./" + f.name}
                 for name, where in DECLARATION.findall(t):
                     m = SYSBUS_AT.match(where)
-                    found.setdefault(name, int(m.group(1).replace("_", ""), 16) if m else None)
+                    found.setdefault(name, G._num(m.group(1)) if m else None)
                 changed = True
     return found
 
@@ -98,7 +96,7 @@ def fit_inside(model: dict, rest: dict, at, known) -> set:
     gone = set()
     for gname, g in model["peripherals"].items():
         lo, hi = g["addr"], g["addr"] + (g.get("size") or 1)
-        inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < CORE_PRIVATE}
+        inside = {n: a for n, e in rest.items() for a in at(e) if lo <= a < hi and a < G.CORE_PRIVATE}
         stay = {n: a for n, a in inside.items() if not G.models(g, a, known)}
         a0, a1 = lo, hi
         if stay:
@@ -125,7 +123,7 @@ def hybrid(chip_repl: Path, svd: Path, known, catalogue, root: Path, out: Path =
         model["peripherals"].pop(n)
     bases |= {g["addr"] for g in model["peripherals"].values()}     # a block placed at its register window
     at = lambda e: e.get("addrs") or ([e["addr"]] if e.get("addr") is not None else [])
-    replaced = {n for n, e in ship.items() if any(a in bases and a < CORE_PRIVATE for a in at(e))}
+    replaced = {n for n, e in ship.items() if any(a in bases and a < G.CORE_PRIVATE for a in at(e))}
     replaced |= fit_inside(model, {n: e for n, e in ship.items() if n not in replaced}, at, known)
     keep = (set(ship) - replaced) | set(dependents)
     # the platform's other files and the tests name blocks as the shipped file does: a generated block

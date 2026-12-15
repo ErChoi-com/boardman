@@ -22,12 +22,12 @@ CATCH_ALL = ("Miscellaneous",)  # Renode namespaces of every kind of block: bein
 
 # ----------------------------------------------------------------------------- .repl
 def _num(s: str) -> int:
-    """repl numbers: 0x40, 040 (decimal; Renode reads a leading zero as decimal), 64, 0x4000_1400."""
-    s = s.replace("_", "")
+    """repl numbers: 0x40, 040 (decimal; Renode reads a leading zero as decimal), 64, 0x4000_1400 (int reads
+    '_' between digits, the only place NUM and Renode allow one)."""
     return int(s, 16) if s.lower().startswith("0x") else int(s, 10)
 
 
-NUM = r"0x[0-9A-Fa-f][0-9A-Fa-f_]*|\d[\d_]*"     # a repl number, '_' digit separators allowed
+NUM = r"0x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|\d(?:_?\d)*"     # a repl number: one '_' between digits (Renode rejects 0x4__0, 0x40_)
 
 
 def _bus_addresses(at: str) -> list[tuple[int, int | None]]:
@@ -129,7 +129,7 @@ def read_repl(path: Path, seen=None) -> dict:
             conn = m.group(1) or ""                     # "" = the block's default (single) interrupt
             nv = []
             for t in m.group(2).split("|"):
-                mm = re.match(r"(\w+)@(?:(0x[0-9A-Fa-f_]+|\d[\d_]*)|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
+                mm = re.match(rf"(\w+)@(?:({NUM})|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
                 if not mm:
                     continue
                 idx = [_num(mm.group(2))] if mm.group(2) else _expand(mm.group(3))
@@ -387,18 +387,21 @@ def _alnum(s):
     return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
 
 
-def _instance(token, device):
-    """A class family written with x for any one character after a digit or capital (K6xF, LPC43xx, EFR32xG2;
-    not Xilinx or Murax), read as the device spells it: K6xF on an MK64F12 -> K64F.  Otherwise, and when the
-    device does not spell it, the token as _alnum gives it."""
-    pat, wild = "", False
+def wildcard(token):
+    """A class or part family written with x for any one character after a digit or capital, or after such an
+    x (K6xF, LPC43xx, EFR32xG2, STM32F7x6; not Xilinx or Murax): capitals and digits, each such x as '?'."""
+    out, wild = "", False
     for i, ch in enumerate(token or ""):
         wild = ch == "x" and i > 0 and (token[i - 1].isdigit() or token[i - 1].isupper() or wild)
-        pat += "." if wild else ch
-    if "." not in pat:
-        return _alnum(token)
-    pat = re.sub(r"[^A-Z0-9.]", "", pat.upper())
-    m = re.search(pat, device)
+        out += "?" if wild else ch
+    return re.sub(r"[^A-Z0-9?]", "", out.upper())
+
+
+def _instance(token, device):
+    """A class family (wildcard) read as the device spells it: K6xF on an MK64F12 -> K64F.  Otherwise, and when
+    the device does not spell it, the token as _alnum gives it."""
+    pat = wildcard(token)
+    m = re.search(pat.replace("?", "."), device) if "?" in pat else None
     return m.group(0) if m else _alnum(token)
 
 
@@ -1034,7 +1037,7 @@ def _windows(gen, svd_peripherals):
     tight = _overlapping(wide) & clash
     for g in gen.values():
         n = g.get("svd", ("",))[0]
-        if n in clash and g["addr"] == boxes[n][0]:
+        if n in clash:
             g["addr"], g["size"] = narrow(n, WORD) if n in tight else wide[n]
 
 

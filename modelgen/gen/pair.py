@@ -22,7 +22,6 @@ import svdrepl as G
 from common import local_path
 from validate import STRENGTH
 
-CORE_PRIVATE = 0xE0000000       # NVIC, SysTick, debug: in no vendor SVD
 MIN_COVER = 0.8                 # share of the model's addresses the SVD must have
 MIN_SHARED = 5                  # and at least this many
 MEMORY_TYPES = ("Memory.",)     # RAM / flash / ROM: no SVD lists them
@@ -30,16 +29,10 @@ BITBAND = "BitBanding"          # bit-band alias regions (Miscellaneous.BitBandi
 MIN_NAME_AGREE = 0.5            # share of shared addresses whose SVD and Renode names name the same block
 CORE_SUFFIX = re.compile(r"_(?:CM\d+[A-Z]*(?:_CORE\d+)?|CORE\d+)$", re.I)   # one core's view of a chip
 FAMILY_WILDCARD = re.compile(r"x+[0-9A-Za-wyz]")   # the x of STM32F0x2 stands for parts; STM32F103xx(_v2): packages
-PART_WILDCARD = re.compile(r"(?<=[A-Z0-9])x(?=[A-Z0-9])")   # K6xF, STM32F7x6: an x among capitals is any part
-
-
-def _part(n):
-    """Capitals and digits of a name; an x standing for parts (K6xF) becomes '?', which matches anything."""
-    return re.sub(r"[^A-Z0-9?]", "", PART_WILDCARD.sub("?", n or "").upper())
 
 
 def _run(a, b):
-    """Longest run on which a and b agree ('?' agrees with anything)."""
+    """Longest run on which a and b agree; '?' (an x standing for parts, svdrepl.wildcard) agrees with anything."""
     best = 0
     for i in range(len(a)):
         for j in range(len(b)):
@@ -55,7 +48,7 @@ def _related(model_names, svd_names):
     device, vendor, the vendor folder it is filed under) share a run of G.MIN_VENDOR_PREFIX letters or digits:
     the file describes a part of the model's maker or family (K6xF ~ MK64F12, sifive-fu540 ~ SiFive-Community),
     not only one with blocks at the same addresses (ut32m0r500's Gaisler/ARM/CAES blocks vs STM32F7x)."""
-    return any(_run(_part(m), _part(n)) >= G.MIN_VENDOR_PREFIX for m in model_names for n in svd_names)
+    return any(_run(G.wildcard(m), G.wildcard(n)) >= G.MIN_VENDOR_PREFIX for m in model_names for n in svd_names)
 
 
 def _alike(a, b):
@@ -163,7 +156,7 @@ def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
         cores = {G.core_of(e["props"].get("cpuType")) for e in blocks.values()
                  if (e.get("type") or "").startswith("CPU.") and e["props"].get("cpuType")} - {None}
         M = {a: (n, e.get("type") or "") for n, e in blocks.items()
-             for a in (e.get("addrs") or [e.get("addr")]) if a is not None and a < CORE_PRIVATE
+             for a in (e.get("addrs") or [e.get("addr")]) if a is not None and a < G.CORE_PRIVATE
              and not (e.get("type") or "").startswith(MEMORY_TYPES) and G._cls(e.get("type")) != BITBAND}
         if len(M) < MIN_SHARED:
             continue

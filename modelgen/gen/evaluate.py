@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
-from common import local_path
+from common import read_pairs
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
 
 
@@ -23,12 +23,9 @@ def pairs(REN: Path, SVD: Path, extra=None):
             if cand.exists():
                 out.append((repl, cand))
                 break
-    if extra:
-        for line in Path(extra).read_text().splitlines():
-            if line.strip() and not line.startswith("#"):
-                r, s = line.split("\t")[:2]          # a third column lists other cores' SVDs
-                if all(x.name != r for x, _ in out):     # the SVD Renode's authors applied wins
-                    out.append((CPUS / r, local_path(s)))
+    for r, s in read_pairs(extra, CPUS) if extra else []:
+        if all(x != r for x, _ in out):         # the SVD Renode's authors applied wins
+            out.append((r, s))
     return out
 
 
