@@ -43,6 +43,7 @@ from .app import mcp
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
 FW_SUFFIXES = (".ioc", ".json", ".overlay", ".dts")
 PULLS = ("up", "down")
+NO_PULL = ("none", "nopull", "no_pull")   # the same as no pull key (CubeMX GPIO_NOPULL)
 IOC_PULL = {"GPIO_PULLUP": "up", "GPIO_PULLDOWN": "down"}
 DTS_PULL = {"GPIO_PULL_UP": "up", "GPIO_PULL_DOWN": "down"}
 # STM32 pinctrl label <instance>_<signal...>_p<port><pin>: i2c1_scl_pb6, tim2_ch1_pa0, usb_otg_fs_dm_pa11
@@ -80,8 +81,20 @@ MAX_RUN_SECONDS = 600.0
 RENODE_START_S = 60.0                 # wall-clock allowance for Renode to start and load the board
 WALL_PER_VIRTUAL = 30.0               # wall seconds allowed per virtual second (a fast core runs below real time)
 RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log
-RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort")
+RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort|No such command")
 MAX_ERRORS = 20
+# ADC inputs run_firmware's events can drive, per Renode CPU file: (ADC peripheral, its reference volts,
+# pin -> ADC channel). STM32F0: DS9826 (STM32F072x8/xB) Table 13 "pin definitions", additional
+# functions: PA0-PA7 = ADC_IN0-7, PB0-PB1 = ADC_IN8-9, PC0-PC5 = ADC_IN10-15 (the same on F030 / F042);
+# platforms/cpus/stm32f0.repl: adc: Analog.STM32F0_ADC, referenceVoltage 3.3, set by
+# SetVoltage <microvolts> <channel>. The other CPU files' ADC models (STM32_ADC, STM32H7_ADC) take raw
+# samples, not volts, or the file has none.
+_F0_ADC = {**{f"PA{i}": i for i in range(8)}, "PB0": 8, "PB1": 9, **{f"PC{i}": 10 + i for i in range(6)}}
+RENODE_ADC = {cpu: ("adc", 3.3, _F0_ADC) for cpu in ("stm32f0", "stm32f042", "stm32f072")}
+EVENT_ACTIONS = ("press", "release", "adc", "pin")
+# a switch inside another part (a thumbstick's push, an encoder's push): its pins' names
+SWITCH_PIN = re.compile(r"SW(?:[_\d]|$)")
+SWITCH_PIN_IN_SWITCH_PART = re.compile(r"S\d+$")
 
 
 # ----------------------------------------------------------------------------- names
@@ -130,8 +143,10 @@ def _entry(pin, function, label=None, pull=None, where="pins"):
         raise ValueError(f"{where}: pin {pin} needs a function (GPIO_Output, GPIO_Input, I2C1_SCL, ...)")
     if label is not None and not isinstance(label, str):
         raise TypeError(f"{where}: pin {pin} label must be text")
+    if isinstance(pull, str) and pull.lower() in NO_PULL:
+        pull = None
     if pull is not None and pull not in PULLS:
-        raise ValueError(f"{where}: pin {pin} pull must be one of {PULLS} or absent")
+        raise ValueError(f"{where}: pin {pin} pull must be one of {PULLS}, none or absent")
     role = _role(function.strip())
     return {"function": function.strip(), "label": label or None, "pull": pull, "role": role,
             "dir": _dir(function.strip(), role)}
@@ -463,6 +478,23 @@ def _ident(ref: str) -> str:
     return re.sub(r"\W", "_", ref)
 
 
+def _switch_far(info: dict, p: str) -> str | None:
+    """For pin p of a part with more pins than a switch (a thumbstick with its push switch on SW_A /
+    SW_B, an encoder's S1 / S2): the net on the switch's other pin, when the part has exactly two
+    switch pins and p is one of them; else None."""
+    ps = info.get("pins", {})
+    in_switch = "SWITCH" in str(info.get("lib", "")).upper()
+
+    def sw(name):
+        n = str(name).upper().replace("~{", "").replace("}", "")
+        return SWITCH_PIN.match(n) or (in_switch and SWITCH_PIN_IN_SWITCH_PART.match(n))
+    pins = [q for q, d in ps.items() if sw(d.get("name", ""))]
+    if len(pins) != 2 or p not in pins:
+        return None
+    far = ps[next(q for q in pins if q != p)].get("net", "").lstrip("/")
+    return far if far != ps[p].get("net", "").lstrip("/") else None   # two pins on one net: no switch (a buck's SW)
+
+
 def _leds_buttons(S: _Sch):
     leds, buttons = {}, {}
     for pin, (num, net) in S.gpio.items():
@@ -472,15 +504,20 @@ def _leds_buttons(S: _Sch):
             for r, p in S.nets.get(n, []):
                 info = S.parts.get(r, {})
                 ps = info.get("pins", {})
-                if len(ps) != 2 or r == S.mcu:
+                if r == S.mcu or len(ps) < 2:
                     continue
                 lib = str(info.get("lib", "")).upper()
                 here = ps[p].get("name", "")
-                far = next(d.get("net", "").lstrip("/") for q, d in ps.items() if q != p)
-                if "LED" in lib or _head(r).startswith("LED"):
+                if len(ps) == 2:
+                    far = next(d.get("net", "").lstrip("/") for q, d in ps.items() if q != p)
+                    switch = _head(r) in SWITCH_PREFIXES or "SWITCH" in lib
+                else:
+                    far = None if _head(r) in CONNECTOR_PREFIXES else _switch_far(info, p)
+                    switch = far is not None
+                if len(ps) == 2 and ("LED" in lib or _head(r).startswith("LED")):
                     if here.upper() in ("A", "K"):
                         leds[r] = {"pin": pin, "active": "high" if here.upper() == "A" else "low", "via": via}
-                elif _head(r) in SWITCH_PREFIXES or "SWITCH" in lib:
+                elif switch:
                     if _ground(far):
                         buttons[r] = {"pin": pin, "pressed": "low", "via": via}
                     elif S.supply(far):
@@ -492,12 +529,81 @@ def _leds_buttons(S: _Sch):
 def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf: str | None = None,
                   mcu: str | None = None) -> dict:
     """Write a Renode simulation of this board: out_dir/board.repl (the chip's Renode CPU file, the
-    board's LEDs and buttons on their pins with polarity from the schematic, I2C/SPI parts Renode
-    models at their strap address) and board.resc (load
-    it, load elf, a terminal on each UART the firmware uses). Run: renode <out_dir>/board.resc.
-    firmware: its pin file (as check_firmware_pins), for the UARTs and the bus parts listed in
-    not_modelled. Fails for a chip Renode has no CPU file for, naming what it supports."""
-    S = _Sch(schematic, mcu)
+    board's LEDs and buttons on their pins with polarity from the schematic, a switch inside another
+    part on pins named SW_* as a button too, I2C/SPI parts Renode models at their strap address) and
+    board.resc (load it, load elf, hold each input the firmware pulls up or down and nothing drives
+    at that level, as Renode applies no pulls; a terminal on each UART the firmware uses).
+    Run: renode <out_dir>/board.resc. firmware: its pin file (as check_firmware_pins), for the
+    UARTs, pulls and the bus parts and peripherals listed in not_modelled.
+    Chips: STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439),
+    STM32F746, STM32F777, STM32H753, STM32L072, nRF52840; others fail. Modelled on these: GPIO
+    (LEDs, buttons), UART, I2C/SPI with the parts Renode has models for, timers; ADC inputs only
+    on STM32F0; USB, DAC and the like (a CPU file's Tags) are not, and land in not_modelled."""
+    return _export(_Sch(schematic, mcu), schematic, out_dir, firmware, elf)
+
+
+def _cpu_file(cpu: str) -> tuple[set, set] | None:
+    """(peripheral names, tag words) of Renode's platforms/cpus/<cpu>.repl and the files it uses,
+    or None when Renode or that file isn't found."""
+    try:
+        exe = renode_exe().resolve()
+    except FileNotFoundError:
+        return None
+    # platforms/ sits beside the executable (Linux / macOS packages) or one up (Windows: bin\Renode.exe)
+    root = next((d for d in (exe.parent, exe.parent.parent) if (d / "platforms").is_dir()), None)
+    if root is None or not (root / "platforms" / "cpus" / f"{cpu}.repl").is_file():
+        return None
+    names, tags, todo, seen = set(), set(), [root / "platforms" / "cpus" / f"{cpu}.repl"], set()
+    while todo:
+        f = todo.pop()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        text = f.read_text(encoding="utf-8", errors="replace")
+        names |= {m.lower() for m in re.findall(r"^(\w+):", text, re.M)}
+        for t in re.findall(r'Tag\s*<[^>]*>\s*"([^"]*)"', text):
+            tags |= {w.upper() for w in re.split(r"\W+", t) if w}
+        for u in re.findall(r'^using\s+"([^"]+)"', text, re.M):
+            todo.append((root / u) if u.startswith("platforms") else (f.parent / u))
+    return names, tags
+
+
+def _tagged(fw: dict, cpu: str) -> list[str]:
+    """The firmware's peripherals that Renode's CPU file only Tags (USB on STM32F0): not simulated."""
+    got = _cpu_file(cpu)
+    if not got or not fw["pins"]:
+        return []
+    names, tags = got
+    used: dict = {}
+    for pin, d in sorted(fw["pins"].items()):
+        base = re.sub(r"\d+$", "", d["function"].split("_")[0].upper())
+        if base in tags and not any(n.startswith(base.lower()) for n in names):
+            used.setdefault(base, []).append(pin)
+    return [f"{b} ({', '.join(pins)}): Renode's {cpu} CPU file only tags it (no model); the firmware's {b} is not simulated"
+            for b, pins in sorted(used.items())]
+
+
+def _held(S: _Sch, fw: dict, driven: set) -> dict:
+    """Firmware inputs pulled up or down (in firmware, or by one resistor to a rail) that nothing in
+    the model drives: {pin: level}. Renode applies no pulls, so they would read 0 whatever the pull."""
+    held = {}
+    for pin, d in sorted(fw["pins"].items()):
+        if d["dir"] != "in" or pin not in S.gpio or _renode_port(pin) is None or _renode_port(pin) in driven:
+            continue
+        num, net = S.gpio[pin]
+        if any(S.pin(r, p).get("type") in DRIVER_TYPES for r, p in S.others(net, num)):
+            continue
+        if d["pull"]:
+            held[pin] = d["pull"] == "up"
+            continue
+        rails = {not _ground(o) for r, _ in S.nets.get(net, []) if _head(r) == "R" and S.two_pin(r)
+                 for o in S.two_pin(r) if o != net and S.supply(o)}
+        if len(rails) == 1 and net:
+            held[pin] = rails.pop()
+    return held
+
+
+def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: str | None) -> dict:
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:
         raise ValueError(f"Renode has no CPU file for {S.mcu} ({S.part_names[0]}); supported here: {RENODE_FAMILIES}")
@@ -547,6 +653,9 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
             item = f"{r} ({S.parts[r].get('value', '')}) on {d['role'][0]}: no Renode model; the firmware will get no answer from it"
             if item not in not_modelled:
                 not_modelled.append(item)
+    not_modelled += _tagged(fw, cpu)
+    driven = {(m.group(1), int(m.group(2))) for m in re.finditer(r"->\s*(gpio\w*)@(\d+)", "\n".join(lines))}
+    held = _held(S, fw, driven)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     repl = out / "board.repl"
@@ -555,11 +664,17 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     resc = [f":name: {name}", ":description: generated by kicad-mcp export_renode", "", "using sysbus",
             f'$name?="{name}"', "mach create $name", f"machine LoadPlatformDescription @{repl.resolve().as_posix()}"]
     resc.append(f"sysbus LoadELF @{elf}" if elf else "# sysbus LoadELF @<path to your firmware .elf>")
+    resc += _hold_lines(held)
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
     return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu,
-            "leds": leds, "buttons": buttons, "uarts": uarts, "attached": rp["attached"], "not_modelled": not_modelled,
+            "leds": leds, "buttons": buttons, "held": held, "uarts": uarts, "attached": rp["attached"],
+            "not_modelled": not_modelled,
             "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}
+
+
+def _hold_lines(held: dict) -> list[str]:
+    return [f"sysbus.{_renode_port(p)[0]} OnGPIO {_renode_port(p)[1]} {str(v).lower()}" for p, v in sorted(held.items())]
 
 
 def renode_exe() -> Path:
@@ -590,14 +705,22 @@ def _open(p):
     f = open(p, 'wb')
     _files.append(f)
     return f
-def _uart_tap(f):
+_counts = {}
+def _uart_tap(f, name):
+    _counts[name] = 0
     def h(c):
         f.write(bytes(bytearray([c])))
         f.flush()
+        _counts[name] += 1
     return h
 for _u in _m.GetPeripheralsOfType[IUART]():
-    _u.CharReceived += _uart_tap(_open(%(dir)r + '/uart_' + _m.GetLocalName(_u) + '.txt'))
+    _u.CharReceived += _uart_tap(_open(%(dir)r + '/uart_' + _m.GetLocalName(_u) + '.txt'), _m.GetLocalName(_u))
 _leds = _open(%(dir)r + '/leds.txt')
+_events = _open(%(dir)r + '/events.txt')
+def _mark(i):
+    _events.write(('%%d %%r ' %% (i, _m.ElapsedVirtualTime.TimeElapsed.TotalSeconds)
+                   + ' '.join('%%s=%%d' %% kv for kv in _counts.items()) + chr(10)).encode())
+    _events.flush()
 def _led_tap(name):
     def h(led, on):
         _leds.write(('%%r %%s %%d' %% (_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds, name, on) + chr(10)).encode())
@@ -617,21 +740,82 @@ for _f in _files:
 '''
 
 
+def _event_lines(events, S: _Sch, ex: dict, seconds: float) -> list:
+    """Each event checked against the board, as (t, monitor command, event), in time order."""
+    if not isinstance(events, list):
+        raise TypeError("events must be a list of {t, press|release|adc|pin: ...}")
+    out = []
+    for i, e in enumerate(events):
+        where = f"events[{i}]"
+        if not isinstance(e, dict):
+            raise TypeError(f"{where}: expected {{t, press|release|adc|pin: ...}}, got {e!r}")
+        acts = [k for k in EVENT_ACTIONS if k in e]
+        if len(acts) != 1:
+            raise ValueError(f"{where}: give exactly one of {EVENT_ACTIONS}, got {sorted(e)}")
+        act = acts[0]
+        extra = set(e) - {"t", act} - ({"volts"} if act == "adc" else {"level"} if act == "pin" else set())
+        if extra:
+            raise KeyError(f"{where}: unknown keys {sorted(extra)}")
+        t = e.get("t")
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= seconds:
+            raise ValueError(f"{where}: t must be a time in seconds within [0, {seconds}] (the run), got {t!r}")
+        if act in ("press", "release"):
+            ref = e[act]
+            if ref not in ex["buttons"]:
+                raise KeyError(f"{where}: no button {ref!r} on the board; buttons: {sorted(ex['buttons']) or 'none'}")
+            b = ex["buttons"][ref]
+            cmd = f"sysbus.{b['port']}.{_ident(ref)} {act.capitalize()}"
+        else:
+            pin = pin_name(e[act])
+            if pin not in S.gpio or _renode_port(pin) is None:
+                raise ValueError(f"{where}: {e[act]!r} is not a GPIO pin of {S.mcu} ({S.part_names[0]})")
+            if act == "pin":
+                level = e.get("level")
+                if level not in (0, 1):
+                    raise ValueError(f"{where}: level must be 0 or 1, got {level!r}")
+                port, n = _renode_port(pin)
+                cmd = f"sysbus.{port} OnGPIO {n} {str(bool(level)).lower()}"
+            else:
+                if ex["cpu"] not in RENODE_ADC:
+                    raise ValueError(f"{where}: no ADC input can be set on {ex['cpu']} in Renode "
+                                     f"(only on {', '.join(sorted(RENODE_ADC))})")
+                adc, vref, chans = RENODE_ADC[ex["cpu"]]
+                if pin not in chans:
+                    raise ValueError(f"{where}: {pin} has no ADC input on {ex['cpu']} "
+                                     f"(ADC pins: {', '.join(chans)})")
+                v = e.get("volts")
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= vref:
+                    raise ValueError(f"{where}: volts must be in [0, {vref}] (the ADC reference), got {v!r}")
+                cmd = f"sysbus.{adc} SetVoltage {round(v * 1e6)} {chans[pin]}"
+        out.append((float(t), cmd, dict(e)))
+    return sorted(out, key=lambda x: x[0])
+
+
+def _uart_text(b: bytes) -> str:
+    return b.decode("utf-8", errors="replace").replace("\r", "")
+
+
 @mcp.tool()
 def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
-                 out_dir: str | None = None, mcu: str | None = None) -> dict:
+                 out_dir: str | None = None, mcu: str | None = None, events: list | None = None) -> dict:
     """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
-    file, LEDs and buttons, the bus parts Renode models at their strap addresses) for `seconds`
-    of virtual time. Returns {uart: {name: text}, leds: [{led, t, on}], errors, not_modelled,
-    ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder) or PATH.
-    firmware: its pin file, which settles which bus a part is on. out_dir: default
-    <project>/renode."""
+    file, LEDs and buttons, inputs held at their pull, the bus parts Renode models at their strap
+    addresses) for `seconds` of virtual time. Returns {uart: {name: text}, leds: [{led, t, on}],
+    events: [{t, ...the event, uart: {name: text printed from it to the next}}], held, errors,
+    not_modelled, ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder)
+    or PATH. firmware: its pin file, which settles which bus a part is on and the pulls.
+    events: inputs at virtual times, checked before the run: {"t": 0.5, "press": "SW5"},
+    {"t": 0.7, "release": "SW5"} (a button export_renode found), {"t": 0.8, "adc": "PA0",
+    "volts": 1.65} (0..3.3 V on the pin's ADC channel; STM32F0 only), {"t": 1, "pin": "PA7",
+    "level": 1}. Chips and what is modelled: see export_renode. out_dir: default <project>/renode."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
         raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
     if not Path(elf).is_file():
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
-    ex = export_renode(schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), mcu)
+    S = _Sch(schematic, mcu)
+    ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()))
+    timed = _event_lines(events or [], S, ex, seconds)
     exe = renode_exe()
     for f in out.glob("*.txt"):
         f.unlink()
@@ -640,8 +824,16 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     resc = [f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription @{Path(ex['repl']).resolve().as_posix()}",
             f"sysbus LoadELF @{Path(elf).resolve().as_posix()}", f"logLevel {RENODE_LOG_LEVEL}",
-            _TAP % {"dir": d, "leds": leds}, "emulation SetGlobalAdvanceImmediately true",
-            f'emulation RunFor "{seconds}"', _DONE % {"dir": d}, "quit"]
+            _TAP % {"dir": d, "leds": leds}, *_hold_lines(ex["held"]), "emulation SetGlobalAdvanceImmediately true"]
+    now = 0.0
+    for i, (t, cmd, _) in enumerate(timed):
+        if t > now:
+            resc.append(f'emulation RunFor "{t - now:.6f}"')
+            now = t
+        resc += [cmd, f'python "_mark({i})"']
+    if seconds > now:
+        resc.append(f'emulation RunFor "{seconds - now:.6f}"')
+    resc += [_DONE % {"dir": d}, "quit"]
     run = out / "run.resc"
     run.write_text("\n".join(resc) + "\n", encoding="utf-8")
     log = out / "renode.log"
@@ -655,18 +847,28 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
             errors.append(f"Renode still running after {limit:g} s wall time: killed")
     text = log.read_text(encoding="utf-8", errors="replace")
     errors += list(dict.fromkeys(ln.strip() for ln in text.splitlines() if RENODE_ERROR.search(ln)))[:MAX_ERRORS]
-    uart = {}
-    for f in sorted(out.glob("uart_*.txt")):
-        t = f.read_bytes().decode("utf-8", errors="replace").replace("\r", "")
-        if t:
-            uart[f.stem[len("uart_"):]] = t
+    raw = {f.stem[len("uart_"):]: f.read_bytes() for f in sorted(out.glob("uart_*.txt"))}
+    uart = {k: _uart_text(b) for k, b in raw.items() if b}
     transitions = []
     if (out / "leds.txt").is_file():
         for ln in (out / "leds.txt").read_text(encoding="utf-8").splitlines():
             t, ref, on = ln.split()
             transitions.append({"led": ref, "t": float(t), "on": on == "1"})
+    marks = []                                   # (event index, virtual time, {uart: bytes so far})
+    if (out / "events.txt").is_file():
+        for ln in (out / "events.txt").read_text(encoding="utf-8").splitlines():
+            i, t, *counts = ln.split()
+            marks.append((int(i), float(t), {k: int(v) for k, v in (c.split("=") for c in counts)}))
+    applied = []
+    for j, (i, t, at) in enumerate(marks):
+        upto = marks[j + 1][2] if j + 1 < len(marks) else {k: len(b) for k, b in raw.items()}
+        applied.append({**timed[i][2], "t": t,
+                        "uart": {k: _uart_text(b[at.get(k, 0):upto.get(k, len(b))]) for k, b in raw.items() if b}})
+    if len(applied) < len(timed):
+        errors.append(f"only {len(applied)} of {len(timed)} events were applied: see {log}")
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
-    return {"uart": uart, "leds": transitions, "errors": errors, "not_modelled": ex["not_modelled"],
-            "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0, "dir": str(out)}
+    return {"uart": uart, "leds": transitions, "events": applied, "held": ex["held"], "errors": errors,
+            "not_modelled": ex["not_modelled"], "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
+            "dir": str(out)}
