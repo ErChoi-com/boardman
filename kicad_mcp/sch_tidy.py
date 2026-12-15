@@ -466,16 +466,28 @@ def _reoriented_fields(part: Part, rot, mirror):
     return out
 
 
-def _power_rot(lib, toward):
-    """Rotation turning a power symbol's body to point along `toward` (its pin stays at the origin)."""
+def _body_at(lib, rot):
+    """Where a power symbol's body lies from its pin on the sheet at rotation rot, or None (no graphics)."""
     pts = _graphics_pts(lib, 1)
     if not pts:
+        return None
+    return SC._xform(sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), 0, 0, rot, None)
+
+
+def _power_rot(lib, toward):
+    """Rotation turning a power symbol's body to point along `toward` (its pin stays at the origin)."""
+    if _body_at(lib, 0) is None:
         return 0
-    cx = sum(p[0] for p in pts) / len(pts)
-    cy = sum(p[1] for p in pts) / len(pts)
-    best = max((0, 90, 180, 270), key=lambda r: (SC._xform(cx, cy, 0, 0, r, None)[0] * toward[0]
-                                                  + SC._xform(cx, cy, 0, 0, r, None)[1] * toward[1], -r))
-    return best
+    return max((0, 90, 180, 270), key=lambda r: (_body_at(lib, r)[0] * toward[0] + _body_at(lib, r)[1] * toward[1], -r))
+
+
+def _points_back(lib, toward):
+    """True when the upright symbol's body points back along `toward`, onto the stub that reaches it."""
+    b = _body_at(lib, 0)
+    if b is None:
+        return False
+    along, across = b[0] * toward[0] + b[1] * toward[1], b[0] * toward[1] - b[1] * toward[0]
+    return along < 0 and -along > abs(across)
 
 
 def _power_box(lib, rot, x, y):
@@ -556,7 +568,15 @@ def _chain_geometry(lay: Layout, j, ch: Chain, libs):
             toward = (ox, oy) if last else (perp[0] * sgn, perp[1] * sgn)
             if t[0] in ("power", "flag"):
                 lib = libs[t[1]]
-                rot = _power_rot(lib, toward)
+                if t[0] == "flag":
+                    rot = _power_rot(lib, toward)
+                else:                 # upright, as check_schematic_drawing wants, the way its library draws it
+                    rot = 0
+                    if last and _points_back(lib, toward):   # it would sit on its own stub:
+                        jog = (round(q[0] + 2 * STUB, 4), q[1])   # jog the stub sideways, clear of the part, first
+                        wires.append((q, jog))
+                        boxes.append((q[0] - 0.3, q[1] - 0.3, jog[0] + 0.3, q[1] + 0.3))
+                        q = jog
                 powers.append((t, q, rot))
                 boxes.append(_power_box(lib, rot, q[0], q[1]))
             else:
