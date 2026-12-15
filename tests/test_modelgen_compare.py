@@ -91,12 +91,13 @@ def test_drop_blocks_and_flatten_keep_multiline_entries_whole(work):
 
 
 def _family(work):
-    """demo_b with a ticker shim on TIM3's CNT, a variant (declares its own rng over the generated TIM4's
+    """demo_b, whose SVD lists the NVIC, with a ticker shim on TIM3's CNT, a variant (declares its own rng over the generated TIM4's
     address, a shim inside USART2's registers in the '<address, +size>' form, and a block named like a
     generated one) and a board that hangs a button on a block the generator leaves out."""
     R, pairs, svds = C.demo_family(work)
     odd = {"name": "ODD", "base": 0x50070000, "regs": [C.reg("Q", 0)]}
-    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3, 4), usarts=(1, 2, 3), extra=[odd]), encoding="utf-8")
+    nvic = {"name": "NVIC", "base": 0xE000E000, "regs": [C.reg("ISER0", 0x100)]}     # some SVDs list the core's blocks
+    svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3, 4), usarts=(1, 2, 3), extra=[odd, nvic]), encoding="utf-8")
     b = C.chip_repl(timers=(2, 3, 4), usarts=(1, 2, 3)).replace("usart3:", "uart3:")
     b += ("\nodd: Timers.Odd @ sysbus 0x50070000\n\nbutton: Miscellaneous.Button @ odd 1\n"
           "\ntick3: Python.PythonPeripheral @ sysbus 0x40000424\n    size: 0x4\n")
@@ -114,13 +115,14 @@ def test_hybrid_keeps_shipped_names_and_yields_to_variants(work):
     declares a shim at '<address, +size>' (as stm32f412 declares its usart6), are left out and counted as
     yielded; the ticker shim on TIM3's CNT goes (the timer models CNT) and is counted covered; a generated block named like a variant's
     block (timer2) is suffixed _gen; ODD (no class) is gone and counted left out, and the board button hung on
-    it is pruned; the PWR shims stay (the PWR example models neither) with the generated pwr narrowed to CR1.
+    it is pruned; the PWR shims stay (the PWR example models neither) with the generated pwr narrowed to CR1;
+    the shipped NVIC stays though the SVD lists one at its address (the generator writes no core blocks).
     When the variant declares a uart3 of its own, the generated USART3 keeps its own name (the variant's block
     is the one boards mean by uart3). Catches: a board's 'uart3' reference broken, two blocks at the variant's
     address (E39), two timer2 blocks, a block on a missing parent (Renode rejects the file), pwrCsr1 dropped
     under a shim, a generated block taking (and then suffixing) a name a variant declares, a dependent's
     '<address, +size>' registration or one off the generated block's base not seen (two blocks over one
-    register), a covered shim not reported."""
+    register), a covered shim not reported, the shipped NVIC replaced by nothing (every interrupt line gone)."""
     R, pairs, svds = _family(work)
     known = G.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
     text, st = M.hybrid(R / "platforms/cpus/demo_b.repl", svds["demo_b"], known, C.CATALOGUE, R, work)
@@ -131,6 +133,7 @@ def test_hybrid_keeps_shipped_names_and_yields_to_variants(work):
     assert "button" not in text and any("button" in n for n in st["pruned"]), st["pruned"]
     assert "pwrCsr1: Python.PythonPeripheral @ sysbus 0x40007004" in text and st["covered"] == ["tick3"], st
     assert "tick3" not in text and "usart2" not in text and "0x40004800" not in text, text
+    assert "nvic: IRQControllers.NVIC @ sysbus 0xE000E000" in text and "    nvic: nvic" in text, text
     assert "pwrCr1: Python.PythonPeripheral @ sysbus <0x40007000, +0x4>" in text, text
     assert (work / "demo_b.gen.repl").is_file()
     G.read_repl(work / "demo_b.gen.repl")

@@ -39,12 +39,13 @@ def test_cpu_fits_judges_every_cortex_m_and_leaves_unknown_ones_open():
 
 def test_names_relate_through_a_shared_run_with_x_as_any_part():
     """K6xF (a class vendor token of nxp-k6xf) ~ MK64F12 (an x among capitals stands for any part), sifive-fu540 ~ SiFive-Community; ut32m0r500
-    shares no run of three with STM32F7x or ST. An x after an x (LPC43xx) stands for a part too, as the generator
+    shares no run of three with STM32F7x or ST. An x after an x (LPC43xx) or a capital (STM32U5Fx) stands for a part too, as the generator
     reads a class family (svdrepl.wildcard). A run is symmetric (property). Catches: ut32m0r500 paired
     with STM32F7x by addresses alone, the K6xF model refused its MK64F12 file, pair.py and the generator
     reading an x in a family differently."""
     assert M._related(["nxp-k6xf", "K6xF"], ["MK64F12"]) and M._related(["sifive-fu540"], ["SiFive-Community"])
     assert M._run(G.wildcard("LPC43xx"), G.wildcard("LPC4357")) == 7 == len("LPC4357")
+    assert M._run(G.wildcard("STM32U5Fx"), G.wildcard("STM32U5F9")) == 9      # an x after a capital (U5Fx, LPC11Uxx)
     assert not M._related(["ut32m0r500", "Gaisler", "CAES"], ["STM32F7x", "STMicro", "ST"])
     P.for_all(lambda rng: ("".join(rng.choice("AB?C1") for _ in range(rng.randint(0, 6))),
                            "".join(rng.choice("AB?C1") for _ in range(rng.randint(0, 6)))),
