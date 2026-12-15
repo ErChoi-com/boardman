@@ -117,6 +117,8 @@ if "uart3:" in text:
     print("Error E39: Address overlap of uart3.")
     print("At " + repl + ":" + str(text.splitlines().index(next(l for l in text.splitlines() if l.startswith("uart3:"))) + 1) + ":1")
 else:
+    print("Warning: a property is set twice")
+    print("At " + repl + ":1:1")
     print(re.search(r'echo "(\\w+)"', cmd).group(1))
 '''
 
@@ -125,8 +127,10 @@ def test_loadcheck_reports_verdict_and_everything_given_up(work):
     """Each paired NVIC chip's hybrid is written and loaded (a stand-in launcher): demo_a loads; demo_b, whose
     hybrid carries uart3, fails with E39, and the report gives that error and the hybrid's line it points to,
     with the lists of blocks left out, references adjusted, shims covered, references pruned and blocks
-    yielded. A chip not named is not run. Catches: an error read from the wrong line, LOADS reported for a
-    Renode that printed nothing, a chip's gave-up lists missing from loadcheck.json."""
+    yielded; demo_a's log points at a line for a warning only, and no line is reported for a chip that loads.
+    A chip not named is not run. Catches: an error read from the wrong line, a warning's line reported as
+    the failing line of a chip that loads, LOADS reported for a Renode that printed nothing, a chip's gave-up
+    lists missing from loadcheck.json."""
     R, pairs, svds = C.demo_family(work)
     (R / "platforms/cpus/demo_b.repl").write_text(C.chip_repl(timers=(2, 3), usarts=(1, 2, 3)).replace("usart3", "uart3"))
     fake = work / "launcher.py"

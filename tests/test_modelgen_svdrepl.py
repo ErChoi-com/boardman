@@ -202,13 +202,19 @@ def test_prune_dangling_drops_only_what_names_a_missing_block():
     stays, a property naming a missing block goes, a literal (true) stays, a block on a missing
     parent goes, and then a block on that block (a second pass), a script's text is never
     touched. Catches: a whole interrupt line lost for one bad target, nvic from the 'using' file
-    taken as missing, one pass only (dev left on the dropped spi9), a script edited."""
+    taken as missing, one pass only (dev left on the dropped spi9), a script edited. A registration '@ { }'
+    over several lines whose '}' stands in the first column is part of its block, so what is pruned after it is
+    reported under that block. Catches: the '}' line read as a new entry (loadcheck reporting a pruned line
+    of block '}')."""
     text, notes = M.prune_dangling(DANGLING, outside={"nvic"})
     assert text == PRUNED, text
     assert len(notes) == 5, notes
     assert any("spi9" in n and "i2cX" in n for n in notes) and any(n.startswith("dev:") for n in notes), notes
     again, more = M.prune_dangling(text, outside={"nvic"})
     assert again == text and more == [], more
+    two = "t: Timers.T @ {\n    sysbus 0x1000;\n    sysbus 0x2000\n}\n    -> ghost@2\n    frequency: 1000\n"
+    text, notes = M.prune_dangling(two)
+    assert notes == ["t: IRQ -> ghost@2 missing"] and "ghost" not in text and text.startswith("t: Timers.T @ {"), notes
 
 
 def test_rename_carries_every_reference_and_moves_a_taken_name_aside():
@@ -277,10 +283,12 @@ def test_abbreviation_needs_a_gap_so_rtc_is_not_rstc():
 def test_same_family_splits_on_the_family_number_only():
     """IMXRT700 is not an MIMXRT1064 and STM32L0 not an STM32L151 (the family number differs from its first
     digit); NRF52840 / NRF52833 differ in a later digit (siblings), STM32WBA / STM32U5 in a series letter (not
-    judged: Renode's ST classes span series). Catches: IMXRT700 classes given to an RT1064, NRF52840 classes
-    refused to an NRF52833."""
+    judged: Renode's ST classes span series), and so do SAMD21 / ATSAMDA1E16B, where only the class goes on
+    with a digit (the DA1 is the D21's automotive part). Catches: IMXRT700 classes given to an RT1064, NRF52840
+    classes refused to an NRF52833, SAMD21 classes refused to a SAM DA1 for the class's family digit alone."""
     assert not M._same_family("IMXRT700", "MIMXRT1064") and not M._same_family("STM32L0", "STM32L151")
     assert M._same_family("NRF52840", "NRF52833") and M._same_family("STM32WBA", "STM32U5")
+    assert M._same_family("SAMD21", "ATSAMDA1E16B")
     assert not M._same_family("ABC", "XYZ")
 
 
@@ -484,11 +492,14 @@ def test_reference_target_retyped_when_its_registers_match_the_wanted_class():
 
 def test_reference_retargeted_to_the_chips_one_block_of_the_class():
     """The example's target name (dmamux) is not on this chip, which has one STM32_DMAMUX (dmamux1): the
-    reference points there. Catches: dmaChannel without dmaPeripheral (E38) or a reference to a missing name."""
-    gen = {"adc": _adc(), "dmamux1": _gen("dmamux1", MUX, 0x40020800)}
-    notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32H753", {})
-    assert gen["adc"]["props"]["dmaPeripheral"] == "dmamux1", gen["adc"]
-    assert notes == ["adc.dmaPeripheral: dmamux -> dmamux1 (the chip's one STM32_DMAMUX)"], notes
+    reference points there; the same when the platform declares a block of that name of another class (a memory
+    called dmamux). Catches: dmaChannel without dmaPeripheral (E38) or a reference to a missing name, a
+    reference kept on a platform block of a class the constructor does not take (E25)."""
+    for reserved in ({}, {"dmamux": "Memory.MappedMemory"}):
+        gen = {"adc": _adc(), "dmamux1": _gen("dmamux1", MUX, 0x40020800)}
+        notes = M._resolve_refs(gen, [_adc_example()], {}, "STM32H753", reserved)
+        assert gen["adc"]["props"]["dmaPeripheral"] == "dmamux1", (reserved, gen["adc"])
+        assert notes == ["adc.dmaPeripheral: dmamux -> dmamux1 (the chip's one STM32_DMAMUX)"], notes
 
 
 def test_reference_among_several_candidates_by_name_address_then_secure_side():
@@ -703,29 +714,32 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
     required argument named like a block the model has (nvic) is linked to it; a block
     whose class needs an argument nothing gives (CNTR's clockSource) is left out with that reason, and the
     timer's link to it is dropped with a note, and USER, whose required counter was CNTR, loses that reference
-    and then is left out too (repeated until nothing dangles); a memory the example's flash controller names
+    and then is left out too (repeated until nothing dangles), as is WATCH, whose required argument cntr was
+    linked to CNTR by name before CNTR went; a memory the example's flash controller names
     (flash) is not placed again when the platform has its own: the controller names the platform's; of two SVD
     views of one address (USART2 / UARTE2) one block is kept and the other is listed as an alternate view.
     Catches: a QSPI with no memory, numberOfEvents missing (the block then left out), a link to a block that is
-    not there (Renode rejects the file), a block kept without a required argument (E38), a second flash over
+    not there (Renode rejects the file), a block kept without a required argument (E38) or with one naming a
+    block that is gone (WATCH's cntr), a second flash over
     the platform's (stm32l151's E39), two blocks at one address."""
     R, _, svds = C.demo_family(work)
     qspi = {"name": "QUADSPI", "base": 0x50080000, "regs": [C.reg("QCR", 0), C.reg("QSR", 8)], "group": "QUADSPI"}
     egu = {"name": "EGU0", "base": 0x50085000, "regs": [C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=6)]}
     cntr = {"name": "CNTR", "base": 0x50090000, "regs": [C.reg("CNT", 0), C.reg("LOAD", 4)]}
     user = {"name": "USER", "base": 0x500A0000, "regs": [C.reg("UCR", 0), C.reg("USR", 4)]}
+    watch = {"name": "WATCH", "base": 0x500B0000, "regs": [C.reg("WCR", 0), C.reg("WSR", 4)]}
     flash = {"name": "FLASH", "base": 0x40022000, "regs": [C.reg("FKEYR", 4), C.reg("FSR", 0xC)]}
-    svds["demo_a"].write_text(C.chip_svd("DEMOA", extra=[qspi, egu, cntr, user, flash]), encoding="utf-8")
+    svds["demo_a"].write_text(C.chip_svd("DEMOA", extra=[qspi, egu, cntr, user, flash, watch]), encoding="utf-8")
     a = C.chip_repl().replace("    -> nvic@28", "    -> nvic@28\n    UpdateInterrupt -> cntr@0")
     a += ("\nqspi: SPI.Demo_QSPI @ sysbus 0x50080000\n    memory: qspiMem\n\nqspiMem: Memory.MappedMemory @ sysbus 0x90000000\n"
           "    size: 0x1000\n\negu0: Miscellaneous.Demo_EGU @ sysbus 0x50085000\n    numberOfEvents: 6\n\n"
           "cntr: Timers.Demo_Counter @ sysbus 0x50090000\n\nuser: Timers.Demo_User @ sysbus 0x500A0000\n    counter: cntr\n\n"
-          "flashCtrl: MTD.Demo_FlashCtrl @ sysbus 0x40022000\n    flash: flash\n")
+          "flashCtrl: MTD.Demo_FlashCtrl @ sysbus 0x40022000\n    flash: flash\n\nwatch: Timers.Demo_Watch @ sysbus 0x500B0000\n")
     (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
     uarte = {"name": "UARTE2", "base": 0x40004800, "derived": "USART1", "irqs": {"USART2": 38}}
     egu2 = dict(egu, name="EGU1", base=0x50086000, regs=[C.reg("TASKS_TRIGGER", 0, dim=4), C.reg("EVENTS_TRIGGERED", 0x100, dim=8)])
     svds["demo_b"].write_text(C.chip_svd("DEMOB", timers=(2, 3), usarts=(1, 2, 3),
-                                         extra=[dict(qspi, base=0x50088000), egu2, cntr, uarte, user, flash]),
+                                         extra=[dict(qspi, base=0x50088000), egu2, cntr, uarte, user, flash, watch]),
                               encoding="utf-8")
     known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
     for k in known:
@@ -734,7 +748,8 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
     cat = dict(C.CATALOGUE, **{"SPI.Demo_QSPI": {"outputs": [], "ctors": [[["memory", True]]], "bus": True},
                                 "Miscellaneous.Demo_EGU": {"outputs": [], "ctors": [[["numberOfEvents", True], ["nvic", True]]], "bus": True},
                                 "Timers.Demo_Counter": {"outputs": [], "ctors": [[["clockSource", True]]], "bus": True},
-                                "Timers.Demo_User": {"outputs": [], "ctors": [[["counter", True]]], "bus": True}})
+                                "Timers.Demo_User": {"outputs": [], "ctors": [[["counter", True]]], "bus": True},
+                                "Timers.Demo_Watch": {"outputs": [], "ctors": [[["cntr", True]]], "bus": True}})
     model, missing = M.generate(svds["demo_b"], known, cat, reserved={"flash": "Memory.MappedMemory"})
     g = model["peripherals"]
     assert g["quadspi"]["props"] == {"memory": "qspiMem"}, g["quadspi"]
@@ -746,6 +761,8 @@ def test_generate_places_memories_counts_arrays_and_leaves_out_what_it_cannot_bu
     assert all(t != "cntr" for b in g.values() for _, t, _ in b["links"])
     assert "user (Timers.Demo_User: constructor arguments unknown)" in missing, missing
     assert "user.counter: cntr left out; no Demo_Counter here, dropped" in model["notes"], model["notes"]
+    assert "watch (Timers.Demo_Watch: constructor arguments unknown)" in missing and "watch" not in g, missing
+    assert "watch.cntr: cntr left out; no cntr here, dropped" in model["notes"], model["notes"]
     ctrl = [b for b in g.values() if b["type"] == "MTD.Demo_FlashCtrl"]
     assert "flash" not in g and len(ctrl) == 1 and ctrl[0]["props"] == {"flash": "flash"}, (sorted(g), ctrl)
 
@@ -754,7 +771,12 @@ def test_small_readers_registration_forms_entries_and_names():
     """A BusPointRegistration's address is read, one with no address adds none; an entry before any header (an
     indented first line) is its own entry; a renamed block's old name steps aside past names already taken
     (uart_1 taken: uart_2); a property that is no number is no instance number. Catches: a point registration
-    taken for no address, a first indented line lost, two blocks called uart_1, a crash on a string value."""
+    taken for no address, a first indented line lost, two blocks called uart_1, a crash on a string value.
+    A '../' using line resolves from the including file, as './' does (a board's '../cpus/x.repl'). Catches:
+    '../x' read from Renode's folder (the chip a board builds on not read)."""
+    board = Path("R/platforms/boards/b.repl")
+    assert M.resolve_using("../cpus/x.repl", board, Path("R")) == Path("R/platforms/boards/../cpus/x.repl")
+    assert M.resolve_using("platforms/cpus/x.repl", board, Path("R")) == Path("R/platforms/cpus/x.repl")
     assert M._bus_addresses("sysbus new Bus.BusPointRegistration { address: 0x4000_0000; cpu: cpu0 }") == [(0x40000000, None)]
     assert M._bus_addresses("sysbus new Bus.BusMultiRegistration { size: 0x10 }") == []
     assert M._blocks("  stray\nuart: UART.X @ sysbus 0x1") == [["  stray"], ["uart: UART.X @ sysbus 0x1"]]

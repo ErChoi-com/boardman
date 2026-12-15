@@ -39,9 +39,12 @@ def test_cpu_fits_judges_every_cortex_m_and_leaves_unknown_ones_open():
 
 def test_names_relate_through_a_shared_run_with_x_as_any_part():
     """K6xF (a class vendor token of nxp-k6xf) ~ MK64F12 (an x among capitals stands for any part), sifive-fu540 ~ SiFive-Community; ut32m0r500
-    shares no run of three with STM32F7x or ST. A run is symmetric (property). Catches: ut32m0r500 paired
-    with STM32F7x by addresses alone, the K6xF model refused its MK64F12 file."""
+    shares no run of three with STM32F7x or ST. An x after an x (LPC43xx) stands for a part too, as the generator
+    reads a class family (svdrepl.wildcard). A run is symmetric (property). Catches: ut32m0r500 paired
+    with STM32F7x by addresses alone, the K6xF model refused its MK64F12 file, pair.py and the generator
+    reading an x in a family differently."""
     assert M._related(["nxp-k6xf", "K6xF"], ["MK64F12"]) and M._related(["sifive-fu540"], ["SiFive-Community"])
+    assert M._run(G.wildcard("LPC43xx"), G.wildcard("LPC4357")) == 7 == len("LPC4357")
     assert not M._related(["ut32m0r500", "Gaisler", "CAES"], ["STM32F7x", "STMicro", "ST"])
     P.for_all(lambda rng: ("".join(rng.choice("AB?C1") for _ in range(rng.randint(0, 6))),
                            "".join(rng.choice("AB?C1") for _ in range(rng.randint(0, 6)))),
@@ -154,3 +157,25 @@ def test_pair_counts_secure_aliases_shims_inside_a_block_and_leaves_out_bit_band
     lines = {line.split()[0]: line for line in log.getvalue().splitlines() if line.strip()}
     assert lines["demo_p"].split()[3] == "7/7" and lines["demo_w"].split()[1] == "no", lines
     assert "demo_tiny" not in lines, lines
+
+
+def test_pair_needs_names_that_agree_and_a_name_relating_the_file_to_the_model(work):
+    """acme_q's only candidate, QQ7 (filed under Misc), names nothing of the model but its vendor (Acme): that
+    relates it, and it pairs. demo_n's DEMON has a peripheral at every address of demo_n, but under names
+    that name none of its blocks (ZZA1 for usart1): not paired. Each model sees the other's file at the same
+    addresses and refuses it: nothing relates them. Catches: the SVD's vendor not read (acme_q left with no
+    file), a file paired on addresses alone whatever its blocks are called."""
+    R = C.renode_tree(work / "renode", {"acme_q": C.chip_repl(timers=TIMERS, usarts=USARTS),
+                                        "demo_n": C.chip_repl(timers=TIMERS, usarts=USARTS)})
+    qq = _svd(work, "QQ7", vendor_dir="Misc")
+    qq.write_text(qq.read_text().replace("<vendor>Demo</vendor>", "<vendor>Acme</vendor>"))
+    dn = _svd(work, "DEMON")
+    dn.write_text(dn.read_text().replace("USART", "ZZA").replace("TIM", "ZZB").replace("PWR", "ZZC"))
+    samples = C.write_json(work / "samples.json", {"svd": [_sample(qq, "QQ7"), _sample(dn, "DEMON")]})
+    out = work / "pairs.tsv"
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        M.main(R, samples, out)
+    rows = sorted(line.split("\t") for line in out.read_text().splitlines() if line)
+    assert rows == [["acme_q.repl", str(qq)]], (rows, log.getvalue())
+    assert "names 0.00" in next(line for line in log.getvalue().splitlines() if line.startswith("demo_n")), log.getvalue()

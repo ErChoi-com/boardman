@@ -53,10 +53,12 @@ def test_a_new_source_is_data_only(work):
 
 def test_validate_keeps_the_strongest_source_per_device_and_records_why(work):
     """DEMOA from Antmicro's copy (vendor mirror) and from a community folder with a higher score: the mirror
-    is kept and the community file marked superseded by it; each records its source and SHA-256; a file that
+    is kept and the community file marked superseded by it; the same for DEMOB, whose community file is graded
+    first and the mirror second; each records its source and SHA-256; a file that
     does not parse, and a stub of two peripherals, are defective; an SVD with no cpu element is noted. ELF
     blobs named with their size and SHA-1 are checked against them. Catches: score before source, a
-    defective file kept, a firmware download with a wrong checksum passed."""
+    defective file kept, a firmware download with a wrong checksum passed, a stronger file graded after a
+    weaker one judged by score alone."""
     dl = work / "dl"
     (dl / "svd").mkdir(parents=True)
     (dl / "cmsis-svd-data" / "data" / "Demo-Community").mkdir(parents=True)
@@ -65,6 +67,11 @@ def test_validate_keeps_the_strongest_source_per_device_and_records_why(work):
     mirror.write_text(C.chip_svd("DEMOA"))
     comm = dl / "cmsis-svd-data" / "data" / "Demo-Community" / "DEMOA.svd"
     comm.write_text(C.chip_svd("DEMOA", timers=(2, 3, 4, 5), cpu=None))
+    comm_b = dl / "cmsis-svd-data" / "data" / "Demo-Community" / "DEMOB.svd"      # graded before the mirror below
+    comm_b.write_text(C.chip_svd("DEMOB", timers=(2, 3, 4, 5)))
+    (dl / "cmsis-svd-data" / "data" / "Demo").mkdir()
+    mirror_b = dl / "cmsis-svd-data" / "data" / "Demo" / "DEMOB.svd"
+    mirror_b.write_text(C.chip_svd("DEMOB"))
     (dl / "svd" / "BROKEN.svd").write_text("<device><name>")
     (dl / "svd" / "STUB.svd").write_text(C.svd_text("STUB", [{"name": "A", "base": 1, "regs": [C.reg("R", 0)]}]))
     import hashlib
@@ -79,6 +86,8 @@ def test_validate_keeps_the_strongest_source_per_device_and_records_why(work):
     m, c = svd["svd/DEMOA.svd"], svd["cmsis-svd-data/data/Demo-Community/DEMOA.svd"]
     assert (m["source"], c["source"]) == ("vendor-mirror", "community") and c["score"] > m["score"], (m, c)
     assert "superseded_by" not in m and c["superseded_by"] == str(mirror), c
+    mb, cb = svd["cmsis-svd-data/data/Demo/DEMOB.svd"], svd["cmsis-svd-data/data/Demo-Community/DEMOB.svd"]
+    assert cb["score"] > mb["score"] and "superseded_by" not in mb and cb["superseded_by"] == str(mirror_b), (mb, cb)
     assert m["sha256"] == hashlib.sha256(mirror.read_bytes()).hexdigest() and "no cpu element" in c["notes"]
     assert svd["svd/BROKEN.svd"]["defects"][0].startswith("parse") and svd["svd/STUB.svd"]["defects"] == ["only 1 peripherals"]
     elf = {e["file"]: e for e in S["elf"]}
