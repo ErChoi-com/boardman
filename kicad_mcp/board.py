@@ -317,18 +317,19 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
     """Search KiCad's footprint libraries by name (case-insensitive; all words must match).
     Returns 'Library:Footprint' strings usable with place_footprint."""
     words = query.lower().split()
-    libs = [resolve_fp_lib(library)] if library else sorted(FOOTPRINT_DIR.glob("*.pretty"))
+    from .schematic import _rank, installed_libs
+    libs = [resolve_fp_lib(library)] if library else installed_libs(FOOTPRINT_DIR, "*.pretty", "footprint")
     hits = []
     for lib in libs:
         for f in lib.glob("*.kicad_mod"):
             name = f"{lib.stem}:{f.stem}".lower()
             if all(w in name for w in words):
                 hits.append(f"{lib.stem}:{f.stem}")
-    from .schematic import _rank
     return sorted(hits, key=lambda h: _rank(h, words))[:limit]
 
 
 @mcp.tool()
 def list_footprint_libraries() -> list[str]:
     """List the installed footprint library nicknames."""
-    return sorted(p.stem for p in FOOTPRINT_DIR.glob("*.pretty"))
+    from .schematic import installed_libs
+    return [p.stem for p in installed_libs(FOOTPRINT_DIR, "*.pretty", "footprint")]

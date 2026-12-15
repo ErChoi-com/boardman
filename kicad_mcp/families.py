@@ -49,7 +49,7 @@ _family("set", """Change a setting or property. Footprint kinds (footprint_value
     Example: set(footprint_value={'board_path': ..., 'ref': 'R1', 'value': '10k'}).""", _kinds("set_"))
 _family("delete", """Delete or remove items; the file is saved, so take a checkpoint first if unsure. Board kinds
     (footprint, tracks, track_at, zones, graphic, graphics, items, net_class, drc_exclusions, 3d_model)
-    take board_path; schematic kinds (symbol, wire, label, sheet, schematic_graphics, symbol_field, variant)
+    take board_path; schematic kinds (symbol, wire, junction, label, sheet, schematic_graphics, symbol_field, variant)
     take schematic_path; library kinds (library_symbol, library_footprint, library_table_entry) a library.
     Example: delete(footprint={'board_path': ..., 'ref': 'R7'}).""", _kinds("delete_", "remove_"))
 _family("edit", """Change an existing item in place, keeping its identity: pad, tracks, zone, text and graphic on
