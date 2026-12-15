@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import subprocess
+import sys
 from collections import OrderedDict
 from pathlib import Path
 
@@ -22,7 +24,32 @@ KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "k
 KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
 FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
 SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(os.environ.get("APPDATA", "~")) / "kicad" / "10.0")).expanduser()
+def config_dir(env=os.environ, platform: str = sys.platform) -> Path:
+    """KiCad 10's user settings folder (global sym-lib-table / fp-lib-table, kicad_common.json), found
+    the way KiCad finds it, so the server and kicad-cli (which inherits our environment) read the same
+    one: KICAD_CONFIG_HOME plus the version when set, else the platform's own settings folder."""
+    if env.get("KICAD_CONFIG_HOME"):
+        base = Path(env["KICAD_CONFIG_HOME"])
+    elif platform == "win32":
+        base = Path(env.get("APPDATA") or "~") / "kicad"
+    elif platform == "darwin":
+        base = Path("~/Library/Preferences/kicad")
+    else:
+        base = Path(env.get("XDG_CONFIG_HOME") or "~/.config") / "kicad"
+    return base.expanduser() / "10.0"
+
+
+def kicad_vars(folder: Path | None = None) -> dict:
+    """Path variables set in KiCad's Preferences (kicad_common.json environment.vars)."""
+    try:
+        common = (folder or KICAD_CONFIG) / "kicad_common.json"
+        v = json.loads(common.read_text(encoding="utf-8"))["environment"]["vars"]
+        return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+KICAD_CONFIG = config_dir()
 
 mcp = FastMCP(
     "kicad",
