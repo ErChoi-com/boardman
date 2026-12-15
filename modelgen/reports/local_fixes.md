@@ -79,6 +79,8 @@ covered goes down and adjusted goes up.
 | renesas-r7fa2e1a9 | 0/1 | 0/1 | the board wires 13 GPIO IRQs to an RA6 GPIO class (E43) |
 | total | 193/373 | 196/373 | |
 
+The after column was measured at 93401a6, before ac20feb changed stm32l552's hybrid (sec_adc -> sec_dmamux1); l552's row was not re-run, as its ramn suite floods the logs with RNG_SR reads (RNG is left out).
+
 These are counted only over tests that pass on the shipped model. Eight hybrids are byte-identical
 before and after: max32652, nrf52840, r4m1a, sam4s, f4, l071, wba52 and k6xf (before its own fix).
 They were run once and their result is carried over.

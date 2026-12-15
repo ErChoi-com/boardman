@@ -40,6 +40,7 @@ models load (766 SVD blocks left out, 14 references adjusted, 2 shipped blocks r
 block that covers them and 6 generated blocks yielded to a variant's or board's block, each counted per
 chip by `loadcheck.py`); and 196 of 373 reference
 tests still pass on the 17 chips that have them (`compare.py`).
+The 196/373 was measured at 93401a6, before ac20feb changed stm32l552's hybrid (sec_adc -> sec_dmamux1); l552's row was not re-run: its ramn suite floods the logs with RNG_SR reads (RNG is left out).
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)
