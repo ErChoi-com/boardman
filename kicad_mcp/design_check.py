@@ -747,7 +747,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     component stress against derated ratings (check_stress: owns cap voltage and resistor power),
     how the chips talk (check_signals: tied inputs, cross-domain drive, logic levels, pull-ups),
     the drawing (wires through parts, diagonal wires, overlapping or crowded parts, sideways power
-    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch)
+    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, project footprints with no datasheet,
+    order packages made from an older board)
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
     stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
@@ -874,6 +875,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
         if rep["schematic_parity"]:
             fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+        from .app import load
+        from .fab import stale_packages, unsourced_footprints
+        fails += stale_packages(pcb)
+        for lib_name, refs in unsourced_footprints(load(str(pcb)), pcb.parent).items():
+            fails.append(f"{lib_name} ({', '.join(refs)}) is a project footprint with no datasheet: redraw it "
+                         "from the part's drawing with create_footprint(..., datasheet=...)")
 
     def copper(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):

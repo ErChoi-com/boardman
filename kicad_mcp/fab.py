@@ -9,6 +9,7 @@ the table itself is the community cpl_rotations_db (matthewlai/JLCKicadTools).
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import re
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import cli, load, mcp, mm
+from .app import FOOTPRINT_DIR, _lib_table, cli, load, mcp, mm
 
 DATA = Path(__file__).with_name("data")
 _NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc[-_ ]?\w*|lceda)$", re.I)
@@ -37,6 +38,53 @@ PROFILES = {
                 "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"],
                 "layers": {"top": "top", "bottom": "bottom"}, "rotations": False, "notes": []},
 }
+
+
+MANIFEST = "fab-manifest.json"  # which board a package was made from
+
+
+def _sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def stale_packages(pcb: Path) -> list[str]:
+    """Packages under <project>/fab/ that were not made from the board file as it is now."""
+    out, now = [], None
+    for d in sorted(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()):
+        try:
+            made_from = json.loads((d / MANIFEST).read_text(encoding="utf-8")).get("board_sha256")
+        except (OSError, ValueError, AttributeError):
+            out.append(f"fab/{d.name} has no record of the board it was made from: run fab_package again, "
+                       "or delete the folder if it is not an order package")
+            continue
+        now = now or _sha(pcb)
+        if made_from != now:
+            out.append(f"fab/{d.name} was made from an older version of the board: run fab_package again")
+    return out
+
+
+def datasheet_of(kicad_mod: str) -> str:
+    """The Datasheet a footprint file names, '' for none or '~'."""
+    m = re.search(r'\(property\s+"Datasheet"\s+"([^"]*)"', kicad_mod)
+    return m.group(1).strip() if m and m.group(1).strip() != "~" else ""
+
+
+def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
+    """Footprints from the project's own libraries whose library file names no datasheet -> refs."""
+    stock = FOOTPRINT_DIR.resolve()
+    libs = {k: v for k, v in _lib_table(project_dir / "fp-lib-table", project_dir).items()
+            if not v.resolve().is_relative_to(stock)}  # a table entry pointing at KiCad's own libraries
+    bad: dict[str, list[str]] = {}
+    for fp in board.GetFootprints():
+        lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
+        if lib not in libs:
+            continue
+        f = libs[lib] / f"{name}.kicad_mod"
+        if not f.exists():
+            bad.setdefault(f"{lib}:{name} (library file missing)", []).append(fp.GetReference())
+        elif not datasheet_of(f.read_text(encoding="utf-8")):
+            bad.setdefault(f"{lib}:{name}", []).append(fp.GetReference())
+    return {k: sorted(v, key=_natkey) for k, v in sorted(bad.items())}
 
 
 def _rules(project_dir: Path) -> list[dict]:
@@ -126,6 +174,11 @@ def _gate(board_path: str, waive: set) -> tuple[list[dict], dict]:
         blockers.append({"code": "outline", "why": "no Edge.Cuts outline", "fix": "set_board_outline"})
     if not b.GetFootprints():
         blockers.append({"code": "empty", "why": "no footprints", "fix": "sync_pcb_from_schematic"})
+    unsourced = unsourced_footprints(b, Path(board_path).parent)
+    if unsourced:
+        blockers.append({"code": "unsourced", "why": f"project footprints with no datasheet: {unsourced}",
+                         "fix": "redraw each from its datasheet with create_footprint(..., datasheet=..., "
+                                "overwrite=True) and update it on the board, or waive=['unsourced']"})
     sch = Path(board_path).with_suffix(".kicad_sch")
     if sch.exists() and "erc" not in waive:
         erc = run_erc(str(sch), max_items=5)
@@ -158,14 +211,16 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     community rotation-correction table; EasyEDA/LCSC-library footprints are left unrotated) or 'generic'.
     Part numbers come from an 'LCSC' field on the symbol/footprint (set_symbol_field(ref,'LCSC','C25804')).
     Per-part fixes: 'JLC Rotation Offset' (degrees) / 'JLC Position Offset' ('x,y' mm) fields, or a
-    jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty' or 'all'
-    -- only for problems the user knowingly accepts."""
+    jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty',
+    'unsourced' (a project footprint naming no datasheet) or 'all' -- only for problems the user
+    knowingly accepts. Writes fab-manifest.json with the board's hash; check_board flags a package
+    under <project>/fab/ once the board changes."""
     if fab not in PROFILES:
         raise ValueError(f"fab must be one of {list(PROFILES)}")
     prof = PROFILES[fab]
     w = set(waive or [])
     if "all" in w:
-        w = {"erc", "drc", "unrouted", "outline", "empty"}
+        w = {"erc", "drc", "unrouted", "outline", "empty", "unsourced"}
     blockers, facts = _gate(board_path, w)
     blockers = [x for x in blockers if x["code"] not in w]
     if blockers:
@@ -234,6 +289,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
         tht = [fp.GetReference() for fp in b.GetFootprints() if _assembled(fp) and fp.GetAttributes() & pcbnew.FP_THROUGH_HOLE]
         if tht:
             res["notes"].append(f"Through-hole parts {tht[:8]} are hand-soldered at extra cost by most assembly services.")
+    (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
+                                            "waived": sorted(w)}, indent=1), encoding="utf-8")
     if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
         res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
     return res

@@ -716,6 +716,17 @@ def _check_fp_loads(lib_dir: Path, name: str):
     return fp
 
 
+def _name_source(text: str, source: str) -> str:
+    """Set the footprint's Datasheet property to the library it was copied from."""
+    value = S.q(f"copied from {source}")
+    if re.search(r'\(property\s+"Datasheet"\s+"', text):
+        return re.sub(r'(\(property\s+"Datasheet"\s+)"(?:[^"\\]|\\.)*"', lambda m: m.group(1) + value, text, count=1)
+    prop = (f'\t(property "Datasheet" {value} (at 0 0 0) (layer "F.Fab") (hide yes) '
+            f'(effects (font (size 1.27 1.27) (thickness 0.15))))\n')
+    m = re.search(r"^\s*\((?:property|attr|fp_|pad)", text, re.M)
+    return text[:m.start()] + prop + text[m.start():] if m else text
+
+
 @mcp.tool()
 def copy_library_footprint(footprint: str, project: str, dest_library: str, new_name: str | None = None,
                            overwrite: bool = False) -> dict:
@@ -743,6 +754,10 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     text = src.read_text(encoding="utf-8")
     text = re.sub(r'^\((footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|\S+)', lambda m: f"({m.group(1)} {S.q(new)}",
                   text, count=1)
+    from .app import _lib_table
+    from .fab import datasheet_of
+    if not datasheet_of(text) and lib not in _lib_table(pd / "fp-lib-table", pd):
+        text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
     old = out.read_text(encoding="utf-8") if out.exists() else None
     out.write_text(text, encoding="utf-8")
     try:
