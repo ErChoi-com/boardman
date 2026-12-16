@@ -196,6 +196,21 @@ def get_design_rules(board_path: str) -> dict:
     return {arg: mm(getattr(ds, attr)) for arg, attr in _RULE_FIELDS.items()}
 
 
+# What each fab can make (2-layer). fab_package checks every board against these, whatever rules
+# the project sets.
+FAB_LIMITS = {
+    "jlcpcb": dict(min_clearance_mm=0.127, min_track_width_mm=0.127, min_via_diameter_mm=0.45,
+                   min_via_annular_width_mm=0.075, min_through_hole_mm=0.3, min_hole_to_hole_mm=0.5,
+                   min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
+    "pcbway": dict(min_clearance_mm=0.1, min_track_width_mm=0.1, min_via_diameter_mm=0.45,
+                   min_via_annular_width_mm=0.15, min_through_hole_mm=0.2, min_hole_to_hole_mm=0.5,
+                   min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
+    "oshpark": dict(min_clearance_mm=0.1524, min_track_width_mm=0.1524, min_via_diameter_mm=0.508,
+                    min_via_annular_width_mm=0.127, min_through_hole_mm=0.254, min_hole_to_hole_mm=0.5,
+                    min_copper_edge_clearance_mm=0.381, min_hole_clearance_mm=0.2),
+}
+
+
 @mcp.tool()
 def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
                      min_track_width_mm: float | None = None, min_via_diameter_mm: float | None = None,
@@ -207,22 +222,11 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
     'jlcpcb' (2-layer: 0.127 mm track/space, 0.3 mm via drill, 0.6 mm via), 'pcbway', 'oshpark'.
     Explicit arguments override the preset. Saved in the .kicad_pro."""
     _require_project(board_path)
-    presets = {
-        "jlcpcb": dict(min_clearance_mm=0.127, min_track_width_mm=0.127, min_via_diameter_mm=0.45,
-                       min_via_annular_width_mm=0.075, min_through_hole_mm=0.3, min_hole_to_hole_mm=0.5,
-                       min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
-        "pcbway": dict(min_clearance_mm=0.1, min_track_width_mm=0.1, min_via_diameter_mm=0.45,
-                       min_via_annular_width_mm=0.15, min_through_hole_mm=0.2, min_hole_to_hole_mm=0.5,
-                       min_copper_edge_clearance_mm=0.3, min_hole_clearance_mm=0.2),
-        "oshpark": dict(min_clearance_mm=0.1524, min_track_width_mm=0.1524, min_via_diameter_mm=0.508,
-                        min_via_annular_width_mm=0.127, min_through_hole_mm=0.254, min_hole_to_hole_mm=0.5,
-                        min_copper_edge_clearance_mm=0.381, min_hole_clearance_mm=0.2),
-    }
     values = {}
     if preset:
-        if preset.lower() not in presets:
-            raise ValueError(f"Unknown preset {preset!r}; choose from {sorted(presets)}")
-        values.update(presets[preset.lower()])
+        if preset.lower() not in FAB_LIMITS:
+            raise ValueError(f"Unknown preset {preset!r}; choose from {sorted(FAB_LIMITS)}")
+        values.update(FAB_LIMITS[preset.lower()])
     args = locals()
     values.update({k: args[k] for k in _RULE_FIELDS if args[k] is not None})
     if not values:

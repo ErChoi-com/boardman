@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import FOOTPRINT_DIR, _lib_table, cli, load, mcp, mm
+from .app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
 
 DATA = Path(__file__).with_name("data")
 _NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc[-_ ]?\w*|lceda)$", re.I)
@@ -162,7 +162,54 @@ def _assembled(fp) -> bool:
     return not fp.GetReference().startswith(("#", "H", "MH", "FID", "TP")) or bool(_field(fp, _PART_FIELDS))
 
 
-def _gate(board_path: str, waive: set) -> tuple[list[dict], dict]:
+# KiCad DRC checks that test what a fab can make (spacing, widths, holes, edge); a custom rule on
+# anything else (thermal spokes, zone connection) is a design choice, not a fab limit.
+FAB_LIMIT_CHECKS = frozenset({"clearance", "hole_clearance", "hole_to_hole", "copper_edge_clearance", "track_width",
+                              "annular_width", "via_diameter", "drill_out_of_range"})
+
+
+def below_fab_limits(board_path: str, fab: str) -> list[dict]:
+    """DRC errors on a copy of the board held to the fab's own limits (rules.FAB_LIMITS), without the
+    project's custom rules file and with KiCad's default severities: the spacing, width and hole
+    errors (FAB_LIMIT_CHECKS) the project's DRC passes only because a rule or a severity was
+    lowered. [] for a fab with no limits on record, and for boards of more than 2 copper layers
+    (FAB_LIMITS holds 2-layer values; finer 4+ layer limits would read as false blocks)."""
+    from .cli_tools import run_drc
+    from .rules import _RULE_FIELDS, FAB_LIMITS
+    limits = FAB_LIMITS.get(fab)
+    if not limits:
+        return []
+    src = Path(board_path)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        copy = Path(td) / src.name
+        shutil.copy2(src, copy)
+        pro = src.with_suffix(".kicad_pro")
+        if pro.exists():
+            shutil.copy2(pro, copy.with_suffix(".kicad_pro"))
+        b = load(str(copy))
+        if b.GetCopperLayerCount() > 2:
+            forget(str(copy))
+            return []
+        ds = b.GetDesignSettings()
+        for k, v in limits.items():
+            setattr(ds, _RULE_FIELDS[k], iu(v))
+        save(b, str(copy))
+        forget(str(copy))
+        cpro = copy.with_suffix(".kicad_pro")
+        data = json.loads(cpro.read_text(encoding="utf-8"))
+        ds_json = data.get("board", {}).get("design_settings", {})
+        for k in ("rule_severities", "drc_exclusions"):  # a lowered severity or a GUI exclusion hides a spot too
+            ds_json.pop(k, None)
+        cpro.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        rep = run_drc(str(copy), max_items=None, refill_zones=False)
+    return [d for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+
+
+def _key(d: dict) -> tuple:
+    return d.get("type"), tuple(d.get("items") or ())
+
+
+def _gate(board_path: str, waive: set, fab: str) -> tuple[list[dict], dict]:
     from .cli_tools import run_drc, run_erc
     blockers, facts = [], {}
     b = load(board_path)
@@ -187,8 +234,8 @@ def _gate(board_path: str, waive: set) -> tuple[list[dict], dict]:
         if errs:
             blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {[d['description'] for d in errs[:3]]}",
                              "fix": "fix the schematic, or waive=['erc']"})
-    if "drc" not in waive or "unrouted" not in waive:
-        drc = run_drc(board_path, max_items=8, refill_zones=False)
+    if {"drc", "unrouted", "fab_limits"} - waive:
+        drc = run_drc(board_path, max_items=None, refill_zones=False)
         errs = [d for d in drc["details"] if d.get("severity") == "error"]
         facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"]}
         if errs and "drc" not in waive:
@@ -197,6 +244,15 @@ def _gate(board_path: str, waive: set) -> tuple[list[dict], dict]:
         if drc["unconnected"] and "unrouted" not in waive:
             blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                              "fix": "route_board, or waive=['unrouted']"})
+    if "fab_limits" not in waive:
+        seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
+        hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
+        if hidden:
+            spots = "; ".join(f"{d['type']}: {d['description']} ({', '.join(d.get('items') or [])})" for d in hidden[:4])
+            blockers.append({"code": "fab_limits", "why": f"{len(hidden)} spot(s) pass the project's DRC only because a "
+                             f"project rule, severity or exclusion is below what {fab} can make: {spots}",
+                             "fix": "fix the board or the footprint to the fab's limits, or waive=['fab_limits'] "
+                                    "once the fab confirms it can make it"})
     return blockers, facts
 
 
@@ -212,7 +268,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     Part numbers come from an 'LCSC' field on the symbol/footprint (set_symbol_field(ref,'LCSC','C25804')).
     Per-part fixes: 'JLC Rotation Offset' (degrees) / 'JLC Position Offset' ('x,y' mm) fields, or a
     jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty',
-    'unsourced' (a project footprint naming no datasheet) or 'all' -- only for problems the user
+    'unsourced' (a project footprint naming no datasheet), 'fab_limits' (a spot that passes DRC only
+    because a custom rule or severity is below what the fab can make) or 'all' -- only for problems the user
     knowingly accepts. Writes fab-manifest.json with the board's hash; check_board flags a package
     under <project>/fab/ once the board changes."""
     if fab not in PROFILES:
@@ -220,8 +277,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     prof = PROFILES[fab]
     w = set(waive or [])
     if "all" in w:
-        w = {"erc", "drc", "unrouted", "outline", "empty", "unsourced"}
-    blockers, facts = _gate(board_path, w)
+        w = {"erc", "drc", "unrouted", "outline", "empty", "unsourced", "fab_limits"}
+    blockers, facts = _gate(board_path, w, fab)
     blockers = [x for x in blockers if x["code"] not in w]
     if blockers:
         return {"ok": False, "blocked_by": blockers, "board": facts,
