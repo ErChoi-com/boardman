@@ -10,6 +10,7 @@ rule is checked apart from the geometry: on main they fail, because there is no 
 from __future__ import annotations
 
 from contextlib import contextmanager
+from unittest import mock
 from dataclasses import dataclass
 from types import SimpleNamespace
 
@@ -220,3 +221,85 @@ def test_too_little_budget_tries_nothing():
     with _patched(detail):
         out = R.negotiate(ctx, [ctx.conns[0]], Budget(R.NEG_TRY_MIN - 1))
     assert out["tried"] == 0 and out["routed"] == []
+
+
+def test_the_min_cut_rung_keeps_a_rip_whose_victim_moves_one_more():
+    """Mistake caught: the min-cut rung undoing a rip because its victim B finds no free slot, when B could move
+    C to a free one. Before, that rung only ran B's own search; the chained rip-up got just what the rungs left
+    of the budget, which at the default 2 minutes is nothing, so the fix never ran."""
+    ctx, detail = _world({0: [1], 1: [1, 2], 2: [2, 3]}, {1: 1, 2: 2})
+    with _patched(detail):
+        ok = R.mincut_rip(ctx, ctx.conns[0], Budget(10_000_000), set())
+    assert ok
+    assert ctx.state.layout() == [(0, 1), (1, 2), (2, 3)]
+
+
+def test_without_chained_victims_the_min_cut_rung_gives_that_rip_up():
+    """The same channel with victims kept to their own search (COPPER_V2_REPAIR=CHAIN_VICTIMS=0, the rung as it
+    was): the rip is undone and the board is as it was."""
+    ctx, detail = _world({0: [1], 1: [1, 2], 2: [2, 3]}, {1: 1, 2: 2})
+    before = ctx.state.layout()
+    with _patched(detail, CHAIN_VICTIMS=False):
+        ok = R.mincut_rip(ctx, ctx.conns[0], Budget(10_000_000), set())
+    assert not ok
+    assert ctx.state.layout() == before
+
+
+def test_a_victim_that_needed_a_chain_is_the_wall_for_the_next_cut():
+    """Mistake caught: after a cut fails, blaming the victim that failed last instead of the first one that found
+    no free way. A can use slots 1+2, 1+3 or 5. B (slot 1) gets out of the way only by moving E; C (slot 2) cannot
+    move at all. B is what makes the 1+2 and 1+3 cuts costly, so the next cut must avoid B and take slot 5, whose
+    holder F just moves. Blaming C sent the rung to 1+3, chaining B again: on the openair board at a 90-100 s
+    budget that spent what the right cut needed and left a connection open that main routes."""
+    ctx, detail = _world({0: [(1, 2), (1, 3), 5], 1: [1, 4], 2: [2], 3: [3, 7], 4: [4, 6], 5: [5, 8]},
+                         {1: 1, 2: 2, 3: 3, 4: 4, 5: 5})
+    with _patched(detail):
+        ok = R.mincut_rip(ctx, ctx.conns[0], Budget(10_000_000), set())
+    assert ok
+    assert ctx.state.layout() == [(0, 5), (1, 1), (2, 2), (3, 3), (4, 4), (5, 8)]
+
+
+def test_a_victim_never_moves_another_victim_of_the_same_rip():
+    """Mistake caught: one victim ripping another victim of the same cut that was already put back. A needs
+    slots 1 and 2, held by B and X. X is put back first, in slot 5. B's cheapest way is then through X (slot 5),
+    the next through D (slot 4), and D can move to slot 6: B must move D, not X."""
+    ctx, detail = _world({0: [(1, 2)], 1: [2, 5], 2: [1, 5, 4], 3: [4, 6]}, {1: 2, 2: 1, 3: 4})
+    seen, chaining = [], [False]
+    real, real_displace = detail.route_conn, R._displace
+
+    def spy(ctx_, conn, budget, soft_cost=None, **kw):
+        r = real(ctx_, conn, budget, soft_cost=soft_cost, **kw)
+        if soft_cost is not None and chaining[0]:
+            seen.append((conn.idx, sorted(r["crossed"])))
+        return r
+
+    def displace(*a, **kw):                     # the searches of a victim's chain (not the plain pass's diagnosis)
+        chaining[0] = True
+        try:
+            return real_displace(*a, **kw)
+        finally:
+            chaining[0] = False
+
+    detail.route_conn = spy
+    with _patched(detail), mock.patch.object(R, "_displace", displace):
+        ok = R.mincut_rip(ctx, ctx.conns[0], Budget(10_000_000), set())
+    assert ok
+    assert (2, [3]) in seen and (2, [1]) not in seen, seen
+    assert ctx.state.layout() == [(0, 1), (0, 2), (1, 5), (2, 4), (3, 6)]
+
+
+def test_a_victim_chain_that_fails_leaves_the_board_and_its_findings_as_they_were():
+    """Mistake caught: a min-cut rip whose victim chain fails half way (B moved C, then C had nowhere to go)
+    leaving C ripped, B in C's slot or B's corridor lifted, or recording the channel B fights from that
+    half-done board (C would be missing from the connections B contests, which the permutation rung uses)."""
+    ctx, detail = _world({0: [1], 1: [1, 2], 2: [2], 3: [5]}, {1: 1, 2: 2, 3: 5}, lifted={1: [5]})
+    before, cor = ctx.state.layout(), ctx.corridors[1]
+    with _patched(detail):
+        ok = R.mincut_rip(ctx, ctx.conns[0], Budget(10_000_000), set())
+        mem = R.memory(ctx)
+    assert not ok
+    assert ctx.state.layout() == before
+    assert ctx.corridors[1] is cor
+    assert [ctx.state.status(i) for i in range(4)] == ["todo", "routed", "routed", "routed"]
+    assert mem.contested.get(0) == [1, 2], mem.contested
+    assert mem.chain == {"rips": set(), "ripped": {}}
