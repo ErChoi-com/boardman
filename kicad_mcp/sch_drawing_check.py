@@ -195,6 +195,17 @@ def _connectivity(s, segs, labels):
     return pins, parts, phys, full
 
 
+# Parts a capacitor is drawn beside, by reference prefix, besides any part with more than two pins:
+# crystals, connectors and two-pin loads (motor, relay, buzzer, speaker, battery, switch). The
+# schematic placer anchors its parts on the same list, so what it places a cap beside passes here.
+ANCHOR_PREFIXES = frozenset({"U", "IC", "A", "MOD", "J", "P", "CN", "X", "K", "SW", "M", "BT"})
+CAP_SERVES = ANCHOR_PREFIXES | {"Y", "XT", "XTAL", "JACK", "PS", "BZ", "LS", "SP"}
+
+
+def ref_prefix(ref: str) -> str:
+    return "".join(itertools.takewhile(str.isalpha, ref)).upper()
+
+
 def _floating_caps(conn, labels) -> list[tuple[str, str]]:
     """(cap ref, why) for capacitors whose non-ground side is joined to the chip pins on its net only
     by name (power symbols, labels), never by wire."""
@@ -207,12 +218,9 @@ def _floating_caps(conn, labels) -> list[tuple[str, str]]:
     def is_ground(pk):
         return any(any(g in v.upper() for g in _GROUND) for v in comp_power.get(full.find(("P", pk)), ()))
 
-    def serves(ref):  # chips, crystals, connectors: what a cap is placed for
-        if ref.startswith("#"):
-            return False
-        if ref[:2] == "JP":  # solder jumpers are not what a cap is placed for
-            return False
-        return len(parts[ref]["pins"]) > 2 or ref[:1] in ("Y", "X", "J", "P") or ref[:2] == "CN"
+    def serves(ref):  # what a cap is placed for: chips, crystals, connectors, loads
+        pre = ref_prefix(ref)  # a solder jumper is not what a cap is placed for
+        return not ref.startswith("#") and pre != "JP" and (len(parts[ref]["pins"]) > 2 or pre in CAP_SERVES)
 
     out = []
     for ref, d in sorted(parts.items()):
