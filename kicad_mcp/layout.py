@@ -127,7 +127,16 @@ def snapshot(b, board_path: str | None = None) -> dict:
         if d["ref"] in sch:
             d["sch"] = sch[d["ref"]]
         fps.append(d)
-    return {"footprints": fps, "outline": _outline(b), "keepouts": _footprint_keepouts(b)}
+    # KiCad stores footprints in an order of its own (by random ids), so walk them by reference:
+    # the same board then places the same every time.
+    fps.sort(key=lambda d: (_natural(d["ref"]), d["footprint"], d["x"], d["y"]))
+    keep = sorted(_footprint_keepouts(b), key=lambda d: (d["name"], d["bbox"]))
+    return {"footprints": fps, "outline": _outline(b), "keepouts": keep}
+
+
+def _natural(ref: str) -> list:
+    """C2 before C10: digits compare as numbers (text and numbers never meet at one index)."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", ref)]
 
 
 def _footprint_keepouts(b) -> list[dict]:
@@ -527,7 +536,9 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     edge = ol["bbox"] if ol else None
     cys = {fp.GetReference(): _courtyard(fp)[0] for fp in fps}
     pads = {fp.GetReference(): [_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for fp in fps}
-    placed, moved, hidden, rotated, shrunk = [], [], [], [], []
+    placed: dict = {}   # ref -> the box its label sits in
+    labels = {fp.GetReference(): fp.Reference() for fp in fps}
+    moved, hidden, rotated, shrunk = [], [], [], []
 
     def free(r, ref):
         if edge and (r[0] < edge[0] + SILK_EDGE_MM or r[1] < edge[1] + SILK_EDGE_MM
@@ -538,7 +549,7 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
                                  or any(_hit(r, p, SILK_OBSTACLE_GAP_MM) for p in pads[other])):
                 return False
         return not (any(_hit(r, p, SILK_OWN_PAD_GAP_MM) for p in pads[ref])
-                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for o in placed))
+                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for k, o in placed.items() if k != ref))
 
     def measure(t, angle):
         t.SetTextAngleDegrees(angle)
@@ -567,17 +578,49 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
             if free(r, ref):
                 t.SetTextAngleDegrees(angle)
                 t.SetPosition(pcbnew.VECTOR2I(iu(x + ox), iu(y + oy)))
-                placed.append(r)
+                placed[ref] = r
                 return angle
         return None
 
+    def make_room(t, ref):
+        """Place the label on a spot only one other label is in the way of, moving that label to
+        another free spot of its own; None when no such swap works. Greedy order alone hides a
+        small part's label next to a bigger one whose label took the only spot both could use."""
+        for angle, (x, y) in plans(t, cys[ref]):
+            w, h, ox, oy = measure(t, angle)
+            r = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+            inway = [k for k, o in placed.items() if _hit(r, o, SILK_LABEL_GAP_MM)]
+            if len(inway) != 1:
+                continue
+            other = inway[0]
+            ot, was = labels[other], placed.pop(other)
+            pos, ang = ot.GetPosition(), ot.GetTextAngleDegrees()
+            if free(r, ref):
+                placed[ref] = r
+                if try_place(ot, other) is not None:
+                    t.SetTextAngleDegrees(angle)
+                    t.SetPosition(pcbnew.VECTOR2I(iu(x + ox), iu(y + oy)))
+                    if ot.GetTextAngleDegrees() and other not in rotated:
+                        rotated.append(other)
+                    return angle
+                del placed[ref]
+            placed[other] = was
+            ot.SetTextAngleDegrees(ang)
+            ot.SetPosition(pos)
+        return None
+
     # biggest parts first: they have the fewest good spots
-    for fp in sorted(fps, key=lambda f: -(lambda r: (r[2] - r[0]) * (r[3] - r[1]))(cys[f.GetReference()])):
+    def big_first(f):  # largest part first; same size by reference, not KiCad's file order
+        r = cys[f.GetReference()]
+        return -(r[2] - r[0]) * (r[3] - r[1]), _natural(f.GetReference())
+    for fp in sorted(fps, key=big_first):
         t, ref = fp.Reference(), fp.GetReference()
         if not t.IsVisible():
             continue
         size, thick = t.GetTextSize(), t.GetTextThickness()
         angle = try_place(t, ref)
+        if angle is None:
+            angle = make_room(t, ref)
         for ratio in TIDY_SHRINK:
             if angle is not None:
                 break
