@@ -32,6 +32,7 @@ check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) in
 """
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import math
@@ -132,7 +133,8 @@ _NL_CACHE: dict = {}
 
 
 def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the project's sheet files and their change times."""
+    """parts, nets from kicad-cli, cached on the project's sheet files and their change times. Each
+    caller gets its own copy: a check that adds or edits a part must not change the next check's board."""
     from .hierarchy import project_root
     root = Path(project_root(schematic_path))
     if not root.exists():
@@ -142,7 +144,7 @@ def _netlist(schematic_path: str):
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()
             _NL_CACHE[key] = CV._kicad_netlist(str(root), Path(tmp))
-    return _NL_CACHE[key]
+    return copy.deepcopy(_NL_CACHE[key])
 
 
 def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:

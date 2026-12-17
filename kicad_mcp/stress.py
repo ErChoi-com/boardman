@@ -31,7 +31,8 @@ Checks, each against its rating times a derating fraction (DERATING):
   cout_ripple        ΔI/√12 ≤ Σ ripple_a of the caps on the output net
   link_current       a fuse's ihold, a bead / jumper / inductor's i_max or irms, a FET's or diode's
   fet_vgs, fet_vds   rail max (or the gate zener's Vz max) ≤ vgs_max; rail max ≤ vds_max
-  link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c
+  link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c; a series resistor of at most
+                     SERIES_R_MAX in a rail (a shunt, a damping resistor): I²·R ≤ its power rating
   tvs_standoff       rail max ≤ vrwm (a TVS that conducts at its working voltage burns)
   cap_voltage, cap_polarity, resistor_power: ngspice DC with the intent rails at their corners
                      (every min/max combination up to CORNER_RAILS_MAX rails; beyond that all-min,
@@ -70,13 +71,14 @@ _FRACTIONS = tuple(k for k in DERATING if k not in ("tj_margin_c", "theta_ja_sca
 AMBIENT_C_MAX = 40.0                   # °C, inside an enclosure
 CORNER_RAILS_MAX = 4                   # rails varied in every combination (2^n DC runs in one ngspice call)
 L_TOL_DEFAULT = 0.2                    # inductor tolerance when nothing says
+SERIES_R_MAX = 1.0                     # Ω: a resistor this small between two non-signal nets carries a rail
 ZENER_TOL = {"A": 0.01, "B": 0.02, "C": 0.05, "D": 0.10}  # BZT52C10: 'C' = ±5 %
 
 PART_KEYS = ("kind", "i_max", "vdo", "iq", "eff", "fsw", "tj_max", "theta_ja", "isat", "irms", "if_avg",
              "vrrm", "vf", "vds_max", "vgs_max", "rds_on", "ihold", "vrwm", "vz", "ripple_a", "p_max", "v_max",
              "waive", "vin_max", "vih",
              # circuit_props.py: models for the ngspice property tests
-             "r", "l", "vth", "rds_vgs", "vf_i", "vbr", "clamp", "esd_kv", "v_abs", "vout_tol", "vout_tc", "i_lim")
+             "r", "l", "vth", "rds_vgs", "vf_i", "vbr", "vbr_max", "vbr_i", "clamp", "esd_kv", "v_abs", "vout_tol", "vout_tc", "i_lim")
 _KINDS = ("linear", "buck")
 _IN_PINS = ("VIN", "VI", "IN")
 SIGNAL_PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
@@ -137,8 +139,8 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
                     raise ValueError(f"parts[{r!r}].waive: give the reason as text")
                 d[k] = x.strip()
             elif k == "clamp":
-                if not (isinstance(x, list) and len(x) >= 2 and all(isinstance(p, list) and len(p) == 2 for p in x)):
-                    raise ValueError(f"parts[{r!r}].clamp: give [[amps, volts], [amps, volts]] from the datasheet")
+                if not (isinstance(x, list) and len(x) >= 1 and all(isinstance(p, list) and len(p) == 2 for p in x)):
+                    raise ValueError(f"parts[{r!r}].clamp: give [[amps, volts], ...] from the datasheet (one point or more)")
                 d[k] = [[num(a, f"parts[{r!r}].clamp"), num(v, f"parts[{r!r}].clamp")] for a, v in x]
             elif k == "kind":
                 if x not in _KINDS:
@@ -146,8 +148,10 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
                 d[k] = x
             else:
                 d[k] = num(x, f"parts[{r!r}].{k}")
-                if (d[k] < 0 and k != "vout_tc") or (k in ("eff",) and not 0 < d[k] <= 1):
+                if (d[k] < 0 and k != "vout_tc") or (k in ("eff", "vbr_i") and not 0 < d[k] <= (1 if k == "eff" else 1e3)):
                     raise ValueError(f"parts[{r!r}].{k}: out of range: {x!r}")
+        if d.get("vbr_max", math.inf) < d.get("vbr", 0):
+            raise ValueError(f"parts[{r!r}]: vbr_max {d['vbr_max']:g} V is below vbr {d['vbr']:g} V")
         out["parts"][ref(r, "parts")] = d
     for k, v in dictv(it.get("derating", {}), "derating").items():
         if k not in DERATING:
@@ -342,10 +346,13 @@ class _Tree:
             return (ns[0], ns[1], "ferrite")
         if ref[:1] == "R":
             try:
-                if SIM._spice_value(str(info.get("value", "")).split()[0]) == 0:
-                    return (ns[0], ns[1], "jumper")
-            except (AttributeError, IndexError):
-                pass
+                r = SIM._spice_value(str(info.get("value", "")).split()[0])
+            except (AttributeError, IndexError, ValueError):
+                return None
+            if r == 0:
+                return (ns[0], ns[1], "jumper")
+            if r <= SERIES_R_MAX and not any(self._signal_net(n) for n in ns):
+                return (ns[0], ns[1], "resistor")
             return None
         if ref[:1] == "L":
             return (ns[0], ns[1], "inductor")
@@ -627,6 +634,14 @@ def check_stress_board(b) -> dict:
             if im is not None:
                 run.find("link_current", ref, i, im * pol["semi_current" if kind != "inductor" else "inductor_current"],
                          "A", f"{i:.4g} A through {a} → {c}", s)
+        elif kind == "resistor":
+            R, (rating, src) = b.value(ref), _r_rating(b, ref)
+            if rating is None:
+                run.need("link_heat", ref, f"no power rating for footprint {b.parts[ref].get('footprint')}: "
+                                           f"give parts.{ref}.p_max", True)
+            else:
+                run.find("link_heat", ref, i * i * R, rating * pol["resistor_power"], "W",
+                         f"I² · R = {i:.4g}² A² · {R:g} Ω", src)
         elif kind == "fet":
             im, s = run.rating(ref, "i_max", "link_current")
             if im is not None:
@@ -754,10 +769,7 @@ def _passives(self, tree):
             p = max((x - y) ** 2 / R for x, y in vals)
             if p == 0:
                 continue
-            od = b.it["parts"].get(ref, {})
-            m = re.search(r"(?:^|[_:])R_(\d{4})_", str(info.get("footprint", "")))
-            rating, src = (od["p_max"], "intent") if "p_max" in od else \
-                ((CV._R_PKG_W[m.group(1)], f"package {m.group(1)}") if m and m.group(1) in CV._R_PKG_W else (None, None))
+            rating, src = _r_rating(b, ref)
             if rating is None:
                 self.need("resistor_power", ref, f"no power rating for footprint {info.get('footprint')}: give "
                                                  f"parts.{ref}.p_max; dissipates up to {p:.3g} W", False)
@@ -767,6 +779,15 @@ def _passives(self, tree):
 
 
 _Run._passives = _passives
+
+
+def _r_rating(b, ref) -> tuple:
+    """(watts, source) a resistor is rated for: parts.<ref>.p_max, else its package; (None, None)."""
+    od = b.it["parts"].get(ref, {})
+    if "p_max" in od:
+        return od["p_max"], "intent"
+    m = re.search(r"(?:^|[_:])R_(\d{4})_", str(b.parts[ref].get("footprint", "")))
+    return (CV._R_PKG_W[m.group(1)], f"package {m.group(1)}") if m and m.group(1) in CV._R_PKG_W else (None, None)
 
 
 def _corners(rails: list) -> list[dict]:

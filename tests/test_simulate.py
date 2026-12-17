@@ -109,6 +109,14 @@ def _gen_hostile(rng):
     return bad
 
 
+def test_values_written_with_the_letter_as_the_decimal_point(work):
+    """Part values as they are printed on parts and BOMs (4k7, 0R47) read as the number they mean.
+    Catches: 0R47 read as 0 (a sense resistor taken for a jumper), 4k7 read as 4k, R47 refused."""
+    for text, want in (("4k7", 4700), ("0R47", 0.47), ("R47", 0.47), ("1M5", 1.5e6), ("4m7", 4.7e-3),
+                       ("1n5", 1.5e-9), ("2u2", 2.2e-6), ("10k", 1e4), ("1M", 1e-3), ("0.47", 0.47)):
+        assert math.isclose(_val(text), want, rel_tol=1e-9), (text, _val(text))
+
+
 def test_hostile_input_never_crashes(work):
     sch = _divider(work, 0, "5", "1k", "1k")
 

@@ -16,7 +16,10 @@ data and the check is not counted as passed; a part with no circuit model is lis
 
 Part data (intent parts.<ref>, from the datasheet; stress.PART_KEYS):
   linear regulator  vdo, vin_max (operating), v_abs (absolute max input), vout_tol, vout_tc (/°C)
-  TVS array         vbr (at 1 mA), vf and vf_i (steering diode), clamp [[A, V], [A, V]] (8/20 µs), esd_kv
+  TVS array         vbr (at vbr_i, default 1 mA), vf and vf_i (steering diode), clamp [[A, V], [A, V]] (8/20 µs), esd_kv
+  TVS / zener       vbr and vbr_max (breakdown range at vbr_i, default 1 mA; a zener's vbr_max can come from
+                    its value), clamp [[A, V], ...] (one point is enough), esd_kv on a data line: a
+                    two-pin clamp, cathode on pin K or 1; a case puts its breakdown anywhere in range
   N-MOSFET          rds_on at rds_vgs, vth, vds_max, vgs_max
   diode             vf at vf_i (else at if_avg), vrrm
   fuse              r (cold resistance)            motor   r, l
@@ -140,6 +143,21 @@ class Board:
                  "rating": ST._cap_rating(info) if k == "C" else None}
         elif ST._is_led(ref, info) and {"A", "K"} <= set(fn):
             m = {"kind": "led", "a": fn["A"], "k": fn["K"]}
+        elif two and _is_clamp(info):
+            k, a = fn.get("K", pins.get("1")), fn.get("A", pins.get("2"))
+            d = self.data(ref)
+            if d.get("vbr_max") is None and d.get("vz") is not None:
+                d = {**d, "vbr_max": d["vz"]}   # a zener's Vz max, read from its value
+            gone = [x for x in ("vbr", "vbr_max", "clamp") if d.get(x) is None]
+            why = ("bidirectional clamps have no model here yet" if _both_ways(info)
+                   else "no cathode or anode pin" if not (k and a)
+                   else f"no {', '.join(gone)}: left out, so it clamps nothing" if gone else None)
+            if why:   # left out errs harsh (nothing clamps), so it is listed, never blocking
+                self.missing += [{"part": ref, "key": x, "why": "breakdown range and clamping voltage",
+                                  "for": "dc", "note": "left out"} for x in gone]
+                self.left_out[ref] = why
+                return
+            m = {"kind": "tvs", "io": [], "vbus": k.lstrip("/"), "gnd": a.lstrip("/"), "steer": False, **d, "tol": 1.0}
         elif lib.startswith("Device:D") and {"A", "K"} <= set(fn):
             d = self.need(ref, ("vf",), "forward drop", "motor") or {}
             m = {"kind": "D", "a": fn["A"], "k": fn["K"], "vf": d.get("vf"),
@@ -241,14 +259,33 @@ def _node(net: str, i: int) -> str:
     return "N_" + "".join(c if c.isascii() and (c.isupper() or c.isdigit()) else f"_{ord(c):x}_" for c in n) + f"__{i}"
 
 
+def _is_clamp(info: dict) -> bool:
+    """A two-pin TVS or zener, by its symbol, value or description."""
+    return ST._is_zener(info) or ST._is_tvs(info) or bool(
+        re.search(r"TVS|SUPPRESSOR|ZENER", str(info.get("fields", {}).get("Description", "")).upper()))
+
+
+def _both_ways(info: dict) -> bool:
+    """A bidirectional TVS: said in the description, KiCad's two-anode symbol, or a ...CA part number."""
+    return bool(re.search(r"BI-?DIRECTIONAL", str(info.get("fields", {}).get("Description", "")).upper())
+                or re.match(r"Device:D_TVS(_Small)?(_Filled)?$", str(info.get("lib", "")))
+                or re.search(r"\dCA$", str(info.get("value", "")).strip().upper()))
+
+
 def _fit_tvs(m: dict) -> tuple:
-    """Zener emission coefficient and series resistance through the datasheet's two clamp points:
-    V(I) = Vf_steer(I) + Vbr + NBV·Vt·ln(I / 1 mA) + Rs·I, steering diode from (vf, vf_i) with N = 1."""
+    """Zener emission coefficient and series resistance through the datasheet's clamp points:
+    V(I) = Vf_steer(I) + Vbr + NBV·Vt·ln(I / Ibr) + Rs·I, steering diode (an array's) from (vf, vf_i) with
+    N = 1. The datasheet's clamping voltage is for its highest breakdown (vbr_max when given); with one
+    point NBV is 1."""
     vt = 0.02585
-    (i1, v1), (i2, v2) = sorted(m["clamp"])[:2]
-    vf = lambda i: m["vf"] + vt * math.log(i / m.get("vf_i", 0.01))   # noqa: E731
-    a1, a2 = vt * math.log(i1 / 1e-3), vt * math.log(i2 / 1e-3)
-    y1, y2 = v1 - vf(i1) - m["vbr"], v2 - vf(i2) - m["vbr"]
+    ibr, top = m.get("vbr_i", 1e-3), m.get("vbr_max") or m["vbr"]
+    vf = (lambda i: m["vf"] + vt * math.log(i / m.get("vf_i", 0.01))) if m.get("steer", True) else (lambda i: 0.0)
+    pts = sorted(m["clamp"])
+    (i1, v1), (i2, v2) = pts[0], pts[-1]
+    a1, a2 = vt * math.log(i1 / ibr), vt * math.log(i2 / ibr)
+    y1, y2 = v1 - vf(i1) - top, v2 - vf(i2) - top
+    if i1 == i2 or i1 == ibr:   # one point (or none to fit a slope from): NBV 1, the resistance through the top one
+        return 1.0, max((y2 - a2) / i2, 0.0)
     rs = (y2 - y1 * a2 / a1) / (i2 - i1 * a2 / a1)
     nbv = (y1 - rs * i1) / a1
     return max(nbv, 1.0), max(rs, 0.0)
@@ -290,9 +327,11 @@ def netlist(B: Board, c: dict, i: int, vbus_src: str, extra=None) -> list:
         elif k == "tvs":
             nbv, rs = _fit_tvs(m)
             vb, gn = _node(m["vbus"], i), _node(m["gnd"], i)
-            L += [f".model DS{nm} D(IS={_diode_is(m['vf'], m.get('vf_i', 0.01)):.4g} N=1)",
-                  f".model DZ{nm} D(IS=1e-14 BV={m['vbr']:g} IBV=1m NBV={nbv:.4g} RS={rs:.4g})",
+            vbr = m["vbr"] + ((m.get("vbr_max") or m["vbr"]) - m["vbr"]) * (c["tol"].get(ref, 0.0) + 1) / 2
+            L += [f".model DZ{nm} D(IS=1e-14 BV={vbr:.6g} IBV={m.get('vbr_i', 1e-3):g} NBV={nbv:.4g} RS={rs:.4g})",
                   f"DZ{nm} {gn} {vb} DZ{nm} temp={t:g}"]
+            if m["io"]:
+                L.append(f".model DS{nm} D(IS={_diode_is(m['vf'], m.get('vf_i', 0.01)):.4g} N=1)")
             for j, io in enumerate(m["io"]):
                 L += [f"DU{nm}_{j} {_node(io, i)} {vb} DS{nm} temp={t:g}",
                       f"DD{nm}_{j} {gn} {_node(io, i)} DS{nm} temp={t:g}"]
@@ -571,12 +610,15 @@ def circuit_layer(schematic: str, intent, seeds=CIRCUIT_SEEDS) -> tuple[list, di
         def strike():
             kv = max(B.env.get("esd_kv", 0.0), USB["esd_kv"])   # the intent can raise the strike, not lower it
             m, bad = B.models[B.usb[0]], []
-            clamps = {io: r for r, x in B.models.items() if x["kind"] == "tvs" for io in x["io"]}
+            clamps = {io: r for r, x in B.models.items() if x["kind"] == "tvs" for io in x["io"] or [x["vbus"]]}
             for ln in m["lines"]:
+                rated = B.data(clamps[ln]).get("esd_kv") if ln in clamps else None
                 if ln not in clamps:
                     bad.append(f"{ln}: nothing clamps it")
-                elif B.data(clamps[ln])["esd_kv"] < kv:
-                    bad.append(f"{ln}: {clamps[ln]} is rated {B.data(clamps[ln])['esd_kv']:g} kV, the strike is {kv:g} kV")
+                elif rated is None:
+                    bad.append(f"{ln}: {clamps[ln]} has no ESD rating (esd_kv)")
+                elif rated < kv:
+                    bad.append(f"{ln}: {clamps[ln]} is rated {rated:g} kV, the strike is {kv:g} kV")
             shots = esd(B, kv)
             for s in shots:
                 if s["line"] not in clamps:
@@ -604,8 +646,9 @@ def circuit_layer(schematic: str, intent, seeds=CIRCUIT_SEEDS) -> tuple[list, di
         if not fet:
             B.missing.append({"part": mot, "key": "switch", "why": "no N-MOSFET drives it", "for": "motor"})
         run_m = _memo(lambda cs, mot=mot: motor_run(B, cs, mot))
-        diode = next((r for r, x in B.models.items() if x["kind"] == "D"
-                      and {x["a"], x["k"]} == {B.models[mot]["p"], B.models[mot]["n"]}), None)
+        diode = next((r for r, x in B.models.items()   # a plain diode, or a zener / TVS, across the motor
+                      if {x.get("a", x.get("gnd")), x.get("k", x.get("vbus"))} == {B.models[mot]["p"], B.models[mot]["n"]}
+                      and x["kind"] in ("D", "tvs") and not x.get("io")), None)
 
         def start_ok(c, r, fet=fet):
             bad = [x + " while the motor starts" for x in _outside(r["low"], [l for l in limits if "nets." in l[3]])]

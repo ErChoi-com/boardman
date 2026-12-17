@@ -20,6 +20,8 @@ from kicad_mcp.cli_tools import run_drc
 from kicad_mcp.courtyard import courtyard_bbox_mm
 
 MAX_HIDDEN_SHARE = 0.05     # of the visible references, at most this share may be hidden
+MAX_UNCLEAR_SHARE = 0.1     # ... or sit nearer another part's courtyard than their own (these boards are packed
+                            # 30-40 % tighter than the placer wants, so a few labels have no spot of their own)
 NEAR_RATIO = 2.5            # a label's box to its own courtyard: at most this x the label height
 SILK_DRC = {"silk_overlap", "silk_over_copper", "silk_edge_clearance"}
 
@@ -70,7 +72,7 @@ def test_tidy_shows_labels_clear_and_close(work):
         ol = M._outline(b)["bbox"]
         pads = [(fp.GetReference(), _box(p)) for fp in fps for p in fp.Pads()]
         cys = [(fp.GetReference(), courtyard_bbox_mm(fp)[0]) for fp in fps]
-        labels = []
+        labels, unclear = [], []
         for fp in fps:
             t_ = fp.Reference()
             if not t_.IsVisible():
@@ -85,9 +87,12 @@ def test_tidy_shows_labels_clear_and_close(work):
                     assert not _overlap(r, cb), f"{ref} label on {who}'s courtyard"
             own = dict(cys)[ref]
             assert _gap(r, own) <= NEAR_RATIO * h, f"{ref} label {_gap(r, own):.2f} mm from its part"
+            if any(_gap(r, cb) < _gap(r, own) for who, cb in cys if who != ref):
+                unclear.append(ref)
             for who, lb in labels:
                 assert not _overlap(r, lb), f"{ref} label on {who}'s label"
             labels.append((ref, r))
+        assert len(unclear) <= MAX_UNCLEAR_SHARE * before, f"labels nearer another part than their own: {unclear}"
         forget()
         drc = run_drc(pcb, max_items=500)
         bad = [v for v in drc["details"] if v.get("type") in SILK_DRC
@@ -110,3 +115,22 @@ def test_hide_if_no_room_false_hides_nothing(work):
     vis = [fp.GetReference() for fp in load(pcb).GetFootprints() if fp.Reference().IsVisible()]
     forget()
     assert len(vis) == len(case["parts"]), vis
+
+
+def test_a_label_hidden_for_want_of_room_comes_back_once_there_is_room(work):
+    """Catches: a hidden label skipped by every later tidy, so a part that got room after a move
+    stays unlabelled for good (the gamepad's C9 went to the fab with no label)."""
+    case = gen_board(random.Random(3), size=(90, 70))
+    pcb = build(work, case, "back")
+    _place(pcb, seed=0)
+    forget()
+    b = load(pcb)
+    ref = sorted(fp.GetReference() for fp in b.GetFootprints())[0]
+    b.FindFootprintByReference(ref).Reference().SetVisible(False)
+    b.Save(pcb)
+    forget()
+    t = M.tidy_silkscreen(pcb)
+    forget()
+    assert ref in t["shown_again"] and ref not in t["hidden"], t
+    assert load(pcb).FindFootprintByReference(ref).Reference().IsVisible()
+    forget()

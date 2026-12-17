@@ -209,6 +209,15 @@ def _key(d: dict) -> tuple:
     return d.get("type"), tuple(d.get("items") or ())
 
 
+_SILK_CLASH = ("silk_over_copper", "silk_overlap", "silk_edge_clearance")
+
+
+def _label_of(item: str) -> str | None:
+    """The part a DRC item's text belongs to ('Reference field of C11' -> 'C11'), or free board text."""
+    m = re.match(r"(?:Reference|Value) field of (\S+)", item)
+    return m.group(1) if m else item if item.startswith("PCB text") else None
+
+
 def _gate(board_path: str, waive: set, fab: str) -> tuple[list[dict], dict]:
     from .cli_tools import run_drc, run_erc
     blockers, facts = [], {}
@@ -234,13 +243,24 @@ def _gate(board_path: str, waive: set, fab: str) -> tuple[list[dict], dict]:
         if errs:
             blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {[d['description'] for d in errs[:3]]}",
                              "fix": "fix the schematic, or waive=['erc']"})
-    if {"drc", "unrouted", "fab_limits"} - waive:
+    if {"drc", "unrouted", "fab_limits", "silk_labels", "silk_edge"} - waive:
         drc = run_drc(board_path, max_items=None, refill_zones=False)
         errs = [d for d in drc["details"] if d.get("severity") == "error"]
         facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"]}
         if errs and "drc" not in waive:
             kinds = sorted({d["type"] for d in errs})
             blockers.append({"code": "drc", "why": f"DRC errors: {kinds}", "fix": "fix them, or waive=['drc']"})
+        labels = sorted({_label_of(i) for d in drc["details"] if d["type"] in _SILK_CLASH
+                         for i in d.get("items") or ()} - {None})
+        if labels and "silk_labels" not in waive:   # the fab cuts silk off pads and the edge: a clipped label is unreadable
+            blockers.append({"code": "silk_labels", "why": f"labels on pads, on other silk or past the board edge: {labels[:12]}",
+                             "fix": "tidy_silkscreen (after the last placement and routing), or waive=['silk_labels']"})
+        drawn = sorted({m.group(1) for d in drc["details"] if d["type"] == "silk_edge_clearance"
+                        for i in d.get("items") or () if (m := re.match(r"\w+ of (\S+) on \S+Silkscreen", i))})
+        if drawn and "silk_edge" not in waive:   # a part's own outline drawn past the edge, as an edge connector's often is
+            blockers.append({"code": "silk_edge", "why": f"silk of {drawn} runs past the board edge, where the fab cuts it off",
+                             "fix": "copy the footprint into the project library and trim those lines (fp_delete_graphic, "
+                                    "fp_add_graphic), or waive=['silk_edge']"})
         if drc["unconnected"] and "unrouted" not in waive:
             blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                              "fix": "route_board, or waive=['unrouted']"})
@@ -268,7 +288,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     Part numbers come from an 'LCSC' field on the symbol/footprint (set_symbol_field(ref,'LCSC','C25804')).
     Per-part fixes: 'JLC Rotation Offset' (degrees) / 'JLC Position Offset' ('x,y' mm) fields, or a
     jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty',
-    'unsourced' (a project footprint naming no datasheet), 'fab_limits' (a spot that passes DRC only
+    'unsourced' (a project footprint naming no datasheet), 'silk_labels' (a reference or value on a pad,
+    on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot that passes DRC only
     because a custom rule or severity is below what the fab can make) or 'all' -- only for problems the user
     knowingly accepts. Writes fab-manifest.json with the board's hash; check_board flags a package
     under <project>/fab/ once the board changes."""
@@ -277,7 +298,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     prof = PROFILES[fab]
     w = set(waive or [])
     if "all" in w:
-        w = {"erc", "drc", "unrouted", "outline", "empty", "unsourced", "fab_limits"}
+        w = {"erc", "drc", "unrouted", "outline", "empty", "unsourced", "fab_limits", "silk_labels", "silk_edge"}
     blockers, facts = _gate(board_path, w, fab)
     blockers = [x for x in blockers if x["code"] not in w]
     if blockers:

@@ -281,6 +281,8 @@ def test_render_puts_things_where_they_are(work):
         cols = {c for _, c in Image.open(only["png"]).convert("RGB").getcolors(1 << 24)}
         assert cu not in cols, "copper drawn though only Edge.Cuts was asked for"
         assert only["layers"] == ["Edge.Cuts"]
+        silk = G.render_gerbers(bd["gerbers"], str(work / "silk.png"), layers=["F.Silkscreen"], dpi=dpi)
+        assert silk["layers"] == ["F.SilkS"], "KiCad's own layer name picks the layer too"
 
     P.postcondition(f, lambda rng: (rng.choice(list(BOARD_SEEDS)), rng.choice([200, 400])), holds,
                     seeds=range(3))

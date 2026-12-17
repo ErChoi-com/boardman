@@ -391,6 +391,39 @@ def test_a_series_diode_carries_the_rail_and_a_clamp_diode_does_not(work):
     assert not any(k[1] == "D2" and k[0].startswith("link") for k in out), sorted(out)
 
 
+def test_a_small_series_resistor_carries_the_rail_and_its_heat_is_checked(work):
+    """A sub-ohm resistor between two supplies (a current-limit or damping resistor after a fuse)
+    carries the load's current, so the rail beyond it still has a source, and I² · R is held to the
+    package's rating. A 10 kΩ pull-up from a signal to the same supply is no link.
+    Catches: the rail beyond the resistor left with no supply, the resistor's heat never judged,
+    every resistor taken as a link."""
+    sch = _new(work, "res")
+    SC.add_symbol(sch, "Device:R", 40, 50, ref="R1", value="0.47", footprint="Resistor_SMD:R_0805_2012Metric")
+    SC.label_pin(sch, "R1.1", "VRAW")
+    SC.label_pin(sch, "R1.2", "VSYS_R")
+    SC.add_symbol(sch, "Sensor_Temperature:LM75B", 100, 50, ref="U1", value="LM75B",
+                  footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    SC.label_pin(sch, "U1.8", "VSYS_R")
+    SC.connect_power(sch, "U1.4", "GND")
+    for p in ("5", "6", "7"):
+        SC.label_pin(sch, f"U1.{p}", "VSYS_R")
+    SC.label_pin(sch, "U1.1", "SDA")
+    SC.label_pin(sch, "U1.2", "SCL")
+    SC.label_pin(sch, "U1.3", "ALERT_N")
+    SC.add_symbol(sch, "Device:R", 160, 50, ref="R2", value="10k", footprint="Resistor_SMD:R_0603_1608Metric")
+    SC.label_pin(sch, "R2.1", "SCL")
+    SC.label_pin(sch, "R2.2", "VSYS_R")
+    S = _S()
+    out = _by(S.check_stress(sch, {"sources": ["VRAW"], "loads": {"VSYS_R": 0.2}}))
+    g = out[("link_current", "R1")] if ("link_current", "R1") in out else None
+    heat = out[("link_heat", "R1")]
+    assert _ap(heat["value"], 0.2 ** 2 * 0.47) and heat["ok"], heat
+    assert not any(k[1] == "R2" and k[0].startswith("link") for k in out), sorted(out)
+    assert g is None or _ap(g["value"], 0.2), g
+    hot = _by(S.check_stress(sch, {"sources": ["VRAW"], "loads": {"VSYS_R": 0.8}}))[("link_heat", "R1")]
+    assert _ap(hot["value"], 0.8 ** 2 * 0.47) and not hot["ok"], hot
+
+
 def test_bad_stress_intent_is_refused(work):
     """Misspelt or impossible stress intent raises instead of being ignored.
     Catches: a typo (i_sat for isat) silently dropping a rating, a derating above 1, a negative load."""

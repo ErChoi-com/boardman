@@ -170,7 +170,12 @@ def _num(v, what: str) -> str:
     return s
 
 
+_RKM = re.compile(r"^(\d*)([RrKkMmunp])(\d+)$")   # 4k7, 0R47, R47, 1M5: the letter is the decimal point
+
+
 def _spice_value(s: str) -> float:
+    if rkm := _RKM.match(s.strip()):
+        s = f"{rkm[1] or 0}.{rkm[3]}" + {"R": "", "r": "", "M": "meg"}.get(rkm[2], rkm[2])
     m = re.match(r"^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|mil|[fpnumkgt])?", s.strip(), re.I)
     mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6, "g": 1e9,
             "t": 1e12, "mil": 25.4e-6}
