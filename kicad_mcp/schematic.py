@@ -617,26 +617,41 @@ def add_junction(schematic_path: str, x_mm: float, y_mm: float) -> str:
     return "Added junction"
 
 
-@mcp.tool()
-def delete_junction(schematic_path: str, x_mm: float, y_mm: float, tolerance_mm: float = 0.1) -> dict:
-    """Delete the junction dot(s) within tolerance_mm of (x_mm, y_mm) (list_schematic_items gives
-    them). Wires stay. KeyError when no junction is there."""
+def _delete_marks(schematic_path: str, head: str, x_mm: float, y_mm: float, tolerance_mm: float) -> list:
+    """Remove the top-level `head` blocks (junction, no_connect) within tolerance of a point."""
     x, y, tol = (float(v) for v in (x_mm, y_mm, tolerance_mm))
     if not all(map(math.isfinite, (x, y, tol))) or not 0 <= tol <= 5:
         raise ValueError("x_mm, y_mm must be numbers and tolerance_mm 0..5")
     sch = Sch(schematic_path)
     hits = []
-    for s, e in S.top_level_blocks(sch.text, "junction"):
+    for s, e in S.top_level_blocks(sch.text, head):
         at = S.first(S.parse(sch.text[s:e]), "at")
         if math.hypot(float(at[1]) - x, float(at[2]) - y) <= tol:
             hits.append((s, e, [float(at[1]), float(at[2])]))
     if not hits:
-        raise KeyError(f"No junction at ({x:g}, {y:g}); see list_schematic_items")
-    for s, e, _ in reversed(hits):  # each block with its own line, as add_junction wrote it
+        raise KeyError(f"No {head} at ({x:g}, {y:g}); see list_schematic_items")
+    for s, e, _ in reversed(hits):  # each block with its own line, as the add tool wrote it
         line_start = sch.text.rfind("\n", 0, s) + 1
         sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
     sch.save()
-    return {"deleted": len(hits), "junctions": [at for _, _, at in hits]}
+    return [at for _, _, at in hits]
+
+
+@mcp.tool()
+def delete_junction(schematic_path: str, x_mm: float, y_mm: float, tolerance_mm: float = 0.1) -> dict:
+    """Delete the junction dot(s) within tolerance_mm of (x_mm, y_mm) (list_schematic_items gives
+    them). Wires stay. KeyError when no junction is there."""
+    at = _delete_marks(schematic_path, "junction", x_mm, y_mm, tolerance_mm)
+    return {"deleted": len(at), "junctions": at}
+
+
+@mcp.tool()
+def delete_no_connect(schematic_path: str, pin: str) -> str:
+    """Remove the no-connect flag from a pin ('U1.20'), so the pin can be wired or
+    labelled. KeyError when the pin has no flag."""
+    p = _pin_xy(Sch(schematic_path), pin)
+    _delete_marks(schematic_path, "no_connect", p["x_mm"], p["y_mm"], 0.01)
+    return f"No-connect removed from {pin}"
 
 
 @mcp.tool()

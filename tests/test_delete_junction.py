@@ -54,3 +54,20 @@ def test_only_the_junction_at_the_point_goes(project):
     assert SC.list_schematic_items(sch)["junctions"] == [[25.4, 25.4]]
     with pytest.raises(KeyError, match="No junction"):
         SC.delete_junction(sch, 50.8, 25.4)
+
+
+def test_a_no_connect_flag_can_be_taken_off_a_pin(project):
+    """A pin marked no-connect has to lose the flag before it is wired, or ERC flags the wire.
+    Why: adding a second thumbstick needed spare MCU pins, and every spare pin carried a flag
+    that no tool could remove. catches: a flag that stays, or flags on other pins going too."""
+    sch = _sch(project)
+    SC.add_symbol(sch, "Device:R", 101.6, 50.8, value="1k")
+    before = Path(sch).read_text(encoding="utf-8")
+    SC.add_no_connect(sch, "R1.1")
+    SC.add_no_connect(sch, "R2.1")
+    sch_apply(sch, [{"op": "delete_no_connect", "pin": "R2.1"}], verify=False)
+    assert len(SC.list_schematic_items(sch)["no_connects"]) == 1
+    app.call_family("delete", no_connect={"schematic_path": sch, "pin": "R1.1"})
+    assert Path(sch).read_text(encoding="utf-8") == before
+    with pytest.raises(KeyError, match="No no_connect"):
+        SC.delete_no_connect(sch, "R1.1")
