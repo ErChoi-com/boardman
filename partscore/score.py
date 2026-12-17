@@ -151,6 +151,32 @@ def _headroom_spec(c: Cand, prof: dict, sname: str, s: dict, req: Any, sc: dict)
     return SpecResult(sname, fac, u, True, note)
 
 
+def _as_reports(v: Any, source: str) -> list[dict]:
+    """A lifecycle given as a state, or as a list of states or {state, source, as_of} reports."""
+    if not v:
+        return []
+    items = v if isinstance(v, list) else [v]
+    out = []
+    for it in items:
+        r = dict(it) if isinstance(it, dict) else {"state": it}
+        if not r.get("state"):
+            raise ConfigError(f"lifecycle report without a state: {it!r}")
+        r.setdefault("source", source)
+        out.append(r)
+    return out
+
+
+def lifecycle_reports(c: Cand) -> list[dict]:
+    """Every lifecycle report for a candidate: from the supplier's offer, then from its attributes."""
+    return (_as_reports(c.offer.lifecycle if c.offer else None, f"{c.supplier} snapshot")
+            + _as_reports(c.attrs.get("lifecycle"), "part data"))
+
+
+def _cite(r: dict) -> str:
+    where = ", ".join(str(r[k]) for k in ("source", "as_of") if r.get(k))
+    return f" ({where})" if where else ""
+
+
 def constraint_value(c: Cand, attr: str, line: dict, cfg: dict, boards: float) -> Any:
     o = c.offer
     if attr == "_supplier":
@@ -158,7 +184,9 @@ def constraint_value(c: Cand, attr: str, line: dict, cfg: dict, boards: float) -
     if attr == "_tier":
         return o.tier if o else None
     if attr == "_lifecycle":
-        return (o.lifecycle if o else None) or c.attrs.get("lifecycle")
+        reports = lifecycle_reports(c)
+        bad = [r["state"] for r in reports if r["state"] not in need(cfg, "lifecycle.allowed")]
+        return (bad or [r["state"] for r in reports] or [None])[0]
     if attr == "_stock":
         return o.stock if o else None
     if attr == "_unit_price":
@@ -185,15 +213,15 @@ def evaluate(c: Cand, line: dict, prof: dict, cfg: dict, boards: float) -> None:
     if c.offer is None:
         c.fail(f"{c.supplier} has no offer for {c.part} in its snapshot")
     lc_cfg = need(cfg, "lifecycle")
-    states = [s for s in ((c.offer.lifecycle if c.offer else None), c.attrs.get("lifecycle")) if s]
-    if not states:
+    reports = lifecycle_reports(c)
+    if not reports:
         if need(lc_cfg, "unknown") == "fail":
             c.fail("lifecycle unknown")
         else:
             c.flags.append("lifecycle unknown")
-    for st in states:
-        if st not in need(lc_cfg, "allowed"):
-            c.fail(f"lifecycle '{st}' is not allowed")
+    for r in reports:  # sources can disagree: any report that isn't allowed fails the part
+        if r["state"] not in need(lc_cfg, "allowed"):
+            c.fail(f"lifecycle '{r['state']}' is not allowed{_cite(r)}")
     units = float(line["qty"]) * boards
     if c.offer is not None and units > 0:
         st_cfg = need(cfg, "stock")

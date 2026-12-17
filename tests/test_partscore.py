@@ -292,6 +292,25 @@ def test_obsolete_part_never_wins_and_unknown_lifecycle_follows_config(work):
     assert pick(strict, "X") == "NEW"
 
 
+def test_one_obsolete_report_fails_a_part_even_when_another_source_is_silent_or_active(work):
+    """Sources disagree about lifecycle (one supplier page silent or active, another lists the
+    part obsolete): the part fails, and the reason names the source. Mistake caught: keeping
+    only one lifecycle value, so a silent or newer page hides an obsolete listing and the
+    cheaper old part wins."""
+    parts = {"OLD": dict(GOOD), "NEW": dict(GOOD), "OLD2": {**GOOD, "lifecycle": "obsolete"}}
+    offers = {"OLD": offer(0.01, lifecycle=[{"state": "active", "source": "shop A", "as_of": "2026-12-16"},
+                                            {"state": "obsolete", "source": "shop B", "as_of": "2026-10"}]),
+              "NEW": offer(0.02),
+              "OLD2": offer(0.005)}  # the offer says active, the part data says obsolete
+    res = run(cfg(offers), req([line("X", list(parts))], parts))
+    old = row(res, "X", "OLD")
+    assert not old["pass"] and any("obsolete" in w and "shop B" in w for w in old["reasons"])
+    assert not row(res, "X", "OLD2")["pass"]
+    assert pick(res, "X") == "NEW"
+    cons = cfg(offers, constraints=[{"attr": "_lifecycle", "eq": "active"}])
+    assert pick(run(cons, req([line("X", list(parts))], parts)), "X") == "NEW"
+
+
 def test_runs_are_repeatable_and_stale_snapshots_are_flagged(work):
     """Same snapshot and config give the same answer, and the answer names the snapshot.
     Mistake caught: reading the clock or live data inside the scorer."""

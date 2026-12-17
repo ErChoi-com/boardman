@@ -25,7 +25,14 @@
    ],
    "stock": 1623,
    "tier": "extended",
-   "price_source": "LCSC page of Dec 10 via shortlist; lifecycle not shown"
+   "price_source": "LCSC page of Dec 10 via shortlist. LCSC and Mouser's December copy show no lifecycle line; Mouser's October page lists it obsolete.",
+   "lifecycle": [
+    {
+     "state": "obsolete",
+     "source": "Mouser product page, October copy",
+     "as_of": "2026-10"
+    }
+   ]
   },
   "C2685355": {
    "price_breaks": [

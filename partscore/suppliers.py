@@ -30,7 +30,7 @@ class Offer:
     stock: float | None          # None: the snapshot doesn't say
     tier: str | None = None      # supplier's listing class, e.g. a fee tier; meaning is config
     listing: str | None = None   # fee is charged once per listing per order; defaults to part
-    lifecycle: str | None = None
+    lifecycle: Any = None        # a state, or a list of states or {state, source, as_of} reports
     currency: str | None = None
     extra: dict = field(default_factory=dict)
 

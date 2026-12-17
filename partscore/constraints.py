@@ -15,7 +15,8 @@ candidate's own fields:
 
     _supplier      the supplier's name
     _tier          the supplier's listing tier for this part (e.g. basic / extended)
-    _lifecycle     lifecycle state from the snapshot (else from the part's attributes)
+    _lifecycle     lifecycle state: the first report that is not allowed, else the first
+                   report (reports come from the snapshot, then the part's attributes)
     _stock         stock in the snapshot
     _unit_price    unit price at this order's quantity, in the order currency
     _line_cost     cost per board of the line (parts, assembly, listing fee), checked at
