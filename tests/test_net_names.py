@@ -53,3 +53,25 @@ def test_a_name_on_no_pad_still_makes_a_net(work):
     add_track(pcb, [[110, 120], [130, 120]], width_mm=0.5, layer="F.Cu", net="SHIELD")
     b, after = _nets(pcb)
     assert "SHIELD" in after and {t.GetNetname() for t in b.GetTracks()} == {"SHIELD"}
+
+
+def test_a_via_keeps_the_net_it_was_given_even_on_other_copper(work):
+    """Catches: a GND stitching via dropped onto a VSUPPLY track came back from the file as a VSUPPLY
+    via. KiCad re-nets a non-'free' via from the copper it touches when the board is saved, so the
+    short vanished: DRC called it a dangling VSUPPLY via instead of a GND-to-VSUPPLY short. A via
+    placed on its own with a net must keep that net (KiCad's own via tool marks such vias free), on
+    every tool that places one."""
+    from kicad_mcp.pcb_extra import add_stitching_vias
+    from kicad_mcp.pcb_vias_arcs import add_via_advanced
+    pcb = _board(work)
+    add_track(pcb, [[110, 110], [150, 110]], width_mm=1.0, layer="F.Cu", net="VSUPPLY")
+    add_via(pcb, 120, 110, net="GND")
+    add_via_advanced(pcb, 130, 110, net="GND")
+    add_zone(pcb, "GND", layer="F.Cu", fill=False)
+    add_zone(pcb, "GND", layer="B.Cu", fill=True)
+    add_stitching_vias(pcb, net="GND", pitch_mm=5)
+    b = pcbnew.LoadBoard(pcb)
+    on_track = {round(pcbnew.ToMM(v.GetPosition().x)): v.GetNetname() for v in b.GetTracks()
+                if isinstance(v, pcbnew.PCB_VIA) and abs(pcbnew.ToMM(v.GetPosition().y) - 110) < 0.01}
+    assert on_track.get(120) == "GND" and on_track.get(130) == "GND", on_track
+    assert {v.GetNetname() for v in b.GetTracks() if isinstance(v, pcbnew.PCB_VIA)} == {"GND"}

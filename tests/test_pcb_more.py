@@ -1136,3 +1136,18 @@ def test_hostile_arguments_never_crash(board):
     P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(120))
     assert load(board) is not None
     assert len(list_footprints(board)) == 4
+
+
+def test_a_pad_number_edits_every_pad_with_that_number(board):
+    """Catches: 'U1.9' edited only the first pad numbered 9. An exposed pad with thermal vias is the
+    pad plus a ring of via pads, all numbered 9; setting it solid to the ground zone changed one via
+    pad and left the rest (and the pad itself) on thermal spokes, and DRC then flagged a starved one."""
+    place_footprint(board, "Package_SO:TI_SO-PowerPAD-8_ThermalVias", "U1", "TPS5430", 120, 115)
+    fp = find_fp(_reload(board), "U1")
+    nines = [p for p in fp.Pads() if p.GetNumber() == "9"]
+    assert len(nines) > 2, len(nines)
+    M.edit_pad(board, ["U1.9"], zone_connection="solid")
+    fp = find_fp(_reload(board), "U1")
+    got = {p.GetLocalZoneConnection() for p in fp.Pads() if p.GetNumber() == "9"}
+    assert got == {pcbnew.ZONE_CONNECTION_FULL}, got
+    assert {p.GetLocalZoneConnection() for p in fp.Pads() if p.GetNumber() == "1"} != {pcbnew.ZONE_CONNECTION_FULL}

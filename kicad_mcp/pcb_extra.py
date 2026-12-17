@@ -205,6 +205,7 @@ def add_stitching_vias(board_path: str, net: str = "GND", pitch_mm: float = 5.0,
         v.SetWidth(size)
         v.SetDrill(drill)
         v.SetNet(n)
+        v.SetIsFree(True)  # keep the given net when saved (see routing.add_via)
         b.Add(v)
     save(b, board_path)
     return {"net": net, "vias_added": len(pts), "via_mm": mm(size), "drill_mm": mm(drill),

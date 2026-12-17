@@ -136,6 +136,9 @@ def add_via(board_path: str, x_mm: float, y_mm: float, net: str | None = None,
     v.SetDrill(drill)
     if net:
         v.SetNet(get_or_create_net(b, net))
+        # free, like a via KiCad's own via tool places: else saving re-nets it from whatever copper it
+        # touches, and a GND via dropped on a VIN track turns from a short into a 'dangling VIN via'
+        v.SetIsFree(True)
     b.Add(v)
     save(b, board_path)
     return _track_info(v)

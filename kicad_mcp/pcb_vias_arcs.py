@@ -189,6 +189,7 @@ def add_via_advanced(board_path: str, x_mm: float, y_mm: float, via_type: str = 
     v.SetDrill(drill)
     if net:
         v.SetNet(get_or_create_net(b, net))
+        v.SetIsFree(True)  # keep the given net when saved (see routing.add_via)
     b.Add(v)
     save(b, board_path)
     return via_info(b, v)
