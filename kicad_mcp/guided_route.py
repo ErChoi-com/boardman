@@ -45,7 +45,9 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
       "time_budget_s": 5..600 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
       route_analyze returns a suggested plan to start from.
-    Ground/power nets with a zone are left to the pour; add the zone (add_zone) before or after.
+    Ground/power nets with a zone are left to the pour; add the zone (add_zone) before or after. A pad
+    the run's own tracks close in from its pour is routed once more together with those nets
+    (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from ._copper.pcb.guided import session

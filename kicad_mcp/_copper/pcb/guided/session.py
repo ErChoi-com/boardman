@@ -10,6 +10,7 @@ subprocess (``workers/guided_board.py``).
 """
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 import tempfile
@@ -140,8 +141,10 @@ def _protect(cfg, board, rects):
 
 
 def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] | None = None,
-          dry_run: bool = False, compare: bool = False, while_open: str = "refuse", progress=None) -> dict:
-    """Route the board with the guided router. See tools/route_tools.py for the user-facing contract."""
+          dry_run: bool = False, compare: bool = False, while_open: str = "refuse", progress=None,
+          pour_rescue: bool = True) -> dict:
+    """Route the board with the guided router. See tools/route_tools.py for the user-facing contract.
+    pour_rescue: a pad left to its pour that the run's own tracks closed in is routed again (see _rescue_pour_pads)."""
     t0 = time.time()
     _need_board(pr)
     if compare:
@@ -192,8 +195,11 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
     if getattr(cfg, "engine", "v2") != "guided":
         # router v2 (pcb/v2, the default): its engine searches and lets KiCad judge on a scratch copy; the write
         # stays here. plan.global.engine = 'guided' selects the classic router below
-        return _route_v2(pr, cfg, ex, before, ripup=ripup, rip_nets=rip_nets, ripped=ripped, dry_run=dry_run,
-                         compare=compare, existing=existing, warnings=warnings, prog=prog, t0=t0, dru=dru)
+        out = _route_v2(pr, cfg, ex, before, ripup=ripup, rip_nets=rip_nets, ripped=ripped, dry_run=dry_run,
+                        compare=compare, existing=existing, warnings=warnings, prog=prog, t0=t0, dru=dru)
+        if pour_rescue and not dry_run and not compare:
+            out = _rescue_pour_pads(pr, plan, out, ripup=ripup, sel=sel, progress=progress, while_open=while_open)
+        return out
 
     # the budget is counted in router work units (deterministic), the wall clock is only a far safety net
     budget = cfg.time_budget * routermod.WORK_PER_SECOND
@@ -457,6 +463,69 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
                           "ranking": "fewer DRC errors, then fewer unrouted connections, then fewer vias, then shorter",
                           "adopt": "pcb_route_guided(ripup='all', plan=<the same plan>) writes the guided result "
                                    "(deterministic: same plan + same board = same routing)"}
+    return out
+
+
+
+RESCUE_BUDGET_S = 120
+
+
+def _rescue_pour_pads(pr, plan, out: dict, *, ripup: str, sel, progress=None, while_open: str = "refuse") -> dict:
+    """A pad left to its pour (GND, a supply) is joined in the pours pass, after the signals: by then the signal
+    tracks laid round it may close it in, and the bridge search only ever looks for a way through them. Here the
+    pour net and the nets that close the pad in are ripped up and routed again together, the pad's net named
+    (so it is routed, not left to the pour). Only nets this run was allowed to rip up (ripup 'all', or 'nets'
+    naming them all): copper the caller asked to keep stays. The second run is kept only when the board ends with
+    fewer open connections and no more DRC errors; otherwise, or if it fails, the file is put back byte for byte."""
+    known = getattr(out.get("_cfg"), "nets", None) or {}
+    cut = [e for e in out.get("failed") or [] if e.get("to") == "pour" and e.get("blocked_by")]
+    nets = sorted({e["net"] for e in cut} | {n for e in cut for n in e["blocked_by"] if n in known})
+    if not cut or ripup == "none" or not set(nets) - {e["net"] for e in cut}:
+        return out
+    if ripup == "nets" and not set(nets) <= set(sel or ()):
+        return out
+    open0, err0 = out.get("unrouted_after"), (out.get("drc") or {}).get("errors")
+    if open0 is None:
+        return out
+    original = pr.pcb.read_bytes()
+    p2 = copy.deepcopy(plan) if plan else {}
+    g = p2.setdefault("global", {})
+    g["time_budget_s"] = min(float(g.get("time_budget_s", 90)), RESCUE_BUDGET_S)
+    prog = (lambda f, m: progress(0.97 + 0.03 * f, m)) if progress else None
+    out["pour_rescue"] = {"nets": nets, "kept": False}
+    r2 = None
+    try:
+        r2 = route(pr, p2, ripup="nets", nets=nets, progress=prog, while_open=while_open, pour_rescue=False)
+    except Exception as e:  # noqa: BLE001 — a failed second try never costs the first run's result
+        out["pour_rescue"]["why"] = str(e)
+        r2 = None
+    finally:
+        d2 = (r2 or {}).get("drc") or {}
+        open2 = (r2 or {}).get("unrouted_after")
+        keep = (r2 is not None and r2.get("written") and open2 is not None and open2 < open0
+                and ((d2.get("errors") or 0) <= err0 if err0 is not None else not d2.get("new_errors")))
+        if not keep and pr.pcb.read_bytes() != original:
+            tmp = pr.pcb.with_name(pr.pcb.name + ".copper-tmp")
+            tmp.write_bytes(original)
+            tmp.replace(pr.pcb)     # all-or-nothing, as the write in _route_v2
+    if not keep:
+        return out
+    out["failed"] = [e for e in out.get("failed") or [] if e.get("net") not in nets] + list(r2.get("failed") or [])
+    total = int(out.get("total") or 0)
+    out["routed"] = min(total, int(out.get("routed") or 0) + (open0 - open2))
+    out["percent"] = round(100.0 * out["routed"] / total, 1) if total else 100.0
+    out["unrouted_after"], out["written"] = open2, True
+    a1, a2 = out.get("added") or {}, r2.get("added") or {}
+    out["added"] = {k: round((a1.get(k) or 0) + (a2.get(k) or 0), 3) for k in set(a1) | set(a2)}
+    out["seconds"] = round((out.get("seconds") or 0) + (r2.get("seconds") or 0), 1)
+    for k in ("drc", "totals", "revision", "constraints", "diff_pairs", "_board"):
+        if k in r2:
+            out[k] = r2[k]
+    out.setdefault("nets", {}).update(r2.get("nets") or {})
+    for k in ("checkpoint", "previous"):
+        out[k] = out.get(k) or r2.get(k)
+    out.pop("not_written", None)
+    out["pour_rescue"] = {"nets": nets, "kept": True, "closed": open0 - open2}
     return out
 
 
