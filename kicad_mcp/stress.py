@@ -74,7 +74,9 @@ ZENER_TOL = {"A": 0.01, "B": 0.02, "C": 0.05, "D": 0.10}  # BZT52C10: 'C' = ±5 
 
 PART_KEYS = ("kind", "i_max", "vdo", "iq", "eff", "fsw", "tj_max", "theta_ja", "isat", "irms", "if_avg",
              "vrrm", "vf", "vds_max", "vgs_max", "rds_on", "ihold", "vrwm", "vz", "ripple_a", "p_max", "v_max",
-             "waive", "vin_max", "vih")
+             "waive", "vin_max", "vih",
+             # circuit_props.py: models for the ngspice property tests
+             "r", "l", "vth", "rds_vgs", "vf_i", "vbr", "clamp", "esd_kv", "v_abs", "vout_tol", "vout_tc", "i_lim")
 _KINDS = ("linear", "buck")
 _IN_PINS = ("VIN", "VI", "IN")
 SIGNAL_PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
@@ -134,13 +136,17 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
                 if not isinstance(x, str) or not x.strip():
                     raise ValueError(f"parts[{r!r}].waive: give the reason as text")
                 d[k] = x.strip()
+            elif k == "clamp":
+                if not (isinstance(x, list) and len(x) >= 2 and all(isinstance(p, list) and len(p) == 2 for p in x)):
+                    raise ValueError(f"parts[{r!r}].clamp: give [[amps, volts], [amps, volts]] from the datasheet")
+                d[k] = [[num(a, f"parts[{r!r}].clamp"), num(v, f"parts[{r!r}].clamp")] for a, v in x]
             elif k == "kind":
                 if x not in _KINDS:
                     raise ValueError(f"parts[{r!r}].kind: one of {list(_KINDS)}, got {x!r}")
                 d[k] = x
             else:
                 d[k] = num(x, f"parts[{r!r}].{k}")
-                if d[k] < 0 or (k in ("eff",) and not 0 < d[k] <= 1):
+                if (d[k] < 0 and k != "vout_tc") or (k in ("eff",) and not 0 < d[k] <= 1):
                     raise ValueError(f"parts[{r!r}].{k}: out of range: {x!r}")
         out["parts"][ref(r, "parts")] = d
     for k, v in dictv(it.get("derating", {}), "derating").items():

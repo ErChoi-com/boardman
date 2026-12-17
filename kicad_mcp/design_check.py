@@ -44,7 +44,9 @@ from . import simulate as SIM
 from .app import mcp
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance",
-         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals")  # the last five: stress.py
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals", "firmware", "environment")
+# loads..ambient_c_max: stress.py; copper: copper_check.py; signals: signals.py; firmware: fw_props.py;
+# environment: circuit_props.py
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")
@@ -189,9 +191,12 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
     out.update(stress.parse_intent(it, net, ref, _num, _dict, _only))
     from . import copper_check
     out.update(copper_check.parse_intent(it, net, ref, _num, _dict, _only))
+    from . import circuit_props
+    out.update(circuit_props.parse_intent(it, net, ref, _num, _dict, _only))
     from . import signals
     out.update(signals.parse_intent(it, net, ref, _num, _dict, _only,
                                     {r: p.get("pins", {}) for r, p in parts.items()}))
+    out["firmware"] = dict(_dict(it.get("firmware", {}), "firmware"))   # checked where it's used (fw_props.spec)
     for n, v in _dict(it.get("rails", {}), "rails").items():
         n = net(n, "rails")
         if isinstance(v, dict):
@@ -764,7 +769,10 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
       loads {"+3V3": 0.25} (A)   sources ["Net-(J1-Pin_1)"]   ambient_c_max 50   derating {"semi_voltage": 0.7}
       parts {"L1": {"isat": 3.2, "irms": 2.8}, "Q9": {"waive": "why"}}   (ratings for check_stress)
       copper {"temp_rise_c": 10, "drop_max": 0.05, "feeds": {"+3V3": "U2"}}
-      signals {"allow_tied": {"U1": ["A0", "A1"]}, "pulled_internally": ["NRST"]}"""
+      signals {"allow_tied": {"U1": ["A0", "A1"]}, "pulled_internally": ["NRST"]}
+      environment {"temp_c": [-20, 70], "esd_kv": 8}   (property_tests: the circuit layer)
+      firmware {"dir": "../firmware", "elf": "out/fw.elf", "pins": "pins.json", "debounce_ms": 5}
+        (property_tests: the logic and embedded layers; fw_props.py lists every key)"""
     skip = list(skip or [])
     if not isinstance(skip, list) or any(s not in _SECTIONS for s in skip):
         raise ValueError(f"skip: names must be from {list(_SECTIONS)}, got {skip!r}")

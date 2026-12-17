@@ -67,6 +67,17 @@ kicad_mcp/
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
                        sideways power symbols, off-grid pins; overlapping text as a warning
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
+  property_tests.py    property_tests: generated property tests in three layers, each row naming its template
+                       and the mistake it catches; missing part data listed, never passed
+  fw_props.py          logic layer (firmware C on this PC, mocked registers) and embedded layer (the ELF in
+                       Renode, register snapshots): inputs from the schematic, rules from pins.json, the HID
+                       descriptor, the intent's firmware section and `tw-rule:` lines in the source
+  circuit_props.py     circuit layer in ngspice from part data (intent parts): USB 4.4-5.5 V and cable, hot-plug
+                       peak, inrush charge, tolerances, the intent's temperature range, motor start / flyback,
+                       ESD on the USB lines; a failing case is shrunk to the deviations that break it
+  hid_report.py        HID report descriptor parser (fields, sizes, logical ranges) for fw_props
+  properties.py        the property templates (DiscordBot's, plus catches and shrink): used by the tests and
+                       by the generated property layers
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
                        junctions; short nets first; other nets crossed only at right angles; label fallback when
@@ -134,8 +145,8 @@ kicad_mcp/
   sexpr.py             small s-expression reader/splicer
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
-  quality/properties.py  DiscordBot's property templates (idempotent, round_trip, undoes, postcondition,
-                       never_crashes, stateful, ...), copied unchanged
+  quality/properties.py  re-exports kicad_mcp/properties.py (DiscordBot's property templates: idempotent,
+                       round_trip, undoes, postcondition, never_crashes, stateful, ...)
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);

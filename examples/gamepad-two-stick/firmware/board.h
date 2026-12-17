@@ -2,6 +2,7 @@
 #ifndef BOARD_H
 #define BOARD_H
 #include "regs.h"
+#include "logic.h"
 
 typedef struct { uint32_t port; uint8_t pin; const char *name; } btn_t;
 
@@ -47,5 +48,16 @@ typedef struct { uint32_t port; uint8_t pin; const char *name; } btn_t;
 #define LED_PIN         8
 /* Debug UART: PA9 = USART1_TX (AF1) */
 #define UART_TX_PIN     9
+
+/* button pins, in logic.h's order (HID bit order, then the D-pad) */
+static const btn_t buttons[NBTN] = {
+    { BTN_A_PORT, BTN_A_PIN, "A" },          { BTN_B_PORT, BTN_B_PIN, "B" },
+    { BTN_X_PORT, BTN_X_PIN, "X" },          { BTN_Y_PORT, BTN_Y_PIN, "Y" },
+    { BTN_L_PORT, BTN_L_PIN, "L" },          { BTN_R_PORT, BTN_R_PIN, "R" },
+    { BTN_SELECT_PORT, BTN_SELECT_PIN, "SELECT" }, { BTN_START_PORT, BTN_START_PIN, "START" },
+    { STICK_SW_PORT, STICK_SW_PIN, "STICK" },  { STICK2_SW_PORT, STICK2_SW_PIN, "STICK2" },
+    { BTN_UP_PORT, BTN_UP_PIN, "UP" },       { BTN_DOWN_PORT, BTN_DOWN_PIN, "DOWN" },
+    { BTN_LEFT_PORT, BTN_LEFT_PIN, "LEFT" }, { BTN_RIGHT_PORT, BTN_RIGHT_PIN, "RIGHT" },
+};
 
 #endif

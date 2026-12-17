@@ -42,3 +42,6 @@ modelgen/dl/
 modelgen/renode/
 modelgen/run/**/out/
 modelgen/run/**/logs/
+
+# Firmware build output (examples/*/firmware/build.sh)
+examples/*/firmware/out/
