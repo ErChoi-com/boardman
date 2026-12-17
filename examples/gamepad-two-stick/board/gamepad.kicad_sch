@@ -5385,7 +5385,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C70069"
+		(property "LCSC" "C69688"
 			(at 76.2 60.96 0)
 			(effects
 				(font
@@ -5619,7 +5619,7 @@
 				)
 			)
 		)
-		(property "Value" "10u"
+		(property "Value" "4.7u"
 			(at 161.798 69.415 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5662,7 +5662,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C15850"
+		(property "LCSC" "C1779"
 			(at 157.48 68.58 0)
 			(effects
 				(font
@@ -5809,7 +5809,7 @@
 				)
 			)
 		)
-		(property "Value" "10u"
+		(property "Value" "1u"
 			(at 210.058 69.415 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5852,7 +5852,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C15850"
+		(property "LCSC" "C116352"
 			(at 205.74 68.58 0)
 			(effects
 				(font

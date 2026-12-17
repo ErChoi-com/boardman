@@ -15,6 +15,14 @@ RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
   footprint, J2, is marked do-not-populate.
 - `firmware/`: bare-metal USB HID gamepad (10 buttons, hat, X/Y, Rx/Ry, rumble output).
   `sh build.sh` with arm-none-eabi-gcc.
+- Property tests (`property_tests` on `board/`), generated from the schematic, pins.json, the
+  HID descriptor, the intent and `tw-rule:` lines in `firmware/logic.h`:
+  - logic: the firmware's C on a PC against mocked registers (`hal.c`, `logic.c`, `tw_host.c`);
+  - embedded: the ELF in Renode, registers read at reset, after setup and at the end;
+  - circuit: ngspice over USB 4.4-5.5 V, plug-in, inrush, tolerances, -20 to 70 °C, ESD.
+  The firmware is split so both builds share one logic file: flash 4324 bytes (4272 before).
+  Open: plugging into a stiff 5.5 V port rings +5V to about 8 V, past the XC6206's 7 V
+  maximum; the motor's winding figures are missing, so its start and flyback checks don't run.
 - `board-3d-top.png`, `board-3d-angle.png`: renders.
 
 Not an order package: no fab files here. The thumbstick footprint is drawn from a generic
