@@ -611,6 +611,7 @@ class Bench:
         self._applied_hooks: dict = {}
         self.led_events: list = []
         self.last: dict = {"t": 0.0}
+        self.regs: dict = {}
         self.t = 0.0
 
     def _addr_list(self):
@@ -750,6 +751,7 @@ class Bench:
             t, ref, on = e.split()
             self.led_events.append({"t": float(t), "led": ref, "on": on == "1"})
         del self.led_events[:-LED_EVENTS_KEEP]
+        self.regs = regs                # the raw registers read this step (timers, ports), for co-simulation
         self.last = self._decode(regs, s["leds"])
 
     def _uart_add(self, name: str, text: str):
@@ -917,6 +919,15 @@ class Bench:
                     self.held[d["pin"]] = False
                 else:
                     raise ValueError(f"{d['net']}: give high, low or auto, not {value!r}")
+
+    def write_memory(self, address: int, data: bytes):
+        """Write bytes into the machine's memory (what a host would have sent, for example: the
+        co-simulation sets the firmware's USB output-report variables this way, as USB isn't modelled)."""
+        if not 0 <= int(address) < 1 << 32 or not 0 < len(data) <= 64:
+            raise ValueError("address must be 32-bit and data 1..64 bytes")
+        with self._turn():
+            for i, b in enumerate(bytes(data)):
+                self._renode.cmd(f"sysbus WriteByte {int(address) + i:#x} {b}")
 
     def uart_write(self, uart: str, text: str):
         if uart not in self.plan["uarts"]:

@@ -1,0 +1,791 @@
+"""Whole-board co-simulation: the circuit in ngspice and the firmware in Renode, run in lockstep.
+
+A stick pushed to 30 % moves a pot's wiper in ngspice; the RC filter on the wiper settles; the pin's
+voltage goes to the ADC of the chip Renode runs; the firmware reads it, puts it in its report and
+prints the report; the rumble level the firmware sets comes back out as a PWM on a timer pin, which
+ngspice switches into the motor's MOSFET, and the motor's current pulls on the 5 V and 3.3 V rails.
+
+Neither simulator's time model changes. An orchestrator alternates fixed slices of virtual time:
+
+    ngspice  [t, t+dt]  with the pins driven as the firmware left them at t (GPIO levels, pulls,
+                        a PWM as a PULSE source: its edges are simulated, not averaged)
+    Renode   [t, t+dt]  with the inputs ngspice ended the slice on (pin levels through Schmitt
+                        thresholds, ADC voltages scaled to the ADC's reference)
+
+so each side sees the other one slice late. The slice is chosen from the firmware's own tick (half
+of it by default) and can be set; `measure_slices` reports what a slice size costs and gains.
+
+What is modelled comes from the schematic (KiCad's netlist) and the Renode plan (bench.plan_bench).
+Figures a schematic doesn't carry (a motor's winding, the USB host's cable, an LDO's PSRR) are
+stand-ins from typical datasheets, listed in STANDINS and in every Board's `standins`, so a result
+can be traced to them. What can't be co-simulated is listed in NOT_MODELLED.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+import struct
+import time
+from pathlib import Path
+
+from . import bench as B
+from . import design_check as DC
+from .cosim_spice import SpiceError, Stepper
+
+# ----------------------------------------------------------------------------- stand-in figures
+STANDINS = {
+    "usb_host_volts": (5.0, 4.75, 5.25, "USB 2.0 port voltage at the host connector (nominal, min, max)"),
+    "usb_cable_ohms": (0.2, 0.1, 0.3, "VBUS + GND round trip of a 1 m USB cable"),
+    "usb_cable_henry": (1e-6, 0.5e-6, 1.5e-6, "VBUS loop inductance of a 1 m USB cable"),
+    "polyfuse_ohms": (0.5, 0.25, 1.0, "polyfuse resistance at room temperature, untripped"),
+    "motor_ohms": (20.0, 16.0, 24.0, "10 mm coin vibration motor (ERM) winding"),
+    "motor_henry": (200e-6, 100e-6, 300e-6, "coin ERM winding inductance"),
+    "motor_ke": (1.2e-3, 1.0e-3, 1.4e-3, "coin ERM back-EMF constant, V per rad/s"),
+    "motor_tau": (0.03, 0.02, 0.05, "coin ERM mechanical time constant, s"),
+    "mosfet_vto": (1.05, 0.7, 1.4, "logic-level N-MOSFET (AO3400A class) threshold, V"),
+    "mosfet_kp": (11.0, 8.0, 14.0, "N-MOSFET transconductance, A/V^2 (about 40 mOhm at 3.3 V gate)"),
+    "mosfet_ciss": (630e-12, 500e-12, 800e-12, "N-MOSFET input capacitance"),
+    "mosfet_crss": (45e-12, 30e-12, 60e-12, "N-MOSFET reverse transfer capacitance"),
+    "ldo_psrr_db": (40.0, 30.0, 50.0, "small LDO (XC6206 class) ripple rejection near 20 kHz"),
+    "ldo_rout": (0.15, 0.1, 0.25, "LDO load regulation, ohms"),
+    "ldo_iq": (1e-6, 0.5e-6, 3e-6, "LDO quiescent current"),
+    "mcu_idd": (0.022, 0.018, 0.026, "STM32F0 at 48 MHz, running, A"),
+    "gpio_ron": (40.0, 30.0, 60.0, "STM32 GPIO output resistance (0.4 V at 8 mA is 50 ohms)"),
+    "gpio_pull_ohms": (40e3, 25e3, 55e3, "STM32 internal pull-up / pull-down"),
+    "pin_farad": (5e-12, 5e-12, 5e-12, "pin capacitance"),
+    "switch_ohms": (0.1, 0.05, 0.2, "tact switch contact resistance"),
+    "switch_bounce_s": (0.0, 0.0, 0.003, "tact switch bounce: none nominally, up to 3 ms in seeded cases"),
+    "pot_end_ohms": (0.01, 0.005, 0.02, "thumbstick pot end resistance, as a share of the track"),
+}
+TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part classes; pots are +-20 %
+LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
+SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0.398 V (worst-case thresholds)
+GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
+
+NOT_MODELLED = [
+    "USB: enumeration, the host's polling and the reports' trip over the wire. Renode has no USB device "
+    "for the chip, so the report is read where the firmware prints it on its debug UART, and a host's "
+    "output report (rumble) is written into the firmware's variables in RAM.",
+    "Renode's ADC reference is fixed at the platform's VDDA: the pin voltage is scaled by the simulated "
+    "VDDA before it is handed over, which is what a ratiometric ADC sees.",
+    "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
+    "A switch's bounce shorter than a slice reaches the firmware only as the level at the slice's end.",
+    "Chips other than the MCU and the parts in this module's list (TVS arrays, headers, ESD diodes) "
+    "are left out; each Board lists what it skipped and why.",
+    "Temperature: everything runs at 27 C; a polyfuse never trips.",
+    "A pot is an ideal linear track with end resistance; a stick's springs, dead zone and wear are not.",
+    "The MCU's pins are switches and pulls (40 ohm, 40 k) with 5 pF, and its supply current a fixed 22 mA: "
+    "no I/O protection diodes, no current that changes with what the firmware does.",
+    "A level change on a pin is a step at the start of a slice and a PWM edge takes 20 ns; ringing faster "
+    "than that is not seen. A switch's bounce edges are on ngspice's breakpoints only the first time that "
+    "switch moves (a PWL source hands ngspice no corners after its last point).",
+]
+
+
+def _node(net: str) -> str:
+    n = net.lstrip("/")
+    if n.upper() in GROUND:
+        return "0"
+    return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower()
+
+
+def _value(text: str) -> float | None:
+    """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg."""
+    m = re.match(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(meg|[fpnuµmMkKgGtT])?(\d*)", str(text))
+    if not m:
+        return None
+    s = m.group(2) or ""
+    mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6,
+            "meg": 1e6, "g": 1e9, "G": 1e9, "t": 1e12, "T": 1e12}.get(s, 1.0)
+    v = float(m.group(1)) * mult
+    if s and m.group(3):            # 4k7, 2u2
+        v += float("0." + m.group(3)) * mult
+    return v
+
+
+def elf_symbols(path: str) -> dict:
+    """{name: (address, size)} of a 32-bit ELF's symbol table (stdlib only)."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 1:
+        raise ValueError(f"{path} is not a 32-bit ELF file")
+    e = "<" if data[5] == 1 else ">"
+    shoff, = struct.unpack_from(e + "I", data, 0x20)
+    shentsize, shnum = struct.unpack_from(e + "HH", data, 0x2E)
+    secs = [struct.unpack_from(e + "10I", data, shoff + i * shentsize) for i in range(shnum)]
+    out = {}
+    for s in secs:
+        if s[1] != 2:               # SHT_SYMTAB
+            continue
+        strtab = secs[s[6]]
+        for off in range(s[4], s[4] + s[5], 16):
+            name_i, value, size, _info, _other, _shndx = struct.unpack_from(e + "IIIBBH", data, off)
+            if name_i:
+                end = data.index(b"\0", strtab[4] + name_i)
+                out[data[strtab[4] + name_i:end].decode("latin-1")] = (value, size)
+    return out
+
+
+# ----------------------------------------------------------------------------- the circuit
+class Board:
+    """The board's circuit as ngspice lines, built from KiCad's netlist and the Renode plan.
+
+    seed None: every part at its nominal value and every stand-in at its typical figure. A seed draws
+    each part within its tolerance and each stand-in within its range, the same way every time.
+    override: {ref: value text} replaces a part's value (a planted mistake, a what-if)."""
+
+    def __init__(self, schematic: str, plan: dict, intent: dict | None = None, seed: int | None = None,
+                 override: dict | None = None, standins: dict | None = None):
+        self.schematic, self.plan, self.seed = str(schematic), plan, seed
+        self.rng = random.Random(seed) if seed is not None else None
+        self.parts, nets = DC._netlist(self.schematic)
+        self.override = dict(override or {})
+        self.intent = intent if intent is not None else _intent(self.schematic)
+        self.standins = {}
+        for k, (nom, lo, hi, _why) in STANDINS.items():
+            v = (standins or {}).get(k)
+            self.standins[k] = float(v) if v is not None else (nom if self.rng is None else self.rng.uniform(lo, hi))
+        self.values: dict = {}          # ref -> the value used (after tolerance)
+        self.skipped: list = []         # (ref, why)
+        self.lines: list = [".options method=gear rshunt=1e9 reltol=1e-3"]
+        self.models: dict = {}
+        self.sources: dict = {}         # input source element -> its value at the start
+        self.pwl: set = set()           # the sources among them that are PWL (switches: bounce)
+        self.save: set = set()
+        self.sticks: dict = {}          # net of a wiper -> {"source", "part", "axis"}
+        self.switches: dict = {}        # ref -> control source
+        self.mcu_ref = plan.get("mcu")
+        self.vdd = None                 # the MCU's supply node
+        self.vdda = None
+        self.pins: dict = {}            # MCU pin -> {node, net, ...}
+        self.rails = {}                 # net -> volts (from the intent)
+        self.host = None                # source of the USB host's voltage
+        self.currents: dict = {}        # label -> zero-volt source that measures it
+        for net, v in (self.intent.get("rails") or {}).items():
+            try:
+                self.rails[net.lstrip("/")] = float(v)
+            except (TypeError, ValueError):
+                pass
+        for ref in sorted(self.parts, key=_ref_key):
+            self._part(ref, self.parts[ref])
+        for net in self.rails:
+            if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
+                self.save.add(f"v({_node(net)})")
+
+    # -- helpers
+    def _draw(self, nominal: float, tol: float) -> float:
+        return nominal if self.rng is None else nominal * (1 + self.rng.uniform(-tol, tol))
+
+    def _pins(self, p: dict) -> dict:
+        return {k: (x.get("name") or k, x["net"]) for k, x in (p.get("pins") or {}).items()}
+
+    def _by_name(self, p: dict) -> dict:
+        out = {}
+        for _num, (name, net) in self._pins(p).items():
+            out.setdefault(name.upper(), net)
+        return out
+
+    def _src(self, name: str, value: float = 0.0, pwl: bool = False) -> str:
+        """An input from the orchestrator: a PULSE source reshaped between slices (a level, a PWM),
+        or for a switch a PWL one (bounce). Its node has the element's name without the V."""
+        name = name.lower()
+        self.sources[name] = value
+        if pwl:
+            self.pwl.add(name)
+            self.lines.append(f"{name} {name[1:]} 0 pwl(0 0 1000 0)")
+        else:
+            self.lines.append(f"{name} {name[1:]} 0 pulse(0 0 0 1n 1n 500 1000)")
+        return name
+
+    # -- one part
+    def _part(self, ref: str, p: dict):
+        lib = (p.get("lib") or "").lower()
+        value = self.override.get(ref, p.get("value") or "")
+        pins = self._pins(p)
+        nets = [net for _k, (_n, net) in sorted(pins.items())]
+        kind = lib.split(":")[-1]
+        S = self.standins
+        if ref == self.mcu_ref:
+            return self._mcu(ref, p)
+        if not pins:
+            return self.skipped.append((ref, "no pins in the netlist"))
+        if kind.startswith("led"):
+            return self._led(ref, p, value)
+        if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
+            v = _value(value)
+            if not v:
+                return self.skipped.append((ref, f"resistor value {value!r} not understood"))
+            v = self._draw(v, TOLERANCE["R"])
+            self.values[ref] = v
+            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
+        if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
+            v = _value(value)
+            if not v:
+                return self.skipped.append((ref, f"capacitor value {value!r} not understood"))
+            v = self._draw(v, TOLERANCE["C"])
+            self.values[ref] = v
+            return self.lines.append(f"C{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
+        if re.fullmatch(r"l(_.*)?", kind) and len(pins) == 2:
+            v = _value(value)
+            if not v:
+                return self.skipped.append((ref, f"inductor value {value!r} not understood"))
+            v = self._draw(v, TOLERANCE["L"])
+            self.values[ref] = v
+            return self.lines.append(f"L{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
+        if lib.startswith("device:polyfuse") or lib.startswith("device:fuse"):
+            self.values[ref] = S["polyfuse_ohms"]
+            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['polyfuse_ohms']:.6g}")
+        if lib.startswith("device:d"):
+            by = self._by_name(p)
+            if "A" not in by or "K" not in by:
+                return self.skipped.append((ref, "diode without A / K pins"))
+            schottky = "schottky" in lib or re.search(r"58\d\d|bat|ss\d|sk\d", value, re.I)
+            model = "DSCH" if schottky else "DSI"
+            self.models[model] = (".model DSCH D(IS=1e-5 N=1.1 RS=0.05 CJO=50p)" if schottky
+                                  else ".model DSI D(IS=2.5e-9 N=1.75 RS=0.1 CJO=4p)")
+            return self.lines.append(f"D{ref} {_node(by['A'])} {_node(by['K'])} {model}")
+        if lib.startswith("motor:motor_dc"):
+            by = self._by_name(p)
+            a, b = by.get("+"), by.get("-")
+            if a is None or b is None:
+                return self.skipped.append((ref, "motor without + / - pins"))
+            r, ell, ke, tau = S["motor_ohms"], S["motor_henry"], S["motor_ke"], S["motor_tau"]
+            # speed node w (volts = rad/s): Kt i into J, friction b = Kt * I_run / w_run; tau = J / b
+            b_fric = 9e-5 / 1257.0
+            j = tau * b_fric
+            m = ref.lower()
+            self.currents[ref] = f"vi_{m}"
+            self.save.add(f"i(vi_{m})")
+            self.values[ref] = r
+            self.lines += [
+                f"Vi_{m} {_node(a)} {m}_1 0",
+                f"R{ref} {m}_1 {m}_2 {r:.6g}",
+                f"L{ref} {m}_2 {m}_3 {ell:.6g}",
+                f"B{ref}emf {m}_3 {_node(b)} V={ke:.6g}*v({m}_w)",
+                f"B{ref}t 0 {m}_w I={ke:.6g}*i(vi_{m})",
+                f"C{ref}j {m}_w 0 {j:.6g}",
+                f"R{ref}f {m}_w 0 {1 / b_fric:.6g}",
+            ]
+            return None
+        if lib.startswith("transistor_fet:"):
+            by = self._by_name(p)
+            if not {"G", "D", "S"} <= set(by):
+                return self.skipped.append((ref, "FET without G / D / S pins"))
+            pch = bool(re.search(r"pmos|p-ch|ao3401|si2301|dmp", lib + " " + value, re.I))
+            vto, kp = S["mosfet_vto"], S["mosfet_kp"]
+            name = "QP" if pch else "QN"
+            self.models[name] = (f".model {name} {'pmos' if pch else 'nmos'}(level=1 vto={-vto if pch else vto:.4g} "
+                                 f"kp={kp:.4g})")
+            self.models["DBODY"] = ".model DBODY D(IS=1e-12 N=1.2 RS=0.05 CJO=100p)"
+            g, d, s = _node(by["G"]), _node(by["D"]), _node(by["S"])
+            body = f"D{ref}b {d} {s} DBODY" if pch else f"D{ref}b {s} {d} DBODY"
+            self.lines += [f"M{ref} {d} {g} {s} {s} {name}", body,
+                           f"C{ref}gs {g} {s} {S['mosfet_ciss'] - S['mosfet_crss']:.6g}",
+                           f"C{ref}gd {g} {d} {S['mosfet_crss']:.6g}"]
+            return None
+        if lib.startswith("regulator_linear:"):
+            return self._ldo(ref, p, value)
+        if lib.startswith("switch:sw_push") or lib.startswith("switch:sw_tactile"):
+            if len(pins) != 2:
+                return self.skipped.append((ref, "switch with other than 2 pins"))
+            return self._switch(ref, nets[0], nets[1])
+        by = self._by_name(p)
+        if {"X_A", "X_W", "X_B"} <= set(by) or {"A", "W", "B"} <= set(by):
+            return self._stick(ref, p, value, by)
+        if "VBUS" in by and lib.startswith("connector") and "usb" in lib and self.host is None:
+            return self._usb(ref, by)
+        if lib.startswith("connector") or lib.startswith("power_protection") or "mounting" in lib:
+            return self.skipped.append((ref, "a connector or protection part: carries no load at these levels"))
+        self.skipped.append((ref, f"no model for {p.get('lib')} {value}"))
+
+    def _led(self, ref: str, p: dict, value: str):
+        by = self._by_name(p)
+        if "A" not in by or "K" not in by:
+            return self.skipped.append((ref, "LED without A / K pins"))
+        colour = next((c for c in LED_VF if c in value.lower()), "red")
+        vf = LED_VF[colour]
+        isat = 2e-3 * math.exp(-vf / (2 * 0.025852))     # Vf at 2 mA with n = 2: Is = I exp(-Vf / (n Vt))
+        self.models[f"LED_{colour}"] = f".model LED_{colour} D(IS={isat:.4g} N=2 RS=10 CJO=10p)"
+        self.values[ref] = vf
+        self.lines.append(f"D{ref} {_node(by['A'])} {_node(by['K'])} LED_{colour}")
+
+    def _switch(self, ref: str, a: str, b: str):
+        src = self._src(f"vsw_{ref}", 0.0, pwl=True)
+        self.models["SWPB"] = f".model SWPB SW(VT=0.5 VH=0.1 RON={self.standins['switch_ohms']:.4g} ROFF=1e9)"
+        self.switches[ref] = src
+        self.lines.append(f"S{ref} {_node(a)} {_node(b)} {src[1:]} 0 SWPB")
+
+    def _stick(self, ref: str, p: dict, value: str, by: dict):
+        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value)) or 10e3
+        end = self.standins["pot_end_ohms"]
+        for axis, (a, w, b) in {"x": ("X_A", "X_W", "X_B"), "y": ("Y_A", "Y_W", "Y_B"), "": ("A", "W", "B")}.items():
+            if not {a, w, b} <= set(by):
+                continue
+            r = self._draw(track, TOLERANCE["pot"])
+            self.values[f"{ref}{axis}"] = r
+            src = self._src(f"vpos_{ref}{axis}", 0.5)
+            pos = src[1:]
+            na, nw, nb = _node(by[a]), _node(by[w]), _node(by[b])
+            e = end * r
+            # wiper at fraction x of the track from B: R (1 - x) from A to W, R x from W to B
+            self.lines += [f"B{ref}{axis}a {na} {nw} I=(v({na})-v({nw}))/({r:.6g}*(1-v({pos}))+{e:.6g})",
+                           f"B{ref}{axis}b {nw} {nb} I=(v({nw})-v({nb}))/({r:.6g}*v({pos})+{e:.6g})"]
+            self.sticks[by[w].lstrip("/")] = {"source": src, "part": ref, "axis": axis or "x"}
+        if {"SW_A", "SW_B"} <= set(by):
+            self._switch(ref, by["SW_A"], by["SW_B"])
+
+    def _usb(self, ref: str, by: dict):
+        S = self.standins
+        self.host = self._src("vhost", S["usb_host_volts"])
+        self.currents["usb"] = "vi_usb"
+        self.save.add("i(vi_usb)")
+        vbus = _node(by["VBUS"])
+        self.lines += ["Vi_usb host usb_1 0",
+                       f"R{ref}cable usb_1 usb_2 {S['usb_cable_ohms']:.6g}",
+                       f"L{ref}cable usb_2 {vbus} {S['usb_cable_henry']:.6g}"]
+
+    def _ldo(self, ref: str, p: dict, value: str):
+        by = self._by_name(p)
+        vi = by.get("VI") or by.get("VIN") or by.get("IN")
+        vo = by.get("VO") or by.get("VOUT") or by.get("OUT")
+        if vi is None or vo is None:
+            return self.skipped.append((ref, "regulator without VI / VO pins"))
+        part = (self.intent.get("parts") or {}).get(ref, {})
+        vset = self.rails.get(vo.lstrip("/"))
+        if vset is None:
+            m = re.search(r"(\d)(\d)(\d)?(?=\D*$)|P(\d)(\d)", value)
+            vset = float(f"{m.group(1)}.{m.group(2)}") if m and m.group(1) else 3.3
+        vdo = float(part.get("vdo", 0.25))
+        imax = float(part.get("i_max", 0.2))
+        S = self.standins
+        k = 10 ** (-S["ldo_psrr_db"] / 20)
+        vin_nom = self.rails.get(vi.lstrip("/"), vset + 1.7)
+        m = ref.lower()
+        nvi, nvo = _node(vi), _node(vo)
+        self.values[ref] = vset
+        self.currents[ref] = f"vi_{m}"
+        self.save.add(f"i(vi_{m})")
+        # output: the set voltage, plus the input's ripple through the PSRR, never above the input less its
+        # dropout (vdo at i_max, in proportion below that); the input carries the output current plus Iq.
+        # The min, max and abs are smoothed over about 10 mV / 1 mA: a hard corner stalls ngspice's time step.
+        reg = f"({vset:.6g}+{k:.4g}*(v({nvi})-{vin_nom:.6g}))"
+        # dropout grows with the current it sources only (a smooth max(i, 0)): with abs(i), a sinking current
+        # would lower the output too, and the loop through Rout has a second, runaway solution
+        drop = f"(v({nvi})-{vdo / imax:.6g}*(i(vi_{m})+sqrt(i(vi_{m})*i(vi_{m})+1e-6))/2)"
+        smin = f"(({reg}+{drop}-sqrt(({reg}-{drop})*({reg}-{drop})+1e-4))/2)"
+        self.lines += [
+            f"B{ref} {m}_o 0 V=({smin}+sqrt({smin}*{smin}+1e-4))/2",
+            f"R{ref}o {m}_o {m}_r {S['ldo_rout']:.6g}",
+            f"Vi_{m} {m}_r {nvo} 0",
+            f"F{ref} {nvi} 0 Vi_{m} 1",
+            f"I{ref}q {nvi} 0 {S['ldo_iq']:.6g}",
+        ]
+
+    # -- the MCU
+    def _mcu(self, ref: str, p: dict):
+        by = self._by_name(p)
+        vdd = next((by[n] for n in ("VDD", "VDDIO", "VCC", "VDDIO2") if n in by), None)
+        if vdd is None:
+            return self.skipped.append((ref, "MCU without a VDD pin"))
+        self.vdd = _node(vdd)
+        self.vdda = _node(by.get("VDDA", vdd))
+        S = self.standins
+        self.save.update({f"v({self.vdd})", f"v({self.vdda})"})
+        self.lines.append(f"I{ref}dd {self.vdd} 0 {S['mcu_idd']:.6g}")
+        for pin, q in self.plan["pins"].items():
+            fn = str(q.get("function") or "")
+            if not (fn.startswith("GPIO") or fn.startswith("ADC") or re.match(r"TIM\d+_CH", fn)):
+                continue                # USB, SWD, UART: not driven into the circuit
+            n, m = _node(q["net"]), pin.lower()
+            self.pins[pin] = {"node": n, "net": q["net"], "function": fn, "drv": f"vdrv_{m}",
+                              "oe": f"voe_{m}", "pu": f"vpu_{m}", "pd": f"vpd_{m}"}
+            self.save.add(f"v({n})")
+            for s in ("drv", "oe", "pu", "pd"):
+                self._src(f"v{s}_{m}", 0.0)
+            # the pin's high side (to VDD) and low side (to ground) as conductances the firmware's state sets:
+            # push-pull through gpio_ron when driven, the weak pull otherwise. Smooth in the controls, which
+            # change with 20 ns edges, where a switch element flips in one step and can stall ngspice.
+            vd, ron, rp = self.vdd, S["gpio_ron"], S["gpio_pull_ohms"]
+            self.lines += [
+                f"B{m}h {vd} {n} I=(v({vd})-v({n}))*(v(oe_{m})*v(drv_{m})/{ron:.6g}+v(pu_{m})/{rp:.6g})",
+                f"B{m}l {n} 0 I=v({n})*(v(oe_{m})*(1-v(drv_{m}))/{ron:.6g}+v(pd_{m})/{rp:.6g})",
+                f"C{m}pin {n} 0 {S['pin_farad']:.3g}",
+            ]
+
+    def netlist(self) -> list:
+        return [f"* tracewright co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
+
+    def summary(self) -> dict:
+        return {"seed": self.seed, "values": self.values, "skipped": self.skipped, "standins": self.standins,
+                "rails": self.rails, "sticks": self.sticks, "switches": self.switches, "pins": sorted(self.pins)}
+
+
+def _ref_key(ref: str):
+    m = re.match(r"([A-Za-z_]+)(\d*)", ref)
+    return (m.group(1), int(m.group(2) or 0)) if m else (ref, 0)
+
+
+def _intent(schematic: str) -> dict:
+    from .hierarchy import project_root
+    f = Path(project_root(schematic)).parent / "intent.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+
+
+# ----------------------------------------------------------------------------- the lockstep
+class Cosim:
+    """A board's circuit (ngspice) and firmware (Renode) advanced together, slice by slice.
+
+        c = Cosim(schematic, elf)
+        c.stick("STICK_X", 0.3)         # wiper at 30 % of its track
+        c.press("SW5")                  # through the switch, the pin's pull and the Schmitt input
+        c.rumble(128)                   # the host's output report, written into the firmware's RAM
+        c.run(0.05)
+        c.reports                       # [(t, [bytes])] as the firmware printed them
+        c.rail("+5V", since=0.01)       # min / max / mean of a rail's voltage
+
+    The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
+
+    def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
+                 override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
+                 mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2} )+)", report_uart: str | None = None,
+                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2):
+        self.schematic, self.elf = str(schematic), str(elf)
+        self.bench = B.Bench(self.schematic, self.elf, firmware, mips=mips)
+        try:
+            self.plan = self.bench.plan
+            self.intent = intent if intent is not None else _intent(self.schematic)
+            self.symbols = elf_symbols(self.elf)
+            self.report_re = re.compile(report)
+            self.report_uart = report_uart
+            self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
+            self.tick = self._warm_up(warm_up_s)
+            self.slice = float(slice_s) if slice_s else (self.tick / 2 if self.tick else 0.5e-3)
+            self.spice: Stepper | None = None
+            self.board: Board | None = None
+            self.restart_circuit(seed, override, standins)
+        except BaseException:
+            self.bench.close()
+            raise
+
+    # -- setup
+    def _warm_up(self, limit: float) -> float | None:
+        """Run the firmware alone until it has started its tick (its start-up: clocks, pins, timers),
+        then hand over to the lockstep. Returns the tick's period, or None if none started in `limit`."""
+        tick, t_end = None, self.bench.t + limit
+        while tick is None and self.bench.t < t_end:
+            self.bench.run(0.005)
+            tick = self._firmware_tick()
+        if tick:
+            self.bench.run(min(4 * tick, 0.01))   # a few passes of its main loop: pins and pulls are set
+        return tick
+
+    def _firmware_tick(self) -> float | None:
+        """The firmware's SysTick period, if it set one up (its main loop's pace)."""
+        try:
+            out = self.bench._renode.cmd("sysbus ReadDoubleWord 0xE000E014")
+            load = int(re.findall(r"0x[0-9A-Fa-f]+|\d+", out)[-1], 0)
+        except (B.RenodeError, IndexError, ValueError):
+            return None
+        clock = _repl_clock(self.plan)
+        return (load + 1) / clock if load and clock else None
+
+    def restart_circuit(self, seed: int | None = None, override: dict | None = None,
+                        standins: dict | None = None):
+        """A fresh circuit (seeded values, overrides) from now on; the firmware runs on."""
+        if self.spice:
+            self.spice.close()
+            self.spice = None
+        self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins)
+        self.t = 0.0                    # circuit time; Renode's own time is bench.t
+        self.t_renode0 = self.bench.t
+        self.trace: list = []
+        self.reports: list = []         # (t, [bytes])
+        self.lines_seen: list = []      # (t, uart line)
+        self._partial = ""
+        _, self._cursor = self.bench.uart_since({})
+        # what each input source should be (a PULSE shape, or for a switch a PWL list), and what
+        # ngspice was last told; only the differences go over at each slice
+        self._want: dict = {k: self._level_shape(v) for k, v in self.board.sources.items()
+                            if k not in self.board.pwl}
+        self._want.update({k: [(0.0, v)] for k, v in self.board.sources.items() if k in self.board.pwl})
+        self._sent: dict = {}
+        self._levels: dict = {}         # pin -> last level handed to Renode
+
+    @staticmethod
+    def _level_shape(v: float) -> tuple:
+        return ("level", float(v))
+
+    @staticmethod
+    def _shape(want: tuple) -> tuple:
+        """The PULSE shape for what a source should do: a PWM, or a flat level (a step at the slice's start)."""
+        if want[0] == "pwm":
+            return (0.0, 1.0, want[1], want[2], 20e-9)
+        return (want[1], want[1], 1e3, 1.0, 1e-9)
+
+    def _start_spice(self):
+        tmax = self.slice / 10
+        lines = self.board.netlist()
+        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
+
+    # -- inputs
+    def stick(self, net: str, fraction: float):
+        """A stick's axis: the wiper `fraction` of the way along its track (0 at the pot's B end)."""
+        s = self.board.sticks.get(net.lstrip("/"))
+        if s is None:
+            raise KeyError(f"{net!r} is not a stick's wiper; sticks: {', '.join(sorted(self.board.sticks))}")
+        if not 0 <= fraction <= 1:
+            raise ValueError("fraction must be in 0..1")
+        self._want[s["source"]] = self._level_shape(fraction)
+
+    def press(self, ref: str, pressed: bool = True, bounce_s: float = 0.0, rng: random.Random | None = None):
+        """Close (or open) a switch, with `bounce_s` of contact bounce before it settles."""
+        src = self.board.switches.get(ref)
+        if src is None:
+            raise KeyError(f"{ref!r} is not a switch; switches: {', '.join(sorted(self.board.switches))}")
+        final = 1.0 if pressed else 0.0
+        now = self._want[src][-1][1]
+        changes, t, level = [], self.t, final
+        if bounce_s > 0:
+            rng = rng or random.Random(0)
+            while t < self.t + bounce_s:
+                changes.append((t, level))
+                level = 1.0 - level
+                t += rng.uniform(0.02, 0.3) * bounce_s
+        changes.append((max(t, self.t + bounce_s), final))
+        pts = [(self.t, now)]
+        for when, lvl in changes:                       # each change takes 100 ns
+            if lvl != pts[-1][1]:
+                pts += [(when, pts[-1][1]), (when + 1e-7, lvl)]
+        self._want[src] = pts
+
+    def supply(self, volts: float):
+        """The USB host's voltage at its connector."""
+        if not self.board.host:
+            raise KeyError("this board has no USB connector modelled as its supply")
+        self._want[self.board.host] = self._level_shape(volts)
+
+    def rumble(self, level: int, level_symbol: str = "usb_rumble_level", flag_symbol: str = "usb_rumble_new"):
+        """What a host's output report would do: set the firmware's rumble level variables in RAM."""
+        for s in (level_symbol, flag_symbol):
+            if s not in self.symbols:
+                raise KeyError(f"the firmware has no symbol {s!r}")
+        self.bench.write_memory(self.symbols[level_symbol][0], bytes([int(level) & 0xFF]))
+        self.bench.write_memory(self.symbols[flag_symbol][0], bytes([1]))
+
+    # -- one slice
+    def _mcu_outputs(self):
+        """The pins as the firmware left them: drive, pulls and PWMs, as the shapes of ngspice's sources."""
+        pins = self.bench.last.get("pins", {})
+        on, off = self._level_shape(1.0), self._level_shape(0.0)
+        for pin, b in self.board.pins.items():
+            q = pins.get(pin, {})
+            mode = q.get("mode")
+            out = mode in ("out", "af")
+            pull = q.get("pull") if mode == "in" else None
+            self._want[b["oe"]] = on if out else off
+            self._want[b["pu"]] = on if pull == "up" else off
+            self._want[b["pd"]] = on if pull == "down" else off
+            if mode == "af" and q.get("duty") is not None:
+                self._want[b["drv"]] = ("pwm", self._pwm_hz(q.get("timer")), float(q["duty"]))
+            else:
+                self._want[b["drv"]] = on if mode == "out" and q.get("level") else off
+
+    def _pwm_hz(self, timer: str | None) -> float:
+        name = (timer or "").split()[0] if timer else None
+        regs = (self.bench.regs or {}).get(name or "", {})
+        if not regs:
+            return 20e3
+        return self.timer_clock / ((regs.get("PSC", 0) + 1) * (regs.get("ARR", 0) + 1))
+
+    def _inputs_to_renode(self, vec: dict):
+        """Pin voltages at the slice's end, read the way the chip reads them."""
+        p, bd = self.plan, self.board
+        vdd = (vec.get(f"v({bd.vdd})") or {}).get("last") or 3.3
+        vdda = (vec.get(f"v({bd.vdda})") or {}).get("last") or vdd
+        vil, a, c = SCHMITT
+        lo, hi = vil * vdd, a * vdd + c
+        for an in p["analog"]:
+            b = bd.pins.get(an["pin"])
+            v = (vec.get(f"v({b['node']})") or {}).get("last") if b else None
+            if v is None:
+                continue
+            # Renode's ADC reads against a fixed reference: hand it what a ratiometric ADC sees
+            scaled = min(max(v * p["vref"] / vdda, 0.0), p["vref"])
+            self.bench.set(an["net"], round(scaled, 4))
+        for btn in p["buttons"]:
+            lvl = self._level(btn["pin"], vec, lo, hi)
+            if lvl is not None:
+                self.bench.set(btn["id"], (lvl == 1) == (btn["pressed_level"] == "high"))
+        for d in p["digital"]:
+            if d["pin"] not in bd.pins or str(bd.pins[d["pin"]]["function"]).startswith("TIM"):
+                continue
+            if self.bench.last.get("pins", {}).get(d["pin"], {}).get("mode") in ("out", "af"):
+                continue
+            lvl = self._level(d["pin"], vec, lo, hi)
+            if lvl is not None:
+                self.bench.set(d["net"], "high" if lvl else "low")
+
+    def _level(self, pin: str, vec: dict, lo: float, hi: float):
+        b = self.board.pins.get(pin)
+        v = (vec.get(f"v({b['node']})") or {}).get("last") if b else None
+        if v is None:
+            return None
+        prev = self._levels.get(pin, 1 if v > (lo + hi) / 2 else 0)
+        lvl = 1 if v >= hi else 0 if v <= lo else prev
+        self._levels[pin] = lvl
+        return lvl
+
+    def run(self, seconds: float):
+        """Advance both sides by `seconds`, rounded to whole slices (at least one): slices stay on one grid,
+        so every change starts on a breakpoint ngspice already has."""
+        for _ in range(max(1, round(float(seconds) / self.slice))):
+            until = (round(self.t / self.slice) + 1) * self.slice
+            dt = until - self.t
+            self._mcu_outputs()
+            if self.spice is None:
+                self._start_spice()
+            pulses, pwl = {}, {}
+            for k, v in self._want.items():
+                if self._sent.get(k) != v:
+                    if k in self.board.pwl:
+                        pwl[k] = v
+                    else:
+                        pulses[k] = self._shape(v)
+                    self._sent[k] = v
+            vec = self.spice.step(until, pulses=pulses, pwl=pwl)
+            self.t = self.spice.t
+            self._inputs_to_renode(vec)
+            self.bench.run(dt)
+            self.trace.append({"t": self.t, "v": vec})
+            self._read_uart()
+        return self
+
+    def _read_uart(self):
+        new, self._cursor = self.bench.uart_since(self._cursor)
+        text = new.get(self.report_uart) if self.report_uart else "".join(new.values())
+        if not text:
+            return
+        self._partial += text
+        *lines, self._partial = self._partial.split("\n")
+        for ln in lines:
+            ln = ln.strip()
+            if not ln:
+                continue
+            self.lines_seen.append((self.t, ln))
+            m = self.report_re.search(ln)
+            if m:
+                self.reports.append((self.t, [int(x, 16) for x in m.group(1).split()]))
+
+    # -- reading the results
+    def report_after(self, t: float):
+        """The last report printed by circuit time `t` or, if none was, None."""
+        last = None
+        for ts, rep in self.reports:
+            if ts > t + 1e-12:
+                break
+            last = rep
+        return last
+
+    def first_report(self, since: float, test) -> float | None:
+        """Circuit time of the first report after `since` that passes test(report)."""
+        for ts, rep in self.reports:
+            if ts >= since - 1e-12 and test(rep):
+                return ts
+        return None
+
+    def rail(self, net: str, since: float = 0.0, until: float | None = None) -> dict:
+        """min / max / mean of a node's voltage (or a measured current) over the slices in [since, until]."""
+        key = net if net.startswith(("v(", "i(")) else f"v({_node(net)})"
+        rows = [r["v"].get(key) for r in self.trace if r["t"] > since + 1e-12 and (until is None or r["t"] <= until + 1e-12)]
+        rows = [r for r in rows if r]
+        if not rows:
+            raise KeyError(f"nothing recorded for {net} ({key}) in that span")
+        return {"min": min(r["min"] for r in rows), "max": max(r["max"] for r in rows),
+                "mean": sum(r["mean"] for r in rows) / len(rows), "last": rows[-1]["last"]}
+
+    def current(self, label: str, **span) -> dict:
+        src = self.board.currents.get(label)
+        if src is None:
+            raise KeyError(f"no measured current {label!r}; measured: {', '.join(self.board.currents)}")
+        return self.rail(f"i({src})", **span)
+
+    def close(self):
+        if self.spice:
+            self.spice.close()
+            self.spice = None
+        self.bench.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def measure_slices(schematic: str, elf: str, firmware: str | None = None, slices=(0.25e-3, 0.5e-3, 1e-3, 2e-3),
+                   stick: str | None = None, button: str | None = None, rumble: int | None = 255,
+                   **cosim) -> list[dict]:
+    """What a slice size costs and gains, measured: for each slice, how long a stick move and a button
+    press take to show in the report, the 5 V rail and the motor's current under rumble, and the wall
+    time of 20 ms idle and 20 ms of rumble. Sticks and buttons default to the board's first."""
+    rows = []
+    for sl in slices:
+        with Cosim(schematic, elf, firmware, slice_s=sl, **cosim) as c:
+            stick_net = stick or next(iter(c.board.sticks), None)
+            ref = button or next((b["ref"] for b in c.plan.get("buttons", [])), None)
+            c.run(0.02)
+            row: dict = {"slice_ms": sl * 1e3}
+            if stick_net:
+                before = c.reports[-1][1] if c.reports else None
+                c.stick(stick_net, 0.8)
+                t0 = c.t
+                while c.t - t0 < 0.05:
+                    c.run(sl)
+                    if c.reports and c.reports[-1][1] != before:
+                        break
+                row["stick_to_report_ms"] = round((c.t - t0) * 1e3, 2)
+                c.stick(stick_net, 0.5)
+                c.run(0.01)
+            if ref:
+                before = c.reports[-1][1] if c.reports else None
+                c.press(ref)
+                t0 = c.t
+                while c.t - t0 < 0.05:
+                    c.run(sl)
+                    if c.reports and c.reports[-1][1] != before:
+                        break
+                row["button_to_report_ms"] = round((c.t - t0) * 1e3, 2)
+                c.press(ref, False)
+                c.run(0.012)
+            w = time.time()
+            c.run(0.02)
+            row["wall_s_20ms_idle"] = round(time.time() - w, 2)
+            if rumble is not None and "usb_rumble_level" in c.symbols:
+                c.rumble(rumble)
+                c.run(0.005)
+                t0, w = c.t, time.time()
+                c.run(0.02)
+                row["wall_s_20ms_rumble"] = round(time.time() - w, 2)
+                for rail in c.board.rails:
+                    if rail.startswith("+"):
+                        r = c.rail(rail, since=t0)
+                        row[f"{rail}_min"], row[f"{rail}_mean"] = round(r["min"], 4), round(r["mean"], 4)
+                for label in c.board.currents:
+                    if label in {ld["ref"] for ld in c.plan.get("loads", [])}:
+                        row[f"{label}_mA"] = round(c.current(label, since=t0)["mean"] * 1e3, 2)
+                c.rumble(0)
+            rows.append(row)
+    return rows
+
+
+def _repl_clock(plan: dict) -> float | None:
+    try:
+        text = Path(plan["repl"]).read_text(encoding="utf-8")
+    except (OSError, KeyError, TypeError):
+        return None
+    m = re.search(r"systickFrequency:\s*(\d+)", text)
+    return float(m.group(1)) if m else None
+
+
+__all__ = ["Board", "Cosim", "NOT_MODELLED", "STANDINS", "SpiceError", "elf_symbols", "measure_slices"]
