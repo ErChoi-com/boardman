@@ -1,0 +1,10 @@
+#!/bin/sh
+# Build the gamepad firmware: out/gamepad.elf (+ .bin for DFU / SWD flashing)
+set -e
+cd "$(dirname "$0")"
+mkdir -p out
+arm-none-eabi-gcc -mcpu=cortex-m0 -mthumb -Os -g -Wall -Wextra -ffreestanding -nostdlib -fno-tree-loop-distribute-patterns \
+  -ffunction-sections -fdata-sections -Wl,--gc-sections -T link.ld \
+  startup.c main.c usb.c -lgcc -o out/gamepad.elf
+arm-none-eabi-objcopy -O binary out/gamepad.elf out/gamepad.bin
+arm-none-eabi-size out/gamepad.elf

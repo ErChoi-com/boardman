@@ -1,0 +1,63 @@
+{
+ "rails": {
+  "+5V": 5.0,
+  "VBUS": 5.0,
+  "+3V3": 3.3,
+  "LED_STATUS": 3.3
+ },
+ "signals": {
+  "pulled_internally": [
+   "BTN_UP",
+   "BTN_DOWN",
+   "BTN_LEFT",
+   "BTN_RIGHT",
+   "BTN_A",
+   "BTN_B",
+   "BTN_X",
+   "BTN_Y",
+   "BTN_SELECT",
+   "BTN_START",
+   "BTN_L",
+   "BTN_R",
+   "STICK_SW",
+   "STICK2_SW"
+  ]
+ },
+ "parts": {
+  "U3": {
+   "vin_max": 6.0,
+   "i_max": 0.2,
+   "vdo": 0.25,
+   "tj_max": 125
+  },
+  "D3": {
+   "if_avg": 1.0,
+   "vrrm": 40,
+   "vf": 0.45,
+   "tj_max": 125
+  }
+ },
+ "nets": {
+  "STICK_X": [
+   0,
+   3.3
+  ],
+  "STICK_Y": [
+   0,
+   3.3
+  ],
+  "+3V3": "3.3\u00b13%",
+  "STICK2_X": [
+   0,
+   3.3
+  ],
+  "STICK2_Y": [
+   0,
+   3.3
+  ]
+ },
+ "loads": {
+  "+3V3": 0.04,
+  "+5V": 0.12
+ }
+}
