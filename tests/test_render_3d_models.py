@@ -16,8 +16,8 @@ from kicad_mcp.pcb_models_stackup import set_3d_model
 
 
 def test_render_3d_lists_bare_footprints(board, work):
-    """catches: a missing model file or a footprint with no model going unreported, or a model that
-    resolves (via ${KICAD10_3DMODEL_DIR}) reported as missing."""
+    """catches: a missing model file or a footprint with no model going unreported, a model that
+    resolves (via ${KICAD10_3DMODEL_DIR}) reported as missing, or a bare mounting hole reported."""
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 110, 110)   # model ships with KiCad
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R2", "10k", 120, 110)
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R3", "10k", 130, 110)
@@ -26,10 +26,12 @@ def test_render_3d_lists_bare_footprints(board, work):
     b = app.load(board)
     fp = next(f for f in b.GetFootprints() if f.GetReference() == "R1")
     assert len(fp.Models()) == 1
-    place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "M3", 140, 110)  # no model at all
+    place_footprint(board, "TestPoint:TestPoint_Pad_D1.0mm", "TP1", "TP", 140, 110)  # copper, no model at all
+    # a bare NPTH hole has no body to draw: listing it would only bury the parts that do (practice run 12-17)
+    place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "M3", 150, 110)
     out = render_3d(board, output=str(work / "r.png"), width=256, height=256)
     assert [m["ref"] for m in out.get("missing_3d_models", [])] == ["R2"], out
-    assert out.get("no_3d_model") == ["H1"], out
+    assert out.get("no_3d_model") == ["TP1"], out
     assert "2 footprint" in out["warning"], out
 
 

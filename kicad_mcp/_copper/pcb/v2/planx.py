@@ -39,6 +39,9 @@ V2_GLOBAL: dict = {
     "power_width_factor": "v2: 1..10, auto width of power nets = class width x this, capped by the pads (default 2)",
     "fanout": "v2: 'auto' (default) or 'none' = no fine-pitch escape stage",
     "polish": "v2: true (default) = pull tight, remove vias, re-widen after routing",
+    "spread": "v2: true (default) = after pulling tight, slide track runs away from other nets' copper where there "
+              "is room, up to 2 x the clearance, for at most 2 % more length; a number = that target gap in mm "
+              "(a net whose clearance is already that wide is left alone); false = off",
     "plane_rescue": "v2: true (default) = a connection with no way on the signal layers may cross a plane layer "
                     "(inner layer left out of global.layers because a pour covers it); false keeps planes untouched",
     "via_frugal": "v2: true (default) = a board without plane layers is first routed at 3 x via_cost and that result "
@@ -195,6 +198,7 @@ class V2Cfg:
         self.power_width_factor = 2.0
         self.fanout = "auto"                 # 'auto' | 'none'
         self.polish = True
+        self.spread = True                   # polish's spread pass: True | False | target gap in mm
         self.plane_rescue = True             # failed connections may cross a plane layer (engine, after the ladder)
         self.via_frugal = True               # an easy board is routed at 3 x the via cost (engine._frugal)
         self.nets = {}                       # net name -> NetX (only nets with a v2 hint)
@@ -250,7 +254,7 @@ class V2Cfg:
         return {
             "engine": self.engine, "stages": list(self.stages), "tile_mm": self.tile_mm,
             "negotiation_iters": self.negotiation_iters, "power_width_factor": self.power_width_factor,
-            "fanout": self.fanout, "polish": self.polish, "plane_rescue": self.plane_rescue,
+            "fanout": self.fanout, "polish": self.polish, "spread": self.spread, "plane_rescue": self.plane_rescue,
             "via_frugal": self.via_frugal,
             "nets": {n: self.nets[n].as_dict() for n in sorted(self.nets) if self.nets[n].as_dict()},
             "buses": [dict(b) for b in self.buses],
@@ -344,6 +348,11 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         if not isinstance(g["polish"], bool):
             bad(f"plan.global.polish must be true or false, got {g['polish']!r}")
         x.polish = g["polish"]
+    if g.get("spread") is not None:
+        if isinstance(g["spread"], bool):
+            x.spread = g["spread"]
+        else:
+            x.spread = num(g["spread"], "global.spread", 0.05, 5.0)
     if g.get("plane_rescue") is not None:
         if not isinstance(g["plane_rescue"], bool):
             bad(f"plan.global.plane_rescue must be true or false, got {g['plane_rescue']!r}")

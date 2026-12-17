@@ -7661,7 +7661,7 @@
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
-		(dnp no)
+		(dnp yes)
 		(uuid "1487971f-c317-4c05-b073-9555dee31365")
 		(property "Reference" "J2"
 			(at 289.56 205.613 0)

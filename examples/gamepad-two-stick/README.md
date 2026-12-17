@@ -10,7 +10,9 @@ Parts follow a cheapest-that-works rule (LCSC prices, Dec 2026): STM32F072C8T6 (
 from $1.48) in place of the CBT6 ($2.21), since the firmware is about 4 KB; thumbsticks Alps
 RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
 
-- `board/`: KiCad 10 project. DRC 0 errors, 0 unconnected; ERC 0.
+- `board/`: KiCad 10 project. DRC 0 errors, 0 unconnected; ERC 0. Four M3 mounting holes
+  (3.2 mm, non-plated, 3.5 mm keep-out) sit in the rounded corners. The second USB-C
+  footprint, J2, is marked do-not-populate.
 - `firmware/`: bare-metal USB HID gamepad (10 buttons, hat, X/Y, Rx/Ry, rumble output).
   `sh build.sh` with arm-none-eabi-gcc.
 - `board-3d-top.png`, `board-3d-angle.png`: renders.

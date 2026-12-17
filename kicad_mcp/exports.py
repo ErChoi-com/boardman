@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import KICAD_CLI, check_not_open, layer_id, mcp
+from .app import KICAD_CLI, check_not_open, layer_id, load, mcp
 from .app import cli as _app_cli
 
 
@@ -1315,12 +1315,17 @@ def render_3d(board_path: str, output: str | None = None, side: str = "top", wid
 
 def _bare_footprints(src: Path) -> dict:
     """The footprints a 3D picture shows without a body: a model whose file doesn't resolve on this
-    machine (as list_3d_models resolves it), or no model at all."""
+    machine (as list_3d_models resolves it), or no model at all (a bare hole, all pads NPTH, needs none)."""
     from .pcb_models_stackup import list_3d_models
     missing, none = [], []
+    holes = None
     for f in list_3d_models(str(src)):
         if not f["models"]:
-            none.append(f["ref"])
+            if holes is None:
+                holes = {fp.GetReference() for fp in load(str(src)).GetFootprints()
+                         if fp.Pads() and all(p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH for p in fp.Pads())}
+            if f["ref"] not in holes:
+                none.append(f["ref"])
         missing += [{"ref": f["ref"], "path": m["path"], "resolved": m["resolved"]}
                     for m in f["models"] if m["show"] and not m["exists"]]
     if not missing and not none:

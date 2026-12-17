@@ -1,10 +1,12 @@
 """Footprint placement and board-geometry tools (file based, via pcbnew)."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pcbnew
 
+from .pcb_extra import keepout_zone
 from .app import (iu, FOOTPRINT_DIR, angle, find_fp, flip, fp_info, layer_id, load, load_footprint, mcp, mm, movable,
                   offset, pt, resolve_fp_lib, save)
 
@@ -292,8 +294,16 @@ def add_text(board_path: str, text: str, x_mm: float, y_mm: float, layer: str = 
 
 @mcp.tool()
 def add_mounting_holes(board_path: str, positions_mm: list[list[float]],
-                       footprint: str = "MountingHole:MountingHole_3.2mm_M3") -> list[dict]:
-    """Place mounting holes at each [x, y]. References are H1, H2, ... (continuing existing numbering)."""
+                       footprint: str = "MountingHole:MountingHole_3.2mm_M3",
+                       keepout_mm: float | None = None) -> list[dict]:
+    """Place mounting holes at each [x, y]. References are H1, H2, ... (continuing existing numbering); they are
+    board-only parts (no schematic symbol, so the schematic parity check does not list them).
+    keepout_mm: radius of a keep-out round each hole on every copper layer (no tracks, vias or pour), the
+    room a screw head or standoff needs: about 3.5 for M3, 2.5 for M2. It keeps pour out too, so leave it off for
+    a plated hole meant to join a ground pour. None: the footprint's own clearance only."""
+    if keepout_mm is not None and (isinstance(keepout_mm, bool) or not isinstance(keepout_mm, (int, float))
+                                   or not 0 < keepout_mm <= 20):
+        raise ValueError("keepout_mm must be a radius in mm, above 0 and at most 20")
     b = load(board_path)
     used = {f.GetReference() for f in b.GetFootprints()}
     n, out = 1, []
@@ -304,11 +314,18 @@ def add_mounting_holes(board_path: str, positions_mm: list[list[float]],
         fp.SetReference(f"H{n}")
         fp.SetValue(footprint.split(":")[1])
         fp.Reference().SetVisible(False)  # holes sit near edges; a visible ref gets clipped
+        fp.SetBoardOnly(True)             # not a schematic part: no "extra footprint" in the parity check
         b.Add(fp)
         fp.SetPosition(pt(x, y))
         used.add(f"H{n}")
-        out.append(fp_info(fp))
-    save(b, board_path)
+        h = fp_info(fp)
+        if keepout_mm:
+            ring = [[round(x + keepout_mm * math.cos(a * math.pi / 12), 4),
+                     round(y + keepout_mm * math.sin(a * math.pi / 12), 4)] for a in range(24)]
+            keepout_zone(b, ring, ["*.Cu"], name=f"{h['ref']} keep-out")
+            h["keepout_mm"] = keepout_mm
+        out.append(h)
+    save(b, board_path)                   # holes and keep-outs in one write
     return out
 
 

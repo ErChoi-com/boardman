@@ -81,6 +81,7 @@ POUR_RIP_SHARE = 0.2         # ... its own share of the budget (a floor: victims
 POUR_RIP_ALTS = 4            # ... bridges tried per pad (a connection that cannot move is fixed for the next)
 DIAG_MAX = 40                # failed[] records completed by a priced search when no blocker is named
 DIAG_WORK = 80_000           # ... work units for each (not charged to the run's budget)
+TIDY_SHARE = 0.25            # share of a judge re-route's budget the tidy of its new copper may use
 REVIA = True                 # before polish: connections with vias are re-laid via-frugally (polish.revia; COPPER_V2_REVIA=0)
 REVIA_SHARE = 0.10           # ... with at most this share of the budget, when that much is left
 VIA_FRUGAL = 3.0             # an easy board is routed with this multiple of the plan's via cost (humans keep such a
@@ -392,8 +393,9 @@ class _Run:
         rep.name = name
         score1 = state.score()
         if gate == "tidy":
-            # polish: nothing but length may get worse, and length by no more than the clean-up allowance
-            slack = float(getattr(self.x, "polish_slack_mm", 0.0) or 0.0)
+            # polish: nothing but length may get worse, and length by no more than the clean-up allowance plus what
+            # its spread pass spent on room between tracks (capped there at polish.SPREAD_GROW of the routed length)
+            slack = float(getattr(self.x, "polish_slack_mm", 0.0) or 0.0) + float((rep.data or {}).get("spread_mm", 0.0))
             k0, k1 = score0.key(), score1.key()
             worse = k1[:4] > k0[:4] or (k1[:4] == k0[:4] and score1.length_mm > score0.length_mm + slack + 1e-6)
             if worse:
@@ -516,6 +518,7 @@ class _Run:
             # a lane of a coupled pair is never re-routed alone: its partner's lane comes out too and the two
             # are laid together again (or, when that is refused, each on its own — reported as uncoupled)
             ids = [i for i in pmod.with_partners(ctx, ids) if st.status(i) != "routed"]
+        ids0 = list(ids)
         chain = []
         detail, repair, legacy = (_module(n) for n in ("detail", "repair", "legacy"))
         if detail is not None and "detail" in self.selected and self.detail_engine() == "window":
@@ -548,8 +551,34 @@ class _Run:
             left = [i for i in ids if st.status(i) != "routed"]
             if left and legacy is not None and self.detail_engine() == "legacy":
                 self._wide_reroute(legacy, left)
+            self._tidy(sorted(i for i in ids0 if st.status(i) == "routed"), budget)
         finally:
             ctx.progress = saved
+
+    def _tidy(self, ids: list[int], budget: Budget) -> None:
+        """Copper a re-route laid gets what the first route's copper got before the judge saw it: the via-frugal
+        re-lay and the polish passes (widen included, so a power net is not left at neck width), on exactly those
+        connections. Both keep only edits that leave ``state.score()`` no worse."""
+        pmod = _module("polish")
+        if not ids or pmod is None or "polish" not in self.selected or getattr(self.x, "polish", True) is False \
+                or budget.spent_out():
+            return
+        st = self.ctx.state
+        snap = st.snapshot()
+        tb = budget.sub(TIDY_SHARE)         # its own slice: the judge's later re-routes keep the rest
+        try:
+            if REVIA and os.environ.get("COPPER_V2_REVIA") != "0" and getattr(self.x, "revia", True) \
+                    and hasattr(pmod, "revia"):
+                pmod.revia(self.ctx, tb, only=ids)
+            if not tb.spent_out():
+                pmod.run(self.ctx, tb, only=ids)
+        except ToolError:
+            raise
+        except Exception as e:  # noqa: BLE001 — tidying is optional: the re-routed copper stands as laid
+            if _strict():
+                raise
+            st.restore(snap)
+            self.warnings.append(f"v2 tidy after re-route failed ({type(e).__name__}: {e}); the copper stays as laid")
 
     def _wide_reroute(self, legacy, left: list[int]) -> None:
         """Build stage 1 only (the legacy search cannot move copper that is already in the state, and S5 is not

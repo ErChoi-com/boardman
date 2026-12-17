@@ -911,6 +911,10 @@ def analyze(pr, *, ripup: str = "none", nets: list[str] | None = None, heatmap_p
         out["nets"]["more"] = f"{more} more nets not listed — pass nets=['<glob>'] to see them"
     if ripup != "none":
         out["routing"]["as_if_ripped_up"] = ripped
+    else:
+        quality = an.copper_quality(b)
+        if quality:
+            out["routing"]["quality"] = quality
     if b.warnings:
         out["warnings"] = b.warnings
     if heatmap_path:
