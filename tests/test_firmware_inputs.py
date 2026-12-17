@@ -153,21 +153,21 @@ def test_each_input_is_read_on_its_real_pin(work):
     events applied out of order or at the wrong time, internal pulls ignored (PA6 reads 0),
     USB silently passing for simulated."""
     sch, fw = _board(work)
-    events = [{"t": 0.0, "adc": "PA0", "volts": 1.65},
-              {"t": 0.2, "press": "SW1"}, {"t": 0.3, "release": "SW1"},
-              {"t": 0.4, "press": "SW2"}, {"t": 0.5, "release": "SW2"},
-              {"t": 0.6, "press": "U2"}, {"t": 0.7, "release": "U2"},
-              {"t": 0.8, "adc": "PA0", "volts": 0.825},
-              {"t": 0.9, "pin": "PA6", "level": 0}]
-    out = F.run_firmware(sch, _elf(work), fw, seconds=1.0, out_dir=str(work / "renode"), events=events)
+    events = [{"at": 0.0, "adc": "PA0", "volts": 1.65},
+              {"at": 0.2, "press": "SW1"}, {"at": 0.3, "release": "SW1"},
+              {"at": 0.4, "press": "SW2"}, {"at": 0.5, "release": "SW2"},
+              {"at": 0.6, "press": "U2"}, {"at": 0.7, "release": "U2"},
+              {"at": 0.8, "adc": "PA0", "volts": 0.825},
+              {"at": 0.9, "pin": "PA6", "level": 0}]
+    out = F.run_firmware(sch, _elf(work), fw, seconds=1.0, out_dir=str(work / "renode"), inputs=events)
     assert out["errors"] == [], out
     assert out["held"] == {"PA6": True}, out
     assert any(m.startswith("USB (PA11, PA12)") for m in out["not_modelled"]), out
-    got = out["events"]
-    assert [{k: v for k, v in e.items() if k not in ("t", "uart")} for e in got] == \
-           [{k: v for k, v in e.items() if k != "t"} for e in events], got
+    got = out["inputs"]
+    assert [{k: v for k, v in e.items() if k not in ("at", "uart")} for e in got] == \
+           [{k: v for k, v in e.items() if k != "at"} for e in events], got
     for e, want in zip(got, events):
-        assert abs(e["t"] - want["t"]) < 1e-3, got
+        assert abs(e["at"] - want["at"]) < 1e-3, got
     seg = [_levels(e["uart"].get("usart1", "")) for e in got]
     assert all(seg), got                      # every event changed something the firmware prints
     mid = _counts(1.65)
@@ -188,17 +188,17 @@ def test_bad_events_are_refused_before_renode_runs(work):
     sch, fw = _board(work)
     elf = work / "any.elf"
     elf.write_bytes(b"\x7fELF")
-    bad = [({"t": 0.1, "adc": "PB8", "volts": 1.0}, ValueError, "PB8 has no ADC input"),
-           ({"t": 0.1, "adc": "PA99", "volts": 1.0}, ValueError, "not a GPIO pin"),
-           ({"t": 0.1, "pin": "PZ1", "level": 1}, ValueError, "not a GPIO pin"),
-           ({"t": 0.1, "press": "SW9"}, KeyError, "no button 'SW9'"),
-           ({"t": 0.1, "adc": "PA0", "volts": 3.6}, ValueError, "volts must be in [0, 3.3]"),
-           ({"t": 2.0, "press": "SW1"}, ValueError, "t must be"),
-           ({"t": 0.1, "press": "SW1", "release": "SW1"}, ValueError, "exactly one"),
-           ({"t": 0.1, "pin": "PA6", "level": 2}, ValueError, "level must be 0 or 1")]
+    bad = [({"at": 0.1, "adc": "PB8", "volts": 1.0}, ValueError, "PB8 has no ADC input"),
+           ({"at": 0.1, "adc": "PA99", "volts": 1.0}, ValueError, "not a GPIO pin"),
+           ({"at": 0.1, "pin": "PZ1", "level": 1}, ValueError, "not a GPIO pin"),
+           ({"at": 0.1, "press": "SW9"}, KeyError, "no button 'SW9'"),
+           ({"at": 0.1, "adc": "PA0", "volts": 3.6}, ValueError, "volts must be in [0, 3.3]"),
+           ({"at": 2.0, "press": "SW1"}, ValueError, "at must be"),
+           ({"at": 0.1, "press": "SW1", "release": "SW1"}, ValueError, "exactly one"),
+           ({"at": 0.1, "pin": "PA6", "level": 2}, ValueError, "level must be 0 or 1")]
     for ev, kind, words in bad:
         try:
-            F.run_firmware(sch, str(elf), fw, seconds=1.0, out_dir=str(work / "renode"), events=[ev])
+            F.run_firmware(sch, str(elf), fw, seconds=1.0, out_dir=str(work / "renode"), inputs=[ev])
         except kind as e:
             assert words in str(e), (ev, e)
         else:
