@@ -85,3 +85,22 @@ def test_create_3d_model_gives_bare_footprints_a_body(board, work):
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+def test_a_body_made_for_a_project_footprint_reaches_copies_placed_later(project, work):
+    """catches: the body set only on the board's footprints, so the next copy that sync places comes
+    from the library bare. Why: a gamepad's second thumbstick, added later, rendered as bare pads."""
+    from kicad_mcp.board import set_board_outline
+    from kicad_mcp.custom_parts import create_footprint
+    from kicad_mcp.pcb_models_stackup import create_3d_model, list_3d_models
+    board = project["board"]
+    set_board_outline(board, 100, 100, 50, 40)
+    made = create_footprint(project["project"], "Stick", pattern={"kind": "row", "pins": 2, "pitch_mm": 2.54,
+                                                                  "pad_mm": [1.7, 1.7], "drill_mm": 1.0},
+                            body_mm=[6, 6], datasheet="test drawing")
+    place_footprint(board, made["footprint"], "U1", "stick", 110, 110)
+    out = create_3d_model(board, "U1", height_mm=5)
+    assert out.get("library_footprint", "").endswith("Stick.kicad_mod"), out
+    place_footprint(board, made["footprint"], "U2", "stick", 130, 110)
+    later = {f["ref"]: [m["path"] for m in f["models"]] for f in list_3d_models(board)}
+    assert later["U2"] == [out["path"]], later

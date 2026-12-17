@@ -251,7 +251,8 @@ def create_3d_model(board_path: str, ref: str, height_mm: float = 1.5, color="bl
     bottom centre in the footprint's own frame (unrotated, y down, z up from the board; default
     [0, 0, 0]), "color"}. color: black, grey, silver, white, beige, red, green, blue, yellow, orange,
     brown or [r, g, b] 0..1. The file goes to <board folder>/3dmodels/<library>_<footprint>.wrl and the
-    footprints point at it through ${KIPRJMOD}. Example (a thumbstick): parts=[{"shape": "box",
+    footprints point at it through ${KIPRJMOD}; a footprint from one of the project's own libraries gets
+    it in the library too, so copies placed later (sync_pcb_from_schematic) have the body. Example (a thumbstick): parts=[{"shape": "box",
     "size_mm": [16, 17, 9], "color": "grey"}, {"shape": "cylinder", "size_mm": [5, 5, 18], "at_mm":
     [0, 0, 9]}, {"shape": "cylinder", "size_mm": [20, 20, 4], "at_mm": [0, 0, 23]}]."""
     b = load(board_path)
@@ -286,13 +287,22 @@ def create_3d_model(board_path: str, ref: str, height_mm: float = 1.5, color="bl
                   "    coordIndex [ " + " ".join(" ".join(map(str, f)) + " -1" for f in faces) + " ] } }"]
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     fpid, path, done = fp.GetFPIDAsString(), f"${{KIPRJMOD}}/3dmodels/{name}.wrl", []
+    model = [{"path": path, "offset_mm": [0.0, 0.0, 0.0], "rotation_deg": [0.0, 0.0, 0.0],
+              "scale": [1.0, 1.0, 1.0], "show": True, "opacity": 1.0}]
     for f in b.GetFootprints():
         if f.GetFPIDAsString() == fpid:
-            _rebuild(f, [{"path": path, "offset_mm": [0.0, 0.0, 0.0], "rotation_deg": [0.0, 0.0, 0.0],
-                          "scale": [1.0, 1.0, 1.0], "show": True, "opacity": 1.0}])
+            _rebuild(f, model)
             done.append(f.GetReference())
     save(b, board_path)
-    return {"file": str(out), "path": path, "footprints": sorted(done)}
+    res = {"file": str(out), "path": path, "footprints": sorted(done)}
+    try:  # a project library's footprint keeps the body too, so the next one placed has it
+        from .footprint_editor import _open, _save
+        lib_file, lib_fp = _open(fpid, str(board_path))
+    except (ValueError, KeyError, FileNotFoundError):
+        return res  # KiCad's stock libraries are never edited
+    _rebuild(lib_fp, model)
+    _save(lib_file, lib_fp)
+    return {**res, "library_footprint": str(lib_file)}
 
 
 # ----------------------------------------------------------------------------- stackup
