@@ -1,0 +1,7 @@
+MEMORY { CODE (rx) : ORIGIN = CODE_BASE, LENGTH = CODE_SIZE
+         RAM (rw) : ORIGIN = RAM_BASE, LENGTH = RAM_SIZE }
+SECTIONS {
+  .text : { KEEP(*(.vectors)) KEEP(*(.start)) *(.text*) *(.rodata*) *(.srodata*) } > CODE
+  .data : { *(.data*) *(.sdata*) *(.bss*) *(.sbss*) } > RAM
+  __stack_top = ORIGIN(RAM) + LENGTH(RAM);
+}

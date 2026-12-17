@@ -164,6 +164,15 @@ def _t(el, tag, default=None):
     return x.text.strip() if x is not None and x.text else default
 
 
+def _unprefixed(reg: str, periph: str, group=None) -> str:
+    """A register name less the block's own name in front (ADC_CR -> CR, TIM#_CR# -> CR#): vendors' SVDs write it
+    both ways (ST's own C0 SVD has ADC_CR, a manual's register heading CR), and the names should match the same."""
+    head, sep, rest = reg.partition("_")
+    p = re.sub(r"\d+", "#", (periph or "").upper())
+    own = {p, re.sub(r"#$", "", p), re.sub(r"\d+", "#", (group or "").upper())} - {""}
+    return rest if sep and rest and not rest.startswith(".") and head in own else reg
+
+
 def read_svd(path: Path) -> dict:
     """{"name", "vendor": [vendor, vendorID as given], "cpu": {name, fpu, nvicPrioBits},
     "peripherals": {NAME: {base, size, group, regs, irqs: {name: n}}}}."""
@@ -244,6 +253,33 @@ def read_svd(path: Path) -> dict:
                 out.add((n, _int(_t(r, "addressOffset"))))
         return frozenset(out)
 
+    def shape(p):
+        """(offset, first bit, width) of every field, and (offset, 0, size) of a register with none: the
+        layout with the names taken away. A block whose vendor renamed another's registers (WCH's CTLR1 for
+        ST's CR1, GigaDevice's CTL0) keeps this."""
+        out = set()
+        for r in own(p).iter("register"):
+            if _t(r, "addressOffset") is None:
+                continue
+            o, fs = _int(_t(r, "addressOffset")), 0
+            for f in r.iter("field"):
+                lo = w = None
+                if _t(f, "bitOffset") is not None:
+                    lo, w = _int(_t(f, "bitOffset")), _int(_t(f, "bitWidth", "1") or "1")
+                elif _t(f, "lsb") is not None:
+                    lo = _int(_t(f, "lsb"))
+                    w = _int(_t(f, "msb", str(lo)) or str(lo)) - lo + 1
+                elif _t(f, "bitRange"):
+                    m = re.match(r"\[(\d+):(\d+)\]", _t(f, "bitRange"))
+                    if m:
+                        lo, w = int(m.group(2)), int(m.group(1)) - int(m.group(2)) + 1
+                if lo is not None:
+                    out.add((o, lo, w))
+                    fs += 1
+            if not fs:
+                out.add((o, 0, _int(_t(r, "size", "32") or "32")))
+        return frozenset(out)
+
     def arrays(p):
         """Register array name -> element count: TIMER EVENTS_COMPARE[%s] -> 6."""
         return {re.sub(r"\[%s\]|%s", "", _t(r, "name")).upper(): _int(_t(r, "dim"))
@@ -254,11 +290,11 @@ def read_svd(path: Path) -> dict:
         base = _t(p, "baseAddress")
         if base is None:
             continue
-        regs = [re.sub(r"\d+", "#", r.upper()) for r in regs_of(p)]
+        regs = [_unprefixed(re.sub(r"\d+", "#", r.upper()), name, field(p, "groupName")) for r in regs_of(p)]
         out[name] = {"base": _int(base), "size": size_of(p), "group": field(p, "groupName"), "desc": field(p, "description"),
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
-                     "layout": layout(p)}
+                     "layout": layout(p), "shape": shape(p)}
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
 
@@ -299,7 +335,7 @@ def learn(pairs) -> list[dict]:
                     if iname:
                         conns[_irq_role(iname, sn)] = conn
             known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
-                          "layout": sp["layout"],
+                          "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
                           "reftypes": {k: R[v]["type"] for k, v in e["props"].items() if v in R and R[v].get("type")},
@@ -308,6 +344,7 @@ def learn(pairs) -> list[dict]:
                           "shadowed": {a - e["addr"] for o, x in R.items() if o != rn
                                        for a in (x.get("addrs") or [x.get("addr")])
                                        if a is not None and e["addr"] < a < e["addr"] + (sp["size"] or 0)},
+                          "receives": any(tn == rn for x in R.values() for _, tn, _ in x.get("links", [])),
                           "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
                                     for c, tn, idx in e.get("links", [])
                                     if tn in R and R[tn].get("addr") in by_addr],
@@ -343,12 +380,49 @@ def nearest(known, stem, regs, name=None):
     """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring)."""
     best, key = None, (0.0, False)
     for k in known:
+        if k["type"].startswith("Memory."):      # a shipped file's placeholder memory models no registers
+            continue
         s = _jaccard(regs, k["regs"]) + (0.01 if k["stem"] == stem else 0.0)
         kk = (s, k["svd_name"] == name)
         if kk > key:
             best, key = k, kk
     score = key[0]
     return (best, score) if best is not None and score >= MIN_SIMILARITY else (None, score)
+
+
+MIN_SHAPE_SIMILARITY = 0.7   # (offset, bit, width) Jaccard at which a block with other register names is the same IP
+MIN_SHAPE_CONTAINED = 0.95   # or: this much of the block's layout is in the example's (a smaller part: 8 GPIO pins of 16)
+MIN_SHAPE_CONTAINED_JACCARD = 0.45   # ... with this much overlap left, and a name of the same kind
+MIN_SHAPE_FIELDS = 12        # fewer fields than this say too little to tell IPs apart by layout alone
+
+
+def _same_kind(stem, other):
+    """Two SVD block stems name one kind of block: TIMER/TIM, GPIO/GPIO, USART/UART (not PSM/EXTI)."""
+    a, b = _alnum(stem), _alnum(other)
+    return _prefix(a, b) >= MIN_VENDOR_PREFIX or _abbreviates(a, b) or _abbreviates(b, a) or (a and a in b) or (b and b in a)
+
+
+def nearest_by_shape(known, shape, stem=""):
+    """Most similar known block by layout alone, for a block whose register names match none (a vendor's
+    clone of another's IP under its own names: WCH's CTLR1 for ST's CR1). Taken when the layouts are alike
+    (MIN_SHAPE_SIMILARITY), or when the block's layout lies inside the example's and the names are of one
+    kind (a GPIO port with half the pins). Single-bit fields make many blocks look alike (a power-state
+    register and an EXTI), hence the kind check. Returns (None, score) when nothing is taken."""
+    if len(shape) < MIN_SHAPE_FIELDS:
+        return None, 0.0
+    best, key = None, (False, 0.0)
+    for k in known:
+        if k["type"].startswith("Memory."):
+            continue
+        ks = k.get("shape", ())
+        if len(ks) < MIN_SHAPE_FIELDS:
+            continue
+        j, c = _jaccard(shape, ks), len(shape & ks) / len(shape)
+        ok = j >= MIN_SHAPE_SIMILARITY or (c >= MIN_SHAPE_CONTAINED and j >= MIN_SHAPE_CONTAINED_JACCARD
+                                           and _same_kind(stem, k["stem"]))
+        if (ok, j + c) > key:
+            best, key = k, (ok, j + c)
+    return (best, key[1] / 2) if key[0] else (None, key[1] / 2)
 
 
 # ----------------------------------------------------------------------------- generating
@@ -381,6 +455,36 @@ def core_of(name):
     if key in CORES:
         return CORES[key]
     return UNKNOWN_CORE if renode or CORTEX_M_NAME.match(n) or n in NO_CPU_NAME else None
+
+
+RISCV_NAME = re.compile(r"^RV(32|64)([A-Z]+)(?:[-_\s].*)?$")   # an ISA string: RV32IMC, RV32EC, RV32IMAC
+RISCV_EXTRAS = "_zicsr_zifencei"   # Renode's cpuType spells the CSR and fence extensions every MCU core has
+RISCV_PRIV = "PrivilegedArchitecture.Priv1_11"
+
+
+def riscv_type(name):
+    """Renode RiscV32/RiscV64 cpuType for an ISA name ('RV32IMC' -> 'rv32imc_zicsr_zifencei'); None otherwise.
+    A Renode spelling ('rv32imac_zicsr_zifencei') is returned as it is."""
+    n = (name or "").strip().strip('"')
+    if re.match(r"^rv(32|64)[a-z]+(_\w+)?$", n):
+        return n
+    m = RISCV_NAME.match(n.upper())
+    return f"rv{m.group(1)}{m.group(2).lower()}{RISCV_EXTRAS}" if m else None
+
+
+def core_lines(cpu: dict, override: str | None = None) -> tuple[list[str], str | None]:
+    """The core part of a model and the block its peripherals' interrupts go to (None: no controller is
+    modelled, so interrupt lines are left out). override (a datasheet's core) wins over the SVD's <cpu>."""
+    name = override or cpu.get("name")
+    rv = riscv_type(name)
+    if rv:
+        return ([f"cpu: CPU.RiscV{32 if rv.startswith('rv32') else 64} @ sysbus", f'    cpuType: "{rv}"',
+                 f"    privilegedArchitecture: {RISCV_PRIV}", "    timeProvider: empty", ""], None)
+    ctype = core_of(name)
+    ctype = DEFAULT_CORE if ctype in (None, UNKNOWN_CORE) else ctype
+    return (["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
+             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}", "    IRQ -> cpu@0", "",
+             "cpu: CPU.CortexM @ sysbus", f'    cpuType: "{ctype}"', "    nvic: nvic", ""], "nvic")
 
 
 def _alnum(s):
@@ -471,6 +575,16 @@ def _same_family(vendor, device):
                 and vendor[i].isdigit() and device[j].isdigit())
 
 
+# ARM PrimeCell blocks licensed into other vendors' chips keep the register names of ARM's manuals, which name
+# the IP however the chip's vendor names the block: these sets (from those manuals) pick Renode's model of it.
+PRIMECELL = {
+    "UART.PL011": frozenset({"UARTDR", "UARTFR", "UARTIBRD", "UARTFBRD", "UARTLCR_H", "UARTCR", "UARTIMSC"}),
+    "Timers.ARM_SP804_Timer": frozenset({"TIMER1LOAD", "TIMER1VALUE", "TIMER1CONTROL", "TIMER2LOAD"}),
+    "Timers.PL031": frozenset({"RTCDR", "RTCMR", "RTCLR", "RTCCR"}),
+}
+PRIMECELL_WORD = {"UART.PL011": "uart", "Timers.ARM_SP804_Timer": "timer", "Timers.PL031": "rtc"}
+
+
 def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozenset(), known=(), idx="",
                  layout=frozenset()):
     """The chip's own Renode class for a block no example shows, and the word to name it by (or None):
@@ -487,7 +601,7 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
     (RenesasRA on renesas-r7fa2e1a9, for an R7FA6M5BH: part numbers that do not spell the class family).
     Failing all, a class named by the description's initials (licensed IP: Gigabit Ethernet MAC -> CadenceGEM)."""
     kinds = set(vocab.get(stem, {})) | set(vocab.get((group or "").upper(), {}))
-    dev, scored, kin = _alnum(device), [], {}
+    dev, scored, kin = re.sub(r"X{2,}", "", _alnum(device)), [], {}   # CH32V00xxx: placeholders spell no vendor (not XMC4XXX)
     for x in known:          # vendor tokens naming the example's chip: RenesasRA on renesas-r7fa2e1a9 (not Synopsys)
         v, chip = _alnum(_cls(x["type"]).partition("_")[0]), _alnum(x["chip"])
         if _common(v, chip) >= MIN_VENDOR_PREFIX:
@@ -532,6 +646,10 @@ def from_library(device, stem, group, vocab, catalogue, desc=None, regs=frozense
         if best[1] or len(rivals) == 1:          # kind only: ambiguous when the vendor has several such classes
             return best[6], best[8]
         return None, None
+    names = {r.split(".")[0].upper() for r in regs}
+    for c, sig in PRIMECELL.items():             # ARM's licensed IP keeps ARM's register names (RP2040's UART)
+        if c in catalogue and sig <= names:
+            return c, PRIMECELL_WORD[c]
     acr = _acronym(desc)
     hits = [c for c in catalogue if len(acr) >= MIN_VENDOR_PREFIX and "_" not in c.rpartition(".")[2]
             and (re.search(r"([A-Z]{2,})$", c.rpartition(".")[2]) or [None, None])[1] == acr]
@@ -722,7 +840,9 @@ def _build(sn, sp, k, score, known, catalogue, device):
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
     stem, idx = _stem(sn)
     irqs, taken = {}, set()
-    named = _line_groups(sp["irqs"], stem) if k.get("ranges") else {}
+    numeric_ranges = any(re.fullmatch(r"[\d\-, ]+", c[1:-1]) for c in (k.get("ranges") or {}))
+    own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
+    named = _line_groups(own_lines, stem) if numeric_ranges else {}
     for conn, src in _chunks(sorted(named)):
         irqs[conn] = [named[i] for i in src]
         taken |= set(irqs[conn])
@@ -869,13 +989,14 @@ def _drop_dangling(gen, known, reserved, notes, tz=False):
     return changed
 
 
-def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str]]:
+def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dict, list[str]]:
     """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "base": its SVD base address,
     "registers": (first, end) address of its registers}}, and the SVD
     peripherals with no known block (left out: Renode treats their addresses as unimplemented).
     A block no example matches may still get the chip's own class from Renode's library (catalogue).
     reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
-    their names, and a reference or required constructor argument of that name is linked to them."""
+    their names, and a reference or required constructor argument of that name is linked to them.
+    core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"])."""
     S = read_svd(svd_path)
     vocab = vocabulary(known)
     device = S["name"] or Path(svd_path).name
@@ -885,6 +1006,11 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
             continue
         stem, idx = _stem(sn)
         k, score, word = *nearest(known, stem, sp["regs"], sn), None
+        by_shape = False
+        if k is None:
+            k, s = nearest_by_shape(known, sp.get("shape", frozenset()), stem)
+            if k is not None:
+                score, by_shape = s, True
         if k is None:
             c, word = from_library(S["name"] or Path(svd_path).name.split(".")[0], stem, sp["group"], vocab,
                                    catalogue, sp.get("desc"), sp["regs"], known, idx, sp["layout"])
@@ -902,6 +1028,8 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
             name = f"{name}_{_alnum(k['type'].rpartition('.')[2]).lower()}"
         used.add(name)
         gen[name] = _build(sn, sp, k, score, known, catalogue, device)
+        if by_shape:
+            gen[name]["from"] += " by layout"
     spans = [(g["addr"], g["addr"] + (g["size"] or 1)) for g in gen.values()]
     for g in list(gen.values()):                 # a memory a block needs is placed where the example had it,
         for dep, d in g.pop("deps", {}).items():  # unless the platform has its own of that name (flash)
@@ -911,7 +1039,7 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
                 gen[dep] = {"type": d["type"], "addr": a, "size": d["size"], "props": dict(d["props"]), "irqs": {},
                             "from": f"dependency of {g['type']}"}
                 spans.append((a, a + (d["size"] or 1)))
-    tz = core_of(S["cpu"]["name"]) in TRUSTZONE_CORES
+    tz = core_of(core or S["cpu"]["name"]) in TRUSTZONE_CORES
     notes = _resolve_refs(gen, known, catalogue, device, reserved, tz)
     for n, g in gen.items():                     # a required argument naming another block: link it when it exists
         for ctor in (catalogue.get(g["type"], {}).get("ctors", []) if isinstance(catalogue, dict) else []):
@@ -924,11 +1052,16 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
     by_stem = {}
     for n, g in gen.items():
         by_stem.setdefault(g.get("stem"), []).append(n)
-    for g in gen.values():                       # wiring to another block, when this chip has exactly one such block
+    shown = {k["type"] for k in known}           # a class whose examples never take a wire from another block
+    takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no GPIO inputs) gets none here
+    for n, g in gen.items():                     # wiring to another block, when this chip has exactly one such block
         outs = catalogue.get(g["type"], {}).get("outputs") if isinstance(catalogue, dict) else None
         wired = []
         for c, stem, idx in g.pop("links", []):
             tgt = by_stem.get(stem, [])
+            if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes:
+                notes.append(f"{n}: {c or 'IRQ'} -> {tgt[0]} dropped: no example of {gen[tgt[0]]['type']} takes a wire")
+                continue
             if len(tgt) == 1 and (outs is None or c in outs or c.startswith("[") or (c == "" and len(outs) == 1)):
                 wired.append((c, tgt[0], idx))
         g["links"] = wired
@@ -960,7 +1093,7 @@ def generate(svd_path, known, catalogue=(), reserved=()) -> tuple[dict, list[str
             g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "peripherals": gen, "notes": notes}, missing
+    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes}, missing
 
 
 def models(g, addr, known):
@@ -1048,20 +1181,24 @@ def write_repl(model: dict, path: Path) -> str:
 
 
 def repl_text(model: dict, core: bool = True) -> str:
+    """The model as a .repl. model["core"] (a datasheet's core name) overrides the SVD's <cpu>; with a core
+    that has no modelled interrupt controller (RISC-V here), interrupt lines to it are left out and counted
+    in model["irqs_dropped"]."""
     out = []
-    cpu = model["cpu"]
-    ctype = core_of(cpu.get("name"))
-    ctype = DEFAULT_CORE if ctype in (None, UNKNOWN_CORE) else ctype
-    out += [] if not core else ["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
-            f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}", "    IRQ -> cpu@0", "",
-            "cpu: CPU.CortexM @ sysbus", f'    cpuType: "{ctype}"', "    nvic: nvic", ""]
+    lines, target = core_lines(model["cpu"], model.get("core"))
+    out += lines if core else []
+    target = target if core else "nvic"          # a hybrid keeps the shipped core and its nvic
+    model["irqs_dropped"] = 0
     for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
         at = f"<0x{p['addr']:08X}, +0x{p['size']:X}>" if p.get("size") else f"0x{p['addr']:08X}"
         out.append(f"{name}: {p['type']} @ sysbus {at}")
         out += [f"    {k}: {v}" for k, v in p["props"].items()]
         targets = {}
         for conn, nv in p["irqs"].items():
-            targets.setdefault(conn, []).append(("nvic", nv))
+            if target is None:
+                model["irqs_dropped"] += len(nv)
+                continue
+            targets.setdefault(conn, []).append((target, nv))
         for conn, tgt, idx in p.get("links", []):
             if not (conn.startswith("[") and conn in p["irqs"]):    # a range drives one block
                 targets.setdefault(conn, []).append((tgt, idx))
@@ -1140,6 +1277,16 @@ def prune_dangling(text: str, outside: set = frozenset()) -> tuple[str, list[str
                             continue
                         indent = line[: len(line) - len(line.lstrip())]
                         line = f"{indent}{arrow.group(1) + ' ' if arrow.group(1) else ''}-> {' | '.join(good)}"
+                elif plist := re.match(r"^(\s*)(\w+)\s*:\s*\[([A-Za-z_][\w\s,]*)\]\s*$", line.split("//")[0]):
+                    names = [n.strip() for n in plist.group(3).split(",") if n.strip()]
+                    good = [n for n in names if n in known]
+                    if len(good) != len(names):
+                        notes.append(f"{b[0].split(':')[0]}: {plist.group(2)} -> "
+                                     f"{', '.join(n for n in names if n not in good)} missing")
+                        changed = True
+                        if not good:
+                            continue
+                        line = f"{plist.group(1)}{plist.group(2)}: [{', '.join(good)}]"
                 elif prop and prop.group(2) not in known:
                     notes.append(f"{b[0].split(':')[0]}: {prop.group(1)} -> {prop.group(2)} missing")
                     changed = True

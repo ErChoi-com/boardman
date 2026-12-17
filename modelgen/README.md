@@ -29,6 +29,9 @@ and interrupts.
 | `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file |
 | `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
+| `gen/newchip.py` | generate and load chips Renode does not ship (`gen/newchips.json`: SVD, core and memory from the datasheet) |
+| `gen/pdfsvd.py` | a minimal SVD from a reference manual's text (`pdftotext -layout`), for a chip with no SVD |
+| `fw/` | a bring-up firmware (GPIO, timer, ADC, UART) and `run.py`, which boots it on each new chip's model |
 | `svdx/` | extra SVD sources (vendor packs) |
 | `run/` | one-off analysis and debug scripts from the evaluation |
 
@@ -41,6 +44,9 @@ block that covers them and 6 generated blocks yielded to a variant's or board's 
 chip by `loadcheck.py`); and 196 of 373 reference
 tests still pass on the 17 chips that have them (`compare.py`).
 The 196/373 was measured at 93401a6, before ac20feb changed stm32l552's hybrid (sec_adc -> sec_dmamux1); l552's row was not re-run: its ramn suite floods the logs with RNG_SR reads (RNG is left out).
+Nine chips Renode does not ship (STM32C011, STM32G431, PY32F002A, CH32V003, CH32V203, GD32VF103, RP2040, LPC845,
+ESP32-C3) all load; UART output works on 8, timers on 7 and GPIO on 6 (`reports/new_chips.md`), and two of them
+work as well from their reference manual's text alone.
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)
