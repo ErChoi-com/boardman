@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Test bench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#30343c; --text:#e8e8e6; --dim:#9aa0a8; --accent:#4fa3ff; --on:#ffd84f; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .sub { color:var(--dim); }
+  .ctl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-left:auto; }
+  button, select, input { background:#262a31; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; font:inherit; }
+  button:hover { border-color:var(--accent); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#06121f; font-weight:600; }
+  #time { font-variant-numeric:tabular-nums; min-width:110px; text-align:right; color:var(--dim); }
+  main { display:grid; grid-template-columns: minmax(0, 1fr) 380px; gap:16px; padding:16px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 8px; font-weight:600; }
+  #boardwrap { position:relative; width:100%; user-select:none; touch-action:none; }
+  #boardwrap img, #boardwrap svg.overlay { position:absolute; inset:0; width:100%; height:100%; }
+  #boardwrap img { filter: drop-shadow(0 6px 18px rgba(0,0,0,.5)); }
+  .hint { color:var(--dim); font-size:12px; margin-top:8px; }
+  svg.overlay .btn { cursor:pointer; }
+  svg.overlay .btn circle.hit { fill:rgba(79,163,255,0); stroke:rgba(79,163,255,.55); stroke-width:.35; stroke-dasharray:1 .7; transition: fill .05s; }
+  svg.overlay .btn:hover circle.hit { stroke:var(--accent); stroke-dasharray:none; }
+  svg.overlay .btn.pressed circle.hit { fill:rgba(79,163,255,.55); stroke:var(--accent); stroke-dasharray:none; }
+  svg.overlay .btn.latched circle.hit { stroke:#fff; }
+  svg.overlay text { font-family: system-ui, sans-serif; pointer-events:none; }
+  svg.overlay .tag { fill:#fff; font-size:2.2px; font-weight:700; paint-order:stroke; stroke:rgba(0,0,0,.75); stroke-width:.5px; }
+  svg.overlay .small { font-size:1.8px; }
+  svg.overlay .knob { cursor:grab; }
+  svg.overlay .knob:active { cursor:grabbing; }
+  @keyframes buzz { 0%{transform:translate(0,0)} 25%{transform:translate(var(--a),0)} 50%{transform:translate(0,var(--a))} 75%{transform:translate(calc(-1*var(--a)),0)} 100%{transform:translate(0,0)} }
+  svg.overlay .motor.spin { animation: buzz .06s linear infinite; }
+  .row { display:flex; align-items:center; gap:8px; margin:6px 0; }
+  .row label { min-width:110px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row input[type=range] { flex:1; }
+  .row .val { min-width:64px; text-align:right; font-variant-numeric:tabular-nums; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; padding:3px 9px; background:#262a31; }
+  .seg button.sel { background:var(--accent); color:#06121f; }
+  .pad { display:flex; flex-wrap:wrap; gap:6px; }
+  .pad button.pressed { background:var(--accent); color:#06121f; }
+  .outs { display:grid; grid-template-columns: 1fr auto; gap:4px 12px; }
+  .dot { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; background:#333; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+  .bar { height:8px; background:#262a31; border-radius:4px; overflow:hidden; min-width:120px; }
+  .bar > div { height:100%; background:var(--on); width:0; transition: width .1s; }
+  pre.uart { background:#0c0d10; border:1px solid var(--line); border-radius:6px; padding:8px; height:220px; overflow:auto; margin:0 0 6px; font:12px/1.35 ui-monospace, Menlo, Consolas, monospace; white-space:pre-wrap; word-break:break-all; }
+  .uartin { display:flex; gap:6px; }
+  .uartin input { flex:1; }
+  table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:3px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--dim); font-weight:500; }
+  td.hi { color:var(--on); }
+  .note { color:var(--dim); font-size:12px; margin:4px 0; }
+  .err { color:var(--bad); font-size:12px; margin:4px 0; white-space:pre-wrap; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; background:#3a2a10; color:#ffcf7a; border:1px solid #6a4a10; }
+  #fallback .pad button { min-width:64px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Test bench</h1>
+  <span class="sub" id="mcu"></span>
+  <div class="ctl">
+    <button id="run" class="primary">Pause</button>
+    <button id="step" title="Run 0.1 s of board time, then pause">Step 0.1 s</button>
+    <button id="restart" title="Power-cycle the board: the firmware starts again, your inputs stay">Restart board</button>
+    <label class="sub" for="speed">Speed</label>
+    <select id="speed" title="Board time against real time">
+      <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option><option value="0">as fast as it can</option>
+    </select>
+    <span id="time">t = 0.000 s</span>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Board</h2>
+      <div id="boardwrap"></div>
+      <div id="fallback" hidden></div>
+      <div class="hint" id="hint">Hold a button to press it, shift-click to keep it pressed. Drag the stick; it springs back when you let go.</div>
+    </div>
+    <div class="card">
+      <h2>Pins</h2>
+      <table id="pins"><thead><tr><th>Pin</th><th>Net</th><th>Mode</th><th>Pull</th><th>Level</th><th>Drive</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+  <aside>
+    <div class="card" id="outcard">
+      <h2>Outputs</h2>
+      <div class="outs" id="outs"></div>
+    </div>
+    <div class="card" id="incard">
+      <h2>Inputs</h2>
+      <div id="ins"></div>
+    </div>
+    <div class="card" id="uartcard">
+      <h2>Serial</h2>
+      <div id="uarts"></div>
+    </div>
+    <div class="card" id="notecard">
+      <h2>Not simulated</h2>
+      <div id="notes"></div>
+      <div id="errors"></div>
+    </div>
+  </aside>
+</main>
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+let plan = null, state = null, cursors = {}, busy = false;
+const pressed = new Set(), latched = new Set();
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, parent) => {
+  const e = tag.startsWith("svg:") ? document.createElementNS(NS, tag.slice(4)) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "text") e.textContent = v; else if (k === "class") e.setAttribute("class", v); else e.setAttribute(k, v);
+  }
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const COLOURS = { red:"#ff3b30", green:"#34c759", blue:"#2f7bff", yellow:"#ffd60a", orange:"#ff9f0a", white:"#ffffff", amber:"#ffb000", pink:"#ff6fb5", purple:"#b36bff", ir:"#a05050", uv:"#9b5cff" };
+const colour = (c) => COLOURS[(c || "").toLowerCase()] || "#ffd84f";
+
+// actions go one after another, in the order they were made (a quick tap's release never overtakes its press)
+let queue = Promise.resolve();
+function act(body) {
+  queue = queue.then(async () => {
+    try {
+      const r = await fetch("/api/act", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (j.error) showError(j.error); else if (!pollError) lastError = "";
+    } catch (e) { showError(String(e)); }
+  });
+  return queue;
+}
+let lastError = "", lastErrorAt = 0, pollError = false;
+function showError(msg) { lastError = msg; lastErrorAt = Date.now(); $("errors").innerHTML = ""; el("div", { class:"err", text: msg }, $("errors")); }
+
+// ------------------------------------------------------------------ the board
+function partOf(ref) { return plan.picture && plan.picture.parts[ref]; }
+const widgets = { buttons:{}, leds:{}, loads:{}, sticks:[] };
+
+function buildBoard() {
+  const pic = plan.picture;
+  const wrap = $("boardwrap");
+  if (!pic) {
+    wrap.hidden = true; $("fallback").hidden = false;
+    if (plan.picture_error) el("div", { class:"note", text: plan.picture_error }, $("fallback"));
+    return;
+  }
+  wrap.style.aspectRatio = `${pic.width} / ${pic.height}`;
+  el("img", { src:"/board.svg", alt:"board" }, wrap);
+  const svg = el("svg:svg", { class:"overlay", viewBox:`0 0 ${pic.width} ${pic.height}` }, wrap);
+  const size = (p) => Math.max(2.4, Math.min(Math.max(p.w, p.h) * 0.55, 6));
+
+  for (const b of plan.buttons) {
+    const p = partOf(b.ref); if (!p || p.side !== "top") continue;
+    const g = el("svg:g", { class:"btn" }, svg);
+    el("svg:circle", { class:"hit", cx:p.cx, cy:p.cy, r:size(p) }, g);
+    el("svg:text", { class:"tag", x:p.cx, y:p.cy + 0.75, "text-anchor":"middle", text: b.label || b.ref }, g);
+    holdable(g, b.id);
+    widgets.buttons[b.id] = g;
+  }
+  for (const l of plan.leds.concat(plan.rail_leds.map(r => ({ id:r.ref, ref:r.ref, colour:r.colour })))) {
+    const p = partOf(l.ref); if (!p) continue;
+    const g = el("svg:g", {}, svg);
+    const c = colour(l.colour);
+    const glow = el("svg:circle", { cx:p.cx, cy:p.cy, r:4, fill:`url(#glow-${l.id})`, opacity:0 }, g);
+    const defs = el("svg:defs", {}, svg);
+    const grad = el("svg:radialGradient", { id:`glow-${l.id}` }, defs);
+    el("svg:stop", { offset:"0", "stop-color":"#fff", "stop-opacity":"1" }, grad);
+    el("svg:stop", { offset:"0.25", "stop-color":c, "stop-opacity":"0.95" }, grad);
+    el("svg:stop", { offset:"1", "stop-color":c, "stop-opacity":"0" }, grad);
+    widgets.leds[l.id] = glow;
+  }
+  for (const m of plan.loads) {
+    const p = partOf(m.ref); if (!p) continue;
+    const g = el("svg:g", {}, svg);
+    const inner = el("svg:g", { class:"motor", style:"--a:0px" }, g);
+    el("svg:circle", { cx:p.cx, cy:p.cy, r:3.6, fill:"rgba(30,30,30,.85)", stroke:"#bbb", "stroke-width":.35 }, inner);
+    el("svg:text", { class:"tag small", x:p.cx, y:p.cy + 0.6, "text-anchor":"middle", text: m.kind === "motor" ? "M" : m.ref }, inner);
+    const pct = el("svg:text", { class:"tag", x:p.cx, y:p.cy - 4.6, "text-anchor":"middle", text:"" }, g);
+    widgets.loads[m.ref] = { inner, pct };
+  }
+  for (const s of plan.sticks) {
+    const p = partOf(s.part); if (!p) continue;
+    const R = Math.min(p.w, p.h) * 0.32;
+    const g = el("svg:g", {}, svg);
+    el("svg:circle", { cx:p.cx, cy:p.cy, r:R + 1.6, fill:"rgba(10,10,10,.55)", stroke:"#666", "stroke-width":.4 }, g);
+    el("svg:circle", { cx:p.cx, cy:p.cy, r:.5, fill:"#888" }, g);
+    const knob = el("svg:circle", { class:"knob", cx:p.cx, cy:p.cy, r:R * 0.42, fill:"#3a3f48", stroke:"#ddd", "stroke-width":.45 }, g);
+    const lbl = el("svg:text", { class:"tag small", x:p.cx, y:p.cy - R - 2.4, "text-anchor":"middle", text:"" }, g);
+    stickDrag(svg, knob, p, R, s);
+    widgets.sticks.push({ s, lbl });
+    if (s.press) {
+      const bx = Math.min(p.cx + p.w / 2 + 3.5, pic.width - 3), by = p.cy - p.h / 4;
+      const pg = el("svg:g", { class:"btn" }, svg);
+      el("svg:circle", { class:"hit", cx:bx, cy:by, r:2.6 }, pg);
+      el("svg:text", { class:"tag small", x:bx, y:by + .6, "text-anchor":"middle", text:"push" }, pg);
+      holdable(pg, s.press);
+      widgets.buttons[s.press] = pg;
+    }
+  }
+  for (const ref of plan.usb_parts.slice(0, 1)) {
+    const p = partOf(ref); if (!p || !plan.not_simulated.some(n => n.startsWith("USB"))) continue;
+    const left = p.cx - p.w / 2 - 1 > 20;
+    const t = el("svg:text", { class:"tag small", x: left ? p.cx - p.w / 2 - 1 : p.cx + p.w / 2 + 1, y:p.cy, "text-anchor": left ? "end" : "start", text:"USB not simulated" }, svg);
+    t.style.fill = "#ffcf7a";
+  }
+}
+
+function holdable(node, name) {
+  node.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (e.shiftKey) {                       // latch / unlatch
+      if (latched.has(name)) { latched.delete(name); release(name); } else { latched.add(name); press(name); }
+      return;
+    }
+    if (latched.has(name)) { latched.delete(name); release(name); return; }
+    node.setPointerCapture(e.pointerId);
+    press(name);
+    const up = () => { node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); release(name); };
+    node.addEventListener("pointerup", up); node.addEventListener("pointercancel", up);
+  });
+}
+function press(name) { if (pressed.has(name)) return; pressed.add(name); paintPressed(); act({ do:"press", name }); }
+function release(name) { if (!pressed.has(name)) return; pressed.delete(name); paintPressed(); act({ do:"release", name }); }
+function paintPressed() {
+  for (const [name, g] of Object.entries(widgets.buttons)) {
+    g.classList.toggle("pressed", pressed.has(name)); g.classList.toggle("latched", latched.has(name));
+  }
+  for (const b of document.querySelectorAll("[data-press]")) b.classList.toggle("pressed", pressed.has(b.dataset.press));
+}
+
+const sliders = {};
+let pendingSet = null, setTimer = null, dragging = false;
+function queueSet(values) {                  // at most ~20 sets a second while dragging
+  pendingSet = Object.assign(pendingSet || {}, values);
+  for (const [k, v] of Object.entries(values)) if (sliders[k]) { sliders[k].input.value = v; sliders[k].val.textContent = v.toFixed(3) + " V"; }
+  if (setTimer) return;
+  setTimer = setTimeout(() => { const v = pendingSet; pendingSet = null; setTimer = null; act({ do:"set", values:v }); }, 50);
+}
+function stickDrag(svg, knob, p, R, s) {
+  const vref = plan.vref;
+  const toSvg = (e) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+  const place = (dx, dy) => {
+    const d = Math.hypot(dx, dy); if (d > R) { dx *= R / d; dy *= R / d; }
+    knob.setAttribute("cx", p.cx + dx); knob.setAttribute("cy", p.cy + dy);
+    const vals = {};
+    vals[s.x] = +((dx / R + 1) / 2 * vref).toFixed(4);
+    vals[s.y] = +((-dy / R + 1) / 2 * vref).toFixed(4);   // up = higher voltage
+    queueSet(vals);
+  };
+  knob.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); knob.setPointerCapture(e.pointerId); dragging = true;
+    const move = (ev) => { const q = toSvg(ev); place(q.x - p.cx, q.y - p.cy); };
+    const up = () => {
+      knob.removeEventListener("pointermove", move); knob.removeEventListener("pointerup", up); knob.removeEventListener("pointercancel", up);
+      place(0, 0);                            // spring back to the middle
+      dragging = false;
+    };
+    knob.addEventListener("pointermove", move); knob.addEventListener("pointerup", up); knob.addEventListener("pointercancel", up);
+    move(e);
+  });
+}
+
+// ------------------------------------------------------------------ side panel
+function buildPanel() {
+  $("title").textContent = plan.board;
+  $("mcu").textContent = `${plan.mcu_part} · ${plan.mcu} · simulated in Renode`;
+  const ins = $("ins");
+  if (plan.buttons.length) {
+    const pad = el("div", { class:"pad" }, ins);
+    for (const b of plan.buttons) {
+      const bt = el("button", { "data-press": b.id, title: `${b.ref} on ${b.pin} (${b.net})`, text: b.label || b.ref }, pad);
+      holdable(bt, b.id);
+    }
+  }
+  for (const a of plan.analog) {
+    const r = el("div", { class:"row" }, ins);
+    el("label", { text: a.net, title: `${a.pin}, ADC channel ${a.channel}` }, r);
+    const input = el("input", { type:"range", min:0, max:plan.vref, step:plan.vref / 1000, value:plan.vref / 2 }, r);
+    const val = el("span", { class:"val", text:(plan.vref / 2).toFixed(3) + " V" }, r);
+    input.addEventListener("input", () => queueSet({ [a.id]: +input.value }));
+    sliders[a.id] = { input, val };
+  }
+  const digital = plan.digital.filter(d => !(plan.pins[d.pin] || {}).usb && !/^SW(DIO|CLK)$/i.test(d.net));
+  for (const d of digital) {
+    const r = el("div", { class:"row" }, ins);
+    el("label", { text: d.net, title: `${d.pin} (${d.parts.join(", ")})` }, r);
+    const seg = el("span", { class:"seg", "data-pin": d.pin }, r);
+    for (const v of ["auto", "low", "high"]) {
+      const b = el("button", { text:v, "data-pin":d.pin, "data-v":v, class: v === "auto" ? "sel" : "" }, seg);
+      b.addEventListener("click", () => act({ do:"set", name:d.pin, value:v }));
+    }
+  }
+  if (!plan.buttons.length && !plan.analog.length && !digital.length) el("div", { class:"note", text:"This board has no inputs the bench can drive." }, ins);
+
+  const ua = $("uarts");
+  if (!plan.uarts.length) el("div", { class:"note", text:"No serial port on this chip." }, ua);
+  for (const u of plan.uarts) {
+    el("div", { class:"note", text:u }, ua);
+    el("pre", { class:"uart", id:`uart-${u}` }, ua);
+    const f = el("form", { class:"uartin" }, ua);
+    const inp = el("input", { placeholder:`type to send to ${u}, Enter sends a newline` }, f);
+    el("button", { text:"Send", type:"submit" }, f);
+    f.addEventListener("submit", (e) => { e.preventDefault(); act({ do:"uart", uart:u, text: inp.value + "\n" }); inp.value = ""; });
+    cursors[u] = 0;
+  }
+  const notes = $("notes");
+  if (!plan.not_simulated.length) el("div", { class:"note", text:"Everything the bench found on this board is simulated." }, notes);
+  for (const n of plan.not_simulated) el("div", { class:"note", text:n }, notes);
+  el("div", { class:"note", text:"Supply voltage isn't simulated: the board always runs as if its supply were in range." }, notes);
+}
+
+function render() {
+  if (!state) return;
+  $("time").textContent = `t = ${(state.t || 0).toFixed(3)} s`;
+  $("run").textContent = state.running ? "Pause" : "Run";
+  $("run").classList.toggle("primary", !state.running);
+  const outs = $("outs"); outs.innerHTML = "";
+  for (const [id, l] of Object.entries(state.leds || {})) {
+    const c = colour(l.colour);
+    const name = el("div", {}, outs);
+    const dot = el("span", { class:"dot" }, name);
+    if (l.on) { dot.style.background = c; dot.style.boxShadow = `0 0 8px ${c}`; }
+    name.appendChild(document.createTextNode(`${id} ${l.colour || ""} LED` + (l.rail ? " (power)" : ` on ${l.pin}`)));
+    el("div", { text: l.on ? "on" : "off" }, outs);
+    if (widgets.leds[id]) widgets.leds[id].setAttribute("opacity", l.on ? 1 : 0);
+  }
+  for (const [ref, m] of Object.entries(state.loads || {})) {
+    el("div", { text:`${ref} ${m.kind} via ${m.via} on ${m.pin}` }, outs);
+    const bar = el("div", { class:"bar", title: (m.drive * 100).toFixed(0) + "%" }, outs);
+    el("div", {}, bar).style.width = (m.drive * 100) + "%";
+    const w = widgets.loads[ref];
+    if (w) {
+      w.inner.classList.toggle("spin", m.drive > 0.005);
+      w.inner.style.setProperty("--a", (0.25 + m.drive * 0.9).toFixed(2) + "px");
+      w.pct.textContent = m.drive > 0.005 ? Math.round(m.drive * 100) + "%" : "";
+    }
+  }
+  for (const [pin, q] of Object.entries(state.pins || {})) {
+    if (q.duty == null) continue;
+    el("div", { text:`PWM ${pin} (${q.net}) ${q.timer}` }, outs);
+    el("div", { text:(q.duty * 100).toFixed(1) + "%" }, outs);
+  }
+  for (const w of widgets.sticks) {
+    const a = state.analog || {};
+    w.lbl.textContent = `x ${(a[w.s.x] ?? 0).toFixed(2)} V  y ${(a[w.s.y] ?? 0).toFixed(2)} V`;
+  }
+  const tb = $("pins").tBodies[0]; tb.innerHTML = "";
+  for (const [pin, q] of Object.entries(state.pins || {}).sort(pinOrder)) {
+    const tr = el("tr", {}, tb);
+    el("td", { text:pin }, tr); el("td", { text:q.net }, tr);
+    el("td", { text:(q.mode || "?") + (q.af != null ? ` AF${q.af}` : "") }, tr);
+    el("td", { text:q.pull || "" }, tr);
+    el("td", { text: q.level == null ? "" : String(q.level), class: q.level ? "hi" : "" }, tr);
+    el("td", { text: q.duty != null ? `${(q.duty * 100).toFixed(1)}% ${q.timer}` : q.volts != null ? `${q.volts.toFixed(3)} V in` : q.held ? `held ${q.held}` : "" }, tr);
+  }
+  for (const [u, text] of Object.entries(state.uart || {})) {
+    const pre = $(`uart-${u}`); if (!pre) continue;
+    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+    pre.textContent = (pre.textContent + text).slice(-20000);
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+  }
+  const errs = $("errors"); errs.innerHTML = "";
+  for (const e of state.errors || []) el("div", { class:"err", text:e }, errs);
+  if (lastError && Date.now() - lastErrorAt > 8000 && !pollError) lastError = "";
+  if (lastError) el("div", { class:"err", text:lastError }, errs);
+  // the side panel follows the board: a pin held or a voltage set by a tool call shows here too
+  for (const seg of document.querySelectorAll(".seg[data-pin]")) {
+    const q = (state.pins || {})[seg.dataset.pin] || {};
+    const want = q.held || "auto";
+    for (const b of seg.children) b.classList.toggle("sel", b.dataset.v === want);
+    const output = q.mode && q.mode !== "in" && !q.held;
+    seg.parentElement.style.opacity = output ? 0.5 : 1;
+    seg.title = output ? `the firmware has this pin as ${q.mode === "af" ? "a peripheral pin" : "an " + q.mode}, so holding it does nothing until it reads it` : "";
+  }
+  for (const a of plan.analog) {
+    const sl = sliders[a.id], v = (state.analog || {})[a.net];
+    if (!sl || v == null || document.activeElement === sl.input || (pendingSet && a.id in pendingSet) || dragging) continue;
+    sl.input.value = v; sl.val.textContent = v.toFixed(3) + " V";
+  }
+}
+function pinOrder(a, b) {
+  const k = (s) => s.replace(/(\d+)/, (m) => m.padStart(3, "0"));
+  return k(a[0]) < k(b[0]) ? -1 : 1;
+}
+
+async function poll() {
+  if (!busy) {
+    busy = true;
+    try {
+      const since = Object.entries(cursors).map(([u, n]) => `${u}:${n}`).join(",");
+      const r = await fetch(`/api/state?since=${encodeURIComponent(since)}`);
+      const s = await r.json();
+      if (s.error) { pollError = true; showError(s.error); }
+      else {
+        if (pollError) { pollError = false; lastError = ""; }
+        state = s; for (const [u, n] of Object.entries(s.uart_total || {})) cursors[u] = n; render();
+      }
+    } catch (e) { pollError = true; showError("lost the bench: " + e); }
+    busy = false;
+  }
+  setTimeout(poll, 100);
+}
+
+$("run").addEventListener("click", () => act({ do: state && state.running ? "pause" : "run" }));
+$("step").addEventListener("click", () => act({ do:"step", seconds:0.1 }));
+$("restart").addEventListener("click", () => act({ do:"restart" }));
+$("speed").addEventListener("change", (e) => act({ do:"speed", value: +e.target.value }));
+window.addEventListener("blur", () => { for (const n of [...pressed]) if (!latched.has(n)) release(n); });
+
+(async () => {
+  plan = await (await fetch("/api/plan")).json();
+  buildBoard(); buildPanel();
+  poll();
+})();
+</script>
+</body>
+</html>

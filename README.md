@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 108 tools (325 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute (built-in router, no install needed; Freerouting optional), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 111 tools (328 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -59,6 +59,11 @@ kicad_mcp/
                        export_renode: board.repl / board.resc (LEDs and buttons with polarity, bus parts Renode
                        models at their strap address (renode_parts.py), UART terminals); run_firmware: run an ELF
                        on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
+  bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
+                       Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
+                       type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
+                       output; Renode's missing pull-ups put in by a read hook. bench_web.py serves its page
+                       (127.0.0.1 only): the board drawn from the PCB with the controls on the parts
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
                        sideways power symbols, off-grid pins; overlapping text as a warning
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
@@ -163,6 +168,9 @@ tests/
                        naming its pin, the clean design passes silently, Renode board wired as drawn
   test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
                        tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found
+  test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
+                       false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
+                       page draws the board and only takes same-origin JSON
   test_autoroute.py    SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
@@ -198,8 +206,15 @@ claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\serve
 The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
 
 Optional:
-- **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
+- **Renode** (for `run_firmware` and the test bench): download the portable build from https://github.com/renode/renode/releases
   (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
+
+Test bench by hand: `.venv\Scripts\python.exe -m kicad_mcp.bench <board folder> <firmware.elf>` opens the
+board's page in the browser (pins.json beside the ELF is found by itself), e.g.
+`python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
+Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
+and voltages in the side panel, type into the serial console. Not simulated: USB (Renode has only a stub,
+so watch the firmware's UART debug output instead) and the supply voltage.
 - **Freerouting** (for `autoroute`): see Known limits; without it the built-in router is used.
 
 Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
