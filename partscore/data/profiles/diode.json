@@ -1,0 +1,12 @@
+{
+ "_about": "Rectifier / Schottky diode.",
+ "specs": {
+  "if_avg": {"factor": "E", "direction": "higher", "target_margin": 0.5, "weight": 0.4},
+  "vf": {"factor": "E", "direction": "lower", "target_margin": 0.3, "weight": 0.4, "hard": false},
+  "area_mm2": {"factor": "E", "direction": "lower", "target_margin": 0.5, "weight": 0.2, "hard": false},
+  "vrrm": {"factor": "R", "direction": "higher", "target_margin": 0.5, "weight": 0.4},
+  "ifsm": {"factor": "R", "direction": "higher", "target_margin": 1.0, "weight": 0.2, "hard": false},
+  "tj_max_c": {"factor": "R", "direction": "higher", "target_margin": 0.2, "weight": 0.1, "hard": false},
+  "supply": {"factor": "R", "kind": "second_source", "target": 2, "weight": 0.3}
+ }
+}

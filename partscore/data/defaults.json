@@ -1,0 +1,39 @@
+{
+ "_about": "Scorer settings. Every number the scorer uses is here, in profiles/, in suppliers/ or in a run's own config; none is written in code. Override any key per run.",
+ "order": {
+  "boards": 5,
+  "currency": "USD"
+ },
+ "scoring": {
+  "u_floor": 0.1,
+  "missing_soft_u": 0.25,
+  "close_call_ratio": 0.1,
+  "sensitivity_delta": 0.2,
+  "group_top_k": 3,
+  "group_max_combos": 200,
+  "max_bom_passes": 6,
+  "factor_floor": 0.1
+ },
+ "lifecycle": {
+  "allowed": [
+   "active"
+  ],
+  "unknown": "flag"
+ },
+ "stock": {
+  "min_cover": 1.0,
+  "comfortable_cover": 20.0,
+  "penalty_weight": 0.5,
+  "unknown": "flag"
+ },
+ "snapshot": {
+  "max_age_days": 30
+ },
+ "fx": {},
+ "checks": {
+  "buck_output_stage": {
+   "fn": "partscore.checks:buck_output_stage",
+   "params": {}
+  }
+ }
+}

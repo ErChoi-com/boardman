@@ -1,0 +1,64 @@
+{
+ "board": "run01 gamepad",
+ "parts_path": "parts.json",
+ "lines": [
+  {
+   "ref": "U4",
+   "type": "thumbstick",
+   "qty": 1,
+   "hand_pick": "C146170",
+   "need": {
+    "pot_resistance": {
+     "min": 8000,
+     "max": 12000
+    },
+    "area_mm2": 400,
+    "life_cycles": 1000000
+   },
+   "candidates": [
+    {
+     "part": "C918854",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C146170",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C2685355",
+     "supplier": "jlcpcb"
+    }
+   ]
+  },
+  {
+   "ref": "U3",
+   "type": "ldo",
+   "qty": 1,
+   "hand_pick": "C5446",
+   "need": {
+    "vout": {
+     "min": 3.2,
+     "max": 3.4
+    },
+    "iout_max": 0.15,
+    "dropout": 1.0,
+    "iq": 0.001,
+    "vin_max": 5.5
+   },
+   "candidates": [
+    {
+     "part": "C5446",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C82942",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C6186",
+     "supplier": "jlcpcb"
+    }
+   ]
+  }
+ ]
+}

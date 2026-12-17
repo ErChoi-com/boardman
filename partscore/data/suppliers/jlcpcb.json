@@ -1,0 +1,13 @@
+{
+ "_about": "JLCPCB assembly with LCSC parts. Fees from jlcpcb.com/help/article/pcb-assembly-price (Economic PCBA), read 2026-12-17: setup $8.18 + stencil $1.53 per order, feeder loading $3.07 for extended parts (the page says 'per system'; it is applied here once per extended listing per order, as JLCPCB bills it), SMT $0.0016 per joint, manual (through-hole) $0.0164 per joint. Prices and stock come from a dated snapshot named in params.path by each run.",
+ "adapter": "partscore.suppliers:SnapshotSupplier",
+ "params": {},
+ "fees": {
+  "as_of": "2026-12-17",
+  "currency": "USD",
+  "per_order": 9.71,
+  "per_listing_by_tier": {"basic": 0.0, "preferred": 0.0, "extended": 3.07},
+  "per_joint_by_mount": {"smt": 0.0016, "tht": 0.0164},
+  "default_mount": "smt"
+ }
+}

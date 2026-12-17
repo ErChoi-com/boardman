@@ -1,0 +1,152 @@
+{
+ "supplier": "jlcpcb",
+ "as_of": "2026-12-17",
+ "currency": "USD",
+ "source": "LABELLED SNAPSHOT. Tiers from JLCPCB part pages read 2026-12-17. Prices: C45783 from its JLCPCB page (stored copy, retrieval date not given); every other price is an estimate. Stock: only C45783 known. Lifecycle: not shown on any page read.",
+ "offers": {
+  "C169384": {
+   "price_breaks": [
+    [
+     1,
+     0.35
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C169383": {
+   "price_breaks": [
+    [
+     1,
+     0.35
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C169385": {
+   "price_breaks": [
+    [
+     1,
+     0.35
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C96904": {
+   "price_breaks": [
+    [
+     1,
+     0.12
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C279918": {
+   "price_breaks": [
+    [
+     1,
+     0.3
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C149574": {
+   "price_breaks": [
+    [
+     1,
+     0.45
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C12891": {
+   "price_breaks": [
+    [
+     1,
+     0.04
+    ]
+   ],
+   "stock": null,
+   "tier": "basic",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C45783": {
+   "price_breaks": [
+    [
+     1,
+     0.0232
+    ],
+    [
+     200,
+     0.0179
+    ],
+    [
+     600,
+     0.0156
+    ],
+    [
+     2000,
+     0.0137
+    ]
+   ],
+   "stock": 3525393,
+   "tier": "basic",
+   "price_source": "jlcpcb.com/partdetail/C45783, stored copy"
+  },
+  "C105213": {
+   "price_breaks": [
+    [
+     1,
+     0.05
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C8678": {
+   "price_breaks": [
+    [
+     1,
+     0.03
+    ]
+   ],
+   "stock": null,
+   "tier": "basic",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C478723": {
+   "price_breaks": [
+    [
+     1,
+     0.025
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C154551": {
+   "price_breaks": [
+    [
+     1,
+     0.12
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  }
+ }
+}
