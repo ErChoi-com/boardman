@@ -245,3 +245,22 @@ NC: J1.D+ J1.D- J1.SBU1 J1.SBU2
     assert {"J1.A1", "J1.A12", "J1.B1", "J1.B12"} <= nets["GND"], nets["GND"]
     _, errs = ND.check(ND.parse(t.replace("NC: J1.D+", "FOO: J1.A9 J1.D+")))
     assert "J1.A9 on VBUS and FOO" in errs, errs     # a stacked pin can't go to another net
+
+
+def test_rail_names_with_no_power_symbol_become_net_labels(work):
+    """Catches: a net named like a rail (VIN, VBAT, VSYS, +5V_USB) that KiCad's power library has no
+    symbol for. It was sent to the power-symbol path and the build died with "'VIN' is not a power
+    symbol" after check_only had passed; it must build as an ordinary labelled net, pins intact."""
+    text = ("J1 Connector:Conn_01x02_Pin Conn_01x02 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\n"
+            "U1 Regulator_Linear:AMS1117-3.3 AMS1117-3.3 SOT223\n"
+            "C1-C3 C 10u 0805\nR1-R2 R 1k 0603\n"
+            "VIN: J1.1 U1.VI C1.1\nVIN~+5V_USB: R1\n+5V_USB~VBAT: R2\nVBAT~GND: C2\n"
+            "+3V3: U1.VO C3.1\nGND: J1.2 U1.GND C1.2 C3.2\n")
+    assert ND.design_from_netlist(str(Path(work) / "chk"), "t", text, check_only=True)["ok"] == 1
+    out = ND.design_from_netlist(str(Path(work) / "rails"), "t", text, pcb=False)
+    assert out["ok"] == 1 and out["erc"]["e"] == 0, out
+    nl = get_netlist(out["sch"])
+    by = {n["name"].lstrip("/"): set(n["pins"]) for n in nl["nets"]}
+    assert by.get("VIN") == {"J1.1", "U1.3", "C1.1", "R1.1"}, by
+    assert by.get("VBAT") == {"R2.2", "C2.1"} and by.get("+5V_USB") == {"R1.2", "R2.1"}, by
+    assert {"J1.2", "U1.1", "C1.2"} <= by.get("GND", set()), by

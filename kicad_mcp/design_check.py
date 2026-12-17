@@ -47,7 +47,7 @@ _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "t
          "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals")  # the last five: stress.py
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
-_FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")
+_FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND", "VSENSE")  # VSENSE: TI TPS5430 / TPS5450
 # Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
 # (an ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one)
 _IADJ = [(re.compile(p, re.I), i) for p, i in ((r"LM317", 50e-6), (r"LM1117|AMS1117|LD1117|TLV1117", 60e-6))]
@@ -299,6 +299,12 @@ class _Board:
                 out.append((r, ns[1] if ns[0] == net else ns[0]))
         return sorted(set(out))
 
+    def dc_dead_end(self, net, via) -> bool:
+        """True when net's only connections besides part `via` are capacitor pins: no DC path on."""
+        others = [r for r, _ in self.nets.get(net, []) if r != via]
+        return bool(others) and not self.ground(net) and self.rail(net) is None and \
+            all(r[:1] == "C" and not r.startswith("#") for r in others)
+
     def value(self, ref) -> float:
         v = str(self.parts[ref]["value"]).split()
         try:
@@ -376,7 +382,8 @@ def _regulators(b: _Board, findings, needs):
         fb = fn[pin].lstrip("/") if pin else None
         if not fb or b.rail(fb) is not None:  # tied to a rail or ground: not a feedback divider
             continue
-        rs = b.on(fb, "R")
+        # a resistor whose far end meets only capacitors (an RC compensation leg) carries no DC current
+        rs = [(r, n) for r, n in b.on(fb, "R") if not b.dc_dead_end(n, r)]
         top = [(r, n) for r, n in rs if not b.ground(n)]
         bot = [(r, n) for r, n in rs if b.ground(n)]
         if not rs:

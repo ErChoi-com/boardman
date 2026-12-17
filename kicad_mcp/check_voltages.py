@@ -340,6 +340,14 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         sup = [volts[n] for _, n, t in pins if t == "power_in" and n in volts]
         if len(sup) < 2 or ref.startswith("#"):
             continue
+        # a supply pin on a net of unknown voltage (VIN with only caps on it): the known ones may be
+        # only its grounds, so the chip's real supply is not known and its pins can't be judged
+        blind = sorted({n for _, n, t in pins if t == "power_in" and n not in volts})
+        if blind:
+            warnings.append({"check": "supply_unknown", "part": ref, "nets": blind,
+                             "why": f"can not check {ref}'s pins: no voltage known for its supply "
+                                    f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
+            continue
         top, bot = max(sup), min(sup)
         for pin, net, t in pins:
             if t == "power_in" and net in volts and abs(volts[net]) < 1e-6 and top > 0 and \

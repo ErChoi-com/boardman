@@ -52,6 +52,59 @@ GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
 POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
 
 
+def _power_symbol(net: str, project_dir: Path) -> bool:
+    """True when the net is drawn as a power symbol: its name looks like a rail AND KiCad's power
+    library (or the project's) has a power symbol of that name. A rail-like name with no symbol
+    (VIN, VBAT, VSYS, +5V_USB) is drawn as an ordinary net label instead."""
+    if not (GROUND.match(net) or POWER.match(net)):
+        return False
+    from . import schematic as SC
+    from . import sexpr as S
+    try:
+        blk = S.parse(SC._resolve_symbol(f"power:{net}", project_dir))
+    except Exception:
+        return False
+    return S.first(blk, "power") is not None
+
+
+def _name_nets(path: str, nets: dict) -> int:
+    """Write each netlist net's own name onto the sheet. Auto layout draws the wires but names only
+    nets it had to label, so VSENSE or LED_A would come out as Net-(R1-Pad2), and intent, checks and
+    the board that name them would not find them. A local label goes on a plain mid-run cell of one
+    of the net's wires (no junction or crossing there), the one whose text runs over the least."""
+    from . import schematic as SC
+    from . import sch_router as R
+    sch = SC.Sch(path)
+    m = R._Model(sch, by_name=False)
+    named = {t for _, t, _ in m._labels}
+    added = 0
+    for name, pins in nets.items():
+        here = [q for q in pins if q in m.pins]
+        if name in named or not here:
+            continue
+        comp = m.comp(m.pins[here[0]]["node"])
+        best = None
+        for cell, items in m.occ.items():
+            if len(items) != 1 or items[0][0] != "wint" or m.comp(items[0][1]) != comp:
+                continue
+            orient = items[0][2]
+            dx, dy = (1, 0) if orient == "H" else (0, -1)
+            span = [(cell[0] + dx * k, cell[1] + dy * k) for k in range(1, len(name) + 3)]
+            clash = sum(1 for c in span if c in m.geo or any(m.comp(n) != comp for _, n, _ in m.occ.get(c, [])))
+            key = (clash, orient != "H", cell[1], cell[0])
+            if best is None or key < best[0]:
+                best = (key, cell, orient)
+        if best is None:  # pins joined end to end with no wire: a stub off the first pin
+            SC.label_pin(path, here[0], name)
+        else:
+            _, cell, orient = best
+            sch = SC.Sch(path)
+            sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), 0 if orient == "H" else 90))
+            sch.save()
+        added += 1
+    return added
+
+
 def _expand_refs(tok: str) -> list[str]:
     m = re.fullmatch(r"([A-Za-z_#]+)(\d+)-(?:\1)?(\d+)", tok)
     if m and int(m.group(3)) >= int(m.group(2)):
@@ -359,7 +412,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     sheet_of = {ref: v[3] for ref, v in res["parts"].items()}
     per = {s: {"nets": defaultdict(list), "power": defaultdict(list), "nc": []} for s in sheets}
     for n, ps in res["nets"].items():
-        pw = bool(GROUND.match(n) or POWER.match(n))
+        pw = _power_symbol(n, out)
         for q in ps:
             (per[sheet_of[q.split(".")[0]]]["power" if pw else "nets"])[n].append(q)
     for q in res["nc"]:
@@ -378,6 +431,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
             if len(ps) > 1:
                 nets[n] = ps
         r = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(v["power"]), v["nc"])
+        _name_nets(str(files[s]), dict(v["nets"]))
         lay[s] = r.get("paper")
     flags = []
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)

@@ -49,9 +49,13 @@ def _worker(job_path: str) -> int:
     if hasattr(os, "add_dll_directory"):
         os.add_dll_directory(dll_dir)
     os.environ["PATH"] = dll_dir + os.pathsep + os.environ.get("PATH", "")
-    name = "ngspice.dll" if os.name == "nt" else "libngspice.so"
+    lib = Path(dll_dir) / ("ngspice.dll" if os.name == "nt" else "libngspice.so")
+    # Linux packages put KiCad's ngspice in the system library path (libngspice0), not beside kicad-cli
+    if not lib.exists() and os.name != "nt":
+        import ctypes.util
+        lib = ctypes.util.find_library("ngspice") or "libngspice.so.0"
     try:
-        ng = C.CDLL(str(Path(dll_dir) / name))
+        ng = C.CDLL(str(lib))
     except OSError as e:
         emit({"error": f"cannot load ngspice: {e}"})
         return 2

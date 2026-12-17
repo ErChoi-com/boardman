@@ -156,3 +156,19 @@ def test_parts_without_a_model_are_skipped_not_fatal(work):
         return True
 
     P.postcondition(run, gen, holds, seeds=range(4))
+
+
+def test_ngspice_found_when_not_beside_kicad_cli(work, monkeypatch):
+    """Catches: on Linux, KiCad's ngspice is the system's libngspice0 (/usr/lib/...), not a file beside
+    kicad-cli in KICAD_BIN; looking only there failed every simulation with 'cannot load ngspice'."""
+    import os
+
+    import pytest
+    if os.name == "nt":
+        pytest.skip("Windows ships ngspice.dll beside kicad-cli")
+    empty = work / "no_ngspice_here"
+    empty.mkdir()
+    monkeypatch.setattr(M, "KICAD_BIN", empty)
+    sch = _divider(work, 99, "10", "1k", "1k")
+    res = M.simulate(sch, "op", probes=["OUT"])
+    assert abs(res["nodes"]["OUT"] - 5.0) < 0.05, res
