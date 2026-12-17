@@ -76,3 +76,26 @@ def test_lint_finds_planted_orphans_and_nothing_else(project):
         assert not extra, f"{case['kind']}: lint reports {sorted(extra)} that wasn't planted"
 
     P.postcondition(plant, _gen_plant, holds, seeds=range(25))
+
+
+def test_units_of_one_part_are_not_duplicate_references(work):
+    """Catches: every placed unit of a multi-unit part (an LM393's two comparators and its power
+    unit, all 'U1') reported as a duplicate reference, so check_board failed a clean schematic on
+    the discrete buck converter. A real duplicate (two resistors both 'R1', or a resistor given the
+    comparator's reference) is still an error."""
+    from kicad_mcp import sch_units_buses as M
+    from kicad_mcp import schematic as SC
+    from kicad_mcp.project import create_project
+    from kicad_mcp.schematic_extra import lint_schematic
+
+    def dups(sch):
+        return sorted(i["ref"] for i in lint_schematic(sch)["issues"] if i["kind"] == "duplicate_reference")
+    sch = create_project(str(work / "units"), "u")["schematic"]
+    M.add_symbol_units(sch, "Comparator:LM393", 50.8, 50.8, ref="U1", units=[1, 2, 3])
+    a = SC.add_symbol(sch, "Device:R", 50.8, 101.6)["ref"]
+    b = SC.add_symbol(sch, "Device:R", 76.2, 101.6)["ref"]
+    assert dups(sch) == [], lint_schematic(sch)["issues"]
+    SC.set_symbol_field(sch, b, "Reference", a)
+    assert dups(sch) == [a], "two resistors sharing a reference must be reported"
+    SC.set_symbol_field(sch, a, "Reference", "U1")
+    assert "U1" in dups(sch), "a resistor given the comparator's reference must be reported"

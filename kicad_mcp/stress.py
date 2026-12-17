@@ -3,7 +3,8 @@
 check_design asks whether a value is what was meant; this asks whether the parts survive it
 (PSpice's "Smoke" analysis, kept to closed-form maths plus ngspice DC). It walks the power tree
 from the netlist: regulators by their pin names (VIN/VI/IN in, VOUT/VO/OUT out; a switcher's OUT is
-the switch node, its inductor's far side is the rail), series links that carry a rail through
+the switch node, its inductor's far side is the rail; a buck built of parts is found by its FET: a
+channel from a rail to a node with one inductor on and a catch diode up from ground), series links that carry a rail through
 (fuses, ferrite beads, 0 Ω resistors, series inductors, series FETs and diodes), and the loads the
 intent gives per net. Every current then follows: a rail's current is its loads plus the input
 current of every regulator it feeds (a linear one: Iout + Iq; a buck: Vout·Iout / (eff·Vin_min)).
@@ -11,7 +12,8 @@ current of every regulator it feeds (a linear one: Iout + Iq; a buck: Vout·Iout
 intent additions (load_intent checks them):
   "loads":   {"+3V3": 0.25, "+3.3VA": 0.02}      amps drawn by parts with no model, per net (0 is allowed)
   "sources": ["Net-(J1-Pin_1)"]                   where power enters, when no regulator feeds the rail
-  "parts":   {"L1": {"isat": 3.2, "irms": 2.8}, "FB1": {"i_max": 0.5}, "Q9": {"waive": "why"}}
+  "parts":   {"L1": {"isat": 3.2, "irms": 2.8}, "FB1": {"i_max": 0.5}, "Q9": {"waive": "why"},
+              "Q4": {"fsw": 130e3, "eff": 0.85, "vgs_drive": 8.5}}   # a discrete buck's switch FET
   "derating": {"semi_voltage": 0.7}               overrides of DERATING, by key
   "ambient_c_max": 50                             °C, for junction temperatures (default AMBIENT_C_MAX)
 
@@ -32,11 +34,16 @@ Checks, each against its rating times a derating fraction (DERATING):
   link_current       a fuse's ihold, a bead / jumper / inductor's i_max or irms, a FET's or diode's
   fet_vgs, fet_vds   rail max (or the gate zener's Vz max) ≤ vgs_max; rail max ≤ vds_max
   link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c
+  discrete buck FET  switch_current  inductor peak ≤ i_max;  fet_vds  Vin_max + Vf ≤ vds_max;
+                     fet_vgs  parts.<ref>.vgs_drive (or a gate zener, else the rail) ≤ vgs_max;
+                     switch_heat  Ta + Iout²·D_max·Rds_on·θja (conduction only)
   tvs_standoff       rail max ≤ vrwm (a TVS that conducts at its working voltage burns)
   cap_voltage, cap_polarity, resistor_power: ngspice DC with the intent rails at their corners
                      (every min/max combination up to CORNER_RAILS_MAX rails; beyond that all-min,
                      all-max and each rail alone at its other end); a net no model drives takes its
-                     rail's voltage when a series link joins it to one.
+                     rail's voltage when a series link joins it to one. A resistor or cap on a net
+                     no DC run can solve (a comparator output, a switching node) is listed under needs
+                     (not blocking) instead of being skipped.
 Not checked (listed under not_checked): inrush, polyfuse trip time, track and via current (PCB
 copper), switching-regulator dissipation, discontinuous-mode bucks.
 """
@@ -74,7 +81,7 @@ ZENER_TOL = {"A": 0.01, "B": 0.02, "C": 0.05, "D": 0.10}  # BZT52C10: 'C' = ±5 
 
 PART_KEYS = ("kind", "i_max", "vdo", "iq", "eff", "fsw", "tj_max", "theta_ja", "isat", "irms", "if_avg",
              "vrrm", "vf", "vds_max", "vgs_max", "rds_on", "ihold", "vrwm", "vz", "ripple_a", "p_max", "v_max",
-             "waive", "vin_max", "vih")
+             "waive", "vin_max", "vih", "vgs_drive")
 _KINDS = ("linear", "buck")
 _IN_PINS = ("VIN", "VI", "IN")
 SIGNAL_PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
@@ -283,6 +290,11 @@ class _Tree:
                 ds = [d for d, o in b.on(out, "D") if b.ground(o)]
                 r["diode"] = ds[0] if len(ds) == 1 else None
             self.regs[ref] = r
+        for ref, info in sorted(b.parts.items()):     # bucks built from parts: a FET switch, no IC
+            if not ref.startswith("#") and ref not in self.regs:
+                r = self._discrete_buck(ref, info)
+                if r:
+                    self.regs[ref] = r
         sw_nets = {r["sw"] for r in self.regs.values() if r["sw"]}
         self.links = {}           # ref -> (net a, net b, kind)
         for ref, info in sorted(b.parts.items()):
@@ -317,6 +329,30 @@ class _Tree:
         self.links = {r: k for r, k in self.links.items() if self.comp_of[k[0]] in self.power}
         self._iout: dict = {}
         self._busy: set = set()
+
+    def _discrete_buck(self, ref, info):
+        """A buck converter made of discrete parts (no regulator IC): a FET whose channel joins a rail
+        to a switch node, where one inductor goes on to another net and a catch diode comes up from
+        ground (anode on ground, cathode on the node). Without this the FET read as a series pass
+        element carrying the input rail straight to the output (fet_vgs from the full rail, the whole
+        load current as DC heat), and the inductor and diode went unchecked. The FET's ref then
+        stands for the converter: its parts entry gives kind, fsw and eff as for an IC."""
+        b = self.b
+        fn = info.get("pinfn", {}) or {}
+        if ref[:1] != "Q" or not {"D", "S"} <= set(fn):
+            return None
+        d, s = fn["D"].lstrip("/"), fn["S"].lstrip("/")
+        for vin, sw in ((s, d), (d, s)):     # P-FET high side: source on the rail; N-FET: drain
+            if b.ground(vin) or b.ground(sw) or b.rail(vin) is None or b.rail(sw) is not None:
+                continue
+            ls = [(lr, o) for lr, o in b.on(sw, "L") if not b.ground(o)]
+            ds = [dr for dr, o in b.on(sw, "D") if b.ground(o)
+                  and (b.parts[dr].get("pinfn", {}) or {}).get("K", "").lstrip("/") == sw]
+            if len(ls) == 1 and len(ds) == 1:
+                kind = _data(b, ref)[0].get("kind", "buck")
+                return {"kind": kind, "vin": vin, "vout": ls[0][1], "sw": sw, "ind": ls[0][0], "diode": ds[0],
+                        "switch": ref}
+        return None
 
     def _link_kind(self, ref, info, sw_nets):
         b = self.b
@@ -540,11 +576,12 @@ def check_stress_board(b) -> dict:
         except ValueError as e:
             run.need("regulator", ref, str(e), True)
             continue
-        imax, s = run.rating(ref, "i_max", "reg_current")
-        if imax is not None:
+        imax, s = (None, None) if r.get("switch") else run.rating(ref, "i_max", "reg_current")
+        if imax is not None:   # a discrete switch's current is checked at the inductor peak (switch_current)
             run.find("reg_current", ref, io, imax * pol["semi_current"], "A",
                      f"Iout {io:.4g} A (loads of {r['vout']}) ≤ {imax:g} A · {pol['semi_current']:g}", s)
-        vdo, s = run.rating(ref, "vdo", "ldo_dropout" if r["kind"] == "linear" else "buck_headroom")
+        vdo, s = (_data(b, ref)[0].get("vdo"), "intent") if r.get("switch") else \
+            run.rating(ref, "vdo", "ldo_dropout" if r["kind"] == "linear" else "buck_headroom")
         if vdo is not None:
             run.find("ldo_dropout" if r["kind"] == "linear" else "buck_headroom", ref, vin[1] - vout[2], vdo, "V",
                      f"{r['vin']} min {vin[1]:g} V − {r['vout']} max {vout[2]:g} V ≥ dropout {vdo:g} V", s, ok_if="ge")
@@ -592,6 +629,8 @@ def check_stress_board(b) -> dict:
             if vr is not None:
                 run.find("diode_voltage", r["diode"], vin[2], vr * pol["semi_voltage"], "V",
                          f"{r['vin']} max {vin[2]:g} V", s)
+        if r.get("switch"):
+            run._switch(ref, r, vin, io, ipk, dmax, vf)
         dw = min(max(0.5, dmin), dmax)
         cin.setdefault(r["vin"], []).append((ref, io * math.sqrt(dw * (1 - dw))))
         run._ripple("cout_ripple", ref, r["vout"], di / math.sqrt(12),
@@ -677,6 +716,44 @@ def check_stress_board(b) -> dict:
             "power": _power(_Tree(b, nominal=True)), "derating": pol, "ambient_c_max": run.ta, "not_checked": NOT_CHECKED}
 
 
+def _switch(self, ref, r, vin, io, ipk, dmax, vf):
+    """The FET of a discrete buck: peak current, Vds (input plus the catch diode's drop when it
+    conducts), Vgs from the drive the intent states (parts.<ref>.vgs_drive) or a gate zener, else the
+    full rail (what a driver that pulls the gate to ground applies), and conduction heat
+    Iout²·D·Rds_on at the lowest input (switching loss is not counted: see not_checked)."""
+    b, pol = self.b, self.pol
+    im, s = self.rating(ref, "i_max", "switch_current")
+    if im is not None:
+        self.find("switch_current", ref, ipk, im * pol["semi_current"], "A",
+                  f"inductor peak {ipk:.4g} A ≤ {im:g} A · {pol['semi_current']:g}", s)
+    dm, s = self.rating(ref, "vds_max", "fet_vds")
+    if dm is not None:
+        self.find("fet_vds", ref, vin[2] + vf, dm * pol["semi_voltage"], "V",
+                  f"{r['vin']} max {vin[2]:g} V + catch diode Vf {vf:g} V (ringing not counted)", s)
+    d, src = _data(b, ref)
+    fn = b.parts[ref].get("pinfn", {}) or {}
+    g, sn = fn.get("G", "").lstrip("/"), fn.get("S", "").lstrip("/")
+    if "vgs_drive" in d:
+        vgs, how = d["vgs_drive"], f"gate drive {d['vgs_drive']:g} V (parts.{ref}.vgs_drive)"
+    else:
+        vgs, how = vin[2], f"{r['vin']} max {vin[2]:g} V: the drive is not known, give parts.{ref}.vgs_drive"
+        for z, info in b.parts.items():
+            if _is_zener(info) and set(b.pins.get(z, {}).values()) == {g, sn}:
+                vz = _data(b, z)[0].get("vz")
+                if vz is not None and vz < vgs:
+                    vgs, how = vz, f"clamped by {z} at Vz max {vz:.3g} V"
+    gm, s = self.rating(ref, "vgs_max", "fet_vgs")
+    if gm is not None:
+        self.find("fet_vgs", ref, vgs, gm * pol["semi_voltage"], "V", how, s)
+    rds, _ = self.rating(ref, "rds_on", "switch_heat")
+    if rds is not None:
+        self.tj(ref, io * io * dmax * rds, "switch_heat",
+                f"Iout² · D · Rds_on = {io:.4g}² A² · {dmax:.3f} · {rds:g} Ω (conduction only)")
+
+
+_Run._switch = _switch
+
+
 def _ripple(self, check, ref, net, irms, formula):
     caps = [c for c, o in self.b.on(net, "C")]
     rated, unrated = [], []
@@ -705,6 +782,8 @@ def _passives(self, tree):
         self.need("cap_voltage", "(simulation)", f"ngspice DC could not run, caps and resistors unchecked: {err}", True)
         return
 
+    dark: dict = {}
+
     def v_at(row, net):
         if b.ground(net):
             return 0.0
@@ -719,6 +798,9 @@ def _passives(self, tree):
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]
         if not vals:
+            # a net no DC run can solve (no model on it, or it switches): list the part rather than
+            # skip it without a word, since a pull-up on a switching node can run hot
+            dark.setdefault("cap_voltage" if ref[:1] == "C" else "resistor_power", []).append(ref)
             continue
         if ref[:1] == "C":
             dv = max(abs(x - y) for x, y in vals)
@@ -759,6 +841,10 @@ def _passives(self, tree):
                 continue
             self.find("resistor_power", ref, p, rating * self.pol["resistor_power"], "W",
                       f"max V²/R over rail corners, {R:g} Ω", src)
+    for check, refs in sorted(dark.items()):
+        self.need(check, ", ".join(refs), "the DC runs could not solve a net on these parts (no simulation model "
+                                          "drives it, or it switches), so they are not checked: check them in a "
+                                          "transient run, or waive each with parts.<ref>.waive and the reason", False)
 
 
 _Run._passives = _passives

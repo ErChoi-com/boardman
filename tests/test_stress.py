@@ -458,3 +458,98 @@ def test_a_buck_whose_switch_pin_is_named_ph_is_checked(work):
     p = out["power"]
     assert _ap(p["p_in_w"], 5 * 2.0 / 0.8, 1e-4), p
     assert _ap(p["losses_w"], 5 * 2.0 * (1 / 0.8 - 1), 1e-4), p
+
+
+def _discrete_buck(work, series=False):
+    """+12V -> P-FET Q1 (source on the rail, gate pulled up) -> SW -> L1 -> +5V, catch diode D1 up
+    from ground. series=True leaves out the inductor and diode: the FET is a plain load switch."""
+    sch = _new(work, "dbuck")
+    A = SC.add_symbol
+    A(sch, "Transistor_FET:AO3401A", 100, 60, ref="Q1", value="AO3401A")
+    A(sch, "Device:R", 80, 40, ref="R1", value="10k", footprint="Resistor_SMD:R_0603_1608Metric")
+    SC.connect_power(sch, "Q1.2", "+12V")      # AO3401A: 1 G, 2 S, 3 D
+    SC.connect_power(sch, "R1.1", "+12V")
+    SC.label_pin(sch, "R1.2", "G")
+    SC.label_pin(sch, "Q1.1", "G")
+    if series:
+        SC.connect_power(sch, "Q1.3", "+5V")
+        return sch
+    SC.label_pin(sch, "Q1.3", "SW")
+    A(sch, "Device:L", 150, 40, ref="L1", value="22u", footprint="Inductor_SMD:L_12x12mm_H8mm")
+    SC.label_pin(sch, "L1.1", "SW")
+    SC.connect_power(sch, "L1.2", "+5V")
+    A(sch, "Device:D_Schottky", 150, 90, ref="D1", value="SS34", footprint="Diode_SMD:D_SMA")
+    SC.label_pin(sch, "D1.1", "SW")
+    SC.connect_power(sch, "D1.2", "GND")
+    return sch
+
+
+def test_a_buck_built_from_a_fet_is_a_converter_not_a_series_link(work):
+    """Catches: a buck with no regulator IC (a P-FET switch, inductor and catch diode, driven by a
+    comparator) read as a series FET carrying +12V straight to +5V: the whole 2 A load as DC heat in
+    the FET, Vgs taken as the full rail even with the drive stated, the inductor and diode never
+    checked, and the power budget putting +5V at 12 V. Found on the discrete buck converter. The
+    FET's ref stands for the converter: kind / fsw / eff / vgs_drive come from its parts entry, and
+    every number is the hand formula."""
+    sch = _discrete_buck(work)
+    fsw, eff, L = 200e3, 0.85, 22e-6
+    it = {"rails": {"+12V": RAILS["+12V"], "+5V": RAILS["+5V"]}, "sources": ["+12V"], "loads": {"+5V": 2.0},
+          "parts": {"Q1": {"fsw": fsw, "eff": eff, "vgs_drive": 8.6},
+                    "D1": {"if_avg": 3.0, "vrrm": 40, "vf": 0.5}, "L1": {"isat": 3.6, "irms": 3.6}}}
+    out = _S().check_stress(sch, it)
+    by = _by(out)
+    assert not any(k[0] == "link_current" and k[1] == "Q1" for k in by), out["findings"]
+    vmin, vmax, vout = RAILS["+12V"]["min"], RAILS["+12V"]["max"], RAILS["+5V"]["nom"]
+    dmin, dmax = (vout + 0.5) / (vmax + 0.5), (vout + 0.5) / (vmin + 0.5)
+    di = (vmax - vout) * dmin / (L * 0.8 * fsw)
+    D = _S().DERATING
+    assert _ap(by[("inductor_peak", "L1")]["value"], 2.0 + di / 2, 1e-4), by[("inductor_peak", "L1")]
+    assert _ap(by[("switch_current", "Q1")]["value"], 2.0 + di / 2, 1e-4), by[("switch_current", "Q1")]
+    assert _ap(by[("switch_current", "Q1")]["limit"], 4.0 * D["semi_current"], 1e-6)       # AO3401A table
+    assert _ap(by[("diode_current", "D1")]["value"], 2.0 * (1 - dmin), 1e-4)
+    assert _ap(by[("fet_vds", "Q1")]["value"], vmax + 0.5, 1e-6)
+    assert _ap(by[("fet_vgs", "Q1")]["value"], 8.6, 1e-6) and by[("fet_vgs", "Q1")]["ok"]
+    heat = by[("switch_heat", "Q1")]
+    assert _ap(heat["value"], 40 + 2.0 ** 2 * dmax * 0.085 * 250, 1e-4), heat
+    p = out["power"]
+    assert _ap(p["rails"]["+5V"]["v"], vout) and _ap(p["p_in_w"], vout * 2.0 / eff, 1e-4), p
+    # no drive stated: the full rail (14 V) is the gate's worst case, over AO3401A's 12 V · 0.8
+    it["parts"]["Q1"].pop("vgs_drive")
+    by2 = _by(_S().check_stress(sch, it))
+    assert _ap(by2[("fet_vgs", "Q1")]["value"], vmax) and not by2[("fet_vgs", "Q1")]["ok"]
+
+
+def test_a_fet_with_no_inductor_stays_a_series_link(work):
+    """The converter needs the inductor and the catch diode on the FET's far side: a P-FET load switch
+    from +12V to +5V must still be checked as a series link carrying the load current."""
+    sch = _discrete_buck(work, series=True)
+    it = {"rails": {"+12V": RAILS["+12V"], "+5V": RAILS["+5V"]}, "sources": ["+12V"], "loads": {"+5V": 0.5}}
+    by = _by(_S().check_stress(sch, it))
+    assert ("link_current", "Q1") in by and _ap(by[("link_current", "Q1")]["value"], 0.5), by
+    assert ("switch_current", "Q1") not in by
+
+
+def test_a_passive_the_dc_run_cannot_solve_is_named_not_skipped(work):
+    """Catches: a pull-up on a comparator's open-collector output dropped from resistor_power, and a
+    cap on the comparator's input from cap_voltage, without a word, because no DC run can put a
+    voltage on their nets.
+    On the discrete buck the gate-drive pull-up there dissipates most of its 0603 rating while the FET
+    is off, and the report said nothing about it. Those parts now come back as one non-blocking need
+    per check, naming each one; a resistor between two solved rails is still measured as before."""
+    from kicad_mcp import netlist_design as ND
+    t = ("U1 Comparator:LM393 LM393 SOIC8\nU2 Reference_Voltage:TL432DBZ CJ431 SOT23\n"
+         "R1 R 2.7k 0603\nR2 R 3.3k 0603\nR3 R 1k 0603\nC1 C \"10n 50V\" 0603\n"
+         "+12V: U1.V+ R1.1 R3.1\nGND: U1.V- U2.A C1.2\nREF: R1.2 U2.REF U2.K U1.3 U1.5\n"
+         "OUT: U1.1 R2.1\nFB: U1.2 U1.6 C1.1\n+5V: R2.2 R3.2\nNC: U1.7\n")
+    sch = ND.design_from_netlist(str(work / "dark"), "d", t, pcb=False)["sch"]
+    it = {"rails": {"+12V": RAILS["+12V"], "+5V": RAILS["+5V"]}, "sources": ["+12V"],
+          "loads": {"+5V": 0.01, "+12V": 0}}
+    out = _S().check_stress(sch, it)
+    dark = {n["check"]: n for n in out["needs"] if "could not solve" in n["why"]}
+    assert dark["resistor_power"]["part"] == "R2", out["needs"]     # the open-collector pull-up
+    assert dark["cap_voltage"]["part"] == "C1", out["needs"]
+    assert not any(n["power_path"] for n in dark.values())
+    by = _by(out)
+    assert ("resistor_power", "R1") in by, out["findings"]           # the reference's bias: solved
+    r3 = by[("resistor_power", "R3")]
+    _ap(r3["value"], (RAILS["+12V"]["max"] - RAILS["+5V"]["min"]) ** 2 / 1e3)

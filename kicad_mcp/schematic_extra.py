@@ -157,18 +157,28 @@ def lint_schematic(schematic_path: str) -> dict:
         for l in sorted(have - pins):
             issues.append({"sheet": child.name, "kind": "label_without_sheet_pin", "sheet_name": b["name"],
                            "label": l, "severity": "warning", "fix": f"add_sheet_pin {b['name']} {l}"})
+    # the units of one multi-unit part (LM393 A, B and power) share a reference by design: a duplicate
+    # is the same unit placed twice in one sheet instance, or one reference on two different parts
     refs = defaultdict(set)
+    units = defaultdict(lambda: defaultdict(set))
+    libs = defaultdict(set)
     for f in seen:
         text = f.read_text(encoding="utf-8")
         for s, e in S.top_level_blocks(text, "symbol"):
             t = S.parse(text[s:e])
             uid = S.first(t, "uuid")
+            lib = S.first(t, "lib_id")
             for p in S.walk(t, "path"):
                 r = S.first(p, "reference")
                 if r and not str(r[1]).startswith("#"):
-                    refs[r[1]].add((uid[1] if uid else s, p[1]))
+                    u = S.first(p, "unit") or S.first(t, "unit")
+                    who = (uid[1] if uid else s, p[1])
+                    refs[r[1]].add(who)
+                    units[r[1]][(p[1], u[1] if u else 1)].add(who)
+                    libs[r[1]].add(lib[1] if lib else None)
     for r, users in sorted(refs.items()):
-        if len(users) > 1 and not r.endswith("?"):
+        same_unit_twice = any(len(w) > 1 for w in units[r].values())
+        if len(users) > 1 and not r.endswith("?") and (same_unit_twice or len(libs[r]) > 1):
             issues.append({"kind": "duplicate_reference", "ref": r, "count": len(users), "severity": "error",
                            "fix": "annotate_schematic reset=True, or set_symbol_field Reference"})
     errors = sum(i["severity"] == "error" for i in issues)
