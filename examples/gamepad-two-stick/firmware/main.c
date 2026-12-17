@@ -1,4 +1,4 @@
-/* DIY gamepad firmware for STM32F072CBT6 (bare metal).
+/* DIY gamepad firmware for STM32F072C8T6 (bare metal).
    - 13 buttons on their schematic pins (internal pull-ups, 5 ms debounce)
    - analog sticks: left on ADC_IN0 (X, PA0) / ADC_IN1 (Y, PA1), right on ADC_IN8 (PB0) / ADC_IN9 (PB1)
    - USB HID gamepad report (buttons, hat = D-pad, X, Y, Rx, Ry); output report = rumble level

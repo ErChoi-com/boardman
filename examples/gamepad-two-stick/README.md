@@ -1,8 +1,14 @@
 # Two-stick USB gamepad (practice run 1)
 
-A 160 x 66 mm, 2-layer USB-C gamepad built end to end with tracewright: STM32F072CBT6, two
+A 160 x 66 mm, 2-layer USB-C gamepad built end to end with tracewright: STM32F072C8T6, two
 analog thumbsticks with press, D-pad, ABXY, L/R, Select, Start, rumble motor, SWD header.
-Placed, routed with the built-in router (`route_board`) and checked with `check_board`.
+Symmetric layout: D-pad top left, ABXY top right, both sticks low and toward the middle.
+Placed, routed with the built-in router (`route_board`, all 92 connections in one call) and
+checked with `check_board`.
+
+Parts follow a cheapest-that-works rule (LCSC prices, Dec 2026): STM32F072C8T6 (C80488, 64 KB,
+from $1.48) in place of the CBT6 ($2.21), since the firmware is about 4 KB; thumbsticks Alps
+RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
 
 - `board/`: KiCad 10 project. DRC 0 errors, 0 unconnected; ERC 0.
 - `firmware/`: bare-metal USB HID gamepad (10 buttons, hat, X/Y, Rx/Ry, rumble output).
@@ -10,5 +16,5 @@ Placed, routed with the built-in router (`route_board`) and checked with `check_
 - `board-3d-top.png`, `board-3d-angle.png`: renders.
 
 Not an order package: no fab files here. The thumbstick footprint is drawn from a generic
-Alps RKJXV-style outline and the stick 3D body is a simple stand-in; check both against the
-part you buy before ordering.
+Alps RKJXV-style outline, not yet checked against the RKJXV122400R datasheet, and the stick 3D
+body is a simple stand-in; check both against the part you buy before ordering.

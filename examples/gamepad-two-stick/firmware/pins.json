@@ -1,5 +1,5 @@
 {
- "mcu": "STM32F072CBT6",
+ "mcu": "STM32F072C8T6",
  "pins": {
   "PA0": {
    "function": "ADC_IN0",
