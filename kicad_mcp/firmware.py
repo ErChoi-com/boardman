@@ -7,7 +7,8 @@ checks and the export work for any chip:
    "pull": "up"|"down"|None, "dir": "out"|"in"|"analog"|"periph", "role": ("I2C1", "SCL")|None}}}
 Readers: STM32CubeMX .ioc; Zephyr devicetree (.overlay / .dts: gpios = <&gpioa 5 ...>, STM32
 pinctrl &i2c1_scl_pb6, nRF NRF_PSEL(UART_TX, 0, 6)); pins.json in the form above (function, label,
-pull per pin): the way in for any other chip or toolchain.
+pull per pin; optional "sysclk_hz", the core clock the simulation's SysTick runs at): the way in for any
+other chip or toolchain.
 
 Pin names are normalised across vendors (pin_name): PA5 / PA05 / PC13-ANTI_TAMP -> PA5,
 AIN5/P0.29 / P0_29 -> P0.29, GPIO8 / GP8 / IO8 -> GPIO8; power and special pins -> None.
@@ -91,6 +92,10 @@ MAX_ERRORS = 20
 # samples, not volts, or the file has none.
 _F0_ADC = {**{f"PA{i}": i for i in range(8)}, "PB0": 8, "PB1": 9, **{f"PC{i}": 10 + i for i in range(6)}}
 RENODE_ADC = {cpu: ("adc", 3.3, _F0_ADC) for cpu in ("stm32f0", "stm32f042", "stm32f072")}
+# SysTick clock where the Renode CPU file's value is not the chip's: platforms/cpus/stm32f0.repl gives the NVIC
+# 72 MHz (an F1 value), but an STM32F0 core runs at 48 MHz at most (DS9826 STM32F072x8/xB section 3.5), so 1 ms
+# of firmware time passed in 0.67 ms. A firmware's own clock (pins.json "sysclk_hz", .ioc RCC.SYSCLKFreq_VALUE) wins.
+RENODE_SYSTICK = {cpu: 48_000_000 for cpu in ("stm32f0", "stm32f042", "stm32f072")}
 EVENT_ACTIONS = ("press", "release", "adc", "pin")
 # a switch inside another part (a thumbstick's push, an encoder's push): its pins' names
 SWITCH_PIN = re.compile(r"SW(?:[_\d]|$)")
@@ -168,7 +173,9 @@ def _read_ioc(text: str) -> dict:
         if pin is None:
             continue                  # virtual pins (VP_SYS_VS_Systick) and shared signals
         pins[pin] = _entry(pin, v, kv.get(f"{key}.GPIO_Label"), IOC_PULL.get(kv.get(f"{key}.GPIO_PuPd", "")), "ioc")
-    return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins}
+    hz = kv.get("RCC.SYSCLKFreq_VALUE")
+    return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins,
+            **({"sysclk_hz": int(float(hz))} if hz and hz.replace(".", "", 1).isdigit() else {})}
 
 
 def _dts_pin(ctrl: str, num: int) -> str | None:
@@ -258,6 +265,9 @@ def _read_json(text: str, name: str) -> dict:
     mcu = d.get("mcu")
     if mcu is not None and not isinstance(mcu, str):
         raise TypeError(f"{name}: mcu must be text")
+    hz = d.get("sysclk_hz")
+    if hz is not None and (isinstance(hz, bool) or not isinstance(hz, int) or not 1_000 <= hz <= 2_000_000_000):
+        raise ValueError(f"{name}: sysclk_hz must be the core clock in Hz (a whole number), got {hz!r}")
     pins = {}
     for raw, v in d["pins"].items():
         pin = pin_name(raw)
@@ -269,7 +279,7 @@ def _read_json(text: str, name: str) -> dict:
         if unknown:
             raise KeyError(f"{name}: pin {raw}: unknown keys {sorted(unknown)}")
         pins[pin] = _entry(pin, v.get("function"), v.get("label"), v.get("pull"), name)
-    return {"mcu": mcu, "pins": pins}
+    return {"mcu": mcu, "pins": pins, **({"sysclk_hz": hz} if hz else {})}
 
 
 def read_firmware(path: str) -> dict:
@@ -638,6 +648,9 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         lines.append(f"{port}:")
         lines += [f"    {n} -> {target}" for n, target in sorted(conns)]
         lines.append("")
+    systick = fw.get("sysclk_hz") or RENODE_SYSTICK.get(cpu)
+    if systick:
+        lines += ["nvic:", f"    systickFrequency: {systick}", ""]
     uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
                     if d["role"] and _bus_class(d["role"][0]) == "UART"})
     not_modelled = [f"{d['ref']}: {d['why']}" for d in rp["not_modelled"]]
@@ -667,7 +680,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     resc += _hold_lines(held)
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
-    return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu,
+    return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu, "systick_hz": systick,
             "leds": leds, "buttons": buttons, "held": held, "uarts": uarts, "attached": rp["attached"],
             "not_modelled": not_modelled,
             "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}

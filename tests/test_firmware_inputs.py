@@ -261,3 +261,57 @@ def test_two_switch_named_pins_on_one_net_are_no_switch():
                                                              "3": {"name": "SW", "net": "/SW"}, "1": {"name": "VIN", "net": "+12V"}}}
     assert F._switch_far(stick, "5") == "GND"
     assert F._switch_far(buck, "2") is None
+
+
+FW_TICK = r"""
+#include <stdint.h>
+#define R(a) (*(volatile uint32_t *)(a))
+static void putc_(char c) { for (int t = 0; t < 20000 && !(R(0x4001381C) & (1u << 7)); t++) { } R(0x40013828) = c; }
+static void dec(uint32_t v) { char b[11]; int n = 0; do { b[n++] = '0' + v % 10; v /= 10; } while (v); while (n) putc_(b[--n]); }
+int main(void)
+{
+    R(0x40021014) |= 1u << 17;  R(0x40021018) |= 1u << 14;           /* GPIOA, USART1 clocks */
+    R(0x48000000) = (R(0x48000000) & ~(3u << 18)) | (2u << 18);  R(0x48000024) |= 1u << 4;   /* PA9 AF1 */
+    R(0x4001380C) = 417;  R(0x40013800) = (1u << 3) | 1u;
+    R(0xE000E014) = 48000000u / 1000u - 1u;  R(0xE000E018) = 0;  R(0xE000E010) = 5u;   /* 1 ms at 48 MHz */
+    for (uint32_t ms = 1;; ) {
+        if (R(0xE000E010) & (1u << 16)) { if (ms % 100 == 0) { putc_('T'); dec(ms); putc_('\n'); } ms++; }
+    }
+}
+extern uint32_t _estack;
+void Reset_Handler(void) { main(); for (;;) { } }
+__attribute__((section(".isr_vector"), used)) const void *vectors[2] = { &_estack, Reset_Handler };
+"""
+
+
+def test_systick_runs_at_the_chips_clock(work):
+    """A firmware that counts 1 ms SysTick periods (reload for 48 MHz) counts about 1000 in one
+    virtual second: Renode's STM32F0 file clocks the SysTick at 72 MHz, so without the board
+    file's override it counted 1500 and every debounce, blink and timeout ran 1.5x fast. A firmware
+    that names its own clock in pins.json gets that clock.
+    Catches: the override missing or ignored, a pins.json sysclk_hz not read or not checked."""
+    sch, fw = _board(work)
+    gcc = shutil.which("arm-none-eabi-gcc")
+    assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
+    (work / "tick.c").write_text(FW_TICK, encoding="utf-8")
+    (work / "fw.ld").write_text(FW_LD, encoding="utf-8")
+    elf = work / "tick.elf"
+    subprocess.run([gcc, "-mcpu=cortex-m0", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", "-T", str(work / "fw.ld"),
+                    str(work / "tick.c"), "-lgcc", "-o", str(elf)], check=True, capture_output=True)
+    out = F.run_firmware(sch, str(elf), fw, seconds=1.0, out_dir=str(work / "renode"))
+    assert out["errors"] == [], out
+    ticks = [int(t) for t in re.findall(r"T(\d+)", out["uart"]["usart1"])]
+    assert ticks and 900 <= ticks[-1] <= 1050, ticks[-3:]
+    d = json.loads(Path(fw).read_text(encoding="utf-8"))
+    d["sysclk_hz"] = 8_000_000
+    Path(fw).write_text(json.dumps(d), encoding="utf-8")
+    ex = F.export_renode(sch, str(work / "r2"), fw)
+    assert "systickFrequency: 8000000" in Path(ex["repl"]).read_text(encoding="utf-8"), ex
+    d["sysclk_hz"] = "48MHz"
+    Path(fw).write_text(json.dumps(d), encoding="utf-8")
+    try:
+        F.export_renode(sch, str(work / "r3"), fw)
+    except ValueError as e:
+        assert "sysclk_hz" in str(e)
+    else:
+        raise AssertionError("a sysclk_hz that is not a number was taken")
