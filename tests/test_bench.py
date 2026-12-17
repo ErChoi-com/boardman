@@ -192,7 +192,7 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
     b = B.Bench(str(Path(board) / "gamepad.kicad_sch"), elf, None, str(Path(board) / "gamepad.kicad_pcb"),
                 None, B.DEFAULT_MIPS, str(Path(work) / "bench"))
     try:
-        b.run(1.2)
+        b.run(1.7)                     # the LED blinks: on from 1.5 to 2 s while USB is not configured
         x, y, hat, rumble, btn = _last_report(b)
         assert "GAMEPAD fw" in b.uart_text["usart1"]
         assert btn == "-" and rumble == 0, (x, y, hat, rumble, btn)      # nothing pressed at boot
@@ -211,7 +211,8 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
         b.press("STICK_SW")
         b.run(0.6)
         assert _last_report(b)[4] == "STICK"
-        assert b.state()["pins"]["PA7"]["held"] == "low"
+        u4 = b.state()["buttons"]["U4"]                                  # the stick's push is a button on PA7
+        assert u4["pressed"] is True and u4["pin"] == "PA7" and u4["level"] in (0, False, "low"), u4
         b.press("STICK_SW", False)
 
         b.press("START")

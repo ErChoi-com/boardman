@@ -310,7 +310,9 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         if len(nets) != 2:
             continue
         nets = sorted(nets, key=lambda n: (not re.search(r"X", n, re.I), n))
-        press = next((d["net"] for d in digital if part in d["parts"]), None)
+        # its push: a button export_renode made for the stick itself, else a pin wired to the part
+        press = next((b["net"] for b in buttons if b["ref"] == part), None) or \
+            next((d["net"] for d in digital if part in d["parts"]), None)
         sticks.append({"part": part, "x": nets[0], "y": nets[1], "press": press,
                        "value": S.parts[part].get("value", "")})
 
