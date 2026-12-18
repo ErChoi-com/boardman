@@ -86,7 +86,7 @@ def route_pads(board_path: str, from_pad: str, to_pad: str, width_mm: float | No
     'l_horizontal_first' or 'l_vertical_first' (one 90-degree bend). Both pads get the same net
     (the first pad's net, or a new net 'Net-(<from_pad>)' if neither has one). width_mm defaults to
     the net class's track width. This is not an autorouter: check run_drc afterwards, or use
-    autoroute."""
+    route_board."""
     b = load(board_path)
     pa, pb = find_pad(b, from_pad), find_pad(b, to_pad)
     name = pa.GetNetname() or pb.GetNetname() or f"Net-({from_pad.replace('.', '-Pad')})"

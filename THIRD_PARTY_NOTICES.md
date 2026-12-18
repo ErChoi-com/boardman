@@ -5,8 +5,9 @@ Parts of this project are adapted from the projects below, used under the MIT Li
 ## mixelpixx/KiCAD-MCP-Server
 https://github.com/mixelpixx/KiCAD-MCP-Server
 
-Used in `kicad_mcp/rules.py` (net-class pattern escaping) and `kicad_mcp/autoroute.py`
-(Freerouting runtime discovery, SES placement stripping, track locking around SES import).
+Used in `kicad_mcp/rules.py` (net-class pattern escaping), `kicad_mcp/specctra.py` (SES placement
+stripping, track locking around SES import) and the archived `kicad_mcp/legacy/freerouting.py` (Freerouting
+runtime discovery).
 Also informed the subprocess zone fill in `kicad_mcp/routing.py`, the hierarchical-sheet tools in
 `kicad_mcp/hierarchy.py`, and the tool list of `kicad_mcp/pcb_extra.py` (keep-outs, stitching vias,
 point/region queries, footprint arrays and replacement, stackup), `kicad_mcp/schematic_extra.py` and

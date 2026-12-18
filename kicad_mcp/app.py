@@ -54,7 +54,7 @@ GROUP_OF_MODULE = {
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
     "sch_project_more": "sch", "sch_tidy": "sch", "style": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
-    "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "autoroute": "pcb",
+    "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
     "guided_route": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
@@ -67,7 +67,7 @@ LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_du
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
     "board_info", "set_board_outline", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
-    "tidy_silkscreen", "autoroute", "route_board", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
+    "tidy_silkscreen", "route_board", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
     "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
 }

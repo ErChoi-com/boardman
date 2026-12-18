@@ -1,10 +1,18 @@
-"""Autorouting through Freerouting (Specctra DSN out, SES back in).
+"""ARCHIVED: routing through Freerouting (Specctra DSN out, SES back in). Not a tool any more.
 
-Technique and the SES/lock handling adapted from mixelpixx/KiCAD-MCP-Server
-(python/commands/freerouting.py, MIT, Copyright (c) 2024 mixelpixx).
+Why archived: on the run01 gamepad (44 parts, 2 layers) Freerouting ran about 35 minutes, still left nets
+unrouted and failed DRC, while route_board routed the same board in 42 s with no DRC errors. It also needs a
+JAR, Java 21+ or Docker, and reaches out to api.freerouting.app. The built-in router (route_board) is now
+the only router the tools and docs point to.
 
-Nothing is downloaded here. The tools need a Freerouting JAR (FREEROUTING_JAR, or
-~/.kicad-mcp/freerouting.jar) and either Java 21+ (JAVA_HOME or PATH) or Docker.
+Nothing in the server imports this module and it registers no tool. To compare it with route_board,
+call route() from Python on a machine with the JAR (FREEROUTING_JAR or ~/.kicad-mcp/freerouting.jar).
+To bring it back as a tool: add `from ..app import mcp`, decorate route() with
+@mcp.tool(name="autoroute") and freerouting_status() with @mcp.tool(), add "freerouting": "pcb" to
+app.GROUP_OF_MODULE, and import kicad_mcp.legacy.freerouting from kicad_mcp/__init__.py.
+
+Runtime discovery adapted from mixelpixx/KiCAD-MCP-Server (python/commands/freerouting.py, MIT,
+Copyright (c) 2024 mixelpixx).
 """
 from __future__ import annotations
 
@@ -16,52 +24,13 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-import pcbnew
-
-from .app import load, mcp, save
+from ..specctra import _import, export_dsn
 
 DEFAULT_JAR = Path(os.environ.get("FREEROUTING_JAR", Path.home() / ".kicad-mcp" / "freerouting.jar"))
 MIN_JAVA = 21
 _NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 
 
-# ----------------------------------------------------------------------------- s-expr helpers
-def _sexpr_end(text: str, start: int) -> int:
-    """Index just past the parenthesised expression opening at text[start]; quotes respected."""
-    depth, in_str = 0, False
-    for i in range(start, len(text)):
-        ch = text[i]
-        if ch == '"':
-            in_str = not in_str
-        elif in_str:
-            continue
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-    return -1
-
-
-_PLACEMENT_RE = re.compile(r"\(placement(?=[\s)])")
-
-
-def _strip_ses_placement(ses: str) -> str:
-    """Drop the SES (placement ...) block: ImportSpecctraSES aborts the whole import when a placed
-    reference isn't unique on the board, and a headless Freerouting run never moves parts."""
-    m = _PLACEMENT_RE.search(ses)
-    if not m:
-        return ses
-    end = _sexpr_end(ses, m.start())
-    return ses if end < 0 else ses[:m.start()] + ses[end:]
-
-
-def _api_ok(result) -> bool:
-    return result is True or (type(result) is int and result == 0)
-
-
-# ----------------------------------------------------------------------------- runtime discovery
 def _jar_required_java(jar: Path) -> int:
     """Java release the JAR's Main-Class was compiled for (class major version - 44)."""
     try:
@@ -144,10 +113,8 @@ def _runtime(jar: Path, mode: str) -> dict:
         "or start Docker Desktop, then retry.")
 
 
-# ----------------------------------------------------------------------------- tools
-@mcp.tool()
 def freerouting_status() -> dict:
-    """Report whether autoroute can run here: the JAR, Java version and Docker."""
+    """Whether route() can run here: the JAR, the Java version it needs and Docker."""
     jar = DEFAULT_JAR
     need = _jar_required_java(jar) if jar.exists() else MIN_JAVA
     java, ver = _find_java(need)
@@ -161,68 +128,12 @@ def freerouting_status() -> dict:
     return out
 
 
-@mcp.tool()
-def export_dsn(board_path: str, dsn_path: str | None = None) -> str:
-    """Export the board as a Specctra DSN file (for Freerouting or another autorouter).
-    Net classes from the .kicad_pro become DSN classes with their widths and clearances."""
-    b = load(board_path)
-    out = Path(dsn_path) if dsn_path else Path(board_path).with_suffix(".dsn")
-    if not _api_ok(pcbnew.ExportSpecctraDSN(b, str(out))):
-        raise RuntimeError("ExportSpecctraDSN failed (does the board have an Edge.Cuts outline?)")
-    return str(out)
-
-
-def _import(board_path: str, ses_path: Path, keep_routed_nets: bool) -> dict:
-    b = load(board_path)
-    before = sum(1 for _ in b.GetTracks())
-    ses = _strip_ses_placement(ses_path.read_text(encoding="utf-8", errors="replace"))
-    tmp = Path(tempfile.mkdtemp(prefix="kicad_ses_")) / ses_path.name
-    tmp.write_text(ses, encoding="utf-8")
-    # ImportSpecctraSES deletes every unlocked track before adding the session's wires. Lock what's
-    # there so existing routing survives, then put the lock flags back.
-    was = []
-    if keep_routed_nets:
-        for t in b.GetTracks():
-            was.append((t, bool(t.IsLocked())))
-            t.SetLocked(True)
-    ok = pcbnew.ImportSpecctraSES(b, str(tmp))
-    for t, l in was:
-        t.SetLocked(l)
-    if not _api_ok(ok):
-        raise RuntimeError(f"ImportSpecctraSES failed for {ses_path}")
-    save(b, board_path)
-    tracks = [t for t in b.GetTracks()]
-    return {"tracks_before": before, "tracks_after": len(tracks),
-            "vias": sum(isinstance(t, pcbnew.PCB_VIA) for t in tracks)}
-
-
-@mcp.tool()
-def import_ses(board_path: str, ses_path: str, keep_existing_tracks: bool = True) -> dict:
-    """Import a Specctra session (.ses) from an autorouter into the board. With
-    keep_existing_tracks (default) the tracks already on the board stay; otherwise KiCad replaces
-    all unlocked tracks with the session's."""
-    return _import(board_path, Path(ses_path), keep_existing_tracks)
-
-
-@mcp.tool()
-def autoroute(board_path: str, passes: int = 100, timeout_s: int = 600, keep_existing_tracks: bool = True,
-              runtime: str = "auto") -> dict:
-    """Autoroute the board with Freerouting: export DSN, run Freerouting headless, import the
-    result. Uses net-class widths/clearances. keep_existing_tracks keeps tracks you already drew.
-    runtime: 'auto' (Freerouting via Java 21+ or Docker if available, else the built-in router),
-    'java', 'docker' or 'builtin' (route_board). Run fill_zones and run_drc afterwards."""
-    if runtime == "builtin":
-        from .guided_route import route_board
-        return {"runtime": "builtin"} | route_board(board_path, ripup="none" if keep_existing_tracks else "all")
-    try:
-        rt = _runtime(DEFAULT_JAR, runtime)
-    except Exception as e:
-        if runtime != "auto":
-            raise
-        from .guided_route import route_board
-        return {"runtime": "builtin", "freerouting_unavailable": str(e)[:200]} | route_board(
-            board_path, ripup="none" if keep_existing_tracks else "all")
-    work = Path(tempfile.mkdtemp(prefix="kicad_autoroute_"))
+def route(board_path: str, passes: int = 100, timeout_s: int = 600, keep_existing_tracks: bool = True,
+          runtime: str = "auto") -> dict:
+    """Route the board with Freerouting: export DSN, run the JAR headless, import the session. runtime:
+    'auto' (Java if new enough, else Docker), 'java' or 'docker'. Raises when neither is there."""
+    rt = _runtime(DEFAULT_JAR, runtime)
+    work = Path(tempfile.mkdtemp(prefix="kicad_freerouting_"))
     stem = Path(board_path).stem
     dsn, ses = work / f"{stem}.dsn", work / f"{stem}.ses"
     export_dsn(board_path, str(dsn))
