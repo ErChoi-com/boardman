@@ -57,7 +57,7 @@ _family("edit", """Change an existing item in place, keeping its identity: pad, 
     in a drawing sheet. Example: edit(pad={'board_path': ..., 'pads': ['U1.1'], 'size_mm': [1, 1.5]}).""",
         {k: v for k, v in _kinds("edit_").items() if k != "check"})
 _family("check", """Check a design and report problems without changing it. board / copper / courtyard_overlaps /
-    diff_pairs / signals / stress: the board; design / voltages / schematic_layout: the schematic and its
+    diff_pairs / signals / stress: the board; design / voltages / analog / schematic_layout: the schematic and its
     circuit; firmware_pins: the firmware's pin setup against the schematic; edit: re-run ERC or DRC and
     compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={"edit": "edit_check"}))

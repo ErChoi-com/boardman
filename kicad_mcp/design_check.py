@@ -50,7 +50,8 @@ from . import simulate as SIM
 from .app import mcp
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
-         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # these five: stress.py
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # stress, copper, signals
+         "analog",  # analog_check.py
          "layout")  # the layout constraints (explore_core.load); the design checks ignore it
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _OSC_KEYS = ("esr_ohm", "c0_pf", "gm_ma_v", "freq_mhz", "min_margin")
@@ -205,6 +206,8 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
     from . import signals
     out.update(signals.parse_intent(it, net, ref, _num, _dict, _only,
                                     {r: p.get("pins", {}) for r, p in parts.items()}))
+    from . import analog_check
+    out.update(analog_check.parse_intent(it, net, ref, _num, _dict, _only))
     for n, v in _dict(it.get("rails", {}), "rails").items():
         n = net(n, "rails")
         if isinstance(v, dict):
@@ -280,9 +283,9 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
         out["signals"]["allow_tied"].pop(name, None)
         if name in out["signals"]["pulled_internally"]:
             out["signals"]["pulled_internally"].remove(name)
-        if isinstance(out[what], dict):
+        if isinstance(out.get(what), dict):
             out[what].pop(name, None)
-        elif isinstance(out[what], list) and name in out[what]:
+        elif isinstance(out.get(what), list) and name in out[what]:
             out[what].remove(name)
         missing.append((what, name, msg))
     return out
@@ -763,7 +766,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 
 # ----------------------------------------------------------------------------- everything together
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
-_SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "drawing", "pcb", "copper")
+_SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper")
 
 
 def _project(path) -> tuple[Path, Path]:
@@ -792,7 +795,7 @@ def _fmt(v: dict) -> str:
 def raw_intent(it: dict) -> dict:
     """A loaded intent back in intent form, for check_board's calls of the other checks:
     load_intent(raw_intent(it)) == it."""
-    from . import bus_checks, stress
+    from . import analog_check, bus_checks, stress
     leds = {k: {x: (list(v[1:]) if x in ("anode_v", "cathode_v") else v) for x, v in d.items()}
             for k, d in it["leds"].items()}
     return {"rails": {n: {"nom": v[0], "min": v[1], "max": v[2]} for n, v in it["rails"].items()},
@@ -800,7 +803,7 @@ def raw_intent(it: dict) -> dict:
             "regulators": it["regulators"], "leds": leds,
             "crystals": it["crystals"], "filters": {n: list(w) for n, w in it["filters"].items()},
             "adc": it["adc"], "tolerance": it["tolerance"], "copper": it["copper"], "signals": it["signals"],
-            **bus_checks.raw_intent(it), **stress.raw_intent(it)}
+            **bus_checks.raw_intent(it), **stress.raw_intent(it), **analog_check.raw_intent(it)}
 
 
 @mcp.tool()
@@ -823,14 +826,14 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     it = load_intent(intent, str(sch), missing=gone)
     owner = {"rails": "voltages", "nets": "voltages", "adc": "worst_case",  # the rest: design
              "loads": "stress", "sources": "stress", "parts": "stress", "copper": "copper",
-             "signals": "signals"}
+             "signals": "signals", "analog": "analog"}
     secs: dict = {}
 
     def section(name, fn):
         if name in skip:
             secs[name] = {"passed": True, "failures": [], "warnings": [], "skipped": True}
             return
-        fails = [msg for what, _, msg in gone if owner.get(what, "design") == name]
+        fails = [msg for what, _, msg in gone if owner.get(re.split(r"[.\[]", what)[0], "design") == name]
         warns = []
         try:
             extra = fn(fails, warns) or {}
@@ -907,6 +910,21 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
                          f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
 
+    def analog(fails, warns):
+        from . import analog_check
+        if not analog_check.wanted(it):
+            warns.append("nothing to check: give analog ac, noise, clamp or startup in the intent")
+            return
+        res = analog_check.run(str(sch), it)
+        for f in res["findings"]:
+            if not f["ok"]:
+                fails.append(f"{f['check']}: {f['item']}: {f['what']}: {f['range'][0]} to {f['range'][1]} {f['unit']} "
+                             f"(nominal {f['value']}), want {f['want'][0]} to {f['want'][1]} {f['unit']}")
+        for n in res["needs"]:  # asked for and not computed: a failure, never a pass
+            fails.append(f"{n['check']}: {n['item']}: {n['why']}")
+        warns += res.get("notes", [])
+        return {"findings": res["findings"], **({"monte_carlo": res["monte_carlo"]} if "monte_carlo" in res else {})}
+
     def drawing(fails, warns):
         from .sch_drawing_check import check_drawing
         res = check_drawing(str(sch))
@@ -946,7 +964,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     it_raw = raw_intent(it)
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
-                     ("stress", stress_), ("signals", signals_), ("drawing", drawing), ("pcb", board), ("copper", copper)):
+                     ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
     return {"passed": not failures, "sections": secs, "failures": failures}

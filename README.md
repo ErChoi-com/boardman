@@ -39,9 +39,14 @@ kicad_mcp/
                        current, crystal load caps and start-up margin, RC corners, each over its parts' tolerance
                        corners), worst_case
                        (ngspice with every resistor and rail at its worst edge), check_board (ERC + voltages +
-                       design + worst case + stress + signals + drawing + DRC + copper in one pass/fail list)
+                       design + worst case + stress + signals + analog + drawing + DRC + copper in one pass/fail list)
   bus_checks.py        check_design's bus maths: I2C rise time, sink current and bus capacitance per mode (NXP
                        UM10204), the USB-C sink Rd and the USB full-speed pull-up and its rail
+  analog_check.py      check_analog: ngspice beyond DC, against the intent's "analog" section: a filter's
+                       gain, -3 dB corner, attenuation, peaking and phase over tolerance and temperature,
+                       channel matching, noise at a converter's input over a band, what the input
+                       protection does across an input sweep, every chip pin during power-up; parts with
+                       no model on the path make an item unchecked, never passed
   stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
                        series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
                        against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
@@ -290,7 +295,7 @@ Renode run, one stage per test (about 15 minutes).
 2. `sch_apply` with place / wire / connect / power_flag ops (or the single-edit tools: `add_symbol`, `label_pin`, ...)
 3. `get_netlist`, then `check_board` (write what you meant in `intent.json` first: rail voltages,
    net ranges, LED currents, ADC full scale; `check_board` runs ERC, voltages, design maths,
-   worst case, stress, signals and drawing rules against it; once the board is routed it adds DRC and
+   worst case, stress, signals, analog and drawing rules against it; once the board is routed it adds DRC and
    the copper check: track / via current and IR drop through the copper as drawn)
 4. `set_board_outline`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
 5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
