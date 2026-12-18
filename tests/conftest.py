@@ -37,7 +37,7 @@ def fixture(fn=None, *, autouse=False):
 
 
 def _repo_files() -> set[Path]:
-    skip = {".venv", "__pycache__", ".kicad-mcp", ".pytest_cache"}
+    skip = {".git", ".venv", "__pycache__", ".kicad-mcp", ".pytest_cache"}
     return {p for p in ROOT.rglob("*") if p.is_file() and not skip & set(p.relative_to(ROOT).parts)}
 
 

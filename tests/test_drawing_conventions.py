@@ -562,3 +562,36 @@ def test_max_crossings_is_a_style_setting(work):
             raise AssertionError(f"max_crossings {v!r} was accepted")
         assert ST.load(x["sch"])["max_crossings"] == 1
     P.postcondition(f, _cross_case(work), holds=holds, seeds=range(2))
+
+
+def _entry_case(work, jx, hx):
+    """A 5 V input connector J1 at x=jx feeding an AMS1117, whose 3.3 V output runs to a header J2 at
+    x=hx; every pin joined by power symbols."""
+    _n[0] += 1
+    sch = create_project(str(work / f"e{_n[0]}"), "brd")["schematic"]
+    SC.add_symbol(sch, "Regulator_Linear:AMS1117-3.3", 127.0, 101.6, ref="U1", value="AMS1117-3.3")
+    for ref, x in (("J1", jx), ("J2", hx)):
+        SC.add_symbol(sch, "Connector:Conn_01x02_Pin", x, 101.6, ref=ref, value="Conn")
+    for pin, net in (("J1.1", "+5V"), ("J1.2", "GND"), ("U1.3", "+5V"), ("U1.1", "GND"), ("U1.2", "+3V3"),
+                     ("J2.1", "+3V3"), ("J2.2", "GND")):
+        SC.connect_power(sch, pin, net)
+    return sch
+
+
+def test_power_enters_where_the_flow_starts(work):
+    """The 5 V input connector drawn left of the regulator passes, and the 3.3 V header may sit
+    anywhere (the regulator makes that rail); the input connector drawn on the right fails, naming
+    J1 and +5V; flow 'none' leaves it unjudged; flow 'right_to_left' turns the verdicts round.
+    Mistake: treating every connector on a rail as where power enters, or ignoring the flow."""
+    from kicad_mcp import style as ST
+    good = _entry_case(work, 50.8, 203.2)
+    assert not _kinds(good, "power_entry_late")
+    bad = _entry_case(work, 203.2, 50.8)
+    (i,) = _kinds(bad, "power_entry_late")
+    assert i["what"].startswith("J1 brings +5V") and "left to right" in i["what"], i
+    ST.set_schematic_style(bad, {"flow": "none"})
+    assert not _kinds(bad, "power_entry_late")
+    ST.set_schematic_style(bad, {"flow": "right_to_left"})
+    assert not _kinds(bad, "power_entry_late")
+    ST.set_schematic_style(good, {"flow": "right_to_left"})
+    assert [x["what"][:13] for x in _kinds(good, "power_entry_late")] == ["J1 brings +5V"]

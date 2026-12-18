@@ -26,7 +26,9 @@ export_renode writes board.repl (the chip's Renode CPU file plus the board's LED
 their pins, polarity from the schematic, and the bus parts renode_parts finds a Renode model for)
 and board.resc (load the board and the firmware ELF, open a terminal on each UART the firmware
 uses). Parts on the buses with no (usable) Renode model are listed in not_modelled with why.
-run_firmware runs an ELF on that board in Renode headless for a span of virtual time and returns
+export_renode also says, from the board alone, which UARTs reach a connector (uart_connectors).
+run_firmware runs an ELF on that board in Renode headless for a span of virtual time, with timed
+inputs if given (button presses, text typed into a UART, a sensor's reading), and returns
 each UART's output, the LEDs' changes (virtual time) and Renode's errors.
 """
 from __future__ import annotations
@@ -495,6 +497,8 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     board's LEDs and buttons on their pins with polarity from the schematic, I2C/SPI parts Renode
     models at their strap address) and board.resc (load
     it, load elf, a terminal on each UART the firmware uses). Run: renode <out_dir>/board.resc.
+    Also returns, from the board alone, uart_connectors {uart: {TX/RX: [connector pins]}}: the
+    UARTs whose lines reach a connector (the header a firmware's console must use).
     firmware: its pin file (as check_firmware_pins), for the UARTs and the bus parts listed in
     not_modelled. Fails for a chip Renode has no CPU file for, naming what it supports."""
     S = _Sch(schematic, mcu)
@@ -534,6 +538,7 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
         lines.append("")
     uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
                     if d["role"] and _bus_class(d["role"][0]) == "UART"})
+    uart_pins = _uart_connectors(schematic, S, cpu)
     not_modelled = [f"{d['ref']}: {d['why']}" for d in rp["not_modelled"]]
     said = {d["ref"] for d in rp["not_modelled"]} | {d["ref"] for d in rp["attached"]}
     for pin, d in sorted(fw["pins"].items()):
@@ -558,8 +563,26 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
     return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu,
-            "leds": leds, "buttons": buttons, "uarts": uarts, "attached": rp["attached"], "not_modelled": not_modelled,
+            "leds": leds, "buttons": buttons, "uarts": uarts, "uart_connectors": uart_pins,
+            "attached": rp["attached"], "not_modelled": not_modelled,
             "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}
+
+
+def _uart_connectors(schematic: str, S: _Sch, cpu: str) -> dict:
+    """From the board alone: Renode UART name -> {TX/RX: [connector pins]} for each UART line whose
+    MCU pin (by the symbol's alternate functions) reaches a connector, directly or through a resistor."""
+    from .renode_parts import _mcu_roles
+    out: dict = {}
+    for num, roles in _mcu_roles(schematic, S, None).items():
+        net = S.pin(S.mcu, num).get("net", "").lstrip("/")
+        if not S.wired(net, num):
+            continue
+        at = sorted({f"{r}.{p}" for n, _ in S.through_r(net) for r, p in S.nets.get(n, [])
+                     if _head(r) in CONNECTOR_PREFIXES})
+        for inst, line in roles:
+            if at and _bus_class(inst) == "UART" and line in ("TX", "RX"):
+                out.setdefault(_renode_uart(inst, cpu), {}).setdefault(line, []).extend(at)
+    return {u: {k: sorted(set(v)) for k, v in d.items()} for u, d in sorted(out.items())}
 
 
 def renode_exe() -> Path:
@@ -578,6 +601,71 @@ def renode_exe() -> Path:
         return Path(w)
     raise FileNotFoundError(f"Renode not found: set the {RENODE_ENV} environment variable to the renode "
                             f"executable or its folder, or put renode on PATH")
+
+
+_IDENT = re.compile(r"[A-Za-z_]\w*")
+
+
+def _inputs(inputs, ex: dict, seconds: float) -> list:
+    """[(at, [monitor commands])] in time order, from run_firmware's inputs, each checked against the
+    board so a typo fails here and not as a silent Renode error."""
+    if inputs is None:
+        return []
+    if not isinstance(inputs, list):
+        raise TypeError("inputs must be a list of {at, ...}")
+    parts = {}
+    for d in ex["attached"]:
+        parts.setdefault(d["ref"], []).append(d["path"])
+    out = []
+    for i, x in enumerate(inputs):
+        w = f"inputs[{i}]"
+        if not isinstance(x, dict) or "at" not in x:
+            raise ValueError(f"{w}: give {{at, ...}}")
+        at = x["at"]
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < seconds:
+            raise ValueError(f"{w}.at must be a time in [0, {seconds}) s")
+        kinds = [k for k in ("press", "release", "uart", "part") if k in x]
+        if len(kinds) != 1:
+            raise ValueError(f"{w}: give one of press, release, uart (with text) or part (with set)")
+        k = kinds[0]
+        if k in ("press", "release"):
+            ref = x[k]
+            if ref not in ex["buttons"]:
+                raise ValueError(f"{w}: {ref!r} is not a button on this board (buttons: {sorted(ex['buttons'])})")
+            _only_keys(x, ("at", k), w)
+            cmds = [f"sysbus.{ex['buttons'][ref]['port']}.{_ident(ref)} {'Press' if k == 'press' else 'Release'}"]
+        elif k == "uart":
+            _only_keys(x, ("at", "uart", "text"), w)
+            known = sorted(set(ex["uarts"]) | set(ex["uart_connectors"]))
+            if not isinstance(x["uart"], str) or x["uart"] not in known:
+                raise ValueError(f"{w}.uart: {x['uart']!r} is not a UART of this board's MCU ({known})")
+            if not isinstance(x.get("text"), str) or not x["text"]:
+                raise ValueError(f"{w}.text: the characters to type")
+            cmds = [f"sysbus.{x['uart']} WriteChar {b}" for b in x["text"].encode("utf-8")]
+        else:
+            _only_keys(x, ("at", "part", "set"), w)
+            paths = parts.get(x["part"])
+            if not paths:
+                raise ValueError(f"{w}: {x['part']!r} is not a part Renode models on this board ({sorted(parts)})")
+            if len(paths) != 1:
+                raise ValueError(f"{w}: {x['part']} is several Renode models ({paths}): not supported")
+            if not isinstance(x["set"], dict) or not x["set"]:
+                raise ValueError(f"{w}.set: {{property: number}}")
+            cmds = []
+            for prop, v in x["set"].items():
+                if not isinstance(prop, str) or not _IDENT.fullmatch(prop):
+                    raise ValueError(f"{w}.set: {prop!r} is not a property name")
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+                    raise ValueError(f"{w}.set.{prop}: a number")
+                cmds.append(f"{paths[0]} {prop} {v!r}")
+        out.append((float(at), i, cmds))
+    return [(at, cmds) for at, _, cmds in sorted(out)]
+
+
+def _only_keys(x: dict, keys: tuple, w: str):
+    bad = sorted(set(x) - set(keys))
+    if bad:
+        raise ValueError(f"{w}: unknown key(s) {bad}; allowed: {list(keys)}")
 
 
 # IronPython run inside Renode (the monitor reads escapes in it: chr(10), not a backslash-n): every UART's bytes to uart_<name>.txt, each LED change (virtual
@@ -619,11 +707,16 @@ for _f in _files:
 
 @mcp.tool()
 def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
-                 out_dir: str | None = None, mcu: str | None = None) -> dict:
+                 out_dir: str | None = None, mcu: str | None = None, inputs: list[dict] | None = None) -> dict:
     """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
     file, LEDs and buttons, the bus parts Renode models at their strap addresses) for `seconds`
     of virtual time. Returns {uart: {name: text}, leds: [{led, t, on}], errors, not_modelled,
     ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder) or PATH.
+    inputs: what happens to the board at a virtual time `at` (seconds, 0 = before it starts):
+    {at, press: SW1} / {at, release: SW1} for a button export_renode found; {at, uart: usart1,
+    text: "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
+    uart_connectors); {at, part: U3, set: {Temperature: 23.5}} for a property of a bus part
+    Renode models (the BME280's Temperature, Pressure, Humidity, ...).
     firmware: its pin file, which settles which bus a part is on. out_dir: default
     <project>/renode."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
@@ -632,6 +725,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
     ex = export_renode(schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), mcu)
+    steps = _inputs(inputs, ex, seconds)
     exe = renode_exe()
     for f in out.glob("*.txt"):
         f.unlink()
@@ -640,8 +734,14 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     resc = [f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription @{Path(ex['repl']).resolve().as_posix()}",
             f"sysbus LoadELF @{Path(elf).resolve().as_posix()}", f"logLevel {RENODE_LOG_LEVEL}",
-            _TAP % {"dir": d, "leds": leds}, "emulation SetGlobalAdvanceImmediately true",
-            f'emulation RunFor "{seconds}"', _DONE % {"dir": d}, "quit"]
+            _TAP % {"dir": d, "leds": leds}, "emulation SetGlobalAdvanceImmediately true"]
+    t = 0.0
+    for at, cmds in steps:
+        if at > t:
+            resc.append(f'emulation RunFor "{at - t:.6f}"')
+            t = at
+        resc += cmds
+    resc += [f'emulation RunFor "{seconds - t:.6f}"', _DONE % {"dir": d}, "quit"]
     run = out / "run.resc"
     run.write_text("\n".join(resc) + "\n", encoding="utf-8")
     log = out / "renode.log"

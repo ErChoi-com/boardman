@@ -226,3 +226,47 @@ def test_run_firmware_names_how_to_find_renode(work):
         raise AssertionError("ran without knowing where Renode is")
     finally:
         os.environ.update({k: v for k, v in saved.items() if v is not None})
+
+
+def test_run_inputs_are_checked_against_the_board_and_sent_in_time_order(work):
+    """run_firmware's inputs become Renode monitor commands at their virtual time: a part's
+    property set on the model at its bus path, a button pressed on its GPIO port, text typed one
+    byte at a time; and export_renode names the UART whose TX and RX reach the header. Each kind of
+    mistake (a part or button the board doesn't have, a time outside the run, two actions in one
+    input, a stray key, a non-number) is refused before Renode runs. Catches: a typo that would
+    only show as a silent Renode error, inputs sent out of order, the INA228 put at another path,
+    the console UART taken from the firmware instead of the wiring."""
+    sch, fw = _ina228_board(work)
+    ex = F.export_renode(sch, str(work / "ina_sim"), firmware=fw)
+    assert [(d["ref"], d["path"]) for d in ex["attached"]] == [("U2", "sysbus.i2c1.U2")], ex["attached"]
+    assert ex["uart_connectors"] == {"usart3": {"TX": ["J1.1"], "RX": ["J1.2"]}}, ex["uart_connectors"]
+    ex["buttons"] = {"SW1": {"port": "gpioPortC", "pin": "PC13"}}
+    got = F._inputs([{"at": 0.5, "uart": "usart3", "text": "ab"}, {"at": 0.1, "press": "SW1"},
+                     {"at": 0.1, "part": "U2", "set": {"Temperature": 25, "BusVoltage": 3.25}},
+                     {"at": 0, "release": "SW1"}], ex, 1.0)
+    assert got == [(0.0, ["sysbus.gpioPortC.SW1 Release"]), (0.1, ["sysbus.gpioPortC.SW1 Press"]),
+                   (0.1, ["sysbus.i2c1.U2 Temperature 25", "sysbus.i2c1.U2 BusVoltage 3.25"]),
+                   (0.5, ["sysbus.usart3 WriteChar 97", "sysbus.usart3 WriteChar 98"])], got
+    assert F._inputs(None, ex, 1.0) == []
+    for bad, says in (({"at": 0, "press": "SW9"}, "not a button"), ({"at": 1.0, "press": "SW1"}, "at must be"),
+                      ({"at": -0.1, "press": "SW1"}, "at must be"), ({"at": True, "press": "SW1"}, "at must be"),
+                      ({"press": "SW1"}, "give {at"), ({"at": 0, "press": "SW1", "release": "SW1"}, "one of"),
+                      ({"at": 0}, "one of"), ({"at": 0, "press": "SW1", "x": 1}, "unknown key"),
+                      ({"at": 0, "uart": "usart3; quit", "text": "a"}, "not a UART"),
+                      ({"at": 0, "uart": "usart9", "text": "a"}, "not a UART"), ({"at": 0, "uart": "sysbus", "text": "a"}, "not a UART"), ({"at": 0, "uart": "usart3"}, "text"),
+                      ({"at": 0, "part": "U7", "set": {"T": 1}}, "not a part"), ({"at": 0, "part": "U2", "set": {}}, "set"),
+                      ({"at": 0, "part": "U2", "set": {"T x": 1}}, "property"),
+                      ({"at": 0, "part": "U2", "set": {"T": "1"}}, "a number"),
+                      ({"at": 0, "part": "U2", "set": {"T": float("nan")}}, "a number")):
+        try:
+            F._inputs([bad], ex, 1.0)
+        except ValueError as e:
+            assert says in str(e), (bad, e)
+        else:
+            raise AssertionError(f"accepted {bad}")
+    try:
+        F._inputs({"at": 0}, ex, 1.0)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("accepted inputs that are not a list")

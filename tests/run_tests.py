@@ -53,26 +53,38 @@ def run_one(fn) -> tuple[bool | None, str]:
     """(True, "") passed, (False, traceback) failed, (None, reason) skipped."""
     cache, teardown = {}, []
     ok, msg = True, ""
+    unraisable, hook = [], sys.unraisablehook
+    # a ResourceWarning raised in __del__ (a file or subprocess left to the garbage collector)
+    # never reaches the warnings filter: it goes to sys.unraisablehook, so catch it there too
+    sys.unraisablehook = unraisable.append
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ResourceWarning)
-            for a in AUTOUSE:
-                _resolve(a, cache, teardown)
-            args = {a: _resolve(a, cache, teardown) for a in inspect.signature(fn).parameters}
-            for params in getattr(fn, "_cases", [None]):  # @cases(...) from the template
-                fn(**args, **(params or {}))
+            try:
+                for a in AUTOUSE:
+                    _resolve(a, cache, teardown)
+                args = {a: _resolve(a, cache, teardown) for a in inspect.signature(fn).parameters}
+                for params in getattr(fn, "_cases", [None]):  # @cases(...) from the template
+                    fn(**args, **(params or {}))
+            except unittest.SkipTest as e:
+                ok, msg = None, str(e)
+            except Exception:
+                ok, msg = False, traceback.format_exc(limit=6)
+            for gen in reversed(teardown):
+                try:
+                    next(gen)
+                except StopIteration:
+                    pass
+                except Exception:
+                    ok, msg = False, msg + traceback.format_exc(limit=4)
+            # collect here, failed or not, so a leak is blamed on this test and not a later one
             gc.collect()
-    except unittest.SkipTest as e:
-        ok, msg = None, str(e)
-    except Exception:
-        ok, msg = False, traceback.format_exc(limit=6)
-    for gen in reversed(teardown):
-        try:
-            next(gen)
-        except StopIteration:
-            pass
-        except Exception:
-            ok, msg = False, msg + traceback.format_exc(limit=4)
+    finally:
+        sys.unraisablehook = hook
+    if unraisable:
+        ok, msg = False, msg + "".join(f"unraisable in {u.object!r}: {u.exc_type.__name__}: {u.exc_value}
+"
+                                       for u in unraisable)
     return ok, msg
 
 

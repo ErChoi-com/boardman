@@ -9,8 +9,12 @@ intent = {
   "rails":      {"VBUS": 48, "+5V": {"nom": 5, "min": 4.75, "max": 5.25}},  # a number is exact
   "nets":       {"VREF": "2.5±2%", "MID": [1.0, 2.0]},           # DC ranges (as check_voltages expect)
   "regulators": {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}},
-  "leds":       {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20}, "D3": {"vf": 3.0}},
-  "crystals":   {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%"}},
+  "leds":       {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20},
+                 "D3": {"vf": 3.0, "cathode_v": [0, 0.4]}},       # a GPIO sinks D3: its VOL range
+  "crystals":   {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%",
+                        "esr_ohm": 150, "c0_pf": 7, "gm_ma_v": 25}},          # the last three: start-up margin
+  "i2c":        {"I2C_SCL": {"mode": "fast", "cb_pf": 50}},       # bus_checks.py: I2C and USB maths
+  "usb":        {"rd_tol": "10%"},
   "filters":    {"FILT": "1.6k±10%"},                            # RC corner (Hz) at that net
   "adc":        {"SENSE": {"full_scale": 3.3}},                  # worst-case max must stay below
   "tolerance":  {"R": "1%", "C": "10%", "R5": "5%"},             # by kind or by ref
@@ -23,7 +27,9 @@ give the exact worst case):
                     Vref·(1 + Rbot/Rtop) + Iadj·Rbot on an ADJ pin (LM317 style)
   led_current       (Vsrc − Vf − Vsink) / R                       want: 1 to 20 mA
   crystal_load      C1·C2/(C1 + C2) + Cstray                      want: the crystal's CL ±15 %
+  osc_margin        gm / (4·ESR·(2πf)²·(C0 + CL)²)                want: at least 5 (ST AN2867)
   filter_corner     1 / (2π·R·C), only for nets named in filters  want: as given
+  i2c_*, usb_*      I2C pull-up rise time and sink current, USB-C Rd and the USB pull-up: bus_checks.py
 worst_case runs ngspice with every resistor at the edge of its tolerance and every rail at its min
 or max: one run to see which way each part pushes each net, one run with every net's two worst
 corners. In a resistive network each net voltage is monotonic in each resistor, so this is the
@@ -43,10 +49,13 @@ from . import check_voltages as CV
 from . import simulate as SIM
 from .app import mcp
 
-_KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance",
+_KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
          "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # these five: stress.py
          "layout")  # the layout constraints (explore_core.load); the design checks ignore it
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
+_OSC_KEYS = ("esr_ohm", "c0_pf", "gm_ma_v", "freq_mhz", "min_margin")
+_OSC_MIN_MARGIN = 5.0      # ST AN2867: gain margin gm / gm_crit of at least 5 for a reliable start
+_NO_LIMIT = 1e9
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")
 # Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
@@ -191,6 +200,8 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
     out.update(stress.parse_intent(it, net, ref, _num, _dict, _only))
     from . import copper_check
     out.update(copper_check.parse_intent(it, net, ref, _num, _dict, _only))
+    from . import bus_checks
+    out.update(bus_checks.parse_intent(it, net, ref, _num, _dict, _only, _tol))
     from . import signals
     out.update(signals.parse_intent(it, net, ref, _num, _dict, _only,
                                     {r: p.get("pins", {}) for r, p in parts.items()}))
@@ -225,16 +236,20 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             _want(v["want"], 1.0, f"regulators[{r!r}].want")
     for r, v in _dict(it.get("leds", {}), "leds").items():
         v = _dict(v, f"leds[{r!r}]")
-        _only(v, ("vf", "vf_tol", "min_ma", "max_ma"), f"leds[{r!r}]")
+        _only(v, ("vf", "vf_tol", "min_ma", "max_ma", "anode_v", "cathode_v"), f"leds[{r!r}]")
         k = r if r == "default" else ref(r, "leds")
         d = {x: _num(v[x], f"leds[{r!r}].{x}") for x in ("vf", "vf_tol", "min_ma", "max_ma") if x in v}
         if any(d.get(x, 0) < 0 for x in d):
             raise ValueError(f"leds[{r!r}]: values must be >= 0")
+        for x in ("anode_v", "cathode_v"):   # [min, max] at a driven end, e.g. a pin's output low level
+            if x in v:
+                lo, hi = _want(v[x], None, f"leds[{r!r}].{x}")
+                d[x] = ((lo + hi) / 2, lo, hi)
         out["leds"][k] = d
     for r, v in _dict(it.get("crystals", {}), "crystals").items():
         v = _dict(v, f"crystals[{r!r}]")
-        _only(v, ("load_pf", "stray_pf", "want"), f"crystals[{r!r}]")
-        d = {x: _num(v[x], f"crystals[{r!r}].{x}") for x in ("load_pf", "stray_pf") if x in v}
+        _only(v, ("load_pf", "stray_pf", "want") + _OSC_KEYS, f"crystals[{r!r}]")
+        d = {x: _num(v[x], f"crystals[{r!r}].{x}") for x in ("load_pf", "stray_pf") + _OSC_KEYS if x in v}
         if any(x < 0 for x in d.values()):
             raise ValueError(f"crystals[{r!r}]: values must be >= 0")
         if "want" in v:
@@ -454,10 +469,12 @@ def _leds(b: _Board, findings, needs):
             continue
         side, r, far, other = series
         src, sink = (far, other) if side == "A" else (other, far)
-        vs, vk = b.volts(src), b.volts(sink)
+        vs, vk = d.get("anode_v") or b.volts(src), d.get("cathode_v") or b.volts(sink)
         if vs is None or vk is None:
+            end = ("anode_v", src) if vs is None else ("cathode_v", sink)
             needs.append({"check": "led_current", "part": ref,
-                          "why": f"no known voltage on {src if vs is None else sink}: give it in rails"})
+                          "why": f"no known voltage on {end[1]}: give it in rails, or leds.{ref}.{end[0]} "
+                                 f"[min, max] (a driving pin's output level)"})
             continue
         try:
             R = b.value(r)
@@ -511,6 +528,30 @@ def _crystals(b: _Board, findings, needs):
         findings.append(_finding("crystal_load", ref, [ref, *caps],
                                  f"{caps[0]} {c1:g}p · {caps[1]} {c2:g}p / ({c1:g}p + {c2:g}p) + {stray:g}p stray",
                                  f(c1, c2), "pF", rng, want))
+        _osc_margin(b, ref, info, it, f(c1, c2), rng, findings, needs)
+
+
+def _osc_margin(b, ref, info, it, cl, cl_rng, findings, needs):
+    """Pierce oscillator start-up: gm / gm_crit, gm_crit = 4·ESR·(2πf)²·(C0 + CL)² (ST AN2867)."""
+    freq = it.get("freq_mhz")
+    if freq is None:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*MHz", " ".join([str(info.get("value", ""))] +
+                                                        [str(v) for v in info.get("fields", {}).values()]), re.I)
+        freq = float(m.group(1)) if m else None
+    have = {"esr_ohm": it.get("esr_ohm"), "c0_pf": it.get("c0_pf"), "gm_ma_v": it.get("gm_ma_v"), "freq_mhz": freq}
+    lack = [k for k, v in have.items() if v is None]
+    if lack:
+        needs.append({"check": "osc_margin", "part": ref,
+                      "why": f"give crystals.{ref}.{', '.join(lack)} (ESR max and C0 from the crystal's datasheet, "
+                             f"gm from the chip's oscillator table) to check it starts"})
+        return
+    want_min = it.get("min_margin", _OSC_MIN_MARGIN)
+    w = 2 * math.pi * freq * 1e6
+    f = lambda c: have["gm_ma_v"] * 1e-3 / (4 * have["esr_ohm"] * w ** 2 * ((have["c0_pf"] + c) * 1e-12) ** 2)  # noqa: E731
+    findings.append(_finding("osc_margin", ref, [ref],
+                             f"gm {have['gm_ma_v']:g} mA/V / (4 · ESR {have['esr_ohm']:g} Ω · (2π · {freq:g} MHz)² · "
+                             f"(C0 {have['c0_pf']:g}p + CL {cl:.3g}p)²)",
+                             f(cl), "×", _corners(f, [cl_rng]), (want_min, _NO_LIMIT)))
 
 
 def _filters(b: _Board, findings, needs):
@@ -538,15 +579,20 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     """Check the circuit's maths against what was meant (intent: a dict, a JSON path, or None for the
     project's intent.json). Finds regulator feedback dividers (Vref·(1+Rtop/Rbot) against the
     output rail ±5 %), LED currents ((V − Vf)/R against 1–20 mA), crystal load caps (against the
-    crystal's CL ±15 %) and RC filters named in intent filters, each over the worst-case corners of
+    crystal's CL ±15 %) and its start-up margin (gm over the critical gm: at least 5), I2C
+    pull-ups (rise time and sink current for the bus mode), USB-C Rd and the USB D+/D− pull-up, and
+    RC filters named in intent filters, each over the worst-case corners of
     its parts' tolerances (R 1 %, C 10 % unless the Value, a Tolerance field or the intent says).
     Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}:
     'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
     it = load_intent(intent, schematic_path)
     b = _Board(schematic_path, it)
     findings, needs = [], []
+    from . import bus_checks
     for step in (_regulators, _leds, _crystals, _filters):
         step(b, findings, needs)
+    for step in (bus_checks.i2c, bus_checks.usb):
+        step(b, findings, needs, _corners, _finding)
     return {"passed": all(f["ok"] for f in findings), "findings": findings, "needs": needs}
 
 
@@ -689,8 +735,9 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
             e = out_nets.setdefault(n, {"nominal": SIM._sig(nominal.get(n, float("nan")))})
             e["max" if sign > 0 else "min"] = SIM._sig(row.get(n, float("nan")))
 
-    CV._check_voltages(schematic_path, rails={n: v[0] for n, v in it["rails"].items()}, then=then,
-                       timeout_s=timeout)
+    # expect: a net the intent gives a range keeps its value when it is also on a connector pin
+    CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
+                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
     for n, e in out_nets.items():
         if "unknown" in e:
             continue
@@ -742,6 +789,20 @@ def _fmt(v: dict) -> str:
     return f"{v['check']}: {rest}"
 
 
+def raw_intent(it: dict) -> dict:
+    """A loaded intent back in intent form, for check_board's calls of the other checks:
+    load_intent(raw_intent(it)) == it."""
+    from . import bus_checks, stress
+    leds = {k: {x: (list(v[1:]) if x in ("anode_v", "cathode_v") else v) for x, v in d.items()}
+            for k, d in it["leds"].items()}
+    return {"rails": {n: {"nom": v[0], "min": v[1], "max": v[2]} for n, v in it["rails"].items()},
+            "nets": {n: list(w) for n, w in it["nets"].items()},
+            "regulators": it["regulators"], "leds": leds,
+            "crystals": it["crystals"], "filters": {n: list(w) for n, w in it["filters"].items()},
+            "adc": it["adc"], "tolerance": it["tolerance"], "copper": it["copper"], "signals": it["signals"],
+            **bus_checks.raw_intent(it), **stress.raw_intent(it)}
+
+
 @mcp.tool()
 def check_board(path: str, intent: dict | str | None = None, skip: list[str] | None = None) -> dict:
     """Every check in one pass: ERC (and lint errors), DC voltages (check_voltages with the intent's
@@ -749,7 +810,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     component stress against derated ratings (check_stress: owns cap voltage and resistor power),
     how the chips talk (check_signals: tied inputs, cross-domain drive, logic levels, pull-ups),
     the drawing (wires through parts, diagonal wires, overlapping or crowded parts, sideways power
-    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch)
+    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, edge connectors set back from the edge)
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
     stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
@@ -856,6 +917,10 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
             return {"skipped": True}
         from .cli_tools import run_drc
+        from .edge_check import check_edge_connectors
+        edge = check_edge_connectors(str(pcb))
+        fails += edge["failures"]
+        warns += edge["notes"]
         rep = run_drc(str(pcb), max_items=500)
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
@@ -879,13 +944,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         warns += res["warnings"]
         return {"drops": res["drops"]}
 
-    from . import stress
-    it_raw = {"rails": {n: {"nom": v[0], "min": v[1], "max": v[2]} for n, v in it["rails"].items()},
-              "nets": {n: list(w) for n, w in it["nets"].items()},
-              "regulators": it["regulators"], "leds": it["leds"],
-              "crystals": it["crystals"], "filters": {n: list(w) for n, w in it["filters"].items()},
-              "adc": it["adc"], "tolerance": it["tolerance"], "copper": it["copper"], "signals": it["signals"],
-              **stress.raw_intent(it)}
+    it_raw = raw_intent(it)
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
                      ("stress", stress_), ("signals", signals_), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)

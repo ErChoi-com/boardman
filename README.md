@@ -36,14 +36,18 @@ kicad_mcp/
   check_voltages.py    check_voltages: every net's DC voltage from ngspice (rails from power-net names), flags pins
                        past their chip's supply, caps past their rating, resistors past their package's power
   design_check.py      the board's own rules, from <project>/intent.json: check_design (regulator feedback, LED
-                       current, crystal load caps, RC corners, each over its parts' tolerance corners), worst_case
+                       current, crystal load caps and start-up margin, RC corners, each over its parts' tolerance
+                       corners), worst_case
                        (ngspice with every resistor and rail at its worst edge), check_board (ERC + voltages +
                        design + worst case + stress + signals + drawing + DRC + copper in one pass/fail list)
+  bus_checks.py        check_design's bus maths: I2C rise time, sink current and bus capacitance per mode (NXP
+                       UM10204), the USB-C sink Rd and the USB full-speed pull-up and its rail
   stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
                        series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
                        against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                        ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
-                       corners; unknown power-path ratings fail unless waived; a nominal power budget
+                       corners (a part on a net ngspice can't solve is named as unchecked); unknown power-path
+                       ratings fail unless waived; a nominal power budget
   explore_core.py      the candidate search engine both sides share: constraint terms (weights, hard limits, fixed
                        rules that can't be switched off), parameters, candidate variants, measurers, scoring,
                        ranking, workers in their own processes, and writing the best candidate after a checkpoint
@@ -71,13 +75,17 @@ kicad_mcp/
                        pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                        roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;
                        export_renode: board.repl / board.resc (LEDs and buttons with polarity, bus parts Renode
-                       models at their strap address (renode_parts.py), UART terminals); run_firmware: run an ELF
-                       on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
+                       models at their strap address (renode_parts.py), UART terminals, which UART reaches a
+                       connector); run_firmware: run an ELF on it headless (Renode from the RENODE env var or
+                       PATH) with timed inputs (button presses, text typed into a UART, a sensor's reading):
+                       UART text, LED changes, errors
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
-                       sideways power symbols, off-grid pins, overlapping text, caps joined only by name or parked
+                       sideways power symbols, off-grid pins, overlapping text (a warning), caps joined only by name or parked
                        further than decap_max from the pins they serve (38.1 mm: it catches a cap parked across
                        the sheet, not one a row or two away; `params.decap_max_mm` tightens it), parts with
                        nothing wired to another part, a power symbol or a global label
+  edge_check.py        check_edge_connectors: each USB, barrel, RJ45, audio or edge coax socket's mouth on the
+                       board edge (the footprint's "PCB Edge" marker, else the body side away from its pads)
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
@@ -119,6 +127,10 @@ kicad_mcp/
   hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
   fab.py               fab_package: DRC/ERC gate, Gerbers + drill zip, BOM and CPL with LCSC numbers and
                        JLCPCB rotation corrections (data/jlc_rotations.json from copper-kicad-mcp)
+  cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
+                       ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
+                       BOM at a quantity, naming every part with no number, no or stale price, too little stock)
+  board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
   batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
   sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
   live.py              the live tool: drive a running PCB editor over KiCad's IPC API
@@ -136,6 +148,9 @@ kicad_mcp/
                        delete / move wires and labels, connectivity at a point, region, layout check, grid snap,
                        replace_symbol, rename_net, unconnected pins, sheet properties, net-class directives,
                        back-annotation from the board)
+  sch_nets.py          name_net / name_nets (name a wired net), reconnect_pin (move a pin onto another net),
+                       each checked against kicad-cli's netlist and undone when wrong
+  recipes.py           MCP prompts: the tool chains for common edits, with the checks between them
   sch_tidy.py          tidy_schematic, arrange_symbols, untangle_labels
   diff_pairs.py        define_diff_pair (net class with pair width / gap + .kicad_dru rule: gap window, width,
                        skew, uncoupled length), list_diff_pairs, check_diff_pairs (measured skew, edge gap,
@@ -147,10 +162,13 @@ kicad_mcp/
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
   quality/properties.py  DiscordBot's property templates (idempotent, round_trip, undoes, postcondition,
-                       never_crashes, stateful, ...), copied unchanged
+                       never_crashes, stateful, ...), plus catches; order_independent also tries the
+                       reversed order, and a numpy False fails like False. test_quality_properties.py
+                       checks every template passes a true rule and catches a false one
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
-  run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);
+  run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
+                       when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
   test_explore_core.py, test_explore_pcb.py, test_explore_sch.py, test_layout_checks.py  every term counts
                        exactly its planted mistake and nothing else, fixed limits can't be switched off,
@@ -206,30 +224,65 @@ tests/
 
 ## Setup
 
-Needs KiCad 10 (Windows paths below; on Linux/macOS use KiCad's Python the same way).
+**Install every dependency first, before running the server or the tests.** The tools call
+KiCad, ngspice, Renode and the ARM compiler as programs or libraries; a test that needs one that is
+missing fails and names it.
+
+| Needed for | What | Tested with |
+|---|---|---|
+| everything | KiCad 10: `kicad-cli` and the `pcbnew` Python module | 10.0.9 |
+| everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
+| voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
+| `run_firmware`, the end-to-end test | Renode | 1.17.0 |
+| the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
+| 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
+| tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
+
+Ubuntu 24.04:
+
+```bash
+sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
+sudo apt install kicad kicad-symbols kicad-footprints kicad-packages3d libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
+# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.0_amd64.deb)
+sudo apt install ./renode_1.17.0_amd64.deb
+export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
+# optional: sudo apt install openjdk-21-jre
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
+python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
+.venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
+claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
+
+On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-table` and
+`fp-lib-table` from `/usr/share/kicad/template/` to `~/.config/kicad/10.0/`.
+
+Windows (PowerShell):
 
 ```powershell
 git clone https://github.com/ErChoi-com/tracewright
 cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 ```
 
-The venv is built on KiCad's bundled Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+KiCad's Windows install includes ngspice. Renode: the portable build from
+https://github.com/renode/renode/releases (tested with 1.17), with `RENODE` set to its folder or
+executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
 
-Optional:
-- **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
-  (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
+The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
 
 Install every dependency before running the tests, and before reading a failure as a bug: most failures on
 a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
 simulation, worst-case and stress tests need it; Windows uses the one bundled with KiCad).
 
-Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
-`.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
-`.venv\Scripts\python.exe tests\run_tests.py`. `test_run_firmware` needs Renode and downloads three of
-Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first run.
+Tests: `.venv/bin/python -m playwright install --with-deps chromium` for the visual check (on Windows
+without `--with-deps`), then
+`.venv/bin/python tests/run_tests.py` (or `pytest`). `test_run_firmware` downloads three of
+Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first
+run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
+Renode run, one stage per test (about 15 minutes).
 
 ## Typical flow
 

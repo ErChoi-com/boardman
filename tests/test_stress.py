@@ -429,3 +429,26 @@ def test_check_board_has_a_stress_section_that_owns_ratings(work):
     assert any("cap_voltage: C1" in f for f in st["failures"]), st["failures"]
     v = res["sections"]["voltages"]
     assert not any("cap_voltage" in f or "resistor_power" in f for f in v["failures"] + v["warnings"]), v
+
+
+def test_passives_the_simulation_cant_reach_are_named_not_skipped(work):
+    """A resistor and a capacitor on a net set from off the board (a connector pin) have no DC
+    voltage: each is a need naming that net, never left out of the result. Catches: a part silently missing from both findings and needs."""
+    S = _S()
+    sch = _new(work, "dark")
+    SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value="10k", footprint="Resistor_SMD:R_0603_1608Metric")
+    SC.add_symbol(sch, "Device:C", 90, 60, ref="C1", value="100n 16V", footprint="Capacitor_SMD:C_0603_1608Metric")
+    SC.add_symbol(sch, "Device:R", 120, 60, ref="R2", value="1k", footprint="Resistor_SMD:R_0603_1608Metric")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x01", 150, 60, ref="J1", value="IN",
+                  footprint="Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical")
+    SC.connect_power(sch, "R1.1", "+5V")
+    for pin in ("R1.2", "C1.1", "J1.1"):
+        SC.label_pin(sch, pin, "EXT")
+    SC.connect_power(sch, "C1.2", "GND")
+    SC.connect_power(sch, "R2.1", "+5V")
+    SC.connect_power(sch, "R2.2", "GND")
+    out = S.check_stress(sch, {"rails": {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}}})
+    needs = {(n["check"], n["part"]): n["why"] for n in out["needs"]}
+    assert "EXT" in needs.get(("cap_voltage", "C1"), "") and "EXT" in needs.get(("resistor_power", "R1"), ""), out
+    got = _by(out)[("resistor_power", "R2")]
+    assert math.isclose(got["value"], 5.25 ** 2 / 1000, rel_tol=1e-3), got

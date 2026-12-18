@@ -1,0 +1,17 @@
+{
+  "_note": "Where to look up a price, by what each vendor is for. Kept to the vendor's own home site; no page layouts or fields, because sites change. Look it up with your own tools, then record_price.",
+  "vendors": [
+    {"id": "lcsc", "name": "LCSC Electronics", "site": "https://www.lcsc.com", "for": ["parts"],
+     "part_numbers": "LCSC numbers (C followed by digits, e.g. C25804); JLCPCB assembly draws its stock from LCSC"},
+    {"id": "jlcpcb", "name": "JLCPCB", "site": "https://jlcpcb.com", "for": ["pcb", "assembly"],
+     "part_numbers": "the same LCSC numbers; its parts library also says whether a part is basic or extended (extended parts add a setup fee)"},
+    {"id": "digikey", "name": "DigiKey", "site": "https://www.digikey.com", "for": ["parts"],
+     "part_numbers": "search by manufacturer part number"},
+    {"id": "mouser", "name": "Mouser Electronics", "site": "https://www.mouser.com", "for": ["parts"],
+     "part_numbers": "search by manufacturer part number"},
+    {"id": "pcbway", "name": "PCBWay", "site": "https://www.pcbway.com", "for": ["pcb", "assembly"],
+     "part_numbers": "instant quote from board size, layer count, thickness and quantity"},
+    {"id": "oshpark", "name": "OSH Park", "site": "https://oshpark.com", "for": ["pcb"],
+     "part_numbers": "priced per square inch for small batches"}
+  ]
+}

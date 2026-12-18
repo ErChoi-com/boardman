@@ -273,7 +273,7 @@ class _Model:
                     self.geo.add((cell[0] - ox * k, cell[1] - oy * k))
                 node = self._node("P")
                 if (info["ref"] or "").startswith("#"):  # power symbol: a net by its value
-                    if by_name:
+                    if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one
                         self.uf.union(node, ("PWR", info["value"]))
                 else:
                     self.pins[p["pin"]] = {"cell": cell, "out": (ox, oy), "node": node}

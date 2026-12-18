@@ -617,3 +617,135 @@ def test_check_design_is_deterministic(work):
         return rng.choice([None, {"regulators": {"U1": {"vref": 1.25}}, "tolerance": {"R": "5%"}}])
 
     P.deterministic(lambda i: _D().check_design(sch, i), gen, seeds=range(2))
+
+
+# ----------------------------------------------------------------------------- driven LED, oscillator start-up
+
+def test_led_with_a_driven_end_uses_its_output_level(work):
+    """An LED's cathode on a pin that sinks it (leds.D1.cathode_v, the pin's VOL range) or anode on a
+    pin that drives it (anode_v): I = (Va − Vf − Vk) / R, the worst case over those ranges, Vf ± vf_tol
+    and R ± 1 %. Without either level on a net with no known voltage, the LED is a need naming the
+    key to give. Catches: the given level ignored (cathode taken as 0 V), its range not widening
+    the worst case, a need that doesn't say what to give."""
+    for end, lv, ref_k in (("cathode_v", [0.0, 0.4], None), ("anode_v", [2.9, 3.3], None)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R3", value="470", footprint=_RFP)
+        SC.add_symbol(sch, "Device:LED", 60, 100, ref="D1", value="LED", footprint="LED_SMD:LED_0805_2012Metric")
+        SC.add_symbol(sch, "Connector_Generic:Conn_01x01", 100, 100, ref="J1", value="PIN",
+                      footprint="Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical")
+        if end == "cathode_v":      # +3V3 -> R3 -> D1 A, D1 K on the pin
+            SC.connect_power(sch, "R3.1", "+3V3")
+            SC.label_pin(sch, "R3.2", "LED_A")
+            SC.label_pin(sch, "D1.2", "LED_A")
+            SC.label_pin(sch, "D1.1", "PIN")
+        else:                       # the pin -> R3 -> D1 A, D1 K to GND
+            SC.label_pin(sch, "R3.1", "PIN")
+            SC.label_pin(sch, "R3.2", "LED_A")
+            SC.label_pin(sch, "D1.2", "LED_A")
+            SC.connect_power(sch, "D1.1", "GND")
+        SC.label_pin(sch, "J1.1", "PIN")
+        need = _D().check_design(sch, {"leds": {"D1": {"vf": 2.0, "vf_tol": 0.1}}})
+        assert [(n["check"], n["part"]) for n in need["needs"]] == [("led_current", "D1")], need
+        assert end in need["needs"][0]["why"] and not _find(need, "led_current"), need
+        out = _D().check_design(sch, {"leds": {"D1": {"vf": 2.0, "vf_tol": 0.1, end: lv}}})
+        va, vk = ((3.3, 3.3, 3.3), (0.2, 0.0, 0.4)) if end == "cathode_v" else ((3.1, 2.9, 3.3), (0, 0, 0))
+        f = _one(out, "led_current", "D1")
+        assert _rel(f["value"], (va[0] - 2.0 - vk[0]) / 470 * 1e3, 1e-4), f
+        assert _rel(f["range"][0], (va[1] - 2.1 - vk[2]) / (470 * 1.01) * 1e3, 1e-4), f
+        assert _rel(f["range"][1], (va[2] - 1.9 - vk[1]) / (470 * 0.99) * 1e3, 1e-4), f
+
+
+def test_crystal_start_up_margin_follows_an2867(work):
+    """gm / gm_crit with gm_crit = 4 · ESR · (2π f)² · (C0 + CL)², f from freq_mhz or the Value,
+    CL = series load caps + stray, want ≥ 5 (or min_margin); the worst case over CL's corners.
+    Any of ESR, C0, gm missing is a need naming it. Catches: (2π f) not squared, C0 left out, the
+    margin compared the wrong way, a default ESR invented."""
+    def gen(rng):
+        return {"c": rng.choice(_CAPS_PF), "esr": rng.choice([30, 60, 100, 150]), "c0": rng.choice([3, 5, 7]),
+                "gm": rng.choice([5, 10, 25]), "mhz": rng.choice([8, 16, 25]), "where": rng.choice(["value", "intent"])}
+
+    def f(c):
+        sch = _new(work)
+        _crystal(sch, c["c"], c["c"], value=f"{c['mhz']}MHz" if c["where"] == "value" else "XTAL")
+        y = {"load_pf": 20, "esr_ohm": c["esr"], "c0_pf": c["c0"], "gm_ma_v": c["gm"]}
+        if c["where"] == "intent":
+            y["freq_mhz"] = c["mhz"]
+        return _D().check_design(sch, {"crystals": {"Y1": y}})
+
+    def holds(c, out):
+        cap = _val(c["c"]) * 1e12
+        m = lambda cl: c["gm"] * 1e-3 / (4 * c["esr"] * (2 * math.pi * c["mhz"] * 1e6) ** 2 * ((c["c0"] + cl) * 1e-12) ** 2)  # noqa: E731
+        cl, cl_lo, cl_hi = cap / 2 + 3, cap * 0.95 / 2 + 3, cap * 1.05 / 2 + 3      # small caps: 5 %
+        fnd = _one(out, "osc_margin", "Y1")
+        assert _rel(fnd["value"], m(cl), 1e-3), (fnd, m(cl))
+        assert _rel(fnd["range"][0], m(cl_hi), 1e-3) and _rel(fnd["range"][1], m(cl_lo), 1e-3), fnd
+        assert fnd["want"][0] == 5 and fnd["ok"] is (m(cl_hi) >= 5), fnd
+
+    P.postcondition(f, gen, holds, seeds=range(6), min_cases=5)
+    sch = _new(work)
+    _crystal(sch, "22p", "22p", value="XTAL")
+    out = _D().check_design(sch, {"crystals": {"Y1": {"load_pf": 12, "esr_ohm": 60, "c0_pf": 5}}})
+    why = [n["why"] for n in out["needs"] if n["check"] == "osc_margin"]
+    assert len(why) == 1 and "gm_ma_v" in why[0] and "freq_mhz" in why[0] and "esr" not in why[0], out
+    assert not _find(out, "osc_margin"), out
+    out = _D().check_design(sch, {"crystals": {"Y1": {"load_pf": 12, "c0_pf": 5, "gm_ma_v": 10, "freq_mhz": 8}}})
+    why = [n["why"] for n in out["needs"] if n["check"] == "osc_margin"]
+    assert len(why) == 1 and "esr_ohm" in why[0] and not _find(out, "osc_margin"), out
+
+
+def test_check_board_passes_every_intent_key_on_unchanged(work):
+    """check_board loads the intent once, then hands it back in intent form to check_design,
+    worst_case and check_stress: load_intent(raw_intent(it)) must give the same intent, for every
+    intent key (rail ranges, LED levels, I2C capacitance, tolerances, stress loads; cb_pf 23, which
+    pF -> F -> pF doesn't give back exactly). Each key carries a value here, so one handed back
+    empty fails. Catches: a key left out or emptied (its checks silently become needs), a loaded
+    value handed back that load_intent can't read again (the section can't run)."""
+    D = _D()
+    sch = _new(work)
+    _crystal(sch, "22p", "22p", value="8MHz", x=140)
+    SC.add_symbol(sch, "Device:R", 60, 60, ref="R3", value="470", footprint=_RFP)
+    SC.add_symbol(sch, "Device:LED", 60, 100, ref="D1", value="LED", footprint="LED_SMD:LED_0805_2012Metric")
+    SC.connect_power(sch, "R3.1", "+3V3")
+    SC.label_pin(sch, "R3.2", "LED_A")
+    SC.label_pin(sch, "D1.2", "LED_A")
+    SC.label_pin(sch, "D1.1", "PIN")
+    raw = {"rails": {"+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}, "nets": {"LED_A": [1.5, 3.3]},
+           "regulators": {"R3": {"vref": 1.25, "vref_tol": "1%", "want": "3.3±5%"}},
+           "leds": {"default": {"vf": 2.0, "vf_tol": 0.2}, "D1": {"vf": 1.9, "cathode_v": [0, 0.4]}},
+           "crystals": {"Y1": {"load_pf": 12, "stray_pf": 3, "want": "±15%", "esr_ohm": 60, "c0_pf": 5,
+                               "gm_ma_v": 10}},
+           "i2c": {"PIN": {"mode": "fast", "cb_pf": 23}}, "usb": {"rd_tol": "10%"},
+           "filters": {"LED_A": "1k±10%"}, "adc": {"LED_A": {"full_scale": 3.3}},
+           "tolerance": {"R": "1%", "R3": "5%"}, "loads": {"LED_A": 0.002}, "sources": ["LED_A"],
+           "parts": {"R3": {"p_max": 0.125}}, "derating": {"cap_voltage_ceramic": 0.8},
+           "ambient_c_max": 60, "copper": {"temp_rise_c": 20, "drop_max": 0.05, "feeds": {"+3V3": "R3"}},
+           "signals": {"allow_tied": {"Y1": ["1", "2"]}, "pulled_internally": ["PIN"]}}
+    it = D.load_intent(raw, sch)
+    assert all(it[k] not in ({}, [], None) for k in raw), [k for k in raw if it[k] in ({}, [], None)]
+    back = D.raw_intent(it)
+    assert set(back) >= {k for k in raw}, sorted(set(raw) - set(back))
+    again = D.load_intent(back, sch)
+    assert {k: again[k] for k in raw if again[k] != it[k]} == {}, (again, it)
+    assert again == it, (again, it)
+
+
+def test_worst_case_checks_a_range_on_a_net_brought_out_to_a_header(work):
+    """A divider's midpoint that also goes to a header pin, with a range in intent nets: worst_case
+    still works it out (with nothing plugged in) over the resistors' tolerance, so a corner outside
+    the range fails though the nominal is inside. Catches: the header net taken as driven from off
+    the board and its range left unchecked."""
+    D = _D()
+    sch = _new(work)
+    for i, (ref, a, b) in enumerate((("R1", "+5V", "MID"), ("R2", "MID", "GND"))):
+        SC.add_symbol(sch, "Device:R", 60 + 30 * i, 60, ref=ref, value="10k", footprint=_RFP)
+        for pin, n in (("1", a), ("2", b)):
+            (SC.connect_power if n.startswith("+") or n == "GND" else SC.label_pin)(sch, f"{ref}.{pin}", n)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 120, 60, ref="J1", value="IN",
+                  footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    SC.label_pin(sch, "J1.1", "MID")
+    SC.connect_power(sch, "J1.2", "GND")
+    for want, ok in (([2.4, 2.6], True), ([2.49, 2.6], False)):
+        out = D.worst_case(sch, {"nets": {"MID": want}, "tolerance": {"R": "1%"}})
+        m = out["nets"]["MID"]
+        assert _rel(m["nominal"], 2.5, 1e-3) and _rel(m["min"], 2.475, 1e-3), m
+        assert m["ok"] is ok and out["passed"] is ok, out

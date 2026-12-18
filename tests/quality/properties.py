@@ -70,6 +70,13 @@ from typing import Any
 DEFAULT_SEEDS = range(200)
 
 
+
+def _is_false(verdict: Any) -> bool:
+    """A check's answer is a failure when it is False, or a numpy scalar that is false
+    (np.False_, whose type is numpy.bool in numpy 2 and numpy.bool_ before). None passes."""
+    return verdict is False or (type(verdict).__module__ == "numpy" and getattr(verdict, "shape", None) == ()
+                                and not verdict)
+
 def _seed_offset() -> int:
     try:
         return int(os.environ.get("PROPERTY_SEED_OFFSET", "0") or 0)
@@ -133,7 +140,7 @@ def for_all(
             # the same seed and case to be replayed.
             raise PropertyFailure(f"{template} broken at seed {seed}: raised {type(exc).__name__}: {exc}\n"
                                   f"  case: {_short(case)}") from exc
-        if verdict is False:
+        if _is_false(verdict):
             raise PropertyFailure(f"{template} broken at seed {seed}\n  case: {_short(case)}")
     if ran < min_cases:
         raise PropertyFailure(f"{template}: only {ran} cases ran, wanted at least {min_cases}; "
@@ -212,12 +219,16 @@ def monotonic(f: Callable[[Any], Any], pairs: Gen, **opts: Any) -> int:
 
 
 def order_independent(f: Callable[[list[Any]], Any], cases: Gen, **opts: Any) -> int:
-    """f(shuffled x) == f(x) for a list x; the shuffle is seeded by the case."""
+    """f(shuffled x) == f(reversed x) == f(x) for a list x; the shuffle is seeded by the case's
+    length, and the reversal makes sure at least one order differs (a fixed shuffle can leave a
+    list as it was)."""
     def check(x: list[Any]) -> None:
         shuffled = list(x)
         random.Random(len(x)).shuffle(shuffled)
-        a, b = f(list(x)), f(shuffled)
-        _expect(a == b, lambda: f"{_short(a)} != {_short(b)} after a shuffle")
+        a = f(list(x))
+        for how, y in (("a shuffle", shuffled), ("reversing", x[::-1])):
+            b = f(y)
+            _expect(a == b, lambda: f"{_short(a)} != {_short(b)} after {how}")
     return for_all(cases, check, template="order_independent", **opts)
 
 
@@ -240,7 +251,7 @@ def postcondition(f: Callable[[Any], Any], cases: Gen, holds: Callable[[Any, Any
             verdict = holds(x, out)
         except AssertionError as exc:
             raise AssertionError(f"f(x) = {_short(out)}: {exc}") from exc
-        _expect(verdict is not False, lambda: f"f(x) = {_short(out)} fails the postcondition")
+        _expect(not _is_false(verdict), lambda: f"f(x) = {_short(out)} fails the postcondition")
     return for_all(cases, check, template="postcondition", **opts)
 
 
@@ -256,7 +267,7 @@ def catches(check: Callable[[Any], Any], cases: Gen, *, break_it: Callable[[Any]
             verdict = check(x)
         except AssertionError as exc:
             return str(exc) or "AssertionError"
-        return "returned False" if verdict is False else None
+        return "returned False" if _is_false(verdict) else None
 
     def run(x: Any) -> None:
         first = failed(x)
@@ -450,7 +461,7 @@ def stateful(make_real: Callable[[], Any], make_model: Callable[[], Any], steps:
                     verdict = agree(real, model)
                 except AssertionError as exc:
                     raise AssertionError(f"{exc}; steps: {' -> '.join(done)}") from exc
-                if verdict is False:
+                if _is_false(verdict):
                     raise AssertionError(f"real and model disagree; steps: {' -> '.join(done)}")
         return len(done)
 

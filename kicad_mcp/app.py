@@ -4,6 +4,8 @@ from __future__ import annotations
 import functools
 import os
 import re
+import shutil
+import sys
 import subprocess
 from collections import OrderedDict
 from pathlib import Path
@@ -17,12 +19,17 @@ wx.Log.SetActiveTarget(wx.LogStderr())
 import pcbnew  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
-KICAD_BIN = Path(os.environ.get("KICAD_BIN", r"C:\Program Files\KiCad\10.0\bin"))
+# Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
+_CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
+KICAD_BIN = Path(os.environ.get("KICAD_BIN") or (Path(_CLI_ON_PATH).parent if _CLI_ON_PATH
+                                                 else r"C:\Program Files\KiCad\10.0\bin"))
 KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "kicad"))
 KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
 FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
 SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(os.environ.get("APPDATA", "~")) / "kicad" / "10.0")).expanduser()
+_CONFIG_ROOT = ("~/Library/Preferences" if sys.platform == "darwin"   # KiCad's own choice; macOS ignores XDG
+                else os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or "~/.config")
+KICAD_CONFIG = Path(os.environ.get("KICAD_CONFIG_HOME", Path(_CONFIG_ROOT) / "kicad" / "10.0")).expanduser()
 
 mcp = FastMCP(
     "kicad",
@@ -35,7 +42,9 @@ mcp = FastMCP(
         "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
         "add(symbol=...)/label_pin in the schematic -> sync_pcb_from_schematic -> place/move footprints -> "
         "route_pads/add(zone=...) -> fill_zones -> run_drc -> render_3d(show=True) to look at the result. "
-        "Use pcb_apply / sch_apply to make many edits in one call."
+        "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
+        "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
+        "same name: checkpoint, smallest change, sync, repair_routing, check."
     ),
 )
 
@@ -52,13 +61,14 @@ GROUP_OF_MODULE = {
     "netlist_design": "core", "tool_profiles": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
-    "sch_project_more": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch",
+    "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch",
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
-    "guided_route": "pcb", "diff_pairs": "pcb", "highspeed": "pcb", "panelize": "pcb", "explore_pcb": "pcb",
+    "guided_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
+    "panelize": "pcb", "explore_pcb": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
-    "fab": "fab", "exports": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
+    "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
     "signals": "check", "stress": "check", "firmware": "check", "layout_checks": "check", "families": "meta",
     "calculators": "calc",
@@ -68,9 +78,11 @@ LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_du
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
     "board_info", "set_board_outline", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
-    "tidy_silkscreen", "route_board", "add_zone", "fill_zones", "set_net_class", "set_design_rules",
+    "tidy_silkscreen", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones",
+    "set_net_class", "set_design_rules",
     "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
+    "check_edge_connectors", "check_3d_models", "estimate_cost", "lookup_price", "record_price",
 }
 DESC_MAX_CHARS = 160        # short docs: whole sentences up to this many characters ...
 DESC_CORE_MAX_CHARS = 900   # ... more for the core group (design_from_netlist's grammar, the flow tools)
@@ -541,18 +553,29 @@ def flip(fp):
 
 
 # ----------------------------------------------------------------------------- kicad-cli
-def cli(*args: str, timeout: int = 300) -> str:
+def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
+    """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
+    named, with where to get it."""
     # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
     # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for _ in range(3):
-        r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                           stdin=subprocess.DEVNULL, creationflags=flags)
-        out = (r.stdout + r.stderr).strip()
+        try:
+            r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL, creationflags=flags)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
+                                    "or set KICAD_BIN to its bin folder") from None
         # 0xC000013A with no output: the process was stopped while starting (seen when several
         # kicad-cli start at once), not a real failure: try again
-        if not (r.returncode == 0xC000013A and not out):
+        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
             break
+    return r
+
+
+def cli(*args: str, timeout: int = 300) -> str:
+    r = run_cli(*args, timeout=timeout)
+    out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:
         raise RuntimeError(f"kicad-cli {' '.join(args[:3])} failed ({r.returncode}): {out}")
     return out

@@ -13,6 +13,9 @@ sheet can be put through (check_board's 'drawing' section):
 - wires_cross       more right-angle crossings between different wires than the style's max_crossings
 - flow_backwards    fewer than the style's flow_share of output-to-input hops between parts run
                     the style's flow direction (left to right by default)
+- power_entry_late  a connector that brings a rail onto the board (no part on the sheet makes that
+                    rail) not in the first quarter of the drawing along the style's flow: power
+                    enters where the flow starts (on the left by default)
 - floating_cap      a capacitor whose non-ground side is not wired (by wire, not by name) to any
                     chip, crystal or connector pin on its net, when the net has one on the sheet:
                     a decap joined to its IC only through power symbols, a load cap only by a label
@@ -376,6 +379,42 @@ def _flow(conn, bodies, flow, share) -> list[str]:
             f"(want {share:.0%}): " + "; ".join(back[:6])]
 
 
+def _power_entry(conn, bodies, flow) -> list[str]:
+    """Power enters where the flow starts: a connector on a rail that nothing on the sheet makes
+    (no power_out pin of a real part on it) sits in the first quarter of the part centres along the
+    flow. A rail a regulator makes may run to a connector anywhere (it leaves, not enters)."""
+    from .style import FLOWS
+    d = FLOWS.get(flow)
+    if d is None:
+        return []
+    pins, parts, phys, full = conn
+    rails: dict = {}
+    for ref, pk, pt, pw, _, _ in pins:
+        if pw and not pw.upper().endswith("PWR_FLAG") and not any(g in pw.upper() for g in _GROUND):
+            rails.setdefault(full.find(("P", pk)), pw)
+    made = {full.find(("P", pk)) for ref, pk, _, pw, _, typ in pins
+            if typ == "power_out" and pw is None and not ref.startswith("#")}
+    along = {}
+    for ref, bs in bodies.items():
+        if bs and not ref.startswith("#"):
+            along[ref] = ((min(b[0] for b in bs) + max(b[2] for b in bs)) / 2 * d[0]
+                          + (min(b[1] for b in bs) + max(b[3] for b in bs)) / 2 * d[1])
+    if len(along) < 2:
+        return []
+    lo, hi = min(along.values()), max(along.values())
+    out = []
+    for ref, d_ in sorted(parts.items()):
+        if ref not in along or not (d_["lib"].startswith("Connector") or ref[:1] in ("J", "P") or ref[:2] == "CN"):
+            continue
+        entry = sorted({rails[n] for r, pk, _, pw, _, _ in pins if r == ref and pw is None
+                        for n in [full.find(("P", pk))] if n in rails and n not in made})
+        if entry and along[ref] > lo + 0.25 * (hi - lo) + 0.01:
+            out.append(f"{ref} brings {', '.join(entry)} onto the board but sits "
+                       f"{(along[ref] - lo) / (hi - lo):.0%} of the way along the {flow.replace('_', ' ')} flow: "
+                       f"draw it first, where the flow starts")
+    return out
+
+
 def _gap(a, b) -> float:
     return max(0.0, b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
 
@@ -390,15 +429,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
 
     s = SC.Sch(str(path))
     tree = s.tree
-    segs = []
-    for w in S.find(tree, "wire"):
-        pts = [_k(p[1], p[2]) for p in S.find(S.first(w, "pts"), "xy")]
-        segs += [(a, b) for a, b in zip(pts, pts[1:]) if a != b]
-    labels = []
-    for head in ("label", "global_label", "hierarchical_label"):
-        for lb in S.find(tree, head):
-            at = S.first(lb, "at")
-            labels.append((head, str(lb[1]), _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
+    segs, labels = _wires_and_labels(tree)
     for _, _, t in s.placed():
         info = SC._sym_summary(t)
         lib = str(info.get("lib_id", ""))
@@ -412,7 +443,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
             if not (_on_grid(p["x_mm"]) and _on_grid(p["y_mm"])):
                 add("off_grid", f"pin {p['pin']} end {_k(p['x_mm'], p['y_mm'])} is off the 1.27 mm grid")
     bodies = R.body_boxes(str(path))
-    shapes = [(ref, (l - 0.2, t - 0.2, r + 0.2, b + 0.2)) for ref, bs in bodies.items() for l, t, r, b in bs]
+    shapes = _shapes(bodies)
     for seg in segs:
         if seg[0][0] != seg[1][0] and seg[0][1] != seg[1][1]:
             add("diagonal_wire", f"wire {seg[0]}–{seg[1]}")
@@ -446,6 +477,8 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         add("power_upside_down", why)
     for why in _flow(conn, bodies, flow, flow_share):
         add("flow_backwards", why)
+    for why in _power_entry(conn, bodies, flow):
+        add("power_entry_late", why)
     cross = _crossings(conn, segs)
     if len(cross) > max_crossings:
         for pt, (a, b) in cross:
@@ -463,6 +496,42 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         if wires:
             add("text_overlap", f"{ref} {field} crossed by wire {wires[0][0]}–{wires[0][1]}")
     return issues
+
+
+def _wires_and_labels(tree) -> tuple[list, list]:
+    """The sheet's wire segments ((x, y), (x, y)) and labels (head, text, (x, y), angle)."""
+    segs = []
+    for w in S.find(tree, "wire"):
+        pts = [_k(p[1], p[2]) for p in S.find(S.first(w, "pts"), "xy")]
+        segs += [(a, b) for a, b in zip(pts, pts[1:]) if a != b]
+    labels = []
+    for head in ("label", "global_label", "hierarchical_label"):
+        for lb in S.find(tree, head):
+            at = S.first(lb, "at")
+            labels.append((head, str(lb[1]), _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
+    return segs, labels
+
+
+def _shapes(bodies: dict) -> list:
+    return [(ref, (l - 0.2, t - 0.2, r + 0.2, b + 0.2)) for ref, bs in bodies.items() for l, t, r, b in bs]
+
+
+def label_claimer(s: SC.Sch):
+    """For drawing new labels on sheet `s` (as saved): claim(head, text, (x, y), angle) is True,
+    and keeps that box for later claims, when the label's text would pass text_overlap here (no
+    other text, label, body or wire in its box)."""
+    tree = s.tree
+    segs, labels = _wires_and_labels(tree)
+    taken = [b for _, _, b in _text_boxes(tree) + _label_boxes(labels)]
+    taken += [b for _, b in _shapes(R.body_boxes(str(s.path)))]
+
+    def claim(head: str, text: str, at: tuple, ang: int) -> bool:
+        box = _label_boxes([(head, text, at, ang)])[0][2]
+        if any(_overlap(box, b) for b in taken) or any(_seg_in_box(sg, box) for sg in segs):
+            return False
+        taken.append(box)
+        return True
+    return claim
 
 
 def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dict:

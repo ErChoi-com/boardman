@@ -20,7 +20,6 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import tempfile
 import time
 import uuid
@@ -30,8 +29,9 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import KICAD_CLI, check_not_open, layer_id, mcp
+from .app import check_not_open, layer_id, mcp
 from .app import cli as _app_cli
+from .app import run_cli
 
 
 def cli(*args: str, timeout: int = 300) -> str:
@@ -1203,18 +1203,12 @@ def run_jobset(project_path: str, jobs: list[dict] | None = None, jobset_path: s
         if output_id not in {o.get("id") for o in js["outputs"]}:
             raise KeyError(f"no output {output_id!r} in the jobset")
     before = {d: _snapshot(d) for d in dirs}
-    args = [str(KICAD_CLI), "jobset", "run", "-f", str(run_file)]
+    args = ["jobset", "run", "-f", str(run_file)]
     if stop_on_error:
         args.append("--stop-on-error")
     if output_id:
         args.append(f"--output={output_id}")
-    # own hidden console + retry on 0xC000013A with no output, as app.cli (a console Ctrl-C event
-    # from kicad-cli would otherwise stop every process sharing ours)
-    for _ in range(3):
-        r = subprocess.run(args + [str(pro)], capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
-            break
+    r = run_cli(*args, str(pro), timeout=1800)
     log = _ANSI.sub("", (r.stdout or "") + (r.stderr or ""))
     results = []
     for m in re.finditer(r"Running job (\d+): (.*?)\n(.*?)(Job successful|Job failed)", log, re.S):
@@ -1303,7 +1297,11 @@ def render_3d(board_path: str, output: str | None = None, side: str = "top", wid
     if show and out.suffix.lower() != ".png":
         raise ValueError("show=True needs a .png output")
     w, h = _render_exact(args, src, out, want)
+    from .pcb_models_stackup import check_3d_models
     res = {"file": str(out), "width": w, "height": h}
+    bare = check_3d_models(str(src))["missing"]
+    if bare:  # drawn as bare pads: named, so a missing model library isn't taken for a bad board
+        res["parts_without_3d_model"] = bare
     if show:
         from mcp.server.fastmcp import Image
         return [Image(path=str(out)), res]
