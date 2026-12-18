@@ -22,9 +22,9 @@ GROUND_SYMBOLS = {"earth": "power:Earth", "gnd": "power:GND", "gndref": "power:G
 
 # name: (default, kind, lo, hi, what)
 FIELDS = {
-    "ground_symbol": ("earth", "symbol", None, None,
-                      "how ground rails are drawn: 'earth' (stem and three bars), 'gnd', "
-                      "'gndref', 'chassis', or any power lib_id; the net stays the rail's name"),
+    "ground_symbol": ("gnd", "symbol", None, None,
+                      "how ground rails are drawn: 'gnd' (signal ground, flat bars), 'earth' (protective "
+                      "earth), 'gndref', 'chassis', or any power lib_id; the net stays the rail's name"),
     "clearance": (5.08, "mm", 0.0, 50.8, "auto-layout gap between part outlines"),
     "text_clearance": (1.27, "mm", 0.0, 25.4, "auto-layout margin round reference/value text"),
     "pin_lane": (5.08, "mm", 0.0, 50.8, "free run kept in front of IC/connector pins"),
@@ -109,10 +109,18 @@ def ground_lib_id(choice: str) -> str:
     return GROUND_SYMBOLS.get(choice.lower(), choice) if ":" not in choice else choice
 
 
+def _path(path, schematic_path):
+    if (path is None) == (schematic_path is None):
+        raise ValueError("give one of path (any file of the project, or its folder) or schematic_path")
+    return path if schematic_path is None else schematic_path
+
+
 @mcp.tool()
-def get_schematic_style(path: str) -> dict:
+def get_schematic_style(path: str | None = None, schematic_path: str | None = None) -> dict:
     """The project's drawing style (ground symbol, spacing, label length, the drawing check's minimum
-    clearance) with what each setting means. path: any file of the project, or its folder."""
+    clearance) with what each setting means. path: any file of the project, or its folder
+    (schematic_path works too)."""
+    path = _path(path, schematic_path)
     cur = load(path)
     return {"file": str(_folder(path) / FILE), "settings": cur,
             "about": {k: {"default": f[0], "means": f[4], **({"range_mm": [f[2], f[3]]} if f[1] == "mm" else {}),
@@ -122,11 +130,14 @@ def get_schematic_style(path: str) -> dict:
 
 
 @mcp.tool()
-def set_schematic_style(path: str, settings: dict) -> dict:
-    """Change the project's drawing style, e.g. {'ground_symbol': 'earth', 'clearance': 7.62}. Every
+def set_schematic_style(path: str | None = None, settings: dict | None = None,
+                        schematic_path: str | None = None) -> dict:
+    """Change the project's drawing style, e.g. {'ground_symbol': 'gndref', 'clearance': 7.62}. Every
     drawing tool then uses it by default (an explicit argument still wins), and check_board holds the
     sheets to it. Settings not given keep their value; null puts one back to its default. Run
-    auto_layout_schematic again to redraw existing sheets in the new style."""
+    auto_layout_schematic again to redraw existing sheets in the new style. path: any file of the
+    project, or its folder (schematic_path works too)."""
+    path = _path(path, schematic_path)
     if not isinstance(settings, dict) or not settings:
         raise ValueError(f"settings must be an object of style settings: {sorted(FIELDS)}")
     folder = _folder(path)

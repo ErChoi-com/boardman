@@ -30,6 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
+from .sch_drawing_check import ANCHOR_PREFIXES, ref_prefix
 
 G = SC.GRID
 
@@ -62,7 +63,6 @@ class Spacing:
 
 DEFAULT = Spacing()
 PAPERS = [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594), ("A0", 1189, 841)]
-_ANCHOR_PREFIX = {"U", "J", "P", "IC", "CN", "K", "X", "SW", "M", "A", "MOD", "BT"}
 _GROUND = re.compile(r"GND|VSS|VEE|0V|COM|RTN", re.I)
 
 
@@ -99,8 +99,7 @@ class _Part:
         self.libpins = SC._lib_pins(self.lib, self.unit)
         self.numbers = [p["number"] for p in self.libpins]
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
-        prefix = re.match(r"[A-Za-z]*", self.ref).group(0).upper()
-        self.anchor = total >= 5 or prefix in _ANCHOR_PREFIX
+        self.anchor = total >= 5 or ref_prefix(self.ref) in ANCHOR_PREFIXES
         self.key = (self.ref, self.unit)
 
     def pins(self):

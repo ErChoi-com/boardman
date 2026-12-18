@@ -34,6 +34,15 @@ Passes (``run(ctx, budget, passes)``, each to a fixed point or until the budget 
              shorter than 1.3x; the vias it frees are removed
     widen    a piece with w < target_w gets the widest legal width (0.01 mm steps); axial / 45-degree
              segments are split so only the tight span stays necked
+    spread   an interior segment that runs closer to foreign copper than ``SPREAD_TARGET`` x its clearance is slid
+             sideways, its two neighbours keeping their directions (so no angle changes, no bends added). Only
+             candidates that are legal at a raised clearance are generated; the best is the one with the highest
+             clearance level (ladder of ``SPREAD_STEP``), then the least added length. Kept only when the moved
+             segment's level rises and neither neighbour ends below both its old level and the new one (the
+             bottleneck of the run never falls). The stage may grow the length by ``SPREAD_GROW`` of the routed
+             length at most (``ctx.x.spread``: False = off, a number = the target gap in mm). Runs after widen,
+             so width a net's current needs is claimed before room is shared out, and never moves copper towards
+             the terminal of a connection that is still open (the pours pass and the judge need that room)
 
 Every geometry pass first tidies the connection: dead ends and loops that lead nowhere are removed, collinear
 neighbours merged. Connections that are only joined by KiCad's rule (an end inside other copper, v1's legacy
@@ -56,7 +65,7 @@ from ..guided import geom
 from .oracle import NO_NEED
 from .types import ORACLE_CHECKS_PER_UNIT, Budget, Ctx, Piece, StageReport, q
 
-PASSES = ("entry", "tight", "stairs", "vias", "widen")
+PASSES = ("entry", "tight", "stairs", "vias", "widen", "spread")
 
 EPS = 2e-6            # mm: two points this close are the same point (KiCad's unit is 1 nm)
 MIN_SEG = 0.2         # mm: a segment shorter than this is a "stub" (benchmark metric "segments < 0.2 mm")
@@ -69,6 +78,10 @@ ENTRY_SPAN = 4        # pad entry: how many segments from the pad may be replace
 CLEANUP_SLACK_MM = 0.0   # mm the stage's total length may GROW for clean-up edits (odd angles, stubs, pad centres).
 #                          0 = the design's rule (Score never worse). ``ctx.x.polish_slack_mm`` overrides it.
 GROW_CAP = 0.01       # clean-up paid for by removed vias / re-widened length may add at most 1 % of the routed length
+SPREAD_TARGET = 2.0   # spread: aim for this many times the net's clearance to foreign copper
+SPREAD_STEP = 0.05    # mm: clearance ladder and sideways step of the spread pass
+SPREAD_SHIFT = 1.0    # mm: furthest a segment is slid sideways
+SPREAD_GROW = 0.02    # spread may add at most this share of the routed length (the whole stage)
 MAX_ROUNDS = 2        # sweeps over all connections per pass (each connection is polished to its own fixed point)
 CHARGE_TRY = 6        # work units per candidate that reaches the oracle (geometry, 1-3 oracle checks, topology test)
 CHARGE_EDIT = 60      # work units per transaction (remove + add + connectivity check of the connection)
@@ -327,8 +340,9 @@ class _Cx:
 
 # ── the polisher ──────────────────────────────────────────────────────────
 class _Polisher:
-    def __init__(self, ctx: Ctx, budget: Budget):
+    def __init__(self, ctx: Ctx, budget: Budget, only=None):
         self.ctx = ctx
+        self.pick = None if only is None else set(only)   # polish only these connections (None: all)
         self.board = ctx.board
         self.oracle = ctx.oracle
         self.state = ctx.state
@@ -346,6 +360,12 @@ class _Polisher:
         self.tried = 0
         self.vias_removed = 0
         self.widened_mm = 0.0
+        sp = getattr(ctx.x, "spread", True)
+        self.spread_gap = None if isinstance(sp, bool) else float(sp)
+        self.spread_on = sp is not False
+        self.spread_cap = 0.0                 # mm the spread pass may add (set in run from the routed length)
+        self.spread_mm = 0.0                  # mm it added so far
+        self.open_pts = []                    # (x, y, layers) of the terminals of connections still open
         self.notes = []
         self._idx = {}                        # net -> _NetIndex
         self._hold = {}                       # (net id, layer, key) -> (static non-pad copper there, pad names)
@@ -746,7 +766,7 @@ class _Polisher:
         self.rejects[why] = self.rejects.get(why, 0) + 1
         return False
 
-    def _replace(self, cx: _Cx, ch: _Chain, i: int, j: int, pts, force: bool = False) -> bool:
+    def _replace(self, cx: _Cx, ch: _Chain, i: int, j: int, pts, force: bool = False, spread: bool = False) -> bool:
         """Replace the points i..j of a chain (pieces i..j-1) by the polyline ``pts``; the chain is updated in
         place on success. Applies every check of the module docstring."""
         new = _dedupe(pts)
@@ -769,15 +789,19 @@ class _Polisher:
         lo, ln = _plen(old), _plen(new)
         necked = ch.w < ch.tw - 1e-9
         d = ((ln - lo) if necked else 0.0, 0, ln - lo, _bends(en) - _bends(eo))
-        qo, qn = _quality(old), _quality(new)
-        # a clean-up never adds blemishes: no more odd angles and no more odd-or-short segments than before
-        cleanup = qn[0] <= qo[0] and qn[1] <= qo[1] and (qn != qo or force)
-        g = self._gate(d, cleanup, len(new) < len(old))
-        if not g:
-            if g is None:
-                self.deferred += 1
-                return False
-            return self._no(cx, mk, "score")
+        if spread:     # its own allowance: no necked length, vias or bends, length within the stage's cap
+            if d[0] > 1e-9 or d[3] > 0 or max(0.0, self.spread_mm) + d[2] > self.spread_cap + 1e-9:
+                return self._no(cx, mk, "spread_budget")
+        else:
+            qo, qn = _quality(old), _quality(new)
+            # a clean-up never adds blemishes: no more odd angles and no more odd-or-short segments than before
+            cleanup = qn[0] <= qo[0] and qn[1] <= qo[1] and (qn != qo or force)
+            g = self._gate(d, cleanup, len(new) < len(old))
+            if not g:
+                if g is None:
+                    self.deferred += 1
+                    return False
+                return self._no(cx, mk, "score")
         self._try()
         layer, w = ch.layer, ch.w
         skip = {(old[t], old[t + 1]) for t in range(len(old) - 1)}
@@ -794,8 +818,11 @@ class _Polisher:
             return self._no(cx, mk, "connectivity")
         ch.pts[i:j + 1] = new
         ch.pieces[i:j] = added
-        for t in range(4):
-            self.bank[t] += d[t]
+        if spread:
+            self.spread_mm += d[2]
+        else:
+            for t in range(4):
+                self.bank[t] += d[t]
         return True
 
     # ── tidy: dangling copper and collinear joints (start of every geometry pass) ──
@@ -1116,6 +1143,118 @@ class _Polisher:
         return False
 
     # ── pass: re-widen ────────────────────────────────────────────────────
+    # ── pass: spread (room between tracks where the board has it) ─────────
+    def _p_spread(self, conn) -> int:
+        if not self.spread_on:
+            return 0
+        cx, n = self._tidy(conn)
+        for ch in cx.chains:
+            k = 1
+            while k < len(ch.pieces) - 1 and not self._out():
+                if self._spread_seg(cx, ch, k):
+                    n += 1
+                k += 1
+        return n
+
+    def _ladder(self, cx: _Cx) -> list:
+        """Clearance levels the spread pass measures with, from the net's own up to the target ([] or one level:
+        nothing to aim for, e.g. a plan gap below the net's clearance)."""
+        n = self.board.nets.get(cx.net)
+        base = cx.clr or (n.clearance if n is not None else 0.0)
+        if not base or base <= 0:
+            return []
+        top = self.spread_gap if self.spread_gap is not None else SPREAD_TARGET * base
+        return [round(base + i * SPREAD_STEP, 6) for i in range(int((top - base) / SPREAD_STEP + 1e-9) + 1)] \
+            if top > base else []
+
+    def _level(self, cx: _Cx, lad, layer, a, b, w) -> int:
+        """Index of the highest ladder clearance at which segment a-b is legal; -1 = not legal at all."""
+        legal = self.oracle.seg_legal
+        if not legal(layer, a[0], a[1], b[0], b[1], w, cx.net, lad[0]):
+            return -1
+        lo, hi = 0, len(lad) - 1                  # legal at lad[lo]; levels are monotone in the clearance
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if legal(layer, a[0], a[1], b[0], b[1], w, cx.net, lad[mid]):
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo
+
+    def _crowds_open(self, layer: int, old, new, reach: float) -> bool:
+        """True when the moved run comes closer to a terminal of a connection that is still open (on its layer and
+        within ``SPREAD_SHIFT`` + the top ladder gap): the room the later stages need to reach it is not shared out."""
+        def d(x, y, run):
+            return min(geom.pt_seg_dist(x, y, u[0], u[1], v[0], v[1]) for u, v in zip(run, run[1:]))
+        for x, y, lays in self.open_pts:
+            if lays and layer not in lays:
+                continue
+            dn = d(x, y, new)
+            if dn < reach and dn < d(x, y, old) - 1e-9:
+                return True
+        return False
+
+    def _spread_seg(self, cx: _Cx, ch: _Chain, k: int) -> bool:
+        """Slide segment k (both ends interior points) sideways along its neighbours' lines; see the module doc."""
+        P, layer, w = ch.pts, ch.layer, ch.w
+        pa, a, b, pb = P[k - 1], P[k], P[k + 1], P[k + 2]
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        la = math.hypot(a[0] - pa[0], a[1] - pa[1])
+        lb = math.hypot(pb[0] - b[0], pb[1] - b[1])
+        if L < MIN_SEG or la < EPS or lb < EPS:
+            return False
+        lad = self._ladder(cx)
+        if len(lad) < 2:
+            return False
+        lo_mid = self._level(cx, lad, layer, a, b, w)
+        if lo_mid < 0 or lo_mid >= len(lad) - 1:
+            return False                              # already at the target (or not judged legal: leave it)
+        lo_a, lo_b = self._level(cx, lad, layer, pa, a, w), self._level(cx, lad, layer, b, pb, w)
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        nx, ny = -uy, ux
+        dax, day = (a[0] - pa[0]) / la, (a[1] - pa[1]) / la      # a slides on the line pa-a
+        dbx, dby = (pb[0] - b[0]) / lb, (pb[1] - b[1]) / lb      # b slides on the line b-pb
+        ca, cb = dax * nx + day * ny, dbx * nx + dby * ny
+        if abs(ca) < 0.3 or abs(cb) < 0.3:
+            return False                              # a neighbour (nearly) parallel cannot carry a sideways move
+        necked = ch.w < ch.tw - 1e-9
+        room = self.spread_cap - max(0.0, self.spread_mm)
+        cands = []
+        for sign in (1.0, -1.0):
+            for step in range(1, int(SPREAD_SHIFT / SPREAD_STEP + 1e-9) + 1):
+                if self._out():
+                    break
+                dd = sign * step * SPREAD_STEP
+                sa, sb = dd / ca, dd / cb
+                A = (q(a[0] + sa * dax), q(a[1] + sa * day))
+                B = (q(b[0] + sb * dbx), q(b[1] + sb * dby))
+                nla, nlb = la + sa, lb - sb
+                nL = (B[0] - A[0]) * ux + (B[1] - A[1]) * uy
+                if nla < MIN_SEG or nlb < MIN_SEG or nL < MIN_SEG:
+                    break                             # a neighbour or the segment itself would vanish or flip
+                self._try()
+                ln = self._level(cx, lad, layer, A, B, w)
+                if ln < 0:
+                    break                             # ran into something: further is no better
+                if ln <= lo_mid:
+                    continue
+                if self._level(cx, lad, layer, pa, A, w) < min(lo_a, ln) or \
+                        self._level(cx, lad, layer, B, pb, w) < min(lo_b, ln):
+                    continue
+                grow = (nla + nlb + math.hypot(B[0] - A[0], B[1] - A[1])) - (la + lb + L)
+                if grow > room + 1e-9 or (necked and grow > 1e-9):
+                    break                             # past the length the pass may still spend: further costs more
+                if self._crowds_open(layer, (pa, a, b, pb), (pa, A, B, pb), SPREAD_SHIFT + lad[-1]):
+                    continue
+                cands.append(((-ln, round(grow, 6), -sign), A, B))
+                if ln >= len(lad) - 1:
+                    break                             # the target reached: a longer slide only costs length
+        # only candidates that meet the pass's limits get this far; the best one _replace also accepts is kept
+        for _key, A, B in sorted(cands, key=lambda c: c[0]):
+            if self._replace(cx, ch, k - 1, k + 2, [pa, A, B, pb], spread=True):
+                return True
+        return False
+
     def _p_widen(self, conn) -> int:
         if not any(p.kind == "seg" and p.w < p.target_w - 1e-9 for p in self.state.pieces(conn=conn.idx)):
             return 0
@@ -1231,7 +1370,7 @@ class _Polisher:
         self._pass = name
         fn = getattr(self, "_p_" + name)
         total = 0
-        only = None
+        only = self.pick
         tuned = {p.conn for p in self.state.pieces() if p.stage == "tune"} | _coupled(self.ctx)
         for _round in range(MAX_ROUNDS):
             changed = 0
@@ -1261,7 +1400,7 @@ class _Polisher:
             return ka > kb
         la, lb = round(a.length_mm, 6), round(b.length_mm, 6)
         if la != lb:
-            return la > lb + self.slack
+            return la > lb + self.slack + max(0.0, self.spread_mm)
         return a.bends > b.bends
 
     def run(self, passes) -> StageReport:
@@ -1282,8 +1421,12 @@ class _Polisher:
             elif has_loose and st.connected(c.idx, True):   # v1 copper: ends inside pads / tracks, not on centre lines
                 self.ok.add(c.idx)
                 self.loose.add(c.idx)
+        self.open_pts = [(t.x, t.y, t.layers) for c in self.conns if st.status(c.idx) != "routed" for t in (c.a, c.b)]
         score0 = st.score()
-        self.grow_cap = GROW_CAP * score0.length_mm
+        base = score0.length_mm if self.pick is None else \
+            sum(p.length for p in st.pieces() if p.conn in self.pick and p.kind != "via")
+        self.grow_cap = GROW_CAP * base
+        self.spread_cap = SPREAD_GROW * base
         todo = list(passes)
         retried = False
         while todo:
@@ -1293,7 +1436,7 @@ class _Polisher:
                 break
             snap = st.snapshot()
             bank0 = list(self.bank)
-            counters = (self.vias_removed, self.widened_mm, dict(self.edits))
+            counters = (self.vias_removed, self.widened_mm, dict(self.edits), self.spread_mm)
             n = self._sweep(name)
             if n:
                 lost = [c for c in sorted(self.ok) if not self._connected(c)]
@@ -1301,7 +1444,7 @@ class _Polisher:
                 if lost or self._worse(sc, score0):
                     st.restore(snap)
                     self.bank = bank0
-                    self.vias_removed, self.widened_mm, self.edits = counters
+                    self.vias_removed, self.widened_mm, self.edits, self.spread_mm = counters
                     self._idx.clear()
                     self._cxc.clear()
                     why = f"{len(lost)} connection(s) lost" if lost else "the score got worse"
@@ -1324,6 +1467,7 @@ class _Polisher:
             notes=self.notes,
             data={"edits": dict(self.edits), "edits_total": total, "tried": self.tried,
                   "vias_removed": self.vias_removed, "widened_mm": round(self.widened_mm, 4),
+                  "spread_mm": max(0.0, self.spread_mm),     # unrounded: the engine's tidy gate adds it to its slack
                   "deferred": self.deferred, "rejects": dict(sorted(self.rejects.items())),
                   "slack_mm": self.slack, "loose": len(self.loose), "oracle_checks": self.oracle.checks - self.checks0,
                   "delta": {"necked_mm": round(self.bank[0], 6), "vias": self.bank[1],
@@ -1344,10 +1488,11 @@ def _coupled(ctx: Ctx) -> set:
 
 
 def run(ctx: Ctx, budget: Budget,
-        passes: tuple[str, ...] = ("entry", "tight", "stairs", "vias", "widen")) -> StageReport:
-    """Polish every routed, connected connection of ``ctx.state`` (differential pairs excepted). Never changes
-    connectivity, never returns a worse ``state.score()`` than it was given, never adds illegal copper."""
-    return _Polisher(ctx, budget).run(tuple(passes))
+        passes: tuple[str, ...] = PASSES, only=None) -> StageReport:
+    """Polish every routed, connected connection of ``ctx.state`` (differential pairs excepted; ``only``: just
+    these connection ids). Never changes connectivity, never returns a worse ``state.score()`` than it was
+    given, never adds illegal copper."""
+    return _Polisher(ctx, budget, only).run(tuple(passes))
 
 
 # ── the via-frugal re-route (stage 6 integration) ─────────────────────────

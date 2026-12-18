@@ -38,6 +38,7 @@ check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) in
 """
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import math
@@ -50,9 +51,11 @@ from . import simulate as SIM
 from .app import mcp
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
-         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # stress, copper, signals
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals", "firmware", "environment",
          "analog",  # analog_check.py
          "layout")  # the layout constraints (explore_core.load); the design checks ignore it
+# loads..ambient_c_max: stress.py; copper: copper_check.py; signals: signals.py; firmware: fw_props.py;
+# environment: circuit_props.py; i2c, usb: bus_checks.py
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _OSC_KEYS = ("esr_ohm", "c0_pf", "gm_ma_v", "freq_mhz", "min_margin")
 _OSC_MIN_MARGIN = 5.0      # ST AN2867: gain margin gm / gm_crit of at least 5 for a reliable start
@@ -141,7 +144,8 @@ _NL_CACHE: dict = {}
 
 
 def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the sheet files the hierarchy uses and their change times."""
+    """parts, nets from kicad-cli, cached on the project's sheet files and their change times. Each
+    caller gets its own copy: a check that adds or edits a part must not change the next check's board."""
     from .hierarchy import project_root, tree
     root = Path(project_root(schematic_path))
     if not root.exists():
@@ -152,7 +156,7 @@ def _netlist(schematic_path: str):
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()
             _NL_CACHE[key] = CV._kicad_netlist(str(root), Path(tmp))
-    return _NL_CACHE[key]
+    return copy.deepcopy(_NL_CACHE[key])
 
 
 def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
@@ -203,11 +207,14 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
     out.update(copper_check.parse_intent(it, net, ref, _num, _dict, _only))
     from . import bus_checks
     out.update(bus_checks.parse_intent(it, net, ref, _num, _dict, _only, _tol))
+    from . import circuit_props
+    out.update(circuit_props.parse_intent(it, net, ref, _num, _dict, _only))
     from . import signals
     out.update(signals.parse_intent(it, net, ref, _num, _dict, _only,
                                     {r: p.get("pins", {}) for r, p in parts.items()}))
     from . import analog_check
     out.update(analog_check.parse_intent(it, net, ref, _num, _dict, _only))
+    out["firmware"] = dict(_dict(it.get("firmware", {}), "firmware"))   # checked where it's used (fw_props.spec)
     for n, v in _dict(it.get("rails", {}), "rails").items():
         n = net(n, "rails")
         if isinstance(v, dict):
@@ -803,6 +810,8 @@ def raw_intent(it: dict) -> dict:
             "regulators": it["regulators"], "leds": leds,
             "crystals": it["crystals"], "filters": {n: list(w) for n, w in it["filters"].items()},
             "adc": it["adc"], "tolerance": it["tolerance"], "copper": it["copper"], "signals": it["signals"],
+            "environment": {k: (list(v) if k == "temp_c" else v) for k, v in it.get("environment", {}).items()},
+            "firmware": dict(it.get("firmware", {})),
             **bus_checks.raw_intent(it), **stress.raw_intent(it), **analog_check.raw_intent(it)}
 
 
@@ -813,11 +822,27 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     component stress against derated ratings (check_stress: owns cap voltage and resistor power),
     how the chips talk (check_signals: tied inputs, cross-domain drive, logic levels, pull-ups),
     the drawing (wires through parts, diagonal wires, overlapping or crowded parts, sideways power
-    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, edge connectors set back from the edge)
+    symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, edge connectors set back from the edge,
+    project footprints with no datasheet, order packages made from an older board)
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
     stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
-    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}."""
+    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}.
+
+    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
+      rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
+      nets {"VREF": "2.5±2%", "ADC_IN": [0, 3.3]}       DC ranges (what check_voltages calls expect)
+      regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}
+      leds {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20}, "D3": {"vf": 3.0}}
+      crystals {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%"}}   filters {"FILT": "1.6k±10%"} (Hz)
+      adc {"SENSE": {"full_scale": 3.3}}   tolerance {"R": "1%", "C": "10%", "R5": "5%"}
+      loads {"+3V3": 0.25} (A)   sources ["Net-(J1-Pin_1)"]   ambient_c_max 50   derating {"semi_voltage": 0.7}
+      parts {"L1": {"isat": 3.2, "irms": 2.8}, "Q9": {"waive": "why"}}   (ratings for check_stress)
+      copper {"temp_rise_c": 10, "drop_max": 0.05, "feeds": {"+3V3": "U2"}}
+      signals {"allow_tied": {"U1": ["A0", "A1"]}, "pulled_internally": ["NRST"]}
+      environment {"temp_c": [-20, 70], "esd_kv": 8}   (property_tests: the circuit layer)
+      firmware {"dir": "../firmware", "elf": "out/fw.elf", "pins": "pins.json", "debounce_ms": 5}
+        (property_tests: the logic and embedded layers; fw_props.py lists every key)"""
     skip = list(skip or [])
     if not isinstance(skip, list) or any(s not in _SECTIONS for s in skip):
         raise ValueError(f"skip: names must be from {list(_SECTIONS)}, got {skip!r}")
@@ -947,6 +972,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
         if rep["schematic_parity"]:
             fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+        from .app import load
+        from .fab import stale_packages, unsourced_footprints
+        fails += stale_packages(pcb)
+        for lib_name, refs in unsourced_footprints(load(str(pcb)), pcb.parent).items():
+            fails.append(f"{lib_name} ({', '.join(refs)}) is a project footprint with no datasheet: redraw it "
+                         "from the part's drawing with create_footprint(..., datasheet=...)")
 
     def copper(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):

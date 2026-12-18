@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import check_not_open, layer_id, mcp
+from .app import KICAD_CLI, check_not_open, layer_id, load, mcp
 from .app import cli as _app_cli
 from .app import run_cli
 
@@ -1247,7 +1247,8 @@ def render_3d(board_path: str, output: str | None = None, side: str = "top", wid
     use_board_stackup_colors, floor (shadows), perspective, zoom, pan 'x,y,z', pivot 'x,y,z' (cm),
     rotate 'x,y,z' degrees ('-45,0,45' = isometric), light_top/bottom/side/camera 'r,g,b' or one
     value 0..1, light_side_elevation 0..90. show=True also returns the picture itself so you can look
-    at it (PNG output only); otherwise only {file, width, height}."""
+    at it (PNG output only); otherwise only {file, width, height}, plus missing_3d_models / no_3d_model
+    (footprints drawn as bare pads) and a warning when there are any."""
     src = _input(board_path, ".kicad_pcb")
     sd = _text(side, "side").lower()
     if sd not in ("top", "bottom", "left", "right", "front", "back"):
@@ -1297,8 +1298,8 @@ def render_3d(board_path: str, output: str | None = None, side: str = "top", wid
     if show and out.suffix.lower() != ".png":
         raise ValueError("show=True needs a .png output")
     w, h = _render_exact(args, src, out, want)
+    res = {"file": str(out), "width": w, "height": h, **_bare_footprints(src)}
     from .pcb_models_stackup import check_3d_models
-    res = {"file": str(out), "width": w, "height": h}
     bare = check_3d_models(str(src))["missing"]
     if bare:  # drawn as bare pads: named, so a missing model library isn't taken for a bad board
         res["parts_without_3d_model"] = bare
@@ -1306,6 +1307,28 @@ def render_3d(board_path: str, output: str | None = None, side: str = "top", wid
         from mcp.server.fastmcp import Image
         return [Image(path=str(out)), res]
     return res
+
+
+def _bare_footprints(src: Path) -> dict:
+    """The footprints a 3D picture shows without a body: a model whose file doesn't resolve on this
+    machine (as list_3d_models resolves it), or no model at all (a bare hole, all pads NPTH, needs none)."""
+    from .pcb_models_stackup import list_3d_models
+    missing, none = [], []
+    holes = None
+    for f in list_3d_models(str(src)):
+        if not f["models"]:
+            if holes is None:
+                holes = {fp.GetReference() for fp in load(str(src)).GetFootprints()
+                         if fp.Pads() and all(p.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH for p in fp.Pads())}
+            if f["ref"] not in holes:
+                none.append(f["ref"])
+        missing += [{"ref": f["ref"], "path": m["path"], "resolved": m["resolved"]}
+                    for m in f["models"] if m["show"] and not m["exists"]]
+    if not missing and not none:
+        return {}
+    return {"missing_3d_models": missing, "no_3d_model": none,
+            "warning": f"{len({m['ref'] for m in missing}) + len(none)} footprint(s) render as bare pads: "
+                       "their 3D model file is missing here or they have none (set.3d_model assigns one)"}
 
 
 _RENDER_PAD = 64     # kicad-cli 10 on Windows returns up to 32 px less than -w/-h asked for

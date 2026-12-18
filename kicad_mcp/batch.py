@@ -26,12 +26,14 @@ _OPS = {
     "connect_power": (sc.connect_power, {}),
     "power_flag": (sc.add_power_flag, {}),
     "no_connect": (sc.add_no_connect, {}),
+    "delete_no_connect": (sc.delete_no_connect, {}),
     "set_field": (sc.set_symbol_field, {}),
     "move": (sc.move_schematic_symbol, {"at": None}),
     "delete": (sc.delete_symbol, {}),
     "add_wire": (sc.add_wire, {"points": "points_mm"}),
     "add_label": (sc.add_label, {}),
     "junction": (sc.add_junction, {}),
+    "delete_junction": (sc.delete_junction, {}),
 }
 from . import hierarchy as _hy  # noqa: E402
 _OPS.update({"sheet": (_hy.add_sheet, {"at": None}), "add_sheet": (_hy.add_sheet, {}),
@@ -103,9 +105,9 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
     Ops (each a dict with "op"):
       place {lib_id, at:[x,y], value?, footprint?, rotation_deg?, mirror?, ref?, as?}
       wire {from:"R1.2", to:"D1.1"}            connect {pin|pins, net}  (GND/+5V... -> power symbol)
-      power {pin, power}   power_flag {pin}    no_connect {pin}   label {pin, net, kind?}
+      power {pin, power}   power_flag {pin}    no_connect {pin}   delete_no_connect {pin}   label {pin, net, kind?}
       set_field {ref, field, value}   move {ref, at:[x,y], relative?}   delete {ref}
-      add_wire {points}   add_label {text, x_mm, y_mm}   junction {x_mm, y_mm}
+      add_wire {points}   add_label {text, x_mm, y_mm}   junction {x_mm, y_mm}   delete_junction {x_mm, y_mm}
       sheet {name, at?, width_mm?, height_mm?, file?}   sheet_pin {sheet, name, shape?, side?, child_pin?}
       (a sub-sheet's parts are edited with that sub-sheet's file as schematic_path)
     "as":"name" on a place op lets later ops write "$name.2" for that part's pin 2.

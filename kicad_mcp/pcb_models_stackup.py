@@ -66,9 +66,12 @@ def _model_dict(m) -> dict:
 
 
 def _resolve(path: str, board_path: str) -> str:
+    """A model path as KiCad resolves it: the process environment first, then the path variables set
+    in KiCad's preferences, then KiCad's own defaults (the 3dmodels folder it ships)."""
     env = {"KIPRJMOD": str(Path(board_path).resolve().parent)}
     for v in ("KICAD10_3DMODEL_DIR", "KICAD9_3DMODEL_DIR", "KICAD8_3DMODEL_DIR", "KICAD7_3DMODEL_DIR"):
         env[v] = str(KICAD_SHARE / "3dmodels")
+    env.update(app.kicad_vars())
     out = re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), env.get(m.group(1), m.group(0))), path)
     p = Path(out)
     if not p.is_absolute() and "${" not in out:
@@ -205,6 +208,123 @@ def check_3d_models(board_path: str) -> dict:
                else "its 3D models are hidden" if len(fp.Models()) else "no 3D model")
         missing.append({"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "why": why})
     return {"passed": not missing, "parts": n, "missing": missing}
+_COLORS = {"black": (0.08, 0.08, 0.08), "grey": (0.45, 0.45, 0.47), "silver": (0.78, 0.78, 0.8),
+           "white": (0.92, 0.92, 0.9), "beige": (0.85, 0.78, 0.62), "red": (0.75, 0.1, 0.1),
+           "green": (0.1, 0.55, 0.2), "blue": (0.1, 0.25, 0.75), "yellow": (0.9, 0.75, 0.1),
+           "orange": (0.9, 0.45, 0.1), "brown": (0.45, 0.28, 0.15)}
+_SIDES = 32   # facets of a cylinder
+
+
+def _color(c, what: str) -> tuple:
+    if isinstance(c, str) and c.lower() in _COLORS:
+        return _COLORS[c.lower()]
+    if isinstance(c, (list, tuple)) and len(c) == 3:
+        return tuple(_num(x, what, 0, 1) for x in c)
+    raise ValueError(f"{what} must be one of {sorted(_COLORS)} or [r, g, b] in 0..1")
+
+
+def _courtyard_mm(fp) -> list[float]:
+    """[x0, y0, x1, y1] of the footprint's courtyard (else its pads and outline) in its own frame:
+    unrotated, front side, origin at the anchor."""
+    f = pcbnew.FOOTPRINT(fp)
+    if f.IsFlipped():
+        f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+    f.SetOrientationDegrees(0)
+    f.SetPosition(pcbnew.VECTOR2I(0, 0))
+    boxes = [g.GetBoundingBox() for g in f.GraphicalItems() if g.GetLayer() == pcbnew.F_CrtYd]
+    if not boxes:
+        boxes = [p.GetBoundingBox() for p in f.Pads()] + [g.GetBoundingBox() for g in f.GraphicalItems()
+                                                         if g.GetLayer() == pcbnew.F_Fab]
+    if not boxes:
+        raise ValueError(f"{fp.GetReference()} has no courtyard, pads or fab outline to size a model from")
+    mm = pcbnew.ToMM
+    return [mm(min(b.GetLeft() for b in boxes)), mm(min(b.GetTop() for b in boxes)),
+            mm(max(b.GetRight() for b in boxes)), mm(max(b.GetBottom() for b in boxes))]
+
+
+def _solid(shape: str, size: list[float], at: list[float]) -> tuple[list, list]:
+    """Points (VRML frame: x right, y up = -board y, z up; units of 2.54 mm as KiCad reads VRML) and
+    faces of a box or an upright cylinder whose bottom centre is at `at` (board mm)."""
+    x, y, z = at
+    if shape == "box":
+        ring = [(x - size[0] / 2, y - size[1] / 2), (x + size[0] / 2, y - size[1] / 2),
+                (x + size[0] / 2, y + size[1] / 2), (x - size[0] / 2, y + size[1] / 2)]
+    else:
+        ring = [(x + size[0] / 2 * math.cos(2 * math.pi * i / _SIDES),
+                 y + size[1] / 2 * math.sin(2 * math.pi * i / _SIDES)) for i in range(_SIDES)]
+    ring.reverse()   # counter-clockwise once y is flipped, so every face's normal points outwards
+    n = len(ring)
+    pts = [(px / 2.54, -py / 2.54, (z + h) / 2.54) for h in (0, size[2]) for px, py in ring]
+    faces = [list(range(n - 1, -1, -1)), list(range(n, 2 * n))]
+    faces += [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)]
+    return pts, faces
+
+
+@mcp.tool()
+def create_3d_model(board_path: str, ref: str, height_mm: float = 1.5, color="black",
+                    parts: list[dict] | None = None) -> dict:
+    """Make a simple 3D body (VRML) for a footprint that has no model, or whose model file isn't on
+    this machine, and assign it to every footprint on the board with the same footprint (replacing
+    their models), so 3D renders show the part instead of bare pads (and mesh exports: KiCad leaves
+    VRML bodies out of STEP and other solid formats).
+    Without parts: one box filling the footprint's courtyard, height_mm tall, in color.
+    parts: shapes stacked to look like the part, each {"shape": "box"|"cylinder",
+    "size_mm": [x, y, height] (cylinder: [diameter_x, diameter_y, height]), "at_mm": [x, y, z] of its
+    bottom centre in the footprint's own frame (unrotated, y down, z up from the board; default
+    [0, 0, 0]), "color"}. color: black, grey, silver, white, beige, red, green, blue, yellow, orange,
+    brown or [r, g, b] 0..1. The file goes to <board folder>/3dmodels/<library>_<footprint>.wrl and the
+    footprints point at it through ${KIPRJMOD}; a footprint from one of the project's own libraries gets
+    it in the library too, so copies placed later (sync_pcb_from_schematic) have the body. Example (a thumbstick): parts=[{"shape": "box",
+    "size_mm": [16, 17, 9], "color": "grey"}, {"shape": "cylinder", "size_mm": [5, 5, 18], "at_mm":
+    [0, 0, 9]}, {"shape": "cylinder", "size_mm": [20, 20, 4], "at_mm": [0, 0, 23]}]."""
+    b = load(board_path)
+    fp = find_fp(b, ref)
+    if parts is None:
+        x0, y0, x1, y1 = _courtyard_mm(fp)
+        parts = [{"shape": "box", "size_mm": [x1 - x0, y1 - y0, _num(height_mm, "height_mm", 0.01, 100)],
+                  "at_mm": [(x0 + x1) / 2, (y0 + y1) / 2, 0], "color": color}]
+    if not isinstance(parts, list) or not 1 <= len(parts) <= 50:
+        raise ValueError("parts must be a list of 1..50 shapes")
+    shapes = []
+    for i, p in enumerate(parts):
+        if not isinstance(p, dict) or p.get("shape") not in ("box", "cylinder"):
+            raise ValueError(f"parts[{i}] needs shape 'box' or 'cylinder'")
+        extra = set(p) - {"shape", "size_mm", "at_mm", "color"}
+        if extra:
+            raise ValueError(f"parts[{i}]: unknown key(s) {sorted(extra)}; use shape, size_mm, at_mm, color")
+        size = _vec3(p.get("size_mm"), f"parts[{i}].size_mm", 0.01, 500)
+        at = _vec3(p.get("at_mm", [0, 0, 0]), f"parts[{i}].at_mm", -500, 500)
+        shapes.append((_solid(p["shape"], size, at), _color(p.get("color", color), f"parts[{i}].color")))
+    fpid = fp.GetFPID()      # library and name: two libraries' footprints of one name get a body each
+    name = "_".join(filter(None, (str(fpid.GetLibNickname()), str(fpid.GetLibItemName()))))
+    name = re.sub(r"[^\w.+-]", "_", name) or "part"
+    out = Path(board_path).resolve().parent / "3dmodels" / f"{name}.wrl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#VRML V2.0 utf8", f"# simple body for {name}, made by create_3d_model"]
+    for (pts, faces), rgb in shapes:
+        lines += ["Shape {", "  appearance Appearance { material Material {",
+                  f"    diffuseColor {rgb[0]:.3f} {rgb[1]:.3f} {rgb[2]:.3f} specularColor 0.2 0.2 0.2 shininess 0.3 }} }}",
+                  "  geometry IndexedFaceSet { solid TRUE",
+                  "    coord Coordinate { point [ " + ", ".join(f"{a:.5f} {c:.5f} {d:.5f}" for a, c, d in pts) + " ] }",
+                  "    coordIndex [ " + " ".join(" ".join(map(str, f)) + " -1" for f in faces) + " ] } }"]
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fpid, path, done = fp.GetFPIDAsString(), f"${{KIPRJMOD}}/3dmodels/{name}.wrl", []
+    model = [{"path": path, "offset_mm": [0.0, 0.0, 0.0], "rotation_deg": [0.0, 0.0, 0.0],
+              "scale": [1.0, 1.0, 1.0], "show": True, "opacity": 1.0}]
+    for f in b.GetFootprints():
+        if f.GetFPIDAsString() == fpid:
+            _rebuild(f, model)
+            done.append(f.GetReference())
+    save(b, board_path)
+    res = {"file": str(out), "path": path, "footprints": sorted(done)}
+    try:  # a project library's footprint keeps the body too, so the next one placed has it
+        from .footprint_editor import _open, _save
+        lib_file, lib_fp = _open(fpid, str(board_path))
+    except (ValueError, KeyError, FileNotFoundError):
+        return res  # KiCad's stock libraries are never edited
+    _rebuild(lib_fp, model)
+    _save(lib_file, lib_fp)
+    return {**res, "library_footprint": str(lib_file)}
 
 
 # ----------------------------------------------------------------------------- stackup

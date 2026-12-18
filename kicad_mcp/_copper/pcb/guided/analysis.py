@@ -2,6 +2,7 @@
 
     facts(board)                 compact per-net table + layer stack + keep-outs + pours
     congestion(board, cfg)       coarse grid of routing demand vs. free space, hot spots with coordinates
+    copper_quality(board)        the routed copper: length, vias, gaps to foreign copper, detours, narrow tracks
     heatmap(board, cong, path)   PNG of that grid
     route_map(board, path, ...)  PNG of the copper as KiCad has it (tracks by layer, vias, failed
                                  connections, plan regions) — drawn without zone fills so routes are visible
@@ -49,6 +50,87 @@ def layer_stack(board):
             d["plane"] = True
         out.append(d)
     return out
+
+
+DETOUR_MIN = 1.1     # quality.detours lists nets at least this many times their pads' 45-degree spanning tree
+GAP_REACH = 2.0      # mm: a track with no foreign copper this close counts as this far from everything
+
+
+def copper_quality(board, top: int = 5) -> dict | None:
+    """How the copper already on the board is laid out (None when it has no tracks).
+
+    length_mm / by_layer / vias   totals
+    gap_mm                        per track segment, the edge-to-edge gap to the nearest copper of another net on
+                                  its layer (pads, tracks, vias; pours are left out: KiCad refills them around the
+                                  tracks), as min / 10th percentile / median, weighted by length; ``GAP_REACH`` caps it
+    at_min_mm                     track length whose gap is within 0.05 mm of its clearance (could not be closer)
+    detours                       nets whose track is over ``DETOUR_MIN`` x the 45-degree spanning tree of their pads, worst first
+    narrow                        nets with track narrower than their class width (pair width for a differential
+                                  pair): how narrow, how long"""
+    tracks = getattr(board, "kept_tracks", None) or []
+    if not tracks:
+        return None
+    by_layer, gaps, at_min, per_net, narrow = {}, [], 0.0, {}, {}
+    pairs = planmod.find_pairs(board.nets)
+    paired = set(pairs) | set(pairs.values())
+    for net, lay, x1, y1, x2, y2, w in tracks:
+        n = board.nets.get(net)
+        if n is None or not n.id:
+            continue                    # copper on no net is not routing (and would find itself in the index)
+        L = math.hypot(x2 - x1, y2 - y1)
+        name = board.layers[lay] if lay < len(board.layers) else str(lay)
+        by_layer[name] = by_layer.get(name, 0.0) + L
+        per_net[net] = per_net.get(net, 0.0) + L
+        nid = n.id
+        want = n.dp_width if net in paired else n.width
+        if w < want - 1e-6:
+            r = narrow.setdefault(net, {"class_w": want, "min_w": w, "mm": 0.0})
+            r["min_w"] = min(r["min_w"], w)
+            r["mm"] += L
+        hw = w / 2
+        g = GAP_REACH
+        bb = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+        for s in board.index.near(lay, bb, hw + GAP_REACH):
+            if s.cls != "cu" or s.net == nid:
+                continue
+            d = s.dist_seg(x1, y1, x2, y2) - hw
+            if d < g:
+                g = d
+        if L > 0:
+            gaps.append((g, L))
+            if g <= n.clearance + 0.05:
+                at_min += L
+    gaps.sort()
+    tot = sum(L for _g, L in gaps) or 1.0
+
+    def wq(f):                      # length-weighted quantile
+        acc = 0.0
+        for g, L in gaps:
+            acc += L
+            if acc >= f * tot:
+                return round(g, 3)
+        return round(gaps[-1][0], 3) if gaps else None
+    pads = {}
+    for p in board.pads:
+        pads.setdefault(p.net, []).append((p.x, p.y))
+    det = []
+    for net, L in per_net.items():
+        n = board.nets.get(net)
+        m = planmod.mst_len(pads.get(n.id, []) if n else [])
+        if m > 1.0 and L > 5.0 and L > DETOUR_MIN * m:
+            det.append((L / m, net, L, m))
+    det.sort(key=lambda t: (-t[0], t[1]))
+    vias = len(getattr(board, "kept_vias", None) or [])
+    return {"length_mm": round(sum(by_layer.values()), 1),
+            "by_layer": {k: round(v, 1) for k, v in sorted(by_layer.items())},
+            "vias": vias,
+            "gap_mm": {"min": round(gaps[0][0], 3) if gaps else None, "p10": wq(0.10), "median": wq(0.5),
+                       "cap": GAP_REACH},
+            "at_min_mm": round(at_min, 1),
+            "detours": [{"net": net, "track_mm": round(L, 1), "pads_tree_mm": round(m, 1), "ratio": round(r, 2)}
+                        for r, net, L, m in det[:top]],
+            "narrow": {k: {"class_w": v["class_w"], "min_w": round(v["min_w"], 3), "mm": round(v["mm"], 1)}
+                       for k, v in sorted(narrow.items())}}
 
 
 def ratsnest(board, cfg=None):

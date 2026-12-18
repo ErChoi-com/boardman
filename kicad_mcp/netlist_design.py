@@ -151,6 +151,12 @@ def parse(netlist) -> dict:
         for k in fs:
             if not k.strip() or k.strip().lower() in FIXED_FIELDS:
                 errs.append(f"{ref}: field name {k!r} is empty or set by the part line itself")
+    from .design_check import _KEYS   # intent.json is what check_board reads: refuse what it would refuse
+    if not isinstance(intent, dict):
+        errs.append(f"intent must be a JSON object, got {type(intent).__name__}")
+    elif set(intent) - set(_KEYS):
+        errs.append(f"intent: unknown key(s) {sorted(set(intent) - set(_KEYS))}; allowed: {list(_KEYS)} "
+                    "(check.board's help says what each holds)")
     if errs:
         raise ValueError("; ".join(errs))
     return {"parts": parts, "nets": nets, "nc": nc, "intent": intent, "fields": fields}
@@ -165,35 +171,38 @@ def _expand_pin(t: str) -> list[str]:
 
 
 def _symbol_pins(lib_id: str, project_dir: Path | None):
-    """name / number -> [numbers], units, for a library symbol (no schematic needed)."""
+    """name / number -> [numbers], units, types, and stack: number -> the numbers stacked with it (same
+    unit, position and name, like USB-C's hidden VBUS/GND pins), which KiCad joins as one pin."""
     from . import schematic as SC
     from . import sexpr as S
     t = S.parse(SC._resolve_symbol(lib_id, project_dir))
     t = t[0] if isinstance(t[0], list) else t
     units = {int(m.group(1)) for s in S.find(t, "symbol") if isinstance(s[1], str)
              for m in [re.search(r"_(\d+)_(\d+)$", s[1])] if m} - {0} or {1}
-    out, types = defaultdict(list), {}
+    out, types, at = defaultdict(list), {}, defaultdict(list)
     for u in sorted(units):
         for p in SC._lib_pins(t, u):
             types.setdefault(p["number"], p["type"])
+            at[(u, p["x"], p["y"], p["name"])].append(p["number"])
             if p["number"] not in out[p["number"]]:
                 out[p["number"]].append(p["number"])
             if p["name"] and p["name"] != "~" and p["number"] not in out[p["name"]]:
                 out[p["name"]].append(p["number"])
-    return out, sorted(units), types
+    stack = {n: ns for ns in at.values() for n in ns}
+    return out, sorted(units), types, stack
 
 
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
     ref, nets as REF.number lists."""
-    errs, parts, pins_of, units, types = [], {}, {}, {}, {}
+    errs, parts, pins_of, units, types, stack = [], {}, {}, {}, {}, {}
     for ref, (sym, value, fp, sheet) in d["parts"].items():
         lib = SYM.get(sym, sym)
         if ":" not in lib:
             errs.append(f"{ref}: symbol {sym!r} is not an alias or Lib:Name")
             continue
         try:
-            pins_of[ref], units[ref], types[ref] = _symbol_pins(lib, project_dir)
+            pins_of[ref], units[ref], types[ref], stack[ref] = _symbol_pins(lib, project_dir)
         except (KeyError, FileNotFoundError) as e:
             errs.append(f"{ref}: {e.args[0] if e.args else e}")
             continue
@@ -229,6 +238,11 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
             return []
         return [f"{ref}.{n}" for n in nums]
 
+    def use(q, net):    # a pin and the pins stacked with it (wiring one wires them all)
+        ref, n = q.split(".", 1)
+        for m in stack[ref].get(n, [n]):
+            used[f"{ref}.{m}"] = net
+
     for name, ps in d["nets"].items():
         out = []
         for p in ps:
@@ -236,7 +250,7 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
                 if q in used and used[q] != name:
                     errs.append(f"{q} on {used[q]} and {name}")
                 elif q not in used:
-                    used[q] = name
+                    use(q, name)
                     out.append(q)
         if len(out) < 2:
             errs.append(f"net {name}: {len(out)} pin")
@@ -244,10 +258,11 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     nc = []
     for p in d["nc"]:
         for q in resolve(p, "NC"):
-            if q in used:
+            if used.get(q):
                 errs.append(f"{q} NC but on {used[q]}")
-            used[q] = None
-            nc.append(q)
+            elif q not in used:
+                use(q, None)
+                nc.append(q)
     for ref in pins_of:
         if SYM.get(d["parts"][ref][0], d["parts"][ref][0]).startswith("Mechanical:"):
             continue
@@ -270,22 +285,79 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     (by symbol kind), SOT23(-5/-6) SOT223 TO263-5 SOIC8 SMA SMB SMC SOD123 SOD323 X3225 MH3 TP1, or Lib:Name.
     Pins: REF.number or REF.pinname. Nets named like GND / +3V3 / VCC* become power symbols.
     Validates everything first and fails with every error (one line each) before writing a file;
-    check_only=True stops there. pwr_flags: a PWR_FLAG on each power net no power-output pin drives. Builds <directory>/<name>.kicad_pro with one sub-sheet per @sheet
+    check_only=True stops there. directory: empty, new, or a project create.project made there with
+    nothing placed yet (its create.symbol / create.footprint libraries are used); a failed build leaves
+    it as it was. pwr_flags: a PWR_FLAG on each power net no power-output pin drives. Builds <directory>/<name>.kicad_pro with one sub-sheet per @sheet
     (flat if none), auto-laid-out sheets, intent.json, ERC, and (pcb=True) the synced board.
     Returns {ok, parts, nets, sheets, erc:{e,w}, pcb:{added, nets}} - terse by design."""
     d = parse(netlist)
-    res, errs = check(d)
+    out = Path(directory)
+    res, errs = check(d, out)
+    why = _not_fillable(out, name)
     if errs:
+        errs += [why] if why else []
         raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
+    if why:
+        raise FileExistsError(why)
     if check_only:
         return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"])}
+    before = {q: q.read_bytes() if q.is_file() else None for q in out.rglob("*")} if out.exists() else None
+    try:
+        return _build(out, name, d, res, pcb, pwr_flags)
+    except BaseException:
+        _restore(out, before)
+        raise
+
+
+_KEEP = ("sym-lib-table", "fp-lib-table", "fp-info-cache")   # besides *.kicad_sym, *.pretty
+
+
+def _not_fillable(out: Path, name: str) -> str | None:
+    """Why <name> can't be built in out, or None. An empty or missing folder is fine, and so is one
+    holding only what create.project / create.symbol / create.footprint made: project <name> with
+    nothing placed yet, its libraries and library tables."""
+    if not out.exists():
+        return None
+    if not out.is_dir():
+        return f"{out} is a file, not a folder"
+    own = {f"{name}{e}" for e in (".kicad_pro", ".kicad_sch", ".kicad_pcb", ".kicad_prl")}
+    other = sorted(q.name for q in out.iterdir() if q.name not in own and q.name not in _KEEP
+                   and not (q.suffix == ".kicad_sym" and q.is_file()) and not (q.suffix == ".pretty" and q.is_dir()))
+    hint = (f": {out} must be empty or hold only project {name!r} as create.project made it (nothing placed), "
+            f"plus its libraries; use a new folder, or name={name!r} must match the project there")
+    sch, pcb = out / f"{name}.kicad_sch", out / f"{name}.kicad_pcb"
+    if (out / f"{name}.kicad_pro").exists():
+        if not (sch.exists() and pcb.exists()):
+            return f"project {name} in {out} lacks its .kicad_sch or .kicad_pcb" + hint
+        if re.search(r"\((lib_id|sheet)\s", sch.read_text(encoding="utf-8")):
+            return f"{sch.name} already has symbols or sheets" + hint
+        if re.search(r"\(footprint\s", pcb.read_text(encoding="utf-8")):
+            return f"{pcb.name} already has footprints" + hint
+    elif sch.exists() or pcb.exists():
+        return f"{out} has {name}.kicad_sch/.kicad_pcb but no {name}.kicad_pro" + hint
+    return f"{out} already holds {', '.join(other[:6])}" + hint if other else None
+
+
+def _restore(out: Path, before: dict | None):
+    """Undo a failed build: remove what it added, put back the bytes of what it changed."""
+    import shutil
+    if before is None:
+        shutil.rmtree(out, ignore_errors=True)
+        return
+    for q in sorted(out.rglob("*"), key=lambda q: len(q.parts), reverse=True):
+        if q not in before:
+            q.rmdir() if q.is_dir() else q.unlink()
+    for q, data in before.items():
+        if data is not None and (not q.exists() or q.read_bytes() != data):
+            q.write_bytes(data)
+
+
+def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
     from . import hierarchy, project, sch_autoplace, sch_nets
     from . import schematic as SC
     from .cli_tools import run_erc
-    out = Path(directory)
-    if out.exists() and any(out.iterdir()):
-        raise FileExistsError(f"{out} is not empty")
-    project.create_project(str(out), name)
+    if not (out / f"{name}.kicad_pro").exists():
+        project.create_project(str(out), name)
     root = out / f"{name}.kicad_sch"
     sheets = list(dict.fromkeys(s for *_, s in res["parts"].values()))
     flat = sheets == ["main"]

@@ -13,7 +13,7 @@ from pathlib import Path
 from quality import properties as P
 
 from kicad_mcp import footprint_editor as M
-from kicad_mcp.app import cli
+from kicad_mcp.app import FOOTPRINT_DIR, cli
 from kicad_mcp.custom_parts import create_footprint
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
@@ -231,3 +231,21 @@ def test_layer_lookups_leave_open_boards_working(board, project, work):
     assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
     w = r.stdout.split()
     assert len(w) == 3 and len(set(w)) == 1 and 50e6 <= int(w[0]) <= 50.2e6, r.stdout   # the 50 mm outline
+def test_many_edits_in_one_server_process(project):
+    """Catches: a deleted pad or shape freed by Python while pcbnew still knows it, which broke
+    every later footprint load in the same server (all edits run in one process). A stock part
+    is edited the way a fab fix does it: pads trimmed by delete + add, a graphic deleted, the
+    courtyard redrawn, again and again, and each result read back."""
+    src = FOOTPRINT_DIR / "Button_Switch_SMD.pretty/SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010.kicad_mod"
+    path = Path(_make(project)).with_name("SKRT.kicad_mod")
+    path.write_text(src.read_text(encoding="utf-8").replace(
+        "SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010", "SKRT", 1), encoding="utf-8")
+    start = sorted(p["number"] for p in M.get_library_footprint(str(path))["pads"])
+    for k in range(4):
+        pad = [p for p in M.get_library_footprint(str(path))["pads"] if p["number"] == "1"][k % 2]
+        M.fp_delete_pad(str(path), "1", at_mm=pad["at_mm"])
+        M.fp_add_pad(str(path), "1", "smd", "roundrect", pad["at_mm"], pad["size_mm"], roundrect_ratio=0.25)
+        M.fp_delete_graphic(str(path), 0)
+        M.fp_regenerate_courtyard(str(path))
+        assert sorted(p["number"] for p in M.get_library_footprint(str(path))["pads"]) == start
+    _loads(path)

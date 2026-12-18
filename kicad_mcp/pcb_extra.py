@@ -23,18 +23,9 @@ def _rect_poly(x0, y0, x1, y1):
 
 
 # ----------------------------------------------------------------------------- keep-outs
-@mcp.tool()
-def add_keepout(board_path: str, polygon_mm: list[list[float]] | None = None, rect_mm: list[float] | None = None,
-                layers: list[str] | None = None, no_tracks: bool = True, no_vias: bool = True,
-                no_pads: bool = False, no_copper_pour: bool = True, no_footprints: bool = False,
-                name: str = "") -> dict:
-    """Add a keep-out (rule area): copper of the chosen kinds may not go inside it. Give polygon_mm
-    [[x,y],...] or rect_mm [x0,y0,x1,y1]. layers default to F.Cu + B.Cu ("*.Cu" for all copper).
-    Typical uses: under an antenna, around a mounting hole, between isolated sections. The router and
-    DRC both respect it."""
-    b = load(board_path)
-    if rect_mm:
-        polygon_mm = _rect_poly(*rect_mm)
+def keepout_zone(b, polygon_mm, layers=None, no_tracks=True, no_vias=True, no_pads=False, no_copper_pour=True,
+                 no_footprints=False, name="") -> list[str]:
+    """Add one keep-out rule area to the loaded board ``b`` (not saved); returns its layer names."""
     if not polygon_mm or len(polygon_mm) < 3:
         raise ValueError("Give polygon_mm with at least 3 corners, or rect_mm [x0,y0,x1,y1]")
     z = pcbnew.ZONE(b)
@@ -59,6 +50,22 @@ def add_keepout(board_path: str, polygon_mm: list[list[float]] | None = None, re
     for x, y in polygon_mm:
         ol.Append(iu(x), iu(y))
     b.Add(z)
+    return names
+
+
+@mcp.tool()
+def add_keepout(board_path: str, polygon_mm: list[list[float]] | None = None, rect_mm: list[float] | None = None,
+                layers: list[str] | None = None, no_tracks: bool = True, no_vias: bool = True,
+                no_pads: bool = False, no_copper_pour: bool = True, no_footprints: bool = False,
+                name: str = "") -> dict:
+    """Add a keep-out (rule area): copper of the chosen kinds may not go inside it. Give polygon_mm
+    [[x,y],...] or rect_mm [x0,y0,x1,y1]. layers default to F.Cu + B.Cu ("*.Cu" for all copper).
+    Typical uses: under an antenna, around a mounting hole, between isolated sections. The router and
+    DRC both respect it."""
+    b = load(board_path)
+    if rect_mm:
+        polygon_mm = _rect_poly(*rect_mm)
+    names = keepout_zone(b, polygon_mm, layers, no_tracks, no_vias, no_pads, no_copper_pour, no_footprints, name)
     save(b, board_path)
     return {"keepout": name or "(unnamed)", "layers": names, "corners": len(polygon_mm),
             "forbids": [k for k, v in (("tracks", no_tracks), ("vias", no_vias), ("pads", no_pads),

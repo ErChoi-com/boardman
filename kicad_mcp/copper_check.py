@@ -5,9 +5,11 @@ loads); the copper from the board: tracks and arcs (rho L / (w t), at the conduc
 temperature: ambient_c_max + temp_rise_c), vias (barrel between the layers they join), pads (one
 node; a through-hole pad joins its layers; pads whose copper overlaps are one conductor; a via
 whose copper reaches a pad joins it), filled zones (rastered into square cells of sheet
-resistance rho / t; a cell joins its neighbour only along copper) and thermal spokes (rho gap /
-(w t) each, counted from the fill). Each net is solved as a resistor network: the feed pad is the
-reference, every other pad that takes or gives current is an injection:
+resistance rho / t; a cell joins its neighbour only along copper; what joins what is read from the
+fill as KiCad reads it: one outline is one piece, a track end or via joins the outline it lies in, a
+pad the outlines its copper touches) and thermal spokes (rho gap / (w t) each, where the fill shows
+a relief: a custom rule's zone_connection is seen in the fill, not read from the rules). Each net is
+solved as a resistor network: the feed pad is the reference, every other pad that takes or gives current is an injection:
 - a rail's source: a regulator's output pins (a buck: its inductor's rail end), a series link's
   downstream pad (fuse, ferrite, FET...), else copper.feeds / the one connector on the net;
 - sinks: regulator inputs (their input current), links' upstream pads (the current they pass),
@@ -55,7 +57,8 @@ CG_MAX_ITERS = 50_000
 PASSIVE_PREFIXES = ("R", "C", "L", "FB", "F", "D", "TP", "H", "MH", "JP", "NT", "Y", "X")
 COPPER_KEYS = ("temp_rise_c", "drop_max", "feeds")
 NOT_CHECKED = ["switching (AC) current paths and loop areas: DC averages only",
-               "zone necks narrower than about two raster cells (pitch per net in nets[].pitch_mm)",
+               "the resistance of zone necks narrower than about two raster cells: joined as KiCad's fill joins "
+               "them, at the zone's minimum width (pitch and neck count per net in nets[])",
                "heating from neighbouring copper and parts (IPC-2221 is per conductor)",
                "current shared between a part's pins inside the part (pins are averaged)"]
 _EPS_NM = 1  # nm
@@ -126,11 +129,6 @@ def _crossings(E: np.ndarray, c: float, axis: int) -> np.ndarray:
         return np.zeros(0)
     t = (c - a1[m]) / (a2[m] - a1[m])
     return np.sort(b1[m] + t * (b2[m] - b1[m]))
-
-
-def _inside(E: np.ndarray, x: float, y: float) -> bool:
-    xs = _crossings(E, y, 0)
-    return bool(np.count_nonzero(xs < x) % 2)
 
 
 def _interval_ids(E, lines, centers, axis):
@@ -207,6 +205,7 @@ class _Copper:
         self.pad_objs: list = []      # (ref, number, pad, node, layers)
         self.pitch = None
         self.spokes = 0
+        self.necks = 0
         self.problems: list = []
 
     def lname(self, lid):
@@ -397,6 +396,10 @@ class _Copper:
 
     # ------------------------------------------------------------------ zones
     def _zones(self):
+        """Each filled zone layer is rastered for its resistance. Which copper joins which is taken
+        from the fill itself, as KiCad's connectivity takes it: each outline of a fill is one piece of
+        copper (cells of one outline that the raster left apart are joined across the neck), an item
+        joins the outline its anchor lies in, a pad the outlines its copper touches."""
         b, N = self.b, self.N
         layers: dict = {}
         for z in b.Zones():
@@ -409,14 +412,15 @@ class _Copper:
                 ps = z.GetFilledPolysList(lid)
                 rings = _rings(ps)
                 if rings:
-                    layers.setdefault(name, []).append((z, _edges(rings), ps.Area() / 1e12))
+                    outs = [pcbnew.SHAPE_POLY_SET(ps.COutline(i)) for i in range(ps.OutlineCount())]
+                    layers.setdefault(name, []).append((z, _edges(rings), ps.Area() / 1e12, outs))
         if not layers:
             return
-        area = sum(a for zs in layers.values() for _, _, a in zs)
+        area = sum(zz[2] for zs in layers.values() for zz in zs)
         p = max(ZONE_PITCH_MIN_MM, math.sqrt(area / ZONE_MAX_CELLS))
         self.pitch = p
         for name, zs in layers.items():
-            E = np.vstack([e for _, e, _ in zs])
+            E = np.vstack([zz[1] for zz in zs])
             x0, y0 = E[:, [0, 2]].min() - p, E[:, [1, 3]].min() - p
             x1, y1 = E[:, [0, 2]].max() + p, E[:, [1, 3]].max() + p
             nc, nr = int(math.ceil((x1 - x0) / p)), int(math.ceil((y1 - y0) / p))
@@ -425,50 +429,21 @@ class _Copper:
             mask = np.zeros((nr, nc), bool)
             hlink = np.zeros((nr, nc - 1), bool)
             vlink = np.zeros((nr - 1, nc), bool)
-            for _, Ez, _ in zs:      # each zone on its own (even-odd), then together
+            for _, Ez, _, _ in zs:      # each zone on its own (even-odd), then together
                 rid = _interval_ids(Ez, yc, xc, 0)
                 cid = _interval_ids(Ez, xc, yc, 1).T
                 m = (rid >= 0) & (cid >= 0)
                 mask |= m
                 hlink |= m[:, :-1] & m[:, 1:] & (rid[:, :-1] == rid[:, 1:])
                 vlink |= m[:-1, :] & m[1:, :] & (cid[:-1, :] == cid[1:, :])
-            # thermal reliefs: the cells around a relieved pad are left out; spokes join it instead
-            relieved = []
-            for ref, num, pad, pn, players, c in self.pad_objs:
-                if name not in players:
-                    continue
-                zone = zs[0][0]
-                conn = _connection(pad, zone)
-                if conn == "none":
-                    continue
-                bb = pad.GetBoundingBox()
-                if conn == "thermal":
-                    gap = _mm(_thermal_gap(pad, zone))
-                    r0, r1 = _rows(yc, _mm(bb.GetTop()) - gap, _mm(bb.GetBottom()) + gap)
-                    c0, c1 = _rows(xc, _mm(bb.GetLeft()) - gap, _mm(bb.GetRight()) + gap)
-                    mask[r0:r1, c0:c1] = False
-                    relieved.append((ref, num, pad, pn, gap))
-                else:
-                    r0, r1 = _rows(yc, _mm(bb.GetTop()), _mm(bb.GetBottom()))
-                    c0, c1 = _rows(xc, _mm(bb.GetLeft()), _mm(bb.GetRight()))
-                    hit = False
-                    for r in range(r0, r1):
-                        for cc in range(c0, c1):
-                            if mask[r, cc] and pad.HitTest(pcbnew.VECTOR2I(round(xc[cc] * 1e6), round(yc[r] * 1e6)), 0):
-                                self._cell_tie(name, pn, (r, cc))
-                                hit = True
-                    if not hit and _inside(E, *c):
-                        near = _nearest(mask, xc, yc, c, 2)
-                        if near:
-                            self._cell_tie(name, pn, near)
-            hlink &= mask[:, :-1] & mask[:, 1:]
-            vlink &= mask[:-1, :] & mask[1:, :]
             ids = np.full((nr, nc), -1, dtype=np.int64)
             rr, cc = np.nonzero(mask)
             for r, c_ in zip(rr.tolist(), cc.tolist()):
                 ids[r, c_] = N.node()
             rs = self.rho / (self.t[name] * 1e-3)       # ohm per square
-            grid = {"layer": name, "ids": ids, "xc": xc, "yc": yc, "p": p, "rs": rs, "E": E}
+            outs = [(z, o, o.BBox()) for z, _, _, os_ in zs for o in os_]
+            grid = {"layer": name, "ids": ids, "xc": xc, "yc": yc, "p": p, "rs": rs, "outs": outs,
+                    "onode": {}, "ocells": {}}
             self.N.cells.append(grid)
             a = ids[:, :-1][hlink]
             bq = ids[:, 1:][hlink]
@@ -476,73 +451,185 @@ class _Copper:
             a = ids[:-1, :][vlink]
             bq = ids[1:, :][vlink]
             N.res.extend((int(u), int(v), rs, -3) for u, v in zip(a.tolist(), bq.tolist()))
-            for (r, c_), pn in getattr(self, "_ties", {}).pop(name, []):
-                if ids[r, c_] >= 0:
-                    N.tie(pn, int(ids[r, c_]))
-            # tracks and vias on this layer inside the fill
+            self._outlines(grid, mask, hlink, vlink)
+            # tracks and vias on this layer: joined to the outline their anchor lies in
             for s in self.segs:
-                if s["layer"] != name:
-                    continue
-                for end in (s["a"], s["b"]):
-                    self._join_point(grid, self.pnode(name, end), end)
+                if s["layer"] == name:
+                    for end in (s["a"], s["b"]):
+                        self._join_point(grid, self.pnode(name, end), end)
             for v in self.vias:
                 if name in v["layers"]:
                     self._join_point(grid, self.vnode(v, name), v["at"])
-            # spokes
-            for ref, num, pad, pn, gap in relieved:
-                zone = zs[0][0]
+            # pads: joined to the outlines their copper touches, solid or through thermal spokes
+            lid = b.GetLayerID(name)
+            for ref, num, pad, pn, players, c in self.pad_objs:
+                if name not in players:
+                    continue
+                poly = pad.GetEffectivePolygon(lid, pcbnew.ERROR_INSIDE)
+                pbb = pad.GetBoundingBox()
+                touched = [k for k, (_, o, bb) in enumerate(outs) if bb.Intersects(pbb) and poly.Collide(o, 0)]
+                if not touched:
+                    continue
+                zone = outs[touched[0]][0]
+                conn = _connection(pad, zone)
                 ws = _mm(_spoke_width(pad, zone))
-                c = (_mm(pad.GetPosition().x), _mm(pad.GetPosition().y))
-                ang0 = pad.GetOrientation().AsDegrees() + _spoke_angle(pad)
-                for k in range(4):
-                    a = math.radians(ang0 + 90 * k)
-                    d = (math.cos(a), -math.sin(a))
-                    edge = _pad_edge(pad, c, d, p)
-                    mid = (c[0] + d[0] * (edge + gap / 2), c[1] + d[1] * (edge + gap / 2))
-                    out = (c[0] + d[0] * (edge + gap + p), c[1] + d[1] * (edge + gap + p))
-                    if not _inside(E, *mid):
-                        continue
-                    cell = _cell_of(grid, out)
-                    if cell is None:
-                        continue
-                    self.spokes += 1
-                    el = {"check": "spoke_current", "item": f"spoke {ref}.{num} #{k}", "layer": name,
-                          "at": [round(mid[0], 3), round(mid[1], 3)], "limit": self.ipc(ws, name), "unit": "A",
-                          "formula": f"IPC-2221 {self.k_layer(name)}: spoke {ws:g} mm x {self.t[name]:g} mm at +{self.dT:g} C"}
-                    N.add(pn, cell, self.rho * gap * 1e-3 / (ws * 1e-3 * self.t[name] * 1e-3), el)
+                solid = self._solid_in_fill(grid, pad, c, ws)
+                if solid is not None:          # the fill shows what KiCad made (custom rules included)
+                    conn = "full" if solid else "thermal"
+                elif conn == "none":           # asked for none, yet the fill touches it
+                    conn = "full"
+                if conn == "thermal":
+                    self._spokes(grid, ref, num, pad, pn, zone, ws)
+                    continue
+                hit = set()
+                r0, r1 = _rows(yc, _mm(pbb.GetTop()), _mm(pbb.GetBottom()))
+                c0, c1 = _rows(xc, _mm(pbb.GetLeft()), _mm(pbb.GetRight()))
+                for r in range(r0, r1):
+                    for cc_ in range(c0, c1):
+                        if ids[r, cc_] >= 0 and pad.HitTest(pcbnew.VECTOR2I(round(xc[cc_] * 1e6), round(yc[r] * 1e6)), 0):
+                            N.tie(pn, int(ids[r, cc_]))
+                            hit.add(int(grid["out"][r, cc_]))
+                for k in touched:
+                    if grid["canon"][k] not in hit:
+                        N.tie(pn, self._outline_node(grid, grid["canon"][k], c))
 
-    def _cell_tie(self, layer, node, rc):
-        self.__dict__.setdefault("_ties", {}).setdefault(layer, []).append((rc, node))
+    def _outlines(self, grid, mask, hlink, vlink):
+        """Map each raster cell to its fill outline (outlines of two zones that touch are one), and
+        join the cells of one outline that the raster left in pieces: a neck narrower than about
+        two cells, or one at an angle. The join is the zone's minimum width over the gap."""
+        ids, xc, yc, outs, N = grid["ids"], grid["xc"], grid["yc"], grid["outs"], self.N
+        canon = list(range(len(outs)))
+
+        def cf(k):
+            while canon[k] != k:
+                k = canon[k]
+            return k
+        for i in range(len(outs)):
+            for j in range(i + 1, len(outs)):
+                if outs[i][0] is not outs[j][0] and outs[i][2].Intersects(outs[j][2]) and outs[i][1].Collide(outs[j][1], 0):
+                    canon[cf(j)] = cf(i)
+        grid["canon"] = [cf(k) for k in range(len(outs))]
+        root = _components(mask, hlink, vlink)
+        reps = np.unique(root[mask])
+        k_of = np.array([k if (k := self._outline_at(grid, (xc[rep % mask.shape[1]], yc[rep // mask.shape[1]])))
+                         is not None else -1 for rep in reps.tolist()], dtype=np.int64)
+        out_of = np.full(mask.shape, -1, dtype=np.int64)
+        out_of[mask] = k_of[np.searchsorted(reps, root[mask])]
+        grid["out"] = out_of
+        minw = {k: _mm(outs[k][0].GetMinThickness()) for k in range(len(outs))}
+        for k in set(grid["canon"]):
+            parts = [rep for rep in reps.tolist() if out_of.ravel()[rep] == k]
+            if len(parts) < 2:
+                continue
+            pts = {rep: np.argwhere(root == rep) for rep in parts}
+            parts.sort(key=lambda rep: -len(pts[rep]))
+            done = pts[parts[0]]
+            for rep in parts[1:]:
+                mine = pts[rep]
+                best = None
+                for chunk in range(0, len(mine), 256):
+                    m = mine[chunk:chunk + 256]
+                    d2 = (xc[m[:, 1]][:, None] - xc[done[:, 1]][None, :]) ** 2 + (yc[m[:, 0]][:, None] - yc[done[:, 0]][None, :]) ** 2
+                    i, j = np.unravel_index(int(np.argmin(d2)), d2.shape)
+                    if best is None or d2[i, j] < best[0]:
+                        best = (d2[i, j], m[i], done[j])
+                d = math.sqrt(best[0])
+                N.res.append((int(ids[tuple(best[1])]), int(ids[tuple(best[2])]), grid["rs"] * d / max(minw[k], 1e-3), -4))
+                self.necks += 1
+                done = np.vstack([done, mine])
+
+    def _outline_at(self, grid, xy):
+        """The (merged) outline of the fill that holds the point, or None."""
+        P = pcbnew.VECTOR2I(round(xy[0] * 1e6), round(xy[1] * 1e6))
+        for k, (_, o, bb) in enumerate(grid["outs"]):
+            if bb.Contains(P) and o.Contains(P):
+                return grid["canon"][k]
+        return None
+
+    def _outline_node(self, grid, k, xy):
+        """The node of outline k nearest the point: its nearest cell, else (an outline too small for
+        any cell) one node for the whole outline."""
+        cells = grid["ocells"].get(k)
+        if cells is None:
+            cells = grid["ocells"][k] = np.argwhere(grid["out"] == k)
+        if not len(cells):
+            if k not in grid["onode"]:
+                grid["onode"][k] = self.N.node()
+            return grid["onode"][k]
+        d2 = (grid["xc"][cells[:, 1]] - xy[0]) ** 2 + (grid["yc"][cells[:, 0]] - xy[1]) ** 2
+        return int(grid["ids"][tuple(cells[int(np.argmin(d2))])])
 
     def _join_point(self, grid, node, xy):
-        if not _inside(grid["E"], *xy):
-            return
-        cell = _cell_of(grid, xy)
-        if cell is not None:
-            self.N.tie(node, cell)
+        k = self._outline_at(grid, xy)
+        if k is not None:
+            self.N.tie(node, self._outline_node(grid, k, xy))
+
+    def _solid_in_fill(self, grid, pad, c, ws):
+        """Whether the fill covers the pad's copper away from where thermal spokes would run: the
+        connection KiCad made, whatever set it (a custom rule's zone_connection is not readable
+        from pcbnew). None when the pad is too small beside its spokes to tell."""
+        hole = _mm(max(pad.GetDrillSize().x, pad.GetDrillSize().y)) / 2 if pad.HasHole() else 0.0
+        a0 = pad.GetOrientation().AsDegrees() + _spoke_angle(pad) + 45
+        told = False
+        for k in range(4):
+            a = math.radians(a0 + 90 * k)
+            d = (math.cos(a), -math.sin(a))
+            r0 = max(ws / math.sqrt(2), hole)
+            edge = _pad_edge(pad, c, d, grid["p"])
+            if edge <= r0 + 0.02:
+                continue
+            told = True
+            r = (r0 + edge) / 2
+            if self._outline_at(grid, (c[0] + d[0] * r, c[1] + d[1] * r)) is not None:
+                return True
+        return False if told else None
+
+    def _spokes(self, grid, ref, num, pad, pn, zone, ws):
+        name, p = grid["layer"], grid["p"]
+        gap = _mm(_thermal_gap(pad, zone))
+        c = (_mm(pad.GetPosition().x), _mm(pad.GetPosition().y))
+        ang0 = pad.GetOrientation().AsDegrees() + _spoke_angle(pad)
+        for k in range(4):
+            a = math.radians(ang0 + 90 * k)
+            d = (math.cos(a), -math.sin(a))
+            edge = _pad_edge(pad, c, d, p)
+            mid = (c[0] + d[0] * (edge + gap / 2), c[1] + d[1] * (edge + gap / 2))
+            out = (c[0] + d[0] * (edge + gap + p), c[1] + d[1] * (edge + gap + p))
+            o = self._outline_at(grid, mid)
+            if o is None:
+                continue
+            self.spokes += 1
+            el = {"check": "spoke_current", "item": f"spoke {ref}.{num} #{k}", "layer": name,
+                  "at": [round(mid[0], 3), round(mid[1], 3)], "limit": self.ipc(ws, name), "unit": "A",
+                  "formula": f"IPC-2221 {self.k_layer(name)}: spoke {ws:g} mm x {self.t[name]:g} mm at +{self.dT:g} C"}
+            self.N.add(pn, self._outline_node(grid, o, out), self.rho * gap * 1e-3 / (ws * 1e-3 * self.t[name] * 1e-3), el)
+
+
+def _components(mask, hlink, vlink) -> np.ndarray:
+    """Connected pieces of the raster (cells joined by links): per cell the flat index of its piece's
+    smallest cell, -1 outside copper."""
+    nr, nc = mask.shape
+    idx = np.arange(nr * nc).reshape(nr, nc)
+    a = np.concatenate([idx[:, :-1][hlink], idx[:-1, :][vlink]])
+    b = np.concatenate([idx[:, 1:][hlink], idx[1:, :][vlink]])
+    par = idx.ravel().copy()
+    while True:
+        pa, pb = par[a], par[b]
+        if (pa == pb).all():
+            break
+        np.minimum.at(par, np.maximum(pa, pb), np.minimum(pa, pb))
+        while True:
+            nxt = par[par]
+            if (nxt == par).all():
+                break
+            par = nxt
+    out = par.reshape(nr, nc)
+    out[~mask] = -1
+    return out
 
 
 def _rows(centers, lo, hi):
     return int(np.searchsorted(centers, lo)), int(np.searchsorted(centers, hi, side="right"))
-
-
-def _nearest(mask, xc, yc, xy, reach):
-    p = xc[1] - xc[0] if len(xc) > 1 else 1.0
-    c0, r0 = int((xy[0] - xc[0]) / p + 0.5), int((xy[1] - yc[0]) / p + 0.5)
-    best = None
-    for r in range(max(r0 - reach, 0), min(r0 + reach + 1, mask.shape[0])):
-        for c in range(max(c0 - reach, 0), min(c0 + reach + 1, mask.shape[1])):
-            if mask[r, c]:
-                d = math.hypot(xc[c] - xy[0], yc[r] - xy[1])
-                if best is None or d < best[0]:
-                    best = (d, (r, c))
-    return best[1] if best else None
-
-
-def _cell_of(grid, xy):
-    ids = grid["ids"]
-    near = _nearest(ids >= 0, grid["xc"], grid["yc"], xy, 1)
-    return int(ids[near]) if near else None
 
 
 def _via_width(via) -> float:
@@ -976,7 +1063,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                                          "formula": f"{who} must pass current on {net} and is not joined to {ref_part} through copper"})
         resp[net] = (C, row, V, colmap, refroot)
         nets_out[net] = {"feed": ref_part, "pads": len(C.pads), "elements": len(C.N.elements),
-                         **({"pitch_mm": round(C.pitch, 4)} if C.pitch else {}), "spokes": C.spokes}
+                         **({"pitch_mm": round(C.pitch, 4), "necks": C.necks} if C.pitch else {}), "spokes": C.spokes}
         # element currents, worst over the load placements
         el_i: dict = {}
         for u, v, r, idx in C.N.res:

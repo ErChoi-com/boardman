@@ -278,13 +278,23 @@ def _next_ref(sch: Sch, prefix: str) -> str:
     return f"{prefix}{n}"
 
 
+def installed_libs(folder: Path, pattern: str, kind: str) -> list[Path]:
+    """KiCad's installed libraries of one kind ('*.kicad_sym' / '*.pretty' in folder). None at all is
+    an error naming where it looked: an empty answer would read as 'nothing matches'."""
+    libs = sorted(Path(folder).glob(pattern))
+    if not libs:
+        raise FileNotFoundError(f"No {kind} libraries loaded: nothing matching {pattern} in {folder} "
+                                f"(KiCad's {kind} library folder; is KiCad installed there?)")
+    return libs
+
+
 # ----------------------------------------------------------------------------- tools
 @mcp.tool()
 def search_symbols(query: str, library: str | None = None, limit: int = 40) -> list[dict]:
     """Search KiCad's symbol libraries. All words must appear in 'Lib:Name' or the description.
     Returns lib_id (for add_symbol), description and default footprint."""
     words = query.lower().split()
-    files = [_lib_file(library, None)] if library else sorted(SYMBOL_DIR.glob("*.kicad_sym"))
+    files = [_lib_file(library, None)] if library else installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
     hits = []
     pat = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
     for f in files:
@@ -315,7 +325,7 @@ def _rank(lib_id: str, words: list[str]) -> tuple:
 @mcp.tool()
 def list_symbol_libraries() -> list[str]:
     """Installed symbol library names."""
-    return sorted(p.stem for p in SYMBOL_DIR.glob("*.kicad_sym"))
+    return [p.stem for p in installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")]
 
 
 @mcp.tool()
@@ -635,6 +645,43 @@ def add_junction(schematic_path: str, x_mm: float, y_mm: float) -> str:
                f"\t\t(color 0 0 0 0)\n\t\t(uuid {S.q(_uuid())})\n\t)")
     sch.save()
     return "Added junction"
+
+
+def _delete_marks(schematic_path: str, head: str, x_mm: float, y_mm: float, tolerance_mm: float) -> list:
+    """Remove the top-level `head` blocks (junction, no_connect) within tolerance of a point."""
+    x, y, tol = (float(v) for v in (x_mm, y_mm, tolerance_mm))
+    if not all(map(math.isfinite, (x, y, tol))) or not 0 <= tol <= 5:
+        raise ValueError("x_mm, y_mm must be numbers and tolerance_mm 0..5")
+    sch = Sch(schematic_path)
+    hits = []
+    for s, e in S.top_level_blocks(sch.text, head):
+        at = S.first(S.parse(sch.text[s:e]), "at")
+        if math.hypot(float(at[1]) - x, float(at[2]) - y) <= tol:
+            hits.append((s, e, [float(at[1]), float(at[2])]))
+    if not hits:
+        raise KeyError(f"No {head} at ({x:g}, {y:g}); see list_schematic_items")
+    for s, e, _ in reversed(hits):  # each block with its own line, as the add tool wrote it
+        line_start = sch.text.rfind("\n", 0, s) + 1
+        sch.text = sch.text[:line_start] + sch.text[e:].lstrip(" \t").removeprefix("\n")
+    sch.save()
+    return [at for _, _, at in hits]
+
+
+@mcp.tool()
+def delete_junction(schematic_path: str, x_mm: float, y_mm: float, tolerance_mm: float = 0.1) -> dict:
+    """Delete the junction dot(s) within tolerance_mm of (x_mm, y_mm) (list_schematic_items gives
+    them). Wires stay. KeyError when no junction is there."""
+    at = _delete_marks(schematic_path, "junction", x_mm, y_mm, tolerance_mm)
+    return {"deleted": len(at), "junctions": at}
+
+
+@mcp.tool()
+def delete_no_connect(schematic_path: str, pin: str) -> str:
+    """Remove the no-connect flag from a pin ('U1.20'), so the pin can be wired or
+    labelled. KeyError when the pin has no flag."""
+    p = _pin_xy(Sch(schematic_path), pin)
+    _delete_marks(schematic_path, "no_connect", p["x_mm"], p["y_mm"], 0.01)
+    return f"No-connect removed from {pin}"
 
 
 @mcp.tool()

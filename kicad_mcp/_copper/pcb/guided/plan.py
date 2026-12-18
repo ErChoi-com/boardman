@@ -116,7 +116,7 @@ def find_pairs(names) -> dict:
     return out
 
 
-def _mst_len(pts):
+def mst_len(pts):
     if len(pts) < 2:
         return 0.0
     used = [False] * len(pts)
@@ -174,7 +174,7 @@ def classify(board) -> dict:
         if re.search(rf"XTAL|OSC|XIN|XOUT|{_W0}HSE|{_W0}LSE|{_W0}XC[12]{_W1}|{_W0}XL[12]{_W1}", s + " " + fns, re.I):
             tags.append("crystal")
         cl = board.clusters.get(n, {})
-        out[n] = {"kind": kind, "pads": len(net.pads), "est": round(_mst_len([(p.x, p.y) for p in net.pads]), 1),
+        out[n] = {"kind": kind, "pads": len(net.pads), "est": round(mst_len([(p.x, p.y) for p in net.pads]), 1),
                   "unrouted": max(0, len(cl) - 1), "tags": tags,
                   "pair": pairs.get(n) or rev.get(n), "role": "p" if n in pairs else ("n" if n in rev else None)}
     return out

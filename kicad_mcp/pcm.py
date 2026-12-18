@@ -16,7 +16,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from .app import mcp
+from .app import config_dir, kicad_vars, mcp
 
 KICAD_VERSION = (10, 0)
 VERSION_DIR = "10.0"
@@ -43,14 +43,9 @@ def _documents() -> Path:
 def paths() -> dict:
     """KiCad's settings folder and 3rd-party folder (env overrides first)."""
     s = os.environ.get("KICAD_MCP_PCM_SETTINGS")
-    settings = Path(s) if s else Path(os.environ.get("APPDATA", Path.home() / ".config")) / "kicad" / VERSION_DIR
-    t = os.environ.get("KICAD_MCP_PCM_3RDPARTY") or os.environ.get(THIRD_PARTY_VAR)
-    if not t:
-        try:
-            t = json.loads((settings / "kicad_common.json").read_text(encoding="utf-8"))["environment"]["vars"].get(
-                THIRD_PARTY_VAR)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            t = None
+    settings = Path(s) if s else config_dir()
+    t = (os.environ.get("KICAD_MCP_PCM_3RDPARTY") or os.environ.get(THIRD_PARTY_VAR)
+         or kicad_vars(settings).get(THIRD_PARTY_VAR))
     third = Path(t) if t else _documents() / "KiCad" / VERSION_DIR / "3rdparty"
     return {"settings": settings, "third_party": third}
 

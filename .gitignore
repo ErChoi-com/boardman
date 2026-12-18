@@ -47,3 +47,5 @@ modelgen/run/**/logs/
 modelgen/dl/
 modelgen/renode/
 modelgen/run/stub/out/
+# Firmware build output (examples/*/firmware/build.sh)
+examples/*/firmware/out/

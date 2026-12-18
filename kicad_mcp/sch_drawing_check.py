@@ -201,6 +201,17 @@ def _connectivity(s, segs, labels):
     return pins, parts, phys, full
 
 
+# Parts a capacitor is drawn beside, by reference prefix, besides any part with more than two pins:
+# crystals, connectors and two-pin loads (motor, relay, buzzer, speaker, battery, switch). The
+# schematic placer anchors its parts on the same list, so what it places a cap beside passes here.
+ANCHOR_PREFIXES = frozenset({"U", "IC", "A", "MOD", "J", "P", "CN", "X", "K", "SW", "M", "BT"})
+CAP_SERVES = ANCHOR_PREFIXES | {"Y", "XT", "XTAL", "JACK", "PS", "BZ", "LS", "SP"}
+
+
+def ref_prefix(ref: str) -> str:
+    return "".join(itertools.takewhile(str.isalpha, ref)).upper()
+
+
 def _rail_caps(conn):
     """(cap ref, its non-ground pin, its ground pin, the non-ground pin's net, {net: power names}) for each
     two-pin capacitor with one side on ground."""
@@ -228,10 +239,9 @@ def _rail_caps(conn):
 
 
 def _serves(parts, ref) -> bool:
-    """Chips, crystals, connectors: what a cap is placed for (not solder jumpers)."""
-    if ref.startswith("#") or ref[:2] == "JP":
-        return False
-    return len(parts[ref]["pins"]) > 2 or ref[:1] in ("Y", "X", "J", "P") or ref[:2] == "CN"
+    """What a cap is placed for: chips, crystals, connectors, loads (not solder jumpers)."""
+    pre = ref_prefix(ref)
+    return not ref.startswith("#") and pre != "JP" and (len(parts[ref]["pins"]) > 2 or pre in CAP_SERVES)
 
 
 def _served(conn, ref, net) -> list[tuple[str, tuple]]:

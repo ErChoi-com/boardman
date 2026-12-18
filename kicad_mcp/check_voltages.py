@@ -89,7 +89,9 @@ def _kicad_netlist(schematic_path: str, work: Path):
                                        if ls and S.first(ls, "lib") and S.first(ls, "part") else "",
                                        "value": S.first(c, "value")[1] if S.first(c, "value") else "",
                                        "footprint": S.first(c, "footprint")[1] if S.first(c, "footprint") else "",
-                                       "fields": f}
+                                       "fields": f,
+                                       "dnp": any(S.first(x, "name") and S.first(x, "name")[1] == "dnp"
+                                                  for x in S.walk(c, "property"))}
     nets = {}
     for n in S.walk(S.first(tree, "nets"), "net"):
         nets[S.first(n, "name")[1]] = [(S.first(nd, "ref")[1], S.first(nd, "pin")[1],
@@ -157,9 +159,10 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     """Compute every net's DC voltage with KiCad's ngspice and flag the ones that can not be right.
     No simulation sources needed: rails come from power-net names (+3V3, +5V, -12V, +1V8) or
     rails {'VBUS': 48}. expect {'VREF': '2.5±2%', 'ADC_IN': [0, 3.3], 'MID': 1.65}: nets that must
-    sit in a range. Also checked on its own: IC pins more than margin_v above the chip's supply or
-    below its ground, chips with a dead supply pin, capacitors past their rating (Value '100n 16V' or
-    a Voltage field), resistors past their package's power (0402 1/16 W ... 2512 1 W).
+    sit in a range (an intent calls these 'nets'). Also checked on its own: IC pins more than
+    margin_v above the chip's supply or below its ground, chips with a dead supply pin, capacitors
+    past their rating (Value '100n 16V' or a Voltage field), resistors past their package's power
+    (0402 1/16 W ... 2512 1 W). A diode / LED whose Value names no model gets a stated generic one.
     Parts without a SPICE model are left out; nets they drive, or with no DC path, are 'unknown'.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
@@ -194,8 +197,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         elems = _elements(body)
         spice_nodes = {nd for _, _, ns, _ in elems for nd in ns}
 
-        def sp(name):  # kicad net name -> spice node (kicad-cli writes Net-(D1-A) as Net-_D1-A_)
-            return "0" if name == "GND" and "GND" not in spice_nodes else name.replace("(", "_").replace(")", "_")
+        def sp(name):  # kicad net name -> spice node
+            return "0" if name == "GND" and "GND" not in spice_nodes else SIM._spice_node(name)
+
+        kn = {sp(n): n for n in knets}  # spice node -> kicad net name
 
         driven = {nd for _, k, ns, _ in elems if k in "VEHB" for nd in ns}
         names = {n.lstrip("/"): n for n in knets}
@@ -207,7 +212,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 raise KeyError(f"expect: no net {k!r}; nets: {sorted(names)[:40]}")
         rail_v, rails_unknown = {}, []
         for short, full in sorted(names.items()):
-            if sp(full) == "0" or full in driven:
+            if sp(full) == "0" or sp(full) in driven:
                 continue
             v = given.get(short, _rail_volts(full))
             if v is not None and (short in given or full in power or not full.startswith("/")
@@ -270,8 +275,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 for b in ns:
                     if a != b:
                         adj.setdefault(a, set()).add(b)
-        fixed = {"0"} | {sp(n) for n in rail_v} | driven  # spice nodes, as adj is
-        back = {sp(n): n for n in knets}  # spice node -> kicad net name
+        fixed = {"0"} | {sp(n) for n in rail_v} | driven
         seen, todo = set(), ["0"] + sorted(fixed - {"0"})
         while todo:
             a = todo.pop()
@@ -299,13 +303,13 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                     drivers.setdefault(full, f"touches {ref}.{pin}, {dropped[ref]}")
         for short in rails_unknown:  # a power net nobody gave a voltage: it and what hangs off it
             drivers[names[short]] = f"power net {short} has no known voltage: pass rails={{'{short}': volts}}"
-        todo = [n for n in drivers if n not in fixed]
+        todo = [n for n in drivers if sp(n) not in fixed]
         while todo:
             a = todo.pop()
             if a in unknown or sp(a) in fixed:
                 continue
             unknown[a] = drivers.get(a) or "joined through parts to a net driven by a part with no SPICE model"
-            todo += [back.get(b, b) for b in adj.get(sp(a), ()) if back.get(b, b) not in unknown and b not in fixed]
+            todo += [kn.get(b, b) for b in adj.get(sp(a), ()) if kn.get(b, b) not in unknown and b not in fixed]
         for full in knets:
             if full in unknown or sp(full) in fixed:
                 continue

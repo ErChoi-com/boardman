@@ -3,7 +3,7 @@ moving it back leaves the netlist exactly as it was.">
 
 <Why the rule matters, and which bug (if any) made it worth stating.>
 
-HOW TO USE: copy to tests/test_<feature>.py, pick the template(s) from tests/quality/properties.py
+HOW TO USE: copy to tests/test_<feature>.py, pick the template(s) from kicad_mcp/properties.py
 (DiscordBot's property templates, plus catches) that state your rule, fill in every <...>,
 delete the rest. Run:  .venv/Scripts/python.exe tests/run_tests.py <feature>
 

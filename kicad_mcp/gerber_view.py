@@ -864,11 +864,15 @@ def colour(layer: str) -> tuple:
     return COLOURS["other"]
 
 
+_LONG_NAMES = {"F.Silkscreen": "F.SilkS", "B.Silkscreen": "B.SilkS"}   # KiCad's own names -> the short ones here
+
+
 def _wanted(layer: str, fname: str, layers) -> bool:
     if layers is None:
         return layer.endswith(".Cu") or layer in DEFAULT_LAYERS
     if "all" in layers:
         return True
+    layers = {_LONG_NAMES.get(x, x) for x in layers}
     return layer in layers or fname in layers or ("cu" in layers and layer.endswith(".Cu"))
 
 

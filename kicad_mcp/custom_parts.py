@@ -219,8 +219,10 @@ def _pattern_pads(pat: dict) -> list[dict]:
 @mcp.tool()
 def create_footprint(project: str, name: str, pads: list[dict] | None = None, pattern: dict | None = None,
                      library: str | None = None, body_mm: list[float] | None = None, courtyard_margin_mm: float = 0.25,
-                     description: str = "", keywords: str = "", overwrite: bool = False) -> dict:
+                     description: str = "", keywords: str = "", datasheet: str = "", overwrite: bool = False) -> dict:
     """Make a footprint in a project library (default '<project>_lib.pretty').
+    datasheet: the drawing the pad positions were taken from (a link or document name); fab_package
+    and check_board refuse a project footprint that names none, so a guessed footprint never ships.
     Either pads: [{"number":"1","x_mm":0,"y_mm":0,"w_mm":1.5,"h_mm":1.0,"type":"smd"|"tht"|"npth",
     "shape":"roundrect"|"rect"|"circle"|"oval","drill_mm":0.8,"rot":0}, ...]
     or pattern: {"kind":"row"|"dual"|"quad","pins":8,"pitch_mm":1.27,"span_mm":5.4,"pad_mm":[1.5,0.6],
@@ -318,6 +320,8 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
            f'(effects (font (size 1 1) (thickness 0.15))))\n'
            f'\t(property "Value" {q(name)} (at 0 {S.fmt(cy1 + 1)} 0) (layer "F.Fab") (uuid "{uuid.uuid4()}") '
            f'(effects (font (size 1 1) (thickness 0.15))))\n'
+           f'\t(property "Datasheet" {q(datasheet.strip())} (at 0 0 0) (layer "F.Fab") (hide yes) '
+           f'(uuid "{uuid.uuid4()}") (effects (font (size 1.27 1.27) (thickness 0.15))))\n'
            f'\t(attr {"through_hole" if any_tht else "smd"})\n'
            + rect(cx0, cy0, cx1, cy1, "F.CrtYd", 0.05) + "\n"
            + rect(bx0, by0, bx1, by1, "F.Fab", 0.1) + "\n"

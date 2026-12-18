@@ -1,0 +1,119 @@
+{
+ "mcu": "STM32F072C8T6",
+ "pins": {
+  "PA0": {
+   "function": "ADC_IN0",
+   "label": "STICK_X"
+  },
+  "PA1": {
+   "function": "ADC_IN1",
+   "label": "STICK_Y"
+  },
+  "PA2": {
+   "function": "GPIO_Input",
+   "label": "BTN_UP",
+   "pull": "up"
+  },
+  "PA3": {
+   "function": "GPIO_Input",
+   "label": "BTN_DOWN",
+   "pull": "up"
+  },
+  "PA4": {
+   "function": "GPIO_Input",
+   "label": "BTN_LEFT",
+   "pull": "up"
+  },
+  "PA5": {
+   "function": "GPIO_Input",
+   "label": "BTN_RIGHT",
+   "pull": "up"
+  },
+  "PA6": {
+   "function": "TIM3_CH1",
+   "label": "RUMBLE_PWM"
+  },
+  "PA7": {
+   "function": "GPIO_Input",
+   "label": "STICK_SW",
+   "pull": "up"
+  },
+  "PA9": {
+   "function": "USART1_TX",
+   "label": "UART_TX"
+  },
+  "PA11": {
+   "function": "USB_DM",
+   "label": "USB_DM"
+  },
+  "PA12": {
+   "function": "USB_DP",
+   "label": "USB_DP"
+  },
+  "PA13": {
+   "function": "SYS_SWDIO",
+   "label": "SWDIO"
+  },
+  "PA14": {
+   "function": "SYS_SWCLK",
+   "label": "SWCLK"
+  },
+  "PB0": {
+   "function": "ADC_IN8",
+   "label": "STICK2_X"
+  },
+  "PB1": {
+   "function": "ADC_IN9",
+   "label": "STICK2_Y"
+  },
+  "PB4": {
+   "function": "GPIO_Input",
+   "label": "BTN_L",
+   "pull": "up"
+  },
+  "PB5": {
+   "function": "GPIO_Input",
+   "label": "BTN_R",
+   "pull": "up"
+  },
+  "PB8": {
+   "function": "GPIO_Output",
+   "label": "LED_STATUS"
+  },
+  "PB12": {
+   "function": "GPIO_Input",
+   "label": "BTN_A",
+   "pull": "up"
+  },
+  "PB13": {
+   "function": "GPIO_Input",
+   "label": "BTN_B",
+   "pull": "up"
+  },
+  "PB14": {
+   "function": "GPIO_Input",
+   "label": "BTN_X",
+   "pull": "up"
+  },
+  "PB15": {
+   "function": "GPIO_Input",
+   "label": "BTN_Y",
+   "pull": "up"
+  },
+  "PB10": {
+   "function": "GPIO_Input",
+   "label": "BTN_SELECT",
+   "pull": "up"
+  },
+  "PB11": {
+   "function": "GPIO_Input",
+   "label": "BTN_START",
+   "pull": "up"
+  },
+  "PA8": {
+   "function": "GPIO_Input",
+   "label": "STICK2_SW",
+   "pull": "up"
+  }
+ }
+}

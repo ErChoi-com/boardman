@@ -1773,8 +1773,8 @@ def edit_zone(board_path: str, uuid: str | None = None, net: str | None = None, 
               clearance_mm: float | None = None, min_width_mm: float | None = None,
               thermal_gap_mm: float | None = None, thermal_spoke_mm: float | None = None,
               pad_connection: str | None = None, fill_mode: str | None = None, hatch_gap_mm: float | None = None,
-              hatch_width_mm: float | None = None, remove_islands: str | None = None, new_name: str | None = None,
-              **unexpected) -> dict:
+              hatch_width_mm: float | None = None, remove_islands: str | None = None,
+              new_name: str | None = None) -> dict:
     """Show or change copper zones. Pick zones by uuid, or by net / layer / name (keepouts=True for
     rule areas). With no settings it only lists the matches (with uuids). Settings: set_net (or `net`
     together with uuid), layers, priority, clearance, minimum width, thermal gap / spoke, pad_connection
@@ -1782,8 +1782,6 @@ def edit_zone(board_path: str, uuid: str | None = None, net: str | None = None, 
     remove_islands (always / never / below_area), new_name (or `name` with uuid). Changing more than one
     zone needs all_matching=True. Changed zones are unfilled: run fill_zones (or run_drc refill_zones)."""
     b = load(board_path)
-    for k in unexpected:
-        raise TypeError(f"Unexpected argument {k!r}")
     if uuid is not None:  # selecting by uuid: net / name mean the new values
         zones = [z for z in _by_uuid(b, [uuid], ("zones",))]
         if net is not None and set_net is None:

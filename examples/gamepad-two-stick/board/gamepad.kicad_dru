@@ -1,0 +1,3 @@
+(version 1)
+(rule "GND SMD pads solid to pour" (condition "A.Type == 'Pad' && A.Pad_Type == 'SMD' && A.NetName == 'GND'") (constraint zone_connection solid))
+(rule "one spoke is enough" (constraint min_resolved_spokes 1))

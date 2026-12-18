@@ -82,8 +82,7 @@ def run_one(fn) -> tuple[bool | None, str]:
     finally:
         sys.unraisablehook = hook
     if unraisable:
-        ok, msg = False, msg + "".join(f"unraisable in {u.object!r}: {u.exc_type.__name__}: {u.exc_value}
-"
+        ok, msg = False, msg + "".join(f"unraisable in {u.object!r}: {u.exc_type.__name__}: {u.exc_value}\n"
                                        for u in unraisable)
     return ok, msg
 

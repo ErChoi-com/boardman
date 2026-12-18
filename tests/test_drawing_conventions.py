@@ -200,6 +200,30 @@ def test_bulk_cap_with_no_chip_on_its_rail_is_not_floating(work):
                     lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
 
 
+def test_cap_wired_to_a_two_pin_load_is_not_floating(work):
+    """A cap wired beside a motor (or buzzer) on a chip's rail is placed for that load and passes;
+    the same cap joined only by power symbols still fails. Mistake: counting only chips, crystals
+    and connectors as what a cap may sit beside, so a cap at the motor was told to move to the
+    regulator."""
+    def gen(rng):
+        c = _gen(rng)
+        sch = c["sch"] = _sheet(work, c)
+        lib = rng.choice(["Motor:Motor_DC", "Device:Buzzer"])
+        SC.add_symbol(sch, lib, 50.8, 139.7, ref="M1" if lib.startswith("Motor") else "BZ1", value="load")
+        load = "M1" if lib.startswith("Motor") else "BZ1"
+        SC.connect_power(sch, f"{load}.1", c["rail"])
+        SC.connect_power(sch, f"{load}.2", "GND")
+        p = SC._pin_xy(SC.Sch(sch), f"{load}.1")
+        cx = p["x_mm"] - 10.16
+        SC.add_symbol(sch, "Device:C", cx, p["y_mm"] + 3.81, ref="C9", value="100n")
+        top = SC._pin_xy(SC.Sch(sch), "C9.1")
+        SC.add_wire(sch, [[p["x_mm"], p["y_mm"]], [top["x_mm"], p["y_mm"]], [top["x_mm"], top["y_mm"]]])
+        SC.connect_power(sch, "C9.2", "GND")
+        return c
+
+    P.catches(_clean_of("floating_cap"), gen, break_it=_far_cap, named=lambda x: [x["bad"]], seeds=range(3))
+
+
 def _move_field_onto(sch, ref, field, onto_ref, onto_field):
     """Put one text's position on another's (a test-only edit of the file)."""
     text = Path(sch).read_text(encoding="utf-8")

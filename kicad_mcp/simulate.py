@@ -192,7 +192,12 @@ def _num(v, what: str) -> str:
     return s
 
 
+_RKM = re.compile(r"^(\d*)([RrKkMmunp])(\d+)$")   # 4k7, 0R47, R47, 1M5: the letter is the decimal point
+
+
 def _spice_value(s: str) -> float:
+    if rkm := _RKM.match(s.strip()):
+        s = f"{rkm[1] or 0}.{rkm[3]}" + {"R": "", "r": "", "M": "meg"}.get(rkm[2], rkm[2])
     m = re.match(r"^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(meg|mil|[fpnumkgt])?", s.strip(), re.I)
     mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6, "g": 1e9,
             "t": 1e12, "mil": 25.4e-6}
@@ -323,9 +328,33 @@ def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: floa
         raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
     res = json.loads(out.read_text(encoding="utf-8"))
     if "error" in res:
-        errs = [ln for ln in res.get("log", []) if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
-        raise RuntimeError(f"{res['error']}: " + " | ".join((errs or res.get("log", []))[-12:]))
+        log = res.get("log", [])
+        errs = [ln for ln in log if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
+        raise RuntimeError(f"{res['error']}: " + " | ".join((errs or log)[-12:]) + _blame(netlist, log))
     return res
+
+
+def _blame(netlist: list[str], log: list[str]) -> str:
+    """The netlist lines ngspice names in its errors, and the parts that name a model nobody defined
+    (kicad-cli writes a diode's Value as its model: an LED with Value 'Green' asks for model 'green')."""
+    text = " ".join(log)
+    out = []
+    for n in dict.fromkeys(int(m) for m in re.findall(r"Error on line (\d+)", text)):
+        if 0 < n <= len(netlist):
+            out.append(f"netlist line {n}: '{netlist[n - 1].strip()}'")
+    missing = {m.lower() for m in re.findall(r"can't find model '([^']+)'", text, re.I)}
+    users = [ln.split()[0] for ln in netlist if len(ln.split()) > 2 and ln.split()[-1].lower() in missing
+             and not ln.lstrip().startswith(("*", ".", "+"))]
+    if users:
+        out.append(f"no SPICE model for {', '.join(users)} (its Value is read as a model name): give it Sim.* "
+                   "fields, or leave it out with set.symbol_flags exclude_from_sim")
+    return (" || " + "; ".join(out)) if out else ""
+
+
+def _spice_node(net: str) -> str:
+    """A KiCad net name as kicad-cli's SPICE netlist spells it (checked against kicad-cli 10's output):
+    '{slash}' becomes '/', and ( ) [ ] < > ~ , and spaces become '_' ('Net-(D1-A)' -> 'Net-_D1-A_')."""
+    return re.sub(r"[()\[\]<>~, ]", "_", net.replace("{slash}", "/"))
 
 
 def _pretty(vn: str) -> str:

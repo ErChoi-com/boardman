@@ -358,3 +358,38 @@ def test_project_rules_file_is_read_by_auto_place(work):
         assert M.RULES_FILE in str(e), e
     else:
         raise AssertionError("broken rules file accepted")
+
+
+def test_placement_does_not_depend_on_footprint_order_in_the_file(work):
+    """The same board with its footprints stored in another order places the same. KiCad stores
+    footprints in an order of its own (new parts get random ids), so a placer that walks them in
+    file order gives a different layout for the same board from run to run. Mistake: reading the
+    parts in file order (seen as tidy_silkscreen's test passing or failing between runs)."""
+    from kicad_mcp import sexpr as S
+    n = [0]
+
+    def f(case):
+        n[0] += 1
+        pcb = build(work, case, f"ord{n[0]}")
+        text = Path(pcb).read_text(encoding="utf-8")
+        blocks = list(S.top_level_blocks(text, "footprint"))
+        body = [text[s:e] for s, e in blocks]
+        flipped = text[:blocks[0][0]] + "\n\t".join(reversed(body)) + text[blocks[-1][1]:]
+        other = str(Path(pcb).with_name("flipped.kicad_pcb"))
+        Path(other).write_text(flipped, encoding="utf-8")
+        out = []
+        for path in (pcb, other):
+            forget()
+            _place(path, seed=0)
+            forget()
+            out.append(sorted((fp.GetReference(), fp.GetPosition().x, fp.GetPosition().y,
+                               fp.GetOrientationDegrees()) for fp in load(path).GetFootprints()))
+            forget()
+        return out
+
+    def same(case, out):
+        a, b = out
+        diff = [(x, y) for x, y in zip(a, b) if x != y]
+        assert not diff, f"{len(diff)} parts placed differently, e.g. {diff[:2]}"
+
+    P.postcondition(f, gen_board, same, seeds=range(2))
