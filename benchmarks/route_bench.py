@@ -123,8 +123,8 @@ def run_builtin(pcb: Path, budget: int) -> dict:
 
 
 def run_freerouting(pcb: Path, passes: int, timeout: int) -> dict:
-    from kicad_mcp.autoroute import autoroute
-    r = autoroute(str(pcb), passes=passes, timeout_s=timeout, keep_existing_tracks=True, runtime="java")
+    from kicad_mcp.legacy.freerouting import route  # archived runner (PR 4); nothing else imports it
+    r = route(str(pcb), passes=passes, timeout_s=timeout, keep_existing_tracks=True, runtime="java")
     return {"unrouted_reported": r.get("unrouted_reported")}
 
 
