@@ -1,0 +1,83 @@
+{
+ "supplier": "jlcpcb",
+ "as_of": "2026-12-17",
+ "currency": "USD",
+ "source": "LABELLED SNAPSHOT. Thumbsticks: LCSC prices and stock from the thumbstick shortlist (read 2026-12-16). LDOs: tiers from JLCPCB part pages read 2026-12-17; their prices are estimates; stock not known.",
+ "offers": {
+  "C918854": {
+   "price_breaks": [
+    [
+     1,
+     0.63
+    ]
+   ],
+   "stock": 3482,
+   "tier": "extended",
+   "lifecycle": "active",
+   "price_source": "LCSC page via shortlist 2026-12-16; lifecycle from Mouser quoting a factory lead time"
+  },
+  "C146170": {
+   "price_breaks": [
+    [
+     1,
+     0.62
+    ]
+   ],
+   "stock": 1623,
+   "tier": "extended",
+   "price_source": "LCSC page of Dec 10 via shortlist. LCSC and Mouser's December copy show no lifecycle line; Mouser's October page lists it obsolete.",
+   "lifecycle": [
+    {
+     "state": "obsolete",
+     "source": "Mouser product page, October copy",
+     "as_of": "2026-10"
+    }
+   ]
+  },
+  "C2685355": {
+   "price_breaks": [
+    [
+     1,
+     3.85
+    ]
+   ],
+   "stock": 4163,
+   "tier": "extended",
+   "lifecycle": "active",
+   "price_source": "LCSC page via shortlist 2026-12-16; DigiKey says Active"
+  },
+  "C5446": {
+   "price_breaks": [
+    [
+     1,
+     0.03
+    ]
+   ],
+   "stock": null,
+   "tier": "basic",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C82942": {
+   "price_breaks": [
+    [
+     1,
+     0.04
+    ]
+   ],
+   "stock": null,
+   "tier": "extended",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  },
+  "C6186": {
+   "price_breaks": [
+    [
+     1,
+     0.05
+    ]
+   ],
+   "stock": null,
+   "tier": "basic",
+   "price_source": "estimate, not read (jlcpcb.com and lcsc.com prices can't be fetched from this session)"
+  }
+ }
+}

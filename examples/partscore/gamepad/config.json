@@ -1,0 +1,16 @@
+{
+ "_about": "Run settings for the run01 gamepad example.",
+ "order": {
+  "boards": 5
+ },
+ "run": {
+  "as_of": "2026-12-17"
+ },
+ "suppliers": {
+  "jlcpcb": {
+   "params": {
+    "path": "snapshot-jlcpcb.json"
+   }
+  }
+ }
+}

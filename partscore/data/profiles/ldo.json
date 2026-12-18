@@ -1,0 +1,12 @@
+{
+ "_about": "Linear regulator.",
+ "specs": {
+  "vout": {"factor": "gate", "direction": "within"},
+  "iout_max": {"factor": "E", "direction": "higher", "target_margin": 1.0, "weight": 0.4},
+  "dropout": {"factor": "E", "direction": "lower", "target_margin": 1.0, "weight": 0.3},
+  "iq": {"factor": "E", "direction": "lower", "target_margin": 1.0, "weight": 0.3, "hard": false},
+  "vin_max": {"factor": "R", "direction": "higher", "target_margin": 0.5, "weight": 0.5},
+  "protection": {"factor": "R", "kind": "flags", "flags": {"current_limit": 0.5, "thermal_shutdown": 0.5}, "weight": 0.3},
+  "supply": {"factor": "R", "kind": "second_source", "target": 2, "weight": 0.2}
+ }
+}

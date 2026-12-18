@@ -1,0 +1,11 @@
+{
+ "_about": "Capacitor. Capacitance is checked after tolerance and DC-bias loss (worst case); voltage rating is derating (resilience).",
+ "specs": {
+  "capacitance": {"factor": "E", "direction": "higher", "target_margin": 0.5, "weight": 0.5, "worst_case": ["tol_retention", "dc_bias_retention"]},
+  "esr": {"factor": "E", "direction": "lower", "target_margin": 1.0, "weight": 0.2, "hard": false},
+  "area_mm2": {"factor": "E", "direction": "lower", "target_margin": 0.5, "weight": 0.3, "hard": false},
+  "voltage_rating": {"factor": "R", "direction": "higher", "target_margin": 1.0, "weight": 0.5},
+  "temp_max_c": {"factor": "R", "direction": "higher", "target_margin": 0.2, "weight": 0.2, "hard": false},
+  "supply": {"factor": "R", "kind": "second_source", "target": 2, "weight": 0.3}
+ }
+}

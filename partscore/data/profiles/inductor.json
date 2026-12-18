@@ -1,0 +1,57 @@
+{
+ "_about": "Power inductor. Current headroom is effectiveness; temperature and second sources are resilience.",
+ "specs": {
+  "inductance": {
+   "factor": "gate",
+   "direction": "within",
+   "tolerance_attr": "tol"
+  },
+  "current_rating": {
+   "factor": "E",
+   "direction": "higher",
+   "target_margin": 0.3,
+   "weight": 0.35
+  },
+  "saturation_current": {
+   "factor": "E",
+   "direction": "higher",
+   "target_margin": 0.3,
+   "weight": 0.25
+  },
+  "dcr": {
+   "factor": "E",
+   "direction": "lower",
+   "target_margin": 1.0,
+   "weight": 0.25,
+   "hard": false
+  },
+  "area_mm2": {
+   "factor": "E",
+   "direction": "lower",
+   "target_margin": 0.5,
+   "weight": 0.15,
+   "hard": false
+  },
+  "temp_max_c": {
+   "factor": "R",
+   "direction": "higher",
+   "target_margin": 0.2,
+   "weight": 0.4,
+   "hard": false
+  },
+  "shielding": {
+   "factor": "R",
+   "kind": "flags",
+   "flags": {
+    "shielded": 1.0
+   },
+   "weight": 0.2
+  },
+  "supply": {
+   "factor": "R",
+   "kind": "second_source",
+   "target": 2,
+   "weight": 0.4
+  }
+ }
+}

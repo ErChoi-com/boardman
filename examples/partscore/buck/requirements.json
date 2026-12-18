@@ -1,0 +1,124 @@
+{
+ "board": "buck converter (TPS5430, 7-24 V in, 5 V 2.5 A out)",
+ "parts_path": "parts.json",
+ "groups": {
+  "output_stage": {
+   "check": "buck_output_stage",
+   "params": {
+    "inductor": "L1",
+    "output_caps": {
+     "COUT": 4
+    },
+    "vin_max": 24,
+    "vout": 5,
+    "iout": 2.5,
+    "fsw": 500000,
+    "ripple_ratio_max": 0.4,
+    "vripple_max": 0.05,
+    "lc_hz_min": 3000,
+    "lc_hz_max": 8000,
+    "_about": "LC window: the loop was modelled around 15 uH and ~66 uF effective (corner ~5 kHz). 3-8 kHz is a placeholder band, not from the loop sim."
+   }
+  }
+ },
+ "lines": [
+  {
+   "ref": "L1",
+   "type": "inductor",
+   "qty": 1,
+   "group": "output_stage",
+   "hand_pick": "C169384",
+   "need": {
+    "inductance": {
+     "min": 1e-05,
+     "max": 2.2e-05
+    },
+    "current_rating": 2.5,
+    "saturation_current": 2.9,
+    "dcr": 0.06,
+    "area_mm2": 160,
+    "temp_max_c": 85
+   },
+   "candidates": [
+    {
+     "part": "C169384",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C169383",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C169385",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C96904",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C279918",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C149574",
+     "supplier": "jlcpcb"
+    }
+   ]
+  },
+  {
+   "ref": "COUT",
+   "type": "capacitor",
+   "qty": 4,
+   "group": "output_stage",
+   "hand_pick": "C12891",
+   "need": {
+    "capacitance": 1e-05,
+    "voltage_rating": 5,
+    "area_mm2": 5.12
+   },
+   "candidates": [
+    {
+     "part": "C12891",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C45783",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C105213",
+     "supplier": "jlcpcb"
+    }
+   ]
+  },
+  {
+   "ref": "D1",
+   "type": "diode",
+   "qty": 1,
+   "hand_pick": "C8678",
+   "need": {
+    "if_avg": 2.0,
+    "vf": 0.6,
+    "area_mm2": 20,
+    "vrrm": 24,
+    "ifsm": 30,
+    "tj_max_c": 125
+   },
+   "candidates": [
+    {
+     "part": "C8678",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C478723",
+     "supplier": "jlcpcb"
+    },
+    {
+     "part": "C154551",
+     "supplier": "jlcpcb"
+    }
+   ]
+  }
+ ]
+}

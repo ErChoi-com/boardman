@@ -1,0 +1,9 @@
+{
+ "_about": "Resistor. Value is a gate at worst-case tolerance; power rating is derating.",
+ "specs": {
+  "resistance": {"factor": "gate", "direction": "within", "tolerance_attr": "tol"},
+  "tol": {"factor": "E", "direction": "lower", "target_margin": 1.0, "weight": 1.0},
+  "power_rating": {"factor": "R", "direction": "higher", "target_margin": 1.0, "weight": 0.6},
+  "supply": {"factor": "R", "kind": "second_source", "target": 2, "weight": 0.4}
+ }
+}

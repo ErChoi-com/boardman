@@ -79,8 +79,16 @@ def _isolated_cwd(work):
 
 @fixture(autouse=True)
 def _fresh_board_cache():
-    """Boards are cached between calls in production; a test must not see another test's board."""
-    from kicad_mcp import app
+    """Boards are cached between calls in production; a test must not see another test's board.
+    Without KiCad's Python modules there is no cache, so tests that don't need KiCad (partscore)
+    still run; tests that do need it fail on their own import."""
+    try:
+        from kicad_mcp import app
+    except ModuleNotFoundError as e:
+        if e.name not in ("wx", "pcbnew"):
+            raise
+        yield
+        return
     app._CACHE.clear()
     yield
     app._CACHE.clear()

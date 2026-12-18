@@ -1,0 +1,147 @@
+{
+ "_about": "Part attributes. Sources per part in _source. Units: H, A, ohm, F, V, mm2, C.",
+ "parts": {
+  "C169384": {
+   "mpn": "SWRB1205S-150MT",
+   "inductance": 1.5e-05,
+   "tol": 0.2,
+   "current_rating": 3.3,
+   "dcr": 0.03,
+   "area_mm2": 156.25,
+   "temp_max_c": 105,
+   "footprint": "L_12.5x12.5",
+   "pins": 2,
+   "_source": "Sunlord SWRB-S datasheet (platan.ru copy): no Isat given"
+  },
+  "C169383": {
+   "mpn": "SWRB1205S-100MT",
+   "inductance": 1e-05,
+   "tol": 0.2,
+   "current_rating": 4.0,
+   "dcr": 0.025,
+   "area_mm2": 156.25,
+   "temp_max_c": 105,
+   "footprint": "L_12.5x12.5",
+   "pins": 2,
+   "_source": "Sunlord SWRB-S datasheet"
+  },
+  "C169385": {
+   "mpn": "SWRB1205S-220MT",
+   "inductance": 2.2e-05,
+   "tol": 0.2,
+   "current_rating": 2.8,
+   "dcr": 0.036,
+   "area_mm2": 156.25,
+   "temp_max_c": 105,
+   "footprint": "L_12.5x12.5",
+   "pins": 2,
+   "_source": "Sunlord SWRB-S datasheet"
+  },
+  "C96904": {
+   "mpn": "SWPA5012S150MT",
+   "inductance": 1.5e-05,
+   "tol": 0.2,
+   "current_rating": 0.8,
+   "saturation_current": 1.2,
+   "dcr": 0.523,
+   "area_mm2": 25,
+   "footprint": "L_5x5",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17"
+  },
+  "C279918": {
+   "mpn": "SWPA8065S150MT",
+   "inductance": 1.5e-05,
+   "tol": 0.2,
+   "current_rating": 3.25,
+   "saturation_current": 5.7,
+   "dcr": 0.044,
+   "area_mm2": 64,
+   "shielded": true,
+   "footprint": "L_8x8",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17; page shows DCR 0.044 mohm, read as 44 mohm (unit error on the page, check datasheet)"
+  },
+  "C149574": {
+   "mpn": "MWSA1205-150MT",
+   "inductance": 1.5e-05,
+   "tol": 0.2,
+   "current_rating": 8.0,
+   "saturation_current": 10.0,
+   "dcr": 0.03,
+   "area_mm2": 172.8,
+   "footprint": "L_13.5x12.8",
+   "pins": 2,
+   "_source": "JLCPCB part page (stored copy 2026-10-17)"
+  },
+  "C12891": {
+   "mpn": "CL31A226KAHNNNE",
+   "capacitance": 2.2e-05,
+   "tol_retention": 0.9,
+   "dc_bias_retention": 0.55,
+   "voltage_rating": 25,
+   "area_mm2": 5.12,
+   "footprint": "C_1206",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17; dc_bias_retention at 5 V is an estimate for a 1206 25 V X5R, not from a curve"
+  },
+  "C45783": {
+   "mpn": "CL21A226MAQNNNE",
+   "capacitance": 2.2e-05,
+   "tol_retention": 0.8,
+   "dc_bias_retention": 0.35,
+   "voltage_rating": 25,
+   "area_mm2": 2.5,
+   "footprint": "C_0805",
+   "pins": 2,
+   "_source": "JLCPCB part page; dc_bias_retention at 5 V is an estimate for an 0805 25 V X5R"
+  },
+  "C105213": {
+   "mpn": "1206X226K250CT",
+   "capacitance": 2.2e-05,
+   "tol_retention": 0.9,
+   "dc_bias_retention": 0.55,
+   "voltage_rating": 25,
+   "area_mm2": 5.12,
+   "footprint": "C_1206",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17; dc bias estimate"
+  },
+  "C8678": {
+   "mpn": "SS34 (MDD)",
+   "if_avg": 3,
+   "vf": 0.55,
+   "vrrm": 40,
+   "ifsm": 80,
+   "tj_max_c": 125,
+   "area_mm2": 13.5,
+   "footprint": "D_SMA",
+   "pins": 2,
+   "_source": "JLCPCB part page (stored copy 2026-10-26)"
+  },
+  "C478723": {
+   "mpn": "SS34 (JH)",
+   "if_avg": 3,
+   "vf": 0.55,
+   "vrrm": 40,
+   "ifsm": 80,
+   "tj_max_c": 150,
+   "area_mm2": 13.5,
+   "footprint": "D_SMA",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17"
+  },
+  "C154551": {
+   "mpn": "SS34 (onsemi, SMC)",
+   "if_avg": 3,
+   "vf": 0.5,
+   "vrrm": 40,
+   "ifsm": 100,
+   "tj_max_c": 150,
+   "area_mm2": 46.9,
+   "footprint": "D_SMC",
+   "pins": 2,
+   "_source": "JLCPCB part page 2026-12-17"
+  }
+ }
+}
