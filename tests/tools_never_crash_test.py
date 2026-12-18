@@ -25,7 +25,7 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parents[1]
 sys.stdout.reconfigure(encoding="utf-8")
 
-SKIP = {"open_in_kicad", "run_firmware"}          # launch the KiCad GUI / Renode
+SKIP = {"open_in_kicad", "run_firmware", "bench_open", "bench", "bench_close"}  # launch the KiCad GUI / Renode
 SKIP_PREFIX = ("live_",)                          # need an open KiCad (they'd only time out)
 SLOW = {"route_board": 120, "repair_routing": 120, "route_analyze": 60, "auto_place": 60, "fill_zones": 60,
         "run_drc": 60, "render_3d": 60, "export_3d": 60, "pcb_apply": 60, "sch_apply": 60}

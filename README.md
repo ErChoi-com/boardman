@@ -88,6 +88,11 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
+  bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
+                       Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
+                       type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
+                       output; Renode's missing pull-ups put in by a read hook. bench_web.py serves its page
+                       (127.0.0.1 only): the board drawn from the PCB with the controls on the parts
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
                        sideways power symbols, off-grid pins, overlapping text (a warning), caps joined only by name or parked
                        further than decap_max from the pins they serve (38.1 mm: it catches a cap parked across
@@ -230,6 +235,9 @@ tests/
   test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
                        tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found;
                        hello_world still runs with an LM75B modelled from its register table on the bus
+  test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
+                       false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
+                       page draws the board and only takes same-origin JSON
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render
@@ -300,6 +308,13 @@ https://github.com/renode/renode/releases (tested with 1.17), with `RENODE` set 
 executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
 
 The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+
+Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmware.elf>` (Windows:
+`.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
+itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
+Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
+and voltages in the side panel, type into the serial console. Not simulated: USB (Renode has only a stub,
+so watch the firmware's UART debug output instead) and the supply voltage.
 
 Install every dependency before running the tests, and before reading a failure as a bug: most failures on
 a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
