@@ -149,13 +149,15 @@ def test_profile_naming_a_kind_advertises_only_that_kind():
     import os
     import subprocess
     import sys
-    code = ("import asyncio, json, kicad_mcp\n"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # KiCad's Windows Python ignores PYTHONPATH, so the child puts the repository on sys.path itself
+    code = (f"import sys; sys.path.insert(0, {root!r})\n"
+            "import asyncio, json, kicad_mcp\n"
             "from kicad_mcp.app import mcp\n"
             "from kicad_mcp import tool_profiles\n"
             "kinds = lambda: sorted({t.name: t for t in asyncio.run(mcp.list_tools())}['add'].inputSchema['properties'])\n"
             "a = kinds(); tool_profiles.enable_tools('add.symbol'); print(json.dumps([a, kinds()]))\n")
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env = {**os.environ, "KICAD_MCP_TOOLS": "add.zone", "PYTHONPATH": root}
+    env = {**os.environ, "KICAD_MCP_TOOLS": "add.zone"}
     out = subprocess.run([sys.executable, "-c", code], stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=300)
     assert out.returncode == 0, out.stderr[-2000:]
     before, after = json.loads(out.stdout.strip().splitlines()[-1])

@@ -115,10 +115,20 @@ def _sch_positions(board_path: str) -> dict:
         return {}
 
 
+def _by_ref(b) -> list:
+    """The board's footprints by reference, then position, then UUID. KiCad keeps them in UUID
+    order, which is random for a new board, so anything that walks them in that order differs run
+    to run."""
+    def key(f):
+        p = f.GetPosition()
+        return f.GetReference(), p.x, p.y, f.m_Uuid.AsString()
+    return sorted(b.GetFootprints(), key=key)
+
+
 def snapshot(b, board_path: str | None = None) -> dict:
     sch = _sch_positions(board_path) if board_path else {}
     fps = []
-    for fp in b.GetFootprints():
+    for fp in _by_ref(b):
         pos = fp.GetPosition()
         d = {"ref": fp.GetReference(), "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(),
              "x": mm(pos.x), "y": mm(pos.y), "rot": round(fp.GetOrientationDegrees(), 3) % 360,
@@ -494,6 +504,7 @@ TIDY_STEP_RATIO = 0.5          # outward step, x the label height
 TIDY_NEAR_STEPS = 2            # steps tried first (upright, then on the body, then turned 90 degrees)
 TIDY_FAR_STEPS = 4             # total steps outward before shrinking
 TIDY_SHRINK = (0.8,)           # text size ratios tried when nothing fits at full size
+TIDY_REPAIR_MM = 3.0           # labels this close to a part with no spot may be lifted to make room
 SILK_MIN_TEXT_MM = 0.8         # never shrink below this text height (fab houses' legible minimum)
 
 
@@ -522,23 +533,25 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     if isinstance(gap_mm, bool) or not isinstance(gap_mm, (int, float)) or not 0 <= gap_mm <= 10:
         raise ValueError("gap_mm must be 0..10")
     b = load(board_path)
-    fps = list(b.GetFootprints())
+    fps = _by_ref(b)
     ol = _outline(b)
     edge = ol["bbox"] if ol else None
-    cys = {fp.GetReference(): _courtyard(fp)[0] for fp in fps}
-    pads = {fp.GetReference(): [_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for fp in fps}
-    placed, moved, hidden, rotated, shrunk = [], [], [], [], []
+    # everything by index into fps: references can repeat (REF** on holes and logos)
+    cys = [_courtyard(fp)[0] for fp in fps]
+    pads = [[_bbox_mm(p.GetBoundingBox()) for p in fp.Pads()] for fp in fps]
+    texts = [fp.Reference() for fp in fps]
+    placed = {}   # index -> its label's box
 
-    def free(r, ref):
+    def free(r, i):
         if edge and (r[0] < edge[0] + SILK_EDGE_MM or r[1] < edge[1] + SILK_EDGE_MM
                      or r[2] > edge[2] - SILK_EDGE_MM or r[3] > edge[3] - SILK_EDGE_MM):
             return False
-        for other, c in cys.items():
-            if other != ref and (_hit(r, c, SILK_OBSTACLE_GAP_MM)
-                                 or any(_hit(r, p, SILK_OBSTACLE_GAP_MM) for p in pads[other])):
+        for k, c in enumerate(cys):
+            if k != i and (_hit(r, c, SILK_OBSTACLE_GAP_MM)
+                           or any(_hit(r, p, SILK_OBSTACLE_GAP_MM) for p in pads[k])):
                 return False
-        return not (any(_hit(r, p, SILK_OWN_PAD_GAP_MM) for p in pads[ref])
-                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for o in placed))
+        return not (any(_hit(r, p, SILK_OWN_PAD_GAP_MM) for p in pads[i])
+                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for o in placed.values()))
 
     def measure(t, angle):
         t.SetTextAngleDegrees(angle)
@@ -560,44 +573,74 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         out += [(90, c) for c in _label_spots(cy, h0, w0, gap_mm, far, step)]
         return out
 
-    def try_place(t, ref):
-        for angle, (x, y) in plans(t, cys[ref]):
+    def try_size(i):
+        t = texts[i]
+        for angle, (x, y) in plans(t, cys[i]):
             w, h, ox, oy = measure(t, angle)
             r = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
-            if free(r, ref):
+            if free(r, i):
                 t.SetTextAngleDegrees(angle)
                 t.SetPosition(pcbnew.VECTOR2I(iu(x + ox), iu(y + oy)))
-                placed.append(r)
-                return angle
-        return None
+                placed[i] = r
+                return True
+        return False
 
-    # biggest parts first: they have the fewest good spots
-    for fp in sorted(fps, key=lambda f: -(lambda r: (r[2] - r[0]) * (r[3] - r[1]))(cys[f.GetReference()])):
-        t, ref = fp.Reference(), fp.GetReference()
-        if not t.IsVisible():
-            continue
-        size, thick = t.GetTextSize(), t.GetTextThickness()
-        angle = try_place(t, ref)
+    def state(i):
+        t = texts[i]
+        return t.GetTextSize(), t.GetTextThickness(), t.GetTextAngleDegrees(), t.GetPosition(), placed.get(i)
+
+    def restore(i, st):
+        t = texts[i]
+        t.SetTextSize(st[0])
+        t.SetTextThickness(st[1])
+        t.SetTextAngleDegrees(st[2])
+        t.SetPosition(st[3])
+        placed.pop(i, None)
+        if st[4] is not None:
+            placed[i] = st[4]
+
+    start = [state(i) for i in range(len(fps))]
+
+    def place(i):
+        """Full size, then each smaller size; leaves the label as it was when nothing fits."""
+        size, thick = start[i][:2]
+        if try_size(i):
+            return True
         for ratio in TIDY_SHRINK:
-            if angle is not None:
-                break
             if mm(size.y) * ratio < SILK_MIN_TEXT_MM:
                 break
-            t.SetTextSize(pcbnew.VECTOR2I(int(size.x * ratio), int(size.y * ratio)))
-            t.SetTextThickness(int(thick * ratio))
-            angle = try_place(t, ref)
-            if angle is not None:
-                shrunk.append(ref)
-        if angle is None:
-            t.SetTextSize(size)
-            t.SetTextThickness(thick)
-            t.SetTextAngleDegrees(0)
+            texts[i].SetTextSize(pcbnew.VECTOR2I(int(size.x * ratio), int(size.y * ratio)))
+            texts[i].SetTextThickness(int(thick * ratio))
+            if try_size(i):
+                return True
+        restore(i, start[i])
+        return False
+
+    # biggest parts first: they have the fewest good spots
+    todo = [i for i in sorted(range(len(fps)), key=lambda i: -(cys[i][2] - cys[i][0]) * (cys[i][3] - cys[i][1]))
+            if texts[i].IsVisible()]
+    failed = [i for i in todo if not place(i)]
+    # a label with no spot may be boxed in by a neighbour's label: lift the nearest labels one at a
+    # time, put this one down, and keep the swap only if the neighbour then finds a spot of its own
+    hidden = []
+    for i in failed:
+        cy = cys[i]
+        mid = ((cy[0] + cy[2]) / 2, (cy[1] + cy[3]) / 2)
+        near = sorted((k for k, r in placed.items() if _hit(r, cy, TIDY_REPAIR_MM)),
+                      key=lambda k: (math.dist(((placed[k][0] + placed[k][2]) / 2, (placed[k][1] + placed[k][3]) / 2), mid), k))
+        for k in near:
+            keep = state(k)
+            placed.pop(k)
+            if place(i) and place(k):
+                break
+            restore(k, keep)
+            restore(i, start[i])
+        else:
             if hide_if_no_room:
-                t.SetVisible(False)
-                hidden.append(ref)
-            continue
-        moved.append(ref)
-        if angle:
-            rotated.append(ref)
+                texts[i].SetVisible(False)
+                hidden.append(fps[i].GetReference())
+    moved = [fps[i].GetReference() for i in todo if i in placed]
+    rotated = [fps[i].GetReference() for i in todo if i in placed and texts[i].GetTextAngleDegrees() % 360]
+    shrunk = [fps[i].GetReference() for i in todo if i in placed and texts[i].GetTextSize().y != start[i][0].y]
     save(b, board_path)
     return {"moved": sorted(moved), "hidden": sorted(hidden), "rotated": sorted(rotated), "shrunk": sorted(shrunk)}

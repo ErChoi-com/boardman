@@ -1647,10 +1647,14 @@ def audit_via_nets(board_path: str, reference_board: str, tolerance_mm: float = 
     board is self-consistent - run this after autorouting / importing a session."""
     b = load(board_path)
     ref = Path(_str(reference_board, "reference_board"))
-    if not ref.is_file():
-        raise FileNotFoundError(f"No reference board {ref}")
     if ref.suffix != ".kicad_pcb":
         raise ValueError("reference_board must be a .kicad_pcb file")
+    try:
+        found = ref.is_file()
+    except OSError:   # a name too long for the file system raises on Linux
+        found = False
+    if not found:
+        raise FileNotFoundError(f"No reference board {ref}")
     tol = _num(tolerance_mm, "tolerance_mm", 0, 10)
     rb = pcbnew.LoadBoard(str(ref))
 
