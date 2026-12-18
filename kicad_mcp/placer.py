@@ -302,14 +302,17 @@ def _pad_of(p, net):
 
 def power_stages(parts, net_parts) -> list[dict]:
     """Switching regulators found from the netlist, not from names: an IC pin whose net also holds an
-    inductor (a value in H - a ferrite bead does not count) is a switch node. Per stage: the SW pad,
+    inductor (a value in H - a ferrite bead does not count) is a switch node. A buck built from parts
+    counts too: a transistor whose channel pin (not its gate / base) is on such a net, with a catch
+    diode there and input caps on its other channel pin, stands as the regulator. Per stage: the SW pad,
     the catch diode (other pad on ground) if any, the inductor, input caps (cap to ground on an IC
     supply-input net that is not the output: smallest first - the high-frequency one closes the hot
     loop), output caps (on the inductor's other net) and the hot loop as an ordered ring of
     (part, pad): Cin+ -> VIN -> SW -> D.K -> D.A -> Cin- (no diode: Cin+ -> VIN -> GND -> Cin-)."""
     stages = []
     for u in parts:
-        if u.prefix() not in ("U", "IC") or len(u.pads) < 3:
+        fet = u.prefix() in ("Q", "M", "T")   # a buck built from parts: the switch FET / BJT is the regulator
+        if u.prefix() not in ("U", "IC") and not fet or len(u.pads) < 3:
             continue
         for sp in u.pads:
             sw = sp.get("net")
@@ -349,12 +352,14 @@ def power_stages(parts, net_parts) -> list[dict]:
                 if not n or n in (sw, out_net) or is_ground(n):
                     continue
                 fn = (pd.get("fn") or "").upper()
+                if fet and fn in ("G", "GATE", "B", "BASE"):
+                    continue          # the drive, not the channel: only S / D (E / C) carry the input
                 score = (2 if fn in ("VIN", "VI", "IN", "PVIN", "VCC") or pd.get("pt") == "power_in" else 0) + \
                         (1 if caps_on(n) else 0) + (1 if is_power(n) else 0)
                 if caps_on(n) and (vin is None or score > vin[0]):
                     vin = (score, pd, n)
             gnd = next((pd for pd in u.pads if is_ground(pd.get("net"))), None)
-            if vin is None or gnd is None:
+            if vin is None or gnd is None and not (fet and diode):   # a high-side switch has no ground pin
                 continue
             _, vp, vnet = vin
             stages.append({"regulator": u, "sw_net": sw, "sw_pad": sp, "vin_pad": vp, "vin_net": vnet,

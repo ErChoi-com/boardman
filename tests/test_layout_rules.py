@@ -393,3 +393,54 @@ def test_placement_does_not_depend_on_footprint_order_in_the_file(work):
         assert not diff, f"{len(diff)} parts placed differently, e.g. {diff[:2]}"
 
     P.postcondition(f, gen_board, same, seeds=range(2))
+
+
+def test_a_buck_built_from_a_fet_gets_its_hot_loop_kept_small(work):
+    """Catches: a buck with no regulator IC (P-FET switch, catch diode, inductor, driven by a
+    comparator) not seen as a power stage, so its input caps were taken as decaps of the comparator
+    and the FET, diode and caps were spread by wiring length alone: power_stages came back empty on
+    the discrete buck converter. The switch transistor now stands as the regulator: one stage, the
+    FET and its diode named, the hot loop (Cin+ -> S -> D -> D.K -> D.A -> Cin-) and switch node
+    within the same limits as an IC buck, measured on the saved board."""
+    fp = dict(FP, SOT23="Package_TO_SOT_SMD:SOT-23", SOIC8="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
+    parts = [{"ref": "J1", "fp": "HDR2", "value": "VIN"}, {"ref": "J2", "fp": "HDR2", "value": "5V"},
+             {"ref": "U1", "fp": "SOIC8", "value": "LM393"}, {"ref": "C4", "fp": "C0603", "value": "100n"},
+             {"ref": "C1", "fp": "CP63", "value": "100u"}, {"ref": "C2", "fp": "C1206", "value": "10u"},
+             {"ref": "Q4", "fp": "SOT23", "value": "AO3401A"}, {"ref": "R10", "fp": "R0603", "value": "10"},
+             {"ref": "R11", "fp": "R0603", "value": "10k"}, {"ref": "D1", "fp": "SMA", "value": "SS34"},
+             {"ref": "L1", "fp": "L12", "value": "22u"}, {"ref": "C6", "fp": "C1206", "value": "22u"},
+             {"ref": "R12", "fp": "R0603", "value": "10k"}, {"ref": "R13", "fp": "R0603", "value": "10k"}]
+    nets = {"VIN": ["J1.1", "U1.8", "C4.1", "C1.1", "C2.1", "Q4.2", "R11.2"],
+            "GND": ["J1.2", "J2.2", "U1.4", "C4.2", "C1.2", "C2.2", "D1.2", "C6.2", "R13.2"],
+            "GD": ["U1.7", "R10.1"], "G": ["R10.2", "R11.1", "Q4.1"], "SW": ["Q4.3", "D1.1", "L1.1"],
+            "+5V": ["L1.2", "C6.1", "R12.1", "J2.1"], "FB": ["R12.2", "R13.1", "U1.6"]}
+    for i, p in enumerate(parts):
+        p.update(x=X0 + 75 + 9 * (i % 6), y=Y0 + 10 + 15 * (i // 6), rot=0)
+    case = {"W": 60.0, "H": 40.0, "parts": parts, "nets": nets}
+    old = dict(FP)
+    FP.update(fp)
+    try:
+        path = build(work, case, "dbuck")
+    finally:
+        FP.clear()
+        FP.update(old)
+    res = _place(path)
+    st = res["principles_report"]["power_stages"]
+    assert len(st) == 1 and st[0]["regulator"] == "Q4", st
+    assert st[0]["inductor"] == "L1", st
+    forget(path)
+    b = pcbnew.LoadBoard(str(path))
+
+    def pad(rp):
+        r, n = rp.split(".")
+        p = [q for q in b.FindFootprintByReference(r).Pads() if q.GetNumber() == n][0].GetPosition()
+        return pcbnew.ToMM(p.x), pcbnew.ToMM(p.y)
+    ring = [pad(x) for x in ("C2.1", "Q4.2", "Q4.3", "D1.1", "D1.2", "C2.2")]
+    loop = sum(math.dist(ring[k], ring[(k + 1) % 6]) for k in range(6))
+    assert loop <= LOOP_MAX, f"hot loop {loop:.1f} mm > {LOOP_MAX}"
+    assert abs(st[0]["loop_mm"] - loop) <= 2.0, (st[0], loop)
+    a, k_, li = pad("Q4.3"), pad("D1.1"), pad("L1.1")
+    sw = min(math.dist(a, k_) + math.dist(a, li), math.dist(a, k_) + math.dist(k_, li),
+             math.dist(a, li) + math.dist(li, k_))
+    assert sw <= SW_MAX, f"switch node {sw:.1f} mm > {SW_MAX}"
+    assert res["principles_report"]["limits_broken"] == [], res["principles_report"]["limits_broken"]

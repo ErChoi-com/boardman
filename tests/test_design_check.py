@@ -772,3 +772,34 @@ def test_buck_with_a_vsense_pin_and_an_rc_network_on_it_is_checked(work):
         SC.connect_power(sch, p, "GND")
     got = _one(_D().check_design(sch, {}), "regulator_output", "U1")
     assert abs(got["value"] - 1.221 * (1 + 12 / 3.9)) < 0.002 and got["ok"], got
+
+
+def test_discrete_regulator_named_by_its_fb_net(work):
+    """A discrete regulator (comparator loop, TL431 reference) has no FB pin, so its divider was never
+    found and the output set point went unchecked without a word. regulators.<ref>.fb names the net:
+    the finding is Vref*(1+Rtop/Rbot) over every tolerance corner, for the part the intent names.
+    Catches: the fb key refused or ignored, the divider read the wrong way round, a net that is not
+    in the schematic accepted silently. Found on the discrete buck converter."""
+    from kicad_mcp import netlist_design as ND
+    for i, (rt, rb) in enumerate((("10.2k", "10k"), ("15k", "4.7k"))):
+        t = ("U1 Comparator:LM393 LM393 SOIC8\nU2 Reference_Voltage:TL432DBZ CJ431 SOT23\n"
+             f"R1 R 2.7k 0603\nR2 R {rt} 0603\nR3 R {rb} 0603\nC1-C2 C 10n 0603\n"
+             "VIN: U1.V+ R1.1\nGND: U1.V- U2.A R3.2 C1.2\nREF: R1.2 U2.REF U2.K U1.3 U1.5\n"
+             "FB: U1.2 U1.6 R2.2 R3.1 C1.1\n+5V~GND: C2\n+5V: R2.1\nNC: U1.1 U1.7\n")
+        sch = ND.design_from_netlist(str(work / f"disc{i}"), "d", t, pcb=False)["sch"]
+        assert not _find(_D().check_design(sch, {}), "regulator_output"), "no FB pin: nothing to find"
+        out = _D().check_design(sch, {"rails": {"+5V": 5},
+                                      "regulators": {"U1": {"fb": "FB", "vref": 2.495, "vref_tol": "0.5%"}}})
+        fnd = _one(out, "regulator_output", "U1")
+        Rt, Rb = _val(rt), _val(rb)
+        assert _rel(fnd["value"], 2.495 * (1 + Rt / Rb), 0.002), fnd
+        lo = 2.495 * 0.995 * (1 + Rt * 0.99 / (Rb * 1.01))     # FB form: Vref across the bottom resistor
+        hi = 2.495 * 1.005 * (1 + Rt * 1.01 / (Rb * 0.99))
+        assert _rel(fnd["range"][0], lo, 0.005) and _rel(fnd["range"][1], hi, 0.005), (fnd, lo, hi)
+        assert set(fnd["parts"]) == {"U1", "R2", "R3"}, fnd
+    try:
+        _D().check_design(sch, {"regulators": {"U1": {"fb": "NOPE", "vref": 2.495}}})
+    except KeyError as e:
+        assert "NOPE" in str(e)
+    else:
+        raise AssertionError("an fb net that is not in the schematic must be refused")

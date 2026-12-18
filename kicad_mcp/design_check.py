@@ -8,7 +8,8 @@ those against an intent: a small JSON of what was meant, kept in the project as 
 intent = {
   "rails":      {"VBUS": 48, "+5V": {"nom": 5, "min": 4.75, "max": 5.25}},  # a number is exact
   "nets":       {"VREF": "2.5±2%", "MID": [1.0, 2.0]},           # DC ranges (as check_voltages expect)
-  "regulators": {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}},
+  "regulators": {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"},
+                 "U5": {"fb": "FB", "vref": 2.495, "vref_tol": "1%"}},   # fb: a discrete loop's FB net
   "leds":       {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20},
                  "D3": {"vf": 3.0, "cathode_v": [0, 0.4]}},       # a GPIO sinks D3: its VOL range
   "crystals":   {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%",
@@ -24,6 +25,8 @@ check_design finds the usual topologies in the netlist and computes them with fi
 over every corner of its parts' tolerances (the formulas are monotonic in each part, so the corners
 give the exact worst case):
   regulator_output  Vref·(1 + Rtop/Rbot) on a FB pin,             want: the output rail ±5 %
+                    (or on the net named by regulators.<ref>.fb: a discrete regulator, such as a
+                    comparator or op-amp loop with a TL431 reference, has no FB pin to find)
                     Vref·(1 + Rbot/Rtop) + Iadj·Rbot on an ADJ pin (LM317 style)
   led_current       (Vsrc − Vf − Vsink) / R                       want: 1 to 20 mA
   crystal_load      C1·C2/(C1 + C2) + Cstray                      want: the crystal's CL ±15 %
@@ -235,8 +238,9 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
         out["nets"][net(n, "nets")] = _want(v, None, f"nets[{n!r}]")
     for r, v in _dict(it.get("regulators", {}), "regulators").items():
         v = _dict(v, f"regulators[{r!r}]")
-        _only(v, ("vref", "vref_tol", "want"), f"regulators[{r!r}]")
+        _only(v, ("vref", "vref_tol", "want", "fb"), f"regulators[{r!r}]")
         out["regulators"][ref(r, "regulators")] = {
+            **({"fb": net(v["fb"], f"regulators[{r!r}].fb")} if "fb" in v else {}),
             **({"vref": _num(v["vref"], f"regulators[{r!r}].vref")} if "vref" in v else {}),
             **({"vref_tol": _tol(v["vref_tol"], f"regulators[{r!r}].vref_tol")} if "vref_tol" in v else {}),
             **({"want": v["want"]} if "want" in v else {})}
@@ -407,6 +411,8 @@ def _regulators(b: _Board, findings, needs):
         fn = info.get("pinfn", {})
         pin = next((k for k in _FB_PINS if k in fn), None)
         fb = fn[pin].lstrip("/") if pin else None
+        if "fb" in b.it["regulators"].get(ref, {}):   # named in the intent: a loop with no FB pin
+            pin, fb = "FB", b.it["regulators"][ref]["fb"]
         if not fb or b.rail(fb) is not None:  # tied to a rail or ground: not a feedback divider
             continue
         # a resistor whose far end meets only capacitors (an RC compensation leg) carries no DC current
@@ -839,7 +845,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
       rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
       nets {"VREF": "2.5±2%", "ADC_IN": [0, 3.3]}       DC ranges (what check_voltages calls expect)
-      regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}
+      regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}   (+ "fb": "NET" for a
+                 discrete loop with no FB pin: the divider on that net, Vref across the bottom resistor)
       leds {"default": {"vf": 2.0, "vf_tol": 0.2, "min_ma": 1, "max_ma": 20}, "D3": {"vf": 3.0}}
       crystals {"Y1": {"load_pf": 18, "stray_pf": 3, "want": "±15%"}}   filters {"FILT": "1.6k±10%"} (Hz)
       adc {"SENSE": {"full_scale": 3.3}}   tolerance {"R": "1%", "C": "10%", "R5": "5%"}

@@ -61,6 +61,32 @@ def _lib_block(lib_text: str, name: str) -> str:
     raise KeyError(name)
 
 
+def _prop_name(prop: str) -> str:
+    m = re.match(r'\(property\s+"((?:[^"\\]|\\.)*)"', prop)
+    return m.group(1) if m else ""
+
+
+def _merge_derived_props(parent: str, child: str) -> tuple[str, list[str]]:
+    """The properties of a derived symbol as KiCad flattens it: the parent's, in the parent's order,
+    each replaced by the child's property of the same name, then the child's own new ones. A parent
+    property the child does not name stays (Sim.Device / Sim.Pins of Q_NPN_BEC under MMBT3904,
+    ki_locked of LM2903 under LM393): dropping it made ERC report lib_symbol_mismatch and left the
+    part without its SPICE model. Returns (parent with its properties cut out, merged properties)."""
+    child_props = [child[s:e] for s, e in S.top_level_blocks(child, "property")]
+    by_name = {_prop_name(p): p for p in child_props}
+    spans = list(S.top_level_blocks(parent, "property"))
+    merged, seen = [], set()
+    for s, e in spans:
+        n = _prop_name(parent[s:e])
+        merged.append(by_name.get(n, parent[s:e]))
+        seen.add(n)
+    merged += [p for p in child_props if _prop_name(p) not in seen]
+    body = parent
+    for s, e in reversed(spans):
+        body = body[:s] + body[e:]
+    return body, merged
+
+
 def _resolve_symbol(lib_id: str, project_dir: Path | None) -> str:
     """Return the symbol's text block ready to embed in lib_symbols (named 'Lib:Name')."""
     lib, name = lib_id.split(":", 1)
@@ -70,15 +96,12 @@ def _resolve_symbol(lib_id: str, project_dir: Path | None) -> str:
     except KeyError:
         raise KeyError(f"No symbol {name!r} in library {lib!r}. Try search_symbols.") from None
     ext = re.search(r'\(extends\s+"([^"]+)"\)', block)
-    if ext:  # derived symbol: parent's graphics + child's properties
+    if ext:  # derived symbol: parent's graphics + parent's properties, the child's overriding by name
         parent = _lib_block(text, ext.group(1))
-        child_props = [block[s:e] for s, e in S.top_level_blocks(block, "property")]
+        body, props = _merge_derived_props(parent, block)
         spans = list(S.top_level_blocks(parent, "property"))
-        body = parent
-        for s, e in reversed(spans):
-            body = body[:s] + body[e:]
         insert_at = spans[0][0] if spans else body.index("\n") + 1
-        body = body[:insert_at] + "\n\t\t".join(child_props) + body[insert_at:]
+        body = body[:insert_at] + "\n\t\t".join(props) + body[insert_at:]
         body = body.replace(f'(symbol "{ext.group(1)}_', f'(symbol "{name}_')
         block = body.replace(f'(symbol "{ext.group(1)}"', f'(symbol "{name}"', 1)
     return block.replace(f"(symbol {S.q(name)}", f"(symbol {S.q(lib_id)}", 1)
