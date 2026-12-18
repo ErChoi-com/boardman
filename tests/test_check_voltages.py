@@ -246,3 +246,27 @@ def test_led_with_a_label_for_a_value_gets_a_stated_generic_model(work):
     out = M.check_voltages(sch)
     assert "D1" in out.get("assumed_models", {}), out
     assert 1.6 < out["nets"]["LED_A"] < 2.4, out["nets"]
+
+
+def test_chip_with_an_unknown_supply_is_not_judged_against_its_grounds(work):
+    """Catches: a TPS5430 whose VIN is a plain labelled net with no known voltage (its two ground pins
+    are known, 0 V): its 1.23 V feedback pin was flagged 'above_supply ... a chip powered at 0 V',
+    because the highest *known* supply pin was taken as the chip's supply. Its VIN is unknown, so the
+    pins can't be judged: a warning says so (and names rails=), not a violation. Given the rail, the
+    same pin is judged and passes."""
+    sch = _new(work)
+    _divider(sch, "+5V", "12k", "3.9k", net="VSENSE")
+    SC.add_symbol(sch, "Regulator_Switching:TPS5430DDA", 120, 60, ref="U1")
+    SC.add_symbol(sch, "Device:C", 150, 60, ref="C1", value="10u 50V")
+    SC.label_pin(sch, "U1.4", "VSENSE")
+    SC.label_pin(sch, "U1.7", "VIN")
+    SC.label_pin(sch, "C1.1", "VIN")
+    for p in ("U1.6", "U1.9", "C1.2"):
+        SC.connect_power(sch, p, "GND")
+    out = M.check_voltages(sch)
+    assert abs(out["nets"]["VSENSE"] - 5 * 3.9 / 15.9) < 0.01, out["nets"]
+    assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
+    assert [w for w in out["warnings"] if w.get("part") == "U1" and "VIN" in w.get("why", "")], out["warnings"]
+    out = M.check_voltages(sch, rails={"VIN": 12})
+    assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
+    assert not [w for w in out["warnings"] if w.get("part") == "U1"], out["warnings"]

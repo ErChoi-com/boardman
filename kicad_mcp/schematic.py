@@ -518,39 +518,51 @@ def add_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rotation
 _DIR_ANGLE = {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}
 
 
+def _clear_stub_end(sch: "Sch", pin: str, p: dict, net: str, stub_mm: float) -> tuple:
+    """Where a label stub out of `pin` can end: the usual stub length, made longer while a cell on it
+    holds another net's wire, pin, label or junction (crossing the middle of a wire at right angles
+    joins nothing, so that is allowed). A stub ending on (or passing an end of) another
+    net's wire joins the two nets in KiCad, so a neighbour's power stub that runs across this pin's
+    usual stub end would short them. With no clear stub the label sits on the pin end itself."""
+    from . import sch_router as _R
+    ox, oy = (round(v) for v in p["outward"])
+    stub = max(1, int(round(stub_mm / GRID)))
+    plain = (_snap(p["x_mm"] + ox * stub_mm), _snap(p["y_mm"] + oy * stub_mm))
+    if (ox, oy) == (0, 0) or p.get("sheet"):
+        return plain
+    m = _R._Model(sch, by_name=True)
+    c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
+    own = {m.comp(n) for kind, n, _ in m.occ.get(c0, []) if kind == "pin"}
+    own |= {m.comp((k, net)) for k in ("L", "G", "H", "PWR") if (k, net) in m.uf.p}
+
+    along = "H" if oy == 0 else "V"
+
+    def foreign(cell, end):
+        # crossing the middle of another wire at right angles joins nothing; anything else there does
+        return any(m.comp(n) not in own and (end or kind != "wint" or orient == along)
+                   for kind, n, orient in m.occ.get(cell, []))
+
+    for k in range(stub, stub + 9):
+        if not any(foreign((c0[0] + ox * i, c0[1] + oy * i), i == k) for i in range(1, k + 1)):
+            return (_snap(p["x_mm"] + ox * k * GRID), _snap(p["y_mm"] + oy * k * GRID))
+    return (p["x_mm"], p["y_mm"])  # no clear stub: the label sits on the pin's end itself
+
+
 @mcp.tool()
 def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub_mm: float = 2.54) -> dict:
     """Attach a pin to a named net: draws a short wire stub out of the pin and puts a net label on it
-    (on the pin itself, with no stub, when the stub would touch a wire or label already there).
+    (a longer stub when the usual one would touch another net's wire, pin, label or junction; on the
+    pin itself, with no stub, when no stub up to 8 grid steps longer is clear).
     Every pin labelled with the same net name is connected. Simplest way to wire a schematic."""
     sch = Sch(schematic_path)
     p = _pin_xy(sch, pin)
     ox, oy = p["outward"]
-    end = (_snap(p["x_mm"] + ox * stub_mm), _snap(p["y_mm"] + oy * stub_mm))
-    c0 = (round(p["x_mm"] / GRID), round(p["y_mm"] / GRID))
-    n = round(abs(end[0] - p["x_mm"] + end[1] - p["y_mm"]) / GRID)
-    if _taken(sch.tree) & {(c0[0] + round(ox) * k, c0[1] + round(oy) * k) for k in range(1, n + 1)}:
-        end = (p["x_mm"], p["y_mm"])
-    else:
+    end = _clear_stub_end(sch, pin, p, net, stub_mm)
+    if end != (p["x_mm"], p["y_mm"]):
         sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], _DIR_ANGLE.get((ox, oy), 0)))
     sch.save()
     return {"pin": pin, "net": net, "label_at": end, "stub": end != (p["x_mm"], p["y_mm"])}
-
-
-def _taken(tree) -> set:
-    """Grid cells already holding a wire (every cell along it), a label, a junction or a no-connect."""
-    def cell(at):
-        return round(float(at[1]) / GRID), round(float(at[2]) / GRID)
-    out = set()
-    for w in S.find(tree, "wire"):
-        pts = [cell(q) for q in S.find(S.first(w, "pts"), "xy")]
-        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
-            k = max(abs(x1 - x0), abs(y1 - y0))
-            out |= {(x0 + (x1 - x0) * i // max(k, 1), y0 + (y1 - y0) * i // max(k, 1)) for i in range(k + 1)}
-    for head in ("label", "global_label", "hierarchical_label", "junction", "no_connect"):
-        out |= {cell(S.first(e, "at")) for e in S.find(tree, head)}
-    return out
 
 
 @mcp.tool()

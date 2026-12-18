@@ -746,7 +746,8 @@ def edit_pad(board_path: str, pads: list[str], size_mm: list[float] | None = Non
              clearance_mm: float | None = None, mask_margin_mm: float | None = None,
              paste_margin_mm: float | None = None, zone_connection: str | None = None,
              thermal_gap_mm: float | None = None, thermal_spoke_mm: float | None = None) -> list[dict]:
-    """Edit pads of placed footprints ('R1.1', or 'U1.*' for every pad of U1): size [w, h] mm,
+    """Edit pads of placed footprints ('R1.1', or 'U1.*' for every pad of U1; 'U1.9' is every pad
+    numbered 9, such as an exposed pad and its thermal via pads): size [w, h] mm,
     shape (circle / rect / oval / roundrect), drill (mm, or [w, h] for a slot; through-hole pads only),
     roundrect corner ratio (0-0.5), local clearance (0 = inherit), solder mask / paste margins,
     zone connection (inherit / solid / thermal / none / tht_thermal), thermal gap and spoke width.
@@ -759,8 +760,9 @@ def edit_pad(board_path: str, pads: list[str], size_mm: list[float] | None = Non
         p = _str(p, "pad")
         if p.endswith(".*"):
             targets += list(find_fp(b, p[:-2]).Pads())
-        else:
-            targets.append(find_pad(b, p))
+        else:  # every pad with that number: an exposed pad is often several (the pad and its via pads)
+            first = find_pad(b, p)
+            targets += [q for q in first.GetParentFootprint().Pads() if q.GetNumber() == first.GetNumber()]
     plans = [_plan_pad_edit(t, size_mm, shape, drill_mm, roundrect_ratio, clearance_mm, mask_margin_mm,
                             paste_margin_mm, zone_connection, thermal_gap_mm, thermal_spoke_mm) for t in targets]
     for apply in plans:
@@ -1339,6 +1341,7 @@ def copy_routing_pattern(board_path: str, source_refs: list[str], target_refs: l
             v.SetWidth(pcbnew.F_Cu, t.GetWidth(pcbnew.F_Cu))
             v.SetDrill(t.GetDrillValue())
             v.SetPosition(tr(t.GetPosition()))
+            v.SetIsFree(t.GetIsFree())
             new = v
             n_v += 1
         else:

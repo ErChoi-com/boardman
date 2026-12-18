@@ -84,6 +84,7 @@ _IN_PINS = ("VIN", "VI", "IN")
 SIGNAL_PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
 POWER_PIN_TYPES = ("power_in", "power_out")
 _OUT_PINS = ("VOUT", "VO", "OUT")
+_SW_PINS = ("SW", "LX", "PH")  # a switcher's switch node, when it has no OUT pin (TPS5430: PH)
 NOT_CHECKED = ["inrush and hot-plug (needs a transient run)", "polyfuse trip time",
                "track and via current on the PCB copper", "switching-regulator dissipation",
                "discontinuous-mode bucks at light load"]
@@ -271,7 +272,7 @@ class _Tree:
                 continue
             fn = info.get("pinfn", {}) or {}
             vin = next((fn[p].lstrip("/") for p in _IN_PINS if p in fn), None)
-            out = next((fn[p].lstrip("/") for p in _OUT_PINS if p in fn), None)
+            out = next((fn[p].lstrip("/") for p in _OUT_PINS + _SW_PINS if p in fn), None)
             if not vin or not out or b.ground(vin) or b.ground(out):
                 continue
             data, _ = _data(b, ref)

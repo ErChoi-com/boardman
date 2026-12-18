@@ -230,3 +230,18 @@ def test_nets_tapping_one_bus_stay_separate(work):
 
     P.postcondition(run, lambda rng: {"swap": rng.random() < 0.5, "join": rng.random() < 0.4}, holds,
                     seeds=range(5))
+
+
+def test_a_label_stub_never_lands_on_a_neighbours_power_stub(work):
+    """Catches: connect_power on a connector's middle pin ran its GND stub out and down past the next
+    pin's stub end; label_pin then ended that pin's stub (and its label) on the GND wire, so the label
+    net and GND became one net (a 3-pin connector shorted a divider's input to ground)."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x03", 120, 60)
+    SC.label_pin(sch, "J1.1", "OUT")
+    SC.connect_power(sch, "J1.2", "GND")
+    SC.label_pin(sch, "J1.3", "IN")
+    nets = {n["name"].lstrip("/"): set(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert nets["GND"] == {"J1.2"}, nets
+    assert nets["IN"] == {"J1.3"}, nets
+    assert nets["OUT"] == {"J1.1"}, nets

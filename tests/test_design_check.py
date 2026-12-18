@@ -749,3 +749,26 @@ def test_worst_case_checks_a_range_on_a_net_brought_out_to_a_header(work):
         m = out["nets"]["MID"]
         assert _rel(m["nominal"], 2.5, 1e-3) and _rel(m["min"], 2.475, 1e-3), m
         assert m["ok"] is ok and out["passed"] is ok, out
+
+
+def test_buck_with_a_vsense_pin_and_an_rc_network_on_it_is_checked(work):
+    """Catches: a TPS5430's output divider never checked. Its feedback pin is named VSENSE (TI's name),
+    not FB, so the regulator was skipped with no finding and no need, although the Vref table knows
+    the part; and the compensation network on that pin (470 ohm in series with a cap to ground, no DC
+    current) must not count as a third divider resistor. Vout = 1.221 * (1 + 12k / 3.9k) = 4.978 V."""
+    sch = _new(work)
+    SC.add_symbol(sch, "Regulator_Switching:TPS5430DDA", 80, 60, ref="U1", value="TPS5430DDAR",
+                  footprint="Package_SO:TI_SO-PowerPAD-8_ThermalVias")
+    for ref, val, x, y in (("R1", "12k", 120, 50), ("R2", "3.9k", 120, 90), ("R3", "470", 150, 90)):
+        SC.add_symbol(sch, "Device:R", x, y, ref=ref, value=val, footprint=_RFP)
+    SC.add_symbol(sch, "Device:C", 150, 130, ref="C1", value="100n", footprint=_CFP)
+    SC.connect_power(sch, "U1.7", "+12V")
+    SC.connect_power(sch, "R1.1", "+5V")
+    for p in ("U1.4", "R1.2", "R2.1", "R3.1"):
+        SC.label_pin(sch, p, "VSENSE")
+    SC.label_pin(sch, "R3.2", "COMP_RC")
+    SC.label_pin(sch, "C1.1", "COMP_RC")
+    for p in ("R2.2", "C1.2", "U1.6"):
+        SC.connect_power(sch, p, "GND")
+    got = _one(_D().check_design(sch, {}), "regulator_output", "U1")
+    assert abs(got["value"] - 1.221 * (1 + 12 / 3.9)) < 0.002 and got["ok"], got

@@ -485,3 +485,32 @@ def test_passives_the_simulation_cant_reach_are_named_not_skipped(work):
     assert "EXT" in needs.get(("cap_voltage", "C1"), "") and "EXT" in needs.get(("resistor_power", "R1"), ""), out
     got = _by(out)[("resistor_power", "R2")]
     assert math.isclose(got["value"], 5.25 ** 2 / 1000, rel_tol=1e-3), got
+
+
+def test_a_buck_whose_switch_pin_is_named_ph_is_checked(work):
+    """Catches: a regulator was only found by an OUT pin, so a buck whose switch pin is named PH
+    (TI TPS5430/TPS5450) or SW/LX with no OUT pin was skipped: its inductor, catch diode and input
+    current went unchecked and the power budget showed no loss and no input current at all."""
+    sch = _new(work, "ph")
+    A = SC.add_symbol
+    A(sch, "Regulator_Switching:TPS5430DDA", 110, 50, ref="U1", value="TPS5430")
+    SC.connect_power(sch, "U1.7", "+12V")
+    SC.label_pin(sch, "U1.8", "PH")
+    SC.connect_power(sch, "U1.6", "GND")
+    SC.connect_power(sch, "U1.9", "GND")
+    A(sch, "Device:L", 150, 40, ref="L1", value="33u", footprint="Inductor_SMD:L_Bourns_SRR1260")
+    SC.label_pin(sch, "L1.1", "PH")
+    SC.connect_power(sch, "L1.2", "+5V")
+    A(sch, "Device:D_Schottky", 150, 90, ref="D1", value="SS34", footprint="Diode_SMD:D_SMA")
+    SC.label_pin(sch, "D1.1", "PH")
+    SC.connect_power(sch, "D1.2", "GND")
+    it = {"rails": {"+12V": RAILS["+12V"], "+5V": RAILS["+5V"]}, "sources": ["+12V"], "loads": {"+5V": 2.0},
+          "parts": {"U1": {"kind": "buck", "i_max": 3.0, "fsw": 500e3, "eff": 0.8, "vdo": 1.5},
+                    "D1": {"if_avg": 3.0, "vrrm": 40, "vf": 0.5}, "L1": {"isat": 6.0, "irms": 5.0}}}
+    out = _S().check_stress(sch, it)
+    by = _by(out)
+    assert ("reg_current", "U1") in by and _ap(by[("reg_current", "U1")]["value"], 2.0), out["findings"]
+    assert ("inductor_peak", "L1") in by and ("diode_current", "D1") in by, out["findings"]
+    p = out["power"]
+    assert _ap(p["p_in_w"], 5 * 2.0 / 0.8, 1e-4), p
+    assert _ap(p["losses_w"], 5 * 2.0 * (1 / 0.8 - 1), 1e-4), p
