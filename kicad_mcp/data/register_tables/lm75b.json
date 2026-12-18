@@ -1,8 +1,39 @@
 {
- "part": "LM75",
- "note": "TI LM75 / NXP LM75A: 9-bit temp (0.5 C), THYST 75 C, TOS 80 C, left-justified two's complement",
+ "part": "LM75B",
+ "note": "NXP LM75B (rev 6.1, Feb 2015): 11-bit temp (0.125 C, Table 9 / 10); THYST/TOS stay 9-bit (7.4.4). Link found by a web search restricted to nxp.com and its text read there; ordering code LM75BD (LM75BD, LM75BDP) only: NXP's other package codes were not checked here, so a part named by one of them is not matched.",
+ "no_pages": "nxp.com's PDF could not be downloaded here (404), only its text read through a web reader, which gives no reliable PDF page numbers; values cite the datasheet's tables and sections in tests/test_datasheet_models.py instead.",
+ "parts": [
+  "LM75B"
+ ],
+ "order_codes": [
+  "LM75BD"
+ ],
+ "datasheet": "https://www.nxp.com/docs/en/data-sheet/LM75B.pdf",
  "bus": "i2c",
  "i2c_address": "0x48",
+ "straps": [
+  {
+   "pin": "A0",
+   "add": {
+    "GND": 0,
+    "VCC": 1
+   }
+  },
+  {
+   "pin": "A1",
+   "add": {
+    "GND": 0,
+    "VCC": 2
+   }
+  },
+  {
+   "pin": "A2",
+   "add": {
+    "GND": 0,
+    "VCC": 4
+   }
+  }
+ ],
  "byte_order": "big",
  "auto_increment": false,
  "registers": [
@@ -15,8 +46,8 @@
    "fields": [
     {
      "name": "T",
-     "lsb": 7,
-     "width": 9,
+     "lsb": 5,
+     "width": 11,
      "access": "r"
     }
    ]
@@ -90,8 +121,8 @@
    "kind": "value_source",
    "register": "TEMP",
    "property": "Temperature",
-   "counts_per_unit": 2,
-   "shift": 7,
+   "counts_per_unit": 8,
+   "shift": 5,
    "default": 25.0
   }
  ]

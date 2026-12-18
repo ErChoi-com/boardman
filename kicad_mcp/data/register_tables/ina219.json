@@ -1,0 +1,169 @@
+{
+ "part": "INA219",
+ "note": "TI INA219 (SBOS448G, Dec 2015). ShuntVoltage in volts (10 uV per count, two's complement); BusVoltage in volts (4 mV per count in bits 15:3). Power and Current are computed by the part from Calibration and are not modelled (they keep their reset value 0).",
+ "datasheet": "https://www.ti.com/lit/ds/symlink/ina219.pdf",
+ "bus": "i2c",
+ "i2c_address": "0x40",
+ "straps": [
+  {
+   "pin": "A0",
+   "add": {
+    "GND": 0,
+    "VCC": 1,
+    "SDA": 2,
+    "SCL": 3
+   }
+  },
+  {
+   "pin": "A1",
+   "add": {
+    "GND": 0,
+    "VCC": 4,
+    "SDA": 8,
+    "SCL": 12
+   }
+  }
+ ],
+ "byte_order": "big",
+ "auto_increment": false,
+ "registers": [
+  {
+   "name": "CONFIGURATION",
+   "offset": 0,
+   "width_bits": 16,
+   "reset": "0x399F",
+   "access": "rw",
+   "page": 19,
+   "fields": [
+    {
+     "name": "RST",
+     "lsb": 15,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "BRNG",
+     "lsb": 13,
+     "width": 1,
+     "access": "rw"
+    },
+    {
+     "name": "PG",
+     "lsb": 11,
+     "width": 2,
+     "access": "rw"
+    },
+    {
+     "name": "BADC",
+     "lsb": 7,
+     "width": 4,
+     "access": "rw"
+    },
+    {
+     "name": "SADC",
+     "lsb": 3,
+     "width": 4,
+     "access": "rw"
+    },
+    {
+     "name": "MODE",
+     "lsb": 0,
+     "width": 3,
+     "access": "rw"
+    }
+   ]
+  },
+  {
+   "name": "SHUNT_VOLTAGE",
+   "offset": 1,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 21
+  },
+  {
+   "name": "BUS_VOLTAGE",
+   "offset": 2,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 23,
+   "fields": [
+    {
+     "name": "BD",
+     "lsb": 3,
+     "width": 13,
+     "access": "r"
+    },
+    {
+     "name": "CNVR",
+     "lsb": 1,
+     "width": 1,
+     "access": "r"
+    },
+    {
+     "name": "OVF",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  },
+  {
+   "name": "POWER",
+   "offset": 3,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 23
+  },
+  {
+   "name": "CURRENT",
+   "offset": 4,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "r",
+   "page": 23
+  },
+  {
+   "name": "CALIBRATION",
+   "offset": 5,
+   "width_bits": 16,
+   "reset": 0,
+   "access": "rw",
+   "page": 24,
+   "fields": [
+    {
+     "name": "FS",
+     "lsb": 1,
+     "width": 15,
+     "access": "rw"
+    },
+    {
+     "name": "FS0",
+     "lsb": 0,
+     "width": 1,
+     "access": "r"
+    }
+   ]
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "value_source",
+   "register": "SHUNT_VOLTAGE",
+   "property": "ShuntVoltage",
+   "counts_per_unit": 100000,
+   "shift": 0,
+   "default": 0.0
+  },
+  {
+   "kind": "value_source",
+   "register": "BUS_VOLTAGE",
+   "property": "BusVoltage",
+   "counts_per_unit": 250,
+   "shift": 3,
+   "default": 0.0
+  }
+ ]
+}

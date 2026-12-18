@@ -25,7 +25,9 @@ wired GPIO the firmware never sets up) and 'label' (a name differing from the ne
 export_renode writes board.repl (the chip's Renode CPU file plus the board's LEDs and buttons on
 their pins, polarity from the schematic, and the bus parts renode_parts finds a Renode model for)
 and board.resc (load the board and the firmware ELF, open a terminal on each UART the firmware
-uses). Parts on the buses with no (usable) Renode model are listed in not_modelled with why.
+uses). A bus part with no Renode class but a register table gets a model generated from the table
+(renode_stub: <Part>Stub.cs in out_dir, which board.resc includes before loading the board). Parts on
+the buses with no (usable) Renode model are listed in not_modelled with why.
 export_renode also says, from the board alone, which UARTs reach a connector (uart_connectors).
 run_firmware runs an ELF on that board in Renode headless for a span of virtual time, with timed
 inputs if given (button presses, text typed into a UART, a sensor's reading), and returns
@@ -445,6 +447,45 @@ def renode_cpu(part: str) -> str | None:
     return None
 
 
+@mcp.tool()
+def list_renode_models(part: str | None = None) -> dict:
+    """What a Renode simulation of a board (export_renode, run_firmware) can hold, to ask before
+    choosing parts: the MCUs it runs (each Renode CPU file, the part numbers it takes, its I2C / SPI
+    controllers) and the I2C / SPI parts with a Renode model or a shipped register table (tables in a
+    project's register_tables/ folder count too, on that project's board). part: one part number to
+    look up instead: the CPU file of an MCU, or the Renode classes / register table a bus part gets,
+    or why it gets none."""
+    from .renode_parts import catalogue, load_register_tables, match_part, match_table, _tokens
+
+    def ctrls(cpu):
+        c = catalogue()["cpus"].get(cpu, {})
+        return {k: sorted(n for n, b in c.items() if b == k) for k in ("i2c", "spi")}
+
+    tables = load_register_tables()
+    if part is not None:
+        info = {"value": part, "fields": {}}
+        cpu = renode_cpu(part)
+        tok, classes, why = match_part(info)
+        out = {"part": part, "mcu": cpu and {"cpu": cpu, **ctrls(cpu)}, "renode_classes": classes or []}
+        if tok is None and why is None:
+            t, why = match_table(info, tables)
+            out["register_table"] = t and {"part": t["table"]["part"], "path": t["path"], "maker": t["maker"],
+                                           "datasheet": t["table"]["datasheet"], "bus": t["table"]["bus"]}
+        if not (cpu or classes or out.get("register_table") or why):
+            why = "no Renode CPU file, Renode class or shipped register table has this part number"
+        if why:
+            out["why"] = why
+        return out
+    cls = catalogue()["classes"]
+    return {"mcus": [{"cpu": f, "part_numbers": pat, **ctrls(f)} for pat, f in RENODE_CPUS],
+            "mcu_families": RENODE_FAMILIES,
+            "renode_classes": [{"part": t, "classes": cs, "bus": sorted({b for c in cs for b in cls[c]["bus"]})}
+                               for t, cs in sorted(_tokens().items())],
+            "register_tables": [{"part": e["table"]["part"], "parts": e["table"]["parts"],
+                                 "order_codes": e["table"]["order_codes"], "bus": e["table"]["bus"], "maker": e["maker"],
+                                 "datasheet": e["table"]["datasheet"]} for e in tables.values()]}
+
+
 def _renode_port(pin: str):
     m = re.fullmatch(r"P([A-K])(\d+)", pin)
     if m:
@@ -492,7 +533,7 @@ def _leds_buttons(S: _Sch):
 
 @mcp.tool()
 def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf: str | None = None,
-                  mcu: str | None = None) -> dict:
+                  mcu: str | None = None, register_tables: str | list[str] | None = None) -> dict:
     """Write a Renode simulation of this board: out_dir/board.repl (the chip's Renode CPU file, the
     board's LEDs and buttons on their pins with polarity from the schematic, I2C/SPI parts Renode
     models at their strap address) and board.resc (load
@@ -500,7 +541,16 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     Also returns, from the board alone, uart_connectors {uart: {TX/RX: [connector pins]}}: the
     UARTs whose lines reach a connector (the header a firmware's console must use).
     firmware: its pin file (as check_firmware_pins), for the UARTs and the bus parts listed in
-    not_modelled. Fails for a chip Renode has no CPU file for, naming what it supports."""
+    not_modelled. Fails for a chip Renode has no CPU file for, naming what it supports.
+    An I2C/SPI part Renode has no class for is still simulated when a register table (JSON written
+    from its datasheet; format in kicad_mcp/renode_stub.py) matches its part number: its model is
+    generated into out_dir/<Part>Stub.cs and attached at its I2C address (I2C_ADDR field, else the
+    table's i2c_address plus its straps) or SPI chip select; its `attached` entry says
+    model='register_table' with the table's path and datasheet link. One part number in two makers'
+    tables goes by the maker the part's Datasheet link or Manufacturer field names. Tables: shipped
+    (kicad_mcp/data/register_tables; list(renode_models={}) lists them with what else can be
+    simulated), the project's register_tables/ folder, then register_tables (a .json file or folder,
+    or a list of them); later ones replace earlier ones for the same part."""
     S = _Sch(schematic, mcu)
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:
@@ -528,7 +578,10 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
         lines.append("")
         d.update(port=port, line=n)
     from .renode_parts import renode_parts
-    rp = renode_parts(schematic, S.mcu, firmware, cpu)
+    rp = renode_parts(schematic, S.mcu, firmware, cpu, register_tables)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    includes = _table_models(rp["attached"], out)
     lines += rp["lines"]
     for port, conns in rp["gpio"].items():
         ports.setdefault(port, []).extend(conns)
@@ -552,20 +605,35 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
             item = f"{r} ({S.parts[r].get('value', '')}) on {d['role'][0]}: no Renode model; the firmware will get no answer from it"
             if item not in not_modelled:
                 not_modelled.append(item)
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
     repl = out / "board.repl"
     repl.write_text("\n".join(lines), encoding="utf-8")
     name = re.sub(r"\W", "_", Path(schematic).stem)
     resc = [f":name: {name}", ":description: generated by kicad-mcp export_renode", "", "using sysbus",
+            *[f"include @{c}" for c in includes],      # compile the generated models before the board names them
             f'$name?="{name}"', "mach create $name", f"machine LoadPlatformDescription @{repl.resolve().as_posix()}"]
     resc.append(f"sysbus LoadELF @{elf}" if elf else "# sysbus LoadELF @<path to your firmware .elf>")
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
     return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu,
             "leds": leds, "buttons": buttons, "uarts": uarts, "uart_connectors": uart_pins,
-            "attached": rp["attached"], "not_modelled": not_modelled,
+            "attached": rp["attached"], "not_modelled": not_modelled, "includes": includes,
             "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}
+
+
+def _table_models(attached: list, out: Path) -> list[str]:
+    """Generate the Renode model of each part attached from a register table into out (once per
+    table); note its file on the part's entry. Returns the files for the scripts to include."""
+    from . import renode_stub
+    from .renode_parts import REGISTER_TABLE
+    code: dict = {}
+    for d in attached:
+        if d.get("model") != REGISTER_TABLE:
+            continue
+        if d["table"] not in code:
+            path = renode_stub.write_code(renode_stub.load(d["table"]), str(out))
+            code[d["table"]] = Path(path).resolve().as_posix()
+        d["code"] = code[d["table"]]
+    return list(code.values())
 
 
 def _uart_connectors(schematic: str, S: _Sch, cpu: str) -> dict:
@@ -707,31 +775,33 @@ for _f in _files:
 
 @mcp.tool()
 def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
-                 out_dir: str | None = None, mcu: str | None = None, inputs: list[dict] | None = None) -> dict:
+                 out_dir: str | None = None, mcu: str | None = None, inputs: list[dict] | None = None,
+                 register_tables: str | list[str] | None = None) -> dict:
     """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
-    file, LEDs and buttons, the bus parts Renode models at their strap addresses) for `seconds`
-    of virtual time. Returns {uart: {name: text}, leds: [{led, t, on}], errors, not_modelled,
-    ran_seconds, dir}. Renode: the RENODE environment variable (executable or folder) or PATH.
+    file, LEDs and buttons, the bus parts Renode models at their strap addresses, and the parts
+    with a register table as generated models) for `seconds` of virtual time. Returns {uart:
+    {name: text}, leds: [{led, t, on}], errors, not_modelled, ran_seconds, dir}. Renode: the RENODE
+    environment variable (executable or folder) or PATH.
     inputs: what happens to the board at a virtual time `at` (seconds, 0 = before it starts):
     {at, press: SW1} / {at, release: SW1} for a button export_renode found; {at, uart: usart1,
     text: "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
     uart_connectors); {at, part: U3, set: {Temperature: 23.5}} for a property of a bus part
     Renode models (the BME280's Temperature, Pressure, Humidity, ...).
     firmware: its pin file, which settles which bus a part is on. out_dir: default
-    <project>/renode."""
+    <project>/renode. register_tables: the user's own register tables, as export_renode."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
         raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
     if not Path(elf).is_file():
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
-    ex = export_renode(schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), mcu)
+    ex = export_renode(schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), mcu, register_tables)
     steps = _inputs(inputs, ex, seconds)
     exe = renode_exe()
     for f in out.glob("*.txt"):
         f.unlink()
     d = out.resolve().as_posix()
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
-    resc = [f"mach create {json.dumps(Path(schematic).stem)}",
+    resc = [*[f"include @{c}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription @{Path(ex['repl']).resolve().as_posix()}",
             f"sysbus LoadELF @{Path(elf).resolve().as_posix()}", f"logLevel {RENODE_LOG_LEVEL}",
             _TAP % {"dir": d, "leds": leds}, "emulation SetGlobalAdvanceImmediately true"]

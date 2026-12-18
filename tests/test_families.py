@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import tempfile
+import shutil
+from pathlib import Path
 
 from quality import properties as P
 
@@ -57,19 +58,25 @@ def _gen_call(rng):
 
 
 def _outcome(fn):
-    # each call in a fresh folder: a member that creates files (create.project 'E24') would
-    # otherwise find the first call's files and refuse the second, a difference of order, not dispatch
-    here = os.getcwd()
-    with tempfile.TemporaryDirectory(dir=here) as tmp:
-        os.chdir(tmp)
-        try:
-            return ("ok", json.dumps(fn(), sort_keys=True, default=str))
-        except ALLOWED as e:
-            return ("error", type(e).__name__)
-        except Exception as e:  # pydantic's ValidationError: same model on both sides, same verdict
-            return ("error", type(e).__name__)
-        finally:
-            os.chdir(here)
+    """fn's answer or error type, run in a fresh empty folder (the same path every time), so a call
+    that writes files (create.project) meets the same state on the member's side and the family's."""
+    here, box = os.getcwd(), Path("call").resolve()
+    shutil.rmtree(box, ignore_errors=True)
+    box.mkdir()
+    os.chdir(box)
+    try:
+        return _answer(fn)
+    finally:
+        os.chdir(here)
+
+
+def _answer(fn):
+    try:
+        return ("ok", json.dumps(fn(), sort_keys=True, default=str))
+    except ALLOWED as e:
+        return ("error", type(e).__name__)
+    except Exception as e:  # pydantic's ValidationError: same model on both sides, same verdict
+        return ("error", type(e).__name__)
 
 
 def test_family_call_matches_member_call():

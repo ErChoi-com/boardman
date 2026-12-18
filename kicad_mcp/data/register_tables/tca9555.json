@@ -1,0 +1,98 @@
+{
+ "part": "TCA9555",
+ "note": "TI TCA9555 (SCPS200E, Apr 2019). Input ports read the pins (x at reset); with no pins modelled they read 0. The part's auto-increment toggles within a register pair (1 -> 0); this model steps to the next register.",
+ "datasheet": "https://www.ti.com/lit/ds/symlink/tca9555.pdf",
+ "bus": "i2c",
+ "i2c_address": "0x20",
+ "straps": [
+  {
+   "pin": "A0",
+   "add": {
+    "GND": 0,
+    "VCC": 1
+   }
+  },
+  {
+   "pin": "A1",
+   "add": {
+    "GND": 0,
+    "VCC": 2
+   }
+  },
+  {
+   "pin": "A2",
+   "add": {
+    "GND": 0,
+    "VCC": 4
+   }
+  }
+ ],
+ "byte_order": "big",
+ "auto_increment": true,
+ "registers": [
+  {
+   "name": "INPUT_PORT_0",
+   "offset": 0,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 23
+  },
+  {
+   "name": "INPUT_PORT_1",
+   "offset": 1,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 23
+  },
+  {
+   "name": "OUTPUT_PORT_0",
+   "offset": 2,
+   "width_bits": 8,
+   "reset": "0xFF",
+   "access": "rw",
+   "page": 23
+  },
+  {
+   "name": "OUTPUT_PORT_1",
+   "offset": 3,
+   "width_bits": 8,
+   "reset": "0xFF",
+   "access": "rw",
+   "page": 23
+  },
+  {
+   "name": "POLARITY_INVERSION_PORT_0",
+   "offset": 4,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 23
+  },
+  {
+   "name": "POLARITY_INVERSION_PORT_1",
+   "offset": 5,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 23
+  },
+  {
+   "name": "CONFIGURATION_PORT_0",
+   "offset": 6,
+   "width_bits": 8,
+   "reset": "0xFF",
+   "access": "rw",
+   "page": 24
+  },
+  {
+   "name": "CONFIGURATION_PORT_1",
+   "offset": 7,
+   "width_bits": 8,
+   "reset": "0xFF",
+   "access": "rw",
+   "page": 24
+  }
+ ]
+}
