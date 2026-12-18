@@ -30,7 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
-from .sch_drawing_check import ANCHOR_PREFIXES, ref_prefix
+from .sch_drawing_check import _DRIVES, ANCHOR_PREFIXES, ref_prefix
 
 G = SC.GRID
 
@@ -793,7 +793,83 @@ def _layout(parts, nets, power, anchors, sp=None):
                 continue
         blocks[i], p.mirror = old_blk, old_m
         pack.score = old_score
-    return [(blocks[i], res[i]) for i in order], name
+    plan = [(blocks[i], res[i]) for i in order]
+    if not anchors:
+        plan = _power_enters_left(plan, parts, nets, pin_net, sp)
+    return plan, name
+
+
+def _centres(plan) -> dict:
+    return {k: ((it.body[0] + it.body[2]) / 2 + dx, (it.body[1] + it.body[3]) / 2 + dy)
+            for items, (dx, dy) in plan for k, it in items.items()}
+
+
+def _power_enters_left(plan, parts, nets, pin_net, sp):
+    """Power enters where the flow starts: when a connector that brings a rail onto the board (no part
+    on the sheet makes that rail: no power_out pin of a real part on it) came out past the first quarter
+    of the sheet left to right, draw the whole sheet mirrored left to right. Every block keeps its
+    shape, so the satellites stay beside the pins they serve. Kept as placed when mirroring would turn
+    more driver-to-input hops against the flow than it puts with it."""
+    made = {pin_net[f"{p.ref}.{lp['number']}"][0] for p in parts if not _is_conn(p) for lp in p.libpins
+            if lp["type"] == "power_out" and f"{p.ref}.{lp['number']}" in pin_net}
+    entry = [p.key for p in parts if _is_conn(p) and any(
+        pin_net.get(f"{p.ref}.{n}", ("", False))[1] and not _GROUND.search(pin_net[f"{p.ref}.{n}"][0])
+        and pin_net[f"{p.ref}.{n}"][0] not in made for n in p.numbers)]
+    c = _centres(plan)
+    if not entry or len(c) < 2:
+        return plan
+    lo, hi = min(x for x, _ in c.values()), max(x for x, _ in c.values())
+    if not any(k in c and c[k][0] > lo + 0.25 * (hi - lo) + 0.01 for k in entry):
+        return plan
+    if any(k in c and c[k][0] < lo + 0.25 * (hi - lo) - 0.01 for k in entry):
+        return plan          # another entry connector already sits at the start: mirroring only swaps them
+    typ = {f"{p.ref}.{lp['number']}": (p.key, lp["type"]) for p in parts for lp in p.libpins}
+    fwd = back = 0
+    for pins in nets.values():
+        drv = [typ[q][0] for q in pins if q in typ and typ[q][1] in _DRIVES]
+        lds = [typ[q][0] for q in pins if q in typ and typ[q][1] == "input"]
+        for a in drv:
+            for b in lds:
+                if a != b and a in c and b in c:
+                    fwd += c[b][0] - c[a][0] > 0.01
+                    back += c[b][0] - c[a][0] < -0.01
+    if back < fwd:
+        return plan
+    boxes = [_shift(b, dx, dy) for items, (dx, dy) in plan for it in items.values() for b in it.core + [it.body]]
+    C = _snap(min(b[0] for b in boxes) + max(b[2] for b in boxes))
+    out = []
+    for items, (dx, dy) in plan:
+        new = {}
+        for k, it in items.items():
+            m = _reflected(it.shifted(dx, dy), C)
+            if m is None:
+                return plan
+            new[k] = m
+        out.append((new, (0.0, 0.0)))
+    return out
+
+
+def _reflected(it, C):
+    """The item drawn mirrored left to right about x = C/2: the (rotation, mirror) whose pins land on
+    the reflected pins, its boxes and field spots reflected. None when no orientation fits."""
+    def box(b):
+        return (round(C - b[2], 4), b[1], round(C - b[0], 4), b[3])
+    X = round(C - it.x, 4)
+    want = {n: (C - px, py, (-o[0], o[1])) for n, (px, py, o) in it.pins.items()}
+    for mir in (None, "y", "x"):
+        for rot in (0, 90, 180, 270):
+            pins = it.part.geom(rot, mir)[0]
+            if all(n in pins and abs(X + pins[n][0] - w[0]) < 0.01 and abs(it.y + pins[n][1] - w[1]) < 0.01
+                   and pins[n][2] == w[2] for n, w in want.items()):
+                m = _Item.__new__(_Item)
+                m.part, m.x, m.y, m.rot, m.mirror = it.part, X, it.y, rot, mir
+                m.pins = {n: (X + pins[n][0], it.y + pins[n][1], pins[n][2]) for n in want}
+                m.spots = {k: (round(C - sx, 4), sy) for k, (sx, sy) in it.spots.items()}
+                m.core = [box(b) for b in it.core]
+                m.ntext, m.body, m.lane_gap = it.ntext, box(it.body), it.lane_gap
+                m.lanes = {n: box(b) for n, b in it.lanes.items()}
+                return m
+    return None
 
 
 # ----------------------------------------------------------------------------- writing

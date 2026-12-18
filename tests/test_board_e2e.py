@@ -307,11 +307,13 @@ def test_02_schematic_is_built_with_no_erc_error():
 
 def test_03_schematic_netlist_is_the_request():
     """KiCad's own netlist of the schematic joins exactly the pins the request joins, under the
-    request's names (no 'Net-(...)' names for a named net). Fails on a missing, extra, merged or
+    request's names (no 'Net-(...)' names for a named net). A pin stacked with a listed one (USB-C's
+    hidden VBUS / GND pins) is on the net too: KiCad joins them. Fails on a missing, extra, merged or
     renamed net."""
     res, _, d = _request()
     got = _netlist(_project()["sch"])
-    want = {n: frozenset(tuple(p.rsplit(".", 1)) for p in pins) for n, pins in res["nets"].items()}
+    want = {n: frozenset(tuple(q.rsplit(".", 1)) for p in pins for q in res["stacked"].get(p, [p]))
+            for n, pins in res["nets"].items()}
     by_pins = {ns: n for n, ns in got.items()}
     wrong = {n: by_pins.get(ns, "not one net") for n, ns in want.items() if by_pins.get(ns) != n}
     assert not wrong, f"request net -> schematic net: {wrong}"

@@ -323,7 +323,8 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
                                                                           if q.split(".")[0] == ref})
         if left:
             errs.append(f"{ref}: unconnected {','.join(left[:12])}{'…' if len(left) > 12 else ''} (net or NC)")
-    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types}, errs
+    stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
+    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked}, errs
 
 
 @mcp.tool()
