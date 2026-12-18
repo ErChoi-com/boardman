@@ -923,3 +923,74 @@ def test_dense_chip_meets_the_drawing_conventions(work):
         return True
 
     P.postcondition(lambda c: _laid_out(work, c), _gen_dense, holds, seeds=range(3))
+
+
+def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
+    """The NodeX-F407 example builds end to end: every sheet, the 100-pin MCU sheet included, lays out
+    and has no part left with nothing wired. Mistake caught (seen on that MCU sheet): a port label's
+    dog-leg stub drawn straight across the end of another pin, so the later pin's own label had no
+    room and the whole layout gave up."""
+    import importlib.util
+    import shutil
+    from kicad_mcp import sch_drawing_check as D
+    src = Path(__file__).resolve().parents[1] / "examples" / "NodeX-F407" / "build.py"
+    shutil.copy2(src, work / "build.py")          # build() writes beside its own file
+    spec = importlib.util.spec_from_file_location("nodex_build_test", work / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    report = mod.build()
+    assert sorted(report) == sorted(mod.SHEETS) and all(r["placed"] for r in report.values()), report
+    issues = D.check_drawing(str(work / "NodeX-F407" / "NodeX-F407.kicad_sch"))["issues"]
+    assert not [i for i in issues if i["kind"] == "unwired_part"], issues
+
+
+def test_a_row_of_supply_pins_gets_its_decaps_wired_in_a_bank(work):
+    """A chip with seven supply pins side by side on one rail, one 100 nF cap each: every cap is drawn by
+    the chip and wired to the rail, none left joined only by name. Mistake caught (NodeX MCU sheet): the
+    caps for the middle pins found no room by their own pin and were parked in a row across the top."""
+    from kicad_mcp import sch_drawing_check as D
+    sch = _fresh(work)
+    SC.add_symbol(sch, "MCU_ST_STM32F4:STM32F407VGTx", 152.4, 101.6, ref="U1", value="STM32F407VGT6")
+    vdd = ["U1.6", "U1.11", "U1.19", "U1.28", "U1.50", "U1.75", "U1.100"]
+    caps = [SC.add_symbol(sch, "Device:C", 30.48 + 10.16 * i, 30.48, ref=f"C{i + 1}", value="100n")["ref"]
+            for i in range(len(vdd))]
+    _layout(sch, {}, {"+3V3": vdd + [f"{c}.1" for c in caps], "GND": ["U1.10", "U1.20"] + [f"{c}.2" for c in caps]})
+    issues = D.check_drawing(sch)["issues"]
+    assert not [i for i in issues if i["kind"] in ("floating_cap", "cap_far_from_pin", "unwired_part")], issues
+
+
+def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_way(work):
+    """Two resistors end to end, R1.2 facing R2.1 a few cells away, and a global label for R1.2. A dog-leg
+    for the label never crosses the two cells straight out of R2.1 while it has a choice (one across them
+    boxes R2.1 in); when the gap is too short for that, the relaxed search still finds the dog-leg, so the
+    layout doesn't give up, and re-attaching the label never parks it on R2.1's run. Mistakes caught
+    (checker): the strict search alone made auto-layout raise when two pins faced each other two cells
+    apart; then a straight stub tried before the relaxed dog-leg put the label on R2.1's first cell."""
+    from kicad_mcp import sch_autoplace as A
+    from kicad_mcp import sch_power as SP
+    from kicad_mcp.project import create_project
+    for gap in (2, 3, 4, 6):
+        sch = create_project(str(work / f"f{gap}"), "b")["schematic"]
+        SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1", value="1k", rotation_deg=90)
+        SC.add_symbol(sch, "Device:R", 101.6 + 7.62 + gap * 1.27, 101.6, ref="R2", value="1k", rotation_deg=90)
+        s = SC.Sch(sch)
+        a, b = SC._pin_xy(s, "R1.2"), SC._pin_xy(s, "R2.1")
+        assert round((b["x_mm"] - a["x_mm"]) / 1.27) == gap, (a, b)
+        ends = {(round(b["x_mm"] / 1.27) - i, round(b["y_mm"] / 1.27)) for i in (1, 2)}
+        strict = SP.label_spot(sch, "R1.2", "global", "SIG_OUT", 1)
+        loose = SP.label_spot(sch, "R1.2", "global", "SIG_OUT", 1, strict=False)
+        assert loose, gap
+        if strict:
+            cells = strict[0]
+            path = {(x, y) for (x0, y0), (x1, y1) in zip(cells, cells[1:])
+                    for x in range(min(x0, x1), max(x0, x1) + 1) for y in range(min(y0, y1), max(y0, y1) + 1)}
+            assert not path & ends, (gap, cells)
+        else:
+            assert gap <= 3, gap                          # only a short gap leaves no strict way out
+        A._reattach_port(sch, "global", "SIG_OUT", "output", "R1.2")   # what auto-layout does with it
+        d = _drawing(sch)
+        lb = next(lb for lb in d["labels"] if lb[1] == "SIG_OUT")
+        at = (round(lb[2][0] / 1.27), round(lb[2][1] / 1.27))
+        assert at not in ends, (gap, at)                # never parked on the end of R2.1's own run
+        uf, _ = _physical(d)
+        assert uf.find(lb[2]) == uf.find(d["pins"]["R1.2"]) != uf.find(d["pins"]["R2.1"]), gap

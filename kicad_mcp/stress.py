@@ -462,12 +462,12 @@ class _Run:
             return
         self.needs.append({"check": check, "part": part, "why": why, "power_path": bool(power_path)})
 
-    def find(self, check, part, value, limit, unit, formula, src, ok_if="le"):
+    def find(self, check, part, value, limit, unit, formula, src, ok_if="le", **extra):
         if part in self.waived:
             return
         ok = value <= limit + 1e-12 if ok_if == "le" else value >= limit - 1e-12
         self.findings.append({"check": check, "part": part, "value": SIM._sig(value), "limit": SIM._sig(limit),
-                              "unit": unit, "formula": formula, "src": src, "ok": bool(ok)})
+                              "unit": unit, "formula": formula, "src": src, "ok": bool(ok), **extra})
 
     def rating(self, ref, key, check, why_extra=""):
         d, src = _data(self.b, ref)
@@ -487,7 +487,8 @@ class _Run:
         th *= self.pol["theta_ja_scale"]
         t = self.ta + p * th
         self.find(check, ref, t, tmax - self.pol["tj_margin_c"], "°C",
-                  f"{self.ta:g} °C + {what} = {p:.3g} W · {th:g} °C/W", f"θja {src['theta_ja']}, tj_max {src['tj_max']}")
+                  f"{self.ta:g} °C + {what} = {p:.3g} W · {th:g} °C/W", f"θja {src['theta_ja']}, tj_max {src['tj_max']}",
+                  power_w=SIM._sig(p))
 
 
 def check_stress_board(b) -> dict:

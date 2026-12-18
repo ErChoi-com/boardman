@@ -44,7 +44,8 @@ from . import simulate as SIM
 from .app import mcp
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance",
-         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals")  # the last five: stress.py
+         "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals",  # these five: stress.py
+         "layout")  # the layout constraints (explore_core.load); the design checks ignore it
 _DEFAULT_TOL = {"R": 0.01, "C": 0.10, "L": 0.20}
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND")
@@ -130,12 +131,13 @@ _NL_CACHE: dict = {}
 
 
 def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the project's sheet files and their change times."""
-    from .hierarchy import project_root
+    """parts, nets from kicad-cli, cached on the sheet files the hierarchy uses and their change times."""
+    from .hierarchy import project_root, tree
     root = Path(project_root(schematic_path))
     if not root.exists():
         raise FileNotFoundError(f"No schematic at {schematic_path}")
-    key = (str(root), tuple(sorted((f.name, f.stat().st_mtime_ns) for f in root.parent.glob("*.kicad_sch"))))
+    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0)
+                                    for f in (s["file"] for s in tree(root))})))
     if key not in _NL_CACHE:
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()

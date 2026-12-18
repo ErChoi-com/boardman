@@ -44,6 +44,19 @@ kicad_mcp/
                        against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                        ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
                        corners; unknown power-path ratings fail unless waived; a nominal power budget
+  explore_core.py      the candidate search engine both sides share: constraint terms (weights, hard limits, fixed
+                       rules that can't be switched off), parameters, candidate variants, measurers, scoring,
+                       ranking, workers in their own processes, and writing the best candidate after a checkpoint
+  explore_pcb.py       explore_layouts: many placement and routing candidates (auto_place seeds, route_board plan
+                       variants), each scored on DRC, JLCPCB minimums, unrouted, keep-outs, crossings, spacing,
+                       decaps / crystal / connectors, return path, 45-degree bends, switching / analog groups,
+                       heat sources, silkscreen, impedance and copper current; get_layout_constraints
+  explore_sch.py       explore_schematic: tidy or auto-layout candidates of a sheet, scored on overlaps, crossings,
+                       flow direction, caps away from their chip's pins, labels and wire length; a candidate that
+                       changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
+                       name than the sheet has now
+  layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
+                       dissipation and junction temperature, hot parts passed to the search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
                        tied together (fails), a driver above what a receiver takes (parts.vin_max, else its
                        supply + 0.3 V: fails), a high level under the receiver's threshold (warns), an open-drain
@@ -61,7 +74,10 @@ kicad_mcp/
                        models at their strap address (renode_parts.py), UART terminals); run_firmware: run an ELF
                        on it headless (Renode from the RENODE env var or PATH): UART text, LED changes, errors
   sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
-                       sideways power symbols, off-grid pins; overlapping text as a warning
+                       sideways power symbols, off-grid pins, overlapping text, caps joined only by name or parked
+                       further than decap_max from the pins they serve (38.1 mm: it catches a cap parked across
+                       the sheet, not one a row or two away; `params.decap_max_mm` tightens it), parts with
+                       nothing wired to another part, a power symbol or a global label
   circuit_tests.py     export_board_checks: a small test file that runs check_board, for CI
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
@@ -136,6 +152,10 @@ tests/
                        into the repo" check + fresh board cache
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed
+  test_explore_core.py, test_explore_pcb.py, test_explore_sch.py, test_layout_checks.py  every term counts
+                       exactly its planted mistake and nothing else, fixed limits can't be switched off,
+                       constraints layer in order, a term named both hard and soft is refused, and only a better
+                       candidate with no hard limit worse than the design has now is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
                        symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
@@ -202,6 +222,10 @@ Optional:
 - **Renode** (for `run_firmware`): download the portable build from https://github.com/renode/renode/releases
   (tested with 1.17.1) and set `RENODE` to the folder or `renode` executable, or put it on PATH.
 
+Install every dependency before running the tests, and before reading a failure as a bug: most failures on
+a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
+simulation, worst-case and stress tests need it; Windows uses the one bundled with KiCad).
+
 Tests: `.venv\Scripts\python.exe -m pip install -r requirements-test.txt`, then
 `.venv\Scripts\python.exe -m playwright install chromium` for the visual check, then
 `.venv\Scripts\python.exe tests\run_tests.py`. `test_run_firmware` needs Renode and downloads three of
@@ -219,6 +243,10 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
 6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board`; `tidy_silkscreen`.
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
+   Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
+   constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 
 ## Conventions
@@ -251,6 +279,13 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
+- `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
+  (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
+- `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
+- On a sheet as dense as the NodeX example's 100-pin MCU page, auto-layout wires the decaps in a bank by the
+  supply pins, but the bank is crowded, some text overlaps, and a cap can still end up joined only by name. The
+  drawing check names those caps and the overlapping text; caps a row or two from their pin are within the
+  default decap_max and are not named.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

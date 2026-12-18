@@ -5,6 +5,7 @@ Coordinates are schematic millimetres, Y pointing down, like KiCad shows them. K
 """
 from __future__ import annotations
 
+import copy
 import math
 import re
 import uuid
@@ -157,11 +158,19 @@ class Sch:
         return S.block_end(self.text, s) if s >= 0 else 0
 
     def lib_symbol_tree(self, lib_id: str):
-        ls = S.first(self.tree, "lib_symbols") or []
-        for sym in S.find(ls, "symbol"):
-            if sym[1] == lib_id:
-                return sym
-        raise KeyError(lib_id)
+        # Parsing the whole sheet for every symbol made a big sheet's layout quadratic (97% of
+        # auto_layout_schematic's time on a 100-pin sheet). The lib_symbols block is parsed once per
+        # version of the text; callers get a copy, so nothing they change leaks into the cache.
+        if getattr(self, "_libs_of", None) is not self.text:
+            s = self.text.find("(lib_symbols")
+            ls = S.parse(self.text[s:S.block_end(self.text, s)]) if s >= 0 else []
+            self._libs = {}
+            for sym in S.find(ls, "symbol"):
+                self._libs.setdefault(str(sym[1]), sym)
+            self._libs_of = self.text
+        if lib_id not in self._libs:
+            raise KeyError(lib_id)
+        return copy.deepcopy(self._libs[lib_id])
 
     def placed(self):
         """(start, end, tree) for each placed symbol."""

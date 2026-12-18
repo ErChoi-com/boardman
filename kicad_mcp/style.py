@@ -33,6 +33,9 @@ FIELDS = {
     "margin": (25.4, "mm", 0.0, 101.6, "border kept free at the page edge"),
     "label_length": (63.5, "mm", 0.0, 2000.0, "a wire longer than this becomes a pair of net labels (0: never)"),
     "min_clearance": (1.27, "mm", 0.0, 50.8, "the drawing check: part bodies closer than this fail"),
+    "decap_max": (38.1, "mm", 0.0, 254.0,
+                  "the drawing check: a cap with a ground side may be at most this far (across plus down) "
+                  "on the sheet from the nearest chip, crystal or connector pin on its net (0: not checked)"),
     "flow": ("left_to_right", "choice", None, None,
              "which way signals run, driver to what it drives: 'left_to_right', 'right_to_left', "
              "'top_to_bottom', 'bottom_to_top', or 'none' to not check it"),

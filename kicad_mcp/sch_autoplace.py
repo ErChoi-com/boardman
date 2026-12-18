@@ -390,10 +390,10 @@ def _rotations(part):
     return out
 
 
-def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False):
+def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False, wide=1):
     sp = sp or DEFAULT
     """(cost, x, y, rot, reserve boxes) spots for a satellite whose pin `near` connects at point P,
-    where o is the direction away from what it serves."""
+    where o is the direction away from what it serves. wide: how many times further out to look."""
     cands = []
     perp = (o[1], o[0])
     for rot, mir in _rotations(part):
@@ -411,9 +411,9 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
             if n != near and hit and hit[1]:
                 ex, ey = px + po[0] * 5.08, py + po[1] * 5.08
                 reserve.append((min(px, ex) - 1.9, min(py, ey) - 1.9, max(px, ex) + 1.9, max(py, ey) + 1.9))
-        reach = (12 if mode == "decap" and o[1] == 0 else 6) + math.ceil(sp.clearance / 2.54)  # cap banks line up along a sideways rail
+        reach = wide * (12 if mode == "decap" and o[1] == 0 else 6) + math.ceil(sp.clearance / 2.54)  # cap banks line up along a sideways rail
         for a in [2.54 * i for i in range(1, reach + 1)]:
-            for b in [0.0] + [s * 2.54 * i for i in range(1, 9) for s in (1, -1)]:
+            for b in [0.0] + [s * 2.54 * i for i in range(1, 8 * wide + 1) for s in (1, -1)]:
                 if mode == "decap" and o == (0, -1) and abs(b) < 5.08:
                     continue  # beside the wire up from its pin, so the rail runs across into its top
                 if mode == "series" and a < min_a:
@@ -441,7 +441,7 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
         # below the rail may be full of the next pins' parts: the rail can also step out and rise,
         # the cap standing beside the riser as on an upward supply pin (one more bend)
         for c in _sat_candidates(part, mode, near, (P[0] + o[0] * 2.54, P[1]), (0, -1), pin_net, sp, min_a,
-                                 _riser=True):
+                                 _riser=True, wide=wide):
             cands.append((c[0] + 6,) + c[1:])
     cands.sort(key=lambda c: (c[0], c[3], c[1], c[2]))
     return cands
@@ -487,7 +487,6 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
         score = (far, score)
         if best is None or score < best[0]:
             best = (score, items, a2)
-    att.update(best[2])
     return best[1]
 
 
@@ -514,18 +513,23 @@ def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None):
         shunt_too = any(a and a[0] == "decap" and a[1] == pk and a[2] == pn and k != sk and mode == "series"
                         for k, a in att.items())
         min_a = 10.16 + (sp or DEFAULT).clearance / 2 if shunt_too else 5.08
-        for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (px, py), po, pin_net, sp, min_a):
-            it = _Item(part, x, y, rot, mir, lanes=False, reserve=reserve, sp=sp)
-            clash = False
-            for ok, other in items.items():
-                skip = pn if ok == pk else None
-                # the anchor's own text moves out of the way afterwards (retext)
-                if it.clashes(other, near, skip, their_texts=ok != anchor.key):
-                    clash = True
+        # a decap with no room by its pin looks twice as far out along its rail before it is parked
+        for wide in (1, 2) if mode == "decap" else (1,):
+            for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (px, py), po, pin_net, sp, min_a,
+                                                                 wide=wide):
+                it = _Item(part, x, y, rot, mir, lanes=False, reserve=reserve, sp=sp)
+                clash = False
+                for ok, other in items.items():
+                    skip = pn if ok == pk else None
+                    # the anchor's own text moves out of the way afterwards (retext)
+                    if it.clashes(other, near, skip, their_texts=ok != anchor.key):
+                        clash = True
+                        break
+                if not clash:
+                    items[sk] = it
+                    placed = True
                     break
-            if not clash:
-                items[sk] = it
-                placed = True
+            if placed:
                 break
         if not placed:  # no room near its pin: an orphan spot on the block's edge, found below
             att[sk] = None
@@ -958,6 +962,54 @@ def _port_labels(sch):
     return out
 
 
+def _reattach_port(path, kind, name, shape, pin, peers=()):
+    """Put a port label back on its pin after the layout moved the part: straight out when the text clears
+    everything, else a dog-leg aside that keeps off the cells straight out of every other pin, else a
+    longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
+    a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
+    top of a part in line with the pin, never onto a cell another net connects at)."""
+    from .sch_power import label_spot
+    spot = label_spot(path, pin, kind, name, 1, peers=peers)
+    sch = SC.Sch(path)
+    pi = SC._pin_xy(sch, pin)
+    ox, oy = pi["outward"]
+    ang = SC._DIR_ANGLE.get((ox, oy), 0)
+    run = None
+    if not spot:
+        m = R._Model(sch, by_name=False)
+        c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
+        head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+        fronts = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
+                  for n, q in m.pins.items() if n != pin for i in (1, 2)}
+
+        def clear(r):
+            text = R._label_cells(R._label_box(head, name, R._mm(r[-1][0]), R._mm(r[-1][1]), ang))
+            return not any(c in m.occ or c in m.geo or c in fronts for c in r) and \
+                not any(c in m.occ or c in m.geo for c in text)
+        runs = [[(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)] for k in range(2, 21)]
+        run = next((r for r in runs if clear(r)), None)
+        if run is None:
+            spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
+        if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
+            run = next((r for r in runs if not any(c in m.occ or c in m.geo for c in r)), None)
+            if run is None:
+                raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
+                                 f"give the layout more room (block_gap, pin_lane) or move the label")
+    if spot:
+        cells, ang, junction = spot
+        pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
+        pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
+        if junction:
+            sch.insert(SC._junction_block(pts[0]))
+    else:
+        pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(run[-1][0]), R._mm(run[-1][1]))]
+    for u, v in zip(pts, pts[1:]):
+        sch.insert(SC._wire([u, v]))
+    sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
+                                                                              f"(shape {shape})"))
+    sch.save()
+
+
 @mcp.tool()
 def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = None,
                           no_connect: list | None = None, anchors: dict | None = None, seed: int = 0,
@@ -1016,43 +1068,8 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     for p in no_connect:
         SC.add_no_connect(path, p)
     if ports:
-        sch = SC.Sch(path)
-        from .sch_power import label_spot
-        sch.save()
         for kind, name, shape, pin in ports:
-            # straight out when the text clears everything, else a dog-leg aside: never on top of a
-            # part in line with the pin (that wire still has to be drawn)
-            peers = next((ps for ps in nets.values() if pin in ps), [])
-            spot = label_spot(path, pin, kind, name, 1, peers=peers)
-            sch = SC.Sch(path)
-            pi = SC._pin_xy(sch, pin)
-            if spot:
-                cells, ang, junction = spot
-                pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
-                pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
-                if junction:
-                    sch.insert(SC._junction_block(pts[0]))
-            else:
-                # nowhere clean: a longer straight stub, on a free run only. Never onto a cell
-                # something else connects at (that would join two nets)
-                ox, oy = pi["outward"]
-                m = R._Model(sch, by_name=False)
-                c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
-                for k in range(2, 21):
-                    run = [(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)]
-                    if not any(c in m.occ or c in m.geo for c in run):
-                        break
-                else:
-                    raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
-                                     f"give the layout more room (block_gap, pin_lane) or move the label")
-                end = run[-1]
-                pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(end[0]), R._mm(end[1]))]
-                ang = SC._DIR_ANGLE.get((ox, oy), 0)
-            for u, v in zip(pts, pts[1:]):
-                sch.insert(SC._wire([u, v]))
-            blk = SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang)
-            sch.insert(blk.replace("(shape bidirectional)", f"(shape {shape})"))
-            sch.save()
+            _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     symbols = 0
     for rail in sorted(power):
         r = wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol=ground_symbol)

@@ -1,0 +1,222 @@
+"""The board checks the layout search steers by: impedance, part heat and copper current.
+
+check_impedance must find exactly the track that is off its target: a pair held to the differential
+impedance at the gap actually drawn, a pair too far apart treated as two single lines, a net with no target
+left alone, and the off-target length equal to the length planted. check_part_heat must give each part's
+dissipation by the hand formula and call it hot exactly at hot_w. In the search, impedance_mismatch and
+copper_overload must count what the checks find, and the hot parts must reach the placer's heat rule.
+
+Why: a check that misreads the gap, the stackup or the pair passes boards that will not meet their
+impedance; a heat check with the wrong power keeps the wrong parts apart; a search term that never fires
+makes the search ignore the rule while reporting it as checked.
+
+Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality/properties.py).
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+from pathlib import Path
+
+import pcbnew
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+import test_copper as TC
+import test_explore_pcb as TB
+import test_stress as TS
+from kicad_mcp import explore_core as E
+from kicad_mcp import explore_pcb as X
+from kicad_mcp import layout_checks as L
+from kicad_mcp.calculators import differential, impedance, layer_geometry
+from kicad_mcp.sync import sync_pcb_from_schematic
+
+ALLOWED = (ValueError, TypeError, FileNotFoundError)
+
+
+def _refused(f, cases):
+    for x in cases:
+        try:
+            f(x)
+        except ALLOWED:
+            continue
+        raise AssertionError(f"accepted {x!r}")
+
+
+def _pair_board(work, tag, w, gap, length=10.0, y=103.0):
+    """USB_D+ and USB_D- side by side on F.Cu, centre to centre w + gap apart, plus a SIG track."""
+    pcb = TB._board(work, tag)
+
+    def plant(b):
+        TB._track(b, "USB_D+", pcbnew.F_Cu, [(104.0, y), (104.0 + length, y)], w)
+        TB._track(b, "USB_D-", pcbnew.F_Cu, [(104.0, y + w + gap), (104.0 + length, y + w + gap)], w)
+        TB._track(b, "SIG", pcbnew.F_Cu, [(104.0, 127.0), (110.0, 127.0)], 0.25)
+    return TB._edit(pcb, plant)
+
+
+def _geo(pcb):
+    g = layer_geometry(pcb, "F.Cu")
+    return g["kind"], g["height_mm"], g["er"], g["thickness_mm"]
+
+
+# ----------------------------------------------------------------------------- impedance
+def test_a_pair_is_held_to_its_differential_impedance_at_the_gap_drawn(work):
+    """Mistake caught: the gap misread (centre distance for edge gap, the wrong neighbour), a pair checked as
+    single lines, the off-target length not the length drawn, a widened tolerance failing more track."""
+    n = [0]
+
+    def gen(rng):
+        return {"w": rng.choice([0.15, 0.2, 0.3]), "gap": rng.choice([0.15, 0.2, 0.3, 0.5]),
+                "L": rng.choice([6.0, 10.0, 14.0]), "off": rng.choice([0.0, 0.5])}
+
+    def check(c):
+        n[0] += 1
+        pcb = _pair_board(work, f"z{n[0]}", c["w"], c["gap"], c["L"])
+        kind, h, er, t = _geo(pcb)
+        z = differential(kind, c["w"], h, c["gap"], er, t)["zdiff_ohm"]
+        target = z * (1 + c["off"])
+        r = L.check_impedance(pcb, {"USB_D*": target}, 10)
+        assert {f["net"] for f in r["findings"]} == {"USB_D+", "USB_D-"}, r
+        for f in r["findings"]:
+            assert f["kind"] == "diff" and abs(f["gap_mm"] - c["gap"]) < 1e-6, f
+            assert abs(f["z_ohm"] - z) <= 0.5 and abs(f["length_mm"] - c["L"]) < 1e-6, (f, z)
+        assert r["off_target_mm"] == (0.0 if c["off"] == 0 else round(2 * c["L"], 2)), (r, c)
+        assert r["passed"] == (c["off"] == 0)
+        offs = [L.check_impedance(pcb, {"USB_D*": target}, tol)["off_target_mm"] for tol in (5, 20, 40, 80)]
+        assert offs == sorted(offs, reverse=True), offs     # a wider tolerance never fails more track
+
+    P.for_all(gen, check, seeds=range(4))
+
+
+def test_an_uncoupled_pair_is_two_single_lines_and_other_nets_are_their_own(work):
+    """Mistake caught: halves 10 mm apart still treated as coupled; a single net given the pair formula; a net
+    with no target checked anyway."""
+    pcb = _pair_board(work, "far", 0.2, 10.0)
+    kind, h, er, t = _geo(pcb)
+    r = L.check_impedance(pcb, {"USB_D*": 100, "SIG": 50}, 10)
+    z0 = impedance(kind, 0.2, h, er, t)
+    for f in r["findings"]:
+        if f["net"].startswith("USB"):
+            assert f["gap_mm"] is None and abs(f["z_ohm"] - 2 * z0) <= 0.5, f
+        else:
+            assert f["kind"] == "single" and abs(f["z_ohm"] - impedance(kind, 0.25, h, er, t)) <= 0.5, f
+    assert {f["net"] for f in r["findings"]} == {"USB_D+", "USB_D-", "SIG"}
+    assert {f["net"] for f in L.check_impedance(pcb, {"SIG": 50}, 10)["findings"]} == {"SIG"}
+    assert L.check_impedance(pcb, {}, 10) == {"passed": True, "off_target_mm": 0.0, "findings": [], "not_checked": []}
+
+
+def test_targets_come_from_the_layout_constraints_and_steer_the_search(work):
+    """Mistake caught: the project's constraints file ignored by the check, or the search term not counting
+    what the check finds (the search would ignore the rule)."""
+    pcb = _pair_board(work, "cons", 0.2, 0.2)
+    kind, h, er, t = _geo(pcb)
+    z = differential(kind, 0.2, h, 0.2, er, t)["zdiff_ohm"]
+    (Path(pcb).parent / E.FILE).write_text(json.dumps({"pcb": {"params": {
+        "impedance": {"USB_D*": z * 2}, "impedance_tolerance_pct": 5}}}))
+    r = L.check_impedance(pcb)
+    assert r["off_target_mm"] == 20.0, r
+    assert TB._counts(pcb)["impedance_mismatch"] == 20.0
+    assert TB._counts(pcb, E.load(pcb, "pcb", {"params": {"impedance": {}}}))["impedance_mismatch"] == 0
+
+
+def test_bad_impedance_arguments_are_refused(work):
+    pcb = TB._board(work, "bad")
+    bad = [({"USB*": -1}, 10), ({"USB*": True}, 10), (["USB*"], 10), ({"USB*": 90}, 0), ({"USB*": 90}, 100),
+           ({"USB*": 90}, True), ({"USB*": 90}, "10"), ({3: 90}, 10)]
+    _refused(lambda a: L.check_impedance(pcb, *a), bad)
+    _refused(lambda p: L.check_impedance(p, {"x": 1}, 10), [str(Path(pcb).with_suffix(".kicad_sch")),
+                                                           str(work / "none.kicad_pcb")])
+
+
+def test_the_most_specific_target_wins_whatever_the_order(work):
+    """Mistake caught: a catch-all pattern overriding a net's own target because it was written first (USB
+    held to 50 ohms single-ended), or an exact name losing to a pattern."""
+    pcb = _pair_board(work, "prec", 0.2, 0.2)
+    for targets in ({"*": 50, "USB*": 90, "USB_D+": 95}, {"USB_D+": 95, "USB*": 90, "*": 50}):
+        got = {f["net"]: f["target_ohm"] for f in L.check_impedance(pcb, targets, 10)["findings"]}
+        assert got == {"USB_D+": 95.0, "USB_D-": 90.0, "SIG": 50.0}, (targets, got)
+
+
+def test_tracks_it_cannot_work_out_are_listed_not_passed(work):
+    """Mistake caught: a track on a layer the stackup doesn't have, or one the formula can't take, silently
+    skipped (the board would read as on target) or crashing the whole check."""
+    pcb = TB._board(work, "nc")
+    for lay, w, why in ((pcbnew.In1_Cu, 0.2, "In1.Cu"), (pcbnew.F_Cu, 0.0, "width_mm")):
+        r = L.impedance_findings(pcb, [("SIG", lay, (104, 103, 110, 103), w)], {"SIG": 50}, 10)
+        assert not r["passed"] and r["findings"] == [] and len(r["not_checked"]) == 1, r
+        assert why in r["not_checked"][0]["why"], r
+
+
+def test_only_a_parallel_neighbour_alongside_sets_the_gap():
+    """Mistake caught: the gap taken to a track crossing at an angle, or to one in line but past the end
+    (both would read as a tight pair and give a wrong differential impedance)."""
+    s, w = (0.0, 0.0, 10.0, 0.0), 0.2
+    side = (0.0, 0.5, 10.0, 0.5)                      # alongside: edge gap 0.5 - 0.2 = 0.3
+    assert abs(L._gap(s, w, [(side, 0.2)]) - 0.3) < 1e-9
+    tilt = lambda deg: (0.0, 0.5, 10 * math.cos(math.radians(deg)), 0.5 + 10 * math.sin(math.radians(deg)))  # noqa: E731
+    assert L._gap(s, w, [(tilt(5), 0.2)]) is not None   # within 10 degrees: still alongside
+    for other in ((5.0, -1.0, 5.0, 1.0), tilt(15), (20.0, 0.5, 30.0, 0.5), (3.0, 0.5, 3.0, 0.5)):
+        assert L._gap(s, w, [(other, 0.2)]) is None, other   # across, too steep, past the end, a dot
+    assert L._gap((1.0, 1.0, 1.0, 1.0), w, [(side, 0.2)]) is None
+    assert abs(L._gap(s, w, [((0.0, 2.0, 10.0, 2.0), 0.2), (side, 0.2)]) - 0.3) < 1e-9   # the nearest one
+
+
+# ----------------------------------------------------------------------------- part heat
+def test_part_heat_is_the_hand_formula_and_hot_is_cut_at_hot_w(work):
+    """Mistake caught: the wrong power (input current for output, no quiescent term), the junction temperature
+    not ambient + P · θja, a part called hot below hot_w or missed at it."""
+    chain = TS._chain(work)
+    board = str(Path(chain).with_suffix(".kicad_pcb"))
+
+    def gen(rng):
+        return {**TS._gen(rng), "hot_w": rng.choice([0.0, 0.05, 0.3, 2.0])}
+
+    def check(c):
+        it = TS._intent(c)
+        r = L.check_part_heat(chain, it, c["hot_w"])
+        v5, v3 = TS.RAILS["+5V"], TS.RAILS["+3V3"]
+        p = (v5["max"] - v3["min"]) * c["i3"] + v5["max"] * c["iq"]
+        u2 = next(q for q in r["parts"] if q["part"] == "U2")
+        assert abs(u2["power_w"] - p) <= 1e-5 * max(p, 1), (u2, p)
+        assert abs(u2["tj_c"] - (TS.TA + p * c["th"])) <= 1e-4 * u2["tj_c"], u2
+        assert ("U2" in r["hot"]) == (p >= c["hot_w"]), (r["hot"], p)
+        assert r["passed"] == all(q["ok"] for q in r["parts"])
+        assert L.check_part_heat(board, it, c["hot_w"]) == r
+
+    P.for_all(gen, check, seeds=range(4))
+    _refused(lambda w: L.check_part_heat(chain, TS._intent(TS._gen(random.Random(0))), w), [-1, True, "1"])
+
+
+def test_hot_parts_reach_the_search(work):
+    """Mistake caught: hot parts found but never passed on, so the placer and hot_spacing leave them alone."""
+    chain = TS._chain(work)
+    c = {**TS._gen(random.Random(1)), "i3": 0.4, "iq": 0.005}
+    (Path(chain).parent / "intent.json").write_text(json.dumps({**TS._intent(c), "layout": {"pcb": {"params": {"hot_w": 0.1}}}}))
+    board = str(Path(chain).with_suffix(".kicad_pcb"))
+    cons, heat = X.with_part_heat(board, E.load(board, "pcb"))
+    assert "U2" in heat["hot"] and "U2" in cons["params"]["hot"], heat
+    sync_pcb_from_schematic(chain)
+    assert "U2" in X._placer_inputs(Path(board), cons["params"])[0]["hot"]   # and on to the placer
+    r = X.explore_layouts(board, candidates=1, budget_s=5, out_dir=str(work / "heat"))   # the search itself
+    assert "U2" in r["part_heat"]["hot"], r["part_heat"]
+    bare = TB._board(work, "bare")
+    Path(bare).with_suffix(".kicad_sch").unlink()
+    assert X.with_part_heat(bare, E.load(bare, "pcb"))[1] is None
+    (Path(chain).parent / "intent.json").write_text("{not json")   # the heat check can't run: said, not hidden
+    kept, err = X.with_part_heat(board, cons)
+    assert kept is cons and "error" in err, err
+
+
+# ----------------------------------------------------------------------------- copper current
+def test_copper_overload_counts_what_check_copper_fails(work):
+    """Mistake caught: the copper check never run in the search, or its failures not counted (a thin power
+    track would pass), or a passing board charged."""
+    for w5, amps in ((0.1, 3.0), (3.0, 0.1)):
+        sch, pcb = TC._pair(work, w5=w5, wg=3.0)
+        (Path(sch).parent / "intent.json").write_text(json.dumps(
+            TC._intent({}, {"+5V": {"J2": amps}}, feeds={"+5V": "J1"})))
+        direct = sum(1 for f in TC._C().check_copper(sch)["findings"] if f["check"] in X.COPPER_CHECKS and not f["ok"])
+        n = TB._counts(pcb)["copper_overload"]
+        assert n == direct and (n > 0) == (w5 == 0.1), (w5, n, direct)
+    assert E.load(pcb, "pcb")["hard"].count("copper_overload") == 1

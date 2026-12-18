@@ -8,6 +8,9 @@
                  not a cosmetic warning)
 - too_close      two part bodies closer than the clearance (default 1.27 mm), not only overlapping
 - power_sideways a power symbol not upright (GND points down, supplies up)
+- cap_far_from_pin a cap wired to its chip but parked further than the style's decap_max from the
+                 chip's power pin (a row of decaps off in a corner)
+- unwired_part   a part with nothing joined to any of its pins
 
 Mistakes these catch: a check that misses a floating decap because its netlist is right, a text
 collision reported only as a warning, two parts drawn touching, an upside-down GND passing.
@@ -85,6 +88,60 @@ def test_floating_decap_fails(work):
               seeds=range(4))
 
 
+def test_decap_wired_but_parked_away_fails(work):
+    """A second decap wired to the chip's supply pin, but drawn off in a corner: wired, so not floating,
+    still too far from the pin it serves. The distance is the style's decap_max."""
+    def break_it(x):
+        sch, (_, vcc, _) = x["sch"], x["chip"]
+        r = SC.add_symbol(sch, "Device:C", 40.64, 40.64, value="100n")["ref"]
+        SC.connect_pins(sch, f"U1.{vcc}", f"{r}.1")
+        SC.connect_power(sch, f"{r}.2", "GND")
+        assert not _kinds(sch, "floating_cap")
+        x["bad"] = r
+    P.catches(_clean_of("cap_far_from_pin"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(3))
+
+    def f(c):
+        sch = _sheet(work, c)
+        far = D._sheet(Path(sch), decap_max=1.0)
+        return [i for i in far if i["kind"] == "cap_far_from_pin"], D._sheet(Path(sch), decap_max=0.0)
+    P.postcondition(f, _gen, lambda c, out: (out[0] and not any(i["kind"] == "cap_far_from_pin" for i in out[1]))
+                    or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
+
+
+def test_a_part_with_nothing_wired_fails(work):
+    """A resistor dropped on the sheet with no wire, label or power symbol on either pin fails, and so does
+    one whose only connections are a stub to nowhere or a local label used nowhere else; one with both
+    pins marked not connected, with a global label on one pin, or with a global label or a power symbol
+    sat right on a pin end (no wire at all), or two sharing a local label, does not."""
+    def break_it(x):
+        x["bad"] = SC.add_symbol(x["sch"], "Device:R", 50.8, 139.7, value="10k")["ref"]
+    P.catches(_clean_of("unwired_part"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(2))
+
+    def f(c):
+        sch = _sheet(work, c)
+        a = SC.add_symbol(sch, "Device:R", 50.8, 139.7, value="10k")["ref"]
+        b = SC.add_symbol(sch, "Device:R", 76.2, 139.7, value="10k")["ref"]
+        for q in ("1", "2"):
+            SC.add_no_connect(sch, f"{a}.{q}")
+        SC.label_pin(sch, f"{b}.1", "SPARE", kind="global")
+        for x, put in ((101.6, lambda q: SC.add_label(sch, "TAP", q["x_mm"], q["y_mm"], kind="global")),
+                       (127.0, lambda q: SC.add_symbol(sch, "power:GND", q["x_mm"], q["y_mm"]))):
+            r = SC.add_symbol(sch, "Device:R", x, 139.7, value="10k")["ref"]
+            put(SC._pin_xy(SC.Sch(sch), f"{r}.2"))
+        pair = [SC.add_symbol(sch, "Device:R", x, 165.1, value="10k")["ref"] for x in (50.8, 76.2)]
+        for r in pair:
+            SC.label_pin(sch, f"{r}.1", "SHARED")
+        bad = [SC.add_symbol(sch, "Device:R", x, 190.5, value="10k")["ref"] for x in (50.8, 76.2)]
+        SC.label_pin(sch, f"{bad[0]}.1", "LONELY")              # a local label used nowhere else
+        q = SC._pin_xy(SC.Sch(sch), f"{bad[1]}.1")
+        SC.add_wire(sch, [[q["x_mm"], q["y_mm"]], [q["x_mm"], q["y_mm"] - 5.08]])   # a stub to nowhere
+        got = {w["what"].split()[0] for w in _kinds(sch, "unwired_part")}
+        return sorted(got ^ set(bad))
+    P.postcondition(f, _gen, lambda c, out: not out or (_ for _ in ()).throw(AssertionError(out)), seeds=range(2))
+
+
 def test_crystal_load_cap_joined_by_label_fails(work):
     """Crystal caps wired to the crystal pass; one joined to its crystal pin only by a net label fails."""
     def gen(rng):
@@ -110,6 +167,22 @@ def test_crystal_load_cap_joined_by_label_fails(work):
         x["bad"] = "C9"
 
     P.catches(_clean_of("floating_cap"), gen, break_it=break_it, named=lambda x: [x["bad"]], seeds=range(3))
+
+
+def test_cap_grounded_by_a_label_is_still_checked(work):
+    """A cap whose ground side reaches GND through a net label (not a power symbol) is still a decap: left
+    on its own and joined to the rail by name, it fails. Mistake: only power symbols counted as ground."""
+    def break_it(x):
+        sch = x["sch"]
+        r = SC.add_symbol(sch, "Device:C", 40.64, 40.64, value="100n")["ref"]
+        SC.connect_power(sch, f"{r}.1", x["rail"])
+        SC.label_pin(sch, f"{r}.2", "AGND")       # its only ground: a label shared with a resistor
+        t = SC.add_symbol(sch, "Device:R", 66.04, 40.64, value="0")["ref"]
+        SC.label_pin(sch, f"{t}.1", "AGND")
+        SC.add_no_connect(sch, f"{t}.2")
+        x["bad"] = r
+    P.catches(_clean_of("floating_cap"), _case(work), break_it=break_it, named=lambda x: [x["bad"]],
+              seeds=range(2))
 
 
 def test_bulk_cap_with_no_chip_on_its_rail_is_not_floating(work):

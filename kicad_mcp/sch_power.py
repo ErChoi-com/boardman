@@ -290,10 +290,12 @@ def _natural(lib_id: str):
     return (0, 1) if _is_ground(lib_id) else (0, -1)
 
 
-def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cells_of=None, labels=()):
+def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cells_of=None, labels=(),
+                 block=frozenset()):
     """Cheapest stub out of pin `src` (or out of a wire already on its net, close by) whose end item
     touches nothing. shapes_for(d) -> [(cost, steps)]; place(end_cell, last_step) -> (rot, boxes).
-    `keep`: cells the item (not the stub: it may run along them) must leave free. Returns (corner cells, rot, junction)."""
+    `keep`: cells the item (not the stub: it may run along them) must leave free; `block`: cells the stub
+    may not cross either. Returns (corner cells, rot, junction)."""
     pc = m.comp(src["node"])
     starts = [(src["cell"], tuple(src["out"]), 0)]
     sx, sy = src["cell"]
@@ -310,7 +312,7 @@ def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cel
             cells, prev, ok = [start], start, True
             for st in steps:
                 c = (prev[0] + st[0], prev[1] + st[1])
-                if c in m.geo or c in m.occ or (min(prev, c), max(prev, c)) in m.geo_edges:
+                if c in m.geo or c in m.occ or c in block or (min(prev, c), max(prev, c)) in m.geo_edges:
                     ok = False
                     break
                 cells.append(c)
@@ -414,11 +416,13 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
             or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
 
 
-def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=()):
+def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=(),
+               strict: bool = True):
     """Where a net / global / hierarchical label for `pin` goes: straight out of the pin when its
     text clears everything, else a dog-leg aside. The straight run toward a pin of the same net
     lined up in front (peers: pin names on this net, wired or not yet) is left free, so that wire
-    can still be drawn.
+    can still be drawn; with strict, so are the two cells out of every other pin (the stub may not
+    cross them).
     Returns (corner cells, angle, needs_junction) or None."""
     sch = SC.Sch(schematic_path)
     m = R._Model(sch, by_name=False)
@@ -439,14 +443,18 @@ def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: 
         if k > 0 and (qx - sx) * oy == 0 and (qy - sy) * ox == 0 and tuple(q["out"]) == (-ox, -oy):
             keep |= {(sx + ox * i, sy + oy * i) for i in range(2, k)}  # the first cell is shared
     # the run straight out of every other pin stays free for that pin's own wire or label: a dog-leg
-    # parked there would take the spot (and a label landing on another's spot shorts the two nets)
+    # parked there would take the spot (and a label landing on another's spot shorts the two nets); with
+    # strict, no stub crosses its first two cells either (one across boxes the pin in)
+    fronts = set()
     for name, q in m.pins.items():
         if q is not src:
-            keep |= {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for i in (1, 2, 3)}
+            run = [(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for i in (1, 2, 3)]
+            keep |= set(run)
+            fronts |= set(run[:2])
 
     def place(end, last):
         ang = SC._DIR_ANGLE[tuple(last)]
         return ang, [R._label_box(head, text, R._mm(end[0]), R._mm(end[1]), ang)]
 
     return _stub_search(m, src, lambda d: sorted(_dogleg_shapes(d, stub_cells)), place, bodies, texts,
-                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch))
+                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch), block=frozenset(fronts) if strict else frozenset())
