@@ -35,7 +35,9 @@ from pathlib import Path
 from . import hierarchy as H
 from . import schematic as SC
 from . import sexpr as S
-from .app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
+from .app import check_not_open, mcp
+from .kicad import paths
+from .kicad.cli import output as cli
 
 GRID = 1.27
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
@@ -106,14 +108,6 @@ def _kind(kind) -> str:
     return k
 
 
-def _expand(uri: str, project_dir: Path | None) -> Path:
-    env = {"KIPRJMOD": str(project_dir or "")}
-    for v in ("10", "9", "8"):
-        env[f"KICAD{v}_SYMBOL_DIR"] = str(SYMBOL_DIR)
-        env[f"KICAD{v}_FOOTPRINT_DIR"] = str(FOOTPRINT_DIR)
-    return Path(re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), uri))
-
-
 def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dict]:
     if not path.exists():
         return []
@@ -122,7 +116,7 @@ def _table_entries(path: Path, project_dir: Path | None, scope: str) -> list[dic
     for lib in S.find(tree, "lib"):
         g = lambda h: (S.first(lib, h) or [None, ""])[1]
         uri = g("uri")
-        out.append({"name": g("name"), "type": g("type"), "uri": uri, "path": str(_expand(uri, project_dir)),
+        out.append({"name": g("name"), "type": g("type"), "uri": uri, "path": str(paths.expand_uri(uri, project_dir)),
                     "description": g("descr"), "options": g("options"), "scope": scope,
                     "disabled": S.first(lib, "disabled") is not None})
     return out
@@ -179,7 +173,7 @@ def list_library_table(kind: str = "sym", project: str | None = None) -> list[di
     project entry hides)."""
     k = _kind(kind)
     pd = _project_dir(project) if project else None
-    rows = _table_entries(KICAD_CONFIG / _TABLE_FILE[k], pd, "global")
+    rows = _table_entries(paths.KICAD_CONFIG / _TABLE_FILE[k], pd, "global")
     if pd:
         proj = _table_entries(pd / _TABLE_FILE[k], pd, "project")
         names = {r["name"] for r in proj}
@@ -268,7 +262,7 @@ def set_library_table_uri(project: str, kind: str, name: str, uri: str) -> dict:
     s, e = span
     block = re.sub(r'\(uri\s+"(?:[^"\\]|\\.)*"\)', lambda m: f"(uri {S.q(uri)})", text[s:e], count=1)
     _write_table(pd, k, text[:s] + block + text[e:])
-    p = _expand(uri, pd)
+    p = paths.expand_uri(uri, pd)
     return {"name": name, "uri": uri, "path": str(p), "exists": p.exists()}
 
 
@@ -690,13 +684,12 @@ def find_duplicate_symbols(library: str, project: str | None = None) -> dict:
 
 # ============================================================================ footprint libraries
 def _fp_lib_path(library: str, project: str | None) -> Path:
-    from .app import resolve_fp_lib
     _text(library, "library", 1000)
     p = Path(library)
     if p.suffix == ".pretty" and p.is_dir():
         return p
     _lib_name(library)
-    return resolve_fp_lib(library, _project_dir(project) if project else None)
+    return paths.resolve_fp_lib(library, _project_dir(project) if project else None)
 
 
 @mcp.tool()
@@ -754,9 +747,8 @@ def copy_library_footprint(footprint: str, project: str, dest_library: str, new_
     text = src.read_text(encoding="utf-8")
     text = re.sub(r'^\((footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|\S+)', lambda m: f"({m.group(1)} {S.q(new)}",
                   text, count=1)
-    from .app import _lib_table
     from .fab import datasheet_of
-    if not datasheet_of(text) and lib not in _lib_table(pd / "fp-lib-table", pd):
+    if not datasheet_of(text) and lib not in paths.lib_table(pd / "fp-lib-table", pd):
         text = _name_source(text, footprint)  # drawn in a library elsewhere: say which, for fab_package
     old = out.read_text(encoding="utf-8") if out.exists() else None
     out.write_text(text, encoding="utf-8")

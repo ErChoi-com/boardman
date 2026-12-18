@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import check_not_open, run_cli, forget, iu, layer_id, load, mcp, mm, pt, save
+from .app import check_not_open, forget, iu, layer_id, load, mcp, mm, pt, save
+from .kicad import cli
 
 _W_EDGE = 0.1
 
@@ -513,7 +514,7 @@ def import_board(source_path: str, output_board: str, fmt: str = "auto") -> dict
     if out.suffix != ".kicad_pcb":
         raise ValueError("output_board must end in .kicad_pcb")
     out.parent.mkdir(parents=True, exist_ok=True)
-    r = run_cli("pcb", "import", "--format", fmt, "-o", str(out), str(src), timeout=600)
+    r = cli.run("pcb", "import", "--format", fmt, "-o", str(out), str(src), timeout=600)
     if r.returncode != 0 or not out.exists():
         raise RuntimeError(f"Import failed (exit {r.returncode}): {(r.stderr or r.stdout)[-600:]}")
     used = re.search(r"using (\S+) format", r.stdout + r.stderr, re.I)

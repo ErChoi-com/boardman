@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .app import check_not_open, cli, mcp
+from .app import check_not_open, mcp
+from .kicad.cli import output as cli
 
 
 @mcp.tool()

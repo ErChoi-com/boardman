@@ -16,7 +16,8 @@ import time
 import zipfile
 from pathlib import Path
 
-from .app import config_dir, kicad_vars, mcp
+from .app import mcp
+from .kicad.paths import config_dir, kicad_vars
 
 KICAD_VERSION = (10, 0)
 VERSION_DIR = "10.0"

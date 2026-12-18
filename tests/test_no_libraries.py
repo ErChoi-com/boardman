@@ -10,8 +10,7 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
-from kicad_mcp import board as B
-from kicad_mcp import schematic as SC
+from kicad_mcp.kicad import paths
 
 CALLS = [("search", {"symbols": {"query": "resistor"}}), ("search", {"footprints": {"query": "0805"}}),
          ("list", {"symbol_libraries": {}}), ("list", {"footprint_libraries": {}})]
@@ -20,8 +19,8 @@ CALLS = [("search", {"symbols": {"query": "resistor"}}), ("search", {"footprints
 def test_no_libraries_is_an_error_naming_the_folder(work, monkeypatch):
     empty = work / "no_kicad"
     empty.mkdir()
-    monkeypatch.setattr(SC, "SYMBOL_DIR", empty)
-    monkeypatch.setattr(B, "FOOTPRINT_DIR", empty)
+    monkeypatch.setattr(paths, "SYMBOL_DIR", empty)
+    monkeypatch.setattr(paths, "FOOTPRINT_DIR", empty)
     for family, args in CALLS:
         with pytest.raises(FileNotFoundError, match="No (symbol|footprint) libraries loaded") as e:
             app.call_family(family, **args)

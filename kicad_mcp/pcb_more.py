@@ -35,7 +35,8 @@ import pcbnew
 
 from . import app
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
-from .app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
+from .kicad.cli import output as cli
+from .app import (check_not_open, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
                   save)
 
 _KEEP: list = []  # pcbnew objects detached from the board: kept alive so Python never frees them
@@ -805,9 +806,9 @@ def _resolve_lib_fp(footprint, project) -> Path:
         lib, name = ref.split(":", 1)
         _, d = _project_lib(project, "fp", lib)
         p = _lib_file(d / f"{_item_name(name, 'footprint name')}.kicad_mod")
-    from .app import FOOTPRINT_DIR
+    from .kicad import paths
     try:
-        stock = p.resolve().is_relative_to(Path(FOOTPRINT_DIR).resolve())
+        stock = p.resolve().is_relative_to(Path(paths.FOOTPRINT_DIR).resolve())
     except OSError:
         stock = False
     if stock:

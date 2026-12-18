@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import KICAD_BIN, mcp, save
+from .app import mcp, save
+from .kicad import paths
 
 
 @mcp.tool()
@@ -51,6 +52,6 @@ def list_projects(directory: str) -> list[str]:
 def open_in_kicad(path: str) -> str:
     """Open a project, board or schematic in the KiCad GUI."""
     p = Path(path)
-    exe = {".kicad_pcb": "pcbnew.exe", ".kicad_sch": "eeschema.exe"}.get(p.suffix, "kicad.exe")
-    subprocess.Popen([str(KICAD_BIN / exe), str(p)], close_fds=True)
-    return f"Launched {exe} {p}"
+    exe = paths.gui_exe(p)
+    subprocess.Popen([str(exe), str(p)], close_fds=True)
+    return f"Launched {exe.name} {p}"

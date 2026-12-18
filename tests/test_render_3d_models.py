@@ -10,6 +10,7 @@ from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
+from kicad_mcp.kicad import paths
 from kicad_mcp.board import place_footprint
 from kicad_mcp.exports import render_3d
 from kicad_mcp.pcb_models_stackup import set_3d_model
@@ -51,7 +52,7 @@ def test_path_variable_from_kicad_preferences(board, work, monkeypatch):
     (work / "models" / "part.step").write_text("ISO-10303-21;\n", encoding="utf-8")
     (work / "cfg" / "kicad_common.json").write_text(
         json.dumps({"environment": {"vars": {"MY_MODELS": str(work / "models")}}}), encoding="utf-8")
-    monkeypatch.setattr(app, "KICAD_CONFIG", work / "cfg")
+    monkeypatch.setattr(paths, "KICAD_CONFIG", work / "cfg")
     monkeypatch.delenv("MY_MODELS", raising=False)
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 110, 110)
     set_3d_model(board, "R1", path="${MY_MODELS}/part.step", replace=True)

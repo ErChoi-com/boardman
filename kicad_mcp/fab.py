@@ -20,7 +20,9 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
+from .app import forget, iu, load, mcp, mm, save
+from .kicad import paths
+from .kicad.cli import output as cli
 
 DATA = Path(__file__).with_name("data")
 _NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc[-_ ]?\w*|lceda)$", re.I)
@@ -71,8 +73,8 @@ def datasheet_of(kicad_mod: str) -> str:
 
 def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
     """Footprints from the project's own libraries whose library file names no datasheet -> refs."""
-    stock = FOOTPRINT_DIR.resolve()
-    libs = {k: v for k, v in _lib_table(project_dir / "fp-lib-table", project_dir).items()
+    stock = paths.FOOTPRINT_DIR.resolve()
+    libs = {k: v for k, v in paths.lib_table(project_dir / "fp-lib-table", project_dir).items()
             if not v.resolve().is_relative_to(stock)}  # a table entry pointing at KiCad's own libraries
     bad: dict[str, list[str]] = {}
     for fp in board.GetFootprints():

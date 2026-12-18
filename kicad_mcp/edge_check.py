@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import functools
 
-from .app import FOOTPRINT_DIR, load, mcp
+from .app import load, mcp
+from .kicad import paths
 
 # footprint libraries whose parts take a cable from outside the board
 EDGE_LIBS = ("Connector_USB", "Connector_BarrelJack", "Connector_RJ", "Connector_Audio", "Connector_Coaxial")
@@ -110,7 +111,7 @@ def _to_edge(segs, at, d):
 @functools.lru_cache(maxsize=None)
 def _edge_name(name: str) -> bool:
     """Is `name` a footprint of one of the EDGE_LIBS in KiCad's library?"""
-    return any((FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").is_file() for lib in EDGE_LIBS)
+    return any((paths.FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").is_file() for lib in EDGE_LIBS)
 
 
 def edge_connectors(board) -> list[dict]:

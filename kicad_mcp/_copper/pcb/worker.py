@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
+from ...kicad import cli
 from ..mcp.registry import ToolError
 
 WORKERS = Path(__file__).with_name("workers")
@@ -16,9 +16,9 @@ MARK = "@@COPPER_RESULT@@"
 def run(script: str, request: dict, timeout: int = 300) -> dict:
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     try:
-        r = subprocess.run([sys.executable, "-X", "utf8", str(WORKERS / f"{script}.py")], input=json.dumps(request),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                           env=env, cwd=str(WORKERS), creationflags=0x08000000 if os.name == "nt" else 0)
+        r = cli.python(["-X", "utf8", str(WORKERS / f"{script}.py")], input=json.dumps(request),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                       env=env, cwd=str(WORKERS), creationflags=0x08000000 if os.name == "nt" else 0)
     except subprocess.TimeoutExpired:
         raise ToolError(f"pcbnew worker '{script}' timed out after {timeout}s; the board was not modified")
     payload = None

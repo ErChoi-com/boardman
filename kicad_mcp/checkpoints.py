@@ -230,7 +230,7 @@ def edit_check(path: str, since: str | None = None, preview: bool = False) -> di
                 "better": sorted(t for t, d in delta.items() if d["delta"] < 0)}
         out["ok"] = not out["worse"]
     if preview:
-        from .app import cli
+        from .kicad.cli import output as cli
         if kind == "drc":
             png = Path(tempfile.gettempdir()) / f"{f.stem}_editcheck.png"
             cli("pcb", "render", "--side", "top", "-w", "800", "-h", "600", "--background", "opaque",

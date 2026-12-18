@@ -30,7 +30,6 @@ import math
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -39,6 +38,7 @@ import pcbnew
 
 from . import calculators as CA
 from .app import find_net, load, mcp
+from .kicad import cli
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
@@ -820,8 +820,8 @@ def _stale_zones(pcb: Path) -> list[dict]:
             if side.is_file():
                 shutil.copy2(side, cp.with_suffix(ext))
         worker = Path(__file__).with_name("_fill_worker.py")
-        r = subprocess.run([sys.executable, str(worker), str(cp)], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
+        r = cli.python([str(worker), str(cp)], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
         if r.returncode != 0:
             raise RuntimeError(f"refill for the stale-fill check failed: {(r.stderr or r.stdout)[-400:]}")
         after = areas(pcbnew.LoadBoard(str(cp)))

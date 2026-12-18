@@ -4,10 +4,10 @@ from __future__ import annotations
 import pcbnew
 
 import subprocess
-import sys
 from pathlib import Path
 
 from .app import iu, check_not_open, copper_layer, find_pad, get_or_create_net, layer_id, load, mcp, mm, pt, save, width
+from .kicad import cli
 from .rules import net_class_widths
 
 
@@ -215,8 +215,8 @@ def _fill(board_path: str) -> str:
     mixelpixx/KiCAD-MCP-Server), which would take the whole MCP server down with it."""
     check_not_open(board_path)
     worker = Path(__file__).with_name("_fill_worker.py")
-    r = subprocess.run([sys.executable, str(worker), str(board_path)], capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=600)
+    r = cli.python([str(worker), str(board_path)], capture_output=True, text=True,
+                   stdin=subprocess.DEVNULL, timeout=600)
     last = [l for l in r.stdout.splitlines() if l.startswith("FILLED ")]
     if r.returncode != 0 or not last:
         raise RuntimeError(f"Zone fill failed (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")

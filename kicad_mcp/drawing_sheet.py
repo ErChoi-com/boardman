@@ -22,9 +22,10 @@ import re
 from pathlib import Path
 
 from . import sexpr as S
-from .app import KICAD_SHARE, mcp
+from .app import mcp
+from .kicad import paths
 
-TEMPLATE_DIR = KICAD_SHARE / "template"
+TEMPLATE_DIR = paths.KICAD_SHARE / "template"
 STOCK_DEFAULT = "pagelayout_default.kicad_wks"
 ISO_TEMPLATE = "{paper}_ISO5457-1999_ISO7200-2004_EN.kicad_wks"
 ISO_PAPERS = ("A4", "A4-portrait", "A3", "A2")

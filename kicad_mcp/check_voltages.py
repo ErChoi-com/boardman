@@ -21,7 +21,8 @@ from pathlib import Path
 
 from . import sexpr as S
 from . import simulate as SIM
-from .app import cli, mcp
+from .app import mcp
+from .kicad.cli import output as cli
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,

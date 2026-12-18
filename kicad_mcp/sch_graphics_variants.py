@@ -29,7 +29,8 @@ from pathlib import Path
 
 from . import hierarchy as H
 from . import sexpr as S
-from .app import check_not_open, cli, mcp
+from .app import check_not_open, mcp
+from .kicad.cli import output as cli
 from .schematic import Sch, _lib_file, _lib_pins, _prop, _resolve_symbol, _uuid
 
 KINDS = ("rectangle", "circle", "arc", "polyline")

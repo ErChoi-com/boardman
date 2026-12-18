@@ -25,7 +25,8 @@ import shlex
 from collections import defaultdict
 from pathlib import Path
 
-from .app import mcp, resolve_fp_lib
+from .app import mcp
+from .kicad import paths
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
@@ -266,7 +267,7 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
             continue
         flib, fname = full.split(":", 1)
         try:
-            if not (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").exists():
+            if not (paths.resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").exists():
                 errs.append(f"{ref}: no footprint {full}")
         except FileNotFoundError:
             errs.append(f"{ref}: no footprint library {flib}")

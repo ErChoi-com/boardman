@@ -22,7 +22,8 @@ import pcbnew
 
 from . import app
 from . import sexpr as S
-from .app import KICAD_SHARE, check_not_open, find_fp, load, mcp, save
+from .app import check_not_open, find_fp, load, mcp, save
+from .kicad import paths
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -70,8 +71,8 @@ def _resolve(path: str, board_path: str) -> str:
     in KiCad's preferences, then KiCad's own defaults (the 3dmodels folder it ships)."""
     env = {"KIPRJMOD": str(Path(board_path).resolve().parent)}
     for v in ("KICAD10_3DMODEL_DIR", "KICAD9_3DMODEL_DIR", "KICAD8_3DMODEL_DIR", "KICAD7_3DMODEL_DIR"):
-        env[v] = str(KICAD_SHARE / "3dmodels")
-    env.update(app.kicad_vars())
+        env[v] = str(paths.KICAD_SHARE / "3dmodels")
+    env.update(paths.kicad_vars())
     out = re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), env.get(m.group(1), m.group(0))), path)
     p = Path(out)
     if not p.is_absolute() and "${" not in out:

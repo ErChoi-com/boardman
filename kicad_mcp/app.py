@@ -2,12 +2,8 @@
 from __future__ import annotations
 
 import functools
-import json
 import os
 import re
-import shutil
-import sys
-import subprocess
 from collections import OrderedDict
 from pathlib import Path
 
@@ -21,40 +17,12 @@ import pcbnew  # noqa: E402
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
-# Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
-_CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
-KICAD_BIN = Path(os.environ.get("KICAD_BIN") or (Path(_CLI_ON_PATH).parent if _CLI_ON_PATH
-                                                 else r"C:\Program Files\KiCad\10.0\bin"))
-KICAD_SHARE = Path(os.environ.get("KICAD_SHARE", KICAD_BIN.parent / "share" / "kicad"))
-KICAD_CLI = KICAD_BIN / ("kicad-cli.exe" if os.name == "nt" else "kicad-cli")
-FOOTPRINT_DIR = Path(os.environ.get("KICAD_FOOTPRINT_DIR", KICAD_SHARE / "footprints"))
-SYMBOL_DIR = Path(os.environ.get("KICAD_SYMBOL_DIR", KICAD_SHARE / "symbols"))
-def config_dir(env=os.environ, platform: str = sys.platform) -> Path:
-    """KiCad 10's user settings folder (global sym-lib-table / fp-lib-table, kicad_common.json), found
-    the way KiCad finds it, so the server and kicad-cli (which inherits our environment) read the same
-    one: KICAD_CONFIG_HOME plus the version when set, else the platform's own settings folder."""
-    if env.get("KICAD_CONFIG_HOME"):
-        base = Path(env["KICAD_CONFIG_HOME"])
-    elif platform == "win32":
-        base = Path(env.get("APPDATA") or "~") / "kicad"
-    elif platform == "darwin":
-        base = Path("~/Library/Preferences/kicad")
-    else:
-        base = Path(env.get("XDG_CONFIG_HOME") or "~/.config") / "kicad"
-    return base.expanduser() / "10.0"
+from .kicad import cli as _cli
+from .kicad.paths import (FOOTPRINT_DIR, KICAD_BIN, KICAD_CLI, KICAD_CONFIG, KICAD_SHARE,  # noqa: F401
+                          SYMBOL_DIR, check_not_open, config_dir, kicad_vars, open_in_gui, resolve_fp_lib)
+from .kicad.paths import lib_table as _lib_table  # noqa: F401
 
-
-def kicad_vars(folder: Path | None = None) -> dict:
-    """Path variables set in KiCad's Preferences (kicad_common.json environment.vars)."""
-    try:
-        common = (folder or KICAD_CONFIG) / "kicad_common.json"
-        v = json.loads(common.read_text(encoding="utf-8"))["environment"]["vars"]
-        return {str(k): str(x) for k, x in v.items()} if isinstance(v, dict) else {}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return {}
-
-
-KICAD_CONFIG = config_dir()
+run_cli, cli = _cli.run, _cli.output   # kicad-cli (kicad/cli.py)
 
 mcp = FastMCP(
     "kicad",
@@ -462,20 +430,6 @@ def load(board_path: str):
     return b
 
 
-def open_in_gui(path: str | Path) -> bool:
-    """KiCad writes ~<name>.<ext>.lck next to a file it has open."""
-    p = Path(path)
-    return (p.parent / f"~{p.name}.lck").exists()
-
-
-def check_not_open(path: str | Path):
-    if os.environ.get("KICAD_MCP_ALLOW_OPEN") != "1" and open_in_gui(path):
-        raise RuntimeError(
-            f"{Path(path).name} is open in KiCad, which would overwrite this change when it saves. "
-            "Close it in KiCad first, or use the live_* tools for the open board "
-            "(set KICAD_MCP_ALLOW_OPEN=1 to override).")
-
-
 def save(board, board_path: str):
     p = Path(board_path)
     k = _ckey(p)
@@ -588,69 +542,7 @@ def flip(fp):
         fp.Flip(fp.GetPosition(), False)
 
 
-# ----------------------------------------------------------------------------- kicad-cli
-def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
-    """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
-    named, with where to get it."""
-    # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
-    # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    for _ in range(3):
-        try:
-            r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=flags)
-        except FileNotFoundError:
-            raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
-                                    "or set KICAD_BIN to its bin folder") from None
-        # 0xC000013A with no output: the process was stopped while starting (seen when several
-        # kicad-cli start at once), not a real failure: try again
-        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
-            break
-    return r
-
-
-def cli(*args: str, timeout: int = 300) -> str:
-    r = run_cli(*args, timeout=timeout)
-    out = (r.stdout + r.stderr).strip()
-    if r.returncode != 0:
-        raise RuntimeError(f"kicad-cli {' '.join(args[:3])} failed ({r.returncode}): {out}")
-    return out
-
-
 # ----------------------------------------------------------------------------- footprint libs
-def _lib_table(path: Path, project_dir: Path | None) -> dict[str, Path]:
-    if not path.exists():
-        return {}
-    env = {
-        "KICAD10_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KICAD9_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KICAD8_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
-        "KIPRJMOD": str(project_dir or ""),
-    }
-    out = {}
-    for name, uri in re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)', path.read_text(encoding="utf-8")):
-        uri = re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), os.environ.get(m.group(1), m.group(0))), uri)
-        out[name] = Path(uri)
-    return out
-
-
-def resolve_fp_lib(lib: str, project_dir: Path | None = None) -> Path:
-    """Footprint library nickname (or a .pretty path) -> folder. Project table wins over global."""
-    p = Path(lib)
-    if p.suffix == ".pretty" and p.exists():
-        return p
-    tables = {}
-    tables.update(_lib_table(KICAD_CONFIG / "fp-lib-table", project_dir))
-    if project_dir:
-        tables.update(_lib_table(Path(project_dir) / "fp-lib-table", project_dir))
-    if lib in tables and tables[lib].exists():
-        return tables[lib]
-    cand = FOOTPRINT_DIR / f"{lib}.pretty"
-    if cand.exists():
-        return cand
-    raise FileNotFoundError(f"Footprint library {lib!r} not found. Use list_footprint_libraries.")
-
-
 def load_footprint(lib_and_name: str, project_dir: Path | None = None):
     """'Resistor_SMD:R_0805_2012Metric' -> FOOTPRINT (not yet on a board)."""
     if ":" not in lib_and_name:

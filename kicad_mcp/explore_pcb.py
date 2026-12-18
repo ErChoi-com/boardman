@@ -31,7 +31,8 @@ from pathlib import Path
 import pcbnew
 
 from . import explore_core as E
-from .app import check_not_open, cli, forget, mcp
+from .app import check_not_open, forget, mcp
+from .kicad.cli import output as cli
 from .courtyard import courtyard_poly
 
 SIDE = "pcb"

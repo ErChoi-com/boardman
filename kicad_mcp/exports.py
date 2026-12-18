@@ -29,14 +29,13 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import KICAD_CLI, check_not_open, layer_id, load, mcp
-from .app import cli as _app_cli
-from .app import run_cli
+from .app import check_not_open, layer_id, load, mcp
+from .kicad import cli as _cli
 
 
 def cli(*args: str, timeout: int = 300) -> str:
-    """app.cli, plus: kicad-cli prints its usage and exits 0 on some argument errors."""
-    msg = _app_cli(*args, timeout=timeout)
+    """kicad/cli.output, plus: kicad-cli prints its usage and exits 0 on some argument errors."""
+    msg = _cli.output(*args, timeout=timeout)
     if re.search(r"^(Usage: |Unknown argument)", msg, re.M):
         raise RuntimeError(f"kicad-cli rejected the arguments: {msg[:300]}")
     return msg
@@ -1208,7 +1207,7 @@ def run_jobset(project_path: str, jobs: list[dict] | None = None, jobset_path: s
         args.append("--stop-on-error")
     if output_id:
         args.append(f"--output={output_id}")
-    r = run_cli(*args, str(pro), timeout=1800)
+    r = _cli.run(*args, str(pro), timeout=1800)
     log = _ANSI.sub("", (r.stdout or "") + (r.stderr or ""))
     results = []
     for m in re.finditer(r"Running job (\d+): (.*?)\n(.*?)(Job successful|Job failed)", log, re.S):

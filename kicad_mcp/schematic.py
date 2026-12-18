@@ -13,7 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import sexpr as S
-from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from .app import check_not_open, mcp
+from .kicad import paths
 
 GRID = 1.27
 
@@ -27,23 +28,11 @@ def _uuid() -> str:
 
 
 # ----------------------------------------------------------------------------- symbol libraries
-def _sym_lib_tables(project_dir: Path | None) -> dict[str, Path]:
-    env = {"KICAD10_SYMBOL_DIR": str(SYMBOL_DIR), "KICAD9_SYMBOL_DIR": str(SYMBOL_DIR),
-           "KICAD8_SYMBOL_DIR": str(SYMBOL_DIR), "KIPRJMOD": str(project_dir or "")}
-    out: dict[str, Path] = {}
-    for table in [KICAD_CONFIG / "sym-lib-table"] + ([project_dir / "sym-lib-table"] if project_dir else []):
-        if table.exists():
-            for name, uri in re.findall(r'\(lib\s+\(name\s+"([^"]+)"\).*?\(uri\s+"([^"]+)"\)',
-                                        table.read_text(encoding="utf-8")):
-                out[name] = Path(re.sub(r"\$\{(\w+)\}", lambda m: env.get(m.group(1), m.group(0)), uri))
-    return out
-
-
 def _lib_file(lib: str, project_dir: Path | None) -> Path:
-    tables = _sym_lib_tables(project_dir)
+    tables = paths.lib_tables("sym", project_dir, environ=False)   # unlike footprints: no process environment
     if lib in tables and tables[lib].exists():
         return tables[lib]
-    p = SYMBOL_DIR / f"{lib}.kicad_sym"
+    p = paths.SYMBOL_DIR / f"{lib}.kicad_sym"
     if p.exists():
         return p
     raise FileNotFoundError(f"Symbol library {lib!r} not found (see list_symbol_libraries)")
@@ -317,7 +306,7 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
     """Search KiCad's symbol libraries. All words must appear in 'Lib:Name' or the description.
     Returns lib_id (for add_symbol), description and default footprint."""
     words = query.lower().split()
-    files = [_lib_file(library, None)] if library else installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
+    files = [_lib_file(library, None)] if library else installed_libs(paths.SYMBOL_DIR, "*.kicad_sym", "symbol")
     hits = []
     pat = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
     for f in files:
@@ -348,7 +337,7 @@ def _rank(lib_id: str, words: list[str]) -> tuple:
 @mcp.tool()
 def list_symbol_libraries() -> list[str]:
     """Installed symbol library names."""
-    return [p.stem for p in installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")]
+    return [p.stem for p in installed_libs(paths.SYMBOL_DIR, "*.kicad_sym", "symbol")]
 
 
 @mcp.tool()

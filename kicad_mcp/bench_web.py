@@ -52,7 +52,7 @@ def board_picture(pcb: str, out_dir: str) -> dict:
     {ref: {x, y, w, h, rot, side}} in the picture's millimetres (origin at its top-left)."""
     import pcbnew
 
-    from .app import cli
+    from .kicad.cli import output as cli
     out = Path(out_dir)
     tmp = Path(tempfile.mkdtemp(prefix="layers-", dir=out))
     try:

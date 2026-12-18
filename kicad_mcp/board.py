@@ -7,8 +7,9 @@ from pathlib import Path
 import pcbnew
 
 from .pcb_extra import keepout_zone
-from .app import (iu, FOOTPRINT_DIR, angle, find_fp, flip, fp_info, layer_id, load, load_footprint, mcp, mm, movable,
-                  offset, pt, resolve_fp_lib, save)
+from .app import (iu, angle, find_fp, flip, fp_info, layer_id, load, load_footprint, mcp, mm, movable, offset, pt,
+                  save)
+from .kicad import paths
 
 
 @mcp.tool()
@@ -335,7 +336,7 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
     Returns 'Library:Footprint' strings usable with place_footprint."""
     words = query.lower().split()
     from .schematic import _rank, installed_libs
-    libs = [resolve_fp_lib(library)] if library else installed_libs(FOOTPRINT_DIR, "*.pretty", "footprint")
+    libs = [paths.resolve_fp_lib(library)] if library else installed_libs(paths.FOOTPRINT_DIR, "*.pretty", "footprint")
     hits = []
     for lib in libs:
         for f in lib.glob("*.kicad_mod"):
@@ -349,4 +350,4 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
 def list_footprint_libraries() -> list[str]:
     """List the installed footprint library nicknames."""
     from .schematic import installed_libs
-    return [p.stem for p in installed_libs(FOOTPRINT_DIR, "*.pretty", "footprint")]
+    return [p.stem for p in installed_libs(paths.FOOTPRINT_DIR, "*.pretty", "footprint")]

@@ -66,7 +66,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
 def _drc_json(board_path: str) -> dict:
     import json
     import tempfile
-    from .app import cli
+    from .kicad.cli import output as cli
     rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
     cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
         board_path, timeout=600)

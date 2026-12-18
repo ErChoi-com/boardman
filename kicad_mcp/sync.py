@@ -7,7 +7,8 @@ from pathlib import Path
 import pcbnew
 
 from . import sexpr as S
-from .app import cli, fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
+from .kicad.cli import output as cli
+from .app import fp_info, get_or_create_net, load, load_footprint, mcp, mm, pt, save
 
 
 _STD_FIELDS = {"Reference", "Value", "Footprint", "Datasheet", "Description"}

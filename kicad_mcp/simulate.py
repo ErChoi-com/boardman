@@ -23,7 +23,9 @@ import tempfile
 from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
-    from .app import KICAD_BIN, cli, mcp
+    from .app import mcp
+    from .kicad.cli import output as cli
+    from .kicad.paths import KICAD_BIN
     _tool = mcp.tool
 except ImportError:
     KICAD_BIN = cli = mcp = None

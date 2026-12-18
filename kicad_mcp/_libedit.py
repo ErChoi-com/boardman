@@ -12,7 +12,8 @@ import re
 from pathlib import Path
 
 from . import sexpr as S
-from .app import KICAD_BIN, KICAD_SHARE, check_not_open
+from .app import check_not_open
+from .kicad import paths
 
 Sym = S.Sym
 INDENT = "\t"
@@ -225,7 +226,7 @@ def _under(p: Path, root: Path) -> bool:
 
 def guard_writable(path: Path) -> Path:
     """Refuse KiCad's installed (stock) libraries and files open in the GUI."""
-    for root in (KICAD_SHARE, KICAD_BIN.parent):
+    for root in (paths.KICAD_SHARE, paths.KICAD_BIN.parent):
         if _under(path, root):
             raise PermissionError(f"{path} is part of KiCad's installed libraries; copy the part into a project "
                                   "library first (copy_library_symbol / copy_library_footprint)")
