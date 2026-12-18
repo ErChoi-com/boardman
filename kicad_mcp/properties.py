@@ -147,8 +147,10 @@ def for_all(
 
 
 def _false(verdict: Any) -> bool:
-    """False, or a numpy-style false (numpy.False_ is not False, but it means it)."""
-    return verdict is False or (type(verdict).__name__ == "bool_" and not verdict)
+    """False, or a numpy false (np.False_ is not False, but it means it; its type is numpy.bool in
+    numpy 2 and numpy.bool_ before). None passes."""
+    return verdict is False or (type(verdict).__module__ == "numpy" and getattr(verdict, "shape", None) == ()
+                                and not verdict)
 
 
 def _expect(ok: bool, detail: Callable[[], str]) -> None:

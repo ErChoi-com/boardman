@@ -153,8 +153,11 @@ def _netlist(schematic_path: str):
     root = Path(project_root(schematic_path))
     if not root.exists():
         raise FileNotFoundError(f"No schematic at {schematic_path}")
-    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0)
-                                    for f in (s["file"] for s in tree(root))})))
+    try:
+        files = {s["file"] for s in tree(root)}
+    except ValueError:   # a hand-written sheet with no uuid: every sheet file beside the root instead
+        files = set(root.parent.glob("*.kicad_sch"))
+    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0) for f in files})))
     if key not in _NL_CACHE:
         with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
             _NL_CACHE.clear()
@@ -854,6 +857,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
       parts {"L1": {"isat": 3.2, "irms": 2.8}, "Q9": {"waive": "why"}}   (ratings for check_stress)
       copper {"temp_rise_c": 10, "drop_max": 0.05, "feeds": {"+3V3": "U2"}}
       signals {"allow_tied": {"U1": ["A0", "A1"]}, "pulled_internally": ["NRST"]}
+      i2c {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}   usb {"rd_tol": "10%"}   (bus maths: rise time, CC pull-downs)
+      analog {"tempco": ..., "monte_carlo": ..., "ac": ...}   (analog_check: models, tempco, temperature,
+        monte_carlo, ac, match, noise, clamp, startup)
+      layout {"hard": {...}, "weights": {...}, "params": {...}}   (explore_pcb / explore_sch constraints;
+        the checks here ignore it)
       environment {"temp_c": [-20, 70], "esd_kv": 8}   (property_tests: the circuit layer)
       firmware {"dir": "../firmware", "elf": "out/fw.elf", "pins": "pins.json", "debounce_ms": 5}
         (property_tests: the logic and embedded layers; fw_props.py lists every key)"""

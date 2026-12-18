@@ -235,10 +235,12 @@ def test_the_netlist_cache_follows_the_sheets_in_use(work):
     sub = str(Path(sch).parent / "parts" / "sub.kicad_sch")
     SC.add_symbol(sub, "Device:R", 101.6, 101.6, ref="R9", value="1k")
     first = DC._netlist(sch)
+    key = list(DC._NL_CACHE)
     stray = Path(sch).parent / "explore" / "c1.kicad_sch"
     stray.parent.mkdir()
     stray.write_text(Path(sub).read_text(encoding="utf-8"), encoding="utf-8")
-    assert DC._netlist(sch) is first                       # a copy outside the hierarchy changes nothing
+    again = DC._netlist(sch)                               # a copy outside the hierarchy changes nothing:
+    assert list(DC._NL_CACHE) == key and again == first   # the same cached netlist, handed out as a copy
     SC.connect_power(sub, "R9.2", "GND")
     st = os.stat(sub)
     os.utime(sub, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))

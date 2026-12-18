@@ -136,7 +136,7 @@ def rank_key(model, X):
 
 def main(R, samples, out=Path(__file__).parent / "pairs.tsv"):
     R = Path(R)
-    S = json.load(open(samples))
+    S = json.loads(Path(samples).read_text(encoding="utf-8"))
     keep = [s for s in S["svd"] if not s["defects"] and "score" in s and not s.get("superseded_by")]
     X = _index(keep)
     at = collections.defaultdict(set)

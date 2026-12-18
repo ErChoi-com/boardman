@@ -28,8 +28,9 @@ def renode_root(arg: str | Path | None = None) -> Path:
     """The Renode folder (the one holding platforms/): the argument, else $RENODE, else modelgen/renode/*,
     else the folder of the renode on PATH or, with a renode on PATH, an INSTALL_DIRS folder."""
     for cand in (arg, os.environ.get(RENODE_ENV)):
-        if cand:
-            return Path(cand).resolve()
+        if cand:   # $RENODE may name the folder or its launcher (as run_firmware and the README take it)
+            p = Path(cand).resolve()
+            return p.parent if p.is_file() else p
     for d in sorted((MODELGEN / "renode").glob("*")) if (MODELGEN / "renode").is_dir() else []:
         if (d / "platforms").is_dir():
             return d

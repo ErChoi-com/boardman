@@ -96,7 +96,7 @@ GROUP_OF_MODULE = {
     "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
     "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "layout_checks": "check",
-    "datasheet_tools": "check", "families": "meta", "calculators": "calc",
+    "datasheet_tools": "check", "property_tests": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }
 LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_duplicate_symbols")  # lib tools in sch/pcb modules
