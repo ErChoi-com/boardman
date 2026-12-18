@@ -1,6 +1,7 @@
 """Run tests/test_*.py without pytest: discovers test_* functions, injects conftest fixtures by
 argument name (yield fixtures included), treats ResourceWarning as an error (as DiscordBot's
-pytest.ini does), and prints one line per test.
+pytest.ini does), and prints one line per test. A test that raises unittest.SkipTest (pytest reads it as a
+skip too) is reported SKIP with its reason, not as a pass.
 
     .venv/Scripts/python.exe tests/run_tests.py                 all tests
     .venv/Scripts/python.exe tests/run_tests.py fab_cpl -k rot  files matching 'fab_cpl', tests matching 'rot'
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import time
 import traceback
+import unittest
 import warnings
 from pathlib import Path
 
@@ -47,7 +49,8 @@ def _resolve(name, cache, teardown, stack=()):
     return out
 
 
-def run_one(fn) -> tuple[bool, str]:
+def run_one(fn) -> tuple[bool | None, str]:
+    """(True, "") passed, (False, traceback) failed, (None, reason) skipped."""
     cache, teardown = {}, []
     ok, msg = True, ""
     try:
@@ -59,6 +62,8 @@ def run_one(fn) -> tuple[bool, str]:
             for params in getattr(fn, "_cases", [None]):  # @cases(...) from the template
                 fn(**args, **(params or {}))
             gc.collect()
+    except unittest.SkipTest as e:
+        ok, msg = None, str(e)
     except Exception:
         ok, msg = False, traceback.format_exc(limit=6)
     for gen in reversed(teardown):
@@ -78,7 +83,7 @@ def main(argv):
         k = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
     files = sorted(p for p in HERE.glob("test_*.py") if not argv or any(a in p.stem for a in argv))
-    failed, total, t0 = [], 0, time.time()
+    failed, skipped, total, t0 = [], [], 0, time.time()
     for f in files:
         spec = importlib.util.spec_from_file_location(f.stem, f)
         mod = importlib.util.module_from_spec(spec)
@@ -89,6 +94,10 @@ def main(argv):
             total += 1
             t = time.time()
             ok, msg = run_one(fn)
+            if ok is None:
+                skipped.append(f"{f.stem}::{name}")
+                print(f"SKIP  {f.stem}::{name}  ({msg})")
+                continue
             print(f"{'PASS' if ok else 'FAIL'}  {f.stem}::{name}  ({time.time() - t:.1f}s)")
             if not ok:
                 failed.append(f"{f.stem}::{name}")
@@ -109,7 +118,8 @@ def main(argv):
             out = (r.stdout + r.stderr).splitlines()
             tail = [ln for ln in out if "FAIL" in ln or "Error" in ln][-12:] or out[-12:]
             print("      " + "\n      ".join(tail))
-    print(f"\n{total - len(failed)}/{total} passed in {time.time() - t0:.0f}s")
+    print(f"\n{total - len(failed) - len(skipped)}/{total} passed" + (f", {len(skipped)} skipped" if skipped else "")
+          + f" in {time.time() - t0:.0f}s")
     if not total:
         print("RESULT: NO TESTS matched", argv, "-k", k)
         return 1

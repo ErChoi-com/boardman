@@ -1,5 +1,6 @@
 """Leave-one-out: recreate each shipped Renode chip model from its SVD, learning only from chips
-with a different SVD, and diff against the shipped file. python -I evaluate.py <renode dir> <svd dir> [extra pairs.tsv]"""
+with a different SVD, and diff against the shipped file.
+usage: python -I evaluate.py <renode dir> <svd dir> [extra pairs.tsv] [eval.json]   (default gen/eval.json)"""
 import json
 import re
 import sys
@@ -7,14 +8,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
+from common import read_pairs
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
 
-REN, SVD = Path(sys.argv[1]), Path(sys.argv[2])
-CPUS = REN / "platforms" / "cpus"
 
-
-def pairs():
-    out = []
+def pairs(REN: Path, SVD: Path, extra=None):
+    """(repl, svd) for each chip whose file applies an SVD found in SVD, then the rows of extra pairs.tsv."""
+    CPUS, out = Path(REN) / "platforms" / "cpus", []
     for repl in sorted(CPUS.glob("*.repl")):
         m = re.search(r"ApplySVD\s+@\S*/([\w.\-]+?)(?:\.gz)?\s*$", repl.read_text(errors="replace"), re.M)
         if not m:
@@ -23,12 +23,9 @@ def pairs():
             if cand.exists():
                 out.append((repl, cand))
                 break
-    if len(sys.argv) > 3:
-        for line in Path(sys.argv[3]).read_text().splitlines():
-            if line.strip() and not line.startswith("#"):
-                r, s = line.split("\t")
-                if all(x.name != r for x, _ in out):     # the SVD Renode's authors applied wins
-                    out.append((CPUS / r, Path(s)))
+    for r, s in read_pairs(extra, CPUS) if extra else []:
+        if all(x != r for x, _ in out):         # the SVD Renode's authors applied wins
+            out.append((r, s))
     return out
 
 
@@ -57,8 +54,8 @@ def score(chip_repl, model):
 CATALOGUE = json.loads((Path(__file__).parent / "classes.json").read_text())
 
 
-def main():
-    P = pairs()
+def main(ren, svd_dir, extra=None, out=Path(__file__).parent / "eval.json"):
+    P = pairs(Path(ren), Path(svd_dir), extra)
     summary = {}
     for repl, svd in P:
         dev = device(svd)                                   # leave the whole chip out, whatever file it came from
@@ -73,13 +70,14 @@ def main():
                               "irq_ok": sum(r["irq_ok"] for r in f), "gen_total": len(model["peripherals"]),
                               "unmatched_svd": len(missing),
                               "wrong": [r for r in judged if not r["found"] or not (r["type_ok"] and r["irq_ok"])]}
-    out = Path(__file__).parent / "eval.json"
-    out.write_text(json.dumps(summary, indent=1, default=str))
+    Path(out).write_text(json.dumps(summary, indent=1, default=str))
     tot = {k: sum(v[k] for v in summary.values()) for k in ("shipped", "found", "type_ok", "name_ok", "irq_ok")}
     for c, v in summary.items():
         print(f"{c:18s} {v['svd']:22s} shipped {v['shipped']:3d} found {v['found']:3d} type {v['type_ok']:3d} "
               f"name {v['name_ok']:3d} irq {v['irq_ok']:3d}  (+{v['gen_total'] - v['found']} not in Renode's file)")
     print("TOTAL", tot)
+    return summary
 
 
-main()
+if __name__ == "__main__":
+    main(*sys.argv[1:])

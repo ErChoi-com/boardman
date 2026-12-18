@@ -24,17 +24,24 @@ and interrupts.
 | script | does |
 |---|---|
 | `gen/catalogue.py` | Renode's peripheral classes from its assemblies -> `gen/classes.json` |
-| `gen/validate.py` | indexes downloaded SVDs / ELFs -> `gen/samples.json` |
-| `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` |
+| `gen/validate.py` | indexes downloaded SVDs / ELFs, with source strength and SHA-256 -> `gen/samples.json` (or a path given) |
+| `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` (or a path given); a third column lists other cores' SVDs |
 | `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file |
-| `gen/loadcheck.py` | do the generated models load in Renode |
+| `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
 | `svdx/` | extra SVD sources (vendor packs) |
 | `run/` | one-off analysis and debug scripts from the evaluation |
 
 State: leave-one-out finds 320 of 362 shipped peripherals with the right class for 286; 6 of 20
-generated chips load in Renode. Known gaps and next fixes: `reports/merge_report.md`,
-`reports/svd_audited.md`.
+generated chips load in Renode (Windows, Renode 1.17.1, with the vendor and Antmicro-hosted SVDs).
+On the user's pair set (Linux, Renode 1.17.0, `dl/svd` and cmsis-svd-data, no `svd_extra` or vendor
+packs; 2026-12-14) leave-one-out finds 644 of 735 with the right class for 571; 21 of 21 hybrid
+models load (766 SVD blocks left out, 14 references adjusted, 2 shipped blocks replaced by the generated
+block that covers them and 6 generated blocks yielded to a variant's or board's block, each counted per
+chip by `loadcheck.py`); and 196 of 373 reference
+tests still pass on the 17 chips that have them (`compare.py`).
+The 196/373 was measured at 93401a6, before ac20feb changed stm32l552's hybrid (sec_adc -> sec_dmamux1); l552's row was not re-run: its ramn suite floods the logs with RNG_SR reads (RNG is left out).
+Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)
 

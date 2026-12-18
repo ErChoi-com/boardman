@@ -8,8 +8,9 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "gen"))
 import stub  # noqa: E402
+from common import renode_cmd, renode_root  # noqa: E402
 
-RENODE_DIR = os.environ.get("RENODE") or os.path.join(ROOT, "renode", "renode_1.17.1-portable")
+RENODE_DIR = str(renode_root())
 OUT = os.path.join(ROOT, "run", "stub", "out")
 EX = os.path.join(ROOT, "gen", "stub_examples")
 MMIO_BASE = 0x50000000
@@ -29,7 +30,7 @@ def run_resc(name, lines):
     path = os.path.join(OUT, name + ".resc")
     open(path, "w").write("\n".join(lines + ["quit"]) + "\n")
     try:
-        p = subprocess.run([os.path.join(RENODE_DIR, "renode.exe"), "--disable-gui", "--console", "--plain", "-e", "include @" + fwd(path)],
+        p = subprocess.run(renode_cmd(RENODE_DIR) + ["--disable-gui", "--console", "--plain", "-e", "include @" + fwd(path)],
                            cwd=RENODE_DIR, capture_output=True, text=True, timeout=TIMEOUT_S)
         log = p.stdout + p.stderr
     except subprocess.TimeoutExpired as e:   # a failed load leaves Renode at its prompt; subprocess.run kills it

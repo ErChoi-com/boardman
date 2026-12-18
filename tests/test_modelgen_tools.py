@@ -1,0 +1,200 @@
+"""The modelgen command-line steps do what their reports say: catalogue.py flags the Renode classes that take a
+plain '@ sysbus <address>' registration and --extend adds fields without losing classes; loadcheck.py
+reports each chip's load verdict with everything the hybrid gave up; evaluate.py scores a leave-one-out
+rebuild against the shipped file.
+
+These are the numbers the reports quote: a class flagged wrongly is offered where Renode rejects it, a
+verdict read from the wrong log line hides a load failure, a score that counts the chip's own blocks as
+examples is not leave-one-out. Renode is replaced by stand-ins (assembly tables, a launcher), except in one
+optional test that loads a tiny generated chip in the real Renode when it is installed.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _modelgen_chips as C  # noqa: E402
+import catalogue as CAT  # noqa: E402
+import common as CM  # noqa: E402
+import evaluate as EV  # noqa: E402
+import loadcheck as L  # noqa: E402
+import svdrepl as G  # noqa: E402
+
+PFX = "Antmicro.Renode.Peripherals."
+
+
+def _ref(name):
+    return NS(row=NS(TypeName=name)) if name else None
+
+
+def _type(name, ns="", extends=None, interface=False, abstract=False, ctors=()):
+    methods = [NS(row=NS(Name=".ctor", ParamList=[NS(row=NS(Name=p, Sequence=i + 1, Flags=NS(pdHasDefault=opt, pdOptional=False)))
+                                                  for i, (p, opt) in enumerate(c)])) for c in ctors]
+    return NS(TypeName=name, TypeNamespace=ns, Extends=_ref(extends), Flags=NS(tdInterface=interface, tdAbstract=abstract),
+              MethodList=methods, FieldList=[])
+
+
+def _tables():
+    """A UART reached through an abstract base implementing IDoubleWordPeripheral, a timer through an interface
+    that extends IWordPeripheral, a GPIO port implementing only IBusPeripheral, a DMA mux only IPeripheral,
+    and a helper that is no peripheral."""
+    types = [_type("UARTBase", PFX + "UART", abstract=True), _type("DemoUART", PFX + "UART", "UARTBase",
+             ctors=[[("machine", False), ("frequency", False), ("fifo", True)]]),
+             _type("ITimer", PFX + "Timers", interface=True), _type("DemoTimer", PFX + "Timers"),
+             _type("DemoGPIOPort", PFX + "GPIOPort"), _type("DemoDmaMux", PFX + "DMA"), _type("Helper", PFX + "UART"),
+             _type("Lone", PFX[:-1], extends="UARTBase"), _type("Series", PFX + "UART", extends="Enum")]
+    types[-1].FieldList = [NS(row=NS(Name="value__")), NS(row=NS(Name="F0")), NS(row=NS(Name="L5"))]
+    impl = [("UARTBase", "IDoubleWordPeripheral"), ("UARTBase", "IPeripheral"), ("ITimer", "IWordPeripheral"),
+            ("DemoTimer", "ITimer"), ("DemoGPIOPort", "IBusPeripheral"), ("DemoDmaMux", "IPeripheral")]
+    return [NS(TypeDef=types, InterfaceImpl=[NS(Class=_ref(c), Interface=_ref(i)) for c, i in impl], PropertyMap=None)]
+
+
+def test_catalogue_flags_classes_that_take_a_plain_bus_registration(work):
+    """A class takes '@ sysbus <address>' when it or a base class or an interface it implements is an
+    I(Byte/Word/DoubleWord/QuadWord)Peripheral; IBusPeripheral alone (per-region methods) and IPeripheral
+    alone do not; a type that is no peripheral, an interface and an abstract class are not listed; the
+    injected machine argument is not a constructor parameter. Catches: NXPGPIOPort offered at an SVD address
+    (Renode rejects it), a UART whose interface comes from its base flagged false and never generated."""
+    with C.patched(CAT, assemblies=lambda R: _tables()):
+        c = CAT.catalogue(work)
+        assert CAT.enums(work) == {"Series": ["F0", "L5"]}
+    assert {k: v["bus"] for k, v in c.items()} == {"DMA.DemoDmaMux": False, "GPIOPort.DemoGPIOPort": False,
+                                                   "Lone": True, "Timers.DemoTimer": True, "UART.DemoUART": True}, c
+    assert c["UART.DemoUART"]["ctors"] == [[("frequency", True), ("fifo", False)]], c["UART.DemoUART"]
+
+
+def test_catalogue_extend_keeps_every_class_and_value_and_adds_missing_fields(work):
+    """--extend: a class only the old catalogue has stays as it was, an old field keeps its value even where
+    this Renode differs, a field the old entry lacks (bus) is added; enums.json is not touched; without
+    --extend both files are written anew. Catches: 101 classes of Renode 1.17.1 lost on a 1.17.0 machine, the
+    user's constructors overwritten. Assemblies come from the Renode folder or its bin/."""
+    old = {"UART.DemoUART": {"outputs": ["IRQ"], "ctors": [[["frequency", True]]]}, "Old.Gone": {"outputs": [], "ctors": []}}
+    (work / "classes.json").write_text(json.dumps(old))
+    (work / "enums.json").write_text('{"keep": []}')
+    with C.patched(CAT, assemblies=lambda R: _tables()):
+        got = CAT.main(work, "--extend", here=work)
+        assert got["Old.Gone"] == {"outputs": [], "ctors": []} and json.loads((work / "enums.json").read_text()) == {"keep": []}
+        assert got["UART.DemoUART"] == {"outputs": ["IRQ"], "ctors": [[["frequency", True]]], "bus": True}, got
+        assert set(got) == set(old)
+        CAT.main(work, here=work)
+        assert "Old.Gone" not in json.loads((work / "classes.json").read_text())
+        assert json.loads((work / "enums.json").read_text()) == {"Series": ["F0", "L5"]}
+
+
+def test_catalogue_reads_both_assemblies_from_the_renode_folder_or_its_bin(work):
+    """Renode's Infrastructure.dll and Renode.dll are read from the folder itself (portable build) or its bin/
+    (package), one table set each; a folder without them is an error naming where it looked, also when run from
+    the command line. Catches: a package install read as having no classes, a missing assembly skipped."""
+    class PE:
+        def __init__(self, f):
+            self.net = NS(mdtables=Path(f).relative_to(work).as_posix())
+    for d in ("portable", "package/bin"):
+        (work / d).mkdir(parents=True)
+        for dll in CAT.ASSEMBLIES:
+            (work / d / dll).write_bytes(b"MZ")
+    with C.patched(sys, modules=dict(sys.modules, dnfile=NS(dnPE=PE))):
+        assert CAT.assemblies(work / "portable") == ["portable/Infrastructure.dll", "portable/Renode.dll"]
+        assert CAT.assemblies(work / "package") == ["package/bin/Infrastructure.dll", "package/bin/Renode.dll"]
+        for run in (lambda: CAT.assemblies(work / "none"), lambda: C.run_script("catalogue.py", work / "none")):
+            try:
+                run()
+                raise AssertionError("assemblies found in an empty folder")
+            except FileNotFoundError as e:
+                assert "Infrastructure.dll not in" in str(e), e
+
+
+LAUNCHER = '''
+import re, sys
+cmd = sys.argv[sys.argv.index("-e") + 1]
+repl = re.search(r"LoadPlatformDescription @(\\S+);", cmd).group(1)
+text = open(repl).read()
+if "uart3:" in text:
+    print("There was an error executing command 'machine LoadPlatformDescription'")
+    print("Error E39: Address overlap of uart3.")
+    print("At " + repl + ":" + str(text.splitlines().index(next(l for l in text.splitlines() if l.startswith("uart3:"))) + 1) + ":1")
+else:
+    print("Warning: a property is set twice")
+    print("At " + repl + ":1:1")
+    print(re.search(r'echo "(\\w+)"', cmd).group(1))
+'''
+
+
+def test_loadcheck_reports_verdict_and_everything_given_up(work):
+    """Each paired NVIC chip's hybrid is written and loaded (a stand-in launcher): demo_a loads; demo_b, whose
+    hybrid carries uart3, fails with E39, and the report gives that error and the hybrid's line it points to,
+    with the lists of blocks left out, references adjusted, shims covered, references pruned and blocks
+    yielded; demo_a's log points at a line for a warning only, and no line is reported for a chip that loads.
+    A chip not named is not run. Catches: an error read from the wrong line, a warning's line reported as
+    the failing line of a chip that loads, LOADS reported for a Renode that printed nothing, a chip's gave-up
+    lists missing from loadcheck.json."""
+    R, pairs, svds = C.demo_family(work)
+    (R / "platforms/cpus/demo_b.repl").write_text(C.chip_repl(timers=(2, 3), usarts=(1, 2, 3)).replace("usart3", "uart3"))
+    fake = work / "launcher.py"
+    fake.write_text(LAUNCHER)
+    out = work / "load"
+    with C.patched(L, renode_cmd=lambda root: [sys.executable, str(fake)]):
+        rep = L.main(R, pairs, out)
+        assert set(L.main(R, pairs, work / "one", "demo_a")) == {"demo_a"}
+    assert rep["demo_a"]["verdict"] == "LOADS" and rep["demo_a"]["at"] == "", rep["demo_a"]
+    b = rep["demo_b"]
+    assert b["verdict"] == "Error E39: Address overlap of uart3." and b["at"].startswith("uart3: UART.STM32F7_USART"), b
+    assert set(b) == {"verdict", "at", "left_out", "adjusted", "covered", "pruned", "yielded"}
+    assert json.loads((out / "loadcheck.json").read_text()) == rep
+    with C.patched(L, renode_cmd=lambda root: [sys.executable, "-c", "pass"]):
+        assert L.load(R, out / "demo_a.hybrid.repl", work / "x.log").startswith("NO RESULT")
+    with C.patched(CM, renode_cmd=lambda root: [sys.executable, str(fake)]):
+        C.run_script("loadcheck.py", R, pairs, work / "cli", "demo_a")
+    assert json.loads((work / "cli" / "loadcheck.json").read_text()) == {"demo_a": rep["demo_a"]}
+
+
+def test_evaluate_scores_a_leave_one_out_rebuild(work):
+    """demo_b rebuilt from demo_a alone, and demo_a from demo_b: every shipped peripheral at an SVD address is
+    found with its class and interrupt, and its name except PWR's, which the generator names after the SVD block
+    (pwr) where the shipped file names its shim after the register (pwrCr1); the PWR shim on CSR1 sits inside PWR, not at an SVD base, so it is
+    not judged; a chip whose file applies an SVD (ApplySVD) pairs with it before pairs.tsv's row, one applying an
+    SVD the folder lacks does not pair, and pairs.tsv's comment and blank lines are no pairs. Catches: the
+    chip's own blocks used as its examples (not leave-one-out), shims at no SVD base counted as missing,
+    pairs.tsv overriding the SVD Renode's own file applies."""
+    R, pairs, svds = C.demo_family(work)
+    svd_dir = work / "svd"
+    svd_dir.mkdir()
+    (svd_dir / "DEMOA_APPLIED.svd").write_text(svds["demo_a"].read_text())
+    a = R / "platforms/cpus/demo_a.repl"
+    a.write_text(a.read_text() + "\nsysbus:\n    init:\n        ApplySVD @https://example.com/svd/DEMOA_APPLIED.svd\n")
+    assert [s.name for _, s in EV.pairs(R, svd_dir, pairs)] == ["DEMOA_APPLIED.svd", "DEMOB.svd"]
+    out = work / "eval.json"
+    s = EV.main(R, svd_dir, pairs, out)
+    assert json.loads(out.read_text()) == json.loads(json.dumps(s, default=str))
+    C.run_script("evaluate.py", R, svd_dir, pairs, work / "cli.json")
+    assert json.loads((work / "cli.json").read_text()) == json.loads(out.read_text())
+    for chip, n in (("demo_a", 4), ("demo_b", 6)):
+        v = s[chip]
+        assert (v["shipped"], v["found"], v["type_ok"], v["name_ok"], v["irq_ok"], v["wrong"]) == (n, n, n, n - 1, n, []), (chip, v)
+    (R / "platforms/cpus/demo_c.repl").write_text("sysbus:\n    init:\n        ApplySVD @https://example.com/svd/GONE.svd\n")
+    assert [s.name for _, s in EV.pairs(R, svd_dir)] == ["DEMOA_APPLIED.svd"]
+    noted = work / "noted.tsv"
+    noted.write_text("# repl\tsvd\n\n" + pairs.read_text())
+    assert EV.pairs(R, svd_dir, noted) == EV.pairs(R, svd_dir, pairs)
+
+
+def test_a_generated_chip_loads_in_renode(work):
+    """Optional, when Renode is installed: demo_b's hybrid, generated from demo_a, loads in the real Renode.
+    Catches: a generated file that only the stand-ins accept (a property or class name Renode refuses)."""
+    try:
+        root = CM.renode_root()
+        CM.renode_cmd(root)
+    except FileNotFoundError:
+        raise unittest.SkipTest("Renode is not installed")      # a skip under pytest and run_tests.py alike
+    R, pairs, svds = C.demo_family(work)
+    known = G.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    import compare
+    text, _ = compare.hybrid(R / "platforms/cpus/demo_b.repl", svds["demo_b"], known,
+                             json.loads((C.GEN / "classes.json").read_text()), R)
+    f = work / "demo_b.hybrid.repl"
+    f.write_text(text.replace('filename: "scripts/pydev/flipflop.py"', f'filename: "{root.as_posix()}/scripts/pydev/flipflop.py"'))
+    verdict = L.load(root, f, work / "renode.log")
+    assert verdict == "LOADS", (verdict, (work / "renode.log").read_text()[-2000:])

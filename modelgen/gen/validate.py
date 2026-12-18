@@ -1,11 +1,13 @@
 """Grade every downloaded sample. A sample is a reference only if it is genuine, complete and usable.
 
-usage: python -I validate.py <dl dir>       -> writes gen/samples.json, prints counts
+usage: python -I validate.py <dl dir> [samples.json]   -> writes gen/samples.json (or the file named), prints counts
 
 ELF / firmware : size and sha1 equal the ones Antmicro put in the file name; ELF magic; known machine.
 SVD            : parses; has a cpu; enough peripherals with base addresses, registers and interrupts;
                  no two distinct blocks at one base; interrupt numbers in range.  Graded by completeness;
-                 the best file per device is kept, the rest are marked as superseded.
+                 the best file per device is kept (a stronger source first), the rest are marked as superseded.
+                 Each SVD records its SHA-256 and its source strength; which files are graded and how
+                 far each source is trusted is data (sources.json): a new source needs no code.
 """
 import hashlib, json, re, struct, sys
 from pathlib import Path
@@ -23,6 +25,40 @@ MAX_PLIC_IRQ = 1023
 MIN_PERIPHERALS = 3               # fewer than this is a stub, not a device description
 MIN_REG_SHARE = 0.8               # share of peripherals that must describe registers
 MIN_IRQ_SHARE = 0.2               # share of peripherals that must declare an interrupt (MCUs have many)
+
+SOURCES_FILE = Path(__file__).parent / "sources.json"     # where each SVD source sits under dl, and its strength
+_SRC = json.loads(SOURCES_FILE.read_text())
+STRENGTH = _SRC["strength"]
+SOURCES = [(s["path"], s["source"]) for s in _SRC["sources"]]
+
+
+def _pattern(path: str) -> re.Pattern:
+    """A source's path pattern as a regex over paths under dl: * is one name, ** any depth."""
+    out = re.escape(path).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*")
+    return re.compile(out + "$")
+
+
+def source_of(path: Path, sources=SOURCES) -> str:
+    """Source strength class of an SVD from where it sits under a dl folder (the first source whose pattern
+    matches); "unknown" elsewhere."""
+    m = re.match(r".*(?:^|/)dl/(.*)$", str(path).replace("\\", "/"))
+    rel = m.group(1) if m else ""
+    return next((src for pat, src in sources if _pattern(pat).match(rel)), "unknown")
+
+
+def svd_files(dl: Path, sources=SOURCES) -> list[Path]:
+    """Every SVD (.svd in the name) a source names under dl, source by source; a .gz beside its unpacked
+    copy is the same file."""
+    out, seen = [], set()
+    for pat, _ in sources:
+        head = dl / pat.split("*")[0].rpartition("/")[0]      # the folder the pattern starts in
+        for p in sorted(head.rglob("*")) if head.is_dir() else []:
+            rel = p.relative_to(dl).as_posix()
+            if (p.is_file() and ".svd" in p.name and p not in seen and _pattern(pat).match(rel)
+                    and not (p.suffix == ".gz" and p.with_suffix("").exists())):
+                seen.add(p)
+                out.append(p)
+    return out
 
 
 def grade_blob(path: Path) -> dict:
@@ -58,7 +94,8 @@ def grade_blob(path: Path) -> dict:
 
 
 def grade_svd(path: Path) -> dict:
-    out = {"file": str(path), "defects": [], "notes": []}
+    out = {"file": str(path), "defects": [], "notes": [], "source": source_of(path),
+           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     try:
         s = read_svd(path)
     except Exception as e:                            # noqa: BLE001 - any parse failure is a defect
@@ -96,23 +133,26 @@ def grade_svd(path: Path) -> dict:
     return out
 
 
-def main(dl: Path):
-    elfs = [grade_blob(p) for p in sorted((dl / "elf").iterdir()) if p.is_file()]
-    svds = [grade_svd(p) for p in sorted((dl / "svd").iterdir()) if p.is_file() and ".svd" in p.name
-            and not (p.suffix == ".gz" and p.with_suffix("").exists())]
-    svds += [grade_svd(p) for p in sorted((dl / "cmsis-svd-data" / "data").rglob("*.svd"))]
+def _files(d: Path):
+    """The files directly in d; none when d is absent (a dl folder may hold only some sources)."""
+    return sorted(p for p in d.iterdir() if p.is_file()) if d.is_dir() else []
+
+
+def main(dl: Path, out: Path = Path(__file__).parent / "samples.json"):
+    elfs = [grade_blob(p) for p in _files(dl / "elf")]
+    svds = [grade_svd(p) for p in svd_files(dl)]
     best = {}
     for s in svds:
         if s["defects"] or "device" not in s:
             continue
         cur = best.get(s["device"])
-        if cur is None or s["score"] > cur["score"]:
+        if cur is None or (STRENGTH[s["source"]], s["score"]) > (STRENGTH[cur["source"]], cur["score"]):
             best[s["device"]] = s
     for s in svds:
         if not s["defects"] and "device" in s and best[s["device"]] is not s:
             s["superseded_by"] = best[s["device"]]["file"]
     report = {"elf": elfs, "svd": svds}
-    (Path(__file__).parent / "samples.json").write_text(json.dumps(report, indent=1, default=str))
+    Path(out).write_text(json.dumps(report, indent=1, default=str))
     good_elf = [e for e in elfs if not e["defects"]]
     print(f"firmware: {len(elfs)} files, {len(good_elf)} good, {len(elfs) - len(good_elf)} defective, "
           f"{sum(1 for e in good_elf if e.get('unverified'))} without checksum")
@@ -136,4 +176,4 @@ def main(dl: Path):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), *map(Path, sys.argv[2:3]))
