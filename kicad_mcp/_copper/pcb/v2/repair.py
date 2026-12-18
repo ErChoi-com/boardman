@@ -63,6 +63,16 @@ HARD_RULES = frozenset(("clearance", "hole", "edge", "keepout", "mask", "short")
 RESCUE_FIRST = True        # ladder order: rescue (disturbs nobody) before min-cut rip and permutation
 LOG_MAX = 400
 LADDER = ("route", "probe", "mincut", "permute", "rescue", "feedback")
+CHAIN_VICTIMS = True       # a min-cut victim with no free way may move others in turn (COPPER_V2_REPAIR=CHAIN_VICTIMS=0)
+CHAIN_SHARE = 0.5          # ... with at most this share of what the cut has left (the rest stays for the next cut)
+NEGOTIATE = True           # chained rip-up after the per-connection rungs (COPPER_V2_REPAIR=NEGOTIATE=0: off)
+NEGOTIATE_SHARE = 0.0      # of the ladder budget kept back for it (0: it gets what the per-connection rungs leave)
+NEG_PASSES = 4             # passes over the stuck connections at most (each one only while the last repaired some)
+NEG_DEPTH = 3              # a chain of displacements at most this deep (the stuck connection is depth 0)
+NEG_DEPTH_PRICE = 0.5      # rip price x (1 + this x depth): the deeper a victim, the more it detours rather than rips
+NEG_MOVES = 8              # connections one chain may move at most (victims and what hung on them)
+NEG_RIP_LIMIT = 3          # a connection moved this often by kept chains (in one repair run) stays where it is
+NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
 DEPS: dict = {}            # {'detail'|'fanout'|'power'|'globalroute': module-like}: overrides the sibling module
 
@@ -71,7 +81,8 @@ def _env_switches() -> None:
     """COPPER_V2_REPAIR='NAME=0,NAME=1,...' sets this module's boolean switches (A/B measurements on the bench)."""
     for item in (os.environ.get("COPPER_V2_REPAIR") or "").split(","):
         k, _, v = item.strip().partition("=")
-        if k in ("VICTIM_FINE", "PERM_FINE", "BRIDGE_RUNG", "LAZY_CASCADE", "RESCUE_FIRST") and v in ("0", "1"):
+        if k in ("VICTIM_FINE", "PERM_FINE", "BRIDGE_RUNG", "LAZY_CASCADE", "RESCUE_FIRST",
+                 "NEGOTIATE", "CHAIN_VICTIMS") and v in ("0", "1"):
             globals()[k] = v == "1"
 
 
@@ -107,6 +118,7 @@ class Memory:
         self.static_cut: set = set()      # conns with no path even through every rippable piece
         self.starved: set = set()         # conns whose ladder was cut short by the budget
         self.fails: dict = {}             # conn -> last hard-search fail record (when the state keeps none)
+        self.chain = {"rips": set(), "ripped": {}}   # kept chains this run: (ripper, ripped) pairs, conn -> moves
         self.feedback_loops = 0
         self.piece_info = None            # does detail report crossed piece ids? None = not known yet
         self.stats = {"route_calls": 0, "soft_searches": 0, "rips": 0, "accepted": 0, "rollbacks": 0,
@@ -266,6 +278,15 @@ def _reroute(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
     if r2["ok"]:
         return r2
     ctx.corridors[conn.idx] = cor
+    return r
+
+
+def _replace(ctx: Ctx, conn: ConnV2, budget: Budget) -> dict:
+    """Put a ripped connection back without ripping anything: ``_reroute``, then the last resort (bridge, fine
+    lattice). Every rip-up rung uses this for its victims."""
+    r = _reroute(ctx, conn, budget)
+    if not r["ok"] and not budget.spent_out():
+        r = _last_resort(ctx, conn, budget, VICTIM_FINE) or r
     return r
 
 
@@ -671,10 +692,11 @@ def _end_of_piece(conn: ConnV2, p: Piece) -> str:
     return "a" if da <= db else "b"
 
 
-def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Budget) -> tuple[bool, list]:
+def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Budget,
+                   chain: bool = False) -> tuple[bool, list]:
     """One transaction: rip the victims, move crossed escapes, route ``conn``, re-place crossed dog-bones, re-route
-    the victims. -> (accepted, blamed victims). Anything short of "score improved and every victim routed again"
-    is rolled back."""
+    the victims (with ``chain``, a victim that finds no free way may move others in turn). -> (accepted, blamed
+    victims). Anything short of "score improved and every victim routed again" is rolled back."""
     mem = memory(ctx)
     state = ctx.state
     before = state.score()
@@ -751,28 +773,61 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
     for pad, sites, _group in bones:
         if not power.place_dogbone(ctx, pad, exclude=sites):
             return fail([-1], "no other dog-bone site")
+    chained: set = set()          # connections a victim moved in turn (CHAIN_VICTIMS)
+    pairs: list = []
+    base = set(victims) | set(extra)
+    seen: dict = {}               # victim -> what its soft search crossed (the channel it fights)
+    stuck: list = []              # victims that found no free way, in order (a chain may have moved them)
+
+    def give_up(v, rv):
+        # the cut is given up. The wall for the next cut is the first victim that found no free way, chained or
+        # not: it could not move on its own, and the next cut must not need it to (as when victims never chained)
+        w = stuck[0] if stuck else v
+        # what does it fight? those connections share the channel (permutation candidates). Its chain's first
+        # soft search, when one ran, answered that already
+        if w in seen:
+            mem.push(mem.contested, conn.idx, [w] + [k for k in seen[w] if k != conn.idx])
+        elif not budget.spent_out():
+            soft = _soft_table(ctx, mem.conn(ctx, w), False, frozenset((conn.idx,)))
+            if soft:
+                t2 = state.begin()
+                r2 = _route(ctx, mem.conn(ctx, w), budget, record=False, widen=2, soft_cost=_pricer(soft))
+                state.rollback(t2)
+                mem.stats["soft_searches"] += 1
+                mem.push(mem.contested, conn.idx, [w] + sorted(k for k in r2["crossed"] if k >= 0 and k != conn.idx))
+        return fail([w], f"victim {v} cannot be re-routed: " + _why(rv))
+
     for v in sorted(victims + extra, key=lambda i: _rank(mem.conn(ctx, i))):
         if budget.spent_out():
             return fail([], "budget")
-        vc = mem.conn(ctx, v)
-        rv = _reroute(ctx, vc, budget)
-        if not rv["ok"] and not budget.spent_out():
-            rv = _last_resort(ctx, vc, budget, VICTIM_FINE) or rv
-        if not rv["ok"]:
-            # what does the victim fight now? those connections share the channel (permutation candidates)
-            if not budget.spent_out():
-                soft = _soft_table(ctx, vc, False, frozenset((conn.idx,)))
-                if soft:
-                    t2 = state.begin()
-                    r2 = _route(ctx, vc, budget, record=False, widen=2, soft_cost=_pricer(soft))
-                    state.rollback(t2)
-                    mem.stats["soft_searches"] += 1
-                    mem.push(mem.contested, conn.idx, [v] + sorted(k for k in r2["crossed"] if k >= 0 and k != conn.idx))
-            return fail([v], f"victim {v} cannot be re-routed: " + _why(rv))
+        rv = _replace(ctx, mem.conn(ctx, v), budget)
+        if rv["ok"]:
+            continue
+        stuck.append(v)
+        if chain and not budget.spent_out():
+            # the victim finds no free way: it may move others in turn (never conn or a victim of this cut), in a
+            # transaction of its own and with at most CHAIN_SHARE of what the cut has left (the rest stays for the
+            # next cut), so a chain that fails leaves the board as the cut left it
+            held, known, npairs = base | chained, set(saved), len(pairs)
+            t3 = state.begin()
+            cb = Budget(int(budget.left() * CHAIN_SHARE), parent=budget)
+            ok, why, at = _displace(ctx, conn, [(v, 1)], held, saved, pairs, cb, mem.chain, 1,
+                                    placed=frozenset((v,)), seen=seen)
+            if ok:
+                state.commit(t3)
+                chained = held - base
+                continue
+            state.rollback(t3)
+            _restore(ctx, {k: saved.pop(k) for k in sorted(set(saved) - known)})
+            del pairs[npairs:]
+            if budget.spent_out():
+                return fail([], "budget")
+            rv = dict(rv, fail={"reason": f"{_why(rv)}; moving others: {why} (at {at})"})
+        return give_up(v, rv)
     if _lazy(ctx):
         # connections of a victim's net that are apart now that the victim runs elsewhere (they teed onto its old
         # copper, or their terminals were joined through it): those are routed again, and only those
-        extra = _cascade(ctx, victims, saved)
+        extra = _cascade(ctx, victims + sorted(chained), saved)
         for v in sorted(extra, key=lambda i: _rank(mem.conn(ctx, i))):
             if budget.spent_out():
                 return fail([], "budget")
@@ -780,11 +835,14 @@ def _rip_and_route(ctx: Ctx, conn: ConnV2, victims: list[int], pids, budget: Bud
             if not rv["ok"]:
                 return fail([v], f"connection {v} that hung on a victim cannot be re-routed: " + _why(rv))
     after = state.score()
-    if not (after < before) or _unrouted(ctx, victims + extra):
+    if not (after < before) or _unrouted(ctx, victims + extra + sorted(chained)):
         return fail(None, "score not improved")
     state.commit(tok)
+    _book_chain(ctx, mem.chain, pairs)
     mem.stats["accepted"] += 1
-    mem.event("mincut", conn.idx, victims=victims + extra, ok=True)
+    if chained:
+        mem.stats["chained"] = mem.stats.get("chained", 0) + 1
+    mem.event("mincut", conn.idx, victims=victims + extra, ok=True, chained=sorted(chained))
     return True, []
 
 
@@ -855,7 +913,7 @@ def mincut_rip(ctx: Ctx, conn: ConnV2, budget: Budget, tabu: set) -> bool:
             blamed = mem.blame.get(key) or victims
         else:
             tabu.add(key)
-            ok, blamed = _rip_and_route(ctx, conn, victims, pids, budget)
+            ok, blamed = _rip_and_route(ctx, conn, victims, pids, budget, chain=CHAIN_VICTIMS)
             if ok:
                 return True
             mem.blame[key] = list(blamed)
@@ -870,7 +928,6 @@ def mincut_rip(ctx: Ctx, conn: ConnV2, budget: Budget, tabu: set) -> bool:
     return False
 
 
-# ── step 2: cluster permutation ─────────────────────────────────────────────────────────────────────
 def _where(ctx: Ctx, conn: ConnV2) -> tuple[float, float]:
     f = _fail_of(ctx, conn.idx) or {}
     w = f.get("where")
@@ -1615,6 +1672,185 @@ def _rung_permute(ctx: Ctx, conn: ConnV2, budget: Budget) -> bool:
     return ctx.state.status(conn.idx) == "routed"
 
 
+def _spots(ctx: Ctx, conn: ConnV2, r: dict) -> None:
+    """Where ``conn``'s soft search crossed routed copper (``_bump`` books history there when the rip does not pay)."""
+    cp = r.get("crossed_pieces")
+    if cp:
+        pmap = _piece_map(ctx)
+        memory(ctx).spots[conn.idx] = [((pmap[i].x1 + pmap[i].x2) / 2, (pmap[i].y1 + pmap[i].y2) / 2, pmap[i].layer)
+                                       for i in sorted(int(k) for k in cp) if i in pmap]
+
+
+# ── step 2b: negotiated rip-up (the idea of Freerouting's batch autorouter, written for this state) ──────────
+def _displace(ctx: Ctx, root: ConnV2, queue: list, moved: set, saved: dict, pairs: list, budget: Budget,
+              memo: dict, npass: int, placed=frozenset(), seen: dict | None = None) -> tuple[bool, str, int | None]:
+    """Route every (connection, depth) in ``queue``, inside the caller's transaction. A connection other than
+    ``root`` is first put back without ripping (``_replace``; skipped for those in ``placed``, which already
+    tried); one that finds no free way routes through the cheapest routed copper, rips what it crossed, and the
+    ripped connections join the queue one level deeper. Rip prices x ``npass`` x (1 + NEG_DEPTH_PRICE x depth).
+    Never ripped: ``root``, what was moved already (``moved``), connections that moved this one before (no
+    ping-pong) and connections moved NEG_RIP_LIMIT times. ``moved``, ``saved`` and ``pairs`` (ripper, ripped)
+    grow as it goes; ``seen`` (when given) gets, for each connection that ran a soft search, what it crossed.
+    The caller rolls back on failure. -> (ok, why it failed, the connection it failed at)"""
+    mem = memory(ctx)
+    state = ctx.state
+    while queue:
+        idx, depth = queue.pop(0)
+        if state.status(idx) == "routed":
+            continue
+        if budget.spent_out():
+            return False, "budget", idx
+        c = mem.conn(ctx, idx)
+        if idx != root.idx and idx not in placed and _replace(ctx, c, budget)["ok"]:
+            continue
+        if budget.spent_out():
+            return False, "budget", idx
+        if depth >= NEG_DEPTH:
+            return False, "depth", idx
+        hard = {root.idx} | moved | {a for (a, v) in memo["rips"] if v == idx}
+        hard |= {v for v, n in memo["ripped"].items() if n >= NEG_RIP_LIMIT}
+        hard.discard(idx)
+        soft = _soft_table(ctx, c, False, frozenset(hard))
+        if not soft:
+            return False, "nothing to rip", idx
+        k = npass * (1.0 + NEG_DEPTH_PRICE * depth)
+        t1 = state.begin()
+        rs = _route(ctx, c, budget, record=False, widen=2, soft_cost=_pricer({i: v * k for i, v in soft.items()}))
+        mem.stats["soft_searches"] += 1
+        if rs["ok"] and not rs["crossed"]:
+            state.commit(t1)
+            continue
+        state.rollback(t1)
+        crossed = sorted(i for i in rs["crossed"] if i >= 0 and mem.conn(ctx, i) is not None)
+        if seen is not None and rs["crossed"]:
+            seen.setdefault(idx, crossed)
+        if not crossed or any(i < 0 for i in rs["crossed"]):
+            return False, "no way through rippable copper: " + _why(rs), idx
+        if len(moved) + len(crossed) > NEG_MOVES:
+            return False, "too many moves", idx
+        if idx == root.idx:
+            _spots(ctx, root, rs)
+        _save(ctx, crossed, saved)
+        for v in crossed:
+            _rip(ctx, v)
+        pairs += [(idx, v) for v in crossed]
+        extra = [] if _lazy(ctx) else _cascade(ctx, crossed, saved)
+        if len(moved | set(crossed) | set(extra)) > NEG_MOVES:
+            return False, "too many moves", idx
+        if budget.spent_out():
+            return False, "budget", idx
+        r = _route(ctx, c, budget, record=False, widen=2)
+        if not r["ok"]:
+            return False, "no way after the rip: " + _why(r), idx
+        moved.update(crossed)
+        moved.update(extra)
+        queue += [(v, depth + 1) for v in sorted(crossed + extra, key=lambda i: _rank(mem.conn(ctx, i)))]
+    return True, "", None
+
+
+def _book_chain(ctx: Ctx, memo: dict, pairs: list) -> None:
+    """After a kept chain: who moved whom (no ping-pong later) and how often each connection was moved."""
+    mem = memory(ctx)
+    for a, v in pairs:
+        memo["rips"].add((a, v))
+        memo["ripped"][v] = memo["ripped"].get(v, 0) + 1
+        mem.ripped[v] = mem.ripped.get(v, 0) + 1
+
+
+def _chain(ctx: Ctx, conn: ConnV2, npass: int, budget: Budget, memo: dict) -> tuple[bool, list]:
+    """One stuck connection, one transaction: route it through the cheapest routed copper, rip what it crossed,
+    and let every ripped connection do the same in turn (``_displace``), until every moved connection is routed
+    again. Kept only when the score improved (``conn`` routed, nothing left open); else rolled back.
+    -> (accepted, the connections ``conn`` itself had to move)"""
+    mem = memory(ctx)
+    state = ctx.state
+    before = state.score()
+    saved = _save(ctx, [conn.idx])
+    tok = state.begin()
+    moved: set = set()
+    pairs: list = []
+
+    def fail(why: str, who=None):
+        state.rollback(tok)
+        _restore(ctx, saved)
+        if why == "budget":
+            mem.starved.add(conn.idx)
+        mem.event("negotiate", conn.idx, ok=False, why=why, moved=sorted(moved), at=who)
+        return False, [v for (a, v) in pairs if a == conn.idx]
+
+    ok, why, at = _displace(ctx, conn, [(conn.idx, 0)], moved, saved, pairs, budget, memo, npass)
+    if not ok:
+        return fail(why, at)
+    if _lazy(ctx):
+        # as in the min-cut rung: connections of a moved net that came apart are routed again, and only those
+        for v in sorted(_cascade(ctx, sorted(moved), saved), key=lambda i: _rank(mem.conn(ctx, i))):
+            moved.add(v)
+            if budget.spent_out():
+                return fail("budget", v)
+            if not _replace(ctx, mem.conn(ctx, v), budget)["ok"]:
+                return fail("a connection that hung on a moved one cannot be re-routed", v)
+    after = state.score()
+    if not (after < before) or _unrouted(ctx, [conn.idx] + sorted(moved)):
+        return fail("score not improved")
+    state.commit(tok)
+    _book_chain(ctx, memo, pairs)
+    mem.event("negotiate", conn.idx, ok=True, moved=sorted(moved))
+    return True, [v for (a, v) in pairs if a == conn.idx]
+
+
+def negotiate(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> dict:
+    """Rip-up and re-route in which a ripped connection may rip others in turn (Freerouting's batch autorouter
+    does this across whole passes; here each stuck connection gets one transaction, ``_chain``, so a time budget
+    that runs out half way never leaves the board worse).
+
+    The min-cut rung is one level deep: its victims must find a free way at once, and on dense boards they mostly
+    do not (NodeX-F407: most rips rolled back with "victim cannot be re-routed: exhausted"). A conflict that
+    needs a chain of moves (A displaces B, B displaces C) is only found when B may rip as well. As in Freerouting:
+
+    * rip prices rise with the pass number (early passes move things freely, later ones prefer detours) and with
+      the depth in the chain (a deep victim detours sooner than it rips);
+    * victims are put back as the min-cut rung puts its victims back (``_replace``) and only rip when that fails;
+      protected copper (escape stubs, dog-bones) is never ripped here;
+    * a connection may not move back the one that moved it (no ping-pong), a connection moved
+      ``NEG_RIP_LIMIT`` times stays where it is, and the first victims of a chain that did not pay get the
+      min-cut rung's history, so the next search avoids them;
+    * passes go on while the last one repaired something, at most ``NEG_PASSES``.
+
+    -> {'passes', 'routed': [conn ids repaired], 'tried', 'accepted', 'tried_ids'}"""
+    mem = memory(ctx)
+    state = ctx.state
+    out = {"passes": 0, "routed": [], "tried": 0, "accepted": 0, "tried_ids": []}
+    if _dep("detail") is None or not conns:
+        return out
+    memo = mem.chain
+    open0 = sorted({c.idx for c in conns})
+    for npass in range(1, NEG_PASSES + 1):
+        todo = [c for c in sorted(conns, key=_rank) if state.status(c.idx) != "routed"]
+        if not todo or budget.left() < NEG_TRY_MIN:
+            break
+        out["passes"] = npass
+        gained = 0
+        for i, c in enumerate(todo):
+            if state.status(c.idx) == "routed":
+                continue
+            if budget.left() < NEG_TRY_MIN:
+                break
+            share = Budget(min(budget.left(), max(NEG_TRY_MIN, budget.left() // (len(todo) - i))), parent=budget)
+            out["tried"] += 1
+            mem.note(c.idx, "negotiate")
+            out["tried_ids"].append(c.idx)
+            ok, first = _chain(ctx, c, npass, share, memo)
+            if ok:
+                gained += 1
+                out["accepted"] += 1
+            elif first:
+                _bump(ctx, c, first)
+        if not gained:
+            break
+    out["routed"] = [i for i in open0 if state.status(i) == "routed"]
+    return out
+
+
 def _passes() -> list:
     """(rung, share of the ladder budget). One rung is tried on every failed connection, in rank order, before the
     next rung starts: a connection that needs the expensive rungs cannot starve one a cheap rung would repair."""
@@ -1645,17 +1881,20 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
     fb = (ctx.tiles is not None and bool(ctx.corridors) and _dep("globalroute") is not None
           and have_detail and mem.feedback_loops < FEEDBACK_LOOPS)
     ladder = budget.sub(1.0 - FEEDBACK_SHARE) if fb else budget
+    neg_on = NEGOTIATE and have_detail
+    rungs = ladder.sub(1.0 - NEGOTIATE_SHARE) if neg_on and NEGOTIATE_SHARE > 0 else ladder
     for c in todo:
         mem.starved.discard(c.idx)
+    mem.chain = {"rips": set(), "ripped": {}}      # no-ping-pong pairs and move counts hold for one run
     reached: set = set()
     passes = _passes() if have_detail else []
     for n, (rung, frac) in enumerate(passes):
         # a pass may use its own share plus what the passes before it left over; the last one everything
         if n == len(passes) - 1:
-            pool = ladder
+            pool = rungs
         else:
             due = frac + sum(f for _r, f in passes[:n])
-            pool = ladder.sub(due - ladder.used / max(1, ladder.total))
+            pool = rungs.sub(due - rungs.used / max(1, rungs.total))
         open_ = [c for c in todo if state.status(c.idx) != "routed"]
         for i, c in enumerate(open_):
             if state.status(c.idx) == "routed":          # repaired as part of a rip or a cluster
@@ -1670,6 +1909,16 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
             reached.add(c.idx)
             if not rung(ctx, c, share) and share.spent_out() and state.status(c.idx) != "routed":
                 mem.starved.add(c.idx)
+    neg = None
+    if neg_on and not ladder.spent_out():
+        stuck = [c for c in todo if state.status(c.idx) != "routed" and not _hopeless(ctx, c)
+                 and not _static_only(ctx, c) and c.idx not in mem.static_cut]
+        if stuck:
+            neg = negotiate(ctx, stuck, ladder)
+            reached.update(i for i in neg["tried_ids"])
+            for c in stuck:
+                if state.status(c.idx) == "routed":
+                    mem.starved.discard(c.idx)
     skipped = sum(1 for c in todo if c.idx not in reached and state.status(c.idx) != "routed") if have_detail else 0
     while fb and mem.feedback_loops < FEEDBACK_LOOPS and not budget.spent_out():
         failed = [c for c in todo if state.status(c.idx) != "routed" and not _hopeless(ctx, c)]
@@ -1699,11 +1948,17 @@ def run(ctx: Ctx, budget: Budget, only: list[int] | None = None) -> StageReport:
         rep.notes.append(f"{skipped} connection(s) not attempted: repair budget used up")
     if delta["accepted"] or delta["rips"]:
         rep.notes.append(f"min-cut rip: {delta['accepted']} of {delta['rips']} accepted, {delta['tabu_hits']} tabu hit(s)")
+    if delta.get("chained"):
+        rep.notes.append(f"min-cut rip: {delta['chained']} kept only because a victim moved others in turn")
     if delta["perm_orders"]:
         rep.notes.append(f"cluster permutation: {delta['perm_orders']} order(s) tried, {delta['perm_solved']} cluster(s) "
                          f"improved")
     if delta["rescued"]:
         rep.notes.append(f"rescue: {delta['rescued']} connection(s)")
+    if neg is not None and neg["passes"]:
+        rep.notes.append(f"chained rip-up: {len(neg['routed'])} connection(s) repaired in {neg['passes']} pass(es) "
+                         f"({neg['accepted']} of {neg['tried']} chains kept)")
+        rep.data["negotiate"] = dict(neg)
     if delta["feedback_gain"]:
         rep.notes.append(f"global feedback: {delta['feedback_gain']} connection(s) gained")
     for i in sorted(certs):
