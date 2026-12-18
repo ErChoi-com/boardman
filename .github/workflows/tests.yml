@@ -1,0 +1,101 @@
+# Full test suite on Linux and Windows, each with KiCad 10, its ngspice and Renode installed.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install KiCad 10 and ngspice (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates ngspice libngspice0
+          # pcbnew is built for the system Python, so the venv sees system site-packages
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          echo "PY=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
+          # main's defaults are Windows paths; APPDATA makes app.py land on KiCad's own config folder
+          echo "KICAD_BIN=/usr/bin" >> "$GITHUB_ENV"
+          echo "APPDATA=$HOME/.config" >> "$GITHUB_ENV"
+
+      - name: Install KiCad 10 (Windows; ngspice comes with it)
+        if: runner.os == 'Windows'
+        run: |
+          choco install kicad -y --no-progress
+          bin="/c/Program Files/KiCad/10.0/bin"
+          echo "PY=$bin/python.exe" >> "$GITHUB_ENV"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Check KiCad is version 10
+        run: |
+          kicad-cli version
+          "$PY" -c "import pcbnew; v = pcbnew.Version(); print(v); assert v.startswith('10.')"
+
+      - name: Library tables (what KiCad copies on first start)
+        run: |
+          tpl=$( [ "$RUNNER_OS" = Windows ] && echo "/c/Program Files/KiCad/10.0/share/kicad/template" || echo /usr/share/kicad/template )
+          cfg=$("$PY" -c "import pcbnew; print(pcbnew.SETTINGS_MANAGER.GetUserSettingsPath())")
+          [ "$RUNNER_OS" = Windows ] && cfg=$(cygpath -u "$cfg")
+          mkdir -p "$cfg"
+          for t in fp-lib-table sym-lib-table; do cp "$tpl/$t" "$cfg/"; done
+
+      - name: Install Renode ${{ env.RENODE_VERSION }}
+        run: |
+          base=https://github.com/renode/renode/releases/download/v$RENODE_VERSION
+          mkdir -p "$RUNNER_TEMP/renode" && cd "$RUNNER_TEMP/renode"
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fsSL -o r.zip "$base/renode-$RENODE_VERSION.windows-portable.zip" && 7z x -y r.zip > /dev/null
+            exe=$(find "$PWD" -name renode.exe | head -1)
+          else
+            curl -fsSL "$base/renode-$RENODE_VERSION.linux-portable.tar.gz" | tar xz
+            exe=$(find "$PWD" -maxdepth 2 -type f -name renode | head -1)
+          fi
+          test -n "$exe"
+          [ "$RUNNER_OS" = Windows ] && exe=$(cygpath -w "$exe")
+          echo "RENODE=$exe" >> "$GITHUB_ENV"
+
+      - name: Python packages
+        run: |
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install -r requirements-test.txt pytest-timeout
+
+      - name: Tests (tests/test_*.py)
+        run: |
+          "$PY" -m pytest tests/test_*.py -p no:cacheprovider -q -rfE --timeout=900 \
+            -W error::ResourceWarning --continue-on-collection-errors
+
+      - name: Whole-flow scripts (tests/*_test.py)
+        if: success() || failure()
+        env:
+          PYTHONHASHSEED: "0"   # as tests/run_tests.py runs them
+        run: |
+          fails=0
+          for s in tests/*_test.py; do
+            [ "$s" = tests/TEMPLATE_test.py ] && continue
+            echo "::group::$s"
+            if "$PY" "$s"; then echo "PASS $s"; else echo "FAIL $s"; fails=$((fails + 1)); fi
+            echo "::endgroup::"
+          done
+          [ "$fails" -eq 0 ]
