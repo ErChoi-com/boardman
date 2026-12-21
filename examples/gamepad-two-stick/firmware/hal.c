@@ -1,5 +1,5 @@
 /* Hardware layer: everything that touches a register. main.c runs it on the chip; built with
-   -DTW_HOST (regs.h then routes every register through tw_reg) it runs on a PC against mocked
+   -DBM_HOST (regs.h then routes every register through bm_reg) it runs on a PC against mocked
    registers, so the property tests can check setup and pin configuration without a board. */
 #include "regs.h"
 #include "board.h"

@@ -1,7 +1,7 @@
 """Specctra exchange with an external autorouter: export_dsn writes the board as DSN, import_ses reads a
 routed session (.ses) back in, keeping the tracks already drawn and never moving a part.
 
-tracewright routes with its built-in router (route_board). These tools are for a user who routes in
+boardman routes with its built-in router (route_board). These tools are for a user who routes in
 another program. The SES locking and placement stripping are adapted from mixelpixx/KiCAD-MCP-Server
 (python/commands/freerouting.py, MIT, Copyright (c) 2024 mixelpixx).
 """

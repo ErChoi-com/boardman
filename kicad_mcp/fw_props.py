@@ -1,8 +1,8 @@
 """Property tests of a board's firmware, generated from the design, at two layers.
 
 logic     the firmware's own C, built for this PC against mocked registers (regs.h routes every
-          register through tw_reg when TW_HOST is defined) and called through two hooks the firmware
-          provides: tw_setup() (its hardware setup) and tw_tick(adc[32], report[64]) (one 1 ms step;
+          register through bm_reg when BM_HOST is defined) and called through two hooks the firmware
+          provides: bm_setup() (its hardware setup) and bm_tick(adc[32], report[64]) (one 1 ms step;
           the button pins are read from the mocked GPIO input registers). Fast: many cases.
 embedded  the real ELF in Renode (firmware.run_firmware): pins driven, the report read from the
           debug UART, registers read off the bus. Slow: a few long cases.
@@ -20,7 +20,7 @@ Every property names the template it fills (kicad_mcp/properties.py) and the mis
 
 intent["firmware"]: {"dir": "../firmware", "elf": "out/gamepad.elf", "pins": "pins.json",
   "hid": {"source": "usb.c", "array": "hid_report_desc"}, "report": {"uart": "usart1", "prefix": "HID "},
-  "host_sources": ["hal.c", "logic.c", "tw_host.c"], "rule_sources": ["logic.h"],
+  "host_sources": ["hal.c", "logic.c", "bm_host.c"], "rule_sources": ["logic.h"],
   "pin_helpers": {"mode": "pin_mode", "pull": "pin_pull", "af": "pin_af"},
   "debounce_ms": 5, "pwm_max": {"PA6": 0.6}}
 Register layout: STM32 (not F1) GPIO and general-purpose timers; other chips get the pin checks
@@ -210,23 +210,23 @@ _MOCK = r"""
 #define N 8192
 static uint32_t keys[N], vals[N];
 static uint8_t used[N];
-volatile uint32_t *tw_reg(uint32_t a)
+volatile uint32_t *bm_reg(uint32_t a)
 {
     uint32_t h = (a >> 2) * 2654435761u % N;
     while (used[h] && keys[h] != a) h = (h + 1) % N;
     if (!used[h]) { used[h] = 1; keys[h] = a; vals[h] = 0; }
     return &vals[h];
 }
-void tw_mock_clear(void) { for (int i = 0; i < N; i++) used[i] = 0; }
-uint32_t tw_mock_get(uint32_t a) { return *tw_reg(a); }
-void tw_mock_set(uint32_t a, uint32_t v) { *tw_reg(a) = v; }
+void bm_mock_clear(void) { for (int i = 0; i < N; i++) used[i] = 0; }
+uint32_t bm_mock_get(uint32_t a) { return *bm_reg(a); }
+void bm_mock_set(uint32_t a, uint32_t v) { *bm_reg(a) = v; }
 """
 
 
 def host_build(sp: dict) -> ctypes.CDLL:
     srcs = sp["fw"].get("host_sources")
     if not srcs:
-        raise Missing("intent firmware.host_sources: no sources to build for the PC (with tw_setup and tw_tick)")
+        raise Missing("intent firmware.host_sources: no sources to build for the PC (with bm_setup and bm_tick)")
     cc = next((c for c in ("cc", "gcc", "clang") if shutil.which(c)), None)
     if cc is None:
         raise Missing("no C compiler (cc, gcc or clang) on PATH to build the firmware's logic for this PC")
@@ -235,14 +235,14 @@ def host_build(sp: dict) -> ctypes.CDLL:
     h = hashlib.sha1((cc + _MOCK).encode())
     for f in sorted(Path(sp["dir"]).glob("*.[ch]")):
         h.update(f.name.encode() + f.read_bytes())
-    work = Path(tempfile.gettempdir()) / "tw_host" / h.hexdigest()[:16]
+    work = Path(tempfile.gettempdir()) / "bm_host" / h.hexdigest()[:16]
     lib = work / ("fw.dll" if sys.platform == "win32" else "fw.so")
     if not lib.is_file():
         work.mkdir(parents=True, exist_ok=True)
-        (work / "tw_mock.c").write_text(_MOCK, encoding="utf-8")
+        (work / "bm_mock.c").write_text(_MOCK, encoding="utf-8")
         tmp = work / f"build{os.getpid()}{lib.suffix}"
-        r = subprocess.run([cc, "-DTW_HOST", "-shared", "-fPIC", "-O1", "-w", "-I", str(sp["dir"]), "-o", str(tmp),
-                            str(work / "tw_mock.c"), *[str(sp["dir"] / s) for s in srcs]],
+        r = subprocess.run([cc, "-DBM_HOST", "-shared", "-fPIC", "-O1", "-w", "-I", str(sp["dir"]), "-o", str(tmp),
+                            str(work / "bm_mock.c"), *[str(sp["dir"] / s) for s in srcs]],
                            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         if r.returncode:
             raise RuntimeError(f"building the firmware for this PC failed: {r.stderr[-1500:]}")
@@ -251,13 +251,13 @@ def host_build(sp: dict) -> ctypes.CDLL:
         L = ctypes.CDLL(str(lib))
     except OSError as e:    # e.g. a 32-bit compiler's DLL in a 64-bit Python
         raise RuntimeError(f"the firmware built for this PC won't load into this Python: {e}") from None
-    L.tw_mock_get.restype = ctypes.c_uint32
-    L.tw_mock_get.argtypes = [ctypes.c_uint32]
-    L.tw_mock_set.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
-    L.tw_tick.restype = ctypes.c_int
-    for need in ("tw_setup", "tw_tick", "tw_reset", "tw_output"):
+    L.bm_mock_get.restype = ctypes.c_uint32
+    L.bm_mock_get.argtypes = [ctypes.c_uint32]
+    L.bm_mock_set.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    L.bm_tick.restype = ctypes.c_int
+    for need in ("bm_setup", "bm_tick", "bm_reset", "bm_output"):
         if not hasattr(L, need):
-            raise Missing(f"the host build has no {need}(): add the tw_host.c hook")
+            raise Missing(f"the host build has no {need}(): add the bm_host.c hook")
     return L
 
 
@@ -266,14 +266,14 @@ class Host:
 
     def __init__(self, sp: dict, lib: ctypes.CDLL, reset: dict | None = None):
         self.sp, self.L, self.ms = sp, lib, 0
-        lib.tw_mock_clear()
+        lib.bm_mock_clear()
         for a, v in (reset or {}).items():
-            lib.tw_mock_set(a, v)
+            lib.bm_mock_set(a, v)
         self.pressed, self.adc = set(), (ctypes.c_uint16 * 32)()
         for a in sp["axes"]:
             self.adc[a["channel"]] = 2048
-        lib.tw_reset()
-        lib.tw_setup()
+        lib.bm_reset()
+        lib.bm_setup()
         self.rep, self.seen = (ctypes.c_uint8 * 64)(), []
         self._pins()
 
@@ -284,11 +284,11 @@ class Host:
             high = (b["pressed"] == "high") == (b["ref"] in self.pressed)
             idr[port] = idr.get(port, 0) | (high << n)
         for port, base in self.sp["ports"].items():
-            self.L.tw_mock_set(base + GPIO["IDR"], idr.get(port, 0))
+            self.L.bm_mock_set(base + GPIO["IDR"], idr.get(port, 0))
 
     def tick(self, ms=1):
         for _ in range(int(ms)):
-            n = self.L.tw_tick(self.adc, self.rep)
+            n = self.L.bm_tick(self.adc, self.rep)
             self.ms += 1
             r = bytes(self.rep[:n])
             if not self.seen or self.seen[-1] != r:        # every report the host would get, as the UART prints them
@@ -320,7 +320,7 @@ class Host:
             ch = next(a["channel"] for a in self.sp["axes"] if a["pin"] == what)
             self.adc[ch] = min(4095, round(arg / self.sp["vref"] * 4095))
         elif kind == "out":
-            self.L.tw_output(bytes([what]), 1)
+            self.L.bm_output(bytes([what]), 1)
         rep = self.tick(SETTLE_MS)
         return {"report": rep, "pwm": self.pwm(), "seen": self.seen}
 
@@ -331,12 +331,12 @@ class Host:
     def pwm(self) -> dict:
         out = {}
         for pin, d in self.sp["pwm"].items():
-            arr = self.L.tw_mock_get(d["arr"]) & 0xFFFF
-            out[pin] = (self.L.tw_mock_get(d["ccr"]) & 0xFFFF) / (arr + 1) if arr else 0.0
+            arr = self.L.bm_mock_get(d["arr"]) & 0xFFFF
+            out[pin] = (self.L.bm_mock_get(d["ccr"]) & 0xFFFF) / (arr + 1) if arr else 0.0
         return out
 
     def regs(self) -> dict:
-        return {a: self.L.tw_mock_get(a) for a in config_addrs(self.sp)}
+        return {a: self.L.bm_mock_get(a) for a in config_addrs(self.sp)}
 
     def run(self, hist) -> list[dict]:
         return [self.apply(s) for s in hist]
@@ -388,7 +388,7 @@ def renode_run(sp: dict, hist: list[tuple], snap: list[int] = ()) -> dict:
     ev += [{"at": t, "read": a} for a in snap]
     fwi = sp["fw"]
     elf = sp["dir"] / fwi["elf"]
-    with tempfile.TemporaryDirectory(prefix="tw_renode_") as out:
+    with tempfile.TemporaryDirectory(prefix="bm_renode_") as out:
         r = FW.run_firmware(sp["schematic"], str(elf), firmware=str(sp["dir"] / fwi.get("pins", "pins.json")),
                             seconds=round(t + 0.01, 4), out_dir=out, inputs=ev)
     if r["errors"]:
@@ -703,7 +703,7 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
                                                seeds=range(24)))
 
     cfg = config_addrs(sp)
-    regs = lambda h: {a: L.tw_mock_get(a) for a in cfg}                 # noqa: E731
+    regs = lambda h: {a: L.bm_mock_get(a) for a in cfg}                 # noqa: E731
 
     def setup_after(hist):
         x = new()
@@ -711,7 +711,7 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
         return x
     _run(res, "running setup again changes no pin, timer or PWM setting", "idempotent_in_place", layer,
          "setup that toggles a bit, ORs into a register twice, or depends on what ran before",
-         lambda: P.idempotent_in_place(lambda x: L.tw_setup(), lambda r: setup_after(history(sp, r, output=True)),
+         lambda: P.idempotent_in_place(lambda x: L.bm_setup(), lambda r: setup_after(history(sp, r, output=True)),
                                        observe=regs, same_result=False, seeds=seeds))
     _run(res, "nothing after setup touches a pin, timer or PWM setting", "postcondition", layer,
          "a loop that re-configures a pin, a PWM write that also changes the timer's mode or period",
@@ -747,9 +747,9 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
             for a in sp["axes"]:
                 x.adc[a["channel"]] = r.choice([0, 0xFFF, 0x1000, 0xFFFF, r.randint(0, 0xFFFF)])
             for base in sp["ports"].values():
-                L.tw_mock_set(base + GPIO["IDR"], r.getrandbits(16))
+                L.bm_mock_set(base + GPIO["IDR"], r.getrandbits(16))
             if sp["out_max"] and r.random() < 0.3:
-                L.tw_output(bytes([r.getrandbits(8)]), 1)
+                L.bm_output(bytes([r.getrandbits(8)]), 1)
             rep = x.tick(r.randint(1, 8))
             bad = H.violations(sp["fields"], rep)
             assert not bad, f"after hostile input: {'; '.join(bad)}"
@@ -904,7 +904,7 @@ def pin_helper_props(sp: dict, L, new, regs) -> list:
         old = {}
         for k in order:
             addr, shift, width = _field_addr(base, k, pin)
-            old[k] = (L.tw_mock_get(addr) >> shift) & ((1 << width) - 1)
+            old[k] = (L.bm_mock_get(addr) >> shift) & ((1 << width) - 1)
         apply(x, c)
         return base, pin, old
 
