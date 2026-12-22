@@ -61,9 +61,27 @@ def _expand(spec: str) -> list[int]:
     return out
 
 
+COMBINER = "Miscellaneous.CombinedInput"   # ORs several sources onto one input: the NVIC line behind it is theirs
+
+
 def read_repl(path: Path, seen=None) -> dict:
     """{name: {"type", "addr", "size", "props": {k: v}, "irqs": {conn: [nvic lines]}, "lines": [...]}}
-    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones)."""
+    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones).
+    A source wired to a CombinedInput that drives an NVIC line counts that line among its irqs (and keeps
+    the link)."""
+    top = seen is None
+    out = _read_repl(path, seen)
+    if top:
+        for e in out.values():
+            for conn, tgt, idx in e.get("links", []):
+                c = out.get(tgt)
+                lines = c and c.get("type") == COMBINER and [v for vs in c["irqs"].values() for v in vs]
+                if lines and len(lines) == 1:
+                    e["irqs"].setdefault(conn, []).extend(lines * len(idx))
+    return out
+
+
+def _read_repl(path: Path, seen=None) -> dict:
     seen = seen or set()
     path = Path(path)
     if path in seen or not path.exists():
@@ -101,7 +119,7 @@ def read_repl(path: Path, seen=None) -> dict:
         m = re.match(r'^using\s+"([^"]+)"', line)
         if m:
             inc = resolve_using(m.group(1), path, root.parent)
-            for k, v in read_repl(inc, seen).items():
+            for k, v in _read_repl(inc, seen).items():
                 out[k] = v
             continue
         if not line[0].isspace():
@@ -299,6 +317,106 @@ def read_svd(path: Path) -> dict:
             "cpu": cpu_d, "peripherals": out}
 
 
+def _numbers(parts) -> list[int]:
+    """Numbers a name lists: two are a range either way (EXTI9_5 -> 5..9, Channel2_3 -> 2, 3), more a list
+    (Channel4_5_6_7)."""
+    nums = [int(x) for x in parts]
+    if len(nums) == 2:
+        return list(range(min(nums), max(nums) + 1))
+    return nums
+
+
+def _self_named(peripherals: dict) -> set:
+    """Peripherals that declare a line named after themselves (TC0 declares TC0, TIM1 TIM1_BRK_TIM9): they have
+    their own lines, so a sibling's number in another name (PWM1_2, TC1 on TC0) is not about them."""
+    out = set()
+    for pn, p in peripherals.items():
+        u = pn.upper()
+        if any(re.match(re.escape(u) + r"(?:_|$)", i.upper()) for i in p["irqs"]):
+            out.add(u)
+    return out
+
+
+def irq_owners(iname: str, names, busy=frozenset()) -> list[tuple[str, str]]:
+    """The peripherals an interrupt's name says it serves, each with the part of the name about it:
+    TIM1_BRK_TIM9 -> (TIM1, TIM1_BRK), (TIM9, TIM9); USART3_4 -> USART3 and USART4; USART3_8 -> USART3..8;
+    DMA1_Channel4_7_DMAMUX_DMA2_Channel1_5 -> DMA1, DMAMUX and DMA2, each with its channels;
+    EXTI4_15 -> (EXTI, EXTI4_15).  A token is a peripheral when the SVD has a peripheral of that name
+    (names: upper-case); a token that is a peripheral's name plus a number (EXTI4) is that peripheral's.
+    Numbers right after a peripheral's own token are other instances when the SVD has them and they are not
+    busy (busy: peripherals with lines of their own, so PWM1_2 is PWM1's submodule 2, not PWM2).
+    [] when no token names a peripheral."""
+    toks = iname.split("_")
+    segs, i = [], 0
+    while i < len(toks):
+        t, u = toks[i], toks[i].upper()
+        if u in names:
+            segs.append([u, [t]])
+            st, ix = _stem(u)
+            j = i + 1
+            while j < len(toks) and toks[j].isdigit():
+                j += 1
+            run = toks[i + 1:j]
+            if ix.isdigit() and run:
+                sib = [x for x in (st + str(n) for n in _numbers([ix] + run)) if x != u]
+                if sib and all(x in names and x not in busy for x in sib):
+                    segs += [[x, [x]] for x in sib if x != u]
+                    i = j
+                    continue
+            i += 1
+            continue
+        m = re.fullmatch(r"([A-Z][A-Z0-9]*?[A-Z])(\d+)", u)
+        if m and m.group(1) in names and not segs:
+            segs.append([m.group(1), [t]])
+        elif segs:
+            segs[-1][1].append(t)
+        i += 1
+    out = []
+    for owner, parts in segs:
+        if all(o != owner for o, _ in out):
+            out.append((owner, "_".join(parts)))
+    return out
+
+
+def _own_interrupts(peripherals: dict) -> None:
+    """Give each interrupt to the peripherals its name names, under the part of the name about each:
+    an SVD declares a shared line under one of its peripherals (TIM1_BRK_TIM9 under TIM1 only), and
+    some declare a line under the wrong one (L0x3: TIM2 under TIM3, whose own TIM3 is under TIM6).
+    A line stays where it is when its name names no peripheral; when the peripheral holding it is named by
+    no interrupt (F103: TIM1_UP on TIM10 is TIM10's only line, TIM1_UP_TIM10 shortened); and when its holder
+    has lines named after itself while this one names only blocks that declare lines of their own (SAM's TC0
+    declares channels TC0, TC1, TC2: TC1 there is a channel, not the block TC1, which declares TC3-TC5;
+    L552's TIM4 declares TIM4 and TIM5, and TIM5 declares nothing, so TIM5 is TIM5's).  A bare name goes to no peripheral that keeps lines of its
+    own (SAM E70's TC1 declares channels TC3-TC5; the block TC3 has TC9-TC11), a name with a role does (TIM1_UP
+    to TIM1).  An owner's own line of that name is never replaced."""
+    names = {n.upper(): n for n in peripherals}
+    busy = _self_named(peripherals)
+    declares = {n for n, p in peripherals.items() if p["irqs"]}
+    moves = []
+    for pn, p in peripherals.items():
+        for iname, v in list(p["irqs"].items()):
+            owners = irq_owners(iname, names, busy)
+            if not owners:
+                continue
+            if all(names[o] != pn for o, _ in owners) and pn.upper() in busy and \
+                    all(names[o] in declares for o, _ in owners):
+                continue                         # TC1 among TC0's channels: the block TC1 has its own lines
+            moves.append((pn, iname, v, owners))
+    named = {names[o] for *_, owners in moves for o, _ in owners}
+    away = {(pn, iname) for pn, iname, _, owners in moves if all(names[o] != pn for o, _ in owners) and pn in named}
+    keeps = {pn for pn, p in peripherals.items() if any((pn, i) not in away for i in p["irqs"])}
+    for pn, iname, v, owners in moves:
+        if (pn, iname) in away:
+            peripherals[pn]["irqs"].pop(iname, None)
+        for o, part in owners:
+            irqs = peripherals[names[o]]["irqs"]
+            if names[o] == pn and part != iname and part not in irqs:
+                irqs.pop(iname, None)
+                irqs[part] = v
+            elif part not in irqs and v not in irqs.values() and not (part.upper() == o and names[o] in keeps):
+                irqs[part] = v          # a bare name (TC3 among SAM's TC1 channels) is not a block with lines
+
+
 # ----------------------------------------------------------------------------- learning
 def _stem(name: str) -> tuple[str, str]:
     """('USART', '1'), ('GPIO', 'A'), ('TIM', '2'), ('I2C', '1'), ('UARTE', '0')."""
@@ -311,11 +429,25 @@ def _stem(name: str) -> tuple[str, str]:
     return name.upper(), ""
 
 
+def chip_svd(path) -> dict:
+    """read_svd with each interrupt given to the peripherals its name names (_own_interrupts), and the chip's
+    interrupts from its vendor's own tables where there are any (stdata: ST's).  read_svd stays the SVD as
+    written (validate.py grades files by it)."""
+    S = read_svd(path)
+    _own_interrupts(S["peripherals"])
+    try:
+        import stdata
+    except ImportError:
+        return S
+    stdata.apply(S)
+    return S
+
+
 def learn(pairs) -> list[dict]:
     """Known peripherals from (repl path, svd path) pairs, matched by base address."""
     known = []
     for repl, svd in pairs:
-        R, S = read_repl(repl), read_svd(svd)
+        R, S = read_repl(repl), chip_svd(svd)
         by_addr = {}
         for n, p in S["peripherals"].items():
             by_addr.setdefault(p["base"], []).append((n, p))
@@ -334,6 +466,8 @@ def learn(pairs) -> list[dict]:
                     iname = next((k for k, x in sp["irqs"].items() if x == v), None)
                     if iname:
                         conns[_irq_role(iname, sn)] = conn
+                    for sig in sorted(x for x, sv in (sp.get("signals") or {}).items() if sv == v):
+                        conns.setdefault(sig, conn)        # the vendor's signal on that line: EV, ER
             known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
                           "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
@@ -370,6 +504,23 @@ def _irq_role(iname: str, pname: str) -> str:
         s = s.replace(k, "")
     s = re.sub(r"\d+", "", s).strip("_")
     return s or "IRQ"
+
+
+def _owner(iname: str, pname: str) -> str:
+    """The peripheral an example's interrupt name was learned under (DMA1 of DMA1_Stream3): its leading
+    word and number, so DMA1_Stream3 learned on DMA1 is keyed like DMA2_Stream3 on DMA2."""
+    m = re.match(r"[A-Za-z]+\d*", iname)
+    return m.group(0) if m else pname
+
+
+def _irq_key(iname: str, pname: str) -> str:
+    """The interrupt's name without the block's own name, numbers kept: DMA1_Stream3 on DMA1 -> STREAM3."""
+    s = iname.upper()
+    for k in (pname.upper(), _stem(pname)[0] + _stem(pname)[1]):
+        if s.startswith(k):
+            s = s[len(k):]
+            break
+    return s.strip("_") or "IRQ"
 
 
 def _jaccard(a, b) -> float:
@@ -666,7 +817,11 @@ def _name(k, stem, idx, sn, word=None):
     return stem.lower() + idx if idx.isalpha() else sn.lower()
 
 
-def _conn(k, role, known, catalogue):
+INTERRUPT_OUTPUT = re.compile(r"IRQ|Interrupt|Alert|Error|^Output", re.I)   # an output named as a line to the CPU;
+# a class's only output named otherwise (STM32F4_RCC.Timer9Reset, WdogReset, CpuWaitSignal) is no interrupt
+
+
+def _conn(k, role, known, catalogue, fallback=True):
     """Which output of the Renode class drives this interrupt: the matched example's choice, then any example
     of the class, then the output named like the role (EV -> EventInterrupt), then IRQ or the only output.
     Never an output the class does not have (Renode rejects the file)."""
@@ -677,14 +832,16 @@ def _conn(k, role, known, catalogue):
         if c is not None and ok(c):
             return c
     if outs is None:
-        return "IRQ"
+        return "IRQ" if fallback else None
     r = _alnum(role)
     fit = sorted((o for o in outs if len(r) >= 2 and _prefix(r, _alnum(o)) >= 2), key=lambda o: -_prefix(r, _alnum(o)))
     if fit:
         return fit[0]
+    if not fallback:                             # a signal name (ST's EV, ER): only an output it names
+        return None
     if "IRQ" in outs:
         return "IRQ"
-    return outs[0] if len(outs) == 1 else None
+    return outs[0] if len(outs) == 1 and INTERRUPT_OUTPUT.search(outs[0]) else None
 
 
 def _on_bus(cls, catalogue):
@@ -784,12 +941,46 @@ def _line_groups(irqs, stem):
     EXTI9_5 -> 5..9; EXTI3 -> 3."""
     out = {}
     for name, v in irqs.items():
-        m = re.fullmatch(re.escape(stem) + r"(\d+)(?:_(\d+))?", name.upper())
+        m = re.fullmatch(re.escape(stem) + r"(\d+(?:_\d+)*)", name.upper())
         if m:
-            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
-            for i in range(min(a, b), max(a, b) + 1):
+            for i in _numbers(m.group(1).split("_")):
                 out[i] = v
     return out
+
+
+def _numbered(conn: str):
+    """The numbered outputs a connection names: '3' -> [3], '[0-2, 5]' -> [0, 1, 2, 5]; None for named ones."""
+    body = conn[1:-1] if conn.startswith("[") else conn
+    return _expand(body) if re.fullmatch(r"[\d\-, ]+", body or "x") else None
+
+
+def _numbered_sources(k) -> set:
+    """The numbered outputs the example wires (0 -> nvic@9, [1, 2] -> combiner@[0, 1]): {0, 1, 2}."""
+    return {i for conn in list((k.get("ranges") or {})) + list((k.get("conns") or {}).values())
+            for i in (_numbered(conn) or [])}
+
+
+def _indexed_lines(irqs, pname, first):
+    """Output number -> interrupt, from names that number what they serve after one common word:
+    DMA1_Channel1, DMA1_Channel2_3, DMA1_Channel4_7 -> channels 1..7, channel 1 (or 0, if named) being output `first`.
+    Numbers are read as _numbers reads them; a name of one channel wins over a shared
+    one (DMA2_Channel5 over DMA2_Channel4_5).  {} unless every name is so numbered after the same word
+    (CAN1_TX, CAN1_RX0, CAN1_RX1 are not) and at least two outputs are found."""
+    found, words, parsed = {}, set(), []
+    for name, v in irqs.items():
+        m = re.fullmatch(r"([A-Za-z]+?)_?(\d+(?:_\d+)*)", _irq_key(name, pname))
+        if not m:
+            return {}
+        nums = _numbers(m.group(2).split("_"))
+        words.add(m.group(1).upper())
+        parsed.append((nums, v))
+    for nums, v in sorted(parsed, key=lambda t: -len(t[0])):
+        for i in nums:
+            found[i] = v
+    if len(words) != 1 or len(found) < 2:
+        return {}
+    low = 0 if 0 in found else 1                # vendors number channels from 0 or from 1
+    return {i - low + first: v for i, v in found.items()}
 
 
 def _chunks(lines):
@@ -805,21 +996,31 @@ def _chunks(lines):
     return out
 
 
-def _range_targets(pattern, irqs, pname):
+def _range_targets(pattern, irqs, pname, taken=frozenset()):
     """Carry a learned source->line pattern over to this chip: by interrupt role, or else by order
-    (the k-th distinct line there is the k-th lowest interrupt here).  None when neither fits."""
-    by_role = {_irq_role(n, pname): v for n, v in irqs.items()}
+    (the k-th distinct line there is the k-th lowest interrupt here not yet wired).  By role, a source whose
+    role this chip has no interrupt for gets None (F429's EXTI 16-18, 22: PVD, RTC_Alarm, OTG_FS_WKUP,
+    RTC_WKUP; an L0 has a PVD).  None when nothing fits."""
     roles = [r for _, r in pattern]
-    if all(r is not None for r in roles):
-        got = [by_role.get(_irq_role(r, pname)) for r in roles]
-        if all(g is not None for g in got):
-            return got
+    best = None
+    if any(r is not None for r in roles):           # a source the example's SVD names no interrupt for: None
+        for key in (_irq_key, _irq_role):           # DMA1_Stream3 is Stream3 here, then any Stream
+            by_role = {}
+            for n, v in irqs.items():
+                by_role.setdefault(key(n, pname), set()).add(v)
+            got = [by_role.get(key(r, _owner(r, pname))) if r is not None else None for r in roles]
+            got = [next(iter(g)) if g is not None and len(g) == 1 else None for g in got]
+            if all(g is not None for g in got):
+                return got
+            if any(g is not None for g in got) and (best is None or sum(g is not None for g in got) >
+                                                     sum(g is not None for g in best)):
+                best = got
     distinct = sorted({v for v, _ in pattern})
-    mine = sorted(set(irqs.values()))
-    if len(distinct) == len(mine):
+    mine = sorted(set(irqs.values()) - set(taken))
+    if len(distinct) == len(mine) and mine:
         m = dict(zip(distinct, mine))
         return [m[v] for v, _ in pattern]
-    return None
+    return best
 
 
 def outside_svd(repl: dict, svd: dict) -> dict:
@@ -840,28 +1041,46 @@ def _build(sn, sp, k, score, known, catalogue, device):
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
     stem, idx = _stem(sn)
     irqs, taken = {}, set()
-    numeric_ranges = any(re.fullmatch(r"[\d\-, ]+", c[1:-1]) for c in (k.get("ranges") or {}))
+    numeric_ranges = any(c.startswith("[") and _numbered(c) for c in (k.get("ranges") or {}))
     own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
     named = _line_groups(own_lines, stem) if numeric_ranges else {}
+    sources = _numbered_sources(k)
+    if sources and not named and sp.get("signals"):   # the vendor's per-signal table: CH1..CH7, EXTI0..EXTI15
+        named = _indexed_lines(sp["signals"], "", min(sources))
+    if sources and not named:                    # DMA1_Channel2_3: channels 2 and 3 of the example's sources
+        named = _indexed_lines(own_lines, sn, min(sources))
     for conn, src in _chunks(sorted(named)):
         irqs[conn] = [named[i] for i in src]
         taken |= set(irqs[conn])
     for conn, pattern in (k.get("ranges") or {}).items():
-        numeric = re.fullmatch(r"[\d\-, ]+", conn[1:-1])
-        if numeric and any(i in named for i in _expand(conn[1:-1])):
+        if any(i in named for i in (_numbered(conn) or [])):
             continue                                 # the SVD names say where these lines go
-        tg = _range_targets(pattern, sp["irqs"], sn)
-        if tg:
+        tg = _range_targets(pattern, sp["irqs"], sn, taken)
+        srcs = _range_sources(conn)
+        if tg and None in tg and srcs and len(srcs) == len(tg):    # only the sources whose role is here
+            kept = [(x, t) for x, t in zip(srcs, tg) if t is not None]
+            conn, tg = (kept[0][0] if len(kept) == 1 else f"[{', '.join(x for x, _ in kept)}]"), [t for _, t in kept]
+        if tg and None not in tg:
             irqs[conn] = tg
             taken |= set(tg)
+    signals = sp.get("signals") or {}
     for iname, v in sorted(sp["irqs"].items(), key=lambda t: t[1]):
         if v in taken:
             continue
         conn = _conn(k, _irq_role(iname, sn), known, catalogue)
-        if conn is None:
-            continue                                 # no output of this class fits: leave the line unwired
-        irqs.setdefault(conn, []).append(v)
-    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": _props_for(k, known, device, idx),
+        conns = [conn] if conn is not None else list(dict.fromkeys(   # I2C2 says nothing; its EV and ER do
+            c for sig in sorted(x for x, sv in signals.items() if sv == v)
+            for c in [_conn(k, sig, known, catalogue, fallback=False)] if c is not None))
+        for c in conns:                              # none: no output of this class fits, the line stays unwired
+            irqs.setdefault(c, []).append(v)
+    props = _props_for(k, known, device, idx)
+    mine = [int(x) for c in irqs for x in (_range_sources(c) or [c]) if x.isdigit()]
+    same = [x for x in known if x["type"] == k["type"]]
+    for prop in props:                           # numberOfChannels: in every example, the count of its numbered outputs
+        counts = [(_number(x["props"][prop]), len(_numbered_sources(x))) for x in same if prop in x["props"]]
+        if prop.startswith(COUNT_PARAM) and mine and counts and all(a == b and b for a, b in counts):
+            props[prop] = str(max(mine) + 1)
+    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": props,
             "irqs": irqs, "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
             "example": (k["chip"], k["renode_name"]),
             "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
@@ -997,7 +1216,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
     reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
     their names, and a reference or required constructor argument of that name is linked to them.
     core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"])."""
-    S = read_svd(svd_path)
+    S = chip_svd(svd_path)
     vocab = vocabulary(known)
     device = S["name"] or Path(svd_path).name
     gen, missing, used = {}, [], set()
@@ -1093,7 +1312,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes}, missing
+    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes, "reserved": sorted(reserved)}, missing
 
 
 def models(g, addr, known):
@@ -1189,6 +1408,9 @@ def repl_text(model: dict, core: bool = True) -> str:
     out += lines if core else []
     target = target if core else "nvic"          # a hybrid keeps the shipped core and its nvic
     model["irqs_dropped"] = 0
+    wires = _combined(model, target) if target else {}
+    for name, (lines, inputs) in sorted(wires.get("combiners", {}).items(), key=lambda t: t[1][0]):
+        out += [f"{name}: {COMBINER} @ none", f"    numberOfInputs: {inputs}", f"    -> {target}@{lines}", ""]
     for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
         at = f"<0x{p['addr']:08X}, +0x{p['size']:X}>" if p.get("size") else f"0x{p['addr']:08X}"
         out.append(f"{name}: {p['type']} @ sysbus {at}")
@@ -1197,6 +1419,11 @@ def repl_text(model: dict, core: bool = True) -> str:
         for conn, nv in p["irqs"].items():
             if target is None:
                 model["irqs_dropped"] += len(nv)
+                continue
+            via = wires.get("via", {}).get((name, conn))
+            if via:                                  # some outputs share their line with another source
+                for src, tgt, n in via:
+                    targets.setdefault(src, []).append((tgt, [n]))
                 continue
             targets.setdefault(conn, []).append((target, nv))
         for conn, tgt, idx in p.get("links", []):
@@ -1211,6 +1438,55 @@ def repl_text(model: dict, core: bool = True) -> str:
             out.append(f"    -> {line}" if conn == "" else f"    {conn} -> {line}")
         out.append("")
     return "\n".join(out)
+
+
+def _range_sources(conn: str):
+    """The outputs a range connection names, one per target: [0-2] -> 0, 1, 2; [TriggerInterrupt,
+    CommutationInterrupt] -> both names.  None for a plain connection."""
+    if not conn.startswith("["):
+        return None
+    return [x for part in (p.strip() for p in conn[1:-1].split(","))
+            for x in ([str(i) for i in _numbered(part)] if _numbered(part) else [part])]
+
+
+def _wires(conn: str, nv: list):
+    """(output, line) for each wire of a connection: a range's k-th output to its k-th line; a plain output
+    to each of its lines (IRQ -> nvic@5 | nvic@6 is one output on two lines)."""
+    srcs = _range_sources(conn)
+    if srcs and len(srcs) == len(nv):
+        return list(zip(srcs, nv))
+    return [(conn, n) for n in nv]
+
+
+def _combined(model: dict, target: str) -> dict:
+    """NVIC lines that more than one output drives go through a CombinedInput (an OR), as Renode's own files
+    do (stm32g0 nvicInput11: DMA1 channels 4-7 and DMA2): two outputs wired straight to one line would let
+    either one lower it while the other is still high.  Each output gets its own input.  {"combiners":
+    {name: (line, inputs)}, "via": {(block, conn): [(output, target, n)]}} for the connections that change."""
+    drivers = {}                                 # line -> [(block, conn, output)]
+    for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
+        for conn, nv in p["irqs"].items():
+            for src, n in _wires(conn, nv):
+                drivers.setdefault(n, []).append((name, conn, src))
+    taken = set(model["peripherals"]) | set(model.get("reserved", ()))
+    combiners, slot, shared = {}, {}, set()
+    for n, ds in sorted(drivers.items()):
+        uniq = list(dict.fromkeys(ds))
+        if len(uniq) < 2:
+            continue
+        cname = f"nvicInput{n}"
+        while cname in taken:
+            cname += "_gen"
+        taken.add(cname)
+        combiners[cname] = (n, len(uniq))
+        for i, d in enumerate(uniq):
+            slot[(*d, n)] = (cname, i)
+            shared.add(d[:2])
+    via = {}
+    for name, conn in shared:
+        nv = model["peripherals"][name]["irqs"][conn]
+        via[(name, conn)] = [(src, *slot.get((name, conn, src, n), (target, n))) for src, n in _wires(conn, nv)]
+    return {"combiners": combiners, "via": via}
 
 
 # ----------------------------------------------------------------------------- consistency

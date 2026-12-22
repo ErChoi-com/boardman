@@ -786,3 +786,130 @@ def test_small_readers_registration_forms_entries_and_names():
     assert set(model["peripherals"]) == {"uart", "uart_1", "uart_2"}, sorted(model["peripherals"])
     ex = [K(type="P", svd_name=f"PORT{i}", props={"portNumber": str(i), "label": '"p"'}) for i in (1, 2)]
     assert M._props_for(ex[0], ex, "DEV", "3")["portNumber"] == "3"
+
+
+# ============================================================================ interrupt wiring
+def test_interrupt_names_give_each_line_to_the_peripherals_they_name():
+    """A shared line declared under one peripheral (TIM1_BRK_TIM9 under TIM1, USART3_4 under USART3) serves
+    every peripheral its name names, each under the part of the name about it; a line declared under the
+    wrong peripheral (L0x3: TIM2 under TIM3, whose own TIM3 is under TIM6) moves to the one it names; a line
+    on a peripheral no interrupt name names stays (F103: TIM1_UP on TIM10 is TIM10's only line); a numbered
+    name of a peripheral (EXTI4_15) is that peripheral's. Catches: TIM9 left unwired, TIM3 wired to TIM2's
+    line, TIM10 losing its only line, EXTI4_15 read as a peripheral EXTI4."""
+    names = {"TIM1", "TIM9", "USART3", "USART4", "EXTI", "DMA1", "DMAMUX", "DMA2"}
+    assert M.irq_owners("TIM1_BRK_TIM9", names) == [("TIM1", "TIM1_BRK"), ("TIM9", "TIM9")]
+    assert M.irq_owners("USART3_4", names) == [("USART3", "USART3"), ("USART4", "USART4")]
+    assert M.irq_owners("EXTI4_15", names) == [("EXTI", "EXTI4_15")]
+    assert M.irq_owners("DMA1_Channel4_7_DMAMUX_DMA2_Channel1_5", names) == [
+        ("DMA1", "DMA1_Channel4_7"), ("DMAMUX", "DMAMUX"), ("DMA2", "DMA2_Channel1_5")]
+    assert M.irq_owners("PVD", names) == []
+    p = {n: {"irqs": dict(i)} for n, i in {
+        "TIM1": {"TIM1_BRK_TIM9": 24}, "TIM9": {}, "TIM2": {}, "TIM3": {"TIM2": 15}, "TIM6": {"TIM3": 16},
+        "TIM7": {"TIM6_DAC": 17}, "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}.items()}
+    M._own_interrupts(p)
+    got = {n: v["irqs"] for n, v in p.items()}
+    assert got == {"TIM1": {"TIM1_BRK": 24, "TIM1_UP": 25}, "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15},
+                   "TIM3": {"TIM3": 16}, "TIM6": {"TIM6_DAC": 17}, "TIM7": {"TIM6_DAC": 17},
+                   "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}, got
+
+
+def test_range_carried_by_role_keeps_the_stream_number():
+    """An example's '[0-1] -> nvic@[11, 12]' learned from DMA1_Stream0/1 maps to this DMA2's Stream0/1, not to
+    one line for every stream (the role without its number is STREAM for all). Catches: [70] * 8."""
+    pattern = [(11, "DMA1_Stream0"), (12, "DMA1_Stream1")]
+    assert M._range_targets(pattern, {"DMA2_Stream1": 57, "DMA2_Stream0": 56}, "DMA2") == [56, 57]
+
+
+def test_numbered_channel_names_wire_the_examples_numbered_outputs():
+    """DMA1_Channel1, DMA1_Channel2_3, DMA1_Channel4_7 say which channels share a line: channels 1-7 are the
+    example's outputs 0-6 (channels count from 1 unless a channel 0 is named, so DMA2 channels 3-5 are
+    outputs 2-4). A one-channel name wins over a shared one (Channel5 over Channel4_5); names not
+    all numbered after one word (CAN1_TX, CAN1_RX0, CAN1_RX1) are no channel list. Catches: RX0/RX1 read
+    as outputs 0 and 1, channel 5 given the shared line."""
+    got = M._indexed_lines({"DMA1_Channel1": 9, "DMA1_Channel2_3": 10, "DMA1_Channel4_7": 11}, "DMA1", 0)
+    assert got == {0: 9, 1: 10, 2: 10, 3: 11, 4: 11, 5: 11, 6: 11}, got
+    assert M._indexed_lines({"DMA2_Channel4_5": 59, "DMA2_Channel5": 60, "DMA2_Channel3": 58}, "DMA2", 0) == {
+        2: 58, 3: 59, 4: 60}
+    assert M._indexed_lines({"CAN1_TX": 19, "CAN1_RX0": 20, "CAN1_RX1": 21}, "CAN1", 0) == {}
+
+
+def test_build_counts_channels_like_the_examples_do():
+    """numberOfChannels equals each example's count of numbered outputs, so a block wiring 8 channels gets 8
+    (Renode rejects a connection to an output the instance does not have). A count that is not the
+    outputs' count (numberOfEvents: 4 with 2 outputs) stays. Catches: an 8-channel DMA built with 7."""
+    cat = {"X.Dma": {"outputs": [], "ctors": [], "bus": True}}
+    ex = K(type="X.Dma", props={"numberOfChannels": "2", "numberOfEvents": "4"},
+           ranges={"[0-1]": [(5, "DMA1_Channel1"), (6, "DMA1_Channel2")]})
+    sp = _sp({"DMA1_Channel1": 30, "DMA1_Channel2": 31, "DMA1_Channel3": 32})
+    g = M._build("DMA1", sp, ex, 1.0, [ex], cat, "DEV")
+    assert g["irqs"] == {"[0-2]": [30, 31, 32]} and g["props"] == {"numberOfChannels": "3", "numberOfEvents": "4"}, g
+
+
+def test_only_output_is_the_interrupt_only_when_named_like_one():
+    """A class whose only output is a reset line to another block (STM32F4_RCC.Timer9Reset) gets no
+    interrupt from it; an only output named IRQ/Interrupt still takes it. Catches: rcc Timer9Reset -> nvic@5."""
+    cat = {"X.Rcc": {"outputs": ["Timer9Reset"], "ctors": [], "bus": True},
+           "X.Uart": {"outputs": ["Interrupt"], "ctors": [], "bus": True}}
+    assert M._conn(K(type="X.Rcc"), "RCC", [], cat) is None
+    assert M._conn(K(type="X.Uart"), "UART", [], cat) == "Interrupt"
+
+
+def test_read_repl_counts_the_line_behind_a_combiner(work):
+    """'[1, 2] -> nvicInput10@[0, 1]' with nvicInput10 a CombinedInput driving nvic@10 means both outputs are
+    on line 10 (Renode's g0/l071 DMA); the link is kept. Catches: the shared lines read as no interrupt."""
+    f = work / "c.repl"
+    f.write_text("dma1: DMA.X @ sysbus 0x40020000\n    0 -> nvic@9\n    [1, 2] -> nvicInput10@[0, 1]\n\n"
+                 "nvicInput10: Miscellaneous.CombinedInput @ none\n    numberOfInputs: 2\n    -> nvic@10\n")
+    e = M.read_repl(f)["dma1"]
+    assert sorted(v for vs in e["irqs"].values() for v in vs) == [9, 10, 10], e["irqs"]
+    assert e["links"] == [("[1, 2]", "nvicInput10", [0, 1])], e["links"]
+
+
+def test_repl_text_ors_outputs_that_share_a_line_through_a_combiner():
+    """Two outputs on one NVIC line go through a CombinedInput (one wire each, numberOfInputs counting them),
+    named outputs of a range too; a name the platform keeps is not reused; a line one output drives stays
+    direct. Catches: '[A, B] -> nvicInput5@[0]' (Renode: arity mismatch), two wires straight to one line."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": ["nvicInput7"], "peripherals": {
+        "t1": {"type": "X.T", "addr": 0x40000000, "size": 0x400, "props": {},
+               "irqs": {"[A, B]": [5, 5], "C": [6]}},
+        "u1": {"type": "X.U", "addr": 0x40001000, "size": 0x400, "props": {}, "irqs": {"IRQ": [7]}},
+        "u2": {"type": "X.U", "addr": 0x40002000, "size": 0x400, "props": {}, "irqs": {"IRQ": [7]}}}}
+    text = M.repl_text(model, core=False)
+    assert "nvicInput5: Miscellaneous.CombinedInput @ none\n    numberOfInputs: 2\n    -> nvic@5" in text, text
+    assert "    A -> nvicInput5@0\n    B -> nvicInput5@1\n    C -> nvic@6" in text, text
+    assert "nvicInput7_gen: Miscellaneous.CombinedInput @ none" in text and "IRQ -> nvicInput7_gen@1" in text, text
+
+
+def test_numbers_naming_sub_units_are_not_other_peripherals():
+    """PWM1_2 is submodule 2 of PWM1 when PWM2 has lines of its own; SAM's TC0 declares channels TC0, TC1, TC2
+    (TC1 is a channel there, not the block TC1, which declares TC3-TC5); a bare name is not given to a block
+    that keeps lines of its own. Catches: PWM1's submodule lines collapsed into one, the block TC1 or TC3
+    given a channel's line."""
+    p = {n: {"irqs": dict(i)} for n, i in {
+        "PWM1": {"PWM1_0": 102, "PWM1_1": 103, "PWM1_2": 104}, "PWM2": {"PWM2_0": 137, "PWM2_1": 138},
+        "TC0": {"TC0": 23, "TC1": 24, "TC2": 25}, "TC1": {"TC3": 26, "TC4": 27}, "TC3": {"TC9": 50}}.items()}
+    before = {n: dict(v["irqs"]) for n, v in p.items()}
+    M._own_interrupts(p)
+    assert {n: v["irqs"] for n, v in p.items()} == before
+
+
+def test_read_svd_keeps_the_interrupts_as_written(work):
+    """read_svd is the SVD as written (validate.py grades files by it); giving lines to the peripherals their
+    names name happens in chip_svd. Catches: TIM1_BRK_TIM9 renamed in the file's own reading."""
+    f = work / "t.svd"
+    f.write_text(C.svd_text("DEV", [{"name": "TIM1", "base": 0x40010000, "irqs": {"TIM1_BRK_TIM9": 24},
+                                      "regs": [C.reg("CR1", 0)]},
+                                     {"name": "TIM9", "base": 0x40014000, "regs": [C.reg("CR1", 0)]}]))
+    assert M.read_svd(f)["peripherals"]["TIM1"]["irqs"] == {"TIM1_BRK_TIM9": 24}
+    got = M.chip_svd(f)["peripherals"]
+    assert got["TIM1"]["irqs"] == {"TIM1_BRK": 24} and got["TIM9"]["irqs"] == {"TIM9": 24}, got
+
+
+def test_combiner_keeps_an_outputs_other_lines():
+    """IRQ -> nvic@9 | nvic@10 with only line 10 shared keeps its wire to 9 and gets its own input on 10.
+    Catches: both wires sent to the combiner's input 0, line 9 lost."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "peripherals": {
+        "a": {"type": "X.A", "addr": 0x40000000, "size": 0x400, "props": {}, "irqs": {"IRQ": [9, 10]}},
+        "b": {"type": "X.B", "addr": 0x40001000, "size": 0x400, "props": {}, "irqs": {"IRQ": [10]}}}}
+    text = M.repl_text(model, core=False)
+    assert "    IRQ -> nvic@9 | nvicInput10@0" in text and "    IRQ -> nvicInput10@1" in text, text
