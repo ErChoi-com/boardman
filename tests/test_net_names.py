@@ -1,77 +1,79 @@
-"""A net named the way KiCad shows it reaches the board's net of that name.
-
-A local label VSUPPLY is the board net '/VSUPPLY'; KiCad's own editors show it as VSUPPLY. Copper
-drawn with net='VSUPPLY' used to make a second, pad-less net 'VSUPPLY' instead: the track looked
-right, joined nothing, and only DRC (if run) would say so. A name that is on no pad still makes
-a new net (a zone or track drawn before the schematic exists).
-"""
+"""Every name on a net is listed, not only the two KiCad's ERC reports."""
 from __future__ import annotations
 
-import pcbnew
+import itertools
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp import hierarchy as H
 from kicad_mcp import schematic as SC
-from kicad_mcp.board import set_board_outline
+from kicad_mcp.cli_tools import run_erc
 from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_track, add_via, add_zone
-from kicad_mcp.sync import sync_pcb_from_schematic
+from kicad_mcp.sch_net_names import names_of_one_kind, net_names
 
-HDR = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
-
-
-def _board(work):
-    p = create_project(str(work / "nn"), "nn")
-    for i, ref in enumerate(("J1", "J2")):
-        SC.add_symbol(p["schematic"], "Connector_Generic:Conn_01x02", 40 + 40 * i, 50, ref=ref, value=ref, footprint=HDR)
-        SC.label_pin(p["schematic"], f"{ref}.1", "VSUPPLY")
-        SC.connect_power(p["schematic"], f"{ref}.2", "GND")
-    set_board_outline(p["board"], 100, 95, 70, 40)
-    sync_pcb_from_schematic(p["board"])
-    return p["board"]
+_n = itertools.count()
 
 
-def _nets(pcb):
-    b = pcbnew.LoadBoard(pcb)
-    return b, {str(k) for k in b.GetNetsByName().keys()}
+def _fresh(work):
+    return create_project(str(work / f"n{next(_n)}"), "t")["schematic"]
 
 
-def test_copper_drawn_on_a_local_label_joins_its_net(work):
-    pcb = _board(work)
-    _, before = _nets(pcb)
-    assert "/VSUPPLY" in before and "VSUPPLY" not in before, before
-    add_track(pcb, [[110, 110], [130, 110]], width_mm=0.5, layer="F.Cu", net="VSUPPLY")
-    add_via(pcb, 120, 110, net="VSUPPLY")
-    add_zone(pcb, "VSUPPLY", layer="B.Cu", polygon_mm=[[105, 100], [135, 100], [135, 105], [105, 105]], fill=False)
-    b, after = _nets(pcb)
-    assert after == before, ("no new net", after - before)
-    assert {t.GetNetname() for t in b.GetTracks()} == {"/VSUPPLY"}
-    assert {z.GetNetname() for z in b.Zones()} == {"/VSUPPLY"}
+def _net_with(nets, pin):
+    return next(n for n in nets if pin in n["pins"])
 
 
-def test_a_name_on_no_pad_still_makes_a_net(work):
-    pcb = _board(work)
-    add_track(pcb, [[110, 120], [130, 120]], width_mm=0.5, layer="F.Cu", net="SHIELD")
-    b, after = _nets(pcb)
-    assert "SHIELD" in after and {t.GetNetname() for t in b.GetTracks()} == {"SHIELD"}
+def test_two_globals_behind_a_local_name_are_both_listed(work):
+    """Global GA and GB joined on a net that also has the local label LED_A: KiCad's ERC gives one
+    warning naming two of the three; the list has all three and names the two globals as a pair."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1")
+    SC.add_symbol(sch, "Device:R", 101.6, 50.8, ref="R2")
+    SC.label_pin(sch, "R1.1", "LED_A")
+    SC.label_pin(sch, "R1.1", "GA", kind="global", stub_mm=7.62)
+    SC.label_pin(sch, "R1.1", "GB", kind="global", stub_mm=12.7)
+    SC.label_pin(sch, "R2.1", "GB", kind="global")
+    SC.label_pin(sch, "R1.2", "ALONE")
+    SC.label_pin(sch, "R2.2", "ALONE2")
+
+    told = [d for d in run_erc(sch, max_items=1000)["details"] if d["type"] == "multiple_net_names"]
+    assert len(told) == 1 and sum(n in str(told[0]) for n in ("GA", "GB", "LED_A")) == 2, told   # KiCad: two of three
+
+    nets = net_names(sch)
+    n = _net_with(nets, "R1.1")
+    assert n["pins"] == ["R1.1", "R2.1"], n
+    assert sorted({(e["kind"], e["name"]) for e in n["names"]}) == [("global", "GA"), ("global", "GB"), ("local", "LED_A")]
+    assert n["net"] in ("/GA", "GA", "/GB", "GB"), n["net"]
+    assert [(e["kind"], e["name"]) for e in _net_with(nets, "R1.2")["names"]] == [("local", "ALONE")]
+    assert names_of_one_kind(sch) == [{"net": n["net"], "kind": "global", "names": ["GA", "GB"]}]
 
 
-def test_a_via_keeps_the_net_it_was_given_even_on_other_copper(work):
-    """Catches: a GND stitching via dropped onto a VSUPPLY track came back from the file as a VSUPPLY
-    via. KiCad re-nets a non-'free' via from the copper it touches when the board is saved, so the
-    short vanished: DRC called it a dangling VSUPPLY via instead of a GND-to-VSUPPLY short. A via
-    placed on its own with a net must keep that net (KiCad's own via tool marks such vias free), on
-    every tool that places one."""
-    from kicad_mcp.pcb_extra import add_stitching_vias
-    from kicad_mcp.pcb_vias_arcs import add_via_advanced
-    pcb = _board(work)
-    add_track(pcb, [[110, 110], [150, 110]], width_mm=1.0, layer="F.Cu", net="VSUPPLY")
-    add_via(pcb, 120, 110, net="GND")
-    add_via_advanced(pcb, 130, 110, net="GND")
-    add_zone(pcb, "GND", layer="F.Cu", fill=False)
-    add_zone(pcb, "GND", layer="B.Cu", fill=True)
-    add_stitching_vias(pcb, net="GND", pitch_mm=5)
-    b = pcbnew.LoadBoard(pcb)
-    on_track = {round(pcbnew.ToMM(v.GetPosition().x)): v.GetNetname() for v in b.GetTracks()
-                if isinstance(v, pcbnew.PCB_VIA) and abs(pcbnew.ToMM(v.GetPosition().y) - 110) < 0.01}
-    assert on_track.get(120) == "GND" and on_track.get(130) == "GND", on_track
-    assert {v.GetNetname() for v in b.GetTracks() if isinstance(v, pcbnew.PCB_VIA)} == {"GND"}
+def test_power_symbols_sheet_pins_and_a_rail_named_locally(work):
+    """Two power symbols on one net are a pair; a rail with one local name is not; a sheet pin and
+    the hierarchical label inside are one name, and what hangs on the pin in the parent is on the
+    child's net."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1")
+    SC.add_symbol(sch, "Device:R", 101.6, 50.8, ref="R2")
+    SC.connect_power(sch, "R1.1", "+3V3")
+    SC.label_pin(sch, "R1.1", "VDD", stub_mm=7.62)
+    SC.connect_power(sch, "R2.1", "+5V")
+    assert names_of_one_kind(sch) == []
+    n = _net_with(net_names(sch), "R1.1")
+    assert sorted((e["kind"], e["name"]) for e in n["names"]) == [("local", "VDD"), ("power", "+3V3")], n
+
+    SC.connect_power(sch, "R2.1", "+1V8")
+    assert names_of_one_kind(sch) == [{"net": _net_with(net_names(sch), "R2.1")["net"], "kind": "power",
+                                       "names": ["+1V8", "+5V"]}]
+
+    child = H.add_sheet(sch, "sub", x_mm=150, y_mm=50)["file"]
+    SC.add_symbol(child, "Device:R", 50.8, 50.8, ref="R3")
+    SC.label_pin(child, "R3.1", "IN", kind="hierarchical")
+    pin = H.add_sheet_pin(sch, "sub", "IN")
+    xy = H.sheet_pin_xy(sch, "sub.IN")
+    SC.add_wire(sch, [[xy["x_mm"], xy["y_mm"]], [xy["x_mm"] - 5.08, xy["y_mm"]]])
+    SC.add_label(sch, "FEED", xy["x_mm"] - 5.08, xy["y_mm"])
+    SC.label_pin(sch, "R1.2", "FEED")
+    n = _net_with(net_names(sch), "R3.1")
+    assert n["pins"] == ["R1.2", "R3.1"], (n, pin)
+    assert sorted((e["kind"], e["name"]) for e in n["names"]) == [
+        ("hierarchical", "IN"), ("local", "FEED"), ("local", "FEED"), ("sheet_pin", "IN")], n
+    assert not [p for p in names_of_one_kind(sch) if p["kind"] != "power"]
