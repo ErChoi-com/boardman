@@ -19,6 +19,8 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 
+import pytest
+
 import kicad_mcp  # noqa: F401
 from kicad_mcp import bench as B
 from kicad_mcp import cosim as C
@@ -493,3 +495,83 @@ def test_peripherals_against_calculated_values():
     assert pins["count\r\n"]["GPIO3"]["pull"] == "down" and pins["count\r\n"]["GPIO3"]["level"] == 0, pins
     assert pins["count\r\n"]["GPIO8"]["level"] == 1 and pins["count\r\n"]["GPIO8"]["af"] == "uart1 TX", pins
     assert faults == [] and [n.split(":")[0] for n in notes] == ["the temperature sensor", "SPI0", "USB", "the second core"], (notes, faults)
+
+
+def test_what_a_simulator_easily_leaves_out():
+    """tests/firmware/rp2040_blocks.c: pads as they are after a reset, the board's own pull, BOOTSEL let go, a serial port
+    without a pin, 7 bits, loopback; ADC inputs the chip itself drives, an external reference, a 12 MHz clk_adc; joined
+    PIO FIFOs; PWM inverted, advanced and reset with its block; SysTick on the 1 us tick; flash that only clears bits;
+    the watchdog's scratch registers. What isn't there is said once.
+    Catches: rp2040js's defaults for each of these, and any of them without a word."""
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "rp2040_blocks.c")
+    w = fwsim.Worker("rp2040", _build("blocks", {"CMakeLists.txt": cm, "rp2040_blocks.c": FW / "rp2040_blocks.c"}), avcc=3.3,
+                     aref=3.0, pulls={"GPIO22": "down", "GPIO21": "up"}, pins=["GPIO16"])
+    text, other, notes, faults, duty = "", b"", [], [], None
+    try:
+        w.call({"op": "set", "volts": {"GPIO26": 1.0}})
+        for _ in range(400):
+            s = w.run(0.004)
+            new = bytes(s["uart"].get("uart0", [])).decode()
+            text += new
+            other += bytes(s["uart"].get("uart1", []))
+            notes += s["notes"]
+            faults += s["faults"]
+            if "hz" in s["pins"]["GPIO16"] and duty is None:
+                duty = s["pins"]["GPIO16"]["duty"]
+            if "type\r\n" in new:
+                w.call({"op": "uart", "name": "uart0", "bytes": [65] * 60})
+            if "again" in text and text.endswith("\n"):
+                break
+        notes += w.run(0.01)["notes"]
+    finally:
+        w.close()
+    got = {ln.split()[0]: ln.split()[1:] for ln in text.split("\r\n") if ln}
+    assert got["pads"] == ["56", "1", "0", "1"] and got["bootsel"] == ["1"], got
+    assert "A<seven" in text and got["loop"] == ["L"] and other == b"odd", (text, other)
+    assert abs(int(got["adc"][0]) - 4096 / 3.0) <= 1 and got["adc"][1:3] == ["4095", "4095"], got
+    assert 800 <= int(got["adc"][4]) < 840 and got["fifo"] == ["8", "8", "c0000"], got
+    assert got["pwm"] == ["101", "reset", "0", "0", "ffff"] and abs(duty - 0.8) < 1e-6, (got, duty)
+    assert 99 <= int(got["tick"][0]) <= 101 and 16 <= int(got["tick"][2]) <= 48, got
+    assert 140 <= int(got["flash"][0]) <= 160 and got["flash"][1:] == ["a", "store", "ff"], got
+    assert got["typed"] == ["32"] and got["awake"] == [] and got["again"] == ["beef"] and "past" not in got, got
+    assert len(faults) == 1 and "flash's address 0x10100100" in faults[0], faults
+    said = ("uart1 sends, but no pin", "uart1 at 69", "a clock put out on GPIO21", "uart0: bytes typed faster", "the dormant state",
+            "more pin changes", "the watchdog reset", "the firmware stopped at a breakpoint")
+    assert len(notes) == len(said) and all(n.startswith(x) for n, x in zip(notes, said)), "\n".join(notes)
+
+
+def test_the_crystal_the_board_shows():
+    """Another frequency is refused, no crystal is said, and so is one without a frequency; a Pico has its own.
+    Catches: XIN and XOUT looked for among the GPIO pins, where they never are."""
+    elf = _elf()
+
+    def clock(sch):
+        b = B.make_bench(sch, elf)
+        b.close()
+        return next(n for n in b.plan["not_simulated"] if n.startswith("Clock"))
+    assert clock(_board()).startswith("Clock: Y1, a 12 MHz crystal"), clock(_board())
+    assert "module's own" in clock(_board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"))
+    for value, said in (("8MHz", None), ("crystal", "gives no frequency"), (None, "shows no crystal")):
+        sch = str(Path(shutil.copytree(Path(_board()).parent, _DIR / f"y{value}")) / Path(_board()).name)
+        if value:
+            SC.set_symbol_field(sch, "Y1", "Value", value)
+        else:
+            SC.delete_symbol(sch, "Y1")
+        if said:
+            assert said in clock(sch), (value, clock(sch))
+        else:
+            with pytest.raises(ValueError, match="crystal is 8 MHz"):
+                clock(sch)
+
+
+def test_a_flash_without_its_boot_loader_is_refused():
+    """Catches: firmware the chip would never start running here."""
+    bad = Path(_elf()).with_name("bad.elf")
+    data = bytearray(Path(_elf()).read_bytes())
+    seg = next(s for s in fwsim.elf_image(_elf())["segments"] if s["addr"] == 0x10000000)
+    raw = seg["data"] if isinstance(seg["data"], (bytes, bytearray)) else bytes(seg["data"])
+    at = bytes(data).index(raw[:256])
+    data[at + 20] ^= 1
+    bad.write_bytes(data)
+    with pytest.raises(Exception, match="second-stage boot loader"):
+        fwsim.Worker("rp2040", str(bad), avcc=3.3, aref=None, pulls={}, pins=["GPIO0"])

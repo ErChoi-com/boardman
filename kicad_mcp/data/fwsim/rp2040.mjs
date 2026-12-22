@@ -7,6 +7,7 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PinTrace } from './pins.mjs';
+import { completeBlocks } from './rp2040_blocks.mjs';
 import { paceDma } from './rp2040_dma.mjs';
 import { Slice } from './rp2040_pwm.mjs';
 import { BootRom, bootable } from './rp2040_rom.mjs';
@@ -14,7 +15,7 @@ import { BootRom, bootable } from './rp2040_rom.mjs';
 const FLICKER_HZ = 60;      // a PWM output faster than this is a waveform, not separate events
 const EDGES_KEEP = 4000;    // edges reported per run and pin: a fast one doesn't push out the others
 const PINS = 30, FLASH = 0x10000000, SRAM = 0x20000000;
-const WATCHDOG = 0x40058, SSI = 0x18000, IO_QSPI = 0x40018, QSPI_SS_CTRL = 0x0c;
+const WATCHDOG = 0x40058, SSI = 0x18000, IO_QSPI = 0x40018, IO_BANK0 = 0x40014, QSPI_SS_CTRL = 0x0c;
 const FUNCTION = { 1: 'spi', 2: 'uart', 3: 'i2c', 4: 'pwm', 6: 'pio0', 7: 'pio1', 8: 'clock', 9: 'usb' };
 const TX_FIFO = 32;
 const NOTES_KEEP = 100;
@@ -27,15 +28,15 @@ const SOMETHING = [[0, 0x4000], [0x10000000, 0x16000000], [0x18000000, 0x1900000
 // settings, the I2C's DMA and hold time, the flash cache's controls
 const HARMLESS = /^(ROSC_BASE|VREG_AND_CHIP_RESET_BASE|IO_QSPI_BASE|PSM_BASE|BUSCTRL_BASE|XOSC_BASE|SSI) |^I2C\d .*(0x88|IC_SDA_HOLD)|address: 1400[0-3]0/;
 const MISSING = {       // what a peripheral that is only partly there means for the firmware
-  RTC_BASE: 'the real-time clock: it does not count and its alarm never fires',
+  RTC_BASE: 'the alarm of the real-time clock: it never fires (the clock itself counts)',
 };
 
 class Rp2040 {
   constructor(cfg, lib) {
     this.cfg = cfg; this.lib = lib;
     this.want = 0;                              // virtual seconds asked for
-    this.outside = {}; this.pulls = cfg.pulls ?? {}; this.volts = [0, 0, 0, 0];
-    this.vref = cfg.avcc;
+    this.outside = {}; this.pulls = cfg.pulls ?? {}; this.volts = [null, null, null, null];     // null: nobody said
+    this.vref = cfg.aref ?? cfg.avcc;
     this.edges = []; this.lost = 0; this.uartOut = {}; this.notes = []; this.faults = []; this.resets = 0; this.noted = new Set();
     this.trace = Array.from({ length: PINS }, (_, i) => new PinTrace(`GPIO${i}`));
     this.listed = Array(2 * PINS).fill(0);      // each pin's steady edges are counted apart from its others
@@ -103,6 +104,7 @@ class Rp2040 {
       if (at < 0x4000 && rom.call(at, rp.core)) return;
       if (at < 0x4000) { this.stopped = true; this.fault(`the firmware jumped into the boot ROM at 0x${at.toString(16)}, where this one has nothing`); return; }
       if (rp.readUint16(at) >>> 8 !== 0xbe) { this.crash('ran something that is no instruction'); return; }       // UDF: not BKPT
+      this.stopped = true;
       this.note('the firmware stopped at a breakpoint instruction (the SDK ends there after panic() or exit)');
     };
     const { ppb } = rp, ppbWrite = ppb.writeUint32.bind(ppb);
@@ -120,6 +122,7 @@ class Rp2040 {
       for (const s of rp.pwm.channels) if (s.pinsB.includes(pin)) s.gpioBChanged();
     };
     this.buildFaults();
+    completeBlocks(rp, clock, text => this.note(text));
     paceDma(rp, text => this.note(text));
     this.buildAdc();
     this.buildPio();
@@ -146,11 +149,12 @@ class Rp2040 {
   // ------------------------------------------------------------------ accesses the chip refuses
   buildFaults() {
     const { rp } = this;
-    for (const [size, name] of [[4, 'readUint32'], [2, 'readUint16'], [4, 'writeUint32'], [2, 'writeUint16']]) {
+    for (const [size, name] of [[4, 'readUint32'], [2, 'readUint16'], [4, 'writeUint32'], [2, 'writeUint16'], [1, 'writeUint8']]) {
       const go = rp[name].bind(rp), writes = name.startsWith('w'), odd = size - 1;
       rp[name] = (address, value) => {
         if (address & odd) this.crash(`${writes ? 'wrote' : 'read'} ${size} bytes at the odd address 0x${(address >>> 0).toString(16)},`);
         else if (writes && address >>> 0 < 0x4000) this.fault(`the firmware wrote to the boot ROM (0x${(address >>> 0).toString(16)}, a null pointer?): nothing is changed`, 'rom');
+        else if (writes && address >>> 0 >= FLASH && address >>> 0 < 0x15000000) this.fault(`the firmware wrote to the flash's address 0x${(address >>> 0).toString(16)} as if it were RAM: nothing is changed`, 'xip');
         else return go(address, value);
         return 0;
       };
@@ -162,11 +166,11 @@ class Rp2040 {
     const { adc } = this.rp, AINSEL = 12, chip = this;
     adc.onADCRead = ch => {
       adc.currentChannel = ch;
-      const v = ch < 4 ? this.volts[ch] : adc.cs & 2 ? 0.706 : 0;       // the temperature sensor at 27 degrees C
+      const v = ch < 4 ? this.pinVolts(ch) : adc.cs & 2 ? 0.706 : 0;    // the temperature sensor at 27 degrees C
       if (ch === 4) this.note('the temperature sensor: always 27 degrees C');
       if (ch > 4) this.note(`ADC input ${ch}, which the chip doesn't have`);
       adc.channelValues[ch] = Math.max(0, Math.min(4095, Math.floor(v / chip.vref * 4096)));
-      adc.sampleAlarm.schedule(adc.sampleTime * 1000);
+      adc.sampleAlarm.schedule(adc.conversionNanos());
     };
     Object.defineProperty(adc, 'activeChannel', {       // set only after a conversion: the round robin's next input
       get() { return (this.cs >> AINSEL) & 7; },
@@ -180,6 +184,12 @@ class Rp2040 {
     const write = adc.writeUint32.bind(adc), read = adc.readUint32.bind(adc);
     adc.writeUint32 = (offset, value) => { write(offset, value); if (offset === 0) adc.cs &= ~4; };      // START_ONCE clears itself
     adc.readUint32 = offset => { const v = read(offset); if (offset === 0x0c) adc.checkInterrupts(); return v; };
+  }
+
+  // the volts at an ADC pin: the chip's own output, else what the board puts there, else a level or a pull
+  pinVolts(ch) {
+    const s = this.look(26 + ch);
+    return !s.oe && this.volts[ch] !== null ? this.volts[ch] : s.level * this.vref;
   }
 
   // ------------------------------------------------------------------ PIO, on the virtual clock
@@ -198,6 +208,7 @@ class Rp2040 {
         });
         const check = m.checkWait.bind(m);
         m.checkWait = () => {                   // a stalled machine goes on when its FIFO, pin or flag changes
+          if (m.frozen) return;                 // switched off while it waited: it goes on when it is switched on again
           const was = m.waiting, before = m.cycles;
           check();
           if (was && !m.waiting && m.enabled) later(m, i, Math.max(1, m.cycles - before));
@@ -210,6 +221,8 @@ class Rp2040 {
         write(offset, value);
         pio.checkChangedPins();
         pio.machines.forEach((m, i) => {
+          if (m.enabled || offset === 0xd8 + 24 * i) m.frozen = false;
+          else if (was[i]) m.frozen = m.waiting;
           if (m.enabled && !was[i]) { if (m.waiting) m.checkWait(); if (!m.waiting) later(m, i, 1); }
           if (!m.enabled) alarms[i].cancel();
         });
@@ -228,11 +241,15 @@ class Rp2040 {
         return bits * 1e9 / (u.baudDivider ? rp.clkPeri / (16 * u.baudDivider) : 115200);
       };
       const sent = clock.createAlarm(() => {
-        (this.uartOut[name] ??= []).push(queue.shift());
+        const b = queue.shift() & (1 << u.wordLength) - 1;
+        if (tx()) (this.uartOut[name] ??= []).push(b);
+        else this.note(`${name} sends, but no pin is set to its TX: the text goes nowhere`);
+        if (u.ctrlRegister & 0x80) u.feedByte(b);                                   // loopback
         if (queue.length) sent.schedule(byteTime());
         u.checkInterrupts();
         level();
       });
+      const tx = () => rp.gpio.some((g, p) => g.functionSelect === 2 && p % 4 === 0 && ((p + 4) >> 3 & 1) === i);
       const depth = () => (u.lineCtrlRegister & 0x10 ? TX_FIFO : 1) + 1;            // and the shift register
       const kept = { 0x34: 0x12, 0x48: 0 };      // FIFO levels (each byte interrupts at once here) and DMA enables
       const level = () => {                      // the requests to the DMA: room to send, something received
@@ -265,7 +282,7 @@ class Rp2040 {
         if (!q.length) return;
         if (!u.rxEnabled || !u.enabled) this.note(`${name}: bytes typed while its receiver is off are lost`);
         else if (u.rxFIFO.full) this.note(`${name}: bytes typed faster than the firmware reads them are lost`);
-        else { u.feedByte(q[0]); level(); }
+        else { u.feedByte(q[0] & (1 << u.wordLength) - 1); level(); }
         q.shift();
         if (q.length) typed.schedule(byteTime());
       });
@@ -300,7 +317,13 @@ class Rp2040 {
     const core1 = () => this.note('the second core: it never starts, and firmware that starts it waits for its answer for ever');
     sio.writeUint32 = (offset, value) => { if (offset === 0x54 || offset === 0x50) core1(); else write(offset, value); };
     // FIFO_ST: room to write, nothing to read
-    sio.readUint32 = offset => (offset === 0x50 ? 2 : offset === 0x58 ? 0 : read(offset));
+    sio.readUint32 = offset => (offset === 0x50 ? 2 : offset === 0x58 ? 0 : offset === 8 ? (this.flashSelected() ? 0x3c : 0x3e) : read(offset));     // GPIO_HI_IN: BOOTSEL not pressed
+    const io = rp.peripherals[IO_BANK0], set = io.writeUint32.bind(io);
+    io.writeUint32 = (offset, value) => {
+      set(offset, value);
+      const pin = offset >> 3;
+      if (offset & 4 && (value & 31) === 8 && [21, 23, 24, 25].includes(pin)) this.note(`a clock put out on GPIO${pin}: the pin shows no waveform`);
+    };
     this.buildFlash();
     rp.usbCtrl.onUSBEnabled = () => this.note('USB: no host is connected, so a USB serial port or device never enumerates');
   }
@@ -311,7 +334,7 @@ class Rp2040 {
     const { rp } = this, ssi = rp.peripherals[SSI], cs = rp.peripherals[IO_QSPI];
     const write = ssi.writeUint32.bind(ssi), read = ssi.readUint32.bind(ssi), select = cs.writeUint32Atomic.bind(cs);
     let sent = [], back = [], ctrl = 0;
-    const low = () => ((ctrl >> 8) & 3) === 2;
+    const low = this.flashSelected = () => ((ctrl >> 8) & 3) === 2;
     const answer = () => {
       if (sent[0] === 5) return 0;                                                   // status: not busy
       if (sent[0] === 0x4b) return sent.length > 5 ? 0xb0 + sent.length - 6 : 0;     // unique ID: b0 b1 .. b7
@@ -395,7 +418,7 @@ class Rp2040 {
       }
       if (this.resetting) { this.resetting = false; 
         this.note(`${this.why} reset the chip`);
-        if (++this.resets === 3) this.fault(`${this.why} keeps resetting the chip (3 times so far)`);
+        if (++this.resets === 3) this.note(`the firmware was reset 3 times so far, by ${this.why}: is it meant to?`);
          this.build(rp); }
     }
   }

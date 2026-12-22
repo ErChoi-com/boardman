@@ -35,8 +35,10 @@ def _frequency(value: str) -> float | None:
 
 def _crystal(S: _Sch, pins) -> tuple[str | None, float | None]:
     """(ref, frequency) of the crystal or resonator on these MCU pins; the frequency is None if its value has none."""
-    for pin in pins:
-        for ref, _ in S.nets.get(S.gpio.get(pin, (None, ""))[1], []):
+    named = {str(d.get("name", "")).upper(): d.get("net", "") for d in S.parts[S.mcu].get("pins", {}).values()}
+    for pin in pins:                    # the RP2040's crystal pins are no GPIO
+        net = S.gpio[pin][1] if pin in S.gpio else named.get(pin, "")
+        for ref, _ in S.nets.get(net, []) if net else ():
             info = S.parts.get(ref, {})
             if ref == S.mcu or not (_head(ref) in ("Y", "X", "XTAL") or CRYSTAL.search(str(info.get("lib", "")))):
                 continue
@@ -72,7 +74,8 @@ def _avr_clock(chip: dict, fw: dict, crystal: float | None, fuse: bytes | None) 
     return float(c["internal_hz"]), c["reset_prescaler"] == 8, "a new chip's fuses (nothing on the board or in the ELF says)"
 
 
-def _clock(name: str, chip: dict, fw: dict, crystal: float | None, elf: str, fitted: str | None = None) -> tuple[dict, str]:
+def _clock(name: str, chip: dict, fw: dict, crystal: float | None, elf: str, fitted: str | None = None,
+           module: bool = False) -> tuple[dict, str]:
     """(what the worker is told of the clock, the line that says where it comes from)."""
     if chip["family"] == "avr":
         fuse = next((s["data"] for s in fwsim.elf_image(elf)["segments"] if s["space"] == "fuse"), None)
@@ -84,7 +87,17 @@ def _clock(name: str, chip: dict, fw: dict, crystal: float | None, elf: str, fit
     want = chip["clock"]["crystal_hz"]
     if crystal and abs(crystal / want - 1) > 1e-3:
         raise ValueError(f"the board's crystal is {crystal / 1e6:g} MHz: {name} is simulated with {want / 1e6:g} MHz only")
-    return {"osc_hz": want}, f"Clock: a {want / 1e6:g} MHz crystal, and from it what the firmware sets."
+    what = f"a {want / 1e6:g} MHz crystal"
+    if module:
+        said = f"the module's own crystal ({want / 1e6:g} MHz), and from it what the firmware sets."
+    elif crystal:
+        said = f"{fitted}, {what}, and from it what the firmware sets."
+    elif fitted:
+        said = f"{fitted} is a crystal, but its value gives no frequency: taken as {want / 1e6:g} MHz, the only one simulated."
+    else:
+        said = (f"the board shows no crystal on {' / '.join(chip['clock']['crystal_pins'])}. Simulated as with {what}; on the real "
+                f"board firmware built with the vendor's SDK waits for it for ever.")
+    return {"osc_hz": want}, "Clock: " + said
 
 
 def _unchecked(chip: dict, part: str, own_clock: bool) -> list:
@@ -113,7 +126,8 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     not_simulated = list(fwsim.LIMITS[chip["family"]])
 
     fitted, crystal = _crystal(S, chip["clock"]["crystal_pins"])
-    clock, said = _clock(name, chip, fw, crystal, elf, fitted)
+    has = {str(d.get("name", "")).upper() for d in S.parts[S.mcu].get("pins", {}).values()}
+    clock, said = _clock(name, chip, fw, crystal, elf, fitted, not has & set(chip["clock"]["crystal_pins"]))
     not_simulated.append(said)
     not_simulated += _unchecked(chip, S.part_names[0], "internal" in said or "a new chip" in said)
 

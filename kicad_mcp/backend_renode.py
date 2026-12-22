@@ -202,8 +202,14 @@ def _pin(port, n, level):
 def _volts(adc, microvolts, channel):
     _board[adc, channel] = lambda: _volts(adc, microvolts, channel)
     IADCExtensions.SetVoltage(_m['sysbus.' + adc], microvolts, channel)
+def _f1_ports():                                # Renode's come out of a reset as analog, the chip's as floating inputs
+    for port in F1_PORTS:
+        for offset in (0, 4):
+            _m['sysbus.' + port].WriteDoubleWord(offset, 0x44444444)
+_f1_ports()
 def _was_reset(m):
     _odr.clear()
+    _f1_ports()
     for again in list(_board.values()):
         again()
 _m.MachineReset += _was_reset
@@ -232,6 +238,8 @@ def _f1_write(p, name, offset, value, auto):
                 p.WriteDoubleWord(16, 1 << n if (o >> n) & 1 else 1 << (n + 16))
     elif offset == 12:
         o = v & 0xFFFF
+        out = ~was & 0xFFFF                     # by BSRR: a write to ODR leaves what an output reads back as it was
+        p.WriteDoubleWord(16, (o & out) | ((~o & out) << 16))
     elif offset == 16:
         o = (o & ~(v >> 16)) | (v & 0xFFFF)
     else:
@@ -423,7 +431,8 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n" + _SETUP_PY, encoding="utf-8")
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n"
+                         f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
 

@@ -489,15 +489,18 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
     for p in SC.get_symbol_pins(sch, "U1"):
         if p["name"].startswith(("VDD", "VBAT", "VSS")):
             SC.connect_power(sch, p["pin"], "GND" if p["name"].startswith("VSS") else "+3V3")
-        elif p["name"] in ("PA3", "PA4", "PA0"):
-            SC.label_pin(sch, p["pin"], {"PA3": "DOWN", "PA4": "UP", "PA0": "AIN"}[p["name"]])
+        elif p["name"] in ("PA2", "PA3", "PA4", "PA0"):
+            SC.label_pin(sch, p["pin"], {"PA3": "DOWN", "PA4": "UP", "PA0": "AIN", "PA2": "EXT"}[p["name"]])
     SC.add_symbol(sch, "Connector_Generic:Conn_01x03", 40, 100, ref="J1", value="header")
+    SC.add_symbol(sch, "Device:R", 60, 160, ref="R1", value="10k")
+    SC.label_pin(sch, "R1.1", "EXT")
+    SC.connect_power(sch, "R1.2", "+3V3")
     for i, net in enumerate(("DOWN", "UP", "AIN"), 1):
         SC.label_pin(sch, f"J1.{i}", net)
     pins = _DIR / "f1.json"
     pins.write_text(json.dumps({"mcu": "STM32F103C8T6", "sysclk_hz": 8_000_000, "pins": {
         "PA3": {"function": "GPIO_Input", "label": "DOWN"}, "PA4": {"function": "GPIO_Input", "label": "UP"},
-        "PA0": {"function": "GPIO_Input", "label": "AIN"}}}))
+        "PA0": {"function": "GPIO_Input", "label": "AIN"}, "PA2": {"function": "GPIO_Input", "label": "EXT"}}}))
     plan, b = B.backend_for(sch, str(elf), str(pins), None, Path(tempfile.mkdtemp(dir=_DIR)), 48)
     at = elf_symbols(str(elf))
 
@@ -506,9 +509,10 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
     try:
         b.start()
         held = dict.fromkeys(d["pin"] for d in plan["digital"])
-        assert set(held) == {"PA0", "PA3", "PA4"}
+        assert set(held) == {"PA0", "PA2", "PA3", "PA4"}
         b.set_inputs(held, {})
         b.advance(0.001)
+        assert read("fresh") == 0x44444445, hex(read("fresh"))
         got = [(read("level"), read("falls"), read("rises"))]
         for pin, level in (("PA4", 1), ("PA4", 0), ("PA4", None), ("PA3", 0), ("PA3", 1), ("PA3", None)):
             held[pin] = level
@@ -516,7 +520,7 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
             s = b.advance(0.001)
             assert s.errors == [], s.errors
             got.append((read("level"), read("falls"), read("rises")))
-        assert got == [(13, 0, 0), (13, 0, 0), (12, 1, 0), (13, 1, 1), (13, 1, 1), (15, 1, 2), (13, 2, 2)], got
+        assert got == [(45, 0, 0), (45, 0, 0), (44, 1, 0), (45, 1, 1), (45, 1, 1), (47, 1, 2), (45, 2, 2)], got
     finally:
         b.stop()
 
