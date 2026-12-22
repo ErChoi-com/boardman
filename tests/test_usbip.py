@@ -117,14 +117,43 @@ def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for()
             c.seq += 1
             c.s.sendall(struct.pack(">6I24x", 2, c.seq, 0x10005, 0, 0, slow))
             assert c.answer(False)[:3] == (4, c.seq, -104)
+            quiet, other = client(), client()                                # one says nothing
+            other.s.sendall(struct.pack(">HHI", 0x0111, 0x8005, 0))
+            assert other.read(12)[11] == 1 and client().attach()[0] == 1, "a device in use is listed, and refused"
+            quiet.s.settimeout(10)
+            assert quiet.s.recv(1) == b"", "a client that says nothing keeps its connection"
+            if turn:                                    # and one that takes no answers must not stop the machine
+                c.s.settimeout(20)
+                one = struct.pack(">10I", 1, 1, 0x10005, 1, 9, 0, 64, 0, 0, 1) + bytes(8)
+                for _ in range(300):
+                    c.s.sendall(one * 1000)
+                time.sleep(1)
+                t0 = time.monotonic()
+                m.run(0.01)
+                assert time.monotonic() - t0 < 30 and "took no data" in m.r.cmd(f"sysbus.{U.USBIP} Status")
             c.s.close()
             time.sleep(0.2)
             m.run(0.3)                                  # the port is reset for the next one
-        assert "ready" in m.r.cmd(f"sysbus.{U.USBIP} Status") and ";" not in m.r.cmd(f"sysbus.{U.USBIP} Status")
+        assert "ready" in m.r.cmd(f"sysbus.{U.USBIP} Status")
     finally:
         for c in open_:
             c.s.close()
         m.r.close()
+
+
+def test_the_bench_offers_usbip_again_after_a_restart():
+    """Catches: a power-cycle that closes the port without a word."""
+    d = T._gamepad()
+    b = B.make_bench(str(next((d / "board").glob("*.kicad_sch"))), str(d / "firmware" / "out" / "gamepad.elf"), str(d / "firmware"))
+    try:
+        port = b.usbip()
+        b.run(0.3)
+        b.restart()
+        b.run(0.3)
+        assert b.usbip_port == port and "ready" in b.usbip_status() and b.errors == [], (b.usbip_status(), b.errors)
+        socket.create_connection(("127.0.0.1", port), 5).close()
+    finally:
+        b.close()
 
 
 # ---------------------------------------------------------------------------- a real Linux host

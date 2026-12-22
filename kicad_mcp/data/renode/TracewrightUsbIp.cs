@@ -80,23 +80,29 @@ namespace Antmicro.Renode.Peripherals.USB
                 {
                     return;
                 }
-                try
+                new Thread(() => Serve(c)) { IsBackground = true, Name = "usbip client" }.Start();
+            }
+        }
+
+        private void Serve(TcpClient c)
+        {
+            try
+            {
+                c.NoDelay = true;
+                c.ReceiveTimeout = Patience;    // until it is attached
+                c.SendTimeout = Patience;
+                Client(c);
+            }
+            catch(Exception e) when(e is IOException || e is ObjectDisposedException || e is SocketException)
+            {
+            }
+            finally
+            {
+                if(Interlocked.CompareExchange(ref client, null, c) == c)
                 {
-                    c.NoDelay = true;
-                    Client(c);
+                    arrived.Enqueue(new Urb { Command = Gone });
                 }
-                catch(Exception e) when(e is IOException || e is ObjectDisposedException || e is SocketException)
-                {
-                }
-                finally
-                {
-                    if(client == c)
-                    {
-                        client = null;
-                        arrived.Enqueue(new Urb { Command = Gone });
-                    }
-                    c.Close();
-                }
+                c.Close();
             }
         }
 
@@ -126,12 +132,12 @@ namespace Antmicro.Renode.Peripherals.USB
                     return;
                 }
                 var bus = Encoding.ASCII.GetString(Read(s, 32)).TrimEnd('\0');
-                var ok = bus == BusId && Volatile.Read(ref ready);
+                var ok = bus == BusId && Volatile.Read(ref ready) && Interlocked.CompareExchange(ref client, c, null) == null;
                 var r = new List<byte> { 1, 0x11, 0, 3, 0, 0, 0, (byte)(ok ? 0 : 1) };
                 if(ok)
                 {
                     r.AddRange(Describe());
-                    client = c;
+                    c.ReceiveTimeout = 0;
                 }
                 s.Write(r.ToArray(), 0, r.Count);
                 if(!ok)
@@ -224,6 +230,11 @@ namespace Antmicro.Renode.Peripherals.USB
             }
             catch(Exception e) when(e is IOException || e is ObjectDisposedException || e is InvalidOperationException)
             {
+                if(client == u.From && u.From.Connected)
+                {
+                    Error("the USB/IP client took no data for " + Patience / 1000 + " s and is disconnected");
+                }
+                u.From.Close();
             }
         }
 
@@ -509,7 +520,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const string BusId = "1-1";
         private const byte Address = 5, FullSpeed = 2;
         private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us, as TracewrightUsbHost
-        private const int MaxTransfer = 1 << 20;
+        private const int MaxTransfer = 1 << 20, Patience = 2000;                       // bytes; ms for a client that says or takes nothing
         private const int Submit = 1, Unlink = 2, ReturnSubmit = 3, ReturnUnlink = 4, Gone = -1;
         private const int ShortNotOk = 1, ZeroPacket = 0x40;                            // URB_* flags
         private const int Pipe = -32, Protocol = -71, Overflow = -75, ConnReset = -104, RemoteIo = -121;    // Linux errno
@@ -521,7 +532,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private readonly HashSet<int> data1 = new HashSet<int>();               // endpoints whose next packet is DATA1
         private readonly Dictionary<int, int> sizes = new Dictionary<int, int>();
         private readonly List<string> errors = new List<string>();
-        private volatile TcpClient client;
+        private TcpClient client;                       // the attached one
         private TcpListener listener;
         private byte[] descriptor = new byte[18], interfaces = new byte[0];
         private bool ready;

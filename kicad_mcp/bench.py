@@ -687,6 +687,7 @@ class Bench:
         self.pause()
         with self._turn():
             pressed, held, volts, last, driven = dict(self.pressed), dict(self.held), dict(self.volts), self.last, self.driven
+            port = self.usbip_port
             self._reset_inputs()
             self.last = dict(last, t=0.0)   # the page keeps showing the board while it boots
             for u in self.plan["firmware_uarts"] or self.uart_text:
@@ -697,6 +698,8 @@ class Bench:
             self.driven |= driven
             self.errors = []
             self._boot()
+            if port:                    # the same port again: whoever was attached has to attach anew
+                self.usbip_port = self.backend.usbip(port)
         if was and not self._closed:
             self.resume()
 
