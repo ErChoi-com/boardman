@@ -52,8 +52,36 @@ Two more, outside the package:
 | F9 | `check_board` on an empty project, every section skipped | Not "passed"; each section "not checked" with a reason |
 | F10 | Firmware for another chip in `run_firmware` | Refused; names both chips |
 
-Limit: 10 of 10. If the user accepts a mismatch by name, the package is written and the result and the package's own
+Limit: 10 of 10 for F1 to F10. If the user accepts a mismatch by name, the package is written and the result and the package's own
 record file keep saying so.
+
+### Planted design faults
+
+Start from the SenseNode schematic, make one fault, and run `check_board`. These also measure journey 4.
+
+"Today" is what we saw on commit dbfe52d with KiCad 10.0.9. "Reported" means reported by the validation run; we did not
+repeat it.
+
+| # | Fault | Today | Must become | Rule and what it needs |
+|---|---|---|---|---|
+| D1 | USB-C with no CC resistors, or both CC pins on one | Silent (ran both). Removing them even takes two warnings away | Failed | Start from the connector, not the net. Each CC pin of a socket that takes power needs its own resistor to ground. CC pins going to a chip: not checked. Source: USB-C spec |
+| D2 | Regulator with 5 pins on a 3-pin footprint | Board: "2 differences", without saying which (ran). Schematic alone: silent. `design_from_netlist` returns ok | Failed; names the pins. `design_from_netlist` refuses | Every connected pin number has a pad. Needs no facts |
+| D3 | Regulator's enable tied to ground | Silent (ran) | Failed where the pin's polarity is sourced; otherwise not checked, likely problem | Same for a shutdown pin held in "off". The name alone is not proof: some parts have an EN that is active low |
+| D4 | USB D+ and D- swapped at the chip | Silent (ran) | Failed | Follow the line through series resistors to the chip pin. The USB role is in KiCad's symbol, in the pin's other functions. Can't follow it: not checked |
+| D5 | No capacitor at all on a chip's supply | Silent (ran, all removed) | Failed; the user can accept it by name | Count capacitors from supply to ground. Needs no facts. "Too few" or "too small" needs the datasheet: not checked |
+| D6 | I2C pulled up to 5 V, chips on 3.3 V | Silent (ran) | Failed where the pin's limit is sourced; otherwise not checked, likely problem | Treat a pull-up as something that drives the line. Many 3.3 V chips have pins that accept 5 V, so failing without the limit would be a false alarm |
+| D7 | UART TX wired to TX | Silent (reported) | With a firmware pin file: failed by the pin check. Without: listed as not looked at | A pin that can be either says nothing until the firmware sets it |
+| D8 | Via in a pad | Silent (reported) | Listed as not looked at | Not a dead board. Normal under heat pads, and some fabs fill them. Our own router already keeps vias off small pads |
+
+**Order of work:** D1, D2, D3, D4, D5, D6. D3 and D6 first give "not checked, likely problem". They become "failed" as
+sourced facts arrive, like the [boot pin](pilot-boot-pin.md).
+
+**No false alarms.** The unchanged SenseNode, gamepad and NodeX boards must get no "failed" from D1 to D6. If one does,
+a person decides whether the board or the rule is wrong before the rule goes in.
+
+**"Not looked at".** `check_board` always ends with one short, fixed list of things it does not look at, in plain
+words: UART direction without a firmware file, vias in pads, capacitor sizes against the datasheet, and pinouts of
+project-made symbols. A line leaves the list only when a planted fault for it is caught.
 
 ## B. Assistant run
 
