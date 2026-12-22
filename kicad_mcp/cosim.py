@@ -35,6 +35,7 @@ from . import design_check as DC
 from .check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
 from . import simulate as SIM
+from .conductors import JOINT_OHMS, ONE_NET_OHMS, conductors, fitted
 
 # ----------------------------------------------------------------------------- stand-in figures
 STANDINS = {
@@ -149,7 +150,7 @@ class Board:
                  override: dict | None = None, standins: dict | None = None):
         self.schematic, self.plan, self.seed = str(schematic), plan, seed
         self.rng = random.Random(seed) if seed is not None else None
-        self.parts, nets = DC._netlist(self.schematic)
+        self.parts, nets, unfitted = fitted(*DC._netlist(self.schematic))
         self.override = dict(override or {})
         self.intent = intent if intent is not None else _intent(self.schematic)
         self.standins = {}
@@ -161,7 +162,8 @@ class Board:
             v = (standins or {}).get(k)
             self.standins[k] = float(v) if v is not None else (nom if self.rng is None else self.rng.uniform(lo, hi))
         self.values: dict = {}          # ref -> the value used (after tolerance)
-        self.skipped: list = []         # (ref, why)
+        self.skipped: list = [(r, "marked do not populate") for r in unfitted]         # (ref, why)
+        self.one: dict = {}             # net -> the set of nets it is one with, by jumpers and the like
         self.lines: list = [".options method=gear rshunt=1e9 reltol=1e-3"]
         self.models: dict = {}
         self.sources: dict = {}         # input source element -> its value at the start
@@ -207,18 +209,26 @@ class Board:
         out: dict = {}
         if self.vdd not in (None, "0"):
             net, seen = self.vdd_net, set()
-            while net in self.ldos and net not in seen:
-                seen.add(net)
-                net = self.ldos[net][0]
-            out[net] = needs[net] if net != self.vdd_net else self.nominal(vcc)
-        out.update({i: v for i, v in needs.items() if i not in self.ldos and i not in out})
+            while (made := self._made(net)) and made not in seen:
+                seen.add(made)
+                net = self.ldos[made][0]
+            out[net] = needs[net] if seen else self.nominal(vcc)
+        for i, v in needs.items():
+            if not self._made(i) and not self.one.get(i, {i}) & set(out):
+                out[i] = v
         return {n: v for n, v in out.items() if _node(n) != "0"}
 
     def nominal(self, vcc: float | None) -> float:
         """The volts the MCU's rail is meant to have. vcc: the plan's, which may be no more than the chip's usual one."""
         net = self.vdd_net or ""
-        return (self.rails.get(net) or (self.ldos[net][2] if net in self.ldos else None)
-                or _rail_volts(net.rsplit("/", 1)[-1]) or vcc or 3.3)
+        nets = [net, *sorted(self.one.get(net, set()) - {net})]
+        made = self._made(net)
+        return (next((self.rails[n] for n in nets if self.rails.get(n)), None) or (self.ldos[made][2] if made else None)
+                or next((v for n in nets if (v := _rail_volts(n.rsplit("/", 1)[-1]))), None) or vcc or 3.3)
+
+    def _made(self, net: str) -> str | None:
+        """The regulator's output this net is, or is one with; else None."""
+        return next((n for n in sorted(self.one.get(net, {net})) if n in self.ldos), None)
 
     def _supply(self, net: str, volts: float):
         """A source of `volts` behind 50 mOhm on a net; the first is the one Cosim.supply() moves."""
@@ -268,13 +278,20 @@ class Board:
             return self.skipped.append((ref, "no pins in the netlist"))
         if kind.startswith("led"):
             return self._led(ref, p, value)
-        if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
-            v = _value(value, "R")
-            if v is None:
+        joins = conductors(ref, p, value)
+        if joins is not None:
+            if any(ohms is None for *_, ohms in joins):
                 return self.skipped.append((ref, f"resistor value {value!r} not understood"))
-            v = self._draw(v, TOLERANCE["R"]) or 1e-3        # a 0 ohm jumper: ngspice takes no 0
-            self.values[ref] = v
-            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
+            if not joins:
+                self.skipped.append((ref, "a jumper drawn open: joins nothing"))
+            for name, a, b, ohms in joins:
+                v = self.values[name] = ohms if ohms <= JOINT_OHMS else self._draw(ohms, TOLERANCE["R"])
+                if ohms < ONE_NET_OHMS:
+                    both = self.one.get(a, {a}) | self.one.get(b, {b})
+                    self.one.update(dict.fromkeys(both, both))
+                if _node(a) != _node(b):
+                    self.lines.append(f"R{name.replace('.', '_')} {_node(a)} {_node(b)} {v:.6g}")
+            return None
         if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
             v = _value(value, "C")
             if not v:

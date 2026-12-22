@@ -160,16 +160,7 @@ def _far_parts(S: _Sch, net: str, num) -> list:
 def _external_pull(S: _Sch, net: str):
     """'up' / 'down' when a resistor ties the net to a rail / to ground, else None."""
     from .firmware import _ground
-    for r, _ in S.nets.get(net, []):
-        ns = S.two_pin(r)
-        if _head(r) != "R" or not ns or net not in ns:
-            continue
-        other = ns[1] if ns[0] == net else ns[0]
-        if _ground(other):
-            return "down"
-        if S.supply(other):
-            return "up"
-    return None
+    return next(("down" if _ground(n) else "up" for n in S.pulls(net)), None)
 
 
 def _led_colour(info: dict) -> str:
@@ -197,8 +188,7 @@ def _rail_leds(S: _Sch, gpio_leds: set) -> list:
             continue
 
         def ends(net, want_ground):
-            nets = [net] + [S.two_pin(r)[1] if S.two_pin(r)[0] == net else S.two_pin(r)[0]
-                            for r, _ in S.nets.get(net, []) if _head(r) == "R" and S.two_pin(r)]
+            nets = [m for n in S.one(net) for m in (n, *(x for x, _, _ in S.joins.get(n, [])))]
             return any(_ground(n) if want_ground else (S.supply(n) and not _ground(n)) for n in nets)
         if ends(a, False) and ends(k, True):
             out.append({"ref": ref, "colour": _led_colour(info), "value": info.get("value", "")})

@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import usb_overlay
 from .app import mcp
+from .conductors import ONE_NET_OHMS, conductors, fitted
 from .fwsim import chip_for
 from .verdict import verdict
 
@@ -331,8 +332,16 @@ class _Sch:
     def __init__(self, schematic: str, mcu: str | None):
         from .design_check import _netlist
         from .signals import SUPPLY_NAME
-        self.parts, knets = _netlist(schematic)
+        parts, drawn = _netlist(schematic)
+        self.parts, knets, self.unfitted = fitted(parts, drawn)
         self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        self.drawn = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in drawn.items()}      # unfitted parts too
+        self.joins: dict = {}                       # net -> [(net, name, ohms)] over each resistor, closed jumper, ...
+        for r, info in self.parts.items():
+            for name, a, b, ohms in conductors(r, info) or ():
+                if a != b:
+                    self.joins.setdefault(a, []).append((b, name, ohms))
+                    self.joins.setdefault(b, []).append((a, name, ohms))
         self.supply_name = SUPPLY_NAME
         gp = {r: {pin_name(d.get("name")): (num, d.get("net", "").lstrip("/"))
                   for num, d in info.get("pins", {}).items() if pin_name(d.get("name"))}
@@ -359,7 +368,7 @@ class _Sch:
         return [(r, p) for r, p in self.nets.get(net, []) if not (r == self.mcu and p == num)]
 
     def wired(self, net, num) -> bool:
-        return bool(net) and not net.startswith("unconnected-") and bool(self.others(net, num))
+        return bool(net) and not net.startswith("unconnected-") and any(x != (self.mcu, num) for x in self.drawn.get(net, []))
 
     def supply(self, net) -> bool:
         if _ground(net) or self.supply_name.search(net.rsplit("/", 1)[-1]):
@@ -370,16 +379,30 @@ class _Sch:
         ps = self.parts.get(ref, {}).get("pins", {})
         return [d.get("net", "").lstrip("/") for d in ps.values()] if len(ps) == 2 else None
 
-    def through_r(self, net):
-        """net, plus the far side of each resistor on it: the nets a part 'on this pin' may sit on."""
-        out = [(net, None)]
-        for r, _ in self.nets.get(net, []):
-            ns = self.two_pin(r)
-            if _head(r) == "R" and ns and net in ns and ns[0] != ns[1]:
-                other = ns[1] if ns[0] == net else ns[0]
-                if not self.supply(other):
-                    out.append((other, r))
+    def one(self, net) -> list:
+        """net and what it is one net with, over closed jumpers, net ties, 0 ohm resistors and beads. A supply ends it."""
+        out = [net]
+        for n in out:
+            if n == net or not self.supply(n):
+                out += [m for m, _, ohms in self.joins.get(n, []) if ohms is not None and ohms < ONE_NET_OHMS and m not in out]
         return out
+
+    def pulls(self, net) -> list:
+        """The supply and ground nets it is tied to by a resistor or a jumper."""
+        signal = [n for n in self.one(net) if n == net or not self.supply(n)]
+        return [m for n in signal for m, _, _ in self.joins.get(n, []) if self.supply(m)]
+
+    def through_r(self, net):
+        """[(net, resistor)]: net and what is one with it, plus the far side of each resistor on it: the nets a part 'on
+        this pin' may sit on."""
+        out = {n: None for n in self.one(net) if n == net or not self.supply(n)}
+        for n in list(out):
+            for other, r, _ in self.joins.get(n, []):
+                if not self.supply(other):
+                    for m in self.one(other):
+                        if not self.supply(m):
+                            out.setdefault(m, r)
+        return list(out.items())
 
 
 def _same_chip(fw: str, names) -> bool:
@@ -444,8 +467,7 @@ def check_pins(S: _Sch, fw: dict) -> dict:
                                  "why": f"firmware drives {pin} as an output; {', '.join(drv)} also drive {net}"})
         if d["dir"] == "in" and not d["pull"]:
             drv = [r for r, p in others if S.pin(r, p).get("type") in DRIVER_TYPES]
-            pulled = [r for r, _ in S.nets.get(net, []) if _head(r) == "R" and S.two_pin(r)
-                      and any(S.supply(n) for n in S.two_pin(r) if n != net)]
+            pulled = S.pulls(net)
             conn = [r for r, _ in others if _head(r) in CONNECTOR_PREFIXES]
             if not drv and not pulled and not conn:
                 warnings.append({"check": "floating", "pin": pin,
@@ -579,9 +601,10 @@ def _leds_buttons(S: _Sch, place=_renode_port):
                     if here.upper() in ("A", "K"):
                         leds[r] = {"pin": pin, "active": "high" if here.upper() == "A" else "low", "via": via}
                 elif switch:
-                    if _ground(far):
+                    ends = S.one(far)
+                    if any(map(_ground, ends)):
                         buttons[r] = {"pin": pin, "pressed": "low", "via": via}
-                    elif S.supply(far):
+                    elif any(map(S.supply, ends)):
                         buttons[r] = {"pin": pin, "pressed": "high", "via": via}
     return leds, buttons
 
@@ -696,8 +719,7 @@ def _held(S: _Sch, fw: dict, driven: set) -> dict:
         if d["pull"]:
             held[pin] = d["pull"] == "up"
             continue
-        rails = {not _ground(o) for r, _ in S.nets.get(net, []) if _head(r) == "R" and S.two_pin(r)
-                 for o in S.two_pin(r) if o != net and S.supply(o)}
+        rails = {not _ground(o) for o in S.pulls(net)}
         if len(rails) == 1 and net:
             held[pin] = rails.pop()
     return held
