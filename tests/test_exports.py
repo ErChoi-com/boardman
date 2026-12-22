@@ -23,6 +23,7 @@ import math
 import re
 import shutil
 import struct
+import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -33,7 +34,7 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import exports
-from kicad_mcp.app import KICAD_SHARE, forget, load, mm
+from kicad_mcp.app import KICAD_CLI, KICAD_SHARE, forget, load, mm
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError)
 _DESIGN: dict = {}
@@ -212,6 +213,37 @@ def _step_digest(text: str):
 _FORMATS_3D = ["step", "stpz", "brep", "xao", "glb", "ply", "stl", "u3d", "3dpdf", "vrml"]
 
 
+def _can_write_ply(pcb: str) -> bool:
+    """Whether this machine's kicad-cli writes PLY, asked of kicad-cli itself (not through exports, whose
+    own answer is under test)."""
+    if "ply" not in _DESIGN:
+        with tempfile.TemporaryDirectory() as t:
+            r = subprocess.run([str(KICAD_CLI), "pcb", "export", "ply", "-f", "--board-only", "-o", str(Path(t) / "x.ply"),
+                                pcb], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        said = r.stdout + r.stderr
+        no = "PLY export is not supported before OCCT" in said
+        assert no or r.returncode == 0, said
+        _DESIGN["ply"] = not no
+    return _DESIGN["ply"]
+
+
+def _refuses_ply(pcb: str) -> None:
+    """export_3d says exactly why it can't write PLY, and leaves nothing behind."""
+    occt = re.search(r"OCC: (\S+)", exports.kicad_version("about")["text"]).group(1)
+    root = Path(pcb).parent
+    before = sorted(root.rglob("*"))
+    try:
+        exports.export_3d(pcb, format="ply")
+    except ValueError as e:
+        said = str(e)
+    else:
+        raise AssertionError("PLY exported by a KiCad that can't write it")
+    assert said == (
+        f"this KiCad can't export PLY: it is built with OpenCASCADE {occt}, and PLY needs 7.7 or later. Use format "
+        "'stl' or 'glb' for a mesh, or a KiCad built with a newer OpenCASCADE"), said
+    assert sorted(root.rglob("*")) == before
+
+
 def _check_3d(fmt: str, path: Path, facts: dict, board_only: bool, project_name: str):
     """The file is the format it claims, and where we can read geometry, its geometry is the board."""
     assert path.exists() and path.stat().st_size > 0, f"{path} missing or empty"
@@ -270,14 +302,18 @@ def _gen_outline(rng):
 
 def test_3d_board_only_is_the_outline(project):
     """Board-only STL/GLB/PLY bounding box = outline (x/y within 1 mm), height = dielectric stack;
-    STEP/STEPZ parse and carry the board body."""
+    STEP/STEPZ parse and carry the board body. A KiCad that can't write PLY refuses it, saying why."""
     from kicad_mcp.board import set_board_outline
     pcb = project["board"]
 
     def f(case):
         set_board_outline(pcb, case["x"], case["y"], case["w"], case["h"])
         forget()
-        return {fmt: exports.export_3d(pcb, format=fmt, board_only=True) for fmt in case["formats"]}
+        formats = list(case["formats"])
+        if "ply" in formats and not _can_write_ply(pcb):
+            _refuses_ply(pcb)
+            formats.remove("ply")
+        return {fmt: exports.export_3d(pcb, format=fmt, board_only=True) for fmt in formats}
 
     def holds(case, out):
         facts = _facts(pcb)
@@ -290,11 +326,15 @@ def test_3d_board_only_is_the_outline(project):
 
 
 def test_3d_every_format_with_parts(work):
-    """Every 3D format with components parses; the STEP holds one model per footprint kind,
-    component_filter keeps only the matching parts and no_components drops them all."""
+    """Every 3D format with components parses (PLY where this KiCad can write it; elsewhere it is refused,
+    saying why); the STEP holds one model per footprint kind, component_filter keeps only the matching parts
+    and no_components drops them all."""
     d = _design(work)
     facts = _facts(d["board"])
     for fmt in _FORMATS_3D:
+        if fmt == "ply" and not _can_write_ply(d["board"]):
+            _refuses_ply(d["board"])
+            continue
         res = exports.export_3d(d["board"], format=fmt)
         _check_3d(fmt, Path(res["file"]), facts, False, "demo")
         assert res["check"]["ok"], res
@@ -315,6 +355,29 @@ def test_3d_every_format_with_parts(work):
                                               include_pads=True, include_silkscreen=True,
                                               include_soldermask=True, output=str(work / "cu.stl"))["file"]))
     assert tri_cu > tri_bo, "copper/silk/mask added no geometry"
+
+
+def test_ply_is_refused_by_the_occt_kicad_was_built_with(project, monkeypatch):
+    """catches: PLY tried on a KiCad built with OpenCASCADE before 7.7 (a kicad-cli error after the output
+    folder is made), or refused on one from 7.7 on. Both builds are checked on any machine by standing in for
+    kicad-cli's build report; 7.10 is after 7.7."""
+    real = exports.cli
+    for occt, ok in (("7.5.1", False), ("7.6.3", False), ("7.7.0", True), ("7.8.1", True), ("7.10.0", True),
+                     ("8.0.0", True), ("7.9.0.dev", True)):
+        def cli(*args, occt=occt, **kw):
+            if args[0] == "version":
+                return re.sub(r"OCC: \S+", f"OCC: {occt}", real(*args))
+            raise RuntimeError("asked kicad-cli to export")
+        monkeypatch.setattr(exports, "cli", cli)
+        if ok:
+            try:
+                exports.export_3d(project["board"], format="ply", output=str(Path(project["board"]).parent / "x.ply"))
+            except RuntimeError as e:
+                assert str(e) == "asked kicad-cli to export", e
+            else:
+                raise AssertionError("export_3d returned without asking kicad-cli")
+        else:
+            _refuses_ply(project["board"])
 
 
 # ----------------------------------------------------------------------------- fabrication
