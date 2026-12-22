@@ -637,8 +637,11 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
 
 
 def _pad_centre(fp) -> tuple[float, float]:
-    """The centre of a footprint's plated pads in mm, KiCad's Y (down): where JLCPCB's CPL puts it."""
+    """The middle of the box around a footprint's copper on F.Cu as KiCad plots it, in mm, KiCad's Y (down): where the CPL
+    puts the part. Not the middle of the pads' centres, which is 1.6 mm away on a SOT-89. For parts at right angles."""
     import pcbnew
-    at = [p.GetPosition() for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
-    xs, ys = [a.x for a in at], [a.y for a in at]
-    return (min(xs) + max(xs)) / 2e6, (min(ys) + max(ys)) / 2e6
+    assert fp.GetOrientationDegrees() % 90 == 0, fp.GetReference()
+    copper = pcbnew.SHAPE_POLY_SET()
+    fp.TransformPadsToPolySet(copper, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE)
+    box = copper.BBox()
+    return (box.GetLeft() + box.GetRight()) / 2e6, (box.GetTop() + box.GetBottom()) / 2e6

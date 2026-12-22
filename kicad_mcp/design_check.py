@@ -97,9 +97,15 @@ _SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
     (r"^rails\[", "V", 0.01, 1e4), (r"^nets\[|^adc\[|^regulators\[.*(vref|want)$|^leds\[.*(vf|vf_tol|_v)$", "V", 0, 1e4),
     (r"^loads\[", "A", 0, 1e4), (r"^filters\[|f3db$", "Hz", 1e-3, 1e12), (r"freq_mhz$", "Hz", 1e-3, 1e5),
     (r"\.fsw$", "Hz", 1, 1e9), (r"^crystals\[.*(want|_pf)$", "F", 0, 1e6), (r"_ma_v$", "A/V", 0, 1e4), (r"_ma$", "A", 0, 1e6),
+    (r"esd_kv$", "V", 0, 100),                                 # the strongest parts say 30 kV: a bare 2000 is volts
+    (r"^parts\[.*\.clamp amps$", "A", 0, 1e4), (r"^parts\[.*\.clamp volts$", "V", 0, 1e4), (r"^parts\[.*\.vout_tc$", "1/C", 0, 0.1),
+    (r"^analog\.models\[.*\.(is|ibv)$", "A", 0, 1e4), (r"^analog\.models\[.*\.(bv|vbr|volts)$", "V", 0, 1e4),
+    (r"^analog\.models\[.*\.(rs|r_dc|r_out)$", "ohm", 0, 1e12), (r"^analog\.temperature$", "C", 0, 1e3),
+    (r"^analog\..*(\.hold\[|\.(vcm|dc|out_limit|linear|range|to)$)", "V", 0, 1e4),
+    (r"^analog\..*(\.(passband|sweep|band|at)| frequency)$", "Hz", 0, 1e12),
     (r"^parts\[.*\.(i_max|iq|isat|irms|if_avg|ihold|ripple_a|vf_i|vbr_i|i_lim)$", "A", 0, 1e4),
-    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 1e4),
-    (r"^parts\[.*\.p_max$", "W", 0, 1e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.(rds_on|r)$", "ohm", 0, 1e12),
+    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 2e4),
+    (r"^parts\[.*\.p_max$", "W", 0, 5e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.rds_on$", "ohm", 0, 1e4), (r"^parts\[.*\.r$", "ohm", 0, 1e12),
     (r"^parts\[.*\.l$", "H", 0, 1e3), (r"^parts\[.*\.(eff|vout_tol)$|^copper\.drop_max$", "a part of 1", 0, 1),
     (r"^parts\[.*\.tj_max$|_c(_max)?$|^derating\['tj_margin_c'", "C", 0, 1e3), (r"^derating\['cap_reverse_v'", "V", 0, 1e4),
     (r"^derating\[", "a part of 1", 0, 100), (r"^parts\[", None, 0, 1e5))]
@@ -114,12 +120,19 @@ def _num(v, what: str) -> float:
     own = _KEY_UNIT.search(key) or (_KEY_UNIT.search("_pf") if key.startswith("crystals[") and key.endswith("].want") else None)
     sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
-        t, unit, scaled = v.strip().replace("−", "-"), None, True
+        t, unit, scaled = v.strip().replace("−", "-").replace("℃", "°C"), None, True
+        t = re.sub(r"(?i)(?<![a-z])ppm\b(?=\s*(/|$))", "ppm", re.sub(r"(?i)deg\s*C\b", "°C", t))
+        if what.startswith("parts["):
+            t = re.sub(r"^(±|\+/?-)\s*", "", t)                  # '±12 V' as a datasheet gives a rating
+        if key.endswith("noise_nv"):
+            t = re.sub(r"\s*/\s*(?:√|rt|sqrt)\s*\(?Hz\)?$", "", t)
         if m := _RKM_VALUE.fullmatch(t):
             x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
             unit = {"V": "V", "A": "A", "R": "ohm", "r": "ohm"}.get(m[2])
         elif t.endswith("%") and sane[1] == "a part of 1":
             x, scaled = _num(t[:-1], "percent") / 100, False
+        elif sane[1] == "1/C" and (m := re.fullmatch(r"(.+?)\s*(ppm|%)(?:\s*/\s*°?\s*[CK])?", t)):
+            x, scaled = _num(m[1], "number") * (1e-6 if m[2] == "ppm" else 1e-2), False
         elif m := _QUANTITY.fullmatch(t):
             pre = m[2] or ""
             x, scaled = float(m[1]) * _PREFIX["meg" if len(pre) == 3 else pre], bool(m[2] or m[3])
@@ -879,6 +892,13 @@ def _same_kind_of_name(items: list) -> bool:
     return len(items) > 1 and len(kinds) == 1 and None not in kinds
 
 
+def joins_two_nets(v: dict) -> bool:
+    """Whether an ERC message of run_erc says that two nets are one, and nobody excluded it. KiCad only warns when a net has
+    two names. Two of one kind is what two labels on one spot look like; a net named once more in another way (a local
+    name for a rail) is common practice."""
+    return v.get("type") == "multiple_net_names" and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+
+
 _NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
 # "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
 # library, the project's own too, could be anything, whatever it is called
@@ -890,6 +910,8 @@ _NO_MATHS = re.compile(r"DEVICE:(D|Q|R)(_\w+)?$|DIODE:|TRANSISTOR_\w+:|AMPLIFIER
 _NO_ANALOG = re.compile(r"DEVICE:(LED|CRYSTAL|RESONATOR)(_\w+)?$|LED:|OSCILLATOR:|CONNECTOR\w*:|MCU_\w+:|MEMORY_\w+:|REGULATOR_\w+:|"
                         r"INTERFACE(_USB|_UART|_EXPANSION)?:|SENSOR\w*:")
 _BUS_NAME = re.compile(r"(?<![A-Z])(SDA|SCL|USB|D[+-]|DP|DM|CC[12]?)(?![A-Z])")
+_SIGNAL_NAME = re.compile(r"(?<![A-Z])(S?CLK|CLOCK|SCK|MCLK|BCK|BCLK|LRCK|MISO|MOSI|SDI|SDO|CIPO|COPI|N?CS|N?SS|TXD?|RXD?|RTS|CTS|SWDIO|SWO|TCK|TMS|TDI|TDO|"
+                          r"CAN[HL]?|LIN|I2[CS]|SPI|UART|USART|RS-?(232|422|485)|LVDS|MDI|MDIO|MDC|HDMI|TMDS|SDIO|QSPI|ETH|PWM|ONEWIRE|1-?WIRE)(?![A-Z])")
 _AMP_PIN = re.compile(r"[+-]|(?!D[+-]|VREF)\w*[+-]|[+-]\w+|\w*IN_?[A-D]?_?[PNM]\d*|AIN\d*")
 
 
@@ -932,6 +954,57 @@ def _no_analog(b: _Board) -> dict | None:
     return not_there("every part is of a kind with no analog signal of its own (no amplifier, comparator, reference, transistor, "
                      "diode but an LED, potentiometer or thermistor), no RC or LC filter was found, and the intent "
                      "names no filter or adc net")
+
+
+# parts that neither send nor take a signal, and connectors that carry no fast one by their name
+_NO_SIGNALS = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE|D|LED|Q)(_\w+)?$|DEVICE:FUSE|DIODE:|TRANSISTOR_\w+:|"
+                         r"SWITCH:|MECHANICAL:|JUMPER:|CONNECTOR_GENERIC\w*:|"
+                         r"CONNECTOR:(CONN_\d+X\d+|SCREW_TERMINAL|BARREL_JACK|TESTPOINT)|DEVICE:BATTERY(_CELL)?$")
+_SIGNAL_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
+_FAST_RULE = re.compile(r"\(constraint\s+(length|skew|diff_pair_\w+)", re.I)
+_TRANSISTOR = re.compile(r"DEVICE:Q(_\w+)?$|TRANSISTOR_\w+:")
+
+
+def _pairs(nets) -> list[str]:
+    """Nets named as the two halves of a differential pair, X+ and X-, X_P and X_N, XP and XN as KiCad pairs them,
+    their numbered kind (LVDS_P1 and LVDS_N1), and _H/_L and _A/_B as CAN and RS-485 name theirs."""
+    have = set(nets)
+    return [f"{n}/{m[1]}{o}{m[3]}" for n in sorted(have) for e, o in (("[+]", "-"), ("P", "N"), ("(?<=_)H", "L"), ("(?<=_)A", "B"))
+            if (m := re.fullmatch(rf"(.+)({e})(\d*)", n)) and f"{m[1]}{o}{m[3]}" in have]
+
+
+def _signal_parts(b: _Board, sch: Path) -> list[str]:
+    """What on the board could carry a signal worth checking: empty when every part is a kind known to send and take
+    none, and nothing points to a bus, a pair or a length goal."""
+    out = []
+    for ref, info in sorted(b.parts.items()):
+        if ref.startswith("#"):
+            continue
+        lib = info.get("lib", "").upper()
+        if not _NO_SIGNALS.match(lib) or _LED_IN_IT.search(lib.split(":")[-1].removeprefix("LED")) or any(
+                d.get("type") in _SIGNAL_TYPES for d in info.get("pins", {}).values()):
+            out.append(f"{ref} ({info.get('lib') or 'no library'})")
+    out += [f"nets {x}" for x in _pairs(b.nets)]
+    out += [f"net {n}" for n in sorted(b.nets) if _BUS_NAME.search(n.upper()) or _SIGNAL_NAME.search(n.upper())]
+    for f in sch.parent.glob("*.kicad_dru"):
+        if m := _FAST_RULE.search(f.read_text(encoding="utf-8", errors="replace")):
+            out.append(f"a {m[1].lower()} rule in {f.name}")
+    return out
+
+
+def _transistors(b: _Board) -> str | None:
+    """Why the analog section left the transistors alone, with the intent that would have them looked at."""
+    qs = [(r, i) for r, i in sorted(b.parts.items()) if _TRANSISTOR.match(i.get("lib", "").upper())]
+    if not qs:
+        return None
+    pins = {str(d.get("name", "")).upper(): d.get("net") for d in qs[0][1].get("pins", {}).values()
+            if not str(d.get("net") or "").startswith("unconnected-(")}
+    i, o = pins.get("B") or pins.get("G") or "<input net>", pins.get("C") or pins.get("D") or "<output net>"
+    return (f"transistor(s) {', '.join(r for r, _ in qs)} not looked at: say in the intent what the circuit does. "
+            f"For {qs[0][0]} as a switch, swept from off to on: "
+            + json.dumps({"analog": {"clamp": {i: {"out": o, "range": [0, 3.3], "out_limit": [0, 5]}}}})
+            + "; as an amplifier: " + json.dumps({"analog": {"ac": {qs[0][0]: {"in": i, "out": o, "gain_db": "20±1"}}}})
+            + ", with your own values. The transistor needs a SPICE model on its symbol")
 
 
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
@@ -1106,10 +1179,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
-            # KiCad only warns when a net has two names. Two of one kind is what two labels on one spot look like; a net
-            # named once more in another way (a local name for a rail) is common practice and stays a warning
-            twice = v.get("type") == "multiple_net_names"
-            joined = twice and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+            twice, joined = v.get("type") == "multiple_net_names", joins_two_nets(v)
             (fails if joined or v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
                 + (" (KiCad names two names per net, there may be more)" if twice else "")
@@ -1209,6 +1279,13 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res["unknown"]:
             warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
                          f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
+        if res.get("why") and not (fails or warns or res["unknown"]):
+            if not (there := _signal_parts(_Board(str(sch), it), sch)) and not any((it.get("signals") or {}).values()):
+                return {"absent": not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, switch or plain "
+                                            "connector: no chip, no USB, Ethernet or other signal connector, no net named as one of a pair or a bus, and "
+                                            "no length rule")}
+            if there:
+                return {"why": f"{res['why']}. Not judged: {', '.join(there[:8])}" + (" ..." if len(there) > 8 else "")}
         # what is plugged into a connector is off the board, and no intent can settle it: told, not a gap
         own = [u for u in res["unknown"] if not any(CV.CONNECTOR_REF.match(u[k].split(".")[0]) for k in ("driver", "receiver"))]
         return {"why": res.get("why"), "gaps": [f"{len(own)} driver/receiver pair(s) with a supply not known, e.g. {own[0]['driver']} -> "
@@ -1220,7 +1297,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not analog_check.wanted(it):
             if absent := _no_analog(_Board(str(sch), it)):
                 return {"absent": absent}
-            return {"why": "nothing to check: give analog ac, noise, clamp or startup in the intent"}
+            why = "nothing to check: give analog ac, noise, clamp or startup in the intent"
+            return {"why": "; ".join(filter(None, (why, _transistors(_Board(str(sch), it)))))}
         res = analog_check.run(str(sch), it)
         for f in res["findings"]:
             if not f["ok"]:
