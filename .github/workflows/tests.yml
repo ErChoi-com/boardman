@@ -81,6 +81,30 @@ jobs:
           "$PY" -m pip install --upgrade pip
           "$PY" -m pip install -r requirements-test.txt pytest-timeout
 
+      # without these the firmware tests skip: they build their programs with the makers' own libraries
+      - name: Compilers and firmware libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib gcc-avr avr-libc arduino-core-avr cmake ninja-build qemu-system-x86 busybox-static zstd cpio
+          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          cd "$RUNNER_TEMP"
+          fetch libopencm3 libopencm3/libopencm3 a3977e14519e4cff8d1feb96445655465797908b
+          make -s -C libopencm3 -j4 TARGETS=stm32/f0 > /dev/null
+          fetch pico-sdk raspberrypi/pico-sdk 2.1.1
+          fetch pico-examples raspberrypi/pico-examples sdk-2.1.1
+          # a stock kernel to be the USB host: only its files are used, nothing is installed
+          mkdir -p linux/deb && cd linux/deb
+          k=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}' | sed 's/^linux-image-//')
+          apt-get download "linux-image-$k" "linux-modules-$k" "linux-modules-extra-$k"
+          for d in *.deb; do dpkg -x "$d" ..; done
+          chmod -R a+rX ..
+          { echo "LIBOPENCM3=$RUNNER_TEMP/libopencm3"; echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk"
+            echo "PICO_EXAMPLES_PATH=$RUNNER_TEMP/pico-examples"; echo "BOARDMAN_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
+
+      - name: Firmware simulators (avr8js, rp2040js)
+        run: '"$PY" -m kicad_mcp.fwsim'
+
       - name: Tests (tests/test_*.py)
         run: |
           "$PY" -m pytest tests/test_*.py -p no:cacheprovider -q -rfE --timeout=900 \
