@@ -619,6 +619,14 @@ def test_supply_pins_left_open_on_purpose_do_not_fail(work):
     vbat = lambda t: t.replace('(name "VDD"', '(name "VBAT"')  # noqa: E731
     assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, ("U1.8",), edit=vbat) == [[], ["U1.8"]]
     assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, edit=vbat) == [["U1.8"], []]          # not marked: forgotten
+    for name in ("VDD/NC", "VDD_USB", "VDD-COIN-3V", "VDD_TCXO", "VDD_FLASH", "VDD_Unused", "GND_SHIELD"):       # DRV2605L pin 6 may float
+        assert not M._MAIN_SUPPLY.fullmatch(name.upper()), name
+    for name in ("VDD", "GND_1", "AVDD_3V3", "VSS2", "VCC_1V8", "AGND", "VDDIO", "GNDA", "VDDA_2"):
+        assert M._MAIN_SUPPLY.fullmatch(name), name
+    drv = ("Driver:DRV2605LDGS", "DRV2605L")
+    drive = {"+3V3": ["U1.10"], "GND": ["U1.8"], "REG": ["U1.1"]}
+    assert _opened(work, drive, ("U1.6",), part=drv) == [[], ["U1.6"]]
+    assert _opened(work, {**drive, "GND": []}, ("U1.6", "U1.8"), part=drv)[0] == ["U1.8"]
     module = lambda t: t.replace("Sensor:BME280", "MCU_Module:BME280")  # noqa: E731
     assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1"]}, ("U1.7",), edit=module) == [[], ["U1.7"]]
     amp = ("Amplifier_Operational:LM358", "LM358")

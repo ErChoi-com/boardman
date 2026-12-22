@@ -192,7 +192,9 @@ _USB_PIN = re.compile(r"CC[12]?|D\d?[+\-PMN]\d?|SBU[12]?|USB_?D\w*")
 _NO_PART = re.compile(r":\w*(TestPoint|MountingHole|Fiducial|Logo)", re.I)      # a symbol nothing comes in by
 
 
-_MAIN_SUPPLY = re.compile(r"[ADP]?V(DD|CC|SS|EE)(IO|A|D)?\d*|[ADP]?GND[AD]?\d*")
+# a whole pin name, with a number or a voltage behind it: GND_1, AVDD_3V3. Not 'VDD/NC' or 'VDD_USB', which some parts
+# may leave open (TI DRV2605L pin 6, VDD/NC: "tied to VDD or left floating")
+_MAIN_SUPPLY = re.compile(r"[ADP]?(V(DD|CC|SS|EE)(IO|A|D)?|GND[AD]?)\d*(_\d+(V\d*)?)?")
 
 
 def _joined_inside(schematic_path: str) -> dict:
@@ -241,7 +243,7 @@ def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, 
             item = {"check": "open_supply", "part": ref, "pin": f"{ref}.{pin}", "why": f"{ref}'s supply pin {pin} ({name}) is wired to nothing"
                     + (", and marked no-connect" if said else "")}
             # a module's spare ground pins, and supplies a chip may do without, are left open on purpose
-            if said and (not _MAIN_SUPPLY.fullmatch(re.split(r"[^A-Z0-9]", name.upper())[0]) or twin and "Module" in info["lib"].split(":")[0]):
+            if said and (not _MAIN_SUPPLY.fullmatch(name.upper()) or twin and "Module" in info["lib"].split(":")[0]):
                 marked.append(item)
             else:
                 bad.append(item)
