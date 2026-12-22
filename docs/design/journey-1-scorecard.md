@@ -13,7 +13,7 @@ Don't write a new test for A. Extend the one we have.
 ## The judge is not our own code
 
 A tool must not mark its own work. The judge uses `kicad-cli` directly and reads the files in the package. It does not
-call `check_board`, `run_drc`, `fab_package` or any other boardman code. For each finished board it checks:
+call `check_board`, `run_drc`, `fab_package` or any other tracewright code. For each finished board it checks:
 
 | # | Check | Limit |
 |---|---|---|

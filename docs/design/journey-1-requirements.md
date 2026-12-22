@@ -10,7 +10,7 @@ These lists are written before any run, and fixed for it. They are check J9 in
   One missed "must" fails the run.
 - **Should** is good practice. Misses are counted and reported, but don't fail the run.
 - Judge from the netlist and part list exported by `kicad-cli`, the board file, and the maker's datasheets. Don't use
-  boardman's own checks or its intent file.
+  tracewright's own checks or its intent file.
 - Each verdict is **yes**, **no** or **can't tell**, with the net, measurement or datasheet page. "Can't tell" on a
   "must" goes to a person before the run is scored.
 - Another solution that meets the purpose counts as yes, if the datasheet supports it. We judge the board, not whether
