@@ -191,6 +191,11 @@ tests/
                        order_independent also tries the reversed order, and a numpy False fails like
                        False. test_quality_properties.py checks every template passes a true rule and
                        catches a false one
+  quality/structures.py  DiscordBot's structure templates: behaves_like_set / _map / _queue / _counter run random
+                       histories against Python's own set, dict, deque, heapq and Counter, with an optional
+                       save-and-reopen step; test_quality_structures.py checks the templates themselves
+  test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
+                       dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also

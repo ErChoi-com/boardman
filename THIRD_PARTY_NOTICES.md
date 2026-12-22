@@ -84,7 +84,10 @@ SOFTWARE.
 ## ErChoi-com/DiscordBot
 https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi-com)
 
-`tests/quality/properties.py` is its `scripts/quality/properties.py` (property templates), copied
-unchanged. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
+`kicad_mcp/properties.py` is its `scripts/quality/properties.py` (property templates), with `catches`,
+`shrink` and stricter comparisons added. `tests/quality/structures.py` is its
+`scripts/quality/structures.py` (data-structure templates), copied unchanged.
+`tests/test_quality_properties.py` and `tests/test_quality_structures.py` are its tests of the two,
+adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
