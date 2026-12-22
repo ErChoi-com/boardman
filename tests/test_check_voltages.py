@@ -175,6 +175,22 @@ def test_resistor_power_against_its_package(work):
     P.postcondition(f, gen, holds, seeds=range(5))
 
 
+def test_ratings_ranges_and_rail_names_by_hand():
+    """What every check above starts from. Catches: one package's rating off (the random cases may miss it), a
+    bare number or '3.3' without its 1 %, a percentage taken as volts, a negative rail read as positive or its
+    range given upside down, +1V8 as 18 V, a name that isn't a voltage read as one."""
+    assert M._R_PKG_W == {"0201": 1 / 20, "0402": 1 / 16, "0603": 1 / 10, "0805": 1 / 8, "1206": 1 / 4,
+                          "1210": 1 / 2, "2010": 3 / 4, "2512": 1}               # thick film chips at 70 C
+    for spec, lo, hi in ((3.3, 3.267, 3.333), (-12, -12.12, -11.88), (0, 0, 0), ([3, 3.6], 3, 3.6), ((-5, 5), -5, 5),
+                         ("3.3", 3.267, 3.333), ("3.3±5%", 3.135, 3.465), ("3.3 +/- 0.1 V", 3.2, 3.4),
+                         ("-5+-10%", -5.5, -4.5), ("1.8±0.05", 1.75, 1.85)):
+        got = M._range(spec, "N")
+        assert abs(got[0] - lo) < 1e-9 and abs(got[1] - hi) < 1e-9, (spec, got)
+    for name, v in (("+3V3", 3.3), ("+1V8", 1.8), ("/+5V", 5), ("-12V", -12), ("+3.3V", 3.3), ("24V", 24), ("-1V25", -1.25),
+                    ("VCC", None), ("+5VA", None), ("5", None), ("V5", None)):
+        assert M._rail_volts(name) == v, (name, M._rail_volts(name))
+
+
 def test_nets_without_a_dc_path_are_unknown(work):
     """Between two caps nothing sets the DC voltage: unknown, not 0 V."""
     sch = _new(work)
