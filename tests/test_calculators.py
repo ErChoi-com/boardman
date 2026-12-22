@@ -174,6 +174,37 @@ def test_coupling_lowers_zdiff():
     P.bounded(lambda g: C.impedance(**g), gen, lo=lambda g: 0.0, hi=two_z0, seeds=range(200))
 
 
+def test_resistance_delay_and_vias_by_hand():
+    """Catches: copper's temperature coefficient off or applied from the wrong temperature, a via barrel counted
+    as a solid rod, a delay not in ps/mm, power as I R, too few vias in parallel."""
+    assert _rel(C.resistance_ohm(10, 10, C.OZ_MM, 120) / C.resistance_ohm(10, 10, C.OZ_MM, 20), 1.393, 1e-6)
+    barrel = math.pi * 0.275 * 0.025                         # mean circumference x plating: 0.3 mm hole, 25 um
+    assert _rel(C.via_barrel_area_mm2(0.3, 0.025), barrel, 1e-9)
+    assert _rel(C.via_resistance_ohm(0.3, 1.6, 0.025), 1.724e-8 * 1.6e-3 / (barrel * 1e-6), 1e-9)  # 1.28 mohm
+    assert _rel(C.via_resistance_ohm(0.3, 1.6, 0.025, 120) / C.via_resistance_ohm(0.3, 1.6, 0.025), 1.393, 1e-6)
+    assert _rel(C.via_current_a(0.3, 0.025, 10), C.trace_current_a(barrel / C.OZ_MM, 10, 1, "external"), 1e-9)
+
+    air = 1e3 / 299.792458                                   # ps/mm at the speed of light: 3.336
+    assert _rel(C.stripline(0.2, 0.5, 4.0)["delay_ps_per_mm"], 2 * air, 1e-9)
+    assert _rel(C.microstrip(0.3, 0.2, 1.0, 0)["delay_ps_per_mm"], air, 1e-9)
+    m = C.microstrip(0.3, 0.2, 4.5, 0.035, "ipc2141")
+    assert _rel(m["er_eff"], 0.475 * 4.5 + 0.67, 1e-9) and _rel(m["delay_ps_per_mm"], air * math.sqrt(2.8075), 1e-9)
+
+    r = C.calc_trace_resistance(0.25, 100, current_a=2)      # 400 squares of 0.497 mohm, 5 K above 20 C
+    ohm = 400 * 1.724e-8 / 34.7e-6 * (1 + 0.00393 * 5)
+    assert _rel(r["resistance_ohm"], ohm, 1e-3) and _rel(r["voltage_drop_v"], 2 * ohm, 1e-3), r
+    assert _rel(r["power_w"], 4 * ohm, 1e-3) and _rel(r["max_current_a"], C.trace_current_a(0.25), 1e-3), r
+    w = C.calc_trace_width(2, length_mm=100)                 # at 25 C ambient + 10 K rise
+    ohm = 1.724e-8 * (1 + 0.00393 * 15) * 0.1 / (w["width_mm"] * 1e-3 * 34.7e-6)
+    assert _rel(w["resistance_ohm"], ohm, 1e-3) and _rel(w["power_w"], 4 * ohm, 1e-3), w
+    assert _rel(w["voltage_drop_v"], 2 * ohm, 1e-3) and "resistance_ohm" not in C.calc_trace_width(2), w
+
+    one = C.via_current_a(0.3)
+    for amps, n in ((0, 1), (one * 0.99, 1), (one * 1.01, 2), (one * 2.5, 3)):
+        v = C.calc_via(current_a=amps)
+        assert v["vias_needed"] == n and _rel(v["voltage_drop_v"], amps * C.via_resistance_ohm(0.3), 1e-3), (amps, v)
+
+
 def test_impedance_from_board_stackup(board):
     """A default 1.6 mm two-layer board: F.Cu is microstrip over 1.53 mm of er 4.5."""
     r = C.calc_impedance(0.3, board_path=board, layer="F.Cu")
