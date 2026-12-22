@@ -49,7 +49,7 @@ USB_RD_TOL = 0.20           # a sink that does not read CC (ST AN5225 table 6, f
 USB_PULLUP = (1425.0, 1575.0)   # 1.5 kΩ ± 5 %, USB 2.0 table 7-7
 USB_PULLUP_RAIL = (3.0, 3.6)
 USB_NO_PULLUP = {"internal": "the chip has the pull-up inside", "host": "this port is a host, which has no pull-up"}
-I2C_LINES = ("SCL", "SDA")
+I2C_LINE = re.compile(r"(I2C\d*)?(SCL|SDA)\d*")      # SCL, SDA1, I2C2SCL
 CC_PINS = ("CC", "CC1", "CC2")
 
 
@@ -143,7 +143,7 @@ def _supply_unknown(b, net) -> list:
 def i2c(b, findings, needs, corners, finding):
     seen = set()
     for net in sorted(b.nets):
-        if not (set(I2C_LINES) & (_tokens(net) | _pin_names(b, net))) and net not in b.it["i2c"]:
+        if not any(I2C_LINE.fullmatch(t) for t in _tokens(net) | _pin_names(b, net)) and net not in b.it["i2c"]:
             continue          # not an I2C line
         if _unwired(net) or b.ground(net) or b.rail(net) is not None:
             continue          # a pin left open, or strapped to a supply (a sensor's SPI mode): no bus here
@@ -197,7 +197,9 @@ def usb_side(name) -> str | None:
     """'D+' or 'D−' for a pin or function named so: D+, DP, DM, DN1, USB_DP, USB_OTG_FS_DM, UD+, GPIO19/USB_D-."""
     sides = set()
     for t in re.split(r"[/,\s()|]+", str(name).upper()):
-        if m := re.fullmatch(r"(?:U|\w*USB\w*_|USB|\w*_[FH]S_|IO_)?_?D_?([P+MN\-−])\d*", t):
+        if m := re.fullmatch(r"\w*USB_?D_?([PM+\-−])_?(?:DN|UP|DS|US)\d*", t) or re.fullmatch(r"D\d+([+\-−])", t):
+            sides.add("D+" if m[1] in "P+" else "D−")      # a hub's port: USBDP_DN1; a stacked socket's: D1+
+        elif m := re.fullmatch(r"(?:U|\w*USB\w*_|USB|\w*_[FH]S_|IO_)?_?D_?([P+MN\-−])\d*", t):
             sides.add("D+" if m[1] in "P+" else "D−")
     return sides.pop() if len(sides) == 1 else None
 
@@ -358,7 +360,15 @@ def usb(b, findings, needs, corners, finding):
         for side, net in wired.values():
             lines.setdefault(net, set()).add(side)
         both = sorted(net for net, sides in lines.items() if len(sides) > 1)
+        chip = any(_follow(b, net, conn)[0] for net in lines)
         lines = {net: next(iter(sides)) for net, sides in lines.items() if len(sides) == 1}
+        if not chip:          # a charging port joins D+ and D−, or holds them at a level with resistors
+            on = sorted({r for net in [*lines, *both] for r in _reaches(b, net, conn)})
+            needs.append({"check": "usb_data_order", "part": conn, "why": f"{conn} "
+                          + (f"D+ and D− are both on {', '.join(both)} and reach" if both else "D+ and D− reach")
+                          + f" no chip{', only ' + ', '.join(on) if on else ''}: a charging port, or lines that go on past "
+                            "those parts? (order and pull-up not checked)"})
+            continue
         for net in both:
             findings.append(finding("usb_data_order", net, [conn], f"{conn} D+ and D− are both on {net}", 0, "", (0, 0), (1, 1)))
         if len(set(lines.values())) == 2:      # with one side missing the port has failed above already

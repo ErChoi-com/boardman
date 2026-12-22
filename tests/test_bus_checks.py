@@ -277,3 +277,38 @@ def test_what_could_not_be_checked_keeps_the_rest_from_passing(work):
     out = worst_case(sch, {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%", "SEL": [0, 5]}})
     assert out["nets"]["MID"]["ok"] and out["status"] == "partly checked" and "SEL" in out["why"], out
     assert worst_case(sch, {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%"}})["passed"] is True
+
+
+def test_a_port_that_reaches_no_chip_is_not_checked(work):
+    """Mistake caught: a USB-A charging port (D+ and D− joined and biased, or held by dividers: USB Battery Charging 1.2,
+    and the maker's own dividers) failed as data lines shorted or pulled up wrongly."""
+    import _validation as V
+    a = ("Connector:USB_A", "USB_A")
+    r = {"J1": a, "R1": "43k", "R2": "51k", "R3": "43k", "R4": "51k"}
+    ports = ({"J1": a}, {"+5V": ["J1.1"], "GND": ["J1.4"], "DCP": ["J1.2", "J1.3"]}), \
+        ({k: r[k] for k in ("J1", "R1", "R2")}, {"+5V": ["J1.1", "R1.1"], "GND": ["J1.4", "R2.2"], "DCP": ["J1.2", "J1.3", "R1.2", "R2.1"]}), \
+        (r, {"+5V": ["J1.1", "R1.1", "R3.1"], "GND": ["J1.4", "R2.2", "R4.2"], "DP": ["J1.3", "R1.2", "R2.1"], "DN": ["J1.2", "R3.2", "R4.1"]})
+    for i, (parts, nets) in enumerate(ports):
+        out = _D().check_design(V.schematic(work / f"dcp{i}", parts, nets), {"rails": {"+5V": 5}})
+        assert not _bad(out) and out["passed"] is None and "no chip" in _need(out, "usb_data_order")["J1"], out
+    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")       # joined at a chip: still a fault
+    out = _D().check_design(V.schematic(work / "joined", {"J1": a, "U1": mcu}, {
+        "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "D": ["J1.2", "J1.3", "U1.33"]}), {})
+    assert ("usb_data_order", "D") in _bad(out), out
+
+
+def test_hub_ports_stacked_sockets_and_numbered_i2c_lines_are_seen(work):
+    """Mistake caught: USBDP_DN1 (D+ of a hub's port 1) read as D−; a stacked socket's D1+ and D1−, and SCL1 / SDA1,
+    skipped without a word."""
+    import _validation as V
+    from kicad_mcp.bus_checks import usb_side
+    for name, side in (("USBDP_DN1/PRT_DIS_P1", "D+"), ("USBDM_DN1/PRT_DIS_M1", "D−"), ("USBDP_UP", "D+"), ("USBDM_UP", "D−"),
+                       ("D1+", "D+"), ("D2-", "D−"), ("D+", "D+"), ("DN1", "D−"), ("USB_OTG_FS_DM", "D−"), ("DP2", "D+")):
+        assert usb_side(name) == side, name
+    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
+    out = _D().check_design(V.schematic(work / "stack", {"J1": ("Connector:USB_A_Stacked", "USB2xA"), "U1": mcu}, {
+        "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "P1": ["J1.3", "U1.32"], "N1": ["J1.2", "U1.33"]}), {"usb": {"pullup": "host"}})
+    assert {("usb_data_order", "P1"), ("usb_data_order", "N1"), ("usb_data_lines", "J1")} <= _bad(out), out
+    out = _D().check_design(V.schematic(work / "i2c", {"U1": mcu, "J2": V.HEADER2}, {
+        "SDA1": ["U1.43", "J2.1"], "SCL1": ["U1.42", "J2.2"], "GND": ["U1.8"]}), {})
+    assert {"SDA1", "SCL1"} <= set(_need(out, "i2c_rise")), out
