@@ -13,7 +13,8 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
   Value can't be read is left out like one with no model. Parts marked do-not-populate are not there.
 - Checks: 'expected' (a net outside the range given in expect), 'above_supply' / 'below_ground' (an
   IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum),
-  'no_supply' (a chip whose supply pin sits at 0 V), 'cap_voltage' (over the cap's rating from its
+  'no_supply' (a chip whose supply pin sits at 0 V), 'open_supply' (a fitted chip's supply or ground pin wired to
+  nothing; one marked no-connect fails too when it is a VDD, VCC, VSS or GND, else it is a warning), 'cap_voltage' (over the cap's rating from its
   Value like '100n 16V' or a Voltage field: a violation; above 80 %: a warning), 'resistor_power'
   (V^2/R over the rating of its footprint size: a violation; above 50 %: a warning),
   'sim_value_mismatch' (a resistor ngspice was given a value other than its drawn Value: the numbers are
@@ -188,6 +189,62 @@ _OUTPUT_PIN = re.compile(r"V?OUT\d*|VO\d*")
 _SERIES = re.compile(r"Device:(R|L|D|Fuse|Polyfuse|FerriteBead)(_|$)|Diode:")      # by its KiCad symbol, not its reference
 _USB_PIN = re.compile(r"CC[12]?|D\d?[+\-PMN]\d?|SBU[12]?|USB_?D\w*")
 _NO_PART = re.compile(r":\w*(TestPoint|MountingHole|Fiducial|Logo)", re.I)      # a symbol nothing comes in by
+
+
+_MAIN_SUPPLY = re.compile(r"[ADP]?V(DD|CC|SS|EE)(IO|A|D)?\d*|[ADP]?GND[AD]?\d*")
+
+
+def _joined_inside(schematic_path: str) -> dict:
+    """{lib id: [sets of pin numbers]} that a symbol says are joined inside the part (KiCad's jumper pin groups)."""
+    from .hierarchy import project_root
+    out: dict = {}
+    for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if "(jumper_pin_groups" not in text:
+            continue
+        for sym in S.find(S.first(S.parse(text), "lib_symbols") or [], "symbol"):
+            if groups := S.first(sym, "jumper_pin_groups"):
+                out[str(sym[1])] = [{str(p) for p in g} for g in groups[1:] if isinstance(g, list)]
+    return out
+
+
+def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, list]:
+    """(violations, warnings): supply and ground pins of fitted chips that are wired to nothing. A net with no other pin
+    than supply pins of the same chip is nothing too, unless it is a power net or the pin's own name (a hidden pin)."""
+    power, where, inside = _power_names(schematic_path), {}, _joined_inside(schematic_path)
+    for full, pins in knets.items():
+        for ref, pin, typ in pins:
+            where.setdefault(ref, {}).setdefault(str(pin), []).append((full, typ))
+    bad, marked = [], []
+    for ref, pins in sorted(where.items()):
+        info = parts.get(ref)
+        if not info or ref.startswith("#") or info.get("dnp") or CONNECTOR_REF.match(ref) or info["lib"].startswith("Connector"):
+            continue
+
+        def loose(pin):
+            for full, typ in pins[pin]:
+                short, name = full.lstrip("/"), str(info["pins"].get(pin, {}).get("name", ""))
+                alone = all(r == ref and t.split("+")[0] == "power_in" for r, _, t in knets[full])
+                if not short.startswith("unconnected-") and (not alone or full in power or short in power or short == name
+                                                             or _rail_volts(full) is not None):
+                    return False
+            return True
+        for pin in sorted(pins):
+            if pins[pin][0][1].split("+")[0] != "power_in" or not loose(pin):
+                continue
+            if any(pin in g and any(q in pins and not loose(q) for q in g - {pin}) for g in inside.get(info["lib"], ())):
+                continue
+            name = str(info["pins"].get(pin, {}).get("name", "")).strip("~{}")
+            said = any("no_connect" in t for _, t in pins[pin])
+            twin = any(q != pin and d.get("name", "").strip("~{}") == name and q in pins and not loose(q) for q, d in info["pins"].items())
+            item = {"check": "open_supply", "part": ref, "pin": f"{ref}.{pin}", "why": f"{ref}'s supply pin {pin} ({name}) is wired to nothing"
+                    + (", and marked no-connect" if said else "")}
+            # a module's spare ground pins, and supplies a chip may do without, are left open on purpose
+            if said and (not _MAIN_SUPPLY.fullmatch(re.split(r"[^A-Z0-9]", name.upper())[0]) or twin and "Module" in info["lib"].split(":")[0]):
+                marked.append(item)
+            else:
+                bad.append(item)
+    return bad, marked
 
 
 def _is_coil(ref: str, info: dict) -> bool:
@@ -644,6 +701,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             cant.append(f"{net}: {unknown_out[net]}")
         elif not (lo - 1e-9 <= volts.get(net, float("nan")) <= hi + 1e-9):
             violations.append({"check": "expected", "net": net, "volts": volts.get(net), "want": [lo, hi]})
+
+    opened, marked = open_supplies(schematic_path, parts, knets)
+    violations += opened
+    warnings += marked
 
     # IC pins against the chip's own supply and ground
     pin_net = {}

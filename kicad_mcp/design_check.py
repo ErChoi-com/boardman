@@ -883,7 +883,8 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 # what no section looks at, told with every result. A line leaves only when a test plants its fault and it is caught
 NOT_LOOKED_AT = [
     "whether each chip has the capacitors its datasheet asks for",
-    "supply, enable and boot pins left open or held the wrong way",
+    "enable and boot pins left open or held the wrong way, a chip's supply unit not placed, and optional supply pins "
+    "(VBAT, VREF) marked no-connect",
     "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
     "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
     "an LED drawn the wrong way round",

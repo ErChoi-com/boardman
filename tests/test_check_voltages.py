@@ -586,3 +586,40 @@ def test_a_switching_regulators_output_is_the_net_behind_its_inductor(work):
                  {"+12V": ["U1.1"], "GND": ["U1.3", "U1.5", "C1.2", "D1.2"], "SW": ["U1.2", "L1.1", "D1.1"], "VO": ["L1.2", "C1.1", "U1.4"]})
     why = M.check_voltages(sch)["why"]
     assert "rails.VO, its output voltage" in why and "rails.SW" not in why, why
+
+
+def _opened(work, nets, nc=(), part=("Sensor:BME280", "BME280"), edit=None, ref="U1"):
+    from pathlib import Path
+    import _validation as V
+    sch = V.schematic(work / f"os{len(list(work.iterdir()))}", {ref: part}, nets, nc=list(nc))
+    if edit:
+        Path(sch).write_text(edit(Path(sch).read_text(encoding="utf-8")), encoding="utf-8")
+    out = M.check_voltages(sch)
+    return [[x["pin"] for x in out[k] if x["check"] == "open_supply"] for k in ("violations", "warnings")]
+
+
+def test_a_supply_or_ground_pin_wired_to_nothing_fails(work):
+    """Mistake caught: a chip's VDD or second GND left open, or on a label nothing else has, said by nobody (ERC is quiet about
+    one marked no-connect)."""
+    rest = {"SDA": ["U1.3"], "SCL": ["U1.4"], "CS": ["U1.2"], "AD": ["U1.5"]}
+    ok = {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1", "U1.7"], **rest}
+    assert _opened(work, ok) == [[], []]
+    for nc in ((), ("U1.8", "U1.7")):
+        assert _opened(work, {"+3V3": ["U1.6"], "GND": ["U1.1"], **rest}, nc) == [["U1.7", "U1.8"], []], nc
+    assert _opened(work, {**ok, "+3V3": ["U1.6"], "SENS_PWR": ["U1.8"]}) == [["U1.8"], []]
+
+
+def test_supply_pins_left_open_on_purpose_do_not_fail(work):
+    """The boards the check above must leave alone: a part not fitted, a no-connect pin, a spare supply marked no-connect,
+    a unit that is not used, pins the symbol joins, a module's spare grounds."""
+    half = {"+3V3": ["U1.6"], "GND": ["U1.1"]}
+    assert _opened(work, half, ("U1.8", "U1.7"), edit=lambda t: t.replace("(dnp no)", "(dnp yes)")) == [[], []]
+    join = lambda t: t.replace('(symbol "Sensor:BME280"', '(symbol "Sensor:BME280" (jumper_pin_groups ("1" "7") ("6" "8"))', 1)  # noqa: E731
+    assert _opened(work, half, ("U1.8", "U1.7"), edit=join) == [[], []]
+    vbat = lambda t: t.replace('(name "VDD"', '(name "VBAT"')  # noqa: E731
+    assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, ("U1.8",), edit=vbat) == [[], ["U1.8"]]
+    assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, edit=vbat) == [["U1.8"], []]          # not marked: forgotten
+    module = lambda t: t.replace("Sensor:BME280", "MCU_Module:BME280")  # noqa: E731
+    assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1"]}, ("U1.7",), edit=module) == [[], ["U1.7"]]
+    amp = ("Amplifier_Operational:LM358", "LM358")
+    assert _opened(work, {"A": ["U1.1", "U1.2"], "B": ["U1.3"]}, part=amp) == [[], []]
