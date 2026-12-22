@@ -95,15 +95,20 @@ MUTATIONS = [
 
 def _shape_ok(out, skipped=()):
     """passed follows the sections, a skipped section is left out or marked skipped with no
-    failures, and every top-level failure is 'section: ...' of a section that reports it."""
+    failures, every top-level failure is 'section: ...' of a section that reports it, and a section
+    is passed only when it was checked: otherwise it says why, and so does the board's not_checked."""
     secs = out["sections"]
     assert set(SECTIONS) - set(skipped) <= set(secs) <= set(SECTIONS), sorted(secs)
     for name in set(skipped) & set(secs):
         assert secs[name].get("skipped") is True and not secs[name]["failures"], (name, secs[name])
         assert not any(f.startswith(f"{name}:") for f in out["failures"]), (name, out["failures"])
     for name, s in secs.items():
-        assert s["passed"] is (not s["failures"]) or s.get("skipped"), (name, s)
-    assert out["passed"] is all(s["passed"] for s in secs.values()), out
+        assert s["passed"] is {"passed": True, "failed": False, "not checked": None}[s["status"]], (name, s)
+        assert (s["passed"] is False) is bool(s["failures"]), (name, s)
+        assert s.get("why") if s["passed"] is None else not (s["passed"] and s.get("why")), (name, s)
+        assert not s.get("skipped") or s["passed"] is None, (name, s)
+        assert any(n.startswith(f"{name}: ") for n in out["not_checked"]) or s["passed"] is not None, (name, out)
+    assert out["passed"] is all(s["passed"] is not False for s in secs.values()), out
     assert out["passed"] is (not out["failures"]), out
     for f in out["failures"]:
         sec = f.split(":", 1)[0]
@@ -126,7 +131,9 @@ def test_clean_board_passes_every_section(work):
 
     def holds(form, out):
         _shape_ok(out)
-        bad = {n: s["failures"] for n, s in out["sections"].items() if not s["passed"]}
+        bad = {n: s["failures"] for n, s in out["sections"].items() if s["passed"] is False}
+        checked = {n for n, s in out["sections"].items() if s["passed"]}
+        assert checked == set(SECTIONS) - {"analog", "pcb", "copper"}, out["not_checked"]   # no analog intent, no board
         assert out["passed"] is True and not bad, bad
         assert out["sections"]["pcb"].get("skipped") is True, out["sections"]["pcb"]
 
@@ -206,3 +213,70 @@ def test_intent_json_in_the_project_is_used_when_intent_is_none(work):
                 out["failures"]
 
     P.postcondition(f, gen, holds, seeds=range(4))
+
+
+def test_a_board_with_nothing_checked_does_not_pass(work):
+    """Every section skipped, or the only one left with nothing in the intent to check: passed is
+    None, never True. Catches: 'skipped' and 'nothing to check' counted as passes."""
+    p = _clean(work)
+    for skip, intent in ((list(SECTIONS), INTENT), ([s for s in SECTIONS if s != "worst_case"], {}),
+                         ([s for s in SECTIONS if s != "pcb"], INTENT)):
+        out = _D().check_board(p["project"], intent, skip=skip)
+        assert out["passed"] is None and out["why"] and out["failures"] == [], out
+        assert {n.split(":")[0] for n in out["not_checked"]} == set(SECTIONS), out["not_checked"]
+
+
+def test_a_schematic_with_nothing_to_compute_is_not_a_design_pass(work):
+    """Two parts with no formula behind them. Catches: all([]) of no findings read as a pass, in
+    check_design and in check_board's design section."""
+    p = create_project(str(work / "none"), "b")
+    SC.add_symbol(p["schematic"], "Device:R", 24 * G, 24 * G, ref="R1", value="10k", footprint=_RFP)
+    res = _D().check_design(p["schematic"], {})
+    assert res["findings"] == [] and res["passed"] is None and res["why"], res
+    out = _D().check_board(p["project"], {}, skip=[s for s in SECTIONS if s != "design"])
+    assert out["sections"]["design"]["status"] == "not checked" and out["passed"] is None, out
+
+
+def test_an_empty_schematic_passes_nothing(work):
+    """Catches: ERC, voltages, signals or the drawing of a sheet with no parts read as a pass."""
+    out = _D().check_board(create_project(str(work / "empty"), "b")["project"], {})
+    assert out["passed"] is None and out["failures"] == [], out
+    assert {n: s["status"] for n, s in out["sections"].items()} == dict.fromkeys(SECTIONS, "not checked"), out
+
+
+def test_each_section_with_nothing_to_judge_says_so(work):
+    """One resistor from nowhere to nowhere, on a board. Catches: stress, worst_case or copper (a
+    rail named, no load on it) with no finding read as a pass."""
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    p = create_project(str(work / "one"), "b")
+    SC.add_symbol(p["schematic"], "Device:R", 24 * G, 24 * G, ref="R1", value="10k", footprint=_RFP)
+    SC.label_pin(p["schematic"], "R1.1", "FLOAT")
+    sync_pcb_from_schematic(p["schematic"], p["board"])
+    for name, intent in (("stress", {}), ("worst_case", {"nets": {"FLOAT": [1, 2]}}), ("copper", {"rails": {"FLOAT": 5}})):
+        s = _D().check_board(p["project"], intent, skip=[x for x in SECTIONS if x != name])["sections"][name]
+        assert s["passed"] is None and s["why"] and not s.get("skipped"), (name, s)
+
+
+def test_erc_errors_the_project_ignores_are_listed(work):
+    p = _clean(work)
+    _pin_open(p["schematic"])
+    pro = Path(p["project"])
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    data.setdefault("erc", {}).setdefault("rule_severities", {})["pin_not_connected"] = "ignore"
+    pro.write_text(json.dumps(data), encoding="utf-8")
+    out = _D().check_board(p["project"], INTENT, skip=[s for s in SECTIONS if s != "erc"])
+    assert any(n.startswith("erc:") and "pin_not_connected" in n for n in out["not_checked"]), out
+
+
+def test_a_board_kicad_cannot_compare_is_listed(work, monkeypatch):
+    """The PCB section with DRC done and the schematic comparison not. Catches: None differences
+    read as none found."""
+    from kicad_mcp import cli_tools
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    p = _clean(work)
+    sync_pcb_from_schematic(p["schematic"], p["board"])
+    real = cli_tools.run_drc
+    monkeypatch.setattr(cli_tools, "run_drc", lambda *a, **k: {
+        **real(*a, **k), "schematic_parity": None, "schematic_parity_not_checked": "could not read it"})
+    out = _D().check_board(p["project"], INTENT, skip=[s for s in SECTIONS if s != "pcb"])
+    assert "pcb: schematic against PCB: could not read it" in out["not_checked"], out["not_checked"]

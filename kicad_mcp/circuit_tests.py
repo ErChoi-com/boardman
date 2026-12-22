@@ -26,6 +26,7 @@ Run: python {fname}   (or pytest; one test per section)
 from __future__ import annotations
 
 import sys
+import unittest
 from pathlib import Path
 
 sys.path.insert(0, {repo!r})  # kicad-mcp, if it is not installed
@@ -44,6 +45,8 @@ def _check():
 
 def _section(name):
     s = _check()["sections"][name]
+    if s["passed"] is None:   # a skip in the test report, not a pass
+        raise unittest.SkipTest(s["why"])
     assert s["passed"], f"{{name}} failed:\\n  " + "\\n  ".join(s["failures"])
 
 {tests}
@@ -51,11 +54,12 @@ def _section(name):
 def main():
     res = _check()
     for name, s in res["sections"].items():
-        state = "skip" if s.get("skipped") else "PASS" if s["passed"] else "FAIL"
-        print(f"{{state}} {{name}}" + (f" ({{len(s['warnings'])}} warning(s))" if s["warnings"] else ""))
+        state = {{True: "PASS", False: "FAIL", None: "not checked"}}[s["passed"]]
+        print(f"{{state}} {{name}}" + (f": {{s['why']}}" if s["passed"] is None else "")
+              + (f" ({{len(s['warnings'])}} warning(s))" if s["warnings"] else ""))
         for f in s["failures"]:
             print(f"     {{f}}")
-    print("passed" if res["passed"] else f"{{len(res['failures'])}} failure(s)")
+    print("passed" if res["passed"] else res.get("why") or f"{{len(res['failures'])}} failure(s)")
     sys.exit(0 if res["passed"] else 1)
 
 
@@ -72,7 +76,7 @@ def export_board_checks(path: str, out_path: str | None = None, intent: dict | N
     nothing; the rules come from the project's intent.json, so edits that keep the board within its
     intent still pass. intent: when given, written to <project>/intent.json first. path: project
     folder, .kicad_pro or .kicad_sch. out_path defaults to <project>/tests/test_<board>_board.py.
-    Returns {path, tests, intent_path, passed_now, failures_now}."""
+    Returns {path, tests, intent_path, passed_now, failures_now, not_checked_now}."""
     from .design_check import _project, check_board, load_intent
     skip = list(skip or [])
     if any(s not in _SECTIONS for s in skip):
@@ -95,4 +99,4 @@ def export_board_checks(path: str, out_path: str | None = None, intent: dict | N
     res = check_board(str(sch), skip=skip)
     return {"path": str(out), "tests": re.findall(r"^def (test_\w+)", text, re.M),
             "intent_path": str(intent_path) if intent_path.exists() else None,
-            "passed_now": res["passed"], "failures_now": res["failures"]}
+            "passed_now": res["passed"], "failures_now": res["failures"], "not_checked_now": res["not_checked"]}
