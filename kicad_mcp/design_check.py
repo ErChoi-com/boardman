@@ -874,7 +874,7 @@ NOT_LOOKED_AT = [
 
 def _same_kind_of_name(items: list) -> bool:
     """Whether KiCad's two items are two local, two global or two hierarchical labels, or two power symbols."""
-    kinds = {"power symbol" if re.search(r"#\w", str(i)) else str(i).partition("'")[0].strip() if "'" in str(i) else None
+    kinds = {"power symbol" if re.match(r"Symbol #", str(i)) else str(i).partition("'")[0].strip() if "'" in str(i) else None
              for i in items}
     return len(items) > 1 and len(kinds) == 1 and None not in kinds
 
@@ -1102,7 +1102,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         from .cli_tools import not_reported, run_erc
         from .schematic_extra import lint_schematic
         gaps = []
-        rep = run_erc(str(sch), max_items=500)
+        rep = run_erc(str(sch), max_items=None)
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
@@ -1246,7 +1246,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         fails += edge["failures"]
         warns += edge["notes"]
         gaps = []
-        rep = run_drc(str(pcb), max_items=500)
+        rep = run_drc(str(pcb), max_items=None)
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
