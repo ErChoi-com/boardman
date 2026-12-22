@@ -40,6 +40,7 @@ def _board(work: Path) -> str:
         b.Add(s)
     fp = load_footprint(SWITCH, work)
     fp.SetReference("SW1")
+    fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)   # "not in schematic": there is no symbol for it
     fp.SetPosition(pcbnew.VECTOR2I_MM(25, 20))
     b.Add(fp)
     b.Save(pcb)
@@ -83,6 +84,7 @@ def test_a_board_within_the_fab_limits_exports(work):
         b.Remove(fp)
     fp = load_footprint("Resistor_SMD:R_0805_2012Metric", work)
     fp.SetReference("R1")
+    fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)   # "not in schematic": there is no symbol for it
     fp.SetPosition(pcbnew.VECTOR2I_MM(25, 20))
     b.Add(fp)
     b.Save(pcb)

@@ -867,6 +867,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                          "formula": "filled area now vs after a refill: refill the zones before trusting the copper"})
     board = load(str(pcb))
     stack = board_stackup(str(pcb))
+    warnings += [{"check": "stackup", "why": x} for x in
+                 dict.fromkeys(x for layer in stack for x in layer.get("assumed", ()) if "epsilon_r" not in x)]
     pins = b.pins                       # ref -> {pin: net}
     ground = [n for n in b.nets if b.ground(n)]
 

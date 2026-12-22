@@ -606,6 +606,42 @@ def test_a_passive_the_dc_run_cannot_solve_is_named_not_skipped(work):
     assert dark["cap_voltage"]["part"] == "C1", out["needs"]
     assert not any(n["power_path"] for n in dark.values())
     by = _by(out)
-    assert ("resistor_power", "R1") in by, out["findings"]           # the reference's bias: solved
+    # the reference has no model, so its bias resistor R1 is not solved either. Left out of the DC run, the CJ431
+    # lets REF rise to 12 V and R1 seem to burn nothing; a TL431-type reference with K on REF holds VREF, 2.5 V, there
+    # (TL431 data sheet), and R1 burns 9.5² / 2.7k = 33 mW
+    assert ("resistor_power", "R1") not in by, out["findings"]
+    assert "R1" in {n["part"] for n in out["needs"] if n["check"] == "resistor_power"}, out["needs"]
     r3 = by[("resistor_power", "R3")]
     _ap(r3["value"], (RAILS["+12V"]["max"] - RAILS["+5V"]["min"]) ** 2 / 1e3)
+
+
+def test_a_capacitors_type_is_read_from_what_states_it():
+    """Mistake caught: "elec" found inside "Dielectric" or "Samsung Electro-Mechanics", so a ceramic allowed 0.8 of its
+    rating, not 0.5; a real electrolytic or tantalum no longer known by its symbol, footprint or value."""
+    kind = lambda value="10u 16V", fp="", lib="Device:C", **fields: _S()._dielectric(  # noqa: E731
+        {"value": value, "footprint": fp, "lib": lib, "fields": fields})
+    chip = "Capacitor_SMD:C_0603_1608Metric"
+    for code in ("X5R", "X7R", "C0G", "COG", "NP0", "Y5V"):
+        for fp in ("", chip, "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm"):
+            assert kind(fp=fp, Dielectric=code) == "ceramic", (code, fp)
+        assert kind(f"100nF/50V/{code}") == "ceramic", code
+    assert kind(CapacitorType="Ceramic") == "ceramic"
+    assert kind(Dielectric="X7R", Manufacturer="Tantalum Electrolytic Co") == "ceramic"
+    for maker in ("Samsung Electro-Mechanics", "Tantronics Electronics", "Panasonic Electronic Components"):
+        assert kind(fp=chip, Manufacturer=maker, Supplier=maker) == "ceramic", maker
+        assert kind(Manufacturer=maker, Dielectric="") == "unknown", maker       # judged at the strictest limit
+    alu = "Device:C_Polarized"
+    for got in (kind(fp="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"), kind(fp="Capacitor_SMD:CP_Elec_6.3x7.7", lib=alu),
+                kind(fp="My:C_Elec_6.3x7.7"), kind(fp="Capacitor_THT:CP_Axial_L18.0mm_D6.5mm_P25.00mm_Horizontal"),
+                kind("100u 25V electrolytic"), kind(Type="Aluminum Electrolytic"), kind(Material="Aluminium", lib=alu)):
+        assert got == "electrolytic", got
+    # the loosest limit is earned: a polarised symbol, a library's nickname or a tantalum case size does not give it
+    for got in (kind(lib=alu), kind(lib="Device:CP"), kind(lib="Device:C_Polarized_Small_US"), kind(lib="Samsung_Elec:CL10"),
+                kind(lib=alu, fp="MyLib:CP_EIA-3216-18_Kemet-A"), kind(fp="Samsung_Elec:CL10"), kind(lib="CP:C_X"),
+                kind(lib=alu, Description="Polarized capacitor, electrolytic tester"), kind(lib=alu, fp=chip)):
+        assert got == "unknown", got
+    for got in (kind(fp="Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A", lib=alu, Type="Tantalum"),
+                kind(fp="Capacitor_THT:CP_Radial_Tantal_D5.0mm_P2.50mm"), kind("10u 16V tantalum"),
+                kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
+                kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
+        assert got == "tantalum", got

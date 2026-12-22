@@ -34,14 +34,16 @@ kicad_mcp/
   simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc / noise) in a child
                        process, optional PNG plot
   check_voltages.py    check_voltages: every net's DC voltage from ngspice (rails from power-net names), flags pins
-                       past their chip's supply, caps past their rating, resistors past their package's power
+                       past their chip's supply, caps past their rating, resistors past their package's power;
+                       a net a part with no model could set is unknown, and a check on it is not passed
   design_check.py      the board's own rules, from <project>/intent.json: check_design (regulator feedback, LED
                        current, crystal load caps and start-up margin, RC corners, each over its parts' tolerance
                        corners), worst_case
                        (ngspice with every resistor and rail at its worst edge), check_board (ERC + voltages +
                        design + worst case + stress + signals + analog + drawing + DRC + copper in one pass/fail list)
   bus_checks.py        check_design's bus maths: I2C rise time, sink current and bus capacitance per mode (NXP
-                       UM10204), the USB-C sink Rd and the USB full-speed pull-up and its rail
+                       UM10204), the resistor on each USB-C CC pin, D+ / D- followed to the chip, and the USB
+                       full-speed pull-up and its rail
   analog_check.py      check_analog: ngspice beyond DC, against the intent's "analog" section: a filter's
                        gain, -3 dB corner, attenuation, peaking and phase over tolerance and temperature,
                        channel matching, noise at a converter's input over a band, what the input
@@ -64,8 +66,10 @@ kicad_mcp/
                        flow direction, caps away from their chip's pins, labels and wire length; a candidate that
                        changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
                        name than the sheet has now
-  layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
-                       dissipation and junction temperature, hot parts passed to the search)
+  line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
+  layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
+                       check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
+                       search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
                        tied together (fails), a driver above what a receiver takes (parts.vin_max, else its
                        supply + 0.3 V: fails), a high level under the receiver's threshold (warns), an open-drain
@@ -126,6 +130,7 @@ kicad_mcp/
                        rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
+  verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
   gerber_view.py       Gerber viewer: gerber_info, render_gerbers, compare_gerbers_to_board (own RS-274X / Excellon parser)
