@@ -21,7 +21,7 @@ Nothing in the engine or the tools changes.
 
 Constraints come in two layers: the registered defaults (the fixed rules), then the designer's own
 requirements for this design: the "layout" block of the project's intent.json, then
-<project>/boardman_constraints.json, then a tool call's own `constraints` argument. Each layer can set
+<project>/tracewright_constraints.json, then a tool call's own `constraints` argument. Each layer can set
 weights, move terms between hard and soft ("hard": [...], "soft": [...]), and set parameters:
 
     {"pcb": {"weights": {"vias": 2}, "hard": ["copper_over_text"], "params": {"decap_max_mm": 2.5}},
@@ -45,7 +45,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-FILE = "boardman_constraints.json"
+FILE = "tracewright_constraints.json"
 SIDES = ("pcb", "schematic")
 
 
@@ -205,7 +205,7 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
 
 def load(path: str | None, side: str, override: dict | None = None) -> dict:
     """The constraints in force: registered defaults, then the project's intent.json "layout" block, then
-    <project>/boardman_constraints.json, then `override`. -> {"weights", "hard", "params", "sources"}."""
+    <project>/tracewright_constraints.json, then `override`. -> {"weights", "hard", "params", "sources"}."""
     if side not in SIDES:
         raise ValueError(f"side must be one of {SIDES}")
     out = _defaults(side)
@@ -307,7 +307,7 @@ EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.js
 
 
 def copy_design(path: str, dst: Path) -> Path:
-    """Copy the project holding `path` (its design files, as checkpoints keeps them, and the boardman
+    """Copy the project holding `path` (its design files, as checkpoints keeps them, and the tracewright
     settings files) into dst; returns where `path` is in the copy. Sub-folders holding a .kicad_pro of
     their own (other projects, earlier candidate copies) are left out. A file with no project is copied
     with its own folder's design files."""
