@@ -85,7 +85,9 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
 
                 def step(self, *a, **k):
                     if len(starts) == 1:
-                        raise C.SpiceError("Timestep too small")
+                        e = C.SpiceError("Timestep too small")
+                        e.stalled = str(e)
+                        raise e
                     return super().step(*a, **k)
             C.Stepper = Stalls
             try:
@@ -98,7 +100,16 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
                 C.Stepper = real
             assert len(starts) == 2 and "abstol" not in starts[0] and "abstol=1e-9" in starts[1], starts
             assert all(abs(again[k] - got[k]) < 2e-3 for k in ("min", "max", "mean")), (again, got)
-            assert any("could not start this circuit" in n for n in c.bench.state()["noticed"]), c.bench.state()["noticed"]
+            assert any("used abstol=1e-9" in n for n in c.bench.state()["noticed"]), c.bench.state()["noticed"]
+            c.restart_circuit()
+            nets = c.board.netlist()
+            c.board.netlist = lambda: [nets[0], "Bnever never 0 V=v(never)>0.5?0:1", *nets[1:]]      # has no solution
+            try:
+                c.run(0.012)
+                raise AssertionError("a circuit without a solution ran")
+            except C.SpiceError as e:
+                assert "abstol=1e-9" in str(e) and "Timestep too small" in str(e) and "never" in str(e), e
+            assert c.trace == [] and c.t == 0, (c.trace, c.t)
             c.slice = 5e-4                                  # two slices a period: too few, and the run has to say so
             c.restart_circuit()
             c.run(0.02)

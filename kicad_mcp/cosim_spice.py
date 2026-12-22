@@ -263,7 +263,8 @@ def codemodels(lib: str) -> list[str]:
 
 
 class SpiceError(RuntimeError):
-    pass
+    """`stalled`: ngspice's own line when it gave up because its time step shrank to nothing."""
+    stalled: str | None = None
 
 
 class Stepper:
@@ -335,7 +336,11 @@ class Stepper:
         r = json.loads(line)
         if "error" in r:
             log = [ln for ln in r.get("log", []) if ln.strip()]
-            raise SpiceError(f"{r['error']}: " + " | ".join(log[-10:]))
+            stalls = [ln.removeprefix("stderr ").strip() for ln in log if "imestep too small" in ln]
+            stalled = max(stalls, key=lambda ln: "trouble with" in ln, default=None)        # the one that names the node
+            e = SpiceError(f"{r['error']}: " + (f"{stalled} | " if stalled else "") + " | ".join(log[-10:]))
+            e.stalled = stalled
+            raise e
         return r
 
     def step(self, until: float, drive: dict | None = None, pulses: dict | None = None,

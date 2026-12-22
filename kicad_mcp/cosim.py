@@ -769,16 +769,21 @@ class Cosim:
                     self._sent[k] = v
             try:
                 vec = self.spice.step(until, pulses=pulses, pwl=pwl)
-            except SpiceError:
-                if self.trace:
+            except SpiceError as e:
+                if self.trace or not e.stalled:
                     raise
                 # about one circuit in 150 stalls ngspice in its first picoseconds, whichever way it is written; the
                 # same circuit starts with another tolerance for currents near zero
                 self.spice.close()
                 self._start_spice(RESTART_OPTIONS)
-                vec = self.spice.step(until, pulses=pulses, pwl=pwl)
-                self.bench.add_note("Co-simulation: ngspice could not start this circuit at its usual tolerance; currents are "
-                                    "solved to 1 nA here, not 1 pA.")
+                try:
+                    vec = self.spice.step(until, pulses=pulses, pwl=pwl)
+                except SpiceError as again:
+                    self.spice.close()
+                    raise SpiceError("ngspice can't start this circuit, with currents solved to 1 pA (abstol=1e-12) or to 1 nA "
+                                     f"(abstol=1e-9), so nothing was simulated: {again.stalled or again}") from None
+                self.bench.add_note("Co-simulation: ngspice could not start this circuit with its usual abstol=1e-12 (currents "
+                                    "solved to 1 pA). This run used abstol=1e-9: don't read currents near 1 nA from it.")
             self.t = self.spice.t
             if not self.trace:
                 self._check_supply(vec)
