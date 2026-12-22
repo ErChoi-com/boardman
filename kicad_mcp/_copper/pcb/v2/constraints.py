@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .... import sexpr
+
 KICAD_TYPES = ("length_out_of_range", "skew_out_of_range", "diff_pair_gap_out_of_range",
                "diff_pair_uncoupled_length_too_long", "too_many_vias")
 SOURCES = ("plan", "dru", "class", "name")          # precedence, strongest first
@@ -520,7 +522,7 @@ def die_lengths(txt: str) -> dict:
             continue                         # the die length is not inside that pad
         nm = _PAD_NET.search(txt, i, j)
         if nm:
-            name = nm.group(1).replace('\\"', '"').replace("\\\\", "\\")
+            name = sexpr.unq(nm.group(1))
             out[name] = round(out.get(name, 0.0) + v, 6)
     return out
 

@@ -34,6 +34,7 @@ from pathlib import Path
 import pcbnew
 
 from . import app
+from . import sexpr as S
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from .app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
                   save)
@@ -1997,11 +1998,11 @@ def add_textbox(board_path: str, text: str, x_mm: float, y_mm: float, width_mm: 
 
 
 def _q(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "") + '"'
+    return S.q(s.replace("\r", ""))
 
 
 def _f(v: float) -> str:
-    return f"{round(float(v), 6):g}"
+    return S.fmt(v, 6)
 
 
 def _splice(board_path, blocks: list[str], verify_uuid: str):

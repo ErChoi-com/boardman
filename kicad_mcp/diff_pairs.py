@@ -51,7 +51,7 @@ def _dru(board_path: str) -> Path:
 
 
 def _f(x: float) -> str:
-    return f"{round(x, 4):g}"
+    return S.fmt(x, 6)
 
 
 @mcp.tool()

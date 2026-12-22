@@ -271,11 +271,11 @@ def _instance_paths(text: str, project: str):
         for is_, ie in S.top_level_blocks(text, "instances", ss):
             projects = list(S.top_level_blocks(text, "project", is_))
             named = [(a, b) for a, b in projects
-                     if (m := re.match(r'\(project\s+"((?:[^"\\]|\\.)*)"', text[a:b])) and m.group(1) == project]
+                     if (m := re.match(r'\(project\s+"((?:[^"\\]|\\.)*)"', text[a:b])) and S.unq(m.group(1)) == project]
             for ps, pe in (named or projects):
                 for as_, ae in S.top_level_blocks(text, "path", ps):
                     m = re.search(r'\(reference\s+"((?:[^"\\]|\\.)*)"\)', text[as_:ae])
-                    yield ss, se, as_, ae, (m.group(1) if m else "")
+                    yield ss, se, as_, ae, (S.unq(m.group(1)) if m else "")
 
 
 # ----------------------------------------------------------------------------- variants

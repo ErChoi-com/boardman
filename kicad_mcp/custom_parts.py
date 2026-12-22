@@ -241,6 +241,9 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
     lines, nums = [], []
     xs, ys = [], []
     any_tht = False
+
+    def F(v):
+        return S.fmt(v, 6)      # a footprint's coordinates are in nanometres
     for i, p in enumerate(pads):
         num = str(p.get("number", ""))
         t = p.get("type", "smd")
@@ -260,16 +263,16 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
         ey = abs(w / 2 * math.sin(r)) + abs(h / 2 * math.cos(r))
         xs += [x - ex, x + ex]
         ys += [y - ey, y + ey]
-        at = f"(at {S.fmt(x)} {S.fmt(y)}{' ' + S.fmt(rot) if rot else ''})"
+        at = f"(at {F(x)} {F(y)}{' ' + F(rot) if rot else ''})"
         if t == "smd":
-            body = f'smd {shape} {at} (size {S.fmt(w)} {S.fmt(h)}) (layers "F.Cu" "F.Mask" "F.Paste")'
+            body = f'smd {shape} {at} (size {F(w)} {F(h)}) (layers "F.Cu" "F.Mask" "F.Paste")'
         else:
             d = float(p.get("drill_mm") or 0)
             if d <= 0 or d >= min(w, h) + (0.001 if t == "npth" else -0.15):
                 raise ValueError(f"pad {num}: drill_mm must be > 0 and leave copper around it (pad {w}x{h})")
             any_tht = any_tht or t == "tht"
             kind = "thru_hole" if t == "tht" else "np_thru_hole"
-            body = (f'{kind} {shape} {at} (size {S.fmt(w)} {S.fmt(h)}) (drill {S.fmt(d)}) '
+            body = (f'{kind} {shape} {at} (size {F(w)} {F(h)}) (drill {F(d)}) '
                     f'(layers "*.Cu" "*.Mask")')
             if t == "npth":
                 num = ""
@@ -293,7 +296,7 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
     cy0, cy1 = round(min(y0, by0) - m, 2), round(max(y1, by1) + m, 2)
 
     def rect(a, b, c, d, layer, width):
-        return (f'\t(fp_rect (start {S.fmt(a)} {S.fmt(b)}) (end {S.fmt(c)} {S.fmt(d)}) '
+        return (f'\t(fp_rect (start {F(a)} {F(b)}) (end {F(c)} {F(d)}) '
                 f'(stroke (width {width}) (type solid)) (fill no) (layer "{layer}") (uuid "{uuid.uuid4()}"))')
 
     # silkscreen: body outline if it clears the pads by 0.2 mm, else an outline just outside the pads
@@ -309,16 +312,16 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
     if p1 is not None:  # pin-1 dot outside the silk outline, nearest pad 1's corner
         mx = sx0 - 0.5 if float(p1.get("x_mm", 0)) <= (x0 + x1) / 2 else sx1 + 0.5
         my = sy0 - 0.5 if float(p1.get("y_mm", 0)) <= (y0 + y1) / 2 else sy1 + 0.5
-        marker = (f'\t(fp_circle (center {S.fmt(mx)} {S.fmt(my)}) (end {S.fmt(mx + 0.15)} {S.fmt(my)}) '
+        marker = (f'\t(fp_circle (center {F(mx)} {F(my)}) (end {F(mx + 0.15)} {F(my)}) '
                   f'(stroke (width 0.12) (type solid)) (fill yes) (layer "F.SilkS") (uuid "{uuid.uuid4()}"))')
         cx0, cy0 = min(cx0, round(mx - 0.4, 2)), min(cy0, round(my - 0.4, 2))
         cx1, cy1 = max(cx1, round(mx + 0.4, 2)), max(cy1, round(my + 0.4, 2))
     q = S.q
     txt = (f'(footprint {q(name)}\n\t(version 20241229)\n\t(generator "kicad_mcp")\n\t(generator_version "10.0")\n'
            f'\t(layer "F.Cu")\n\t(descr {q(description)})\n\t(tags {q(keywords)})\n'
-           f'\t(property "Reference" "REF**" (at 0 {S.fmt(cy0 - 1)} 0) (layer "F.SilkS") (uuid "{uuid.uuid4()}") '
+           f'\t(property "Reference" "REF**" (at 0 {F(cy0 - 1)} 0) (layer "F.SilkS") (uuid "{uuid.uuid4()}") '
            f'(effects (font (size 1 1) (thickness 0.15))))\n'
-           f'\t(property "Value" {q(name)} (at 0 {S.fmt(cy1 + 1)} 0) (layer "F.Fab") (uuid "{uuid.uuid4()}") '
+           f'\t(property "Value" {q(name)} (at 0 {F(cy1 + 1)} 0) (layer "F.Fab") (uuid "{uuid.uuid4()}") '
            f'(effects (font (size 1 1) (thickness 0.15))))\n'
            f'\t(property "Datasheet" {q(datasheet.strip())} (at 0 0 0) (layer "F.Fab") (hide yes) '
            f'(uuid "{uuid.uuid4()}") (effects (font (size 1.27 1.27) (thickness 0.15))))\n'

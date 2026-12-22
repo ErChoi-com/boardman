@@ -298,7 +298,7 @@ def _symbols(text: str) -> list[tuple[int, int, str]]:
     out = []
     for s, e in S.top_level_blocks(text, "symbol", start):
         m = re.match(r'\(symbol\s+"((?:[^"\\]|\\.)*)"', text[s:e])
-        out.append((s, e, m.group(1).replace('\\"', '"').replace("\\\\", "\\") if m else ""))
+        out.append((s, e, S.unq(m.group(1)) if m else ""))
     return out
 
 
@@ -433,7 +433,7 @@ def copy_library_symbol(lib_id: str, project: str, dest_library: str, new_name: 
             b = SC._lib_block(src_text, cur)
             chain.append((cur, b))
             m = re.search(r'\(extends\s+"((?:[^"\\]|\\.)*)"\)', b)
-            cur = m.group(1) if m else None
+            cur = S.unq(m.group(1)) if m else None
             if cur and any(c == cur for c, _ in chain):
                 raise ValueError(f"{lib_id} has a circular extends chain")
         have = {n for _, _, n in _symbols(text)}

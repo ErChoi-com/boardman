@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pcbnew
 
+from . import sexpr as S
 from .app import KICAD_CLI, check_not_open, layer_id, load, mcp
 from .app import cli as _app_cli
 from .app import run_cli
@@ -135,7 +136,7 @@ def _num(v, what, lo, hi, integer=False):
         raise ValueError(f"{what} must be a whole number")
     if not math.isfinite(v) or not lo <= v <= hi:
         raise ValueError(f"{what} {v!r} is outside {lo}..{hi}")
-    return str(int(v)) if integer else f"{float(v):g}"
+    return str(int(v)) if integer else S.fmt(v, 6)
 
 
 def _vars(v) -> list[str]:

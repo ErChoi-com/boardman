@@ -27,15 +27,12 @@ class QStr(str):
 
 def esc(s: str) -> QStr:
     """User text -> QStr in KiCad's escaped form."""
-    return QStr(str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
-                .replace("\t", "\\t"))
+    return QStr(S.q(s)[1:-1])
 
 
 def unesc(s) -> str:
     """QStr (or plain str) -> user text."""
-    if not isinstance(s, QStr):
-        return str(s)
-    return re.sub(r"\\(.)", lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)), s)
+    return S.unq(str(s)) if isinstance(s, QStr) else str(s)
 
 
 def parse(text: str):
@@ -62,7 +59,9 @@ def parse(text: str):
             cur.append(S.Sym(m.group(4)))
     if stack:
         raise ValueError("unbalanced '(': the expression is not closed")
-    return cur[0] if len(cur) == 1 else cur
+    if len(cur) != 1 or not isinstance(cur[0], list):
+        raise ValueError(f"expected one expression, got {len(cur)}")
+    return cur[0]
 
 
 def atom(v) -> str:

@@ -16,6 +16,15 @@ _TOKEN = re.compile(r'\s*(?:(\()|(\))|"((?:[^"\\]|\\.)*)"|([^\s()"]+))', re.S)
 
 
 def parse(text: str):
+    """The one expression in text; ValueError for none, for more, or for anything after it."""
+    out = parse_all(text)
+    if len(out) != 1 or not isinstance(out[0], list):
+        raise ValueError(f"expected one expression, got {len(out)} items" if out else "empty: no expression")
+    return out[0]
+
+
+def parse_all(text: str) -> list:
+    """Every expression and atom in text, for a fragment of a file."""
     stack, cur = [], []
     pos = 0
     n = len(text)
@@ -36,12 +45,12 @@ def parse(text: str):
             cur = stack.pop()
             cur.append(done)
         elif m.group(3) is not None:
-            cur.append(m.group(3).replace('\\"', '"').replace("\\\\", "\\"))
+            cur.append(unq(m.group(3)))
         else:
             cur.append(Sym(m.group(4)))
     if stack:
         raise ValueError("unbalanced '(': the expression is not closed (a file cut short?)")
-    return cur[0] if len(cur) == 1 else cur
+    return cur
 
 
 _SCAN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[()"]', re.S)
@@ -90,7 +99,22 @@ def walk(node, head: str):
 
 
 def q(s: str) -> str:
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """s as a quoted string, escaped as KiCad's writer does it (a tab stays a tab)."""
+    return '"' + (str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+                  .replace("\r", "\\r")) + '"'
+
+
+_ESCAPE = re.compile(rb'\\(?:([abfnrtv"\\])|x([0-9a-fA-F]{1,2})|([0-7]{1,3}))')
+_ESCAPED = dict(zip(b'abfnrtv"\\', (b"\a", b"\b", b"\f", b"\n", b"\r", b"\t", b"\v", b'"', b"\\")))
+
+
+def unq(s: str) -> str:
+    """The text between the quotes of a quoted string, as KiCad's reader takes it: the opposite of q.
+    \\x and octal escapes are bytes of UTF-8; a backslash before anything else is kept."""
+    if "\\" not in s:
+        return s
+    return _ESCAPE.sub(lambda m: _ESCAPED[m[1][0]] if m[1] else bytes([int(m[2], 16) if m[2] else int(m[3], 8) & 255]),
+                       s.encode("utf-8", "surrogatepass")).decode("utf-8", "replace")
 
 
 def block_end(text: str, start: int) -> int:
@@ -145,6 +169,8 @@ def top_level_blocks(text: str, head: str, container_start: int = 0):
         i += 1
 
 
-def fmt(v: float) -> str:
-    v = round(float(v), 4)
-    return f"{v:g}" if v != 0 else "0"
+def fmt(v: float, places: int = 4) -> str:
+    """A number for a file: at most `places` decimals, no exponent. 4 is all a schematic or symbol holds
+    (steps of 0.0001 mm); a board or footprint needs 6."""
+    s = f"{float(v):.{places}f}".rstrip("0").rstrip(".")
+    return "0" if s == "-0" else s
