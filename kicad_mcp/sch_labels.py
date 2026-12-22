@@ -44,12 +44,26 @@ def refuse_label_on_label(sheet_text: str, name: str, x: float, y: float) -> Non
                          f"its own net (a longer or shorter stub), or move the other label first")
 
 
+def new_pairs(before: str, after: str) -> list:
+    """The points of `after` whose two or more label names were not together on a point of
+    `before`: [((x, y), [names])]. A pair the sheet came with may move, and may lose a name."""
+    had = [set(names) for _, names in labels_sharing_a_point(before)]
+    out = []
+    for pt, names in labels_sharing_a_point(after):
+        old = next((h for h in had if set(names) <= h), None)
+        if old is None:
+            out.append((pt, names))
+        else:
+            had.remove(old)
+    return out
+
+
 def refuse_new_pairs(before: str, after: str, what: str = "this edit") -> None:
     """Raise ValueError when `after` (a sheet's text about to be written) has a point with two label
-    names that `before` did not have: for tools that move, snap or rename labels rather than draw
-    one. Pairs already on the sheet stay editable, so a sheet that has them can be put right."""
-    had = {pt: len(names) for pt, names in labels_sharing_a_point(before)}
-    new = [(pt, names) for pt, names in labels_sharing_a_point(after) if len(names) > had.get(pt, 1)]
+    names that were not together on a point of `before`: for tools that move, snap or rename labels
+    rather than draw one. Pairs already on the sheet stay editable, so a sheet that has them can be
+    put right."""
+    new = new_pairs(before, after)
     if new:
         pt, names = new[0]
         raise ValueError(f"{what} would put the labels {', '.join(repr(n) for n in names)} on one point {pt}: two "

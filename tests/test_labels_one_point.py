@@ -233,3 +233,33 @@ def test_renaming_on_a_sheet_that_has_a_pair_is_not_refused_for_it(work):
     PM.rename_net(sch, "A", "A2")
     assert _pairs(sch) == [((60.96, 50.8), ["A2", "B"])]
     _refused(lambda: PM.move_label(sch, "C", 60.96, 50.8), "C")
+
+
+def test_snapping_a_sheet_whose_pair_is_off_the_grid_is_not_refused(work):
+    """Two names already on one point a hair off the grid snap together to the grid point: no new
+    pair, so the snap goes through (the pair stays, and stays reported)."""
+    from kicad_mcp import sch_project_more as PM
+
+    sch = _fresh(work)
+    s = SC.Sch(sch)
+    for n in ("A", "B"):
+        s.insert(SC._label_block("local", n, 60.9, 50.8, 0))
+    s.save()
+    PM.snap_schematic_to_grid(sch)
+    assert _pairs(sch) == [((60.96, 50.8), ["A", "B"])]
+
+
+def test_new_pairs_lets_a_pair_move_or_shrink_and_nothing_else():
+    from kicad_mcp.sch_labels import new_pairs
+
+    def sheet(*labels):
+        return "".join(SC._label_block("local", n, x, y, 0) for n, x, y in labels)
+
+    three = sheet(("A", 10.16, 10.16), ("B", 10.16, 10.16), ("C", 10.16, 10.16))
+    assert new_pairs(three, sheet(("A", 20.32, 10.16), ("B", 20.32, 10.16), ("C", 30.48, 10.16))) == []   # C left
+    assert new_pairs(three, sheet(("A", 20.32, 10.16), ("B", 20.32, 10.16), ("C", 20.32, 10.16))) == []   # moved
+    got = new_pairs(sheet(("A", 10.16, 10.16), ("B", 10.16, 10.16), ("C", 30.48, 10.16)),
+                    sheet(("A", 10.16, 10.16), ("B", 20.32, 10.16), ("C", 20.32, 10.16)))                 # B to C
+    assert got == [((20.32, 10.16), ["B", "C"])], got
+    one = sheet(("A", 10.16, 10.16), ("B", 10.16, 10.16))
+    assert len(new_pairs(one, one + sheet(("A", 40.64, 10.16), ("B", 40.64, 10.16)))) == 1                # a second copy

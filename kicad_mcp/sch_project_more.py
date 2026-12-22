@@ -1565,7 +1565,6 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
         raise KeyError(f"Nothing on this sheet (or a global label / power symbol elsewhere) names {old!r}")
     for f, (s, text, _) in changed.items():
         check_not_open(f)
-        refuse_new_pairs(s.text, text, f"renaming {old!r} to {new!r} in {Path(f).name}")   # before any file is written
     for f, (s, text, _) in changed.items():
         s.text = text
         s.save()
