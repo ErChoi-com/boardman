@@ -16,15 +16,15 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     the board is also compared with it (schematic_parity: footprints, fields and attributes that
     'Update PCB from Schematic' would change; parity_details lists them)."""
     out = Path(board_path).with_suffix(".drc.json")
-    extra = []
+    extra, written = [], [out]
     if Path(board_path).with_suffix(".kicad_sch").exists():
         extra.append("--schematic-parity")
     if refill_zones:
         check_not_open(board_path)
         extra += ["--refill-zones", "--save-board"]  # keep --schematic-parity
-        storage.record(*(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl")))
-    storage.record(out)
-    cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
+        written += [Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl")]
+    with storage.external(*written):
+        cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
 
     def brief(v):
@@ -51,8 +51,8 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     from .hierarchy import project_root
     schematic_path = str(project_root(schematic_path))
     out = Path(schematic_path).with_suffix(".erc.json")
-    storage.record(out)
-    cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
+    with storage.external(out):
+        cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
     viol = [v for s in rep.get("sheets", []) for v in s.get("violations", [])]
     return {"violations": len(viol), "report": str(out),

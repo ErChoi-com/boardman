@@ -1,10 +1,14 @@
 """The one way kicad-cli is run, and the one way a Python worker that runs pcbnew is started."""
 from __future__ import annotations
 
+import contextlib
+import glob
 import os
 import re
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,16 +22,52 @@ SERIES_VAR = "COPPER_EXPECT_KICAD_SERIES"   # read by _copper/pcb/workers/_kigua
 ROOT = str(Path(__file__).resolve().parents[2])   # the folder holding kicad_mcp
 
 
-def run(*args: str, timeout: int | None = 300, utf8: bool = False) -> subprocess.CompletedProcess:
+_PRL: dict[Path, list] = {}     # .kicad_prl -> [kicad-cli runs on its project now, its content before them]
+_PRL_LOCK = threading.Lock()
+
+
+@contextmanager
+def _prl_kept(args):
+    """kicad-cli writes <project>.kicad_prl (window state) beside every project it only reads. Remove the
+    one it made, or put back the one it rewrote, when the last of our runs on that project ends. Not for a
+    command that saves the board, nor while KiCad has the project open and writes that file itself."""
+    saves = "--save-board" in args or "upgrade" in args[:2]
+    prls = {Path(os.path.realpath(a)).with_suffix(".kicad_prl") for a in map(str, () if saves else args)
+            if a.endswith((".kicad_pro", ".kicad_sch", ".kicad_pcb")) and os.path.isfile(a)}
+    with _PRL_LOCK:
+        for p in prls:
+            _PRL.setdefault(p, [0, p.read_bytes() if p.exists() else None])[0] += 1
+    try:
+        yield
+    finally:
+        with _PRL_LOCK:
+            for p in prls:
+                _PRL[p][0] -= 1
+                if _PRL[p][0]:
+                    continue
+                old = _PRL.pop(p)[1]
+                with contextlib.suppress(OSError):      # tidying up is no reason to fail the command
+                    if any(p.parent.glob(f"~{glob.escape(p.stem)}.kicad_*.lck")):
+                        continue
+                    if old is None:
+                        p.unlink(missing_ok=True)
+                    elif not p.exists() or p.read_bytes() != old:
+                        p.write_bytes(old)
+
+
+def run(*args: str, timeout: int | None = 300, utf8: bool = False, exe: Path | None = None) -> subprocess.CompletedProcess:
     """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
-    named, with where to get it. utf8: decode its output as UTF-8, replacing what isn't."""
+    named, with where to get it. utf8: decode its output as UTF-8, replacing what isn't. exe: the
+    kicad-cli to run (default: paths.KICAD_CLI)."""
+    exe = exe or paths.KICAD_CLI
     enc = {"encoding": "utf-8", "errors": "replace"} if utf8 else {}
     for _ in range(3):
         try:
-            r = subprocess.run([str(paths.KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, **enc)
+            with _prl_kept(args):
+                r = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=timeout,
+                                   stdin=subprocess.DEVNULL, creationflags=NO_WINDOW, **enc)
         except FileNotFoundError:
-            raise FileNotFoundError(f"kicad-cli not found at {paths.KICAD_CLI}: install KiCad 10 (README, Setup) "
+            raise FileNotFoundError(f"kicad-cli not found at {exe}: install KiCad 10 (README, Setup) "
                                     "or set KICAD_BIN to its bin folder") from None
         # STOPPED with no output: the process was stopped while starting (seen when several
         # kicad-cli start at once), not a real failure: try again

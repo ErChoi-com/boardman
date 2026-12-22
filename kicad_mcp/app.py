@@ -119,6 +119,7 @@ DESC_CORE_MAX_CHARS = 900   # ... more for the core group (design_from_netlist's
 MORE = " [tool_help]"       # marks a cut description
 _ALL: dict = {}             # name -> (guarded fn, decorator args, kwargs, group)
 _ACTIVE: set = set()
+_USED: set[str] = set()     # boards the running tool has loaded
 _SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\[])")
 
 
@@ -128,17 +129,19 @@ def _group(fn, name):
 
 
 def _tool(*args, **kwargs):
-    """mcp.tool, plus: a tool that raises drops the cached boards, since it may have changed one
-    in memory without saving. Returns the undecorated function so other modules can call it.
-    Registration waits for activate()."""
+    """mcp.tool, plus: a tool that raises drops the cached boards, and the project settings it changed,
+    since it may have changed them in memory without saving. Returns the undecorated function so other
+    modules can call it. Registration waits for activate()."""
     def deco(fn):
         @functools.wraps(fn)
         def guarded(*a, **kw):
+            _USED.clear()
             try:
                 return fn(*a, **kw)
             except BaseException:
                 if _BATCH["key"] is None:
                     forget()
+                    drop_boards([p for p in _USED if _settings_changed(p)])
                 raise
         name = kwargs.get("name") or fn.__name__
         _ALL[name] = (guarded, args, kwargs, _group(fn, name))
@@ -461,8 +464,9 @@ def _attach(k: str, board_path, board):
 @storage.on_rollback
 def drop_boards(board_paths):
     """Forget these boards and the project settings pcbnew holds for them, so the next load reads both
-    from disk. A board object still held somewhere is moved to the project as it is on disk: it points
-    into the loaded project, and using it after an unload would crash the server."""
+    from disk. The loaded project is not unloaded, that frees it: Python may still hold its net settings
+    (in a traceback, say), which touch it when they go, and the server would crash. It is renamed out of
+    the way instead and stays in memory. A board still held somewhere is moved to the project as on disk."""
     sm = pcbnew.GetSettingsManager()
     for path in board_paths:
         k = _ckey(Path(path))
@@ -478,7 +482,10 @@ def drop_boards(board_paths):
             for b in held:
                 b.ClearProject()
             _SAVED_SETTINGS.pop(pro, None)
-            sm.UnloadProject(project, False)    # False: without saving it
+            with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:    # it is written there first
+                sm.SaveProjectAs(str(Path(td) / "dropped.kicad_pro"), project)
+            if sm.GetProject(pro) is not None:
+                raise RuntimeError(f"KiCad did not let go of the settings of {pro}: restart the server")
             if held:
                 sm.LoadProject(pro, False)      # False: not as the active project, as LoadBoard does
                 for b in held:
@@ -492,6 +499,7 @@ def load(board_path: str):
         raise FileNotFoundError(f"No board at {p}")
     k = _ckey(p)
     storage.use_board(p)
+    _USED.add(os.path.abspath(p))
     if _BATCH["key"] == k:
         return _BATCH["board"]
     hit = _CACHE.get(k)
@@ -538,8 +546,9 @@ def save(board, board_path: str):
         storage.use_board(p)
         _attach(k, p, board)
         pro = p.with_suffix(".kicad_pro")
-        storage.record(p, pro, p.with_suffix(".kicad_prl"))  # SaveBoard writes all three
-        if not pcbnew.SaveBoard(str(board_path), board):
+        with storage.external(p, pro, p.with_suffix(".kicad_prl")):  # SaveBoard writes all three
+            ok = pcbnew.SaveBoard(str(board_path), board)
+        if not ok:
             raise OSError(f"KiCad could not write {p} (disk full, or no write access?). Nothing was saved.")
         _check_project_saved(pro)
     _CACHE[k] = (_stamp(p), board)
@@ -555,6 +564,15 @@ def _project_settings(pro: Path) -> dict | None:
         copy = Path(td) / pro.name
         sm.SaveProjectCopy(str(copy), project)
         return json.loads(copy.read_text(encoding="utf-8"))
+
+
+def _settings_changed(board_path: str) -> bool:
+    """Whether pcbnew holds project settings for this board that are not saved."""
+    pro = Path(board_path).with_suffix(".kicad_pro")
+    try:
+        return _project_settings(pro) != _SAVED_SETTINGS.get(os.path.abspath(pro))
+    except (OSError, ValueError):       # cannot tell
+        return True
 
 
 def _check_project_saved(pro: Path):
@@ -678,23 +696,10 @@ def flip(fp):
 
 # ----------------------------------------------------------------------------- kicad-cli
 def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
-    """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
-    named, with where to get it."""
-    # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
-    # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    for _ in range(3):
-        try:
-            r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=flags)
-        except FileNotFoundError:
-            raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
-                                    "or set KICAD_BIN to its bin folder") from None
-        # 0xC000013A with no output: the process was stopped while starting (seen when several
-        # kicad-cli start at once), not a real failure: try again
-        if not (r.returncode == 0xC000013A and not ((r.stdout or "") + (r.stderr or "")).strip()):
-            break
-    return r
+    """Run kicad-cli and return what it did, whatever its exit code (kicad/cli.py, with this module's
+    KICAD_CLI)."""
+    from .kicad import cli as kc
+    return kc.run(*args, timeout=timeout, exe=KICAD_CLI)
 
 
 def cli(*args: str, timeout: int = 300) -> str:

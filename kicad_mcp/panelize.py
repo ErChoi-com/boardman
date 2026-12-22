@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pcbnew
 
+from . import storage
 from .app import check_not_open, forget, iu, layer_id, load, mcp, mm, save
 
 MAXERR = pcbnew.FromMM(0.005)
@@ -459,7 +460,9 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
         notes.append("no rails (rails_mm=0): fiducials and tooling holes skipped")
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    pcbnew.SaveBoard(str(out), pb, True)  # skip settings: the source project must not be rewritten
+    with storage.transaction(), storage.external(out):
+        if not pcbnew.SaveBoard(str(out), pb, True):  # skip settings: the source project must not be rewritten
+            raise OSError(f"KiCad could not write {out} (disk full, or no write access?)")
     _project_copy(src, out, rows * cols)
     forget(str(out))
     has_zones = any(not z.GetIsRuleArea() for z in pb.Zones())

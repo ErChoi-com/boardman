@@ -1,14 +1,22 @@
 """Writing design files: each file whole or not at all, and several files together or not at all.
 
-write_text / write_bytes / delete are for files this package writes itself; record() is for files
-pcbnew or a worker process is about to write. Inside `with transaction():` every one of them, made by
-any tool, is undone when the block fails (or was only a dry run). What else must be undone with the
-files (app's loaded boards) registers itself with on_rollback, so this module needs no pcbnew.
+write_text / write_bytes / delete are for files this package writes itself; `with external(paths):` goes
+around a write by pcbnew, kicad-cli or a worker process. Inside `with transaction():` every one of them,
+made by any tool, is undone when the block fails (or was only a dry run). Undoing never overwrites what
+somebody else wrote meanwhile. Until the outermost transaction is over the original files are also kept
+on disk outside the project, and they stay there when undoing was not complete.
+What else must be undone with the files (app's loaded boards, the library cache) registers itself with
+on_rollback, so this module needs no pcbnew.
 """
 from __future__ import annotations
 
+import errno
+import hashlib
 import os
 import re
+import shutil
+import sys
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -56,14 +64,25 @@ def guard_writable(path: Path) -> Path:
 # ----------------------------------------------------------------------------- one file
 def _replace(target: Path, data: bytes, mode: int | None = None):
     """Put data at target in one step: a temporary file next to it, then os.replace. Until then the old
-    file is untouched. mode: the file mode to give it (default: the old file's, else the umask's)."""
+    file is untouched. In a folder where we may not create files, an existing file is written in place.
+    mode: the file mode to give it (default: the old file's, else the umask's)."""
     old = target.stat() if target.exists() else None
     if old and not target.is_file():
         raise OSError(f"{target} is not a regular file")
     if old and mode is None and not os.access(target, os.W_OK):     # os.replace would not mind
         raise PermissionError(f"{target} is read-only")
     tmp = target.with_name(f".{target.name[:100]}.{uuid.uuid4().hex}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666)
+    except OSError as e:
+        if not old or e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+        with open(target, "r+b") as f:
+            f.write(data)
+            f.truncate()
+            f.flush()
+            os.fsync(f.fileno())
+        return
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -101,29 +120,86 @@ def write_bytes(path: str | Path, data: bytes, stock_guard: bool = False):
         guard_writable(p) if stock_guard else app.check_not_open(p)
     if target.suffix in _SEXPR or target.name in _TABLES:
         check_syntax(target, data.decode("utf-8"))
-    record(target)
-    _replace(target, data)
+    with transaction(), external(target):   # a transaction of its own: writing in place can fail half-way
+        _replace(target, data)
 
 
 def write_text(path: str | Path, text: str, newline: str | None = None, stock_guard: bool = False):
-    """write_bytes for UTF-8 text. newline as in Path.write_text (None: the platform's line ends)."""
-    nl = os.linesep if newline is None else newline
-    write_bytes(path, (text.replace("\n", nl) if nl not in ("", "\n") else text).encode("utf-8"), stock_guard)
+    """write_bytes for UTF-8 text with \\n line ends. They are written as newline; None: as the file has
+    them now (CRLF stays CRLF, on every platform), \\n in a new file."""
+    if newline is None:
+        try:
+            with open(path, "rb") as f:
+                newline = "\r\n" if b"\r\n" in f.read(4096) else "\n"
+        except FileNotFoundError:
+            newline = "\n"
+    write_bytes(path, text.replace("\n", newline).encode("utf-8"), stock_guard)
 
 
 def delete(path: str | Path):
     """Delete a file (a link: the link)."""
     from . import app
     app.check_not_open(path)
-    record(path, follow=False)
-    Path(path).unlink()
+    with external(path, follow=False):
+        Path(path).unlink()
 
 
 # ----------------------------------------------------------------------------- several files
+class RollbackError(RuntimeError):
+    """An operation failed (or was a dry run) and not every file could be put back."""
+
+
+_UNWRITTEN = object()
+
+
+class _File:
+    def __init__(self, old: tuple | None, backup: Path | None):
+        self.old, self.backup = old, backup     # what was there first, and where its content is kept
+        self.last = _UNWRITTEN                  # what the transaction wrote last
+        self.foreign = False                    # somebody else wrote it between two of our writes
+
+
 class _Transaction:
-    def __init__(self):
-        self.files: dict[Path, tuple | None] = {}   # path -> what was there: (bytes, mode), (link target,), None
+    def __init__(self, outer: "_Transaction | None"):
+        self.files: dict[Path, _File] = {}
         self.boards: set[str] = set()
+        self.root = outer.root if outer else self
+        self.dir: Path | None = None            # of the outermost one: where the originals are
+        self.kept = False                       # ... and that they must stay
+
+    def backup(self, p: Path, data: bytes) -> Path:
+        r = self.root
+        if r.dir is None:
+            r.dir = Path(tempfile.mkdtemp(prefix="kicad_mcp_undo_"))
+        b = r.dir / f"{len(list(r.dir.iterdir()))}_{p.name[-100:]}"
+        b.write_bytes(data)
+        return b
+
+    def before(self, p: Path):
+        """Something in this transaction is about to write p."""
+        now, data = _state(p)
+        f = self.files.get(p)
+        if f is None or f.last is _UNWRITTEN and not _same(now, f.old):  # changed by others before we began
+            self.files[p] = _File(now, None if data is None else self.backup(p, data))
+        elif f.last is not _UNWRITTEN and not _same(now, f.last):
+            f.foreign = True
+
+    def after(self, p: Path):
+        f, now = self.files[p], _state(p)[0]
+        if f.last is not _UNWRITTEN or not _same(now, f.old):
+            f.last = now
+
+    def take_over(self, inner: "_Transaction"):
+        """The changes of an inner transaction are part of this one now."""
+        self.boards |= inner.boards
+        for p, f in inner.files.items():
+            g = self.files.get(p)
+            if g is None or g.last is _UNWRITTEN and not _same(f.old, g.old):
+                self.files[p] = f
+                continue
+            g.foreign |= f.foreign or g.last is not _UNWRITTEN and not _same(f.old, g.last)
+            if f.last is not _UNWRITTEN:
+                g.last = f.last
 
 
 _OPEN: list[_Transaction] = []      # innermost last
@@ -136,19 +212,34 @@ def on_rollback(fn):
     return fn
 
 
-def _state(p: Path) -> tuple | None:
+def _state(p: Path) -> tuple[tuple | None, bytes | None]:
+    """(what p is now, comparable; its content if it is a file)."""
     if p.is_symlink():
-        return (os.readlink(p),)
-    return (p.read_bytes(), p.stat().st_mode) if p.exists() else None
+        return ("link", os.readlink(p)), None
+    try:
+        data = p.read_bytes()
+        return ("file", hashlib.sha256(data).hexdigest(), p.stat().st_mode), data
+    except FileNotFoundError:
+        return None, None
 
 
-def record(*paths: str | Path, follow: bool = True):
-    """Remember these files as they are now, before something outside this module writes them (no
-    effect outside a transaction)."""
-    for path in paths if _OPEN else ():
-        p = Path(os.path.realpath(path) if follow else os.path.abspath(path))
-        if p not in _OPEN[-1].files:
-            _OPEN[-1].files[p] = _state(p)
+def _same(a: tuple | None, b: tuple | None) -> bool:
+    return a == b or bool(a and b) and a[:2] == b[:2]
+
+
+@contextmanager
+def external(*paths: str | Path, follow: bool = True):
+    """Around a write by something outside this module: remember these files as they are, and afterwards
+    what was written, so that the transaction can undo it. No effect outside a transaction."""
+    tx = _OPEN[-1] if _OPEN else None
+    ps = [Path(os.path.realpath(p) if follow else os.path.abspath(p)) for p in paths] if tx else []
+    for p in ps:
+        tx.before(p)
+    try:
+        yield
+    finally:
+        for p in ps:
+            tx.after(p)
 
 
 def use_board(board_path: str | Path):
@@ -158,47 +249,87 @@ def use_board(board_path: str | Path):
         _OPEN[-1].boards.add(os.path.abspath(board_path))
 
 
-def _restore(files: dict):
-    """Put every file back; one that fails does not stop the others."""
-    failed = []
-    for p, old in sorted(files.items(), key=lambda i: i[1] is not None):  # deleting first frees disk space
+def _put_back(p: Path, f: _File) -> str | None:
+    """Undo what the transaction did to p. Returns why not, if it must not."""
+    now = _state(p)[0]
+    if _same(now, f.old) or f.last is _UNWRITTEN:
+        return None
+    if f.foreign or not _same(now, f.last):
+        return "another program changed it meanwhile; that newer version was left alone"
+    if f.old is None:
+        p.unlink()
+    elif f.old[0] == "link":
+        p.unlink(missing_ok=True)
+        os.symlink(f.old[1], p)
+    else:
+        _replace(p, f.backup.read_bytes(), f.old[2])
+    return None
+
+
+def _undo(tx: _Transaction) -> tuple[list[str], KeyboardInterrupt | None]:
+    """Put every file back. One that fails does not stop the others, nor does Ctrl-C: it is returned, to
+    be raised when the files are back."""
+    problems, interrupt, tries = [], None, 0
+    todo = sorted(tx.files, key=lambda p: tx.files[p].old is None)  # from the end: deleting frees disk space
+    while todo:
+        p = todo[-1]
+        f = tx.files[p]
         try:
-            if _state(p) == old:
+            why = _put_back(p, f)
+        except KeyboardInterrupt as e:
+            interrupt, tries = e, tries + 1
+            if tries < 5:
                 continue
-            if old is None:
-                p.unlink()
-            elif len(old) == 1:
-                p.unlink(missing_ok=True)
-                os.symlink(old[0], p)
-            else:
-                _replace(p, *old)
+            why = "interrupted"
         except OSError as e:
-            failed.append(f"{p} ({e})")
-    if failed:
-        raise RuntimeError("These files could not be put back as they were: " + "; ".join(failed))
+            why = str(e)
+        if why:
+            problems.append(f"{p}: {why}" + (f" (the original is in {f.backup})" if f.backup else
+                                             " (it did not exist before)" if f.old is None else ""))
+        else:
+            del tx.files[p]
+        todo.pop()
+        tries = 0
+    return problems, interrupt
+
+
+def _close(tx: _Transaction, undo: bool, error: BaseException | None):
+    """End the innermost transaction. Raises only when undoing it was not complete or was interrupted;
+    the operation's own error is then named first."""
+    problems, interrupt = _undo(tx) if undo else ([], None)
+    _OPEN.pop()
+    tx.root.kept |= bool(problems)
+    if _OPEN:
+        _OPEN[-1].take_over(tx)
+    elif tx.dir and not tx.kept:
+        shutil.rmtree(tx.dir, ignore_errors=True)
+    if undo:
+        for fn in _ON_ROLLBACK:
+            fn(tx.boards)
+    text = "Not every file could be put back as it was: " + "; ".join(problems)
+    stop = interrupt or (error if error is not None and not isinstance(error, Exception) else None)
+    if stop is not None:            # Ctrl-C stays Ctrl-C
+        if problems:
+            stop.add_note(text)
+            print(text, file=sys.stderr)
+        if stop is not error:
+            raise stop from error
+    elif problems:
+        raise RollbackError(f"{error}\n{text}" if error is not None else text) from error
 
 
 @contextmanager
 def transaction(dry_run: bool = False):
     """All the file changes made inside happen, or none: an exception (or dry_run, at the end) puts back
-    every file written, created or deleted through this module or recorded with it, and drops the boards
-    used. A transaction inside another is part of it: its failure undoes its own changes, and the
+    every file written, created or deleted through this module or inside external(), and drops the boards
+    used. A file somebody else changed after us is left alone and named in a RollbackError, with where our
+    original is. A transaction inside another is part of it: its failure undoes its own changes, and the
     outer one's failure undoes them all."""
-    tx = _Transaction()
+    tx = _Transaction(_OPEN[-1] if _OPEN else None)
     _OPEN.append(tx)
-    done = False
     try:
         yield
-        done = not dry_run
-    finally:
-        _OPEN.pop()
-        if _OPEN:
-            _OPEN[-1].boards |= tx.boards
-            for p, old in tx.files.items():
-                _OPEN[-1].files.setdefault(p, old)
-        if not done:
-            try:
-                _restore(tx.files)
-            finally:
-                for fn in _ON_ROLLBACK:
-                    fn(tx.boards)
+    except BaseException as e:
+        _close(tx, True, e)
+        raise
+    _close(tx, dry_run, None)

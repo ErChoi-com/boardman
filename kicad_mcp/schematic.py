@@ -54,6 +54,12 @@ def _lib_text(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
+@storage.on_rollback
+def _forget_libs(_boards):
+    """A library edit that was undone must not stay in the cache."""
+    _lib_text.cache_clear()
+
+
 def _lib_block(lib_text: str, name: str) -> str:
     for s, e in S.top_level_blocks(lib_text, "symbol"):
         if lib_text.startswith(f"(symbol {S.q(name)}", s):

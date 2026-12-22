@@ -7,10 +7,16 @@ back only the sheet it was given, and pcb_apply's refused net classes came back 
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import os
+import re
 import shutil
+import subprocess
+import sys
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -18,7 +24,7 @@ import pcbnew
 from quality import properties as P
 
 from kicad_mcp import _libedit as LE
-from kicad_mcp import app, batch, board as BD, hierarchy as HY, routing as RT, rules as RL
+from kicad_mcp import app, batch, board as BD, cli_tools as CT, hierarchy as HY, panelize as PZ, routing as RT, rules as RL
 from kicad_mcp import schematic as SC, sexpr as S, symbol_editor as SE
 
 with contextlib.suppress(ImportError):  # the tests of the five faults also run on code without it
@@ -136,7 +142,10 @@ def test_text_cut_short_does_not_parse():
     assert S.parse(whole)[2][1] == ["at", "1", "2"]
     for k in range(1, len(whole)):
         _fails(lambda: S.parse(whole[:k]), ValueError)
-    _fails(lambda: S.parse("(a))"), ValueError)
+    for bad in ("(a))", "(a) b", "(a) (b)", "", " \n", "a"):
+        _fails(lambda: S.parse(bad), ValueError)
+        _fails(lambda: LE.parse(bad), ValueError)
+    assert S.parse_all("(a) b (c)") == [["a"], "b", ["c"]] and S.parse_all("") == []
 
 
 def test_a_failed_or_dry_run_sch_apply_leaves_every_sheet_alone(project, work):
@@ -186,10 +195,9 @@ def test_a_failed_pcb_apply_leaves_no_project_settings_behind(project, work):
 
 # ------------------------------------------------------------------------------- one file
 def test_a_file_is_replaced_as_the_same_kind_of_file(work):
-    """Fails if a write changes the mode, turns a link into a file, rewrites a read-only file, changes
-    line ends, or leaves its temporary file."""
+    """Fails if a write changes the mode, turns a link into a file, changes line ends, or leaves its temporary file."""
     f = work / "a.kicad_sch"
-    storage.write_text(f, "(a\n)\n", newline="\r\n")
+    storage.write_text(f, "(a\n)\n", newline="\r\n")     # (read-only files: see the test as another user)
     assert f.read_bytes() == b"(a\r\n)\r\n"
     LE.write(f, "(b\n)\n")
     assert f.read_bytes() == b"(b\r\n)\r\n"
@@ -295,6 +303,375 @@ def test_a_failed_zone_fill_undoes_the_batch(board, work, monkeypatch):
         _same(work, before)
     finally:
         worker.unlink()
+
+
+def _undo_dirs() -> set:
+    return set(Path(tempfile.gettempdir()).glob("kicad_mcp_undo_*"))
+
+
+def _backup_in(message: str) -> Path:
+    return Path(re.search(r"the original is in (.+?)\)", message).group(1))
+
+
+def test_rollback_leaves_what_somebody_else_wrote(work):
+    """Fails if undoing (after an error or a dry run) overwrites a version saved meanwhile by the user, or
+    does so silently, or restores a file the transaction never changed."""
+    a, b, c, new = (work / f"{n}.txt" for n in ("a", "b", "c", "new"))
+    for f in (a, b, c):
+        f.write_text(f"{f.stem}0")
+    dirs = _undo_dirs()
+
+    def edit(fail):
+        with storage.transaction(dry_run=not fail):
+            for f in (a, b, new):
+                storage.write_text(f, "ours")
+            with storage.external(c):       # recorded, not changed
+                pass
+            for f in (a, c, new):
+                f.write_text("theirs")
+            if fail:
+                raise ValueError("op #3 failed")
+    for fail in (True, False):
+        e = _fails(lambda: edit(fail), storage.RollbackError)
+        assert [f.read_text() for f in (a, b, c, new)] == ["theirs", "b0", "theirs", "theirs"], fail
+        assert ("op #3 failed" in str(e)) == fail and str(a) in str(e) and str(new) in str(e) and str(c) not in str(e)
+        assert _backup_in(str(e)).read_text() == ("a0" if fail else "a1")
+        a.write_text("a1"), c.write_text("c1"), new.unlink()
+    # an edit between two of our writes is somebody else's too; one before our first is the new original
+    def between():
+        with storage.transaction():
+            storage.write_text(a, "ours")
+            a.write_text("theirs")
+            storage.write_text(a, "theirs and ours")
+            raise ValueError
+    _fails(between, storage.RollbackError)
+    assert a.read_text() == "theirs and ours"
+
+    def before():
+        with storage.transaction():
+            with storage.external(b):
+                pass
+            b.write_text("theirs")
+            storage.write_text(b, "ours")
+            raise ValueError
+    _fails(before, ValueError)
+    assert b.read_text() == "theirs"
+    for d in _undo_dirs() - dirs:
+        shutil.rmtree(d)
+
+
+def test_a_rollback_that_fails_says_so_and_keeps_the_originals(project, work, monkeypatch):
+    """Fails if a file that could not be put back goes unreported, stops the others from being put back,
+    hides the operation's own error, or if its original is lost; or if originals pile up on disk."""
+    sch, dirs = project["schematic"], _undo_dirs()
+    HY.add_sheet(sch, "A", file="c.kicad_sch")
+    SC.add_symbol(str(work / "c.kicad_sch"), "Device:R", 50, 50)
+    assert _undo_dirs() == dirs, "originals left behind after success"
+    before, real = _snap(work), storage._replace
+    for broken in ("t.kicad_sch", "c.kicad_sch"):       # whichever is restored first
+        def replace(p, data, mode=None):
+            if mode is not None and p.name == broken:
+                raise OSError(28, "No space left on device")
+            real(p, data, mode)
+        monkeypatch.setattr(storage, "_replace", replace)
+        e = _fails(lambda: batch.sch_apply(sch, [{"op": "sheet", "name": "B", "file": "c.kicad_sch"},
+                                                 {"op": "sheet", "name": "N"}, {"op": "delete", "ref": "R99"}]))
+        monkeypatch.setattr(storage, "_replace", real)
+        assert "op #2" in str(e) and "R99" in str(e) and "No space left" in str(e)
+        now = _snap(work)
+        assert [k for k in before.keys() | now.keys() if before.get(k) != now.get(k)] == [broken]
+        assert _backup_in(str(e)).read_bytes() == before[broken][0]
+        real(work / broken, before[broken][0])
+    for d in _undo_dirs() - dirs:
+        shutil.rmtree(d)
+    _fails(lambda: batch.sch_apply(sch, [{"op": "sheet", "name": "N"}, {"op": "delete", "ref": "R99"}]))
+    assert _undo_dirs() == dirs, "originals left behind after a rollback that worked"
+
+
+def test_ctrl_c_rolls_back_too(work, monkeypatch):
+    """Fails if a KeyboardInterrupt skips the rollback, stops it half-way, or is turned into another error."""
+    fs = [work / f"{i}.txt" for i in range(3)]
+    for f in fs:
+        f.write_text("old")
+
+    def edit(error):
+        with storage.transaction():
+            for f in fs:
+                storage.write_text(f, "new")
+            storage.write_text(work / "created.txt", "new")
+            raise error
+    _fails(lambda: edit(KeyboardInterrupt()), KeyboardInterrupt)
+    before = {f.name: f.read_text() for f in work.iterdir()}
+    assert before == {f.name: "old" for f in fs}
+    real, calls = storage._put_back, []
+
+    def put_back(p, f):
+        calls.append(p)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(p, f)
+    monkeypatch.setattr(storage, "_put_back", put_back)
+    _fails(lambda: edit(ValueError("op")), KeyboardInterrupt)
+    assert {f.name: f.read_text() for f in work.iterdir()} == before and storage._OPEN == []
+
+
+_CRASH = """
+import gc, os, sys, tempfile
+sys.path.insert(0, {root!r})
+from kicad_mcp import app, batch, board, project, rules
+import pcbnew
+b = project.create_project(tempfile.mkdtemp(), "a")["board"]
+board.add_text(b, "x", 5, 5)
+held = []
+if "hold" in sys.argv[1]:
+    ns = app.load(b).GetDesignSettings().m_NetSettings
+    held = [ns, ns.GetDefaultNetclass(), pcbnew.NETCLASS("H"), ns.GetNetclasses(), app.load(b).GetDesignSettings()]
+    ns.SetNetclass("H", held[2])
+for n in range(3):
+    try:
+        if "save" in sys.argv[1]:
+            real, pcbnew.SaveBoard = pcbnew.SaveBoard, lambda *a: False
+            try:
+                rules.set_net_class(b, "New", track_width_mm=0.7)
+            finally:
+                pcbnew.SaveBoard = real
+        else:
+            batch.pcb_apply(b, [{{"op": "net_class", "name": "Default" if n == 1 else "New", "track_width_mm": 0.7,
+                                 "clearance_mm": 1e9}}])
+    except (RuntimeError, OSError) as e:
+        if "keep" in sys.argv[1]:
+            held.append(e)      # its traceback holds set_net_class's net settings
+    gc.collect()
+    board.add_text(b, "y", 5, 5)
+    [h.GetTrackWidth() for h in held[1:3] if "hold" in sys.argv[1]]
+held.clear()
+gc.collect()
+board.add_text(b, "z", 5, 5)
+print("END")
+"""
+
+
+def test_dropping_project_settings_does_not_crash_the_server(work):
+    """Python may still hold a net class or the net settings when a rollback drops the project. Fails if
+    that frees what they point into: a segfault, in some runs of some of these."""
+    for case in ("plain", "keep", "save", "hold", "hold keep", "hold save"):
+        r = subprocess.run([sys.executable, "-c", _CRASH.format(root=str(app.Path(app.__file__).parents[1])), case],
+                           capture_output=True, text=True, env=os.environ | {"MALLOC_PERTURB_": "165"})
+        assert r.returncode == 0 and "END" in r.stdout, (case, r.returncode, r.stderr[-800:])
+
+
+def test_a_tool_that_fails_leaves_no_project_settings_behind(project):
+    """Fails if a value set_net_class set before it refused another is saved by the next tool."""
+    b, pro = project["board"], Path(project["project"])
+    call = lambda tool, **kw: app._ALL[tool][0](board_path=b, **kw)     # as the server calls it
+    call("add_text", text="x", x_mm=5, y_mm=5)
+    before = pro.read_bytes()
+    _fails(lambda: call("set_net_class", name="Default", track_width_mm=0.77, clearance_mm=1e9), ValueError)
+    call("add_text", text="y", x_mm=5, y_mm=5)
+    assert pro.read_bytes() == before
+
+
+def test_kicad_cli_leaves_no_kicad_prl(project, work):
+    """kicad-cli writes <project>.kicad_prl beside any project it reads. Fails if a tool that only reads
+    leaves it there or rewrites the user's, also with two runs at once, or takes away the one KiCad
+    itself is using."""
+    sch, b, prl = project["schematic"], project["board"], work / "t.kicad_prl"
+    SC.add_symbol(sch, "Device:R", 50, 50)
+    old = b'{"meta": {"filename": "t.kicad_prl", "version": 3}}'
+    ops = [{"op": "place", "lib_id": "Device:C", "at": [80, 50], "as": "c"}]
+    for content in (None, old):
+        prl.unlink(missing_ok=True)
+        if content:
+            prl.write_bytes(content)
+        app.forget()
+        before = _snap(work)
+        assert batch.sch_apply(sch, ops, dry_run=True)["erc_violations"]
+        _same(work, before, f"after a dry run with {content} as .kicad_prl")
+        for run in (CT.run_erc, CT.run_drc):
+            Path(run(sch if run is CT.run_erc else b)["report"]).unlink()
+            _same(work, before, f"after {run.__name__} with {content} as .kicad_prl")
+        ts = [threading.Thread(target=app.run_cli, args=("sch", "export", "netlist", "-o", str(work.parent / f"{work.name}.{i}"), sch))
+              for i in range(3)]
+        for t in ts:
+            t.start()
+        for i, t in enumerate(ts):
+            t.join()
+            (work.parent / f"{work.name}.{i}").unlink()
+        _same(work, before, "after three runs at once")
+    prl.unlink()
+    (work / "~t.kicad_pro.lck").write_text("{}")
+    Path(CT.run_erc(sch)["report"]).unlink()
+    assert prl.exists()
+
+
+def test_what_kicad_writes_itself_is_undone(board, work):
+    """Fails if a board save's new .kicad_prl, or the board that kicad-cli saves in a DRC with refilled
+    zones, is not recorded."""
+    RT.add_zone(board, "GND", "B.Cu")
+    Path(CT.run_drc(board)["report"]).unlink()
+    (work / "t.kicad_prl").unlink(missing_ok=True)
+    before = _snap(work)
+    with storage.transaction(dry_run=True):
+        b = app.load(board)
+        shown = b.GetVisibleLayers()
+        shown.RemoveLayer(pcbnew.F_SilkS)
+        b.SetVisibleLayers(shown)       # kept in the .kicad_prl
+        app.save(b, board)
+        assert (work / "t.kicad_prl").exists()
+    _same(work, before, "after a save")
+    text = Path(board).read_text(encoding="utf-8")
+    Path(board).write_text(re.sub(r"\(filled_polygon.*?\n\t\t\)", "", text, flags=re.S), encoding="utf-8")
+    before = _snap(work)
+    with storage.transaction(dry_run=True):
+        CT.run_drc(board, refill_zones=True)
+        assert Path(board).read_bytes() != before["t.kicad_pcb"][0], "the DRC did not save the board"
+    _same(work, before, "after a DRC that refills")
+
+
+def test_saves_outside_app_save_are_checked_too(board, work, monkeypatch):
+    """Fails if the zone fill worker or panelize reports a save that failed as done."""
+    b = app.load(board)
+    for i in range(60):     # a board file larger than the project file
+        t = pcbnew.PCB_TEXT(b)
+        t.SetText(f"text {i}")
+        t.SetPosition(app.pt(101 + i / 2, 105))
+        b.Add(t)
+    app.save(b, board)
+    RT.add_zone(board, "GND", "B.Cu", fill=False)
+    app.forget()
+    before = _snap(work)
+    with _files_up_to(max(len(v[0]) for v in before.values()) + 100):   # room for the backup, not for the fill
+        _fails(lambda: RT._fill(board), RuntimeError)
+    _same(work, before)
+    monkeypatch.setattr(pcbnew, "SaveBoard", lambda *a: False)
+    _fails(lambda: PZ.panelize(board, str(work / "panel.kicad_pcb"), rows=1, cols=2), OSError)
+    monkeypatch.undo()
+    _same(work, before)
+
+
+def test_an_undone_library_edit_is_not_in_the_cache(project, work):
+    """Fails if a symbol placed after the rollback still has the pin that was taken back."""
+    lib = work / "l.kicad_sym"
+    storage.write_text(lib, "(kicad_symbol_lib\n\t(version 20241209)\n\t"
+                       + SC._resolve_symbol("Device:R", None).replace("Device:R", "R") + "\n)\n")
+    assert "UNDONE" not in SC._lib_text(str(lib))
+    with storage.transaction(dry_run=True):
+        SE.sym_add_pin(str(lib), "R", "UNDONE")
+        assert "UNDONE" in SC._lib_text(str(lib))
+    assert "UNDONE" not in SC._lib_text(str(lib))
+
+
+def test_schematic_line_ends_are_kept_on_every_platform(project, work, monkeypatch):
+    """Fails if an edit turns a CRLF schematic into LF (Linux) or an LF one into CRLF (Windows)."""
+    f = Path(project["schematic"])
+    for eol, n in ((b"\r\n", 0), (b"\n", 2)):
+        for platform in ("\n", "\r\n"):
+            monkeypatch.setattr(os, "linesep", platform)
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", eol))
+            SC.add_symbol(str(f), "Device:R", 50, 50)
+            HY.add_sheet(str(f), f"S{n + len(platform)}", file="c.kicad_sch")
+            data = f.read_bytes()
+            assert (data.count(b"\r\n") == data.count(b"\n")) == (eol == b"\r\n") and b"\r\r" not in data
+            assert b"\r" in data or eol == b"\n"
+
+
+def test_custom_rules_are_written_whole(project, work):
+    """Fails if a write that runs out of space cuts the rules file short."""
+    b, rule = project["board"], '(rule "R%d" (constraint clearance (min 1mm)))'
+    RL.set_custom_rules(b, "\n".join(rule % i for i in range(50)))
+    before = _snap(work)
+    with _files_up_to(1000):
+        _fails(lambda: RL.set_custom_rules(b, rule % 99), OSError)
+    _same(work, before)
+
+
+_AS_USER = """
+import os, sys
+sys.path.insert(0, {root!r})
+from pathlib import Path
+from kicad_mcp import storage
+d = Path(sys.argv[1])
+def attempt(f):
+    try:
+        storage.write_text(d / f, "(new)")
+        return "ok"
+    except Exception as e:
+        return type(e).__name__
+print(attempt("ro/w.kicad_sch"), attempt("ro/r.kicad_sch"), attempt("ro/new.kicad_sch"), attempt("rw/r.kicad_sch"))
+try:            # an in-place write that fails half-way
+    import resource
+    resource.setrlimit(resource.RLIMIT_FSIZE, (3000, resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+    storage.write_text(d / "ro/big.kicad_sch", "(" + "b" * 5000 + ")")
+except OSError as e:
+    print("failed")
+"""
+
+
+def test_files_and_folders_without_write_access(work):
+    """As an ordinary user (root may write anywhere). Fails if a read-only file is replaced, a writable file
+    in a folder where we may not create files is refused, or is cut short when that write fails."""
+    if os.name == "nt":
+        raise unittest.SkipTest("POSIX permissions")
+    for name, mode in (("ro/w", 0o666), ("ro/r", 0o444), ("ro/big", 0o666), ("rw/r", 0o444)):
+        f = work / f"{name}.kicad_sch"
+        f.parent.mkdir(exist_ok=True)
+        f.write_text("(" + "a" * 2000 + ")")
+        f.chmod(mode)
+    os.chmod(work, 0o755), os.chmod(work / "rw", 0o777), os.chmod(work / "ro", 0o555)
+    home = Path(tempfile.mkdtemp())
+    home.chmod(0o777)
+    who = {"user": 65534, "group": 65534, "extra_groups": []} if os.getuid() == 0 else {}
+    r = subprocess.run([sys.executable, "-c", _AS_USER.format(root=str(app.Path(app.__file__).parents[1])), str(work)],
+                       capture_output=True, text=True, cwd=home, env=os.environ | {"HOME": str(home), "TMPDIR": str(home)}, **who)
+    os.chmod(work / "ro", 0o755)
+    assert r.stdout.split() == ["ok", "PermissionError", "PermissionError", "PermissionError", "failed"], (r.stdout, r.stderr[-800:])
+    assert (work / "ro/w.kicad_sch").read_text() == "(new)" and not (work / "ro/new.kicad_sch").exists()
+    for f in ("ro/r", "ro/big", "rw/r"):
+        assert (work / f"{f}.kicad_sch").read_text() == "(" + "a" * 2000 + ")", f
+    assert not list(home.glob("kicad_mcp_undo_*"))
+    shutil.rmtree(home, ignore_errors=True)
+
+
+# Modules that still write files directly, with how many such calls. The list may only get shorter: a
+# design file goes through kicad_mcp/storage.py. (Reports, pictures and copies in temporary folders count
+# too; those may stay.)
+DIRECT_WRITERS = {
+    "_fill_worker.py": 1, "app.py": 1, "bench.py": 2, "bench_web.py": 1, "checkpoints.py": 7, "circuit_tests.py": 2,
+    "copper_check.py": 2, "cost.py": 2, "custom_parts.py": 4, "drawing_sheet.py": 5, "explore_core.py": 4,
+    "explore_pcb.py": 1, "exports.py": 8, "fab.py": 6, "firmware.py": 5, "footprint_editor.py": 2, "fw_props.py": 2,
+    "guided_route.py": 1, "image_convert.py": 4, "kicad/cli.py": 2, "layout.py": 1, "netlist_design.py": 3,
+    "panelize.py": 3, "pcb_models_stackup.py": 2, "pcb_more.py": 8, "pcb_vias_arcs.py": 1, "pcm.py": 4,
+    "project.py": 2, "renode_stub.py": 2, "sch_graphics_variants.py": 5, "sch_nets.py": 1, "sch_project_more.py": 10,
+    "sch_tidy.py": 1, "schematic_extra.py": 1, "simulate.py": 3, "specctra.py": 1, "style.py": 1,
+}
+
+
+def _direct_writes(source: str) -> int:
+    n = 0
+    for c in ast.walk(ast.parse(source)):
+        if not isinstance(c, ast.Call) or not isinstance(c.func, (ast.Attribute, ast.Name)):
+            continue
+        name = c.func.attr if isinstance(c.func, ast.Attribute) else c.func.id
+        owner = getattr(getattr(c.func, "value", None), "id", "")
+        if name == "open":
+            modes = [a.value for a in (*c.args, *(k.value for k in c.keywords)) if isinstance(a, ast.Constant)]
+            n += any(isinstance(m, str) and re.fullmatch(r"[wax]b?\+?|r\+b?|rb\+", m) for m in modes)
+        else:
+            n += owner != "storage" and (name in ("write_text", "write_bytes", "SaveBoard", "FootprintSave", "unlink",
+                                                  "copy2", "copyfile", "copytree")
+                                         or owner in ("os", "shutil") and name in ("replace", "rename", "remove", "copy", "move"))
+    return n
+
+
+def test_direct_writes_only_get_fewer():
+    """Fails if a module writes a file past the storage module that did not before, or stopped doing so
+    without the list above being shortened."""
+    root = Path(app.__file__).parent
+    now = {p.relative_to(root).as_posix(): _direct_writes(p.read_text(encoding="utf-8")) for p in root.rglob("*.py")
+           if not p.relative_to(root).parts[0].startswith(("_copper", "_mixelpixx", "legacy")) and p.name != "storage.py"}
+    now = {k: n for k, n in now.items() if n}
+    assert now == DIRECT_WRITERS, {k: (DIRECT_WRITERS.get(k, 0), now.get(k, 0)) for k in now.keys() | DIRECT_WRITERS.keys()
+                                   if now.get(k, 0) != DIRECT_WRITERS.get(k, 0)}
 
 
 # ------------------------------------------------------------------------------- any tools, any failure

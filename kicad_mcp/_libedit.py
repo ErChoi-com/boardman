@@ -220,8 +220,7 @@ guard_writable = storage.guard_writable
 def write(path: Path, text: str):
     """Write text (with \\n line ends) keeping the file's own line ends (CRLF stays CRLF)."""
     parse(text)  # never write something that does not parse
-    crlf = path.exists() and b"\r\n" in path.read_bytes()[:4096]
-    storage.write_text(path, text, newline="\r\n" if crlf else "\n", stock_guard=True)
+    storage.write_text(path, text, stock_guard=True)
 
 
 def read(path: Path) -> str:

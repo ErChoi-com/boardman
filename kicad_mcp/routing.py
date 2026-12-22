@@ -216,8 +216,8 @@ def _fill(board_path: str) -> str:
     mixelpixx/KiCAD-MCP-Server), which would take the whole MCP server down with it."""
     check_not_open(board_path)
     worker = Path(__file__).with_name("_fill_worker.py")
-    with storage.transaction():
-        storage.record(*(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl")))
+    with storage.transaction(), storage.external(
+            *(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl"))):
         r = subprocess.run([sys.executable, str(worker), str(board_path)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=600)
         last = [l for l in r.stdout.splitlines() if l.startswith("FILLED ")]
