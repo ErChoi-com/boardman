@@ -11,28 +11,13 @@ import ast
 import asyncio
 from pathlib import Path
 
+from quality.xref import tool_defs
+
 PKG = Path(__file__).resolve().parents[1] / "kicad_mcp"
 
 
-def _is_tool(dec) -> bool:
-    """@mcp.tool() or @mcp.tool (with or without arguments)."""
-    f = dec.func if isinstance(dec, ast.Call) else dec
-    return isinstance(f, ast.Attribute) and f.attr == "tool" and isinstance(f.value, ast.Name) and f.value.id == "mcp"
-
-
 def _tool_defs(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    out = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(_is_tool(d) for d in node.decorator_list):
-            name = node.name
-            for d in node.decorator_list:  # @mcp.tool(name="x") registers as x
-                if isinstance(d, ast.Call) and _is_tool(d):
-                    for kw in d.keywords:
-                        if kw.arg == "name" and isinstance(kw.value, ast.Constant):
-                            name = kw.value.value
-            out.append(name)
-    return out
+    return [tool for tool, _fn in tool_defs(ast.parse(path.read_text(encoding="utf-8")))]
 
 
 def _imported_by_init() -> set[str]:
