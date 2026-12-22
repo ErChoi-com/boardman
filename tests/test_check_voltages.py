@@ -372,3 +372,26 @@ def test_a_mosfet_line_has_four_nodes_or_three():
                                ("M1 d g s nowhere", ["d", "g", "s"], "nowhere"),       # no .model line has it
                                ("M1 d g s b nowhere m=2", ["d", "g", "s", "b"], "nowhere")):
         assert M._elements([*models, line]) == [("M1", "M", nodes, model)], line
+
+
+def _mark(sch, ref, old, new):
+    """Set a flag of one symbol in the schematic's file."""
+    from pathlib import Path
+    text = Path(sch).read_text(encoding="utf-8")
+    i = text.rindex(old, 0, text.index(f'(property "Reference" "{ref}"'))
+    Path(sch).write_text(text[:i] + new + text[i + len(old):], encoding="utf-8")
+
+
+def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work):
+    """Mistake caught: the flag deciding whether what is plugged in counts; a four-legged button taken as open between two
+    joined legs."""
+    import _validation as V
+    sch = _board(work, {"R1": "10k", "R2": "10k", "J1": V.HEADER2}, {"+5V": ["R1.1"], "OUT": ["R1.2", "R2.1", "J1.1"], "GND": ["R2.2", "J1.2"]})
+    before = M.check_voltages(sch)
+    _mark(sch, "J1", "(exclude_from_sim no)", "(exclude_from_sim yes)")
+    for out in (before, M.check_voltages(sch)):
+        assert "J1.1" in out["unknown"]["OUT"] and out["passed"] is None, out
+    out = M.check_voltages(_board(work, {"R1": "10k", "R2": "10k", "SW1": ("Switch:SW_Push_Dual", "SW")},
+                                  {"+5V": ["R1.1"], "OUT": ["R1.2", "SW1.1"], "LOW": ["SW1.2", "R2.1"], "GND": ["R2.2"]}),
+                           expect={"OUT": [4.9, 5.1]})
+    assert out["passed"] is None and "OUT" in out["unknown"], out

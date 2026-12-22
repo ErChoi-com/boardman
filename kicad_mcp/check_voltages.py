@@ -36,7 +36,8 @@ _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector"
 _NO_EFFECT = {"input", "power_in", "no_connect"}   # pins that don't set their net's DC voltage
 SHORT_OHM = 0.01                                   # a closed fuse, a ferrite bead's winding
 _DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
-_AT_REST_OPEN = re.compile(r"Switch:SW_Push(_45deg|_Shielded|_Dual|_Dual_x2)?$")   # push-to-make buttons, nobody pressing
+# push-to-make buttons, nobody pressing. Not SW_Push_Dual: two of its four pins are one contact, always joined
+_AT_REST_OPEN = re.compile(r"Switch:SW_Push(_45deg|_Shielded)?$")
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
             "2010": 0.75, "2512": 1.0}
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
@@ -442,7 +443,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         # with nothing plugged in, so its range is still checked.
         for full, pins in knets.items():
             for ref, pin, typ in pins:
-                if (ref in skipped and CONNECTOR_REF.match(ref) and full not in rail_v
+                if (ref in absent and CONNECTOR_REF.match(ref) and full not in rail_v
                         and full.lstrip("/") not in want):
                     drivers.setdefault(full, f"on connector pin {ref}.{pin}: driven from off the board")
         for full, pins in knets.items():
