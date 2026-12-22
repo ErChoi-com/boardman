@@ -92,3 +92,21 @@ def test_an_axis_other_than_x_or_y_is_refused(board):
             else:
                 raise AssertionError(f"{tool.__name__} accepted axis {axis!r}")
             assert _places(board) == before, (tool.__name__, axis)
+
+
+def test_a_part_named_twice_is_refused(board):
+    """Catches: a part listed twice given two places: it lands on the last, the first stays empty."""
+    for i, (x, y) in enumerate(((110, 120), (113, 130), (140, 170))):
+        B.place_footprint(board, FP, f"R{i + 1}", "1k", x, y)
+    before = _places(board)
+    calls = {"distribute_footprints": lambda refs: B.distribute_footprints(board, refs, "x"),
+             "arrange_grid": lambda refs: B.arrange_grid(board, refs, 100, 100, 10, 10, 2)}
+    for name, call in calls.items():
+        for refs in (["R1", "R1", "R2"], ["R1", "R2", "R3", "R1"], ["R2", "R2"]):
+            try:
+                call(refs)
+            except ValueError as e:
+                assert "twice" in str(e) and refs[-1 if refs[0] != refs[1] else 0] in str(e), e
+            else:
+                raise AssertionError(f"{name} accepted {refs}")
+            assert _places(board) == before, (name, refs)

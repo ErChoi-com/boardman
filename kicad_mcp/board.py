@@ -163,6 +163,13 @@ def delete_footprint(board_path: str, ref: str) -> str:
     return f"Deleted {ref}"
 
 
+def _once(refs: list[str]):
+    """Refuse a reference listed twice: each place in the row or grid is for one part."""
+    twice = sorted({r for r in refs if refs.count(r) > 1})
+    if twice:
+        raise ValueError(f"refs lists {', '.join(twice)} twice; name each part once")
+
+
 @mcp.tool()
 def arrange_grid(board_path: str, refs: list[str], origin_x_mm: float, origin_y_mm: float,
                  pitch_x_mm: float, pitch_y_mm: float, columns: int) -> list[dict]:
@@ -170,6 +177,7 @@ def arrange_grid(board_path: str, refs: list[str], origin_x_mm: float, origin_y_
     b = load(board_path)
     if int(columns) < 1:
         raise ValueError("columns must be at least 1")
+    _once(refs)
     out = []
     plan = [(movable(find_fp(b, ref)), pt(origin_x_mm + (i % columns) * pitch_x_mm,
                                           origin_y_mm + (i // columns) * pitch_y_mm)) for i, ref in enumerate(refs)]
@@ -208,6 +216,7 @@ def distribute_footprints(board_path: str, refs: list[str], axis: str,
     (default: their current extremes), in the order given."""
     if axis not in ("x", "y"):
         raise ValueError("axis must be 'x' or 'y'")
+    _once(refs)
     b = load(board_path)
     fps = [movable(find_fp(b, r)) for r in refs]
     if len(fps) < 2:
