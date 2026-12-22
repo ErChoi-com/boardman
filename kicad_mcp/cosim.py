@@ -92,10 +92,10 @@ def _node(net: str) -> str:
     return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower()
 
 
-def _value(text: str) -> float | None:
+def _value(text: str, kind: str = "") -> float | None:
     """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg, 0R47.
     One reader for every check (simulate.kicad_value)."""
-    return SIM.kicad_value(text)
+    return SIM.kicad_value(text, kind)
 
 
 def elf_symbols(path: str) -> dict:
@@ -206,21 +206,21 @@ class Board:
         if kind.startswith("led"):
             return self._led(ref, p, value)
         if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "R")
             if not v:
                 return self.skipped.append((ref, f"resistor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["R"])
             self.values[ref] = v
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "C")
             if not v:
                 return self.skipped.append((ref, f"capacitor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["C"])
             self.values[ref] = v
             return self.lines.append(f"C{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"l(_.*)?", kind) and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "L")
             if not v:
                 return self.skipped.append((ref, f"inductor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["L"])
@@ -310,7 +310,7 @@ class Board:
         self.lines.append(f"S{ref} {_node(a)} {_node(b)} {src[1:]} 0 SWPB")
 
     def _stick(self, ref: str, p: dict, value: str, by: dict):
-        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value)) or 10e3
+        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value), "R") or 10e3
         end = self.standins["pot_end_ohms"]
         for axis, (a, w, b) in {"x": ("X_A", "X_W", "X_B"), "y": ("Y_A", "Y_W", "Y_B"), "": ("A", "W", "B")}.items():
             if not {a, w, b} <= set(by):

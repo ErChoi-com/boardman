@@ -256,7 +256,7 @@ def read_value(text, kind: str = "") -> float:
     Read here though KiCad does not: R47 and 4k02 (IEC 60062), and a tolerance, rating, size or word after the
     value ('10k 1%', '100n 16V X7R'). Refused though KiCad reads it, because it has two meanings: '10 5' (KiCad:
     105). With kind 'R', 'C' or 'L' (a reference like 'R12' works too) another kind's unit is refused, and so are
-    a resistor in femto, pico or nano, a capacitor '104' (KiCad: 104 farad) and a capacitor or inductor in kilo or mega."""
+    a resistor in femto, pico or nano, a capacitor '104' or '0.1' (KiCad: 104 and 0.1 farad) and a capacitor or inductor in kilo or mega."""
     raw = str(text)
     kind = kind[:1].upper()
 
@@ -299,8 +299,8 @@ def read_value(text, kind: str = "") -> float:
         if prefix in ("k", "M", "G", "T"):
             raise no(f"would be {'a capacitor' if kind == 'C' else 'an inductor'} of {num:g} "
                      f"{({'k': 'kilo', 'M': 'mega', 'G': 'giga', 'T': 'tera'})[prefix]}{'farad' if kind == 'C' else 'henry'}")
-        if not prefix and not unit and num >= 1:
-            raise no("has no prefix or unit: pF, µF, or a three-digit code?")
+        if not prefix and not unit and (num >= 1 or not re.match(r"[\d.,]+e", s, re.I)):     # 1e-7 is farads, 0.1 mostly microfarads
+            raise no(f"has no prefix or unit: {'pF, µF' if kind == 'C' else 'nH, µH'}, or a three-digit code?")
     return num * _SI[prefix]
 
 

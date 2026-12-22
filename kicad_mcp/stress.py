@@ -502,7 +502,7 @@ class _Tree:
         if "FERRITE" in lib or ref.startswith("FB"):
             return (ns[0], ns[1], "ferrite")
         if ref[:1] == "R":
-            r = SIM.kicad_value(info.get("value", ""))   # the Value as drawn (SI: '1M' is mega)
+            r = SIM.kicad_value(info.get("value", ""), "R")   # the Value as drawn (SI: '1M' is mega)
             if r is None:
                 return None
             if r == 0:

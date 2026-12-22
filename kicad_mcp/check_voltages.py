@@ -370,7 +370,7 @@ def value_mismatches(parts: dict, sim_r: dict) -> list:
         tok = sim_r.get(ref, sim_r.get("R" + ref))
         if not ref.startswith("R") or tok is None:
             continue
-        drawn = SIM.kicad_value(info.get("value"))
+        drawn = SIM.kicad_value(info.get("value"), "R")
         if drawn is None:
             continue
         ran = SIM.ngspice_value(tok)             # as ngspice reads it: no RKM ('R47' is no number to it)

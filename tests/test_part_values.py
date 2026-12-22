@@ -65,3 +65,23 @@ def test_an_unreadable_value_is_an_error_never_a_guess():
             read_value(text, kind)
     P.never_crashes(read_value, lambda rng: "".join(rng.choice("0159.,kMmuµΩRF%V eE-+/_ ") for _ in range(rng.randrange(8))),
                     allowed=(ValueError,), seeds=range(400))
+
+
+def test_every_check_reads_a_value_as_its_part_kind(work):
+    """Mistake caught: a capacitor "104" or "0.1" taken as 104 or 0.1 farad by a check that reads values without the
+    kind of part, so a good filter fails, or a circuit is solved with it."""
+    import _validation as V
+    from kicad_mcp import circuit_props, cosim, stress
+    from kicad_mcp.design_check import _Board, check_design, load_intent
+    it = {"rails": {"+3V3": 3.3}, "filters": {"FILT": [1000, 2500]}}
+    for i, (c, ok) in enumerate((("100n", True), ("0.1u", True), ("104", None), ("0.1", None), ("100 ohm", None))):
+        sch = V.schematic(work / f"f{i}", {"R1": "1k", "R2": "10k", "R3": "10k", "C1": c},
+                          {"+3V3": ["R2.1"], "IN": ["R2.2", "R3.1", "R1.1"], "FILT": ["R1.2", "C1.1"], "GND": ["C1.2", "R3.2"]})
+        out = check_design(sch, it)
+        assert out["passed"] is ok, (c, out)
+        if ok is None:
+            assert "C1" in out["why"] and repr(c) in out["why"], out
+            b = _Board(sch, load_intent(it, sch))
+            with pytest.raises(ValueError, match="C1"):
+                b.value("C1")
+        assert (cosim._value(c, "C") is None) is (ok is None)

@@ -132,9 +132,13 @@ class Board:
             m = {"kind": "R", "nets": two, "value": d.get("r", 1e-3), "tol": None}
         elif re.match(r"Device:(R|C|L)(_Small)?(_US)?$", lib) and two:
             k = lib.split(":")[1][0]
-            v = SIM.kicad_value(val)                # the Value as drawn (SI: '1M' is mega)
+            try:
+                v = SIM.read_value(val, k)          # the Value as drawn (SI: '1M' is mega)
+            except ValueError as e:
+                self.left_out[ref] = str(e)
+                return
             if not v:
-                self.left_out[ref] = f"value {val!r} is not a number"
+                self.left_out[ref] = f"value {val!r} is zero"
                 return
             m = {"kind": k, "nets": two, "value": v, "tol": self.tol.get(ref, self.tol.get(k)),
                  "rating": ST._cap_rating(info) if k == "C" else None}
