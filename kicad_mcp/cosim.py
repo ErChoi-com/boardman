@@ -62,6 +62,10 @@ STANDINS = {
 TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part classes; pots are +-20 %
 LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
 SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0.398 V (worst-case thresholds)
+IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "pull_up_ohms", "pin_farad": "pin_farad"}
+VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD")
+VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD")
+PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
 NOT_MODELLED = [
@@ -72,6 +76,8 @@ NOT_MODELLED = [
     "Renode's ADC reference is fixed at the platform's VDDA: the pin voltage is scaled by the simulated "
     "VDDA before it is handed over, which is what a ratiometric ADC sees.",
     "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
+    "An analog input holds its voltage for a slice: ripple with a period of only a few slices is read as noise "
+    "(give slice_s a tenth of the ripple's period to see it as it is).",
     "A switch's bounce shorter than a slice reaches the firmware only as the level at the slice's end.",
     "Chips other than the MCU and the parts in this module's list (TVS arrays, headers, ESD diodes) "
     "are left out; each Board lists what it skipped and why.",
@@ -144,7 +150,11 @@ class Board:
         self.override = dict(override or {})
         self.intent = intent if intent is not None else _intent(self.schematic)
         self.standins = {}
-        for k, (nom, lo, hi, _why) in STANDINS.items():
+        figures = {k: v[:3] for k, v in STANDINS.items()}
+        for k, name in IO_FIGURES.items():      # the chip's own, where its data file has them
+            if (plan.get("io") or {}).get(name):
+                figures[k] = tuple(plan["io"][name])
+        for k, (nom, lo, hi) in figures.items():
             v = (standins or {}).get(k)
             self.standins[k] = float(v) if v is not None else (nom if self.rng is None else self.rng.uniform(lo, hi))
         self.values: dict = {}          # ref -> the value used (after tolerance)
@@ -157,7 +167,8 @@ class Board:
         self.sticks: dict = {}          # net of a wiper -> {"source", "part", "axis"}
         self.switches: dict = {}        # ref -> control source
         self.mcu_ref = plan.get("mcu")
-        self.vdd = None                 # the MCU's supply node
+        self.vdd = self.vdd_net = None  # the MCU's supply node and its net
+        self.fed = False                # a regulator on the board makes a rail
         self.vdda = None
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
         self.rails = {}                 # net -> volts (from the intent)
@@ -170,6 +181,12 @@ class Board:
                 pass
         for ref in sorted(self.parts, key=_ref_key):
             self._part(ref, self.parts[ref])
+        if self.host is None and self.vdd not in (None, "0") and not self.fed:
+            # no USB connector and no regulator on the board: a bench supply on the MCU's rail
+            volts = plan.get("vcc") or self.rails.get(self.vdd_net) or 3.3
+            self.host = self._src("vsupply", volts)
+            self.lines += [f"Bsupply {self.vdd}_s 0 V=v({self.host[1:]})", f"Rsupply {self.vdd}_s {self.vdd} 0.05"]
+            self.values["supply"] = volts
         for net in self.rails:
             if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
                 self.save.add(f"v({_node(net)})")
@@ -285,6 +302,8 @@ class Board:
                            f"C{ref}gs {g} {s} {S['mosfet_ciss'] - S['mosfet_crss']:.6g}",
                            f"C{ref}gd {g} {d} {S['mosfet_crss']:.6g}"]
             return None
+        if lib.startswith("regulator"):
+            self.fed = True
         if lib.startswith("regulator_linear:"):
             return self._ldo(ref, p, value)
         if lib.startswith("switch:sw_push") or lib.startswith("switch:sw_tactile"):
@@ -292,6 +311,8 @@ class Board:
                 return self.skipped.append((ref, "switch with other than 2 pins"))
             return self._switch(ref, nets[0], nets[1])
         by = self._by_name(p)
+        if "potentiometer" in kind and {"1", "2", "3"} <= set(p.get("pins") or {}):     # KiCad's: 2 is the wiper
+            by = {n: p["pins"][k]["net"] for n, k in (("A", "1"), ("W", "2"), ("B", "3"))}
         if {"X_A", "X_W", "X_B"} <= set(by) or {"A", "W", "B"} <= set(by):
             return self._stick(ref, p, value, by)
         if "VBUS" in by and lib.startswith("connector") and "usb" in lib and self.host is None:
@@ -386,17 +407,18 @@ class Board:
     # -- the MCU
     def _mcu(self, ref: str, p: dict):
         by = self._by_name(p)
-        vdd = next((by[n] for n in ("VDD", "VDDIO", "VCC", "VDDIO2") if n in by), None)
+        vdd = next((by[n] for n in VDD_PINS if n in by), None)
         if vdd is None:
             return self.skipped.append((ref, "MCU without a VDD pin"))
-        self.vdd = _node(vdd)
-        self.vdda = _node(by.get("VDDA", vdd))
+        self.vdd, self.vdd_net = _node(vdd), vdd.lstrip("/")
+        self.vdda = _node(next((by[n] for n in VDDA_PINS if n in by), vdd))
         S = self.standins
         self.save.update({f"v({self.vdd})", f"v({self.vdda})"})
         self.lines.append(f"I{ref}dd {self.vdd} 0 {S['mcu_idd']:.6g}")
         for pin, q in self.plan["pins"].items():
             fn = str(q.get("function") or "")
-            if not (fn.startswith("GPIO") or fn.startswith("ADC") or re.match(r"TIM\d+_CH", fn)):
+            if not self.plan.get("simulator") and \
+                    not (fn.startswith("GPIO") or fn.startswith("ADC") or re.match(r"TIM\d+_CH", fn)):
                 continue                # USB, SWD, UART: not driven into the circuit
             n, m = _node(q["net"]), pin.lower()
             self.pins[pin] = {"node": n, "net": q["net"], "function": fn, "drv": f"vdrv_{m}",
@@ -452,7 +474,7 @@ class Cosim:
                  mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2} )+)", report_uart: str | None = None,
                  intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2):
         self.schematic, self.elf = str(schematic), str(elf)
-        self.bench = B.Bench(self.schematic, self.elf, firmware, mips=mips)
+        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips)
         try:
             self.plan = self.bench.plan
             self.intent = intent if intent is not None else _intent(self.schematic)
@@ -499,11 +521,7 @@ class Cosim:
 
     def _firmware_tick(self) -> float | None:
         """The firmware's SysTick period, if it set one up (its main loop's pace)."""
-        try:
-            out = self.bench._renode.cmd("sysbus ReadDoubleWord 0xE000E014")
-            load = int(re.findall(r"0x[0-9A-Fa-f]+|\d+", out)[-1], 0)
-        except (B.RenodeError, IndexError, ValueError):
-            return None
+        load = self.bench.systick_load()
         clock = _repl_clock(self.plan)
         return (load + 1) / clock if load and clock else None
 
@@ -606,15 +624,19 @@ class Cosim:
         for pin, b in self.board.pins.items():
             q = pins.get(pin, {})
             mode = q.get("mode")
-            out = mode in ("out", "af")
+            out = q.get("oe", mode in ("out", "af"))
             pull = q.get("pull") if mode == "in" else None
             self._want[b["oe"]] = on if out else off
             self._want[b["pu"]] = on if pull == "up" else off
             self._want[b["pd"]] = on if pull == "down" else off
-            if mode == "af" and q.get("duty") is not None:
+            if q.get("hz"):             # measured on the pin: the same waveform isn't started afresh each slice
+                new, old = ("pwm", float(q["hz"]), float(q["duty"])), self._want.get(b["drv"], ("level",))
+                same = old[0] == "pwm" and abs(old[1] / new[1] - 1) < PWM_SAME[0] and abs(old[2] - new[2]) < PWM_SAME[1]
+                self._want[b["drv"]] = old if same else new
+            elif mode == "af" and q.get("duty") is not None and "oe" not in q:
                 self._want[b["drv"]] = ("pwm", self._pwm_hz(q.get("timer")), float(q["duty"]))
             else:
-                self._want[b["drv"]] = on if mode == "out" and q.get("level") else off
+                self._want[b["drv"]] = on if out and q.get("level") and (mode == "out" or "oe" in q) else off
 
     def _pwm_hz(self, timer: str | None) -> float:
         name = (timer or "").split()[0] if timer else None
@@ -628,15 +650,20 @@ class Cosim:
         p, bd = self.plan, self.board
         vdd = (vec.get(f"v({bd.vdd})") or {}).get("last") or 3.3
         vdda = (vec.get(f"v({bd.vdda})") or {}).get("last") or vdd
-        vil, a, c = SCHMITT
-        lo, hi = vil * vdd, a * vdd + c
+        io = p.get("io")
+        if io:                          # this simulator takes the pins' real volts and does its own ADC reference
+            lo, hi = (io[k][0] * vdd + io[k][1] for k in ("vil", "vih"))
+            self.bench.set_supply(vdd, vdda)
+        else:
+            vil, a, c = SCHMITT
+            lo, hi = vil * vdd, a * vdd + c
         for an in p["analog"]:
             b = bd.pins.get(an["pin"])
             v = (vec.get(f"v({b['node']})") or {}).get("last") if b else None
             if v is None:
                 continue
             # Renode's ADC reads against a fixed reference: hand it what a ratiometric ADC sees
-            scaled = min(max(v * p["vref"] / vdda, 0.0), p["vref"])
+            scaled = min(max(v if io else v * p["vref"] / vdda, 0.0), p["vref"])
             self.bench.set(an["net"], round(scaled, 4))
         for btn in p["buttons"]:
             lvl = self._level(btn["pin"], vec, lo, hi)

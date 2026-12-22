@@ -45,6 +45,7 @@ from pathlib import Path
 
 from . import usb_overlay
 from .app import mcp
+from .fwsim import chip_for
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
 FW_SUFFIXES = (".ioc", ".json", ".overlay", ".dts")
@@ -550,10 +551,11 @@ def _switch_far(info: dict, p: str) -> str | None:
     return far if far != ps[p].get("net", "").lstrip("/") else None   # two pins on one net: no switch (a buck's SW)
 
 
-def _leds_buttons(S: _Sch):
+def _leds_buttons(S: _Sch, place=_renode_port):
+    """(LEDs, buttons) on the MCU's pins. place(pin): None for a pin the simulator hasn't got."""
     leds, buttons = {}, {}
     for pin, (num, net) in S.gpio.items():
-        if not S.wired(net, num) or _renode_port(pin) is None:
+        if not S.wired(net, num) or place(pin) is None:
             continue
         for n, via in S.through_r(net):
             for r, p in S.nets.get(n, []):
@@ -1021,6 +1023,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
     S = _Sch(schematic, mcu)
+    if any(chip_for(n) for n in S.part_names):
+        from .bench_worker import run_board
+        return run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
