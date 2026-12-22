@@ -1,4 +1,5 @@
 /* USB/IP client + what the kernel made of the device: evdev events, hidraw descriptor, ttyACM echo, a disk's files */
+#include <errno.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -38,7 +39,9 @@ static int attach(const char*ip,int port){
 static int disk(void){
   if(access("/dev/sda",F_OK))return 0;
   mkdir("/disk",0700);
-  if(mount("/dev/sda","/disk","vfat",0,"iocharset=cp437")){perror("G disk");return 1;}
+  if(mount("/dev/sda","/disk","vfat",0,"iocharset=cp437")){
+    if(errno==ENXIO)return 0;     /* the node is there a moment before the disk can be opened (device_add_disk) */
+    perror("G disk");return 1;}
   char b[4096]={0};int f=open("/disk/readme.txt",O_RDONLY),n=read(f,b,sizeof b-1);close(f);
   for(char*p=b;*p;p++)if(*p=='\r'||*p=='\n')*p='~';
   printf("G disk readme %d '%s'\n",n,b);

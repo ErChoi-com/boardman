@@ -191,7 +191,7 @@ def test_one_interfaces_requests_leave_the_others_alone():
     """Renode's server, on libopencm3's serial port: see _the_rest_goes_on.
     Catches: SET_INTERFACE that starts every endpoint's toggles over, so that the others lose a packet; an isochronous request
     whose packet list is taken for the next command, which unplugs the device; requests kept without a limit."""
-    m = T._cdc()
+    m = T._cdc.__wrapped__()                            # one of its own: the shared one stays as it is
     try:
         port = _listen(m)
         m.run(0.3)
