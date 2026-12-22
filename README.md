@@ -184,6 +184,7 @@ kicad_mcp/
                        <project>/.checkpoints/; a restore is itself undoable), edit_check (ERC/DRC counts by type
                        now vs a checkpoint, what got worse, optional kicad-cli preview)
   sexpr.py             small s-expression reader/splicer
+  storage.py           writes a design file whole or not at all; transaction() undoes every file an operation touched
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
   quality/properties.py  re-exports kicad_mcp/properties.py (DiscordBot's property templates: idempotent,
@@ -227,6 +228,8 @@ tests/
                        sync puts every pad on its schematic pin's net
   test_diff_pairs.py   measured skew / edge gap match what was routed, a moved half or wrong width is caught,
                        kicad-cli DRC reads the rule and agrees on skew, non-pairs refused
+  test_storage.py      a failed write, a failed or dry-run batch and a later error leave every project file byte for
+                       byte as it was, and nothing in pcbnew's memory for the next save to bring back
   test_checkpoints.py  restore undoes any mix of edits byte for byte (and is itself undone), damaged checkpoints
                        refused, edit_check flags exactly the type a short (DRC) or a new part (ERC) made worse
   test_firmware.py     every firmware format reads to one pin map, each planted board/firmware mismatch fails

@@ -91,6 +91,19 @@ def test_a_project_file_that_could_not_be_written_is_an_error(project, work):
     assert json.loads(pro.read_text(encoding="utf-8"))["board"]["design_settings"]["rules"]["min_track_width"] == 0.44
 
 
+def test_a_board_is_saved_while_the_project_manager_is_open(project, work):
+    """KiCad then treats the project file as read-only and leaves it as it is, here in an older format than
+    it would write. Fails if that is taken for a failed save and the board edit is refused."""
+    b, pro = project["board"], Path(project["project"])
+    app.pcbnew.GetSettingsManager().UnloadProject(app.pcbnew.GetSettingsManager().GetProject(str(pro)), False)
+    app.forget()
+    pro.write_text('{"meta": {"filename": "t.kicad_pro", "version": 1}}', encoding="utf-8")
+    (work / "~t.kicad_pro.lck").write_text('{"hostname": "other", "username": "other"}', encoding="utf-8")
+    before = pro.read_bytes()
+    BD.add_text(b, "SAVED", 5, 5)
+    assert "SAVED" in Path(b).read_text(encoding="utf-8") and pro.read_bytes() == before
+
+
 def test_a_failed_schematic_or_library_write_keeps_the_file(project, work):
     """Fails if a write that runs out of space leaves the file cut short, or its temporary file behind."""
     sch, lib = project["schematic"], work / "my.kicad_sym"

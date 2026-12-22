@@ -542,7 +542,8 @@ def _check_project_saved(pro: Path):
     """SaveBoard writes the .kicad_pro too, but returns True when that part failed. A saved project file
     is byte for byte what pcbnew writes as a copy of the project."""
     project = pcbnew.GetSettingsManager().GetProject(os.path.abspath(pro))
-    if project is None or pro.exists() and not os.access(pro, os.W_OK):  # KiCad leaves a read-only project alone
+    # KiCad leaves a project alone, without an error, that is read-only or open in its project manager
+    if project is None or open_in_gui(pro) or pro.exists() and not os.access(pro, os.W_OK):
         return
     with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:
         copy = Path(td) / pro.name
