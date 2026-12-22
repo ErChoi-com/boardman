@@ -578,6 +578,8 @@ SILK_OBSTACLE_GAP_MM = 0.1     # label to other parts' pads / courtyards
 SILK_OWN_PAD_GAP_MM = 0.15     # label to its own pads
 SILK_LABEL_GAP_MM = 0.15       # label to label
 SILK_OWN_MARGIN_MM = 0.2        # a label is this much nearer its own part than any other part
+SILK_UNCLEAR_MM = 0.75          # reported as unclear: another part within this of as near, whose own label is further off
+SILK_UNCLEAR_BARE_MM = 0.3      # ... or an unlabelled part within this of as near (nothing else tells the two apart)
 TIDY_SLIDES = (0.0, 0.25, -0.25, 0.5, -0.5)   # along a side, x the room the label has to slide in
 TIDY_STEP_RATIO = 0.5          # outward step, x the label height
 TIDY_NEAR_STEPS = 2            # steps tried first (upright, then on the body, then turned 90 degrees)
@@ -652,7 +654,9 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     points, switches and crystals take their spots first, so the labels left out are plain resistors
     and capacitors where they can be. A part with no label on the board is still on the assembly
     drawing (export_board_plot of the Fab layer): its fab-layer reference is added where the
-    footprint has none (fab_reference_added).
+    footprint has none (fab_reference_added). `unclear` lists the labels that pass the rule and could
+    still be taken for a neighbour's, each with that neighbour and why (the neighbour has no label, or
+    its own label lies further from it): check those on the assembly drawing before assembling by hand.
     Fixes most silk_overlap / silk_over_copper DRC warnings."""
     if isinstance(gap_mm, bool) or not isinstance(gap_mm, (int, float)) or not 0 <= gap_mm <= 10:
         raise ValueError("gap_mm must be 0..10")
@@ -814,6 +818,26 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
             continue
         moved.append(ref)
     rotated = [k for k in placed if labels[k].GetTextAngleDegrees() and k not in left]
+    # Labels a person could still take for a neighbour's: another part stands almost as near the label
+    # as its own and has no nearer label of its own to tell them apart (it has none, within
+    # SILK_UNCLEAR_BARE_MM, or its label lies further from it than this one does, within SILK_UNCLEAR_MM). They pass the own-part rule, so
+    # they are named rather than hidden: the assembly drawing settles them.
+    unclear = []
+    for ref, r in placed.items():
+        if ref in left or not labels[ref].IsVisible():
+            continue
+        own = _gap(r, cys[ref])
+        for k, c in cys.items():
+            if k == ref or side[k] != side[ref] or _gap(r, c) - own >= SILK_UNCLEAR_MM:
+                continue
+            theirs = placed.get(k) if labels[k].IsVisible() else None
+            if (theirs is None and _gap(r, c) - own < SILK_UNCLEAR_BARE_MM) or \
+                    (theirs is not None and _gap(theirs, c) > _gap(r, c)):
+                unclear.append({"label": fps[ref].GetReference(), "could_be_read_as": fps[k].GetReference(),
+                                "own_mm": round(own, 2), "other_mm": round(_gap(r, c), 2),
+                                "why": ("the other part has no label" if theirs is None
+                                        else "the other part's own label is further from it")})
+    unclear.sort(key=lambda u: (_natural(u["label"]), _natural(u["could_be_read_as"])))
     # a part with no label on the board must still be found on the assembly drawing: its reference on
     # its fab layer, added at the part's centre where the footprint has none
     fab_added = []
@@ -838,4 +862,4 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
             "printed_over": sorted(sorted([fps[a].GetReference(), fps[k].GetReference()], key=_natural)
                                    for a in left for k, o in placed.items()
                                    if k != a and (k not in left or k > a) and _hit(placed[a], o, 0.0)),
-            "fab_reference_added": names(fab_added)}
+            "fab_reference_added": names(fab_added), "unclear": unclear}

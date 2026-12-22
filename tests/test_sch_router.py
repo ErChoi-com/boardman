@@ -455,3 +455,24 @@ def test_a_wire_longer_than_max_length_becomes_labels(work):
             assert "max_length" in str(e), e
         else:
             raise AssertionError(f"max_length={bad!r} was accepted")
+
+
+def test_a_net_surely_too_long_for_a_wire_takes_its_labels_first(work, monkeypatch):
+    """With max_length, a two-pin net whose pins are further apart than that goes first in the round
+    (its labels are put down while there is room beside its pins), then the others shortest first;
+    without max_length it is last, being the longest. Catches: the sure-label nets left in span order."""
+    seen = []
+    real = R._route_pass
+
+    def spy(path, text0, nets_, order, *a, **k):
+        seen.append(list(order))
+        return real(path, text0, nets_, order, *a, **k)
+    monkeypatch.setattr(R, "_route_pass", spy)
+    sch, nets = _three_spans(work)
+    out = R.route_schematic(sch, nets, max_length=50.8)
+    assert seen[0] == ["LONG", "SHORT", "MID"], seen
+    assert out["why_labelled"] == {"LONG": "76.2 mm apart, over max_length"} and out["wired"] == 2, out
+    seen.clear()
+    sch, nets = _three_spans(work)
+    R.route_schematic(sch, nets)
+    assert seen[0] == ["SHORT", "MID", "LONG"], seen

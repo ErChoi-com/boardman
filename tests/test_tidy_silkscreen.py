@@ -148,6 +148,21 @@ def test_tidy_shows_labels_clear_and_close(work):
                 assert not _overlap(r, lb), f"{ref} label on {who}'s label"
             labels.append((ref, r))
         assert not unclear, f"labels nearer another part than their own: {unclear}"
+        # `unclear`: recomputed here from the board. A shown label with another part almost as near
+        # (within SILK_UNCLEAR_BARE_MM) that has no label of its own must be named with that part;
+        # every entry names a shown label and a part that is hidden or whose own label is further off
+        shown_box = {fp.GetReference(): _box(fp.Reference()) for fp in fps if fp.Reference().IsVisible()}
+        cy = dict(cys)
+        named = {(u["label"], u["could_be_read_as"]) for u in t["unclear"]}
+        for ref, r in shown_box.items():
+            for who, cb in cys:
+                if who == ref or who in shown_box:
+                    continue
+                if _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_BARE_MM - 1e-6:
+                    assert (ref, who) in named, f"{ref} could be read as unlabelled {who}: not in unclear"
+        for a_, b_ in named:
+            assert a_ in shown_box, (a_, b_)
+            assert b_ not in shown_box or _gap(shown_box[b_], cy[b_]) > _gap(shown_box[a_], cy[b_]), (a_, b_)
         forget()
         drc = run_drc(pcb, max_items=500)
         bad = [v for v in drc["details"] if v.get("type") in SILK_DRC

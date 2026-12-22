@@ -149,3 +149,24 @@ def test_the_answer_says_what_is_left():
     assert any("would be left" in w for w in dry["warnings"]), dry["warnings"]
     unknown = _verdict({"routed": 2, "total": 2, "seconds": 1.0}, None)
     assert unknown["clean"] is None and "`clean` is unknown" in unknown["warnings"][0]
+
+
+def test_a_net_with_a_width_rule_is_never_necked_below_it():
+    """classify.widths: for a net a custom rule gives 0.3 mm, both the width and the neck (the
+    narrowest a segment may fall back to at a tight pad) are 0.3; a net with no rule keeps the class
+    width and may neck to it. Catches: the neck left at the Default 0.2 mm, so a track is laid, DRC
+    rejects it and the net ends unrouted without a reason."""
+    from kicad_mcp._copper.pcb.v2 import classify
+
+    class _Net:
+        def __init__(self, width):
+            self.width, self.pads = width, []
+
+    class _Board:
+        rules = {"track_width": 0.15, "default": {"width": 0.2}}
+        nets = {"RULED": _Net(0.3), "PLAIN": _Net(0.2), "WIDE_CLASS": _Net(0.5)}
+        rule_width = {"RULED": 0.3}
+    w = classify.widths(_Board(), None, {}, {"RULED": "signal", "PLAIN": "signal", "WIDE_CLASS": "signal"})
+    assert w["RULED"] == (0.3, 0.3), w
+    assert w["PLAIN"] == (0.2, 0.2), w
+    assert w["WIDE_CLASS"] == (0.5, 0.2), w   # a class width may still neck to the Default at a tight pad
