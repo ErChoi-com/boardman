@@ -190,7 +190,7 @@ def test_a_usb_c_port_with_a_cc_fault_fails_and_a_good_one_does_not(work):
     """Mistake caught: CC pins looked for from the nets, so a pin with nothing on it is never seen and removing
     both resistors reads better than having them; one resistor shared by both pins; a source's pull-ups, or CC
     pins that go to a chip, failed as if they were a sink's."""
-    good = _port(work)
+    good = _port(work, intent={"usb": {"pullup": "internal"}})
     assert good["passed"] and not _bad(good) and not _need(good, "usb_cc_rd"), good
     both = {("usb_cc_open", "J1 CC1"), ("usb_cc_open", "J1 CC2")}
     assert _bad(_port(work, {"CC1": None, "CC2": None, "GND": ["J1.A1", "U1.8"]})) == both
@@ -261,3 +261,19 @@ def test_a_pull_up_the_board_can_not_show_is_settled_by_the_intent_and_said_so(w
     _r(sch, "R1", "SENSOR_SDA", "OTHER", "22", 40)
     out = _D().check_design(sch, {"signals": {"pulled_internally": ["SENSOR_SDA"]}})
     assert not out["needs"] and _find(out, "i2c_rise")[0]["stated"], out
+
+
+def test_what_could_not_be_checked_keeps_the_rest_from_passing(work):
+    """Mistake caught: a CC resistor 'TBD' only listed in needs while check_design passes; worst_case passed with one
+    of its nets not computed."""
+    said = {"usb": {"pullup": "internal"}}
+    assert _port(work, intent=said)["passed"] is True
+    out = _port(work, parts={"R1": "TBD"}, intent=said)
+    assert out["status"] == "partly checked" and out["passed"] is None and "TBD" in out["why"], out
+    import _validation as V
+    from kicad_mcp.design_check import worst_case
+    sch = V.schematic(work / "wc", {"R1": "10k", "R2": "10k", "R3": "10k", "SW1": ("Switch:SW_SPST", "SW")},
+                      {"+5V": ["R1.1", "R3.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2", "SW1.2"], "SEL": ["R3.2", "SW1.1"]})
+    out = worst_case(sch, {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%", "SEL": [0, 5]}})
+    assert out["nets"]["MID"]["ok"] and out["status"] == "partly checked" and "SEL" in out["why"], out
+    assert worst_case(sch, {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%"}})["passed"] is True

@@ -672,9 +672,16 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
         step(b, findings, needs)
     for step in (bus_checks.i2c, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
-    why = None if findings else ("nothing it found could be computed: see needs" if needs else
-                                 "no regulator divider, LED, crystal, filter or bus found to compute")
-    return {**verdict(not all(f["ok"] for f in findings), why), "findings": findings, "needs": needs}
+    judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
+    if needs:
+        why = ("not computed: " if judged else "nothing it found could be computed: ") + "; ".join(
+            f"{n['check']} {n['part']}: {n['why']}" for n in needs)
+    elif not judged:
+        why = "only what the intent states" if findings else \
+            "no regulator divider, LED, crystal, filter or bus found to compute"
+    else:
+        why = None
+    return {**verdict(not all(f["ok"] for f in findings), why, partly=bool(judged)), "findings": findings, "needs": needs}
 
 
 # ----------------------------------------------------------------------------- worst case (ngspice)
@@ -838,8 +845,10 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
     ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()]]
-    why = None if any(ok is not None for ok in ends) else "no net with a wanted range or full scale could be computed"
-    return {**verdict(False in ends, why), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
+    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None]
+    some = any(ok is not None for ok in ends)
+    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed"
+    return {**verdict(False in ends, why, partly=some), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
 
@@ -1112,7 +1121,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         warns += [f"{n['check']}: {n['part']}: {n['why']}" for n in res["needs"]]
         if not res["findings"] and not res["needs"] and (absent := _no_design_maths(_Board(str(sch), it))):
             return {"absent": absent}
-        return {"why": res.get("why"), "gaps": [f"{n['part']}: {n['why']}" for n in res["needs"]]}
+        warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
+        return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
     def worst(fails, warns):
         if not it["nets"] and not it["adc"]:
@@ -1128,8 +1139,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
-        return {"why": res.get("why"), "gaps": [f"{n}: {e.get('unknown')}" for k in ("nets", "adc")
-                                                for n, e in res[k].items() if e.get("ok") is None]}
+        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items()]
+        gaps = [f"{n}: {e.get('unknown')}" for n, e in ends if e.get("ok") is None]
+        return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 
     def stress_(fails, warns):
         from .stress import check_stress
