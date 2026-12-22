@@ -356,6 +356,10 @@ def read_drill(name, data: bytes, layers: int):
             if p is not None:
                 out.append(";TYPE=PLATED" if p else ";TYPE=NON_PLATED")
             tool = None
+        slot = re.fullmatch(r"\s*(X[-+\d.]+Y[-+\d.]+)G85(X[-+\d.]+Y[-+\d.]+)\s*", line)
+        if slot:   # KiCad's slot, written as the same rout: gerbonara before 1.6 (Python 3.11) knows no G85
+            out += [f"G00{slot[1]}", "M15", f"G01{slot[2]}", "M16", "G05"]
+            continue
         out.append(line)
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
@@ -375,7 +379,7 @@ def read_drill(name, data: bytes, layers: int):
         (x1, y1), (x2, y2) = c.p1, c.p2
         holes.append(Hole((x1 + x2) / 2, (y1 + y2) / 2, d, d + LineString(pts).length,
                           math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180, o.plated, span, _stroke(pts, d), name))
-    # every coordinate line in the file must have become a hole or part of a slot
+    # holes lost one by one show when they are compared with the board's
     if not holes and re.search(r"^\s*(G85|G01)?X[-+\d.]+Y[-+\d.]+", text, re.M):
         raise Unreadable("it lists coordinates but gerbonara found no hole")
     return holes, problems, sorted({str(w.message) for w in seen})

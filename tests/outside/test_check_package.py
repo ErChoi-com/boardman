@@ -261,3 +261,10 @@ DRILL = "M48\n; FORMAT={{-:-/ absolute / metric / decimal}}\n{ff}FMAT,2\nMETRIC\
 def test_plated_or_not_comes_from_the_name_or_the_header(name, ff, ta, plated, faults_):
     holes, bad, _ = cp.read_drill(name, DRILL.format(ff=ff, ta=ta).encode(), 2)
     assert [h.plated for h in holes] == [plated] and len(bad) == faults_
+
+
+def test_a_slot_is_one_hole_with_its_length_and_direction():
+    text = DRILL.format(ff="", ta="").replace("X1.0Y-1.0\n", "X1.0Y-1.0\nX2.0Y-1.0G85X2.0Y-2.5\nX5.0Y-1.0\n")
+    holes, _, _ = cp.read_drill("a-PTH.drl", text.encode(), 2)
+    assert [(h.x, h.y, h.d, round(h.length, 6)) for h in holes] == \
+        [(1, -1, 0.3, 0.3), (2, -1.75, 0.3, 1.8), (5, -1, 0.3, 0.3)] and holes[1].angle == 90
