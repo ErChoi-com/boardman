@@ -1094,7 +1094,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
         gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
-        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")]
+        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
+                 or (v.get("settle") and "waive" not in it["parts"].get(v["part"], {}))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
         judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x)]
         return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
@@ -1141,7 +1142,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
-        return {"power": res["power"], **({} if res["findings"] else {"why": "no part with a rating to compare found"})}
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"] if n.get("gap")]
+        return {"power": res["power"], **({"gaps": gaps} if res["findings"] else {
+            "why": "; ".join(gaps) or "no part with a rating to compare found"})}
 
     def signals_(fails, warns):
         from .signals import check_signals_board

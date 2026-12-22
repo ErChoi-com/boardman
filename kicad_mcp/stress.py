@@ -626,10 +626,12 @@ class _Run:
         self.waived = {r: d["waive"] for r, d in self.it["parts"].items() if "waive" in d}
         self.power_parts: set = set()
 
-    def need(self, check, part, why, power_path):
+    def need(self, check, part, why, power_path, rated=False, gap=False):
+        """rated: a part with a rating and nothing to hold against it. gap: the intent can settle that, so check_board
+        is not passed without it."""
         if part in self.waived:
             return
-        self.needs.append({"check": check, "part": part, "why": why, "power_path": bool(power_path)})
+        self.needs.append({"check": check, "part": part, "why": why, "power_path": bool(power_path), **({"rated": True} if rated else {}), **({"gap": True} if gap else {})})
 
     def find(self, check, part, value, limit, unit, formula, src, ok_if="le", **extra):
         if part in self.waived:
@@ -861,7 +863,9 @@ def check_stress_board(b) -> dict:
     budgets = _budgets(run, tree)
     dc = run._dc_parts(tree)
 
-    return {"passed": all(f["ok"] for f in run.findings) and not any(n["power_path"] for n in run.needs),
+    dark = [f"{n['part']}: {n['why']}" for n in run.needs if n.get("rated")]
+    return {**VD.verdict(any(not f["ok"] for f in run.findings) or any(n["power_path"] for n in run.needs),
+                         "; ".join(dark) or None, partly=bool(run.findings)),
             "findings": run.findings, "needs": run.needs, "waived": run.waived,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
@@ -946,6 +950,29 @@ def _passives(self, tree):
         (p1, n1), (p2, n2) = sorted(pins.items())
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]
+        def known(n):
+            """The net's lowest and highest over the corners, or the range the intent gives a net on a connector."""
+            if n in b.it["nets"] and b.rail(n) is None and any(CV.CONNECTOR_REF.match(r) for r, _ in b.nets.get(n, ())):
+                return b.it["nets"][n]
+            v = [x for r in rows if (x := v_at(r, n)) is not None]
+            return (min(v), max(v)) if v else None
+        if not vals and ref[:1] == "C" and (b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)):
+            rating = b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)
+            kind = _dielectric(info)
+            f = self.pol[f"cap_voltage_{kind}"]
+            most = CV.across([n1, n2], b.parts, known)
+            if "volts" in most and (most["volts"] <= rating * f or most["sure"] > rating * f):
+                self.find("cap_voltage", ref, most["volts"], rating * f, "V", f"{most['by']} ≤ {rating:g} V · {f:g} ({kind})", "value")
+            else:
+                why = most.get("why") or f"{most['by']}, more than {rating * f:g} V, but not sure to be reached"
+                self.need("cap_voltage", ref, why.replace("<ref>", ref), ref in self.power_parts, rated=True, gap=True)
+            continue
+        rated = ref[:1] == "R" and _r_rating(b, ref)[0] is not None
+        if not vals and ref[:1] == "R":
+            most = CV.dark_resistor([n1, n2], b.parts, known)
+            if most["settle"]:
+                self.need("resistor_power", ref, most["why"].replace("<ref>", ref), ref in self.power_parts, rated=rated, gap=rated)
+                continue
         if not vals:
             # a net no DC run can solve (no model on it, or it switches): name the part and the net rather
             # than skip it without a word, since a pull-up on a switching node can run hot
@@ -953,7 +980,7 @@ def _passives(self, tree):
             self.need("cap_voltage" if ref[:1] == "C" else "resistor_power", ref,
                       f"no DC voltage for {', '.join(dark)}: the DC runs could not solve it (no simulation model "
                       f"drives it, or it switches), so it is not checked: check it in a transient run, or waive it "
-                      f"with parts.{ref}.waive and the reason", ref in self.power_parts)
+                      f"with parts.{ref}.waive and the reason", ref in self.power_parts, rated=rated)
             continue
         if ref[:1] == "C":
             dv = max(abs(x - y) for x, y in vals)
@@ -980,7 +1007,7 @@ def _passives(self, tree):
             try:
                 R = b.value(ref)
             except ValueError:
-                self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False)
+                self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False, rated=rated)
                 continue
             p = max((x - y) ** 2 / R for x, y in vals)
             if p == 0:

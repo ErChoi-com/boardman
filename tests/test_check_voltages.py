@@ -382,6 +382,51 @@ def _mark(sch, ref, old, new):
     Path(sch).write_text(text[:i] + new + text[i + len(old):], encoding="utf-8")
 
 
+def _three(sch, intent=None):
+    """check_voltages, check_stress and check_board's two sections on one schematic."""
+    from kicad_mcp.design_check import check_board
+    from kicad_mcp.stress import check_stress
+    b = check_board(sch, intent=intent, skip=["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"])
+    return M.check_voltages(sch, rails=(intent or {}).get("rails")), check_stress(sch, intent), b["sections"]["voltages"], b["sections"]["stress"]
+
+
+def test_a_rated_part_on_a_net_it_could_not_work_out_is_named(work):
+    """Mistake caught: a 2 V capacitor on a 3.3 V regulator's output (no model, so no voltage) passed in silence; one
+    that is not fitted failed for its rating; the user not told which intent key settles it."""
+    parts = {"U1": ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3"), "C1": "100n 2V", "C2": "100n 16V"}
+    nets = {"+5V": ["U1.3", "C2.1"], "GND": ["U1.1", "C1.2", "C2.2"], "VREG": ["U1.2", "C1.1"]}
+    sch = _board(work, parts, nets)
+    out, *others = _three(sch, {"rails": {"+5V": 5}, "loads": {"VREG": 0.1, "+5V": 0}})
+    for got in (out, *others):
+        assert got["passed"] is not True and "C1" in got["why"] and "rails.VREG: 3.3" in got["why"], got
+    assert out["status"] == "partly checked" and "C2" in out["judged"] and "C2" not in out["why"], out
+    assert M.check_voltages(sch, rails={"VREG": 3.3})["passed"] is False      # settled: 3.3 V on a 2 V part
+    assert M.check_voltages(_board(work, {**parts, "C1": "100n"}, nets))["passed"] is True     # no rating to hold it to
+    sch = _board(work, {"C2": "100n 4V", "R1": "1k"}, {"+5V": ["C2.1", "R1.1"], "GND": ["C2.2", "R1.2"]})
+    assert M.check_voltages(sch)["passed"] is False
+    _mark(sch, "C2", "(dnp no)", "(dnp yes)")
+    assert not M.check_voltages(sch)["violations"]
+
+
+def test_a_capacitor_on_a_connectors_net_is_not_passed(work):
+    """Mistake caught: a 4 V capacitor on a net that only comes from a connector passed in all three checks; 'exclude from
+    simulation' on that connector making its net known."""
+    import _validation as V
+    sch = _board(work, {"J1": V.HEADER2, "C1": "100n 4V", "R1": "10k", "C2": "100n 16V"},
+                 {"SENSE": ["J1.1", "C1.1", "R1.1"], "GND": ["J1.2", "C1.2", "R1.2", "C2.2"], "+3V3": ["C2.1"]})
+    it = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0}}
+    for flag in (None, ("J1", "(exclude_from_sim no)", "(exclude_from_sim yes)")):
+        if flag:
+            _mark(sch, *flag)
+        for got in _three(sch, it):
+            assert got["passed"] is None and "C1" in got["why"] and "rails.SENSE" in got["why"], (flag, got)
+    for volts, ok in ((1.5, True), (5, False)):          # what the message asks for settles it
+        for got in _three(sch, {"rails": {**it["rails"], "SENSE": volts}, "loads": {"+3V3": 0, "SENSE": 0}}):
+            assert got["passed"] is not False if ok else got["passed"] is not True, (volts, got)
+    got = M.check_voltages(sch, expect={"SENSE": [0, 5]})
+    assert got["passed"] is False and got["violations"][0]["part"] == "C1", got    # the range given, not 0 V unplugged
+
+
 def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work):
     """Mistake caught: the flag deciding whether what is plugged in counts; a four-legged button taken as open between two
     joined legs."""
@@ -395,3 +440,38 @@ def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work
                                   {"+5V": ["R1.1"], "OUT": ["R1.2", "SW1.1"], "LOW": ["SW1.2", "R2.1"], "GND": ["R2.2"]}),
                            expect={"OUT": [4.9, 5.1]})
     assert out["passed"] is None and "OUT" in out["unknown"], out
+
+
+def test_a_chips_own_pins_are_held_to_its_supply_only_where_that_is_sure(work):
+    """A microcontroller's oscillator pin can't pass its supply, so a 2.5 V capacitor there fails and a 10 V one passes.
+    Mistake caught: the same said of a charge pump's pins, which KiCad types bidirectional (DRV8833), passive or power
+    out (MAX3232), of any other pin of such a chip, and of a net that leaves the board through a resistor."""
+    import _validation as V
+    it = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0.05}}
+    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
+    power = {"+3V3": ["U1.1", "U1.9", "U1.24", "U1.36", "U1.48"], "GND": ["U1.8", "U1.23", "U1.35", "U1.47", "C1.2", "C2.2", "Y1.2"]}
+    osc = {"OSC_IN": ["U1.5", "C1.1", "Y1.1"], "OSC_OUT": ["U1.6", "C2.1"]}
+    y = ("Device:Crystal", "8MHz")
+    del power["GND"][-1]
+    osc["OSC_OUT"].append("Y1.2")
+    for volts, ok in ((2.5, False), (10, True)):
+        sch = _board(work, {"U1": mcu, "C1": f"20p {volts}V", "C2": f"20p {volts}V", "Y1": y}, {**power, **osc})
+        cv, st, *_ = _three(sch, it)
+        assert cv["passed"] is ok and st["passed"] is ok, (volts, cv, st)
+        f = {x["part"]: x for x in st["findings"] if x["check"] == "cap_voltage"}["C1"]
+        assert "at most 3.3 V, U1's supply" in f["formula"], f
+    # the same net going off the board through a resistor
+    sch = _board(work, {"U1": mcu, "C1": "20p 10V", "C2": "20p 10V", "Y1": y, "R1": "1k", "J1": V.HEADER2},
+                 {**power, **osc, "OSC_IN": [*osc["OSC_IN"], "R1.1"], "OUT": ["R1.2", "J1.1"]})
+    cv, st, *_ = _three(sch, it)
+    for got in (cv, st):
+        assert got["passed"] is None and "C1" in got["why"] and "C2" in got["why"] and "J1.1" in got["why"], got
+    pump = _board(work, {"U1": ("Interface_UART:MAX3232", "MAX3232"), **{f"C{i}": "100n 6.3V" for i in range(1, 5)}},
+                  {"+3V3": ["U1.16"], "GND": ["U1.15", "C3.2", "C4.2"], "A": ["U1.1", "C1.1"], "B": ["U1.3", "C1.2"],
+                   "C": ["U1.4", "C2.1"], "D": ["U1.5", "C2.2"], "VP": ["U1.2", "C3.1"], "VN": ["U1.6", "C4.1"]})
+    drv = _board(work, {"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), "C1": "10n 6.3V", "C2": "10n 6.3V"},
+                 {"+3V3": ["U1.12"], "GND": ["U1.13", "C2.2"], "PUMP": ["U1.11", "C1.1"], "+5V": ["C1.2"], "FAULT": ["U1.8", "C2.1"]})
+    for sch, refs in ((pump, ("C1", "C2", "C3", "C4")), (drv, ("C1", "C2"))):
+        cv, st, _, sec = _three(sch, {**it, "rails": {"+3V3": 3.3, "+5V": 5}} if sch == drv else it)
+        for got in (cv, st, sec):
+            assert got["passed"] is not True and all(f"{r}: " in got["why"] for r in refs), got

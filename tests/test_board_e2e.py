@@ -83,8 +83,7 @@ MATHS = {("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
          ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3"),
          ("usb_data_lines", "J1"), ("usb_data_order", "USB_DP"), ("usb_data_order", "USB_DN")}
 # Passives on nets ngspice can't solve: check_stress names them as unchecked
-UNSIMULATED = {("cap_voltage", "C10"), ("cap_voltage", "C11"),
-               *(("resistor_power", f"R{i}") for i in (1, 2, 3, 4, 5, 8, 9, 10))}
+UNSIMULATED = {("resistor_power", f"R{i}") for i in (1, 2, 3, 4, 5, 8, 9, 10)}
 # the firmware run: a temperature the simulated BME280 reads, then the user button and the console
 TEMP_C = 23.45
 FW_INPUTS = [{"at": 0.2, "press": "SW2"}, {"at": 0.3, "release": "SW2"}, {"at": 0.35, "text": "ping\r"}]
@@ -338,7 +337,10 @@ def test_03b_rail_and_strap_voltages_are_in_range():
     from kicad_mcp.check_voltages import check_voltages
     _request()
     r = check_voltages(_project()["sch"], expect=VOLTS, rails={"VBUS": 5})
-    assert r["passed"] and not r["violations"], r["violations"]
+    # no fault, and the rated parts whose voltage nothing here gives are named, exactly UNSIMULATED
+    assert r["status"] == "partly checked" and not r["violations"], (r["status"], r["violations"])
+    dark = {(w["check"], w["part"]) for w in r["warnings"] if "can not check" in w.get("why", "")}
+    assert dark == UNSIMULATED and all(part in r["why"] for _, part in UNSIMULATED), (dark, r["why"])
     assert all(lo <= r["nets"][n] <= hi for n, (lo, hi) in VOLTS.items()), {n: r["nets"].get(n) for n in VOLTS}
     unknown = {n for n in r["unknown"] if not n.startswith("unconnected-")}
     assert unknown == NO_MODEL, {"not solved, not expected": unknown - NO_MODEL, "solved now": NO_MODEL - unknown}
@@ -431,8 +433,8 @@ def test_07b_design_maths_are_worked_out_and_in_range():
     """check_design works out every formula in MATHS from the intent's datasheet values, over every
     corner of the parts' tolerances, and each is in range; nothing is left uncomputed ('needs'), so a
     check that silently stops running fails here. check_stress knows every capacitor's voltage
-    rating (from its Voltage field) and each it can simulate sees at most its derated rating; the
-    passives it can't simulate are named, exactly UNSIMULATED."""
+    rating (from its Voltage field) and each sees at most its derated rating (C10 and C11, on the
+    oscillator pins, at most U1's supply); the resistors it can't judge are named, exactly UNSIMULATED."""
     from kicad_mcp.design_check import check_design
     from kicad_mcp.stress import check_stress
     sch = _project()["sch"]
@@ -441,9 +443,9 @@ def test_07b_design_maths_are_worked_out_and_in_range():
     assert {(f["check"], f["part"]) for f in d["findings"]} == MATHS, d["findings"]
     assert all(f["ok"] for f in d["findings"]), [f for f in d["findings"] if not f["ok"]]
     s = check_stress(sch)
-    assert s["passed"], s
+    assert s["status"] == "partly checked" and all(part in s["why"] for _, part in UNSIMULATED), s
     caps = {f["part"] for f in s["findings"] if f["check"] == "cap_voltage"}
-    assert caps == {f"C{i}" for i in range(1, 10)} and all(f["ok"] for f in s["findings"]), s["findings"]
+    assert caps == {f"C{i}" for i in range(1, 12)} and all(f["ok"] for f in s["findings"]), s["findings"]
     # what ngspice can't reach (each net driven only by U1 or J1, no SPICE model) is named, not skipped
     assert {(n["check"], n["part"]) for n in s["needs"]} == UNSIMULATED, s["needs"]
 

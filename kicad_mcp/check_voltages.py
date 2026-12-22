@@ -173,6 +173,128 @@ def _ref(name: str, parts: dict) -> str:
     return name if name in parts else name[1:] if name[1:] in parts else name
 
 
+def _cap_rating(info: dict) -> float | None:
+    """The volts a capacitor is rated for, from its Value ('100n 16V') or a Voltage field."""
+    src = " ".join([info["value"]] + [str(v) for k, v in info["fields"].items()
+                                      if k.lower() in ("voltage", "rating", "voltage rating", "v")])
+    m = _RATING.search(src)
+    return float(m.group(1)) if m else None
+
+
+_CHIP = re.compile(r"(U|IC)\d")
+_PASSIVE = re.compile(r"(R|RN|RV|TH|D|LED|FB|F|SW|S|Y|X|JP|NT|TP|H|MH|FID|Q)\d")     # nothing here makes a voltage of its own
+# pins that carry more than the chip's supply: a charge pump's, a boost's, a switch node. (?!): BOOT0, a boot strap pin
+_PUMP = re.compile(r"V?CP[A-Z]?\d*|C\d*[+\-PNAB]|CP[+\-]|CAP\d*[+\-PNHL]|C?FLY\w*|V[S+\-][+\-]?|C?V?BOOT|C?V?BO?ST\d*|V?BOOST|"
+                   r"CB|BS|HB|SW\d*|LX\d*|PH|PHASE|PUMP|CHP|VPP|VG[HL]|V(OUT)?[+\-]")
+_USB_PIN = re.compile(r"CC[12]?|D[+\-P MN]\d?|DP\d?|DM\d?|DN\d?|SBU[12]?|USB_?D\w*")
+
+
+def net_limits(net: str, parts: dict, known) -> dict:
+    """What a net no simulation can solve can be at most, when that is sure: {"lo", "hi", "by", "sure" (the supply of a
+    chip that itself drives the net, None without one)}, else {"why", "settle" (naming its voltage in the intent settles
+    it: an output, something plugged in; False for a net that only chips' signal pins and USB lines drive)}. known(net) -> (lowest, highest) volts or None; nets without the leading '/'.
+    A chip's signal pin stays within the chip's supplies, a net joined through resistors, diodes, switches or
+    transistors within those of all of it. No limit where the chip has a pump, a boost or a switch pin (any pin can
+    carry its voltage), or a pin of a type that says nothing; with an inductor, or anything from off the board."""
+    on: dict = {}
+    for ref, info in parts.items():
+        if not ref.startswith("#") and not info.get("dnp"):
+            for pin, d in info.get("pins", {}).items():
+                on.setdefault(d["net"], []).append((ref, pin, d))
+    signal = ("input", "output", "bidirectional", "tri_state", "open_collector")
+    seen, todo, caps = {net}, [net], []
+    ends, by, sure, pulled, no = [], [], None, False, []     # no: (why, settle)
+    while todo:
+        n = todo.pop()
+        for ref, pin, d in on.get(n, ()):
+            info, name = parts[ref], re.sub(r"~?\{|\}", "", d.get("name", "")).upper()
+            what = f"{ref}.{pin}" + (f" ({name})" if name and name != pin else "")
+            far = {p["net"] for p in info["pins"].values() if not p["net"].startswith("unconnected-")} - {n}
+            if CONNECTOR_REF.match(ref) or info["lib"].upper().startswith("CONNECTOR"):
+                usb = "USB" in info["lib"].upper() and _USB_PIN.fullmatch(name)
+                no.append((f"{n} is on {what}: driven from off the board", not usb))
+            elif _CHIP.match(ref):
+                pins = info["pins"].values()
+                pumps = sorted({re.sub(r"~?\{|\}", "", p["name"]) for p in pins if any(
+                    _PUMP.fullmatch(t) and not (p["type"] == "power_in" and t in ("V+", "V-", "VS+", "VS-", "VS"))
+                    for t in re.sub(r"~?\{|\}", "", p["name"]).upper().split("/"))})
+                if d["type"] == "power_out":
+                    no.append((f"{n} is an output of {what}", True))
+                elif pumps:
+                    no.append((f"{n} is on {what}, a chip whose pin {', '.join(pumps)} can carry more than its supply", d["type"] not in signal))
+                elif d["type"] not in signal:
+                    no.append((f"{n} is on {what}, a pin of type {d['type'] or 'none'}: its voltage is not known", True))
+                else:
+                    supplies = {p["net"]: known(p["net"]) for p in pins if p["type"] == "power_in"
+                                and not p["net"].startswith("unconnected-")}
+                    if lost := sorted(s for s, v in supplies.items() if v is None):
+                        no.append((f"{ref}'s supply {', '.join(lost)} has no known voltage", True))
+                    elif not supplies or max(v[1] for v in supplies.values()) <= 0:
+                        no.append((f"{ref} has no supply pin with a known voltage", True))
+                    else:
+                        top = max(v[1] for v in supplies.values())
+                        ends += [min(v[0] for v in supplies.values()), top]
+                        by.append((top, f"{ref}'s supply"))
+                        pulled |= d["type"] != "open_collector"
+                        if n == net and d["type"] != "open_collector":
+                            sure = max(sure or 0.0, top)
+            elif ref[:1] == "C" and not ref[1:2].isalpha():
+                caps.append((ref, n, far))
+            elif _PASSIVE.match(ref):
+                for f in far - seen:
+                    if (v := known(f)) is None:
+                        seen.add(f)
+                        todo.append(f)
+                    else:
+                        ends += v
+                        by.append((v[1], f))
+                        pulled |= v[1] > 0
+            else:
+                no.append((f"{n} is on {what}, which can set its voltage", True))
+    for ref, n, far in caps:         # its other end moves: the net can be pushed past every supply
+        if lost := sorted(f for f in far if f not in seen and known(f) is None):
+            no.append((f"{n} is coupled through {ref} to {lost[0]}, which has no known voltage", True))
+    if no:
+        return {"why": "; ".join(dict.fromkeys(w for w, _ in no)), "settle": any(s for _, s in no)}
+    if not ends or not pulled:
+        return {"why": f"nothing gives {net} a voltage that is known", "settle": True}
+    top = max(by)
+    return {"lo": min(0.0, *ends), "hi": max(ends), "by": f"at most {SIM._sig(top[0])} V, {top[1]}", "sure": sure}
+
+
+def across(ends: list, parts: dict, known) -> dict:
+    """What a capacitor between two nets can see at most: {"volts", "by", "sure" (what it does see: its chip's supply)}
+    or {"why", "settle": True} (net_limits)."""
+    got = [{"lo": v[0], "hi": v[1], "by": None, "sure": None} if (v := known(n)) else net_limits(n, parts, known) for n in ends]
+    if bad := [(n, g) for n, g in zip(ends, got) if "why" in g]:
+        why = "; ".join(dict.fromkeys(g["why"] for _, g in bad))
+        return {"why": f"{why}: {_settle([n for n, _ in bad], parts)}", "settle": True}
+    a, b = got
+    sure = [x["sure"] - y["hi"] for x, y in ((a, b), (b, a)) if x["sure"] is not None and y["sure"] is None]
+    return {"volts": max(a["hi"] - b["lo"], b["hi"] - a["lo"]), "sure": max(sure, default=0.0),
+            "by": "; ".join(x["by"] for x in got if x["by"]) or "over the range the intent gives"}
+
+
+def dark_resistor(ends: list, parts: dict, known) -> dict:
+    """{"why", "settle"}: why the power of a resistor between two nets is not known (net_limits)."""
+    dark = [n for n in ends if known(n) is None]
+    bad = [g for n in dark if "why" in (g := net_limits(n, parts, known))]
+    if any(g["settle"] for g in bad):
+        return {"why": "; ".join(dict.fromkeys(g["why"] for g in bad)) + f": {_settle(dark, parts)}", "settle": True}
+    return {"why": f"no DC voltage for {', '.join(dark)}: only a chip's signal pins or a USB line drive it", "settle": False}
+
+
+def _settle(nets: list, parts: dict) -> str:
+    """What to write in the intent for nets of unknown voltage: the key and, where a part's Value says it, the volts."""
+    rails = []
+    for n in nets:
+        volts = next((m[1].replace("V", ".") for info in parts.values() for p in info.get("pins", {}).values()
+                      if p["net"] == n and p["type"] == "power_out" and (m := re.search(r"[-_ ](\d+[.V]\d+)V?\b", info["value"]))), None)
+        rails.append(f"rails.{n}" + (f": {volts}" if volts else ""))
+    return (f"give intent {' and '.join(rails)}{'' if ':' in rails[0] else ' (its highest voltage)'}, or the reason "
+            f"it is fine in parts.<ref>.waive")
+
+
 def _own_model(info: dict) -> bool:
     """The part's simulation fields say what it is: KiCad's own line stands."""
     return any(str(v).strip() for k, v in info.get("fields", {}).items()
@@ -540,17 +662,38 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
     currents = {}
 
     # passives: cap ratings, resistor power
+    dark = []
+    # a net on a connector has whatever is plugged in: for a rating, the range the user gives it, not what it is alone
+    given_range = {n: r for n, r in want.items() if n not in {k.lstrip("/") for k in rail_v}
+                   and any(CONNECTOR_REF.match(r_) for r_, *_ in knets[names[n]])}
+
+    def known(n):
+        return given_range.get(n) or ((volts[n], volts[n]) if n in volts else None)
     for ref, info in sorted(parts.items()):
         pins = sorted(by_ref.get(ref, []))
-        if len(pins) != 2 or any(n not in volts for _, n, _ in pins):
+        if len(pins) != 2 or info.get("dnp") or any(n.startswith("unconnected-") for _, n, _ in pins):
+            continue          # not two pins, not fitted, or hanging open: no voltage across it to judge
+        pkg = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
+        rated = _cap_rating(info) if ref[:1] == "C" else _R_PKG_W.get(pkg.group(1)) if ref[:1] == "R" and pkg else None
+        ends = [n for _, n, _ in pins]
+        if any(known(n) is None or (n in given_range and ref[:1] == "C") for n in ends):
+            if not rated:
+                continue
+            most = across(ends, parts, known) if ref[:1] == "C" else dark_resistor(ends, parts, known)
+            if "volts" in most and (most["volts"] <= rated or most["sure"] > rated):
+                judged.append(ref)
+                if most["volts"] > 0.8 * rated:
+                    (violations if most["volts"] > rated else warnings).append(
+                        {"check": "cap_voltage", "part": ref, "volts": SIM._sig(most["volts"]), "rating": rated, "why": most["by"]})
+                continue
+            why = most.get("why", f"{most.get('by')}, more than its {rated:g} V, but not sure to be reached").replace("<ref>", ref)
+            warnings.append({"check": "cap_voltage" if ref[:1] == "C" else "resistor_power", "part": ref,
+                             "why": f"can not check: {why}", "settle": most.get("settle", True)})
+            dark.append(f"{ref}: {why}")
             continue
         dv = abs(volts[pins[0][1]] - volts[pins[1][1]])
         if ref[:1] == "C":
-            src = " ".join([info["value"]] + [str(v) for k, v in info["fields"].items()
-                                              if k.lower() in ("voltage", "rating", "voltage rating", "v")])
-            m = _RATING.search(src)
-            if m:
-                rating = float(m.group(1))
+            if rating := rated:
                 judged.append(ref)
                 item = {"check": "cap_voltage", "part": ref, "volts": SIM._sig(dv), "rating": rating}
                 if dv > rating:
@@ -558,13 +701,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 elif dv > 0.8 * rating:
                     warnings.append(item)
         elif ref[:1] == "R":
-            if info.get("dnp"):
-                continue
             r = SIM.ngspice_value(sim_r[ref]) if ref in sim_r else None      # as solved: its Value, or its Sim.* fields
             if r is not None and r > 0:             # from pin 1 to pin 2 (Ohm's law on the solved voltages)
                 currents[ref] = SIM._sig((volts[pins[0][1]] - volts[pins[1][1]]) / r)
-            m = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
-            if not m or m.group(1) not in _R_PKG_W or r == 0:
+            if not rated or r == 0:
                 continue
             if r is None:
                 try:
@@ -576,14 +716,15 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                     cant.append(f"{ref}'s power: {e}")
                     continue
             judged.append(ref)
-            p, rating = dv * dv / r, _R_PKG_W[m.group(1)]
+            p, rating = dv * dv / r, rated
             item = {"check": "resistor_power", "part": ref, "watts": SIM._sig(p), "rating_w": rating,
-                    "package": m.group(1)}
+                    "package": pkg.group(1)}
             if p > rating:
                 violations.append(item)
             elif p > 0.5 * rating:
                 warnings.append(item)
 
+    cant += dark
     if not judged and not cant:
         cant.append("nothing to hold a voltage against: no chip with a known supply, no rated part between known "
                     "nets, no net with a wanted range")
