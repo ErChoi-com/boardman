@@ -945,8 +945,12 @@ def design_files(sch: Path, pcb: Path) -> dict[str, str]:
     except ValueError:   # as in _netlist
         files = set(sch.parent.glob("*.kicad_sch"))
     real = lambda f: f.parent.resolve() / f.name  # noqa: E731 - tree() gives resolved paths, the caller any: one folder, one name
-    return {os.path.relpath(f, sch.parent.resolve()).replace("\\", "/"): sha(f.read_bytes())
-            for f in map(real, {*files, pcb}) if f.exists()}
+    def name(f):
+        try:
+            return os.path.relpath(f, sch.parent.resolve()).replace("\\", "/")
+        except ValueError:      # a sheet on another Windows drive: there is no way from here to there
+            return f.as_posix()
+    return {name(f): sha(f.read_bytes()) for f in map(real, {*files, pcb}) if f.exists()}
 
 
 def _state(sch: Path, pcb: Path, it: dict) -> dict:

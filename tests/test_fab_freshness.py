@@ -170,6 +170,24 @@ def test_a_board_reached_by_another_path_is_the_same_board(work):
         assert "another version" not in DC.last_check(str(d / "h.kicad_pcb")).get("why", ""), d
 
 
+def test_a_sheet_on_another_drive_is_a_file_like_any_other(work, monkeypatch):
+    """Windows has no relative path from C: to D:. Catches: check_board and fab_package stopped by it."""
+    import os
+    from kicad_mcp.hierarchy import add_sheet
+    from kicad_mcp.project import create_project
+    p = create_project(str(work / "h"), "h")
+    add_sheet(p["schematic"], "child")
+    real = os.path.relpath
+
+    def relpath(f, start=os.curdir):
+        if Path(f).name == "child.kicad_sch":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return real(f, start)
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    out = DC.design_files(Path(p["schematic"]), Path(p["board"]))
+    assert set(out) == {"h.kicad_sch", "h.kicad_pcb", (work / "h" / "child.kicad_sch").resolve().as_posix()}, out
+
+
 def test_the_old_package_being_replaced_is_no_fault_of_the_new_one(work):
     """Order, move a part, check_board, order again. Catches: the new package saying check_board failed, over
     the very package it replaced."""

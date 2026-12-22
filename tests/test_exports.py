@@ -18,6 +18,7 @@ import atexit
 import csv
 import gzip
 import io
+import itertools
 import json
 import math
 import re
@@ -216,14 +217,85 @@ def _pdf_text(data: bytes) -> str:
 def _gencad(text: str) -> str:
     """GenCAD lists each footprint once, with the value of whichever of its parts comes first in KiCad's memory
     (export_gencad_writer.cpp, createDevicesSection, says so), so a board with two values on one footprint can
-    differ from run to run. Read in KiCad's source, and it fits the failures seen on Windows; 40 exports on Linux were
-    all the same. Any value a part of that device has is as good; another one stays, and shows."""
+    differ from run to run. Seen on Windows, and on Linux when malloc gives out addresses in random order. Any value a part of that device has is as good; another one stays, and shows."""
     text = text.replace("\r\n", "\n")
     values: dict = {}
     for dev, val in re.findall(r'^COMPONENT .*\nDEVICE "DEV_(.*)"\n(?:(?!COMPONENT |\$).*\n)*?SHEET "RefDes: .*?, Value: (.*)"$', text, re.M):
         values.setdefault(dev, set()).add(val)
     return re.sub(r'^DEVICE "DEV_(.*)"\nPART "(.*)"$',
                   lambda m: f'DEVICE "DEV_{m[1]}"\nPART <one of its parts>' if m[2] in values.get(m[1], ()) else m[0], text, flags=re.M)
+
+
+def _ipc2581(text: str):
+    """What an IPC-2581 file says, without the order of its elements or the numbers in the names of shapes, lines and
+    padstacks (RECT_2, PADSTACK_3): KiCad sorts the pads of a net by the address of their footprint
+    (pcb_io_ipc2581.cpp), and numbers follow from that. A numbered name is replaced by what it stands for; the
+    points of an outline and the layers of a stackup keep their order."""
+    root = ET.fromstring(text.replace("<ts>", "ts").encode())     # _norm took the times out
+    named = {}
+    for e in root.iter():
+        name = e.get("id") if "Entry" in e.tag else e.get("name") if e.tag.endswith("}PadStackDef") else None
+        if name and re.search(r"_\d+$", name):
+            assert name not in named, f"{name} defined twice"
+            named[name] = e
+    seen: dict = {}
+
+    def stands_for(name):
+        if name not in seen:
+            seen[name] = say(named[name], own=name)
+        return seen[name]
+
+    def say(e, own=None):
+        attrs = [[k, "" if v == own else stands_for(v) if v in named else v] for k, v in sorted(e.attrib.items())]
+        kids = [say(c) for c in e]
+        if not re.search(r"\}(Poly\w*|Outline|Cutout|Stackup\w*)$", e.tag):
+            kids.sort(key=json.dumps)
+        return [e.tag.split("}")[-1], attrs, (e.text or "").strip(), kids]
+    return json.dumps(say(root), indent=0)      # a line each, so that a difference can be read
+
+
+def _odb(files: dict) -> dict:
+    """What an ODB++ archive says, {file: content}, without the order of the features of a layer or their numbers:
+    KiCad sorts pads by the address of their footprint (odb_entity.cpp). A feature's symbol and text are written out, and
+    eda/data names features by what they are. What is drawn dark and what is cleared after it keep their order."""
+    out, features = dict(files), {}
+    for name, text in files.items():
+        if not name.endswith("/features"):
+            continue
+        table = dict(re.findall(r"^([$&]\d+) (.*)$", text, re.M))
+        lines = [ln for ln in text.splitlines() if ln and not re.match(r"[#$&]", ln)]
+        head = [ln for ln in lines if not re.match(r"[PLATBS] |S$|O[BSCE]|SE", ln)]
+        feats: list = []
+        inside = False
+        for ln in (ln for ln in lines if ln not in head):
+            if inside:
+                feats[-1] += "\n" + ln
+                inside = ln.strip() != "SE"
+                continue
+            inside = ln.startswith("S ")
+            body, _, attr = ln.partition(";")
+            f = body.split()
+            at = {"P": 3, "L": 5, "A": 7}.get(f[0])
+            if at:
+                f[at] = table[f"${f[at]}"]
+            attr = re.sub(r"(?<==)\d+", lambda m: table.get("&" + m[0], m[0]), attr)
+            feats.append(" ".join(f) + ";" + attr)
+        features[name.split("/layers/")[1].split("/")[0]] = feats
+        polarity = lambda x: re.split(r"\s", x)[{"P": 4, "L": 6, "A": 8, "S": 1}.get(x[0], 0)]  # noqa: E731
+        out[name] = (head, [(k, sorted(g)) for k, g in itertools.groupby(feats, polarity)])
+    for name, text in files.items():
+        if not name.endswith("/eda/data"):
+            continue
+        layers = re.search(r"^LYR (.*)$", text, re.M)[1].split()
+
+        def known(m):
+            return f"FID {m[1]} {layers[int(m[2])]} {features[layers[int(m[2])]][int(m[3])]!r}"
+        said = []
+        for block in re.split(r"^(?=#(?:NET| PKG) )", text, flags=re.M):
+            subnets = re.split(r"^(?=SNT )", re.sub(r"^FID (\w) (\d+) (\d+)$", known, block, flags=re.M), flags=re.M)
+            said.append((subnets[0], sorted("\n".join(sorted(x.splitlines())) for x in subnets[1:])))
+        out[name] = said
+    return out
 
 
 def _first_difference(a, b, where="") -> str | None:
@@ -738,7 +810,10 @@ def test_exporting_twice_gives_the_same_content(work):
             p = Path(f)
             if p.suffix == ".zip":
                 with zipfile.ZipFile(p) as z:
-                    out.append(sorted((n, _norm(z.read(n).decode("utf-8", "replace"))) for n in z.namelist()))
+                    files = {n: _norm(z.read(n).decode("utf-8", "replace")) for n in z.namelist()}
+                    out.append(sorted((_odb(files) if fmt == "odb" else files).items()))
+            elif fmt == "ipc2581":
+                out.append(_ipc2581(_norm(p.read_text(encoding="utf-8"))))
             elif fmt == "step":
                 out.append(_step_digest(_norm(_step_text(p))))
             elif fmt == "glb":
@@ -776,6 +851,36 @@ def test_gencad_names_any_part_of_a_footprint_and_no_other(work):
     for wrong in (text.replace(dev + now, dev + "100n"), text.replace("RefDes: R3, Value: 1k", "RefDes: R3, Value: 10k"),
                   text.replace('COMPONENT "R1"', 'COMPONENT "R9"')):
         assert wrong != text and _gencad(wrong) != _gencad(text)
+
+
+def test_the_order_of_pads_is_no_difference_and_anything_else_is(work):
+    """An export put in another order by hand, its shapes numbered anew, as KiCad does from run to run. Catches: the
+    order called a difference (seen at random on Windows), and a moved pad, another net or another shape called order."""
+    d = _design(work)
+    text = _norm(Path(exports.export_fabrication(d["board"], "ipc2581")["file"]).read_text(encoding="utf-8"))
+    pad = r"[ \t]*<Pad (?:(?!</Pad>).)*</Pad>\n"
+    turned = re.sub(f"(?:{pad}){{2,}}", lambda m: "".join(reversed(re.findall(pad, m[0], re.S))), text, flags=re.S)
+    a, b = sorted(set(re.findall(r'EntryStandard id="(ROUNDRECT_\d+)"', text)))[:2]
+    turned = re.sub(rf"\b({a}|{b})\b", lambda m: b if m[1] == a else a, turned)
+    assert turned != text and _ipc2581(turned) == _ipc2581(text)
+    for old, new in ((r'(<Pad .*?<Location x=")', r"\g<1>9"), (r'(<Set [^>]*net=")', r"\1X"), (rf'(<StandardPrimitiveRef id="){a}"', rf'\g<1>{b}"')):
+        wrong = re.sub(old, new, turned, count=1, flags=re.S)
+        assert wrong != turned and _ipc2581(wrong) != _ipc2581(text), old
+
+    with zipfile.ZipFile(exports.export_fabrication(d["board"], "odb")["file"]) as z:
+        files = {n: _norm(z.read(n).decode("utf-8")) for n in z.namelist()}
+    cu, = (n for n in files if n.endswith("/layers/f.cu/features"))
+    eda, = (n for n in files if n.endswith("/eda/data"))
+    feats = [ln for ln in files[cu].splitlines() if re.match("[PLA] ", ln)]
+    i, j = [k for k, ln in enumerate(feats) if ln.startswith("P ")][-2:]
+    layer = re.search(r"^LYR (.*)$", files[eda], re.M)[1].split().index("f.cu")
+    pair = files[cu].replace(feats[i], "@@").replace(feats[j], feats[i]).replace("@@", feats[j])
+    pair = re.sub(r"^\$([01]) ", lambda m: f"${1 - int(m[1])} ", pair, flags=re.M)
+    pair = re.sub(r"^((?:P \S+ \S+|L \S+ \S+ \S+ \S+) )([01]) ", lambda m: f"{m[1]}{1 - int(m[2])} ", pair, flags=re.M)
+    again = re.sub(rf"^(FID C {layer}) ({i}|{j})$", lambda m: f"{m[1]} {j if int(m[2]) == i else i}", files[eda], flags=re.M)
+    assert again != files[eda] and _odb({**files, cu: pair, eda: again}) == _odb(files)
+    for wrong in ({cu: pair}, {eda: again}, {cu: pair.replace(feats[i], feats[i].replace("P ", "P 9")), eda: again}):
+        assert _odb({**files, **wrong}) != _odb(files), list(wrong)
 
 
 def test_a_difference_between_two_pdfs_is_found_and_shown():
