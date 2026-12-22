@@ -171,11 +171,12 @@ def value_mismatches(parts: dict, sim_r: dict) -> list:
         if not ref.startswith("R") or tok is None:
             continue
         drawn = SIM.kicad_value(info.get("value"))
-        try:
-            ran = SIM._spice_value(str(tok))
-        except (AttributeError, TypeError, ValueError):
+        if drawn is None:
             continue
-        if drawn is None or ran is None:
+        ran = SIM.ngspice_value(tok)             # as ngspice reads it: no RKM ('R47' is no number to it)
+        if ran is None:
+            own = sorted(k for k in info.get("fields", {}) if SIM_FIELDS.match(k))
+            out.append((ref, str(tok), f"its own simulation fields ({', '.join(own)}) set {tok}" if own else ""))
             continue
         if abs(drawn - ran) > VALUE_MATCH * max(abs(drawn), abs(ran), 1e-12):
             own = sorted(k for k in info.get("fields", {}) if SIM_FIELDS.match(k))

@@ -18,9 +18,9 @@ DRAWN = {   # Value as drawn -> its value in base units
     "4k7": 4.7e3, "0R1": 0.1, "4R7": 4.7, "R47": 0.47, "1R": 1.0, "0": 0.0, "47": 47.0,
     "2u2": 2.2e-6, "10uF": 1e-5, "100µ": 1e-4, "22μF": 2.2e-5, "100n 16V": 1e-7, "0.1uF/50V": 1e-7,
     "10k 1%": 1e4, "1,5k": 1.5e3, "2,2µF": 2.2e-6, "100 nF": 1e-7, "10µF": 1e-5, "10μF": 1e-5, "1kΩ": 1e3,
-    "10k ±1%": 1e4, "4.7k/0.1W": 4.7e3, "1e3": 1e3, "2.5e-3": 2.5e-3, "3.3V": 3.3,
+    "10k ±1%": 1e4, "4.7k/0.1W": 4.7e3, "1,000": 1e3, "0,500": 0.5, "1E3": 1e3, "1Megohm": 1e6, "1g": 1e9, "1e3": 1e3, "2.5e-3": 2.5e-3, "3.3V": 3.3,
 }
-NOT_A_NUMBER = ["R", "C", "DNP", "", "Conn_01x06", "MCP6002", "1.5k7", "10 7", "10kx", "1,5,6k", "k", None]
+NOT_A_NUMBER = ["R", "C", "DNP", "", "Conn_01x06", "MCP6002", "1.5k7", "10 7", "10kx", "1,5,6k", "k", "1/4W", "5%", "10k%", None]
 
 
 def test_drawn_values_read_in_si_notation():
@@ -41,3 +41,11 @@ def test_spice_tokens_keep_spice_meaning():
     assert SIM.kicad_value("1M") == 1e6
     for text in ("10k", "4k7", "100n", "2u2", "1Meg", "0R1"):
         assert abs(SIM._spice_value(text) - SIM.kicad_value(text)) <= 1e-12 * max(1, SIM.kicad_value(text)), text
+
+
+def test_netlist_tokens_as_ngspice_reads_them():
+    """What ngspice ran: a plain number with a SPICE scale; RKM is not something it reads as drawn."""
+    for tok, want in (("4.7k", 4.7e3), ("1Meg", 1e6), ("1M", 1e-3), ("10k", 1e4), ("0.1", 0.1), ("1.5k", 1.5e3)):
+        assert abs(SIM.ngspice_value(tok) - want) <= 1e-12 * max(1, want), tok
+    for tok in ("4k7", "R47", "", "abc"):
+        assert SIM.ngspice_value(tok) is None, tok
