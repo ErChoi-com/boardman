@@ -1038,12 +1038,14 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
     return [(t, cmds, e) for t, _, cmds, e in sorted(out, key=lambda x: (x[0], x[1]))]
 
 
-def _is_real(at: int, part: str) -> bool:
-    """Whether the chip has something at this address (True too for a chip REAL_BLOCKS doesn't know)."""
+def _is_real(at: int, part: str) -> bool | None:
+    """Whether the chip has something at this address; None for a chip REAL_BLOCKS doesn't know."""
+    text = next((t for p, t in REAL_BLOCKS if re.match(p, part, re.I)), None)
+    if text is None:
+        return None
     if any(lo <= at < hi for lo, hi in ALWAYS_REAL):
         return True
-    text = next((t for p, t in REAL_BLOCKS if re.match(p, part, re.I)), None)
-    return text is None or any(int(a, 16) <= at // NOTHING_BLOCK <= int(z or a, 16)
+    return any(int(a, 16) <= at // NOTHING_BLOCK <= int(z or a, 16)
                                for a, _, z in (r.partition("-") for r in text.split()))
 
 
@@ -1065,7 +1067,9 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
         lo, hi = min(b["at"]), max(b["at"])
         what = (f"{' and '.join(sorted(b['how']))} at 0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
                 + (f", first from code at {b['pc']}" if b["pc"] else ""))
-        if _is_real(lo, part):
+        if (real := _is_real(lo, part)) is None:
+            unmodelled.append(f"{what}: not checked whether that is an error, as the addresses a {part} has are not known here")
+        elif real:
             unmodelled.append(f"{what}: Renode has nothing there, so writes were lost and reads gave 0")
         else:
             errors.append(f"{what}: " + (f"nothing the {part}'s firmware should use (a null pointer?)" if lo < NOTHING_BLOCK else

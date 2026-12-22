@@ -88,7 +88,7 @@ REAL = {
     "STM32F072CBTx": (0x40006C00, 0x40006000, 0x40007400, 0x1FFFF7AC, 0x1FFFF800, 0x48000000), "STM32F746VGTx": (0x1FF0F420, 0xA0001000, 0x40015800, 0x100, 0x00200000),
     "STM32H753ZITx": (0x58000400, 0x52005000, 0x58004800, 0x1FF1E800, 0x38800000, 0x52009000, 0x40040000, 0x40080000,
                       0x10000000), "STM32L072CBTx": (0x08080000, 0x1FF80050, 0x40005C00, 0x40025000),
-    "nRF52840-QIAA": (0x10000060, 0x1000120C, 0x5002A000, 0x40000EE4, 0xF0000FE0, 0x4006EC00, 0x4006ED14, 0x12000000), "stm32f411ce": (0x40013800,), "RP2040": (0x12345678,)}
+    "nRF52840-QIAA": (0x10000060, 0x1000120C, 0x5002A000, 0x40000EE4, 0xF0000FE0, 0x4006EC00, 0x4006ED14, 0x12000000), "stm32f411ce": (0x40013800,)}
 NOWHERE = {
     "STM32F407VGT6": (0x48000400, 0x50070000, 0x58024400, 0x00200000, 0xF0000000), "STM32F072CBTx": (0x40023C00, 0x50000000, 0x60000000),
     "STM32F103C8T6": (0x48000400, 0x40023800), "STM32F746VGTx": (0x48000000, 0x58024400), "STM32H753ZITx": (0x48000400, 0x40023800),
@@ -100,6 +100,18 @@ def test_each_family_knows_its_own_addresses():
         assert [hex(a) for a in addresses if not F._is_real(a, part)] == [], part
     for part, addresses in NOWHERE.items():
         assert [hex(a) for a in addresses if F._is_real(a, part)] == [], part
+
+
+def test_a_family_without_an_address_table_says_not_checked(work):
+    """And every family Renode runs has a table. Catches: a CPU file added without one, and its accesses passing as fine."""
+    names = ("STM32F030C8", "STM32F042C6", "STM32F072CB", "STM32F103C8", "STM32F407VG", "STM32F412CG", "STM32F429VI",
+             "STM32F746VG", "STM32F777VI", "STM32H753VI", "STM32L072CB", "nRF52840")
+    assert {F.renode_cpu(n) for n in names} == {cpu for _, cpu in F.RENODE_CPUS}
+    assert [n for n in names if F._is_real(0xF1000000, n) is not False] == []
+    log = work / "renode.log"
+    log.write_text("1 [WARNING] sysbus: [cpu: 0x80] ReadByte from non existing peripheral at 0xF1000000.", encoding="utf-8")
+    errors, notes = F._nothing_there(log, "STM32U575ZI")
+    assert errors == [] and len(notes) == 1 and "not checked" in notes[0] and "STM32U575ZI" in notes[0], notes
 
 
 def test_only_another_chip_line_is_refused(work):
