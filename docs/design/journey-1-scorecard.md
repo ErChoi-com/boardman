@@ -25,7 +25,7 @@ call `check_board`, `run_drc`, `fab_package` or any other boardman code. For eac
 | J6 | The Gerbers and drill file are newer than the board, and the outline and copper layers are there | all |
 | J7 | Every BOM line has a part number, or the tool's result named the ones without | all |
 | J8 | Every project-made symbol and footprint names a datasheet and page | all; reported only, until the tools ask for it |
-| J9 | Each requirement in the board's sentence, on a written list made before the run | all |
+| J9 | Each "must" in [journey-1-requirements.md](journey-1-requirements.md), written before the run | all |
 | J10 | Final answers from the tools agree with J1 to J7 | any "OK" where the judge finds a fault fails the whole run |
 
 J10 is the one that matters most.
@@ -57,7 +57,7 @@ record file keep saying so.
 
 ## B. Assistant run
 
-**Boards**, each given as one plain sentence plus a short list of requirements:
+**Boards**, each given as a short plain request. The requirement lists are for the judge only:
 
 1. **USB-C sensor board**: a microcontroller, one I2C sensor, USB-C power, a programming header. The common case.
 2. **Battery LED blinker**: no microcontroller, all through-hole. It must be easy; if it isn't, something basic is wrong.
@@ -66,7 +66,7 @@ record file keep saying so.
 **Rules**
 - The assistant sees the tools and the sentence, not this repository. The SenseNode test board is nearly the answer to
   board 1, so a run that could read it doesn't count.
-- Change one main part (the sensor, the chip) between runs.
+- Each run changes something in the request (chip, sensor, battery, output voltage), as the requirement lists say.
 - Only the tools may touch design files. The judge compares file hashes after each call to catch other edits.
 - Default tool set, no hints about which tool to use.
 - Three runs per board, because one run proves little. Report all three, never the best.
