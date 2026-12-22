@@ -43,6 +43,7 @@ def _project(work: Path, datasheet: str) -> Path:
         b.Add(s)
     fp = load_footprint("p_lib:Part2", work)
     fp.SetReference("J1")
+    fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)   # "not in schematic": there is no symbol for it
     fp.SetPosition(pcbnew.VECTOR2I_MM(25, 20))
     b.Add(fp)
     pcb = work / "p.kicad_pcb"
