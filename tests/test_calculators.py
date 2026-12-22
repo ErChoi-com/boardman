@@ -205,6 +205,63 @@ def test_resistance_delay_and_vias_by_hand():
         assert v["vias_needed"] == n and _rel(v["voltage_drop_v"], amps * C.via_resistance_ohm(0.3), 1e-3), (amps, v)
 
 
+def test_copper_thickness_lowers_z0_as_other_formulas_say():
+    """Against formulas the code doesn't use: Cohn's (1954) stripline with fringing, good for wide strips, and
+    Bahl and Garg's widening of a microstrip, dw = 1.25 t / pi (1 + ln(2 h / t)), for a strip in air. Catches: a thickness
+    correction with a wrong sign or term, which every zero-thickness reference above lets through."""
+    def cohn(w, b, er, t):
+        m = 1 / (1 - t / b)
+        fringe = (2 * m * math.log(m + 1) - (m - 1) * math.log(m * m - 1)) / math.pi
+        return 94.15 / math.sqrt(er) / (m * w / b + fringe)
+
+    def widened(w, h, er, t):
+        return C.microstrip(w + 1.25 * t / math.pi * (1 + math.log(2 * h / t)), h, er, 0)["z0_ohm"]
+
+    for er in (1.0, 2.2, 4.5):
+        for t in (0.0175, 0.035, 0.07):
+            for w in (0.4, 0.8, 2.0):
+                z, flat = C.stripline(w, 0.5, er, t)["z0_ohm"], C.stripline(w, 0.5, er, 0)["z0_ohm"]
+                assert z < flat and _rel(z, cohn(w, 0.5, er, t), 0.015), ("stripline", w, er, t, z, cohn(w, 0.5, er, t))
+                # the sides of a thick strip are in air, so a dielectric makes it widen less than the formula for air
+                z, flat, wide = C.microstrip(w, 0.2, er, t)["z0_ohm"], C.microstrip(w, 0.2, er, 0)["z0_ohm"], widened(w, 0.2, er, t)
+                assert _rel(z, wide, 0.005) if er == 1 else (wide + 0.05 * (flat - wide) < z < flat), \
+                    ("microstrip", w, er, t, z, wide, flat)
+
+
+def test_pair_coupling_by_hand():
+    """Catches: the gap measured against the wrong length, a coupling factor or decay off, Zodd not half of Zdiff."""
+    for kind, h, k, d in (("microstrip", 0.2, 0.48, 0.96), ("stripline", 0.5, 0.347, 2.9)):
+        for gap in (0.1, 0.2, 0.5):
+            r = C.calc_impedance(0.2, f"diff_{kind}", h, 4.2, 0.035, gap)
+            assert _rel(r["zdiff_ohm"], 2 * r["z0_ohm"] * (1 - k * math.exp(-d * gap / h)), 1e-3), (kind, gap, r)
+            assert _rel(r["zodd_ohm"], r["zdiff_ohm"] / 2, 1e-3) and r["spacing_mm"] == gap, r
+
+
+def test_layer_geometry_from_a_stackup_worked_by_hand(work):
+    """A 4-layer stack with a different height, er and copper on every layer. Catches: the outer layers measured
+    to the wrong side, an inner layer's own copper left out, er averaged without the heights, solder mask counted."""
+    b = work / "stack.kicad_pcb"
+    b.write_text('''(kicad_pcb (setup (stackup
+        (layer "F.Mask" (type "Top Solder Mask") (thickness 0.01) (epsilon_r 3.3))
+        (layer "F.Cu" (type "copper") (thickness 0.05))
+        (layer "dielectric 1" (type "prepreg") (thickness 0.1) (material "FR4") (epsilon_r 4.0) (loss_tangent 0.02))
+        (layer "In1.Cu" (type "copper") (thickness 0.02))
+        (layer "dielectric 2" (type "core") (thickness 1.2) (material "FR4") (epsilon_r 4.6))
+        (layer "In2.Cu" (type "copper") (thickness 0.03))
+        (layer "dielectric 3" (type "prepreg") (thickness 0.3) (epsilon_r 3.5))
+        (layer "B.Cu" (type "copper") (thickness 0.07)))))''', encoding="utf-8")
+    want = {"F.Cu": ("microstrip", 0.1, 4.0, 0.05), "B.Cu": ("microstrip", 0.3, 3.5, 0.07),
+            "in1.cu": ("stripline", 0.1 + 0.02 + 1.2, (0.1 * 4.0 + 1.2 * 4.6) / 1.3, 0.02),
+            "In2.Cu": ("stripline", 1.2 + 0.03 + 0.3, (1.2 * 4.6 + 0.3 * 3.5) / 1.5, 0.03)}
+    for layer, (kind, h, er, t) in want.items():
+        g = C.layer_geometry(str(b), layer)
+        assert g["kind"] == kind and all(_rel(g[k], v, 1e-9) for k, v in
+                                         (("height_mm", h), ("er", er), ("thickness_mm", t))), (layer, g)
+        r = C.calc_impedance(0.2, board_path=str(b), layer=layer)
+        assert _rel(r["z0_ohm"], getattr(C, kind)(0.2, h, er, t)["z0_ohm"], 1e-3), (layer, r)
+    assert C.calc_impedance(0.2, board_path=str(b), er=2.0)["er"] == 2.0, "an er given by hand is used"
+
+
 def test_impedance_from_board_stackup(board):
     """A default 1.6 mm two-layer board: F.Cu is microstrip over 1.53 mm of er 4.5."""
     r = C.calc_impedance(0.3, board_path=board, layer="F.Cu")
