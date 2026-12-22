@@ -115,6 +115,29 @@ def test_a_field_of_two_lines(project, work):
         assert SC._prop(S.first(S.parse(Path(sch).read_text(encoding="utf-8")), "symbol"), "Value") == "10k\n1%"
 
 
+def test_a_label_goes_on_the_pin_it_was_meant_for(project):
+    """A symbol off the grid has its pins off the grid. Fails if a label asked for at such a pin, or a little
+    beside it, misses it, or if the answer does not say where the label is and what KiCad joins it to."""
+    sch = project["schematic"]
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1", value="1k", footprint="x")
+    SC.add_symbol(sch, "Device:R", 76.2, 50.8, ref="R2", value="1k", footprint="x")
+    s = SC.Sch(sch)
+    assert s.text.count("(at 50.8 50.8 0)") >= 1
+    s.text = s.text.replace("(at 50.8 50.8 0)", "(at 51.2 51.1 0)")       # as text: the tools snap
+    s.save()
+    pins = {p: SC._pin_xy(SC.Sch(sch), p) for p in ("R1.1", "R1.2", "R2.1")}
+    said = {"R1.1": SC.add_label(sch, "A", pins["R1.1"]["x_mm"], pins["R1.1"]["y_mm"]),
+            "R1.2": SC.add_label(sch, "B", pins["R1.2"]["x_mm"] + 0.3, pins["R1.2"]["y_mm"] - 0.4),
+            "R2.1": SC.add_label(sch, "C", pins["R2.1"]["x_mm"] + 0.2, pins["R2.1"]["y_mm"])}
+    nets = {p: n["name"].lstrip("/") for n in sync.get_netlist(sch)["nets"] for p in n["pins"]}
+    assert [nets[p] for p in said] == ["A", "B", "C"], nets
+    for pin, text in said.items():
+        assert f"at ({pins[pin]['x_mm']:g}, {pins[pin]['y_mm']:g}), on pin {pin}" in text, said
+    SC.add_wire(sch, [[101.6, 50.8], [114.3, 50.8]])
+    wire, lost = SC.add_label(sch, "W", 106.7, 50.9), SC.add_label(sch, "LOST", 140.1, 101.3)
+    assert "at (106.68, 50.8), on a wire" in wire and "at (139.7, 101.6), connected to nothing" in lost, (wire, lost)
+
+
 def test_a_new_symbol_keeps_its_value(project):
     """Fails if a value put into the symbol's text is read as a replacement pattern (\\n, \\1, \\g<0>)."""
     sch = project["schematic"]
