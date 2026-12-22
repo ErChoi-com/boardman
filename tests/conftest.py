@@ -106,14 +106,17 @@ def board(project):
 
 @fixture(autouse=True)
 def _isolated_cwd(work):
-    """Run in the scratch folder, and fail a test that writes into the repository."""
-    before = _repo_files()
+    """Run in the scratch folder, and fail a test that writes into the repository. A repository mounted
+    read only (KiCad in Docker) isn't looked at: a file that appears there is somebody else's, saved
+    outside while the test ran, and the test that happened to be running would take the blame."""
+    writable = os.access(ROOT, os.W_OK)
+    before = _repo_files() if writable else set()
     old = os.getcwd()
     os.chdir(work)
     yield
     os.chdir(old)
-    stray = sorted(str(p.relative_to(ROOT)) for p in _repo_files() - before)
-    assert not stray, f"test wrote files into the repository: {stray[:10]}"
+    stray = sorted(str(p.relative_to(ROOT)) for p in _repo_files() - before) if writable else []
+    assert not stray, f"new files in the repository, from this test or from whoever saved them meanwhile: {stray[:10]}"
 
 
 @fixture(autouse=True)
