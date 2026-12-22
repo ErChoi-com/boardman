@@ -26,6 +26,7 @@ import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 import pcbnew
@@ -198,6 +199,34 @@ def _norm(text: str) -> str:
     text = re.sub(r"%%CreationDate:.*", "<ts>", text)
     text = re.sub(r"/Title \([^)]*\.tmp\)", "<tmp>", text)
     return text
+
+
+def _pdf_text(data: bytes) -> str:
+    """A PDF with its packed streams unpacked, so that _norm reaches what is in them and never touches packed
+    bytes, and a difference can be read. A stream that doesn't unpack stays as it is."""
+    def unpack(m):
+        try:
+            return b"stream\n" + zlib.decompress(m[1]) + b"\nendstream"
+        except zlib.error:
+            return m[0]
+    data = re.sub(rb"stream\r?\n(.*?)\r?\nendstream", unpack, data, flags=re.S)
+    return data.decode("latin-1")
+
+
+def _first_difference(a, b, where="") -> str | None:
+    """Where two exports first differ, with the text around it; None when they are the same."""
+    if a == b:
+        return None
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        for i, (x, y) in enumerate(zip(a, b)):
+            if d := _first_difference(x, y, f"{where}[{i}]"):
+                return d
+        return f"{where}: {len(a)} against {len(b)} items; the first extra one is {str((a + b[len(a):])[min(len(a), len(b))])[:200]!r}"
+    a, b = str(a), str(b)
+    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    cut = slice(max(0, at - 80), at + 120)
+    return (f"{where}: at character {at} (line {a.count(chr(10), 0, at) + 1}) of {len(a)} and {len(b)}:\n"
+            f"  first:  {a[cut]!r}\n  second: {b[cut]!r}")
 
 
 def _step_digest(text: str):
@@ -703,11 +732,34 @@ def test_exporting_twice_gives_the_same_content(work):
                 j = _glb(p)
                 j.get("asset", {}).get("extras", {}).pop("generated_at", None)
                 out.append((json.dumps(j, sort_keys=True), len(p.read_bytes())))
+            elif fmt == "pdf":
+                out.append(_norm(_pdf_text(p.read_bytes())))
             else:
                 out.append(_norm(p.read_bytes().decode("latin-1")))
         return out
 
-    P.deterministic(content, gen, seeds=range(3))
+    def same(case):
+        first, second = content(case), content(case)
+        for what, a, b in zip(case, first, second):
+            d = _first_difference(a, b)
+            assert d is None, f"{'/'.join(what)}, exported twice, differs{d}"
+
+    P.for_all(gen, same, seeds=range(3), template="deterministic")
+
+
+def test_a_difference_between_two_pdfs_is_found_and_shown():
+    """Catches: a stream compared packed, where one changed letter is unreadable noise and a date can't be taken out;
+    and a difference reported without its text."""
+    def pdf(text, date="D:2026:12:22:10:00:56"):
+        packed = zlib.compress(text.encode())
+        return b"%PDF-1.5\n1 0 obj\nstream\n" + packed + b"\nendstream\n/CreationDate (" + date.encode() + b")\n%%EOF"
+    body = "".join(f"{i} 0 m {i} 9 l S\n" for i in range(300))
+    one = _norm(_pdf_text(pdf(body + "2026-12-22T10:00:56")))
+    assert one == _norm(_pdf_text(pdf(body + "2026-12-22T10:00:57", "D:2026:12:22:10:00:57")))
+    said = _first_difference([one], [_norm(_pdf_text(pdf(body.replace("150 9 l", "151 9 l") + "2026-12-22T10:00:56")))])
+    assert "[0]: at character" in said and "150 0 m 150 9 l" in said and "150 0 m 151 9 l" in said, said
+    assert "1 against 2 items" in _first_difference(["x"], ["x", "y"]) and "'y'" in _first_difference(["x"], ["x", "y"])
+    assert _first_difference([("a", "b")], [("a", "b")]) is None
 
 
 # ----------------------------------------------------------------------------- hostile input
