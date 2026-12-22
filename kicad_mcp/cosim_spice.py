@@ -19,7 +19,7 @@ pin, a GPIO level) and carry on from where it stopped. libngspice can do that in
   Windows) turns `stop when time > t` into a time step at t, just before the slice's end, and then leaves
   out the slice's end as too close to it;
 - only the vectors asked for are kept, but at every time point: memory grows with the run, 8 bytes a vector
-  and point;
+  and point. A run stops with an error before that takes more than half of the memory that was free at its start;
 - after each slice the worker reads the saved vectors from where the last slice ended and sends back,
   per vector, its last value, minimum, maximum and time-weighted mean over the slice, so a rail dip
   between two slice boundaries is still seen.
@@ -276,6 +276,25 @@ class SpiceError(RuntimeError):
     pass
 
 
+def free_memory() -> int:
+    """Bytes a new process can have now without swapping; 4 GB where the system doesn't say."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                    (n, ctypes.c_uint64) for n in ("total", "free", "page_total", "page_free", "virt", "virt_free", "ext")]
+            s = Status(size=ctypes.sizeof(Status))
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+                return int(s.free)
+        else:
+            return int(re.search(r"MemAvailable:\s+(\d+) kB", Path("/proc/meminfo").read_text())[1]) * 1024
+    except (OSError, TypeError, AttributeError):
+        pass
+    return 4 << 30
+
+
 class Stepper:
     """One circuit in a running ngspice, advanced a slice at a time.
 
@@ -313,6 +332,8 @@ class Stepper:
         self.t = 0.0
         self.points = 0             # time points so far, and the vectors ngspice keeps of each
         self.kept = 0
+        self.memory = free_memory() // 2        # bytes the kept values may take
+        self._slice_points = 0      # the most one slice has taken
         self._send({"lib": lib, "codemodels": codemodels(lib), "netlist": body, "save": save,
                     "tstep": tstep or tmax, "tstop": tstop, "tmax": tmax})
         self._recv(START_S)
@@ -373,6 +394,11 @@ class Stepper:
         large tmax stays exact, and no Python runs at each time point. pwl: {pwl source: [[t, v], ...]}
         reshapes a PWL source (a switch's bounce), times absolute. Returns
         {vector: {last, min, max, mean}} over the slice."""
+        need = (self.points + self._slice_points) * self.kept * 8
+        if need > self.memory:
+            raise SpiceError(f"stopped at {self.t:g} s, before the memory runs out: ngspice keeps every time point, and another "
+                             f"slice takes it to {need / 1e6:.0f} MB, over half of the memory that was free at the start "
+                             f"({self.memory / 1e6:.0f} MB). What was simulated until then is unaffected; make the run shorter.")
         alter = []
         for name, spec in (pulses or {}).items():
             if not re.fullmatch(r"[a-z0-9_]+", name.lower()):
@@ -430,6 +456,7 @@ class Stepper:
             req["stop"] = k * self.grid - 1e-10     # stop on the grid's breakpoint, not the point after it
         self._send(req)
         r = self._recv(STEP_WALL_S)
+        self._slice_points = max(self._slice_points, int(r["points"]) - self.points)
         self.t, self.points, self.kept = float(r["t"]), int(r["points"]), int(r["kept"])
         return {k: (None if v is None else dict(zip(("last", "min", "max", "mean"), v))) for k, v in r["vec"].items()}
 

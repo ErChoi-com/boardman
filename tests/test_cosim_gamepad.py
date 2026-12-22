@@ -33,7 +33,7 @@ from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import cosim as CS
-from kicad_mcp.cosim_spice import Stepper
+from kicad_mcp.cosim_spice import SpiceError, Stepper
 
 from quality.properties import catches, for_all
 
@@ -289,3 +289,19 @@ def test_circuits_whose_motor_current_was_lost_in_rounding_start():
         c.run(4 * c.slice)
         i = [x["v"]["i(vi_m1)"] for x in c.trace[1:]]
         assert all(0 < v["min"] and v["max"] - v["min"] < 1e-11 for v in i), (seed, i)
+
+
+def test_a_run_stops_before_its_memory_runs_out():
+    """Kept values may take 40 kB here: the run ends with an error that names the time it reached, and the slices before it stand.
+    Catches: a long run that takes all of the machine's memory; a limit that never applies."""
+    g, bytes_ = 5e-4, 40_000
+    with Stepper(["V1 a 0 dc 1", "R1 a 0 1k"], ["v(a)"], tstop=1e4, tmax=g / 100, grid=g) as s:
+        assert s.memory > 1e8, s.memory
+        s.memory, k = bytes_, 0
+        try:
+            while k < 100:
+                assert abs(s.step((k + 1) * g)["v(a)"]["mean"] - 1) < 1e-9
+                k += 1
+        except SpiceError as e:
+            assert f"stopped at {k * g:g} s" in str(e) and "make the run shorter" in str(e), e
+        assert 1 < k < 100 and bytes_ / 2 < s.points * s.kept * 8 <= bytes_, (k, s.points)
