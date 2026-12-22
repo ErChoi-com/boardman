@@ -162,6 +162,73 @@ def test_attiny85_timers_and_adc():
         w.close()
 
 
+def _arduino() -> str:
+    """The sketch built with the Arduino AVR core as installed (its own flags, minus link-time optimization)."""
+    _ready()
+    root = Path(os.environ.get("ARDUINO_AVR") or "/usr/share/arduino/hardware/arduino/avr")
+    if not (root / "cores" / "arduino" / "Arduino.h").is_file():
+        raise unittest.SkipTest("no Arduino AVR core: apt install arduino-core-avr, or set ARDUINO_AVR to it")
+    d = Path(tempfile.mkdtemp(dir=_DIR))
+    core, libs = root / "cores" / "arduino", [root / "libraries" / n / "src" for n in ("SoftwareSerial", "EEPROM")]
+    flags = ["-mmcu=atmega328p", "-DF_CPU=16000000L", "-DARDUINO=10819", "-DARDUINO_AVR_UNO", "-DARDUINO_ARCH_AVR", "-Os",
+             "-w", "-ffunction-sections", "-fdata-sections", f"-I{core}", f"-I{root / 'variants' / 'standard'}",
+             *[f"-I{x}" for x in libs]]
+
+    def run(*cmd):
+        subprocess.run([str(c) for c in cmd], cwd=d, check=True, capture_output=True, timeout=120)
+    run("avr-gcc", *flags, "-c", *core.glob("*.c"))
+    run("avr-gcc", *flags, "-x", "assembler-with-cpp", "-c", *core.glob("*.S"))
+    run("avr-g++", *flags, "-std=gnu++11", "-fpermissive", "-fno-exceptions", "-fno-threadsafe-statics", "-c",
+        FW / "arduino_uno.cpp", *libs[0].glob("*.cpp"), *core.glob("*.cpp"))
+    run("avr-gcc", "-mmcu=atmega328p", "-Os", "-Wl,--gc-sections", *sorted(d.glob("*.o")), "-o", "sketch.elf", "-lm")
+    return str(d / "sketch.elf")
+
+
+def test_an_arduino_sketch_on_its_unmodified_core():
+    """Six analogWrite outputs, micros(), analogRead, an interrupt, Serial, EEPROM, and SoftwareSerial read back
+    from its pin's edges. analogWrite(v) is v/255 on the phase-correct timers 1 and 2, (v+1)/256 on timer 0's fast PWM.
+    Catches: a driver written for the chip, not for this simulator, finding something missing; fast bit-banged
+    edges taken for a waveform."""
+    w = fwsim.Worker("atmega328p", _arduino(), osc_hz=16e6, ckdiv8=False, avcc=5.0, aref=None, pulls={},
+                     pins=["PD2", "PD3", "PD5", "PD6", "PD7", "PB0", "PB1", "PB2", "PB3", "PB5"])
+    text, edges, notes = b"", [], []
+    try:
+        w.call({"op": "set", "volts": {"PC0": 3.0}, "pins": {"PD2": 1, "PD7": 1}})
+        for i in range(60):
+            if i in (30, 31, 32, 33):
+                w.call({"op": "set", "pins": {"PD2": i % 2}})
+            if i == 40:
+                w.call({"op": "uart", "name": "usart0", "bytes": [ord("q")]})
+            s = w.run(0.005)
+            text += bytes(s["uart"].get("usart0", []))
+            edges += s["edges"]
+            notes += s["notes"]
+    finally:
+        w.close()
+    first, *lines = text.decode().split("\r\n")[:-1]
+    rows = [x.split(" ") for x in lines]
+    assert first == "42" and notes == [], (first, notes)
+    assert {r[1] for r in rows} == {str(int(3.0 * 1024 / 5))} and rows[0][2] == "0" and rows[-1][2] == "2", rows
+    assert "q" in [r[3] for r in rows], rows
+    for pin, hz, duty in (("PD3", 16e6 / 64 / 510, 1 / 255), ("PD5", 16e6 / 64 / 256, 65 / 256),
+                          ("PD6", 16e6 / 64 / 256, 129 / 256), ("PB1", 16e6 / 64 / 510, 191 / 255),
+                          ("PB2", 16e6 / 64 / 510, 254 / 255), ("PB3", 16e6 / 64 / 510, 30 / 255)):
+        got = s["pins"][pin]
+        assert abs(got["hz"] / hz - 1) < 1e-3 and abs(got["duty"] - duty) < 2e-4, (pin, got, hz, duty)
+    led = [t for p, t, v in edges if p == "PB5" and v is not None][1:]
+    assert all(abs(b - a - 0.020) < 1e-3 for a, b in zip(led[::2], led[1::2])), led      # delay(20)
+    line = [(t, v) for p, t, v in edges if p == "PB0" and v is not None]
+
+    def level(t):
+        return next((v for at, v in reversed(line) if at <= t), 1)
+    heard, free = "", 0.0
+    for t, v in line:
+        if v == 0 and t >= free:
+            heard += chr(sum(level(t + (1.5 + k) / 9600) << k for k in range(8)))
+            free = t + 9.5 / 9600
+    assert len(heard) >= 8 and heard == ("Uz" * len(heard))[:len(heard)], repr(heard)
+
+
 # ----------------------------------------------------------------------------- the board
 def test_run_firmware_on_an_avr_board():
     """The same call and result keys as on Renode; the clock comes from the crystal; SW1 has only the chip's own

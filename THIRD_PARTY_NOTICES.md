@@ -99,3 +99,17 @@ https://github.com/libopencm3/libopencm3 (LGPL-3.0-or-later)
 
 `tests/firmware/usb_cdc_echo.c` is written for its USB stack, and `tests/test_usb.py` links the two when
 `LIBOPENCM3` names a built checkout. No libopencm3 code is in this repository.
+
+## Arduino AVR core
+https://github.com/arduino/ArduinoCore-avr (LGPL-2.1-or-later)
+
+`tests/test_fwsim_avr.py` builds `tests/firmware/arduino_uno.cpp` with the core installed on the machine
+(Debian's `arduino-core-avr`, or `ARDUINO_AVR`). None of its code is in this repository.
+
+# Fetched at setup, not included
+
+## avr8js
+https://github.com/wokwi/avr8js (MIT License, Copyright (c) 2019-2025 Uri Shaked)
+
+`python -m kicad_mcp.fwsim` downloads the npm package `avr8js` 0.21.1, checks its SHA-512 and unpacks it with its
+licence into `~/.boardman/tools` (or `BOARDMAN_TOOLS`). `kicad_mcp/data/fwsim/avr.mjs` runs AVR firmware on it.
