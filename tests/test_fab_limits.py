@@ -203,11 +203,13 @@ def test_a_part_holes_ring_is_not_a_vias(work):
         ep = _pads(b, "U1", 60, 20, [(SMD, 3.0, 0, 0, "EP"), (PTH, 0.45, 0.35, 0, "EP")])   # a thermal via nobody marked
         for p in ep.Pads():
             p.SetNumber("1")
+        tab = _pads(b, "T0", 20, 40, [(PTH, 1.2, 1.0, 0, "TAB")])
+        next(iter(tab.Pads())).SetProperty(pcbnew.PAD_PROP_HEATSINK)       # too wide for a thermal via, whatever it's marked as
         _pads(b, "S1", 60, 40, [(PTH, 0.5, 0.3, 0, "S")])       # a stitching via drawn as a part
         got = _below(pcb, b)
-        assert [t for t, _ in got] == ["annular_width"] * (bad + 1), (layers, copper, got)
+        assert [t for t, _ in got] == ["annular_width"] * (bad + 2), (layers, copper, got)
         assert all(re.search(r"min annular width (0\.1800|0\.1500|0\.2540|0\.18|0\.15|0\.254) mm", d["description"]) for d in F.below_fab_limits(pcb, "jlcpcb"))
-        assert all(any(f"of {ref}" in i for _, i in got) for ref in ("J0", "J1", "K1")), (layers, copper, got)
+        assert all(any(f"of {ref}" in i for _, i in got) for ref in ("J0", "J1", "K1", "T0")), (layers, copper, got)
 
 
 def test_the_copper_weight_decides_the_track_and_the_gap(work):
@@ -234,8 +236,9 @@ def test_a_track_beside_a_part_hole_and_pads_side_by_side(work):
     pcb, b = _bare(work)
     for i, gap in enumerate((0.14, 0.15)):
         _pads(b, f"R{i}", 20 + 10 * i, 35, [(SMD, 0.5, 0, 0, "A"), (SMD, 0.5, 0, 0.5 + gap, "B")])
+    _pads(b, "P1", 40, 35, [(pcbnew.PAD_ATTRIB_CONN, 0.5, 0, 0, "A"), (pcbnew.PAD_ATTRIB_CONN, 0.5, 0, 0.64, "B")])     # an edge connector's
     got = _below(pcb, b)
-    assert len(got) == 1 and got[0][0] == "clearance" and "of R0" in got[0][1], got
+    assert [t for t, _ in got] == ["clearance"] * 2 and all(any(f"of {ref}" in i for _, i in got) for ref in ("R0", "P1")), got
 
     # on 2 layers the ring and the gap beside it already make 0.28; on 4 they may be 0.15 and 0.09
     pcb, b = _bare(work, 4, name="outer")

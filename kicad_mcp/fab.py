@@ -376,7 +376,7 @@ _LIMIT_RULES = {    # rules.FAB_LIMITS key -> (KiCad constraint, condition, laye
     "part_hole_to_hole_mm": ("hole_to_hole", f"{_PART_HOLE.format('A')} && {_PART_HOLE.format('B')}", ""),
     "part_hole_to_track_mm": ("hole_clearance", f"{_PART_HOLE.format('A')} && (B.Type == 'Track' || B.Type == 'Arc')", ""),
     "part_hole_to_inner_mm": ("hole_clearance", _PART_HOLE.format("A"), "(layer inner)"),
-    "smd_pad_gap_mm": ("clearance", "A.Type == 'Pad' && B.Type == 'Pad' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD'", ""),
+    "smd_pad_gap_mm": ("clearance", " && ".join(f"{x}.Type == 'Pad' && ({x}.Pad_Type == 'SMD' || {x}.Pad_Type == 'Edge connector')" for x in "AB"), ""),
 }
 
 
@@ -387,12 +387,14 @@ def _slack(key: str, limit: float) -> float:
 
 
 def _is_via(pad) -> bool:
-    """Whether a plated pad is a via drawn as a pad: marked as a thermal one, inside a surface-mount pad of the same number,
-    or with a hole of 0.3 mm at most (the thinnest lead in KiCad's own library has 0.35)."""
-    if pad.GetProperty() == pcbnew.PAD_PROP_HEATSINK or min(pad.GetDrillSizeX(), pad.GetDrillSizeY()) <= iu(0.3):
-        return True
-    return any(p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() == pad.GetNumber() and p.HitTest(pad.GetPosition())
-               for p in pad.GetParentFootprint().Pads())
+    """Whether a plated pad is a via drawn as a pad: its hole is 0.3 mm at most (the thinnest lead in KiCad's own library
+    has 0.35), or 0.5 at most and marked as a thermal one or inside a surface-mount pad of the same number."""
+    hole = max(pad.GetDrillSizeX(), pad.GetDrillSizeY())
+    if hole <= iu(0.3) or hole > iu(0.5):
+        return hole <= iu(0.3)
+    return pad.GetProperty() == pcbnew.PAD_PROP_HEATSINK or any(
+        p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() == pad.GetNumber() and p.HitTest(pad.GetPosition())
+        for p in pad.GetParentFootprint().Pads())
 
 
 def below_fab_limits(board_path: str, fab: str) -> list[dict]:
