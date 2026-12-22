@@ -993,7 +993,9 @@ def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
     (classprobe.py); STM32WBA_EXTI models them. An EXTI with those registers takes the class that models them
     even when another example's register names are closer; with no measurement, or offsets no class is shown
     to miss, the names decide as before; a measurement from a chip not among the examples (the left-out one)
-    does not count. Catches: the copied class that silently ignores the port select and the mask."""
+    does not count; a class replaces the name match only when shown to read every offset the match misses (an
+    unprobed class is not clean). Catches: the copied class that silently ignores the port select and the
+    mask; a barely similar class with no measurement beating a close one with one measured gap."""
     g0 = K(chip="g0", type="I.STM32F4_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}))
     wba = K(chip="wba", type="I.STM32WBA_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "SECCFGR#"}))
     regs, offs = frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}), frozenset({0x0C, 0x60, 0x80})
@@ -1007,6 +1009,16 @@ def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
     with C.patched(M, PROBE=g0_only):
         assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
     with C.patched(M, PROBE={}):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+    far = K(chip="far", type="I.Unmeasured_EXTI", stem="EXTI", regs=frozenset({"IMR#"}))
+    with C.patched(M, PROBE={"g0": probe["g0"]}):     # a class never probed there does not count as clean
+        assert M.nearest([g0, far], "EXTI", regs, "EXTI", offs)[0] is g0
+    narrow = {"g0": {"exti": dict(probe["g0"]["exti"], probed=[0, 0x0C, 0x60], unhandled=[0x60])},
+              "wba": {"exti": dict(probe["wba"]["exti"], probed=[0x80, 0x90, 0x94], unhandled=[0x90, 0x94])}}
+    with C.patched(M, PROBE=narrow):     # here g0 reads 0x0C, misses 0x60 (net 0); WBA reads 0x80, misses none
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is wba    # (its gaps 0x90, 0x94 are not here)
+    narrow = dict(narrow, wba={"exti": dict(probe["wba"]["exti"], probed=[0x90], unhandled=[0x90])})
+    with C.patched(M, PROBE=narrow):     # WBA shown to read nothing here: net 0, no better than g0's 0
         assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
 
 

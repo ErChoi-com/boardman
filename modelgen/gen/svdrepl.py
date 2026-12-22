@@ -539,40 +539,64 @@ def _jaccard(a, b) -> float:
 
 
 PROBE: dict = {}   # class_probe.json's "chips" (classprobe.py: what Renode logs as unhandled), set by the caller
-_UNMODELLED: dict = {}
+_MEASURED: dict = {}
 
 
-def unmodelled(known) -> dict:
-    """{class: register offsets} a class is shown not to model: read as unhandled in an example chip's block
-    and handled in none. Only the chips in known count, so a leave-one-out run does not see its left-out chip."""
+def measured(known) -> tuple[dict, dict]:
+    """({class: offsets shown unmodelled}, {class: offsets shown read}): an offset is unmodelled when an example
+    chip's block logged it unhandled and none read it cleanly. Only the chips in known count, so a leave-one-out
+    run does not see its left-out chip. 'Read cleanly' is all a read probe shows: a register that drops writes
+    (STM32WBA_EXTI's IMR1) still counts as read."""
     chips = frozenset(k["chip"] for k in known)
     key = (id(PROBE), chips)
-    if key not in _UNMODELLED:
+    if key not in _MEASURED:
         bad, good = {}, {}
         for c in chips:
             for b in PROBE.get(c, {}).values() if isinstance(PROBE.get(c), dict) and "error" not in PROBE[c] else ():
                 u = set(b["unhandled"])
                 bad.setdefault(b["type"], set()).update(u)
                 good.setdefault(b["type"], set()).update(set(b["probed"]) - u)
-        _UNMODELLED[key] = {t: frozenset(v - good.get(t, set())) for t, v in bad.items()}
-    return _UNMODELLED[key]
+        _MEASURED[key] = ({t: frozenset(v - good.get(t, set())) for t, v in bad.items()},
+                          {t: frozenset(v) for t, v in good.items()})
+    return _MEASURED[key]
+
+
+def unmodelled(known) -> dict:
+    return measured(known)[0]
 
 
 def nearest(known, stem, regs, name=None, offsets=frozenset()):
-    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring). Of the
-    examples similar enough, one whose class is shown (PROBE) to leave fewer of this block's register offsets
-    unmodelled comes first: Renode's G0 file gives its EXTI a class without the G0's EXTICR and IMR."""
-    gaps = unmodelled(known) if offsets else {}
-    best, key, top = None, (False, 0, 0.0, False), 0.0
+    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring). When that
+    block's class is shown (PROBE) to leave some of this block's register offsets unhandled, an example
+    similar enough whose class has fewer shown gaps there and more offsets shown read than shown missing
+    (net) than the match takes its place, the highest net first: Renode's G0 file gives its EXTI a class
+    without the G0's EXTICR and IMR. Unmeasured offsets count for no class, so a class probed nowhere near
+    this block (net 0) cannot look cleaner than one shown to read most of it and miss one."""
+    best, key = None, (0.0, False)
+    scored = []
     for k in known:
         if k["type"].startswith("Memory."):      # a shipped file's placeholder memory models no registers
             continue
         s = _jaccard(regs, k["regs"]) + (0.01 if k["stem"] == stem else 0.0)
-        top = max(top, s)
-        kk = (s >= MIN_SIMILARITY, -len(gaps.get(k["type"], frozenset()) & offsets), s, k["svd_name"] == name)
+        scored.append((s, k))
+        kk = (s, k["svd_name"] == name)
         if kk > key:
             best, key = k, kk
-    return (best, key[2]) if best is not None and key[0] else (None, top)
+    score = key[0]
+    if best is None or score < MIN_SIMILARITY:
+        return None, score
+    if offsets:
+        gaps, good = measured(known)
+        miss = lambda t: len(gaps.get(t, frozenset()) & offsets)
+        net = lambda t: len(good.get(t, frozenset()) & offsets) - miss(t)
+        if miss(best["type"]):
+            alt = [(net(k["type"]), s, k["svd_name"] == name, k) for s, k in scored
+                   if s >= MIN_SIMILARITY and miss(k["type"]) < miss(best["type"])
+                   and net(k["type"]) > net(best["type"])]
+            if alt:
+                _, s, _, k = max(alt, key=lambda t: t[:3])
+                return k, s
+    return best, score
 
 
 MIN_SHAPE_SIMILARITY = 0.7   # (offset, bit, width) Jaccard at which a block with other register names is the same IP

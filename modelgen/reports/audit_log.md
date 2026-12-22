@@ -153,3 +153,32 @@ These commits answer the user's request to improve voltage and current checking.
 | N2: false Kirchhoff failures above about 1 kV, from rshunt's leak | note | Limit adds abs(V)/1e12 per node |
 | N4: a broad except hid solver bugs | note | A solver fault is raised |
 | `simulate.ngspice_value` and `dc_currents.token_value` are copies of one rule | note | Open: simulate.py is the supervisor agent's file |
+
+**Checkpoint 7** audited 178b5b6 (rail and regulator budgets) and 02642d7 (analog_check verdicts) on voltage-checks. Fixed in e6dfaca.
+
+| finding | kind | what was done |
+|---|---|---|
+| M1: a board whose every check was waived read "passed" | must-fix | "not checked" |
+| S1–S4: switch_current for discrete switches; heat naming an unwalked regulator; chip counting on rails | should-fix | Fixed: `_chips_on` counts power_in pins, and untyped pins count too |
+
+**Checkpoint 8** audited e6dfaca and 121d975. No must-fix.
+
+| finding | kind | what was done |
+|---|---|---|
+| N1: flyback diode across a motor judged as a plain diode | note | Kept as a need: "not modelled yet: not checked" (local, analog-local) |
+| N2: LED asked for a power rating; D3's reason generic | note | part_power skips diodes; the reason names the unsimulated part (local) |
+| N3: top-level "passed" while some verdicts are partly checked | note | Planned on the merged base: open needs make it "partly checked" |
+
+## Checkpoint 9: GPIO to EXTI routing, EXTI class measured in Renode
+
+The auditor audited afcfb83 (modelgen-accuracy). Every number in `gpio_exti.md` reproduced, and every row of
+the firmware table is backed by a run. There was no must-fix.
+
+| finding | kind | what was done |
+|---|---|---|
+| S1: the probe rule ranked shown gaps above similarity, so an unprobed class counted as clean | should-fix | An example is replaced only by a class with fewer shown gaps and a higher net (offsets shown read minus shown unhandled); unmeasured offsets count for no class. Test with a far, unprobed class. Evaluate unchanged: 592 classes, 24/322 links, 0 unexplained |
+| S2: the report listed 2 of the 21 class changes | should-fix | All listed, including F746 UART4/5/7/8 (renamed usart4/5/7/8) and SAM E70 FDCAN, now `CAN.MCAN` |
+| S3: "models" overstated a read probe | should-fix | Reworded; write-ignored registers named as a blind spot |
+| S4: "clears RPR1 only … never clears" came from an uncommitted firmware variant | should-fix | Claim removed |
+| (d): STM32WBA_EXTI defects cited from master's source only | should-fix | Now cited from Renode 1.17.1: the run, plus the auditor's register writes |
+| N1–N3: port numbers only partly sourced; SYSCFG to EXTI line list copied; G431 syscfg `+0x2A` | note | First two listed in the report's unknowns; the third predates this change |

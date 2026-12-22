@@ -49,10 +49,14 @@ GPIO alternate-function inputs (`timer1: 0 -> gpioPortA#08@01`).
 ### 2. The class: measured in Renode (`gen/classprobe.py`, `gen/class_probe.json`)
 
 Matching register names gave C011's EXTI the class Renode's G0 file uses, `STM32F4_EXTI`. Renode can say
-whether that class models these registers, so it is now asked:
+whether that class even reads these registers, so it is now asked:
 - `classprobe.py` loads every chip of pairs.tsv;
 - it reads each block at every register offset its SVD twin lists;
 - it records the offsets the block logs as `Unhandled read`.
+
+A read probe shows only that a class reads an offset without an unhandled-access log, not that it models the
+register. A register that drops writes still passes: STM32WBA_EXTI's IMR1 does, as below. So does a class
+that reads every offset silently as 0. "Unhandled" is a proven gap; "read" is weak evidence.
 
 | chip, block | class | offsets probed | logged unhandled |
 |---|---|---|---|
@@ -61,18 +65,39 @@ whether that class models these registers, so it is now asked:
 | stm32wba52 exti | STM32WBA_EXTI | 14 | 0 |
 | stm32f4 exti | STM32F4_EXTI | 6 | 0 |
 
-**Rule (`nearest`).** Among the examples similar enough by name (MIN_SIMILARITY), one whose class leaves
-fewer of this block's register offsets unmodelled comes first. A class counts as leaving an offset unmodelled
-only when some probed example logged it unhandled and none handled it. Only chips among the examples count,
-so a leave-one-out run does not see its left-out chip's own file. Without a measurement, the names decide as
-before.
+**Rule (`nearest`).**
+- The names pick the example as before.
+- **When the probe changes it:** only if that example's class is shown to leave some of this block's offsets
+  unhandled.
+- **Who can replace it:** another example similar enough by name (MIN_SIMILARITY), meeting both of:
+  - **fewer gaps:** fewer of this block's offsets shown unhandled;
+  - **higher net:** more of them shown read, minus shown unhandled.
+- **Which one:** the highest net.
+- **Counting:** a class counts as missing an offset only when some probed example logged it unhandled and
+  none read it. Only chips among the examples count, so a leave-one-out run does not see its left-out chip's
+  own file.
+- **Unmeasured offsets count for no class**, so a class probed nowhere near this block cannot look cleaner
+  than one shown to read most of it and miss one. An earlier form of the rule ranked shown gaps above name
+  similarity, which favoured unprobed classes (audit, checkpoint 9).
 
 Evaluate, leave-one-out: classes right went from 590 to 592 of 656 found blocks.
-- f0 rtc and wba52 rtc gain: now `STM32F4_RTC`, as Renode's files have it.
-- g0 exti now loses against Renode's file: it gets `STM32WBA_EXTI`, the class the probe shows models the G0
-  EXTI's registers. This loss is listed in `losses.tsv`.
-- SAM E70's FDCAN (Bosch M_CAN) now gets `STM32_FDCAN`, Renode's M_CAN model, instead of `STMCAN` (bxCAN).
-  Renode's file has no FDCAN for that chip, so this is not scored.
+
+A leave-one-out generation of every chip with and without the probe changes 21 of 1033 generated blocks.
+
+Scored:
+- f0, g0 and wba52 rtc gain: now `STM32F4_RTC`, as Renode's files have it.
+- g0 exti loses against Renode's file: it gets `STM32WBA_EXTI`, which reads the G0 EXTI's EXTICR and IMR1,
+  where `STM32F4_EXTI` logs them unhandled. This loss is listed in `losses.tsv`.
+
+Not scored (Renode's file has no such block, or none at that address):
+- **F746 UART4/5/7/8** were `STM32_UART`, copied from the same-named blocks in Renode's stm32f777.repl. They
+  are now `STM32F7_USART`, because the probe shows `STM32_UART` leaves 0x18-0x28 unhandled (the F7 USART's ISR,
+  ICR, RDR and TDR). This overrides Renode's sibling file. The example is now F777's usart1, so these blocks
+  are also renamed `usart4/5/7/8`; the chip calls them UART4/5/7/8, so the names are worse.
+- **wba52** fdcan1, fdcan1_ram and their secure twins become `STM32_FDCAN` (from L552) instead of `STMCAN`
+  (bxCAN), with its `fdcanRAM` message-RAM block. wba52 sec_rtc becomes `STM32F4_RTC` like rtc.
+- **SAM E70** fdcan0/1 (Bosch M_CAN) become `CAN.MCAN`, H7's M_CAN class, instead of `STMCAN`, with its
+  `canMessageRAM` block.
 
 ### 3. The routing (`port_routing`)
 
@@ -135,25 +160,31 @@ Results:
 ### The C011 button and Renode's STM32WBA_EXTI
 
 STM32WBA_EXTI is the only Renode class with a G0/C0/WBA EXTI register map, and it routes the ports right:
-PA1 is ignored and PB1 is taken. Three defects remain against RM0490 / RM0493. They are read from its source
-(renode-infrastructure, `IRQControllers/STM32WBA_EXTI.cs`) and seen in the run:
+PA1 is ignored and PB1 is taken. Three defects remain against RM0490 / RM0493. Each is seen in Renode 1.17.1
+(1.17.1+20261123gite91f8232b), and the same is in the class's source on renode-infrastructure master
+(`IRQControllers/STM32WBA_EXTI.cs`):
 
-1. Every edge is recorded as a falling one: `UpdatePendingValue(pin, true)` sets FPR1 (0x10) for a rising edge,
-   and RPR1 (0x0C) stays 0.
-2. RPR1/FPR1 are plain value fields, not write-1-to-clear. Writing the bit only lowers the line, and the bit
-   stays set, so the next EXTI interrupt (PB1 on the shared EXTI0_1 vector) finds line 0 pending again.
-3. IMR1 (0x80) is a register with no fields: the mask written is dropped and reads back 0.
+1. **Edges filed as falling.** The firmware run's word [6] is 3: lines 0 and 1, raised by rising edges, were
+   found in FPR1 (0x10). RPR1 (0x0C) stayed 0. Source: `UpdatePendingValue(pin, true)` for any edge.
+2. **Pending flags not write-1-to-clear.** Writing 1 to RPR1 or FPR1 when it is 0 reads back 1, as checked
+   in 1.17.1 at checkpoint 9's audit. Writing a set bit only lowers the line, and the bit stays. So the next
+   EXTI interrupt (PB1 on the shared EXTI0_1 vector) finds line 0 pending again.
+3. **Mask dropped.** Writing 0x3 to IMR1 (0x80) reads back 0, both in the run and in the audit's check. In
+   the source it is a register with no fields.
 
 The handler looks at both RPR1 and FPR1, as ST's `HAL_GPIO_EXTI_IRQHandler` does. So PA0 reaches it, but it
-is counted twice. Firmware that clears RPR1 only, as the manual says, gets no line-0 count at all, and its
-interrupt never clears.
+is counted twice.
 
 The generator cannot fix this: no Renode class models this EXTI correctly. It picks the one that models the
 most, and the run shows what that leaves.
 
 ## Unknown or not done
 
-- G431's port numbers are by letter; its SVD lists no values.
+- G431's port numbers are by letter; its SVD lists no values. F1 (AFIO) and L0/L1 outputs were not checked
+  one by one.
+- The SYSCFG to EXTI link is copied from the first per-port example with one, with its line list. That is
+  right for 16 lines; a chip with another count would inherit the wrong list.
+- class_probe.json is a read probe (see above): write-ignored registers are a blind spot.
 - `numberOfOutputLines` stays the example's, and the model says so. C011 has 24, from WBA52.
 - The C011 run logs `Channel number 0 / 4-7 is out of range, must be in [1; 3]`: a DMA wired for more
   channels than this chip has. That is not part of this change.
