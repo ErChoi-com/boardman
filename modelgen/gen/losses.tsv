@@ -12,3 +12,16 @@ stm32g0	i2c2	Renode leaves it unwired; ST and RM0444 vectors: I2C2/I2C3 24
 stm32h7	bdma	Renode leaves it unwired; ST and RM0399 vectors: BDMA_CH0-7 129-136
 stm32l071	usart1	Renode leaves it unwired; ST and RM0377 vectors: USART1 27
 stm32l071	usart2	Renode leaves it unwired; ST and RM0377 vectors: USART2 28
+# Against c276649 with the SVD alone (MODELGEN_VENDOR_TABLES=0): lines the SVD files on the wrong peripheral,
+# which commit 1's name rules had moved and which only ST's tables restore (reports/irq_wiring.md):
+stm32f103	timer1	SVD only: the SVD files TIM1_UP and TIM1_TRG_COM on TIM10/TIM11; ST's tables give them to TIM1
+stm32l071	adc1	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	spi2	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer3	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer6	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer7	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer21	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer22	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	usart4	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	usart5	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l552	timer4	SVD only: the SVD declares TIM5's line 48 on TIM4; ST's tables restore it

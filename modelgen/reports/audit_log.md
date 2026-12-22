@@ -38,9 +38,10 @@ After the fixes: evaluate 547 without ST's tables, 551 with them; the svdrepl te
 - Evaluate files: HEAD 496/494, checkpoint 1 543, c276649 547, with ST 551.
 - loadcheck.
 
-**Auditor's checks.** It re-ran the tests (96 pass) and loadcheck (21/21, totals as at HEAD). It confirmed
-every per-chip number in the report and that M1-M4 and S1-S4 of checkpoint 1 are fixed. **c276649 was
-cleared and pushed** (draft PR #19). Its findings concern the ST work and the report:
+**Auditor's checks.** It re-ran the tests (96 pass). It read the finished loadcheck run (21/21, totals as at
+HEAD) and checked the code it came from, but did not re-run it (corrected at checkpoint 3). It confirmed every
+per-chip number in the report and that M1-M4 and S1-S4 of checkpoint 1 are fixed. c276649 was pushed (draft
+PR #19); none of these findings was against its code, though the auditor gave no explicit clearance. Its findings concern the ST work and the report:
 
 | # | class | finding | done |
 |---|---|---|---|
@@ -71,6 +72,33 @@ cleared and pushed** (draft PR #19). Its findings concern the ST work and the re
 - Copied counts are reported.
 - evaluate fails on unexplained losses (`EVAL_AGAINST`, `gen/losses.tsv`).
 
-## Checkpoint 3: the root-cause rework
+## Checkpoint 3: the root-cause rework (9b1e46f)
 
-PENDING
+The auditor re-ran, from the committed code:
+- the default run: 554, = ST 304/342, 87 Renode ≠ ST, exit 0 against the start of the branch;
+- the SVD-only run: 538, = ST 274;
+- the per-chip table and the 87-row disagreement list.
+
+All reproduce. Load is 21/21, read from the finished run. The auditor checked that the run used the committed
+code; it did not re-run loadcheck. 101 tests pass. All checkpoint-2 findings are confirmed fixed.
+
+| finding | kind | what was done |
+|---|---|---|
+| none | must-fix | – |
+| S1: the SVD-only run against commit 1 fails the loss gate (11 unlisted losses: f103 timer1, nine l071 blocks, l552 timer4) | should-fix | Added to `gen/losses.tsv`, tagged "SVD only", with the SVD misfiling each one comes from |
+| S2: `_indexed_lines` over SVD names and the "by order" range fallback wire lines from names without the guess mark (SVD only: −5 and −1 block if removed; no effect with ST's tables) | should-fix | Next commit: mark both in `provenance()`, or remove "by order" |
+| S3: ST's per-signal data is used only when no role matches. F0 timer1 wires only Break on line 13, though ST puts BRK, UP, TRG and COM there. The set measure and provenance cannot see it | should-fix | Next commit: wire every output a signal on the line names. The strict scorer counts it |
+| S4: roles learned from a list carry the whole list into the cross-example fallback. It does not fire in this set | should-fix | Next commit: key list conns by the full signal set, with a test |
+| S5: "0 guessed lines wired" holds only with ST's tables; the SVD-only run wires 37 marked guesses | should-fix | Report gives both figures (below) |
+| `irq_owners` sibling-run expansion changes no block in either mode | rule that can go | Next commit: remove it, or keep it with a test that needs it |
+| `_count` matches array names by substring and is untested | note | Copied counts no longer use register arrays (strict-scorer commit) |
+
+**Cause or symptom:**
+- `_own_interrupts` is a cause fix.
+- `_non_secure` reconciles two sources and names no chip.
+- Per-signal agreement is sound for lines; which names it picks is arbitrary.
+
+**Corrections to the checkpoint-2 entry:**
+- The auditor did not re-run loadcheck; it read loadT.txt and checked the code it came from.
+- It gave no explicit clearance of c276649. Its must-fixes concerned the ST work and the report.
+- It did check l552 rtc against the SVD and RM0438.

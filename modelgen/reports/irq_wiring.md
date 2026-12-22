@@ -137,8 +137,10 @@ Where no table exists, the SVD's statement stands.
 
 What the generated models now say about themselves (leave-one-out, all 27 chips, ST's tables read):
 
-- **0 lines wired from a name alone.** ST chips need no guesses; on the others, the guessed blocks have no
-  Renode class.
+- **0 lines wired from a name alone** with ST's tables read. With the SVD alone, **37** are wired from a name
+  and marked: f103 1, f746 6, f777 6, g0 9, h7 6, l071 5, l552 4 (L0x3 USART1 27, TIM2 15, SPI1 25). Two
+  further name rules are not yet marked (audit checkpoint 3, S2): `_indexed_lines` over SVD names and the
+  "by order" range fallback, worth 5 and 1 blocks with the SVD alone and none with ST's tables.
 - **315 lines left unwired** because no known output drives them. Most are on Renode RA (96 on r7fa6m5b),
   imxrt1064 (28) and stm32h7 (22).
 - **221 `numberOf*` values copied** from an example.
