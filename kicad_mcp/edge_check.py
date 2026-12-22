@@ -113,15 +113,26 @@ def _edge_name(name: str) -> bool:
     return any((FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").is_file() for lib in EDGE_LIBS)
 
 
+def is_marked(fp) -> bool:
+    """The footprint carries the library's "PCB Edge" text where the board edge goes."""
+    return any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
+
+
+def is_edge_connector(fp) -> bool:
+    """A socket a cable plugs into from outside the board: marked, from an edge library, or a
+    project copy of such a footprint (it keeps the library's name)."""
+    lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
+    return is_marked(fp) or lib in EDGE_LIBS or _edge_name(name)
+
+
 def edge_connectors(board) -> list[dict]:
     """Each edge connector on a loaded board: ref, footprint, mouth side, how far its mouth sits
     inside the board edge (mm, negative = past it) and the move that makes it flush."""
     segs = _outline_segments(board)
     out = []
     for fp in board.GetFootprints():
-        lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
-        marked = any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
-        if not (marked or lib in EDGE_LIBS or _edge_name(name)):   # a project copy keeps the library's name
+        marked = is_marked(fp)
+        if not is_edge_connector(fp):
             continue
         m = _mouth(fp)
         e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "marked": marked}
@@ -149,9 +160,10 @@ def check_edge_connectors(board_path: str) -> dict:
     makes it flush. A socket whose mouth can't be told (vertical, which takes its plug from above,
     or not square to the board) is listed in notes and doesn't fail. A project copy of a library
     socket (same footprint name) counts as that socket.
-    A footprint with no "PCB Edge" marker keeps its silk past the mouth, so moving it flush leaves
-    DRC "silkscreen clipped by board edge": follow the fit_edge_connector prompt instead (a project
-    copy with the marker, which auto_place then puts on the edge).
+    auto_place seats every such socket with its mouth on the edge, marked or not. A footprint with
+    no "PCB Edge" marker keeps its silk past the mouth, so flush on the edge it leaves DRC
+    "silkscreen clipped by board edge" (fab_package's silk_edge): the fit_edge_connector prompt makes
+    a project copy with the marker and without that silk.
     Returns {passed, connectors [{ref, footprint, faces, set_back_mm, move_mm}], failures, notes}."""
     b = load(board_path)
     rows = edge_connectors(b)

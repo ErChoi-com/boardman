@@ -14,6 +14,7 @@ import pcbnew
 from . import placer as P
 from .app import iu, flip, load, mcp, mm, save
 from .courtyard import courtyard_bbox_mm as _courtyard
+from .edge_check import _mouth, is_edge_connector
 
 
 # ----------------------------------------------------------------------------- snapshot
@@ -51,6 +52,12 @@ def _local_geom(fp) -> dict:
         if g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower():
             out["edge_hint"] = [mm(g.GetPosition().x), mm(g.GetPosition().y)]
             break
+    else:
+        # an edge socket whose footprint has no marker (HRO's USB-C): its mouth, as check_edge_connectors
+        # finds it (the body side away from the pads), goes on the edge all the same, or the plug can't seat
+        mouth = _mouth(c) if is_edge_connector(c) else None
+        if mouth:
+            out["edge_hint"] = [round(mouth[0][0], 4), round(mouth[0][1], 4)]
     return out
 
 

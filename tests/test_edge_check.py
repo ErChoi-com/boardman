@@ -92,3 +92,22 @@ def test_a_project_copy_of_a_library_socket_is_still_checked(board):
     e = _row(r, "J1")
     assert e["footprint"].startswith("myproj:") and e["faces"] == side, e
     assert not r["passed"] and e["set_back_mm"] == pytest.approx(2, abs=1e-3), r
+
+
+def test_auto_place_puts_a_socket_with_no_edge_marker_on_the_edge(board):
+    """auto_place seats an edge socket whose footprint has no "PCB Edge" marker (HRO's USB-C) with
+    its mouth flush on the board edge, as it does a marked one: check_edge_connectors passes on what
+    auto_place wrote, with no courtyard overlap, from several starts. Before, the socket's courtyard
+    was kept inside the edge clearance and the mouth ended 1.35 mm inside, with nothing said."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.layout import auto_place
+    place_footprint(board, USB_C, "J1", "USB_C", 125, 120)
+    place_footprint(board, MARKED, "J2", "USB3", 125, 110)
+    place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 125, 130)
+    for seed in (0, 1, 2):
+        r = auto_place(board, seed=seed)
+        forget()
+        assert r["unplaced"] == [] and r["overlaps_after"] == [], r
+        e = check_edge_connectors(board)
+        assert e["passed"], e["failures"]
+        assert {c["ref"]: c["set_back_mm"] <= 0.1 for c in e["connectors"]} == {"J1": True, "J2": True}, e
