@@ -1,4 +1,5 @@
-// STM32 full-speed USB device (the packet-memory peripheral of STM32F0/F1/F3/L0...) for Renode 1.17.
+// STM32 full-speed USB device, as the STM32F042 / F072 have it, for Renode 1.17. (Other families' versions
+// of this peripheral differ, in the pull-up and the packet memory's layout among others.)
 //
 // Renode's own USB.STM32_USB takes 32 bytes too few for a BL_SIZE=1 buffer, can't tell a host STALL from
 // NAK, and has no SOF, suspend, resume or wakeup; its members are private, so it can't be extended.
@@ -240,7 +241,8 @@ namespace Antmicro.Renode.Peripherals.USB
             frameTimer.Enabled = next != Bus.Off;
         }
 
-        // bus activity while the firmware has the peripheral in suspend mode
+        // Bus activity while the firmware has the peripheral in suspend mode. That WKUP needs FSUSP is from
+        // memory of the reference manual: the drivers tried work with it but none shows it.
         private void Wake()
         {
             if((cntr & FSUSP) != 0)
@@ -280,6 +282,7 @@ namespace Antmicro.Renode.Peripherals.USB
             }
         }
 
+        // That a bus reset leaves the CTR bits is from memory of the reference manual: no driver tried depends on it.
         private void ResetState()
         {
             for(var i = 0; i < Endpoints; i++)
