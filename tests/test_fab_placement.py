@@ -1,0 +1,212 @@
+"""The placement file puts each part where its pads are, at every angle and on both sides, and says what it turned.
+
+Found on NodeX: a 2x05 header was placed 2.62 mm from the middle of its pads. The community table's offset is
+meant for the footprint's origin and one turn of the part; it was added to the middle of the pads and turned.
+Solder jumpers marked "exclude from position files" were ordered and placed too.
+
+The judge is KiCad's own position export (each part's origin and angle) with the pads read from the library file.
+"""
+from __future__ import annotations
+
+import csv
+import math
+import re
+import subprocess
+from pathlib import Path
+
+import pcbnew
+import pytest
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import fab as F
+from kicad_mcp.app import FOOTPRINT_DIR, KICAD_CLI, load, load_footprint, save
+from kicad_mcp.board import set_board_outline
+from kicad_mcp.project import create_project
+
+HEADER = "Connector_PinHeader_1.27mm:PinHeader_2x05_P1.27mm_Vertical"      # pin 1 is its origin
+LOPSIDED = "Package_TO_SOT_SMD:SOT-23"                                       # its pads are no rectangle
+WAIVE = [c for c in F.CHECKS if c != "zones"]
+
+
+def _call(tool, *a, **k):
+    return getattr(tool, "fn", tool)(*a, **k)
+
+
+def _put(b, lib_id, ref, x, y, angle=0.0, bottom=False, fields=()):
+    fp = load_footprint(lib_id)
+    fp.SetReference(ref)
+    b.Add(fp)
+    fp.SetPosition(pcbnew.VECTOR2I_MM(x, y))
+    if bottom:
+        fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_TOP_BOTTOM)
+    fp.SetOrientationDegrees(angle)
+    for k, v in fields:
+        fp.SetField(k, v)
+    return fp
+
+
+def _board(work, name="b"):
+    pcb = create_project(str(work / name), name)["board"]
+    set_board_outline(pcb, 0, 0, 100, 100)
+    return pcb
+
+
+def _rows(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return {r["Designator"]: r for r in csv.DictReader(f)}
+
+
+def _origins(pcb, work):
+    """{ref: (x, y up, angle, side)} from kicad-cli."""
+    out = work / "pos.csv"
+    r = subprocess.run([str(KICAD_CLI), "pcb", "export", "pos", "--format", "csv", "--units", "mm", "--side", "both",
+                        "-o", str(out), pcb], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    with open(out, newline="", encoding="utf-8") as f:
+        return {r["Ref"]: (float(r["PosX"]), float(r["PosY"]), float(r["Rot"]), r["Side"]) for r in csv.DictReader(f)}
+
+
+def _drawn_middle(lib_id):
+    """The middle of the pads in the library file itself, x right and y down."""
+    lib, name = lib_id.split(":")
+    text = (FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").read_text(encoding="utf-8")
+    at = [(float(x), float(y)) for x, y in re.findall(r'\(pad "[^"]+" \w+ \w+\s*\(at (\S+) ([^\s)]+)', text)]
+    assert len(at) in (3, 10), at
+    return tuple((min(v) + max(v)) / 2 for v in zip(*at))
+
+
+def _expected(origin, drawn, more=(0.0, 0.0)):
+    """Where a point of the part is, seen from the top with Y up. KiCad turns parts counter-clockwise, and a part on
+    the bottom has its library's Y mirrored first."""
+    x0, y0, angle, side = origin
+    dx, up = drawn[0] + more[0], -(drawn[1] + more[1])
+    if side == "bottom":
+        up = -up
+    a = math.radians(angle)
+    return x0 + dx * math.cos(a) - up * math.sin(a), y0 + dx * math.sin(a) + up * math.cos(a)
+
+
+@pytest.mark.parametrize("lib_id", [HEADER, LOPSIDED])
+def test_every_part_is_at_the_middle_of_its_pads(work, lib_id):
+    """Eight angles on both sides; with a position field too. Catches: the table's offset added again, the pads' middle
+    taken along the board's axes at 30 or 45 degrees, and a field that doesn't turn or mirror with the part."""
+    pcb = _board(work)
+    b = load(pcb)
+    angles = (0, 30, 45, 90, 135, 180, 270, 290)
+    for i, a in enumerate(angles):
+        for j, bottom in enumerate((False, True)):
+            _put(b, lib_id, f"J{i}{j}", 8 + 11 * i, 20 + 20 * j, a, bottom)
+            _put(b, lib_id, f"K{i}{j}", 8 + 11 * i, 60 + 20 * j, a, bottom, [("JLC Position Offset", "1.5, 0.25")])
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    assert res["ok"], res
+    rows, origins, drawn = _rows(res["cpl"]), _origins(pcb, work), _drawn_middle(lib_id)
+    assert set(rows) == set(origins) and len(rows) == 4 * len(angles)
+    turned = {x["ref"]: x["by"] for x in res["rotation_corrections"]}
+    for ref, row in rows.items():
+        want = _expected(origins[ref], drawn, (1.5, 0.25) if ref[0] == "K" else (0.0, 0.0))
+        got = float(row["Mid X"]), float(row["Mid Y"])
+        assert math.dist(want, got) < 0.002, (ref, origins[ref], want, got)
+        base = 180 - origins[ref][2] if origins[ref][3] == "bottom" else origins[ref][2]
+        assert (float(row["Rotation"]) - base - turned[ref]) % 360 in (pytest.approx(0, abs=0.01), pytest.approx(360, abs=0.01)), ref
+
+
+def test_a_project_rule_offset_is_measured_from_the_pads(work):
+    pcb = _board(work)
+    (work / "b" / "jlc_rotations.json").write_text('{"rules": [{"pattern": "^SOT-23$", "rotation": 0, "offset": [1, 0]}]}', encoding="utf-8")
+    b = load(pcb)
+    _put(b, LOPSIDED, "Q1", 20, 20, 90)
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    row = _rows(res["cpl"])["Q1"]
+    want = _expected(_origins(pcb, work)["Q1"], _drawn_middle(LOPSIDED), (1, 0))
+    assert math.dist(want, (float(row["Mid X"]), float(row["Mid Y"]))) < 0.002, (row, want)
+
+
+def test_what_is_not_placed_is_named_with_its_reason(work):
+    """Catches: a solder jumper bought and placed, a part 'excluded from position files' placed, or one dropped in silence."""
+    pcb = _board(work)
+    b = load(pcb)
+    for i, (lib_id, ref) in enumerate((("Resistor_SMD:R_0603_1608Metric", "R1"), ("Resistor_SMD:R_0603_1608Metric", "R2"),
+                                       ("Resistor_SMD:R_0603_1608Metric", "R3"), ("Resistor_SMD:R_0603_1608Metric", "R4"),
+                                       ("Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm", "JP1"),
+                                       ("MountingHole:MountingHole_3.2mm_M3", "H1"))):
+        fp = _put(b, lib_id, ref, 10 + 12 * i, 20)
+        if ref == "R2":
+            fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
+        if ref == "R3":
+            fp.SetDNP(True)
+        if ref == "R4":
+            fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_BOM)
+        if ref == "JP1":        # as KiCad's own library has it, and with nothing marked
+            fp.SetAttributes(0)
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    with open(res["bom"], newline="", encoding="utf-8") as f:
+        bom = {r for row in csv.DictReader(f) for r in row["Designator"].split(",")}
+    assert bom == {"R1", "R2"} and set(_rows(res["cpl"])) == {"R1"}
+    why = {r: x["why"] for x in res["left_out"] for r in x["refs"]}
+    assert set(why) == {"R2", "R3", "R4", "JP1", "H1"}, why
+    assert "position files" in why["R2"] and "do not populate" in why["R3"] and "bill of materials" in why["R4"] and "copper or a hole" in why["JP1"]
+    sheet = (work / "b" / "fab" / "jlcpcb" / F.PLACEMENT_NOTE).read_text(encoding="utf-8")
+    assert all(re.search(rf"^[^:]*\b{r}\b[^:]*: ", sheet, re.M) for r in why), sheet
+
+
+def test_the_package_says_how_each_part_was_turned(work):
+    pcb = _board(work)
+    b = load(pcb)
+    _put(b, HEADER, "J2", 20, 20, 90)
+    _put(b, "Resistor_SMD:R_0603_1608Metric", "R1", 40, 20, 180, True)
+    _put(b, LOPSIDED, "Q1", 60, 20, 0, fields=[("JLC Rotation Offset", "45")])
+    _put(b, "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "J1", 20, 50)
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    lines = {ln.split()[0]: ln for ln in (work / "b" / "fab" / "jlcpcb" / F.PLACEMENT_NOTE).read_text(encoding="utf-8").splitlines() if ln}
+    rows = _rows(res["cpl"])
+    for ref, kicad, by, why in (("J2", "90", "+90", "PinHeader_2x05"), ("R1", "180", None, ""), ("Q1", "0", "+45", "own rotation field"),
+                                ("J1", "0", None, "CHECK IN THE FAB'S PREVIEW")):
+        cells = lines[ref].split()
+        assert cells[4] == kicad and float(cells[5]) == float(rows[ref]["Rotation"]) and why in lines[ref], lines[ref]
+        assert (cells[6] == by) if by else ("+" not in lines[ref]), lines[ref]
+    assert any(n.startswith("J1: to be checked") for n in res["notes"]) and any(F.PLACEMENT_NOTE in n for n in res["notes"]), res["notes"]
+
+
+def _poured(work):
+    """A ground area over the board with a resistor in it, filled and saved."""
+    from kicad_mcp.routing import fill_zones
+    pcb = _board(work, "z")
+    b = load(pcb)
+    net = pcbnew.NETINFO_ITEM(b, "GND")
+    b.Add(net)
+    _put(b, "Resistor_SMD:R_0603_1608Metric", "R1", 30, 30)
+    z = pcbnew.ZONE(b)
+    z.SetLayer(pcbnew.F_Cu)
+    z.SetNet(net)
+    o = z.Outline()
+    o.NewOutline()
+    for x, y in ((5, 5), (95, 5), (95, 95), (5, 95)):
+        o.Append(pcbnew.VECTOR2I_MM(x, y))
+    b.Add(z)
+    save(b, pcb)
+    _call(fill_zones, pcb)
+    return pcb
+
+
+def test_an_old_copper_fill_is_not_ordered(work):
+    """Catches: Gerbers made from copper areas filled before the last move, or never; and a fresh fill refused."""
+    pcb = _poured(work)
+    before = Path(pcb).read_bytes()
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    assert res["ok"] and res["checks"]["zones"]["passed"] is True, res
+    assert Path(pcb).read_bytes() == before, "the check changed the board"
+    b = load(pcb)
+    b.FindFootprintByReference("R1").SetPosition(pcbnew.VECTOR2I_MM(60, 60))
+    b.Save(pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    assert [x["code"] for x in res["blocked_by"]] == ["zones"] and "GND on F.Cu" in res["blocked_by"][0]["why"], res
+    b = load(pcb)
+    for z in b.Zones():
+        z.UnFill()
+    b.Save(pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    assert [x["code"] for x in res["blocked_by"]] == ["zones"], res
