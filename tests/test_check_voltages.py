@@ -193,7 +193,7 @@ def test_pins_and_parts_between_rails(work):
     for pin, net in (("3", "HIGH"), ("2", "LOW"), ("8", "+3V3"), ("4", "GND")):
         _to(sch, f"U1.{pin}", net)
     SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 140, 130, ref="U2")
-    for pin, net in (("1", "+3V3"), ("14", "VSUP"), ("7", "GND")):
+    for pin, net in (("1", "+3V3"), ("14", "VSUP"), ("7", "GND"), ("2", "GND")):
         _to(sch, f"U2.{pin}", net)
     out = M.check_voltages(sch)
     got = sorted((v["check"], v.get("pin") or v["part"]) for v in out["violations"])

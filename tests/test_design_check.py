@@ -179,6 +179,41 @@ def test_regulator_output_matches_the_feedback_formula(work):
     P.matches_reference(f, ref, gen, eq=close, seeds=range(5))
 
 
+def test_wants_and_tolerances_by_hand():
+    """Every finding's ok hangs on these. Catches: a bare number without its 1 %, a percentage taken as an
+    amount, a range upside down for a negative rail, 10kHz or 22pF read without its multiplier, 100 % let in."""
+    D = _D()
+    for spec, nominal, lo, hi in ((3.3, None, 3.267, 3.333), (-12, None, -12.12, -11.88), ([1, 1], None, 1, 1),
+                                  ("12±5%", None, 11.4, 12.6), ("-5V+-10%", None, -5.5, -4.5), ("5", None, 4.95, 5.05),
+                                  ("3.3+/-0.1", None, 3.2, 3.4), ("±15%", 20, 17, 23), ("±2", 20, 18, 22),
+                                  ("10kHz±10%", None, 9000, 11000), ("22pF", None, 21.78e-12, 22.22e-12),
+                                  (["1.6k", "2k"], None, 1600, 2000)):
+        got = D._want(spec, nominal, "x")
+        assert _rel(got[0], lo, 1e-9) and _rel(got[1], hi, 1e-9), (spec, got)
+    for v, want in (("1%", 0.01), (0.05, 0.05), (0, 0), ("0%", 0), ("99.9%", 0.999)):
+        assert _rel(D._tol(v, "x"), want, 1e-9) or D._tol(v, "x") == want == 0, (v, D._tol(v, "x"))
+    for f, bad in ((lambda v: D._tol(v, "x"), (1, 1.5, -0.01, "100%", "1")), (lambda v: D._want(v, None, "x"), ("±5%", [2, 1], "", "±"))):
+        for v in bad:
+            try:
+                got = f(v)
+            except ValueError:
+                continue
+            raise AssertionError(f"{v!r} accepted as {got}")
+
+
+def test_regulator_feedback_with_two_top_resistors_is_a_need(work):
+    """Catches: one of two resistors to the output picked and the other ignored, which gives a wrong voltage
+    with no warning."""
+    sch = _new(work)
+    _regulator(sch, "+12V", "240", "2k")
+    SC.add_symbol(sch, "Device:R", 160, 70, ref="R3", value="1k", footprint=_RFP)
+    SC.connect_power(sch, "R3.1", "+12V")
+    SC.label_pin(sch, "R3.2", "ADJ")
+    out = _D().check_design(sch, {})
+    assert [(n["check"], n["part"]) for n in out["needs"]] == [("regulator_output", "U1")], out["needs"]
+    assert not _find(out, "regulator_output"), out["findings"]
+
+
 def test_regulator_off_target_fails(work):
     """ok is True exactly when the worst-case output range lies inside the wanted range. Cases are
     built far from the edge: a right one (want = nominal +-10 %) and a wrong one (want 20-40 % above).
