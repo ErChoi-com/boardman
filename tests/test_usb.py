@@ -97,6 +97,14 @@ def test_a_repeated_usage_keeps_all_its_values():
     assert list(U.report_fields(fields, bytes([4, 5, 0])).values()) == [[4, 5, 0]]
 
 
+def test_a_limit_of_the_host_is_not_a_fault_of_the_device():
+    """Catches: right firmware given errors for what only the simulator lacks, or the lack not said at all."""
+    s = U.Summary()
+    assert s.add([{"t": 1, "event": "limit", "why": "x"}, {"t": 2, "event": "limit", "why": "x"},
+                  {"t": 3, "event": "control", "name": "set_line_coding", "error": "stall", "data": ""}]) == []
+    assert s.out["errors"] == [] and s.out["not_simulated"] == ["x"]
+
+
 def test_the_overlay_goes_only_where_the_chip_has_usb():
     """Catches: a USB peripheral given to a chip without one (STM32F030), which would hide a wrong part choice."""
     pins = {"PA11": {"function": "USB_DM"}, "PA12": {"function": "USB_DP"}}
@@ -528,9 +536,14 @@ BAD = {     # what is wrong: (the change to the gamepad's usb.c, the error the h
                                    "enumeration stopped at device_descriptor: 9 bytes"),
     "isochronous audio": ([(CFG_LEN, CFG_LEN[:-1] + " + 9 + 9 + 7)"), (ONE, ONE.replace("0, 1, 1", "0, 2, 1")), (
         OUT_EP, OUT_EP.replace("0, 8 ", "0, 8,") + "9,4,1,0,0,1,2,0,0, 9,4,1,1,1,1,2,0,0, 7,5,0x83,1,32,0,1\n")],
-        "endpoint 3 is isochronous"),
+        "not simulated: endpoint 3 is isochronous"),
     "mass storage": ([(INTERFACE, "9, 4, 0, 0, 2, 8, 6, 0x50, 0,"), (IN_EP, "7, 5, 0x81, 2, 64, 0, 1,"),
-                      (OUT_EP, OUT_EP.replace("0x01, 3", "0x01, 2"))], "class 8, subclass 6"),
+                      (OUT_EP, OUT_EP.replace("0x01, 3", "0x01, 2"))], "not simulated: interface 0 (class 8, subclass 6)"),
+    "a network function's data interface": ([(CFG_LEN, CFG_LEN[:-1] + " + 9 + 9)"), (ONE, ONE.replace("0, 1, 1", "0, 3, 1")), (
+        OUT_EP, OUT_EP.replace("0, 8 ", "0, 8,") + "9,4,1,0,0,2,6,0,0, 9,4,2,0,0,10,0,0,0\n")],
+        "not simulated: interface 2 (class 10, subclass 0) is enumerated and left alone: the simulated host has no driver"),
+    "a total length one short": ([(CFG_LEN, CFG_LEN.replace("7)", "7 - 1)")), ("static const uint8_t cfg_desc[CFG_LEN]", "static const uint8_t cfg_desc[]")],
+                                 "enumeration stopped at configuration_descriptor: the descriptor at byte 34"),
     "a report longer than its endpoint": ([(IN_EP, IN_EP.replace("64", "4"))], "endpoint 1 IN sent 7 bytes"),
     "a status stage with data": ([("    BT_COUNT_TX(BT_EP0) = 0;\n    tx_left = 0;", "    BT_COUNT_TX(BT_EP0) = 1;\n    tx_left = 0;")],
                                  "status stage was not an empty DATA1"),
@@ -544,7 +557,8 @@ def test_the_host_says_why_a_device_fails():
     def errors(what):
         m = _device(*BAD[what][0])
         try:
-            return [e["why"] for e in U.summary(m.events)["errors"]]
+            s = U.summary(m.events)
+            return [e["why"] for e in s["errors"]] + [f"not simulated: {w}" for w in s["not_simulated"]]
         finally:
             m.r.close()
     with ThreadPoolExecutor(min(3, os.cpu_count() or 1)) as pool:

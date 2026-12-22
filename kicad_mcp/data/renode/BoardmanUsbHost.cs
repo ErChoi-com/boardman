@@ -548,6 +548,16 @@ namespace Antmicro.Renode.Peripherals.USB
                 Failed(t);
                 return;
             }
+            for(var i = 0; i < config.Length; i += config[i])
+            {
+                if(config[i] < 2 || i + config[i] > config.Length)
+                {
+                    t.Error = "the descriptor at byte " + i + " says it is " + config[i] + " bytes long, and " + (config.Length - i)
+                              + " are left of wTotalLength";
+                    Failed(t);
+                    return;
+                }
+            }
             // strings with the 255 a PC asks for: the device ends the data early
             Control(0x80, 6, 0x0300, 0, new byte[255], "string_languages", null);
             foreach(var s in strings.Where(x => x != 0))
@@ -568,8 +578,8 @@ namespace Antmicro.Renode.Peripherals.USB
         private void Interfaces(byte[] config)
         {
             int cls = 0, number = 0, alternate = 0, serial = -1;
-            var driven = false;
-            for(var i = 0; i + 1 < config.Length && config[i] >= 2; i += config[i])
+            bool driven = false, afterModem = false;
+            for(var i = 0; i < config.Length; i += config[i])       // Configure has checked the lengths
             {
                 var type = config[i + 1];
                 if(type == 4 && config[i] >= 9)
@@ -577,17 +587,19 @@ namespace Antmicro.Renode.Peripherals.USB
                     number = config[i + 2];
                     alternate = config[i + 3];
                     cls = config[i + 5];
-                    var modem = cls == ClassCdc && config[i + 6] == 2;          // the abstract control model
-                    serial = cls == ClassCdcData && serial < 0 ? number : serial;
+                    // the first serial port: a control interface of the abstract control model, then its data
+                    var modem = cls == ClassCdc && config[i + 6] == 2 && serial < 0;
+                    serial = cls == ClassCdcData && serial < 0 && afterModem ? number : serial;
+                    afterModem = cls == ClassCdc ? modem : afterModem;
                     driven = alternate == 0 && (cls == ClassHid || modem || (cls == ClassCdcData && serial == number));
                     if(alternate != 0)
                     {
-                        Error("interface " + number + "'s alternate setting " + alternate + " is never selected: not simulated");
+                        Limit("interface " + number + "'s alternate setting " + alternate + " is never selected: not simulated");
                     }
                     else if(!driven)
                     {
-                        Error("interface " + number + " (class " + cls + ", subclass " + config[i + 6] + ") is enumerated and left alone: "
-                              + (cls == ClassCdcData ? "one serial port is simulated" : "the simulated host has no driver for it"));
+                        Limit("interface " + number + " (class " + cls + ", subclass " + config[i + 6] + ") is enumerated and left alone: "
+                              + (serial >= 0 && (cls == ClassCdcData || cls == ClassCdc) ? "one serial port is simulated" : "the simulated host has no driver for it"));
                     }
                     if(driven && modem)         // CDC control: 115200 8N1, then DTR and RTS on, as opening the port does
                     {
@@ -613,7 +625,7 @@ namespace Antmicro.Renode.Peripherals.USB
                     };
                     if(p.Type != Interrupt && p.Type != Bulk)
                     {
-                        Error("endpoint " + p.Number + " is " + (p.Type == 1 ? "isochronous" : "a second control endpoint")
+                        Limit("endpoint " + p.Number + " is " + (p.Type == 1 ? "isochronous" : "a second control endpoint")
                               + ": not simulated");
                     }
                     else if(driven && p.Size == 0)
@@ -660,6 +672,9 @@ namespace Antmicro.Renode.Peripherals.USB
                            + "," + Field("event", kind) + (fields == "" ? "" : "," + fields) + "}");
             }
         }
+
+        // the device is right, this host can't do it
+        private void Limit(string why) => Log("limit", Field("why", why));
 
         private void Error(string why) => Log("error", Field("why", why));
 

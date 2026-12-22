@@ -67,12 +67,12 @@ def output_report(data) -> str:
 class Summary:
     """What the host saw, from its events (Drain), as they come: `out` is {configured, device, interfaces,
     strings, reports: [{t, ep, data, fields}], reports_total, out: [{t, ep, data}], notifications: the same,
-    errors: [{t, why}]}. A report is listed when it differs from the one before; fields are its values by the
+    errors: [{t, why}], not_simulated: [what the device has that this host can't do]}. A report is listed when it differs from the one before; fields are its values by the
     names in its interface's report descriptor. The lists keep their last KEEP entries."""
 
     def __init__(self):
         self.out = {"configured": False, "device": None, "interfaces": [], "strings": {}, "reports": [],
-                    "reports_total": 0, "out": [], "notifications": [], "errors": []}
+                    "reports_total": 0, "out": [], "notifications": [], "errors": [], "not_simulated": []}
         self._new: list = []
         self._fields: dict = {}         # interface number -> its input report's fields
 
@@ -95,6 +95,9 @@ class Summary:
                 out["configured"] = True
             elif kind == "error":
                 self._error(e["t"], e["why"])
+            elif kind == "limit":
+                if e["why"] not in out["not_simulated"]:
+                    out["not_simulated"].append(e["why"])
             elif kind in ("out", "notification"):
                 self._keep("out" if kind == "out" else "notifications", {"t": e["t"], "ep": e["ep"], "data": e["data"]})
             elif kind == "report":
@@ -111,8 +114,9 @@ class Summary:
     def _control(self, e: dict):
         name, out = e["name"], self.out
         if e["error"]:
-            # a device may stall SET_IDLE and a string it lacks (HID 1.11 7.2.4, USB 2.0 9.4.3)
-            if not (e["error"] == "stall" and (name == "set_idle" or name.startswith("string_"))):
+            # a device may stall SET_IDLE, a string it lacks and the line requests it doesn't announce
+            # (HID 1.11 7.2.4, USB 2.0 9.4.3, PSTN 1.2 5.3.2)
+            if not (e["error"] == "stall" and name.startswith(("set_idle", "string_", "set_line_coding", "set_control_line"))):
                 self._error(e["t"], f"{name}: {e['error']}")
             return
         d = bytes.fromhex(e["data"])

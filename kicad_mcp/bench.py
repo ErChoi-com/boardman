@@ -770,6 +770,8 @@ class Bench:
         del self.usb_events[:-USB_EVENTS_KEEP]
         for e in self.usb.add(s["usb"]):
             self._error(f"USB: {e['why']}")
+        notes = self.plan["not_simulated"]
+        notes += [n for n in (f"USB: {w}" for w in self.usb.out["not_simulated"]) if n not in notes]
         self.regs = regs                # the raw registers read this step (timers, ports), for co-simulation
         self.last = self._decode(regs, s["leds"])
 
@@ -954,7 +956,8 @@ class Bench:
                 self._renode.cmd(f"sysbus WriteByte {int(address) + i:#x} {b}")
 
     def usb_report(self, data):
-        """A HID output report from the simulated USB host: bytes, byte values or a hex string."""
+        """A HID output report from the simulated USB host: bytes, byte values or a hex string, with the
+        report ID first if the device uses IDs."""
         if not self.plan["usb"]:
             raise KeyError("this board's machine has no simulated USB host")
         report = output_report(data)
