@@ -34,6 +34,7 @@ from . import bench as B
 from . import design_check as DC
 from .check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
+from . import simulate as SIM
 
 # ----------------------------------------------------------------------------- stand-in figures
 STANDINS = {
@@ -64,8 +65,13 @@ TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part
 LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
 SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0.398 V (worst-case thresholds)
 IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "pull_up_ohms", "pin_farad": "pin_farad"}
-VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD")
-VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD")
+VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD", "3V3")
+VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD", "ADC_VREF")
+MODULE_USB = (5.0, 200.0)       # a Pico's USB socket: volts on VBUS; ohms from 3V3 to ADC_VREF on the module
+RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
+RIPPLE_MOVES = 15               # slices of them it has to move in: a level that steps now and then is no ripple
+RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
+RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
@@ -78,7 +84,7 @@ NOT_MODELLED = [
     "VDDA before it is handed over, which is what a ratiometric ADC sees.",
     "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
     "An analog input holds its voltage for a slice: ripple with a period of only a few slices is read as noise "
-    "(give slice_s a tenth of the ripple's period to see it as it is).",
+    "(give slice_s a tenth of the ripple's period to see it as it is); a run where that happens says so in `noticed`.",
     "A single pulse from a pin that starts and ends inside one slice never reaches the circuit (a repeating one "
     "does, by its measured frequency and duty).",
     "A switching regulator has no model: with no USB connector and no linear regulator on the board the MCU's rail "
@@ -103,18 +109,10 @@ def _node(net: str) -> str:
     return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower()
 
 
-def _value(text: str) -> float | None:
-    """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg."""
-    m = re.match(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(meg|[fpnuµmMkKgGtT])?(\d*)", str(text))
-    if not m:
-        return None
-    s = m.group(2) or ""
-    mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6,
-            "meg": 1e6, "g": 1e9, "G": 1e9, "t": 1e12, "T": 1e12}.get(s, 1.0)
-    v = float(m.group(1)) * mult
-    if s and m.group(3):            # 4k7, 2u2
-        v += float("0." + m.group(3)) * mult
-    return v
+def _value(text: str, kind: str = "") -> float | None:
+    """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg, 0R47.
+    One reader for every check (simulate.kicad_value)."""
+    return SIM.kicad_value(text, kind)
 
 
 def elf_symbols(path: str) -> dict:
@@ -175,6 +173,9 @@ class Board:
         self.vdd = self.vdd_net = None  # the MCU's supply node and its net
         self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts, its own)
         self.vdda = None
+        self.fed: set = set()           # the nodes with a source
+        self.usb_out = None             # the net a module's own USB socket puts 5 V on
+        self.module = False             # the MCU part is a board of its own with a regulator (a Pico)
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
         self.rails = {}                 # net -> volts (from the intent)
         self.host = None                # source of the USB host's voltage
@@ -189,6 +190,10 @@ class Board:
         if self.host is None:           # no USB connector: a bench supply where the board's power comes in
             for net, volts in self._feeds(plan.get("vcc")).items():
                 self._supply(net, volts)
+        elif self.module:               # a Pico makes its 3V3 itself, whatever else is plugged in
+            self._supply(self.vdd_net, self.nominal(plan.get("vcc")))
+        if self.usb_out and _node(self.usb_out) not in self.fed | {"0"}:
+            self._supply(self.usb_out, MODULE_USB[0])
         for net in self.rails:
             if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
                 self.save.add(f"v({_node(net)})")
@@ -219,6 +224,7 @@ class Board:
         """A source of `volts` behind 50 mOhm on a net; the first is the one Cosim.supply() moves."""
         name = "supply" if self.host is None else f"supply_{_node(net)}"
         src, n = self._src(f"v{name}", volts), _node(net)
+        self.fed.add(n)
         self.host = self.host or src
         self.lines += [f"B{name} {n}_s 0 V=v({src[1:]})", f"R{name} {n}_s {n} 0.05"]
         self.values[name] = volts
@@ -263,21 +269,21 @@ class Board:
         if kind.startswith("led"):
             return self._led(ref, p, value)
         if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "R")
             if not v:
                 return self.skipped.append((ref, f"resistor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["R"])
             self.values[ref] = v
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "C")
             if not v:
                 return self.skipped.append((ref, f"capacitor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["C"])
             self.values[ref] = v
             return self.lines.append(f"C{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"l(_.*)?", kind) and len(pins) == 2:
-            v = _value(value)
+            v = _value(value, "L")
             if not v:
                 return self.skipped.append((ref, f"inductor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["L"])
@@ -308,9 +314,12 @@ class Board:
             self.currents[ref] = f"vi_{m}"
             self.save.add(f"i(vi_{m})")
             self.values[ref] = r
+            # The ammeter stays off the supply's node. There ngspice can solve its current as what is left of the current in
+            # the rail's capacitors, C/step * V: with 5 uF and a picosecond's step that is rounded to 1 nA, more than the
+            # 1 pA it must settle to, and each smaller step it then tries makes it worse, until it gives up or crawls.
             self.lines += [
-                f"Vi_{m} {_node(a)} {m}_1 0",
-                f"R{ref} {m}_1 {m}_2 {r:.6g}",
+                f"R{ref} {_node(a)} {m}_1 {r:.6g}",
+                f"Vi_{m} {m}_1 {m}_2 0",
                 f"L{ref} {m}_2 {m}_3 {ell:.6g}",
                 f"B{ref}emf {m}_3 {_node(b)} V={ke:.6g}*v({m}_w)",
                 f"B{ref}t 0 {m}_w I={ke:.6g}*i(vi_{m})",
@@ -369,7 +378,7 @@ class Board:
         self.lines.append(f"S{ref} {_node(a)} {_node(b)} {src[1:]} 0 SWPB")
 
     def _stick(self, ref: str, p: dict, value: str, by: dict):
-        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value)) or 10e3
+        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value), "R") or 10e3
         end = self.standins["pot_end_ohms"]
         for axis, (a, w, b) in {"x": ("X_A", "X_W", "X_B"), "y": ("Y_A", "Y_W", "Y_B"), "": ("A", "W", "B")}.items():
             if not {a, w, b} <= set(by):
@@ -393,6 +402,7 @@ class Board:
         self.currents["usb"] = "vi_usb"
         self.save.add("i(vi_usb)")
         vbus = _node(by["VBUS"])
+        self.fed.add(vbus)
         self.lines += ["Vi_usb host usb_1 0",
                        f"R{ref}cable usb_1 usb_2 {S['usb_cable_ohms']:.6g}",
                        f"L{ref}cable usb_2 {vbus} {S['usb_cable_henry']:.6g}"]
@@ -431,8 +441,8 @@ class Board:
         smin = f"(({reg}+{drop}-sqrt(({reg}-{drop})*({reg}-{drop})+1e-4))/2)"
         self.lines += [
             f"B{ref} {m}_o 0 V=({smin}+sqrt({smin}*{smin}+1e-4))/2",
-            f"R{ref}o {m}_o {m}_r {S['ldo_rout']:.6g}",
-            f"Vi_{m} {m}_r {nvo} 0",
+            f"Vi_{m} {m}_o {m}_r 0",                # off the rail's node, as the motor's
+            f"R{ref}o {m}_r {nvo} {S['ldo_rout']:.6g}",
             f"F{ref} {nvi} 0 Vi_{m} 1",
             f"I{ref}q {nvi} 0 {S['ldo_iq']:.6g}",
         ]
@@ -446,6 +456,16 @@ class Board:
         self.vdd, self.vdd_net = _node(vdd), vdd.lstrip("/")
         self.vdda = _node(next((by[n] for n in VDDA_PINS if n in by), vdd))
         S = self.standins
+        self.module = "VSYS" in by and "3V3" in by
+        if self.module:                 # its USB plugged in: 5 V on VBUS, through its Schottky to VSYS
+            self.models["DSCH"] = ".model DSCH D(IS=1e-5 N=1.1 RS=0.05 CJO=50p)"
+            self.skipped.append((ref, "its regulator's input current: 3V3 is a steady source, VSYS and VBUS carry only the board's loads"))
+            if "VBUS" in by:
+                self.usb_out = by["VBUS"].lstrip("/")
+                self.save |= {f"v({_node(by[n])})" for n in ("VBUS", "VSYS") if _node(by[n]) != "0"}
+                self.lines.append(f"D{ref}s {_node(by['VBUS'])} {_node(by['VSYS'])} DSCH")
+            if self.vdda != self.vdd:
+                self.lines.append(f"R{ref}ref {self.vdd} {self.vdda} {MODULE_USB[1]:g}")
         self.save.update({f"v({self.vdd})", f"v({self.vdda})"})
         self.lines.append(f"I{ref}dd {self.vdd} 0 {S['mcu_idd']:.6g}")
         for pin, q in self.plan["pins"].items():
@@ -470,7 +490,7 @@ class Board:
             ]
 
     def netlist(self) -> list:
-        return [f"* boardman co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
+        return [f"* tracewright co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
 
     def summary(self) -> dict:
         return {"seed": self.seed, "values": self.values, "skipped": self.skipped, "standins": self.standins,
@@ -566,6 +586,9 @@ class Cosim:
             self.spice.close()
             self.spice = None
         self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins)
+        if self.board.vdd is None:
+            self.bench.add_error("Co-simulation: the MCU isn't in the circuit (no supply pin found on it), so the firmware sees "
+                                 "none of the circuit's voltages and drives nothing. Don't trust this run's readings.")
         self.t = 0.0                    # circuit time; Renode's own time is bench.t
         self.t_renode0 = self.bench.t
         self.trace: list = []
@@ -584,6 +607,7 @@ class Cosim:
         self._want.update({k: [(0.0, v)] for k, v in self.board.sources.items() if k in self.board.pwl})
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
+        self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
 
     @staticmethod
     def _level_shape(v: float) -> tuple:
@@ -599,7 +623,8 @@ class Cosim:
     def _start_spice(self):
         tmax = self.slice / 10
         lines = self.board.netlist()
-        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
+        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice,
+                             waves={b["drv"] for b in self.board.pins.values()})
 
     # -- inputs
     def stick(self, net: str, fraction: float):
@@ -724,7 +749,8 @@ class Cosim:
 
     def run(self, seconds: float):
         """Advance both sides by `seconds`, rounded to whole slices (at least one): slices stay on one grid,
-        so every change starts on a breakpoint ngspice already has."""
+        so every change starts on a breakpoint ngspice already has. A co-simulation can go on for 100000 slices
+        (50 s at 0.5 ms each), or until ngspice's memory runs out, which it says."""
         for _ in range(max(1, round(float(seconds) / self.slice))):
             until = (round(self.t / self.slice) + 1) * self.slice
             dt = until - self.t
@@ -743,6 +769,7 @@ class Cosim:
             self.t = self.spice.t
             if not self.trace:
                 self._check_supply(vec)
+            self._watch_ripple(vec)
             self._inputs_to_renode(vec)
             self.bench.run(dt)
             self.trace.append({"t": self.t, "v": vec})
@@ -750,13 +777,43 @@ class Cosim:
             self._read_usb()
         return self
 
+    def _watch_ripple(self, vec: dict):
+        """Says so when an analog input goes up and down faster than the slices can carry to the firmware."""
+        for an in self.plan["analog"]:
+            b = self.board.pins.get(an["pin"])
+            v = vec.get(f"v({b['node']})") if b else None
+            if not v:
+                continue
+            was = self._ripple.setdefault(an["pin"], [v["last"], 0, []])
+            step, (last, way, turns) = RIPPLE_STEP * self.plan["vref"], was
+            moves = max(last, v["max"]) - min(last, v["min"]) > step
+            over, under = v["max"] - max(last, v["last"]), min(last, v["last"]) - v["min"]
+            path = [last, v["last"]]
+            if max(over, under) > step:                         # there and back inside the slice
+                path.insert(1, v["max"] if over >= under else v["min"])
+            n = 0
+            for a, z in zip(path, path[1:]):
+                if abs(z - a) > step:
+                    n += bool(way) and (z > a) != (way > 0)
+                    way = z - a
+            was[:] = [v["last"], way, [*turns, (n, moves)][-RIPPLE_SPAN:]]
+            turned = sum(n for n, _ in was[2])
+            if len(was[2]) < RIPPLE_SPAN or turned < RIPPLE_TURNS or sum(m for _, m in was[2]) < RIPPLE_MOVES:
+                continue
+            # which PWM it comes from isn't known: of those fast enough to look like this, slices for the fastest show them all
+            pwms = [w[1] for w in self._want.values() if w[0] == "pwm" and w[1] * self.slice > 1 / 10]
+            period = 1 / max(pwms) if pwms else 2 * RIPPLE_SPAN * self.slice / turned
+            period = min(period, 5 * self.slice)
+            self.bench.add_note(f"Co-simulation: {an['net']} ripples faster than the {self.slice * 1e3:g} ms slices show the "
+                                f"firmware, so an ADC reading is any point of the ripple: give slice_s about {period / 10:.1g}.")
+
     def _check_supply(self, vec: dict):
         """After the first slice: a rail with no source in the circuit would run the firmware on made-up voltages."""
         bd = self.board
         v = (vec.get(f"v({bd.vdd})") or {}).get("last") if bd.vdd else None
         want = bd.nominal(self.plan.get("vcc"))
         if v is not None and not 0.5 * want <= v <= 1.5 * want:
-            self.bench._error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
+            self.bench.add_error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
                               f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
 
     def _read_usb(self):

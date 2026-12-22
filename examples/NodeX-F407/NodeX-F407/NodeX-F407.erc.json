@@ -1,7 +1,7 @@
 {
     "$schema": "https://schemas.kicad.org/erc.v1.json",
     "coordinate_units": "mm",
-    "date": "2026-12-10T16:41:40",
+    "date": "2026-12-22T06:47:03",
     "ignored_checks": [
         {
             "description": "Global label only appears once in the schematic",
@@ -25,7 +25,7 @@
         "warning",
         "exclusion"
     ],
-    "kicad_version": "10.0.8",
+    "kicad_version": "10.0.9",
     "sheets": [
         {
             "path": "/",
@@ -126,83 +126,7 @@
         {
             "path": "/power/",
             "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff",
-            "violations": [
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR01 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 30.48,
-                                "y": 102.87
-                            },
-                            "uuid": "e29ce53a-6fd9-4774-97a7-831942211ecd"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                },
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR015 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 30.48,
-                                "y": 115.57
-                            },
-                            "uuid": "87779815-40ab-4e86-bb87-c8ff4c83237f"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                },
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR09 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 176.53,
-                                "y": 107.95
-                            },
-                            "uuid": "4ff45351-3eda-4560-a496-59bf22cced11"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                },
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR012 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 204.47,
-                                "y": 41.91
-                            },
-                            "uuid": "678d43d3-42c2-4fc0-a33b-b63e9e7fa944"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                },
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR04 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 219.71,
-                                "y": 99.06
-                            },
-                            "uuid": "4088abe6-cde7-424d-93e9-7f1dffc5fa96"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                }
-            ]
+            "violations": []
         },
         {
             "path": "/mcu/",
@@ -374,23 +298,7 @@
         {
             "path": "/usb_can/",
             "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/d5068661-3044-4004-a02b-326c0261b352",
-            "violations": [
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol #PWR082 Pin 1 [Power input, Line]",
-                            "pos": {
-                                "x": 63.5,
-                                "y": 26.67
-                            },
-                            "uuid": "303d2e49-4f8a-4198-8776-731b213e3c24"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                }
-            ]
+            "violations": []
         },
         {
             "path": "/analog/",
@@ -401,21 +309,6 @@
             "path": "/motor/",
             "uuid_path": "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/fbbfe532-82d8-4fb0-86d6-781fba782e43",
             "violations": [
-                {
-                    "description": "Input Power pin not driven by any Output Power pins",
-                    "items": [
-                        {
-                            "description": "Symbol U11 Pin 14 [VINT, Power input, Line]",
-                            "pos": {
-                                "x": 105.41,
-                                "y": 46.99
-                            },
-                            "uuid": "6d2e72d6-7c3e-4a40-b875-0299e396759e"
-                        }
-                    ],
-                    "severity": "error",
-                    "type": "power_pin_not_driven"
-                },
                 {
                     "description": "Both DRV_BIN1 and DRV_BIN2 are attached to the same items; DRV_BIN1 will be used in the netlist",
                     "items": [
@@ -438,6 +331,52 @@
                     ],
                     "severity": "warning",
                     "type": "multiple_net_names"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U11 Pin 3 [AISEN, Bidirectional, Line]",
+                            "pos": {
+                                "x": 87.63,
+                                "y": 57.15
+                            },
+                            "uuid": "500e36d9-ad25-42fc-8c0c-bfbdc6b40d1f"
+                        },
+                        {
+                            "description": "Symbol #PWR0125 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 77.47,
+                                "y": 49.53
+                            },
+                            "uuid": "0731fe3e-e798-4053-87e0-3f3440801525"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                },
+                {
+                    "description": "Pins of type Bidirectional and Power output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U11 Pin 6 [BISEN, Bidirectional, Line]",
+                            "pos": {
+                                "x": 87.63,
+                                "y": 59.69
+                            },
+                            "uuid": "18af66cc-97c4-4218-b3cf-66bc619bdd42"
+                        },
+                        {
+                            "description": "Symbol #PWR0125 Pin 1 [Power output, Line]",
+                            "pos": {
+                                "x": 77.47,
+                                "y": 49.53
+                            },
+                            "uuid": "0731fe3e-e798-4053-87e0-3f3440801525"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
                 }
             ]
         },

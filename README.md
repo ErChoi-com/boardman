@@ -1,4 +1,4 @@
-# Boardman
+# Tracewright
 
 A KiCad 10 MCP server.
 
@@ -31,17 +31,19 @@ kicad_mcp/
                        groups are routed by route_board's plan (diff_pairs, groups)
   pcb_models_stackup.py  footprint 3D models (list / set / remove), physical stackup read / write
   panelize.py          panelize (mouse bites or V-score, rails, fiducials, tooling holes), add_copper_thieving
-  simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc) in a child
+  simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc / noise) in a child
                        process, optional PNG plot
   check_voltages.py    check_voltages: every net's DC voltage from ngspice (rails from power-net names), flags pins
-                       past their chip's supply, caps past their rating, resistors past their package's power
+                       past their chip's supply, caps past their rating, resistors past their package's power;
+                       a net a part with no model could set is unknown, and a check on it is not passed
   design_check.py      the board's own rules, from <project>/intent.json: check_design (regulator feedback, LED
                        current, crystal load caps and start-up margin, RC corners, each over its parts' tolerance
                        corners), worst_case
                        (ngspice with every resistor and rail at its worst edge), check_board (ERC + voltages +
                        design + worst case + stress + signals + analog + drawing + DRC + copper in one pass/fail list)
   bus_checks.py        check_design's bus maths: I2C rise time, sink current and bus capacitance per mode (NXP
-                       UM10204), the USB-C sink Rd and the USB full-speed pull-up and its rail
+                       UM10204), the resistor on each USB-C CC pin, D+ / D- followed to the chip, and the USB
+                       full-speed pull-up and its rail
   analog_check.py      check_analog: ngspice beyond DC, against the intent's "analog" section: a filter's
                        gain, -3 dB corner, attenuation, peaking and phase over tolerance and temperature,
                        channel matching, noise at a converter's input over a band, what the input
@@ -64,8 +66,10 @@ kicad_mcp/
                        flow direction, caps away from their chip's pins, labels and wire length; a candidate that
                        changes the netlist is never kept, nor one with more unwired parts or decaps joined only by
                        name than the sheet has now
-  layout_checks.py     check_impedance (routed tracks against impedance targets), check_part_heat (each part's
-                       dissipation and junction temperature, hot parts passed to the search)
+  line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
+  layout_checks.py     check_impedance (routed tracks and the planes along them against impedance targets),
+                       check_part_heat (each part's dissipation and junction temperature, hot parts passed to the
+                       search)
   signals.py           check_signals: from pin types and each chip's supply: two different inputs of one chip
                        tied together (fails), a driver above what a receiver takes (parts.vin_max, else its
                        supply + 0.3 V: fails), a high level under the receiver's threshold (warns), an open-drain
@@ -88,11 +92,14 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
-  usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
-                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors
+  usb_overlay.py       USB on the STM32F042 / F072 in Renode: tracewright's own model of the peripheral and of a host
+                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
+                       On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
+                       `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
+                       (docs/usb-real-drivers.md: which systems' own drivers have taken it)
   fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
-                       (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, which
-                       `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
+                       (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
+                       rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
                        run_firmware, the bench and the co-simulation
   bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
                        Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
@@ -120,7 +127,8 @@ kicad_mcp/
                        by the generated property layers
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
-                       junctions; short nets first; other nets crossed only at right angles; label fallback when
+                       junctions; short nets first, failed nets first in a new round (rip-up); other nets
+                       crossed only at right angles, or not at all for auto-layout; label fallback when
                        boxed in. connect_pins uses it.
   calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                        impedance and width for a target impedance (can read the board's stackup)
@@ -131,6 +139,7 @@ kicad_mcp/
                        rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
+  verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
   gerber_view.py       Gerber viewer: gerber_info, render_gerbers, compare_gerbers_to_board (own RS-274X / Excellon parser)
@@ -248,8 +257,13 @@ tests/
                        hello_world still runs with an LM75B modelled from its register table on the bus
   test_usb.py          two unmodified USB drivers enumerated by the simulated host (the gamepad's HID, libopencm3's
                        CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
+  test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
+                       input and cdc-acm drivers take them (with TRACEWRIGHT_LINUX, an unpacked Ubuntu kernel);
+                       TinyUSB's serial port, disk and composite HID on an RP2040, the same way
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
+  test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
+                       flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
@@ -288,7 +302,9 @@ missing fails and names it.
 | `run_firmware`, the end-to-end test | Renode | 1.17.1 |
 | the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
+| RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
 | the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
+| the RP2040 tests (skipped without) | ARM GCC, CMake, Ninja, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both; for its USB `TINYUSB_PATH`, a TinyUSB checkout | 2.1.1, 7b6a802 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
@@ -303,7 +319,7 @@ sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demo
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
-git clone https://github.com/ErChoi-com/boardman && cd boardman
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
 python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
 .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
@@ -315,8 +331,8 @@ On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-t
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/ErChoi-com/boardman
-cd boardman
+git clone https://github.com/ErChoi-com/tracewright
+cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
@@ -362,7 +378,7 @@ Renode run, one stage per test (about 15 minutes).
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
    Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
    constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
-   `boardman_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
    `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 
@@ -388,14 +404,15 @@ Renode run, one stage per test (about 15 minutes).
 - Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
 - `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
-- The schematic router routes nets one at a time (no rip-up and reroute): a net boxed in by earlier ones gets net labels instead of wires (reported as `labelled`). Wires keep off symbol bodies but may run over field text.
-- No automatic schematic re-layout (copper-kicad-mcp's `sch_tidy` is a large engine on its own schematic model and was not ported).
+- The schematic router routes nets one at a time, short nets first; when some can't be wired it routes the whole job again with those first (up to four rounds, the best kept), and a net still boxed in gets net labels instead of wires (reported as `labelled`, with the reason in `why_labelled`). Wires keep off symbol bodies, Reference / Value text and labels.
+- `auto_layout_schematic` draws no wire across another net's wire, except a short hop (the whole wire at most 12.7 mm over a power rail, 10.16 mm over a signal) and the wire a capacitor to ground needs to reach the pin it serves; a net that would cross anything else is a pair of labels. `route_schematic_nets` and `connect_pins` still cross at right angles when that is shorter.
+- Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
-- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
+- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.

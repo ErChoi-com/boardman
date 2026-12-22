@@ -6,7 +6,7 @@ Needs Renode, ngspice, kicad-cli and arm-none-eabi-gcc.
 from __future__ import annotations
 
 import json
-import re
+import struct
 import shutil
 import subprocess
 import tempfile
@@ -50,10 +50,12 @@ def _board(d: Path) -> str:
 def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
     """1 kHz, 35 %, 3.3 V into 10k / 100n: mean, lowest and highest voltage, and the ADC's mean of them. The ripple
     depends on the period against RC, so it shows time running faster on one side; the mean shows the duty.
+    A circuit without a solution is an error in ngspice's words, and leaves no data.
+    With slices too long for the ripple the result says so, and with short ones it doesn't.
     Catches: a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
-    d = Path(tempfile.mkdtemp(prefix="boardman-rc-"))
+    d = Path(tempfile.mkdtemp(prefix="tracewright-rc-"))
     try:
         elf = d / "rc.elf"
         subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-nostdlib", "-nostartfiles",
@@ -64,8 +66,7 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
             "PA6": {"function": "TIM3_CH1", "label": "PWM"}, "PA0": {"function": "ADC_IN0", "label": "RC"}}}))
         with C.Cosim(_board(d), str(elf), str(d / "pins.json"), slice_s=1e-4, warm_up_s=0.01) as c:
             def adc():
-                return [int(re.findall(r"0x[0-9A-Fa-f]+", c.bench._renode.cmd(
-                    f"sysbus ReadDoubleWord {c.symbols['adc'][0] + n:#x}"))[-1], 16) for n in (0, 4)]
+                return list(struct.unpack("<II", c.bench.peek(c.symbols["adc"][0], 8)))
             c.run(0.012)                                    # 12 RC
             t0, was = c.t, adc()
             c.run(0.03)
@@ -74,6 +75,21 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
             assert abs(c.t - (c.bench.t - c.t_renode0)) < 1e-6, (c.t, c.bench.t - c.t_renode0)
             assert not c.bench.errors, c.bench.errors
             vdd = c.board.values.get("supply")
+            assert not [n for n in c.bench.state()["noticed"] if "ripples" in n], c.bench.state()["noticed"]
+            c.restart_circuit()
+            nets = c.board.netlist()
+            c.board.netlist = lambda: [nets[0], "Bnever never 0 V=v(never)>0.5?0:1", *nets[1:]]      # has no solution
+            try:
+                c.run(0.012)
+                raise AssertionError("a circuit without a solution ran")
+            except C.SpiceError as e:
+                assert "Timestep too small" in str(e) and "never" in str(e), e
+            assert c.trace == [] and c.t == 0, (c.trace, c.t)
+            c.slice = 5e-4                                  # two slices a period: too few, and the run has to say so
+            c.restart_circuit()
+            c.run(0.02)
+            said = [n for n in c.bench.state()["noticed"] if "ripples" in n]
+            assert len(said) == 1 and said[0].startswith("Co-simulation: RC ") and "slice_s about 0.0001." in said[0], said
     finally:
         shutil.rmtree(d, ignore_errors=True)
     assert vdd == 3.3

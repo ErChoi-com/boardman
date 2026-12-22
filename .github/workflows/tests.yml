@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A pull request's older run stops when a newer commit arrives. Runs on main each have their own group: none is cut short.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
   ARM_GCC_VERSION: "13.2.rel1"   # the version Ubuntu 24.04's gcc-arm-none-eabi is built from
@@ -136,7 +141,29 @@ jobs:
           "$PY" -m pip install --upgrade pip
           "$PY" -m pip install -r requirements-test.txt pytest-timeout
 
-      - name: Firmware simulator for AVR (avr8js; its hash is checked)
+      # the RP2040's own SDK and examples, and a stock Linux to be a simulated device's USB host. On Windows the tests
+      # that need them say they are skipped
+      - name: Pico SDK, TinyUSB and a Linux for the USB tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends libstdc++-arm-none-eabi-newlib cmake ninja-build \
+            qemu-system-x86 busybox-static zstd cpio
+          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          cd "$RUNNER_TEMP"
+          fetch pico-sdk raspberrypi/pico-sdk 2.1.1
+          fetch pico-examples raspberrypi/pico-examples sdk-2.1.1
+          fetch tinyusb hathach/tinyusb 7b6a8027232c8d606d21a8d839a563cd3f0a3a57
+          # the kernel's files are only read, nothing is installed
+          mkdir -p linux/deb && cd linux/deb
+          k=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}' | sed 's/^linux-image-//')
+          apt-get download "linux-image-$k" "linux-modules-$k" "linux-modules-extra-$k"
+          for d in *.deb; do dpkg -x "$d" ..; done
+          chmod -R a+rX ..
+          { echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk"; echo "PICO_EXAMPLES_PATH=$RUNNER_TEMP/pico-examples"
+            echo "TINYUSB_PATH=$RUNNER_TEMP/tinyusb"
+            echo "TRACEWRIGHT_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
+
+      - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
         run: '"$PY" -m kicad_mcp.fwsim'
 
       - name: Tests (tests/test_*.py)

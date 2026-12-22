@@ -69,6 +69,27 @@ def test_restore_undoes_edits_and_restore_is_undoable(board, project):
     P.for_all(_gen_edits, check, seeds=range(10))
 
 
+def test_last_is_the_one_taken_last_whatever_the_clock_does(board, project, monkeypatch):
+    """The clock stands still (Windows' moves in 16 ms steps), summer time ends, or it is set back.
+    Catches: 'last' taken from the sorted ids, so a checkpoint without a label sorted before the
+    'before-restore' one of the same tick, and an hour of new ones before the older ones."""
+    pd = Path(project["project"]).parent
+    monkeypatch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+    if hasattr(CK.time, "tzset"):
+        CK.time.tzset()
+    t = 1792888200.0          # 2026-10-25 02:30 CEST; 45 minutes later it is 02:15 CET
+    for now in (t, t, t + 2700, t + 2700, t + 7200, t - 86400, t - 86400):
+        monkeypatch.setattr(CK.time, "time", lambda now=now: now)
+        for label in ("before-restore", None, "a"):
+            cid = CK.checkpoint(str(pd), label=label)["id"]
+            assert CK.list_checkpoints(str(pd))[-1]["id"] == cid == CK._find(pd, "last").name, (now, label)
+    ids = [c["id"] for c in CK.list_checkpoints(str(pd))]
+    assert len(set(ids)) == len(ids) == 21
+    monkeypatch.undo()
+    if hasattr(CK.time, "tzset"):
+        CK.time.tzset()
+
+
 def test_checkpoint_with_no_edit_changes_nothing(board, project):
     """compare=True and restore on an unchanged project: nothing changed, nothing removed."""
     pd = Path(project["project"]).parent
