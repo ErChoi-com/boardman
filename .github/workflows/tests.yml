@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A pull request's older run stops when a newer commit arrives. Runs on main each have their own group: none is cut short.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
   ARM_GCC_VERSION: "13.2.rel1"   # the version Ubuntu 24.04's gcc-arm-none-eabi is built from
