@@ -33,7 +33,7 @@ import uuid as _uuidlib
 from pathlib import Path
 
 from . import hierarchy as H
-from .sch_labels import refuse_new_pairs
+from .sch_labels import labels_sharing_a_point, refuse_new_pairs
 from . import schematic as SC
 from . import sexpr as S
 from .app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
@@ -1565,6 +1565,11 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
         raise KeyError(f"Nothing on this sheet (or a global label / power symbol elsewhere) names {old!r}")
     for f, (s, text, _) in changed.items():
         check_not_open(f)
+        was = {pt for pt, _ in labels_sharing_a_point(s.text)}   # a rename moves nothing: only a point that
+        now = [c for c in labels_sharing_a_point(text) if c[0] not in was]   # had one name can gain a second
+        if now:
+            raise ValueError(f"renaming {old!r} to {new!r} would leave the labels {', '.join(map(repr, now[0][1]))} "
+                             f"on one point {now[0][0]} in {Path(f).name}; nothing was written")
     for f, (s, text, _) in changed.items():
         s.text = text
         s.save()

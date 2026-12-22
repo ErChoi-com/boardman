@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import hierarchy as H
@@ -106,3 +107,23 @@ def test_ports_of_two_sheets_wired_together_and_one_name_spelt_two_ways_are_no_p
     SC.label_pin(sch, "R2.2", "X", kind="global")
     assert names_of_one_kind(sch) == []
     assert _net_with(net_names(sch)["nets"], "R1.2")["pins"] == ["R1.2", "R2.2"]   # KiCad joins local X with global X
+
+
+def test_a_loose_local_label_does_not_take_the_net_of_its_namesake_on_another_sheet(work):
+    """Local labels of one text on two sheets are two nets. A label Q on a wire that reaches no pin
+    in a sub-sheet must not be filed on the root's Q (and bring a second name of its wire along)."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1")
+    SC.label_pin(sch, "R1.1", "Q")
+    child = H.add_sheet(sch, "sub", x_mm=150, y_mm=50)["file"]
+    SC.add_symbol(child, "Device:R", 50.8, 50.8, ref="R2")
+    SC.label_pin(child, "R2.1", "KEEP")
+    SC.add_wire(child, [[101.6, 101.6], [127.0, 101.6]])          # a loose wire with two names
+    SC.add_label(child, "Q", 104.14, 101.6)
+    SC.add_label(child, "OTHER", 116.84, 101.6)
+    out = net_names(sch)
+    root_q = _net_with(out["nets"], "R1.1")
+    assert [(e["kind"], e["name"], e["sheet"]) for e in root_q["names"]] == [("local", "Q", Path(sch).name)], root_q
+    assert sorted((u["name"], u["why"]) for u in out["unplaced"]) == [("OTHER", "it reaches no pin"),
+                                                                     ("Q", "it reaches no pin")], out["unplaced"]
+    assert names_of_one_kind(sch) == []

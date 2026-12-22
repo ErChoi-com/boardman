@@ -74,7 +74,10 @@ def nets_at(pcb: Path, pads: list[str]) -> list[str]:
                  for p in fp.Pads() if p.GetNumber() == num}
         if len(names) != 1 or not next(iter(names)):
             raise ValueError(f"{pad}: expected one net on this pad, found {sorted(names)}")
-        out += [n for n in names if n not in out]
+        net = next(iter(names))
+        if net in out:   # two of these pads on one net: the schematic joins what this script keeps apart
+            raise ValueError(f"{pad} is on {net!r}, the net of {pads[out.index(net)]}: expected a net of its own")
+        out.append(net)
     return out
 
 

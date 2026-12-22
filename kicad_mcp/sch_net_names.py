@@ -24,6 +24,19 @@ from . import sexpr as S
 _KIND = {"label": "local", "global_label": "global", "hierarchical_label": "hierarchical"}
 
 
+class _NoBusEntries:
+    """A sheet as _Conn reads it, without its bus entries: _Conn joins the two entries that end on
+    one point of a bus, and KiCad keeps their nets apart. A name that reaches its net only through
+    a bus is then on no pin here and is listed as unplaced."""
+
+    def __init__(self, sch):
+        self._sch = sch
+        self.tree = [t for t in sch.tree if not (isinstance(t, list) and t and t[0] == "bus_entry")]
+
+    def __getattr__(self, name):
+        return getattr(self._sch, name)
+
+
 def _instance_ref(sym, path: str) -> str:
     """The reference of this symbol in the sheet copy `path` (its stored one where none is given)."""
     for inst in S.find(S.first(sym, "instances") or [], "project"):
@@ -48,6 +61,7 @@ def net_names(schematic_path: str) -> dict:
 
     groups: dict = {}       # (path, wire group) -> {"pins": set of KiCad nets, "names": [entries]}
     by_name: dict = {}      # name key -> [group keys]
+    asking: dict = {}       # group key -> [name keys it may take its net from without lending its own]
     cache: dict = {}
 
     def walk(file: Path, path: str, seen: tuple):
@@ -55,22 +69,29 @@ def net_names(schematic_path: str) -> dict:
             return
         if file not in cache:
             sch = SC.Sch(str(file))
-            cache[file] = (sch, _Conn(sch, by_name=False), H.sheet_blocks(sch.text))
+            cache[file] = (sch, _Conn(_NoBusEntries(sch), by_name=False), H.sheet_blocks(sch.text))
         sch, c, blocks = cache[file]
 
         def grp(node):
             return groups.setdefault((path, c.find(node)), {"nets": set(), "names": []})
 
-        def name(node, kind, text, at, *keys):
+        def name(node, kind, text, at, *keys, asks=()):
             e = {"kind": kind, "name": text, "sheet": file.name, "path": path, "at": [at[0], at[1]]}
             grp(node)["names"].append(e)
             for k in keys:
                 by_name.setdefault(k, []).append((path, c.find(node)))
+            for k in asks:
+                asking.setdefault((path, c.find(node)), []).append(k)
 
         for head, text, key, node in c.labels:
             kind = _KIND[head]
-            # KiCad joins a local or hierarchical label with a global label or power symbol of its text
-            name(node, kind, text, key, ("global", text), *([] if kind == "global" else [("sheet", path, text)]))
+            # KiCad joins a local or hierarchical label with a global label or power symbol of its text;
+            # two local labels of one text on different sheets stay apart, so a local label only ASKS
+            # the global names and is not one of them
+            if kind == "global":
+                name(node, kind, text, key, ("global", text))
+            else:
+                name(node, kind, text, key, ("sheet", path, text), asks=[("global", text)])
         pins = iter(c.pins)
         for _, _, sym in sch.placed():
             try:
@@ -115,6 +136,9 @@ def net_names(schematic_path: str) -> dict:
     for keys in by_name.values():
         for k in keys:
             partner.setdefault(k, set()).update(keys)
+    for k, names in asking.items():
+        for nm in names:
+            partner.setdefault(k, set()).update(by_name.get(nm, ()))
     changed = True
     while changed:
         changed = False

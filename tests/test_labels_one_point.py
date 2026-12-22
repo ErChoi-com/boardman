@@ -263,3 +263,32 @@ def test_new_pairs_lets_a_pair_move_or_shrink_and_nothing_else():
     assert got == [((20.32, 10.16), ["B", "C"])], got
     one = sheet(("A", 10.16, 10.16), ("B", 10.16, 10.16))
     assert len(new_pairs(one, one + sheet(("A", 40.64, 10.16), ("B", 40.64, 10.16)))) == 1                # a second copy
+
+
+def test_two_sets_changing_places_are_not_new_and_a_rename_never_leaves_a_new_pair(work):
+    from kicad_mcp import sch_project_more as PM
+    from kicad_mcp.sch_labels import new_pairs
+
+    def sheet(*labels):
+        return "".join(SC._label_block("local", n, x, y, 0) for n, x, y in labels)
+
+    p, q = (10.16, 10.16), (20.32, 10.16)
+    before = sheet(*[(n, *p) for n in "ABC"], *[(n, *q) for n in "AB"])
+    after = sheet(*[(n, *q) for n in "ABC"], *[(n, *p) for n in "AB"])
+    assert new_pairs(before, after) == []
+
+    # a local and a global label of one text on one point are one name; renamed, either both follow
+    # or the rename is refused: it must not leave A2 and A on the point without a word
+    sch = _fresh(work)
+    s = SC.Sch(sch)
+    s.insert(SC._label_block("local", "A", 60.96, 50.8, 0))
+    s.insert(SC._label_block("global", "A", 60.96, 50.8, 0))
+    s.save()
+    assert _pairs(sch) == []
+    before = Path(sch).read_text(encoding="utf-8")
+    try:
+        PM.rename_net(sch, "A", "A2")
+    except ValueError as e:
+        assert "'A'" in str(e) and "'A2'" in str(e) and Path(sch).read_text(encoding="utf-8") == before, e
+    else:
+        assert _pairs(sch) == [], _pairs(sch)

@@ -49,13 +49,15 @@ def new_pairs(before: str, after: str) -> list:
     `before`: [((x, y), [names])]. A pair the sheet came with may move, and may lose a name."""
     had = [set(names) for _, names in labels_sharing_a_point(before)]
     out = []
-    for pt, names in labels_sharing_a_point(after):
-        old = next((h for h in had if set(names) <= h), None)
+    # the largest sets first, each taking the smallest old set that holds it, so that {A,B,C} and {A,B}
+    # changing places are both found again
+    for pt, names in sorted(labels_sharing_a_point(after), key=lambda c: -len(c[1])):
+        old = min((h for h in had if set(names) <= h), key=len, default=None)
         if old is None:
             out.append((pt, names))
         else:
             had.remove(old)
-    return out
+    return sorted(out)
 
 
 def refuse_new_pairs(before: str, after: str, what: str = "this edit") -> None:
