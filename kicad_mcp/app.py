@@ -428,6 +428,7 @@ def movable(fp):
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
+_SAVED_SETTINGS: dict[str, dict | None] = {}  # .kicad_pro -> pcbnew's settings when last loaded or saved
 _ATTACHED: dict[str, tuple[set, list]] = {}  # board key -> (its .kicad_pro as pcbnew was given it, weak refs to boards)
 
 
@@ -476,6 +477,7 @@ def drop_boards(board_paths):
             held = [b for r in refs if (b := r()) is not None and b.GetProject() == project]
             for b in held:
                 b.ClearProject()
+            _SAVED_SETTINGS.pop(pro, None)
             sm.UnloadProject(project, False)    # False: without saving it
             if held:
                 sm.LoadProject(pro, False)      # False: not as the active project, as LoadBoard does
@@ -498,6 +500,11 @@ def load(board_path: str):
         return hit[1]
     b = pcbnew.LoadBoard(str(p))
     _attach(k, p, b)
+    pro = p.with_suffix(".kicad_pro")
+    try:
+        _SAVED_SETTINGS[os.path.abspath(pro)] = _project_settings(pro)
+    except (OSError, ValueError):       # no room for the copy: the save will say so
+        _SAVED_SETTINGS.pop(os.path.abspath(pro), None)
     _CACHE[k] = (_stamp(p), b)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -538,19 +545,34 @@ def save(board, board_path: str):
     _CACHE[k] = (_stamp(p), board)
 
 
-def _check_project_saved(pro: Path):
-    """SaveBoard writes the .kicad_pro too, but returns True when that part failed. A saved project file
-    is byte for byte what pcbnew writes as a copy of the project."""
-    project = pcbnew.GetSettingsManager().GetProject(os.path.abspath(pro))
-    # KiCad leaves a project alone, without an error, that is read-only or open in its project manager
-    if project is None or open_in_gui(pro) or pro.exists() and not os.access(pro, os.W_OK):
-        return
+def _project_settings(pro: Path) -> dict | None:
+    """The project settings pcbnew holds in memory for this .kicad_pro, None if it has none loaded."""
+    sm = pcbnew.GetSettingsManager()
+    project = sm.GetProject(os.path.abspath(pro))
+    if project is None:
+        return None
     with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:
         copy = Path(td) / pro.name
-        pcbnew.GetSettingsManager().SaveProjectCopy(str(copy), project)
-        if not (copy.exists() and pro.exists() and copy.read_bytes() == pro.read_bytes()):
-            raise OSError(f"KiCad could not write the project settings to {pro} (disk full, or no write "
-                          "access?). Nothing was saved.")
+        sm.SaveProjectCopy(str(copy), project)
+        return json.loads(copy.read_text(encoding="utf-8"))
+
+
+def _check_project_saved(pro: Path):
+    """SaveBoard writes the .kicad_pro too, but returns True when that part failed, or was skipped because
+    the project is read-only or open in KiCad's project manager. It also leaves the file alone when no
+    setting changed, whatever the file says by now, so only settings changed since the load or the last
+    save must be in it."""
+    key = os.path.abspath(pro)
+    why = (f"KiCad could not write the project settings to {pro} (disk full, a read-only file, or the project "
+           "is open in KiCad?). Nothing was saved.")
+    try:
+        now = _project_settings(pro)
+        if now is not None and _SAVED_SETTINGS.get(key, now) != now:
+            if json.loads(pro.read_text(encoding="utf-8")) != now:
+                raise OSError(why)
+    except (FileNotFoundError, ValueError):     # not even the copy, or a file cut short
+        raise OSError(why) from None
+    _SAVED_SETTINGS[key] = now
 
 
 def find_fp(board, ref: str):

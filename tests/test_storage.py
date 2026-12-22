@@ -91,17 +91,29 @@ def test_a_project_file_that_could_not_be_written_is_an_error(project, work):
     assert json.loads(pro.read_text(encoding="utf-8"))["board"]["design_settings"]["rules"]["min_track_width"] == 0.44
 
 
-def test_a_board_is_saved_while_the_project_manager_is_open(project, work):
-    """KiCad then treats the project file as read-only and leaves it as it is, here in an older format than
-    it would write. Fails if that is taken for a failed save and the board edit is refused."""
+def test_a_project_file_kicad_leaves_alone_is_not_a_failed_save(project, work):
+    """pcbnew does not write the .kicad_pro when no setting changed (here a file laid out differently, or
+    edited since it was loaded), nor while the project manager has it open. Fails if a board edit is then
+    refused, or a rule that was not written is reported as saved."""
     b, pro = project["board"], Path(project["project"])
+    d = json.loads(pro.read_text(encoding="utf-8"))
+    app.pcbnew.GetSettingsManager().UnloadProject(app.pcbnew.GetSettingsManager().GetProject(str(pro)), False)
+    app.forget()
+    pro.write_text(json.dumps(d), encoding="utf-8")
+    BD.add_text(b, "one", 5, 5)
+    pro.write_text(json.dumps(d | {"text_variables": {"A": "1"}}), encoding="utf-8")
+    before = pro.read_bytes()
+    BD.add_text(b, "two", 5, 5)
+    assert pro.read_bytes() == before
     app.pcbnew.GetSettingsManager().UnloadProject(app.pcbnew.GetSettingsManager().GetProject(str(pro)), False)
     app.forget()
     pro.write_text('{"meta": {"filename": "t.kicad_pro", "version": 1}}', encoding="utf-8")
     (work / "~t.kicad_pro.lck").write_text('{"hostname": "other", "username": "other"}', encoding="utf-8")
-    before = pro.read_bytes()
-    BD.add_text(b, "SAVED", 5, 5)
-    assert "SAVED" in Path(b).read_text(encoding="utf-8") and pro.read_bytes() == before
+    before = _snap(work)["t.kicad_pro"]
+    BD.add_text(b, "three", 5, 5)
+    assert all(t in Path(b).read_text(encoding="utf-8") for t in ("one", "two", "three"))
+    _fails(lambda: RL.set_design_rules(b, min_track_width_mm=0.41), OSError)
+    assert _snap(work)["t.kicad_pro"] == before
 
 
 def test_a_failed_schematic_or_library_write_keeps_the_file(project, work):
