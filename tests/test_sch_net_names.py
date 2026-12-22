@@ -37,7 +37,7 @@ def test_two_globals_behind_a_local_name_are_both_listed(work):
     told = [d for d in run_erc(sch, max_items=1000)["details"] if d["type"] == "multiple_net_names"]
     assert len(told) == 1 and sum(n in str(told[0]) for n in ("GA", "GB", "LED_A")) == 2, told   # KiCad: two of three
 
-    nets = net_names(sch)
+    nets = net_names(sch)["nets"]
     n = _net_with(nets, "R1.1")
     assert n["pins"] == ["R1.1", "R2.1"], n
     assert sorted({(e["kind"], e["name"]) for e in n["names"]}) == [("global", "GA"), ("global", "GB"), ("local", "LED_A")]
@@ -57,11 +57,11 @@ def test_power_symbols_sheet_pins_and_a_rail_named_locally(work):
     SC.label_pin(sch, "R1.1", "VDD", stub_mm=7.62)
     SC.connect_power(sch, "R2.1", "+5V")
     assert names_of_one_kind(sch) == []
-    n = _net_with(net_names(sch), "R1.1")
+    n = _net_with(net_names(sch)["nets"], "R1.1")
     assert sorted((e["kind"], e["name"]) for e in n["names"]) == [("local", "VDD"), ("power", "+3V3")], n
 
     SC.connect_power(sch, "R2.1", "+1V8")
-    assert names_of_one_kind(sch) == [{"net": _net_with(net_names(sch), "R2.1")["net"], "kind": "power",
+    assert names_of_one_kind(sch) == [{"net": _net_with(net_names(sch)["nets"], "R2.1")["net"], "kind": "power",
                                        "names": ["+1V8", "+5V"]}]
 
     child = H.add_sheet(sch, "sub", x_mm=150, y_mm=50)["file"]
@@ -72,7 +72,7 @@ def test_power_symbols_sheet_pins_and_a_rail_named_locally(work):
     SC.add_wire(sch, [[xy["x_mm"], xy["y_mm"]], [xy["x_mm"] - 5.08, xy["y_mm"]]])
     SC.add_label(sch, "FEED", xy["x_mm"] - 5.08, xy["y_mm"])
     SC.label_pin(sch, "R1.2", "FEED")
-    n = _net_with(net_names(sch), "R3.1")
+    n = _net_with(net_names(sch)["nets"], "R3.1")
     assert n["pins"] == ["R1.2", "R3.1"], (n, pin)
     assert sorted((e["kind"], e["name"]) for e in n["names"]) == [
         ("hierarchical", "IN"), ("local", "FEED"), ("local", "FEED"), ("sheet_pin", "IN")], n

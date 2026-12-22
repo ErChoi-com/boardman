@@ -4,12 +4,14 @@ KiCad's ERC reports two names per net at most (multiple_net_names): global label
 on a net that also has a local label LED_A give one warning, about one pair. net_names lists all of
 them, per net of the whole project, so that a check can fail on any two of the same kind.
 
-The connectivity is this server's own reading of the files (sch_project_more._Conn per sheet, then
-joined across the hierarchy: global labels and power symbols by name everywhere, local and
-hierarchical labels by name within one sheet instance (one name space, as in KiCad), a sheet pin with the hierarchical label of
-its name inside that sheet). KiCad's own name of each net comes from kicad-cli's netlist through
-the net's pins. Bus members are not expanded: a name that reaches a net only through a bus is not
-listed.
+Which pins make a net is KiCad's own answer (kicad-cli's netlist). This module only finds, for each
+label, power symbol and sheet pin, the net it is on: through a pin wired to it on its sheet, or,
+where the wires it is on reach no pin, through another item of the same name (a local or
+hierarchical label of that text in the same copy of the sheet, a global label or power symbol of
+that text anywhere, the sheet pin of a hierarchical label's name one level up). A name whose net
+cannot be told that way is listed under "unplaced" instead of being guessed: wires that reach pins
+of two of KiCad's nets (this reading and KiCad disagree there, as at bus entries), and names that
+reach a net only through a bus.
 """
 from __future__ import annotations
 
@@ -22,45 +24,30 @@ from . import sexpr as S
 _KIND = {"label": "local", "global_label": "global", "hierarchical_label": "hierarchical"}
 
 
-def _instance_refs(sch: SC.Sch, path: str) -> dict:
-    """Default reference -> reference in the sheet instance `path` (the same where there is none)."""
-    out = {}
-    for _, _, sym in sch.placed():
-        ref = SC._prop(sym, "Reference") or ""
-        for inst in S.find(S.first(sym, "instances") or [], "project"):
-            for p in S.find(inst, "path"):
-                r = S.first(p, "reference")
-                if str(p[1]).rstrip("/") == path.rstrip("/") and r:
-                    out[ref] = str(r[1])
-    return out
+def _instance_ref(sym, path: str) -> str:
+    """The reference of this symbol in the sheet copy `path` (its stored one where none is given)."""
+    for inst in S.find(S.first(sym, "instances") or [], "project"):
+        for p in S.find(inst, "path"):
+            r = S.first(p, "reference")
+            if str(p[1]).rstrip("/") == path.rstrip("/") and r:
+                return str(r[1])
+    return SC._prop(sym, "Reference") or ""
 
 
-def net_names(schematic_path: str) -> list[dict]:
-    """One entry per net of the project that has a name or a pin:
-    {"net": KiCad's name for it (None when none of its pins is in KiCad's netlist),
-     "names": [{"kind": "local" | "global" | "hierarchical" | "power" | "sheet_pin", "name", "sheet", "at"}],
-     "pins": ["R1.2", ...]}
-    with every label, power symbol and sheet pin on the net, however many there are. `sheet` is the
-    file the name is drawn in; one label on a sheet used twice is listed once per use."""
+def net_names(schematic_path: str) -> dict:
+    """{"nets": [{"net": KiCad's name, "pins": [...], "names": [{"kind": "local" | "global" |
+    "hierarchical" | "power" | "sheet_pin", "name", "sheet": file, "path": the copy of the sheet,
+    "at": [x, y]}]}], "unplaced": [the same name entries, each with "why"]}: every net of KiCad's
+    netlist with every label, power symbol and sheet pin found on it, however many there are."""
     from .sch_project_more import _Conn
     from .sync import _read_netlist
 
-    root = Path(H.project_root(schematic_path))
-    parent: dict = {}
+    root = Path(H.project_root(schematic_path)).resolve()
+    netlist = _read_netlist(str(root))[1]
+    net_of = {f"{ref}.{pin}": n["name"] for n in netlist for ref, pin in n["nodes"]}
 
-    def find(a):
-        parent.setdefault(a, a)
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    def union(a, b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
-    names, pins = [], []          # (group node, entry)
+    groups: dict = {}       # (path, wire group) -> {"pins": set of KiCad nets, "names": [entries]}
+    by_name: dict = {}      # name key -> [group keys]
     cache: dict = {}
 
     def walk(file: Path, path: str, seen: tuple):
@@ -70,73 +57,112 @@ def net_names(schematic_path: str) -> list[dict]:
             sch = SC.Sch(str(file))
             cache[file] = (sch, _Conn(sch, by_name=False), H.sheet_blocks(sch.text))
         sch, c, blocks = cache[file]
-        refs = _instance_refs(sch, path)
-        values = {SC._prop(sym, "Reference") or "": SC._prop(sym, "Value") or "" for _, _, sym in sch.placed()}
-        g = lambda node: ("G", path, c.find(node))  # noqa: E731
+
+        def grp(node):
+            return groups.setdefault((path, c.find(node)), {"nets": set(), "names": []})
+
+        def name(node, kind, text, at, *keys):
+            e = {"kind": kind, "name": text, "sheet": file.name, "path": path, "at": [at[0], at[1]]}
+            grp(node)["names"].append(e)
+            for k in keys:
+                by_name.setdefault(k, []).append((path, c.find(node)))
+
         for head, text, key, node in c.labels:
             kind = _KIND[head]
-            names.append((g(node), {"kind": kind, "name": text, "sheet": file.name, "at": [key[0], key[1]]}))
-            union(g(node), ("NAME", "global", text) if kind == "global" else ("NAME", path, text))
-        for pin, node, power in c.pins:
-            ref, _, num = pin["pin"].rpartition(".")
-            if power:
-                value = values.get(ref, "")
-                if ref.startswith("#FLG") or value == "PWR_FLAG":   # a flag names nothing
+            # KiCad joins a local or hierarchical label with a global label or power symbol of its text
+            name(node, kind, text, key, ("global", text), *([] if kind == "global" else [("sheet", path, text)]))
+        pins = iter(c.pins)
+        for _, _, sym in sch.placed():
+            try:
+                n = len(SC._pin_positions(sch, sym))
+            except KeyError:
+                continue                       # _Conn left this symbol out as well
+            ref = _instance_ref(sym, path)
+            for _ in range(n):
+                pin, node, power = next(pins)
+                num = pin["pin"].rpartition(".")[2]
+                if not power:
+                    if f"{ref}.{num}" in net_of:
+                        grp(node)["nets"].add(net_of[f"{ref}.{num}"])
                     continue
-                names.append((g(node), {"kind": "power", "name": value, "sheet": file.name,
-                                        "at": [pin["x_mm"], pin["y_mm"]]}))
-            else:
-                pins.append((g(node), f"{refs.get(ref, ref)}.{num}"))
+                value = SC._prop(sym, "Value") or ""
+                if value != "PWR_FLAG" and not str(S.first(sym, "lib_id")[1]).endswith(":PWR_FLAG"):
+                    name(node, "power", value, (pin["x_mm"], pin["y_mm"]), ("global", value))
         for node, kind in c.kinds.items():
             if kind == "spin":
                 block_name, _, pin_name = node[2].partition(".")
                 b = next((b for b in blocks if b["name"] == block_name), None)
-                if b is None:
-                    continue
-                sp = next(p for p in b["pins"] if p["name"] == pin_name)
-                names.append((g(node), {"kind": "sheet_pin", "name": pin_name, "sheet": file.name,
-                                        "at": [sp["x_mm"], sp["y_mm"]]}))
-                union(g(node), ("NAME", f"{path.rstrip('/')}/{b['uuid']}", pin_name))
+                sp = next((p for p in (b or {}).get("pins", []) if p["name"] == pin_name), None)
+                if sp:
+                    name(node, "sheet_pin", pin_name, (sp["x_mm"], sp["y_mm"]),
+                         ("sheet", f"{path.rstrip('/')}/{b['uuid']}", pin_name))
         for b in blocks:
             if b.get("file"):
                 walk((file.parent / b["file"]).resolve(), f"{path.rstrip('/')}/{b['uuid']}", seen + (file,))
 
     root_uuid = S.first(SC.Sch(str(root)).tree, "uuid")
-    walk(root.resolve(), "/" + (str(root_uuid[1]) if root_uuid else ""), ())
-    return _finish(names, pins, find, union, cache, _read_netlist(str(root))[1])
+    walk(root, "/" + (str(root_uuid[1]) if root_uuid else ""), ())
 
+    # the net of each wire group: its pins' net; a group without pins asks the groups that share a name with it
+    net_at: dict = {}
+    unsure = set()
+    for k, g in groups.items():
+        if len(g["nets"]) == 1:
+            net_at[k] = next(iter(g["nets"]))
+        elif len(g["nets"]) > 1:
+            unsure.add(k)
+    partner: dict = {}
+    for keys in by_name.values():
+        for k in keys:
+            partner.setdefault(k, set()).update(keys)
+    changed = True
+    while changed:
+        changed = False
+        for k in groups:
+            if k in net_at or k in unsure:
+                continue
+            found = {net_at[p] for p in partner.get(k, ()) if p in net_at}
+            if len(found) == 1:
+                net_at[k] = found.pop()
+                changed = True
+            elif len(found) > 1:
+                unsure.add(k)
+                changed = True
 
-def _finish(names, pins, find, union, cache, netlist) -> list[dict]:
-    for grp, e in names:
-        if e["kind"] == "power":
-            union(grp, ("NAME", "global", e["name"]))
-    kicad = {f"{ref}.{pin}": n["name"] for n in netlist for ref, pin in n["nodes"]}
-    nets: dict = {}
-    for grp, e in names:
-        nets.setdefault(find(grp), {"net": None, "names": [], "pins": []})["names"].append(e)
-    for grp, p in pins:
-        nets.setdefault(find(grp), {"net": None, "names": [], "pins": []})["pins"].append(p)
-    out = []
+    nets = {n["name"]: {"net": n["name"], "pins": sorted(f"{r}.{p}" for r, p in n["nodes"] if not r.startswith("#")),
+                        "names": []} for n in netlist}
+    unplaced = []
+    for k, g in groups.items():
+        for e in g["names"]:
+            if k in net_at:
+                nets[net_at[k]]["names"].append(e)
+            else:
+                why = (f"its wires reach pins of {len(g['nets'])} of KiCad's nets" if len(g["nets"]) > 1 else
+                       "items of its name are on different nets" if k in unsure else "it reaches no pin")
+                unplaced.append({**e, "why": why})
+    order = lambda e: (e["kind"], e["name"], e["sheet"], e["path"], e["at"])  # noqa: E731
     for n in nets.values():
-        n["pins"] = sorted(set(n["pins"]))
-        n["net"] = next((kicad[p] for p in n["pins"] if p in kicad), None)
-        n["names"].sort(key=lambda e: (e["kind"], e["name"], e["sheet"], e["at"]))
-        out.append(n)
-    return sorted(out, key=lambda n: (n["net"] is None, n["net"] or "", n["pins"]))
+        n["names"].sort(key=order)
+    return {"nets": sorted(nets.values(), key=lambda n: n["net"]), "unplaced": sorted(unplaced, key=order)}
 
 
 def names_of_one_kind(schematic_path: str) -> list[dict]:
-    """The nets that carry two or more DIFFERENT names of one kind (two global labels, two power
-    symbols, two local labels of one sheet ...): {"net", "kind", "names": [...]}. A sheet pin and the
-    hierarchical label of its name are one name, as are the same name drawn twice."""
+    """The nets that carry two or more DIFFERENT names of one kind: {"net", "kind", "names"}.
+    Global labels and power symbols count over the whole project; local labels and hierarchical
+    labels within one copy of one sheet (a port called VOUT in one sheet wired to VIN of another is
+    ordinary, as is a port renamed one level up). Sheet pins are never counted: the label inside
+    the sheet is. Names listed as unplaced by net_names are not judged."""
     out = []
-    for n in net_names(schematic_path):
+    for n in net_names(schematic_path)["nets"]:
         kinds: dict = {}
         for e in n["names"]:
-            kind = "hierarchical" if e["kind"] == "sheet_pin" else e["kind"]
-            scope = e["sheet"] if kind == "local" else ""
-            kinds.setdefault((kind, scope), set()).add(e["name"])
+            if e["kind"] == "sheet_pin":
+                continue
+            scope = e["path"] if e["kind"] in ("local", "hierarchical") else ""
+            kinds.setdefault((e["kind"], scope), set()).add(e["name"])
+        seen = set()
         for (kind, _), vals in sorted(kinds.items()):
-            if len(vals) > 1:
+            if len(vals) > 1 and (kind, tuple(sorted(vals))) not in seen:
+                seen.add((kind, tuple(sorted(vals))))
                 out.append({"net": n["net"], "kind": kind, "names": sorted(vals)})
     return out
