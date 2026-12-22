@@ -365,7 +365,8 @@ def test_a_pico_module_is_in_the_circuit_with_its_own_supplies():
         pot, rc = (int(x) for x in LINE.findall(c.bench.uart_text["uart0"])[-1][:2])
         mean, vbus, vsys = c.rail("RC", since=t0)["mean"], c.rail("VBUS")["last"], c.rail("VSYS")["last"]
         errors = c.bench.errors
-    assert errors == [] and abs(pot - 0.3 * 4096) < 12 and abs(mean - pot / 4096 * 3.3) < 0.01, (errors, pot, mean)
+    want = (0.3 + 0.01) / 1.02 * 4096                   # the track has 1 % more at each end that the wiper can't reach
+    assert errors == [] and abs(pot - want) < 3 and abs(mean - pot / 4096 * 3.3) < 0.01, (errors, pot, mean)
     assert abs(rc - mean / 3.3 * 4096) < 25 and abs(vbus - 5) < 0.01 and 4.6 < vsys < 4.95, (rc, vbus, vsys)
 
 
