@@ -25,13 +25,11 @@ VOLTS = {1: 0.5, 2: 1.5, 3: 2.5}
 
 
 def expected():
-    code = lambda v: round(v / 3.3 * 4095)
-    e = {0: 0xC0DE0001, 1: 0, 2: 0, 10: 0, 14: 1, 15: 0, 17: 0xD0E0, 18: 0, 19: 0}
-    for i, ch in enumerate((1, 2, 3)):
-        e[4 + i] = (code(VOLTS[ch]) - 2, code(VOLTS[ch]) + 2)
-        e[7 + i] = 0
-        e[11 + i] = (code(VOLTS[ch]) - 2, code(VOLTS[ch]) + 2)
-    return e
+    """g431/expected.json: written from the HAL sources and RM0440 by the agent that wrote the tests, not by the
+    module's author."""
+    import json
+    with open(os.path.join(HERE, "g431", "expected.json")) as f:
+        return json.load(f)
 
 
 def main(argv):
@@ -55,12 +53,13 @@ def main(argv):
     open(repl, "w").write(text)
     vals, out = run_fw.run(repl, elf, "adc1", 0x20002000, 20, "0.2", VOLTS,
                            feed="channel" if today else "tracewright")
-    ok = bad = 0
-    for i, e in sorted(expected().items()):
-        good = e[0] <= vals[i] <= e[1] if isinstance(e, tuple) else vals[i] == e
-        ok, bad = ok + good, bad + (not good)
-        print(f"{i:3d} got 0x{vals[i]:08X} ({vals[i]}) expected {e}  {'passed' if good else 'FAILED'}")
-    print(f"HAL on g431 {'today' if today else 'recipe'}: {ok} passed, {bad} failed")
+    counts = {"passed": 0, "FAILED": 0, "not judged": 0}
+    for r in expected()["results"]:
+        v = T.judge(r, vals[r["word"]])
+        counts[v] += 1
+        print(f"{r['word']:3d} {r['name']:28s} got 0x{vals[r['word']]:08X} expected {r['expect']}  {v}")
+    print(f"HAL on g431 {'today' if today else 'recipe'}: {counts['passed']} passed, {counts['FAILED']} failed, "
+          f"{counts['not judged']} not judged")
     return 0
 
 
