@@ -999,9 +999,9 @@ def _dc_parts(self, tree):
                        Kirchhoff.  Where it does not, the numbers are of another circuit: the other checks
                        and the currents are then 'not checked', never judged on them
       diode_forward    a diode's or LED's forward current ≤ if_max (LED) or if_avg, times semi_current
-      part_power       |V| · |I| of a two-pin simulated part that is not a resistor or capacitor element ≤
-                       p_max times semi_current (resistors: resistor_power, at the rail corners; a capacitor
-                       carries no DC current)
+      part_power       |V| · |I| of a two-pin simulated part other than a resistor, capacitor or diode
+                       element ≤ p_max times semi_current (resistors: resistor_power, at the rail corners; a
+                       capacitor carries no DC current; diodes and LEDs: diode_forward)
       connector_pin    a budget, not a measured current: a connector that is where a rail's power enters
                        (tree.supply) carries the rail's whole demand from the power budget, shared evenly by
                        its pins on that net, ≤ i_pin times semi_current.  A connector that only taps a rail
@@ -1093,8 +1093,13 @@ def _dc_parts(self, tree):
         if len(b.pins.get(ref, {})) > 2 or (i is not None and not isinstance(i, (int, float))):
             items.append(skip(ref, "more than two terminals (a dual diode or bridge): no one forward current"))
         elif ref in unknown or ref not in cur:
-            items.append(skip(ref, "its current is not known (not simulated, or in parallel with another part "
-                                   "Kirchhoff can not separate)"))
+            # name what leaves it unknown: parts on its nets that were not simulated
+            dark = sorted({r for n in b.pins.get(ref, {}).values() if not b.ground(n)
+                           for r, _ in b.nets.get(n.lstrip("/"), []) if r != ref and r not in letter
+                           and not r.startswith("#")})
+            items.append(skip(ref, "its current is not known: " + (
+                f"it shares a net with {', '.join(dark[:6])}, not simulated" if dark else
+                "not simulated, or in parallel with another part Kirchhoff can not separate")))
         elif key not in d:
             items.append(skip(ref, f"no {key} known: give parts.{ref}.{key}"))
         else:
@@ -1105,8 +1110,8 @@ def _dc_parts(self, tree):
     items = []
     for ref, info in sorted(b.parts.items()):
         pins = b.pins.get(ref, {})
-        if letter.get(ref) in ("R", "C", "") or ref in self.waived or len(pins) != 2 or ref not in letter:
-            continue                             # R: resistor_power; C: no DC current, nothing to dissipate
+        if letter.get(ref) in ("R", "C", "D", "") or ref in self.waived or len(pins) != 2 or ref not in letter:
+            continue                             # R: resistor_power; C: no DC current; D: diode_forward
         i = cur.get(ref)
         d, src = _data(b, ref)
         if not isinstance(i, (int, float)):
@@ -1123,7 +1128,7 @@ def _dc_parts(self, tree):
             continue
         p = abs(v1 - v2) * abs(i)
         items.append((ref, None, p, d["p_max"] * sc, "W", f"|{v1 - v2:.4g} V| · |{i:.4g} A|", src["p_max"]))
-    judge("part_power", items, "no two-pin simulated part other than a resistor")
+    judge("part_power", items, "no two-pin simulated part other than a resistor, capacitor or diode")
 
     items = []
     rails = _power(_Tree(b, nominal=True)).get("rails", {})

@@ -21,7 +21,7 @@ LED_CIRCUIT = ["VRAIL1 vcc 0 DC 5", "R1 vcc a 100", "D1 a 0 led", ".model led D(
 class _Board:
     """What _dc_parts reads of design_check._Board."""
     def __init__(self, parts, pins, it_parts=None, rails=None):
-        self.parts, self.pins, self.path = parts, pins, "unused.kicad_sch"
+        self.parts, self.pins, self.path, self.nets = parts, pins, "unused.kicad_sch", {}
         self.it = {"parts": it_parts or {}, "rails": rails or {"vcc": (5.0, 4.75, 5.25)}, "derating": {},
                    "ambient_c_max": None}
 
@@ -125,16 +125,33 @@ def test_a_connector_pin_over_its_rating_fails_and_without_one_is_not_checked(mo
     assert out["checks"]["connector_pin"]["status"] == "not checked", out["checks"]
 
 
-def test_part_power_over_p_max_fails_and_resistors_are_left_to_resistor_power(monkeypatch):
-    """D1 dissipates Vf · I (about 2 V · 30 mA here): a 10 mW p_max fails, 1 W passes; R1's p_max is not
-    judged here (resistor_power does that at the rail corners)."""
+def test_part_power_over_p_max_fails_and_resistors_and_diodes_are_left_to_their_own_checks(monkeypatch):
+    """F1, a two-pin subcircuit (a fuse modelled as 10 Ω), carries 5 V / 110 Ω = 45 mA and drops 0.45 V:
+    about 20 mW. A 10 mW p_max fails, 1 W passes. R1's and D1's p_max are not judged here: resistor_power
+    and diode_forward do that."""
+    net = ["VRAIL1 vcc 0 DC 5", "XF1 vcc f fuse", "R1 f 0 100", "VRAIL2 v2 0 DC 3", "R2 v2 d 100", "D1 d 0 led",
+           ".subckt fuse a b", "Rf a b 10", ".ends", ".model led D(IS=1e-19 N=2 RS=5)"]
+    parts = {"F1": {"value": "fuse", "lib": "Device:Fuse"}, "R1": {"value": "100", "lib": "Device:R"},
+             "R2": {"value": "100", "lib": "Device:R"}, "D1": {"value": "Red", "lib": "Device:LED"}}
+    pins = {"F1": {"1": "vcc", "2": "f"}, "R1": {"1": "f", "2": "0"}, "R2": {"1": "v2", "2": "d"},
+            "D1": {"1": "0", "2": "d"}}
     for p_max, want in ((0.01, "failed"), (1.0, "passed")):
-        b = _led_board(if_max=0.05)
-        b.it["parts"]["D1"]["p_max"] = p_max
-        b.it["parts"]["R1"] = {"p_max": 1e-6}
-        run, out = _run(monkeypatch, LED_CIRCUIT, b)
+        b = _Board(parts, pins, {"F1": {"p_max": p_max}, "R1": {"p_max": 1e-6}, "D1": {"p_max": 1e-6}})
+        run, out = _run(monkeypatch, net, b)
         assert out["checks"]["part_power"]["status"] == want, out["checks"]
-        assert {f["part"] for f in run.findings if f["check"] == "part_power"} == {"D1"}
+        assert {f["part"] for f in run.findings if f["check"] == "part_power"} == {"F1"}
+
+
+def test_an_unknown_diode_names_the_parts_that_leave_it_unknown(monkeypatch):
+    """A flyback diode across a motor with no model: its current is unknown because of M1, and says so."""
+    b = _led_board(if_max=0.05)
+    b.parts["D3"], b.pins["D3"] = {"value": "B5819W", "lib": "Device:D_Schottky"}, {"1": "vcc", "2": "m"}
+    b.parts["M1"], b.pins["M1"] = {"value": "Motor", "lib": "Motor:Motor_DC"}, {"1": "vcc", "2": "m"}
+    b.it["parts"]["D3"] = {"if_avg": 1.0}
+    b.nets = {"vcc": [("R1", "1"), ("D3", "1"), ("M1", "1")], "m": [("D3", "2"), ("M1", "2")]}
+    run, out = _run(monkeypatch, LED_CIRCUIT, b)
+    why = out["checks"]["diode_forward"]["why"]
+    assert "D3: its current is not known: it shares a net with M1, not simulated" in why, why
 
 
 def test_a_dual_diode_subcircuit_is_not_checked_not_a_crash(monkeypatch):
@@ -195,10 +212,11 @@ def test_a_connector_that_only_taps_a_rail_is_not_judged_on_the_rails_budget(mon
     assert not [f for f in run.findings if f["check"] == "connector_pin"]
 
 
-def test_a_part_with_no_power_rating_leaves_part_power_not_checked(monkeypatch):
+def test_an_led_is_not_asked_for_a_power_rating(monkeypatch):
+    """An LED's check is diode_forward; part_power has nothing else here, so it does not apply."""
     run, out = _run(monkeypatch, LED_CIRCUIT, _led_board(if_max=0.05))
     v = out["checks"]["part_power"]
-    assert v["status"] == "not checked" and "D1: no p_max" in v["why"], v
+    assert v["status"] == "doesn't apply" and "D1" not in v["why"], v
 
 
 def test_a_capacitor_is_not_asked_for_a_power_rating(monkeypatch):
