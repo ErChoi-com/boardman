@@ -161,3 +161,24 @@ def test_a_socket_hanging_off_the_board_is_reported(board):
     move_footprint(board, "J1", 125, 100 + 3.65, )
     forget()
     assert layout_report(board)["outside_outline"] == []   # mouth on the top edge: where it belongs
+
+
+def test_layout_report_judges_courtyard_overlap_on_the_shapes_as_drc_does(board):
+    """A 0603 tucked into the corner a SOT-23-5's stepped courtyard leaves free: the two boxes
+    overlap by 0.02 mm, the courtyards do not, KiCad's DRC reports no courtyards_overlap, and neither
+    does layout_report (it did, from the boxes: the gamepad example's C11 / U2). Pushed 0.5 mm
+    further in, both report it."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.layout import layout_report
+    place_footprint(board, "Package_TO_SOT_SMD:SOT-23-5", "U2", "LDO", 131.0, 121.5)
+    place_footprint(board, "Capacitor_SMD:C_0603_1608Metric", "C11", "1u", 134.6, 120.3)
+
+    def both():
+        forget()
+        drc = {v.get("type") for v in run_drc(board, max_items=200)["details"]}
+        forget()
+        return layout_report(board)["overlaps"], "courtyards_overlap" in drc
+    assert both() == ([], False)
+    move_footprint(board, "C11", -0.5, 1.0, relative=True)
+    assert both() == ([["C11", "U2"]], True)

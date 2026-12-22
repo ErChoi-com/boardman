@@ -201,11 +201,38 @@ def _outside(snap: dict, edge: float = 0.0) -> list[str]:
     return out
 
 
+def _shape_overlaps(b, pairs: list, gap: float = 0.0) -> list:
+    """Of the pairs whose courtyard boxes overlap, those whose courtyards really do, as KiCad's DRC
+    judges it (courtyards_overlap): a stepped courtyard (SOT-23, a fuse) leaves room in its corners
+    that its box does not. A part with no courtyard is judged by its box, as before."""
+    fps: dict = {}
+    for fp in b.GetFootprints():
+        fps.setdefault(fp.GetReference(), fp)
+    out = []
+    for ra, rb in pairs:
+        fa, fb = fps.get(ra), fps.get(rb)
+        if fa is None or fb is None:
+            out.append([ra, rb])
+            continue
+        ca = fa.GetCourtyard(pcbnew.B_CrtYd if fa.IsFlipped() else pcbnew.F_CrtYd)
+        cb = fb.GetCourtyard(pcbnew.B_CrtYd if fb.IsFlipped() else pcbnew.F_CrtYd)
+        if not ca.OutlineCount() or not cb.OutlineCount():
+            out.append([ra, rb])
+            continue
+        x = pcbnew.SHAPE_POLY_SET(ca)
+        if gap > 0:
+            x.Inflate(iu(gap), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, iu(0.005))
+        x.BooleanIntersection(cb)
+        if x.Area() > 0:
+            out.append([ra, rb])
+    return out
+
+
 # ----------------------------------------------------------------------------- tools
 @mcp.tool()
 def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
     """How good is the placement? Courtyard overlaps (pairs of refs, same side or involving a
-    fixed part), parts sticking out of the board outline, total ratsnest length (sum of per-net
+    fixed part; the courtyards' own shapes, as KiCad's DRC compares them, grown by gap_mm), parts sticking out of the board outline, total ratsnest length (sum of per-net
     minimum spanning trees, mm: lower = shorter wiring), and unrouted connection count."""
     b = load(board_path)
     snap = snapshot(b, board_path)
@@ -214,7 +241,7 @@ def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
         unrouted = b.GetConnectivity().GetUnconnectedCount(False)
     except Exception:
         unrouted = None
-    return {"overlaps": P.overlaps(snap, gap_mm), "outside_outline": _outside(snap),
+    return {"overlaps": _shape_overlaps(b, P.overlaps(snap, gap_mm), gap_mm), "outside_outline": _outside(snap),
             "ratsnest_mm": P.score(snap), "unrouted_connections": unrouted,
             "footprints": len(snap["footprints"]), "has_outline": snap["outline"] is not None}
 
