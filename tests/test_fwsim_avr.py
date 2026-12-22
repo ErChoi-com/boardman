@@ -520,13 +520,13 @@ def test_a_board_fed_through_a_regulator_from_a_header():
         assert 3.0 < rail < 4.0 and abs(second[0] - first[0]) <= 2, (rail, first, second)
 
 
-def _regulators(name: str, *regs) -> str:
-    """The MCU on +5V, a header with VIN and +5V, and regulators (ref, volts, input, output)."""
+def _regulators(name: str, *regs, rail: str = "+5V") -> str:
+    """The MCU on `rail`, a header with VIN and that rail, and regulators (ref, volts, input, output)."""
     def build():
         sch = create_project(str(_DIR / name), name)["schematic"]
         _place(sch, "MCU_Microchip_ATmega:ATmega328P-A", 120, 100, "U1", "ATmega328P-AU", {
-            "4": "+5V", "6": "+5V", "18": "+5V", "3": "GND", "5": "GND", "21": "GND"})
-        _place(sch, "Connector_Generic:Conn_01x03", 200, 30, "J5", "power", {"1": "VIN", "2": "GND", "3": "+5V"})
+            "4": rail, "6": rail, "18": rail, "3": "GND", "5": "GND", "21": "GND"})
+        _place(sch, "Connector_Generic:Conn_01x03", 200, 30, "J5", "power", {"1": "VIN", "2": "GND", "3": rail})
         for i, (ref, volts, vi, vo) in enumerate(regs):
             _place(sch, f"Regulator_Linear:AMS1117-{volts}", 150, 30 + 30 * i, ref, f"AMS1117-{volts}", {"1": "GND", "2": vo, "3": vi})
         return sch
@@ -535,9 +535,10 @@ def _regulators(name: str, *regs) -> str:
 
 def test_every_board_gets_its_supply_where_its_power_comes_in():
     """The MCU's rail straight from a header beside a regulator for something else; two regulators on one input, which
-    then needs the higher one's 6.7 V; and a rail nothing supplies, which is an error.
+    then needs the higher one's 6.7 V; a rail whose name gives no volts, from a 1.8 V regulator; and a rail nothing
+    supplies, which is an error.
     Catches: the source given to the other regulator only (the rail floats at -92 V), the last regulator's input volts
-    taken for a shared input, a dead rail without a word."""
+    taken for a shared input, a dead rail without a word, a good 1.8 V rail called dead against the chip's usual 5 V."""
     try:
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
@@ -552,6 +553,12 @@ def test_every_board_gets_its_supply_where_its_power_comes_in():
             c.run(0.003)
             assert abs(c.rail("+5V")["last"] - 5.0) < 0.03 and c.bench.errors == [], (name, c.rail("+5V"), c.bench.errors)
             assert {n: feeds[n] for n in feeds} == {n: v for n, v in want.items() if name == "beside" or n == "VIN"}, (name, feeds)
+    with C.Cosim(_regulators("low", ("U2", "1.8", "VIN", "VCC"), rail="VCC"), elf, warm_up_s=0.01) as c:
+        c.run(0.003)
+        assert abs(c.rail("VCC")["last"] - 1.8) < 0.03 and c.bench.errors == [], (c.rail("VCC"), c.bench.errors)
+    with C.Cosim(_regulators("named", rail="+1V8"), elf, warm_up_s=0.01) as c:
+        assert c.board.nominal(None) == c.board.nominal(5.0) == 1.8     # None: a Renode board's plan has no volts
+        assert c.board._feeds(None) == {"+1V8": 1.8}
     was = C.Board._feeds
     C.Board._feeds = lambda self, vcc: {"VIN": 5.0}
     try:

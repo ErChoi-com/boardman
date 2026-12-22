@@ -173,7 +173,7 @@ class Board:
         self.switches: dict = {}        # ref -> control source
         self.mcu_ref = plan.get("mcu")
         self.vdd = self.vdd_net = None  # the MCU's supply node and its net
-        self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts)
+        self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts, its own)
         self.vdda = None
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
         self.rails = {}                 # net -> volts (from the intent)
@@ -197,7 +197,7 @@ class Board:
         """{net: volts} that need a source: where the MCU's rail comes from, back through its regulators, then the
         inputs of the other regulators. An input several regulators share gets what the most demanding one needs."""
         needs: dict = {}
-        for i, v in self.ldos.values():
+        for i, v, _ in self.ldos.values():
             needs[i] = max(v, needs.get(i, v))
         out: dict = {}
         if self.vdd not in (None, "0"):
@@ -205,9 +205,15 @@ class Board:
             while net in self.ldos and net not in seen:
                 seen.add(net)
                 net = self.ldos[net][0]
-            out[net] = needs[net] if net != self.vdd_net else vcc or self.rails.get(net) or 3.3
+            out[net] = needs[net] if net != self.vdd_net else self.nominal(vcc)
         out.update({i: v for i, v in needs.items() if i not in self.ldos and i not in out})
         return {n: v for n, v in out.items() if _node(n) != "0"}
+
+    def nominal(self, vcc: float | None) -> float:
+        """The volts the MCU's rail is meant to have. vcc: the plan's, which may be no more than the chip's usual one."""
+        net = self.vdd_net or ""
+        return (self.rails.get(net) or (self.ldos[net][2] if net in self.ldos else None)
+                or _rail_volts(net.rsplit("/", 1)[-1]) or vcc or 3.3)
 
     def _supply(self, net: str, volts: float):
         """A source of `volts` behind 50 mOhm on a net; the first is the one Cosim.supply() moves."""
@@ -409,7 +415,7 @@ class Board:
         S = self.standins
         k = 10 ** (-S["ldo_psrr_db"] / 20)
         vin_nom = self.rails.get(vi.lstrip("/"), vset + 1.7)
-        self.ldos[vo.lstrip("/")] = (vi.lstrip("/"), vin_nom)
+        self.ldos[vo.lstrip("/")] = (vi.lstrip("/"), vin_nom, vset)
         m = ref.lower()
         nvi, nvo = _node(vi), _node(vo)
         self.values[ref] = vset
@@ -748,7 +754,7 @@ class Cosim:
         """After the first slice: a rail with no source in the circuit would run the firmware on made-up voltages."""
         bd = self.board
         v = (vec.get(f"v({bd.vdd})") or {}).get("last") if bd.vdd else None
-        want = self.plan.get("vcc") or bd.rails.get(bd.vdd_net) or 3.3
+        want = bd.nominal(self.plan.get("vcc"))
         if v is not None and not 0.5 * want <= v <= 1.5 * want:
             self.bench._error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
                               f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
