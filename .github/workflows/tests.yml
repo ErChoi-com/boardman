@@ -154,7 +154,7 @@ jobs:
           for d in *.deb; do dpkg -x "$d" ..; done
           chmod -R a+rX ..
           { echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk"; echo "PICO_EXAMPLES_PATH=$RUNNER_TEMP/pico-examples"
-            echo "BOARDMAN_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
+            echo "TRACEWRIGHT_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
 
       - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
         run: '"$PY" -m kicad_mcp.fwsim'

@@ -25,7 +25,7 @@ from pathlib import Path
 from .backend import BackendError
 
 NODE_ENV = "NODE"                       # Node.js, when it isn't on PATH
-TOOLS_ENV = "BOARDMAN_TOOLS"            # where the fetched packages are kept
+TOOLS_ENV = "TRACEWRIGHT_TOOLS"            # where the fetched packages are kept
 NODE_MIN = 18                           # top-level await, node: imports and ?? / ??= in ES modules
 WORKER = Path(__file__).parent / "data" / "fwsim" / "worker.mjs"
 START_S = 30.0                          # wall seconds for the worker to start and load the firmware
@@ -71,7 +71,7 @@ def chip_for(part: str) -> str | None:
 # ----------------------------------------------------------------------------- the packages
 def tools_dir() -> Path:
     v = os.environ.get(TOOLS_ENV)
-    return Path(v) if v else Path.home() / ".boardman" / "tools"
+    return Path(v) if v else Path.home() / ".tracewright" / "tools"
 
 
 def package_dir(name: str) -> Path:

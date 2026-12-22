@@ -1,4 +1,4 @@
-# Boardman
+# Tracewright
 
 A KiCad 10 MCP server.
 
@@ -88,7 +88,7 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
-  usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
+  usb_overlay.py       USB on the STM32F042 / F072 in Renode: tracewright's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
                        `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
@@ -251,7 +251,7 @@ tests/
   test_usb.py          two unmodified USB drivers enumerated by the simulated host (the gamepad's HID, libopencm3's
                        CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
   test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
-                       input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel)
+                       input and cdc-acm drivers take them (with TRACEWRIGHT_LINUX, an unpacked Ubuntu kernel)
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
@@ -311,7 +311,7 @@ sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demo
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
-git clone https://github.com/ErChoi-com/boardman && cd boardman
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
 python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
 .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
@@ -323,8 +323,8 @@ On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-t
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/ErChoi-com/boardman
-cd boardman
+git clone https://github.com/ErChoi-com/tracewright
+cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
@@ -370,7 +370,7 @@ Renode run, one stage per test (about 15 minutes).
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
    Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
    constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
-   `boardman_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
    `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 

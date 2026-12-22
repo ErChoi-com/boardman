@@ -1,8 +1,8 @@
-"""The simulated USB device handed to a real computer over USB/IP (data/renode/BoardmanUsbIp.cs).
+"""The simulated USB device handed to a real computer over USB/IP (data/renode/TracewrightUsbIp.cs).
 
 Two clients: one written here, which sends the protocol's bytes one by one, and a stock Linux kernel in QEMU, whose own
 hid-generic, evdev and cdc-acm drivers take the device. The second needs qemu-system-x86_64, busybox (static), zstd, cpio
-and BOARDMAN_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
+and TRACEWRIGHT_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
 import os
 import re
@@ -130,11 +130,11 @@ def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for()
 # ---------------------------------------------------------------------------- a real Linux host
 def _linux() -> tuple[Path, Path]:
     """(kernel, initramfs with this test's client)"""
-    root = Path(os.environ.get("BOARDMAN_LINUX") or "/nonexistent")
+    root = Path(os.environ.get("TRACEWRIGHT_LINUX") or "/nonexistent")
     kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
     missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
     if not kernel or missing:
-        raise unittest.SkipTest(f"no Linux to run: BOARDMAN_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+        raise unittest.SkipTest(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
     d = T._folder("linux")
     for x in ("bin", "mod", "dev", "proc", "sys"):
         (d / "root" / x).mkdir(parents=True, exist_ok=True)

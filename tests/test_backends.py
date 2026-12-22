@@ -25,7 +25,7 @@ from kicad_mcp.backend import BackendError
 from kicad_mcp.project import create_project
 
 SOURCE = Path(__file__).resolve().parent / "firmware" / "contract.c"
-_DIR = Path(tempfile.mkdtemp(prefix="boardman-backends-"))
+_DIR = Path(tempfile.mkdtemp(prefix="tracewright-backends-"))
 _MADE: dict = {}
 # chip: (symbol, value, {pin name: net}, serial port, ADC steps a volt, a conversion in us, supply)
 CHIPS = {

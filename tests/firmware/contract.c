@@ -1,4 +1,4 @@
-/* One behaviour on every chip boardman simulates, for tests/test_backends.py. main() is common, the chip's part is
+/* One behaviour on every chip tracewright simulates, for tests/test_backends.py. main() is common, the chip's part is
  * behind its #ifdef. LED: toggled every 10 ms by an interrupt. PWM: 1 kHz, a quarter high. IN: an input with the chip's
  * pull-up. OD: open drain with a pull-up, low while IN is low. On the serial port: "boot", then for each byte received
  *   a: one ADC reading      c: a conversion's time in tenths of a microsecond      n: interrupts so far
