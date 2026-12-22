@@ -3,9 +3,13 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
 
 - Rails come from the power nets' names (+3V3, +5V, +12V, -5V, +1V8, +3.3V) or rails={...}; a rail
   already driven by a simulation source is left alone. So a plain schematic needs no sources.
-- Parts without a SPICE model (most ICs, connectors) are left out of the simulation. A net one of
-  them drives (an output, a bidirectional or power-out pin), or one with no DC path to ground or a
-  rail, can not be computed: it is reported in 'unknown', never as 0 V and never as a violation.
+- A fuse or a ferrite bead is a closed one: SHORT_OHM. Other parts without a SPICE model (most ICs,
+  transistors, zeners, Schottky diodes, connectors) are left out of the simulation. Any net one of them could
+  set (every pin but an input or a supply input: a drain, a zener's cathode, an output), what that net reaches
+  through other parts, and one with no DC path to ground or a rail, can not be computed: it is reported in
+  'unknown', never as 0 V and never as a violation. An expect on such a net is not checked, so not passed.
+- The values of resistors, capacitors and inductors are read from the schematic by part_values.py; a part whose
+  Value can't be read is left out like one with no model. Parts marked do-not-populate are not there.
 - Checks: 'expected' (a net outside the range given in expect), 'above_supply' / 'below_ground' (an
   IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum),
   'no_supply' (a chip whose supply pin sits at 0 V), 'cap_voltage' (over the cap's rating from its
@@ -22,8 +26,13 @@ from pathlib import Path
 from . import sexpr as S
 from . import simulate as SIM
 from .app import cli, mcp
+from .part_values import part_value
+from .verdict import verdict
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
+_NO_EFFECT = {"input", "power_in", "no_connect"}   # pins that don't set their net's DC voltage
+SHORT_OHM = 0.01                                   # a closed fuse, a ferrite bead's winding
+_DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
             "2010": 0.75, "2512": 1.0}
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
@@ -141,16 +150,70 @@ def _elements(lines: list[str]):
     return out
 
 
-def _tidy_passives(lines: list[str]) -> list[str]:
-    """'C1 a b 100n 16V' -> 'C1 a b 100n': a rating or tolerance after the value is not SPICE."""
-    out = []
+def _ref(name: str, parts: dict) -> str:
+    """The part an element is: kicad-cli puts the SPICE letter before a reference that has another (XU1, VBT1)."""
+    return name if name in parts else name[1:] if name[1:] in parts else name
+
+
+def _own_model(info: dict) -> bool:
+    """The part's simulation fields say what it is: KiCad's own line stands."""
+    return any(str(v).strip() for k, v in info.get("fields", {}).items()
+               if k in ("Sim.Device", "Sim.Params", "Sim.Library", "Sim.Name"))
+
+
+def _odd_diode(info: dict) -> str | None:
+    """'zener', 'TVS' or 'Schottky' for a diode a plain silicon model would get wrong."""
+    from . import stress as ST
+    text = f"{info.get('lib', '')} {info.get('fields', {}).get('Description', '')}".lower()
+    if ST._is_zener(info) or "zener" in text:
+        return "zener"
+    if ST._is_tvs(info) or "suppressor" in text or "tvs" in text:
+        return "TVS"
+    if "schottky" in text or re.match(r"(SS|SK|SR|MBR|BAT|PMEG|RB|B)\d|1N581\d", str(info.get("value", "")), re.I):
+        return "Schottky"
+    return None
+
+
+def _board_lines(lines: list[str], parts: dict) -> tuple[list[str], dict]:
+    """KiCad's SPICE netlist as the built board: a part not fitted left out, each resistor, capacitor and
+    inductor with the number its Value states (KiCad passes '1M 5%' and '4k02' on as written, and SPICE reads
+    them as 1 milliohm and 4k), a fuse or ferrite as SHORT_OHM. Returns the lines and {ref: why} of parts whose
+    Value can't be read, left out."""
+    from . import stress as ST
+    out, unread = [], {}
     for ln in lines:
         t = ln.split()
-        if len(t) > 4 and t[0][:1].upper() in "RCL" and not ln.lstrip().startswith(("*", ".")) \
-                and "=" not in ln:
-            ln = " ".join(t[:4])
+        info = parts.get(_ref(t[0], parts)) if t and not ln.lstrip().startswith(("*", ".", "+")) else None
+        if info is None:
+            out.append(ln)
+            continue
+        ref, k = _ref(t[0], parts), t[0][0].upper()
+        if info.get("dnp"):
+            continue
+        if k in "RCL" and ref == t[0] and len(t) > 3:
+            if _own_model(info):
+                ln = " ".join(t[:4]) if len(t) > 4 and "=" not in ln else ln
+            else:
+                try:
+                    ln = " ".join(t[:3] + [f"{part_value(info.get('value', ''), k):.12g}"])
+                except ValueError as e:
+                    unread[ref] = f"{e}: left out"
+                    continue
+        elif k in "VI" and len(t) > 4 and t[3].upper() == "DC" and not SIM._NUM.match(t[4]):
+            unread[ref] = f"value {info.get('value', '')!r} is not a voltage: left out"
+            continue
         out.append(ln)
-    return out
+    there = {_ref(ln.split()[0], parts) for ln in out if ln.split()}
+    shorts = []
+    for ref, info in sorted(parts.items()):
+        nets = [p["net"] for p in info.get("pins", {}).values()]
+        if ref not in there and not info.get("dnp") and len(nets) == 2 and _closed(ref, info, ST):
+            shorts.append(ref)
+    return out, {**unread, **{r: None for r in shorts}}
+
+
+def _closed(ref: str, info: dict, ST) -> bool:
+    return ST._is_fuse(info) or "FERRITE" in str(info.get("lib", "")).upper() or bool(re.match(r"FB\d", ref))
 
 
 @mcp.tool()
@@ -163,10 +226,11 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     margin_v above the chip's supply or below its ground, chips with a dead supply pin, capacitors
     past their rating (Value '100n 16V' or a Voltage field), resistors past their package's power
     (0402 1/16 W ... 2512 1 W). A diode / LED whose Value names no model gets a stated generic one.
-    Parts without a SPICE model are left out; nets they drive, or with no DC path, are 'unknown'.
+    A fuse or ferrite counts as closed. Other parts without a SPICE model (ICs, transistors, zeners) are left
+    out; every net they could set, or with no DC path, is 'unknown', and an expect on one is not checked.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
-    Returns {passed, nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
+    Returns {status, passed (None: not checked, with why), nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 
 
@@ -193,7 +257,25 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             body = SIM._netlist(schematic_path, work, skipped)
         except ValueError:  # nothing simulatable at all
             body = [".title kicad-mcp", ".end"]
-        body = _tidy_passives(body)
+        body, dropped = _board_lines(body, parts)
+        # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything
+        # else is left out (its nets become unknown); then run again
+        assumed, vecs = {}, {}
+        has_gnd = any("GND" in ns for _, _, ns, _ in _elements(body))
+        full_net = {n.lstrip("/"): n for n in knets}
+        shorts = [r for r, why in dropped.items() if why is None]
+        for ref in shorts:
+            del dropped[ref]
+            a, z = (full_net[p["net"]] for p in parts[ref]["pins"].values())
+            node = [("0" if n == "GND" and not has_gnd else SIM._spice_node(n)) for n in (a, z)]
+            body.insert(-1, f"RSHORT_{ref} {node[0]} {node[1]} {SHORT_OHM:g}")
+            assumed[ref] = f"closed, {SHORT_OHM:g} ohm"
+        bare = {m[1].lower() for ln in body if (m := re.fullmatch(r"\s*\.model\s+(\S+)\s+D\s*", ln, re.I))}
+        for name, k, _, model in _elements(body):        # KiCad's plain diode for a zener or a Schottky
+            ref = _ref(name, parts)
+            if k == "D" and model.lower() in bare and (odd := _odd_diode(parts.get(ref, {}))):
+                dropped[ref] = f"a {odd} diode with no SPICE model: left out"
+                body = [ln for ln in body if not ln.split() or ln.split()[0] != name]
         elems = _elements(body)
         spice_nodes = {nd for _, _, ns, _ in elems for nd in ns}
 
@@ -224,9 +306,6 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                  for i, (n, v) in enumerate(sorted(rail_v.items()), 1) if sp(n) in spice_nodes]
         if body and body[-1].strip() == ".end":
             body = body[:-1]
-        # a part naming a model nobody defined: a diode / LED gets a stated generic one, anything
-        # else is left out (its nets become unknown); then run again
-        assumed, dropped, vecs = {}, {}, {}
         timeout = float(_finite(timeout_s, "timeout_s"))
         for _ in range(25):
             netlist = body + extra + [".options rshunt=1e12", ".end"]
@@ -244,7 +323,12 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 users = [(n_, k) for n_, k, _, mdl in _elements(body) if mdl.lower() == name]
                 if not users:
                     raise
-                if all(k == "D" for _, k in users):
+                odd = {n_: o for n_, _ in users if (o := _odd_diode(parts.get(_ref(n_, parts), {})))}
+                if odd:
+                    for n_, o in odd.items():
+                        dropped[_ref(n_, parts)] = f"a {o} diode with no SPICE model '{name}': left out"
+                    body = [ln for ln in body if not ln.split() or ln.split()[0] not in odd]
+                elif all(k == "D" for _, k in users):
                     led = any("LED" in parts.get(n_, {}).get("lib", "").upper() for n_, _ in users)
                     body.append(f".model {name} D(IS=1e-19 N=2 RS=5)" if led else f".model {name} D(IS=1e-14 N=1 RS=0.1)")
                     for n_, _ in users:  # with no Sim.Pins kicad-cli keeps symbol order (K, A): SPICE wants A, K
@@ -259,7 +343,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 else:
                     gone = {n_ for n_, _ in users}
                     for n_ in gone:
-                        dropped[n_] = f"no SPICE model '{name}': left out"
+                        dropped[_ref(n_, parts)] = f"no SPICE model '{name}': left out"
                     body = [ln for ln in body if not ln.split() or ln.split()[0] not in gone]
         else:
             raise RuntimeError("ngspice kept failing on missing models")
@@ -285,11 +369,22 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             todo += [b for b in adj.get(a, ()) if b not in seen]
         unknown = {}
         drivers = {}
+        # every fitted part the simulation has no element for (no model, or excluded from it)
+        there = {_ref(n_, parts) for n_, *_ in elems} | set(shorts)
+        absent = {ref for ref, info in parts.items() if ref not in there and not ref.startswith("#")
+                  and not info.get("dnp") and not _DC_OPEN.match(info.get("lib", ""))}
+        spans = {ref: len({p["net"] for p in parts[ref].get("pins", {}).values()
+                           if not p["net"].startswith("unconnected-")}) for ref in absent}
         for full, pins in knets.items():
             for ref, pin, typ in pins:
-                if ref in skipped and typ in _DRIVES:
-                    drivers.setdefault(full, f"driven by {ref}.{pin} ({parts.get(ref, {}).get('value', '')}), "
-                                             f"which has no SPICE model")
+                typ = typ.split("+")[0]
+                if ref not in absent or typ in _NO_EFFECT:
+                    continue
+                said = f"{ref}.{pin} ({parts[ref].get('value', '')}), which has no SPICE model"
+                if typ in _DRIVES:
+                    drivers.setdefault(full, f"driven by {said}")
+                elif spans[ref] > 1 and not CONNECTOR_REF.match(ref):   # all on one net: a test point, a tab
+                    drivers.setdefault(full, f"can be set by {said}")
         # a connector's pin: whatever is plugged in drives it. A net named in expect keeps its value
         # with nothing plugged in, so its range is still checked.
         for full, pins in knets.items():
@@ -334,11 +429,13 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         elif sp(full).lstrip("/").lower() in low:
             volts[short] = SIM._sig(low[sp(full).lstrip("/").lower()])
     unknown_out = {k.lstrip("/"): why for k, why in unknown.items()}
-    violations, warnings = [], []
+    violations, warnings, cant = [], [], []
+    judged = any(n not in {k.lstrip('/') for k in rail_v} and n != "GND" for n in volts)
 
     for net, (lo, hi) in sorted(want.items()):
         if net in unknown_out:
             warnings.append({"check": "expected", "net": net, "why": f"can not check: {unknown_out[net]}"})
+            cant.append(f"{net}: {unknown_out[net]}")
         elif not (lo - 1e-9 <= volts.get(net, float("nan")) <= hi + 1e-9):
             violations.append({"check": "expected", "net": net, "volts": volts.get(net), "want": [lo, hi]})
 
@@ -352,7 +449,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         by_ref.setdefault(ref, []).append((pin, net, typ))
     for ref, pins in sorted(by_ref.items()):
         sup = [volts[n] for _, n, t in pins if t == "power_in" and n in volts]
-        if len(sup) < 2 or ref.startswith("#"):
+        if len(sup) < 2 or ref.startswith("#") or parts.get(ref, {}).get("dnp"):
             continue
         # a supply pin on a net of unknown voltage (VIN with only caps on it): the known ones may be
         # only its grounds, so the chip's real supply is not known and its pins can't be judged
@@ -361,8 +458,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             warnings.append({"check": "supply_unknown", "part": ref, "nets": blind,
                              "why": f"can not check {ref}'s pins: no voltage known for its supply "
                                     f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
+            cant.append(f"{ref}'s pins: no voltage known for its supply {', '.join(blind)}")
             continue
-        top, bot = max(sup), min(sup)
+        top, bot, judged = max(sup), min(sup), True
         for pin, net, t in pins:
             if t == "power_in" and net in volts and abs(volts[net]) < 1e-6 and top > 0 and \
                     net not in ("GND",) and _rail_volts(net) is None and net not in {k.lstrip("/") for k in rail_v}:
@@ -388,21 +486,25 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                               if k.lower() in ("voltage", "rating", "voltage rating", "v")])
             m = _RATING.search(src)
             if m:
-                rating = float(m.group(1))
+                rating, judged = float(m.group(1)), True
                 item = {"check": "cap_voltage", "part": ref, "volts": SIM._sig(dv), "rating": rating}
                 if dv > rating:
                     violations.append(item)
                 elif dv > 0.8 * rating:
                     warnings.append(item)
         elif ref[:1] == "R":
-            try:
-                r = SIM._spice_value(info["value"])
-            except (AttributeError, TypeError):
-                continue
             m = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
-            if not m or m.group(1) not in _R_PKG_W or r <= 0:
+            if not m or m.group(1) not in _R_PKG_W or info.get("dnp"):
                 continue
-            p, rating = dv * dv / r, _R_PKG_W[m.group(1)]
+            try:
+                r = part_value(info["value"], "R")
+            except ValueError as e:
+                warnings.append({"check": "resistor_power", "part": ref, "why": f"can not check: {e}"})
+                cant.append(f"{ref}'s power: {e}")
+                continue
+            if r <= 0:
+                continue
+            p, rating, judged = dv * dv / r, _R_PKG_W[m.group(1)], True
             item = {"check": "resistor_power", "part": ref, "watts": SIM._sig(p), "rating_w": rating,
                     "package": m.group(1)}
             if p > rating:
@@ -410,7 +512,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             elif p > 0.5 * rating:
                 warnings.append(item)
 
-    return {"passed": not violations, "nets": volts, "unknown": unknown_out, "violations": violations,
+    if not judged and not violations and not cant:
+        cant.append("nothing to judge: no expected range, chip, capacitor rating or resistor size on a net whose "
+                    "voltage is known")
+    return {**verdict(violations, "; ".join(cant) or None), "nets": volts, "unknown": unknown_out, "violations": violations,
             "warnings": warnings, "rails": {k.lstrip("/"): v for k, v in rail_v.items()},
             "rails_unknown": sorted(rails_unknown), "skipped": sorted(set(skipped) | set(dropped)),
             **({"assumed_models": assumed} if assumed else {}),

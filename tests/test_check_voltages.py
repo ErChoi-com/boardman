@@ -270,3 +270,51 @@ def test_chip_with_an_unknown_supply_is_not_judged_against_its_grounds(work):
     out = M.check_voltages(sch, rails={"VIN": 12})
     assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
     assert not [w for w in out["warnings"] if w.get("part") == "U1"], out["warnings"]
+
+
+def _board(work, parts, nets):
+    import _validation as V
+    _n[0] += 1
+    return V.schematic(work / f"b{_n[0]}", parts, nets)
+
+
+def test_a_net_a_part_with_no_model_could_set_is_unknown_and_an_expect_on_it_is_not_checked(work):
+    """Mistake caught: the divider's voltage reported for a net a zener, a Schottky, a switch or a pot holds
+    elsewhere, and an expect of that wrong voltage passing; the unknown not reaching what hangs off the net."""
+    for ref, p in (("D1", ("Device:D_Zener", "5V1")), ("D1", ("Device:D_Zener", "BZT52C5V1")),
+                   ("D1", ("Device:D_Schottky", "SS34")), ("SW1", ("Switch:SW_Push", "SW"))):
+        sch = _board(work, {"R1": "1k", "R2": "10k", "R3": "10k", "C1": "100n", ref: p},
+                     {"+12V": ["R1.1"], "OUT": ["R1.2", "R2.1", "R3.1", f"{ref}.1"], "FAR": ["R3.2", "C1.1"],
+                      "GND": ["R2.2", f"{ref}.2", "C1.2"]})
+        out = M.check_voltages(sch, expect={"OUT": [10, 12]})
+        assert {"OUT", "FAR"} <= set(out["unknown"]) and ref in out["unknown"]["OUT"], (p, out)
+        assert out["passed"] is None and out["status"] == "not checked" and "OUT" in out["why"], (p, out)
+
+
+def test_a_fuse_or_a_bead_is_a_closed_one(work):
+    """Mistake caught: the far side of a fuse left at 0 V or unknown; its drop taken as nothing to say."""
+    sch = _board(work, {"F1": "500mA", "FB1": "600R", "R1": "10k", "R2": "10k"},
+                 {"+5V": ["F1.1"], "A": ["F1.2", "FB1.1"], "B": ["FB1.2", "R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]})
+    out = M.check_voltages(sch, expect={"MID": "2.5±1%", "B": "5±1%"})
+    assert out["passed"] is True and set(out["assumed_models"]) == {"F1", "FB1"}, out
+
+
+def test_the_simulation_uses_the_values_the_schematic_states(work):
+    """Mistake caught: '1M 5%' (KiCad passes it on as written) taken by SPICE as a milliohm, '4k02' as 4k; a
+    value that is no number guessed; a part marked do-not-populate still in the circuit."""
+    import re
+    from pathlib import Path
+    for top, bottom, mid in (("1M 5%", "1M", 2.5), ("4k02 1%", "1k", 5 / 5.02), ("2,2 MΩ", "1Meg", 5 / 3.2)):
+        out = M.check_voltages(_board(work, {"R1": top, "R2": bottom},
+                                      {"+5V": ["R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]}))
+        assert abs(out["nets"]["MID"] - mid) < 1e-3 * mid, (top, bottom, out["nets"])
+    nets = {"+5V": ["R1.1", "R3.1"], "MID": ["R1.2", "R2.1", "R3.2"], "GND": ["R2.2"]}
+    out = M.check_voltages(_board(work, {"R1": "10k", "R2": "10k", "R3": "TBD"}, nets), expect={"MID": 2.5})
+    assert out["passed"] is None and "TBD" in out["unknown"]["MID"], out
+    sch = _board(work, {"R1": "10k", "R2": "10k", "R3": "10k"}, nets)
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 10 / 3) < 1e-3
+    text = Path(sch).read_text(encoding="utf-8")
+    fitted = re.sub(r'\(dnp no\)((?:(?!\(dnp ).)*?\(property "Reference" "R3")', r'(dnp yes)\1', text, flags=re.S)
+    assert fitted.count("(dnp yes)") == 1
+    Path(sch).write_text(fitted, encoding="utf-8")
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 2.5) < 1e-3
