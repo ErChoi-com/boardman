@@ -5,6 +5,7 @@ hid-generic, evdev and cdc-acm drivers take the device. Two devices: the STM32F0
 the RP2040 in rp2040js with TinyUSB's own examples, unmodified (TINYUSB_PATH: a checkout). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
 and TRACEWRIGHT_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
+import base64
 import json
 import os
 import re
@@ -317,7 +318,8 @@ class Pico:
                 assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
             return str(d / f"{example}.elf")
         self.said: list = []
-        self.w = fwsim.Worker("rp2040", R._once(f"tinyusb {example}", build), avcc=3.3, aref=None, pins=["GPIO25"], pulls={})
+        self.elf = R._once(f"tinyusb {example}", build)
+        self.w = fwsim.Worker("rp2040", self.elf, avcc=3.3, aref=None, pins=["GPIO25"], pulls={})
         self.port = self.w.call({"op": "usbip", "port": 0})["port"]
 
     def run(self, seconds: float):
@@ -350,15 +352,14 @@ def test_the_rp2040s_usb_port_packet_by_packet():
         "in": [{**ack, "data": [10, 11], "data1": False}, {**ack, "data": [20], "data1": True}, {"is": "nak"}],
         "inEvents": [[in2, 0], [in2, in2], [0, 0]], "inLeft": 0,
         "out": ["ack", "ack", 1, "ack", "nak"], "outEvents": [[out2, 0], [out2, out2]], "outData": [[1, 2, 3], 4, 3, 1],
-        "abort": ["nak", in2, 1], "again": [[10], 0], "stall": ["nak", "stall", "nak", "stall"],
+        "first": [10], "abort": ["nak", in2, 1], "again": [[10], 0], "stall": ["nak", "stall", "nak", "stall"],
         "sof": [1, 2, 0], "dropped": [False, 0, 0], "notes": []}
 
 
 def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():
     """TinyUSB's serial port and disk: the descriptors, a request it lacks, bulk data of every awkward length both ways, a
-    transfer taken back, one client at a time, a client that says nothing, and the chip's own reset, after which it enumerates anew.
-    Catches: lost or doubled packets (the data toggles, the second buffer), a buffer finished before the host asks, a reset
-    that leaves the client attached to nothing."""
+    transfer taken back, one client at a time, a client that says nothing, and one that comes after another has gone.
+    Catches: lost or doubled packets (the data toggles, the second buffer), a buffer finished before the host asks."""
     m, open_ = Pico("cdc_msc"), []
 
     def client() -> Client:
@@ -411,6 +412,21 @@ def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():
         m.w.close()
 
 
+def test_a_reset_of_the_rp2040_unplugs_its_usb_device():
+    """The USB block reset by the firmware, and the whole chip twice: the client's connection ends, and the device is offered again
+    once the firmware has set it up. Catches: a client left attached to nothing, a device that never comes back."""
+    m = Pico("cdc_msc")
+    m.w.close()
+    image = fwsim.elf_image(m.elf)
+    load = {"chip": "rp2040", "lib": str(fwsim.find_package("rp2040js").resolve()), "avcc": 3.3, "aref": None, "pins": [], "pulls": {}, "segments": [
+        {"space": s["space"], "addr": s["addr"], "b64": base64.b64encode(s["data"]).decode()} for s in image["segments"]]}
+    r = subprocess.run([fwsim.node_exe(), str(HERE / "firmware" / "rp2040_usb_reset.mjs"), str(Path(fwsim.WORKER).parent)],
+                       input=json.dumps(load), capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert json.loads(r.stdout) == {"start": "ready", "attached": ["attached", 320, False], "block": ["no device", True], "chip": "ready",
+                                    "whileAttached": ["no device", True], "again": "ready", "errors": []}
+
+
 def test_linux_takes_tinyusbs_serial_port_and_disk():
     """The kernel's cdc-acm driver echoes text through the port, and its usb-storage and file system drivers read the disk's
     file and write one. Catches: a composite device or a bulk endpoint only this project's own client understands."""
@@ -446,7 +462,7 @@ def test_the_bench_offers_an_rp2040_boards_usb():
     """Catches: a Pico board whose USB the bench refuses, or forgets at a restart."""
     m = Pico("hid_composite")
     m.w.close()
-    b = B.make_bench(R._board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"), R._once("tinyusb hid_composite", lambda: None))
+    b = B.make_bench(R._board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"), m.elf)
     try:
         port = b.usbip()
         b.run(0.3)

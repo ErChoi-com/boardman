@@ -38,6 +38,8 @@ seen.outEvents = [done(), done()];
 seen.outData = [Array.from(rp.usbDPRAM.slice(0x300, 0x303)), rp.usbDPRAM[0x340], r(OUT2) & 0x3ff, r(OUT2) >>> 16 & 0x3ff];
 // the next single one is buffer 0 again
 w(IN2, SELECT | FULL | AVAILABLE | 1);
+seen.first = port.in(9, 2).data;                                        // and the other one is next, unless SELECT says 0
+w(IN2, SELECT | FULL | AVAILABLE | 1);
 w(REG + 0x60 + SET, 1 << 4);                                            // revoked: NAK, though the buffer is there
 seen.abort = [port.in(9, 2).is, r(REG + 0x64), r(REG + 0x8c) >>> 18 & 1];
 w(REG + 0x60 + CLEAR, 1 << 4); w(REG + 0x64 + CLEAR, 1 << 4);
