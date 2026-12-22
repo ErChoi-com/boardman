@@ -425,8 +425,13 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     # the way out of every other pin stays free, so its own wire or symbol still has room
     lanes = frozenset((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                       for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
-    lanes |= _RESERVED.get(str(Path(schematic_path).resolve()), frozenset())
-    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
+    # room held for a label that is still to come: neither the symbol nor its stub goes through it
+    # (the stub may run along another pin's lane, but a wire down through a label's text cuts it)
+    held = _RESERVED.get(str(Path(schematic_path).resolve()), frozenset()) - {
+        (m.pins[pin]["cell"][0] + m.pins[pin]["out"][0] * i, m.pins[pin]["cell"][1] + m.pins[pin]["out"][1] * i)
+        for i in range(1, 4)}
+    lanes |= held
+    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes, block=held)
     if found:
         return found
 
@@ -443,7 +448,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                             out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
         return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
 
-    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
+    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes, block=held)
             or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts)
             or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
 
