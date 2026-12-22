@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -82,7 +83,7 @@ def _board(lib: str = "MCU_RaspberryPi:RP2040", value: str = "RP2040") -> str:
         sch = create_project(str(_DIR / f"sch_{name}"), name)["schematic"]
         SC.add_symbol(sch, lib, 120, 100, ref="U1", value=value)
         nets = {"GPIO0": "TXD", "GPIO1": "RXD", "GPIO5": "GATE", "GPIO15": "BTN", "GPIO16": "PWM", "GPIO18": "PWMPC",
-                "GPIO25": "LED", "GPIO26": "POT", "GPIO27": "RC", "XIN": "XIN", "XOUT": "XOUT"}
+                "GPIO25": "LED", "GPIO26": "POT", "GPIO27": "RC", "XIN": "XIN", "XOUT": "XOUT", "VBUS": "VBUS", "VSYS": "VSYS"}
         for p in SC.get_symbol_pins(sch, "U1"):
             base = re.split(r"[/_]", p["name"])[0]
             if p["name"] in ("IOVDD", "ADC_AVDD", "USB_VDD", "VREG_VIN", "3V3"):
@@ -97,6 +98,9 @@ def _board(lib: str = "MCU_RaspberryPi:RP2040", value: str = "RP2040") -> str:
             _place(sch, "Device:Crystal", 40, 40, "Y1", "12MHz", {"1": "XIN", "2": "XOUT"})
             _place(sch, "Device:R", 60, 40, "R1", "330", {"1": "LED", "2": "LEDA"})
             _place(sch, "Device:LED", 80, 40, "D1", "red LED", {"2": "LEDA", "1": "GND"})
+        else:                           # something on the module's VBUS and VSYS
+            _place(sch, "Device:R", 60, 40, "R4", "10k", {"1": "VBUS", "2": "GND"})
+            _place(sch, "Device:R", 80, 40, "R5", "10k", {"1": "VSYS", "2": "GND"})
         _place(sch, "Switch:SW_Push", 220, 40, "SW1", "A", {"1": "BTN", "2": "GND"})
         _place(sch, "Device:R_Potentiometer", 220, 110, "RV1", "10k", {"1": "+3V3", "2": "POT", "3": "GND"})
         _place(sch, "Device:R", 60, 200, "R3", "10k", {"1": "PWM", "2": "RC"})
@@ -341,3 +345,85 @@ def test_pwm_through_a_real_rc_filter_and_back():
     assert vdd == 3.3 and abs(got["mean"] - duty * vdd) < 0.01, (got, duty * vdd, pot)
     assert abs((got["max"] - got["min"]) - hi * (1 - b)) < 0.004, (got, hi * b, hi)
     assert abs(rc / 4096 * vdd - duty * vdd) < 0.02, (rc, duty * vdd)
+
+
+def test_a_pico_module_is_in_the_circuit_with_its_own_supplies():
+    """The same board with a Pico: its 3V3 comes from the module (nothing else on the board makes it), the pot's volts
+    reach the ADC, and its PWM reaches the filter. VBUS gives 5 V and VSYS a Schottky drop less; its ADC reference is
+    3V3 through the module's 200 ohm.
+    Catches: the module left out as an MCU without a supply pin, with an ADC that reads half scale for ever."""
+    try:
+        from kicad_mcp.cosim_spice import ngspice_lib
+        ngspice_lib()
+    except (FileNotFoundError, OSError) as e:
+        raise unittest.SkipTest(f"ngspice: {e}") from None
+    with C.Cosim(_board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"), _elf(), warm_up_s=0.06, slice_s=1e-4) as c:
+        c.stick("POT", 0.3)
+        c.run(0.03)
+        t0 = c.t
+        c.run(0.03)
+        pot, rc = (int(x) for x in LINE.findall(c.bench.uart_text["uart0"])[-1][:2])
+        mean, vbus, vsys = c.rail("RC", since=t0)["mean"], c.rail("VBUS")["last"], c.rail("VSYS")["last"]
+        errors = c.bench.errors
+    assert errors == [] and abs(pot - 0.3 * 4096) < 12 and abs(mean - pot / 4096 * 3.3) < 0.01, (errors, pot, mean)
+    assert abs(rc - mean / 3.3 * 4096) < 25 and abs(vbus - 5) < 0.01 and 4.6 < vsys < 4.95, (rc, vbus, vsys)
+
+
+def test_dma_moves_its_data_when_the_request_comes():
+    """64 transfers at a 10 kHz PWM's wraps take 6.3 to 6.4 ms, at a 1 MHz pacing timer 64 us, 2000 words unpaced
+    16 us at 125 MHz; four bytes arrive by DMA from the serial port; a channel without an end leaves the core running.
+    Catches: rp2040js's own pacing (a wrap's request never dropped, the timers' fraction upside down, no time at all
+    for unpaced ones, which then never let go), no request from a received byte."""
+    text, faults, notes = "", [], []
+    w = _dma_worker()
+    try:
+        def ask(c, more=b""):
+            nonlocal text
+            n = len(text)
+            w.call({"op": "uart", "name": "uart0", "bytes": [ord(c)]})
+            for i in range(12):
+                s = w.run(0.002)
+                if i == 1 and more:
+                    w.call({"op": "uart", "name": "uart0", "bytes": list(more)})
+                text += bytes(s["uart"].get("uart0", [])).decode()
+                faults.extend(s["faults"])
+                notes.extend(s["notes"])
+            return text[n:].split()
+        text += bytes(w.run(0.02)["uart"].get("uart0", [])).decode()
+        got = {c: ask(c) for c in "wtme"}
+        assert ask("r", b"DMA!") == ["r", "DMA!"], text
+        assert ask("d") == ["d", "on"] and len(faults) == 1 and "DMA channel 0" in faults[0] and "bus error" in faults[0], (text, faults)
+    finally:
+        w.close()
+    assert 6300 <= int(got["w"][1]) <= 6402, got
+    assert 63 <= int(got["t"][1]) <= 67 and got["t"][2] == "0", got
+    assert 16 <= int(got["m"][1]) <= 18 and got["m"][2] == "0", got
+    assert got["e"] == ["e", "1", "1"] and notes == [], (got, notes)
+
+
+def test_the_core_stops_where_the_chip_takes_a_hardfault():
+    """A jump to where nothing is and one into RAM without code, a load from an odd address, an undefined instruction: one error saying what and where,
+    within seconds, and nothing the firmware would have done after it. A write to address 0 is reported and changes nothing.
+    Catches: garbage run on and on (a note for every word of it, until the worker's answer is too long to send)."""
+    for c, said in (("x", "jumped to an address with no code, at 0x20050000"), ("y", "HardFault"), ("o", "at the odd address 0x2"), ("u", "no instruction"),
+                    ("z", "wrote to the boot ROM")):
+        w = _dma_worker()
+        try:
+            w.run(0.02)
+            w.call({"op": "uart", "name": "uart0", "bytes": [ord(c)]})
+            t0 = time.monotonic()
+            runs = [w.run(0.05) for _ in range(3)]
+            assert time.monotonic() - t0 < 30, c
+        finally:
+            w.close()
+        text = b"".join(bytes(s["uart"].get("uart0", [])) for s in runs).decode()
+        faults, notes = [f for s in runs for f in s["faults"]], [n for s in runs for n in s["notes"]]
+        assert len(faults) == 1 and said in faults[0] and notes == [], (c, faults, notes)
+        assert ("on" in text) == (c == "z"), (c, text)
+
+
+def _dma_worker() -> fwsim.Worker:
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "rp2040_dma.c").replace(
+        "hardware_flash)", "hardware_flash hardware_dma)")
+    return fwsim.Worker("rp2040", _build("dma", {"CMakeLists.txt": cm, "rp2040_dma.c": FW / "rp2040_dma.c"}), avcc=3.3,
+                        aref=None, pulls={}, pins=["GPIO0"])

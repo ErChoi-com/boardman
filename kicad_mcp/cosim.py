@@ -64,8 +64,9 @@ TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part
 LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
 SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0.398 V (worst-case thresholds)
 IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "pull_up_ohms", "pin_farad": "pin_farad"}
-VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD")
-VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD")
+VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD", "3V3")
+VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD", "ADC_VREF")
+MODULE_USB = (5.0, 200.0)       # a Pico's USB socket: volts on VBUS; ohms from 3V3 to ADC_VREF on the module
 RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
@@ -178,6 +179,9 @@ class Board:
         self.vdd = self.vdd_net = None  # the MCU's supply node and its net
         self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts, its own)
         self.vdda = None
+        self.fed: set = set()           # the nodes with a source
+        self.usb_out = None             # the net a module's own USB socket puts 5 V on
+        self.module = False             # the MCU part is a board of its own with a regulator (a Pico)
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
         self.rails = {}                 # net -> volts (from the intent)
         self.host = None                # source of the USB host's voltage
@@ -192,6 +196,10 @@ class Board:
         if self.host is None:           # no USB connector: a bench supply where the board's power comes in
             for net, volts in self._feeds(plan.get("vcc")).items():
                 self._supply(net, volts)
+        elif self.module:               # a Pico makes its 3V3 itself, whatever else is plugged in
+            self._supply(self.vdd_net, self.nominal(plan.get("vcc")))
+        if self.usb_out and _node(self.usb_out) not in self.fed | {"0"}:
+            self._supply(self.usb_out, MODULE_USB[0])
         for net in self.rails:
             if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
                 self.save.add(f"v({_node(net)})")
@@ -222,6 +230,7 @@ class Board:
         """A source of `volts` behind 50 mOhm on a net; the first is the one Cosim.supply() moves."""
         name = "supply" if self.host is None else f"supply_{_node(net)}"
         src, n = self._src(f"v{name}", volts), _node(net)
+        self.fed.add(n)
         self.host = self.host or src
         self.lines += [f"B{name} {n}_s 0 V=v({src[1:]})", f"R{name} {n}_s {n} 0.05"]
         self.values[name] = volts
@@ -396,6 +405,7 @@ class Board:
         self.currents["usb"] = "vi_usb"
         self.save.add("i(vi_usb)")
         vbus = _node(by["VBUS"])
+        self.fed.add(vbus)
         self.lines += ["Vi_usb host usb_1 0",
                        f"R{ref}cable usb_1 usb_2 {S['usb_cable_ohms']:.6g}",
                        f"L{ref}cable usb_2 {vbus} {S['usb_cable_henry']:.6g}"]
@@ -449,6 +459,16 @@ class Board:
         self.vdd, self.vdd_net = _node(vdd), vdd.lstrip("/")
         self.vdda = _node(next((by[n] for n in VDDA_PINS if n in by), vdd))
         S = self.standins
+        self.module = "VSYS" in by and "3V3" in by
+        if self.module:                 # its USB plugged in: 5 V on VBUS, through its Schottky to VSYS
+            self.models["DSCH"] = ".model DSCH D(IS=1e-5 N=1.1 RS=0.05 CJO=50p)"
+            self.skipped.append((ref, "its regulator's input current: 3V3 is a steady source, VSYS and VBUS carry only the board's loads"))
+            if "VBUS" in by:
+                self.usb_out = by["VBUS"].lstrip("/")
+                self.save |= {f"v({_node(by[n])})" for n in ("VBUS", "VSYS") if _node(by[n]) != "0"}
+                self.lines.append(f"D{ref}s {_node(by['VBUS'])} {_node(by['VSYS'])} DSCH")
+            if self.vdda != self.vdd:
+                self.lines.append(f"R{ref}ref {self.vdd} {self.vdda} {MODULE_USB[1]:g}")
         self.save.update({f"v({self.vdd})", f"v({self.vdda})"})
         self.lines.append(f"I{ref}dd {self.vdd} 0 {S['mcu_idd']:.6g}")
         for pin, q in self.plan["pins"].items():
@@ -569,6 +589,9 @@ class Cosim:
             self.spice.close()
             self.spice = None
         self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins)
+        if self.board.vdd is None:
+            self.bench.add_error("Co-simulation: the MCU isn't in the circuit (no supply pin found on it), so the firmware sees "
+                                 "none of the circuit's voltages and drives nothing. Don't trust this run's readings.")
         self.t = 0.0                    # circuit time; Renode's own time is bench.t
         self.t_renode0 = self.bench.t
         self.trace: list = []
