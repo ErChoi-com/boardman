@@ -2,10 +2,57 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import storage
 from .app import check_not_open, cli, mcp
+
+PARITY_KINDS = ("missing_footprint", "extra_footprint", "duplicate_footprints", "net_conflict",
+                "footprint_symbol_mismatch", "footprint_symbol_field_mismatch")
+SILK_KINDS = ("silk_over_copper", "silk_overlap", "silk_edge_clearance")
+# what KiCad 10 calls an error in a new project: one set to 'ignore' is a fault nobody will hear of
+DRC_ERROR_KINDS = ("annular_width", "clearance", "copper_edge_clearance", "courtyards_overlap", "creepage",
+                   "diff_pair_gap_out_of_range", "diff_pair_uncoupled_length_too_long", "drill_out_of_range",
+                   "footprint", "hole_clearance", "invalid_outline", "item_on_disabled_layer",
+                   "items_not_allowed", "length_out_of_range", "malformed_courtyard", "microvia_drill_out_of_range", "npth_inside_courtyard",
+                   "pth_inside_courtyard", "shorting_items", "skew_out_of_range", "solder_mask_bridge", "starved_thermal",
+                   "text_on_edge_cuts", "through_hole_pad_without_hole", "too_many_vias", "track_angle",
+                   "track_on_post_machined_layer", "track_segment_length", "track_width", "tracks_crossing",
+                   "unconnected_items", "unresolved_variable", "zones_intersect")
+ERC_ERROR_KINDS = ("bus_definition_conflict", "bus_entry_needed", "bus_to_bus_conflict", "bus_to_net_conflict", "conflicting_netclasses",
+                   "different_unit_footprint", "different_unit_net", "duplicate_reference", "duplicate_sheet_names",
+                   "extra_units", "hier_label_mismatch", "label_dangling", "missing_power_pin", "multiple_net_names", "pin_not_connected",
+                   "pin_not_driven", "pin_to_pin", "power_pin_not_driven", "unannotated", "unit_value_mismatch", "unresolved_variable",
+                   "wire_dangling")
+
+
+def _not_compared(board: Path, said: str, out: Path) -> str | None:
+    """Why KiCad did not compare the board with its schematic, or None when it did. kicad-cli exits
+    0 with an empty parity list when it could not read the schematic; it then prints two 'Found <n>
+    ...' totals (violations, unconnected) and not the third, whatever the language."""
+    if not board.with_suffix(".kicad_sch").exists():
+        return f"no schematic beside the board ({board.stem}.kicad_sch)"
+    lines = [ln.strip() for ln in said.splitlines() if str(out) not in ln]
+    if sum(bool(re.search(r"(?<!\S)\d+(?!\S)", ln)) for ln in lines) < 3:
+        return f"KiCad could not compare the board with {board.stem}.kicad_sch: {' '.join(lines)[:300]}"
+    return None
+
+
+def _ignored(design: Path, kinds: tuple, *where: str) -> list[str]:
+    """Those of kinds the project sets to 'ignore', which takes them out of KiCad's report altogether."""
+    try:
+        sev = json.loads(design.with_suffix(".kicad_pro").read_text(encoding="utf-8"))
+        for k in (*where, "rule_severities"):
+            sev = sev[k]
+        return [k for k in kinds if sev.get(k) == "ignore"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def not_reported(kinds: list[str]) -> str | None:
+    """The reason a check that relies on these ignored kinds was not made, None for no kinds."""
+    return f"the project sets {', '.join(kinds)} to 'ignore', so KiCad does not report them" if kinds else None
 
 
 @mcp.tool()
@@ -14,7 +61,10 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     Zones are checked as last filled; refill_zones=True refills and saves them first in the same
     kicad-cli run (cheaper than fill_zones followed by run_drc). When the project has a schematic,
     the board is also compared with it (schematic_parity: footprints, fields and attributes that
-    'Update PCB from Schematic' would change; parity_details lists them)."""
+    'Update PCB from Schematic' would change; parity_details lists them). schematic_parity is None
+    when they could not be compared; schematic_parity_not_checked then says why (also when the project
+    turns some of the comparison off). ignored_by_project lists the kinds of fault the project's severities
+    hide: KiCad says nothing about them, found or not."""
     out = Path(board_path).with_suffix(".drc.json")
     extra, written = [], [out]
     if Path(board_path).with_suffix(".kicad_sch").exists():
@@ -24,7 +74,7 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
         extra += ["--refill-zones", "--save-board"]  # keep --schematic-parity
         written += [Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl")]
     with storage.external(*written):
-        cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
+        said = cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
 
     def brief(v):
@@ -35,19 +85,24 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
 
     viol = rep.get("violations", [])
     unc = rep.get("unconnected_items", [])
+    parity = rep.get("schematic_parity", [])
+    blind = _not_compared(Path(board_path), said, out)
+    off = _ignored(Path(board_path), DRC_ERROR_KINDS + SILK_KINDS + PARITY_KINDS, "board", "design_settings")
+    gap = blind or not_reported([k for k in off if k in PARITY_KINDS])
     return {"violations": len(viol), "unconnected": len(unc),
-            "schematic_parity": len(rep.get("schematic_parity", [])),
+            "schematic_parity": None if blind else len(parity),
+            **({"schematic_parity_not_checked": gap} if gap else {}),
             "details": [brief(v) for v in viol[:max_items]],
             "unconnected_details": [brief(v) for v in unc[:max_items]],
-            **({"parity_details": [brief(v) for v in rep.get("schematic_parity", [])[:max_items]]}
-               if "--schematic-parity" in extra else {}),
+            **({"ignored_by_project": off} if off else {}),
+            **({} if blind else {"parity_details": [brief(v) for v in parity[:max_items]]}),
             "report": str(out)}
 
 
 @mcp.tool()
 def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     """Electrical-rule check on the whole project (root sheet and every sub-sheet), whichever sheet
-    you pass."""
+    you pass. ignored_by_project lists the kinds of error the project's severities hide."""
     from .hierarchy import project_root
     schematic_path = str(project_root(schematic_path))
     out = Path(schematic_path).with_suffix(".erc.json")
@@ -55,8 +110,15 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
         cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
     viol = [v for s in rep.get("sheets", []) for v in s.get("violations", [])]
-    return {"violations": len(viol), "report": str(out),
+    # kicad-cli lists an exclusion as an entry of its own and still reports the violation it excludes beside it
+    about = lambda v: (v.get("type"), frozenset(i.get("uuid") for i in v.get("items", [])))  # noqa: E731
+    meant = {about(v) for v in viol if v.get("excluded")}
+    live = {about(v) for v in viol if not v.get("excluded")}
+    viol = [{**v, "excluded": True} if about(v) in meant else v for v in viol if not (v.get("excluded") and about(v) in live)]
+    off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
+    return {"violations": len(viol), "report": str(out), **({"ignored_by_project": off} if off else {}),
             "details": [{"type": v.get("type"), "severity": v.get("severity"),
+                         **({"excluded": True} if v.get("excluded") else {}),
                          "description": v.get("description"),
                          "items": [i.get("description") for i in v.get("items", [])][:3]}
                         for v in viol[:max_items]]}

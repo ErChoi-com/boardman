@@ -638,7 +638,7 @@ def test_files_and_folders_without_write_access(work):
 DIRECT_WRITERS = {
     "_fill_worker.py": 1, "app.py": 1, "bench.py": 2, "bench_web.py": 1, "checkpoints.py": 7, "circuit_tests.py": 2,
     "copper_check.py": 2, "cost.py": 2, "custom_parts.py": 4, "drawing_sheet.py": 5, "explore_core.py": 4,
-    "explore_pcb.py": 1, "exports.py": 8, "fab.py": 6, "firmware.py": 5, "footprint_editor.py": 2, "fw_props.py": 2,
+    "explore_pcb.py": 1, "exports.py": 8, "design_check.py": 1, "fab.py": 8, "firmware.py": 5, "footprint_editor.py": 2, "fw_props.py": 2,
     "guided_route.py": 1, "image_convert.py": 4, "kicad/cli.py": 2, "layout.py": 1, "netlist_design.py": 3,
     "panelize.py": 3, "pcb_models_stackup.py": 2, "pcb_more.py": 8, "pcb_vias_arcs.py": 1, "pcm.py": 4,
     "project.py": 2, "renode_stub.py": 2, "sch_graphics_variants.py": 5, "sch_nets.py": 1, "sch_project_more.py": 10,

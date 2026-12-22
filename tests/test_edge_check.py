@@ -92,3 +92,126 @@ def test_a_project_copy_of_a_library_socket_is_still_checked(board):
     e = _row(r, "J1")
     assert e["footprint"].startswith("myproj:") and e["faces"] == side, e
     assert not r["passed"] and e["set_back_mm"] == pytest.approx(2, abs=1e-3), r
+
+
+def test_auto_place_puts_a_socket_with_no_edge_marker_on_the_edge(board):
+    """auto_place seats an edge socket whose footprint has no "PCB Edge" marker (HRO's USB-C) with
+    its mouth flush on the board edge, as it does a marked one: check_edge_connectors passes on what
+    auto_place wrote, with no courtyard overlap, from three different starting spots. Before, the
+    socket's courtyard was kept inside the edge clearance and the mouth ended 1.35 mm inside, with
+    nothing said."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.layout import auto_place
+    place_footprint(board, USB_C, "J1", "USB_C", 125, 120)
+    place_footprint(board, MARKED, "J2", "USB3", 125, 110)
+    place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 125, 130)
+    for seed, (x, y, rot) in enumerate(((125, 120, 0), (110, 132, 90), (140, 108, 180))):
+        move_footprint(board, "J1", x, y)
+        r = auto_place(board, seed=seed)
+        forget()
+        assert r["unplaced"] == [] and r["overlaps_after"] == [], r
+        e = check_edge_connectors(board)
+        assert e["passed"], e["failures"]
+        assert _row(e, "J1")["set_back_mm"] == pytest.approx(0, abs=0.1), e   # flush, not past the edge
+        assert _row(e, "J2")["set_back_mm"] <= 0.1, e
+
+
+def test_a_socket_too_long_for_its_first_edge_is_seated_on_another(project):
+    """On a board 60 x 11.5 mm the HRO socket does not fit the short left edge: auto_place puts its
+    mouth flush on an edge it does fit. Catches: a socket with an edge point skipping the other
+    edges and ending inside the board (1.85 mm inside the top edge here)."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.board import set_board_outline
+    from kicad_mcp.layout import auto_place
+    b = project["board"]
+    set_board_outline(b, 100, 100, 60, 11.5)
+    place_footprint(b, USB_C, "J1", "USB_C", 130, 105)
+    r = auto_place(b, seed=0)
+    forget()
+    assert r["unplaced"] == [], r
+    e = check_edge_connectors(b)
+    assert e["passed"] and _row(e, "J1")["set_back_mm"] == pytest.approx(0, abs=0.1), e
+
+
+def test_a_vertical_socket_is_not_seated_on_an_edge(board):
+    """A vertical RJ45 takes its plug from above: its mouth can't be told (a note, not a failure),
+    and auto_place keeps it inside the edge clearance like any part. Catches: its pads sitting at one
+    end of the body being read as a side-entry socket."""
+    from kicad_mcp.app import forget, load
+    from kicad_mcp.courtyard import courtyard_bbox_mm
+    from kicad_mcp.layout import auto_place
+    place_footprint(board, "Connector_RJ:RJ45_Molex_0855135013_Vertical", "J1", "RJ45", 125, 120)
+    r = check_edge_connectors(board)
+    assert r["passed"] and any(n.startswith("J1:") for n in r["notes"]), r
+    auto_place(board, seed=0)
+    forget()
+    cy = courtyard_bbox_mm(load(board).FindFootprintByReference("J1"))[0]
+    forget()
+    assert cy[0] >= 100.5 - 1e-6 and cy[1] >= 100.5 - 1e-6 and cy[2] <= 149.5 + 1e-6 and cy[3] <= 139.5 + 1e-6, cy
+
+
+def test_a_socket_hanging_off_the_board_is_reported(board):
+    """layout_report lists an edge socket whose body is over the outline while its mouth is inside
+    the board (it only overhangs where its mouth is). Catches: any part with an edge point excused."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.layout import layout_report
+    place_footprint(board, USB_C, "J1", "USB_C", 125, 139, rotation_deg=180)   # mouth faces up, body over the bottom edge
+    forget()
+    assert layout_report(board)["outside_outline"] == ["J1"]
+    move_footprint(board, "J1", 125, 100 + 3.65)
+    forget()
+    assert layout_report(board)["outside_outline"] == []   # mouth on the top edge: where it belongs
+    # the same on the bottom side, where the footprint is mirrored: flush on each edge is not "outside"
+    for i, rot in enumerate((0, 90, 180, 270)):
+        ref = f"JB{i}"
+        place_footprint(board, USB_C, ref, "USB_C", 125, 120, rotation_deg=rot, side="bottom")
+        e = _row(check_edge_connectors(board), ref)
+        move_footprint(board, ref, *e["move_mm"], relative=True)
+        forget()
+        assert _row(check_edge_connectors(board), ref)["set_back_mm"] == pytest.approx(0, abs=1e-3), rot
+        assert layout_report(board)["outside_outline"] == [], (rot, e["faces"])
+        move_footprint(board, ref, 125, 120)   # back inside, out of the next one's way
+        forget()
+
+def test_layout_report_judges_courtyard_overlap_on_the_shapes_as_drc_does(board):
+    """A 0603 tucked into the corner a SOT-23-5's stepped courtyard leaves free: the two boxes
+    overlap by 0.02 mm, the courtyards do not, KiCad's DRC reports no courtyards_overlap, and neither
+    does layout_report (it did, from the boxes: the gamepad example's C11 / U2). Pushed 0.5 mm
+    further in, both report it."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.layout import layout_report
+    place_footprint(board, "Package_TO_SOT_SMD:SOT-23-5", "U2", "LDO", 131.0, 121.5)
+    place_footprint(board, "Capacitor_SMD:C_0603_1608Metric", "C11", "1u", 134.6, 120.3)
+
+    def both():
+        forget()
+        drc = {v.get("type") for v in run_drc(board, max_items=200)["details"]}
+        forget()
+        return layout_report(board)["overlaps"], "courtyards_overlap" in drc
+    assert both() == ([], False)
+    move_footprint(board, "C11", -0.5, 1.0, relative=True)
+    assert both() == ([["C11", "U2"]], True)
+
+
+def test_layout_report_finds_an_overlap_under_a_repeated_reference(board):
+    """Two mounting holes both named REF**, one of them under R1: the overlap is reported every time,
+    as DRC reports it, whichever of the two holes KiCad lists first. Catches: one footprint kept per
+    reference, so the pair was judged on the wrong hole at random."""
+    from kicad_mcp.app import forget, load
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.layout import layout_report
+    place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 120, 120)
+    for i, (x, y) in enumerate(((110, 110), (120.5, 120))):
+        place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", f"H{i}", "M3", x, y)
+    forget()
+    b = load(board)
+    for fp in b.GetFootprints():
+        if fp.GetReference().startswith("H"):
+            fp.SetReference("REF**")
+    b.Save(board)
+    forget()
+    assert "courtyards_overlap" in {v.get("type") for v in run_drc(board, max_items=200)["details"]}
+    for _ in range(4):
+        forget()
+        assert ["R1", "REF**"] in [sorted(p) for p in layout_report(board)["overlaps"]]
