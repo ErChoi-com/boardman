@@ -1,4 +1,4 @@
-"""A small MCP client for practice runs: one boardman server kept running, driven from a shell
+"""A small MCP client for practice runs: one tracewright server kept running, driven from a shell
 the way an assistant's MCP client drives it. Every call and its answer is logged.
 
     python tests/practice/mcpc.py serve RUN_DIR &          start the server (stdio) for RUN_DIR

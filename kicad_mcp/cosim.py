@@ -407,7 +407,7 @@ class Board:
             ]
 
     def netlist(self) -> list:
-        return [f"* boardman co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
+        return [f"* tracewright co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
 
     def summary(self) -> dict:
         return {"seed": self.seed, "values": self.values, "skipped": self.skipped, "standins": self.standins,

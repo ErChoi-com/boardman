@@ -1,4 +1,4 @@
-"""Every small store boardman keeps answers as the plain Python structure it stands for: a library
+"""Every small store tracewright keeps answers as the plain Python structure it stands for: a library
 table, a part's fields and the net colours as a dict, the router's shape index as a set, whatever the
 order of the edits, and again after the file is read back.
 

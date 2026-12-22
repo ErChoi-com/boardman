@@ -282,7 +282,7 @@ class Stepper:
             body += [f"Vgrid_mark grid_mark 0 pulse(0 0 0 1n 1n {self.grid / 2!r} {self.grid!r})",
                      "Rgrid_mark grid_mark 0 1meg"]
         if not body or not body[0].startswith("*"):
-            body.insert(0, "* boardman co-simulation")
+            body.insert(0, "* tracewright co-simulation")
         save_cards = " ".join(save)
         body += [f".save {save_cards}", ".end"]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
