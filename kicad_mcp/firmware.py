@@ -41,6 +41,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from . import usb_overlay
@@ -1113,9 +1114,10 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     log = out / "renode.log"
     limit = RENODE_START_S + WALL_PER_VIRTUAL * seconds
     errors = []
-    with open(log, "wb") as fh:
+    # not in `out`: Renode cuts the history's path at a ; or a quote, which a user's folder may have
+    with open(log, "wb") as fh, tempfile.TemporaryDirectory(prefix="tracewright-renode-", ignore_cleanup_errors=True) as home:
         try:
-            subprocess.run([str(exe), *renode_args(out / "renode"), "-e", f"include {_mon_path(run)}"], cwd=exe.parent, stdin=subprocess.DEVNULL,
+            subprocess.run([str(exe), *renode_args(Path(home)), "-e", f"include {_mon_path(run)}"], cwd=exe.parent, stdin=subprocess.DEVNULL,
                            stdout=fh, stderr=subprocess.STDOUT, timeout=limit, check=False)
         except subprocess.TimeoutExpired:
             errors.append(f"Renode still running after {limit:g} s wall time: killed")
