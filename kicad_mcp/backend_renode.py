@@ -6,7 +6,9 @@ import codecs
 import contextlib
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -50,9 +52,13 @@ class Renode:
     def __init__(self, exe: Path | None = None, log: Path | None = None):
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None
+        # Renode rewrites its history of commands on every one, by default in one file for all the user's Renodes: on Windows
+        # two at once stop with an IOException. A configuration of its own leaves the user's settings and history alone too.
+        self._home = Path(tempfile.mkdtemp(prefix="tracewright-renode-")).resolve()
+        (self._home / "config").write_text(f"[general]\nhistory-path = {(self._home / 'history').as_posix()}\n", encoding="utf-8")
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *RENODE_ARGS], cwd=exe.parent, stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([str(exe), *RENODE_ARGS, "--config", str(self._home / "config")], cwd=exe.parent, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
         self.wall_s = COMMAND_S
@@ -166,6 +172,7 @@ class Renode:
                 with self._got:
                     self._log.close()
                     self._log = None
+            shutil.rmtree(self._home, ignore_errors=True)
 
 
 # IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.
