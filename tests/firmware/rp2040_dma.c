@@ -3,6 +3,7 @@
  * r: four bytes received by DMA      e: a channel without an end, and what the core still does in 1 ms
  * x y o u z: a jump to where there is no memory, one into RAM that holds no code, a load from an odd address, an undefined instruction, a null write
  * s: 100 bytes sent by DMA, which must wait for room in the port's FIFO
+ * p: a timer-paced channel switched off for a while and on again      i: one that waits for the I2C
  * d: DMA from an address with nothing behind it */
 #include <stdio.h>
 #include <string.h>
@@ -73,6 +74,24 @@ int main(void) {
             uint32_t t = timed(ch, &c, &uart_get_hw(uart0)->dr, out, 100);
             uart_default_tx_wait_blocking();
             printf("\ns %lu\n", t);
+        } else if (k == 'p') {
+            channel_config_set_dreq(&c, dma_get_timer_dreq(tm));
+            uint32_t t = time_us_32();
+            dma_channel_configure(ch, &c, got, few, 32, true);
+            busy_wait_us(10);
+            hw_clear_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+            uint32_t left = dma_hw->ch[ch].transfer_count;
+            busy_wait_us(100);
+            left -= dma_hw->ch[ch].transfer_count;
+            hw_set_bits(&dma_hw->ch[ch].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+            while (dma_channel_is_busy(ch) && time_us_32() - t < 1000) tight_loop_contents();
+            printf("p %lu %lu\n", left, time_us_32() - t);
+        } else if (k == 'i') {
+            channel_config_set_dreq(&c, DREQ_I2C0_TX);
+            dma_channel_configure(ch, &c, got, few, 4, true);
+            busy_wait_us(10);
+            printf("i %d\n", dma_channel_is_busy(ch));
+            dma_channel_abort(ch);
         } else if (k == 'd') {
             dma_channel_configure(ch, &c, to, (const void *)0x30000000, 4, true);
             sleep_us(10);

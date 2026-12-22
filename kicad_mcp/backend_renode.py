@@ -41,6 +41,9 @@ class RenodeError(BackendError):
 class Renode:
     """A Renode process driven through its monitor on stdin / stdout, one command at a time."""
 
+    # Renode keeps its files in <temp folder>/renode-<its process id>, and on starting clears those whose process is gone
+    # (TemporaryFilesManager.cs in 1.17.1). Any number of them can run on one machine; two containers that share a
+    # temp folder can't see each other's processes, and there each needs a TMPDIR of its own.
     def __init__(self, exe: Path | None = None, log: Path | None = None):
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None

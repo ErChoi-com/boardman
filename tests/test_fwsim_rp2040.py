@@ -395,14 +395,18 @@ def test_dma_moves_its_data_when_the_request_comes():
         sent = ask("s")
         assert sent[0] == "".join(chr(48 + i % 75) for i in range(100)) and sent[1] == "s", sent
         assert abs(int(sent[2]) - 67 * 1e7 / 115200) < 100, sent            # 33 of them are still on their way
+        paused = ask("p")
+        assert paused[1] == "0" and 130 <= int(paused[2]) <= 137, paused   # 32 us of transfers, 100 us of pause
         assert ask("r", b"DMA!") == ["r", "DMA!"], text
+        assert notes == [] and ask("i") == ["i", "1"], (notes, text)
         assert ask("d") == ["d", "on"] and len(faults) == 1 and "DMA channel 0" in faults[0] and "bus error" in faults[0], (text, faults)
     finally:
         w.close()
     assert 6300 <= int(got["w"][1]) <= 6402, got
     assert 63 <= int(got["t"][1]) <= 67 and got["t"][2] == "0", got
     assert 16 <= int(got["m"][1]) <= 18 and got["m"][2] == "0", got
-    assert got["e"] == ["e", "1", "1"] and notes == [], (got, notes)
+    assert got["e"] == ["e", "1", "1"], got
+    assert len(notes) == 1 and "DMA channel 0 waits for request 32" in notes[0], notes
 
 
 def test_the_core_stops_where_the_chip_takes_a_hardfault():
