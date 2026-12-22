@@ -1046,7 +1046,7 @@ class Writer:
             ptext = re.sub(r'^\(property\s+"(?:[^"\\]|\\.)*"\s+"(?:[^"\\]|\\.)*"',
                            lambda m: f"(property {S.q(name)} {S.q(val)}", ptext, count=1)
             ptext = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)",
-                           f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
+                           lambda _: f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
             props.append(ptext)
         pins = "".join(f"\n\t\t(pin {S.q(p['number'])}\n\t\t\t(uuid {S.q(SC._uuid())})\n\t\t)"
                        for p in SC._lib_pins(lib, 1))
@@ -1088,7 +1088,7 @@ def _moved_block(text: str, p: Part, X, Y, rot, mirror) -> str:
         if name in rf:
             dx, dy, la = rf[name]
             ptext = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)",
-                           f"(at {S.fmt(X + dx)} {S.fmt(Y + dy)} {S.fmt(la)})", ptext, count=1)
+                           lambda _: f"(at {S.fmt(X + dx)} {S.fmt(Y + dy)} {S.fmt(la)})", ptext, count=1)
         else:
             ptext = SC._shift_block(ptext, X - p.x, Y - p.y)
         out.append(ptext)
@@ -1098,7 +1098,7 @@ def _moved_block(text: str, p: Part, X, Y, rot, mirror) -> str:
     # the symbol's own position, rotation and mirror (the first (at ...) before any property)
     first_prop = block.find("(property")
     head, tail = (block[:first_prop], block[first_prop:]) if first_prop >= 0 else (block, "")
-    head = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", f"(at {S.fmt(X)} {S.fmt(Y)} {S.fmt(rot)})", head, count=1)
+    head = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", lambda _: f"(at {S.fmt(X)} {S.fmt(Y)} {S.fmt(rot)})", head, count=1)
     head = re.sub(r"\n?[ \t]*\(mirror\s+\w+\)", "", head)
     if mirror in ("x", "y"):
         head = re.sub(r"(\(at [^)]*\))", lambda m: m.group(1) + f"\n\t\t(mirror {mirror})", head, count=1)

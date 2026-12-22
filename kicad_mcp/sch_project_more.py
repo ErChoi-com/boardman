@@ -1777,7 +1777,7 @@ def _set_prop_at(block: str, field: str, x: float, y: float, angle: float, drop_
     p = block[ps:pe]
     if re.search(r"\(at\s", p):
         p = re.sub(r"\(at\s+[-\d.e]+\s+[-\d.e]+(?:\s+[-\d.e]+)?\s*\)",
-                   f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(angle)})", p, count=1)
+                   lambda _: f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(angle)})", p, count=1)
     else:
         i = p.index("\n") if "\n" in p else len(p) - 1
         p = p[:i] + f"\n\t\t\t(at {S.fmt(x)} {S.fmt(y)} {S.fmt(angle)})" + p[i:]

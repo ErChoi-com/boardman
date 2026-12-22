@@ -420,9 +420,9 @@ def add_symbol(schematic_path: str, lib_id: str, x_mm: float, y_mm: float, value
             pa = 90 if round(rotation_deg) % 180 == 90 else 0  # KiCad turns field text with the symbol
             ptext = re.sub(r"\s*\(justify[^()]*\)", "", ptext)
         ptext = re.sub(r'^\(property\s+"(?:[^"\\]|\\.)*"\s+"(?:[^"\\]|\\.)*"',
-                       f"(property {S.q(name)} {S.q(val)}", ptext, count=1)
+                       lambda _: f"(property {S.q(name)} {S.q(val)}", ptext, count=1)
         ptext = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)",
-                       f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
+                       lambda _: f"(at {S.fmt(px)} {S.fmt(py)} {S.fmt(pa)})", ptext, count=1)
         props.append(ptext)
 
     pins = _lib_pins(lib, unit)

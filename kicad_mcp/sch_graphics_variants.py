@@ -573,7 +573,7 @@ def _set_pin_type_in(text: str, s: int, pin: str, ptype: str) -> tuple[str, int]
             hits.append((ps, pe, num[1] if num else None, nm[1] if nm else None))
     sel = [h for h in hits if h[2] == pin] or [h for h in hits if h[3] == pin]
     for ps, pe, _, _ in sorted(sel, reverse=True):
-        block = re.sub(r"^\(pin\s+\S+", "(pin " + ptype, text[ps:pe], count=1)
+        block = re.sub(r"^\(pin\s+\S+", lambda _: "(pin " + ptype, text[ps:pe], count=1)
         text = text[:ps] + block + text[pe:]
     return text, len(sel)
 

@@ -62,6 +62,8 @@ def check(text: str, many: bool = False):
     depth = end = 0
     for m in _SCAN.finditer(text):
         c = m.group()
+        if "\n" in c:
+            raise ValueError(f"the string starting at {m.start()} has a raw line break in it, which KiCad cannot read")
         if c == "(":
             if depth == 0 and (text[end:m.start()].strip() or end and not many):
                 raise ValueError(f"text outside the expression at {end}")

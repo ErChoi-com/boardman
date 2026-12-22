@@ -6,6 +6,7 @@ escaped one was read as a backslash and an n.
 """
 from __future__ import annotations
 
+import ast
 import json
 import random
 import re
@@ -15,7 +16,7 @@ import pcbnew
 
 from kicad_mcp import _libedit as LE
 from kicad_mcp import app, custom_parts as CP, diff_pairs as DP, drawing_sheet as DS, exports as EX, image_convert as IC
-from kicad_mcp import pcb_models_stackup as ST, pcb_more as PM, schematic as SC, sexpr as S, sync
+from kicad_mcp import pcb_models_stackup as ST, pcb_more as PM, schematic as SC, sexpr as S, storage, sync
 
 # every character KiCad treats specially, some it does not, and those that make up its escapes
 PIECES = ["\n", "\r", "\t", '"', "\\", "\a", "\b", "\f", "\v", "\x01", "\x7f", "n", "r", "t", "x41", "101", "0", "7",
@@ -112,6 +113,41 @@ def test_a_field_of_two_lines(project, work):
         assert SC._prop(r1, "Note") == value and SC._prop(r1, "Value") == "10k\n1%"
         SC.set_symbol_field(sch, "R1", "Value", SC._prop(r1, "Value"))      # read and set back: no change
         assert SC._prop(S.first(S.parse(Path(sch).read_text(encoding="utf-8")), "symbol"), "Value") == "10k\n1%"
+
+
+def test_a_new_symbol_keeps_its_value(project):
+    """Fails if a value put into the symbol's text is read as a replacement pattern (\\n, \\1, \\g<0>)."""
+    sch = project["schematic"]
+    for i, value in enumerate(("10k\n1%", "a\\nb", "\\1 \\g<0> \\", 'C:\\new "x"')):
+        SC.add_symbol(sch, "Device:R", 50, 50 + 12.7 * i, ref=f"R{i}", value=value, footprint=value)
+        parts = {p["ref"]: p for p in sync._read_netlist(sch)[0]}
+        assert (parts[f"R{i}"]["value"], parts[f"R{i}"]["footprint"]) == (value, value)
+
+
+def test_no_replacement_pattern_is_built_from_text():
+    """Fails if an f-string, or anything else that is not a constant or a function, is given to re.sub as the
+    replacement: backslashes in it would be read a second time."""
+    root, found = Path(app.__file__).parent, []
+    for p in root.glob("*.py"):
+        for c in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr in ("sub", "subn"):
+                n = 1 if ast.unparse(c.func.value) == "re" else 0
+                if len(c.args) > n and isinstance(c.args[n], (ast.JoinedStr, ast.BinOp, ast.Call)):
+                    found.append(f"{p.name}:{c.lineno}: {ast.unparse(c)[:90]}")
+    assert not found, found
+
+
+def test_a_raw_line_break_in_a_string_is_not_written(work):
+    """KiCad cannot load one. Fails if the check before every write lets it through."""
+    f = work / "a.kicad_sch"
+    storage.write_text(f, '(kicad_sch\n\t(a "x\\ny")\n)\n')
+    for bad in ('(a "x\ny")', '(a "x\r\ny")', '(a "\\\n")'):
+        try:
+            storage.write_text(f, bad)
+        except ValueError as e:
+            assert "line break" in str(e)
+        else:
+            raise AssertionError(f"written: {bad!r}")
 
 
 def test_a_footprint_keeps_its_nanometres(project, work):

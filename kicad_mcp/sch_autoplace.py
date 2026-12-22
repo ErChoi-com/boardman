@@ -912,12 +912,12 @@ def _strip(text: str, heads) -> tuple[str, int]:
 
 
 def _rewrite_symbol(blk: str, it: _Item) -> str:
-    blk = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", f"(at {S.fmt(it.x)} {S.fmt(it.y)} {S.fmt(it.rot)})", blk, count=1)
+    blk = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", lambda _: f"(at {S.fmt(it.x)} {S.fmt(it.y)} {S.fmt(it.rot)})", blk, count=1)
     head_end = blk.find("(property")
     head, tail = blk[:head_end], blk[head_end:]
     head = re.sub(r"\s*\(mirror [xy]\)", "", head)
     if it.mirror in ("x", "y"):
-        head = re.sub(r"(\(at [^()]*\))", rf"\1\n\t\t(mirror {it.mirror})", head, count=1)
+        head = re.sub(r"(\(at [^()]*\))", lambda m: f"{m.group(1)}\n\t\t(mirror {it.mirror})", head, count=1)
     blk = head + tail
     props = list(S.top_level_blocks(blk, "property"))
     for s, e in reversed(props):
@@ -929,7 +929,7 @@ def _rewrite_symbol(blk: str, it: _Item) -> str:
             pt = re.sub(r"\s*\(justify[^()]*\)", "", pt)
         else:
             x, y, ang = it.x, it.y, 0
-        pt = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(ang)})", pt, count=1)
+        pt = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", lambda _: f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(ang)})", pt, count=1)
         blk = blk[:s] + pt + blk[e:]
     return blk
 
@@ -1021,7 +1021,7 @@ def _tidy_fields(path: str, sp) -> int:
             x, y, _ = moves[(ref, name)]
             ang = 90 if rot in (90, 270) else 0  # reads horizontally whatever the symbol's turn
             pt = re.sub(r"\s*\(justify[^()]*\)", "", pt)
-            pt = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(ang)})", pt, count=1)
+            pt = re.sub(r"\(at\s+[-\d.]+\s+[-\d.]+(?:\s+[-\d.]+)?\)", lambda _: f"(at {S.fmt(x)} {S.fmt(y)} {S.fmt(ang)})", pt, count=1)
             blk = blk[:ps] + pt + blk[pe:]
         text = text[:s] + blk + text[e:]
     sch.text = text
@@ -1175,7 +1175,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
         k = (ref, SC._sym_summary(t)["unit"])
         if k in where:
             text = text[:s] + _rewrite_symbol(text[s:e], where[k]) + text[e:]
-    text = re.sub(r'\(paper "[^"]*"\)', f'(paper "{paper}")', text, count=1)
+    text = re.sub(r'\(paper "[^"]*"\)', lambda _: f'(paper "{paper}")', text, count=1)
     sch.text = text
     sch.save()
     path = str(sch.path)
