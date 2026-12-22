@@ -84,39 +84,57 @@ _PCT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
 # ----------------------------------------------------------------------------- intent
 _PREFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3,
            "M": 1e6, "meg": 1e6, "G": 1e9}
-_QUANTITY = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*((?i:meg)|[fpnuµμmkKMG])?"
-                       r"((?i:V|A|Hz|F|H|W|s|S|Ω|Ω|ohms?|dB|C|°C|°|deg|A/V|V/V))?")
-_RKM_VALUE = re.compile(r"(\d+)([kKMmunp])(\d+)")         # 4k7
-_KEY_UNIT = {"_pf": 1e-12, "_ma": 1e-3, "_ma_v": 1e-3, "_mhz": 1e6, "_kv": 1e3}    # a key's own unit: load_pf 18 is 18 pF
-# (which keys, unit, least and most that is not a slip of the pen). A range or a wanted value may be small or 0
+_UNITS = {"V": r"V(?:DC)?|volts?", "A": "A|amps?", "Hz": "Hz", "F": "F", "H": "H", "W": "W|watts?", "s": "s", "A/V": "A/V|S",
+          "ohm": r"Ω|Ω|ohms?|R", "C": r"°?\s?C|deg\s?C", "C/W": "°?[CK]/W", "dB": "dB", "deg": "°|deg", "V/V": "V/V"}
+_QUANTITY = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*((?i:meg)|[fpnuµμmkKMG])?\s*((?i:"
+                       + "|".join(_UNITS.values()) + "))?")
+_RKM_VALUE = re.compile(r"(\d*)([kKMmunpRrV])(\d+)\s*(?:Ω|Ω|(?i:ohms?))?")     # 4k7, 3V3, 0R1
+# a key's own unit, from its name: load_pf 18 is 18 pF, freq_mhz 8 is 8 MHz
+_KEY_UNIT = re.compile(r"_([pumk]?)(f|vpp|v|a|hz|s|a_v|ohm|c|db|deg)$")
+# (keys, unit, least and most that is not a slip of the pen, in the key's own unit). What must stay in a range
+# may be small or 0; a rail or a frequency may not. The first that fits a key counts
 _SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
-    (r"rails\[", "V", 0.01, 1e4), (r"nets\[|adc\[|regulators\[.*(vref|want)|leds\[.*(vf|_v)", "V", 0, 1e4),
-    (r"loads\[", "A", 0, 1e4), (r"leds\[.*_ma$", "mA", 0, 1e5), (r"filters\[", "Hz", 0, 1e12),
-    (r"_pf$|crystals\[.*want", "pF", 0, 1e6), (r"freq_mhz$", "MHz", 0, 1e5))]
+    (r"^rails\[", "V", 0.01, 1e4), (r"^nets\[|^adc\[|^regulators\[.*(vref|want)$|^leds\[.*(vf|vf_tol|_v)$", "V", 0, 1e4),
+    (r"^loads\[", "A", 0, 1e4), (r"^filters\[|f3db$", "Hz", 1e-3, 1e12), (r"freq_mhz$", "Hz", 1e-3, 1e5),
+    (r"\.fsw$", "Hz", 1, 1e9), (r"^crystals\[.*(want|_pf)$", "F", 0, 1e6), (r"_ma_v$", "A/V", 0, 1e4), (r"_ma$", "A", 0, 1e6),
+    (r"^parts\[.*\.(?!r$)", None, 0, 1e6))]
+_MOST = {"V": 1e5, "A": 1e5, "W": 1e5, "A/V": 1e3, "F": 1e3, "H": 1e3, "s": 1e6}      # whatever the key
+_SHARE = re.compile(r"drop_max$|\.eff$|\.vout_tol$|^derating\[")                   # a part of 1, '3%' too
 
 
 def _num(v, what: str) -> float:
     """A number of the intent, or text as people write it: '1M' is mega and '1m' milli ('1meg' works too), '4k7',
-    '3.3 V', '100 mA'. For a key named after its unit (load_pf, freq_mhz) text with a unit or prefix is
-    converted: '18pF' is 18. Text it can't read, or a value absurd for the quantity, is a ValueError."""
-    x = v
+    '3V3', '3.3 V', '100 mA'. For a key named after its unit (load_pf, freq_mhz, stop_ms) text with a unit or prefix
+    is converted: '18pF' is 18. Text it can't read, the wrong unit, or a value absurd for the quantity is a ValueError."""
+    x, key = v, re.sub(r"(?<=\w)\[[^\]]*\]$", "", what)     # extra_uv['OUT'] is an extra_uv
+    own = _KEY_UNIT.search(key) or (_KEY_UNIT.search("_pf") if key.startswith("crystals[") and key.endswith("].want") else None)
+    sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
-        t = v.strip()
+        t, unit, scaled = v.strip(), None, True
         if m := _RKM_VALUE.fullmatch(t):
-            x, scaled = float(f"{m[1]}.{m[3]}") * _PREFIX[m[2]], True
+            x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
+            unit = {"V": "V", "R": "ohm", "r": "ohm"}.get(m[2])
+        elif t.endswith("%") and _SHARE.search(what):
+            x, scaled = _num(t[:-1], "percent") / 100, False
         elif m := _QUANTITY.fullmatch(t):
             pre = m[2] or ""
             x, scaled = float(m[1]) * _PREFIX["meg" if len(pre) == 3 else pre], bool(m[2] or m[3])
+            unit = "A/V" if m[3] == "S" else next((u for u, p in _UNITS.items() if m[3] and re.fullmatch(p, m[3], re.I)), None)
+            if pre == "m" and unit == "Hz":
+                raise ValueError(f"{what}: {v!r} is millihertz: write MHz for mega")
         else:
             raise ValueError(f"{what}: {v!r} is not a number like 3.3, '4.7k', '100m' (milli) or '1M' (mega)")
-        if scaled:
-            key = next((k for k in sorted(_KEY_UNIT, key=len, reverse=True) if what.endswith(k)), None) or (
-                "_pf" if what.startswith("crystals[") and what.endswith("].want") else None)
-            x /= _KEY_UNIT.get(key, 1.0)
-    x = CV._finite(x, what)
-    for keys, unit, lo, hi in _SANE:
-        if keys.search(what) and (abs(x) > hi or 0 < abs(x) < lo):
+        want = sane[1] or own and {"f": "F", "vpp": "V", "v": "V", "a": "A", "hz": "Hz", "s": "s", "a_v": "A/V", "ohm": "ohm",
+                                   "c": "C", "db": "dB", "deg": "deg"}[own[2]]
+        if unit and want and unit != want:
+            raise ValueError(f"{what}: {v!r} is in {unit}, and this is in {want}")
+        if unit and abs(x) > _MOST.get(unit, math.inf):
             raise ValueError(f"{what}: {v!r} reads as {x:g} {unit}, which can't be meant ('M' is mega, 'm' is milli)")
+        if scaled and own:
+            x /= 1e6 if own[1] + own[2] == "mhz" else _PREFIX[own[1]]
+    x = CV._finite(x, what)
+    if abs(x) > sane[3] or 0 < abs(x) < sane[2]:
+        raise ValueError(f"{what}: {v!r} reads as {x:g}, which can't be meant ('M' is mega, 'm' is milli)")
     return x
 
 
@@ -843,6 +861,8 @@ NOT_LOOKED_AT = [
 # library, the project's own too, could be anything, whatever it is called
 _PLAIN = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE)(_(?!POT|PHOTO|VARIABLE|TRIM)\w+)?$|DEVICE:FUSE|CONNECTOR\w*:(?!.*USB)|"
                     r"SWITCH:|MECHANICAL:|JUMPER:|74\w*:|4XXX\w*:")
+_LED_IN_IT = re.compile(r"(?<![A-Z])LEDS?(?![A-Z])")     # a switch or socket with a lamp in it
+_AUDIO = re.compile(r"AUDIO|COAX")      # a connector for a signal that is analog
 _NO_MATHS = re.compile(r"DEVICE:(D|Q|R)(_\w+)?$|DIODE:|TRANSISTOR_\w+:|AMPLIFIER_\w+:|COMPARATOR:")
 _NO_ANALOG = re.compile(r"DEVICE:(LED|CRYSTAL|RESONATOR)(_\w+)?$|LED:|OSCILLATOR:|CONNECTOR\w*:|MCU_\w+:|MEMORY_\w+:|REGULATOR_\w+:|"
                         r"INTERFACE(_USB|_UART|_EXPANSION)?:|SENSOR\w*:")
@@ -863,7 +883,7 @@ def _no_design_maths(b: _Board) -> dict | None:
     """'Doesn't apply' for check_design when every part is a kind known to have none of what it computes, and
     no pin or net is named like a bus; None in any doubt, or when the intent names something to compute."""
     for lib, names in _parts_of(b):
-        if not (_PLAIN.match(lib) or _NO_MATHS.match(lib)) or any(_BUS_NAME.search(n) for n in names):
+        if not (_PLAIN.match(lib) or _NO_MATHS.match(lib)) or _LED_IN_IT.search(lib) or any(_BUS_NAME.search(n) for n in names):
             return None
     if (any(b.it[k] for k in ("filters", "regulators", "crystals", "i2c", "usb")) or not b.parts
             or any(_BUS_NAME.search(n.upper()) for n in b.nets)):
@@ -875,7 +895,7 @@ def _no_design_maths(b: _Board) -> dict | None:
 def _no_analog(b: _Board) -> dict | None:
     """'Doesn't apply' for the analog section when every part is a kind known to make no analog signal; None in any doubt."""
     for lib, names in _parts_of(b):
-        if not (_PLAIN.match(lib) or _NO_ANALOG.match(lib)) or any(_AMP_PIN.fullmatch(n) for n in names):
+        if not (_PLAIN.match(lib) or _NO_ANALOG.match(lib)) or _AUDIO.search(lib) or any(_AMP_PIN.fullmatch(n) for n in names):
             return None
         if lib.startswith("SENSOR") and not names & {"SDA", "SDI", "SCL", "SCK", "SCLK"}:    # a sensor with an analog output
             return None

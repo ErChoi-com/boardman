@@ -205,6 +205,9 @@ def test_a_refusal_names_the_old_package_still_on_disk(work):
         return _call(F._left_behind, pcb, zip_.parent)
     man.write_text(json.dumps({**record, "board": "q.kicad_pcb"}), encoding="utf-8")    # another board's package
     (zip_.parent / F.OLD_NOTE).unlink()
+    assert left()[0]["outdated"] is True, "q.kicad_pcb is gone: this board under its old name"
+    (zip_.parent / F.OLD_NOTE).unlink()
+    (work / "q.kicad_pcb").write_bytes(b"")
     assert left() == [] and not (zip_.parent / F.OLD_NOTE).exists()
     man.write_text(json.dumps(record), encoding="utf-8")
     assert left()[0]["outdated"] is True and (zip_.parent / F.OLD_NOTE).exists()

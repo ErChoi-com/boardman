@@ -8,6 +8,7 @@ the table itself is the community cpl_rotations_db (matthewlai/JLCKicadTools).
 """
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import json
@@ -77,7 +78,8 @@ def _left_behind(pcb: Path, out: Path) -> list[dict]:
     for d in sorted({*(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()), *([out] if out.is_dir() else [])}):
         try:
             made = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
-            if made.get("board", pcb.name) != pcb.name:     # another board of this project: not this order's business
+            other = str(made.get("board", pcb.name))
+            if other != pcb.name and (pcb.parent / other).exists():     # another board of this project: not this order's business
                 continue
             was = made.get("made_from") or {pcb.name: made["board_sha256"]}
         except (OSError, ValueError, AttributeError, KeyError):
@@ -95,7 +97,8 @@ def _left_behind(pcb: Path, out: Path) -> list[dict]:
             except OSError:
                 pass
         else:
-            (d / OLD_NOTE).unlink(missing_ok=True)      # the design is again the one it was made from
+            with contextlib.suppress(OSError):          # the design is again the one it was made from
+                (d / OLD_NOTE).unlink(missing_ok=True)
             why = ("made earlier from this same design" if "made_from" in made else
                    "made earlier from this same board file; which schematic it was is not on record")
             if made.get("accepted"):

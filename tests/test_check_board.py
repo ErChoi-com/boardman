@@ -389,13 +389,15 @@ def test_a_part_nobody_recognises_is_never_called_absent():
     assert D._no_design_maths(board({"R1": r, "J1": hdr})) and D._no_analog(board({"R1": r, "J1": hdr}))
     for part in (("my_lib:AP2112K", ["VIN", "GND", "EN", "VOUT"]), ("my_lib:LED_RED", "KA"), ("Device:LED", "KA"),
                  ("Device:Crystal", "12"), ("Regulator_Linear:AP2112K-3.3", ["VIN"]), ("Connector:USB_C_Receptacle", ["CC1"]),
-                 ("Connector_Generic:Conn_01x02", ["SDA", "SCL"]), ("74xx:FAKE", ["USB_DP"]), ("", "12")):
+                 ("Connector_Generic:Conn_01x02", ["SDA", "SCL"]), ("74xx:FAKE", ["USB_DP"]), ("", "12"),
+                 ("Switch:SW_Push_LED", "12AK"), ("Connector:RJ45_LED_Shielded", "12"), ("Switch:SW_MEC_5G_2LED", "12")):
         assert D._no_design_maths(board({"R1": r, "X9": part})) is None, part
     for net in ("I2C_SDA", "SCL1", "USB_DP", "D+", "sheet/CC1"):
         assert D._no_design_maths(board({"R1": r, "J1": hdr}, (net,))) is None, net
     for ref, part in (("VD1", ("Device:D_Schottky", "KA")), ("T1", ("my_lib:BC847", "BCE")), ("ZD1", ("my_lib:BZX84", "KA")),
                       ("U1", ("MCU_X:Y", ["IN+", "IN-"])), ("U2", ("Amplifier_Operational:LM358", "12")), ("RV1", ("Device:R_Potentiometer", "123")),
-                      ("U3", ("Sensor_Temperature:LM35", ["VOUT"])), ("TH1", ("Device:Thermistor_NTC", "12"))):
+                      ("U3", ("Sensor_Temperature:LM35", ["VOUT"])), ("TH1", ("Device:Thermistor_NTC", "12")),
+                      ("J2", ("Connector_Audio:AudioJack3", "TRS")), ("J3", ("Connector:Conn_Coaxial", "12"))):
         assert D._no_analog(board({"R1": r, ref: part})) is None, part
 
 

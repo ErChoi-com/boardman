@@ -830,6 +830,16 @@ def test_intent_text_is_read_as_people_write_it(work):
                       (y["freq_mhz"], 8), (y["esr_ohm"], 100), (y["gm_ma_v"], 25), (y["c0_pf"], 7),
                       (it["copper"]["drop_max"], 0.05), (it["i2c"]["MID"]["cb_pf"], 50), (it["environment"]["esd_kv"], 8)):
         near(got, want)
+    for key, text, want in (
+            ("analog.startup.stop_ms", "20ms", 20), ("analog.startup.settle['OUT'].by_ms", "5 ms", 5), ("analog.noise['N'].max_uv", "50uV", 50),
+            ("analog.noise['N'].extra_uv['OUT']", "5uV", 5), ("analog.clamp['C'].linear_err_mv", "1mV", 1),
+            ("analog.noise['N'].max_uvpp", "0.3mV", 300), ("analog.clamp['C'].max_ma['R1']", "5mA", 5),
+            ("analog.startup.rails['+5V'].rise_ms", "1ms", 1), ("copper.drop_max", "3%", 0.03), ("parts['U1'].eff", "90%", 0.9),
+            ("parts['U1'].fsw", "1.4MHz", 1.4e6), ("parts['U1'].theta_ja", "50 °C/W", 50), ("parts['U1'].tj_max", "125 degC", 125),
+            ("rails['+3V3']", "3V3", 3.3), ("parts['R1'].r", "0R1", 0.1), ("parts['R1'].r", "80R", 80), ("parts['R1'].r", "10M", 1e7),
+            ("crystals['Y1'].gm_ma_v", "25 mS", 25), ("rails['+5V']", "5 VDC", 5),
+            ("crystals['Y1'].freq_mhz", "32.768kHz", 0.032768), ("crystals['Y1'].want", "18pF", 18), ("nets['A']", "-50 mV", -0.05)):
+        near(_D()._num(text, key), want)
     near(_D()._num("1meg", "x"), 1e6)
     near(_D()._num("1MEG", "x"), 1e6)
     near(_D()._num("4k7", "x"), 4700)
@@ -845,10 +855,20 @@ def test_an_intent_that_cannot_be_meant_is_refused_with_its_text(work):
     for text, intent in (("3M", {"rails": {"+5V": "3M"}}), ("3m", {"rails": {"+5V": {"nom": "3m"}}}),
                          ("3 MV", {"nets": {"MID": "3 MV±5%"}}), ("5 volts or so", {"rails": {"+5V": "5 volts or so"}}),
                          ("2.5x", {"nets": {"MID": "2.5x±5%"}}), ("1k2k", {"filters": {"MID": "1k2k"}}),
-                         ("2MA", {"loads": {"+5V": "2MA"}}), ("8 MHZ!", {"filters": {"MID": "8 MHZ!"}})):
+                         ("2MA", {"loads": {"+5V": "2MA"}}), ("8 MHZ!", {"filters": {"MID": "8 MHZ!"}}),
+                         ("5W", {"loads": {"+5V": "5W"}}), ("500MA", {"parts": {"R1": {"i_max": "500MA"}}}),
+                         ("500M", {"parts": {"R1": {"i_max": "500M"}}}), ("250MW", {"parts": {"R1": {"p_max": "250MW"}}}),
+                         ("1.5 mhz", {"filters": {"MID": "1.5 mhz"}}), ("5%", {"rails": {"+5V": "5%"}})):
         try:
             _D().load_intent(intent, sch)
         except ValueError as e:
             assert repr(text) in str(e), (text, str(e))
         else:
             raise AssertionError(f"accepted {intent}")
+    for key, text in (("crystals['Y1'].gm_ma_v", "0.05 MA/V"), ("crystals['Y1'].gm_ma_v", "50M"), ("crystals['Y1'].freq_mhz", "8mhz")):
+        try:
+            _D()._num(text, key)
+        except ValueError as e:
+            assert repr(text) in str(e)
+        else:
+            raise AssertionError(f"accepted {key} {text}")
