@@ -190,6 +190,7 @@ kicad_mcp/
                        <project>/.checkpoints/; a restore is itself undoable), edit_check (ERC/DRC counts by type
                        now vs a checkpoint, what got worse, optional kicad-cli preview)
   sexpr.py             small s-expression reader/splicer
+  sch_labels.py        two label names on one point: found, and refused
   storage.py           writes a design file whole or not at all; transaction() undoes every file an operation touched
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
@@ -401,6 +402,11 @@ Renode run, one stage per test (about 15 minutes).
   supply pins, but the bank is crowded, some text overlaps, and a cap can still end up joined only by name. The
   drawing check names those caps and the overlapping text; caps a row or two from their pin are within the
   default decap_max and are not named.
+- Undoing a board change keeps the dropped project settings in memory, about 5.6 MB each time (nearly all pcbnew's
+  own; unloading them can crash it). Restart the server after hundreds of failed or dry-run board calls.
+- If the server is killed while it writes a file in place (only where a file can't be replaced: a folder without
+  write access, a file mounted by itself), that file may be cut short. The original is in the temp folder, in
+  `kicad_mcp_undo_*`; delete those folders when no server is running and nothing is missing.
 - Assembly variant names are kept in the project file under `kicad_mcp`; the per-symbol variant data is KiCad's own.
 
 Code and ideas are adapted from the MIT-licensed [mixelpixx/KiCAD-MCP-Server](https://github.com/mixelpixx/KiCAD-MCP-Server) and [claynicholson/copper-kicad-mcp](https://github.com/claynicholson/copper-kicad-mcp). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
