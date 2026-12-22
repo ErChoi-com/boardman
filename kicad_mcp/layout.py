@@ -14,7 +14,7 @@ import pcbnew
 from . import placer as P
 from .app import iu, flip, load, mcp, mm, save
 from .courtyard import courtyard_bbox_mm as _courtyard
-from .edge_check import _mouth, is_edge_connector
+from .edge_check import _mouth, edge_connectors, is_edge_connector
 
 
 # ----------------------------------------------------------------------------- snapshot
@@ -287,7 +287,11 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     same top-left corner (corner radius kept), moving locked parts near a corner (mounting holes)
     so they keep their offset from that corner; refused if the board has tracks, the outline is
     not a rectangle, or the parts do not fit (the file is then left unchanged).
-    apply=False only reports the proposed moves. Needs a board outline (set_board_outline)."""
+    apply=False only reports the proposed moves. Needs a board outline (set_board_outline).
+    overlaps_after: courtyard overlaps left on the board, judged on the courtyards' shapes as
+    layout_report and KiCad's DRC do. edge_sockets: what to check on each edge socket after placing: one
+    that fitted no edge and sits inside the board, and one seated flush from its body because its
+    footprint has no "PCB Edge" marker (most are meant to overhang)."""
     from . import place_anneal as PA
     if optimize not in ("anneal", "greedy"):
         raise ValueError(f"optimize must be 'anneal' or 'greedy', got {optimize!r}")
@@ -332,10 +336,28 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
             fp.SetOrientationDegrees(m["rot"])
         save(b, board_path)
     after = snapshot(b, board_path) if apply else None
-    return {"applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
+    # what the placement leaves wrong although every part has a place: an edge socket whose mouth is
+    # not on the edge (it fitted none, or its mouth can only be guessed), said here rather than left
+    # for check_edge_connectors to find
+    sockets = []
+    placed_now = {m["ref"] for m in res["moves"]}
+    for e in (edge_connectors(b) if apply else []):
+        back = e.get("set_back_mm")
+        if back is None:
+            continue
+        if back > _EDGE_TOL:
+            why = "it fitted no edge" if e["ref"] in placed_now else "auto_place did not move it"
+            sockets.append(f"{e['ref']}: its mouth is {back} mm inside the board edge ({why}): move it by "
+                           f"{e['move_mm']} mm or make room on an edge, or a plug may not seat")
+        elif abs(back) <= _EDGE_TOL and not e["marked"] and e["ref"] in placed_now:
+            sockets.append(f"{e['ref']}: seated with its body flush on the edge; its footprint has no \"PCB Edge\" "
+                           "marker, and most sockets are meant to overhang by 0.5-1.5 mm: check the datasheet's "
+                           "board-edge dimension (the fit_edge_connector prompt makes a marked copy)")
+    return {"applied": apply, "edge_sockets": sockets, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
             "ratsnest_after_mm": res["score_after"], "unplaced": res["unplaced"], "skipped": skipped,
             "roles": res["roles"], "spacing_mm": res["spacing"], "fill_ratio": res["fill_ratio"],
-            "overlaps_after": P.overlaps(after) if after else None, "optimize": optimize, "seed": seed,
+            "overlaps_after": _shape_overlaps(b, P.overlaps(after)) if after else None, "optimize": optimize,
+            "seed": seed,
             "constraints_report": res["constraints_report"], "anneal": res["anneal"],
             "principles_report": res["principles_report"],
             "fit": ({"width_mm": fit["width"], "height_mm": fit["height"], "moved": sorted(resize["moved"])}
@@ -551,19 +573,30 @@ def _gap(a, b) -> float:
 
 
 # silkscreen reference placement (tidy_silkscreen): every spacing a named value
-SILK_EDGE_MM = 0.3             # label to board edge
+SILK_EDGE_MM = 0.3             # label to board edge: our own margin, no fab's published limit
 SILK_OBSTACLE_GAP_MM = 0.1     # label to other parts' pads / courtyards
 SILK_OWN_PAD_GAP_MM = 0.15     # label to its own pads
 SILK_LABEL_GAP_MM = 0.15       # label to label
+SILK_OWN_MARGIN_MM = 0.2        # a label is this much nearer its own part than any other part
 TIDY_SLIDES = (0.0, 0.25, -0.25, 0.5, -0.5)   # along a side, x the room the label has to slide in
 TIDY_STEP_RATIO = 0.5          # outward step, x the label height
 TIDY_NEAR_STEPS = 2            # steps tried first (upright, then on the body, then turned 90 degrees)
 TIDY_FAR_STEPS = 4             # total steps outward before shrinking
 TIDY_SCAN_REACH = 2.5          # last, before a label is left out: every place within this x its height of the part
 TIDY_SCAN_STEP_MM = 0.25       # ... on this grid
+TIDY_SWAP_TRIES = 40           # ... and this many of those spots tried by moving the one label in the way
 TIDY_SHRINK = (0.8,)           # text size ratios tried when nothing fits at full size
-SILK_MIN_TEXT_MM = 1.0         # never shrink below this text height (JLCPCB's standard process: 1.0 mm)
-SILK_MIN_STROKE_MM = 0.15      # ... nor this stroke (JLCPCB: 0.15 mm, about 1:6 of the height)
+# Fab minimums, from search extracts of the fabs' own pages on 2026-12-22 (the pages themselves could
+# not be opened from here, so not read in full):
+#   JLCPCB  text height >= 1.0 mm, stroke >= 0.15 mm, silk within 0.15 mm of a pad is removed
+#           (jlcpcb.com/help/article/instructions-for-ordering; its font guide allows 0.8 mm only with a
+#           high-precision option: jlcpcb.com/blog/pcb-silkscreen-font-guide)
+#   PCBWay  height >= 0.8 mm, stroke >= 0.15 mm (pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html)
+#   OSH Park  line 5 mil (0.127 mm) recommended, 3 mil for short lines and text; no minimum height given
+#           (docs.oshpark.com/services/two-layer/, docs.oshpark.com/design-tools/kicad/kicad-design-rules/)
+# 1.0 mm / 0.15 mm are safe for all three; tidy_silkscreen's default gap_mm (0.25) covers JLCPCB's 0.15.
+SILK_MIN_TEXT_MM = 1.0         # never shrink below this text height
+SILK_MIN_STROKE_MM = 0.15      # ... nor this stroke (about 1:6 of the height)
 
 
 def _label_spots(cy, w, h, gap, steps, outward):
@@ -613,7 +646,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     stroke: JLCPCB's standard process) - clear of every pad, other parts, other labels and the board
     edge, and always nearer its own part than any other, so nobody reads it as a neighbour's.
     A label with no such spot is hidden and named in `hidden` (hide_if_no_room; with False it stays
-    where it was and is named in `left_in_place`: look at each); one an earlier run hid is tried
+    where it was and is named in `left_in_place`, and where it then lies on another label the pair is
+    in `printed_over`: those two print on top of each other until one is moved by hand); one an earlier run hid is tried
     again (shown_again) unless its part is off the BOM. Connectors, ICs, polarised parts, test
     points, switches and crystals take their spots first, so the labels left out are plain resistors
     and capacitors where they can be. A part with no label on the board is still on the assembly
@@ -682,8 +716,9 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         return out
 
     def mine(r, ref):
-        """No other part is nearer the label than its own, so nobody reads it as a neighbour's."""
-        own = _gap(r, cys[ref])
+        """The label is clearly nearer its own part than any other on its side (by SILK_OWN_MARGIN_MM:
+        a tie, or a hair's difference, still reads as either part's)."""
+        own = _gap(r, cys[ref]) + SILK_OWN_MARGIN_MM
         return all(_gap(r, c) >= own for k, c in cys.items() if k != ref and side[k] == side[ref])
 
     def try_place(t, ref, strict, last=False):
@@ -698,16 +733,21 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
                 return angle
         return None
 
-    def make_room(t, ref, strict):
+    def make_room(t, ref, strict, last=False):
         """Place the label on a spot only one other label is in the way of, moving that label to
         another free spot of its own; None when no such swap works. Greedy order alone hides a
-        small part's label next to a bigger one whose label took the only spot both could use."""
-        for angle, (x, y) in plans(t, cys[ref]):
+        small part's label next to a bigger one whose label took the only spot both could use.
+        last: over the fine scan's spots too (the first TIDY_SWAP_TRIES that would do)."""
+        tries = 0
+        for angle, (x, y) in plans(t, cys[ref], last):
             w, h, ox, oy = measure(t, angle)
             r = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
             inway = [k for k, o in placed.items() if _hit(r, o, SILK_LABEL_GAP_MM)]
             if len(inway) != 1 or (strict and not mine(r, ref)):
                 continue
+            tries += 1
+            if last and tries > TIDY_SWAP_TRIES:
+                return None
             other = inway[0]
             ot, was = labels[other], placed.pop(other)
             pos, ang = ot.GetPosition(), ot.GetTextAngleDegrees()
@@ -749,6 +789,7 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         angle = try_place(t, ref, True)
         angle = make_room(t, ref, True) if angle is None else angle
         angle = try_place(t, ref, True, last=True) if angle is None else angle
+        angle = make_room(t, ref, True, last=True) if angle is None else angle
         for ratio in TIDY_SHRINK:
             if angle is not None:
                 break
@@ -794,4 +835,7 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         return sorted({fps[k].GetReference() for k in ks}, key=_natural)
     return {"moved": names(moved), "hidden": names(hidden), "rotated": names(rotated), "shrunk": names(shrunk),
             "shown_again": names(set(was_hidden) - set(hidden)), "left_in_place": names(left),
+            "printed_over": sorted(sorted([fps[a].GetReference(), fps[k].GetReference()], key=_natural)
+                                   for a in left for k, o in placed.items()
+                                   if k != a and (k not in left or k > a) and _hit(placed[a], o, 0.0)),
             "fab_reference_added": names(fab_added)}

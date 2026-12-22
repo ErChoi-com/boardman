@@ -391,7 +391,9 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     val = SC._prop(lib, "Value") or ""
     vat = next((S.first(p, "at") for p in S.find(lib, "property") if p[1] == "Value"), None)
     bodies = [b for bs in R.body_boxes(schematic_path).values() for b in bs]
-    texts = R.text_boxes(sch)
+    # labels as drawn too (a global label's flag is wider than the grid cells its text keeps): no
+    # arrow or ground symbol inside a neighbouring pin's flag
+    texts = R.text_boxes(sch) + R.label_boxes(sch)
     nat = _natural(lib_id)
 
     def shapes_for(d):
@@ -423,8 +425,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     # the way out of every other pin stays free, so its own wire or symbol still has room
     lanes = frozenset((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                       for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
-    held = _RESERVED.get(str(Path(schematic_path).resolve()), frozenset())
-    lanes |= held
+    lanes |= _RESERVED.get(str(Path(schematic_path).resolve()), frozenset())
     found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
     if found:
         return found
@@ -432,7 +433,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
         perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
         out = [(k, [d] * k) for k in range(1, 11) if d == nat]
-        for k1 in range(1, 15 if held else 9):  # with label room held: far enough to step past it
+        for k1 in range(1, 15):  # far enough to step past a neighbouring pin's label or flag
             for p in perp:
                 for j in range(1, 9):
                     if p == nat:  # out, then straight on the symbol's way

@@ -394,3 +394,64 @@ def test_the_capacitor_is_served_wherever_the_tree_starts(work):
             assert out["wired"] + out["labelled"] == out["connections"], (down, order, out)
             assert _groups(sch) == {frozenset(order), WALL}, (down, order, _groups(sch))
             assert _wired_together(sch, "C1.1", "R1.1"), (down, order, out)
+
+
+# ----------------------------------------------------------------------------- order, rounds, max_length
+def _three_spans(work):
+    """Three two-pin nets of clearly different spans on one sheet: 12.7, 38.1 and 76.2 mm."""
+    sch = _fresh(work)
+    for i, (x1, x2) in enumerate(((50.8, 63.5), (50.8, 88.9), (50.8, 127.0))):
+        y = 60.96 + 25.4 * i
+        SC.add_symbol(sch, "Device:R", x1, y, ref=f"R{2 * i + 1}")
+        SC.add_symbol(sch, "Device:R", x2, y, ref=f"R{2 * i + 2}")
+    return sch, {"LONG": ["R5.1", "R6.1"], "SHORT": ["R1.1", "R2.1"], "MID": ["R3.1", "R4.1"]}
+
+
+def test_nets_are_routed_shortest_first_and_failed_ones_first_in_the_next_round(work, monkeypatch):
+    """The first round takes the nets by span, shortest first, whatever order they were given in; a
+    round with failures is followed by one that starts with the failed nets; the round with the
+    fewest failures is the one written, also when a later round is worse; a round without failures
+    ends it. Catches: the given order kept, the last round kept instead of the best, rounds going on
+    after a clean one."""
+    sch, nets = _three_spans(work)
+    real, rounds = R._route_pass, []
+    script = [["LONG", "MID"], ["MID"], ["LONG", "MID"], ["LONG", "MID"]]   # what each round "fails"
+
+    def fake(path, text0, nets_, order, *a, **k):
+        out, blocks, failed, cost = real(path, text0, nets_, order, *a, **k)
+        rounds.append(list(order))
+        out["round"] = len(rounds)
+        return out, blocks, list(script[len(rounds) - 1]), cost
+    monkeypatch.setattr(R, "_route_pass", fake)
+    out = R.route_schematic(sch, nets)
+    assert rounds[0] == ["SHORT", "MID", "LONG"], rounds
+    assert rounds[1][:2] == ["LONG", "MID"] and rounds[2][0] == "MID", rounds
+    assert out["round"] == 2, (out["round"], rounds)          # the round with one failure, not the last
+    assert len(rounds) <= 4
+    rounds.clear()
+    script[:] = [[]]
+    sch2, nets2 = _three_spans(work)
+    out = R.route_schematic(sch2, nets2)
+    assert len(rounds) == 1 and out["round"] == 1, rounds     # nothing failed: no second round
+    assert _groups(sch2) == {frozenset(v) for v in nets2.values()}
+
+
+def test_a_wire_longer_than_max_length_becomes_labels(work):
+    """max_length: pins 25.4 mm apart are wired with a limit of 30.48 mm and labelled with one of
+    20.32 mm, the reason saying so; the netlist is the net asked for either way. A bad limit is refused."""
+    for limit, want in ((30.48, (1, 0)), (20.32, (0, 1))):
+        sch = _fresh(work)
+        SC.add_symbol(sch, "Device:R", 50.8, 101.6, ref="R1")
+        SC.add_symbol(sch, "Device:R", 76.2, 101.6, ref="R2")
+        out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, max_length=limit)
+        assert (out["wired"], out["labelled"]) == want, (limit, out)
+        if want == (0, 1):
+            assert out["why_labelled"] == {"N": "25.4 mm apart, over max_length"}, out
+        assert _groups(sch) == {frozenset({"R1.1", "R2.1"})}
+    for bad in (0, -1, True, float("nan")):
+        try:
+            R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, max_length=bad)
+        except ValueError as e:
+            assert "max_length" in str(e), e
+        else:
+            raise AssertionError(f"max_length={bad!r} was accepted")

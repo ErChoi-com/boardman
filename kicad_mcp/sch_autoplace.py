@@ -453,20 +453,23 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     def keys(sk):
         a = att[sk]
         return a[0] == "decap", a[2]
-    # A pull-down hanging below its sideways pin stands across the rows under that pin. Among such
-    # resistors on one side of the anchor the lowest pin's goes down first and takes the near spot, so
-    # the wire of the pin above runs over it instead of through it: they keep the places they had in
-    # each order, only swapped among themselves, lowest pin first. Capacitors are left in their order:
-    # which of them stands nearest its pin matters more (the drawing check's decap_max) than a crossing.
+    # A part hanging below its sideways pin (a pull-down, a cap to ground) stands across the rows
+    # under that pin. Among such parts on one side of the anchor the lowest pin's goes down first and
+    # takes the near spot, so the wire of the pin above runs over it instead of through it: they keep
+    # the places they had in each order, only swapped among themselves, lowest pin first. Each order
+    # is tried with every hanging part swapped so, and with the capacitors left where they were (a cap
+    # sent to the back of the queue can end far from its pin, which matters more than a crossing): the
+    # one that keeps as many parts within reach wins, then the one with fewer parts standing in
+    # another pin's way.
     apins, _, _, _ = anchor.geom(anchor.rot, anchor.mirror)
 
-    def hangs(sk):
+    def hangs(sk, caps):
         a = att[sk]
         pin = apins.get(a[2]) if a[1] == anchor.key else None
-        return bool(pin) and a[0] == "decap" and pin[2][1] == 0 and ref_prefix(by_key[sk].ref) != "C"
+        return bool(pin) and a[0] == "decap" and pin[2][1] == 0 and (caps or ref_prefix(by_key[sk].ref) != "C")
 
-    def lowest_first(order):
-        slots = [i for i, sk in enumerate(order) if hangs(sk)]
+    def lowest_first(order, caps):
+        slots = [i for i, sk in enumerate(order) if hangs(sk, caps)]
         by_side: dict = {}
         for i in slots:
             by_side.setdefault(apins[att[order[i]][2]][2], []).append(i)
@@ -476,22 +479,12 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
             for i, sk in zip(side, ranked):
                 out[i] = sk
         return out
-    orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
-              lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
-              lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
-    best = None
-    seen = set()
-    for key in orders:
-        so = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
-        if anchor.key in so:
-            so[anchor.key] = lowest_first(so[anchor.key])
-        sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
-        if sig in seen:
-            continue
-        seen.add(sig)
+
+    def placed(so):
+        """(far, parts in another pin's way, summed distance), the items and attachments of one order."""
         a2 = dict(att)
         items = _place_block_once(anchor, so, a2, by_key, pin_net, sp)
-        score, far = 0.0, 0
+        score, far, blocked = 0.0, 0, 0
         stack, mine = [anchor.key], []
         while stack:
             for c in so.get(stack.pop(), []):
@@ -503,14 +496,41 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
                 score += 1000.0
                 far += 1
                 continue
-            ppx, ppy, _ = items[a[1]].pins[a[2]]
+            ppx, ppy, po = items[a[1]].pins[a[2]]
             sx, sy, _ = items[sk].pins[a[3]]
             dist = math.hypot(sx - ppx, sy - ppy)
             far += dist > 12.7 + 0.01  # past a hand's reach of its pin it reads as unrelated
             score += dist
-        score = (far, score)
-        if best is None or score < best[0]:
-            best = (score, items, a2)
+            reach = (sx - ppx) * po[0] + (sy - ppy) * po[1]   # the straight run out of the pin to its part
+            if reach > 0:
+                ex, ey = ppx + po[0] * reach, ppy + po[1] * reach
+                run = (min(ppx, ex) - 0.1, min(ppy, ey) - 0.1, max(ppx, ex) + 0.1, max(ppy, ey) + 0.1)
+                blocked += sum(1 for ok, other in items.items() if ok not in (sk, a[1]) and _ov(run, other.body))
+        return (far, blocked, score), items, a2
+    orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
+              lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
+              lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
+    best = None
+    seen = set()
+    for key in orders:
+        base = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
+        tried = None
+        for caps in (False, True):
+            so = dict(base)
+            if anchor.key in so:
+                so[anchor.key] = lowest_first(base[anchor.key], caps)
+            sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            got = placed(so)
+            if tried is None or got[0] < tried[0]:
+                tried = got
+        if tried is None:
+            continue
+        (far, _, score), items, a2 = tried
+        if best is None or (far, score) < best[0]:
+            best = ((far, score), items, a2)
     return best[1]
 
 

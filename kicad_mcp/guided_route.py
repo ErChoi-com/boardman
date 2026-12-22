@@ -37,12 +37,15 @@ def _pr(board_path: str) -> Project:
 def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "none", plan: dict | None = None,
                 dry_run: bool = False) -> dict:
     """Autoroute with the built-in router (pure Python, nothing to install). Routes every unrouted
-    connection; tracks already on the board are kept. KiCad's DRC checks the result and any copper it
-    rejects is removed again, so what's left is clean.
+    connection; tracks already on the board are kept. KiCad's DRC checks the result and copper it
+    rejects is removed again where that clears the error. `clean` says whether the board is finished
+    (no connection open anywhere on it, skipped nets included, and no DRC error); when it is not, `warnings` says what is left and
+    repair_routing is the next step.
     nets: only these nets (names or globs, e.g. ["SDA","SCL","/USB_D?"]).
     ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over).
     plan (optional, mm): {"order":[nets], "global":{"grid":0.1,"via_cost":..,"layers":[..],
-      "time_budget_s": 5..600 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
+      "time_budget_s": 5..600 (default 90; a work budget, the same result on any machine: about that
+      many seconds on an idle 4-core machine, up to 5 x that + 60 s on a busy one; `seconds` is the time taken)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
       route_analyze returns a suggested plan to start from.
     Ground/power nets with a zone are left to the pour, so add the zone (add_zone) BEFORE routing. A
@@ -64,6 +67,46 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
                 out["dangling_stubs_removed"] = n
     finally:
         forget(board_path)
+    return _verdict(out, plan, board_path, dry_run)
+
+
+def _verdict(out: dict, plan: dict | None, board_path: str | None = None, dry_run: bool = False) -> dict:
+    """Say in the answer itself whether the board is finished: `clean` is True only with no connection
+    open anywhere on the board (unrouted_after, which also counts nets the router skipped or was not
+    asked to route) and no DRC error, and what stands in the way is a sentence in `warnings` (it used
+    to be only numbers further down, under a docstring that promised a clean result). When the router
+    ran no DRC (nothing to route) the board is checked here; `clean` is None only if that can't be done."""
+    drc = out.get("drc") or {}
+    errors, left = drc.get("errors"), out.get("unrouted_after")
+    if errors is None and board_path and (not dry_run or out.get("nothing_to_route")):   # the board as it is on disk
+        try:
+            d = _drc_json(board_path)
+            errors = sum(1 for v in d.get("violations", []) if v.get("severity") == "error")
+            left = len(d.get("unconnected_items", []))
+            out["drc"] = {**drc, "errors": errors, "unconnected": left}
+        except Exception:   # noqa: BLE001  (kicad-cli missing or failing: said below, not hidden)
+            pass
+    if left is None:
+        left = out.get("total", 0) - out.get("routed", 0)
+    out["clean"] = None if errors is None else (errors == 0 and left == 0)
+    notes = out.setdefault("warnings", [])
+    would, still = ("would be ", "would still be open") if dry_run else ("are ", "are still open")
+    if errors:
+        notes.append(f"{errors} DRC error(s) {would}left on the board after routing ({out.get('routed')}/"
+                     f"{out.get('total')} connections routed): it is not finished. repair_routing takes up the "
+                     "copper DRC rejects and routes it again; run_drc lists each error")
+    elif errors is None:
+        notes.append("DRC did not run on the result, so `clean` is unknown: run run_drc before relying on it")
+    if left:
+        skipped = [f"{x.get('net')} ({x.get('reason')})" for x in out.get("skipped") or []]
+        notes.append(f"{left} connection(s) {still} on the board"
+                     + (f"; not routed on purpose: {', '.join(skipped)}" if skipped else "")
+                     + ": see failed and skipped for each, with the reason")
+    budget = ((plan or {}).get("global") or {}).get("time_budget_s", 90)
+    secs = out.get("seconds")
+    if isinstance(secs, (int, float)) and isinstance(budget, (int, float)) and secs > 1.5 * budget + 20:
+        notes.append(f"took {secs} s against time_budget_s {budget}: the budget counts router work, not seconds "
+                     "(a busy or slow machine takes longer, up to 5 x the budget + 60 s; the DRC runs come on top)")
     return out
 
 

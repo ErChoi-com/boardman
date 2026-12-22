@@ -215,3 +215,43 @@ def test_layout_report_finds_an_overlap_under_a_repeated_reference(board):
     for _ in range(4):
         forget()
         assert ["R1", "REF**"] in [sorted(p) for p in layout_report(board)["overlaps"]]
+
+
+def test_auto_place_says_what_to_check_on_each_edge_socket(board):
+    """auto_place's answer names, under edge_sockets, a socket seated flush from its body because its
+    footprint has no "PCB Edge" marker (the overhang is the datasheet's to give), says nothing about a
+    marked one, and names a socket that fitted no edge and ended inside the board with the move that
+    seats it. Catches: applied true and unplaced [] with the mouth 20 mm inside and nothing said."""
+    from kicad_mcp.app import forget
+    from kicad_mcp.layout import auto_place
+    place_footprint(board, USB_C, "J1", "USB_C", 125, 120)
+    place_footprint(board, MARKED, "J2", "USB3", 125, 110)
+    r = auto_place(board, seed=0)
+    forget()
+    notes = r["edge_sockets"]
+    assert len(notes) == 1 and notes[0].startswith("J1:") and "overhang" in notes[0] and "datasheet" in notes[0], notes
+    assert r["overlaps_after"] == []
+    # keep-outs along all four edges: no edge takes it
+    ko = [[100, 100, 150, 104], [100, 136, 150, 140], [100, 100, 104, 140], [146, 100, 150, 140]]
+    r = auto_place(board, seed=0, constraints={"keepouts": ko})
+    forget()
+    e = {c["ref"]: c for c in check_edge_connectors(board)["connectors"]}
+    inside = sorted(ref for ref, c in e.items() if c.get("set_back_mm", 0) > 0.1)
+    assert inside, e   # the case exists: at least one socket could not reach an edge
+    for ref in inside:
+        note = next((n for n in r["edge_sockets"] if n.startswith(ref + ":")), None)
+        assert note and "inside the board edge" in note and str(e[ref]["move_mm"]) in note, (ref, r["edge_sockets"])
+        assert "it fitted no edge" in note, note
+    # a socket the caller keeps where it is, inside the board or past the edge: said as it is
+    move_footprint(board, "J1", 125, 120, )
+    forget()
+    r = auto_place(board, seed=0, keep=["J1"])
+    forget()
+    note = next(n for n in r["edge_sockets"] if n.startswith("J1:"))
+    assert "auto_place did not move it" in note and "fitted no edge" not in note, note
+    e = _row(check_edge_connectors(board), "J1")
+    move_footprint(board, "J1", e["move_mm"][0] * 1.2, e["move_mm"][1] * 1.2, relative=True)   # well past the edge
+    forget()
+    r = auto_place(board, seed=0, keep=["J1"])
+    forget()
+    assert not any(n.startswith("J1:") for n in r["edge_sockets"]), r["edge_sockets"]   # not "flush", not "inside"

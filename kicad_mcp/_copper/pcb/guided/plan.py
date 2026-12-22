@@ -536,6 +536,10 @@ def resolve(board, plan: dict | None) -> Config:
         if nc.width < board.rules["track_width"] - 1e-9:
             _bad(f"plan.{where}.width={nc.width} is below the board's minimum track width "
                  f"{board.rules['track_width']} mm", fix=f"use width >= {board.rules['track_width']}")
+        own = getattr(board, "rule_width", {}).get(n)   # a custom rule's width for this net
+        if d.get("width") is not None and own and nc.width < own - 1e-9:
+            _bad(f"plan.{where}.width={nc.width} is below the {own} mm a custom rule (.kicad_dru) asks for {n}",
+                 fix=f"use width >= {own}")
         if d.get("clearance") is not None:
             c = _num(d["clearance"], f"{where}.clearance", 0.0, 20.0)
             if c < net.clearance - 1e-9:
