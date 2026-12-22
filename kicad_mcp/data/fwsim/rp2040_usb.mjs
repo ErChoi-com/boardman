@@ -1,12 +1,12 @@
 // The device side of the RP2040's USB controller, as a host's packets meet it. rp2040js finishes every buffer 10 us after
 // the firmware arms it, whether a host asks or not; here a buffer waits for its IN or OUT packet. Register and bit names,
 // and what they do, from the Pico SDK's hardware_regs (usb.h, usb_device_dpram.h).
-const BUFFERS = 0x80, MAIN = 0x40, SOF_RD = 0x48, STATUS = 0x50, SHOULD_HANDLE = 0x5c, ABORT = 0x60, ABORT_DONE = 0x64;
+const BUFFERS = 0x80, MAIN = 0x40, SIE = 0x4c, SOF_RD = 0x48, STATUS = 0x50, SHOULD_HANDLE = 0x5c, ABORT = 0x60, ABORT_DONE = 0x64;
 // buffer control, one 16-bit half for each of an endpoint's two buffers
 const LENGTH = 0x3ff, AVAILABLE = 1 << 10, STALL = 1 << 11, SELECT = 1 << 12, DATA1 = 1 << 13, LAST = 1 << 14, FULL = 1 << 15;
 // endpoint control; SIE_CTRL has the same three for endpoint 0
 const ENABLE = 1 << 31, DOUBLE = 1 << 30, EACH = 1 << 29, PAIR = 1 << 28, ISOCHRONOUS = 1;
-const PULLUP = 1 << 16, ENABLED = 1, HOST = 2;                          // SIE_CTRL, MAIN_CTRL
+const WAKE = 1 << 12, PULLUP = 1 << 16, ENABLED = 1, HOST = 2;                          // SIE_CTRL, MAIN_CTRL
 const SEQUENCE = 1 << 31, RESET = 1 << 19, COMPLETE = 1 << 18, SETUP = 1 << 17, CONNECTED = 1 << 16, VBUS = 1, LINE = 3 << 2;
 const CLEARABLE = 0xff0f0800;               // SIE_STATUS's bits that writing a 1 clears
 const J = 1 << 2, SOF = 1 << 17, ABORTED = 1 << 18;                     // INTR
@@ -38,6 +38,7 @@ export class UsbPort {
       if (offset in phy) { phy[offset] = value; return; }
       write(offset, value);
       if (offset === MAIN && value & HOST) this.note('USB host mode: no device is ever plugged into the chip');
+      if (offset === SIE && ctrl.rawWriteValue & WAKE) this.note('USB remote wakeup: the bus is never suspended here, so it wakes nothing');
       if (offset === ABORT_DONE) this.aborted();
     };
     // two finished buffers are two events: clearing the bit for the first shows the second at once

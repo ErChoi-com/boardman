@@ -1,6 +1,6 @@
 // The RP2040's USB device controller packet by packet, with this script as the firmware (register writes, no code runs) and as the host.
 // Arguments: rp2040js's folder, rp2040_usb.mjs. Prints one JSON object of what was seen.
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const load = f => import(pathToFileURL(f).href);
 const { RP2040 } = await load(join(process.argv[2], 'dist/esm/rp2040.js'));
@@ -51,7 +51,16 @@ w(IN2, STALL);
 seen.stall = [unarmed, armed, port.in(9, 0).is, port.in(9, 2).is];
 port.startOfFrame(); port.startOfFrame();
 seen.sof = [r(REG + 0x8c) >>> 17 & 1, r(REG + 0x48), r(REG + 0x8c) >>> 17 & 1];
+w(REG + 0x4c + SET, 1 << 12);                                          // remote wakeup
 port.drop();
 seen.dropped = [port.attached, r(REG + 0x4c), r(REG + 0x8c)];
 seen.notes = notes;
+// a device that takes nothing: given up after the 5 s of USB 2.0 9.2.6.1
+const { UsbIp } = await load(join(dirname(process.argv[3]), 'usbip.mjs')), deaf = new UsbIp();
+let tick;
+deaf.plugInto({ attached: true, plug() {}, reset() {}, resetDone() {}, startOfFrame() {}, setup: () => 'nak' }, { createAlarm: f => { tick = f; return { schedule() {} }; } });
+for (let i = 0; i < 5000 * 8; i++) tick();
+seen.deaf = [deaf.status()];
+for (let i = 0; i < 200 * 8; i++) tick();
+seen.deaf.push(deaf.status());
 console.log(JSON.stringify(seen));

@@ -11,13 +11,15 @@ import { createServer } from 'node:net';
 const BUS = '1-1', ADDRESS = 5, FULL_SPEED = 2;
 const TICK = 125e3, FRAME = 8;                                  // ns: one try per endpoint; ticks in a frame of 1 ms
 const MAX_TRANSFER = 1 << 20, PATIENCE = 2000, MAX_WAITING = 1 << 22;       // bytes; ms a client may say nothing before it attaches; bytes not taken
+const MOST_REQUESTS = 1000, MOST_BYTES = 1 << 24, MOST_PACKETS = 1024;        // of a client at a time; of an isochronous request
+const ANSWER = 5000;                                             // ms for a standard request (USB 2.0 9.2.6.1)
 const SUBMIT = 1, UNLINK = 2, DID_SUBMIT = 3, DID_UNLINK = 4;
 const SHORT_NOT_OK = 1, ZERO_PACKET = 0x40;                                 // URB_* flags
-const PIPE = -32, PROTOCOL = -71, OVERFLOW = -75, CONNRESET = -104, REMOTEIO = -121;    // Linux errno
+const PIPE = -32, PROTOCOL = -71, OVERFLOW = -75, CONNRESET = -104, REMOTEIO = -121, TIMEDOUT = -110, EXDEV = -18;    // Linux errno
 
 export class UsbIp {
   constructor() {
-    Object.assign(this, { client: null, errors: [], done: 0, urbs: [], toggles: new Set(), sizes: new Map(), ready: false,
+    Object.assign(this, { client: null, errors: [], done: 0, urbs: [], toggles: new Set(), sizes: new Map(), settings: [], ready: false,
       state: 'detached', tick: 0, wait: 0, address: 0, packet0: 64, descriptor: Buffer.alloc(18), interfaces: Buffer.alloc(0) });
   }
 
@@ -44,6 +46,7 @@ export class UsbIp {
     s.on('error', () => {});
     s.on('close', () => { if (this.client === s) { this.client = null; this.gone(); } });
     s.on('data', d => {
+      if (s.destroyed || s.writableEnded) return;       // it has had its answer
       got = Buffer.concat([got, d]);
       for (;;) {
         const n = this.client === s ? this.urb(s, got) : this.ask(s, got);
@@ -94,9 +97,21 @@ export class UsbIp {
       s.destroy();
       return 0;
     }
-    const n = 48 + (u.in ? 0 : u.length);
+    if (u.packets > MOST_PACKETS) {
+      this.error(`a transfer of ${u.packets} isochronous packets was refused, the client is disconnected`);
+      s.destroy();
+      return 0;
+    }
+    u.packets = Math.max(u.packets, 0);         // only an isochronous request has any, 16 bytes each after its data
+    const data = 48 + (u.in ? 0 : u.length), n = data + 16 * u.packets;
     if (b.length < n) return 0;
-    u.data = Buffer.from(b.subarray(48, n));
+    u.data = Buffer.from(b.subarray(48, data));
+    u.list = Buffer.from(b.subarray(data, n));
+    if (this.urbs.length >= MOST_REQUESTS || this.urbs.reduce((v, x) => v + x.data.length, u.data.length) > MOST_BYTES) {
+      this.error(`the USB/IP client has over ${MOST_REQUESTS} requests or ${MOST_BYTES >> 20} MB waiting and is disconnected`);
+      s.destroy();
+      return 0;
+    }
     if (u.ep && !this.sizes.has(this.key(u))) this.reply(u, DID_SUBMIT, PIPE);
     else this.urbs.push(u);
     return n;
@@ -116,13 +131,15 @@ export class UsbIp {
   reply(u, command, status) {
     if (!u.from) { u.then(status); return; }
     const data = Buffer.from(command === DID_SUBMIT && u.in ? u.got : []), b = Buffer.alloc(48);
+    const list = command === DID_SUBMIT && u.packets ? u.list : Buffer.alloc(0);        // each packet: offset, length, sent, status
+    for (let i = 0; i < list.length; i += 16) { list.writeInt32BE(0, i + 8); list.writeInt32BE(EXDEV, i + 12); }
     b.writeInt32BE(command, 0);
     b.writeInt32BE(u.seq, 4);
     b.writeInt32BE(status, 20);
     if (command === DID_SUBMIT) { b.writeInt32BE(u.in ? data.length : u.sent, 24); b.writeInt32BE(u.packets, 32); }
     this.done++;
     if (u.from.destroyed) return;
-    u.from.write(Buffer.concat([b, data]));
+    u.from.write(Buffer.concat([b, data, list]));
     if (u.from.writableLength > MAX_WAITING) {
       this.error(`the USB/IP client left ${MAX_WAITING >> 20} MB untaken and is disconnected`);
       u.from.destroy();
@@ -186,11 +203,18 @@ export class UsbIp {
 
   configuration(c) {
     const list = [];
+    let at = [0, 0];                            // the interface and its setting that the endpoints belong to
     this.sizes.clear();
+    this.settings = [];
     for (let i = 0; i + 1 < c.length && c[i] >= 2 && i + c[i] <= c.length; i += c[i]) {
-      if (c[i + 1] === 4 && c[i] >= 9 && c[i + 3] === 0) list.push(c[i + 5], c[i + 6], c[i + 7], 0);
+      if (c[i + 1] === 4 && c[i] >= 9) {
+        at = [c[i + 2], c[i + 3]];
+        if (!at[1]) list.push(c[i + 5], c[i + 6], c[i + 7], 0);
+      }
       if (c[i + 1] === 5 && c[i] >= 7) {
-        this.sizes.set(c[i + 2], c.readUInt16LE(i + 4) & 0x7ff);
+        const size = c.readUInt16LE(i + 4) & 0x7ff;
+        this.settings.push([...at, c[i + 2], size]);
+        if (!this.sizes.has(c[i + 2])) this.sizes.set(c[i + 2], size);
         if ((c[i + 3] & 3) === 1) this.error(`endpoint ${c[i + 2] & 15} is isochronous: not simulated`);
       }
     }
@@ -200,7 +224,7 @@ export class UsbIp {
 
   // a control request of this side's own; `then` gets its data, and an error ends the enumeration
   own(type, request, value, length, then) {
-    const u = { in: !!(type & 0x80), ep: 0, flags: 0, length, interval: 0, data: Buffer.alloc(0), got: [], sent: 0, silent: 0, next: 0,
+    const u = { until: this.tick + ANSWER * FRAME, packets: 0, in: !!(type & 0x80), ep: 0, flags: 0, length, interval: 0, data: Buffer.alloc(0), got: [], sent: 0, silent: 0, next: 0,
       stage: 'setup', setup: Buffer.from([type, request, value & 255, value >> 8, 0, 0, length & 255, length >> 8]) };
     u.then = status => {
       if (!status && u.got.length >= (u.in ? length : 0)) { then(Buffer.from(u.got)); return; }
@@ -213,6 +237,12 @@ export class UsbIp {
   key(u) { return u.ep && u.in ? u.ep | 0x80 : u.ep; }
 
   move(u) {
+    if (u.until < this.tick) { this.end(u, TIMEDOUT); return; }
+    if (u.packets) {                            // isochronous: fails when its time on the bus is over
+      if (!u.over) u.over = this.tick + u.packets * FRAME;
+      if (this.tick >= u.over) this.end(u, PROTOCOL);
+      return;
+    }
     if (this.tick < u.next) return;
     u.next = this.tick + (u.interval > 0 ? u.interval * FRAME : 1);
     const p = this.port_, control = u.ep === 0, status = control && u.stage === 'status', key = this.key(u);
@@ -264,7 +294,14 @@ export class UsbIp {
     this.urbs = this.urbs.filter(x => x !== u);
     if (u.ep === 0 && status === 0) {           // what starts an endpoint's toggles over (9.1.1.5, 9.4.5)
       const [type, request, value, , index] = u.setup;
-      if ((type === 0 && request === 9) || (type === 1 && request === 11)) this.toggles.clear();
+      if (type === 0 && request === 9) this.toggles.clear();
+      else if (type === 1 && request === 11) {  // only this interface's endpoints
+        for (const [face, setting, ep, size] of this.settings) {
+          if (face !== index) continue;
+          this.toggles.delete(ep);
+          if (setting === value) this.sizes.set(ep, size);
+        }
+      }
       else if (type === 2 && request === 1 && value === 0) this.toggles.delete(index);
     }
     this.reply(u, DID_SUBMIT, status);

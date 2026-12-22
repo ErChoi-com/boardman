@@ -157,7 +157,14 @@ namespace Antmicro.Renode.Peripherals.USB
                             Error("a transfer of " + u.Length + " bytes on endpoint " + u.Ep + " was refused, the client is disconnected");
                             return;
                         }
+                        if(u.Packets > MostPackets)
+                        {
+                            Error("a transfer of " + u.Packets + " isochronous packets was refused, the client is disconnected");
+                            return;
+                        }
+                        u.Packets = Math.Max(u.Packets, 0);     // only an isochronous request has any, 16 bytes each after its data
                         u.Data = u.In ? new byte[0] : Read(s, u.Length);
+                        u.List = Read(s, 16 * u.Packets);
                     }
                     else if(u.Command != Unlink)
                     {
@@ -213,7 +220,13 @@ namespace Antmicro.Renode.Peripherals.USB
                 return;
             }
             var data = command == ReturnSubmit && u.In ? u.Got.ToArray() : new byte[0];
-            var b = new byte[48 + data.Length];
+            var list = command == ReturnSubmit ? u.List : new byte[0];      // each packet: offset, length, sent, status
+            for(var i = 0; i < list.Length; i += 16)
+            {
+                Put(list, i + 8, 0);
+                Put(list, i + 12, ExDev);
+            }
+            var b = new byte[48 + data.Length + list.Length];
             Put(b, 0, command);
             Put(b, 4, u.Seq);
             Put(b, 20, status);
@@ -223,6 +236,7 @@ namespace Antmicro.Renode.Peripherals.USB
                 Put(b, 32, u.Packets);
             }
             data.CopyTo(b, 48);
+            list.CopyTo(b, 48 + data.Length);
             done++;
             try
             {
@@ -300,16 +314,29 @@ namespace Antmicro.Renode.Peripherals.USB
         private void Configuration(byte[] c)
         {
             var o = new List<byte>();
+            var face = 0;                       // the interface and its setting that the endpoints belong to
+            var setting = 0;
             sizes.Clear();
+            settings.Clear();
             for(var i = 0; i + 1 < c.Length && c[i] >= 2 && i + c[i] <= c.Length; i += c[i])
             {
-                if(c[i + 1] == 4 && c[i] >= 9 && c[i + 3] == 0)
+                if(c[i + 1] == 4 && c[i] >= 9)
                 {
-                    o.AddRange(new byte[] { c[i + 5], c[i + 6], c[i + 7], 0 });
+                    face = c[i + 2];
+                    setting = c[i + 3];
+                    if(setting == 0)
+                    {
+                        o.AddRange(new byte[] { c[i + 5], c[i + 6], c[i + 7], 0 });
+                    }
                 }
                 if(c[i + 1] == 5 && c[i] >= 7)
                 {
-                    sizes[c[i + 2]] = (c[i + 4] | c[i + 5] << 8) & 0x7FF;
+                    var size = (c[i + 4] | c[i + 5] << 8) & 0x7FF;
+                    settings.Add(new[] { face, setting, c[i + 2], size });
+                    if(!sizes.ContainsKey(c[i + 2]))
+                    {
+                        sizes[c[i + 2]] = size;
+                    }
                     if((c[i + 3] & 3) == 1)
                     {
                         Error("endpoint " + (c[i + 2] & 15) + " is isochronous: not simulated");
@@ -323,7 +350,7 @@ namespace Antmicro.Renode.Peripherals.USB
         // a control request of this side's own; `then` gets its data, and an error ends the enumeration
         private void Own(int type, int request, int value, int length, Action<byte[]> then)
         {
-            var u = new Urb { Command = Submit, In = (type & 0x80) != 0, Length = length, Data = new byte[0],
+            var u = new Urb { Until = tick + Ms(Answer), Command = Submit, In = (type & 0x80) != 0, Length = length, Data = new byte[0],
                               Setup = new byte[] { (byte)type, (byte)request, (byte)value, (byte)(value >> 8), 0, 0, (byte)length, (byte)(length >> 8) } };
             u.Done = status =>
             {
@@ -366,11 +393,34 @@ namespace Antmicro.Renode.Peripherals.USB
                 Reply(u, ReturnSubmit, Pipe);
                 return;
             }
+            if(urbs.Count >= MostRequests || urbs.Sum(x => (long)x.Data.Length) + u.Data.Length > MostBytes)
+            {
+                Error("the USB/IP client has over " + MostRequests + " requests or " + (MostBytes >> 20) + " MB waiting and is disconnected");
+                u.From.Close();
+                return;
+            }
             urbs.Add(u);
         }
 
         private void Step(Urb u)
         {
+            if(u.Until != 0 && u.Until < tick)
+            {
+                End(u, TimedOut);
+                return;
+            }
+            if(u.Packets > 0)                   // isochronous: fails when its time on the bus is over
+            {
+                if(u.Over == 0)
+                {
+                    u.Over = tick + Ms(u.Packets);
+                }
+                if(tick >= u.Over)
+                {
+                    End(u, Protocol);
+                }
+                return;
+            }
             if(tick < u.Next)
             {
                 return;
@@ -482,9 +532,20 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 var type = u.Setup[0];
                 var request = u.Setup[1];
-                if((type == 0 && request == 9) || (type == 1 && request == 11))
+                if(type == 0 && request == 9)
                 {
                     data1.Clear();
+                }
+                else if(type == 1 && request == 11)     // only this interface's endpoints
+                {
+                    foreach(var x in settings.Where(x => x[0] == u.Setup[4]))
+                    {
+                        data1.Remove(x[2]);
+                        if(x[1] == u.Setup[2])
+                        {
+                            sizes[x[2]] = x[3];
+                        }
+                    }
                 }
                 else if(type == 2 && request == 1 && u.Setup[2] == 0)
                 {
@@ -521,9 +582,11 @@ namespace Antmicro.Renode.Peripherals.USB
         private const byte Address = 5, FullSpeed = 2;
         private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us, as TracewrightUsbHost
         private const int MaxTransfer = 1 << 20, Patience = 2000;                       // bytes; ms for a client that says or takes nothing
+        private const int MostRequests = 1000, MostBytes = 1 << 24, MostPackets = 1024; // of a client at a time; of an isochronous request
+        private const int Answer = 5000;                                                // ms for a standard request (USB 2.0 9.2.6.1)
         private const int Submit = 1, Unlink = 2, ReturnSubmit = 3, ReturnUnlink = 4, Gone = -1;
         private const int ShortNotOk = 1, ZeroPacket = 0x40;                            // URB_* flags
-        private const int Pipe = -32, Protocol = -71, Overflow = -75, ConnReset = -104, RemoteIo = -121;    // Linux errno
+        private const int Pipe = -32, Protocol = -71, Overflow = -75, ConnReset = -104, RemoteIo = -121, TimedOut = -110, ExDev = -18;    // Linux errno
 
         private readonly TracewrightStm32Usb device;
         private readonly LimitTimer timer;
@@ -531,6 +594,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private readonly List<Urb> urbs = new List<Urb>();
         private readonly HashSet<int> data1 = new HashSet<int>();               // endpoints whose next packet is DATA1
         private readonly Dictionary<int, int> sizes = new Dictionary<int, int>();
+        private readonly List<int[]> settings = new List<int[]>();              // interface, setting, endpoint, packet size
         private readonly List<string> errors = new List<string>();
         private TcpClient client;                       // the attached one
         private TcpListener listener;
@@ -548,8 +612,8 @@ namespace Antmicro.Renode.Peripherals.USB
         {
             public int Command, Seq, Ep, Flags, Length, Packets, Interval, Sent, Silent;
             public bool In, Toggle;
-            public byte[] Setup, Data;
-            public ulong Next;
+            public byte[] Setup, Data = new byte[0], List = new byte[0];
+            public ulong Next, Until, Over;
             public Stage Stage;
             public TcpClient From;
             public Action<int> Done;

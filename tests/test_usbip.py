@@ -64,9 +64,9 @@ class Client:
         assert status[:2] == (0x0111, 3), status
         return status[2], self.read(312) if status[2] == 0 else b""
 
-    def submit(self, ep: int, into: bool, length: int, data: bytes = b"", setup: bytes = bytes(8), interval=0, flags=0) -> int:
+    def submit(self, ep: int, into: bool, length: int, data: bytes = b"", setup: bytes = bytes(8), interval=0, flags=0, packets=0) -> int:
         self.seq += 1
-        self.s.sendall(struct.pack(">10I", 1, self.seq, 0x10005, int(into), ep, flags, length, 0, 0, interval) + setup + data)
+        self.s.sendall(struct.pack(">10I", 1, self.seq, 0x10005, int(into), ep, flags, length, 0, packets, interval) + setup + data)
         return self.seq
 
     def answer(self, into: bool) -> tuple[int, int, int, bytes]:
@@ -80,6 +80,44 @@ class Client:
         command, seq, status, got = self.answer(into)
         assert (command, seq) == (3, n), (command, seq, n)
         return status, got
+
+
+def _the_rest_goes_on(c: Client, status):
+    """On a serial port that echoes: a request for one interface or endpoint leaves the others alone, and too many end the connection."""
+    conf = c.control(0x80, 6, 0x0200, 0, 255)[1]
+    i, bulk = 0, {}
+    while i < len(conf):
+        if conf[i + 1] == 5 and conf[i + 3] == 2:
+            bulk.setdefault(bool(conf[i + 2] & 0x80), conf[i + 2] & 15)         # the serial port's come first
+        i += conf[i]
+    assert c.control(0, 9, 1, 0, 0) == (0, b"") and c.control(0x21, 0x22, 3, 0, 0) == (0, b"")
+
+    def echo(word: bytes) -> bytes:
+        back, out = c.submit(bulk[True], True, 64), c.submit(bulk[False], False, len(word), word)
+        got = {}
+        while len(got) < 2:
+            _, seq, _, _, _, st, n, *_ = struct.unpack(">5I5i8x", c.read(48))
+            got[seq] = (st, c.read(n) if seq == back else b"")
+        assert got[out][0] == 0, got
+        return got[back][1]
+    assert echo(b"ONE") == b"ONE"                       # each endpoint's next packet is DATA1 now
+    assert c.control(1, 11, 0, 0, 0) == (0, b"")        # SET_INTERFACE of the port's control interface, not of its data
+    assert [echo(w) for w in (b"TWO", b"THREE")] == [b"TWO", b"THREE"]
+    # an isochronous request: 16 bytes a packet follow its data, and its answer has them too
+    for into in (False, True):
+        lost = c.submit(bulk[into], into, 192, bytes(0 if into else 192) + b"".join(struct.pack(">4I", 64 * k, 64, 0, 0) for k in range(3)), packets=3)
+        head = struct.unpack(">5I5i8x", c.read(48))
+        assert (head[0], head[1], head[5], head[6], head[8]) == (3, lost, -71, 0, 3), head
+        assert [struct.unpack(">4i", c.read(16)) for _ in range(3)] == [(64 * k, 64, 0, -18) for k in range(3)]
+    assert echo(b"FOUR") == b"FOUR" and ";" not in status(), status()
+    for _ in range(1100):
+        c.submit(bulk[True], True, 64)
+    try:
+        c.read(1)
+        raise AssertionError("over 1000 requests are kept")
+    except (EOFError, ConnectionError):
+        pass
+    assert "over 1000 requests" in status(), status()
 
 
 def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for():
@@ -146,6 +184,22 @@ def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for()
     finally:
         for c in open_:
             c.s.close()
+        m.r.close()
+
+
+def test_one_interfaces_requests_leave_the_others_alone():
+    """Renode's server, on libopencm3's serial port: see _the_rest_goes_on.
+    Catches: SET_INTERFACE that starts every endpoint's toggles over, so that the others lose a packet; an isochronous request
+    whose packet list is taken for the next command, which unplugs the device; requests kept without a limit."""
+    m = T._cdc()
+    try:
+        port = _listen(m)
+        m.run(0.3)
+        c = Client(m, port)
+        with c.s:
+            assert c.attach()[0] == 0
+            _the_rest_goes_on(c, lambda: m.r.cmd(f"sysbus.{U.USBIP} Status"))
+    finally:
         m.r.close()
 
 
@@ -336,7 +390,7 @@ class Pico:
 def test_the_rp2040s_usb_port_packet_by_packet():
     """The controller's registers without firmware or network: what usb.h in the Pico SDK says of each.
     Catches: the second of two finished buffers lost or taken for the first, a repeated packet stored twice, a revoked buffer sent,
-    a stall without its arm bit, frames that never end their interrupt."""
+    a stall without its arm bit, frames that never end their interrupt, a wakeup or a device that never answers without a word."""
     try:
         cmd = [fwsim.node_exe(), str(HERE / "firmware" / "rp2040_usb_port.mjs"), str(fwsim.find_package("rp2040js")),
                str(Path(fwsim.WORKER).parent / "rp2040_usb.mjs")]
@@ -353,7 +407,8 @@ def test_the_rp2040s_usb_port_packet_by_packet():
         "inEvents": [[in2, 0], [in2, in2], [0, 0]], "inLeft": 0,
         "out": ["ack", "ack", 1, "ack", "nak"], "outEvents": [[out2, 0], [out2, out2]], "outData": [[1, 2, 3], 4, 3, 1],
         "first": [10], "abort": ["nak", in2, 1], "again": [[10], 0], "stall": ["nak", "stall", "nak", "stall"],
-        "sof": [1, 2, 0], "dropped": [False, 0, 0], "notes": []}
+        "sof": [1, 2, 0], "dropped": [False, 0, 0], "notes": ["USB remote wakeup: the bus is never suspended here, so it wakes nothing"],
+        "deaf": ["no device, 0 transfers", "no device, 0 transfers; the device failed request 6 (-110, 0 of 8 bytes)"]}
 
 
 def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():
@@ -405,6 +460,7 @@ def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():
         m.run(0.3)
         c = client()
         assert "ready" in m.status() and c.attach() == (0, dev), m.status()
+        _the_rest_goes_on(c, m.status)
         assert m.said == [], m.said
     finally:
         for c in open_:
