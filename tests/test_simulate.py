@@ -190,9 +190,9 @@ def test_ngspice_found_when_not_beside_kicad_cli(work, monkeypatch):
     kicad-cli in KICAD_BIN; looking only there failed every simulation with 'cannot load ngspice'."""
     import os
 
-    import pytest
+    import unittest
     if os.name == "nt":
-        pytest.skip("Windows ships ngspice.dll beside kicad-cli")
+        raise unittest.SkipTest("Windows ships ngspice.dll beside kicad-cli")
     empty = work / "no_ngspice_here"
     empty.mkdir()
     monkeypatch.setattr(M, "KICAD_BIN", empty)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import unittest
 from pathlib import Path
 
 import pytest
@@ -116,7 +117,7 @@ def test_embedded_layer_catches_a_mistake_only_the_chip_shows(work):
     glitch gets through; the PC build (which calls bm_tick, not main) can't see it, the chip run does."""
     sp = _spec()
     if not F.FW.renode_bases("stm32f072"):
-        pytest.skip("no Renode")
+        raise unittest.SkipTest("no Renode")
     lib = F.host_build(sp)
     step = "uint32_t duty = rumble_set(app_step(&app, hal_buttons(), adc, rep));"
     d = _mutant(Path(work), 99, [("main.c", step, "app_step(&app, hal_buttons(), adc, rep);\n        " + step)])

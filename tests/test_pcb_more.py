@@ -494,7 +494,7 @@ def test_ratsnest_agrees_with_kicad_connectivity(board):
         assert out["unrouted"] == want == len(out["airwires"]), (out["unrouted"], want)
         for a in out["airwires"]:
             assert a["length_mm"] == round(math.dist(a["from_mm"], a["to_mm"]), 3), a
-            assert a["from"].split(".")[0] != a["to"].split(".")[0] or True
+            assert a["from"] != a["to"], a
 
     P.postcondition(f, lambda r: r.randint(0, 10 ** 6), holds, seeds=range(8))
 

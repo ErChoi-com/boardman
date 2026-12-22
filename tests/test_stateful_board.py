@@ -32,11 +32,9 @@ from quality import properties as P
 import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
 
+REFUSED = (ValueError, KeyError, PermissionError, RuntimeError)   # what a tool raises to say no
+
 KNOWN_BUGS = {
-    "replace_bottom_rotation",   # replace_footprint turns a bottom-side part (rotation r -> 180 - r)
-    "replace_drops_lock",        # replace_footprint unlocks a locked part
-    "rename_duplicate",          # set_footprint_value(new_ref=<existing ref>) makes duplicate references
-    "lock_ignored",              # rotate_footprint / move_footprints / pcb_apply rotate move locked parts
     "duplicate_copies_lock",     # (behaviour pinned below, see test_bug_duplicate_lock)
 }
 
@@ -817,7 +815,7 @@ def test_bug_track_on_non_copper_layer_is_refused(work):
                      lambda: tool("pcb_apply")(b, [{"op": "track", "points_mm": [[1, 1], [2, 2]], "layer": "B.Fab"}])):
             try:
                 call()
-            except Exception:
+            except REFUSED:
                 pass
     finally:
         pcbnew.BOARD.Add = orig
@@ -830,7 +828,7 @@ def test_bug_modify_tracks_moves_tracks_off_copper(work):
     tool("add_track")(b, [[105, 105], [110, 105]], 0.2, "F.Cu", "A")
     try:
         tool("modify_tracks")(b, None, None, None, "F.SilkS")
-    except Exception:
+    except REFUSED:
         pass
     app.forget()
     layers = [t.GetLayerName() for t in pcbnew.LoadBoard(b).GetTracks()]
@@ -858,7 +856,7 @@ def test_bug_nan_rotation_corrupts_board(work):
     b = _board(work)
     try:
         tool("rotate_footprint")(b, "R1", float("nan"))
-    except Exception:
+    except REFUSED:
         pass
     assert _loads(b), "board no longer loads after rotate_footprint(nan)"
 
@@ -873,7 +871,7 @@ def test_bug_relative_offsets_skip_range_check(work):
                  lambda: tool("duplicate_footprint")(b, "R2", "R9", 1999, 0)):
         try:
             call()
-        except Exception:
+        except REFUSED:
             pass
     app.forget()
     xs = {f.GetReference(): app.mm(f.GetPosition().x) for f in pcbnew.LoadBoard(b).GetFootprints()}
@@ -893,7 +891,7 @@ def test_bug_negative_and_degenerate_copper_accepted(work):
         try:
             call()
             bad.append(name)
-        except Exception:
+        except REFUSED:
             pass
     assert not bad, f"accepted: {bad}"
 
@@ -919,7 +917,7 @@ def test_bug_rename_to_existing_reference(work):
     b = _board(work)
     try:
         tool("set_footprint_value")(b, "R1", None, "R2")
-    except Exception:
+    except REFUSED:
         pass
     refs = [f["ref"] for f in tool("list_footprints")(b)]
     assert len(refs) == len(set(refs)), f"duplicate references {refs}"
@@ -938,7 +936,7 @@ def test_bug_lock_is_honoured_by_every_move(work):
         before = {f["ref"]: (f["x_mm"], f["y_mm"], f["rotation_deg"]) for f in tool("list_footprints")(b)}["R1"]
         try:
             call()
-        except Exception:
+        except REFUSED:
             pass
         after = {f["ref"]: (f["x_mm"], f["y_mm"], f["rotation_deg"]) for f in tool("list_footprints")(b)}["R1"]
         if after != before:

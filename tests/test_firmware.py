@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
@@ -706,16 +707,11 @@ def test_a_broken_register_table_is_refused_naming_its_file(work):
 
 
 def _renode_or_skip():
-    """Renode's executable, or None after skipping the test (pytest) or saying so (run_tests.py,
-    which has no skip): Renode is optional, as KiCad is not."""
+    """Renode's executable, or the test is skipped: Renode is optional, as KiCad is not."""
     try:
         return _F().renode_exe()
     except FileNotFoundError as e:
-        if os.environ.get("PYTEST_CURRENT_TEST"):
-            import pytest
-            pytest.skip(str(e))
-        print(f"SKIP (no Renode): {e}")
-        return None
+        raise unittest.SkipTest(str(e)) from e
 
 
 def _monitor(exe, work, board_resc, commands):
@@ -750,8 +746,6 @@ def test_board_with_table_models_loads_and_answers_in_renode(work):
     (unknown type), the model on another controller or address, NXP's table used for TI's LM75B, an
     SPI model unreachable through the multiplexer."""
     exe = _renode_or_skip()
-    if exe is None:
-        return
     sch = _bus_parts(_mcu(work))
     mine = work / "my_tables"
     _ds1621_table(mine)

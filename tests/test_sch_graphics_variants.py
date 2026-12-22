@@ -429,7 +429,7 @@ def test_bulk_field_sets_exactly_the_selected_symbols(project):
 
     P.postcondition(f, _gen_bulk, holds, seeds=range(40))
     _loads(sch)
-    assert any(r["MPN"] for r in _bom(sch).values()) or True
+    assert any(r["MPN"] for r in _bom(sch).values())
 
 
 def test_bulk_field_refuses_hostile_input(project):
