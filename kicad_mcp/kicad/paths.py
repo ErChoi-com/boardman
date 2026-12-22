@@ -47,11 +47,19 @@ def kicad_vars(folder: Path | None = None) -> dict:
         return {}
 
 
-def gui_exe(path: str | Path) -> Path:
+def gui_exe(path: str | Path, platform: str = sys.platform) -> Path:
     """The KiCad program that opens this file: the PCB editor, the schematic editor, else the project
-    manager. (Windows names, as before: the other platforms' programs have no .exe.)"""
-    exe = {".kicad_pcb": "pcbnew.exe", ".kicad_sch": "eeschema.exe"}.get(Path(path).suffix, "kicad.exe")
-    return KICAD_BIN / exe
+    manager. It is beside kicad-cli or on PATH; on macOS each editor is an app of its own in KiCad.app."""
+    name = {".kicad_pcb": "pcbnew", ".kicad_sch": "eeschema"}.get(Path(path).suffix, "kicad")
+    places = [KICAD_BIN / (f"{name}.exe" if platform == "win32" else name)]
+    if platform == "darwin":
+        for d in (KICAD_BIN, KICAD_CLI.resolve().parent, Path("/Applications/KiCad/KiCad.app/Contents/MacOS")):
+            places += [d / name, d.parent / "Applications" / f"{name}.app" / "Contents" / "MacOS" / name]
+    found = next((p for p in places if p.is_file()), None) or shutil.which(name)
+    if not found:
+        raise FileNotFoundError(f"KiCad's {name} not found in {KICAD_BIN} or on PATH: install KiCad 10 with its "
+                                "editors (README, Setup) or set KICAD_BIN to its bin folder")
+    return Path(found)
 
 
 def open_in_gui(path: str | Path) -> bool:

@@ -17,7 +17,6 @@ live_save
 live_select
 live_selection
 live_status
-open_in_kicad
 tool_groups
 
 # functions no tested function reaches

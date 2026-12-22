@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
 import pcbnew
 
-from .app import KICAD_BIN, mcp, save
+from .app import mcp, save
+from .kicad.paths import gui_exe
+
+_OPENED: list[subprocess.Popen] = []       # KiCad programs started here and still open
 
 
 @mcp.tool()
@@ -50,7 +55,12 @@ def list_projects(directory: str) -> list[str]:
 @mcp.tool()
 def open_in_kicad(path: str) -> str:
     """Open a project, board or schematic in the KiCad GUI."""
-    p = Path(path)
-    exe = {".kicad_pcb": "pcbnew.exe", ".kicad_sch": "eeschema.exe"}.get(p.suffix, "kicad.exe")
-    subprocess.Popen([str(KICAD_BIN / exe), str(p)], close_fds=True)
-    return f"Launched {exe} {p}"
+    exe = gui_exe(path)
+    if sys.platform not in ("win32", "darwin") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise RuntimeError(f"can't open {exe.name}: this server has no display (neither DISPLAY nor WAYLAND_DISPLAY "
+                           "is set); start it from a desktop session, or open the file in KiCad yourself")
+    _OPENED[:] = [q for q in _OPENED if q.poll() is None]
+    # nothing shared with the server: over stdio its own input and output carry the protocol
+    _OPENED.append(subprocess.Popen([str(exe), str(Path(path))], close_fds=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    return f"Launched {exe.name} {Path(path)}"
