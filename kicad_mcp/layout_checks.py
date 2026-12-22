@@ -180,8 +180,10 @@ def impedance_findings(board_path: str, segs: list, targets: dict, tolerance_pct
         why = "; ".join(sorted({n["why"] for n in not_checked})[:5])
     elif not findings:
         why = "no track on a net with an impedance target"
+    assumed = sorted({x for g in geo.values() for x in g.get("assumed", ())}
+                     | {f"er {g['er_note']}" for g in geo.values() if "er_note" in g})
     return {**verdict(any(f["ok"] is False for f in findings), why), "off_target_mm": round(off, 2),
-            "findings": findings, "not_checked": not_checked}
+            "findings": findings, "not_checked": not_checked, **({"assumed": assumed} if assumed else {})}
 
 
 @mcp.tool()
@@ -194,7 +196,8 @@ def check_impedance(board_path: str, targets: dict | None = None, tolerance_pct:
     finding has ok None and the figure it would have over the next copper layer. Copper beside it is ignored.
     Default targets and tolerance_pct: the layout constraints' params.impedance (none by default) and
     params.impedance_tolerance_pct (10). Returns {status, passed (None: not checked, with why), off_target_mm, findings [{net, layer, kind, width_mm,
-    gap_mm, length_mm, z_ohm, target_ohm, ok}], not_checked}."""
+    gap_mm, length_mm, z_ohm, target_ohm, ok}], not_checked, assumed (figures the stackup leaves out, and
+    how a dielectric of several layers was combined)}."""
     p = Path(board_path)
     if p.suffix != ".kicad_pcb" or not p.exists():
         raise FileNotFoundError(f"{board_path} is not an existing .kicad_pcb")

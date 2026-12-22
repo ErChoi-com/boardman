@@ -297,6 +297,30 @@ def width_for_impedance(target_ohm: float, kind: str, height_mm: float, er: floa
 
 
 # ============================================================================= board stackup
+DEFAULT_CU_MM, DEFAULT_DIELECTRIC_MM, DEFAULT_ER = 0.035, 0.1, 4.5   # where the stackup leaves one out
+
+
+def sublayers(layer: list) -> list[list]:
+    """A stackup layer's entries, one list per sheet: KiCad writes a dielectric made of several sheets as one
+    layer, their entries one after the other with the bare word addsublayer between (BOARD_STACKUP::
+    FormatBoardStackup, pcbnew/board_stackup_manager/board_stackup.cpp)."""
+    from . import sexpr as S
+    out = [[]]
+    for c in layer[2:]:
+        if isinstance(c, S.Sym) and c == "addsublayer":
+            out.append([])
+        else:
+            out[-1].append(c)
+    return out
+
+
+def stacked_er(sheets: list[tuple[float, float]]) -> float:
+    """er of dielectric sheets [(thickness, er)] on top of each other: capacitors in series, sum(h) /
+    sum(h / er). Exact for a field straight across them, as under a wide track; the impedance of a track a third
+    as wide as the dielectric is 7 % off with er 3 against 6 and 0.7 % with 4.2 against 4.6 (field solution)."""
+    return sum(h for h, _ in sheets) / sum(h / er for h, er in sheets)
+
+
 def _stack_from_file(board_path: str) -> list[dict]:
     from . import sexpr as S
     text = Path(board_path).read_text(encoding="utf-8", errors="replace")
@@ -306,19 +330,34 @@ def _stack_from_file(board_path: str) -> list[dict]:
     tree = S.parse(text[i:S.block_end(text, i)])
     out = []
     for lay in S.find(tree, "layer"):
-        typ = S.first(lay, "type")
-        th = S.first(lay, "thickness")
-        er = S.first(lay, "epsilon_r")
+        typ, name = S.first(lay, "type"), str(lay[1])
         typ = str(typ[1]) if typ else ""
-        if typ in ("copper", "core", "prepreg") or "dielectric" in str(lay[1]):
-            out.append({"name": str(lay[1]), "type": "copper" if typ == "copper" else "dielectric",
-                        "thickness_mm": float(th[1]) if th else (0.035 if typ == "copper" else 0.1),
-                        "er": float(er[1]) if er else 4.5})
+        if typ not in ("copper", "core", "prepreg") and "dielectric" not in name:
+            continue
+        copper = typ == "copper"
+        sheets, assumed = [], []
+        parts = sublayers(lay)
+        for k, sheet in enumerate(parts, 1):
+            th, er = S.first(sheet, "thickness"), S.first(sheet, "epsilon_r")
+            which = f"{name}, sheet {k}" if len(parts) > 1 else name
+            h = float(th[1]) if th else DEFAULT_CU_MM if copper else DEFAULT_DIELECTRIC_MM
+            if not th:
+                assumed.append(f"{which}: no thickness in the stackup, {h:g} mm taken")
+            if not er and not copper:
+                assumed.append(f"{which}: no epsilon_r in the stackup, {DEFAULT_ER:g} taken")
+            sheets.append((h, float(er[1]) if er else DEFAULT_ER))
+        solid = [x for x in sheets if x[0] > 0]
+        out.append({"name": name, "type": "copper" if copper else "dielectric",
+                    "thickness_mm": round(sum(h for h, _ in sheets), 6),
+                    "er": 1.0 if copper else stacked_er(solid) if len(solid) > 1 else sheets[0][1],
+                    **({"sheets": sheets} if len(sheets) > 1 else {}), **({"assumed": assumed} if assumed else {})})
     return out
 
 
 def board_stackup(board_path: str) -> list[dict]:
-    """Copper and dielectric layers top to bottom; KiCad's default stack when the board has none."""
+    """Copper and dielectric layers top to bottom; KiCad's default stack when the board has none. A dielectric of
+    several sheets has their total thickness, stacked_er and the 'sheets' [(mm, er)]; 'assumed' names what the
+    file does not say."""
     stack = _stack_from_file(board_path)
     if stack:
         return stack
@@ -326,13 +365,15 @@ def board_stackup(board_path: str) -> list[dict]:
     b = load(board_path)
     n = b.GetCopperLayerCount()
     total = pcbnew.ToMM(b.GetDesignSettings().GetBoardThickness())
-    diel = max(total - n * 0.035, 0.05) / max(n - 1, 1)
+    diel = max(total - n * DEFAULT_CU_MM, 0.05) / max(n - 1, 1)
     names = ["F.Cu"] + [f"In{i}.Cu" for i in range(1, n - 1)] + ["B.Cu"]
+    said = [f"the board has no stackup: {total:g} mm split evenly, copper {DEFAULT_CU_MM:g} mm, er {DEFAULT_ER:g}"]
     out = []
     for i, nm in enumerate(names):
-        out.append({"name": nm, "type": "copper", "thickness_mm": 0.035, "er": 1.0})
+        out.append({"name": nm, "type": "copper", "thickness_mm": DEFAULT_CU_MM, "er": 1.0, "assumed": said})
         if i < n - 1:
-            out.append({"name": f"dielectric {i + 1}", "type": "dielectric", "thickness_mm": diel, "er": 4.5})
+            out.append({"name": f"dielectric {i + 1}", "type": "dielectric", "thickness_mm": diel, "er": DEFAULT_ER,
+                        "assumed": said})
     return out
 
 
@@ -342,7 +383,8 @@ def layer_geometry(board_path: str, layer: str, planes: tuple | None = None) -> 
     planes: the names of the copper layers that are its planes, (above, below), None on a side with none; by
     default the next copper layer on each side. Copper of a layer in between counts as dielectric.
     An inner layer's er is the mean of the two sides weighted by 1 / height: that is how the charge a strip
-    between two planes induces divides between them (Green's reciprocity theorem)."""
+    between two planes induces divides between them (Green's reciprocity theorem). er_note says when er is
+    combined from several dielectrics, assumed lists the figures the stackup does not give."""
     stack = board_stackup(board_path)
     at = {s["name"].lower(): i for i, s in enumerate(stack) if s["type"] == "copper"}
     idx = at.get(str(layer).lower())
@@ -357,24 +399,40 @@ def layer_geometry(board_path: str, layer: str, planes: tuple | None = None) -> 
         if idx in (above, below) or above is not None and above > idx or below is not None and below < idx:
             raise ValueError(f"planes {planes!r} are not copper layers above and below {layer}")
 
+    notes, assumed = [], []
+
     def diel(a, b):
         between = stack[a + 1:b]
         h = sum(s["thickness_mm"] for s in between)
-        d = [s for s in between if s["type"] == "dielectric"]
-        th = sum(s["thickness_mm"] for s in d)
-        return h, sum(s["er"] * s["thickness_mm"] for s in d) / th if th else 4.5
+        d = [x for s in between if s["type"] == "dielectric"
+             for x in s.get("sheets", [(s["thickness_mm"], s["er"])]) if x[0] > 0]
+        if not d:
+            raise ValueError(f"no dielectric between {stack[a]['name']} and {stack[b]['name']} in the stackup")
+        if len({er for _, er in d}) > 1:
+            notes.append(f"{stack[a]['name']} to {stack[b]['name']}: {stacked_er(d):.4g}, combined from {len(d)} "
+                         f"dielectrics {', '.join(f'{x:g} mm er {er:g}' for x, er in d)} as capacitors in series (a "
+                         f"narrow track is up to 7 % off with er 3 against 6, under 1 % with 4.2 against 4.6)")
+        for s in stack[a:b + 1]:
+            if s["type"] == "dielectric" or s is stack[idx]:
+                assumed.extend(x for x in s.get("assumed", ()) if x not in assumed)
+        return h, stacked_er(d)
+
+    def said():
+        return {**({"er_note": "; ".join(notes)} if notes else {}), **({"assumed": assumed} if assumed else {})}
 
     inner = 0 < idx and any(s["type"] == "copper" for s in stack[:idx]) and any(s["type"] == "copper" for s in stack[idx + 1:])
     if not inner:                              # outer layer: the plane is on the side that has copper
         if above is None and below is None:
             raise ValueError(f"{layer} has no plane")
         h, er = diel(idx, below) if below is not None else diel(above, idx)
-        return {"kind": "microstrip", "height_mm": h, "er": er, "thickness_mm": t}
+        return {"kind": "microstrip", "height_mm": h, "er": er, "thickness_mm": t, **said()}
     if above is None or below is None:
         raise ValueError(f"{layer} is an inner layer with a plane on one side only: no formula here")
     (h1, e1), (h2, e2) = diel(above, idx), diel(idx, below)
+    if abs(e1 - e2) > 1e-9:
+        notes.append(f"{e1:.4g} above and {e2:.4g} below, weighted by 1 / height")
     return {"kind": "stripline", "height_mm": h1 + h2 + t, "er": (e1 / h1 + e2 / h2) / (1 / h1 + 1 / h2),
-            "thickness_mm": t, "to_plane_mm": min(h1, h2)}
+            "thickness_mm": t, "to_plane_mm": min(h1, h2), **said()}
 
 
 # ============================================================================= tools
@@ -428,6 +486,7 @@ def calc_via(drill_mm: float = 0.3, length_mm: float = 1.6, plating_mm: float = 
 
 
 def _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm=None):
+    said = {}
     if board_path:
         g = layer_geometry(board_path, layer or "F.Cu")
         diff = kind is not None and kind.startswith("diff")
@@ -435,14 +494,17 @@ def _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm=None
         if height_mm is None:
             height_mm = g["height_mm"]
             to_plane_mm = g.get("to_plane_mm") if to_plane_mm is None else to_plane_mm
-        er = g["er"] if er is None else er
+        said = {"assumed": g["assumed"]} if "assumed" in g else {}
+        if er is None:
+            er = g["er"]
+            said.update({"er_note": g["er_note"]} if "er_note" in g else {})
         thickness_mm = g["thickness_mm"] if thickness_mm is None else thickness_mm
     if height_mm is None:
         raise ValueError("Give height_mm (dielectric height; plane spacing b for stripline) or board_path + layer")
     kind = kind or "microstrip"
     if to_plane_mm is not None and not str(kind).endswith("stripline"):
         raise ValueError("to_plane_mm is for a stripline; a microstrip's plane is height_mm below it")
-    return kind, height_mm, 4.5 if er is None else er, 0.035 if thickness_mm is None else thickness_mm, to_plane_mm
+    return kind, height_mm, 4.5 if er is None else er, 0.035 if thickness_mm is None else thickness_mm, to_plane_mm, said
 
 
 @mcp.tool()
@@ -454,8 +516,9 @@ def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float |
     diff_microstrip /
     diff_stripline (edge-coupled pair, spacing_mm gap). method 'wadell' (Hammerstad-Jensen /
     Wheeler, accurate) or 'ipc2141' (the classic rough formulas). With board_path + layer, height,
-    er, copper thickness and microstrip-vs-stripline come from the board's stackup ('diff' kept)."""
-    kind, h, e, t, near = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
+    er, copper thickness and microstrip-vs-stripline come from the board's stackup ('diff' kept); er_note says
+    how a combined er was made, assumed what the stackup leaves out."""
+    kind, h, e, t, near, said = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
     if kind.startswith("diff_"):
         if spacing_mm is None:
             raise ValueError(f"{kind} needs spacing_mm")
@@ -469,7 +532,7 @@ def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float |
     return {"kind": kind, "method": method, "width_mm": width_mm, "height_mm": _r(h), "er": _r(e),
             "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
             **({"spacing_mm": spacing_mm} if spacing_mm is not None else {}),
-            **{k: _r(v) for k, v in r.items()}}
+            **{k: _r(v) for k, v in r.items()}, **said}
 
 
 @mcp.tool()
@@ -480,8 +543,8 @@ def calc_width_for_impedance(target_ohm: float, kind: str = "microstrip", height
                              to_plane_mm: float | None = None) -> dict:
     """Trace width for a target impedance (Z0, or Zdiff for diff_* kinds with spacing_mm), found by
     bisection on calc_impedance's formulas. Same geometry arguments as calc_impedance."""
-    kind, h, e, t, near = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
+    kind, h, e, t, near, said = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
     w = width_for_impedance(target_ohm, kind, h, e, t, spacing_mm, method, to_plane_mm=near)
     return {"width_mm": _r(w, 5), "width_mil": _r(w / MIL), "kind": kind, "height_mm": _r(h), "er": _r(e),
             "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
-            "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method, near))}
+            "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method, near)), **said}
