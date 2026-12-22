@@ -88,18 +88,22 @@ _UNITS = {"V": r"V(?:DC)?|volts?", "A": "A|amps?", "Hz": "Hz", "F": "F", "H": "H
           "ohm": r"Ω|Ω|ohms?|R", "C": r"°?\s?C|deg\s?C", "C/W": "°?[CK]/W", "dB": "dB", "deg": "°|deg", "V/V": "V/V"}
 _QUANTITY = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*((?i:meg)|[fpnuµμmkKMG])?\s*((?i:"
                        + "|".join(_UNITS.values()) + "))?")
-_RKM_VALUE = re.compile(r"(\d*)([kKMmunpRrV])(\d+)\s*(?:Ω|Ω|(?i:ohms?))?")     # 4k7, 3V3, 0R1
+_RKM_VALUE = re.compile(r"([+-]?\d*)((?<=\d)[kKMmunpVA]|[Rr])(\d+)\s*(?:Ω|Ω|(?i:ohms?))?")     # 4k7, 3V3, 0R1
 # a key's own unit, from its name: load_pf 18 is 18 pF, freq_mhz 8 is 8 MHz
-_KEY_UNIT = re.compile(r"_([pumk]?)(f|vpp|v|a|hz|s|a_v|ohm|c|db|deg)$")
+_KEY_UNIT = re.compile(r"_([pnumk]?)(f|vpp|v|a|hz|s|a_v|ohm|c|db|deg)$")
 # (keys, unit, least and most that is not a slip of the pen, in the key's own unit). What must stay in a range
 # may be small or 0; a rail or a frequency may not. The first that fits a key counts
 _SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
     (r"^rails\[", "V", 0.01, 1e4), (r"^nets\[|^adc\[|^regulators\[.*(vref|want)$|^leds\[.*(vf|vf_tol|_v)$", "V", 0, 1e4),
     (r"^loads\[", "A", 0, 1e4), (r"^filters\[|f3db$", "Hz", 1e-3, 1e12), (r"freq_mhz$", "Hz", 1e-3, 1e5),
     (r"\.fsw$", "Hz", 1, 1e9), (r"^crystals\[.*(want|_pf)$", "F", 0, 1e6), (r"_ma_v$", "A/V", 0, 1e4), (r"_ma$", "A", 0, 1e6),
-    (r"^parts\[.*\.(?!r$)", None, 0, 1e6))]
+    (r"^parts\[.*\.(i_max|iq|isat|irms|if_avg|ihold|ripple_a|vf_i|vbr_i|i_lim)$", "A", 0, 1e4),
+    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 1e4),
+    (r"^parts\[.*\.p_max$", "W", 0, 1e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.(rds_on|r)$", "ohm", 0, 1e12),
+    (r"^parts\[.*\.l$", "H", 0, 1e3), (r"^parts\[.*\.(eff|vout_tol)$|^copper\.drop_max$", "a part of 1", 0, 1),
+    (r"^parts\[.*\.tj_max$|_c(_max)?$|^derating\['tj_margin_c'", "C", 0, 1e3), (r"^derating\['cap_reverse_v'", "V", 0, 1e4),
+    (r"^derating\[", "a part of 1", 0, 100), (r"^parts\[", None, 0, 1e5))]
 _MOST = {"V": 1e5, "A": 1e5, "W": 1e5, "A/V": 1e3, "F": 1e3, "H": 1e3, "s": 1e6}      # whatever the key
-_SHARE = re.compile(r"drop_max$|\.eff$|\.vout_tol$|^derating\[")                   # a part of 1, '3%' too
 
 
 def _num(v, what: str) -> float:
@@ -110,11 +114,11 @@ def _num(v, what: str) -> float:
     own = _KEY_UNIT.search(key) or (_KEY_UNIT.search("_pf") if key.startswith("crystals[") and key.endswith("].want") else None)
     sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
-        t, unit, scaled = v.strip(), None, True
+        t, unit, scaled = v.strip().replace("−", "-"), None, True
         if m := _RKM_VALUE.fullmatch(t):
             x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
-            unit = {"V": "V", "R": "ohm", "r": "ohm"}.get(m[2])
-        elif t.endswith("%") and _SHARE.search(what):
+            unit = {"V": "V", "A": "A", "R": "ohm", "r": "ohm"}.get(m[2])
+        elif t.endswith("%") and sane[1] == "a part of 1":
             x, scaled = _num(t[:-1], "percent") / 100, False
         elif m := _QUANTITY.fullmatch(t):
             pre = m[2] or ""

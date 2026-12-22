@@ -79,7 +79,10 @@ def _left_behind(pcb: Path, out: Path) -> list[dict]:
         try:
             made = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
             other = str(made.get("board", pcb.name))
-            if other != pcb.name and (pcb.parent / other).exists():     # another board of this project: not this order's business
+            if other != pcb.name:       # another board's, or this one's under an old name: never marked as not to be ordered
+                if not (pcb.parent / other).exists():
+                    found.append({"dir": str(d), "files": sorted(p.name for p in d.iterdir() if p.suffix.lower() in (".zip", ".csv")),
+                                  "outdated": None, "why": f"made from {other}, which is not in this board's folder"})
                 continue
             was = made.get("made_from") or {pcb.name: made["board_sha256"]}
         except (OSError, ValueError, AttributeError, KeyError):
