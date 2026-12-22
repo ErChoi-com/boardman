@@ -415,6 +415,7 @@ class _Tree:
                     self.regs[ref] = r
         sw_nets = {r["sw"] for r in self.regs.values() if r["sw"]}
         self.links = {}           # ref -> (net a, net b, kind)
+        self.flyback: dict = {}   # diode ref -> (the coil it is across, anode net, cathode net)
         for ref, info in sorted(b.parts.items()):
             if ref.startswith("#") or ref in self.regs:
                 continue
@@ -503,7 +504,24 @@ class _Tree:
         if ref[:1] == "D" and not (_is_zener(info) or _is_tvs(info) or _is_led(ref, info)):
             a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
             if a and k and not (self._signal_net(a) or self._signal_net(k)):
+                load = self._coil_across(ref, a, k)
+                if load:                         # a flyback diode: it carries the coil's current at turn-off,
+                    self.flyback[ref] = (load, a, k)   # not the rail's: not a series link
+                    return None
                 return (a, k, "diode")
+        return None
+
+    def _coil_across(self, ref, a, k):
+        """The motor, relay, solenoid or inductor with a pin on both of a diode's nets (the diode is across
+        it, a flyback diode), else None."""
+        b = self.b
+        on_a = {r for r, _ in b.nets.get(a, [])}
+        for r, _ in b.nets.get(k, []):
+            if r == ref or r not in on_a or r.startswith("#"):
+                continue
+            lib = str((b.parts.get(r) or {}).get("lib", "")).upper()
+            if re.match(r"^(M|K|L)\d", r) or any(w in lib for w in ("MOTOR", "RELAY", "SOLENOID", "INDUCTOR")):
+                return r
         return None
 
     def _signal_net(self, n):
@@ -831,6 +849,13 @@ def check_stress_board(b) -> dict:
             vf, _ = run.rating(ref, "vf", "link_heat")
             if vf is not None:
                 run.tj(ref, i * vf, "link_heat", f"I · Vf = {i:.4g} A · {vf:g} V")
+
+    # flyback diodes: what they carry is the coil's current at turn-off, which the DC power tree does not
+    # know; judged against nothing until that current is modelled (not a pass at 0 A)
+    for ref, (coil, a, k) in sorted(tree.flyback.items()):
+        run.need("flyback", ref, f"flyback diode across {coil}: its stress is {coil}'s current at turn-off "
+                                 f"(peak and average against if_avg and its surge rating, energy from the "
+                                 f"inductance), which is not modelled yet: not checked", False)
 
     # TVS on rails
     for ref, net in sorted(tvs.items()):
