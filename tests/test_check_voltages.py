@@ -282,7 +282,8 @@ def test_a_net_a_part_with_no_model_could_set_is_unknown_and_an_expect_on_it_is_
     """Mistake caught: the divider's voltage reported for a net a zener, a Schottky, a switch or a pot holds
     elsewhere, and an expect of that wrong voltage passing; the unknown not reaching what hangs off the net."""
     for ref, p in (("D1", ("Device:D_Zener", "5V1")), ("D1", ("Device:D_Zener", "BZT52C5V1")),
-                   ("D1", ("Device:D_Schottky", "SS34")), ("SW1", ("Switch:SW_Push", "SW"))):
+                   ("D1", ("Device:D_Schottky", "SS34")), ("SW1", ("Switch:SW_SPST", "SW")),
+                   ("SW1", ("Switch:SW_Push_Open", "SW"))):       # push-to-open: closed at rest
         sch = _board(work, {"R1": "1k", "R2": "10k", "R3": "10k", "C1": "100n", ref: p},
                      {"+12V": ["R1.1"], "OUT": ["R1.2", "R2.1", "R3.1", f"{ref}.1"], "FAR": ["R3.2", "C1.1"],
                       "GND": ["R2.2", f"{ref}.2", "C1.2"]})
@@ -297,6 +298,14 @@ def test_a_fuse_or_a_bead_is_a_closed_one(work):
                  {"+5V": ["F1.1"], "A": ["F1.2", "FB1.1"], "B": ["FB1.2", "R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]})
     out = M.check_voltages(sch, expect={"MID": "2.5±1%", "B": "5±1%"})
     assert out["passed"] is True and set(out["assumed_models"]) == {"F1", "FB1"}, out
+
+
+def test_a_button_nobody_presses_is_open(work):
+    """Mistake caught: a reset line unknown for its button, so a board with one can never pass; the assumption not said."""
+    sch = _board(work, {"R1": "10k", "SW1": ("Switch:SW_Push", "RESET"), "C1": "100n"},
+                 {"+3V3": ["R1.1"], "NRST": ["R1.2", "SW1.1", "C1.1"], "GND": ["SW1.2", "C1.2"]})
+    out = M.check_voltages(sch, expect={"NRST": "3.3±1%"})
+    assert out["passed"] is True and "not pressed" in out["assumed_models"]["SW1"], out
 
 
 def test_the_simulation_uses_the_values_the_schematic_states(work):

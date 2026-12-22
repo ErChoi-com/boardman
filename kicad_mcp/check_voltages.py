@@ -3,7 +3,8 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
 
 - Rails come from the power nets' names (+3V3, +5V, +12V, -5V, +1V8, +3.3V) or rails={...}; a rail
   already driven by a simulation source is left alone. So a plain schematic needs no sources.
-- A fuse or a ferrite bead is a closed one: SHORT_OHM. Other parts without a SPICE model (most ICs,
+- A fuse or a ferrite bead is a closed one: SHORT_OHM. A push-to-make button is open, as nobody presses it. Both
+  are listed in assumed_models. Other parts without a SPICE model (most ICs,
   transistors, zeners, Schottky diodes, connectors) are left out of the simulation. Any net one of them could
   set (every pin but an input or a supply input: a drain, a zener's cathode, an output), what that net reaches
   through other parts, and one with no DC path to ground or a rail, can not be computed: it is reported in
@@ -35,6 +36,7 @@ _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector"
 _NO_EFFECT = {"input", "power_in", "no_connect"}   # pins that don't set their net's DC voltage
 SHORT_OHM = 0.01                                   # a closed fuse, a ferrite bead's winding
 _DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
+_AT_REST_OPEN = re.compile(r"Switch:SW_Push(_45deg|_Shielded|_Dual|_Dual_x2)?$")   # push-to-make buttons, nobody pressing
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
             "2010": 0.75, "2512": 1.0}
 _RATING = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*V(?:DC)?(?![\w])", re.I)
@@ -269,7 +271,7 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     margin_v above the chip's supply or below its ground, chips with a dead supply pin, capacitors
     past their rating (Value '100n 16V' or a Voltage field), resistors past their package's power
     (0402 1/16 W ... 2512 1 W). A diode / LED whose Value names no model gets a stated generic one.
-    A fuse or ferrite counts as closed. Other parts without a SPICE model (ICs, transistors, zeners) are left
+    A fuse or ferrite counts as closed, a push button as not pressed (assumed_models names them). Other parts without a SPICE model (ICs, transistors, zeners) are left
     out; every net they could set, or with no DC path, is 'unknown', and an expect on one is not checked.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
@@ -419,7 +421,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         unknown = {}
         drivers = {}
         # every fitted part the simulation has no element for (no model, or excluded from it)
-        there = {_ref(n_, parts) for n_, *_ in elems} | set(shorts)
+        buttons = {ref for ref, info in parts.items() if _AT_REST_OPEN.match(info.get("lib", "")) and not info.get("dnp")}
+        assumed.update({ref: "open, not pressed" for ref in sorted(buttons)})
+        there = {_ref(n_, parts) for n_, *_ in elems} | set(shorts) | buttons
         absent = {ref for ref, info in parts.items() if ref not in there and not ref.startswith("#")
                   and not info.get("dnp") and not _DC_OPEN.match(info.get("lib", ""))}
         spans = {ref: len({p["net"] for p in parts[ref].get("pins", {}).values()
