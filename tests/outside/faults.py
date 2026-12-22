@@ -244,18 +244,21 @@ def turned_diode(c, f):
     return [("turns", rf"\b{ref} \(.*changed by -?[\d.]+ degrees; the list of accepted turns says")]
 
 
-@fault("one of two alike diodes turned round (no list)")
+@fault("one of two alike parts turned round (no list)")
 def turned_twin(c, f):
-    names = defaultdict(list)
+    alike = defaultdict(list)
     for fp in f.board.footprints:
-        if re.fullmatch(r"D\d+", fp.ref) and fp.ref in f.ref.positions:
-            names[fp.name, fp.side].append(fp.ref)
-    twins = next((v for v in names.values() if len(v) > 1), None)
+        p = f.parts.get(fp.ref)
+        if p and fp.ref in f.ref.positions:
+            alike[fp.name, fp.side, p.value, p.fields.get("LCSC", "")].append(fp.ref)
+    # a diode or a chip if there are two alike, else any part
+    twins = sorted((v for v in alike.values() if len(v) > 1), key=lambda v: (v[0][0] not in "DUQ", v))
     if not twins:
-        raise NoRoom("no two diodes with one footprint")
-    _turn(c, twins[0])
+        raise NoRoom("no two parts alike")
+    ref = twins[0][0]
+    _turn(c, ref)
     c.no_list = True
-    return [("turns", rf"\b{twins[0]}\b.*one of them is turned round")]
+    return [("turns", rf"\b{ref}\b.*the same part.*one of them is turned round")]
 
 
 @fault("one track cut")
@@ -453,6 +456,74 @@ def wrong_number(c, f):
     return [("bom", rf"\b{ref}: order number")]
 
 
+@fault("a wrong order number in the second column of numbers")
+def wrong_second_number(c, f):
+    p, rows, cols = c.table("bom")
+    row = next((r for r in rows[1:] if "part" in cols and r[cols["part"]]), None)
+    if not row:
+        raise NoRoom("no order numbers")
+    i, ref = cols["part"], re.split(r"[,\s-]", row[cols["ref"]])[0]
+    row[i] += "9"
+    for r in rows:   # a right column of makers' numbers before it
+        part = f.parts.get(re.split(r"[,\s-]", r[cols["ref"]])[0])
+        r.insert(i, "MPN" if r is rows[0] else part.fields.get("MPN", "") if part else "")
+    c.write(p, rows)
+    return [("bom", rf"\b{ref}: order number")]
+
+
+def _first_sheet_part(f):
+    text = f.ref.sch.read_text(encoding="utf-8")
+    for ref in sorted(f.ref.positions):
+        if re.fullmatch(r"R\d+", ref) and f'(property "Reference" "{ref}"' in text and f.parts[ref].footprint:
+            return ref
+    raise NoRoom("no resistor on the first sheet")
+
+
+@fault("the schematic and the parts list want another footprint than the board has")
+def other_footprint(c, f):
+    ref = _first_sheet_part(f)
+    old, new = f.parts[ref].footprint, "Resistor_SMD:R_2512_6332Metric"
+
+    def change(t):
+        for m in re.finditer(r"^\t\(symbol\n.*?^\t\)$", t, re.M | re.S):
+            if f'(property "Reference" "{ref}"' in m[0]:
+                return t[:m.start()] + m[0].replace(old, new) + t[m.end():]
+        return t
+    c.edit_board(change, f.ref.sch.name)
+    p, rows, cols = c.table("bom")
+    row = next(r for r in rows if ref in re.split(r"[,\s]+", r[cols["ref"]]))
+    rest = [x for x in re.split(r"[,\s]+", row[cols["ref"]]) if x != ref]
+    mine = list(row)
+    mine[cols["ref"]], mine[cols["footprint"]] = ref, new.split(":")[1]
+    if rest:
+        row[cols["ref"]] = ",".join(rest)
+        rows.append(mine)
+    else:
+        rows[rows.index(row)] = mine
+    for r in (row, mine):
+        if "qty" in cols:
+            r[cols["qty"]] = str(len(r[cols["ref"]].split(",")))
+    c.write(p, rows)
+    return [("bom", rf"\b{ref}: footprint .*R_2512.*the board has"),
+            ("schematic", rf"\b{ref}: the schematic wants footprint .*R_2512.*the board has")]
+
+
+@fault("do-not-populate on the board only: in the parts list, without a position")
+def dnp_on_the_board_only(c, f):
+    ref = _first_sheet_part(f)
+
+    def mark(t):
+        for m in re.finditer(r"^\t\(footprint .*?^\t\)$", t, re.M | re.S):
+            if f'(property "Reference" "{ref}"' in m[0]:
+                return t[:m.start()] + re.sub(r"\(attr ([^)]*)\)", r"(attr \1 dnp)", m[0], count=1) + t[m.end():]
+        return t
+    c.edit_board(mark)
+    p, rows, cols = c.table("positions")
+    c.write(p, [r for r in rows if r[cols["ref"]] != ref])
+    return [("positions", rf"\b{ref} \(.*is not in the position file: .*the board marks it do-not-populate"),
+            ("schematic", rf"\b{ref}: the schematic fits it, the board marks it do-not-populate")]
+
+
 @fault("a part on the wrong side")
 def wrong_side(c, f):
     p, rows, cols = c.table("positions")
@@ -494,13 +565,14 @@ def stale_zip(c, f):
 
 # ---------------------------------------------------------------- running them
 
-def plant(name, package, facts, tmp, cli, turns=None):
+def plant(name, package, facts, tmp, cli, turns=None, bottom=None):
     """Break a copy, check it; returns (result, [(check, words, caught message or None)])."""
     c = Case(Path(package), facts.ref.pcb_path.parent, tmp, cli)
     c.no_list = False
     want = FAULTS[name][0](c, facts)
     c.zip()
-    r = cp.check(c.dir, c.project if c.board_changed else facts.ref, cli=cli, turns=None if c.no_list else turns)
+    r = cp.check(c.dir, c.project if c.board_changed else facts.ref, cli=cli, turns=None if c.no_list else turns,
+                 bottom_turns=bottom)
     by = {k["id"]: k for k in r["checks"]}
     out = []
     for check, words in want:
@@ -515,20 +587,21 @@ def main():
     ap.add_argument("package")
     ap.add_argument("project")
     ap.add_argument("--only", nargs="*", help="names of faults")
+    ap.add_argument("--bottom-turns", choices=("kicad", "below"), help="as for check_package.py")
     ap.add_argument("--kicad-cli", dest="cli")
     a = ap.parse_args()
     cli = cp.find_cli(a.cli)
     ref = cp.Reference(Path(a.project), cli)
     missed = 0
     try:
-        good = cp.check(a.package, ref)
+        good = cp.check(a.package, ref, bottom_turns=a.bottom_turns)
         bad = [p for c in good["checks"] for p in c["problems"]]
         print(f"the package itself: {good['verdict']}, {good['seconds']} s" + "".join(f"\n    {p}" for p in bad))
         facts = Facts(ref)
         for name in a.only or FAULTS:
             with tempfile.TemporaryDirectory(prefix="fault_") as tmp:
                 try:
-                    r, got = plant(name, a.package, facts, Path(tmp), cli, good["turns"])
+                    r, got = plant(name, a.package, facts, Path(tmp), cli, good["turns"], a.bottom_turns)
                 except NoRoom as e:
                     print(f"not planted  {FAULTS[name][1]}: {e}")
                     continue

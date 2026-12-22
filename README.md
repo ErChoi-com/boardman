@@ -386,21 +386,24 @@ not checked, 3 could not start.
 |---|---|
 | Files: every layer there, none empty or cut off, names the fab knows, zip the same as the folder | The board's layers |
 | Copper: every net on one piece, no piece on two nets, through plated holes, no neck under 0.04 mm | KiCad's IPC-D-356 net list |
-| Board nets | The schematic |
+| Board nets, footprints, values, order numbers and do-not-populate marks | The schematic |
 | Holes: count, size, place, plated or not, inside their pads | KiCad's drill export and net list |
 | Outline: closed, right size, copper and holes inside | KiCad's board statistics |
 | Solder mask and paste on each pad that needs them; no opening over two nets | Net list and board |
 | Every layer the same as a fresh export, copper areas filled again | KiCad's Gerber export |
-| Parts list and positions: each fitted part once, value, order number, side, x, y | Schematic and KiCad's position export |
+| Parts list and positions: each fitted part once, value, footprint, every column of order numbers, side, x, y | Schematic, board and KiCad's position export |
 | Turns the package adds | A person: see below |
 
 **Turns.** Fabs count a part's zero angle their own way, so a package may turn parts on purpose. The checker reports "changed
-by N degrees" as not checked: compare pin 1 with the datasheet and the fab's picture. It fails a part turned unlike others with
-the same footprint. Once a person has accepted the turns, write them down and give them with `--turns`; anything else then
+by N degrees" as not checked: compare pin 1 with the datasheet and the fab's picture. It fails a part turned unlike
+another copy of the same part; other parts that only share the footprint may differ. Once a person has accepted the turns, write them down and give them with `--turns`; anything else then
 fails: `{"SOT-23-5": -90, "LED_0603_1608Metric": 0}` (footprint name or reference). List the diodes that must stay at 0 too: a
 lone diode turned round can't be told from a wanted turn without the list.
 
-**Prove it on a board:** `python tests/outside/faults.py <package folder> <project>` breaks copies of the package in 30-odd ways
+Turns of parts on the bottom are given in two ways: as KiCad does, or as seen from below (180 - KiCad's, which `fab_package`
+writes). A file does not say which, so without `--bottom-turns kicad` or `--bottom-turns below` they are not checked.
+
+**Prove it on a board:** `python tests/outside/faults.py <package folder> <project>` breaks copies of the package in more than 30 ways
 and says which were caught.
 
 **It can't see:** whether the design works, or the schematic is right; whether a footprint fits the part, or pin 1 is where the
