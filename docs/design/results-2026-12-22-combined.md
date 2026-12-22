@@ -3,8 +3,8 @@
 Tested 0efddd5 (PR 18) with KiCad 10.0.9 on Linux: a freshly built SenseNode, the gamepad, and changed copies of the SenseNode
 schematic. The saved NodeX board was left out.
 
-**From a user's side it is good to merge: no wrong pass found, no good board failed. But the Windows test run will most likely fail (see
-below).**
+**No wrong pass in the cases below, and no good board failed. Not ready for main: tests fail on Linux and most likely on Windows (see below),
+and some of those are wrong answers to a user.**
 
 | Case | Result |
 |---|---|
@@ -35,8 +35,9 @@ below).**
 
 ## Automatic tests
 
-- **Linux:** the last runs of the parts failed one test only, the wire crossings (`ff1f806`, `788277e`, `9460274`). That is fixed
-  here. We expect Linux to be clean.
+- **Linux:** will fail too. **Corrected:** we first wrote that we expected it to be clean, from older runs that failed only the wire
+  crossings. The supervising session reports four failures here in `test_validation_bugs.py`: the LMR16006 reference
+  voltage, swapped I2C lines, placement at an angle and an open supply pin. We did not rerun them.
 - **Windows:** those runs also failed 7 tests of firmware and circuit together (`test_cosim_gamepad`). ngspice there asks
   for 372 GB of memory. The repairs (575fd4e, cf84d8b, 2bbda07, b2c6566, a8bb61b) are only on `cpu-and-usb`, not in
   0efddd5. No run of those repairs has finished on Windows yet.

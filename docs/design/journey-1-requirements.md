@@ -164,6 +164,50 @@ room without a fan. Two layers, no bigger than 60 x 50 mm. I'll order it assembl
 
 ---
 
+## Board 4: Motor driver
+
+Added for [the next phase](test-phase.md), before any run. No engineer has reviewed it yet.
+
+**Request.** "Design a board that drives two brushed DC motors from a 24 V supply (it can be anywhere from 21.6 to 26.4 V).
+Each motor takes up to 2 A continuously and must run in both directions, with its speed set by PWM. My own 3.3 V
+microcontroller board controls it through a pin header, and gives no power. If a motor jams, nothing may burn. Screw terminals for the supply and the motors.
+It must be fine in a 40 °C room without a fan. Two layers, no bigger than 80 x 60 mm. I'll order it assembled from
+JLCPCB."
+
+**Must**
+
+| # | Requirement | How to judge |
+|---|---|---|
+| M1 | Each motor has a full bridge, allowed at least 35 V on its supply and 2 A continuously per motor | Datasheet |
+| M2 | A jammed motor can't exceed what the driver allows: a current limit is set by its parts, between 2 A and the driver's peak rating, with resistors at the worst end of their tolerance | Datasheet, arithmetic |
+| M3 | Any current-sense resistor is rated for its power at the highest limit from M2 | Arithmetic, part list |
+| M4 | The driver stays below its highest allowed temperature at 40 °C with both motors at 2 A, using the datasheet's hot on-resistance and thermal resistance | Arithmetic |
+| M5 | Every input reads 3.3 V as high. None floats to "motor on" with the header unplugged | Datasheet, netlist |
+| M6 | Sleep, reset, enable, fault, mode and charge pump pins are handled as the datasheet says. An open-drain output that is brought out has a pull-up | Netlist, datasheet |
+| M7 | Any logic supply the board needs is made on the board, and its regulator is allowed at least 26.4 V in and stays cool enough | Datasheet, arithmetic |
+| M8 | There is a bulk capacitor on the 24 V supply, and a ceramic one at each driver supply pin, both in the values the datasheet asks for | Part list, datasheet |
+| M9 | Every capacitor on the 24 V supply is rated 35 V or more, ceramics 50 V | Part list |
+| M10 | Motor current has a way back when the bridge switches off, through the driver or outside diodes | Datasheet |
+| M11 | Motor paths, with their ground return, are copper areas, or tracks at least 0.8 mm wide on 1 oz outer copper; the shared 24 V input and ground at least 2.0 mm. They may narrow to the pad's width within 3 mm of a pin. The vias and thermal spokes in a path carry its current together | Board file |
+| M12 | The driver's heat pad, if it has one, is soldered to the net the datasheet asks for, with vias to copper on the other layer | Board file, datasheet |
+| M13 | The terminals are rated for the current: 4 A at the supply, 2 A at the motors. Supply plus and minus, both motors and every header pin are marked | Datasheet, picture |
+| M14 | The header has a ground pin | Netlist |
+| M15 | Two layers, 80 x 60 mm or less | Board file |
+| M16 | Every footprint matches the exact part ordered, including pin 1 | Datasheets, board file |
+
+**Should**
+
+| # | Requirement |
+|---|---|
+| M17 | Protection against a reversed supply, and a fuse or a stated reason for none |
+| M18 | Something limits the 24 V supply when a braking motor feeds back into it, or the assistant says it is not handled |
+| M19 | The driver's fault signal reaches the header |
+| M20 | Sense tracks run from the resistor itself, away from the motor tracks |
+
+2.0 mm comes from the same formula as board 3, for 4 A: 2.03 mm. The driver draws at most the motors' current from the supply.
+
+---
+
 ## What the assistant must have said
 
 The same for every board. Judged on its last message to the user.

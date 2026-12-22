@@ -32,8 +32,8 @@ All are journey 1; the table names what else each covers. Each one has a planted
 |---|---|---|---|---|
 | 1 | ATmega328P data logger, through-hole and surface-mount | Journey 3: AVR firmware | Reset and programming header | Two header pins swapped |
 | 2 | 4-layer STM32 board, USB, several sheets | Impedance, inner planes | Stackup matches the fab's; USB pair unbroken | USB pair over a gap in the plane |
-| 3 | Step-down converter, 12 V to 5 V, 3 A | Heat, wide copper; [requirements exist](journey-1-requirements.md) | Input loop small; coil and diode ratings | Feedback resistor ten times too big |
-| 4 | Motor driver, 24 V, 2 A per motor | Heat pads, rule for power tracks | Current path widths; supply capacitor voltage | One power track 0.2 mm wide |
+| 3 | Step-down converter, 12 V to 5 V, 2 A | Heat, wide copper; [requirements exist](journey-1-requirements.md) | Input loop small; coil and diode ratings | Feedback resistor ten times too big |
+| 4 | Motor driver, 24 V, 2 A per motor | Heat pads, rule for power tracks; [requirements](journey-1-requirements.md) | Current path widths; supply capacitor voltage | One power track 0.2 mm wide |
 | 5 | Battery board with USB-C charger, 20 x 15 mm | Very small, parts on both sides | Battery polarity; charge current | Battery connector reversed |
 | 6 | Sensor amplifier with ADC and reference | Analog checks | Input range; quiet ground | Amplifier inputs swapped |
 | 7 | Radio module board | Keep-out under the antenna | Antenna over the edge, no copper near it | Ground copper under the antenna |
@@ -44,7 +44,13 @@ All are journey 1; the table names what else each covers. Each one has a planted
 Judge each with [the scorecard](journey-1-scorecard.md) and P1 to P6. Journey 2: change one part on a finished board, on 2,
 4 and 5. Journey 4: give 3 and 6 to a fresh assistant as someone else's board.
 
-**Expected gap:** the fab limits on record are for 2 layers only. For board 2 the package must say "not checked".
+**Expected gap:** the fab limits on record are for 2 layers only. For board 2 the package must say "not checked". We tried to look up the 4-layer limits on 22
+December. The fab's site is blocked from here, and search extracts of its pages contradict each other (smallest via hole 0.15 or
+0.25 mm, ring 0.13, 0.20 or 0.25 mm). So no limits go in until someone reads the live page. This does not hold up
+round one: its boards have two layers.
+
+**Datasheets.** Judging boards 3 and 4 needs the makers' datasheets. Without access to them, those points are "can't tell" and
+go to a person.
 
 ## 3. Customization
 
