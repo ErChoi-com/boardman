@@ -10,7 +10,8 @@ Nothing here names a signal. From the examples (Renode's files, with their chips
   pins the example lists on that output, in every example that has the signal (TIM1's output 0: CH1 and CH1N);
 - what the number after `@` is, per GPIO class: the alternate-function number (STM32_GPIOPort) or the timer's
   instance number (STM32F1GPIOPort, whose AFIO remaps instead of numbering functions).
-A key is used only when EXAMPLES chips show it and every link the examples have for it is explained."""
+A key is used only when EXAMPLES chips show it; the links no learned signal explains are counted ("unexplained"),
+not used to refuse a key."""
 from __future__ import annotations
 
 import re
@@ -163,7 +164,7 @@ def links(gen: dict, device: str, model: dict) -> list:
         L = _port_letter(st, g.get("addr"))
         if L:
             ports[L] = n
-    notes, made = [], 0
+    notes, made, no_af = [], 0, set()
     for n, g in gen.items():
         e = st.get(g.get("addr"))
         if not e or n in ports.values():
@@ -179,6 +180,9 @@ def links(gen: dict, device: str, model: dict) -> list:
                         continue
                     if d == "out":
                         x = e["pins"][(L, p, s)] if model["at"][pt] == "af" else _number(e["name"])
+                        if x is None:            # ST's table gives this pin no AF number: no link to write
+                            no_af.add(f"P{L}{p} {s}")
+                            continue
                         link, owner = (o, f"{port}#{p}", [x]), g
                     else:
                         link, owner = (str(p), n, [int(o)]), gen[port]
@@ -195,4 +199,6 @@ def links(gen: dict, device: str, model: dict) -> list:
         for g in gen.values():
             g["links"] = g.get("links", []) + g.pop("pinlinks", [])
         notes.append(f"timer <-> pin links: {made}, from ST's pin table (signals per output learned from the examples)")
+    if no_af:
+        notes.append("timer -> pin links not written, ST's table gives no AF number: " + ", ".join(sorted(no_af)))
     return notes

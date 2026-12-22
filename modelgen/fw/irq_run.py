@@ -59,8 +59,9 @@ def build(name, out):
     return elf
 
 
-def run(name, repl, outdir):
+def run(name, repl, outdir, ports=("gpioPortA", "gpioPortB")):
     cpu, cb, cs, rb, rs, tim, usart, _ = CHIPS[name]
+    pa, pb = ports
     out = pathlib.Path(outdir) / name
     elf = build(name, out)
     reads = "; ".join(f'echo "R{i}"; sysbus ReadDoubleWord {hex(rb + 0x100 + 4 * i)}' for i in range(8))
@@ -69,16 +70,19 @@ def run(name, repl, outdir):
               f"mach create; machine LoadPlatformDescription @{repl}; sysbus LoadELF @{elf}; "
               f"cpu VectorTableOffset {hex(cb)}; logLevel 3; "   # errors only: an INFO line can split an echo
               f'emulation RunFor "0.01"; sysbus.{usart} WriteChar 0x41; emulation RunFor "0.01"; '
-              f'sysbus.gpioPortA OnGPIO 0 true; emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 1 true; '
+              f'sysbus.{pa} OnGPIO 0 true; emulation RunFor "0.01"; sysbus.{pa} OnGPIO 1 true; '
               f'emulation RunFor "0.01"; echo "PA1"; sysbus ReadDoubleWord {hex(rb + 0x114)}; '
-              f'sysbus.gpioPortB OnGPIO 1 true; emulation RunFor "0.01"; echo "L0"; sysbus ReadDoubleWord {hex(rb + 0x110)}; '
-              f'sysbus.gpioPortA OnGPIO 2 true; emulation RunFor "0.01"; '
-              f'sysbus.gpioPortA OnGPIO 0 false; emulation RunFor "0.01"; echo "M2"; sysbus ReadDoubleWord {hex(rb + 0x11C)}; '
-              f'sysbus.{usart} WriteChar 0x42; emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 2 false; '
-              f'emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 2 true; emulation RunFor "0.01"; {reads}; quit')
+              f'sysbus.{pb} OnGPIO 1 true; emulation RunFor "0.01"; echo "L0"; sysbus ReadDoubleWord {hex(rb + 0x110)}; '
+              f'sysbus.{pa} OnGPIO 2 true; emulation RunFor "0.01"; '
+              f'sysbus.{pa} OnGPIO 0 false; emulation RunFor "0.01"; echo "M2"; sysbus ReadDoubleWord {hex(rb + 0x11C)}; '
+              f'sysbus.{usart} WriteChar 0x42; emulation RunFor "0.01"; sysbus.{pa} OnGPIO 2 false; '
+              f'emulation RunFor "0.01"; sysbus.{pa} OnGPIO 2 true; emulation RunFor "0.01"; {reads}; quit')
     p = subprocess.run(["timeout", "180", RENODE, "--disable-gui", "--plain", "--console", "-e", script],
                        capture_output=True, text=True)
     (out / "renode.log").write_text(p.stdout + p.stderr)
+    bad = next((ln for ln in p.stdout.splitlines() if "No such command or device" in ln), None)
+    if bad:                                      # the script stopped there: every later item would read FAILED
+        raise RuntimeError(f"the test script stopped: {bad.strip()}")
     vals, lines = {}, p.stdout.splitlines()
     for i, ln in enumerate(lines):
         m = re.fullmatch(r"\s*R(\d+)\s*", ln)

@@ -314,3 +314,38 @@ def test_family_run_reads_the_firmware_facts_from_the_svd():
     q = ET.fromstring("<peripheral><name>USART1</name><registers><register><name>CR1_enabled</name>"
                       "<addressOffset>0x0</addressOffset></register></registers></peripheral>")
     assert F._regs(q)["CR1"] == 0
+
+
+def test_family_run_refuses_what_irq_c_cannot_drive_and_finds_each_clock(tmp_path):
+    """facts() runs the check only where irq.c's writes mean what it intends: GPIOA's MODER at 0x00 (on F1 the
+    same write hits CRL and puts PA0 in analog mode), and a clock-enable bit for each block it uses under the
+    names ST's SVDs give it (GPIOAEN, IOPAEN on F0/F3/G0/L0, GPIOPAEN on L1; port B's too). A missing block is
+    named. Catches: F1 counted as passed though its pins were never set up; G0's ports never clocked."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+
+    def svd(gpio_reg="MODER", usart=True, rcc_port="IOPAEN"):
+        blocks = [{"name": "TIM2", "base": 0x40000000, "regs": [C.reg("CR1", 0, ["CEN"])], "irqs": {"TIM2": 15}},
+                  {"name": "EXTI", "base": 0x40021800, "irqs": {"EXTI0_1": 5, "EXTI2_3": 6}, "regs": [
+                      C.reg("RTSR1", 0, ["TR0"]), C.reg("RPR1", 0xC, ["RPIF0"]), C.reg("FPR1", 0x10, ["FPIF0"]),
+                      C.reg("EXTICR1", 0x60, ["EXTI0"]), C.reg("IMR1", 0x80, ["IM0"])]},
+                  {"name": "GPIOA", "base": 0x50000000, "regs": [C.reg(gpio_reg, 0, ["M0"])]},
+                  {"name": "GPIOB", "base": 0x50000400, "derived": "GPIOA"},
+                  {"name": "RCC", "base": 0x40021000, "regs": [
+                      C.reg("IOPENR", 0x34, [rcc_port, rcc_port.replace("A", "B")]),
+                      C.reg("APBENR1", 0x3C, ["TIM2EN"]), C.reg("APBENR2", 0x40, ["X", "USART1EN"])]}]
+        if usart:
+            blocks.append({"name": "USART1", "base": 0x40013800, "irqs": {"USART1": 27},
+                           "regs": [C.reg("CR1", 0, ["UE"]), C.reg("RDR", 0x24, ["RDR"])]})
+        f = tmp_path / f"{gpio_reg}{usart}{rcc_port}.svd"
+        f.write_text(C.svd_text("DEMO", blocks))
+        return f
+
+    defs, at = F.facts(svd())
+    assert "-DRCC_GPIOA=0x40021034u" in defs and "-DRCC_GPIOB_BIT=0x2u" in defs and "-DEXTI_G0" in defs, defs
+    assert "-DRCC_USART_BIT=0x2u" in defs and at["gpiob"] == 0x50000400
+    assert "-DRCC_GPIOA_BIT=0x1u" in F.facts(svd(rcc_port="GPIOPAEN"))[0]
+    assert F.facts(svd(gpio_reg="CRL")) == (None, "GPIOA has no MODER at 0x00 (F1's CRL/CRH map): irq.c sets "
+                                                  "the pins' mode in MODER")
+    assert F.facts(svd(usart=False)) == (None, "the SVD has no USART1")
+    assert "no clock-enable bit found in RCC for GPIOA" in F.facts(svd(rcc_port="PORTAEN"))[1]

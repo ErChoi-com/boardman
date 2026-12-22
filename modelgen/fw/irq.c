@@ -70,7 +70,9 @@ static void exti_isr(void)
     if (p & 2u) OUT[5]++;
 }
 
-#define N_IRQ 96
+#ifndef N_IRQ
+#define N_IRQ 96                               /* family_run passes the chip's: N6's USART1 is 159 */
+#endif
 /* line 2 is masked: on the chip this handler never runs (EXTI2, or EXTI2_3 on a C0) */
 static void exti2_isr(void)
 {
@@ -100,6 +102,9 @@ void reset(void)
     for (int i = 0; i < 8; i++) OUT[i] = 0;
 #ifdef RCC_GPIOA
     R32(RCC_GPIOA) |= RCC_GPIOA_BIT;
+#endif
+#ifdef RCC_GPIOB
+    R32(RCC_GPIOB) |= RCC_GPIOB_BIT;
 #endif
 #ifdef RCC_TIM
     R32(RCC_TIM) |= RCC_TIM_BIT;

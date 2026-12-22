@@ -274,6 +274,35 @@ def read_svd(path: Path) -> dict:
                 out.add((n, _int(_t(r, "addressOffset"))))
         return frozenset(out)
 
+    def bits_of(r):
+        """(first bit, width) of a register's fields."""
+        for f in r.iter("field"):
+            lo = w = None
+            if _t(f, "bitOffset") is not None:
+                lo, w = _int(_t(f, "bitOffset")), _int(_t(f, "bitWidth", "1") or "1")
+            elif _t(f, "lsb") is not None:
+                lo = _int(_t(f, "lsb"))
+                w = _int(_t(f, "msb", str(lo)) or str(lo)) - lo + 1
+            elif _t(f, "bitRange"):
+                m = re.match(r"\[(\d+):(\d+)\]", _t(f, "bitRange"))
+                if m:
+                    lo, w = int(m.group(2)), int(m.group(1)) - int(m.group(2)) + 1
+            if lo is not None:
+                yield lo, w
+
+    def named(p):
+        """{register name: {"offset", "reset", "bits"}}: what offsets alone lose where an SVD puts two registers
+        at one offset (G071's EMR1 at IMR1's 0x80)."""
+        dflt = _t(p, "resetValue")
+        out = {}
+        for r in own(p).iter("register"):
+            if _t(r, "name") and _t(r, "addressOffset") is not None:
+                v = _t(r, "resetValue") or dflt
+                out[_t(r, "name").upper()] = {"offset": _int(_t(r, "addressOffset")),
+                                              "reset": None if v is None else _int(v),
+                                              "bits": sum(((1 << w) - 1) << lo for lo, w in bits_of(r))}
+        return out
+
     def shape(p):
         """(offset, first bit, width) of every field, and (offset, 0, size) of a register with none: the
         layout with the names taken away. A block whose vendor renamed another's registers (WCH's CTLR1 for
@@ -283,20 +312,9 @@ def read_svd(path: Path) -> dict:
             if _t(r, "addressOffset") is None:
                 continue
             o, fs = _int(_t(r, "addressOffset")), 0
-            for f in r.iter("field"):
-                lo = w = None
-                if _t(f, "bitOffset") is not None:
-                    lo, w = _int(_t(f, "bitOffset")), _int(_t(f, "bitWidth", "1") or "1")
-                elif _t(f, "lsb") is not None:
-                    lo = _int(_t(f, "lsb"))
-                    w = _int(_t(f, "msb", str(lo)) or str(lo)) - lo + 1
-                elif _t(f, "bitRange"):
-                    m = re.match(r"\[(\d+):(\d+)\]", _t(f, "bitRange"))
-                    if m:
-                        lo, w = int(m.group(2)), int(m.group(1)) - int(m.group(2)) + 1
-                if lo is not None:
-                    out.add((o, lo, w))
-                    fs += 1
+            for lo, w in bits_of(r):
+                out.add((o, lo, w))
+                fs += 1
             if not fs:
                 out.add((o, 0, _int(_t(r, "size", "32") or "32")))
         return frozenset(out)
@@ -336,7 +354,7 @@ def read_svd(path: Path) -> dict:
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
                      "layout": layout(p), "shape": shape(p), "select_values": select_values(p),
-                     "reset_at": reset_at(p)}
+                     "reset_at": reset_at(p), "named": named(p)}
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
 
@@ -1364,10 +1382,13 @@ def _g0_exti(sp):
     if any(lay.get(n, [None])[0] != o for n, o in first.items()) or lay.get("EXTICR#") != [0x60, 0x64, 0x68, 0x6C]:
         return None
     shape = sp.get("shape", ())
-    props = {"configurableLines1": f"0x{_bits(shape, 0x00):X}", "lines1": f"0x{_bits(shape, 0x80):X}"}
+    imr1 = sp.get("named", {}).get("IMR1") or {}     # by name: G071's SVD lists EMR1 at IMR1's offset too
     resets = sp.get("reset_at", {})
-    if resets.get(0x80):                         # C0/G0/U0: the direct lines unmasked at reset (0xFFF80000)
-        props["mask1Reset"] = f"0x{resets[0x80]:X}"
+    props = {"configurableLines1": f"0x{_bits(shape, 0x00):X}",
+             "lines1": f"0x{imr1['bits'] if imr1.get('bits') else _bits(shape, 0x80):X}"}
+    mask = imr1["reset"] if imr1.get("reset") is not None else resets.get(0x80)
+    if mask:                                     # C0/G0/U0: the direct lines unmasked at reset (0xFFF80000)
+        props["mask1Reset"] = f"0x{mask:X}"
     rt2 = lay["RTSR#"][1:]
     if rt2:
         x = rt2[0]

@@ -8,7 +8,10 @@
 **Where measured.**
 - Renode 1.17.1 portable, `gen/pairs.tsv`, leave-one-out over the 21 shipped chips.
 - `gen/linksplit.py` gives each wrong link its kind and cause.
-- "Gets worse" is evaluate's loss check (`EVAL_AGAINST` the previous step).
+- "Gets worse" was checked with evaluate's loss check (`EVAL_AGAINST` the previous step). That check is per
+  block and per flag: it cannot see more wrong links inside a block that was already wrong. The per-chip link
+  counts below were checked afterwards, at the checkpoint 11 audit, and one family did get worse (WBA52, F777,
+  in section 2).
 - The firmware check (`fw/irq_run.py`, `fw/family_run.py`) was run after each step.
 
 ## The causes
@@ -32,7 +35,7 @@ breaks UART and I2C interrupts on all three RA chips.
 ## 1. RA interrupt events (`svdrepl.event_names`, `event_links`)
 
 An RA peripheral's interrupt reaches the ICU as an ELC event. Its number differs per chip and is in no SVD.
-The generator copied the example chip's numbers. RA4M1's I2C0 receive went to event 39 (RA2E1's) instead of
+The generator copied the example chip's numbers. RA4M1's I2C0 receive went to event 0x27 (RA2E1's) instead of
 0x35.
 
 **Source.** Renesas FSP, `ra/fsp/src/bsp/mcu/<group>/bsp_elc.h`, commit
@@ -83,18 +86,32 @@ differs between parts is left out.
   - An example's file may list fewer pins than ST's table: the file is for one package, the SVD for a line.
 - **The number after `@`, per GPIO class.** The reading at least 90% of its links agree on: the AF number
   (STM32_GPIOPort) or the timer's number (STM32F1GPIOPort, which remaps through AFIO).
-- **Skipped examples.** An example whose links mostly fit no signal of its own table teaches nothing:
-  - WBA52, whose pair uses a U5 SVD;
-  - F103 has only one F1 example, so nothing cross-checks it, and a leave-one-out F103 has none at all.
+- **Skipped examples.**
+  - An example whose links mostly fit no signal of its own table teaches nothing: WBA52, whose pair uses a
+    U5 SVD.
+  - F103 fits, but a learned rule needs two chips and F103 is the only F1 example (STM32F1GPIOPort); a
+    leave-one-out F103 has none at all.
+- **A pin ST's table gives no AF number** (F1's, and C531's PA15 TIM2_CH1) gets no link on an AF-numbered
+  port; the repl's notes list such pins. (Before the checkpoint 11 audit such pins were written `@None`, which
+  made C531 drop five timers and three ports at load.)
 - **Writing it out.** An output that a range already drives (`[0-15] -> exti`) goes in a second entry for the
   block, as Renode's files write pin links. Renode refuses the same output twice in one entry.
 
 **Result.**
-- Wrong pin links: 1364 → 260. Links right: 78/330 → 144/337. The count judged rises because blocks that
-  Renode's file leaves without pin links now have ours.
-- **New links on 17 blocks where Renode's file has none** (F777, F0 timer2, G0 timer4/15, L552 timer8/15/16/17;
-  WBA52 ports from U5's table). They count as "not comparable", and each is in `losses.tsv`.
+- Wrong pin links: 1364 → 260. Links right: 78/330 → 144/337.
+  - The scoring rule did not change between the two numbers (evaluate.py, linksplit.py and pairs.tsv are
+    untouched). The 7 more blocks judged are F0 timer2, G0 timer4/15 and L552 timer8/15/16/17: Renode's file
+    gives them no links and ours now has pin links, so the strict score judges them, and scores all 7 wrong.
+- **Links nothing can check:** the step added 352 links that linksplit calls "not comparable", on 57 blocks
+  (139 → 491 links). Renode's file has no counterpart for them. 17 of those blocks were right before and are
+  now wrong in the strict score (F777's 8 ports, F0 timer2, G0 timer4/15, L552 timer8/15/16/17, WBA52 ports
+  from U5's table); those are the ones in `losses.tsv`.
   - Spot checks against ST's datasheets: G0 PA2 AF5 is TIM15_CH1, and L552 PA5 AF3 is TIM8_CH1N.
+- **Families that got worse:**
+  - WBA52: wrong links that are ours rose 68 → 122, and links right fell 2/10 → 0/10. Its pair uses a U5 SVD,
+    so its pin links come from U5's pin table.
+  - F777: links right fell 12/12 → 4/12 (the 8 GPIO ports): Renode's F777 file has no pin links there, ours
+    has ST's.
 - All 21 chips load. G431, C011 and the six families still pass the firmware check.
 - **What is left:**
   - F103: 112 (one F1 example);
@@ -119,8 +136,40 @@ DMA is near the bottom of the firmware ranking, so it is left for later.
 | links right | 42/330 | 78/330 | 144/337 |
 | blocks wrong, ours | 261 | 225 | 101 |
 | links wrong, ours | 2142 | 1574 | 470 |
+| links not comparable | 139 | 139 | 491 |
 | found / classes / exact | 658 / 593 / 554 | same | same |
 | unexplained losses | 0 | 0 | 0 |
+
+## What "101" counts, and what a better block module could fix
+
+Two different counts in this work are both 101:
+- **Blocks with a wrong link that is ours:** 101 blocks, 470 links (`linksplit`, after the pin step).
+  - These are links between blocks: timer to pin (260), DMA request (136), a peripheral's EXTI wake-up line
+    (45), RA6M5's GPT to ICU (13), H7 port K select (8), SiFive PLIC (6), other (2).
+  - None of them is a block's behaviour. A module that models a block better (the ADC proof) fixes none of
+    them; only wiring rules or tables do.
+- **Blocks whose interrupt lines differ from Renode's file:** 658 found − 557 with matching lines = 101.
+  - 55 are STM32 blocks where Renode's file disagrees with ST's own interrupt table. The generator reads
+    that table (`stdata.apply`), so ours follows ST and is scored wrong against Renode.
+  - 17 are STM32 blocks where Renode and ST agree and ours is wrong.
+  - 29 are on other makers' chips.
+  - Interrupt lines are wiring too, so a block module fixes none of these either. In 20 of the 101 the block
+    also has a different class from Renode's; a different class does not change the line numbers.
+
+**Which scores could the generator read the reference for?**
+- The comparison with Renode's files: the generator never reads a chip's own Renode file when building that
+  chip (leave-one-out).
+- The ST interrupt score (`irq_st_ok`): not independent. `chip_svd()` applies ST's tables whenever they are
+  present, so ours agrees with ST by construction wherever ST covers the block.
+- The pin links come from ST's pin table, so they too agree with ST by construction. Only the 2 datasheet
+  spot checks above are independent.
+- The firmware check is independent of the generator's inputs: it is written to the reference manuals and
+  only reads the SVD for addresses.
+
+**"0 unexplained losses" means:** every loss is listed in `gen/losses.tsv`, which has 54 entries:
+- 28 are explained from ST's tables and not checked further;
+- 21 were checked against a reference manual, a firmware run or Renode itself;
+- 5 are our own guesses: a value copied from another chip, which the generated repl says.
 
 ## Reproduce
 

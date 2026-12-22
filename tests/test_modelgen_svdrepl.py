@@ -1101,6 +1101,11 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     sp = _exti_svd(work)
     assert M._g0_exti(sp) == {"configurableLines1": "0xFFFF", "lines1": "0xFFFFF"}
     assert M._g0_exti(_exti_svd(work, emr_at=0x80)) == M._g0_exti(sp)   # G071's SVD puts EMR1 at IMR1's offset
+    # ... and there the reset value and lines are IMR1's (0xFFF80000), not EMR1's (0) read last at 0x80
+    g071 = _exti_svd(work, emr_at=0x80)
+    g071 = dict(g071, reset_at={0x80: 0}, named=dict(g071["named"], IMR1=dict(g071["named"]["IMR1"], reset=0xFFF80000),
+                                                     EMR1=dict(g071["named"]["EMR1"], reset=0)))
+    assert M._g0_exti(g071)["mask1Reset"] == "0xFFF80000" and M._g0_exti(g071)["lines1"] == "0xFFFFF"
     assert M._g0_exti(_exti_svd(work, bank2=True)) == {
         "configurableLines1": "0xFFFF", "lines1": "0xFFFFF", "configurableLines2": "0x3", "bank2Offset": "0x20",
         "lines2": "0x7", "mask2Offset": "0x90"}
@@ -1223,7 +1228,7 @@ def test_ra_interrupt_events_are_this_chips_from_its_event_table(tmp_path, monke
     monkeypatch.setattr(M, "EVENT_TABLES", tmp_path)
     _elc(tmp_path, "ra2e1", {"SCI0_RXI": 0x71, "SCI0_TXI": 0x72, "ICU_IRQ0": 1, "ICU_IRQ7": 8}, groups=True)
     _elc(tmp_path, "ra6m5", {"SCI0_RXI": 0x180, "SCI0_TXI": 0x181, "SCI1_RXI": 0x18A, "ICU_IRQ0": 1})
-    _elc(tmp_path, "ra4m1", {"SCI0_RXI": 0x98, "SCI1_RXI": 0x9E, "ICU_IRQ0": 1, "ICU_IRQ15": 0x10})
+    _elc(tmp_path, "ra4m1", {"SCI0_RXI": 0x98, "SCI0_TXI": 0x99, "SCI1_RXI": 0x9E, "ICU_IRQ0": 1, "ICU_IRQ15": 0x10})
     sci, port = "UART.RenesasRA6M5_SCI", "GPIOPort.RenesasRA2_GPIO"
     known = [{"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": sci, "renode_name": "sci0",
               "links": [("ReceiveIRQ", "ICU", [0x71]), ("TransmitIRQ", "ICU", [0x72])]},
@@ -1239,8 +1244,11 @@ def test_ra_interrupt_events_are_this_chips_from_its_event_table(tmp_path, monke
     icu = {"stem": "ICU", "props": {"highestEventNumber": "0xA9", "numberOfExternalInterrupts": "8",
                                     "eventToInterruptLink": "EventToInterruptLinkType.RA2"}, "copied": ["highestEventNumber"]}
     gen = {"icu": icu, "sci1": {"type": sci, "links": [("ReceiveIRQ", "icu", [0x77]), ("TransmitIRQ", "icu", [0x78])]},
-           "port0": {"type": port, "links": [("[0-1]", "icu", [1, 8])]}}
+           "port0": {"type": port, "links": [("[0-1]", "icu", [1, 8])]},
+           "sci0": {"type": sci, "links": [("ReceiveIRQ", "icu", [0x71])]}}    # its example linked no TXI
     notes = M.event_links(gen, "R7FA4M1AB.svd", known)
+    assert sorted(gen["sci0"]["links"]) == [("ReceiveIRQ", "icu", [0x98]), ("TransmitIRQ", "icu", [0x99])]
+    assert any("SCI0_TXI, which the example did not link" in x for x in notes)
     assert gen["sci1"]["links"] == [("ReceiveIRQ", "icu", [0x9E])]     # RA4M1 has no SCI1_TXI: not wired
     assert any("SCI1_TXI" in x for x in notes)
     assert gen["port0"]["links"] == [("[0-1]", "icu", [1, 8])]         # no trusted name: the example's, said so
@@ -1329,6 +1337,13 @@ def test_timer_pin_links_follow_sts_pin_table_as_the_examples_read_it(monkeypatc
              "peripherals": {n: dict(g, irqs={}, props={}, size=0x400, **{"from": "x"}) for n, g in gen.items()}}
     text = M.repl_text(model, core=False)
     assert "gpioPortA:\n    6 -> timer3@0" in text           # output 6 is in [0-15] too: a second entry
+    # a pin ST's table gives no AF number (C5's PA15 TIM2_CH1) is not written: "@None" broke the load
+    tables["D"] = {0x4000: {"name": "TIM3", "pins": {("A", 6, "CH1"): 2, ("A", 15, "CH1"): None}},
+                   0x100: {"name": "GPIOA", "pins": {}}}
+    gen = {"timer3": {"type": T, "addr": 0x4000, "links": []}, "gpioPortA": {"type": P, "addr": 0x100, "links": []}}
+    notes = PL.links(gen, "D", m)
+    assert gen["timer3"]["links"] == [("0", "gpioPortA#6", [2])], gen["timer3"]
+    assert any("PA15 CH1" in x for x in notes), notes
 
 
 def test_ports_get_no_exti_link_when_the_port_select_block_names_them_in_a_property(work):

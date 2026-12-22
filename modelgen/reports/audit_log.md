@@ -205,3 +205,41 @@ After the fixes:
 - **Loadcheck:** all 21 chips load.
 - **Firmware:** G431, C011 and the six families pass every applicable item.
 - **Planted faults:** each is caught by the firmware run.
+
+## Checkpoint 11: RA events, timer pins, 27 families (aceee5d, 7763fa6, 184f1ed and fixes)
+
+The auditor audited 15f7893..184f1ed from a detached copy (`audit11.md`). Its main question was whether the
+counting is honest.
+- The numbers matched the raw files.
+- The scorer did not change: hex ranges were rescored both ways, with no difference.
+- The denominator change (330 → 337) is 7 newly judged blocks, all scored wrong.
+
+Seven must-fixes.
+
+| finding | kind | what was done |
+|---|---|---|
+| M1: pins with no AF number written `@None`; C531 dropped 5 timers and 3 ports at load, and the family run called it "not checked" | must-fix | No link is written for such a pin; the notes list them (test, mutation caught). family_run reports a timer, USART1 or port block missing from a loaded model as FAILED. C531 now drops nothing and passes all 7 items |
+| M2: G071/G07x/G081 lost IMR1's reset (EMR1 at the same offset in the SVD, read last) | must-fix | IMR1's fields and reset are read by name (`named` in chip_svd); mask1Reset 0xFFF80000 on all three (test with both registers at 0x80, mutation caught) |
+| M3: "17 blocks" of new links; the not-comparable row left out | must-fix | Report: 352 new not-comparable links on 57 blocks (139 → 491), of which 17 blocks went right → wrong; row added |
+| M4: a family did get worse (WBA52 68 → 122 wrong links, 2/10 → 0/10 right; F777 12/12 → 4/12), invisible to the block-level loss check | must-fix | Stated in the report, with the loss check's limit |
+| M5: hand-written not_run reasons, contradicting `_about`; N657 could be run | must-fix | not_run removed; facts() decides and names what is missing. N657 now runs: it needed the vector table sized to its lines (USART1 159) and the harness to find ports by address (ours named them gpioportA). It passes all 7 items |
+| M6: F1 "passed" with irq.c writing MODER into CRL; clock enables matched by GPIOAEN only | must-fix | facts() refuses a GPIOA without MODER at 0x00 (F1: not run, said why); enables under ST's namings (IOPxEN, GPIOPxEN), port B's added, and a missing one stops the run (test, mutations caught) |
+| M7: "seven files, 56 blocks" counted stm32f429.repl, which only `using`s stm32f4.repl | must-fix | Six files, 45 distinct blocks; 56 scored |
+| S1: `_about` said Renode ships none of the families | should-fix | Corrected: ten of the 27 |
+| S2, S7, S10, S12: score vs split wording; F103's reason; fixes not visible in the 21-chip score; decimal/hex | should-fix | Report corrected |
+| S3: lumped "not checked" reason | should-fix | The missing item is named |
+| S4: H7, H7RS, WL unchecked for a firmware limit | should-fix | Said in `families.md` |
+| S5: `event_links` adding outputs the example left unlinked was untested | should-fix | Test added (mutation caught) |
+| S6: pinlinks docstring claimed a refusal the code does not make | should-fix | Docstring corrected |
+| S8: F103 gpioPortG reason in losses.tsv | should-fix | Already reads "not comparable" |
+| S9: F429 is F4's file, so "two chips" can be one | should-fix | Not changed; noted here |
+| S11: G071 lptimer wake-up links dropped with the new EXTI class; C531's numberOfAFs copied | should-fix | Not changed; noted here |
+
+After the fixes:
+- **Tests:** 130 pass.
+- **Evaluate:** identical to before the fixes. The F1 and G0 fixes cannot show in the 21-chip comparison.
+- **Loadcheck:** 21 chips load.
+- **One common family run:**
+  - 19 families pass every applicable item;
+  - 7 are not run, each with a reason the code gives;
+  - WB does not load.

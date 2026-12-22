@@ -5,6 +5,7 @@ A + 0x400) is "not checked", with the reason.
 usage: RENODE=<renode binary> python -I family_run.py <spec json (gen/familychips.json)> <models dir> <out dir>
 The models are newchip.py's output for the spec; memory is the spec's."""
 import json
+import subprocess
 import pathlib
 import re
 import sys
@@ -53,8 +54,12 @@ def facts(svd: pathlib.Path):
     regs = {n: _regs(P.get(p.get("derivedFrom"), p) if p.get("derivedFrom") else p) for n, p in P.items()}
     irq = {i.findtext("name"): G._int(i.findtext("value")) for i in root.iter("interrupt")}
     tim = "TIM2" if "TIM2" in P else "TIM3" if "TIM3" in P else None
-    if tim is None or "USART1" not in P or "EXTI" not in P or "GPIOA" not in P or "GPIOB" not in P:
-        return None, "the SVD lacks TIM2/TIM3, USART1, EXTI or GPIOA/B"
+    lack = [n for n, ok in (("TIM2 or TIM3", tim), ("USART1", "USART1" in P), ("EXTI", "EXTI" in P),
+                            ("GPIOA", "GPIOA" in P), ("GPIOB", "GPIOB" in P)) if not ok]
+    if lack:
+        return None, "the SVD has no " + ", ".join(lack)
+    if regs["GPIOA"].get("MODER") != 0x00:
+        return None, "GPIOA has no MODER at 0x00 (F1's CRL/CRH map): irq.c sets the pins' mode in MODER"
     if base["GPIOB"] - base["GPIOA"] != 0x400:
         return None, "port B is not at port A + 0x400 (irq.c clears PB1's mode there)"
     u, e = regs["USART1"], regs["EXTI"]
@@ -85,18 +90,31 @@ def facts(svd: pathlib.Path):
             return None, f"no interrupt named {word}"
         d[k] = hit[0][1]
     d.update(EXTI_IRQ=lines[0], EXTI1_IRQ=lines[1], EXTI2_IRQ=lines[2])
+    d["N_IRQ"] = max(96, max(irq.values()) + 1)   # the vector table must reach the chip's highest line
     rcc = P.get("RCC")
-    if rcc is not None:                           # clock enables, where the SVD names the bit
-        for key, field in (("GPIOA", "GPIOAEN"), ("TIM", f"{tim}EN"), ("USART", "USART1EN"), ("SYSCFG", "SYSCFGEN")):
-            for r in rcc.iter("register"):
-                f = next((f for f in r.iter("field") if f.findtext("name") in (field, field.replace("EN", "EN1"))), None)
-                if f is not None and "ENR" in r.findtext("name"):
-                    d[f"RCC_{key}"] = base["RCC"] + G._int(r.findtext("addressOffset"))
-                    d[f"RCC_{key}_BIT"] = 1 << G._int(f.findtext("bitOffset"))
-                    break
+    if rcc is None:
+        return None, "the SVD has no RCC: the clock enables cannot be found"
+    need = [("GPIOA", ("GPIOAEN", "IOPAEN", "GPIOPAEN")), ("GPIOB", ("GPIOBEN", "IOPBEN", "GPIOPBEN")),
+            ("TIM", (f"{tim}EN",)), ("USART", ("USART1EN",))]       # the namings ST's SVDs use (F0/F3/G0/L0: IOPx)
+    if "SYSCFG" in d:                             # the port select is in SYSCFG, which has its own clock
+        need.append(("SYSCFG", ("SYSCFGEN",)))
+    missing = []
+    for key, fields in need:
+        names = set(fields) | {x.replace("EN", "EN1") for x in fields}
+        for r in rcc.iter("register"):
+            rn = r.findtext("name") or ""
+            f = next((f for f in r.iter("field") if f.findtext("name") in names), None)
+            if f is not None and "ENR" in rn and "SMENR" not in rn and "LPENR" not in rn:
+                d[f"RCC_{key}"] = base["RCC"] + G._int(r.findtext("addressOffset"))
+                d[f"RCC_{key}_BIT"] = 1 << G._int(f.findtext("bitOffset"))
+                break
+        else:
+            missing.append(f"{key} ({'/'.join(fields)})")
+    if missing:
+        return None, "no clock-enable bit found in RCC for " + ", ".join(missing)
     defs = " ".join([f"-D{k}={v:#x}u" if k.endswith(("_BIT",)) or not k.endswith("IRQ") else f"-D{k}={v}"
                      for k, v in d.items()] + [f"-D{f}" for f in flags])
-    return defs, {"timer": base[tim], "usart": base["USART1"]}
+    return defs, {"timer": base[tim], "usart": base["USART1"], "gpioa": base["GPIOA"], "gpiob": base["GPIOB"]}
 
 
 def block_at(repl: pathlib.Path, addr: int):
@@ -115,22 +133,31 @@ def main(spec, models, out):
         if loads and loads.get(chip) != "LOADS":
             rows.append((chip, "not checked", f"the generated model does not load ({loads.get(chip) or 'not generated'})", {}))
             continue
-        if c.get("not_run"):
-            rows.append((chip, "not checked", c["not_run"], {}))
-            continue
         svd = HERE.parent / c["svd"]
         defs, at = facts(svd)
         if defs is None:
             rows.append((chip, "not checked", at, {}))
             continue
         tim, usart = block_at(repl, at["timer"]), block_at(repl, at["usart"])
-        if not (repl.exists() and tim and usart):
-            rows.append((chip, "not checked", "no generated model, timer or USART1 block", {}))
+        pa, pb = block_at(repl, at["gpioa"]), block_at(repl, at["gpiob"])
+        if not repl.exists():
+            rows.append((chip, "not checked", "no generated model", {}))
+            continue
+        if not (tim and usart and pa and pb):     # the SVD has them, so the model must: a generator fault
+            gone = [x for x, b in (("timer", tim), ("USART1", usart), ("GPIOA", pa), ("GPIOB", pb)) if not b]
+            rows.append((chip, "checked", "", {f"the model has the {', '.join(gone)} block": "FAILED"}))
             continue
         mem = {m["name"]: (int(m["base"], 0), int(m["size"], 0)) for m in c["memory"]}
         (fb, fs), (rb, rs) = mem["flash"], mem["sram"]
         irq_run.CHIPS[chip] = (GCC_CPU.get(c["core"], c["core"]), fb, fs, rb, rs, tim, usart, defs)
-        got, verdict, errs = irq_run.run(chip, repl, out)
+        try:
+            got, verdict, errs = irq_run.run(chip, repl, out, (pa, pb))
+        except subprocess.CalledProcessError as e:   # our firmware, not the model: say so
+            rows.append((chip, "not checked", f"the test firmware did not build for it ({e.cmd[0]} failed)", {}))
+            continue
+        except RuntimeError as e:                 # the Renode script, not the model: say so
+            rows.append((chip, "not checked", str(e), {}))
+            continue
         rows.append((chip, "checked", errs, {k: "n/a" if v is None else "passed" if v else "FAILED" for k, v in verdict.items()}))
     return rows
 

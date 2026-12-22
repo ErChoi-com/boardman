@@ -1,5 +1,5 @@
 {
- "_about": "STM32 families Renode 1.17.1 does not ship, one part each, for the GPIO->EXTI firmware check (fw/family_run.py). Unlike newchips.json, memory is not the part's: it is what fw/irq.c needs (16 KB flash at 0x08000000, 8 KB SRAM at 0x20000000, where every STM32 family here maps them), so a model built from this file is for that check only. core: the SVD's <cpu>, or the reference manual's where the SVD names none. family: the STM32 family the part stands for. not_run: why the firmware check is not run for it.",
+ "_about": "One part per STM32 family (27; ten of them are families Renode 1.17.1 ships a file for), for the GPIO->EXTI firmware check (fw/family_run.py). Unlike newchips.json, memory is not the part's: it is what fw/irq.c needs (16 KB flash at 0x08000000, 8 KB SRAM at 0x20000000), put into the generated model at those addresses, so a model built from this file is for that check only. core: the SVD's <cpu>, or the reference manual's where the SVD names none. family: the STM32 family the part stands for. Whether the check runs is decided by family_run.facts() from the SVD, not written here.",
  "chips": [
   {
    "chip": "stm32f205",
@@ -461,8 +461,7 @@
      "size": "0x2000"
     }
    ],
-   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet",
-   "not_run": "the firmware is linked for flash at 0x08000000 and SRAM at 0x20000000; this family's memory map was not checked against that"
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
   },
   {
    "chip": "stm32u375",
@@ -528,8 +527,7 @@
      "size": "0x2000"
     }
    ],
-   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet",
-   "not_run": "the firmware is linked for flash at 0x08000000 and SRAM at 0x20000000; this family's memory map was not checked against that"
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
   },
   {
    "chip": "stm32wba52",
@@ -595,8 +593,7 @@
      "size": "0x2000"
     }
    ],
-   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet",
-   "not_run": "the firmware is linked for flash at 0x08000000 and SRAM at 0x20000000; this family's memory map was not checked against that"
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
   }
  ]
 }

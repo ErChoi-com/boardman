@@ -2,10 +2,11 @@
 
 This is a list for reporting upstream later, if our user wants that. Nothing here has been reported.
 
-In seven files, 56 blocks hold links where the generated link differs from Renode's file and Renode's file is
-the wrong one. The link score (`gen/linksplit.py`) counts 55 of them as "Renode wrong": the 56th, L552's port
-B, also has a link that is our fault, so it counts as ours. Each block is a GPIO port, and the fault is the
-same in all seven files: EXTI routing that ignores the chip's port select.
+The fault is in **six files and 45 distinct blocks**, all GPIO ports, and it is the same in all six: EXTI
+routing that ignores the chip's port select. The link score (`gen/linksplit.py`) scores 56 blocks, because
+it scores `stm32f429.repl` separately, and that file only `using`s `stm32f4.repl` (its 11 ports are F4's).
+It counts 55 of the 56 as "Renode wrong": L552's port B also has a link that is our fault, so it counts as
+ours.
 
 ## GPIO ports and the EXTI port select
 
@@ -29,7 +30,7 @@ the selected port.
 |---|---|---|---|---|
 | `stm32f0.repl` | A-F (6) | `[0-15] -> exti@[0-15]` on every port | SYSCFG 0x40010000 + 0x08 (STM32F091x.svd) | RM0091, SYSCFG_EXTICR1-4 |
 | `stm32f4.repl` | A-K (11) | `[0-15] -> exti@[0-15]` on every port | SYSCFG 0x40013800 + 0x08 (STM32F469.svd) | RM0090, SYSCFG_EXTICR1-4 |
-| `stm32f429.repl` | A-K (11) | the same: it builds on `stm32f4.repl` | as F4 | RM0090 |
+| (`stm32f429.repl`) | (A-K) | not a fault of its own: it `using`s `stm32f4.repl` | as F4 | RM0090 |
 | `stm32g0.repl` | A-F (6) | `[0-15] -> exti@[0-15]` on every port; the EXTI is STM32F4_EXTI, which has no EXTICR (logged unhandled, `class_probe.json`) | EXTI 0x40021800 + 0x60 (STM32G0C1.svd) | RM0444, EXTI_EXTICR1-4 |
 | `stm32l071.repl` | A-E, H (6) | `[0-15] -> exti@[0-15]` on every port; `syscfg` is a plain memory, so EXTICR writes change nothing | SYSCFG_COMP 0x40010000 + 0x08 (STM32L0x3.svd) | RM0377, SYSCFG_EXTICR1-4 |
 | `stm32l151.repl` | A-H (8) | only port B goes to the EXTI, every pin, plus `PC11 -> exti@11`; ports A and D-H have no EXTI link | SYSCFG 0x40010000 + 0x08 (STM32L15xC.svd) | RM0038, SYSCFG_EXTICR1-4 |
