@@ -1106,6 +1106,7 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     f4 = _write(work, "f4.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40013C00, "regs": [
         C.reg(n, 4 * i, ["X0"]) for i, n in enumerate(("IMR", "EMR", "RTSR", "FTSR", "SWIER", "PR"))]}]))
     assert M._g0_exti(M.read_svd(f4)["peripherals"]["EXTI"]) is None
+    assert M._g0_exti(dict(sp, reset_at={0x80: 0xFFF80000}))["mask1Reset"] == "0xFFF80000"   # C0's IMR1 at reset
     no_select = dict(sp, layout=frozenset(x for x in sp["layout"] if x[0] != "EXTICR#"))   # port select elsewhere
     assert M._g0_exti(no_select) is None
     odd = dict(sp, layout=sp["layout"] | {("RTSR#", 0x20)})            # RTSR2 with no FTSR2 .. FPR2 after it
@@ -1184,3 +1185,23 @@ def test_the_block_holding_the_port_select_takes_a_port_select_class(work):
     assert p[sel]["type"] == "Miscellaneous.STM32_SYSCFG" and "EXTICR#" in p[sel]["from"], p[sel]
     assert p["gpioPortB"]["links"] == [("[0-15]", f"{sel}#1", list(range(16)))], p["gpioPortB"]
     assert M._selects({"SYSCFG_EXTICR#"}) and M._selects({"EXTICR#"}) and not M._selects({"EXTICRX#"})
+
+
+def test_an_exti_line_named_by_an_interrupt_is_wired_whatever_block_lists_it():
+    """F3's SVD lists EXTI2_TSC (line 8) under TSC, a block left out of the model: EXTI line 2 had no interrupt at
+    all. The name says which EXTI line raises it, so the EXTI's output 2 is wired to it and the repl says so;
+    lines already wired, ranges included, and names that are not an EXTI line are left alone."""
+    gen = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {"[0-1]": [6, 7], "3": [9]}}}
+    raw = {"TSC": {"irqs": {"EXTI2_TSC": 8}}, "EXTI": {"irqs": {"EXTI0": 6, "EXTI3": 9, "EXTIFOO": 5}},
+           "USART1": {"irqs": {"USART1": 37}}}
+    notes = M.named_exti_lines(gen, raw)
+    assert gen["exti"]["irqs"] == {"[0-1]": [6, 7], "3": [9], "2": [8]}
+    assert len(notes) == 1 and "EXTI2_TSC" in notes[0] and "TSC" in notes[0]
+    bare = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {}}}
+    assert not M.named_exti_lines(bare, raw) and bare["exti"]["irqs"] == {}   # outputs unknown: none added
+    above = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {"0": [6]}}}
+    M.named_exti_lines(above, raw)                   # line 3 above the highest wired output: not added
+    assert above["exti"]["irqs"] == {"0": [6]}
+    own = {"exti": {"stem": "EXTI", "svd": "EXTI", "own": "x.cs", "irqs": {}, "props": {"configurableLines1": "0x3"}}}
+    M.named_exti_lines(own, raw)                     # our EXTI without line 2: no wire to a line it lacks
+    assert own["exti"]["irqs"] == {"0": [6]}

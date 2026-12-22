@@ -6,8 +6,9 @@
                   letter k); Renode's file sends every port to the same EXTI line (its own stm32f4 fails the port
                   select check of fw/irq_run.py) or gives the ports no EXTI link.
   not comparable  a link the generated block has to a block Renode's file never links it to (a wake-up line into
-                  the EXTI, its number copied from another chip's file and said so in the repl): neither file
-                  nor any table here settles it.
+                  the EXTI, its number copied from another chip's file and said so in the repl; a DMA request; a
+                  SYSCFG-to-EXTI link): neither file nor any table here settles it; or a port's link where Renode's
+                  port-select block takes the ports as a property and routes them itself (F1's AFIO): both route.
 "ours" is split by what the link is: pins (GPIO <-> timer alternate functions), DMA requests, an EXTI line of a
 peripheral, the port select, an interrupt controller's inputs, or a link to a block the generator did not make.
 A block is ours when any of its wrong links is; else renode wrong when any is; else not comparable.
@@ -24,6 +25,8 @@ import evaluate as E  # noqa: E402
 WHY = {"renode wrong": "the SVD's {sel} register is in the block at {at}: pin p of port k goes to its input "
                        "(k, p) (fw/irq_run.py port-select check)",
        "not comparable extra": "Renode's file links this block to no block at that address",
+       "not comparable property": "Renode's port-select block takes the ports as a property and routes them itself "
+                                  "(F1's STM32F1AFIO gpioPorts); ours routes by links: both select the port",
        "ours": "Renode's file has it; no source here shows it wrong"}
 
 
@@ -32,6 +35,15 @@ def _port_select(svd: Path):
     P = G.read_svd(svd)["peripherals"]
     return ({p["base"] for p in P.values() if G._selects(p["regs"])},
             {p["base"] for n, p in P.items() if G._stem(n)[0] == G.LINE_STEM})
+
+
+def _takes_ports(RR, ship, sel, port):
+    """Renode's block at a port-select address names this port in a property (afio: gpioPorts: [gpioPortA, ..])."""
+    for a in sel:
+        e = RR.get(ship.get(a), {})
+        if any(port in str(v) for v in e.get("props", {}).values()):
+            return True
+    return False
 
 
 def _holder(sel, exti):
@@ -86,7 +98,9 @@ def classify(ev: dict, renode: Path, svds: dict) -> dict:
             for side, links in (("missing", miss), ("extra", extra)):
                 for o, a, i in links:
                     a = int(a, 16)
-                    if port and sel and (a in sel or a in exti):
+                    if port and sel and (a in sel or a in exti) and _takes_ports(RR, ship, sel, r["ship"]):
+                        k = "not comparable"
+                    elif port and sel and (a in sel or a in exti):
                         due = _due(r["ship"], o, a, i, _holder(sel, exti))
                         per_port = any("#" in t for _, t, _ in RR.get(r["ship"], {}).get("links", []))
                         k = "renode wrong" if due == (side == "extra") and not (side == "extra" and per_port) \
@@ -95,7 +109,8 @@ def classify(ev: dict, renode: Path, svds: dict) -> dict:
                         k = "not comparable"
                     else:
                         k = "ours"
-                    why = WHY.get(k) or WHY[f"{k} {side}"]
+                    why = WHY["not comparable property"] if k == "not comparable" and port and a in (sel | exti) \
+                        else WHY.get(k) or WHY[f"{k} {side}"]
                     what = _what(r["ship"], ship.get(a) or "", a in found, port and sel and (a in sel or a in exti))
                     kinds.append(k)
                     out["links"][k] += 1

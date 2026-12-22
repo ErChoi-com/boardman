@@ -123,7 +123,7 @@ def main(spec, models, out):
         (fb, fs), (rb, rs) = mem["flash"], mem["sram"]
         irq_run.CHIPS[chip] = (GCC_CPU.get(c["core"], c["core"]), fb, fs, rb, rs, tim, usart, defs)
         got, verdict, errs = irq_run.run(chip, repl, out)
-        rows.append((chip, "checked", errs, {k: "passed" if v else "FAILED" for k, v in verdict.items()}))
+        rows.append((chip, "checked", errs, {k: "n/a" if v is None else "passed" if v else "FAILED" for k, v in verdict.items()}))
     return rows
 
 

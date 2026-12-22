@@ -306,6 +306,16 @@ def read_svd(path: Path) -> dict:
         return {re.sub(r"\[%s\]|%s", "", _t(r, "name")).upper(): _int(_t(r, "dim"))
                 for r in own(p).iter() if r.tag in ("register", "cluster") and _t(r, "dim") and _t(r, "name")}
 
+    def reset_at(p):
+        """{register offset: reset value} where the SVD states one (the register's, else the block's)."""
+        dflt = _t(p, "resetValue")
+        out = {}
+        for r in own(p).iter("register"):
+            v = _t(r, "resetValue") or dflt
+            if _t(r, "addressOffset") is not None and v is not None:
+                out[_int(_t(r, "addressOffset"))] = _int(v)
+        return out
+
     def select_values(p):
         """The values the SVD lists for the first port-select field (EXTICR1's EXTI0), or None."""
         for r in own(p).iter("register"):
@@ -325,7 +335,8 @@ def read_svd(path: Path) -> dict:
         out[name] = {"base": _int(base), "size": size_of(p), "group": field(p, "groupName"), "desc": field(p, "description"),
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
-                     "layout": layout(p), "shape": shape(p), "select_values": select_values(p)}
+                     "layout": layout(p), "shape": shape(p), "select_values": select_values(p),
+                     "reset_at": reset_at(p)}
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
 
@@ -1351,6 +1362,9 @@ def _g0_exti(sp):
         return None
     shape = sp.get("shape", ())
     props = {"configurableLines1": f"0x{_bits(shape, 0x00):X}", "lines1": f"0x{_bits(shape, 0x80):X}"}
+    resets = sp.get("reset_at", {})
+    if resets.get(0x80):                         # C0/G0/U0: the direct lines unmasked at reset (0xFFF80000)
+        props["mask1Reset"] = f"0x{resets[0x80]:X}"
     rt2 = lay["RTSR#"][1:]
     if rt2:
         x = rt2[0]
@@ -1363,6 +1377,8 @@ def _g0_exti(sp):
         if lay["EMR#"][1:2] != [im2[0] + 4]:
             return None
         props.update(lines2=f"0x{_bits(shape, im2[0]):X}", mask2Offset=f"0x{im2[0]:X}")
+        if resets.get(im2[0]):
+            props["mask2Reset"] = f"0x{resets[im2[0]]:X}"
     return props
 
 
@@ -1426,6 +1442,50 @@ def line_wires(gen) -> list:
                 g.setdefault("copied_lines", []).append(f"{c or 'IRQ'} -> {t}@{', '.join(map(str, ok))}")
         g["links"] = keep
     return notes
+
+
+EXTI_LINE_NAME = re.compile(r"EXTI(\d+)(?:_(\d+))?(?:_[A-Z]\w*)?$")   # EXTI2, EXTI9_5, EXTI0_1, EXTI2_TSC
+
+
+def named_exti_lines(gen, raw) -> list:
+    """An interrupt whose name says which EXTI lines raise it (EXTI2_TSC: line 2, on F3 listed under TSC) is
+    the EXTI's, even when the SVD lists it under a block left out of the model: such a line was not wired at
+    all (F3's line 2). Wired to the EXTI's numbered outputs, with the name as its only source: on Renode's
+    class only a gap below its highest wired output (how many outputs it has is otherwise unknown: L151's
+    STM32F4_EXTI with no wired outputs has no output 14); on ours only a line the SVD shows. raw: read_svd's
+    peripherals, whose interrupt names chip_svd has not yet split among owners (EXTI2_TSC became TSC's)."""
+    notes = []
+    exti = [n for n, g in gen.items() if g.get("stem") == LINE_STEM and g.get("svd")]
+    if len(exti) != 1:
+        return notes
+    g = gen[exti[0]]
+    wired = {int(x) for c in g["irqs"] for x in (_range_sources(c) or [c]) if str(x).isdigit()}
+    if len(wired) < sum(len(v) for v in g["irqs"].values()):     # named outputs: not a numbered-line class
+        return notes
+    if not g.get("own") and not wired:            # how many outputs the class has is unknown: add none
+        return notes
+    top = max(wired, default=-1)
+    for owner, sp in raw.items():
+        for iname, v in sp.get("irqs", {}).items():
+            m = EXTI_LINE_NAME.match(iname)
+            if not m:
+                continue
+            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+            for line in range(min(a, b), max(a, b) + 1):
+                if line in wired or (not g.get("own") and line > top) or (g.get("own") and not _has_line(g["props"], line)):
+                    continue
+                wired.add(line)
+                g["irqs"][str(line)] = [v]
+                g.setdefault("guessed", []).append((iname, v))
+                notes.append(f"{exti[0]}: output {line} -> line {v}, from the interrupt's name {iname} "
+                             f"(the SVD lists it under {owner})")
+    return notes
+
+
+def _has_line(props, line) -> bool:
+    b = line // 32 + 1
+    return ((int(props.get(f"lines{b}", "0"), 16) | int(props.get(f"configurableLines{b}", "0"), 16))
+            >> (line % 32)) & 1 == 1
 
 
 def needs(repl) -> list:
@@ -1622,6 +1682,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             break
     notes += port_routing(gen, S, known)
     notes += line_wires(gen)
+    notes += named_exti_lines(gen, read_svd(Path(svd_path))["peripherals"])
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
             if t.partition("#")[0] not in gen:

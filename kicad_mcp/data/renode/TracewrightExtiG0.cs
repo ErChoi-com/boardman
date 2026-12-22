@@ -18,7 +18,7 @@
 //
 // Arguments, from the part's SVD: configurableLines1/2, the RT bits RTSR1/2 has; lines1/2, the IM bits
 // IMR1/2 has; bank2Offset, RTSR2's offset (FTSR2, SWIER2, RPR2, FPR2 follow 4 bytes apart); mask2Offset,
-// IMR2's offset (EMR2 at +4). Any other offset (SECCFGR, PRIVCFGR, LOCKR) is logged unhandled.
+// IMR2's offset (EMR2 at +4); mask1Reset/mask2Reset, IMR1/IMR2's reset values (C0: 0xFFF80000). Any other offset (SECCFGR, PRIVCFGR, LOCKR) is logged unhandled.
 //
 // Planted faults, for checking that the firmware check catches a wrong model (never set in a generated chip):
 // faultPendingNotCleared, faultBothEdges (an edge sets RPIF whatever the edge and trigger), faultMaskIgnored.
@@ -35,13 +35,15 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
     public class TracewrightExtiG0 : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver, ILocalGPIOReceiver, INumberedGPIOOutput
     {
         public TracewrightExtiG0(IMachine machine, uint configurableLines1, uint lines1, uint configurableLines2 = 0,
-            uint lines2 = 0, int bank2Offset = -1, int mask2Offset = -1, bool faultPendingNotCleared = false,
+            uint lines2 = 0, int bank2Offset = -1, int mask2Offset = -1, uint mask1Reset = 0, uint mask2Reset = 0,
+            bool faultPendingNotCleared = false,
             bool faultBothEdges = false, bool faultMaskIgnored = false)
         {
             configurable = new ulong[] { configurableLines1, configurableLines2 };
             exists = new ulong[] { lines1 | configurableLines1, lines2 | configurableLines2 };
             this.bank2Offset = bank2Offset;
             this.mask2Offset = mask2Offset;
+            maskReset = new uint[] { mask1Reset & (uint)exists[0], mask2Reset & (uint)exists[1] };
             this.faultPendingNotCleared = faultPendingNotCleared;
             this.faultBothEdges = faultBothEdges;
             this.faultMaskIgnored = faultMaskIgnored;
@@ -67,7 +69,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             falling = new uint[2];
             pendingRising = new uint[2];
             pendingFalling = new uint[2];
-            mask = new uint[2];
+            mask = (uint[])maskReset.Clone();     // the SVD's reset value: C0/G0 direct lines start unmasked
             eventMask = new uint[2];
             portOf = new byte[16];
             level = new bool[64];
@@ -265,6 +267,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
         private readonly ulong[] exists;
         private readonly int bank2Offset;
         private readonly int mask2Offset;
+        private readonly uint[] maskReset;
         private readonly bool faultPendingNotCleared;
         private readonly bool faultBothEdges;
         private readonly bool faultMaskIgnored;

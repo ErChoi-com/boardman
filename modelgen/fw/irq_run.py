@@ -73,7 +73,9 @@ def run(name, repl, outdir):
               f'emulation RunFor "0.01"; echo "PA1"; sysbus ReadDoubleWord {hex(rb + 0x114)}; '
               f'sysbus.gpioPortB OnGPIO 1 true; emulation RunFor "0.01"; echo "L0"; sysbus ReadDoubleWord {hex(rb + 0x110)}; '
               f'sysbus.gpioPortA OnGPIO 2 true; emulation RunFor "0.01"; '
-              f'sysbus.gpioPortA OnGPIO 0 false; emulation RunFor "0.01"; {reads}; quit')
+              f'sysbus.gpioPortA OnGPIO 0 false; emulation RunFor "0.01"; echo "M2"; sysbus ReadDoubleWord {hex(rb + 0x11C)}; '
+              f'sysbus.{usart} WriteChar 0x42; emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 2 false; '
+              f'emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 2 true; emulation RunFor "0.01"; {reads}; quit')
     p = subprocess.run(["timeout", "180", RENODE, "--disable-gui", "--plain", "--console", "-e", script],
                        capture_output=True, text=True)
     (out / "renode.log").write_text(p.stdout + p.stderr)
@@ -89,18 +91,20 @@ def run(name, repl, outdir):
     def read(label):
         return next((int(v.group(0), 16) for i, ln in enumerate(lines) if ln.strip() == label
                      for nxt in lines[i + 1:i + 4] for v in [re.search(r"0x[0-9A-Fa-f]+", nxt)] if v), None)
-    pa1, line0_pressed = read("PA1"), read("L0")
+    pa1, line0_pressed, masked = read("PA1"), read("L0"), read("M2")
     got = {"booted": vals.get(0) == 0xD0D0, "timer": vals.get(1, 0), "usart": vals.get(2, 0),
            "byte": vals.get(3, 0), "exti0": vals.get(4, 0), "exti1": vals.get(5, 0), "exti1_after_pa1": pa1,
            "rising_edge_in_FPR1": vals.get(6, 0), "exti0_before_release": line0_pressed,
-           "masked_line2": vals.get(7, 0)}
+           "masked_line2": masked, "line2_unmasked": vals.get(7, 0)}
+    g0 = "-DEXTI_G0" in CHIPS[name][7]
     verdict = {"timer interrupt": got["booted"] and got["timer"] > 0,
-               "usart rx interrupt": got["booted"] and got["usart"] == 1 and got["byte"] == 0x41,
+               "usart rx interrupt": got["booted"] and got["usart"] == 2 and got["byte"] == 0x42,
                "exti button PA0 on line 0": got["booted"] and line0_pressed == 1,
-               "rising edge filed in RPR1, not FPR1": got["booted"] and got["rising_edge_in_FPR1"] == 0,
+               "rising edge filed in RPR1, not FPR1": (got["booted"] and got["rising_edge_in_FPR1"] == 0) if g0 else None,
                "release (falling edge, no falling trigger) ignored": got["booted"] and line0_pressed == 1
                                                                      and got["exti0"] == 1,
-               "masked line 2 (PA2) stays quiet": got["booted"] and got["masked_line2"] == 0,
+               "masked line 2 (PA2) quiet, fires once unmasked": got["booted"] and masked == 0
+                                                                  and got["line2_unmasked"] == 1,
                "exti line 1 from port B only (PA1 ignored, PB1 taken)": got["booted"] and pa1 == 0 and got["exti1"] == 1}
     errs = sorted(set(re.findall(r"(?:error|Error)[^\n]{0,160}", p.stdout + p.stderr)))[:5]
     return got, verdict, errs
@@ -111,4 +115,4 @@ if __name__ == "__main__":
     for arg in sys.argv[2:]:
         name, repl = arg.split("=", 1)
         got, verdict, errs = run(name, repl, outdir)
-        print(name, repl, got, {k: "passed" if v else "FAILED" for k, v in verdict.items()}, errs)
+        print(name, repl, got, {k: "n/a" if v is None else "passed" if v else "FAILED" for k, v in verdict.items()}, errs)

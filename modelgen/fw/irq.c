@@ -13,7 +13,8 @@
      RCC_* (optional)      clock enables, written as the chip needs them
    Results at RAM_BASE + 0x100: [0] done, [1] timer count, [2] usart count, [3] last byte, [4] EXTI line 0
    count, [5] EXTI line 1 count, [6] lines a rising edge left in FPR1 (G0/C0 style only; 0 on the chip),
-  [7] EXTI line 2 count: line 2 (PA2) has a rising trigger but its mask bit clear, so it must stay 0.
+  [7] EXTI line 2 count: line 2 (PA2) has a rising trigger but its mask bit clear, so it must stay 0 until a
+  received 'B' unmasks it; a new PA2 edge must then count 1 (so the check cannot pass with no line 2 at all).
   Releasing PA0 is a falling edge with no falling trigger: line 0 must still count 1. */
 #include <stdint.h>
 #define R32(a) (*(volatile uint32_t *)(a))
@@ -34,7 +35,22 @@ static void tim_isr(void) { R32(TIM + 0x10) = 0; OUT[1]++; }
 #define USART_CR1 (USART + 0x00)
 #define USART_UE (1u << 0)
 #endif
-static void usart_isr(void) { OUT[3] = R32(USART_RX) & 0xFF; OUT[2]++; }
+/* A received 'B' unmasks EXTI line 2: the positive control of the masked-line check (line 2 must then fire). */
+static void usart_isr(void)
+{
+    OUT[3] = R32(USART_RX) & 0xFF;
+    OUT[2]++;
+    if (OUT[3] == 'B') {
+        /* An edge sets the pending bit even while masked; clear it first, as firmware does, so only a new edge counts. */
+#ifdef EXTI_G0
+        R32(EXTI + 0x0C) = 4u;                /* RPR1: write 1 to clear */
+        R32(EXTI + 0x80) |= 4u;               /* IMR1 */
+#else
+        R32(EXTI + 0x14) = 4u;                /* PR: write 1 to clear */
+        R32(EXTI + 0x00) |= 4u;               /* IMR */
+#endif
+    }
+}
 /* As ST's HAL_GPIO_EXTI_IRQHandler: on a G0/C0-style EXTI both RPR1 and FPR1 are looked at and cleared
    (a rising edge belongs in RPR1); OUT[6] keeps the lines found in FPR1, so a model that files a rising edge
    as a falling one shows. */

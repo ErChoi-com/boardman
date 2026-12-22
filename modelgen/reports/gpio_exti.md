@@ -191,7 +191,8 @@ One C# peripheral for the EXTI layout of RM0444 (G0), RM0490 (C0), RM0438 (L5), 
 It is written to those manuals, not to Renode's classes. Its arguments come from the SVD:
 - **configurableLines1:** the RT fields of RTSR1;
 - **lines1:** the IM fields of IMR1;
-- **second bank:** where the SVD has RTSR2..FPR2 and IMR2/EMR2 at offsets in this layout.
+- **second bank:** where the SVD has RTSR2..FPR2 and IMR2/EMR2 at offsets in this layout;
+- **mask1Reset/mask2Reset:** IMR1/IMR2's reset values (C0, G0, U0: 0xFFF80000, the direct lines unmasked).
 
 **Which chips get it (`svdrepl._g0_exti`).** Any EXTI whose SVD has this exact layout of offsets. An F4-layout
 EXTI, or a second bank laid out otherwise, keeps Renode's class. `MODELGEN_OWN_MODELS=0` turns it off, for
@@ -211,28 +212,34 @@ copied (`// IRQ -> exti@26: the example's EXTI line, from ...; no table states i
 **Checked in two ways:**
 - **Register test** (`test_our_exti_behaves_as_the_reference_manual_says`): the real Renode, driven from the
   monitor. It checks the port select, the edge filed in RPR1, the mask, clear on writing 1, no trigger on a
-  falling edge, the direct line 19, and that a reset clears every register.
+  falling edge, the direct line 19, and a reset (IMR1 back to its reset value, the other registers to 0).
 - **Planted faults.** Three constructor flags exist only to break it: pending bits not cleared, both edges
   counted, mask ignored. Each must fail a step of the register test and a check of the firmware.
 
 ### The firmware check, now seven items
 
-`irq.c` adds two steps. The firmware enables a rising trigger on line 2 (PA2) but leaves its mask bit clear,
-so PA2 rising must not interrupt. Releasing PA0 is a falling edge with no falling trigger, so line 0 must
-still count 1. The rising-edge item (word [6] = 0) is now a verdict too. Renode's log level is set to errors
+`irq.c` adds two steps:
+- **Masked line.** The firmware enables a rising trigger on line 2 (PA2) but leaves its mask bit clear, so a
+  PA2 rise must not interrupt. A second received byte ('B') makes the firmware clear line 2's pending bit
+  and unmask it, and a new PA2 rise must then count exactly 1. Without that positive control the item passed
+  on F303 with no line 2 interrupt at all (found by the audit).
+- **Release.** Releasing PA0 is a falling edge with no falling trigger, so line 0 must still count 1.
+
+The rising-edge item (word [6] = 0) is a verdict too, on G0-layout EXTIs only. On an F4-layout EXTI
+there is no RPR/FPR split, and it reads n/a. Renode's log level is set to errors
 before the run, because an INFO line once split an echoed label and made a passing run read as "not booted".
 
 Firmware on the generated chips (Renode 1.17.1):
 
-| model | timer | byte | PA0 | rising in RPR1 | release | masked line | PA1/PB1 |
+| model | timer | bytes | PA0 | rising in RPR1 | release | masked line, then unmasked | PA1/PB1 |
 |---|---|---|---|---|---|---|---|
-| Renode's stm32f746.repl (control) | pass | pass | pass | pass | pass | pass | pass |
-| Renode's stm32f4.repl | pass | pass | pass | pass | pass | pass | **fail** |
-| G431, generated | pass | pass | pass | pass | pass | pass | pass |
+| Renode's stm32f746.repl (control) | pass | pass | pass | n/a | pass | pass | pass |
+| Renode's stm32f4.repl | pass | pass | pass | n/a | pass | pass | **fail** |
+| G431, generated | pass | pass | pass | n/a | pass | pass | pass |
 | C011, generated, our EXTI | pass | pass | pass | pass | pass | pass | pass |
-| C011, our EXTI, faultPendingNotCleared | pass | pass | **fail** (line 0 count 114483) | pass | **fail** | pass | **fail** |
-| C011, our EXTI, faultBothEdges | pass | pass | pass | pass | **fail** (count 2) | pass | pass |
-| C011, our EXTI, faultMaskIgnored | pass | pass | pass | pass | pass | **fail** (line 2 count 1) | pass |
+| C011, our EXTI, faultPendingNotCleared | pass | **fail** | **fail** (line 0 count 286896) | pass | **fail** | **fail** | **fail** |
+| C011, our EXTI, faultBothEdges | pass | pass | pass | pass | **fail** (count 2) | **fail** (count 2) | pass |
+| C011, our EXTI, faultMaskIgnored | pass | pass | pass | pass | pass | **fail** (count 1 while masked) | pass |
 
 Earlier, C011 with Renode's STM32WBA_EXTI failed four of the seven: PA0, rising in RPR1, release and masked
 line.
@@ -243,16 +250,28 @@ These are STM32 families Renode 1.17.1 does not ship, one part each from cmsis-s
 - **Memory:** assumed. It is the 16 KB flash and 8 KB SRAM that `irq.c` needs, not the part's datasheet.
 - **Everything else from each part's SVD:** block addresses, interrupt numbers (EXTI lines read from the
   names: EXTI2_TSC, EXTI9_5, EXTI0_1), the USART and EXTI register maps, and the clock-enable bits.
-- **Not checked:** a part whose SVD does not show what `irq.c` writes would say so. None did.
+- **What is not checked:**
+  - Clock-enable bits: Renode does not gate clocks, so no run can catch a wrong bit. The auditor read them
+    against the SVDs. One is silently missing: F303's GPIOA enable, whose field is named IOPAEN.
+  - A part whose SVD lacks the registers or interrupts `irq.c` needs is reported "not checked". None was.
 
 | part | port select in | EXTI class | now | Renode's classes only | before checkpoint 9 (169c221) |
 |---|---|---|---|---|---|
-| STM32F205 (F2) | SYSCFG | STM32F4_EXTI | 7 of 7 | 7 of 7 | fails PA1/PB1 |
-| STM32F303 (F3) | SYSCFG_COMP_OPAMP | STM32F4_EXTI | 7 of 7 | 7 of 7 | fails PA1/PB1 |
-| STM32L476 (L4) | SYSCFG | STM32F4_EXTI | 7 of 7 | 7 of 7 | fails PA1/PB1 |
-| STM32L4R5 (L4+) | SYSCFG | STM32F4_EXTI | 7 of 7 | 7 of 7 | fails PA1/PB1 |
+| STM32F205 (F2) | SYSCFG | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
+| STM32F303 (F3) | SYSCFG_COMP_OPAMP | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
+| STM32L476 (L4) | SYSCFG | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
+| STM32L4R5 (L4+) | SYSCFG | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
 | STM32U073 (U0) | EXTI | TracewrightExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
 | STM32U575 (U5) | EXTI | TracewrightExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
+
+The 169c221 column is from the run before the audit, with the older five-item check; the auditor did not
+repeat it.
+
+F303 needed a third fix. Its SVD lists EXTI2_TSC (line 8) under TSC, a block the model leaves out, so EXTI
+line 2 had no interrupt at all. The generator now wires an EXTI output that an interrupt's name gives
+(`2 -> nvic@8`) and says so in the repl. On Renode's class it only fills a gap below the highest wired
+output, because how many outputs the class has is otherwise unknown. With the old model, F303 fails the
+masked-line item now.
 
 With G431 (G4) and C011 (C0), eight families not shipped by Renode now pass this check. Before checkpoint 9
 none did.
@@ -274,8 +293,11 @@ Two generator fixes came out of F3 and H7:
 | kind | blocks | links | source |
 |---|---|---|---|
 | ours | 261 | 2142 | Renode's file has it, nothing here shows it wrong |
-| Renode wrong | 17 | 1665 | Port links. Renode's file puts every port on the same EXTI line, or has none, where the SVD's EXTICR is a register (F0, F1, F4, F429, G0, L0, L1, L5); the firmware's PA1/PB1 check fails on Renode's own F4. Ours: pin p of port k to input (k, p) of the block holding EXTICR |
-| not comparable | 10 | 27 | wake-up lines we copy that Renode's file lacks (F0, L0, L5, WBA) |
+| Renode wrong | 16 | 1553 | Port links. Renode's file puts every port on the same EXTI line, or has none, where the SVD's EXTICR is a register and nothing in Renode's file selects the port (F0, F4, F429, G0, L0, L1, L5). The firmware's PA1/PB1 check fails on Renode's own F4. Ours: pin p of port k to input (k, p) of the block holding EXTICR |
+| not comparable | 11 | 139 | F1's ports (112 links): Renode's STM32F1AFIO takes the ports as a property and selects the port itself, which the audit checked in Renode, so both route. Also wake-up lines we copy that Renode's file lacks (F0, L0, L5, WBA), L071's DMA requests and a SYSCFG-to-EXTI link |
+
+The first version of this split put F1 under "Renode wrong" (1665 links). The audit showed Renode's F1
+routes correctly.
 
 A block counts as ours when any of its links is ours, so a GPIO port with right EXTI wiring but missing
 pin links counts as ours.
@@ -292,13 +314,17 @@ The ours links, by what they are (the number to bring to zero):
 | target block not generated (RISC-V PLIC) | 6 | three SiFive |
 | other | 2 | F4, F429 |
 
-Evaluate, leave-one-out:
-- **found:** 656 to 658;
+Evaluate, leave-one-out, against checkpoint 9's run (ev_s1):
+- **found:** 656 to 658 (F103's AFIO, now found by the role rule, but with STM32_SYSCFG where Renode has
+  STM32F1AFIO. It routes because AFIO's EXTICR1-4 sit at 0x08-0x14 as SYSCFG's do. AFIO's MAPR lands on
+  SYSCFG's PMC);
 - **classes right:** 592 to 593;
-- **wiring exact:** 552 to 554;
+- **wiring exact:** 552 to 554 (F103's AFIO counts here too; it has no interrupts);
 - **links right:** 24/322 to 42/330.
 
-Every loss against `ev_measure.json` is explained in `losses.tsv`. All 21 chips load.
+
+Every loss against `ev_measure.json` (EVAL_AGAINST; the tool's baseline is the measure change, at 590 and
+29/319) is explained in `losses.tsv`. All 21 chips load (loadcheck run on the final code).
 
 ## Unknown or not done
 
@@ -311,6 +337,10 @@ Every loss against `ev_measure.json` is explained in `losses.tsv`. All 21 chips 
 - The peripheral EXTI lines (`IRQ -> exti@26`) are copied from another chip's file. They are marked so and
   checked only against the SVD's IMR fields; no EXTI line table is read.
 - Family memory is assumed (above). The families were checked once each, with one part.
+- U575 also gets `sec_exti`, the secure alias, as a second, independent EXTI with no port inputs. Firmware
+  that uses the secure alias gets no button interrupts.
+- L552's copied wake-up lines (UART4 30, UART5 31, from H7) probably differ from L5's line table. They are
+  marked, and nothing here settles them.
 - `run_firmware` does not yet read a repl's `// needs:` line (kicad_mcp/firmware.py, after the merge).
 - The C011 run logs `Channel number 0 / 4-7 is out of range, must be in [1; 3]`: a DMA wired for more
   channels than this chip has. That is not part of this change.

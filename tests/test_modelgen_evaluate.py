@@ -211,3 +211,14 @@ def test_linksplit_says_whose_fault_each_wrong_link_is(work):
     assert kind[("timer2", "missing", "0")] == ("ours", "pins (alternate functions)")
     assert kind[("dma1", "missing", "0")] == ("ours", "target block not generated")
     assert dict(res["blocks"]) == {"renode wrong": 1, "ours": 3, "not comparable": 1}, res["blocks"]
+
+
+def test_linksplit_does_not_blame_renode_where_its_port_select_takes_the_ports_as_a_property():
+    """Renode's F1 AFIO (STM32F1AFIO) names the ports in its gpioPorts property and routes them itself, so its
+    ports need no links: a port link of ours there is not comparable, not Renode's fault."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "modelgen" / "gen"))
+    import linksplit as LS
+    RR = {"afio": {"props": {"gpioPorts": "[gpioPortA, gpioPortB]"}}, "syscfg": {"props": {}}}
+    assert LS._takes_ports(RR, {0x40010000: "afio"}, {0x40010000}, "gpioPortB")
+    assert not LS._takes_ports(RR, {0x40013800: "syscfg"}, {0x40013800}, "gpioPortB")

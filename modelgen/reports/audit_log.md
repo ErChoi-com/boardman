@@ -182,3 +182,26 @@ the firmware table is backed by a run. There was no must-fix.
 | S4: "clears RPR1 only … never clears" came from an uncommitted firmware variant | should-fix | Claim removed |
 | (d): STM32WBA_EXTI defects cited from master's source only | should-fix | Now cited from Renode 1.17.1: the run, plus the auditor's register writes |
 | N1–N3: port numbers only partly sourced; SYSCFG to EXTI line list copied; G431 syscfg `+0x2A` | note | First two listed in the report's unknowns; the third predates this change |
+
+## Checkpoint 10: our own EXTI, the link split, six more families
+
+The auditor audited 588fd67 (modelgen-accuracy) from a clean copy. The tests, loadcheck, link split, family
+runs, controls and planted faults all reproduced. Two must-fixes, fixed in the next commit.
+
+| finding | kind | what was done |
+|---|---|---|
+| M1: Renode's F1 counted as wrong; its STM32F1AFIO takes the ports as a property and routes them (checked in Renode) | must-fix | linksplit: a port link where Renode's port-select block names the ports in a property is "not comparable" (test). Split now ours 261, Renode wrong 16/1553, not comparable 11/139; losses.tsv reason corrected |
+| M2: the masked-line item passed on F303, which had no line 2 interrupt (EXTI2_TSC listed under the left-out TSC) | must-fix | Positive control: a second byte makes the firmware clear line 2's pending bit and unmask it, and a new PA2 edge must count 1. The old F303 model now fails it. The generator wires an EXTI output that an interrupt's name gives, only as a gap below Renode's class's highest wired output (L151's outputs are unknown), or on a line the SVD shows for ours (test) |
+| S1: IMR reset value 0 against the SVD's 0xFFF80000 | should-fix | mask1Reset/mask2Reset from the SVD's resetValue; the register test checks a direct line works after reset with no IMR write |
+| S2: "rising edge in RPR1" vacuous on F4-layout EXTIs | should-fix | Reads n/a there |
+| S3: F103 AFIO found with STM32_SYSCFG, inside the found/exact gains | should-fix | Said in the report; not changed |
+| S4: clock bits unchecked; F303's IOPAEN silently missing | should-fix | Report says so; not changed |
+| S5–S7: "not comparable" described too narrowly; loadcheck run predated the rename; baseline not named | should-fix | Report corrected; loadcheck re-run on the final code (21 load); baselines named |
+| Notes: U575's secure alias has no port inputs; L552's copied wake-up lines | note | Listed in the report's unknowns |
+
+After the fixes:
+- **Tests:** 124 pass.
+- **Evaluate:** 658 found, 593 classes, 554 exact, 42/330 links, 0 unexplained.
+- **Loadcheck:** all 21 chips load.
+- **Firmware:** G431, C011 and the six families pass every applicable item.
+- **Planted faults:** each is caught by the firmware run.

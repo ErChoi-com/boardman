@@ -228,6 +228,7 @@ def test_classprobe_finds_the_registers_a_class_leaves_unhandled(work):
 EXTI_REPL = """exti: IRQControllers.TracewrightExtiG0 @ sysbus <0x40021800, +0x400>
     configurableLines1: 0xFFFF
     lines1: 0x0008FFFF
+    mask1Reset: 0x00080000
 {faults}    1 -> gpioPortC@1
     19 -> gpioPortC@3
 
@@ -258,7 +259,8 @@ def _exti_steps(work, fault=None):
              f"sysbus WriteDoubleWord {E + 0xC} 0x2", ("CLEARED_RPR", E + 0xC), ("CLEARED_OUT", out),
              "sysbus.gpioPortB OnGPIO 1 false", ("FALL_RPR", E + 0xC), ("FALL_FPR", E + 0x10),
              "sysbus.exti OnGPIO 19 true", ("L19_MASKED", out), f"sysbus WriteDoubleWord {E + 0x80} 0x80002",
-             ("L19_UNMASKED", out), "machine Reset", ("RESET_IMR", E + 0x80), ("RESET_EXTICR", E + 0x60),
+             ("L19_UNMASKED", out), "machine Reset", ("RESET_IMR", E + 0x80), ("RESET_L19_OUT", out),
+             "sysbus.exti OnGPIO 19 false", "sysbus.exti OnGPIO 19 true", ("RESET_L19_RAISED", out), ("RESET_EXTICR", E + 0x60),
              f"sysbus WriteDoubleWord {E} 0x3", "sysbus.gpioPortA OnGPIO 1 false",
              "sysbus.gpioPortA OnGPIO 1 true", ("RESET_RPR", E + 0xC)]
     cmds = [f"include @{(G.MODELS / 'TracewrightExtiG0.cs').as_posix()}", "mach create",
@@ -284,7 +286,9 @@ def test_our_exti_behaves_as_the_reference_manual_says(work):
     defects of Renode's STM32WBA_EXTI (rising edges in FPR1, flags not cleared, IMR1 dropped) in ours."""
     good = {"A1_RPR": 0, "B1_RPR": 2, "B1_FPR": 0, "MASKED_OUT": 0, "UNMASKED_OUT": 2, "CLEARED_RPR": 0,
             "CLEARED_OUT": 0, "FALL_RPR": 0, "FALL_FPR": 0, "L19_MASKED": 0, "L19_UNMASKED": 8,
-            "RESET_IMR": 0, "RESET_EXTICR": 0, "RESET_RPR": 2}   # after a reset line 1 is port A's again
+            "RESET_IMR": 0x80000, "RESET_L19_OUT": 0, "RESET_L19_RAISED": 8, "RESET_EXTICR": 0, "RESET_RPR": 2}
+    # after a reset: IMR1 is the SVD's reset value, so direct line 19 reaches the output when raised with no
+    # IMR write; input levels are forgotten (the drivers reset too); line 1 is port A's again
     got = _exti_steps(work)
     assert got == good, got
     assert _exti_steps(work, "faultPendingNotCleared")["CLEARED_RPR"] == 2

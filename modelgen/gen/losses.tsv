@@ -39,7 +39,7 @@ stm32l552	gpioPortG	Renode's file gives the ports no EXTI link (no button works)
 stm32l552	gpioPortH	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
 stm32g0	exti	class_probe.json: Renode's STM32F4_EXTI logs 13 of the G0 EXTI's 18 offsets unhandled (EXTICR, IMR); now our TracewrightExtiG0 (gpio_exti.md: firmware and register checks)
 # Against ev_measure.json, our EXTI and its wiring (checkpoint 10):
-stm32f103	gpioPortG	Renode's file gives port G no EXTI link; the SVD's EXTICR is in AFIO, so port 6 goes to afio#6 (linksplit: Renode wrong)
+stm32f103	gpioPortG	Renode's AFIO (STM32F1AFIO) takes the ports as its gpioPorts property and selects the port itself; ours links port 6 to afio#6. Both route (checked in Renode at the checkpoint 10 audit); linksplit: not comparable
 stm32l552	usart1	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
 stm32l552	usart2	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
 stm32l552	usart3	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
