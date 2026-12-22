@@ -354,6 +354,8 @@ def _is_polarised(info) -> bool:
 
 
 _TYPE_FIELD = {"dielectric", "type", "technology", "material"}      # a field that says what a part is made of
+_MAKER_FIELD = {"manufacturer", "maker", "mfr", "mfg", "mf", "manf", "brand", "vendor", "supplier", "distributor", "datasheet"}
+_TANTALUM = {"tant", "tantal", "tantalum"}
 _CERAMIC = re.compile(r"[xyz][2-9][c-hj-np-v]|[cb][0o][gh]|np[0o]|u2j|ceramic|mlcc")     # EIA codes: X7R, Y5V, C0G
 
 
@@ -361,18 +363,28 @@ def _words(*texts) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", " ".join(str(t) for t in texts).lower()))
 
 
+def _field(name) -> set[str]:
+    """The words of a field's name: 'CapacitorType', 'capacitor_type' and 'Capacitor Type' are {capacitor, type}."""
+    return _words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(name)))
+
+
 def _dielectric(info) -> str:
-    """'ceramic', 'tantalum', 'electrolytic' or 'unknown': from whole words of the Value, the fields that state a type,
-    the footprint and the symbol, never from a maker's name or a description. A ceramic code that is stated wins."""
-    stated = _words(info.get("value", ""), *(v for k, v in info.get("fields", {}).items() if _words(k) & _TYPE_FIELD))
-    text = stated | _words(info.get("footprint", ""), info.get("lib", ""))
+    """'ceramic', 'tantalum', 'electrolytic' or 'unknown', in whole words of what the part states. A ceramic code wins; then
+    "tantalum" anywhere but in a maker's or supplier's name; electrolytic, the loosest limit, only where the Value, a
+    field that states a type or the footprint's own name (CP_Elec, C_Elec, CP_Radial, CP_Axial) says so. A polarised
+    symbol alone says neither. A library's nickname counts for nothing."""
+    own = lambda lib_id: str(lib_id).split(":")[-1]  # noqa: E731
+    fields = {k: v for k, v in info.get("fields", {}).items() if k.lower() not in ("footprint", "sim.library", "sim.name")}
+    fp = own(info.get("footprint", ""))
+    stated = _words(info.get("value", ""), *(v for k, v in fields.items() if _field(k) & _TYPE_FIELD))
     if any(_CERAMIC.fullmatch(w) for w in stated):
         return "ceramic"
-    if any(re.fullmatch(r"tant|tantal(um)?", w) for w in text):
+    if _TANTALUM & (stated | _words(fp, own(info.get("lib", "")), *(v for k, v in fields.items() if not _field(k) & _MAKER_FIELD))):
         return "tantalum"
-    if _is_polarised(info) or any(re.fullmatch(r"elec|cp|elko|(alumini?um)?electrolytic", w) for w in text):
+    if any(re.fullmatch(r"electrolytics?|alumini?um|alumini?umelectrolytic", w) for w in stated) \
+            or re.match(r"(CP?_Elec|CP_Radial|CP_Axial)(_|$)", fp, re.I):
         return "electrolytic"
-    if re.search(r":c_\d{4}_", str(info.get("footprint", "")).lower()):
+    if re.match(r"c_\d{4}_", fp.lower()) and not _is_polarised(info):
         return "ceramic"
     return "unknown"
 

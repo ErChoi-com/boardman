@@ -629,11 +629,18 @@ def test_a_capacitors_type_is_read_from_what_states_it():
     for maker in ("Samsung Electro-Mechanics", "Tantronics Electronics", "Panasonic Electronic Components"):
         assert kind(fp=chip, Manufacturer=maker, Supplier=maker) == "ceramic", maker
         assert kind(Manufacturer=maker, Dielectric="") == "unknown", maker       # judged at the strictest limit
-    for got in (kind(lib="Device:C_Polarized"), kind(lib="Device:CP"), kind(lib="Device:C_Polarized_Small_US"),
-                kind(fp="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"), kind(fp="Capacitor_SMD:CP_Elec_6.3x7.7"),
-                kind("100u 25V electrolytic"), kind(Type="Aluminum Electrolytic"), kind(Technology="Elko")):
+    alu = "Device:C_Polarized"
+    for got in (kind(fp="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"), kind(fp="Capacitor_SMD:CP_Elec_6.3x7.7", lib=alu),
+                kind(fp="My:C_Elec_6.3x7.7"), kind(fp="Capacitor_THT:CP_Axial_L18.0mm_D6.5mm_P25.00mm_Horizontal"),
+                kind("100u 25V electrolytic"), kind(Type="Aluminum Electrolytic"), kind(Material="Aluminium", lib=alu)):
         assert got == "electrolytic", got
-    for got in (kind(fp="Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A", lib="Device:C_Polarized"),
+    # the loosest limit is earned: a polarised symbol, a library's nickname or a tantalum case size does not give it
+    for got in (kind(lib=alu), kind(lib="Device:CP"), kind(lib="Device:C_Polarized_Small_US"), kind(lib="Samsung_Elec:CL10"),
+                kind(lib=alu, fp="MyLib:CP_EIA-3216-18_Kemet-A"), kind(fp="Samsung_Elec:CL10"), kind(lib="CP:C_X"),
+                kind(lib=alu, Description="Polarized capacitor, electrolytic tester"), kind(lib=alu, fp=chip)):
+        assert got == "unknown", got
+    for got in (kind(fp="Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A", lib=alu, Type="Tantalum"),
                 kind(fp="Capacitor_THT:CP_Radial_Tantal_D5.0mm_P2.50mm"), kind("10u 16V tantalum"),
-                kind("10u/16V/Tant"), kind(Material="Tantalum", lib="Device:C_Polarized")):
+                kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
+                kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
         assert got == "tantalum", got
