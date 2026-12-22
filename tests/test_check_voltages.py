@@ -349,3 +349,17 @@ def test_a_resistor_simulated_at_another_value_is_flagged():
     assert got["R6"] == "", got
     assert got["R3"] == "" and "Sim.Params" in got["R4"], got
     assert [r for r, _, _ in M.value_mismatches(parts, {"R2": "1M"})] == ["R2"]   # SPICE '1M' is 1 mΩ: flagged
+
+
+def test_a_mosfet_line_has_four_nodes_or_three():
+    """'M1 d g s b MODEL' against ngspice's VDMOS 'M1 d g s MODEL'. Mistake caught: the VDMOS's model name taken as
+    a node, which joins every FET of that model in the DC-path graph and leaves the model's name empty."""
+    models = [".model PMOS1 VDMOS(pchan Vto=-1)", ".model NCH nmos level=1"]
+    for line, nodes, model in (("M1 d g s b NCH", ["d", "g", "s", "b"], "NCH"),
+                               ("M1 d g s s NCH W=1u L=1u", ["d", "g", "s", "s"], "NCH"),
+                               ("M1 d g s PMOS1", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s pmos1 m=2", ["d", "g", "s"], "pmos1"),
+                               ("M1 d g s PMOS1 temp = 30 off", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s nowhere", ["d", "g", "s"], "nowhere"),       # no .model line has it
+                               ("M1 d g s b nowhere m=2", ["d", "g", "s", "b"], "nowhere")):
+        assert M._elements([*models, line]) == [("M1", "M", nodes, model)], line

@@ -134,9 +134,21 @@ def _power_names(schematic_path: str) -> set:
     return names - {"PWR_FLAG"}
 
 
+def _mos_nodes(t: list[str], models: set) -> int:
+    """How many nodes the MOSFET line t has: 'M1 d g s b MODEL' has 4, ngspice's VDMOS 'M1 d g s MODEL' 3. The
+    model's name tells; where no .model line has it, the number of words before the parameters does."""
+    if len(t) > 5 and t[5].lower() in models:
+        return 4
+    if len(t) > 4 and t[4].lower() in models:
+        return 3
+    words = [x for x in re.sub(r"\s*=\s*", "=", " ".join(t)).split() if "=" not in x and x.lower() not in ("off", "thermal")]
+    return 4 if len(words) > 5 else 3
+
+
 def _elements(lines: list[str]):
     """(name, kind, nodes, value) per element line of a SPICE netlist (enough for a DC-path graph)."""
     out = []
+    models = {t[1].lower() for t in (ln.split() for ln in lines) if len(t) > 1 and t[0].lower() == ".model"}
     for ln in lines:
         t = ln.split()
         if not t or ln.lstrip().startswith(("*", ".", "+")):
@@ -148,6 +160,7 @@ def _elements(lines: list[str]):
             nodes = [x for x in t[1:-1] if "=" not in x]
             out.append((t[0], k, nodes, t[-1]))
         elif n is not None:
+            n = _mos_nodes(t, models) if k == "M" else n
             out.append((t[0], k, t[1:1 + n], t[1 + n] if len(t) > 1 + n else ""))
     return out
 
