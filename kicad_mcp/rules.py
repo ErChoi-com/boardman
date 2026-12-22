@@ -214,7 +214,8 @@ FAB_PRESETS = {
 # board minimums, the via's ring among them. KiCad has no setting of its own for the others:
 #   part_ring_mm           ring of a plated hole a part's lead goes through
 #   part_hole_to_track_mm  such a hole to another net's track; part_hole_to_inner_mm to any inner copper
-#   part_hole_to_hole_mm   between two such holes, where vias may be closer
+#   part_hole_to_hole_mm   between two such holes, where vias may be closer. KiCad only warns about holes this close, and
+#                          fab_package reads its errors: no hole to hole value here refuses a board yet
 #   smd_pad_gap_mm         between surface-mount pads of different nets
 # JLCPCB: https://jlcpcb.com/capabilities/pcb-capabilities as read on 2026-12-22, rigid FR-4. Stricter than the page, from
 # before: on 2 layers 0.127 for track and gap (page 0.10), 0.5 hole to hole (0.2 vias, 0.45 parts), 0.3 to the edge (0.2),

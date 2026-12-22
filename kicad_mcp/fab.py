@@ -455,9 +455,10 @@ def _gap(p, q, upto: float) -> float:
     return hi if hi == upto else lo
 
 
-def _ring_advice(fp, need: float, gap: float) -> str | None:
+def _ring_advice(fp, need: float, gap: float, found: list[float]) -> str | None:
     """What is wrong with the rings of a part's holes and what would do, or None when no hole of it is under `need` mm.
-    gap: what the fab needs between two pads."""
+    gap: what the fab needs between two pads. found: the rings the DRC measured on this part. None too when these are not
+    all told by pad size less hole size, as with a hole off the middle of its pad: then the DRC's own words count."""
     thin, sizes, now = {}, [], []
     for p in fp.Pads():
         if p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or _is_via(p):
@@ -471,7 +472,7 @@ def _ring_advice(fp, need: float, gap: float) -> str | None:
             thin[p.m_Uuid.AsString()] = big
             now.append(ring)
             sizes.append(f"{wide[0]:g} x {wide[1]:g} mm for the {' x '.join(f'{mm(h):g}' for h in dict.fromkeys(hole))} mm hole")
-    if not thin:
+    if not thin or len(now) != len(found) or any(abs(a - c) > 0.0006 for a, c in zip(sorted(now), sorted(found))):
         return None
     pads = [thin.get(p.m_Uuid.AsString(), p) for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
     gaps = [_gap(p, q, 1.0) for p in thin.values() for q in pads if p.GetNumber() != q.GetNumber()]
@@ -484,20 +485,25 @@ def _ring_advice(fp, need: float, gap: float) -> str | None:
 def _limit_spots(b, limits: dict, found: list[dict]) -> list[dict]:
     """The DRC's findings below the fab's limits as [{name, text, parts}]: a part's thin rings once, under its footprint's
     name. parts: those a spot lies wholly within, so it can be accepted for them; none when a track or an area is in it."""
-    fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
-    out, rings = [], {}
+    fps: dict[str, list] = {}
+    for fp in b.GetFootprints():
+        fps.setdefault(fp.GetReference(), []).append(fp)
+    rings, seen = {}, []
     for d in found:
         items = [str(i) for i in d.get("items") or []]
         refs = [m[1] if (m := re.search(r"\bpad\b.* of (\S+)(?: on \S+)?$", i, re.I)) else None for i in items]
-        parts = sorted(set(refs)) if refs and None not in refs else []
-        if d["type"] == "annular_width" and parts and parts[0] in fps:
-            ref = parts[0]
-            if ref not in rings:
-                rings[ref] = _ring_advice(fps[ref], limits["part_ring_mm"], limits["min_clearance_mm"])
-                if rings[ref]:
-                    out.append({"name": str(fps[ref].GetFPID().GetLibItemName()) or "no footprint name", "text": rings[ref], "parts": parts})
-            if rings[ref]:
-                continue
+        # a reference two parts share names neither
+        parts = sorted(set(refs)) if refs and all(len(fps.get(x, ())) == 1 for x in refs) else []
+        seen.append((d, items, parts))
+        if d["type"] == "annular_width" and parts:
+            m = re.search(r"actual ([\d.e+-]+) mm", str(d["description"]))
+            rings.setdefault(parts[0], []).append(float(m[1]) if m else -1.0)
+    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits["min_clearance_mm"], got) for ref, got in rings.items()}
+    out = [{"name": str(fps[ref][0].GetFPID().GetLibItemName()) or "no footprint name", "text": text, "parts": [ref]}
+           for ref, text in advice.items() if text]
+    for d, items, parts in seen:
+        if d["type"] == "annular_width" and parts and advice[parts[0]]:
+            continue
         out.append({"name": "", "text": f"{d['type']}: {d['description']} ({', '.join(items)})", "parts": parts})
     return sorted(out, key=lambda x: not x["name"])
 

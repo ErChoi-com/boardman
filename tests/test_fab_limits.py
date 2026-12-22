@@ -336,3 +336,30 @@ def test_a_stock_footprint_below_the_limit_is_explained_and_accepted_by_part(wor
     forget(pcb)
     res, why = order("Q1", "Q2", "J1", "K1")
     assert not res["ok"] and "drill_out_of_range" in why and "TO-92" not in why, why
+
+
+def test_a_ring_is_told_as_measured_and_a_shared_reference_accepts_nothing(work):
+    """Catches: a hole off the middle of its pad told with the ring it would have in the middle, and a size that would
+    not do; the worse of two parts with one reference hidden behind the other, and accepted with it."""
+    others = [c for c in F.CHECKS if c != "fab_limits"]
+
+    def order(pcb, *more):
+        return _call(F.fab_package, pcb, assembly=False, waive=[*others, *more])
+    pcb, b = _bare(work, name="off")
+    off = _pads(b, "J1", 20, 20, [(PTH, 1.3, 1.0, 0, "A"), (PTH, 1.3, 1.0, 5, "B")])      # the second is in the middle, 0.15
+    next(iter(off.Pads())).SetOffset(_at(0.1, 0))
+    b.Save(pcb)
+    forget(pcb)
+    why = order(pcb)["blocked_by"][0]["why"]
+    rings = sorted(float(x) for x in re.findall(r"actual ([\d.]+) mm", why))       # KiCad measures along a polygon: 0.0469 of 0.05
+    assert len(rings) == 2 and abs(rings[0] - 0.05) < 0.005 and abs(rings[1] - 0.15) < 0.001 and "would do" not in why, why
+    said = order(pcb, "fab_limits:J1")["accepted"]
+    assert any(x["code"] == "fab_limits" and f"actual {rings[0]:.4f}" in x["why"] for x in said), said
+
+    pcb, b = _bare(work, name="twins")
+    for i, ring in enumerate((0.06, 0.15)):
+        _pads(b, "Q1", 20 + 10 * i, 20, [(PTH, 1 + 2 * ring, 1.0, 0, f"N{i}")])
+    b.Save(pcb)
+    forget(pcb)
+    res = order(pcb, "fab_limits:Q1")
+    assert not res["ok"] and "actual 0.06" in res["blocked_by"][0]["why"] and "actual 0.15" in res["blocked_by"][0]["why"], res
