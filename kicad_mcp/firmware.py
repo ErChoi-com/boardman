@@ -1062,13 +1062,13 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
                 b["how"].add(m["how"].lower())
     errors, unmodelled = [], []
     for n, b in blocks.items():
-        if n * NOTHING_BLOCK in DEBUG_UNIT:
-            continue
         lo, hi = min(b["at"]), max(b["at"])
         what = (f"{' and '.join(sorted(b['how']))} at 0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
                 + (f", first from code at {b['pc']}" if b["pc"] else ""))
         if (real := _is_real(lo, part)) is None:
             unmodelled.append(f"{what}: not checked whether that is an error, as the addresses a {part} has are not known here")
+        elif n * NOTHING_BLOCK in DEBUG_UNIT:
+            continue
         elif real:
             unmodelled.append(f"{what}: Renode has nothing there, so writes were lost and reads gave 0")
         else:
@@ -1078,15 +1078,15 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
                  for found in (errors, unmodelled))
 
 
-_CHIP_NAMES = re.compile(r"STM32(?:[A-Z]\d[0-9A-Z]{2}|[A-Z]{2}\d{2}|[A-Z]\d?)|NRF\d{5}|RP2\d{3}|ESP32(?:-?[A-Z]\d)?|ATSAM[A-Z]\d+|"
+_CHIP_NAMES = re.compile(r"STM32(?:[A-Z]\d[0-9X][0-9A-Z]|[A-Z]\d[A-Z]\d|[A-Z]{2}\d{2}|[A-Z]\d?)|NRF\d{4,5}|RP2\d{3}|ESP32(?:-?[A-Z]\d)?|ATSAM[A-Z]\d+|"
                          r"(?:LPC|GD32|CH32|MAX32)[A-Z]?\d+")
-_AVR_NAMES = re.compile(r"(?:AT)?(MEGA|TINY)(\d+(?:U\d|HV[AB]|RF[AR]\d|[MC]1)?)[A-Z]*((?:/\d+)*)")
+_AVR_NAMES = re.compile(r"(?:AT)?(MEGA|TINY)(\d+(?:U\d|HV[AB]|RF[AR]\d|[MC]1|PB)?)[A-Z]*((?:/\d+)*)")
 
 
 def _chip_lines(name) -> set[str]:
     """Which chips a text names, without package, memory size or order code: STM32F407, NRF52840, ATMEGA328. Several
     for 'ATtiny25/45/85'. Empty when it names none this knows ('MCU', 'cortexm4', '')."""
-    t = re.sub(r"^([MT])(?=\d+[A-Z]*$)", lambda m: {"M": "MEGA", "T": "TINY"}[m[1]], str(name or "").strip().upper())    # avrdude's m328p
+    t = re.sub(r"^([MT])(?=\d+[A-Z]*$)", lambda m: {"M": "MEGA", "T": "TINY"}[m[1]], str(name or "").replace(" ", "").upper())    # avrdude's m328p
     return {*_CHIP_NAMES.findall(t), *(f"AT{m[1]}{n}" for m in _AVR_NAMES.finditer(t) for n in (m[2], *m[3].split("/")[1:]))}
 
 
@@ -1095,14 +1095,17 @@ def _same_line(a: str, b: str) -> bool:
     return a == b or a.startswith("STM32") and b.startswith("STM32") and all(x == y or "X" in (x, y) for x, y in zip(a, b))
 
 
-def _refuse_other_chip(S: _Sch, firmware: str | None):
+def _refuse_other_chip(S: _Sch, firmware: str | None) -> list[str]:
     """Raise when the firmware's pin file names another chip than the board's. Only the chip's line counts: another
-    package or memory size is check_firmware_pins' to report."""
+    package or memory size is check_firmware_pins' to report. Returns what to say when it could not be compared."""
     named = read_firmware(firmware).get("mcu") if firmware else None
     fw, board = _chip_lines(named), set().union(*map(_chip_lines, S.part_names))
-    if fw and board and not any(_same_line(a, b) for a in fw for b in board):
-        raise ValueError(f"the firmware's pin file {firmware} is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. "
-                         f"Build the firmware for {S.part_names[0]}, or correct the chip in the pin file")
+    if not named or any(_same_line(a, b) for a in fw for b in board):
+        return []
+    if not fw or not board or re.search(r"\d\w*[/,]\s*\w*\d", str(named)):      # no name known here, or a list only partly read
+        return [f"the pin file's chip {named!r} was not compared with the board's {S.part_names[0]}: name not recognised"]
+    raise ValueError(f"the firmware's pin file {firmware} is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. "
+                     f"Build the firmware for {S.part_names[0]}, or correct the chip in the pin file")
 
 
 def _uart_text(b: bytes) -> str:
@@ -1143,10 +1146,11 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
     S = _Sch(schematic, mcu)
-    _refuse_other_chip(S, firmware)
+    not_compared = _refuse_other_chip(S, firmware)
     if any(chip_for(n) for n in S.part_names):
         from .bench_worker import run_board
-        return run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
+        res = run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
+        return {**res, "not_modelled": [*res.get("not_modelled", []), *not_compared]}
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
@@ -1210,7 +1214,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         errors.append(f"Renode stopped before the run ended: see {log}")
     nowhere, unmodelled = _nothing_there(log, next(n for n in S.part_names if renode_cpu(n)))
     errors += nowhere
-    host, not_modelled = {}, list(ex["not_modelled"]) + unmodelled
+    host, not_modelled = {}, [*ex["not_modelled"], *not_compared, *unmodelled]
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]

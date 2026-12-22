@@ -119,19 +119,24 @@ def test_only_another_chip_line_is_refused(work):
     another chip, a text that names no chip refused, and another line let through."""
     class Board:
         mcu = "U1"
+    said = {}
 
     def refused(named, *parts):
         Board.part_names = list(parts)
         try:
-            F._refuse_other_chip(Board, _pins(work, named))
+            said[named] = F._refuse_other_chip(Board, _pins(work, named))
         except ValueError as e:
             assert named in str(e) and parts[0] in str(e), e
             return True
         return False
     f407, f072 = ("STM32F407VGT6", "STM32F407VGTx"), ("STM32F072C_8-B_Tx", "STM32F072C_8-B_Tx")
     for named in ("STM32F407VETx", "STM32F407V(E-G)Tx", "STM32F407xx", "stm32f407vg", "STM32F407VGT6TR", "STM32F4", "STM32F4xx",
-                  "STM32F40x", "STM32", "S", "MCU", "F407", "cortexm4", "genericSTM32F407VGT6"):
+                  "STM32F40x", "STM32", "S", "MCU", "F407", "cortexm4", "genericSTM32F407VGT6", "STM32F4DISCOVERY", "STM32F405/407",
+                  "STM8S003", "PIC18F4550"):
         assert not refused(named, *f407), named
+    for named in ("S", "MCU", "cortexm4", "STM32F405/407", "STM8S003", "PIC18F4550"):     # let through, and said so
+        assert len(said[named]) == 1 and "not compared" in said[named][0] and named in said[named][0], said[named]
+    assert said["STM32F4DISCOVERY"] == said["STM32F407xx"] == []
     for named in ("STM32F072C8Tx", "STM32F072CBT6", "STM32F072C(8-B)Tx"):
         assert not refused(named, *f072), named
     assert not refused("nRF52840_xxAA", "nRF52840-QIAA", "nRF52840") and not refused("STM32F072CBTx", "MCU", "STM32F072C8Tx")
@@ -139,11 +144,11 @@ def test_only_another_chip_line_is_refused(work):
     m328, t85 = ("ATmega328P-AU", "ATmega328P-A"), ("ATtiny85-20PU", "ATtiny85-20P")
     for named, parts in (("ATmega328P", m328), ("atmega328", m328), ("m328p", m328), ("t85", t85), ("ATtiny25/45/85", t85)):
         assert not refused(named, *parts), named
-    for named, parts in (("ATmega32", m328), ("ATmega32A", m328), ("ATmega32U4", m328), ("ATtiny8", t85), ("m2560", m328)):
+    for named, parts in (("ATmega32", m328), ("ATmega32A", m328), ("ATmega32U4", m328), ("ATmega 32U4", m328), ("ATmega328PB", m328), ("ATtiny8", t85), ("m2560", m328)):
         assert refused(named, *parts), named
     assert refused("ATmega32", "ATmega32U4-AU", "ATmega32U4-A")
     for named, parts in (("STM32F072C8T6", f407), ("STM32F405RGT6", f407), ("STM32F411CEU6", f407), ("STM32F407VGT6", f072),
-                         ("nRF52832", ("nRF52840", "nRF52840")), ("RP2040", f407), ("ATtiny85", ("ATmega328P-AU", "ATmega328P-A"))):
+                         ("nRF52832", ("nRF52840", "nRF52840")), ("nRF5340", ("nRF52840", "nRF52840")), ("RP2040", f407), ("ATtiny85", ("ATmega328P-AU", "ATmega328P-A"))):
         assert refused(named, *parts), named
 
 
