@@ -43,7 +43,8 @@ def probe_chip(R, repl, svd, logdir):
         offs = [o for o in offsets(sp) if e.get("size") is None or o < e["size"]]
         if offs:
             plan[rn] = {"type": e["type"], "addr": e["addr"], "probed": offs}
-    cmds = [f"mach create; machine LoadPlatformDescription @{Path(repl).resolve().as_posix()}"]
+    cmds = [f"include @{n.as_posix()}" for n in G.needs(repl)]
+    cmds += [f"mach create; machine LoadPlatformDescription @{Path(repl).resolve().as_posix()}"]
     for rn, p in plan.items():
         cmds += [f"sysbus {_reader(o)} {hex(p['addr'] + o)}" for o in p["probed"]]
     cmds.append("quit")

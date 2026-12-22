@@ -170,3 +170,44 @@ def test_a_port_routed_to_the_wrong_input_lowers_the_links(work):
     assert ok(("[0-15]", "syscfg#1", list(range(16))))
     assert not ok(("[0-15]", "syscfg#0", list(range(16))))
     assert not ok(("[0-15]", "exti", list(range(16))))
+
+
+def test_linksplit_says_whose_fault_each_wrong_link_is(work):
+    """A port's link straight to the EXTI line (Renode's F4 form) where the SVD puts EXTICR in SYSCFG is
+    Renode's fault, and so is the routed link Renode lacks; a routed link for a pin Renode's per-port file
+    leaves out (H7's PK8-15) is ours; a wake-up line Renode's file has no link for cannot be compared; a timer's
+    pin link Renode has and we lack is ours, as is a link to a block we did not make. Catches: Renode's
+    known-wrong port wiring counted as our fault, or our missing pin functions hidden as 'not comparable'."""
+    import linksplit as LS
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _modelgen_chips as C
+    cpus = work / "platforms" / "cpus"
+    cpus.mkdir(parents=True)
+    (cpus / "chip.repl").write_text(
+        "syscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n\n"
+        "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>\n    [0-15] -> syscfg#0@[0-15]\n\n"
+        "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n    [0-15] -> exti@[0-15]\n\n"
+        "timer2: Timers.STM32_Timer @ sysbus 0x40000000\n    0 -> gpioPortA#05@01\n\n"
+        "usart1: UART.STM32F7_USART @ sysbus 0x40011000\n\ndma1: DMA.STM32DMA @ sysbus 0x40026000\n", encoding="utf-8")
+    svd = work / "chip.svd"
+    svd.write_text(C.svd_text("CHIP", [
+        {"name": "SYSCFG", "base": 0x40013800, "regs": [C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40013C00, "regs": [C.reg("IMR", 0, ["MR0"])]}]), encoding="utf-8")
+    row = lambda b, miss=(), extra=(): {"ship": b, "found": True, "links_missing": list(miss), "links_extra": list(extra)}
+    ev = {"chip": {"found_addrs": ["0x40013800", "0x40013c00", "0x40020000", "0x40020400", "0x40000000", "0x40011000"],
+                   "links_judged": 5, "links_ok": 0, "wrong": [
+        row("gpioPortB", miss=[["1", "0x40013c00", 1]], extra=[["1", "0x40013800", [1, 1]]]),
+        row("gpioPortA", extra=[["9", "0x40013800", [0, 9]]], miss=[["5", "0x40000000", 0]]),
+        row("usart1", extra=[["IRQ", "0x40013c00", 25]]),
+        row("timer2", miss=[["0", "0x40020000", [5, 1]]]),
+        row("dma1", miss=[["0", "0x40026400", 1]])]}}
+    res = LS.classify(ev, work, {"chip": svd})
+    kind = {(r["block"], r["side"], r["link"][0]): (r["kind"], r["what"]) for r in res["rows"]}
+    assert kind[("gpioPortB", "missing", "1")] == ("renode wrong", None)
+    assert kind[("gpioPortB", "extra", "1")] == ("renode wrong", None)
+    assert kind[("gpioPortA", "extra", "9")] == ("ours", "port select")
+    assert kind[("gpioPortA", "missing", "5")] == ("ours", "pins (alternate functions)")
+    assert kind[("usart1", "extra", "IRQ")] == ("not comparable", None)
+    assert kind[("timer2", "missing", "0")] == ("ours", "pins (alternate functions)")
+    assert kind[("dma1", "missing", "0")] == ("ours", "target block not generated")
+    assert dict(res["blocks"]) == {"renode wrong": 1, "ours": 3, "not comparable": 1}, res["blocks"]

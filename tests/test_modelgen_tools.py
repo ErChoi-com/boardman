@@ -223,3 +223,90 @@ def test_classprobe_finds_the_registers_a_class_leaves_unhandled(work):
     assert got["exti"] == {"type": "IRQControllers.STM32F4_EXTI", "probed": [0, 0x14, 0x60, 0x80],
                            "unhandled": [0x60, 0x80]}, got
     assert got["exti2"]["unhandled"] == [] and got["exti2"]["probed"] == [0, 0x0C, 0x60, 0x80], got
+
+
+EXTI_REPL = """exti: IRQControllers.TracewrightExtiG0 @ sysbus <0x40021800, +0x400>
+    configurableLines1: 0xFFFF
+    lines1: 0x0008FFFF
+{faults}    1 -> gpioPortC@1
+    19 -> gpioPortC@3
+
+gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x50000000, +0x400>
+    numberOfAFs: 8
+    [0-15] -> exti#0@[0-15]
+
+gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x50000400, +0x400>
+    numberOfAFs: 8
+    [0-15] -> exti#1@[0-15]
+
+gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>
+    numberOfAFs: 8
+"""
+
+
+def _exti_steps(work, fault=None):
+    """Drive our TracewrightExtiG0 from the monitor as RM0490 (C0) describes it: EXTICR1 gives line 1 to port
+    B, rising triggers on lines 0-1; the EXTI's outputs 1 and 19 drive port C's pins 1 and 3 (read in IDR)."""
+    R = CM.renode_root()
+    f = work / f"exti_{fault}.repl"
+    f.write_text(EXTI_REPL.format(faults=f"    {fault}: true\n" if fault else ""), encoding="utf-8")
+    E, out = 0x40021800, 0x50000810
+    steps = [f"sysbus WriteDoubleWord {E + 0x60} 0x100", f"sysbus WriteDoubleWord {E} 0x3",
+             "sysbus.gpioPortA OnGPIO 1 true", ("A1_RPR", E + 0xC),
+             "sysbus.gpioPortB OnGPIO 1 true", ("B1_RPR", E + 0xC), ("B1_FPR", E + 0x10), ("MASKED_OUT", out),
+             f"sysbus WriteDoubleWord {E + 0x80} 0x2", ("UNMASKED_OUT", out),
+             f"sysbus WriteDoubleWord {E + 0xC} 0x2", ("CLEARED_RPR", E + 0xC), ("CLEARED_OUT", out),
+             "sysbus.gpioPortB OnGPIO 1 false", ("FALL_RPR", E + 0xC), ("FALL_FPR", E + 0x10),
+             "sysbus.exti OnGPIO 19 true", ("L19_MASKED", out), f"sysbus WriteDoubleWord {E + 0x80} 0x80002",
+             ("L19_UNMASKED", out), "machine Reset", ("RESET_IMR", E + 0x80), ("RESET_EXTICR", E + 0x60),
+             f"sysbus WriteDoubleWord {E} 0x3", "sysbus.gpioPortA OnGPIO 1 false",
+             "sysbus.gpioPortA OnGPIO 1 true", ("RESET_RPR", E + 0xC)]
+    cmds = [f"include @{(G.MODELS / 'TracewrightExtiG0.cs').as_posix()}", "mach create",
+            f"machine LoadPlatformDescription @{f.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
+    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
+    import subprocess
+    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
+                       capture_output=True, text=True, timeout=120, cwd=R)
+    lines = p.stdout.splitlines()
+    got = {}
+    for i, ln in enumerate(lines):
+        if ln.strip() in {s[0] for s in steps if not isinstance(s, str)}:
+            got[ln.strip()] = int(next(x for x in lines[i + 1:] if x.strip().startswith("0x")).strip(), 16)
+    assert len(got) == sum(not isinstance(s, str) for s in steps), p.stdout[-3000:]
+    return got
+
+
+def test_our_exti_behaves_as_the_reference_manual_says(work):
+    """Our C0/G0-layout EXTI in the real Renode: the port select picks the port (PA1 does nothing on a line given
+    to port B), a rising edge is filed in RPR1 and not FPR1, the interrupt follows IMR1, writing 1 clears the
+    pending bit and drops the interrupt, a falling edge with no falling trigger does nothing, a direct line
+    (19) follows its input under its mask, a reset clears every register (EXTICR back to port A). Each planted fault is seen by the step it breaks. Catches: the
+    defects of Renode's STM32WBA_EXTI (rising edges in FPR1, flags not cleared, IMR1 dropped) in ours."""
+    good = {"A1_RPR": 0, "B1_RPR": 2, "B1_FPR": 0, "MASKED_OUT": 0, "UNMASKED_OUT": 2, "CLEARED_RPR": 0,
+            "CLEARED_OUT": 0, "FALL_RPR": 0, "FALL_FPR": 0, "L19_MASKED": 0, "L19_UNMASKED": 8,
+            "RESET_IMR": 0, "RESET_EXTICR": 0, "RESET_RPR": 2}   # after a reset line 1 is port A's again
+    got = _exti_steps(work)
+    assert got == good, got
+    assert _exti_steps(work, "faultPendingNotCleared")["CLEARED_RPR"] == 2
+    assert _exti_steps(work, "faultBothEdges")["FALL_RPR"] == 2
+    assert _exti_steps(work, "faultMaskIgnored")["MASKED_OUT"] == 2
+
+
+def test_family_run_reads_the_firmware_facts_from_the_svd():
+    """fw/family_run.py takes every address, interrupt and register offset irq.c needs from the SVD: EXTI lines
+    from interrupt names (EXTI2_TSC is line 2, EXTI9_5 lines 5-9, a single line's own name before a pair's),
+    register names without the block's or group's prefix, an alternate view (CR1_enabled) as CR1. Catches:
+    F3's EXTI2_TSC or U0's USART_CR1 read as missing, so a chip is "not checked" for want of a name."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+    import xml.etree.ElementTree as ET
+    assert F._exti_irqs({"EXTI2_TSC": 8, "EXTI9_5": 23, "EXTI0_1": 5, "EXTI1": 7, "EXTI15_10": 40}) == {
+        2: 8, 1: 7, 5: 23, 6: 23, 7: 23, 8: 23, 9: 23, 0: 5, 10: 40, 11: 40, 12: 40, 13: 40, 14: 40, 15: 40}
+    p = ET.fromstring("<peripheral><name>USART1</name><groupName>USART</groupName><registers>"
+                      "<register><name>USART_CR1</name><addressOffset>0x0</addressOffset></register>"
+                      "<register><name>USART_CR1_ALTERNATE</name><addressOffset>0x0</addressOffset></register>"
+                      "<register><name>USART_RDR</name><addressOffset>0x24</addressOffset></register></registers></peripheral>")
+    assert F._regs(p)["CR1"] == 0 and F._regs(p)["RDR"] == 0x24
+    q = ET.fromstring("<peripheral><name>USART1</name><registers><register><name>CR1_enabled</name>"
+                      "<addressOffset>0x0</addressOffset></register></registers></peripheral>")
+    assert F._regs(q)["CR1"] == 0

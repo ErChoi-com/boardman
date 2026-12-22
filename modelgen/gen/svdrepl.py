@@ -490,9 +490,9 @@ def learn(pairs) -> list[dict]:
                                        if a is not None and e["addr"] < a < e["addr"] + (sp["size"] or 0)},
                           "receives": any(tn == rn for x in R.values() for _, tn, _ in x.get("links", [])),
                           "port_inputs": any(tn.startswith(rn + "#") for x in R.values() for _, tn, _ in x.get("links", [])),
-                          "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
-                                    for c, tn, idx in e.get("links", [])
-                                    if tn in R and R[tn].get("addr") in by_addr],
+                          "links": [(c, _stem(_svd_twin(by_addr[R[tb]["addr"]], tb)[0])[0], idx)   # syscfg#0: syscfg's
+                                    for c, tn, idx in e.get("links", []) for tb in [tn.partition("#")[0]]
+                                    if tb in R and R[tb].get("addr") in by_addr],
                           "deps": {v: {"rel": R[v]["addr"] - e["addr"], "type": R[v]["type"], "size": R[v]["size"],
                                        "props": R[v]["props"]}
                                    for v in e["props"].values() if v in R and (R[v].get("type") or "").startswith("Memory.")
@@ -1312,10 +1312,132 @@ PORT_SELECT = "EXTICR#"      # the register choosing which GPIO port drives each
 PORT_STEM, LINE_STEM = "GPIO", "EXTI"
 
 
+def _selects(regs) -> bool:
+    """The block has the port-select register, under its own name or a group's (F3: SYSCFG_EXTICR1 in
+    SYSCFG_COMP_OPAMP)."""
+    return any(r == PORT_SELECT or r.endswith("_" + PORT_SELECT) for r in regs)
+
+
 def _port_number(sn):
     """GPIO port sn's place in the port-select field: its letter's (PA 0, PF 5); None for an unlettered port."""
     idx = _stem(sn)[1]
     return ord(idx.upper()) - ord("A") if len(idx) == 1 and idx.isalpha() else None
+
+
+# ----------------------------------------------------------------------------- our own models
+OWN = os.environ.get("MODELGEN_OWN_MODELS", "1") != "0"   # =0: Renode's classes only (to compare)
+REPO = Path(__file__).resolve().parents[2]
+MODELS = REPO / "kicad_mcp" / "data" / "renode"   # our C# peripherals (Tracewright<Name>.cs), compiled by Renode
+NEEDS = "// needs: "             # a repl's line naming a C# file to compile (`include @`) before loading it
+
+
+def _bits(shape, offset) -> int:
+    """The bits the SVD's fields cover in the register at offset."""
+    return sum(((1 << w) - 1) << lo for o, lo, w in shape if o == offset) if shape else 0
+
+
+def _g0_exti(sp):
+    """Constructor arguments of TracewrightExtiG0 for an SVD block of its layout, or None. The layout is
+    RM0444's (G0), RM0490's (C0), RM0438's (L5), RM0456's (U5), RM0493's (WBA): RTSR1 0x00, FTSR1, SWIER1,
+    RPR1, FPR1 at 4-byte steps, EXTICR1-4 0x60-0x6C, IMR1 0x80, EMR1 0x84; a second bank of lines where the
+    SVD lists RTSR2 (and its four companions after it) and IMR2/EMR2. The lines are the fields the SVD gives."""
+    lay = {}
+    for n, o in sp.get("layout", ()):
+        lay.setdefault(n, []).append(o)
+    for v in lay.values():
+        v.sort()
+    first = {"RTSR#": 0x00, "FTSR#": 0x04, "SWIER#": 0x08, "RPR#": 0x0C, "FPR#": 0x10, "IMR#": 0x80, "EMR#": 0x84}
+    if any(lay.get(n, [None])[0] != o for n, o in first.items()) or lay.get("EXTICR#") != [0x60, 0x64, 0x68, 0x6C]:
+        return None
+    shape = sp.get("shape", ())
+    props = {"configurableLines1": f"0x{_bits(shape, 0x00):X}", "lines1": f"0x{_bits(shape, 0x80):X}"}
+    rt2 = lay["RTSR#"][1:]
+    if rt2:
+        x = rt2[0]
+        if [lay.get(n, [None, None])[1:2] for n in ("FTSR#", "SWIER#", "RPR#", "FPR#")] != \
+                [[x + 4], [x + 8], [x + 0x0C], [x + 0x10]]:
+            return None                          # a second bank laid out otherwise: not this layout
+        props.update(configurableLines2=f"0x{_bits(shape, x):X}", bank2Offset=f"0x{x:X}")
+    im2 = lay["IMR#"][1:]
+    if im2:
+        if lay["EMR#"][1:2] != [im2[0] + 4]:
+            return None
+        props.update(lines2=f"0x{_bits(shape, im2[0]):X}", mask2Offset=f"0x{im2[0]:X}")
+    return props
+
+
+# class: (C# file in MODELS, {"takes_ports", "takes_wire"}, constructor arguments for an SVD block or None)
+OWN_MODELS = {
+    "IRQControllers.TracewrightExtiG0": ("TracewrightExtiG0.cs", {"takes_ports", "takes_wire"}, _g0_exti),
+}
+
+
+def own_models(gen, S) -> list:
+    """Blocks Renode has no right class for, given ours: an EXTI of the C0/G0 layout (Renode's STM32F4_EXTI has
+    no EXTICR or IMR1 there; STM32WBA_EXTI files rising edges as falling, keeps RPR1/FPR1 on a write of 1 and
+    drops IMR1: reports/gpio_exti.md). Lines the class does not have lose their interrupt wiring."""
+    notes = []
+    for n, g in gen.items():
+        if not g.get("svd"):
+            continue
+        for cls, (_, _, fit) in OWN_MODELS.items():
+            props = fit(g["svd"][1])
+            if props is None:
+                continue
+            notes.append(f"{n}: {cls} (kicad_mcp/data/renode), not {g['type']} from {g.get('from')}: Renode has no class "
+                         f"with this register layout's behaviour")
+            g.update(type=cls, props=props, own=OWN_MODELS[cls][0], links=g.get("links", []), copied=[], assumed=[])
+            g["from"] = f"own model, arguments from the SVD (was {g.get('from')})"
+            mask = lambda b: int(props.get(f"lines{b}", "0"), 16) | int(props.get(f"configurableLines{b}", "0"), 16)
+            have = {i + 32 * (b - 1) for b in (1, 2) for i in range(32) if mask(b) >> i & 1}
+            dropped = sorted(int(c) for c in g["irqs"] if c.isdigit() and int(c) not in have)
+            for c in dropped:
+                g["irqs"].pop(str(c))
+            if dropped:
+                notes.append(f"{n}: lines {dropped} not in the SVD's IMR fields: their interrupt wiring dropped")
+            break
+    return notes
+
+
+def line_wires(gen) -> list:
+    """A peripheral's wire into the EXTI (USART wake-up -> exti@26) carries the line number of the example's
+    chip, whose EXTI table may differ: it is kept only on a line the SVD's IMR fields show (for our own EXTI,
+    whose lines are known), and said to be copied."""
+    notes = []
+    for n, g in gen.items():
+        if g.get("stem") == PORT_STEM:
+            continue
+        keep = []
+        for c, t, ix in g.get("links", []):
+            tg = gen.get(t.partition("#")[0])
+            if not tg or tg.get("stem") != LINE_STEM or "#" in t:
+                keep.append((c, t, ix))
+                continue
+            p = tg["props"] if tg.get("own") else None
+            have = None if p is None else {i + 32 * (b - 1) for b in (1, 2) for i in range(32)
+                                           if (int(p.get(f"lines{b}", "0"), 16) |
+                                               int(p.get(f"configurableLines{b}", "0"), 16)) >> i & 1}
+            ok = [i for i in ix if have is None or i in have]
+            if len(ok) < len(ix):
+                notes.append(f"{n}: {c or 'IRQ'} -> {t}@{sorted(set(ix) - set(ok))} dropped: no such line in the "
+                             f"SVD's IMR fields")
+            if ok:
+                keep.append((c, t, ok))
+                g.setdefault("copied_lines", []).append(f"{c or 'IRQ'} -> {t}@{', '.join(map(str, ok))}")
+        g["links"] = keep
+    return notes
+
+
+def needs(repl) -> list:
+    """The C# files a repl's NEEDS lines name, as paths: relative to the repl, else to the repository. A caller
+    includes each once per Renode process (compiling a class twice fails)."""
+    out = []
+    for line in Path(repl).read_text(encoding="utf-8").splitlines():
+        if line.startswith(NEEDS):
+            f = line[len(NEEDS):].strip()
+            here = Path(repl).resolve().parent / f
+            out.append(here if here.exists() else REPO / f)
+    return out
 
 
 def port_routing(gen, S, known) -> list:
@@ -1334,9 +1456,11 @@ def port_routing(gen, S, known) -> list:
     if len(exti) != 1:
         return notes
     exti = exti[0]
-    takes_ports = {k["type"] for k in known if k.get("port_inputs")}
-    takes_wire = {k["type"] for k in known if k.get("receives")}
-    selectors = [n for n, g in blocks.items() if PORT_SELECT in g["svd"][1]["regs"]]
+    takes_ports = {k["type"] for k in known if k.get("port_inputs")} | \
+        {c for c, (_, how, _) in OWN_MODELS.items() if "takes_ports" in how}
+    takes_wire = {k["type"] for k in known if k.get("receives")} | \
+        {c for c, (_, how, _) in OWN_MODELS.items() if "takes_wire" in how}
+    selectors = [n for n, g in blocks.items() if _selects(g["svd"][1]["regs"])]
     if exti in selectors:                        # the EXTI's own (C0, G0, L5, U5: and SEC_EXTI is its twin)
         selectors = [exti]
     elif len(selectors) > 1:                     # a TrustZone chip's SYSCFG and SEC_SYSCFG: the EXTI's side
@@ -1355,12 +1479,17 @@ def port_routing(gen, S, known) -> list:
     listed = gen[sel]["svd"][1].get("select_values") if sel else None
     sourced = listed is not None and set(listed) == {v for v in numbers.values() if v is not None}
     routed = []
-    for n in ports:
+    olds = {n: [l for l in gen[n].get("links", []) if l[1].partition("#")[0] in (exti, sel)] for n in ports}
+    holders = {x["stem"] for x in known if _selects(x["regs"])} | {LINE_STEM}
+    tmpl = next((o[0] for o in olds.values() if o), None) or next(
+        ((c, None, ix) for x in known if x["stem"] == PORT_STEM for c, st, ix in x.get("links", []) if st in holders),
+        None)                                    # a port whose example linked a block kind this chip names
+    for n in ports:                              # otherwise (SYSCFG vs SYSCFG_COMP_OPAMP) is still a port
         g = gen[n]
-        old = [l for l in g.get("links", []) if l[1].partition("#")[0] in (exti, sel)]
-        if not old:
+        old = olds[n]
+        if not old and not tmpl:
             continue
-        conn, _, ix = old[0]
+        conn, _, ix = old[0] if old else tmpl
         g["links"] = [l for l in g["links"] if l not in old]
         if by_port and numbers[n] is not None:
             g["links"].append((conn, f"{sel}#{numbers[n]}", ix))
@@ -1404,7 +1533,14 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             continue
         stem, idx = _stem(sn)
         k, score, word = *nearest(known, stem, sp["regs"], sn, frozenset(o for o, _, _ in sp.get("shape", ()))), None
-        by_shape = False
+        by_shape = by_role = False
+        if _selects(sp["regs"]) and stem != LINE_STEM and (k is None or not _selects(k["regs"])):
+            holders = [x for x in known if _selects(x["regs"]) and x["stem"] != LINE_STEM
+                       and not x["type"].startswith(("Memory.", "Python."))]   # a placeholder models nothing
+            if holders:                          # the block the port select is in: its role decides (F3's
+                k = max(holders, key=lambda x: (bool(x.get("port_inputs")), _jaccard(sp["regs"], x["regs"]),
+                                                x["svd_name"] == sn))
+                score, by_role = _jaccard(sp["regs"], k["regs"]), True   # SYSCFG_COMP_OPAMP, H7's SYSCFG)
         if k is None:
             k, s = nearest_by_shape(known, sp.get("shape", frozenset()), stem)
             if k is not None:
@@ -1428,6 +1564,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         gen[name] = _build(sn, sp, k, score, known, catalogue, device)
         if by_shape:
             gen[name]["from"] += " by layout"
+        if by_role:
+            gen[name]["from"] += f" by its {PORT_SELECT} register"
     spans = [(g["addr"], g["addr"] + (g["size"] or 1)) for g in gen.values()]
     for g in list(gen.values()):                 # a memory a block needs is placed where the example had it,
         for dep, d in g.pop("deps", {}).items():  # unless the platform has its own of that name (flash)
@@ -1438,7 +1576,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
                             "from": f"dependency of {g['type']}"}
                 spans.append((a, a + (d["size"] or 1)))
     tz = core_of(core or S["cpu"]["name"]) in TRUSTZONE_CORES
-    notes = _resolve_refs(gen, known, catalogue, device, reserved, tz)
+    own = own_models(gen, S) if OWN else []
+    notes = own + _resolve_refs(gen, known, catalogue, device, reserved, tz)
     for n, g in gen.items():                     # a required argument naming another block: link it when it exists
         for ctor in (catalogue.get(g["type"], {}).get("ctors", []) if isinstance(catalogue, dict) else []):
             for prm, req in ctor:
@@ -1482,6 +1621,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         if not (gone or alts or dangling):
             break
     notes += port_routing(gen, S, known)
+    notes += line_wires(gen)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
             if t.partition("#")[0] not in gen:
@@ -1590,6 +1730,8 @@ def provenance(p: dict) -> list[str]:
            f"// {i} (line {v}): wired from the interrupt's name alone; no table states it" for i, v in p.get("guessed", ())]
     out += [f"// {i} (line {v}): not wired; no output of {p['type']} is known to drive it" for i, v in p.get("unwired", ())]
     out += [f"// {c}: the example's value; this chip's sources do not state it" for c in p.get("copied", ())]
+    out += [f"// {w}: the example's EXTI line, from {p.get('from', 'the example')}; no table states it for this chip"
+            for w in p.get("copied_lines", ())]
     out += [f"// {c}: the size of the SVD's register array, which is the IP's largest; assumed so the block can be "
             f"built, not stated for this instance" for c in p.get("assumed", ())]
     return out
@@ -1599,7 +1741,7 @@ def repl_text(model: dict, core: bool = True) -> str:
     """The model as a .repl. model["core"] (a datasheet's core name) overrides the SVD's <cpu>; with a core
     that has no modelled interrupt controller (RISC-V here), interrupt lines to it are left out and counted
     in model["irqs_dropped"]."""
-    out = []
+    out = [f"{NEEDS}{MODELS.relative_to(REPO).as_posix()}/{f}" for f in sorted({p["own"] for p in model["peripherals"].values() if p.get("own")})]
     lines, target = core_lines(model["cpu"], model.get("core"))
     out += lines if core else []
     target = target if core else "nvic"          # a hybrid keeps the shipped core and its nvic

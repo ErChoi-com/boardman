@@ -1,6 +1,8 @@
 """Run fw/irq.c on Renode models: a timer interrupt, a USART byte received under interrupt, a button on PA0
 through EXTI line 0, and the port select: with EXTICR giving line 1 to port B, PA1 must not fire it and PB1
-must, once.
+must, once. Then the EXTI's own rules: a rising edge is filed as rising (G0/C0 style), releasing PA0 (a
+falling edge, no falling trigger) adds nothing, and line 2 (PA2), triggered but masked, never interrupts.
+A repl's `// needs: <file>.cs` lines are compiled first (`include @`), relative to the repl.
 usage: RENODE=<renode binary> python -I irq_run.py <out dir> <name>=<repl> ...
 A name is a CHIPS key; its repl is a generated model (newchip.py) or a shipped one (the control: the same
 firmware on a model Renode ships for a chip of the same register layout must pass, or the firmware is
@@ -14,6 +16,8 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "gen"))
+import svdrepl as G  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 RCC_G4 = ("-DRCC_GPIOA=0x4002104Cu -DRCC_GPIOA_BIT=3u -DRCC_TIM=0x40021058u -DRCC_TIM_BIT=1u "
           "-DRCC_USART=0x40021060u -DRCC_USART_BIT=0x4000u -DRCC_SYSCFG=0x40021060u -DRCC_SYSCFG_BIT=1u")
@@ -21,24 +25,24 @@ RCC_C0 = ("-DRCC_GPIOA=0x40021034u -DRCC_GPIOA_BIT=3u -DRCC_TIM=0x4002103Cu -DRC
           "-DRCC_USART=0x40021040u -DRCC_USART_BIT=0x4000u")
 # name: (cpu, code base, code size, ram base, ram size, timer, usart, defines)
 CHIPS = {
-    # STM32G431 (RM0440): TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7 (STM32G431.svd)
+    # STM32G431 (RM0440): TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7, EXTI2 IRQ 8 (STM32G431.svd)
     "stm32g431": ("cortex-m4", 0x08000000, 0x20000, 0x20000000, 0x8000, "timer2", "usart1",
                   "-DGPIOA=0x48000000u -DTIM=0x40000000u -DTIM_IRQ=28 -DUSART=0x40013800u -DUSART_IRQ=37 -DEXTI=0x40010400u "
-                  "-DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI_F4 -DSYSCFG=0x40010000u " + RCC_G4),
-    # STM32C011 (RM0490): TIM3 IRQ 16, USART1 IRQ 27, EXTI0_1 IRQ 5 (STM32C011.svd)
+                  "-DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI2_IRQ=8 -DEXTI_F4 -DSYSCFG=0x40010000u " + RCC_G4),
+    # STM32C011 (RM0490): TIM3 IRQ 16, USART1 IRQ 27, EXTI0_1 IRQ 5, EXTI2_3 IRQ 6 (STM32C011.svd)
     "stm32c011": ("cortex-m0plus", 0x08000000, 0x8000, 0x20000000, 0x1800, "timer3", "usart1",
                   "-DGPIOA=0x50000000u -DTIM=0x40000400u -DTIM_IRQ=16 -DUSART=0x40013800u -DUSART_IRQ=27 -DEXTI=0x40021800u "
-                  "-DEXTI_IRQ=5 -DEXTI1_IRQ=5 -DEXTI_G0 " + RCC_C0),
+                  "-DEXTI_IRQ=5 -DEXTI1_IRQ=5 -DEXTI2_IRQ=6 -DEXTI_G0 " + RCC_C0),
     # control: Renode's shipped STM32F746 (RM0385): the same F4-style EXTI behind SYSCFG and an F7 USART.
-    # TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7 (STM32F746.svd)
+    # TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7, EXTI2 IRQ 8 (STM32F746.svd)
     "stm32f746": ("cortex-m7", 0x08000000, 0x100000, 0x20010000, 0x40000, "timer2", "usart1",
                   "-DGPIOA=0x40020000u -DTIM=0x40000000u -DTIM_IRQ=28 -DUSART=0x40011000u -DUSART_IRQ=37 -DEXTI=0x40013C00u "
-                  "-DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI_F4 -DSYSCFG=0x40013800u"),
+                  "-DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI2_IRQ=8 -DEXTI_F4 -DSYSCFG=0x40013800u"),
     # control: Renode's shipped STM32F4 (RM0090, STM32F407): F4 USART, the EXTICR in SYSCFG.
-    # TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7 (STM32F407.svd)
+    # TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7, EXTI2 IRQ 8 (STM32F407.svd)
     "stm32f4": ("cortex-m4", 0x08000000, 0x100000, 0x20000000, 0x20000, "timer2", "usart1",
                 "-DGPIOA=0x40020000u -DTIM=0x40000000u -DTIM_IRQ=28 -DUSART=0x40011000u -DUSART_IRQ=37 -DUSART_F4 "
-                "-DEXTI=0x40013C00u -DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI_F4 -DSYSCFG=0x40013800u"),
+                "-DEXTI=0x40013C00u -DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI2_IRQ=8 -DEXTI_F4 -DSYSCFG=0x40013800u"),
 }
 
 
@@ -59,13 +63,17 @@ def run(name, repl, outdir):
     cpu, cb, cs, rb, rs, tim, usart, _ = CHIPS[name]
     out = pathlib.Path(outdir) / name
     elf = build(name, out)
-    reads = "; ".join(f'echo "R{i}"; sysbus ReadDoubleWord {hex(rb + 0x100 + 4 * i)}' for i in range(7))
-    script = (f"mach create; machine LoadPlatformDescription @{repl}; sysbus LoadELF @{elf}; "
-              f"cpu VectorTableOffset {hex(cb)}; "
+    reads = "; ".join(f'echo "R{i}"; sysbus ReadDoubleWord {hex(rb + 0x100 + 4 * i)}' for i in range(8))
+    needs = G.needs(repl)
+    script = ("".join(f"include @{n}; " for n in needs) +
+              f"mach create; machine LoadPlatformDescription @{repl}; sysbus LoadELF @{elf}; "
+              f"cpu VectorTableOffset {hex(cb)}; logLevel 3; "   # errors only: an INFO line can split an echo
               f'emulation RunFor "0.01"; sysbus.{usart} WriteChar 0x41; emulation RunFor "0.01"; '
               f'sysbus.gpioPortA OnGPIO 0 true; emulation RunFor "0.01"; sysbus.gpioPortA OnGPIO 1 true; '
               f'emulation RunFor "0.01"; echo "PA1"; sysbus ReadDoubleWord {hex(rb + 0x114)}; '
-              f'sysbus.gpioPortB OnGPIO 1 true; emulation RunFor "0.01"; {reads}; quit')
+              f'sysbus.gpioPortB OnGPIO 1 true; emulation RunFor "0.01"; echo "L0"; sysbus ReadDoubleWord {hex(rb + 0x110)}; '
+              f'sysbus.gpioPortA OnGPIO 2 true; emulation RunFor "0.01"; '
+              f'sysbus.gpioPortA OnGPIO 0 false; emulation RunFor "0.01"; {reads}; quit')
     p = subprocess.run(["timeout", "180", RENODE, "--disable-gui", "--plain", "--console", "-e", script],
                        capture_output=True, text=True)
     (out / "renode.log").write_text(p.stdout + p.stderr)
@@ -78,14 +86,21 @@ def run(name, repl, outdir):
                 if v:
                     vals[int(m.group(1))] = int(v.group(0), 16)
                     break
-    pa1 = next((int(v.group(0), 16) for i, ln in enumerate(lines) if ln.strip() == "PA1"
-                for nxt in lines[i + 1:i + 4] for v in [re.search(r"0x[0-9A-Fa-f]+", nxt)] if v), None)
+    def read(label):
+        return next((int(v.group(0), 16) for i, ln in enumerate(lines) if ln.strip() == label
+                     for nxt in lines[i + 1:i + 4] for v in [re.search(r"0x[0-9A-Fa-f]+", nxt)] if v), None)
+    pa1, line0_pressed = read("PA1"), read("L0")
     got = {"booted": vals.get(0) == 0xD0D0, "timer": vals.get(1, 0), "usart": vals.get(2, 0),
            "byte": vals.get(3, 0), "exti0": vals.get(4, 0), "exti1": vals.get(5, 0), "exti1_after_pa1": pa1,
-           "rising_edge_in_FPR1": vals.get(6, 0)}
+           "rising_edge_in_FPR1": vals.get(6, 0), "exti0_before_release": line0_pressed,
+           "masked_line2": vals.get(7, 0)}
     verdict = {"timer interrupt": got["booted"] and got["timer"] > 0,
                "usart rx interrupt": got["booted"] and got["usart"] == 1 and got["byte"] == 0x41,
-               "exti button PA0 on line 0": got["booted"] and got["exti0"] == 1,
+               "exti button PA0 on line 0": got["booted"] and line0_pressed == 1,
+               "rising edge filed in RPR1, not FPR1": got["booted"] and got["rising_edge_in_FPR1"] == 0,
+               "release (falling edge, no falling trigger) ignored": got["booted"] and line0_pressed == 1
+                                                                     and got["exti0"] == 1,
+               "masked line 2 (PA2) stays quiet": got["booted"] and got["masked_line2"] == 0,
                "exti line 1 from port B only (PA1 ignored, PB1 taken)": got["booted"] and pa1 == 0 and got["exti1"] == 1}
     errs = sorted(set(re.findall(r"(?:error|Error)[^\n]{0,160}", p.stdout + p.stderr)))[:5]
     return got, verdict, errs

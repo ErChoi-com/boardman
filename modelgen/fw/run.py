@@ -3,6 +3,8 @@ usage: RENODE=<renode binary> python -I run.py <models dir (newchip.py output)> 
 Prints, per chip, the results the firmware left in RAM, what the UART printed and Renode's unhandled accesses."""
 import os, subprocess, sys, re, pathlib
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "gen"))
+import svdrepl as G  # noqa: E402
 RENODE = os.environ.get("RENODE", "renode")
 NC = None
 CHIPS = {
@@ -49,7 +51,8 @@ def run(chip):
     uart_file.unlink(missing_ok=True)
     reads = "; ".join(f'echo "R{i}"; sysbus ReadDoubleWord {hex(rb + 0x100 + 4 * i)}' for i in range(10))
     vtor = f"; cpu VectorTableOffset {hex(cb)}" if arch == "arm" else ""
-    script = (f"mach create; machine LoadPlatformDescription @{NC / (chip + '.repl')}; "
+    script = ("".join(f"include @{n}; " for n in G.needs(NC / (chip + ".repl"))) +
+              f"mach create; machine LoadPlatformDescription @{NC / (chip + '.repl')}; "
               f"sysbus.{uart} CreateFileBackend @{uart_file} true; sysbus LoadELF @{elf}{vtor}; "
               f'emulation RunFor "0.05"; {reads}; quit')
     p = subprocess.run(["timeout", "120", RENODE, "--disable-gui", "--plain", "--console", "-e", script],

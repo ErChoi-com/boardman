@@ -169,7 +169,7 @@ def one(P, repl, svd):
     ship_addrs = {int(r["addr"], 16) for r in rows}
     extra = sorted(n for n, p in model["peripherals"].items() if p.get("addr") in in_svd and p["addr"] not in ship_addrs)
     pr = [p for r in f for p in r["props"].values()]
-    return {"svd": svd.name, "shipped": len(judged), "found": len(f),
+    return {"svd": svd.name, "shipped": len(judged), "found": len(f), "found_addrs": [r["addr"] for r in f],
             "type_ok": sum(r["type_ok"] for r in f), "name_ok": sum(r["name_ok"] for r in f),
             "irq_ok": sum(r["irq_ok"] for r in f), "irq_exact": sum(r["irq_exact"] for r in f),
             "links_judged": sum(r["links_judged"] for r in f), "links_ok": sum(r["links_judged"] and r["links_ok"] for r in f),

@@ -1,0 +1,131 @@
+{
+ "_about": "STM32 families Renode 1.17.1 does not ship, one part each, for the GPIO->EXTI firmware check (fw/family_run.py). Unlike newchips.json, memory is not the part's: it is what fw/irq.c needs (16 KB flash at 0x08000000, 8 KB SRAM at 0x20000000, where every STM32 family here maps them), so a model built from this file is for that check only. core: the SVD's <cpu>, or the reference manual's where the SVD names none.",
+ "chips": [
+  {
+   "chip": "stm32f205",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32F20x.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m3",
+   "core_source": "RM0033: the STM32F2 core is a Cortex-M3 (the SVD names no <cpu>)",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  },
+  {
+   "chip": "stm32f303",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32F303.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m4",
+   "core_source": "SVD <cpu> CM4",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  },
+  {
+   "chip": "stm32l476",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32L4x6.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m4",
+   "core_source": "SVD <cpu> CM4",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  },
+  {
+   "chip": "stm32l4r5",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32L4R5.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m4",
+   "core_source": "SVD <cpu> CM4",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  },
+  {
+   "chip": "stm32u073",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32U073.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m0+",
+   "core_source": "SVD <cpu> CM0+",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  },
+  {
+   "chip": "stm32u575",
+   "vendor": "ST",
+   "svd": "dl/cmsis-svd-data/data/STMicro/STM32U575.svd",
+   "svd_source": "https://github.com/cmsis-svd/cmsis-svd-data (ST's SVD)",
+   "core": "cortex-m33",
+   "core_source": "SVD <cpu> CM33",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+  }
+ ]
+}

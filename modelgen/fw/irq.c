@@ -12,7 +12,9 @@
      EXTI_G0               EXTI with RTSR1 0x00, RPR1 0x0C, EXTICR1 0x60, IMR1 0x80 (C0, G0, L5, U5, WBA)
      RCC_* (optional)      clock enables, written as the chip needs them
    Results at RAM_BASE + 0x100: [0] done, [1] timer count, [2] usart count, [3] last byte, [4] EXTI line 0
-   count, [5] EXTI line 1 count, [6] lines a rising edge left in FPR1 (G0/C0 style only; 0 on the chip). */
+   count, [5] EXTI line 1 count, [6] lines a rising edge left in FPR1 (G0/C0 style only; 0 on the chip),
+  [7] EXTI line 2 count: line 2 (PA2) has a rising trigger but its mask bit clear, so it must stay 0.
+  Releasing PA0 is a falling edge with no falling trigger: line 0 must still count 1. */
 #include <stdint.h>
 #define R32(a) (*(volatile uint32_t *)(a))
 #define OUT ((volatile uint32_t *)(RAM_BASE + 0x100u))
@@ -53,6 +55,18 @@ static void exti_isr(void)
 }
 
 #define N_IRQ 96
+/* line 2 is masked: on the chip this handler never runs (EXTI2, or EXTI2_3 on a C0) */
+static void exti2_isr(void)
+{
+#ifdef EXTI_G0
+    R32(EXTI + 0x0C) = 4u;
+    R32(EXTI + 0x10) = 4u;
+#else
+    R32(EXTI + 0x14) = 4u;
+#endif
+    OUT[7]++;
+}
+
 __attribute__((section(".vectors"), used)) static void (*const vectors[16 + N_IRQ])(void) = {
     (void (*)(void))&__stack_top, reset, idle, idle, idle, idle, idle, 0, 0, 0, 0, idle, idle, 0, idle, idle,
     [16 ... 16 + N_IRQ - 1] = idle,
@@ -60,6 +74,7 @@ __attribute__((section(".vectors"), used)) static void (*const vectors[16 + N_IR
     [16 + USART_IRQ] = usart_isr,
     [16 + EXTI_IRQ] = exti_isr,
     [16 + EXTI1_IRQ] = exti_isr,
+    [16 + EXTI2_IRQ] = exti2_isr,
 };
 
 static void enable(int irq) { R32(NVIC_ISER + 4u * (irq / 32)) = 1u << (irq % 32); }
@@ -88,22 +103,23 @@ void reset(void)
     R32(USART_CR1) = USART_UE | (1u << 2) | (1u << 3) | (1u << 5);   /* UE, RE, TE, RXNEIE */
     /* PA0 as a digital input (MODER bits 1:0 = 00): G4 and C0 reset every pin to analog, which cuts the
        input off from EXTI on the real chip */
-    R32(GPIOA + 0x00) &= ~0xFu;              /* PA0, PA1 */
+    R32(GPIOA + 0x00) &= ~0x3Fu;             /* PA0, PA1, PA2 */
     R32(GPIOA + 0x400 + 0x00) &= ~(3u << 2);  /* PB1 too (port B is port A + 0x400 on these chips) */
     /* EXTI line 0 from port A, line 1 from port B, rising edges: PA1 must not reach line 1 */
 #ifdef EXTI_G0
     R32(EXTI + 0x60) = (R32(EXTI + 0x60) & ~0xFFFFu) | (1u << 8);   /* EXTICR1: EXTI0 = PA, EXTI1 = PB */
-    R32(EXTI + 0x00) |= 3;                    /* RTSR1 */
-    R32(EXTI + 0x80) |= 3;                    /* IMR1 */
+    R32(EXTI + 0x00) |= 7;                    /* RTSR1: lines 0-2 (line 2 from PA2: EXTICR's reset value) */
+    R32(EXTI + 0x80) |= 3;                    /* IMR1: lines 0, 1 only */
 #else
     R32(SYSCFG + 0x08) = (R32(SYSCFG + 0x08) & ~0xFFu) | (1u << 4); /* SYSCFG_EXTICR1: EXTI0 = PA, EXTI1 = PB */
-    R32(EXTI + 0x08) |= 3;                    /* RTSR1 */
-    R32(EXTI + 0x00) |= 3;                    /* IMR1 */
+    R32(EXTI + 0x08) |= 7;                    /* RTSR1: lines 0-2 */
+    R32(EXTI + 0x00) |= 3;                    /* IMR1: lines 0, 1 only */
 #endif
     enable(TIM_IRQ);
     enable(USART_IRQ);
     enable(EXTI_IRQ);
     enable(EXTI1_IRQ);
+    enable(EXTI2_IRQ);
     __asm volatile ("cpsie i");
     OUT[0] = 0xD0D0;
     for (;;) __asm volatile ("wfi");

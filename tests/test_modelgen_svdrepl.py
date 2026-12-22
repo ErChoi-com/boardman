@@ -993,8 +993,8 @@ def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
     (classprobe.py); STM32WBA_EXTI models them. An EXTI with those registers takes the class that models them
     even when another example's register names are closer; with no measurement, or offsets no class is shown
     to miss, the names decide as before; a measurement from a chip not among the examples (the left-out one)
-    does not count; a class replaces the name match only when shown to read every offset the match misses (an
-    unprobed class is not clean). Catches: the copied class that silently ignores the port select and the
+    does not count; a class replaces the name match only with fewer shown gaps here and more offsets shown read
+    than shown missing (an unprobed class is not clean). Catches: the copied class that silently ignores the port select and the
     mask; a barely similar class with no measurement beating a close one with one measured gap."""
     g0 = K(chip="g0", type="I.STM32F4_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}))
     wba = K(chip="wba", type="I.STM32WBA_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "SECCFGR#"}))
@@ -1078,3 +1078,109 @@ def test_ports_go_straight_to_the_exti_when_the_port_select_class_takes_no_port_
     gen["sec_exti"] = dict(gen["exti"], stem="SEC_EXTI", svd=("SEC_EXTI", gen["exti"]["svd"][1]))
     M.port_routing(gen, {}, known)
     assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]
+
+
+def _exti_svd(work, bank2=False, imr_lines=20):
+    """A C0/G0-layout EXTI (RM0490, RM0444): RTSR1 0x00 .. FPR1 0x10, EXTICR1-4 0x60, IMR1 0x80, EMR1 0x84."""
+    rt = [f"RT{i}" for i in range(16)]
+    regs = [C.reg("RTSR1", 0, rt), C.reg("FTSR1", 4, rt), C.reg("SWIER1", 8, rt), C.reg("RPR1", 0xC, rt),
+            C.reg("FPR1", 0x10, rt), *[C.reg(f"EXTICR{i + 1}", 0x60 + 4 * i, ["EXTI0"]) for i in range(4)],
+            C.reg("IMR1", 0x80, [f"IM{i}" for i in range(imr_lines)]), C.reg("EMR1", 0x84, ["EM0"])]
+    if bank2:
+        regs += [C.reg(n, 0x20 + 4 * i, ["X0", "X1"]) for i, n in enumerate(("RTSR2", "FTSR2", "SWIER2", "RPR2", "FPR2"))]
+        regs += [C.reg("IMR2", 0x90, ["IM32", "IM33", "IM34"]), C.reg("EMR2", 0x94, ["EM32"])]
+    f = _write(work, f"e{int(bank2)}_{imr_lines}.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40021800, "regs": regs}]))
+    return M.read_svd(f)["peripherals"]["EXTI"]
+
+
+def test_own_exti_takes_its_lines_from_the_svd(work):
+    """An EXTI of the C0/G0 layout gets our TracewrightExtiG0 (Renode has no class that files edges, clears
+    pending bits and masks as RM0490 says), its lines from the SVD's RT and IM fields, a second bank where the
+    SVD lists one in that layout; the F4 layout, or a second bank laid out otherwise, does not fit. Catches: a
+    C0 shipped with Renode's STM32WBA_EXTI (a button counted twice), lines invented, an F4 EXTI swapped."""
+    sp = _exti_svd(work)
+    assert M._g0_exti(sp) == {"configurableLines1": "0xFFFF", "lines1": "0xFFFFF"}
+    assert M._g0_exti(_exti_svd(work, bank2=True)) == {
+        "configurableLines1": "0xFFFF", "lines1": "0xFFFFF", "configurableLines2": "0x3", "bank2Offset": "0x20",
+        "lines2": "0x7", "mask2Offset": "0x90"}
+    f4 = _write(work, "f4.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40013C00, "regs": [
+        C.reg(n, 4 * i, ["X0"]) for i, n in enumerate(("IMR", "EMR", "RTSR", "FTSR", "SWIER", "PR"))]}]))
+    assert M._g0_exti(M.read_svd(f4)["peripherals"]["EXTI"]) is None
+    no_select = dict(sp, layout=frozenset(x for x in sp["layout"] if x[0] != "EXTICR#"))   # port select elsewhere
+    assert M._g0_exti(no_select) is None
+    odd = dict(sp, layout=sp["layout"] | {("RTSR#", 0x20)})            # RTSR2 with no FTSR2 .. FPR2 after it
+    assert M._g0_exti(odd) is None
+    gen = {"exti": {"type": "IRQControllers.STM32WBA_EXTI", "props": {"numberOfOutputLines": "34"}, "addr": 0x40021800,
+                    "size": 0x400, "irqs": {"0": [5], "19": [6], "25": [7]}, "svd": ("EXTI", sp),
+                    "copied": ["numberOfOutputLines"], "from": "wba:exti (0.66)", "stem": "EXTI"},
+           "rtc": {"type": "Timers.STM32F4_RTC", "props": {}, "addr": 0x40002800, "size": 0x400, "irqs": {},
+                   "links": [("AlarmIRQ", "exti", [19, 40])], "from": "g0:rtc (0.9)", "stem": "RTC"}}
+    notes = M.own_models(gen, {})
+    e = gen["exti"]
+    assert e["type"] == "IRQControllers.TracewrightExtiG0" and e["props"] == M._g0_exti(sp)
+    assert e["copied"] == [] and e["irqs"] == {"0": [5], "19": [6]}, e        # line 25: no IM25 in the SVD
+    assert any("lines [25]" in n for n in notes), notes
+    notes = M.line_wires(gen)
+    assert gen["rtc"]["links"] == [("AlarmIRQ", "exti", [19])] and any("[40] dropped" in n for n in notes), notes
+    for p in gen.values():
+        p.pop("svd", None)
+    text = M.repl_text({"cpu": {"name": "CM0+", "fpu": False, "prio": 2}, "peripherals": gen, "reserved": []}, core=False)
+    assert text.splitlines()[0] == "// needs: kicad_mcp/data/renode/TracewrightExtiG0.cs"
+    assert "// AlarmIRQ -> exti@19: the example's EXTI line, from g0:rtc" in text
+    r = _write(work, "x.repl", text)
+    assert M.needs(r) == [M.MODELS / "TracewrightExtiG0.cs"] and M.needs(r)[0].exists()
+
+
+def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):
+    """Renode's F746 file wires its ports to the SYSCFG's per-port inputs (gpioPortB -> syscfg#1): a port
+    learned from it links to the SYSCFG, so port_routing can route it. Catches: the link dropped because
+    'syscfg#1' is no block's name, so a chip whose ports take F746's as examples got no EXTI wiring at all."""
+    svd = _write(work, "d.svd", C.svd_text("DEMO", [
+        {"name": "GPIOA", "base": 0x40020000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x40020400, "derived": "GPIOA"},
+        {"name": "SYSCFG", "base": 0x40013800, "regs": [C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40013C00, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    repl = _write(work, "d.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>\n"
+                  "    [0-15] -> syscfg#0@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
+                  "    [0-15] -> syscfg#1@[0-15]\n\nsyscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n"
+                  "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n"
+                  "    numberOfOutputLines: 16\n")
+    known = M.learn([(repl, svd)])
+    b = next(k for k in known if k["renode_name"] == "gpioPortB")
+    assert b["links"] == [("[0-15]", "SYSCFG", list(range(16)))], b["links"]
+    assert next(k for k in known if k["renode_name"] == "syscfg")["port_inputs"]
+
+
+def test_the_block_holding_the_port_select_takes_a_port_select_class(work):
+    """F3's SYSCFG_COMP_OPAMP (SYSCFG_EXTICR1 among comparator and op-amp registers) and H7's SYSCFG are too
+    unlike the examples by register names, and once fell to a watchdog class that could not be built: their
+    ports then went straight to the EXTI. A block holding the port select takes the class of an example that
+    holds one (a Renode placeholder memory is no example), and the ports route through it. Catches: the
+    port select lost, every port on the same EXTI line."""
+    svd = _write(work, "a.svd", C.svd_text("DEMO", [
+        {"name": "GPIOA", "base": 0x40020000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x40020400, "derived": "GPIOA"},
+        {"name": "SYSCFG", "base": 0x40013800, "regs": [C.reg("MEMRM", 0, ["M"]), C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40013C00, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    repl = _write(work, "a.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>\n"
+                  "    [0-15] -> syscfg#0@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
+                  "    [0-15] -> syscfg#1@[0-15]\n\nsyscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n"
+                  "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n"
+                  "    numberOfOutputLines: 16\n")
+    ph_svd = _write(work, "p.svd", C.svd_text("PH", [{"name": "SYSCFG", "base": 0x40010000, "regs": [
+        C.reg("CFGR1", 0, ["A"]), C.reg("EXTICR1", 8, ["EXTI0"]), C.reg("CFGR2", 0x18, ["B"]), C.reg("COMP1_CSR", 0x1C, ["C"])]}]))
+    ph = _write(work, "p.repl", "syscfg: Memory.MappedMemory @ sysbus 0x40010000\n    size: 0x400\n")
+    known = M.learn([(repl, svd), (ph, ph_svd)])
+    f3 = _write(work, "f3.svd", C.svd_text("F3", [
+        {"name": "GPIOA", "base": 0x48000000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x48000400, "derived": "GPIOA"},
+        {"name": "SYSCFG_COMP_OPAMP", "base": 0x40010000, "regs": [
+            C.reg("SYSCFG_CFGR1", 0, ["A"]), C.reg("SYSCFG_EXTICR1", 8, ["EXTI0"]), C.reg("SYSCFG_CFGR2", 0x18, ["B"]),
+            C.reg("COMP1_CSR", 0x1C, ["C"]), C.reg("OPAMP1_CSR", 0x38, ["D"])]},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    model, _ = M.generate(f3, known, C.CATALOGUE)
+    p = model["peripherals"]
+    sel = next(n for n, g in p.items() if g["addr"] == 0x40010000)
+    assert p[sel]["type"] == "Miscellaneous.STM32_SYSCFG" and "EXTICR#" in p[sel]["from"], p[sel]
+    assert p["gpioPortB"]["links"] == [("[0-15]", f"{sel}#1", list(range(16)))], p["gpioPortB"]
+    assert M._selects({"SYSCFG_EXTICR#"}) and M._selects({"EXTICR#"}) and not M._selects({"EXTICRX#"})
