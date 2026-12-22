@@ -423,7 +423,7 @@ def test_crystal_without_load_is_a_need(work):
 def test_filter_corner_matches_one_over_two_pi_rc(work):
     """f = 1/(2*pi*R*C) at the net named in intent filters, and nothing for an RC on a net that is
     not named. Catches: the 2*pi forgotten (rad/s), R or C read in the wrong unit, every RC in the
-    schematic reported."""
+    schematic reported, the range not over both parts' tolerances."""
     def gen(rng):
         return {"r": rng.choice(_E24[10:]), "c": rng.choice(["1n", "2.2n", "10n", "47n", "100n", "1u"])}
 
@@ -432,7 +432,7 @@ def test_filter_corner_matches_one_over_two_pi_rc(work):
         _rc(sch, "FILT", c["r"], c["c"], "R1", "C1", 60)
         _rc(sch, "OTHER", "10k", "100n", "R2", "C2", 110)
         fc = 1 / (2 * math.pi * _val(c["r"]) * _val(c["c"]))
-        out = _D().check_design(sch, {"filters": {"FILT": f"{fc:.6g}±50%"}})
+        out = _D().check_design(sch, {"filters": {"FILT": f"{fc:.6g}±50%"}, "tolerance": {"R1": "5%", "C1": "20%"}})
         got = _find(out, "filter_corner")
         assert len(got) == 1, f"one filter is listed in the intent, got {got}"
         return got[0]
@@ -444,6 +444,8 @@ def test_filter_corner_matches_one_over_two_pi_rc(work):
         assert got["unit"] == "Hz", got
         assert "R1" in got["parts"] and "C1" in got["parts"], got
         assert got["ok"] is True, got
+        lo, hi = want / (1.05 * 1.2), want / (0.95 * 0.8)     # R 5 %, C 20 %, both at one end
+        assert _rel(got["range"][0], lo, 0.002) and _rel(got["range"][1], hi, 0.002), (got, lo, hi)
         return _rel(got["value"], want, 0.002)
 
     P.matches_reference(f, ref, gen, eq=close, seeds=range(4))
