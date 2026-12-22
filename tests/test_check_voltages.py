@@ -289,7 +289,7 @@ def test_a_net_a_part_with_no_model_could_set_is_unknown_and_an_expect_on_it_is_
                       "GND": ["R2.2", f"{ref}.2", "C1.2"]})
         out = M.check_voltages(sch, expect={"OUT": [10, 12]})
         assert {"OUT", "FAR"} <= set(out["unknown"]) and ref in out["unknown"]["OUT"], (p, out)
-        assert out["passed"] is None and out["status"] == "not checked" and "OUT" in out["why"], (p, out)
+        assert out["passed"] is None and "OUT" in out["why"], (p, out)      # R1 and R2 are held to the range given
 
 
 def test_a_fuse_or_a_bead_is_a_closed_one(work):
@@ -398,7 +398,7 @@ def test_a_rated_part_on_a_net_it_could_not_work_out_is_named(work):
     sch = _board(work, parts, nets)
     out, *others = _three(sch, {"rails": {"+5V": 5}, "loads": {"VREG": 0.1, "+5V": 0}})
     for got in (out, *others):
-        assert got["passed"] is not True and "C1" in got["why"] and "rails.VREG: 3.3" in got["why"], got
+        assert got["passed"] is not True and "C1" in got["why"] and "rails.VREG, its output voltage" in got["why"], got
     assert out["status"] == "partly checked" and "C2" in out["judged"] and "C2" not in out["why"], out
     assert M.check_voltages(sch, rails={"VREG": 3.3})["passed"] is False      # settled: 3.3 V on a 2 V part
     assert M.check_voltages(_board(work, {**parts, "C1": "100n"}, nets))["passed"] is True     # no rating to hold it to
@@ -442,36 +442,92 @@ def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work
     assert out["passed"] is None and "OUT" in out["unknown"], out
 
 
-def test_a_chips_own_pins_are_held_to_its_supply_only_where_that_is_sure(work):
-    """A microcontroller's oscillator pin can't pass its supply, so a 2.5 V capacitor there fails and a 10 V one passes.
-    Mistake caught: the same said of a charge pump's pins, which KiCad types bidirectional (DRV8833), passive or power
-    out (MAX3232), of any other pin of such a chip, and of a net that leaves the board through a resistor."""
+_R06 = "Resistor_SMD:R_0603_1608Metric"
+_MCU = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
+_MCU_POWER = {"+3V3": ["U1.1", "U1.9", "U1.24", "U1.36", "U1.48"], "GND": ["U1.8", "U1.23", "U1.35", "U1.47"]}
+_3V3 = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0.05}}
+
+
+def _mcu(**more):
+    """The microcontroller's supply nets with more pins on them, and other nets."""
+    more = {k.replace("P3V3", "+3V3"): v for k, v in more.items()}
+    return {**{n: p + more.pop(n, []) for n, p in _MCU_POWER.items()}, **more}
+
+
+def test_a_range_given_for_a_net_counts_for_every_part_on_it_and_behind_it(work):
+    """Mistake caught: a 100 ohm 0603 on a connector net given as [0, 12] V passed at the 0 V it has with nothing plugged
+    in (1.4 W really), and a 4 V capacitor behind a fuse or 1 k from it too."""
     import _validation as V
-    it = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0.05}}
-    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
-    power = {"+3V3": ["U1.1", "U1.9", "U1.24", "U1.36", "U1.48"], "GND": ["U1.8", "U1.23", "U1.35", "U1.47", "C1.2", "C2.2", "Y1.2"]}
-    osc = {"OSC_IN": ["U1.5", "C1.1", "Y1.1"], "OSC_OUT": ["U1.6", "C2.1"]}
-    y = ("Device:Crystal", "8MHz")
-    del power["GND"][-1]
-    osc["OSC_OUT"].append("Y1.2")
-    for volts, ok in ((2.5, False), (10, True)):
-        sch = _board(work, {"U1": mcu, "C1": f"20p {volts}V", "C2": f"20p {volts}V", "Y1": y}, {**power, **osc})
-        cv, st, *_ = _three(sch, it)
-        assert cv["passed"] is ok and st["passed"] is ok, (volts, cv, st)
-        f = {x["part"]: x for x in st["findings"] if x["check"] == "cap_voltage"}["C1"]
-        assert "at most 3.3 V, U1's supply" in f["formula"], f
-    # the same net going off the board through a resistor
-    sch = _board(work, {"U1": mcu, "C1": "20p 10V", "C2": "20p 10V", "Y1": y, "R1": "1k", "J1": V.HEADER2},
-                 {**power, **osc, "OSC_IN": [*osc["OSC_IN"], "R1.1"], "OUT": ["R1.2", "J1.1"]})
-    cv, st, *_ = _three(sch, it)
-    for got in (cv, st):
-        assert got["passed"] is None and "C1" in got["why"] and "C2" in got["why"] and "J1.1" in got["why"], got
-    pump = _board(work, {"U1": ("Interface_UART:MAX3232", "MAX3232"), **{f"C{i}": "100n 6.3V" for i in range(1, 5)}},
-                  {"+3V3": ["U1.16"], "GND": ["U1.15", "C3.2", "C4.2"], "A": ["U1.1", "C1.1"], "B": ["U1.3", "C1.2"],
-                   "C": ["U1.4", "C2.1"], "D": ["U1.5", "C2.2"], "VP": ["U1.2", "C3.1"], "VN": ["U1.6", "C4.1"]})
-    drv = _board(work, {"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), "C1": "10n 6.3V", "C2": "10n 6.3V"},
-                 {"+3V3": ["U1.12"], "GND": ["U1.13", "C2.2"], "PUMP": ["U1.11", "C1.1"], "+5V": ["C1.2"], "FAULT": ["U1.8", "C2.1"]})
-    for sch, refs in ((pump, ("C1", "C2", "C3", "C4")), (drv, ("C1", "C2"))):
-        cv, st, _, sec = _three(sch, {**it, "rails": {"+3V3": 3.3, "+5V": 5}} if sch == drv else it)
-        for got in (cv, st, sec):
-            assert got["passed"] is not True and all(f"{r}: " in got["why"] for r in refs), got
+    it = {"nets": {"IN": [0, 12]}}
+    gnd = ["J1.2", "C1.2", "R1.2"]
+    for i, (parts, nets, part) in enumerate((
+            ({"R1": ("Device:R", "100", _R06)}, {"IN": ["J1.1", "R1.1"], "GND": ["J1.2", "R1.2"]}, "R1"),
+            ({"F1": ("Device:Fuse", "1A"), "C1": "100n 4V", "R1": "10k"}, {"IN": ["J1.1", "F1.1"], "S": ["F1.2", "C1.1", "R1.1"], "GND": gnd}, "C1"),
+            ({"R3": "1k", "C1": "100n 4V", "R1": "10k"}, {"IN": ["J1.1", "R3.1"], "S": ["R3.2", "C1.1", "R1.1"], "GND": gnd}, "C1"))):
+        sch = _board(work, {"J1": V.HEADER2, **parts}, nets)
+        out = M.check_voltages(sch, expect=it["nets"])
+        assert [v["part"] for v in out["violations"]] == [part], (i, out)
+        _, st, volts, stress = _three(sch, it)
+        assert st["passed"] is not True and part in (st.get("why") or "") + str([f["part"] for f in st["findings"] if not f["ok"]]), st
+        assert volts["passed"] is False or stress["passed"] is False, (volts, stress)
+    out = M.check_voltages(sch, expect={"IN": [0, 4]})
+    assert out["passed"] is True and "C1" in out["judged"], out
+
+
+def test_a_net_that_switching_lifts_is_not_judged_at_its_dc_value(work):
+    """Mistake caught: a 10 V capacitor on a boost's output passed at the 3 V it has at rest, and a 4 V one on a voltage
+    doubler fed by a chip's pin (about 5.4 V) at 2 V."""
+    d = ("Device:D", "1N4148")
+    boost = _board(work, {"U1": _MCU, "L1": ("Device:L", "10u"), "Q1": ("Transistor_FET:2N7002", "2N7002"), "D1": d, "C2": "1u 10V"},
+                   _mcu(P3V3=["L1.1"], G=["U1.10", "Q1.1"], SWX=["L1.2", "Q1.3", "D1.2"], HV=["D1.1", "C2.1"], GND=["Q1.2", "C2.2"]))
+    pump = _board(work, {"U1": _MCU, "C1": "100n 16V", "C2": "1u 4V", "D1": d, "D2": d},
+                  _mcu(P3V3=["D1.2"], P=["U1.10", "C1.1"], A=["C1.2", "D1.1", "D2.2"], VDBL=["D2.1", "C2.1"], GND=["C2.2"]))
+    for sch in (boost, pump):
+        cv, st, *_ = _three(sch, _3V3)
+        for got in (cv, st):
+            assert got["passed"] is not True and "C2: " in got["why"], got
+        assert "C2" not in {f["part"] for f in st["findings"]} and "C2" not in cv["judged"], st
+
+
+def test_a_header_from_ones_own_library_can_drive_its_nets(work):
+    """Mistake caught: a part taken as passive by its reference (H1, X1, S1) though its symbol is unknown."""
+    from pathlib import Path
+    import _validation as V
+    for ref in ("H1", "X1", "S1"):
+        sch = _board(work, {ref: V.HEADER2, "C1": "100n 4V", "R1": "10k"}, {"SENSE": [ref + ".1", "C1.1", "R1.1"], "GND": ["R1.2", "C1.2"]})
+        text = Path(sch).read_text(encoding="utf-8")
+        Path(sch).write_text(text.replace(V.HEADER2[0], "MyParts:HDR2").replace('"Conn_01x02_', '"HDR2_'), encoding="utf-8")
+        out = M.check_voltages(sch)
+        assert out["passed"] is None and "SENSE" in out["unknown"] and "C1: " in out["why"], (ref, out)
+
+
+def test_a_part_only_chips_reach_is_named_and_does_not_block_the_board(work):
+    """Mistake caught: a capacitor on a chip's pin judged by a guess at what the pin can be (a charge pump makes more than
+    the supply: MAX3232, DRV8833, LTC4365's gate; a bypass pin less); a gate resistor, one to a buzzer or beside an
+    ESD part holding up check_board; the number in 'R-78E5.0-0.5' given as its voltage."""
+    from kicad_mcp.design_check import check_board
+    skip = ["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"]
+    r = ("Device:R", "22", _R06)
+    good = {"C9": "100n 16V"}
+    for i, (parts, nets, named, it) in enumerate((
+            ({"U1": _MCU, **good, "Y1": ("Device:Crystal", "8MHz"), "C1": "20p 10V", "C2": "20p 10V"},
+             _mcu(P3V3=["C9.1"], OSC_IN=["U1.5", "C1.1", "Y1.1"], OSC_OUT=["U1.6", "C2.1", "Y1.2"], GND=["C1.2", "C2.2", "C9.2"]), ("C1", "C2"), _3V3),
+            ({"U1": ("Interface_UART:MAX3232", "MAX3232"), **good, **{f"C{k}": "100n 6.3V" for k in range(1, 5)}},
+             {"+3V3": ["U1.16", "C9.1"], "GND": ["U1.15", "C3.2", "C4.2", "C9.2"], "A": ["U1.1", "C1.1"], "B": ["U1.3", "C1.2"], "C": ["U1.4", "C2.1"],
+              "D": ["U1.5", "C2.2"], "VP": ["U1.2", "C3.1"], "VN": ["U1.6", "C4.1"]}, ("C1", "C2", "C3", "C4"), _3V3),
+            ({"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), **good, "C1": "10n 6.3V"},
+             {"+3V3": ["U1.12", "C1.2", "C9.1"], "GND": ["U1.13", "C9.2"], "PUMP": ["U1.11", "C1.1"]}, ("C1",), _3V3),
+            ({"U1": _MCU, **good, "R1": r, "Q1": ("Transistor_FET:2N7002", "2N7002"), "M1": ("Motor:Motor_DC", "3V"), "R2": r, "BZ1": ("Device:Buzzer", "BZ")},
+             _mcu(P3V3=["C9.1", "M1.1"], G=["U1.10", "R1.1"], GG=["R1.2", "Q1.1"], DR=["Q1.3", "M1.2"], B=["U1.11", "R2.1"], BA=["R2.2", "BZ1.1"],
+                  GND=["Q1.2", "BZ1.2", "C9.2"]), ("R1", "R2"), _3V3))):
+        sch = _board(work, parts, nets)
+        cv, st, volts, stress = _three(sch, it)
+        for got in (cv, st):
+            assert got["status"] == "partly checked" and all(f"{n}: " in got["why"] for n in named), (i, got)
+        assert volts["passed"] is not False and stress["passed"] is True, (i, volts, stress)
+        said = next(n for n in check_board(sch, intent=it, skip=skip)["not_looked_at"] if n.startswith("resistor power"))
+        assert all(n in said for n in named), (i, said)
+    sch = _board(work, {"U1": ("Converter_DCDC:R-78E5.0-0.5", "R-78E5.0-0.5"), "C1": "100n 2V"},
+                 {"+12V": ["U1.1"], "GND": ["U1.2", "C1.2"], "VREG": ["U1.3", "C1.1"]})
+    why = M.check_voltages(sch)["why"]
+    assert "rails.VREG, its output voltage" in why and "0.5" not in why, why

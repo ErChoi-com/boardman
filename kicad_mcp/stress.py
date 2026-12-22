@@ -950,29 +950,22 @@ def _passives(self, tree):
         (p1, n1), (p2, n2) = sorted(pins.items())
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]
-        def known(n):
-            """The net's lowest and highest over the corners, or the range the intent gives a net on a connector."""
-            if n in b.it["nets"] and b.rail(n) is None and any(CV.CONNECTOR_REF.match(r) for r, _ in b.nets.get(n, ())):
-                return b.it["nets"][n]
-            v = [x for r in rows if (x := v_at(r, n)) is not None]
-            return (min(v), max(v)) if v else None
-        if not vals and ref[:1] == "C" and (b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)):
-            rating = b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)
-            kind = _dielectric(info)
-            f = self.pol[f"cap_voltage_{kind}"]
-            most = CV.across([n1, n2], b.parts, known)
-            if "volts" in most and (most["volts"] <= rating * f or most["sure"] > rating * f):
-                self.find("cap_voltage", ref, most["volts"], rating * f, "V", f"{most['by']} ≤ {rating:g} V · {f:g} ({kind})", "value")
-            else:
-                why = most.get("why") or f"{most['by']}, more than {rating * f:g} V, but not sure to be reached"
-                self.need("cap_voltage", ref, why.replace("<ref>", ref), ref in self.power_parts, rated=True, gap=True)
-            continue
-        rated = ref[:1] == "R" and _r_rating(b, ref)[0] is not None
-        if not vals and ref[:1] == "R":
-            most = CV.dark_resistor([n1, n2], b.parts, known)
-            if most["settle"]:
-                self.need("resistor_power", ref, most["why"].replace("<ref>", ref), ref in self.power_parts, rated=rated, gap=rated)
+        rated = (b.it["parts"].get(ref, {}).get("v_max") or _cap_rating(info)) if ref[:1] == "C" else _r_rating(b, ref)[0]
+        rated = rated is not None
+        if len(vals) < len(rows):
+            def known(n):
+                """The net over the corners, or the range the intent gives one that can't be solved."""
+                v = [x for r in rows if (x := v_at(r, n)) is not None]
+                return (min(v), max(v)) if v else b.it["nets"].get(n)
+            a, z = known(n1), known(n2)
+            if a and z:
+                vals = [(a[1], z[0]), (a[0], z[1])]
+            elif ask := CV.to_give([n1, n2], b.parts, known):
+                self.need("cap_voltage" if ref[:1] == "C" else "resistor_power", ref, f"{ask}, or waive it with parts.{ref}.waive "
+                          f"and the reason", ref in self.power_parts, rated=rated, gap=rated)
                 continue
+            else:
+                vals = []
         if not vals:
             # a net no DC run can solve (no model on it, or it switches): name the part and the net rather
             # than skip it without a word, since a pull-up on a switching node can run hot
@@ -1233,11 +1226,17 @@ def _corner_volts(b, tree):
     model drives (the far side of a fuse, a bead, a buck's inductor)."""
     from .design_check import _copy, _split
     it = b.it
-    vary = [(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo]
+    # a range given for a net on a connector is what can be plugged in: solved at its ends, as a rail is
+    plugged = {n: r for n, r in it["nets"].items() if b.rail(n) is None
+               and any(CV.CONNECTOR_REF.match(r_) or str(b.parts[r_].get("lib", "")).startswith("Connector") for r_, _ in b.nets.get(n, ()) if r_ in b.parts)}
+    vary = [(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo] + \
+        [(n, lo, hi) for n, (lo, hi) in sorted(plugged.items())]
     corners = _corners(vary)
     rows_out: list = []
+    moved: dict = {}
 
     def then(ctx, work):
+        moved.update(ctx["moved"])
         sp, unknown = ctx["sp"], {k.lstrip("/") for k in ctx["unknown"]}
         once, elems = _split(ctx["netlist"])
         rail_elem = {e[0].split()[1]: e[0].split()[0] for e in elems if e[0].split()[0].upper().startswith("VRAIL")}
@@ -1261,7 +1260,7 @@ def _corner_volts(b, tree):
         for i, c in enumerate(corners):
             row = {}
             for short, f in full.items():
-                if short in unknown:
+                if short in unknown or short in ctx["moved"]:
                     continue
                 node = sp(f)
                 if node == "0":
@@ -1275,13 +1274,17 @@ def _corner_volts(b, tree):
             rows_out.append((c, row))
 
     try:
-        CV._check_voltages(b.path, rails={n: v[0] for n, v in it["rails"].items()}, then=then)
+        CV._check_voltages(b.path, rails={**{n: v[1] for n, v in plugged.items()}, **{n: v[0] for n, v in it["rails"].items()}}, then=then)
     except Exception as e:  # noqa: BLE001 - reported, the formula checks still stand
         return None, f"{type(e).__name__}: {e}"
     rows = []
+    # behind an inductor the rail's own value is not it, unless a regulator holds it there (a buck's output)
+    held = {n for n in tree.comp_of if b.rail(n) is not None} | {r["vout"] for r in tree.regs.values()}
+    for _ in tree.links:
+        held |= {n for a, z, kind in tree.links.values() if kind in ("fuse", "ferrite", "jumper", "resistor") and held & {a, z} for n in (a, z)}
     for c, row in rows_out:
         for n, comp in tree.comp_of.items():
-            if n in row or comp not in tree.power:
+            if n in row or comp not in tree.power or (n in moved and n not in held):
                 continue
             v = tree.volts(n)
             if v is None:

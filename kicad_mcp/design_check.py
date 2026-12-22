@@ -869,6 +869,7 @@ NOT_LOOKED_AT = [
     "what is plugged into a connector: its voltages, levels and current",
     "how a supply starts, and RC filters the intent does not name",
 ]
+_NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
 # "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
 # library, the project's own too, could be anything, whatever it is called
 _PLAIN = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE)(_(?!POT|PHOTO|VARIABLE|TRIM)\w+)?$|DEVICE:FUSE|CONNECTOR\w*:(?!.*USB)|"
@@ -1096,6 +1097,21 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                 fails.append(f"lint {i.get('kind')}: {i.get('message') or i.get('ref') or i}")
         return {"gaps": gaps}
 
+    stress_res: dict = {}
+
+    def stressed():
+        from .stress import check_stress
+        if not stress_res:
+            stress_res.update(check_stress(str(sch), it_raw))
+        return stress_res
+
+    def dark_parts(key: str) -> set | None:
+        """The rated parts the stress check has no voltage for (rated), or whose voltage the intent can give (gap)."""
+        try:
+            return None if "stress" in skip else {n["part"] for n in stressed()["needs"] if n.get(key)}
+        except Exception:  # noqa: BLE001 - the stress section reports it
+            return None
+
     def voltages(fails, warns):
         res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
                                 rails={n: v[0] for n, v in it["rails"].items()})
@@ -1105,8 +1121,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
         gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
+        dark = dark_parts("gap") if any(v.get("give") for v in res["warnings"]) else set()   # it knows a regulator's output
+        # one it can't judge and this can: solved with something plugged in, behind a fuse
+        ours = [v for v in res["violations"] if not mine(v)]
+        fails += [_fmt(v) for v in ours if v["part"] in ((dark_parts("rated") or set()) if ours else ())]
         gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
-                 or (v.get("settle") and "waive" not in it["parts"].get(v["part"], {}))]
+                 or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
         judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x)]
         return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
@@ -1146,8 +1166,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 
     def stress_(fails, warns):
-        from .stress import check_stress
-        res = check_stress(str(sch), it_raw)
+        res = stressed()
         for f in res["findings"]:
             if not f["ok"]:
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {f['unit']}, limit {f['limit']} {f['unit']}: "
@@ -1247,10 +1266,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
+    blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
     res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": failures,
            "not_checked": unchecked({n: secs[n] for n in _SECTIONS}),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
-           "not_looked_at": list(NOT_LOOKED_AT)}
+           "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
     # kept for fab_package, which replaces the old package: that one being old is no fault of the board
     kept = dict(secs)
     if old := secs["pcb"].get("old_packages"):

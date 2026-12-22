@@ -603,12 +603,9 @@ def test_a_passive_the_dc_run_cannot_solve_is_named_not_skipped(work):
     out = _S().check_stress(sch, it)
     dark = {n["check"]: n for n in out["needs"] if "could not solve" in n["why"]}
     assert dark["resistor_power"]["part"] == "R2", out["needs"]     # the open-collector pull-up
+    assert dark["cap_voltage"]["part"] == "C1", out["needs"]
     assert not any(n["power_path"] for n in dark.values())
     by = _by(out)
-    # C1 sits on two inputs of U1 and nothing else: no voltage, but it can't pass U1's supply, 14 V at most
-    c1 = by[("cap_voltage", "C1")]
-    assert c1["ok"] and "at most 14 V, U1's supply" in c1["formula"], c1
-    _ap(c1["value"], RAILS["+12V"]["max"])
     # the reference has no model, so its bias resistor R1 is not solved either. Left out of the DC run, the CJ431
     # lets REF rise to 12 V and R1 seem to burn nothing; a TL431-type reference with K on REF holds VREF, 2.5 V, there
     # (TL431 data sheet), and R1 burns 9.5² / 2.7k = 33 mW
