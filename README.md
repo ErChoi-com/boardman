@@ -1,4 +1,4 @@
-# Boardman
+# Tracewright
 
 A KiCad 10 MCP server.
 
@@ -275,8 +275,8 @@ missing fails and names it.
 | everything | KiCad 10: `kicad-cli` and the `pcbnew` Python module | 10.0.9 |
 | everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
-| `run_firmware`, the end-to-end test | Renode | 1.17.0 |
-| the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| `run_firmware`, the end-to-end test | Renode | 1.17.1 |
+| the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
@@ -285,12 +285,13 @@ Ubuntu 24.04:
 
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
-sudo apt install kicad kicad-symbols kicad-footprints kicad-packages3d libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
-# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.0_amd64.deb)
-sudo apt install ./renode_1.17.0_amd64.deb
+sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
+  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
+# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
+sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
-git clone https://github.com/ErChoi-com/boardman && cd boardman
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
 python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
 .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
@@ -302,16 +303,17 @@ On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-t
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/ErChoi-com/boardman
-cd boardman
+git clone https://github.com/ErChoi-com/tracewright
+cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 ```
 
 KiCad's Windows install includes ngspice. Renode: the portable build from
-https://github.com/renode/renode/releases (tested with 1.17), with `RENODE` set to its folder or
-executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
+https://github.com/renode/renode/releases (tested with 1.17.1), with `RENODE` set to its folder or
+executable, or on PATH. ARM GCC: Arm's GNU toolchain (tested with 13.2.rel1) from
+https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads, its `bin` folder on PATH.
 
 The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
 
@@ -347,7 +349,7 @@ Renode run, one stage per test (about 15 minutes).
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
    Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
    constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
-   `boardman_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
    `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 

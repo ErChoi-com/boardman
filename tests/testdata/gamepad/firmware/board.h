@@ -1,4 +1,4 @@
-/* Pin map: must match the schematic (checked with boardman check firmware_pins via pins.json). */
+/* Pin map: must match the schematic (checked with tracewright check firmware_pins via pins.json). */
 #ifndef BOARD_H
 #define BOARD_H
 #include "regs.h"

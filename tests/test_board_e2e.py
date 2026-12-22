@@ -45,7 +45,7 @@ import zipfile
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.app import load
+from kicad_mcp.app import KICAD_CLI, load
 from kicad_mcp.design_check import _SECTIONS
 from kicad_mcp.netlist_design import check, parse
 
@@ -95,16 +95,23 @@ PINS = {"mcu": "STM32F103C8Tx", "pins": {
     "PA11": {"function": "USB_DM"}, "PA12": {"function": "USB_DP"},
     "PA0": {"function": "GPIO_Input", "label": "BTN", "pull": "up"}}}
 
-_ROOT = Path(tempfile.mkdtemp(prefix="boardman_e2e_"))
+_ROOT = Path(tempfile.mkdtemp(prefix="tracewright_e2e_"))
 atexit.register(shutil.rmtree, _ROOT, ignore_errors=True)
 _DONE: dict[str, object] = {}
 
 
 def need(tool: str) -> str:
-    """The path of an external program, or a failure that names it."""
-    p = shutil.which(tool)
+    """The path of an external program, found the way the tools find it (Renode by RENODE, kicad-cli in
+    KICAD_BIN or KiCad's own folder, else on PATH), or a failure that names it."""
+    if tool == "renode":
+        from kicad_mcp.firmware import renode_exe
+        try:
+            return str(renode_exe())
+        except FileNotFoundError as e:
+            raise AssertionError(f"{e}: see the README's setup section") from None
+    p = KICAD_CLI if tool == "kicad-cli" and KICAD_CLI.is_file() else shutil.which(tool)
     assert p, f"{tool} is not installed or not on PATH: see the README's setup section"
-    return p
+    return str(p)
 
 
 def _stage(name: str, build):
@@ -240,7 +247,7 @@ def _behaviour(sch: str, out: Path, defines: tuple = ()) -> list[str]:
     bad = [f"Renode: {e}" for e in r["errors"]]
     con = r["uart"].get(ex["header"], "")
     elsewhere = {u: t for u, t in r["uart"].items() if u != ex["header"]}
-    if "boardman e2e: hello" not in con:
+    if "tracewright e2e: hello" not in con:
         bad.append(f"no console on {ex['header']}, the UART wired to the header ({ex['uart_connectors']}); "
                    f"output went to {sorted(elsewhere) or 'no UART'}")
     if elsewhere:
@@ -613,7 +620,7 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
     assert abs(float(now["Mid X"]) - (x0 + dx)) < 1e-3 and abs(float(now["Mid Y"]) + (y0 + dy)) < 1e-3, (now, x0 + dx, -(y0 + dy))
     fw = _run(sch, d / "fw")
     text = "".join(fw["uart"].values())
-    assert "boardman e2e: hello" in text and "BME280: no answer" in text, (text, fw["errors"])
+    assert "tracewright e2e: hello" in text and "BME280: no answer" in text, (text, fw["errors"])
     fw = _run(sch, d / "fw77", ("BME280_ADDR=0x77",))     # the sensor is still there, at its new address
     text = "".join(fw["uart"].values())
     assert "BME280 id 0x60" in text, (text, fw["errors"])
