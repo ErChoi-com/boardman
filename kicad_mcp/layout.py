@@ -205,25 +205,24 @@ def _shape_overlaps(b, pairs: list, gap: float = 0.0) -> list:
     """Of the pairs whose courtyard boxes overlap, those whose courtyards really do, as KiCad's DRC
     judges it (courtyards_overlap): a stepped courtyard (SOT-23, a fuse) leaves room in its corners
     that its box does not. A part with no courtyard is judged by its box, as before."""
-    fps: dict = {}
+    fps: dict = {}   # a reference can repeat (REF** on mounting holes and logos): every footprint of the name
     for fp in b.GetFootprints():
-        fps.setdefault(fp.GetReference(), fp)
-    out = []
-    for ra, rb in pairs:
-        fa, fb = fps.get(ra), fps.get(rb)
-        if fa is None or fb is None:
-            out.append([ra, rb])
-            continue
+        fps.setdefault(fp.GetReference(), []).append(fp)
+
+    def meet(fa, fb) -> bool:
         ca = fa.GetCourtyard(pcbnew.B_CrtYd if fa.IsFlipped() else pcbnew.F_CrtYd)
         cb = fb.GetCourtyard(pcbnew.B_CrtYd if fb.IsFlipped() else pcbnew.F_CrtYd)
         if not ca.OutlineCount() or not cb.OutlineCount():
-            out.append([ra, rb])
-            continue
+            return True   # no courtyard to compare: the boxes' verdict stands
         x = pcbnew.SHAPE_POLY_SET(ca)
         if gap > 0:
             x.Inflate(iu(gap), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, iu(0.005))
         x.BooleanIntersection(cb)
-        if x.Area() > 0:
+        return x.Area() > 0
+    out = []
+    for ra, rb in pairs:
+        la, lb = fps.get(ra), fps.get(rb)
+        if not la or not lb or any(meet(fa, fb) for fa in la for fb in lb if fa is not fb):
             out.append([ra, rb])
     return out
 

@@ -192,3 +192,26 @@ def test_layout_report_judges_courtyard_overlap_on_the_shapes_as_drc_does(board)
     assert both() == ([], False)
     move_footprint(board, "C11", -0.5, 1.0, relative=True)
     assert both() == ([["C11", "U2"]], True)
+
+
+def test_layout_report_finds_an_overlap_under_a_repeated_reference(board):
+    """Two mounting holes both named REF**, one of them under R1: the overlap is reported every time,
+    as DRC reports it, whichever of the two holes KiCad lists first. Catches: one footprint kept per
+    reference, so the pair was judged on the wrong hole at random."""
+    from kicad_mcp.app import forget, load
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.layout import layout_report
+    place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 120, 120)
+    for i, (x, y) in enumerate(((110, 110), (120.5, 120))):
+        place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", f"H{i}", "M3", x, y)
+    forget()
+    b = load(board)
+    for fp in b.GetFootprints():
+        if fp.GetReference().startswith("H"):
+            fp.SetReference("REF**")
+    b.Save(board)
+    forget()
+    assert "courtyards_overlap" in {v.get("type") for v in run_drc(board, max_items=200)["details"]}
+    for _ in range(4):
+        forget()
+        assert ["R1", "REF**"] in [sorted(p) for p in layout_report(board)["overlaps"]]
