@@ -20,10 +20,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
-from kicad_mcp import project, hierarchy, schematic as SC, sch_autoplace  # noqa: E402
+from kicad_mcp import project, hierarchy, schematic as SC, sch_autoplace, schematic_extra  # noqa: E402
 from kicad_mcp import sexpr as S  # noqa: E402
 
 NAME = "NodeX-F407"
+REV, DATE = "A", "2026-12-22"     # the title block of every sheet; change both with the design
+TITLES = {"power": "power input and rails", "mcu": "STM32F407 and its support", "usb_can": "USB and CAN",
+          "analog": "analog inputs", "motor": "motor driver and encoder", "io": "expansion headers"}
 OUT = HERE / NAME
 
 # ----------------------------------------------------------------------------- footprints
@@ -534,6 +537,8 @@ def build():
         report[s] = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(d["power"]), d["nc"])
     for pin, _why in PWR_FLAGS:
         SC.add_power_flag(str(files[P[pin.split(".")[0]][3]]), resolve(pin)[0])
+    for path, title in [(root, "NodeX-F407")] + [(files[s], f"NodeX-F407: {TITLES.get(s, s)}") for s in SHEETS]:
+        schematic_extra.set_title_block(str(path), title=title, date=DATE, rev=REV, company="tracewright example")
     (OUT / "intent.json").write_text(json.dumps(INTENT, indent=2), encoding="utf-8")
     return {s: {k: v for k, v in r.items() if k in ("placed", "blocks", "paper", "wires", "labels")}
             for s, r in report.items()}
