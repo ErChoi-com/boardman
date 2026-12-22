@@ -92,6 +92,7 @@ kicad_mcp/
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
                        `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
+                       (docs/usb-real-drivers.md: which systems' own drivers have taken it)
   fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
                        (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
                        rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for

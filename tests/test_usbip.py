@@ -122,6 +122,7 @@ def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for()
             assert other.read(12)[11] == 1 and client().attach()[0] == 1, "a device in use is listed, and refused"
             quiet.s.settimeout(10)
             assert quiet.s.recv(1) == b"", "a client that says nothing keeps its connection"
+            assert ";" not in m.r.cmd(f"sysbus.{U.USBIP} Status"), "an error, and nothing went wrong"
             if turn:                                    # and one that takes no answers must not stop the machine
                 c.s.settimeout(20)
                 one = struct.pack(">10I", 1, 1, 0x10005, 1, 9, 0, 64, 0, 0, 1) + bytes(8)
@@ -180,7 +181,7 @@ $B mount -t devtmpfs d /dev; $B mount -t proc p /proc; $B mount -t sysfs s /sys
 cd /mod; /bin/guest mod hid.ko hid-generic.ko usbhid.ko usbip-core.ko vhci-hcd.ko cdc-acm.ko joydev.ko
 $B ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
 /bin/guest 10.0.2.2 $($B sed 's/.*bport=\\([0-9]*\\).*/\\1/' /proc/cmdline) $($B sed 's/.*bsec=\\([0-9]*\\).*/\\1/' /proc/cmdline)
-$B dmesg | $B grep "usb 1-"
+$B dmesg | $B grep -E "usb 1-|hid|input:|cdc_acm"
 $B poweroff -f
 """, encoding="utf-8")
     init.chmod(0o755)
@@ -196,10 +197,29 @@ def _boot(port: int, seconds: int):
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
+def _until_done(m, q) -> str:
+    """The machine in step with the wall clock until the Linux is off again; what that printed."""
+    try:
+        start, t = time.monotonic(), 0.0
+        while q.poll() is None and time.monotonic() - start < 100:
+            m.run(0.02)
+            t += 0.02
+            time.sleep(max(0.0, start + t - time.monotonic()))
+        return q.communicate(timeout=10)[0].decode("utf-8", "replace")
+    finally:
+        q.kill()
+        m.host("Paused false")
+
+
+# the board's buttons and the kernel's codes for a gamepad's buttons 1, 2, ... (BTN_GAMEPAD on)
+BUTTONS = {n: 0x130 + i for i, n in enumerate(("A", "B", "X", "Y", "L", "R", "SELECT", "START"))}
+
+
 def test_linux_takes_the_gamepad_and_its_axes_follow_the_board():
-    """The kernel's HID and input drivers name the device and report the stick's volts x 255 / 3.3; the report Linux sends
-    (200 of 255) sets the motor's PWM, which the firmware scales to 60 % at most.
-    Catches: a report descriptor only this project's own host understands, input reports late or doubled, output reports lost."""
+    """The kernel's HID and input drivers name the device, report the stick's volts x 255 / 3.3 and each button pressed on
+    the board as that button; the report Linux sends (200 of 255) sets the motor's PWM, which the firmware scales to 60 %
+    at most. Catches: a report descriptor only this project's own host understands, input reports late or doubled, buttons
+    swapped, output reports lost."""
     _linux()
     d = T._gamepad()
     sch = str(next((d / "board").glob("*.kicad_sch")))
@@ -210,7 +230,7 @@ def test_linux_takes_the_gamepad_and_its_axes_follow_the_board():
         b.set(nets[0], 0.3)
         b.set(nets[1], 3.0)
         b.run(0.3)
-        q = _boot(b.usbip(), 12)
+        q = _boot(b.usbip(), 16)
         b.speed = 1.0
         b.resume()
         end = time.monotonic() + 90
@@ -218,7 +238,11 @@ def test_linux_takes_the_gamepad_and_its_axes_follow_the_board():
             time.sleep(0.2)
         time.sleep(4)
         b.set(nets[0], 1.65)
-        time.sleep(6)
+        for name in (*BUTTONS, "UP"):
+            for down in (True, False):
+                b.press(name, down)
+                time.sleep(0.2)
+        time.sleep(4)
         drive = [x["drive"] for x in b.state()["loads"].values()]
         out = q.communicate(timeout=60)[0].decode("utf-8", "replace")
         errors, status = b.errors, b.usbip_status()
@@ -231,7 +255,24 @@ def test_linux_takes_the_gamepad_and_its_axes_follow_the_board():
     ax = [re.findall(r"code 0 value (\d+)", x)[0] for x in lines if re.search(r"type 3 code 0 value", x)]
     assert ax and abs(int(ax[-1]) - round(1.65 / 3.3 * 255)) <= 1, lines
     assert any("output report written 2" in x for x in lines) and abs(max(drive) - 200 / 255 * 0.6) < 0.01, (drive, lines)
+    keys = [tuple(map(int, re.findall(r"code (\d+) value (\d+)", x)[0])) for x in lines if "type 1 " in x]
+    assert keys == [(code, v) for code in BUTTONS.values() for v in (1, 0)], keys
+    assert re.findall(r"type 3 code 17 value (-?\d+)", out) == ["-1", "0"], lines       # the d-pad: ABS_HAT0Y
+    assert "hid-generic 0003:1209:4701" in out and "Gamepad" in out, out[-2000:]
     assert errors == [] and ";" not in status, (errors, status)
+
+
+def test_linux_refuses_a_broken_report_descriptor():
+    """The gamepad with its descriptor's last byte, End Collection, turned into padding: the kernel still enumerates it, and its HID
+    driver says what is wrong and makes no input device. Catches: a run called recognised because the device was attached."""
+    _linux()
+    d = T._gamepad(("    0xC0               /* End Collection */", "    0x00"))
+    m = T.Machine(d, d / "firmware" / "out" / "gamepad.elf")
+    q = _boot(_listen(m), 4)
+    out = _until_done(m, q)
+    assert "New USB device found, idVendor=1209, idProduct=4701" in out, out[-2500:]
+    assert "unbalanced collection at end of report description" in out and "failed with error -22" in out, out[-2500:]
+    assert "G evdev" not in out and "input: DIY" not in out, out[-2500:]
 
 
 def test_linux_opens_the_cdc_port_and_gets_every_byte_back():
@@ -239,17 +280,7 @@ def test_linux_opens_the_cdc_port_and_gets_every_byte_back():
     Catches: bytes lost or doubled over packets, a zero-length packet missing at the end of a transfer."""
     _linux()
     m = T._cdc()
-    q = _boot(_listen(m), 6)
-    try:
-        start, t = time.monotonic(), 0.0
-        while q.poll() is None and time.monotonic() - start < 100:
-            m.run(0.02)
-            t += 0.02
-            time.sleep(max(0.0, start + t - time.monotonic()))
-        out = q.communicate(timeout=10)[0].decode("utf-8", "replace")
-    finally:
-        q.kill()
-        m.host("Paused false")
+    out = _until_done(m, _boot(_listen(m), 6))
     lines = re.findall(r"G tty (\d+) chars '(.*?)'", out)
     abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     assert lines == [("180", "".join(abc[(i + k) % 26] for i in range(180))) for k in range(3)], (lines, out[-2500:])
