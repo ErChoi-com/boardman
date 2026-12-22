@@ -9,7 +9,10 @@ a broken tw-rule contract, a host level that wraps, a stick that wraps, state le
 a press lost depending on order. The embedded layer's mutant (main.c stepping the logic twice per
 millisecond) is one the PC build cannot see: only the chip run and its comparison catch it.
 
-Needs a C compiler (logic layer) and Renode plus arm-none-eabi-gcc (embedded layer); a missing
+Where Renode isn't installed (its CPU files hold the register addresses), what can't be looked at is
+not checked, with the reason, and the correct firmware is never blamed for it.
+
+Needs a C compiler (logic layer), and Renode plus arm-none-eabi-gcc (embedded layer); a missing
 tool skips that test.
 """
 from __future__ import annotations
@@ -31,6 +34,10 @@ from kicad_mcp import properties as P
 EX = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 BOARD = EX / "board"
 _SCH: dict = {}
+NO_CC = not (shutil.which("cc") or shutil.which("gcc") or shutil.which("clang"))
+# the STM32F072's register addresses (RM0091, memory map), for a PC without Renode's CPU files
+GPIO_ONLY = {f"gpioPort{p}": ("GPIOPort.STM32_GPIOPort", 0x48000000 + 0x400 * i) for i, p in enumerate("ABCDEF")}
+F072 = {**GPIO_ONLY, "timer3": ("Timers.STM32_Timer", 0x40000400), "adc": ("Analog.STM32F0_ADC", 0x40012400)}
 
 # (property name contains, file, text, replaced by, the mistake)
 LOGIC_MUTANTS = [
@@ -101,10 +108,14 @@ def _row(res, name):
     return rows
 
 
-@pytest.mark.skipif(not (shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")), reason="no C compiler")
-def test_logic_layer_catches_each_planted_mistake(work):
+@pytest.mark.skipif(NO_CC, reason="no C compiler")
+def test_logic_layer_catches_each_planted_mistake(work, monkeypatch):
     """catches: every mistake in LOGIC_MUTANTS, each failing the property written for it (and the
     clean firmware passing every property)."""
+    try:
+        F.FW.renode_exe()
+    except FileNotFoundError:
+        monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: F072)
     sp = _spec()
     clean, _ = F.logic_layer(sp, None, seeds=range(30))
     bad = [r for r in clean if r["passed"] is not True]
@@ -117,6 +128,48 @@ def test_logic_layer_catches_each_planted_mistake(work):
                 assert r["passed"], f"{r['name']}: {r.get('failure')}"
         P.catches(check, lambda r: EX / "firmware", break_it=lambda d, i=i, f=file, o=old, n=new:
                   _mutant(Path(work), i, [(f, o, n)]), seeds=[0])
+
+
+def _logic_with(monkeypatch, bases: dict):
+    """The logic layer's rows on the example's firmware as written, on a PC whose Renode gives these
+    addresses ({}: no Renode at all), and the spec."""
+    def absent():
+        raise FileNotFoundError("Renode not found: set RENODE")
+    if not bases:
+        monkeypatch.setattr(F.FW, "renode_exe", absent)
+    monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: bases)
+    sp = _spec()
+    return F.logic_layer(sp, None, seeds=range(10))[0], sp
+
+
+@pytest.mark.skipif(NO_CC, reason="no C compiler")
+def test_without_renode_nothing_is_blamed_on_the_firmware(monkeypatch):
+    """catches: buttons that can't be driven, as their port's address isn't known, reported as buttons the
+    firmware ignores; a check of the registers passing though it read none; a property left out unsaid."""
+    blind, sp = _logic_with(monkeypatch, {})
+    assert blind and all(r["passed"] is None and r["missing"].startswith("not checked: ")
+                         and "Renode" in r["missing"] and "addresses" in r["missing"] for r in blind), blind
+    assert any("addresses" in m and "Renode" in m for m in sp["missing"]), sp["missing"]
+    monkeypatch.undo()
+    names = {r["name"] for r in blind}
+    for named in {n for n, *_ in LOGIC_MUTANTS}:       # what a full run checks is there, as not checked
+        assert any(named in n for n in names), (named, sorted(names))
+
+
+@pytest.mark.skipif(NO_CC, reason="no C compiler")
+def test_without_the_timers_address_only_pwm_is_not_checked(monkeypatch):
+    """catches: a tw-rule on a PWM pin reported as broken when the pin's duty can't be read, the PWM cap left
+    out unsaid, and 'changes no pin, timer or PWM setting' passed when the timer was not looked at."""
+    rows, _ = _logic_with(monkeypatch, GPIO_ONLY)
+    assert not [r for r in rows if r["passed"] is False], [r for r in rows if r["passed"] is False]
+    for name in ("PA6 PWM stays under its cap", "PA6 PWM rises", "contract:"):
+        assert all(r["passed"] is None and r["missing"].startswith("not checked: ") and "PA6" in r["missing"]
+                   for r in _row(rows, name)), _row(rows, name)
+    for name in ("reports follow what is held", "running setup again", "nothing after setup touches"):
+        assert all(r["passed"] is None and r["missing"].startswith("partly checked: ") and "PA6" in r["missing"]
+                   for r in _row(rows, name)), _row(rows, name)
+    for name in ("field of its own", "changes only its own field", "matches the pin map", "helper changes only"):
+        assert all(r["passed"] is True for r in _row(rows, name)), _row(rows, name)
 
 
 @pytest.mark.skipif(not (shutil.which("arm-none-eabi-gcc") and shutil.which("sh")),
