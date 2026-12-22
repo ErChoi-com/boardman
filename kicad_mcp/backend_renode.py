@@ -527,7 +527,7 @@ class RenodeBackend(Backend):
         errors = [f"Renode: {msg}" for msg in self._r.logged]
         self._r.logged.clear()
         notes, self._said = self._said + self._accesses(errors), []
-        crashed, noted = core_state(s["core"])
+        crashed, noted = core_state(s["core"], self.plan["crystal"])
         errors += crashed
         notes += noted
         regs: dict = {}

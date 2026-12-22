@@ -208,7 +208,7 @@ def test_ina228_found_at_its_strapped_address_reads_like_the_robot(work):
     or address (the sample says not ready), the STM32H753 CPU file missing."""
     sch, fw = _ina228_board(work)
     out = F.run_firmware(sch, _elf(INA228_ELF), firmware=fw, seconds=SENSOR_RUN_S)
-    assert out["errors"] == [] and out["not_modelled"] == [], out
+    assert out["errors"] == [] and out["not_modelled"] == [F.NO_CRYSTAL], out     # the Nucleo's clock isn't drawn here
     lines = _lines(out["uart"].get("usart3", ""))
     assert any(BOOT.fullmatch(ln) for ln in lines), out
     got = [INA228_LINE.fullmatch(ln) for ln in lines]
@@ -226,7 +226,7 @@ def test_ina228_strapped_elsewhere_is_not_found(work):
     part must still be attached, so a part left off the bus does not pass for a wrong address."""
     sch, fw = _ina228_board(work, a0="+3V3")
     out = F.run_firmware(sch, _elf(INA228_ELF), firmware=fw, seconds=SENSOR_RUN_S)
-    assert out["not_modelled"] == [], out             # on the bus, just at another address
+    assert out["not_modelled"] == [F.NO_CRYSTAL], out     # on the bus, just at another address
     lines = _lines(out["uart"].get("usart3", ""))
     assert NOT_READY in lines, out
     assert not any(INA228_LINE.fullmatch(ln) for ln in lines), out
@@ -239,7 +239,7 @@ def test_a_part_from_a_register_table_runs_with_the_firmware(work):
     including the generated model (Renode then rejects the board: an error and no output), the
     part left out of the simulation (listed as not modelled)."""
     out = F.run_firmware(_neonkey_with_lm75b(work), _elf(NEONKEY), seconds=1.0)
-    assert out["errors"] == [] and out["not_modelled"] == [], out
+    assert out["errors"] == [] and out["not_modelled"] == F.clock_note("stm32f4", None) and "72 MHz" in out["not_modelled"][0], out
     assert any(ln.startswith(HELLO) for ln in _lines(out["uart"].get("usart1", ""))), out
     run = (Path(out["dir"]) / "run.resc").read_text(encoding="utf-8").splitlines()
     inc = [i for i, ln in enumerate(run) if ln.startswith("include @") and ln.endswith("/LM75Stub.cs")]

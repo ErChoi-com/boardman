@@ -373,6 +373,11 @@ class _Sch:
         found = re.findall(r"(?:\d+-)?(\d+) ?([KM])i?B (flash|RAM)", str(info.get("description", "")), re.I)
         return {kind.lower(): int(n) << (10 if unit in "Kk" else 20) for n, unit, kind in found}
 
+    def crystal(self) -> bool | None:
+        """Whether an STM32's external oscillator pin has a part on it; None when the symbol has no such pin."""
+        at = next((self.gpio[p] for p in HSE_PINS if p in self.gpio), None)
+        return self.wired(at[1], at[0]) if at else None
+
     def pin(self, ref, num) -> dict:
         return self.parts.get(ref, {}).get("pins", {}).get(num, {})
 
@@ -948,7 +953,11 @@ def _core():        # core_state's numbers
     exc = int(bus.ReadDoubleWord(0xE000ED04)) & 511
     known = 0x20000000 <= sp < 0x20000000 + 0x4000000 and sp & 3 == 0 and 3 <= exc <= 6
     at, psr = [int(bus.ReadDoubleWord(sp + o)) if known else 0 for o in (24, 28)]
-    return [exc, primask & 1, int(bus.ReadWord(pc)) if pc < 0x40000000 else 0, pc, at, psr, _resets[0]]
+    try:                # RCC_CR's HSEON, bit 16 in every STM32 family; an nRF52 has no such block, nor has Renode's STM32F1
+        hse = int(monitor.Machine['sysbus.rcc'].ReadDoubleWord(0)) >> 16 & 1
+    except Exception:
+        hse = 0
+    return [exc, primask & 1, int(bus.ReadWord(pc)) if pc < 0x40000000 else 0, pc, at, psr, _resets[0], hse]
 '''
 
 # IronPython run inside Renode (the monitor reads escapes in it: chr(10), not a backslash-n): every UART's bytes to uart_<name>.txt, each LED change (virtual
@@ -1016,12 +1025,27 @@ for _f in _files:
 _EXCEPTIONS = {2: "NMI", 3: "HardFault", 4: "MemManage", 5: "BusFault", 6: "UsageFault", 11: "SVCall", 14: "PendSV", 15: "SysTick"}
 BRANCH_TO_SELF = 0xE7FE
 RESETS_MANY = 3
+NO_CRYSTAL = ("The firmware starts the external oscillator (HSE), and the board has nothing on OSC_IN: here it is ready at once, on "
+              "the chip it never is.")
+HSE_PINS = ("PH0", "PF0")               # OSC_IN on the STM32F4, F7, H7 and L0; without a PH0, on the F0
+# where Renode has SysTick run at a fixed rate, whatever the firmware sets the clock to: the families' most, or its own guess
+FIXED_CLOCK = {"stm32f0": 48e6, "stm32f042": 48e6, "stm32f072": 48e6, "stm32f103": 72e6, "stm32f4": 72e6, "stm32f412": 72e6,
+               "stm32f429": 72e6, "stm32f746": 216e6, "stm32f777": 216e6}
 
 
-def core_state(state: list) -> tuple[list, list]:
+def clock_note(cpu: str, systick_hz) -> list:
+    """What to say of the clock when the firmware's pin file doesn't give it."""
+    if cpu not in FIXED_CLOCK or systick_hz and systick_hz != RENODE_SYSTICK.get(cpu):
+        return []
+    return [f"Clock: SysTick is taken to run at {FIXED_CLOCK[cpu] / 1e6:g} MHz. What the firmware sets its clock to isn't followed: "
+            f"give it as sysclk_hz in the firmware's pin file, or its times are off by as much."]
+
+
+def core_state(state: list, crystal: bool | None = None) -> tuple[list, list]:
     """(errors, notes) from what BOARD_PY's _core() saw at the end of a step: Renode itself says nothing of a firmware that has
-    crashed. state: [exception it is in, PRIMASK, instruction at PC, PC, PC and flags stacked by a fault, resets so far]."""
-    exc, primask, op, pc, at, psr, resets = state
+    crashed. state: [exception it is in, PRIMASK, instruction at PC, PC, PC and flags stacked by a fault, resets so far, whether the firmware has its external oscillator on].
+    crystal: whether the board has something on that oscillator's pin."""
+    exc, primask, op, pc, at, psr, resets, hse = state
     errors, notes = [], []
     if 3 <= exc <= 6:
         where = f", from the code at 0x{at:08x}" if psr & 1 << 24 and at < 0x20000000 else ""       # its handler hasn't pushed more
@@ -1031,6 +1055,8 @@ def core_state(state: list) -> tuple[list, list]:
                       f"{_EXCEPTIONS.get(exc) or f'interrupt {exc - 16}'}")
     elif op == BRANCH_TO_SELF and primask:
         notes.append("The firmware sits in an endless loop with interrupts off (main returned, or it stopped on purpose).")
+    if hse and crystal is False:
+        notes.append(NO_CRYSTAL)
     if resets:
         notes.append("The firmware or a watchdog reset the chip.")
     if resets >= RESETS_MANY:
@@ -1164,8 +1190,8 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         from .bench_worker import run_board
         return run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
-    said = check_arm_image(elf, S.part_names[0], S.memory())
     timed = _event_lines(inputs or [], S, ex, seconds)
+    said = check_arm_image(elf, S.part_names[0], S.memory())
     exe = renode_exe()
     for f in [*out.glob("*.txt"), out / "usb.json"]:
         f.unlink(missing_ok=True)
@@ -1226,9 +1252,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
-    host, not_modelled = {}, [*ex["not_modelled"], *said]
+    host, not_modelled = {}, [*ex["not_modelled"], *said, *clock_note(ex["cpu"], ex["systick_hz"])]
     if (out / "core.txt").is_file():
-        crashed, noted = core_state([int(v) for v in (out / "core.txt").read_text().split()])
+        crashed, noted = core_state([int(v) for v in (out / "core.txt").read_text().split()], S.crystal())
         errors += crashed
         not_modelled += noted
     if ex["usb"] and (out / "usb.json").is_file():

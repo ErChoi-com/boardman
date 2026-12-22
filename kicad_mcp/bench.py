@@ -42,7 +42,7 @@ from .backend import Backend, Snapshot
 from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
-from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode,
+from .firmware import (CONNECTOR_PREFIXES, clock_note, _head, _ident, _renode_port, _Sch, export_renode,
                        pin_name, read_firmware, renode_exe)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
@@ -245,11 +245,11 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
 
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
-    not_simulated = list(ex["not_modelled"])
+    not_simulated = [*ex["not_modelled"], *clock_note(ex["cpu"], ex["systick_hz"])]
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
-    return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0], "memory": S.memory(),
+    return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0], "memory": S.memory(), "crystal": S.crystal(),
             "repl": ex["repl"], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
