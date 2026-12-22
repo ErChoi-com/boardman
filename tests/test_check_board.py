@@ -411,12 +411,13 @@ def test_signals_dont_apply_only_to_a_board_with_nothing_that_signals(tmp_path):
                  "D1": ("Device:LED", "passive"), **({"X9": part} if part else {})}
         return _D()._signal_parts(SimpleNamespace(
             parts={r: {"lib": lib, "pins": {"1": {"name": "1", "type": t}}} for r, (lib, t) in parts.items()}, nets={n: [] for n in nets}), sch)
-    assert left() == []
+    assert left() == left(nets=("+5V", "GND", "/VIN", "Net-(R1-Pad1)", "LED_A", "OUT")) == []
     for part in (("Connector:USB_C_Receptacle", "passive"), ("Connector:RJ45", "passive"), ("Connector:Conn_Coaxial", "passive"),
                  ("my_lib:Thing", "passive"), ("LED:WS2812B", "passive"), ("", "passive"), ("Device:Crystal", "passive"),
                  ("Connector_Generic:Conn_01x02", "output"), ("MCU_ST_STM32F4:STM32F407VGTx", "bidirectional")):
         assert [x.split()[0] for x in left(part)] == ["X9"], part
-    for nets in (("CAN_P", "CAN_N"), ("TX+", "TX-"), ("USB_DP", "A"), ("SDA", "A")):
+    for nets in (("CAN_P", "CAN_N"), ("TX+", "TX-"), ("CAN_H", "CAN_L"), ("CANH", "CANL"), ("BUS_A", "BUS_B"), ("X_P1", "X_N1"), ("MOSI", "A"),
+                 ("sheet/RX", "A"), ("SWDIO", "A"), ("I2S_BCK", "A"), ("SPI1_CLK", "A"), ("USB_DP", "A"), ("SDA", "A")):
         assert left(nets=nets), nets
     (tmp_path / "b.kicad_dru").write_text("(version 1)\n(rule clk (constraint length (max 30mm)))", encoding="utf-8")
     assert left() == ["a length rule in b.kicad_dru"]

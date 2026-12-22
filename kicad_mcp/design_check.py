@@ -121,10 +121,11 @@ def _num(v, what: str) -> float:
     sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
         t, unit, scaled = v.strip().replace("−", "-").replace("℃", "°C"), None, True
+        t = re.sub(r"(?i)(?<![a-z])ppm\b(?=\s*(/|$))", "ppm", re.sub(r"(?i)deg\s*C\b", "°C", t))
         if what.startswith("parts["):
-            t = t.lstrip("±")                  # '±12 V' as a datasheet gives a rating
+            t = re.sub(r"^(±|\+/?-)\s*", "", t)                  # '±12 V' as a datasheet gives a rating
         if key.endswith("noise_nv"):
-            t = re.sub(r"\s*/\s*(?:√|rt|sqrt\(?)\s*Hz\)?$", "", t)
+            t = re.sub(r"\s*/\s*(?:√|rt|sqrt)\s*\(?Hz\)?$", "", t)
         if m := _RKM_VALUE.fullmatch(t):
             x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
             unit = {"V": "V", "A": "A", "R": "ohm", "r": "ohm"}.get(m[2])
@@ -883,6 +884,8 @@ _NO_MATHS = re.compile(r"DEVICE:(D|Q|R)(_\w+)?$|DIODE:|TRANSISTOR_\w+:|AMPLIFIER
 _NO_ANALOG = re.compile(r"DEVICE:(LED|CRYSTAL|RESONATOR)(_\w+)?$|LED:|OSCILLATOR:|CONNECTOR\w*:|MCU_\w+:|MEMORY_\w+:|REGULATOR_\w+:|"
                         r"INTERFACE(_USB|_UART|_EXPANSION)?:|SENSOR\w*:")
 _BUS_NAME = re.compile(r"(?<![A-Z])(SDA|SCL|USB|D[+-]|DP|DM|CC[12]?)(?![A-Z])")
+_SIGNAL_NAME = re.compile(r"(?<![A-Z])(S?CLK|CLOCK|SCK|MCLK|BCK|BCLK|LRCK|MISO|MOSI|SDI|SDO|CIPO|COPI|N?CS|N?SS|TXD?|RXD?|RTS|CTS|SWDIO|SWO|TCK|TMS|TDI|TDO|"
+                          r"CAN[HL]?|LIN|I2[CS]|SPI|UART|USART|RS-?(232|422|485)|LVDS|MDI|MDIO|MDC|HDMI|TMDS|SDIO|QSPI|ETH|PWM|ONEWIRE|1-?WIRE)(?![A-Z])")
 _AMP_PIN = re.compile(r"[+-]|(?!D[+-]|VREF)\w*[+-]|[+-]\w+|\w*IN_?[A-D]?_?[PNM]\d*|AIN\d*")
 
 
@@ -930,17 +933,18 @@ def _no_analog(b: _Board) -> dict | None:
 # parts that neither send nor take a signal, and connectors that carry no fast one by their name
 _NO_SIGNALS = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE|D|LED|Q)(_\w+)?$|DEVICE:FUSE|DIODE:|TRANSISTOR_\w+:|"
                          r"SWITCH:|MECHANICAL:|JUMPER:|CONNECTOR_GENERIC\w*:|"
-                         r"CONNECTOR:(CONN_\d+X\d+|SCREW_TERMINAL|BARREL_JACK|TESTPOINT|BATTERY)|BATTERY")
+                         r"CONNECTOR:(CONN_\d+X\d+|SCREW_TERMINAL|BARREL_JACK|TESTPOINT)|DEVICE:BATTERY(_CELL)?$")
 _SIGNAL_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
 _FAST_RULE = re.compile(r"\(constraint\s+(length|skew|diff_pair_\w+)", re.I)
 _TRANSISTOR = re.compile(r"DEVICE:Q(_\w+)?$|TRANSISTOR_\w+:")
 
 
 def _pairs(nets) -> list[str]:
-    """Nets named as the two halves of a differential pair, as KiCad pairs them: X+ and X-, X_P and X_N, XP and XN."""
+    """Nets named as the two halves of a differential pair, X+ and X-, X_P and X_N, XP and XN as KiCad pairs them,
+    their numbered kind (LVDS_P1 and LVDS_N1), and _H/_L and _A/_B as CAN and RS-485 name theirs."""
     have = set(nets)
-    return [f"{n}/{n[:-1]}{o}" for n in sorted(have) for e, o in (("+", "-"), ("P", "N"))
-            if len(n) > 1 and n.endswith(e) and f"{n[:-1]}{o}" in have]
+    return [f"{n}/{m[1]}{o}{m[3]}" for n in sorted(have) for e, o in (("[+]", "-"), ("P", "N"), ("(?<=_)H", "L"), ("(?<=_)A", "B"))
+            if (m := re.fullmatch(rf"(.+)({e})(\d*)", n)) and f"{m[1]}{o}{m[3]}" in have]
 
 
 def _signal_parts(b: _Board, sch: Path) -> list[str]:
@@ -955,7 +959,7 @@ def _signal_parts(b: _Board, sch: Path) -> list[str]:
                 d.get("type") in _SIGNAL_TYPES for d in info.get("pins", {}).values()):
             out.append(f"{ref} ({info.get('lib') or 'no library'})")
     out += [f"nets {x}" for x in _pairs(b.nets)]
-    out += [f"net {n}" for n in sorted(b.nets) if _BUS_NAME.search(n.upper())]
+    out += [f"net {n}" for n in sorted(b.nets) if _BUS_NAME.search(n.upper()) or _SIGNAL_NAME.search(n.upper())]
     for f in sch.parent.glob("*.kicad_dru"):
         if m := _FAST_RULE.search(f.read_text(encoding="utf-8", errors="replace")):
             out.append(f"a {m[1].lower()} rule in {f.name}")
@@ -967,7 +971,8 @@ def _transistors(b: _Board) -> str | None:
     qs = [(r, i) for r, i in sorted(b.parts.items()) if _TRANSISTOR.match(i.get("lib", "").upper())]
     if not qs:
         return None
-    pins = {str(d.get("name", "")).upper(): d.get("net") for d in qs[0][1].get("pins", {}).values()}
+    pins = {str(d.get("name", "")).upper(): d.get("net") for d in qs[0][1].get("pins", {}).values()
+            if not str(d.get("net") or "").startswith("unconnected-(")}
     i, o = pins.get("B") or pins.get("G") or "<input net>", pins.get("C") or pins.get("D") or "<output net>"
     return (f"transistor(s) {', '.join(r for r, _ in qs)} not looked at: say in the intent what the circuit does. "
             f"For {qs[0][0]} as a switch, swept from off to on: "
@@ -1218,7 +1223,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res.get("why") and not (fails or warns or res["unknown"]):
             if not (there := _signal_parts(_Board(str(sch), it), sch)) and not any((it.get("signals") or {}).values()):
                 return {"absent": not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, switch or plain "
-                                            "connector: no chip, no USB, Ethernet or other signal connector, no differential pair and "
+                                            "connector: no chip, no USB, Ethernet or other signal connector, no net named as one of a pair or a bus, and "
                                             "no length rule")}
             if there:
                 return {"why": f"{res['why']}. Not judged: {', '.join(there[:8])}" + (" ..." if len(there) > 8 else "")}

@@ -843,7 +843,9 @@ def test_intent_text_is_read_as_people_write_it(work):
             ("nets['A']", "-3V3", -3.3), ("parts['U1'].i_max", "1A5", 1.5), ("parts['D1'].esd_kv", "2000V", 2), ("parts['D1'].esd_kv", "±8kV", 8),
             ("parts['D1'].esd_kv", 30, 30), ("parts['U1'].vout_tc", "100ppm/°C", 1e-4), ("parts['U1'].vout_tc", "-50 ppm", -5e-5),
             ("parts['U1'].vout_tc", "0.01%", 1e-4), ("parts['Q1'].vgs_max", "±12V", 12), ("parts['U1'].tj_max", "150 ℃", 150),
-            ("parts['D1'].vrrm", "15kV", 15e3), ("parts['Q1'].rds_on", "85m", 0.085), ("analog.models['U1'].noise_nv", "120 nV/√Hz", 120),
+            ("parts['Q1'].vgs_max", "+/-20V", 20), ("parts['Q1'].vgs_max", "+-20V", 20), ("parts['U1'].vout_tc", "100 PPM/°C", 1e-4),
+            ("parts['U1'].vout_tc", "100 ppm/degC", 1e-4), ("analog.models['U1'].noise_nv", "5nV/rt(Hz)", 5),
+            ("analog.models['U1'].noise_nv", "4.5nV/√(Hz)", 4.5), ("parts['D1'].vrrm", "15kV", 15e3), ("parts['Q1'].rds_on", "85m", 0.085), ("analog.models['U1'].noise_nv", "120 nV/√Hz", 120),
             ("analog.models['U1'].r_out", "10 mohm", 0.01), ("analog.models['D1'].is", "5nA", 5e-9), ("analog.noise['N'].band", "10kHz", 1e4),
             ("analog.ac['C'].atten_db frequency", "1MHz", 1e6), ("analog.ac['C'].hold['IN']", "1V8", 1.8), ("analog.temperature", "-40°C", -40), ("environment.temp_c", "−20", -20), ("rails['+5V']", "5 VDC", 5),
             ("crystals['Y1'].freq_mhz", "32.768kHz", 0.032768), ("crystals['Y1'].want", "18pF", 18), ("nets['A']", "-50 mV", -0.05)):

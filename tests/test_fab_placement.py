@@ -107,13 +107,14 @@ def test_every_part_is_at_the_middle_of_its_pads(work, lib_id):
         want = _expected(origins[ref], drawn, (1.5, 0.25) if ref[0] == "K" else (0.0, 0.0))
         got = float(row["Mid X"]), float(row["Mid Y"])
         assert math.dist(want, got) < 0.002, (ref, origins[ref], want, got)
+        assert row["Layer"].lower() == origins[ref][3], (ref, row, origins[ref])
         base = 180 - origins[ref][2] if origins[ref][3] == "bottom" else origins[ref][2]
         assert (float(row["Rotation"]) - base - turned[ref]) % 360 in (pytest.approx(0, abs=0.01), pytest.approx(360, abs=0.01)), ref
 
 
 def test_the_middle_is_that_of_the_copper_not_of_the_pads_centres(work):
     """A SOT-89's wide middle pad reaches far to one side of its own centre. The judge is the box of the copper KiCad
-    plots with the part turned straight. Catches: the part placed 1.6 mm off; a paste-only pad counted."""
+    plots with the part turned straight. Catches: the part placed 1.6 mm off."""
     pcb = _board(work)
     b = load(pcb)
     libs = ("Package_TO_SOT_SMD:SOT-89-3", "Diode_SMD:D_PowerDI-5", "Package_TO_SOT_SMD:TO-252-2")
@@ -131,6 +132,21 @@ def test_the_middle_is_that_of_the_copper_not_of_the_pads_centres(work):
             row = rows[f"Q{i}{j}"]
             want = _expected(origins[f"Q{i}{j}"], drawn)
             assert math.dist(want, (float(row["Mid X"]), float(row["Mid Y"]))) < 0.01, (lib_id, j, row, want)
+
+
+def test_a_rotation_field_leaves_the_rules_offset_alone(work):
+    """Catches: a part with its own angle losing the position its project rule gives; 'nan' written as an angle."""
+    pcb = _board(work)
+    (work / "b" / "jlc_rotations.json").write_text('{"rules": [{"pattern": "^SOT-23$", "rotation": 180, "offset": [1, 0]}]}', encoding="utf-8")
+    b = load(pcb)
+    for i, v in enumerate((None, "0", "nan", "inf")):
+        _put(b, LOPSIDED, f"Q{i}", 20 + 10 * i, 20, fields=[("JLC Rotation Offset", v)] if v else ())
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    rows = _rows(res["cpl"])
+    assert [round(float(rows[f"Q{i}"]["Mid X"]) - float(rows["Q0"]["Mid X"]), 3) for i in range(4)] == [0, 10, 20, 30], rows
+    assert [rows[f"Q{i}"]["Rotation"] for i in range(4)] == ["180", "0", "180", "180"], rows
+    assert {n.split(":")[0] for n in res["notes"] if "not used" in n} == {"Q2", "Q3"}, res["notes"]
 
 
 def test_a_project_rule_offset_is_measured_from_the_pads(work):
@@ -233,8 +249,8 @@ def test_a_field_answers_only_what_it_is_about(work):
     assert {x["ref"]: x["by"] for x in res["rotation_corrections"]}["J6"] == 90
 
 
-def _poured(work):
-    """A ground area over the board with a resistor in it, filled and saved."""
+def _poured(work, layers=(pcbnew.F_Cu,)):
+    """A ground area over the board on `layers`, with a resistor in it, filled and saved."""
     from kicad_mcp.routing import fill_zones
     pcb = _board(work, "z")
     b = load(pcb)
@@ -242,7 +258,10 @@ def _poured(work):
     b.Add(net)
     _put(b, "Resistor_SMD:R_0603_1608Metric", "R1", 30, 30)
     z = pcbnew.ZONE(b)
-    z.SetLayer(pcbnew.F_Cu)
+    ls = pcbnew.LSET()
+    for layer in layers:
+        ls.AddLayer(layer)
+    z.SetLayerSet(ls)
     z.SetNet(net)
     o = z.Outline()
     o.NewOutline()
@@ -293,3 +312,32 @@ def test_teardrops_and_zones_of_one_uuid_are_compared_too(work):
     for first, second in ((zone, empty), (empty, zone)):        # one UUID, and only the area on F.Cu is filled
         Path(pcb).write_text(text[:start] + first + "\n\t" + second + text[end:], encoding="utf-8")
         assert [x.split(" (")[0] for x in F._outdated_zones(pcb)] == ["GND on B.Cu"]
+
+
+def test_a_small_change_a_second_layer_and_a_new_rule_make_a_fill_old(work):
+    """Catches: only an area's first layer compared, a real gap taken for noise, and the refill made without the
+    project's own clearances and rules."""
+    pcb = _poured(work, (pcbnew.F_Cu, pcbnew.B_Cu))
+    fresh = Path(pcb).read_bytes()
+    assert F._outdated_zones(pcb) == []
+
+    def old(change):
+        Path(pcb).write_bytes(fresh)
+        b = load(pcb)
+        change(b)
+        b.Save(pcb)
+        return [x.split(" (")[0] for x in F._outdated_zones(pcb)]
+
+    def via(b):         # on the back only
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(pcbnew.VECTOR2I_MM(60, 60))
+        t.SetEnd(pcbnew.VECTOR2I_MM(70, 60))
+        t.SetWidth(pcbnew.FromMM(0.3))
+        t.SetLayer(pcbnew.B_Cu)
+        b.Add(t)
+    assert old(via) == ["GND on B.Cu"]
+    assert old(lambda b: b.FindFootprintByReference("R1").Move(pcbnew.VECTOR2I_MM(0.05, 0))) == ["GND on F.Cu"]
+    Path(pcb).write_bytes(fresh)
+    dru = Path(pcb).with_suffix(".kicad_dru")
+    dru.write_text("(version 1)\n(rule wide (condition \"A.Type == 'Zone'\") (constraint clearance (min 1mm)))\n", encoding="utf-8")
+    assert [x.split(" (")[0] for x in F._outdated_zones(pcb)] == ["GND on F.Cu"]

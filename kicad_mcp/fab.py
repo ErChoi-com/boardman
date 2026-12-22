@@ -218,7 +218,7 @@ def _pads_center(fp):
 def _numbers(text: str, unit: str) -> list[float] | None:
     """The numbers of a placement field, their unit written or not; None when something else is in it."""
     nums = [_num(v) for v in re.split(r"[,;\s]+", re.sub(rf"(?<=[\d.])\s*(?:{unit})(?![A-Za-z])", "", text).strip())]
-    return None if None in nums else nums
+    return None if None in nums or not all(map(math.isfinite, nums)) else nums
 
 
 def _placement(fp, rules, profile) -> dict:
@@ -243,9 +243,8 @@ def _placement(fp, rules, profile) -> dict:
         corr, source = ov[0], "field"
     elif rule:
         corr, source = float(rule.get("rotation", 0)), f"rule {rule['pattern']}"
-        off = tuple(float(v) for v in rule.get("offset") or (0, 0))
-    if pov:
-        off = (pov[0], pov[1])
+    if pov or rule:         # each field stands in for its own half of the rule
+        off = tuple(pov or [float(v) for v in rule.get("offset") or (0, 0)])
     x, y = _pads_center(fp)
     ox, oy = _on_board(fp, *off)
     return {"ref": fp.GetReference(), "x": round(x + ox, 4), "y": round(-y - oy, 4), "rotation": round((base + corr) % 360, 2),
