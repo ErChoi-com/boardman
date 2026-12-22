@@ -14,7 +14,7 @@ registers the board's terms, the measurers that count them, and the ways candida
 The search, cheapest first: `placements` placer runs plus the current placement are scored on the place
 stage and the best `keep` are routed with the route variants; every routed candidate is scored on every
 term. The idea follows what Quilter describes publicly (generate many candidate boards, rank them against
-design rules and physics); the code is boardman's own and drives its own placer and router.
+design rules and physics); the code is tracewright's own and drives its own placer and router.
 """
 from __future__ import annotations
 
@@ -664,7 +664,9 @@ def m_impedance(B: Board, P: dict) -> dict:
         return {"impedance_mismatch": 0.0}
     from .layout_checks import impedance_findings
     r = impedance_findings(B.path, B.segs, P["impedance"], float(P["impedance_tolerance_pct"]))
-    return {"impedance_mismatch": r["off_target_mm"]}
+    # a candidate's pours may not be made yet: a track with no plane under it counts by the figure it would have
+    return {"impedance_mismatch": round(sum(f["length_mm"] for f in r["findings"]
+                                            if not (f["ok"] if f["ok"] is not None else f["if_plane_ok"])), 2)}
 
 
 COPPER_CHECKS = ("track_current", "via_current", "spoke_current", "ir_drop")
@@ -965,7 +967,7 @@ def get_layout_constraints(path: str, side: str = "pcb") -> dict:
     """The layout constraints in force for a board (side='pcb', path: the .kicad_pcb) or its schematic sheets
     (side='schematic'): every term with its weight, whether it is a hard limit (a candidate breaking it is
     rejected) and what it counts, the parameters, and which files set them (built-in defaults, then
-    intent.json's "layout" block, then <project>/boardman_constraints.json). explore_layouts and
+    intent.json's "layout" block, then <project>/tracewright_constraints.json). explore_layouts and
     explore_schematic score against these."""
     if side == "schematic":
         from . import explore_sch  # noqa: F401  (registers the schematic terms)

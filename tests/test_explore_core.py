@@ -1,5 +1,5 @@
 """The candidate-search engine scores, ranks and writes exactly as its rules say: the constraints layer in
-the documented order (defaults, intent.json, boardman_constraints.json, the call's argument) and refuse
+the documented order (defaults, intent.json, tracewright_constraints.json, the call's argument) and refuse
 anything they don't know; a hard term over its limit rejects a candidate, and one that makes a hard term
 worse than the design as it is can never be written; the penalty is the weighted sum and grows with every
 count; a candidate is written only when it makes no hard term worse and beats the design, after a checkpoint; workers run in their own process and their
@@ -14,7 +14,9 @@ Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sys
 from pathlib import Path
 
 from quality import properties as P
@@ -394,6 +396,18 @@ def test_run_all_reports_failures_and_refuses_other_modules(work):
     (work / "runs" / "result-b.json").write_text('{"name": "b", "counts": {"vias": 0}}', encoding="utf-8")
     again = E.run_all(specs[1:2], 1, work / "runs")
     assert "error" in again[0] and "counts" not in again[0], again
+
+
+def test_workers_start_where_python_ignores_pythonpath(work, monkeypatch):
+    """Mistake caught: the worker finding kicad_mcp only through PYTHONPATH. KiCad's Windows python ignores
+    it, so every candidate failed there with "No module named 'kicad_mcp'"."""
+    if os.name != "nt":         # python -E ignores PYTHONPATH as KiCad's Windows python does
+        exe = work / "python"
+        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -E "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+        monkeypatch.setattr(sys, "executable", str(exe))
+    out = E.run_all([{"worker": "os:getcwd", "name": "a"}], 1, work / "runs")
+    assert "not an explore worker" in out[0]["error"], out      # kicad_mcp's own answer: it was imported
 
 
 def test_copy_design_copies_the_project_but_not_earlier_copies(work):

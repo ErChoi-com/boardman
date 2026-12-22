@@ -1046,7 +1046,7 @@ class Placer:
                             p.edge = e
                             done = True
                             break
-                    if not done and not p.edge_hint:
+                    if not done:
                         # doesn't fit along this edge (e.g. a long header vs. a short edge between holes):
                         # try the other edges before giving up on edge placement
                         for e2 in [x for x in ("top", "bottom", "right", "left") if x != e]:
@@ -1107,12 +1107,22 @@ class Placer:
             x, y = snap((b[0] + b[2]) / 2 - (r0[0] + w / 2), g), math.ceil((b[1] - r0[1]) / g) * g
         else:
             x, y = snap((b[0] + b[2]) / 2 - (r0[0] + w / 2), g), math.floor((b[3] - r0[3]) / g) * g
+        if p.edge_hint:   # the mouth on the real board edge, as on the first edge tried
+            hx, hy = tf(p.edge_hint[0], p.edge_hint[1], rot)
+            ob = self.ol["bbox"]
+            if e in ("left", "right"):
+                x = (ob[0] if e == "left" else ob[2]) - hx
+            else:
+                y = (ob[1] if e == "top" else ob[3]) - hy
+            was, p.overhang = getattr(p, "overhang", None), e   # legal() lets it overhang that edge only
         for off in _offsets(max(b[2] - b[0], b[3] - b[1]), g):
             xx, yy = (x, y + off) if e in ("left", "right") else (x + off, y)
             if self.legal(p, xx, yy, rot):
                 self.commit(p, round(xx, 4), round(yy, 4), rot)
                 p.edge = e
                 return True
+        if p.edge_hint:
+            p.overhang = was
         return False
 
     def _edge_rot(self, p, edge):

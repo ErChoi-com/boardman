@@ -409,11 +409,10 @@ class _Board:
             all(r[:1] == "C" and not r.startswith("#") for r in others)
 
     def value(self, ref) -> float:
-        v = str(self.parts[ref]["value"]).split()
         try:
-            x = SIM._spice_value(v[0]) if v else float("nan")
-        except AttributeError:
-            x = float("nan")
+            x = SIM.read_value(self.parts[ref]["value"], ref)   # the Value as drawn (SI: '1M' is mega)
+        except ValueError as e:
+            raise ValueError(f"{ref}: {e}") from None
         if not math.isfinite(x) or x <= 0:
             raise ValueError(f"{ref} value {self.parts[ref]['value']!r} is not a number")
         return x
@@ -688,9 +687,16 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
         step(b, findings, needs)
     for step in (bus_checks.i2c, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
-    why = None if findings else ("nothing it found could be computed: see needs" if needs else
-                                 "no regulator divider, LED, crystal, filter or bus found to compute")
-    return {**verdict(not all(f["ok"] for f in findings), why), "findings": findings, "needs": needs}
+    judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
+    if needs:
+        why = ("not computed: " if judged else "nothing it found could be computed: ") + "; ".join(
+            f"{n['check']} {n['part']}: {n['why']}" for n in needs)
+    elif not judged:
+        why = "only what the intent states" if findings else \
+            "no regulator divider, LED, crystal, filter or bus found to compute"
+    else:
+        why = None
+    return {**verdict(not all(f["ok"] for f in findings), why, partly=bool(judged)), "findings": findings, "needs": needs}
 
 
 # ----------------------------------------------------------------------------- worst case (ngspice)
@@ -854,8 +860,10 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
     ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()]]
-    why = None if any(ok is not None for ok in ends) else "no net with a wanted range or full scale could be computed"
-    return {**verdict(False in ends, why), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
+    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None]
+    some = any(ok is not None for ok in ends)
+    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed"
+    return {**verdict(False in ends, why, partly=some), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
 
@@ -870,10 +878,21 @@ NOT_LOOKED_AT = [
     "a footprint with fewer pads than the symbol has pins, before there is a board",
     "whether a symbol or footprint made for this project matches its datasheet",
     "vias in pads",
-    "resistor power and capacitor voltage on nets driven by a part with no SPICE model (the stress warnings name them)",
+    "resistor power and capacitor voltage on nets driven by a part with no SPICE model, and "
+    "resistor power between two nets the intent gives a range each (the stress warnings name them)",
     "what is plugged into a connector: its voltages, levels and current",
     "how a supply starts, and RC filters the intent does not name",
 ]
+
+
+def _same_kind_of_name(items: list) -> bool:
+    """Whether KiCad's two items are two local, two global or two hierarchical labels, or two power symbols."""
+    kinds = {"power symbol" if re.match(r"Symbol #", str(i)) else str(i).partition("'")[0].strip() if "'" in str(i) else None
+             for i in items}
+    return len(items) > 1 and len(kinds) == 1 and None not in kinds
+
+
+_NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
 # "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
 # library, the project's own too, could be anything, whatever it is called
 _PLAIN = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE)(_(?!POT|PHOTO|VARIABLE|TRIM)\w+)?$|DEVICE:FUSE|CONNECTOR\w*:(?!.*USB)|"
@@ -1010,7 +1029,13 @@ def design_files(sch: Path, pcb: Path) -> dict[str, str]:
         files = {Path(s["file"]) for s in tree(sch)}
     except ValueError:   # as in _netlist
         files = set(sch.parent.glob("*.kicad_sch"))
-    return {os.path.relpath(f, sch.parent).replace("\\", "/"): sha(f.read_bytes()) for f in {*files, pcb} if f.exists()}
+    real = lambda f: f.parent.resolve() / f.name  # noqa: E731 - tree() gives resolved paths, the caller any: one folder, one name
+    def name(f):
+        try:
+            return os.path.relpath(f, sch.parent.resolve()).replace("\\", "/")
+        except ValueError:      # a sheet on another Windows drive: there is no way from here to there
+            return f.as_posix()
+    return {name(f): sha(f.read_bytes()) for f in map(real, {*files, pcb}) if f.exists()}
 
 
 def _state(sch: Path, pcb: Path, it: dict) -> dict:
@@ -1143,16 +1168,37 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         from .cli_tools import not_reported, run_erc
         from .schematic_extra import lint_schematic
         gaps = []
-        rep = run_erc(str(sch), max_items=500)
+        rep = run_erc(str(sch), max_items=None)
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
-            (fails if v.get("severity") == "error" else warns).append(
-                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+            # KiCad only warns when a net has two names. Two of one kind is what two labels on one spot look like; a net
+            # named once more in another way (a local name for a rail) is common practice and stays a warning
+            twice = v.get("type") == "multiple_net_names"
+            joined = twice and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+            (fails if joined or v.get("severity") == "error" else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
+                + (" (KiCad names two names per net, there may be more)" if twice else "")
+                + (" - two nets are joined here; if that is meant, exclude this message in KiCad's ERC" if joined else ""))
         for i in lint_schematic(str(sch)).get("issues", []):
             if i.get("severity") == "error":
                 fails.append(f"lint {i.get('kind')}: {i.get('message') or i.get('ref') or i}")
         return {"gaps": gaps}
+
+    stress_res: dict = {}
+
+    def stressed():
+        from .stress import check_stress
+        if not stress_res:
+            stress_res.update(check_stress(str(sch), it_raw))
+        return stress_res
+
+    def dark_parts(key: str) -> set | None:
+        """The rated parts the stress check has no voltage for (rated), or whose voltage the intent can give (gap)."""
+        try:
+            return None if "stress" in skip else {n["part"] for n in stressed()["needs"] if n.get(key)}
+        except Exception:  # noqa: BLE001 - the stress section reports it
+            return None
 
     def voltages(fails, warns):
         res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
@@ -1163,7 +1209,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
         gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
-        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")]
+        dark = dark_parts("gap") if any(v.get("give") for v in res["warnings"]) else set()   # it knows a regulator's output
+        # one it can't judge and this can: solved with something plugged in, behind a fuse
+        ours = [v for v in res["violations"] if not mine(v)]
+        fails += [_fmt(v) for v in ours if v["part"] in ((dark_parts("rated") or set()) if ours else ())]
+        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
+                 or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
         judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x)]
         return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
@@ -1180,7 +1231,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         warns += [f"{n['check']}: {n['part']}: {n['why']}" for n in res["needs"]]
         if not res["findings"] and not res["needs"] and (absent := _no_design_maths(_Board(str(sch), it))):
             return {"absent": absent}
-        return {"why": res.get("why"), "gaps": [f"{n['part']}: {n['why']}" for n in res["needs"]]}
+        warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
+        return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
     def worst(fails, warns):
         if not it["nets"] and not it["adc"]:
@@ -1196,12 +1249,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
-        return {"why": res.get("why"), "gaps": [f"{n}: {e.get('unknown')}" for k in ("nets", "adc")
-                                                for n, e in res[k].items() if e.get("ok") is None]}
+        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items()]
+        gaps = [f"{n}: {e.get('unknown')}" for n, e in ends if e.get("ok") is None]
+        return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 
     def stress_(fails, warns):
-        from .stress import check_stress
-        res = check_stress(str(sch), it_raw)
+        res = stressed()
         for f in res["findings"]:
             if not f["ok"]:
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {f['unit']}, limit {f['limit']} {f['unit']}: "
@@ -1210,7 +1263,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
-        return {"power": res["power"], **({} if res["findings"] else {"why": "no part with a rating to compare found"})}
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"] if n.get("gap")]
+        return {"power": res["power"], **({"gaps": gaps} if res["findings"] else {
+            "why": "; ".join(gaps) or "no part with a rating to compare found"})}
 
     def signals_(fails, warns):
         from .signals import check_signals_board
@@ -1265,7 +1320,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         fails += edge["failures"]
         warns += edge["notes"]
         gaps = []
-        rep = run_drc(str(pcb), max_items=500)
+        rep = run_drc(str(pcb), max_items=None)
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
@@ -1307,10 +1362,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
+    blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
     res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": failures,
            "not_checked": unchecked({n: secs[n] for n in _SECTIONS}),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
-           "not_looked_at": list(NOT_LOOKED_AT)}
+           "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
     # kept for fab_package, which replaces the old package: that one being old is no fault of the board
     kept = dict(secs)
     if old := secs["pcb"].get("old_packages"):

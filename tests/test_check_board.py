@@ -268,6 +268,80 @@ def test_each_section_with_nothing_to_judge_says_so(work):
         assert s["passed"] is None and s["why"] and not s.get("skipped"), (name, s)
 
 
+def test_two_nets_joined_by_two_names_fail_unless_meant(work):
+    """Two labels on one spot short their nets, and KiCad only warns. Catches: the section passing a board with
+    shorted nets, and a join its designer excluded in KiCad still refused."""
+    p = _clean(work)
+    SC.label_pin(p["schematic"], "R1.2", "OTHER")  # R1.2 is on MID already
+    only = [s for s in SECTIONS if s != "erc"]
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert not erc["passed"] and any("multiple_net_names" in f and "MID" in f and "OTHER" in f for f in erc["failures"]), erc
+
+    pro = Path(p["project"])
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    rep = json.loads(Path(p["schematic"]).with_suffix(".erc.json").read_text(encoding="utf-8"))
+    v, = [v for s in rep["sheets"] for v in s["violations"] if v["type"] == "multiple_net_names"]
+    at = [str(round(v["items"][0]["pos"][k] * 1e4)) for k in "xy"]
+    data.setdefault("erc", {})["erc_exclusions"] = [
+        ["|".join(["multiple_net_names", *at, *(i["uuid"] for i in v["items"]), rep["sheets"][0]["uuid_path"], "", ""]), "meant"]]
+    pro.write_text(json.dumps(data), encoding="utf-8")
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert erc["passed"] and any("multiple_net_names" in w and "OTHER" in w for w in erc["warnings"]), erc
+
+    SC.label_pin(p["schematic"], "R3.2", "THIRD")  # another join, not excluded
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert not erc["passed"] and len(erc["failures"]) == 1 and "THIRD" in erc["failures"][0], erc
+
+
+def test_a_net_named_again_in_another_way_is_told_and_two_supplies_joined_fail(work):
+    """A local name for a rail and for a global net is common practice. Catches: such a board refused, or the second
+    name not told; two different power symbols on one net let through as well."""
+    only = [s for s in SECTIONS if s != "erc"]
+    p = _clean(work)
+    SC.label_pin(p["schematic"], "R1.1", "VIN")                      # +5V's local name
+    SC.label_pin(p["schematic"], "R1.2", "ADC_IN", kind="global")    # MID's global one
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    said = [w for w in erc["warnings"] if "multiple_net_names" in w]
+    assert erc["passed"] and any("VIN" in w for w in said) and any("ADC_IN" in w for w in said), erc
+    p = _clean(work)
+    SC.add_symbol(p["schematic"], "Device:R", 56 * G, 24 * G, ref="R4", value="10k", footprint=_RFP)
+    SC.connect_power(p["schematic"], "R4.1", "+3V3")
+    SC.connect_power(p["schematic"], "R4.1", "+1V8")
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert any("multiple_net_names" in f and "+3V3" in f and "+1V8" in f for f in erc["failures"]), erc
+
+
+def test_a_label_with_a_hash_in_its_name_is_no_power_symbol():
+    same = _D()._same_kind_of_name
+    assert same(["Label 'CS#1'", "Label 'MID'"]) and same(["Symbol #PWR01 Pin 1 [Line]", "Symbol #PWR02 Pin 1 [Line]"])
+    assert not same(["Symbol #PWR01 Pin 1 [Line]", "Label 'VIN#1'"]) and not same(["Global Label 'A'", "Label 'B'"])
+
+
+def test_an_error_behind_hundreds_of_warnings_is_not_lost(work, monkeypatch):
+    """KiCad's report of a big board is long, and its errors can come last. Catches: only the first 500 read, in the
+    ERC and in the DRC, and the board passed."""
+    from kicad_mcp import cli_tools as C
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    p = _clean(work)
+    sync_pcb_from_schematic(p["schematic"], p["board"])
+    real = C.cli
+
+    def cli(*args, **kw):
+        said = real(*args, **kw)
+        out = Path(args[args.index("-o") + 1]) if "-o" in args else None
+        if out and args[1] in ("erc", "drc") and out.suffix == ".json":
+            rep = json.loads(out.read_text(encoding="utf-8"))
+            into = rep["sheets"][0]["violations"] if args[1] == "erc" else rep["violations"]
+            into += [{"type": "t", "severity": "warning", "description": f"warning {i}", "items": []} for i in range(3000)]
+            into.append({"type": "last_one", "severity": "error", "description": "the only error", "items": []})
+            out.write_text(json.dumps(rep), encoding="utf-8")
+        return said
+    monkeypatch.setattr(C, "cli", cli)
+    secs = _D().check_board(p["project"], INTENT, skip=[s for s in SECTIONS if s not in ("erc", "pcb")])["sections"]
+    for name in ("erc", "pcb"):
+        assert any("last_one" in f for f in secs[name]["failures"]), (name, secs[name]["failures"][:5])
+
+
 def test_erc_errors_the_project_ignores_are_listed(work):
     p = _clean(work)
     _pin_open(p["schematic"])
@@ -340,7 +414,11 @@ def test_a_part_left_unconnected_still_has_its_checks(work):
             ("amp", "Amplifier_Operational:MCP6001-OT", {"U1_1": "OUT"}, "analog"),
             ("tvs", "Device:D_TVS", {"D1_1": "IN"}, "analog")):
         s = _D().check_board(_with(work, name, lib, **nets)["project"], {}, skip=only(sec))["sections"][sec]
-        assert s["status"] in ("not checked", "partly checked") and not s["failures"], (name, s)
+        if name == "usb":    # open CC pins are a fault of the board, not a gap in the check
+            assert s["status"] == "failed" and len(s["failures"]) == 2, s
+            assert all(f.startswith(f"usb_cc_open: J1 CC{i}") for i, f in enumerate(sorted(s["failures"]), 1)), s
+        else:
+            assert s["status"] in ("not checked", "partly checked") and not s["failures"], (name, s)
 
 
 def test_doesnt_apply_says_what_was_looked_for(work):

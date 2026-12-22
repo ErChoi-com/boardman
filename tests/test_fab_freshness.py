@@ -148,6 +148,46 @@ def test_an_edited_sub_sheet_is_another_version(work):
     assert DC.last_check(p["board"])["why"].endswith(f"not the same now: {child.name}")
 
 
+def test_a_board_reached_by_another_path_is_the_same_board(work):
+    """The project folder and a link to it, as Windows' short RUNNER~1 stands for runneradmin. Catches: the schematic's
+    files named by one path and the folder by the other, so that every check read as one of another version."""
+    import os
+    import subprocess
+    from kicad_mcp.hierarchy import add_sheet
+    from kicad_mcp.project import create_project
+    p = create_project(str(work / "h"), "h")
+    add_sheet(p["schematic"], "child")
+    link = work / "deep" / "er" / "link"
+    link.parent.mkdir(parents=True)
+    if os.name == "nt":     # a junction needs no right to make links
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(work / "h")], check=True, capture_output=True)
+    else:
+        link.symlink_to(work / "h", target_is_directory=True)
+    said = [DC.design_files(d / "h.kicad_sch", d / "h.kicad_pcb") for d in (work / "h", link)]
+    assert said[0] == said[1] and set(said[0]) == {"h.kicad_sch", "child.kicad_sch", "h.kicad_pcb"}, said
+    DC.check_board(str(link / "h.kicad_pro"), skip=[s for s in DC._SECTIONS if s != "erc"])
+    for d in (link, work / "h"):
+        assert "another version" not in DC.last_check(str(d / "h.kicad_pcb")).get("why", ""), d
+
+
+def test_a_sheet_on_another_drive_is_a_file_like_any_other(work, monkeypatch):
+    """Windows has no relative path from C: to D:. Catches: check_board and fab_package stopped by it."""
+    import os
+    from kicad_mcp.hierarchy import add_sheet
+    from kicad_mcp.project import create_project
+    p = create_project(str(work / "h"), "h")
+    add_sheet(p["schematic"], "child")
+    real = os.path.relpath
+
+    def relpath(f, start=os.curdir):
+        if Path(f).name == "child.kicad_sch":
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+        return real(f, start)
+    monkeypatch.setattr(os.path, "relpath", relpath)
+    out = DC.design_files(Path(p["schematic"]), Path(p["board"]))
+    assert set(out) == {"h.kicad_sch", "h.kicad_pcb", (work / "h" / "child.kicad_sch").resolve().as_posix()}, out
+
+
 def test_the_old_package_being_replaced_is_no_fault_of_the_new_one(work):
     """Order, move a part, check_board, order again. Catches: the new package saying check_board failed, over
     the very package it replaced."""

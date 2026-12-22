@@ -21,7 +21,7 @@ DRC_ERROR_KINDS = ("annular_width", "clearance", "copper_edge_clearance", "court
                    "unconnected_items", "unresolved_variable", "zones_intersect")
 ERC_ERROR_KINDS = ("bus_definition_conflict", "bus_entry_needed", "bus_to_bus_conflict", "bus_to_net_conflict", "conflicting_netclasses",
                    "different_unit_footprint", "different_unit_net", "duplicate_reference", "duplicate_sheet_names",
-                   "extra_units", "hier_label_mismatch", "label_dangling", "missing_power_pin", "pin_not_connected",
+                   "extra_units", "hier_label_mismatch", "label_dangling", "missing_power_pin", "multiple_net_names", "pin_not_connected",
                    "pin_not_driven", "pin_to_pin", "power_pin_not_driven", "unannotated", "unit_value_mismatch", "unresolved_variable",
                    "wire_dangling")
 
@@ -106,9 +106,15 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
     viol = [v for s in rep.get("sheets", []) for v in s.get("violations", [])]
+    # kicad-cli lists an exclusion as an entry of its own and still reports the violation it excludes beside it
+    about = lambda v: (v.get("type"), frozenset(i.get("uuid") for i in v.get("items", [])))  # noqa: E731
+    meant = {about(v) for v in viol if v.get("excluded")}
+    live = {about(v) for v in viol if not v.get("excluded")}
+    viol = [{**v, "excluded": True} if about(v) in meant else v for v in viol if not (v.get("excluded") and about(v) in live)]
     off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
     return {"violations": len(viol), "report": str(out), **({"ignored_by_project": off} if off else {}),
             "details": [{"type": v.get("type"), "severity": v.get("severity"),
+                         **({"excluded": True} if v.get("excluded") else {}),
                          "description": v.get("description"),
                          "items": [i.get("description") for i in v.get("items", [])][:3]}
                         for v in viol[:max_items]]}
