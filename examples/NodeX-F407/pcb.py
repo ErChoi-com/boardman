@@ -54,6 +54,16 @@ USB_PADS = ["J4.A6", "J4.A7", "R18.2", "R17.2"]                        # D+ and 
 CRYSTAL_PADS = ["Y1.1", "Y1.3"]
 
 
+def known(pcb: Path, names: list[str]) -> list[str]:
+    """These net names, after checking that the board has each of them: a net class or a routing
+    order takes a name the board does not have without a word."""
+    have = {p.GetNetname() for fp in load(str(pcb)).GetFootprints() for p in fp.Pads()}
+    missing = [n for n in names if n not in have]
+    if missing:
+        raise ValueError(f"not on the board: {missing}")
+    return list(names)
+
+
 def nets_at(pcb: Path, pads: list[str]) -> list[str]:
     """The net on each of these pads, in their order."""
     brd = load(str(pcb))
@@ -95,9 +105,9 @@ def setup(folder: Path) -> dict:
                         via_diameter_mm=0.6, via_drill_mm=0.3)
     # 0.2 mm: the USB-C VBUS/GND pads and the DRV8833's 0.65 mm-pitch outputs are no further apart
     rules.set_net_class(str(pcb), "Power", track_width_mm=0.8, clearance_mm=0.2,
-                        via_diameter_mm=0.8, via_drill_mm=0.4, nets=POWER + nets_at(pcb, POWER_PADS))
+                        via_diameter_mm=0.8, via_drill_mm=0.4, nets=known(pcb, POWER) + nets_at(pcb, POWER_PADS))
     rules.set_net_class(str(pcb), "Rail3V3", track_width_mm=0.4, clearance_mm=0.2,
-                        via_diameter_mm=0.6, via_drill_mm=0.3, nets=RAILS_3V3)
+                        via_diameter_mm=0.6, via_drill_mm=0.3, nets=known(pcb, RAILS_3V3))
     rules.set_net_class(str(pcb), "USB", track_width_mm=0.25, clearance_mm=0.2, nets=nets_at(pcb, USB_PADS))
     return {"footprints": len(sync["added"]) + len(sync.get("value_updated", [])), "nets": sync["nets"],
             "missing_footprint": sync["symbols_without_footprint"], "holes": holes,
@@ -137,6 +147,7 @@ def route(folder: Path) -> dict:
     # copper and the driver's control lines, then USB; everything else fills in after
     first = (nets_at(pcb, CRYSTAL_PADS) + POWER + nets_at(pcb, POWER_PADS) + RAILS_3V3 +
              ["DRV_nSLEEP", "DRV_AIN1", "DRV_AIN2", "DRV_BIN1", "DRV_BIN2"] + nets_at(pcb, USB_PADS))
+    known(pcb, first)
     r = guided_route.route_board(str(pcb), ripup="all", plan={"order": first, "global": {"time_budget_s": 600}})
     out = {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool)) or k == "drc"}
     out["seconds"] = round(time.time() - t)
