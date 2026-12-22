@@ -49,6 +49,7 @@ LIMITS = {
                "Parts on I2C and SPI don't exist for the firmware: I2C addresses are refused, SPI reads 0.",
                "The boot ROM is a stand-in: its functions give the documented results, in roughly the time they take.",
                "The second core never starts, and there is no USB host.",
+               "A peripheral works before the firmware takes it out of reset, and random numbers are the same in each run.",
                "The supply is steady for the firmware: no brown-out reset, and its current doesn't follow what it does."],
     "avr": ["Serial ports pass bytes, not waveforms: a UART pin idles high, and parity and framing errors never happen.",
             "Parts on I2C and SPI don't exist for the firmware: I2C addresses are refused, SPI reads the MISO pin.",
