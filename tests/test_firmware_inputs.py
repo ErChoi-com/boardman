@@ -25,6 +25,7 @@ from pathlib import Path
 import kicad_mcp  # noqa: F401
 from kicad_mcp import firmware as F
 from kicad_mcp import schematic as SC
+from kicad_mcp import usb_overlay
 from kicad_mcp.custom_parts import create_symbol
 from kicad_mcp.project import create_project
 from kicad_mcp.tool_profiles import tool_help
@@ -163,7 +164,7 @@ def test_each_input_is_read_on_its_real_pin(work):
     assert out["errors"] == [], out
     assert out["held"] == {"PA6": True}, out
     assert not any(m.startswith("USB (PA11, PA12)") for m in out["not_modelled"]), out
-    assert out["usb"]["configured"] is False and out["usb"]["reports"] == [], out["usb"]
+    assert out["usb"]["configured"] is False and out["usb"]["reports"] == [] and usb_overlay.LIMITS in out["not_modelled"], out["usb"]
     got = out["inputs"]
     assert [{k: v for k, v in e.items() if k not in ("at", "uart")} for e in got] == \
            [{k: v for k, v in e.items() if k != "at"} for e in events], got
