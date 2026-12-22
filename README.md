@@ -165,8 +165,9 @@ kicad_mcp/
                        per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                        bulk field edits
   hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
-  fab.py               fab_package: DRC/ERC gate, Gerbers + drill zip, BOM and CPL with LCSC numbers and
-                       JLCPCB rotation corrections (data/jlc_rotations.json from copper-kicad-mcp)
+  fab.py               fab_package: DRC/ERC gate, old copper fills refused, Gerbers + drill zip, BOM and CPL with
+                       LCSC numbers and JLCPCB rotation corrections (data/jlc_rotations.json from
+                       copper-kicad-mcp), PLACEMENT.txt saying how each part was turned and what to check
   cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
                        ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
                        BOM at a quantity, naming every part with no number, no or stale price, too little stock)
@@ -410,6 +411,8 @@ Renode run, one stage per test (about 15 minutes).
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
+- KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
+  time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
