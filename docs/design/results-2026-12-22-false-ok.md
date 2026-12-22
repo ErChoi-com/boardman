@@ -1,5 +1,7 @@
 # Result: the false-OK branch
 
+A later version is in the [second test](results-2026-12-22-false-ok-2.md).
+
 Tested `bugfix-false-ok` at 51b4938 (draft PR 21) with KiCad 10.0.9, on a freshly built SenseNode board and on the
 gamepad. The gamepad runs had `waive=['unsourced']` for its thumbstick footprint. **Not ready to merge: 4 fixes needed.**
 
