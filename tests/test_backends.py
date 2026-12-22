@@ -528,12 +528,22 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
 
 @each
 def test_run_firmware_goes_on_after_a_reset(chip):
-    """The same reset in a run_firmware run. Catches: a Cortex-M that comes back with stack and start address 0."""
+    """The same reset in a run_firmware run: inputs given before it hold after it. Catches: a Cortex-M that comes back with
+    stack and start address 0, and pins, buttons or volts that the reset takes away."""
     sch, pins = _board(chip)
+    uart, pin = CHIPS[chip][3], {net: p for p, net in CHIPS[chip][2].items()}
     out = F.run_firmware(sch, _elf(chip), pins, seconds=0.1, out_dir=str(_DIR / f"run_{chip}"),
-                         inputs=[{"at": 0.02, "uart": CHIPS[chip][3], "text": "r"}, {"at": 0.08, "uart": CHIPS[chip][3], "text": "A"}])
+                         inputs=[{"at": 0.01, "pin": pin["IN"], "level": 0}, {"at": 0.01, "press": "SW1"},
+                                 {"at": 0.01, "adc": pin["AIN"], "volts": 1.5}, {"at": 0.012, "uart": uart, "text": "i"},
+                                 {"at": 0.015, "uart": uart, "text": "a"}, {"at": 0.02, "uart": uart, "text": "r"},
+                                 {"at": 0.07, "uart": uart, "text": "i"}, {"at": 0.075, "uart": uart, "text": "a"},
+                                 {"at": 0.08, "uart": uart, "text": "A"}])
     text = "".join(out["uart"].values())
     assert text.count("boot") == 2 and text.rstrip().endswith("B") and out["errors"] == [], (text, out["errors"])
+    said = [ln for ln in text.replace("boot", "").split() if ln]
+    assert said[0] == said[2] == "i0001", text                  # IN, OD that follows it, BTN, IN2
+    volts = [int(said[k][1:]) for k in (1, 3)]
+    assert all(abs(v - 1.5 * CHIPS[chip][4]) <= 2 for v in volts), text
 
 
 def test_an_error_renode_logs_reaches_the_bench():

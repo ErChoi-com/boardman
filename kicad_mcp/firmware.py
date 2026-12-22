@@ -826,6 +826,18 @@ RESET_VECTORS = ("python \"_c = monitor.Machine['sysbus.cpu']; hasattr(_c, 'Init
                  "'InitVectorTableOffset', monitor.Machine.SystemBus.GetLookup(_c).FirstNotNullSectionAddress)\"")
 
 
+def _lasting(cmd: str) -> str:
+    """A monitor command that sets a pin, an ADC input or a button, as the same done through BOARD_PY; others as they are."""
+    m = re.fullmatch(r"sysbus\.(\w+) OnGPIO (\d+) (true|false)", cmd)
+    if m:
+        return f'python "_pin({m[1]!r}, {m[2]}, {m[3] == "true"})"'
+    m = re.fullmatch(r"sysbus\.(\w+) SetVoltage (\d+) (\d+)", cmd)
+    if m:
+        return f'python "_volts({m[1]!r}, {m[2]}, {m[3]})"'
+    m = re.fullmatch(r"(sysbus\.\S+) (Press|Release)", cmd)
+    return f'python "_btn({m[1]!r}, {m[2] == "Press"})"' if m else cmd
+
+
 def _hold_lines(held: dict) -> list[str]:
     return [f"sysbus.{_renode_port(p)[0]} OnGPIO {_renode_port(p)[1]} {str(v).lower()}" for p, v in sorted(held.items())]
 
@@ -863,9 +875,31 @@ def _only_keys(x: dict, keys: tuple, w: str):
         raise ValueError(f"{w}: unknown key(s) {bad}; allowed: {list(keys)}")
 
 
+# What the board does to the MCU's pins, in Renode's Python: a reset of the chip clears it from the ports, so each is kept
+# in _board to be done again after one.
+BOARD_PY = '''from Antmicro.Renode.Peripherals.Sensor import IADCExtensions
+_board = {}         # what the board does to the chip's pins: a reset of the chip clears it from the ports
+def _btn(path, pressed):
+    _board[path] = lambda: _btn(path, pressed)
+    b = _m[path]
+    if b.Pressed == pressed:        # so that its pin is told again
+        b.Toggle()
+    b.Toggle()
+def _pin(port, n, level):
+    _board[port, n] = lambda: _pin(port, n, level)
+    _m['sysbus.' + port].OnGPIO(n, level)
+def _volts(adc, microvolts, channel):
+    _board[adc, channel] = lambda: _volts(adc, microvolts, channel)
+    IADCExtensions.SetVoltage(_m['sysbus.' + adc], microvolts, channel)
+'''
+
 # IronPython run inside Renode (the monitor reads escapes in it: chr(10), not a backslash-n): every UART's bytes to uart_<name>.txt, each LED change (virtual
 # time) to leds.txt, the virtual time reached to ran.txt
-_TAP = '''python """
+_TAP = 'python """\n' + BOARD_PY.replace('%', '%%') + '''
+def _was_reset(m):
+    for again in list(_board.values()):
+        again()
+monitor.Machine.MachineReset += _was_reset
 from Antmicro.Renode.Peripherals.UART import IUART
 _m = monitor.Machine
 _files = []
@@ -1053,13 +1087,13 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}",
-            _TAP % {"dir": d, "leds": leds}, *_hold_lines(ex["held"]), "emulation SetGlobalAdvanceImmediately true"]
+            _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]
     now = 0.0
     for i, (t, cmds, _) in enumerate(timed):
         if t > now:
             resc.append(f'emulation RunFor "{t - now:.6f}"')
             now = t
-        resc += [*cmds, f'python "_mark({i})"']
+        resc += [*map(_lasting, cmds), f'python "_mark({i})"']
     if seconds > now:
         resc.append(f'emulation RunFor "{seconds - now:.6f}"')
     if ex["usb"]:

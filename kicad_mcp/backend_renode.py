@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import RENODE_ARGS, RESET_VECTORS, _mon_path, renode_exe
+from .firmware import BOARD_PY, RENODE_ARGS, RESET_VECTORS, _mon_path, renode_exe
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -170,7 +170,6 @@ class Renode:
 
 # IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.
 _SETUP_PY = r'''
-from Antmicro.Renode.Peripherals.Sensor import IADCExtensions
 from Antmicro.Renode.Peripherals.UART import IUART
 _m = monitor.Machine
 _bus = _m.SystemBus
@@ -190,20 +189,7 @@ def _led_tap(name):
     return h
 for _name, _path in LEDS:
     _m[_path].StateChanged += _led_tap(_name)
-_board = {}         # what the board does to the chip's pins: a reset of the chip clears it from the ports
-def _btn(path, pressed):
-    _board[path] = lambda: _btn(path, pressed)
-    b = _m[path]
-    if b.Pressed == pressed:        # so that its pin is told again
-        b.Toggle()
-    b.Toggle()
-def _pin(port, n, level):
-    _board[port, n] = lambda: _pin(port, n, level)
-    _m['sysbus.' + port].OnGPIO(n, level)
-def _volts(adc, microvolts, channel):
-    _board[adc, channel] = lambda: _volts(adc, microvolts, channel)
-    IADCExtensions.SetVoltage(_m['sysbus.' + adc], microvolts, channel)
-def _f1_ports():                                # Renode's come out of a reset as analog, the chip's as floating inputs
+''' + BOARD_PY + r'''def _f1_ports():                                # Renode's come out of a reset as analog, the chip's as floating inputs
     for port in F1_PORTS:
         for offset in (0, 4):
             _m['sysbus.' + port].WriteDoubleWord(offset, 0x44444444)
