@@ -267,17 +267,32 @@ def _crossings(sch) -> int:
     return sum(1 for i in check_drawing(sch)["issues"] if i["kind"] == "wires_cross")
 
 
+def _boxed(work):
+    """R1 and R2 25.4 mm apart, R2 inside a closed box of another net's wire: no way in but across."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 101.6, ref="R1")
+    SC.add_symbol(sch, "Device:R", 76.2, 101.6, ref="R2")
+    s = SC.Sch(sch)
+    l, t, r, b = 63.5, 88.9, 88.9, 114.3
+    for a, c in (((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))):
+        s.insert(SC._wire([a, c]))
+    s.save()
+    return sch
+
+
 def test_without_crossings_a_blocked_net_is_labelled_not_drawn_across(work):
     """crossings=False: two resistor pins with another net's wire between them get labels and no
-    wire crosses; with crossings allowed (the default) the same net is one wire across it."""
-    def run(kw):
-        sch = _walled(work, [("Device:R", "R1"), ("Device:R", "R2")])
-        return sch, R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, **kw)
-    sch, out = run({"crossings": False})
-    assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
-    assert out["why_labelled"]["N"], out   # the reason is given (here the way round is too long)
-    sch, out = run({})
-    assert (out["wired"], out["labelled"], _crossings(sch)) == (1, 0, 1), out
+    wire crosses, and the reason says which it was: a way round that is too long (a wall), or no way
+    but across (a closed box). With crossings allowed (the default) the same nets are one wire across."""
+    for build, why in ((lambda: _walled(work, [("Device:R", "R1"), ("Device:R", "R2")]), "detour 142.2 mm for 25.4 mm"),
+                       (lambda: _boxed(work), "no path without crossing a wire")):
+        sch = build()
+        out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, crossings=False)
+        assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
+        assert out["why_labelled"] == {"N": why}, out
+        sch = build()
+        out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]})
+        assert (out["wired"], out["labelled"], _crossings(sch)) == (1, 0, 1), out
 
 
 def test_a_capacitor_is_wired_to_the_pin_it_serves_in_any_pin_order(work):
