@@ -159,7 +159,7 @@ def names_of_one_kind(schematic_path: str) -> list[dict]:
             if e["kind"] == "sheet_pin":
                 continue
             scope = e["path"] if e["kind"] in ("local", "hierarchical") else ""
-            kinds.setdefault((e["kind"], scope), set()).add(e["name"])
+            kinds.setdefault((e["kind"], scope), set()).add(e["name"].replace("{slash}", "/"))   # one name, two spellings
         seen = set()
         for (kind, _), vals in sorted(kinds.items()):
             if len(vals) > 1 and (kind, tuple(sorted(vals))) not in seen:

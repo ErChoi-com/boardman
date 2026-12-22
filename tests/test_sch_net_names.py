@@ -77,3 +77,32 @@ def test_power_symbols_sheet_pins_and_a_rail_named_locally(work):
     assert sorted((e["kind"], e["name"]) for e in n["names"]) == [
         ("hierarchical", "IN"), ("local", "FEED"), ("local", "FEED"), ("sheet_pin", "IN")], n
     assert not [p for p in names_of_one_kind(sch) if p["kind"] != "power"]
+
+
+def test_ports_of_two_sheets_wired_together_and_one_name_spelt_two_ways_are_no_pair(work):
+    """Found on KiCad's demo projects: a port VOUT of one sheet wired to VIN of another is ordinary
+    (ERC says nothing), and VPP/MCLR is the same name as VPP{slash}MCLR. A local label and a global
+    label of one text are one net in KiCad, and one name here."""
+    sch = _fresh(work)
+    for name, x, port in (("a", 100, "VOUT"), ("b", 180, "VIN")):
+        child = H.add_sheet(sch, name, x_mm=x, y_mm=50)["file"]
+        SC.add_symbol(child, "Device:R", 50.8, 50.8, ref=f"R{1 if name == 'a' else 2}")
+        SC.label_pin(child, f"R{1 if name == 'a' else 2}.1", port, kind="hierarchical")
+        H.add_sheet_pin(sch, name, port, side="right" if name == "a" else "left")
+    a, b = H.sheet_pin_xy(sch, "a.VOUT"), H.sheet_pin_xy(sch, "b.VIN")
+    SC.add_wire(sch, [[a["x_mm"], a["y_mm"]], [b["x_mm"], a["y_mm"]], [b["x_mm"], b["y_mm"]]])
+    n = _net_with(net_names(sch)["nets"], "R1.1")
+    assert n["pins"] == ["R1.1", "R2.1"], n
+    assert sorted((e["kind"], e["name"]) for e in n["names"]) == [
+        ("hierarchical", "VIN"), ("hierarchical", "VOUT"), ("sheet_pin", "VIN"), ("sheet_pin", "VOUT")], n
+    assert names_of_one_kind(sch) == []
+
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1")
+    SC.add_symbol(sch, "Device:R", 101.6, 50.8, ref="R2")
+    SC.label_pin(sch, "R1.1", "VPP/MCLR")
+    SC.label_pin(sch, "R1.1", "VPP{slash}MCLR", stub_mm=7.62)
+    SC.label_pin(sch, "R1.2", "X")
+    SC.label_pin(sch, "R2.2", "X", kind="global")
+    assert names_of_one_kind(sch) == []
+    assert _net_with(net_names(sch)["nets"], "R1.2")["pins"] == ["R1.2", "R2.2"]   # KiCad joins local X with global X
