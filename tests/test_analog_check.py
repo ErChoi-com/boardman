@@ -661,7 +661,7 @@ def test_a_linear_window_outside_the_sweep_is_refused(work):
 
 def test_check_board_reports_the_analog_section(work):
     """check_board runs the analog checks as their own section: a failing corner fails the board
-    with the section's name; an intent with no analog part leaves the section passing with a note.
+    with the section's name; an intent with no analog part leaves the section not checked, saying why.
     Catches: the section not wired in, its failures dropped, or the intent's analog key refused."""
     from kicad_mcp.design_check import _SECTIONS, check_board
     sch = _new(work)
@@ -671,7 +671,8 @@ def test_check_board_reports_the_analog_section(work):
                                                      "f3db": [5000, 6000], "passband": 10}}}}, skip=others)
     assert not out["passed"] and any(f.startswith("analog: ac_f3db: CH") for f in out["failures"]), out
     out = check_board(sch, {}, skip=others)
-    assert out["passed"] and out["sections"]["analog"]["warnings"], out
+    assert out["passed"] is None and out["sections"]["analog"]["passed"] is None, out
+    assert "nothing to check" in out["sections"]["analog"]["why"], out
 
 
 def _hostile(work):

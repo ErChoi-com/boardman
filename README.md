@@ -125,6 +125,7 @@ kicad_mcp/
                        rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
+  verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
   gerber_view.py       Gerber viewer: gerber_info, render_gerbers, compare_gerbers_to_board (own RS-274X / Excellon parser)

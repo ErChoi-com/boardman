@@ -43,6 +43,7 @@ def _project(work: Path, datasheet: str) -> Path:
         b.Add(s)
     fp = load_footprint("p_lib:Part2", work)
     fp.SetReference("J1")
+    fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)   # "not in schematic": there is no symbol for it
     fp.SetPosition(pcbnew.VECTOR2I_MM(25, 20))
     b.Add(fp)
     pcb = work / "p.kicad_pcb"
@@ -91,6 +92,135 @@ def test_a_package_from_an_older_board_is_flagged(work):
 
     assert _call(F.fab_package, str(pcb))["ok"] is True
     assert [m[:22] for m in F.stale_packages(pcb)] == ["fab/old has no record "]
+
+
+def test_the_package_says_how_check_board_ended_on_this_design(work):
+    """Never run; run on this design; then the board, the schematic or the intent changed. The package is
+    written each time. Catches: an order that says nothing about a check_board that failed or never ran, or
+    that takes one made on another version as its own."""
+    pcb = _project(work, datasheet="drawing")
+
+    def order():
+        res = _call(F.fab_package, str(pcb))
+        assert res["ok"] is True, res
+        man = json.loads((work / "fab" / "jlcpcb" / F.MANIFEST).read_text(encoding="utf-8"))
+        assert man["check_board"] == res["check_board"], man
+        told = [n for n in res["notes"] if n.startswith("check_board: ")]
+        assert bool(told) is (res["check_board"]["passed"] is not True), res["notes"]
+        if faults := res["check_board"].get("failures"):    # the faults first, then what was not checked
+            why = res["check_board"]["why"]
+            assert faults[0] in told[0] and told[0].index(faults[0]) < told[0].index(why), told
+        return res["check_board"]
+
+    def check():
+        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb")])
+    never = order()
+    assert never["status"] == "not checked" and "has not been run" in never["why"], never
+    ended = check()
+    assert ended["status"] == "failed", ended     # J1 is on the board alone, and no pin of it is connected
+    now = order()
+    assert (now["status"], now["passed"], now["failures"]) == ("failed", False, ended["failures"]), now
+
+    b = load(str(pcb))
+    b.FindFootprintByReference("J1").SetPosition(pcbnew.VECTOR2I_MM(20, 20))
+    b.Save(str(pcb))
+    old = order()
+    assert old["status"] == "not checked" and "another version (it said: failed)" in old["why"], old
+    assert "p.kicad_pcb" in old["why"] and "p.kicad_sch" not in old["why"], old
+    for name, change in (("p.kicad_sch", lambda: (work / "p.kicad_sch").write_text(SCH + "\n", encoding="utf-8")),
+                         ("intent", lambda: (work / "intent.json").write_text('{"ambient_c_max": 50}', encoding="utf-8"))):
+        check()
+        assert order()["status"] == "failed"
+        change()
+        old = order()
+        assert old["status"] == "not checked" and old["why"].endswith(f"not the same now: {name}"), old
+
+
+def test_an_edited_sub_sheet_is_another_version(work):
+    from kicad_mcp.hierarchy import add_sheet
+    from kicad_mcp.project import create_project
+    p = create_project(str(work / "h"), "h")
+    add_sheet(p["schematic"], "child")
+    child, = (f for f in Path(p["schematic"]).parent.glob("*.kicad_sch") if f.name != "h.kicad_sch")
+    DC.check_board(p["project"], skip=[s for s in DC._SECTIONS if s != "erc"])
+    assert "another version" not in DC.last_check(p["board"]).get("why", "")
+    child.write_text(child.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert DC.last_check(p["board"])["why"].endswith(f"not the same now: {child.name}")
+
+
+def test_the_old_package_being_replaced_is_no_fault_of_the_new_one(work):
+    """Order, move a part, check_board, order again. Catches: the new package saying check_board failed, over
+    the very package it replaced."""
+    pcb = _project(work, datasheet="drawing")
+    assert _call(F.fab_package, str(pcb))["ok"] is True
+    b = load(str(pcb))
+    b.FindFootprintByReference("J1").SetPosition(pcbnew.VECTOR2I_MM(20, 20))
+    b.Save(str(pcb))
+    out = DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s != "pcb"])
+    assert any("fab/jlcpcb was made from an older version" in f for f in out["failures"]), out
+    kept = DC.last_check(str(pcb))
+    assert not [f for f in kept.get("failures", []) if "fab/" in f], kept
+    assert (kept["status"] == "failed") is bool(kept.get("failures")), kept
+
+
+def test_a_check_with_another_intent_is_not_this_designs(work):
+    pcb = _project(work, datasheet="drawing")
+    DC.check_board(str(work), intent={"ambient_c_max": 90}, skip=[s for s in DC._SECTIONS if s != "erc"])
+    out = DC.last_check(str(pcb))
+    assert out["status"] == "not checked" and out["why"].endswith("intent"), out
+
+
+def test_a_refusal_names_the_old_package_still_on_disk(work):
+    """Order, break the board, order again. Catches: 'Nothing was exported' with the old zip beside it,
+    unmentioned; the user's files deleted; a package of this same design called old."""
+    pcb = _project(work, datasheet="drawing")
+    zip_ = Path(_call(F.fab_package, str(pcb))["zip"])
+    was = zip_.read_bytes()
+    lib = work / "p_lib.pretty" / "Part2.kicad_mod"
+    good = lib.read_text(encoding="utf-8")
+
+    lib.unlink()            # refused, and the design itself is the one that was packaged
+    res = _call(F.fab_package, str(pcb))
+    assert res["ok"] is False and [o["outdated"] for o in res["old_packages"]] == [False], res
+    assert zip_.name in res["note"] and not (zip_.parent / F.OLD_NOTE).exists(), res["note"]
+
+    lib.write_text(good, encoding="utf-8")
+    b = load(str(pcb))
+    for d in list(b.GetDrawings()):
+        b.Delete(d)
+    b.Save(str(pcb))
+    res = _call(F.fab_package, str(pcb))
+    assert res["ok"] is False, res
+    old, = res["old_packages"]
+    assert old["outdated"] is True and "p.kicad_pcb" in old["why"] and zip_.name in old["files"], old
+    assert zip_.name in res["note"] and "do not order it" in res["note"], res["note"]
+    assert "Do not order" in (zip_.parent / F.OLD_NOTE).read_text(encoding="utf-8")
+    assert zip_.read_bytes() == was, "the user's files are theirs to delete"
+
+    man = zip_.parent / F.MANIFEST
+    record = json.loads(man.read_text(encoding="utf-8"))
+    was_board = pcb.read_bytes()
+
+    def left():
+        return _call(F._left_behind, pcb, zip_.parent)
+    man.write_text(json.dumps({**record, "board": "q.kicad_pcb"}), encoding="utf-8")    # another board's package
+    (zip_.parent / F.OLD_NOTE).unlink()
+    old = left()                # q.kicad_pcb isn't here: another project's, or this board under its old name
+    assert old[0]["outdated"] is None and "q.kicad_pcb" in old[0]["why"] and not (zip_.parent / F.OLD_NOTE).exists()
+    (work / "q.kicad_pcb").write_bytes(b"")
+    assert left() == [] and not (zip_.parent / F.OLD_NOTE).exists()
+    man.write_text(json.dumps(record), encoding="utf-8")
+    assert left()[0]["outdated"] is True and (zip_.parent / F.OLD_NOTE).exists()
+    man.write_text(json.dumps({**record, "made_from": {pcb.name: F._sha(pcb), "p.kicad_sch": F._sha(work / "p.kicad_sch")}}),
+                   encoding="utf-8")            # the design is again what the package was made from
+    assert left()[0]["outdated"] is False and not (zip_.parent / F.OLD_NOTE).exists()
+    man.write_text(json.dumps({"board": pcb.name, "board_sha256": F._sha(pcb)}), encoding="utf-8")   # made before sheets were recorded
+    assert left()[0]["outdated"] is None and "schematic" in left()[0]["why"], left()
+    assert pcb.read_bytes() == was_board
+
+    man.unlink()                                # no record: named, not judged, nothing written
+    res = _call(F.fab_package, str(pcb))
+    assert res["old_packages"][0]["outdated"] is None and not (zip_.parent / F.OLD_NOTE).exists(), res
 
 
 def test_stock_parts_copied_into_the_project_say_where_they_came_from(work):

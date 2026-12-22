@@ -402,12 +402,18 @@ def test_07_board_checks_pass():
     design maths, stress, signals, DRC, edge connectors on the edge, copper). The drawing has its
     own stage, 07c, so a failure there doesn't hide one here. Fails with each section's failures."""
     from kicad_mcp.design_check import check_board
+    from kicad_mcp.verdict import overall
     _routed()
     r = check_board(_project()["sch"], skip=["drawing"])
     ran = {n for n, s in r["sections"].items() if not s.get("skipped")}
     assert ran == set(_SECTIONS) - {"drawing"}, sorted(ran)   # pcb and copper too: the board has parts
-    bad = {n: s["failures"] for n, s in r["sections"].items() if not s["passed"]}
-    assert r["passed"] and not bad, bad
+    bad = {n: s["failures"] for n, s in r["sections"].items() if s["passed"] is False}
+    assert not bad, bad
+    assert r["not_checked"] == ["drawing: you asked to skip it"] and r["status"] == "partly checked", r["why"]
+    # with the drawing passed too the board is 'passed': no section is out of a good board's reach
+    rest = overall({n: v for n, v in r["sections"].items() if n != "drawing"})
+    assert rest == {"status": "passed", "passed": True}, rest
+    assert [n.split(":")[0] for n in r["not_applicable"]] == ["analog"] and r["not_looked_at"], r["not_applicable"]
 
 
 def test_07c_schematic_drawing_is_clean():
@@ -417,7 +423,7 @@ def test_07c_schematic_drawing_is_clean():
     _routed()
     r = check_board(_project()["sch"], skip=[n for n in _SECTIONS if n != "drawing"])
     assert not r["sections"]["drawing"].get("skipped"), r["sections"]["drawing"]
-    assert r["passed"], r["sections"]["drawing"]["failures"]
+    assert r["sections"]["drawing"]["passed"], r["sections"]["drawing"]["failures"]
 
 
 def test_07b_design_maths_are_worked_out_and_in_range():
