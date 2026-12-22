@@ -1,4 +1,4 @@
-# Boardman
+# Tracewright
 
 A KiCad 10 MCP server.
 
@@ -296,7 +296,7 @@ sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demo
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
-git clone https://github.com/ErChoi-com/boardman && cd boardman
+git clone https://github.com/ErChoi-com/tracewright && cd tracewright
 python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
 .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
@@ -308,8 +308,8 @@ On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-t
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/ErChoi-com/boardman
-cd boardman
+git clone https://github.com/ErChoi-com/tracewright
+cd tracewright
 & "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
 claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
@@ -354,7 +354,7 @@ Renode run, one stage per test (about 15 minutes).
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
    Or `explore_layouts` (`place=True` to try new placements too): many candidates scored against the layout
    constraints (`get_layout_constraints` shows them; set your own in `intent.json`'s `"layout"` block or
-   `boardman_constraints.json`), the best written only with `apply=True` and only if it beats the board.
+   `tracewright_constraints.json`), the best written only with `apply=True` and only if it beats the board.
    `explore_schematic` does the same for a sheet's drawing.
 7. `run_drc` (`refill_zones=True` refills first), then `render_3d` (`show=True`) to look at it, then `export_fabrication` (gerbers, drill, pos, ...), `export_bom`, `export_3d`, `export_board_plot` / `export_schematic`
 

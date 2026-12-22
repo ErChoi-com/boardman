@@ -100,7 +100,7 @@
   "host_sources": [
    "hal.c",
    "logic.c",
-   "bm_host.c"
+   "tw_host.c"
   ],
   "rule_sources": [
    "logic.h"
