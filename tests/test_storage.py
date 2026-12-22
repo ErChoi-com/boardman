@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import errno
 import json
 import os
 import re
@@ -220,6 +221,24 @@ def _umask() -> int:
     m = os.umask(0)
     os.umask(m)
     return m
+
+
+def test_a_file_mounted_by_itself_is_written_in_place(work, monkeypatch):
+    """os.replace refuses such a file (EBUSY). Fails if it can't be written, if a temporary file is left, or
+    if a write that then fails half-way cuts it short."""
+    f, real = work / "a.kicad_sch", os.replace
+    f.write_text("(old)")
+
+    def replace(src, dst):
+        if Path(dst) == f:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        real(src, dst)
+    monkeypatch.setattr(os, "replace", replace)
+    storage.write_text(f, "(new)")
+    assert f.read_text() == "(new)" and [p.name for p in work.iterdir()] == [f.name]
+    with _files_up_to(3000):
+        _fails(lambda: storage.write_text(f, "(" + "a" * 2900 + "é" * 100 + ")"), OSError)
+    assert f.read_text() == "(new)" and [p.name for p in work.iterdir()] == [f.name]
 
 
 def test_only_whole_files_are_written(work):

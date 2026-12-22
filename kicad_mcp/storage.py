@@ -62,9 +62,18 @@ def guard_writable(path: Path) -> Path:
 
 
 # ----------------------------------------------------------------------------- one file
+def _in_place(target: Path, data: bytes):
+    with open(target, "r+b") as f:
+        f.write(data)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def _replace(target: Path, data: bytes, mode: int | None = None):
     """Put data at target in one step: a temporary file next to it, then os.replace. Until then the old
-    file is untouched. In a folder where we may not create files, an existing file is written in place.
+    file is untouched. An existing file that cannot be replaced, because we may not create files in its
+    folder or it is a mount of its own, is written in place.
     mode: the file mode to give it (default: the old file's, else the umask's)."""
     old = target.stat() if target.exists() else None
     if old and not target.is_file():
@@ -77,12 +86,7 @@ def _replace(target: Path, data: bytes, mode: int | None = None):
     except OSError as e:
         if not old or e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
             raise
-        with open(target, "r+b") as f:
-            f.write(data)
-            f.truncate()
-            f.flush()
-            os.fsync(f.fileno())
-        return
+        return _in_place(target, data)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
@@ -106,6 +110,11 @@ def _replace(target: Path, data: bytes, mode: int | None = None):
                     raise PermissionError(f"{target} could not be replaced: another program has it open. "
                                           "It is unchanged; close it there and try again.") from e
                 time.sleep(_REPLACE_WAIT_S)
+            except OSError as e:
+                if not old or e.errno != errno.EBUSY:
+                    raise
+                tmp.unlink()
+                return _in_place(target, data)      # a file mounted by itself (a container's volume)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
