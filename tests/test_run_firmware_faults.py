@@ -142,6 +142,9 @@ def test_only_another_chip_line_is_refused(work):
     assert not refused("nRF52840_xxAA", "nRF52840-QIAA", "nRF52840") and not refused("STM32F072CBTx", "MCU", "STM32F072C8Tx")
     assert not refused("STM32G0B1CBT6", "STM32G0B1C_B-C-E_Tx")
     m328, t85 = ("ATmega328P-AU", "ATmega328P-A"), ("ATtiny85-20PU", "ATtiny85-20P")
+    for named, parts in (("ATmega328 16MHz", m328), ("ATtiny85 8MHz", t85), ("STM32F4 168MHz", f407), ("STM32F4 1MB", f407), ("STM32 F407", f407)):
+        assert not refused(named, *parts) and said[named] == [], (named, said[named])
+    assert not refused("ATmega328P", "ATmega328PB-AU", "ATmega328PB-A") and "usually runs" in said["ATmega328P"][0]
     for named, parts in (("ATmega328P", m328), ("atmega328", m328), ("m328p", m328), ("t85", t85), ("ATtiny25/45/85", t85)):
         assert not refused(named, *parts), named
     for named, parts in (("ATmega32", m328), ("ATmega32A", m328), ("ATmega32U4", m328), ("ATmega 32U4", m328), ("ATmega328PB", m328), ("ATtiny8", t85), ("m2560", m328)):

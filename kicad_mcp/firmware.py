@@ -1086,7 +1086,8 @@ _AVR_NAMES = re.compile(r"(?:AT)?(MEGA|TINY)(\d+(?:U\d|HV[AB]|RF[AR]\d|[MC]1|PB)
 def _chip_lines(name) -> set[str]:
     """Which chips a text names, without package, memory size or order code: STM32F407, NRF52840, ATMEGA328. Several
     for 'ATtiny25/45/85'. Empty when it names none this knows ('MCU', 'cortexm4', '')."""
-    t = re.sub(r"^([MT])(?=\d+[A-Z]*$)", lambda m: {"M": "MEGA", "T": "TINY"}[m[1]], str(name or "").replace(" ", "").upper())    # avrdude's m328p
+    t = re.sub(r"^([MT])(?=\d+[A-Z]*$)", lambda m: {"M": "MEGA", "T": "TINY"}[m[1]], str(name or "").strip().upper())    # avrdude's m328p
+    t = re.sub(r"(MEGA|TINY|NRF|STM32)\s+(?=[A-Z]?\d)", r"\1", t)     # 'ATmega 32U4', but not the clock in 'ATmega328 16MHz'
     return {*_CHIP_NAMES.findall(t), *(f"AT{m[1]}{n}" for m in _AVR_NAMES.finditer(t) for n in (m[2], *m[3].split("/")[1:]))}
 
 
@@ -1102,6 +1103,9 @@ def _refuse_other_chip(S: _Sch, firmware: str | None) -> list[str]:
     fw, board = _chip_lines(named), set().union(*map(_chip_lines, S.part_names))
     if not named or any(_same_line(a, b) for a in fw for b in board):
         return []
+    if fw == {"ATMEGA328"} and board == {"ATMEGA328PB"}:
+        return [f"the pin file is for {named}, the board has {S.part_names[0]}: such firmware usually runs on the PB, whose extra "
+                "port and timers it doesn't know"]
     if not fw or not board or re.search(r"\d\w*[/,]\s*\w*\d", str(named)):      # no name known here, or a list only partly read
         return [f"the pin file's chip {named!r} was not compared with the board's {S.part_names[0]}: name not recognised"]
     raise ValueError(f"the firmware's pin file {firmware} is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. "
