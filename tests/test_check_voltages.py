@@ -533,3 +533,51 @@ def test_a_part_only_chips_reach_is_named_and_does_not_block_the_board(work):
                  {"+12V": ["U1.1"], "GND": ["U1.2", "C1.2"], "VREG": ["U1.3", "C1.1"]})
     why = M.check_voltages(sch)["why"]
     assert "rails.VREG, its output voltage" in why and "0.5" not in why, why
+
+
+def test_two_nets_given_a_range_are_not_held_to_the_full_difference(work):
+    """Mistake caught: 100 ohm from a plug to an ADC pin, both given as [0, 3.3], failed at 0.11 W though the two move
+    together; the same for a capacitor between two such nets, and for one end only behind a plug."""
+    from kicad_mcp.design_check import check_board
+    import _validation as V
+    it = {**_3V3, "nets": {"SENS": [0, 3.3], "ADC": [0, 3.3]}}
+    skip = ["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"]
+    mcu = lambda **n: _mcu(P3V3=["C9.1"], ADC=["U1.10", "C1.1", *n.pop("ADC")], **n)  # noqa: E731
+    base = {"U1": _MCU, "J1": V.HEADER2, "C1": "100n 16V", "C9": "100n 16V"}
+    for part, value in (("R1", ("Device:R", "100", _R06)), ("C2", "100n 2V")):
+        sch = _board(work, {**base, part: value}, mcu(SENS=["J1.1", part + ".1"], ADC=[part + ".2"], GND=["J1.2", "C1.2", "C9.2"]))
+        assert M.check_voltages(sch, rails={"+3V3": 3.3}, expect=it["nets"])["violations"] == []
+        _, st, volts, stress = _three(sch, it)
+        assert st["status"] == "partly checked" and f"{part}: " in st["why"] and "both move" in st["why"], st
+        assert not [f for f in st["findings"] if not f["ok"]] and volts["passed"] is not False and stress["passed"] is True, (volts, stress)
+        assert part in next(n for n in check_board(sch, intent=it, skip=skip)["not_looked_at"] if n.startswith("resistor power"))
+    # against ground it is still held to the end of the range, and two plugs that both push one net up do add
+    sch = _board(work, {"J1": V.HEADER2, "J2": V.HEADER2, "R1": "1k", "R2": "1k", "C1": "100n 10V"},
+                 {"A": ["J1.1", "R1.1"], "B": ["J2.1", "R2.1"], "M": ["R1.2", "R2.2", "C1.1"], "GND": ["J1.2", "J2.2", "C1.2"]})
+    both = {"A": [0, 12], "B": [0, 12]}
+    assert [v["part"] for v in M.check_voltages(sch, expect=both)["violations"]] == ["C1"]
+    _, st, *_ = _three(sch, {"nets": both})
+    assert "C1" in [f["part"] for f in st["findings"] if not f["ok"]], st
+
+
+def test_a_capacitor_behind_a_fuse_is_held_to_its_derated_limit(work):
+    """Mistake caught: 10u 16V behind a fuse or a bead from a net given as [0, 12] passed (8 V is its limit), though
+    right on that net it failed: the stress check didn't solve what a fuse feeds."""
+    import _validation as V
+    for lib in ("Device:Fuse", "Device:FerriteBead"):
+        sch = _board(work, {"J1": V.HEADER2, "F1": (lib, "1A"), "C1": "10u 16V", "R1": "10k"},
+                     {"IN": ["J1.1", "F1.1"], "S": ["F1.2", "C1.1", "R1.1"], "GND": ["J1.2", "C1.2", "R1.2"]})
+        _, st, volts, stress = _three(sch, {"nets": {"IN": [0, 12]}})
+        f, = [f for f in st["findings"] if f["check"] == "cap_voltage"]
+        assert f["part"] == "C1" and f["ok"] is False and abs(f["value"] - 12) < 0.01 and f["limit"] == 8 and stress["passed"] is False, (lib, st)
+        _, st, _, stress = _three(sch, {"nets": {"IN": [0, 5]}})
+        assert stress["passed"] is True and all(f["ok"] for f in st["findings"]), st
+
+
+def test_a_switching_regulators_output_is_the_net_behind_its_inductor(work):
+    """Mistake caught: the message asking for rails.SW, the switch node, as the output voltage."""
+    sch = _board(work, {"U1": ("Regulator_Switching:LM2596S-5", "LM2596S-5"), "L1": ("Device:L", "33u"), "C1": "220u 10V",
+                        "D1": ("Device:D_Schottky", "SS34")},
+                 {"+12V": ["U1.1"], "GND": ["U1.3", "U1.5", "C1.2", "D1.2"], "SW": ["U1.2", "L1.1", "D1.1"], "VO": ["L1.2", "C1.1", "U1.4"]})
+    why = M.check_voltages(sch)["why"]
+    assert "rails.VO, its output voltage" in why and "rails.SW" not in why, why

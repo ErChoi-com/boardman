@@ -944,7 +944,7 @@ _Run._ripple = _ripple
 def _passives(self, tree):
     """cap_voltage, cap_polarity, resistor_power over DC runs at the rail corners."""
     b = self.b
-    rows, err = _corner_volts(b, tree)
+    rows, err, corners, ranged = _corner_volts(b, tree)
     if rows is None:
         self.need("cap_voltage", "(simulation)", f"ngspice DC could not run, caps and resistors unchecked: {err}", True)
         return
@@ -987,6 +987,8 @@ def _passives(self, tree):
                       f"drives it, or it switches), so it is not checked: check it in a transient run, or waive it "
                       f"with parts.{ref}.waive and the reason", ref in self.power_parts, rated=rated)
             continue
+        apart = CV.move_apart([n1, n2], [{n: (r[n], r[n]) for n in (n1, n2) if n in r} for r in rows], corners, ranged)
+        dark = f"{apart}: not checked, or waive it with parts.{ref}.waive and the reason"
         if ref[:1] == "C":
             dv = max(abs(x - y) for x, y in vals)
             rating = _cap_rating(info)
@@ -999,13 +1001,18 @@ def _passives(self, tree):
                                               f"sees up to {dv:.3g} V", ref in self.power_parts)
             else:
                 f = self.pol[f"cap_voltage_{kind}"]
+                if apart and dv > rating * f:
+                    self.need("cap_voltage", ref, dark, ref in self.power_parts, rated=True)
+                    continue
                 self.find("cap_voltage", ref, dv, rating * f, "V",
                           f"max |V({n1}) − V({n2})| over rail corners ≤ {rating:g} V · {f:g} ({kind})",
                           "intent" if "v_max" in od else "value")
             if _is_polarised(info) and "1" in pins and "2" in pins:
                 plus, minus = pins["1"], pins["2"]
-                worst = min(v_at(r, plus) - v_at(r, minus) for r in rows
-                            if v_at(r, plus) is not None and v_at(r, minus) is not None)
+                worst = min(x - y for x, y in vals)          # pin 1 is the plus
+                if apart and worst < -self.pol["cap_reverse_v"]:
+                    self.need("cap_polarity", ref, dark, ref in self.power_parts, rated=rated)
+                    continue
                 self.find("cap_polarity", ref, worst, -self.pol["cap_reverse_v"], "V",
                           f"min V(+ {plus}) − V(− {minus}) over rail corners", "netlist", ok_if="ge")
         else:
@@ -1021,6 +1028,9 @@ def _passives(self, tree):
             if rating is None:
                 self.need("resistor_power", ref, f"no power rating for footprint {info.get('footprint')}: give "
                                                  f"parts.{ref}.p_max; dissipates up to {p:.3g} W", False)
+                continue
+            if apart and p > rating * self.pol["resistor_power"]:
+                self.need("resistor_power", ref, dark, ref in self.power_parts, rated=True)
                 continue
             self.find("resistor_power", ref, p, rating * self.pol["resistor_power"], "W",
                       f"max V²/R over rail corners, {R:g} Ω", src)
@@ -1234,7 +1244,7 @@ def _corners(rails: list) -> list[dict]:
 
 
 def _corner_volts(b, tree):
-    """[{net: V}] per rail corner: ngspice DC for what it can solve, a linked rail's value for nets no
+    """([{net: V}], error, corners, nets given a range), a row per rail corner: ngspice DC for what it can solve, a linked rail's value for nets no
     model drives (the far side of a fuse, a bead, a buck's inductor)."""
     from .design_check import _copy, _split
     it = b.it
@@ -1286,9 +1296,10 @@ def _corner_volts(b, tree):
             rows_out.append((c, row))
 
     try:
-        CV._check_voltages(b.path, rails={**{n: v[1] for n, v in plugged.items()}, **{n: v[0] for n, v in it["rails"].items()}}, then=then)
+        CV._check_voltages(b.path, rails={**{n: v[1] for n, v in plugged.items()}, **{n: v[0] for n, v in it["rails"].items()}}, then=then,
+                           closed=True)
     except Exception as e:  # noqa: BLE001 - reported, the formula checks still stand
-        return None, f"{type(e).__name__}: {e}"
+        return None, f"{type(e).__name__}: {e}", [], set()
     rows = []
     # behind an inductor the rail's own value is not it, unless a regulator holds it there (a buck's output)
     held = {n for n in tree.comp_of if b.rail(n) is not None} | {r["vout"] for r in tree.regs.values()}
@@ -1304,7 +1315,7 @@ def _corner_volts(b, tree):
             src = next((m for m in tree.supply(comp) + sorted(comp) if b.rail(m) is not None), None)
             row[n] = c.get(src, v[0]) if src else v[0]
         rows.append(row)
-    return rows, None
+    return rows, None, [c for c, _ in rows_out], {n for n, (lo, hi) in it["nets"].items() if hi > lo and b.rail(n) is None}
 
 
 def _power(tree) -> dict:
