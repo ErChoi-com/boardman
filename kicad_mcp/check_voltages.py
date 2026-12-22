@@ -22,6 +22,7 @@ from pathlib import Path
 from . import sexpr as S
 from . import simulate as SIM
 from .app import cli, mcp
+from .verdict import verdict
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
 _R_PKG_W = {"0201": 0.05, "0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "1210": 0.5,
@@ -166,7 +167,7 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     Parts without a SPICE model are left out; nets they drive, or with no DC path, are 'unknown'.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
-    Returns {passed, nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
+    Returns {passed (None, with why, when there was nothing to judge), judged [nets and parts], nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 
 
@@ -335,6 +336,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             volts[short] = SIM._sig(low[sp(full).lstrip("/").lower()])
     unknown_out = {k.lstrip("/"): why for k, why in unknown.items()}
     violations, warnings = [], []
+    judged = [n for n in want if n not in unknown_out]     # what a value was held against
 
     for net, (lo, hi) in sorted(want.items()):
         if net in unknown_out:
@@ -363,6 +365,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                     f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
             continue
         top, bot = max(sup), min(sup)
+        judged.append(ref)
         for pin, net, t in pins:
             if t == "power_in" and net in volts and abs(volts[net]) < 1e-6 and top > 0 and \
                     net not in ("GND",) and _rail_volts(net) is None and net not in {k.lstrip("/") for k in rail_v}:
@@ -389,6 +392,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             m = _RATING.search(src)
             if m:
                 rating = float(m.group(1))
+                judged.append(ref)
                 item = {"check": "cap_voltage", "part": ref, "volts": SIM._sig(dv), "rating": rating}
                 if dv > rating:
                     violations.append(item)
@@ -402,6 +406,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             m = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
             if not m or m.group(1) not in _R_PKG_W or r <= 0:
                 continue
+            judged.append(ref)
             p, rating = dv * dv / r, _R_PKG_W[m.group(1)]
             item = {"check": "resistor_power", "part": ref, "watts": SIM._sig(p), "rating_w": rating,
                     "package": m.group(1)}
@@ -410,7 +415,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             elif p > 0.5 * rating:
                 warnings.append(item)
 
-    return {"passed": not violations, "nets": volts, "unknown": unknown_out, "violations": violations,
+    why = None if judged else ("nothing to hold a voltage against: no chip with a known supply, no rated part between known "
+                               "nets, no net with a wanted range")
+    return {**verdict(violations, why), "judged": sorted(judged), "nets": volts, "unknown": unknown_out, "violations": violations,
             "warnings": warnings, "rails": {k.lstrip("/"): v for k, v in rail_v.items()},
             "rails_unknown": sorted(rails_unknown), "skipped": sorted(set(skipped) | set(dropped)),
             **({"assumed_models": assumed} if assumed else {}),

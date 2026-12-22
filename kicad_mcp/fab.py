@@ -42,6 +42,7 @@ PROFILES = {
 
 
 MANIFEST = "fab-manifest.json"  # which board a package was made from
+OLD_NOTE = "OUT-OF-DATE.txt"     # put into a package that a refused fab_package left behind
 
 
 def _sha(p: Path) -> str:
@@ -62,6 +63,40 @@ def stale_packages(pcb: Path) -> list[str]:
         if made_from != now:
             out.append(f"fab/{d.name} was made from an older version of the board: run fab_package again")
     return out
+
+
+def _left_behind(pcb: Path, out: Path) -> list[dict]:
+    """The packages already on disk when an order is refused: {dir, files, outdated, why}. Nothing is deleted;
+    one made from another version of the design gets a note beside its files."""
+    from .design_check import design_files
+    try:
+        now = design_files(pcb.with_suffix(".kicad_sch"), pcb)
+    except Exception:  # noqa: BLE001 - a schematic that can't be read is part of what is refused
+        now = {pcb.name: _sha(pcb)}
+    found = []
+    for d in sorted({*(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()), *([out] if out.is_dir() else [])}):
+        try:
+            made = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+            was = made.get("made_from") or {pcb.name: made["board_sha256"]}
+        except (OSError, ValueError, AttributeError, KeyError):
+            made = was = None
+        files = sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".zip", ".csv"))
+        if was is None and not files:
+            continue
+        if was is None:
+            why = "no record of the design it was made from"
+        elif changed := sorted(f for f in {*was, *(now if "made_from" in made else ())} if was.get(f) != now.get(f)):
+            why = f"made from an older version of the design; not the same now: {', '.join(changed)}"
+            try:
+                (d / OLD_NOTE).write_text(f"Do not order these files. They were {why}.\nfab_package was then asked again and "
+                                          "refused; its answer says why. A new package replaces this folder.\n", encoding="utf-8")
+            except OSError:
+                pass
+        else:
+            why = "made earlier from this same design" + (
+                f", with these problems accepted: {', '.join(a['code'] for a in made['accepted'])}" if made.get("accepted") else "")
+        found.append({"dir": str(d), "files": files, "outdated": None if was is None else bool(changed), "why": why})
+    return found
 
 
 def datasheet_of(kicad_mod: str) -> str:
@@ -353,9 +388,11 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot that passes DRC only
     because a custom rule or severity is below what the fab can make) or 'all' -- only for problems the user
     knowingly accepts. checks says how each of these ended: passed, failed or not checked; not_checked
-    lists the ones not (fully) made and why, accepted the waived problems found: tell the
-    user about both. Writes fab-manifest.json with the board's hash and both lists; check_board flags a package
-    under <project>/fab/ once the board changes."""
+    lists the ones not (fully) made and why, accepted the waived problems found, check_board how check_board
+    last ended on exactly this board, schematic and intent (not checked: it wasn't run on this version). None of
+    these stops the package: tell the user about all three. Writes fab-manifest.json with the design's hashes and the same
+    lists; check_board flags a package under <project>/fab/ once the board changes. A refusal names the earlier
+    packages still on disk in old_packages and puts a note into each one made from another version."""
     if fab not in PROFILES:
         raise ValueError(f"fab must be one of {list(PROFILES)}")
     prof = PROFILES[fab]
@@ -365,12 +402,19 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     found, facts, checks = _gate(board_path, fab)
     blockers = [x for x in found if x["code"] not in w]
     accepted = [{"code": x["code"], "why": x["why"]} for x in found if x["code"] in w]
-    if blockers:
-        return {"ok": False, "blocked_by": blockers, "board": facts, "checks": checks, "not_checked": unchecked(checks),
-                "note": "Nothing was exported. Fix these or pass waive=[codes] for what you accept."}
-
+    from .design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
+    reviewed = last_check(board_path)
+    if blockers:
+        old = _left_behind(pcb, out)
+        return {"ok": False, "blocked_by": blockers, "board": facts, "checks": checks, "not_checked": unchecked(checks),
+                "check_board": reviewed, **({"old_packages": old} if old else {}),
+                "note": "Nothing was exported. Fix these or pass waive=[codes] for what you accept."
+                        + "".join(f" {o['dir']} still holds an earlier package ({', '.join(o['files'])}), {o['why']}"
+                                  + ("." if o["outdated"] is False else ": do not order it.") for o in old)}
+
+    made_from = design_files(pcb.with_suffix(".kicad_sch"), pcb) if pcb.with_suffix(".kicad_sch").exists() else {pcb.name: _sha(pcb)}
     if out.exists():
         shutil.rmtree(out)
     gdir = out / "gerbers"
@@ -389,7 +433,9 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
         for f in files:
             z.write(f, f.name)
     res = {"ok": True, "dir": str(out), "zip": str(zpath), "gerber_files": [f.name for f in files], "board": facts,
-           "checks": checks, "not_checked": unchecked(checks), "accepted": accepted, "waived": sorted(w), "notes": list(prof["notes"])}
+           "checks": checks, "not_checked": unchecked(checks), "accepted": accepted, "waived": sorted(w), "check_board": reviewed, "notes": list(prof["notes"])}
+    if reviewed["passed"] is not True:
+        res["notes"].append(f"check_board: {reviewed['status']}. " + (reviewed.get("why") or "; ".join(reviewed.get("failures", [])[:3])))
     missing_layers = [l for l in ("Edge_Cuts", "F_Cu") if not any(l in f.name for f in files)]
     if missing_layers or not any(f.suffix.lower() in (".drl", ".xln") for f in files):
         res["warning"] = f"check the Gerber set: missing {missing_layers or 'drill file'}"
@@ -429,7 +475,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
             res["notes"].append(f"Through-hole parts {tht[:8]} are hand-soldered at extra cost by most assembly services.")
     (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
                                             "waived": sorted(w), "accepted": accepted,
-                                            "not_checked": unchecked(checks)}, indent=1), encoding="utf-8")
+                                            "not_checked": unchecked(checks), "check_board": reviewed,
+                                            "made_from": made_from}, indent=1), encoding="utf-8")
     if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
         res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
     return res
