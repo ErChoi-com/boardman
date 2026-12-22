@@ -2,7 +2,8 @@
 
     python3 -I run_tests.py <chip> recipe|today <generated .repl> <work dir> [fault=<name>] [seconds]
 
-recipe: the generated model with its ADC replaced by TracewrightAdc built from recipes/stm32<chip>.json.
+recipe: the generated model with its ADC replaced by TracewrightAdc built from recipes/stm32<chip>.json
+        (recipes/<chip>.json for a non-ST chip, py32f030).
 today:  the generated model as it is (today's generator, the comparison), voltages fed through the
         Renode class's own interface.
 fault=<name>: plant one of the module's faults (faultFlagNotCleared, ...), to see whether the tests catch it.
@@ -19,8 +20,15 @@ sys.path.insert(0, HERE)
 import build as B  # noqa: E402
 import run_fw  # noqa: E402
 
-CPU = {"f103": "cortex-m3", "f407": "cortex-m4", "g431": "cortex-m4", "c011": "cortex-m0plus"}
-BLOCK = {"f103": "adc1", "f407": "adc1", "g431": "adc1", "c011": "adc"}
+CPU = {"f103": "cortex-m3", "f407": "cortex-m4", "g431": "cortex-m4", "c011": "cortex-m0plus",
+       "l151": "cortex-m3", "l0x3": "cortex-m0plus", "u575": "cortex-m33", "py32f030": "cortex-m0plus"}
+# the ADC block's name in the generated model
+BLOCK = {"f103": "adc1", "f407": "adc1", "g431": "adc1", "c011": "adc",
+         "l151": "adc", "l0x3": "adc", "u575": "adc1", "py32f030": "adc"}
+
+
+def recipe_file(chip):
+    return os.path.join(HERE, "recipes", f"{chip if chip.startswith('py32') else 'stm32' + chip}.json")
 # today's model: how its Renode class takes a voltage (run_fw.run's feed)
 # The generated models' DMAMUX -> DMA wiring is wrong (G431: not wired; C011: to dma@0.., but Renode's
 # STM32G0DMA numbers channels from 1). That is outside the ADC, so it is not fixed in the generator here: the
@@ -59,7 +67,7 @@ def main(argv):
     text = open(gen_repl).read()
     adc = BLOCK[chip]
     if mode == "recipe":
-        text = B.build(os.path.join(HERE, "recipes", f"stm32{chip}.json"), text,
+        text = B.build(recipe_file(chip), text,
                        os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl")),
                        os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
         if fault:

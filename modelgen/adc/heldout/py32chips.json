@@ -1,0 +1,27 @@
+{
+ "_about": "PY32F030 for the ADC proof (held-out chip)",
+ "chips": [
+  {
+   "chip": "py32f030",
+   "family": "PY32F0",
+   "vendor": "Puya",
+   "svd": "dl/puya/py32f030xx.svd",
+   "svd_source": "IOsetting/py32f0-template 009bdec7ed77c9b782a258c064c227e15ec19498 Misc/SVD/py32f030xx.svd",
+   "core": "cortex-m0+",
+   "core_source": "PY32F030 reference manual v1.2: Arm Cortex-M0+",
+   "memory": [
+    {
+     "name": "flash",
+     "base": "0x08000000",
+     "size": "0x4000"
+    },
+    {
+     "name": "sram",
+     "base": "0x20000000",
+     "size": "0x2000"
+    }
+   ],
+   "memory_source": "assumed: what the ADC tests need, as for familychips.json"
+  }
+ ]
+}

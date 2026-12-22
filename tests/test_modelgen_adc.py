@@ -126,3 +126,15 @@ def test_every_version_is_in_the_module():
             impl = d.get("implemented_by", f"{name} {v}").split()[1]
             if impl != "none":
                 assert f'"{impl}"' in cs, f"{name} version {v} is not in TracewrightAdc.cs"
+
+
+def test_puya_manual_contents_and_figures():
+    import check_recipe
+    txt = MANUALS / "py32f030_rm.txt"
+    if not txt.exists():
+        pytest.skip("PY32F030 manual text not here")
+    toc = check_recipe.contents(str(txt))
+    assert toc["14.10.8"] == (155, 155) and toc["14.3"][0] == 134
+    assert check_recipe.figures(str(txt))["14-1"] == 134
+    import re
+    assert re.fullmatch(check_recipe.DOC, "PY32F030_RM") and re.fullmatch(check_recipe.DOC, "RM0490")

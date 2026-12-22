@@ -55,6 +55,12 @@ def short(n):
     return re.sub(r"^ADC\d*_", "", n or "")
 
 
+# A reference manual's name in a citation: ST's RMnnnn, or another maker's <CHIP>_RM (PY32F030_RM). Its text is
+# <name in lower case>.txt in the manual directory.
+DOC = r"RM\d{4}|[A-Z][A-Z0-9]+_RM"
+LEADER = r"(?:(?:\s\.)+|\s*\.{3,})"   # contents dot leaders: ST's " . . ." or Puya's "......"
+
+
 def manual_pages(txt):
     pages = {}
     with open(txt, encoding="utf-8", errors="replace") as f:
@@ -73,13 +79,13 @@ def contents(txt):
     with open(txt, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     for ln in lines:
-        m = re.match(r"^\s*(\d+(?:\.\d+)+)\s+\S.*?(?:\s\.)+\s*(\d+)\s*$", ln)
+        m = re.match(rf"^\s*(\d+(?:\.\d+)+)\.?\s+\S.*?{LEADER}\s*(\d+)\s*$", ln)
         if m:
             toc.append((m.group(1), int(m.group(2))))
             pending = None
             continue
         if pending:                                    # a title that wrapped: the page is on the next line
-            m = re.match(r"^\s*\S.*?(?:\s\.)+\s*(\d+)\s*$", ln)
+            m = re.match(rf"^\s*\S.*?{LEADER}\s*(\d+)\s*$", ln)
             if m:
                 toc.append((pending, int(m.group(1))))
             pending = None
@@ -94,8 +100,12 @@ def contents(txt):
 
 
 def figures(txt):
-    """{figure number: page} from the manual's list of figures."""
+    """{figure number: page} from the manual's list of figures; for a manual with none (Puya's), from the
+    captions on the pages ("图 14-3 ...")."""
     out = {}
+    for pg, text in manual_pages(txt).items():
+        for m in re.finditer(r"^\s*图\s*(\d+-\d+)\s", text, re.M):
+            out.setdefault(m.group(1), pg)
     with open(txt, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     for ln in lines:
@@ -276,10 +286,10 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 if w in rc["fields"]:
                     reg = short(rc["fields"][w][0])
                     words |= {reg, re.sub(r"\d+$", "x", reg)}
-            words |= {w for w in re.findall(r"\b[A-Z][A-Z0-9_]{2,}\b", src) if not w.startswith("RM")}
+            words |= {w for w in re.findall(r"\b[A-Z][A-Z0-9_]{2,}\b", src) if not re.fullmatch(DOC, w)}
             words = {w.replace("DR_DATA", "DR").replace("DMA_EN", "DMA") for w in words}
             cites, rm, sec, fig = [], None, None, None
-            for part in re.finditer(r"(RM\d{4})|§(\d+(?:\.\d+)+)|Fig(?:ure)?\.?\s*(\d+)|p\.(\d+)(?:-(\d+))?", src):
+            for part in re.finditer(rf"({DOC})|§(\d+(?:\.\d+)+)|(?:Fig(?:ure)?\.?|图)\s*(\d+(?:-\d+)?)|p\.(\d+)(?:-(\d+))?", src):
                 if part.group(1):
                     rm, sec, fig = part.group(1), None, None
                 elif part.group(2):
@@ -315,8 +325,8 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 elif words and not any(re.search(rf"\b{re.escape(w)}\b", text) for w in words):
                     faults.append(f"{what}: {rm} p.{a}{'-' + str(b) if b != a else ''} mentions none of "
                                   f"{', '.join(sorted(words))}")
-            if src and not re.search(r"RM\d{4}|ES\d{4}|AN\d{4}", src):
-                notes.append(f"{what}: source names no ST document: {src}")
+            if src and not re.search(rf"{DOC}|ES\d{{4}}|AN\d{{4}}", src):
+                notes.append(f"{what}: source names no maker's document: {src}")
     return faults, notes
 
 

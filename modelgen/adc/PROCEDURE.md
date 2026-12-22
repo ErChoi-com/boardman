@@ -10,7 +10,8 @@ version describes, say so in the recipe (below) and in your report: do not pick 
 ## What you get
 
 - the chip, its SVD file (path under `modelgen/dl`) and the SVD's name for the ADC block;
-- the reference manual as text, `/home/user/dl/st_rm/txt/<rm number>.txt`;
+- the reference manual as text, `/home/user/dl/st_rm/txt/<name>.txt`, and the name to cite it by: ST's
+  `RMnnnn` (file `rmnnnn.txt`), or for another maker `<CHIP>_RM` (file `<chip>_rm.txt`, e.g. `PY32F030_RM`);
 - `modelgen/adc/sections.json`: the sections, their versions, the fields each version needs, and for each
   version a `tell` line saying how to recognise it in the manual;
 - `modelgen/adc/recipes/stm32f103.json`, an example of the file format only. Another chip's choices say
@@ -25,7 +26,8 @@ Run every look-up through the logger, so the look-ups can be counted:
     $T/look.sh $LOG bitpage <manual.txt> ADCAL ADEN  # the page of each bit's description
     $T/look.sh $LOG rmfind <manual.txt> '<regex>' 6  # lines that match, with their page and context
 
-The page numbers are the printed ones ("292/1023" in the footer is p.292); cite those.
+The page numbers are the printed ones ("292/1023" in the footer is p.292); cite those. A figure is cited as
+`Fig.N` (ST) or `图 N-M` (Puya), on the page where the figure is.
 
 ## Steps
 
