@@ -1248,19 +1248,16 @@ def _corner_volts(b, tree):
     model drives (the far side of a fuse, a bead, a buck's inductor)."""
     from .design_check import _copy, _split
     it = b.it
-    # a range given for a net on a connector is what can be plugged in: solved at its ends, as a rail is
-    plugged = {n: r for n, r in it["nets"].items() if b.rail(n) is None
-               and any(CV.CONNECTOR_REF.match(r_) or str(b.parts[r_].get("lib", "")).startswith("Connector") for r_, _ in b.nets.get(n, ()) if r_ in b.parts)}
-    vary = [(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo] + \
-        [(n, lo, hi) for n, (lo, hi) in sorted(plugged.items())]
-    corners = _corners(vary)
     rows_out: list = []
     moved: dict = {}
 
     def then(ctx, work):
         moved.update(ctx["moved"])
+        # a range given for a net on a connector is what can be plugged in: solved at its ends, as a rail is
+        plugged = {**ctx["inputs"], **ctx["plugged"]}
+        corners = _corners([(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo] + [(n, *r) for n, r in sorted(plugged.items())])
         sp, unknown = ctx["sp"], {k.lstrip("/") for k in ctx["unknown"]}
-        once, elems = _split(ctx["netlist"])
+        once, elems = _split(ctx["netlist"][:-1] + ctx["plug_lines"] + [".end"])
         rail_elem = {e[0].split()[1]: e[0].split()[0] for e in elems if e[0].split()[0].upper().startswith("VRAIL")}
         full = {n.lstrip("/"): n for n in ctx["knets"]}
         copies = []
@@ -1296,8 +1293,8 @@ def _corner_volts(b, tree):
             rows_out.append((c, row))
 
     try:
-        CV._check_voltages(b.path, rails={**{n: v[1] for n, v in plugged.items()}, **{n: v[0] for n, v in it["rails"].items()}}, then=then,
-                           closed=True)
+        CV._check_voltages(b.path, expect={n: list(r) for n, r in it["nets"].items()}, rails={n: v[0] for n, v in it["rails"].items()},
+                           then=then, closed=True, sensed=it["adc"])
     except Exception as e:  # noqa: BLE001 - reported, the formula checks still stand
         return None, f"{type(e).__name__}: {e}", [], set()
     rows = []

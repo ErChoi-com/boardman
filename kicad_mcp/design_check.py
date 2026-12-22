@@ -780,6 +780,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
         sp, unknown = ctx["sp"], {k.lstrip("/"): v for k, v in ctx["unknown"].items()}
         once, elems = _split(ctx["netlist"])
         full = {n.lstrip("/"): n for n in ctx["knets"]}
+        names = {sp(f): n for n, f in full.items()}
         vars_ = []  # (element name, low value, high value, nominal)
         for e in elems:
             t = e[0].split()
@@ -794,17 +795,17 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                 if tl > 0 and r > 0:
                     vars_.append((name, r * (1 - tl), r * (1 + tl), r))
             elif name.upper().startswith("VRAIL") and len(t) >= 5:
-                net = t[1].lstrip("/")
-                if net in it["rails"]:
-                    nom, lo, hi = it["rails"][net]
+                net = names.get(t[1], t[1].lstrip("/"))
+                if net in it["rails"] or net in ctx["inputs"]:
+                    nom, lo, hi = it["rails"].get(net) or (ctx["inputs"][net][1], *ctx["inputs"][net])
                     rails_used[net] = [lo, hi]
                     if hi > lo:
                         vars_.append((name, lo, hi, nom))
-        for n in ctx["given"]:
-            out_nets[n] = {"given": True, "min": it["nets"][n][0], "max": it["nets"][n][1], "ok": None}
-        live = [n for n in targets if n not in unknown and n not in ctx["given"] and n in full and sp(full[n]) != "0"]
+        for n, (lo, hi) in ctx["inputs"].items():
+            out_nets[n] = {"given": True, "min": lo, "max": hi, "ok": None}
+        live = [n for n in targets if n not in unknown and n not in ctx["inputs"] and n in full and sp(full[n]) != "0"]
         for n in targets:
-            if n in unknown and n not in ctx["given"]:
+            if n in unknown:
                 out_nets.setdefault(n, {"unknown": unknown[n], "ok": None})
 
         def run(copies: list[dict]) -> list[dict]:
@@ -856,7 +857,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 
     # expect: a net the intent gives a range keeps its value when it is also on a connector pin
     CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
-                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
+                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout, closed=True, sensed=it["adc"])
     for n, e in out_nets.items():
         if "unknown" in e or "given" in e:
             continue
@@ -1166,11 +1167,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             return None
 
     def voltages(fails, warns):
-        res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
-                                rails={n: v[0] for n, v in it["rails"].items()})
+        res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
+                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
-        warns += [_fmt(v) if "check" in v else str(v) for v in res["warnings"] if mine(v)]
+        warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
         gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
