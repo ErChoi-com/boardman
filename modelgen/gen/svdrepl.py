@@ -61,9 +61,28 @@ def _expand(spec: str) -> list[int]:
     return out
 
 
+COMBINER = "Miscellaneous.CombinedInput"   # ORs several sources onto one input: the NVIC line behind it is theirs
+
+
 def read_repl(path: Path, seen=None) -> dict:
     """{name: {"type", "addr", "size", "props": {k: v}, "irqs": {conn: [nvic lines]}, "lines": [...]}}
-    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones)."""
+    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones).
+    A source wired to a CombinedInput that drives an NVIC line counts that line among its irqs (and keeps
+    the link); "combined" lists such connections."""
+    top = seen is None
+    out = _read_repl(path, seen)
+    if top:
+        for e in out.values():
+            for conn, tgt, idx in e.get("links", []):
+                c = out.get(tgt)
+                lines = c and c.get("type") == COMBINER and [v for vs in c["irqs"].values() for v in vs]
+                if lines and len(lines) == 1:
+                    e["irqs"].setdefault(conn, []).extend(lines * len(idx))
+                    e.setdefault("combined", []).append(conn)
+    return out
+
+
+def _read_repl(path: Path, seen=None) -> dict:
     seen = seen or set()
     path = Path(path)
     if path in seen or not path.exists():
@@ -101,7 +120,7 @@ def read_repl(path: Path, seen=None) -> dict:
         m = re.match(r'^using\s+"([^"]+)"', line)
         if m:
             inc = resolve_using(m.group(1), path, root.parent)
-            for k, v in read_repl(inc, seen).items():
+            for k, v in _read_repl(inc, seen).items():
                 out[k] = v
             continue
         if not line[0].isspace():
@@ -295,8 +314,70 @@ def read_svd(path: Path) -> dict:
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
                      "layout": layout(p), "shape": shape(p)}
+    _own_interrupts(out)
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
+
+
+def irq_owners(iname: str, names) -> list[tuple[str, str]]:
+    """The peripherals an interrupt's name says it serves, each with the part of the name about it:
+    TIM1_BRK_TIM9 -> (TIM1, TIM1_BRK), (TIM9, TIM9); USART3_4 -> (USART3, USART3), (USART4, USART4);
+    DMA1_Channel4_7_DMAMUX_DMA2_Channel1_5 -> DMA1, DMAMUX and DMA2, each with its channels;
+    EXTI4_15 -> (EXTI, EXTI4_15).  A name token is a peripheral when the SVD has a peripheral of that name
+    (names: upper-case); a token that is a peripheral's name plus a number (EXTI4) is that peripheral's.
+    A bare number right after a peripheral's own token is another instance when the SVD has it (USART3_4).
+    [] when no token names a peripheral."""
+    toks = iname.split("_")
+    segs, instance = [], None                  # instance: (stem, owner) while bare numbers may name siblings
+    for t in toks:
+        u = t.upper()
+        if u in names:
+            segs.append([u, [t]])
+            st, ix = _stem(u)
+            instance = st if ix.isdigit() else None
+            continue
+        if instance and u.isdigit() and instance + u in names:
+            segs.append([instance + u, [instance + u]])
+            continue
+        m = re.fullmatch(r"([A-Z][A-Z0-9]*?[A-Z])(\d+)", u)
+        if m and m.group(1) in names and not segs:
+            segs.append([m.group(1), [t]])
+            instance = None
+            continue
+        instance = None if not u.isdigit() else instance
+        if segs:
+            segs[-1][1].append(t)
+    out = []
+    for owner, parts in segs:
+        if all(o != owner for o, _ in out):
+            out.append((owner, "_".join(parts)))
+    return out
+
+
+def _own_interrupts(peripherals: dict) -> None:
+    """Give each interrupt to the peripherals its name names, under the part of the name about each:
+    an SVD declares a shared line under one of its peripherals (TIM1_BRK_TIM9 under TIM1 only), and
+    some declare a line under the wrong one (L0x3: TIM2 under TIM3, whose own TIM3 is under TIM6).  A line
+    named for no peripheral stays; so does a line on a peripheral that no interrupt name names (F103: TIM1_UP
+    on TIM10 is TIM10's only line, TIM1_UP_TIM10 shortened)."""
+    names = {n.upper(): n for n in peripherals}
+    moves = []
+    for pn, p in peripherals.items():
+        for iname, v in list(p["irqs"].items()):
+            owners = irq_owners(iname, names)
+            if not owners:
+                continue
+            moves.append((pn, iname, v, owners))
+    named = {names[o] for *_, owners in moves for o, _ in owners}
+    for pn, iname, v, owners in moves:
+        if all(names[o] != pn for o, _ in owners) and pn in named:
+            peripherals[pn]["irqs"].pop(iname, None)
+        for o, part in owners:
+            irqs = peripherals[names[o]]["irqs"]
+            if names[o] == pn and part != iname:
+                irqs.pop(iname, None)
+            if v not in irqs.values() or irqs.get(part) == v:
+                irqs[part] = v
 
 
 # ----------------------------------------------------------------------------- learning
@@ -370,6 +451,23 @@ def _irq_role(iname: str, pname: str) -> str:
         s = s.replace(k, "")
     s = re.sub(r"\d+", "", s).strip("_")
     return s or "IRQ"
+
+
+def _owner(iname: str, pname: str) -> str:
+    """The peripheral an example's interrupt name was learned under (DMA1 of DMA1_Stream3): its leading
+    word and number, so DMA1_Stream3 learned on DMA1 is keyed like DMA2_Stream3 on DMA2."""
+    m = re.match(r"[A-Za-z]+\d*", iname)
+    return m.group(0) if m else pname
+
+
+def _irq_key(iname: str, pname: str) -> str:
+    """The interrupt's name without the block's own name, numbers kept: DMA1_Stream3 on DMA1 -> STREAM3."""
+    s = iname.upper()
+    for k in (pname.upper(), _stem(pname)[0] + _stem(pname)[1]):
+        if s.startswith(k):
+            s = s[len(k):]
+            break
+    return s.strip("_") or "IRQ"
 
 
 def _jaccard(a, b) -> float:
@@ -792,6 +890,41 @@ def _line_groups(irqs, stem):
     return out
 
 
+def _numbered_sources(k) -> set:
+    """The numbered outputs the example wires (0 -> nvic@9, [1, 2] -> combiner@[0, 1]): {0, 1, 2}."""
+    out = set()
+    for conn in list((k.get("ranges") or {})) + list((k.get("conns") or {}).values()):
+        body = conn[1:-1] if conn.startswith("[") else conn
+        if re.fullmatch(r"[\d\-, ]+", body or "x"):
+            out |= set(_expand(body))
+    return out
+
+
+def _indexed_lines(irqs, pname, first):
+    """Output number -> interrupt, from names that number what they serve after one common word:
+    DMA1_Channel1, DMA1_Channel2_3, DMA1_Channel4_7 -> channels 1..7, the lowest being output `first`.
+    Two numbers a_b with b > a + 1 are a range; more are a list; a name of one channel wins over a shared
+    one (DMA2_Channel5 over DMA2_Channel4_5).  {} unless every name is so numbered after the same word
+    (CAN1_TX, CAN1_RX0, CAN1_RX1 are not) and at least two outputs are found."""
+    found, words, parsed = {}, set(), []
+    for name, v in irqs.items():
+        m = re.fullmatch(r"([A-Za-z]+?)_?(\d+(?:_\d+)*)", _irq_key(name, pname))
+        if not m:
+            return {}
+        nums = [int(x) for x in m.group(2).split("_")]
+        if len(nums) == 2 and nums[1] > nums[0] + 1:
+            nums = list(range(nums[0], nums[1] + 1))
+        words.add(m.group(1).upper())
+        parsed.append((nums, v))
+    for nums, v in sorted(parsed, key=lambda t: -len(t[0])):
+        for i in nums:
+            found[i] = v
+    if len(words) != 1 or len(found) < 2:
+        return {}
+    low = min(found)
+    return {i - low + first: v for i, v in found.items()}
+
+
 def _chunks(lines):
     """Consecutive runs as range connections: [0, 1, 2, 5] -> ('[0-2]', [0, 1, 2]), ('[5-5]', [5])."""
     out, run = [], []
@@ -808,12 +941,15 @@ def _chunks(lines):
 def _range_targets(pattern, irqs, pname):
     """Carry a learned source->line pattern over to this chip: by interrupt role, or else by order
     (the k-th distinct line there is the k-th lowest interrupt here).  None when neither fits."""
-    by_role = {_irq_role(n, pname): v for n, v in irqs.items()}
     roles = [r for _, r in pattern]
     if all(r is not None for r in roles):
-        got = [by_role.get(_irq_role(r, pname)) for r in roles]
-        if all(g is not None for g in got):
-            return got
+        for key in (_irq_key, _irq_role):           # DMA1_Stream3 is Stream3 here, then any Stream
+            by_role = {}
+            for n, v in irqs.items():
+                by_role.setdefault(key(n, pname), set()).add(v)
+            got = [by_role.get(key(r, _owner(r, pname))) for r in roles]
+            if all(g is not None and len(g) == 1 for g in got):
+                return [next(iter(g)) for g in got]
     distinct = sorted({v for v, _ in pattern})
     mine = sorted(set(irqs.values()))
     if len(distinct) == len(mine):
@@ -843,6 +979,9 @@ def _build(sn, sp, k, score, known, catalogue, device):
     numeric_ranges = any(re.fullmatch(r"[\d\-, ]+", c[1:-1]) for c in (k.get("ranges") or {}))
     own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
     named = _line_groups(own_lines, stem) if numeric_ranges else {}
+    sources = _numbered_sources(k)
+    if sources and not named:                    # DMA1_Channel2_3: channels 2 and 3 of the example's sources
+        named = _indexed_lines(own_lines, sn, min(sources))
     for conn, src in _chunks(sorted(named)):
         irqs[conn] = [named[i] for i in src]
         taken |= set(irqs[conn])
@@ -1093,7 +1232,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes}, missing
+    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes, "reserved": sorted(reserved)}, missing
 
 
 def models(g, addr, known):
@@ -1189,6 +1328,9 @@ def repl_text(model: dict, core: bool = True) -> str:
     out += lines if core else []
     target = target if core else "nvic"          # a hybrid keeps the shipped core and its nvic
     model["irqs_dropped"] = 0
+    wires = _combined(model, target) if target else {}
+    for name, (lines, inputs) in sorted(wires.get("combiners", {}).items(), key=lambda t: t[1][0]):
+        out += [f"{name}: {COMBINER} @ none", f"    numberOfInputs: {inputs}", f"    -> {target}@{lines}", ""]
     for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
         at = f"<0x{p['addr']:08X}, +0x{p['size']:X}>" if p.get("size") else f"0x{p['addr']:08X}"
         out.append(f"{name}: {p['type']} @ sysbus {at}")
@@ -1197,6 +1339,11 @@ def repl_text(model: dict, core: bool = True) -> str:
         for conn, nv in p["irqs"].items():
             if target is None:
                 model["irqs_dropped"] += len(nv)
+                continue
+            via = wires.get("via", {}).get((name, conn))
+            if via:                                  # some outputs share their line with another source
+                for src, tgt, n in via:
+                    targets.setdefault(src, []).append((tgt, [n]))
                 continue
             targets.setdefault(conn, []).append((target, nv))
         for conn, tgt, idx in p.get("links", []):
@@ -1211,6 +1358,51 @@ def repl_text(model: dict, core: bool = True) -> str:
             out.append(f"    -> {line}" if conn == "" else f"    {conn} -> {line}")
         out.append("")
     return "\n".join(out)
+
+
+def _combined(model: dict, target: str) -> dict:
+    """NVIC lines that more than one output drives go through a CombinedInput (an OR), as Renode's own files
+    do (stm32g0 nvicInput11: DMA1 channels 4-7 and DMA2): two outputs wired straight to one line would let
+    either one lower it while the other is still high.  {"combiners": {name: (line, inputs)},
+    "via": {(block, conn): [(source, target, n)]}} for the connections that change; one output wired to
+    several lines (IRQ -> nvic@5 | nvic@6) is one source."""
+    drivers = {}                                 # line -> [(block, conn, source)]
+    for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
+        for conn, nv in p["irqs"].items():
+            numbered = conn.startswith("[") and re.fullmatch(r"[\d\-, ]+", conn[1:-1])
+            srcs = [str(i) for i in _expand(conn[1:-1])] if numbered else None
+            if numbered and len(srcs) == len(nv):
+                for src, n in zip(srcs, nv):
+                    drivers.setdefault(n, []).append((name, conn, src))
+            else:
+                for n in set(nv):
+                    drivers.setdefault(n, []).append((name, conn, None))
+    taken = set(model["peripherals"]) | set(model.get("reserved", ()))
+    combiners, slot, shared = {}, {}, {}
+    for n, ds in sorted(drivers.items()):
+        uniq = list(dict.fromkeys(ds))
+        if len(uniq) < 2:
+            continue
+        cname = f"nvicInput{n}"
+        while cname in taken:
+            cname += "_gen"
+        taken.add(cname)
+        combiners[cname] = (n, len(uniq))
+        for i, d in enumerate(uniq):
+            slot[d] = (cname, i)
+            shared[(d[0], d[1])] = True
+    via = {}
+    for (name, conn) in shared:
+        nv = model["peripherals"][name]["irqs"][conn]
+        numbered = conn.startswith("[") and re.fullmatch(r"[\d\-, ]+", conn[1:-1])
+        srcs = [str(i) for i in _expand(conn[1:-1])] if numbered and len(_expand(conn[1:-1])) == len(nv) else None
+        wires = []
+        for k, n in enumerate(nv):
+            src = srcs[k] if srcs else conn
+            tgt = slot.get((name, conn, srcs[k] if srcs else None))
+            wires.append((src, *(tgt if tgt else (target, n))))
+        via[(name, conn)] = wires
+    return {"combiners": combiners, "via": via}
 
 
 # ----------------------------------------------------------------------------- consistency

@@ -1,15 +1,29 @@
 """Leave-one-out: recreate each shipped Renode chip model from its SVD, learning only from chips
 with a different SVD, and diff against the shipped file.
 usage: python -I evaluate.py <renode dir> <svd dir> [extra pairs.tsv] [eval.json]   (default gen/eval.json)"""
+import copy
+import functools
 import json
+import os
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 from common import read_pairs
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
+
+_read_svd = functools.lru_cache(maxsize=None)(G.read_svd)   # each SVD is read once per process, not once per chip
+
+
+def _cached_svd(path):
+    return copy.deepcopy(_read_svd(Path(path)))
+
+
+G.read_svd = _cached_svd
+JOBS = int(os.environ.get("EVAL_JOBS", os.cpu_count() or 1))   # chips are independent: one process each
 
 
 def pairs(REN: Path, SVD: Path, extra=None):
@@ -54,22 +68,30 @@ def score(chip_repl, model):
 CATALOGUE = json.loads((Path(__file__).parent / "classes.json").read_text())
 
 
+def one(P, repl, svd):
+    """Leave-one-out result for one chip."""
+    dev = device(svd)                                   # leave the whole chip out, whatever file it came from
+    known = G.learn([(r, s) for r, s in P if r != repl and device(s) != dev])
+    in_svd = {p["base"] for p in G.read_svd(svd)["peripherals"].values()}
+    model, missing = G.generate(svd, known, CATALOGUE, reserved=G.outside_svd(G.read_repl(repl), G.read_svd(svd)))
+    rows = score(repl, model)
+    judged = [r for r in rows if int(r["addr"], 16) in in_svd]
+    f = [r for r in judged if r["found"]]
+    return {"svd": svd.name, "shipped": len(judged), "found": len(f),
+            "type_ok": sum(r["type_ok"] for r in f), "name_ok": sum(r["name_ok"] for r in f),
+            "irq_ok": sum(r["irq_ok"] for r in f), "gen_total": len(model["peripherals"]),
+            "unmatched_svd": len(missing),
+            "wrong": [r for r in judged if not r["found"] or not (r["type_ok"] and r["irq_ok"])]}
+
+
 def main(ren, svd_dir, extra=None, out=Path(__file__).parent / "eval.json"):
     P = pairs(Path(ren), Path(svd_dir), extra)
-    summary = {}
-    for repl, svd in P:
-        dev = device(svd)                                   # leave the whole chip out, whatever file it came from
-        known = G.learn([(r, s) for r, s in P if r != repl and device(s) != dev])
-        in_svd = {p["base"] for p in G.read_svd(svd)["peripherals"].values()}
-        model, missing = G.generate(svd, known, CATALOGUE, reserved=G.outside_svd(G.read_repl(repl), G.read_svd(svd)))
-        rows = score(repl, model)
-        judged = [r for r in rows if int(r["addr"], 16) in in_svd]
-        f = [r for r in judged if r["found"]]
-        summary[repl.stem] = {"svd": svd.name, "shipped": len(judged), "found": len(f),
-                              "type_ok": sum(r["type_ok"] for r in f), "name_ok": sum(r["name_ok"] for r in f),
-                              "irq_ok": sum(r["irq_ok"] for r in f), "gen_total": len(model["peripherals"]),
-                              "unmatched_svd": len(missing),
-                              "wrong": [r for r in judged if not r["found"] or not (r["type_ok"] and r["irq_ok"])]}
+    if JOBS > 1:
+        with ProcessPoolExecutor(JOBS) as ex:
+            results = list(ex.map(one, [P] * len(P), *zip(*P)))
+    else:
+        results = [one(P, r, s) for r, s in P]
+    summary = {r.stem: v for (r, _), v in zip(P, results)}
     Path(out).write_text(json.dumps(summary, indent=1, default=str))
     tot = {k: sum(v[k] for v in summary.values()) for k in ("shipped", "found", "type_ok", "name_ok", "irq_ok")}
     for c, v in summary.items():
