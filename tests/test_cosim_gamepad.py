@@ -26,9 +26,11 @@ from __future__ import annotations
 import atexit
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
+import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
@@ -305,3 +307,20 @@ def test_a_run_stops_before_its_memory_runs_out():
         except SpiceError as e:
             assert f"stopped at {k * g:g} s" in str(e) and "make the run shorter" in str(e), e
         assert 1 < k < 100 and bytes_ / 2 < s.points * s.kept * 8 <= bytes_, (k, s.points)
+
+
+def test_ngspice_reserves_no_more_memory_than_a_run_needs():
+    """ngspice reserves room for every step up to tstop before the first one. Linux hands that out unseen, Windows refuses it:
+    the reserved memory (VmSize) stays small, with the shortest slices too, and the run's end is an error that says so.
+    Catches: a tstop chosen as if it cost nothing, 47 GB here with 1e4 s."""
+    if not Path("/proc/self/status").exists():
+        raise unittest.SkipTest("reads the worker's memory from /proc")
+    with Stepper(["V1 a 0 dc 1", "R1 a 0 1k"], ["v(a)"], tstop=1e4, tmax=1e-6, grid=1e-5) as s:
+        s.step(1e-5)
+        size = int(re.search(r"VmSize:\s+(\d+) kB", Path(f"/proc/{s.p.pid}/status").read_text())[1]) / 1e3
+        assert size < 400, f"{size:.0f} MB reserved"
+        try:
+            s.step(2.0)
+            raise AssertionError("ran past its end")
+        except SpiceError as e:
+            assert "a run ends at 1 s at the latest" in str(e), e

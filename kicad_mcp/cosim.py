@@ -630,7 +630,8 @@ class Cosim:
     def _start_spice(self):
         tmax = self.slice / 10
         lines = self.board.netlist()
-        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
+        self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice,
+                             waves={b["drv"] for b in self.board.pins.values()})
 
     # -- inputs
     def stick(self, net: str, fraction: float):
@@ -755,7 +756,8 @@ class Cosim:
 
     def run(self, seconds: float):
         """Advance both sides by `seconds`, rounded to whole slices (at least one): slices stay on one grid,
-        so every change starts on a breakpoint ngspice already has."""
+        so every change starts on a breakpoint ngspice already has. A co-simulation can go on for 100000 slices
+        (50 s at 0.5 ms each), or until ngspice's memory runs out, which it says."""
         for _ in range(max(1, round(float(seconds) / self.slice))):
             until = (round(self.t / self.slice) + 1) * self.slice
             dt = until - self.t

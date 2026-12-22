@@ -84,12 +84,22 @@ function adcClock(rp) {
 function systick(rp) {
   const { ppb } = rp, write = ppb.writeUint32.bind(ppb), timer = ppb.systickTimer;
   const set = () => { const hz = ppb.systickClkSource ? rp.clkSys : 1e6; if (timer.frequency !== hz) timer.frequency = hz; };
+  const read = ppb.readUint32.bind(ppb), alarm = ppb.systickAlarm;
+  let still = false;                    // at 0 with nothing to reload: the counter stays there, and no interrupt comes
+  const stop = on => { still = on; alarm.enable = !on; };
+  const reached = alarm.callback;
+  alarm.callback = () => { if (!ppb.systickReload) stop(true); reached(); };
+  ppb.readUint32 = offset => (offset === 0x18 && still ? 0 : read(offset));
   ppb.writeUint32 = (offset, value) => {
     // at 0 the counter only loads: the first interrupt comes one period later
-    if (offset === 0x18 && timer.enable && ppb.systickReload) { ppb.systickCountFlag = false; timer.set(ppb.systickReload); return; }
-    if (offset === 0x10 && value & 1 && !timer.enable && !timer.counter && ppb.systickReload) timer.set(ppb.systickReload);
+    if (offset === 0x18) {
+      stop(!ppb.systickReload);
+      if (timer.enable) { ppb.systickCountFlag = false; timer.set(ppb.systickReload); return; }
+    }
+    if (offset === 0x10 && value & 1 && !timer.enable && !timer.counter) { stop(!ppb.systickReload); timer.set(ppb.systickReload); }
     write(offset, value);
-    if (offset === 0x10) set();
+    if (offset === 0x10) { set(); if (still) timer.set(0); }
+    if (offset === 0x14 && still && ppb.systickReload) { stop(false); timer.set(timer.enable ? ppb.systickReload : 0); }
   };
   rp.addClockListener(set);
 }

@@ -41,6 +41,7 @@ from pathlib import Path
 
 START_S = 30.0                  # wall seconds for the worker to load ngspice and the circuit
 STEP_WALL_S = 120.0             # wall seconds one slice may take
+MOST_STEPS = 1e6              # the longest run, in steps of tmax: ngspice reserves 8 bytes for each and vector before it starts
 LIB_ENV = "NGSPICE_LIB"         # libngspice's full path, when it isn't where KiCad or the system keeps it
 
 
@@ -148,7 +149,7 @@ def _worker() -> int:
         return ng.ngSpice_Command(c.encode())
 
     for c in ("set noaskquit", "set nomoremode", "set ngbehavior=ps",
-              # ngspice 47 exits on Windows if tstop / tstep points wouldn't fit in memory; tstop is only a bound here
+              # ngspice 47 exits on Windows if tstop / tstep points of every node, kept or not, wouldn't fit in memory
               "set no_mem_check"):
         cmd(c)
     for cm in first.get("codemodels", []):
@@ -300,13 +301,16 @@ class Stepper:
 
     netlist: SPICE lines (no analysis, no .end needed). Sources the other side drives are EXTERNAL
     voltage sources in it. save: vectors to report each slice (v(node), i(vsource)). tstop: the
-    longest run. tmax: the largest time step (set it from the fastest edge: a PWM's period / 200)."""
+    longest run, MOST_STEPS * tmax at most. tmax: the largest time step (set it from the fastest edge: a PWM's period / 200).
+    waves: the PULSE sources that may become a PWM (default: all); each costs a source more."""
 
     def __init__(self, netlist: list[str], save: list[str], tstop: float, tmax: float, tstep: float | None = None,
-                 lib: str | None = None, grid: float | None = None):
+                 lib: str | None = None, grid: float | None = None, waves=None):
+        self.tstop = tstop = min(float(tstop), MOST_STEPS * tmax)
         lib = lib or ngspice_lib()
         body = [ln for ln in netlist if ln.strip().lower() != ".end"]
         self.grid = float(grid) if grid else None
+        self.tstep_max = tmax
         # ngspice skips a breakpoint closer than tmax * 5e-5 to the one before (after the first resume)
         self.gap = max(1e-9, tmax * 2e-4)
         body += [f"Vgrid_time grid_time 0 pwl(0 0 {tstop!r} {tstop!r})", "Rgrid_time grid_time 0 1meg"]
@@ -317,6 +321,8 @@ class Stepper:
             body += [f"Vgrid_mark grid_mark 0 pulse({' '.join(map(repr, self.flat(0.0)))})", "Rgrid_mark grid_mark 0 1meg"]
             # and one for each PULSE source's own edges, see step()
             self.marked = {m[1].lower() for ln in body if (m := re.match(r"(v\w+)\s+\S+\s+\S+\s+pulse\(", ln, re.I))} - {"vgrid_mark"}
+            if waves is not None:
+                self.marked &= {w.lower() for w in waves}
             for n in sorted(self.marked):
                 body += [f"Vedge_{n} edge_{n} 0 pulse({' '.join(map(repr, self.flat(0.0)))})", f"Redge_{n} edge_{n} 0 1meg"]
         if not body or not body[0].startswith("*"):
@@ -394,6 +400,9 @@ class Stepper:
         large tmax stays exact, and no Python runs at each time point. pwl: {pwl source: [[t, v], ...]}
         reshapes a PWL source (a switch's bounce), times absolute. Returns
         {vector: {last, min, max, mean}} over the slice."""
+        if until > self.tstop * (1 + 1e-9):
+            raise SpiceError(f"stopped at {self.t:g} s: a run ends at {self.tstop:g} s at the latest with steps of {self.tstep_max:g} s. "
+                             "What was simulated until then is unaffected; start a new run, or use longer slices.")
         need = (self.points + self._slice_points) * self.kept * 8
         if need > self.memory:
             raise SpiceError(f"stopped at {self.t:g} s, before the memory runs out: ngspice keeps every time point, and another "
