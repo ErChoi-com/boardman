@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
+from .sch_text import text_width
 from .app import mcp
 
 G = SC.GRID
@@ -161,7 +162,7 @@ def text_boxes(sch, owners: bool = False) -> list:
             ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
             if rot in (90, 270):
                 ang = 90 - ang
-            w, hh = len(str(p[2])) * 1.27 * 0.8, 1.27
+            w, hh = text_width(str(p[2])), 1.27
             just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
             if ang == 0:
                 x0 = x if "left" in just else x - w if "right" in just else x - w / 2
@@ -190,7 +191,7 @@ def label_boxes(sch) -> list:
 
 def _label_box(head, text, x, y, ang):
     extra = {"label": 0.0, "global_label": 2.54, "hierarchical_label": 1.27}.get(head, 0.0)
-    n = len(text) * 1.27 * 0.8 + extra
+    n = text_width(text) + extra
     half = 1.0 if head != "label" else 0.3
     lo = 1.4 if head == "label" else 1.0  # local text sits above its line
     if ang == 0:

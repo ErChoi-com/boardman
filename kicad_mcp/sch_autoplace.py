@@ -31,6 +31,7 @@ from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
 from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, refuse_label_on_label, _label_boxes, _wires_and_labels, ref_prefix
+from .sch_text import text_width
 
 G = SC.GRID
 
@@ -120,7 +121,7 @@ class _Part:
         texts = []
         for name, (sx, sy) in spots.items():
             txt = self.ref if name == "Reference" else self.value
-            w = len(txt) * SC._CH
+            w = text_width(txt)
             texts.append((sx - w / 2, sy - 0.75, sx + w / 2, sy + 0.75))
         return pins, outline, texts, spots
 
@@ -170,7 +171,7 @@ class _Item:
         cx, g, h = (l + r) / 2, sp.text_clearance + 0.75, 1.905  # stacked fields: 3 half-steps, a clear gap after snapping
         names = [n for n in ("Reference", "Value") if n in self.spots]
         txt = {"Reference": self.part.ref, "Value": self.part.value}
-        w = {n: len(txt[n]) * SC._CH for n in names}
+        w = {n: text_width(txt[n]) for n in names}
         R_, V_ = "Reference", "Value"
         layouts = [
             {R_: (cx, t - g), V_: (cx, b + g)},                                   # above / below, centred

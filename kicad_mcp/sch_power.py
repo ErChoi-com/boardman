@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
+from .sch_text import text_width
 from .app import mcp
 from . import sch_router as R
 
@@ -418,7 +419,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
         boxes = [(min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))] if pts else []
         if vat is not None and val:
             vx, vy = SC._xform(float(vat[1]), float(vat[2]), x, y, rot, None)
-            w = len(val) * SC._CH
+            w = text_width(val)
             boxes.append((vx - w / 2, vy - 0.7, vx + w / 2, vy + 0.7))
         return rot, boxes
 
