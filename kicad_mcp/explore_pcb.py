@@ -664,7 +664,9 @@ def m_impedance(B: Board, P: dict) -> dict:
         return {"impedance_mismatch": 0.0}
     from .layout_checks import impedance_findings
     r = impedance_findings(B.path, B.segs, P["impedance"], float(P["impedance_tolerance_pct"]))
-    return {"impedance_mismatch": r["off_target_mm"]}
+    # a candidate's pours may not be made yet: a track with no plane under it counts by the figure it would have
+    return {"impedance_mismatch": round(sum(f["length_mm"] for f in r["findings"]
+                                            if not (f["ok"] if f["ok"] is not None else f["if_plane_ok"])), 2)}
 
 
 COPPER_CHECKS = ("track_current", "via_current", "spoke_current", "ir_drop")
