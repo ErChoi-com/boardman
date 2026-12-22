@@ -348,3 +348,58 @@ def test_hub_ports_stacked_sockets_and_numbered_i2c_lines_are_seen(work):
     out = _D().check_design(V.schematic(work / "i2c", {"U1": mcu, "J2": V.HEADER2}, {
         "SDA1": ["U1.43", "J2.1"], "SCL1": ["U1.42", "J2.2"], "GND": ["U1.8"]}), {})
     assert {"SDA1", "SCL1"} <= set(_need(out, "i2c_rise")), out
+
+
+_BME = ("Sensor:BME280", "BME280")               # 3 SDI, 4 SCK, 5 SDO, 2 CSB, 6 VDDIO, 8 VDD, 1 and 7 GND
+_EE = ("Memory_EEPROM:24LC02", "24LC02")          # 5 SDA, 6 SCL
+_BUS = {"+3V3": ["R1.1", "R2.1"], "GND": ["U1.4"]}
+_PULL = {"R1": "4.7k", "R2": "4.7k"}
+
+
+def _order(work, parts, nets):
+    import _validation as V
+    out = _D().check_design(V.schematic(work / f"o{len(list(work.iterdir()))}", parts, nets), {})
+    return {(f["part"], *f["parts"]): f["ok"] for f in _find(out, "i2c_order")}, _need(out, "i2c_order")
+
+
+def test_swapped_i2c_lines_fail(work):
+    """Mistake caught: a chip's SDA on the clock line and SCL on the data line said by nobody: against the net's name,
+    against the other chips where the net has a neutral name, behind a series resistor, and at pins named SDI and SCK."""
+    for clock, data, more in (("U1.5", "U1.6", {}), ("R3.1", "R4.1", {"Net3": ["R3.2", "U1.5"], "Net4": ["R4.2", "U1.6"]})):
+        got, need = _order(work, {"U1": _EE, **_PULL, **({"R3": "33", "R4": "33"} if more else {})},
+                           {**_BUS, "SENS_SCL": ["R1.2", clock], "SENS_SDA": ["R2.2", data], **more})
+        assert got == {("SENS_SCL", "U1"): False, ("SENS_SDA", "U1"): False} and not need, got
+    got, _ = _order(work, {"U1": _EE, "U2": _EE, **_PULL}, {**_BUS, "GND": ["U1.4", "U2.4"], "BUS_A": ["R1.2", "U1.6", "U2.5"],
+                                                           "BUS_B": ["R2.2", "U1.5", "U2.6"]})
+    assert got == {("BUS_A", "U1", "U2"): False, ("BUS_B", "U1", "U2"): False}, got
+    got, _ = _order(work, {"U1": _EE, "U2": _BME, **_PULL}, {**_BUS, "BUS_A": ["R1.2", "U1.6", "U2.3"], "BUS_B": ["R2.2", "U1.5", "U2.4"]})
+    assert got == {("BUS_A", "U2"): False, ("BUS_B", "U2"): False}, got
+
+
+def test_i2c_lines_that_are_right_do_not_fail(work):
+    """The boards the check above must leave alone."""
+    good = {**_BUS, "I2C_SCL": ["R1.2", "U1.6"], "I2C_SDA": ["R2.2", "U1.5"]}
+    got, need = _order(work, {"U1": _EE, **_PULL}, good)
+    assert got == {("I2C_SCL", "U1"): True, ("I2C_SDA", "U1"): True} and not need, got
+    names = (("SDA/SDI", "SCL/SCK"), ("SDI/SDA", "SCL/SPC"), ("SDA2", "SCL2"), ("SDAB", "SCLB"), ("I2C1_SDA", "I2C1_SCL"), ("SMBDAT", "SMBCLK"))
+    from kicad_mcp.bus_checks import _i2c_role
+    for d, c in names:
+        assert (_i2c_role(d)[0], _i2c_role(c)[0]) == ("SDA", "SCL"), (d, c)
+    for n in ("PB6", "~{SCLR}", "SYSCLK", "SDO", "MISO", "PA9/SDA/SCL", "GND", ""):
+        assert _i2c_role(n)[0] is None, n
+    # a level shifter with neutral names, two buses of a mux, a sensor used with SPI on neutral or SPI names
+    shift = ("Logic_LevelTranslator:TXS0102DCU", "TXS0102")
+    got, need = _order(work, {"U1": _EE, "U2": shift, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U1.6", "U2.5"], "I2C_SDA": ["R2.2", "U1.5", "U2.4"]})
+    assert all(got.values()) and not need, got
+    mux = ("Interface_Expansion:TCA9548APWR", "TCA9548A")      # 22 SCL, 23 SDA, 4 SD0, 5 SC0
+    got, need = _order(work, {"U1": _EE, "U2": mux, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U2.22"], "I2C_SDA": ["R2.2", "U2.23"],
+                                                              "CH0_SDA": ["U2.4", "U1.5"], "CH0_SCL": ["U2.5", "U1.6"]})
+    assert len(got) == 4 and all(got.values()) and not need, got
+    for a, z in (("SPI_MOSI", "SPI_SCK"), ("N1", "N2")):
+        got, need = _order(work, {"U1": _EE, "U2": _BME, **_PULL}, {**good, a: ["U2.3"], z: ["U2.4"]})
+        assert set(got) == {("I2C_SCL", "U1"), ("I2C_SDA", "U1")} and all(got.values()) and not need, got
+    got, need = _order(work, {"U1": _EE, "U2": _BME, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U1.6", "U2.4"], "I2C_SDA": ["R2.2", "U1.5", "U2.3"]})
+    assert all(got.values()) and not need, got
+    pic = ("MCU_Microchip_PIC16:PIC16F1454-IML", "PIC16F1454")     # 9 SCK/SCL/RC0, 8 SDI/SDA/RC1: could be plain port pins here
+    got, need = _order(work, {"U1": _EE, "U2": pic, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U1.6", "U2.8"], "I2C_SDA": ["R2.2", "U1.5", "U2.9"]})
+    assert all(got.values()) and set(need) == {"I2C_SCL", "I2C_SDA"}, (got, need)

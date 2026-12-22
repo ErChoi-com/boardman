@@ -697,7 +697,7 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     from . import bus_checks
     for step in (_regulators, _leds, _crystals, _filters):
         step(b, findings, needs)
-    for step in (bus_checks.i2c, bus_checks.usb):
+    for step in (bus_checks.i2c, bus_checks.i2c_order, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
     judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
     if needs:
@@ -884,7 +884,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 NOT_LOOKED_AT = [
     "whether each chip has the capacitors its datasheet asks for",
     "supply, enable and boot pins left open or held the wrong way",
-    "I2C or SWD lines swapped, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
+    "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
     "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
     "an LED drawn the wrong way round",
     "a footprint with fewer pads than the symbol has pins, before there is a board",

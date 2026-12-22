@@ -10,6 +10,10 @@ corner of its parts' tolerances, into the same findings / needs lists.
       fast plus 120 ns / 20 mA / 550 pF. Rp: the pull-ups to a rail on that line, in parallel.
       A line is I2C when its name or a pin on it says SCL / SDA; Cb (and the mode) come from
       intent i2c.<net>: {mode, cb_pf}, else the line is listed in needs.
+  i2c_order            a chip's SCL pin on the clock line, its SDA on the data line (1 = yes)     want: 1
+      A line is clock or data by its name, else by the pins on it that can only be one (SCL, SDA2). Pins that also
+      have an SPI name (SDA/SDI) count on such a line; SDI and SCK alone only when the chip has both crossed. A pin
+      with other uses (a microcontroller's RC3/SCK/SCL) on the wrong line is in needs. Series resistors are followed.
   usb_cc_rd            the resistor from a Type-C CC pin to ground     want: 5.1 kΩ ± rd_tol
       Every CC pin of the connector is looked at. usb_cc_open (fails): nothing on the pin sets a role, so a
       Type-C charger or host never switches the port on. usb_cc_shared (fails): two CC pins on one net, where an
@@ -53,6 +57,7 @@ USB_NO_PULLUP = {"internal": "the chip has the pull-up inside", "host": "this po
                  "charger": "this port only charges: it has no pull-up and its data lines go to no chip"}
 USB_PULLUP_WORDS = (*USB_NO_PULLUP, "device")     # device: the pull-up is on this board, and is checked
 I2C_LINE = re.compile(r"(I2C\d*)?(SCL|SDA)\d*")      # SCL, SDA1, I2C2SCL
+I2C_SERIES = 1000.0         # a resistor up to this in an I2C line is in series with it, not a pull-up
 CC_PINS = ("CC", "CC1", "CC2")
 
 
@@ -194,6 +199,85 @@ def i2c(b, findings, needs, corners, finding):
                                 cb * 1e12, "pF", (cb * 1e12, cb * 1e12), (0.0, cbmax * 1e12)))
     for net in sorted(set(b.it["i2c"]) - seen):
         needs.append({"check": "i2c_rise", "part": net, "why": f"intent i2c names {net}, but it has no pull-up to a rail"})
+
+
+_I2C_NAME = re.compile(r"(?:\w*I2C\d*_?|IIC\d*_?)?(SCL|SDA)(?:\d+|[AB]|IN\d*|OUT\d*)?|SMB_?(CLK|DAT|DATA)")
+_SERIAL = re.compile(r"SC[LK]\d*|SCLK\d*|SPC|SD[AIO]\d*|SDIO|SPI|CLK|SMBUS|SM(CLK|DAT|DATA)|I2C\d*|CCLK|MOSI|MISO")    # no other use
+_CLOCK, _DATA = re.compile(r"SCK|SCLK|SPC"), re.compile(r"SDI|SDIO|SDATA|DIN|MOSI")
+
+
+def _i2c_names(name) -> set:
+    return {"SCL" if (m[1] or "SCL") == "SCL" and m[2] in (None, "CLK") else "SDA"
+            for t in re.split(r"[^A-Z0-9]+", str(name).upper()) if (m := _I2C_NAME.fullmatch(t))}
+
+
+def _i2c_role(name) -> tuple:
+    """('SCL', 'SDA' or None, sure) of a chip's pin: 'pure' (nothing but I2C), 'serial' (SPI too), 'many' (other uses),
+    'spi' (SCK or SDI alone, a clock or data pin of an I2C chip only if it is one)."""
+    words = {t for t in re.split(r"[^A-Z0-9]+", str(name).upper()) if t}
+    own = _i2c_names(name)
+    if len(own) == 1:
+        rest = {t for t in words if not _I2C_NAME.fullmatch(t) and not re.fullmatch(r"I2C\d*|IIC\d*|SMB\w*", t)}
+        return own.pop(), "pure" if not rest else "serial" if all(_SERIAL.fullmatch(t) for t in rest) else "many"
+    if not own and len(words) == 1:
+        w = next(iter(words))
+        return ("SCL", "spi") if _CLOCK.fullmatch(w) else ("SDA", "spi") if _DATA.fullmatch(w) else (None, "")
+    return None, ""
+
+
+def i2c_order(b, findings, needs, corners, finding):
+    """Is each chip's SCL on the clock line and its SDA on the data line?"""
+    def open_(net):
+        return _unwired(net) or b.ground(net) or b.rail(net) is not None or _supply(b, net)
+
+    def pins(net):
+        return [(r, p, *role) for r, p in b.nets.get(net, []) if _fitted(b, r)
+                and (role := _i2c_role(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", "")))[0]]
+    lines, named = {}, {}
+    for net in sorted(b.nets):
+        if not open_(net) and len(own := _i2c_names(net)) == 1:
+            named[net] = next(iter(own))
+    for net in sorted(b.nets):
+        if open_(net) or _i2c_names(net):
+            continue
+        by = {}
+        for r, p, role, sure in pins(net):
+            if sure == "pure":
+                by.setdefault(role, []).append(f"{r}.{p}")
+        if len(by) == 1:
+            lines[net] = next(iter(by))
+        elif by:
+            findings.append(finding("i2c_order", net, sorted({x.split(".")[0] for v in by.values() for x in v}),
+                                    f"{net} joins {', '.join(by['SCL'])} (SCL) to {', '.join(by['SDA'])} (SDA)", 0, "", (0, 0), (1, 1)))
+    lines.update(named)
+    behind: dict = {}      # net without a name of its own, behind a series resistor -> the roles it is reached from
+    for net, role in lines.items():
+        for r, o in b.on(net, "R"):
+            try:
+                if o not in named and not open_(o) and _fitted(b, r) and b.value(r) <= I2C_SERIES and (net in named or o not in lines):
+                    behind.setdefault(o, {}).setdefault(role, []).append(net)
+            except ValueError:
+                pass
+    on: dict = {}          # chip -> [(line, its role, pin, pin's role, sure)]
+    for net, role in lines.items():
+        for n in [net, *(o for o, roles in behind.items() if roles.keys() == {role} and net in roles[role])]:
+            for r, p, its, sure in pins(n):
+                on.setdefault(r, set()).add((net, role, p, its, sure))
+    for r, seen in sorted(on.items()):
+        crossed = {its for _, role, _, its, sure in seen if sure == "spi" and its != role}
+        for net, role, p, its, sure in sorted(seen):
+            pin = f"{r}.{p} {b.parts[r]['pins'][p]['name']}"
+            if sure == "spi" and (len(crossed) < 2 or its == role):
+                continue
+            if sure == "many" and its != role:
+                needs.append({"check": "i2c_order", "part": net, "why": f"{pin} is on {net}, the bus's {role}: swapped, unless "
+                                                                        f"the pin is used as something else there (not checked)"})
+                continue
+            ok = int(its == role)
+            if ok and net not in named:
+                continue          # the line got its role from such pins
+            findings.append(finding("i2c_order", net, [r], f"{pin}, its {'clock' if its == 'SCL' else 'data'}, is on {net}, the bus's {role}",
+                                    ok, "", (ok, ok), (1, 1)))
 
 
 def usb_side(name) -> str | None:
