@@ -587,7 +587,7 @@ class Bench:
         self.pcb = pcb
         self.mips = float(mips)
         self._own_dir = not work_dir
-        self.dir = Path(work_dir or tempfile.mkdtemp(prefix="boardman-bench-"))
+        self.dir = Path(work_dir or tempfile.mkdtemp(prefix="tracewright-bench-"))
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
             self.plan = self._make_plan()

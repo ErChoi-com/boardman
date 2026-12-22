@@ -604,7 +604,7 @@ def test_libopencm3_cdc_enumerates_echoes_and_survives_a_suspend():
     s = U.summary(m.enumeration)
     seen, before = len(m.events), m.echoed()
     assert s["configured"] and s["errors"] == [] and s["interfaces"] == ["CDC", "CDC data"], s
-    assert s["strings"] == {1: "boardman", 2: "CDC echo", 3: "0001"}
+    assert s["strings"] == {1: "tracewright", 2: "CDC echo", 3: "0001"}
     text = "".join(chr(97 + i % 26) for i in range(150))        # three packets
     m.type(text)
     m.run(0.05)

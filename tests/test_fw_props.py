@@ -122,7 +122,7 @@ def test_logic_layer_catches_each_planted_mistake(work):
                     reason="needs arm-none-eabi-gcc and sh (build.sh)")
 def test_embedded_layer_catches_a_mistake_only_the_chip_shows(work):
     """catches: main.c stepping the logic twice a millisecond halves the debounce on the chip, so a
-    glitch gets through; the PC build (which calls bm_tick, not main) can't see it, the chip run does."""
+    glitch gets through; the PC build (which calls tw_tick, not main) can't see it, the chip run does."""
     sp = _spec()
     if not F.FW.renode_bases("stm32f072"):
         pytest.skip("no Renode")

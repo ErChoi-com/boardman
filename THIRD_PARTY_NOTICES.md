@@ -112,4 +112,4 @@ https://github.com/arduino/ArduinoCore-avr (LGPL-2.1-or-later)
 https://github.com/wokwi/avr8js (MIT License, Copyright (c) 2019-2025 Uri Shaked)
 
 `python -m kicad_mcp.fwsim` downloads the npm package `avr8js` 0.21.1, checks its SHA-512 and unpacks it with its
-licence into `~/.boardman/tools` (or `BOARDMAN_TOOLS`). `kicad_mcp/data/fwsim/avr.mjs` runs AVR firmware on it.
+licence into `~/.tracewright/tools` (or `TRACEWRIGHT_TOOLS`). `kicad_mcp/data/fwsim/avr.mjs` runs AVR firmware on it.

@@ -1,8 +1,8 @@
-"""USB for the STM32F042 / F072: the lines that add boardman's USB device and host to a board's
+"""USB for the STM32F042 / F072: the lines that add tracewright's USB device and host to a board's
 Renode machine, and what the host saw, read back.
 
-Renode's STM32F0 files only tag the USB peripheral. The overlay puts BoardmanStm32Usb.cs in its
-place, with the oscillator it runs from, and connects BoardmanUsbHost.cs, which does what a PC does:
+Renode's STM32F0 files only tag the USB peripheral. The overlay puts TracewrightStm32Usb.cs in its
+place, with the oscillator it runs from, and connects TracewrightUsbHost.cs, which does what a PC does:
 reset, enumeration, polling every IN endpoint at its interval. The host is also a UART in Renode
 (HOST), so a CDC device's serial data is read and typed like any other UART's.
 """
@@ -15,7 +15,7 @@ from . import hid_report
 
 HOST = "usbHost"
 MODELS = Path(__file__).parent / "data" / "renode"
-SOURCES = ("BoardmanStm32F0Hsi48.cs", "BoardmanStm32Usb.cs", "BoardmanUsbHost.cs")     # the host names the device
+SOURCES = ("TracewrightStm32F0Hsi48.cs", "TracewrightStm32Usb.cs", "TracewrightUsbHost.cs")     # the host names the device
 CPUS = ("stm32f042", "stm32f072")       # the STM32F0 with a USB peripheral and a Renode CPU file
 DM, DP = "PA11", "PA12"
 CLASSES = {0x02: "CDC", 0x03: "HID", 0x08: "mass storage", 0x0A: "CDC data", 0xFF: "vendor"}
@@ -29,14 +29,14 @@ KEEP = 2000                     # reports, output reports and errors kept, each
 _LINES = f"""usb_pma: Memory.ArrayMemory @ sysbus 0x40006000
     size: 1024
 
-usb: USB.BoardmanStm32Usb @ sysbus 0x40005C00
+usb: USB.TracewrightStm32Usb @ sysbus 0x40005C00
     packetMemory: usb_pma
     IRQ -> nvic@31
 
-{HOST}: USB.BoardmanUsbHost @ sysbus
+{HOST}: USB.TracewrightUsbHost @ sysbus
     device: usb
 
-hsi48: Miscellaneous.BoardmanStm32F0Hsi48 @ sysbus
+hsi48: Miscellaneous.TracewrightStm32F0Hsi48 @ sysbus
     rcc: rcc
 """
 

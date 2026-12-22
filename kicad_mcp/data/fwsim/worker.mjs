@@ -1,4 +1,4 @@
-// boardman's firmware simulator worker: one process, one chip, driven over stdin / stdout.
+// tracewright's firmware simulator worker: one process, one chip, driven over stdin / stdout.
 // Each line in is a JSON command, each gets one JSON line back ({"error": text} when it failed).
 //   {"op":"load", "chip":..., "lib": folder of the simulator package, ...}   see the chip's module
 //   {"op":"run", "s": seconds}            advance virtual time, then report as {"op":"snap"} does
