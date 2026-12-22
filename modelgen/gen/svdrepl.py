@@ -489,7 +489,7 @@ def learn(pairs) -> list[dict]:
                         conns.setdefault(sig, conn)        # the vendor's signal on that line: EV, ER
                 elif sigs:                                 # a list is known only for the whole set of signals
                     conns.setdefault(SIGNAL_SET.join(sigs), conn)   # on the line (BRK+COM+TRG+UP)
-            known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
+            known.append({"chip": Path(repl).stem, "svd_path": str(svd), "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
                           "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
@@ -1014,9 +1014,11 @@ def _line_groups(irqs, stem):
 
 
 def _numbered(conn: str):
-    """The numbered outputs a connection names: '3' -> [3], '[0-2, 5]' -> [0, 1, 2, 5]; None for named ones."""
+    """The numbered outputs a connection names: '3' -> [3], '[0-2, 5]' -> [0, 1, 2, 5], '[0x00-0x07]' (as RA's
+    files write them) -> [0..7]; None for named ones."""
     body = conn[1:-1] if conn.startswith("[") else conn
-    return _expand(body) if re.fullmatch(r"[\d\-, ]+", body or "x") else None
+    n = r"\s*(?:0[xX][0-9A-Fa-f]+|\d+)\s*"
+    return _expand(body) if re.fullmatch(rf"{n}(?:-{n})?(?:,{n}(?:-{n})?)*", body or "x") else None
 
 
 def _numbered_sources(k) -> set:
@@ -1488,6 +1490,212 @@ def _has_line(props, line) -> bool:
             >> (line % 32)) & 1 == 1
 
 
+# ----------------------------------------------------------------------------- event numbers (Renesas RA)
+# An RA peripheral's interrupt reaches the ICU as an ELC event whose number differs per chip and is in no SVD.
+# Renesas's FSP states it per MCU group (ra/fsp/src/bsp/mcu/<group>/bsp_elc.h: ELC_EVENT_SCI0_RXI = (0x098)),
+# kept in EVENT_TABLES/<group>.h (modelgen/dl/fsp-elc, the FSP commit in its COMMIT file; not committed here).
+EVENT_TABLES = Path(os.environ.get("MODELGEN_EVENTS", Path(__file__).resolve().parent.parent / "dl" / "fsp-elc"))
+EVENT_PART = re.compile(r"^R7FA(\d[A-Z]\d)")          # R7FA4M1AB: group RA4M1 (Renesas part numbering)
+
+
+def _event_file(svd_path):
+    m = EVENT_PART.match(Path(str(svd_path).replace("\\", "/")).stem.upper())
+    f = EVENT_TABLES / f"ra{m.group(1).lower()}.h" if m else None
+    return f if f and f.exists() else None
+
+
+def event_table(svd_path):
+    """{event name: number} for the chip's MCU group, or None when no table is at hand."""
+    f = _event_file(svd_path)
+    if not f:
+        return None
+    return {n: int(v, 16) for n, v in re.findall(r"ELC_EVENT_(\w+)\s*=\s*\((0x[0-9A-Fa-f]+)\)", f.read_text())}
+
+
+def event_groups(svd_path) -> bool:
+    """The table lists events per IELSR group (ICU_EVENT_SCI0_RXI_GROUP0): the RA2 way of linking events."""
+    f = _event_file(svd_path)
+    return bool(f and re.search(r"ICU_EVENT_\w+_GROUP\d", f.read_text()))
+
+
+def _sources(conn, n):
+    return [str(x) for x in _expand(conn[1:-1])] if conn.startswith("[") else [conn] * n
+
+
+def _event_name(name, num):
+    """SCI0_RXI on block sci0 -> SCI{n}_RXI: the block's own instance number made a slot."""
+    if num is not None and re.match(rf"^[A-Z]+{num}_", name):
+        return re.sub(rf"^([A-Z]+){num}_", r"\1{n}_", name)
+    return name
+
+
+_EVENT_NAMES = {}
+EVENT_EXAMPLES = 2   # chips that must show a class's event naming: with one, nothing could contradict it (an RA
+                     # port pin's ICU_IRQn is the chip's own pin assignment, not the class's)
+
+
+def event_names(known) -> dict:
+    """{(class, target stem, output): event name template}, learned from the examples whose chip has an event
+    table: the event names carrying each shipped link's number. A class's names are kept when EVENT_EXAMPLES
+    chips show them and no output's names disagree between examples (an output may be shown by one chip only:
+    RA2E1's GPT1-3 are not connected in its file, RA6M5's are)."""
+    if id(known) in _EVENT_NAMES:
+        return _EVENT_NAMES[id(known)][1]
+    seen, chips, tables = {}, {}, {}
+    for k in known:
+        if k.get("svd_path") not in tables:
+            tables[k.get("svd_path")] = event_table(k["svd_path"]) if k.get("svd_path") else None
+        T = tables[k.get("svd_path")]
+        if not T:
+            continue
+        inv = {}
+        for nm, v in T.items():
+            inv.setdefault(v, set()).add(nm)
+        num = re.search(r"(\d+)$", k["renode_name"])
+        num = num.group(1) if num else None
+        for c, stem, idx in k.get("links", []):
+            for src, v in zip(_sources(c, len(idx)), idx):
+                key = (k["type"], stem, src)
+                if v not in inv:                  # a number this chip's table lacks: no evidence either way
+                    continue
+                names = {_event_name(x, num) for x in inv[v]}
+                seen[key] = seen[key] & names if key in seen else names
+                chips.setdefault(key, set()).add(k["chip"])
+    by_class = {}
+    for key in seen:
+        by_class.setdefault(key[:2], []).append(key)
+    out = {}
+    for keys in by_class.values():               # a class's naming: shown by EVENT_EXAMPLES chips, never contradicted
+        if len(set().union(*(chips[k] for k in keys))) >= EVENT_EXAMPLES and all(seen[k] for k in keys):
+            out.update({k: next(iter(seen[k])) for k in keys if len(seen[k]) == 1})
+    _EVENT_NAMES[id(known)] = (known, out)
+    return out
+
+
+def event_links(gen, svd_path, known) -> list:
+    """Links into the interrupt controller carry this chip's event numbers, looked up by the name the examples
+    show for each output (iic0 ReceiveIRQ: IIC{n}_RXI, RA4M1's 0x35), instead of the example chip's numbers.
+    An output whose event this chip lacks is not wired; one with no learned name keeps the example's number
+    and says so. Where the example sets them, the controller's highestEventNumber becomes the table's highest
+    event, numberOfExternalInterrupts its highest ICU_IRQn + 1, and a per-group eventToInterruptLink is dropped
+    on a chip whose table has no groups."""
+    T = event_table(svd_path)
+    if not T:
+        return []
+    names = event_names(known)
+    irqs = [int(m.group(1)) for x in T for m in [re.fullmatch(r"ICU_IRQ(\d+)", x)] if m]
+    notes = []
+    for n, g in gen.items():
+        pr = g.get("props", {})
+        fixed = []
+        if "highestEventNumber" in pr:
+            pr["highestEventNumber"] = f"0x{max(T.values()):X}"
+            fixed.append("highestEventNumber")
+        if "numberOfExternalInterrupts" in pr and irqs:
+            pr["numberOfExternalInterrupts"] = str(max(irqs) + 1)     # ICU_IRQ0..15 (RA4M1 lacks 13): 16
+            fixed.append("numberOfExternalInterrupts")
+        if "eventToInterruptLink" in pr and not event_groups(svd_path):
+            pr.pop("eventToInterruptLink")      # the example's per-group linking (RA2); this chip's table has no
+            g.setdefault("defaulted", []).append("eventToInterruptLink")   # groups: the class's default
+        if fixed or g.get("defaulted"):
+            g.setdefault("tabled", []).extend(fixed)
+            g["copied"] = [c for c in g.get("copied", []) if c not in fixed + g.get("defaulted", [])]
+        if not g.get("links"):
+            continue
+        num = re.search(r"(\d+)$", n)
+        num = num.group(1) if num else ""
+        out = []
+        for c, t, idx in g["links"]:
+            stem = gen.get(t.partition("#")[0], {}).get("stem")
+            pairs, kept = [], 0
+            for src, v in zip(_sources(c, len(idx)), idx):
+                tpl = names.get((g["type"], stem, src))
+                if tpl is None:
+                    pairs.append((src, v))
+                    kept += 1
+                elif tpl.replace("{n}", num) in T:
+                    pairs.append((src, T[tpl.replace("{n}", num)]))
+                else:
+                    notes.append(f"{n}: {src} -> {t} not wired: this chip has no event {tpl.replace('{n}', num)}")
+            if kept:
+                g.setdefault("copied_events", []).append(c)
+            if not c.startswith("["):
+                out += [(c, t, [v]) for _, v in pairs[:1]]
+                continue
+            run = []
+            for src, v in pairs + [(None, None)]:   # consecutive outputs stay one range
+                if run and (src is None or int(src, 0) != int(run[-1][0], 0) + 1):
+                    a, b = run[0][0], run[-1][0]
+                    out.append((f"[{a}-{b}]" if a != b else f"[{a}]", t, [x for _, x in run]))
+                    run = []
+                if src is not None:
+                    run.append((src, v))
+        for t in {t for _, t, _ in out}:          # outputs the example left unlinked whose event this chip has
+            stem = gen.get(t.partition("#")[0], {}).get("stem")
+            have = {src for c, tt, idx in out if tt == t for src in _sources(c, len(idx))}
+            for (ty, st, src), tpl in sorted(names.items()):
+                ev = tpl.replace("{n}", num)
+                if ty == g["type"] and st == stem and src not in have and ev in T and src.isdigit():
+                    out.append((f"[{src}]", t, [T[ev]]))
+                    notes.append(f"{n}: output {src} -> {t}@{T[ev]}: event {ev}, which the example did not link")
+                elif ty == g["type"] and st == stem and src not in have and ev in T:
+                    out.append((src, t, [T[ev]]))
+                    notes.append(f"{n}: {src} -> {t}@{T[ev]}: event {ev}, which the example did not link")
+        g["links"] = _merge_ranges(out)
+    return notes
+
+
+WIDTH_COUNT = re.compile(r"numberOf(\d+)BitChannels$")
+
+
+def _width_counts(gen, svd_path) -> list:
+    """numberOf32BitChannels/numberOf16BitChannels on a block whose SVD instances are named by width and channel
+    (RA's GPT320, GPT164: 32-bit channel 0, 16-bit channel 4). The class numbers channels in one row, widest
+    first, so a width's count is the channels from its first to the next width's first (RA2E1: GPT320 and
+    GPT164-169 give 4 and 6, channels 1-3 empty), and the last width's runs to its highest channel."""
+    names = set(read_svd(Path(svd_path))["peripherals"])
+    notes = []
+    for n, g in gen.items():
+        m = re.match(r"^([A-Z]+)\d", g["svd"][0]) if g.get("svd") else None
+        prms = {int(w.group(1)): prm for prm in g.get("props", {}) for w in [WIDTH_COUNT.match(prm)] if w}
+        if not (m and prms):
+            continue
+        chans = {w: sorted(int(x[len(m.group(1)) + len(str(w)):]) for x in names
+                           if re.fullmatch(rf"{m.group(1)}{w}\d", x)) for w in prms}
+        if not all(chans.values()):
+            continue
+        order = sorted(prms, key=lambda w: chans[w][0])
+        for i, w in enumerate(order):
+            count = (chans[order[i + 1]][0] if i + 1 < len(order) else chans[w][-1] + 1) - chans[w][0]
+            prm = prms[w]
+            if str(count) != str(g["props"][prm]):
+                notes.append(f"{n}: {prm} {g['props'][prm]} -> {count}, from the SVD's {m.group(1)}{w}n channels")
+            g["props"][prm] = str(count)
+            g.setdefault("tabled_svd", []).append(prm)
+            g["copied"] = [c for c in g.get("copied", []) if c != prm]
+    return notes
+
+
+def _merge_ranges(links):
+    """[0-3] and [4] to one target become [0-4]: consecutive numbered outputs to one block, as Renode's files write them."""
+    named = [l for l in links if not l[0].startswith("[")]
+    by_t = {}
+    for c, t, idx in links:
+        if c.startswith("["):
+            by_t.setdefault(t, []).extend(zip((int(x, 0) for x in _sources(c, len(idx))), idx))
+    out = list(named)
+    for t, pairs in by_t.items():
+        run = []
+        for src, v in sorted(pairs) + [(None, None)]:
+            if run and (src is None or src != run[-1][0] + 1):
+                a, b = run[0][0], run[-1][0]
+                out.append((f"[{a}-{b}]" if a != b else f"[{a}]", t, [x for _, x in run]))
+                run = []
+            if src is not None:
+                run.append((src, v))
+    return out
+
+
 def needs(repl) -> list:
     """The C# files a repl's NEEDS lines name, as paths: relative to the repl, else to the repository. A caller
     includes each once per Renode process (compiling a class twice fails)."""
@@ -1683,6 +1891,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
     notes += port_routing(gen, S, known)
     notes += line_wires(gen)
     notes += named_exti_lines(gen, read_svd(Path(svd_path))["peripherals"])
+    notes += _width_counts(gen, svd_path)
+    notes += event_links(gen, svd_path, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
             if t.partition("#")[0] not in gen:
@@ -1793,6 +2003,12 @@ def provenance(p: dict) -> list[str]:
     out += [f"// {c}: the example's value; this chip's sources do not state it" for c in p.get("copied", ())]
     out += [f"// {w}: the example's EXTI line, from {p.get('from', 'the example')}; no table states it for this chip"
             for w in p.get("copied_lines", ())]
+    out += [f"// {c}: from this chip's event table (FSP bsp_elc.h)" for c in p.get("tabled", ())]
+    out += [f"// {c}: from the channel numbers of the SVD's instances of that width" for c in p.get("tabled_svd", ())]
+    out += [f"// {c}: left at the class's default; the example's value is for events linked by group, and this "
+            f"chip's event table (FSP bsp_elc.h) has no groups" for c in p.get("defaulted", ())]
+    out += [f"// {c} -> event: the example's number; no event name is learned for this output, so this chip's "
+            f"table could not be read for it" for c in p.get("copied_events", ())]
     out += [f"// {c}: the size of the SVD's register array, which is the IP's largest; assumed so the block can be "
             f"built, not stated for this instance" for c in p.get("assumed", ())]
     return out

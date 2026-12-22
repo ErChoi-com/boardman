@@ -1205,3 +1205,80 @@ def test_an_exti_line_named_by_an_interrupt_is_wired_whatever_block_lists_it():
     own = {"exti": {"stem": "EXTI", "svd": "EXTI", "own": "x.cs", "irqs": {}, "props": {"configurableLines1": "0x3"}}}
     M.named_exti_lines(own, raw)                     # our EXTI without line 2: no wire to a line it lacks
     assert own["exti"]["irqs"] == {"0": [6]}
+
+
+def _elc(tmp, group, events, groups=False):
+    lines = [f"    ELC_EVENT_{n} = (0x{v:03X}), // x" for n, v in events.items()]
+    if groups:
+        lines.append("    ICU_EVENT_SCI0_RXI_GROUP0 = (0x12), // group0")
+    (tmp / f"{group}.h").write_text("\n".join(lines))
+
+
+def test_ra_interrupt_events_are_this_chips_from_its_event_table(tmp_path, monkeypatch):
+    """An RA peripheral's interrupt reaches the ICU as a per-chip event number that no SVD states: the name of
+    each output's event is learned from the examples' tables (sci0 ReceiveIRQ: SCI{n}_RXI), and this chip's
+    table gives the number. A class shown by one chip only (an RA port's pins) is not trusted; an output
+    whose event this chip lacks is not wired; the ICU's event range and IRQ pin count come from the table."""
+    monkeypatch.setattr(M, "EVENT_TABLES", tmp_path)
+    _elc(tmp_path, "ra2e1", {"SCI0_RXI": 0x71, "SCI0_TXI": 0x72, "ICU_IRQ0": 1, "ICU_IRQ7": 8}, groups=True)
+    _elc(tmp_path, "ra6m5", {"SCI0_RXI": 0x180, "SCI0_TXI": 0x181, "SCI1_RXI": 0x18A, "ICU_IRQ0": 1})
+    _elc(tmp_path, "ra4m1", {"SCI0_RXI": 0x98, "SCI1_RXI": 0x9E, "ICU_IRQ0": 1, "ICU_IRQ15": 0x10})
+    sci, port = "UART.RenesasRA6M5_SCI", "GPIOPort.RenesasRA2_GPIO"
+    known = [{"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": sci, "renode_name": "sci0",
+              "links": [("ReceiveIRQ", "ICU", [0x71]), ("TransmitIRQ", "ICU", [0x72])]},
+             {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": sci, "renode_name": "sci1",
+              "links": [("ReceiveIRQ", "ICU", [0x18A])]},
+             {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": sci, "renode_name": "sci0",
+              "links": [("ReceiveIRQ", "ICU", [0x180]), ("TransmitIRQ", "ICU", [0x181])]},
+             {"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": port, "renode_name": "port0",
+              "links": [("[0-1]", "ICU", [1, 8])]}]
+    names = M.event_names(known)
+    assert names[(sci, "ICU", "ReceiveIRQ")] == "SCI{n}_RXI" and names[(sci, "ICU", "TransmitIRQ")] == "SCI{n}_TXI"
+    assert not any(k[0] == port for k in names)            # one chip only: its pin assignment is its own
+    icu = {"stem": "ICU", "props": {"highestEventNumber": "0xA9", "numberOfExternalInterrupts": "8",
+                                    "eventToInterruptLink": "EventToInterruptLinkType.RA2"}, "copied": ["highestEventNumber"]}
+    gen = {"icu": icu, "sci1": {"type": sci, "links": [("ReceiveIRQ", "icu", [0x77]), ("TransmitIRQ", "icu", [0x78])]},
+           "port0": {"type": port, "links": [("[0-1]", "icu", [1, 8])]}}
+    notes = M.event_links(gen, "R7FA4M1AB.svd", known)
+    assert gen["sci1"]["links"] == [("ReceiveIRQ", "icu", [0x9E])]     # RA4M1 has no SCI1_TXI: not wired
+    assert any("SCI1_TXI" in x for x in notes)
+    assert gen["port0"]["links"] == [("[0-1]", "icu", [1, 8])]         # no trusted name: the example's, said so
+    assert "[0-1]" in gen["port0"]["copied_events"]
+    assert icu["props"] == {"highestEventNumber": "0x9E", "numberOfExternalInterrupts": "16"}   # no groups: default
+    assert icu["copied"] == [] and "eventToInterruptLink" in icu["defaulted"]
+    assert M.event_links({"x": {"links": []}}, "STM32F4.svd", known) == []   # no table: nothing changes
+
+
+def test_a_class_naming_contradicted_by_an_example_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "EVENT_TABLES", tmp_path)
+    _elc(tmp_path, "ra2e1", {"AGT0_INT": 0x11, "AGT0_COMPARE_A": 0x12})
+    _elc(tmp_path, "ra6m5", {"AGT0_COMPARE_A": 0x41, "AGT0_INT": 0x40})
+    agt = "Timers.RenesasRA_AGT"
+    def chips(irq_b):
+        return [{"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": agt, "renode_name": "agt0",
+                 "links": [("IRQ", "ICU", [0x11]), ("CompareMatchA", "ICU", [0x12])]},
+                {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": agt, "renode_name": "agt0",
+                 "links": [("IRQ", "ICU", [irq_b]), ("CompareMatchA", "ICU", [0x41])]}]
+    assert M.event_names(chips(0x41)) == {}                    # b's IRQ is a's COMPARE_A: the class disagrees
+    assert M.event_names(chips(0x7F)) == {(agt, "ICU", "IRQ"): "AGT{n}_INT",      # a number b's table lacks
+                                          (agt, "ICU", "CompareMatchA"): "AGT{n}_COMPARE_A"}   # proves nothing
+
+
+def test_ra_gpt_channel_counts_come_from_the_svds_instance_names(tmp_path):
+    """RenesasRA_GPT numbers its channels in one row, widest first: RA2E1's GPT320 and GPT164..169 make 4
+    32-bit slots (channels 1-3 empty) and 6 16-bit channels, as Renode's own file has them."""
+    regs = "".join(f"<peripheral><name>{n}</name><baseAddress>0x{0x40078000 + i * 0x100:X}</baseAddress>"
+                   f"<registers><register><name>GTCNT</name><addressOffset>0x48</addressOffset></register></registers>"
+                   f"</peripheral>" for i, n in enumerate(["GPT320"] + [f"GPT16{k}" for k in range(4, 10)]))
+    svd = tmp_path / "x.svd"
+    svd.write_text(f"<device><name>X</name><peripherals>{regs}</peripherals></device>")
+    gen = {"gpt": {"svd": ("GPT320", {}), "props": {"numberOf32BitChannels": "2", "numberOf16BitChannels": "6"},
+                   "copied": ["numberOf32BitChannels", "numberOf16BitChannels"]}}
+    M._width_counts(gen, svd)
+    assert gen["gpt"]["props"] == {"numberOf32BitChannels": "4", "numberOf16BitChannels": "6"}
+    assert gen["gpt"]["copied"] == []
+
+
+def test_hex_ranges_are_numbered_outputs():
+    assert M._range_sources("[0x00-0x03]") == ["0", "1", "2", "3"]
+    assert M._numbered("[0x09-0x0A, 12]") == [9, 10, 12] and M._numbered("[TriggerInterrupt]") is None
