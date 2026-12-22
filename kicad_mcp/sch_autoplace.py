@@ -30,7 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
-from .sch_drawing_check import _DRIVES, ANCHOR_PREFIXES, ref_prefix
+from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID
 
@@ -941,7 +941,9 @@ def _tidy_fields(path: str, sp) -> int:
             if ln > 0:
                 segs.append(((q["x_mm"], q["y_mm"]), (q["x_mm"] - ox * ln, q["y_mm"] - oy * ln)))
     texts = R.text_boxes(sch, owners=True)
-    labels = R.label_boxes(sch)
+    # the router's label boxes and the drawing check's (a little longer for long names): a field
+    # clear of both passes the check's text_overlap
+    labels = R.label_boxes(sch) + [b for _, _, b in _label_boxes(_wires_and_labels(tree)[1])]
     bodies = R.body_boxes(path)
     gap = sp.text_clearance / 2
 
@@ -1000,6 +1002,15 @@ def _tidy_fields(path: str, sp) -> int:
     sch.text = text
     sch.save()
     return len(moves)
+
+
+def tidy_fields(schematic_path: str) -> int:
+    """_tidy_fields at the sheet's own style spacing, for whoever adds labels after a layout (naming
+    the nets puts a label on each wired net, and a short net has room for it only over a field).
+    Returns how many fields moved."""
+    from .style import load as _style
+    st = _style(schematic_path)
+    return _tidy_fields(schematic_path, Spacing(**{name: st[name] for name, *_ in Spacing.FIELDS}))
 
 
 def _port_labels(sch):
@@ -1098,7 +1109,10 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     Every small part goes beside the IC pin it serves (series parts in line, decoupling caps hanging
     off their supply pin, chains continuing), blocks are packed left to right by how much they
     connect, then power is wired (one symbol per group of nearby pins), nets are routed and
-    port labels re-attached. Wires, local labels, no-connects and power symbols already on the sheet
+    port labels re-attached. No wire is drawn across another net's wire, whatever the style's
+    max_crossings allows (that is the drawing check's limit for sheets drawn by hand): a net with no
+    clear way is a pair of labels, except a short hop (over a rail, or shorter over a signal) and a capacitor to ground that
+    would be left with no wire to the pin it serves. Wires, local labels, no-connects and power symbols already on the sheet
     are replaced; global/hierarchical labels stay on their pins. Same input, same sheet.
     ground_symbol: how GND is drawn: 'earth' (stem and three bars), 'gnd', 'gndref', 'chassis' or a
     power lib_id; the net stays GND. Every spacing and the ground symbol default to the project's
@@ -1115,7 +1129,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]
     sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
-    from .sch_power import wire_power
+    from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
     plan, paper = _layout(parts, nets, power, anchors, sp)
     text = sch.text
@@ -1146,10 +1160,24 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
         for kind, name, shape, pin in ports:
             _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     symbols = 0
-    for rail in sorted(power):
-        r = wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol=ground_symbol)
-        symbols += sum(1 for s in r["symbols"] if s)
-    routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None) if nets else {"wired": 0, "labelled": 0, "connections": 0}
+    # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
+    # router's two exceptions are a short hop over a rail and a cap that would else float), and the
+    # room in front of the pins that will carry a label is held while the power symbols go down
+    with reserve(path, R.label_room(path, nets, sp.label_length or None) if nets else ()):
+        for rail in sorted(power):
+            r = _wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol, crossings=False)
+            symbols += sum(1 for s in r["symbols"] if s)
+    # what the drawing check's floating_cap asks for: the live side of every capacitor to ground ends
+    # up wired (not just named) to a pin of a part it is there for
+    grounded = {q for rail, ps in power.items() if any(g in rail.upper() for g in _CHECK_GROUND) for q in ps}
+    live = [q for p in parts if len(p.numbers) == 2 and ref_prefix(p.ref) == "C"
+            for q, other in zip(p.pins(), reversed(p.pins())) if other in grounded and q not in grounded]
+    whole: dict = {}  # the check counts a part's pins over all its units
+    for p in parts:
+        whole.setdefault(p.ref, {"pins": []})["pins"] += p.pins()
+    serve = [q for p in parts if _serves(whole, p.ref) for q in p.pins()]
+    routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None,
+                                crossings=False, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
     moved = _tidy_fields(path, sp)
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),

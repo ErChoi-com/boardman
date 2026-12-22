@@ -245,3 +245,57 @@ def test_a_label_stub_never_lands_on_a_neighbours_power_stub(work):
     assert nets["GND"] == {"J1.2"}, nets
     assert nets["IN"] == {"J1.3"}, nets
     assert nets["OUT"] == {"J1.1"}, nets
+
+
+# ----------------------------------------------------------------------------- crossings=False
+def _walled(work, parts):
+    """Parts in a row 25.4 mm apart with another net's wire standing between the first and the rest
+    (longer than any way round within max_detour)."""
+    sch = _fresh(work)
+    for i, (lib, ref) in enumerate(parts):
+        SC.add_symbol(sch, lib, 50.8 + 25.4 * i, 101.6, ref=ref)
+    s = SC.Sch(sch)
+    s.insert(SC._wire([(63.5, 40.64), (63.5, 162.56)]))
+    s.save()
+    return sch
+
+
+def _crossings(sch) -> int:
+    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.style import set_schematic_style
+    set_schematic_style(sch, {"max_crossings": 0})
+    return sum(1 for i in check_drawing(sch)["issues"] if i["kind"] == "wires_cross")
+
+
+def test_without_crossings_a_blocked_net_is_labelled_not_drawn_across(work):
+    """crossings=False: two resistor pins with another net's wire between them get labels and no
+    wire crosses; with crossings allowed (the default) the same net is one wire across it."""
+    def run(kw):
+        sch = _walled(work, [("Device:R", "R1"), ("Device:R", "R2")])
+        return sch, R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, **kw)
+    sch, out = run({"crossings": False})
+    assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
+    assert out["why_labelled"]["N"], out   # the reason is given (here the way round is too long)
+    sch, out = run({})
+    assert (out["wired"], out["labelled"], _crossings(sch)) == (1, 0, 1), out
+
+
+def test_a_capacitor_is_wired_to_the_pin_it_serves_in_any_pin_order(work):
+    """crossings=False with must_wire / served_by: the cap's live side ends up on the same piece of
+    wire as the served pin (kicad-cli's netlist is the net asked for and no label was needed for the
+    cap), whichever order the net lists its pins in, with a resistor between them or not."""
+    for parts, pins in (([("Device:R", "R1"), ("Device:C", "C1")], ["R1.1", "C1.1"]),
+                        ([("Device:R", "R1"), ("Device:R", "R2"), ("Device:C", "C1")], ["R1.1", "R2.1", "C1.1"])):
+        for order in itertools.permutations(pins):
+            sch = _walled(work, parts)
+            out = R.route_schematic(sch, {"N": list(order)}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"])
+            assert out["labelled"] == 0 and out["wired"] == len(pins) - 1, (order, out)
+            assert frozenset(pins) in _groups(sch), (order, _groups(sch))
+
+
+def test_a_capacitor_with_no_pin_to_serve_forces_no_crossing(work):
+    """must_wire on a net with no served_by pin asks for nothing: the blocked net is labelled, as
+    without it, and nothing crosses."""
+    sch = _walled(work, [("Device:R", "R1"), ("Device:C", "C1")])
+    out = R.route_schematic(sch, {"N": ["R1.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=[])
+    assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out

@@ -31,7 +31,7 @@ kicad_mcp/
                        groups are routed by route_board's plan (diff_pairs, groups)
   pcb_models_stackup.py  footprint 3D models (list / set / remove), physical stackup read / write
   panelize.py          panelize (mouse bites or V-score, rails, fiducials, tooling holes), add_copper_thieving
-  simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc) in a child
+  simulate.py          simulate: SPICE netlist from kicad-cli, run in KiCad's ngspice (op / tran / ac / dc / noise) in a child
                        process, optional PNG plot
   check_voltages.py    check_voltages: every net's DC voltage from ngspice (rails from power-net names), flags pins
                        past their chip's supply, caps past their rating, resistors past their package's power
@@ -114,7 +114,8 @@ kicad_mcp/
                        by the generated property layers
   sch_router.py        route_schematic_nets: real schematic wires for whole nets. A* over (grid cell, direction) with
                        costs for length, bends, crossings and hugging parts; multi-pin nets grow as a Prim tree with
-                       junctions; short nets first; other nets crossed only at right angles; label fallback when
+                       junctions; short nets first, failed nets first in a new round (rip-up); other nets
+                       crossed only at right angles, or not at all for auto-layout; label fallback when
                        boxed in. connect_pins uses it.
   calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                        impedance and width for a target impedance (can read the board's stackup)
@@ -372,14 +373,15 @@ Renode run, one stage per test (about 15 minutes).
 - Pour planes before `route_board`: the router leaves nets with a zone to the pour and only connects the pads the pour can't reach. Zones added after routing leave those pads unconnected.
 - Some stock footprints break fab presets by themselves: the GCT USB4105 USB-C footprint has GND pads 0.194 mm from its own NPTH holes, under the JLCPCB preset's 0.2 mm hole clearance.
 - `move_schematic_symbol` drags wires like Eeschema (stubs to labels / power symbols move rigidly, other wires get one bend); it doesn't avoid other symbols when re-drawing, so run `lint_schematic` or `run_erc` after big moves.
-- The schematic router routes nets one at a time (no rip-up and reroute): a net boxed in by earlier ones gets net labels instead of wires (reported as `labelled`). Wires keep off symbol bodies but may run over field text.
-- No automatic schematic re-layout (copper-kicad-mcp's `sch_tidy` is a large engine on its own schematic model and was not ported).
+- The schematic router routes nets one at a time, short nets first; when some can't be wired it routes the whole job again with those first (up to four rounds, the best kept), and a net still boxed in gets net labels instead of wires (reported as `labelled`, with the reason in `why_labelled`). Wires keep off symbol bodies, Reference / Value text and labels.
+- `auto_layout_schematic` draws no wire across another net's wire, except a short hop (the whole wire at most 12.7 mm over a power rail, 10.16 mm over a signal) and the wire a capacitor to ground needs to reach the pin it serves; a net that would cross anything else is a pair of labels. `route_schematic_nets` and `connect_pins` still cross at right angles when that is shorter.
+- Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
-- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.
+- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
