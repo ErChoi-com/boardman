@@ -7,6 +7,7 @@ Ideas from mixelpixx/KiCAD-MCP-Server python/commands/schematic_hierarchy.py (MI
 """
 from __future__ import annotations
 
+import itertools
 import re
 import uuid as _uuidlib
 from pathlib import Path
@@ -282,8 +283,9 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
         _set_last_hlabel_shape(child, name, shape)
         where = child_pin
     else:
-        n = len(re.findall(r"\(hierarchical_label ", child.read_text(encoding="utf-8")))
-        lx, ly = 25.4, 25.4 + 5.08 * n
+        s = sc.Sch(str(child))
+        lx, ly = next(p for p in ((25.4, round(25.4 + 5.08 * n, 4)) for n in itertools.count())
+                      if sc._label_spot(s, *p) == (*p, []))     # the next place with nothing on it
         sc.add_label(str(child), name, lx, ly, rotation_deg=180, kind="hierarchical")
         _set_last_hlabel_shape(child, name, shape)
         where = [lx, ly]
