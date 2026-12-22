@@ -149,9 +149,11 @@ Two different counts in this work are both 101:
   - None of them is a block's behaviour. A module that models a block better (the ADC proof) fixes none of
     them; only wiring rules or tables do.
 - **Blocks whose interrupt lines differ from Renode's file:** 658 found − 557 with matching lines = 101.
-  - 55 are STM32 blocks where Renode's file disagrees with ST's own interrupt table. The generator reads
-    that table (`stdata.apply`), so ours follows ST and is scored wrong against Renode.
-  - 17 are STM32 blocks where Renode and ST agree and ours is wrong.
+  - 49 are STM32 blocks where ours matches ST's own interrupt table and Renode's file does not. The generator
+    reads that table (`stdata.apply`), so ours follows ST and is scored wrong against Renode.
+  - 7 STM32 blocks match neither ST's table nor Renode's file: L552 rtc and fdcan1, H7 exti, rtc and hsem, L151
+    exti and rtc. For fdcan1 Renode agrees with ST, so ours is wrong. For the other 6, all three differ.
+  - 16 STM32 blocks have no ST judgement (ST's table does not cover them): WBA52 14, F746 1, F777 1.
   - 29 are on other makers' chips.
   - Interrupt lines are wiring too, so a block module fixes none of these either. In 20 of the 101 the block
     also has a different class from Renode's; a different class does not change the line numbers.
@@ -163,8 +165,8 @@ Two different counts in this work are both 101:
   present, so ours agrees with ST by construction wherever ST covers the block.
 - The pin links come from ST's pin table, so they too agree with ST by construction. Only the 2 datasheet
   spot checks above are independent.
-- The firmware check is independent of the generator's inputs: it is written to the reference manuals and
-  only reads the SVD for addresses.
+- The firmware check is written to the reference manuals, but it is not independent of the generator's
+  inputs: its addresses, interrupt numbers, register offsets and clock bits come from the same SVD.
 
 **"0 unexplained losses" means:** every loss is listed in `gen/losses.tsv`, which has 54 entries:
 - 28 are explained from ST's tables and not checked further;

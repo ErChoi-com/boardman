@@ -1106,6 +1106,9 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     g071 = dict(g071, reset_at={0x80: 0}, named=dict(g071["named"], IMR1=dict(g071["named"]["IMR1"], reset=0xFFF80000),
                                                      EMR1=dict(g071["named"]["EMR1"], reset=0)))
     assert M._g0_exti(g071)["mask1Reset"] == "0xFFF80000" and M._g0_exti(g071)["lines1"] == "0xFFFFF"
+    b2 = _exti_svd(work, bank2=True)                # IMR2's reset by name too, where EMR2 shares or follows it
+    b2 = dict(b2, reset_at={0x90: 0}, named=dict(b2["named"], IMR2=dict(b2["named"]["IMR2"], reset=0xFFFFFFFF)))
+    assert M._g0_exti(b2)["mask2Reset"] == "0xFFFFFFFF"
     assert M._g0_exti(_exti_svd(work, bank2=True)) == {
         "configurableLines1": "0xFFFF", "lines1": "0xFFFFF", "configurableLines2": "0x3", "bank2Offset": "0x20",
         "lines2": "0x7", "mask2Offset": "0x90"}
@@ -1375,3 +1378,16 @@ def test_ports_get_no_exti_link_when_the_port_select_block_names_them_in_a_prope
     assert "gpioPortA" in str(p[afio]["props"]), p[afio]
     assert not [l for n in ("gpioPortA", "gpioPortB") for l in p[n].get("links", []) if l[1].startswith(("exti", afio))]
     assert any("selects the port itself" in x for x in model["notes"])
+
+
+def test_generate_wires_exti_lines_named_by_interrupts(work, monkeypatch):
+    """generate() runs named_exti_lines on the chip's SVD (F3's EXTI2_TSC under the left-out TSC): the
+    function's own test does not show it is called."""
+    seen = []
+    monkeypatch.setattr(M, "named_exti_lines", lambda gen, raw: seen.append(sorted(raw)) or ["named-lines-ran"])
+    svd = _write(work, "n.svd", C.svd_text("DEMO", [
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]},
+        {"name": "TSC", "base": 0x40024000, "regs": [C.reg("CR", 0, ["TSCE"])], "irqs": {"EXTI2_TSC": 8}}]))
+    repl = _write(work, "n.repl", "exti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n    numberOfOutputLines: 16\n")
+    model, _ = M.generate(svd, M.learn([(repl, svd)]), C.CATALOGUE)
+    assert seen == [["EXTI", "TSC"]] and "named-lines-ran" in model["notes"]

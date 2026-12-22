@@ -98,7 +98,8 @@ def classify(ev: dict, renode: Path, svds: dict) -> dict:
             for side, links in (("missing", miss), ("extra", extra)):
                 for o, a, i in links:
                     a = int(a, 16)
-                    if port and sel and (a in sel or a in exti) and _takes_ports(RR, ship, sel, r["ship"]):
+                    prop = bool(port and sel and (a in sel or a in exti) and _takes_ports(RR, ship, sel, r["ship"]))
+                    if prop:
                         k = "not comparable"
                     elif port and sel and (a in sel or a in exti):
                         due = _due(r["ship"], o, a, i, _holder(sel, exti))
@@ -109,8 +110,7 @@ def classify(ev: dict, renode: Path, svds: dict) -> dict:
                         k = "not comparable"
                     else:
                         k = "ours"
-                    why = WHY["not comparable property"] if k == "not comparable" and port and a in (sel | exti) \
-                        else WHY.get(k) or WHY[f"{k} {side}"]
+                    why = WHY["not comparable property"] if prop else WHY.get(k) or WHY[f"{k} {side}"]
                     what = _what(r["ship"], ship.get(a) or "", a in found, port and sel and (a in sel or a in exti))
                     kinds.append(k)
                     out["links"][k] += 1

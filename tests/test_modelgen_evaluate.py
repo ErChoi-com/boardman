@@ -222,3 +222,26 @@ def test_linksplit_does_not_blame_renode_where_its_port_select_takes_the_ports_a
     RR = {"afio": {"props": {"gpioPorts": "[gpioPortA, gpioPortB]"}}, "syscfg": {"props": {}}}
     assert LS._takes_ports(RR, {0x40010000: "afio"}, {0x40010000}, "gpioPortB")
     assert not LS._takes_ports(RR, {0x40013800: "syscfg"}, {0x40013800}, "gpioPortB")
+
+
+def test_linksplit_classify_uses_the_property_rule_for_f1_ports(work):
+    """The rule above as classify() applies it: our port link to F1's AFIO is not comparable, with the property
+    reason; a port link Renode simply lacks elsewhere does not get that reason."""
+    import linksplit as LS
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _modelgen_chips as C
+    cpus = work / "platforms" / "cpus"
+    cpus.mkdir(parents=True)
+    (cpus / "f1.repl").write_text(
+        "gpioPortA: GPIOPort.STM32F1GPIOPort @ sysbus <0x40010800, +0x400>\n\n"
+        "afio: GPIOPort.STM32F1AFIO @ sysbus 0x40010000\n    gpioPorts: [gpioPortA]\n    [0-15] -> exti@[0-15]\n\n"
+        "exti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n", encoding="utf-8")
+    svd = work / "f1.svd"
+    svd.write_text(C.svd_text("F1", [
+        {"name": "AFIO", "base": 0x40010000, "regs": [C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"])]}]), encoding="utf-8")
+    ev = {"f1": {"found_addrs": ["0x40010800", "0x40010000", "0x40010400"], "links_judged": 1, "links_ok": 0,
+                 "wrong": [{"ship": "gpioPortA", "found": True, "links_missing": [],
+                            "links_extra": [["[0-15]", "0x40010000", [0, 0]]]}]}}
+    rows = LS.classify(ev, work, {"f1": svd})["rows"]
+    assert [(r["kind"], r["why"]) for r in rows] == [("not comparable", LS.WHY["not comparable property"])], rows

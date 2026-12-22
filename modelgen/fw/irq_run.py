@@ -59,6 +59,24 @@ def build(name, out):
     return elf
 
 
+def verdicts(got: dict, g0: bool) -> dict:
+    """The seven items from what the firmware counted. Item 4 applies only to an EXTI with separate rising and
+    falling pending registers (g0: the C0/G0 layout); with one PR (F4 layout) there is nothing to file it in, so
+    None (n/a). The masked-line item needs both halves: quiet while masked AND one count once unmasked (the
+    positive control: a model with no line 2 interrupt at all stays quiet too)."""
+    ok = got["booted"]
+    return {"timer interrupt": ok and got["timer"] > 0,
+            "usart rx interrupt": ok and got["usart"] == 2 and got["byte"] == 0x42,
+            "exti button PA0 on line 0": ok and got["exti0_before_release"] == 1,
+            "rising edge filed in RPR1, not FPR1": (ok and got["rising_edge_in_FPR1"] == 0) if g0 else None,
+            "release (falling edge, no falling trigger) ignored": ok and got["exti0_before_release"] == 1
+                                                                  and got["exti0"] == 1,
+            "masked line 2 (PA2) quiet, fires once unmasked": ok and got["masked_line2"] == 0
+                                                               and got["line2_unmasked"] == 1,
+            "exti line 1 from port B only (PA1 ignored, PB1 taken)": ok and got["exti1_after_pa1"] == 0
+                                                                     and got["exti1"] == 1}
+
+
 def run(name, repl, outdir, ports=("gpioPortA", "gpioPortB")):
     cpu, cb, cs, rb, rs, tim, usart, _ = CHIPS[name]
     pa, pb = ports
@@ -100,16 +118,7 @@ def run(name, repl, outdir, ports=("gpioPortA", "gpioPortB")):
            "byte": vals.get(3, 0), "exti0": vals.get(4, 0), "exti1": vals.get(5, 0), "exti1_after_pa1": pa1,
            "rising_edge_in_FPR1": vals.get(6, 0), "exti0_before_release": line0_pressed,
            "masked_line2": masked, "line2_unmasked": vals.get(7, 0)}
-    g0 = "-DEXTI_G0" in CHIPS[name][7]
-    verdict = {"timer interrupt": got["booted"] and got["timer"] > 0,
-               "usart rx interrupt": got["booted"] and got["usart"] == 2 and got["byte"] == 0x42,
-               "exti button PA0 on line 0": got["booted"] and line0_pressed == 1,
-               "rising edge filed in RPR1, not FPR1": (got["booted"] and got["rising_edge_in_FPR1"] == 0) if g0 else None,
-               "release (falling edge, no falling trigger) ignored": got["booted"] and line0_pressed == 1
-                                                                     and got["exti0"] == 1,
-               "masked line 2 (PA2) quiet, fires once unmasked": got["booted"] and masked == 0
-                                                                  and got["line2_unmasked"] == 1,
-               "exti line 1 from port B only (PA1 ignored, PB1 taken)": got["booted"] and pa1 == 0 and got["exti1"] == 1}
+    verdict = verdicts(got, "-DEXTI_G0" in CHIPS[name][7])
     errs = sorted(set(re.findall(r"(?:error|Error)[^\n]{0,160}", p.stdout + p.stderr)))[:5]
     return got, verdict, errs
 

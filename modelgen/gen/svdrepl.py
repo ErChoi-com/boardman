@@ -1401,8 +1401,10 @@ def _g0_exti(sp):
         if lay["EMR#"][1:2] != [im2[0] + 4]:
             return None
         props.update(lines2=f"0x{_bits(shape, im2[0]):X}", mask2Offset=f"0x{im2[0]:X}")
-        if resets.get(im2[0]):
-            props["mask2Reset"] = f"0x{resets[im2[0]]:X}"
+        imr2 = sp.get("named", {}).get("IMR2") or {}     # by name, as IMR1
+        mask2 = imr2["reset"] if imr2.get("reset") is not None else resets.get(im2[0])
+        if mask2:
+            props["mask2Reset"] = f"0x{mask2:X}"
     return props
 
 

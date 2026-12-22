@@ -62,7 +62,8 @@ def block_at(text: str, line_no: int) -> str | None:
 
 
 def drop_block(text: str, name: str) -> str:
-    blocks = [b for b in re.split(r"\n\s*\n", text) if b.strip() and not re.match(rf"^{name}\s*:", b)]
+    blocks = [b for b in re.split(r"\n\s*\n", text)    # a block's text may start with its comment lines
+              if b.strip() and not re.match(rf"^(?:[ \t]*//[^\n]*\n)*{name}\s*:", b)]
     out, _ = G.prune_dangling("\n\n".join(blocks) + "\n")
     return out
 

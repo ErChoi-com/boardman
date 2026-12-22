@@ -243,3 +243,27 @@ After the fixes:
   - 19 families pass every applicable item;
   - 7 are not run, each with a reason the code gives;
   - WB does not load.
+
+**Second pass, same round (`audit11b.md`).** The auditor checked the fixes above against reruns, which
+matched exactly. It also checked the merge: outside modelgen/ it brings nothing new and loses nothing from
+668e899. Checkpoint 10's repairs (15f7893), which only their author had checked, were audited here too.
+
+| finding | kind | what was done |
+|---|---|---|
+| A1: WB's "does not load" was our bug: `newchip.drop_block` could not drop a block whose text starts with comment lines | must-fix | Fixed (test, mutation caught). WB55 now loads with its ADC dropped; not run for its EXTI map, as WL |
+| A2: "What 101 counts" misstated two figures | must-fix | 49 follow ST; 7 match neither (fdcan1: ours wrong); 16 have no ST judgement; 29 other makers |
+| A3: the firmware check called independent of the SVD | must-fix | Reworded: its addresses, interrupts, offsets and clock bits come from the same SVD |
+| A4: RCC left out of the generation table; missing lists cut; gaps column incomplete; WBA52-only credit; H7/H7RS mixing; USB v4 families vs models | must-fix | Table and gaps column now generated from `gens_m11.json`, with all entries; RCC added and ranked; notes on WBA52 credit, H7RS under H7, families vs models |
+| Untested: a block missing from a loaded model reported as FAILED | should-fix | Test |
+| 15f7893 untested: linksplit's `_takes_ports` in `classify`, the masked-line positive control, item 4 n/a, `named_exti_lines` in `generate` | should-fix | Tests for each (verdicts moved into `irq_run.verdicts`); each mutation caught |
+| 15f7893: mask2Reset read by offset | should-fix | Read by name, as IMR1 (test, mutation caught) |
+| linksplit gave the F1 property reason to any not-comparable port link | should-fix | Only where the property rule applies |
+| Test count 130 vs 131 | note | 136 now |
+
+After the second pass:
+- **Tests:** 136 pass.
+- **Evaluate:** byte-identical to before (144/337 links, 554/658 exact, 0 unexplained).
+- **Loadcheck:** 21 chips load.
+- **Family run:** 19 usable, 8 not run with the code's reasons, none fails to load. Only WB55's model changed.
+- **`losses.tsv`:** 54 entries. 28 come from ST's tables and were not checked further, 21 were checked
+  against a manual, a firmware run or Renode, and 5 are our own guesses, said so in the repl.

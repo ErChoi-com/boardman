@@ -349,3 +349,50 @@ def test_family_run_refuses_what_irq_c_cannot_drive_and_finds_each_clock(tmp_pat
                                                   "the pins' mode in MODER")
     assert F.facts(svd(usart=False)) == (None, "the SVD has no USART1")
     assert "no clock-enable bit found in RCC for GPIOA" in F.facts(svd(rcc_port="PORTAEN"))[1]
+
+
+def test_newchip_drops_a_block_whose_text_starts_with_its_comment_lines():
+    """A generated block often starts with comment lines saying where a value came from. drop_block once matched
+    the name only at the block's first line, so WB55's adc (a comment, then 'adc: ...') was never dropped and the
+    chip counted as "does not load"."""
+    import newchip as N
+    text = ("nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n\n"
+            "// IRQ -> exti@75: the example's EXTI line\n// a second note\n"
+            "adc: Analog.STM32H7_ADC @ sysbus <0x50040000, +0x400>\n    IRQ -> nvic@18\n\n"
+            "timer2: Timers.STM32_Timer @ sysbus 0x40000000\n    -> nvic@28\n")
+    out = N.drop_block(text, "adc")
+    assert "adc:" not in out and "STM32H7_ADC" not in out and "timer2:" in out and "nvic:" in out, out
+    assert N.drop_block(text, "nvic").count("nvic:") == 0
+
+
+def test_firmware_verdicts_need_both_halves_of_the_masked_line_and_skip_item_4_on_one_pending_register():
+    """irq_run.verdicts: item 4 (rising edge in RPR1) is n/a on an EXTI with one pending register; the masked
+    line passes only if it was quiet while masked AND counted once unmasked (the positive control: F303's
+    model with no line 2 interrupt stayed quiet and once passed)."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import irq_run as I
+    good = {"booted": True, "timer": 5, "usart": 2, "byte": 0x42, "exti0": 1, "exti1": 1, "exti1_after_pa1": 0,
+            "rising_edge_in_FPR1": 0, "exti0_before_release": 1, "masked_line2": 0, "line2_unmasked": 1}
+    assert all(I.verdicts(good, True).values())
+    f4 = I.verdicts(good, False)
+    assert f4["rising edge filed in RPR1, not FPR1"] is None and all(v for k, v in f4.items() if v is not None)
+    dead = I.verdicts(dict(good, line2_unmasked=0), True)      # quiet because line 2 is not wired at all
+    assert dead["masked line 2 (PA2) quiet, fires once unmasked"] is False
+    assert I.verdicts(dict(good, masked_line2=1), True)["masked line 2 (PA2) quiet, fires once unmasked"] is False
+    assert not any(I.verdicts(dict(good, booted=False), True).values())
+
+
+def test_family_run_reports_a_block_missing_from_a_loaded_model_as_failed(tmp_path, monkeypatch):
+    """The SVD has the timer, USART1 and ports, so a loaded model without one is a generator fault: FAILED, not
+    "not checked" (C531 once lost five timers at load and read as not checked)."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+    at = {"timer": 0x40000000, "usart": 0x40013800, "gpioa": 0x50000000, "gpiob": 0x50000400}
+    monkeypatch.setattr(F, "facts", lambda svd: ("-DX", at))
+    (tmp_path / "c.repl").write_text("usart1: UART.STM32F7_USART @ sysbus 0x40013800\n\n"
+                                     "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x50000000, +0x400>\n\n"
+                                     "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x50000400, +0x400>\n")
+    (tmp_path / "newchip.json").write_text(json.dumps({"c": {"verdict": "LOADS"}}))
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"chips": [{"chip": "c", "svd": "x.svd", "core": "cortex-m0", "memory": []}]}))
+    assert F.main(spec, tmp_path, tmp_path / "out") == [("c", "checked", "", {"the model has the timer block": "FAILED"})]
