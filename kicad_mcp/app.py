@@ -8,6 +8,8 @@ import re
 import shutil
 import sys
 import subprocess
+import tempfile
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 
@@ -20,6 +22,8 @@ wx.Log.SetActiveTarget(wx.LogStderr())
 import pcbnew  # noqa: E402
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
+
+from . import storage  # noqa: E402
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -418,9 +422,13 @@ def movable(fp):
 # Boards stay loaded between calls. An entry is reused only while the board file and its
 # .kicad_pro are unchanged on disk (mtime + size), so edits by KiCad, kicad-cli or the zone-fill
 # worker force a reload.
+# The project (net classes, design rules, text variables...) is not part of the board: pcbnew's settings
+# manager loads the .kicad_pro once, every board loaded from that path shares it, and it stays, edits
+# included, when the board is forgotten and loaded again. drop_boards() is what gets rid of it.
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
+_ATTACHED: dict[str, tuple[set, list]] = {}  # board key -> (its .kicad_pro as pcbnew was given it, weak refs to boards)
 
 
 def _ckey(p: Path) -> str:
@@ -442,11 +450,46 @@ def forget(board_path: str | None = None):
         _CACHE.pop(_ckey(Path(board_path)), None)
 
 
+def _attach(k: str, board_path, board):
+    """Remember that board uses pcbnew's loaded project."""
+    pros, refs = _ATTACHED.setdefault(k, (set(), []))
+    pros.add(os.path.abspath(Path(board_path).with_suffix(".kicad_pro")))
+    refs[:] = [r for r in refs if r() is not None and r() is not board] + [weakref.ref(board)]
+
+
+@storage.on_rollback
+def drop_boards(board_paths):
+    """Forget these boards and the project settings pcbnew holds for them, so the next load reads both
+    from disk. A board object still held somewhere is moved to the project as it is on disk: it points
+    into the loaded project, and using it after an unload would crash the server."""
+    sm = pcbnew.GetSettingsManager()
+    for path in board_paths:
+        k = _ckey(Path(path))
+        if _BATCH["key"] == k:  # pcb_apply is still working on it, and drops it itself if it fails
+            continue
+        forget(path)
+        pros, refs = _ATTACHED.pop(k, (set(), []))
+        for pro in pros | {os.path.abspath(Path(path).with_suffix(".kicad_pro"))}:
+            project = sm.GetProject(pro)
+            if project is None:
+                continue
+            held = [b for r in refs if (b := r()) is not None and b.GetProject() == project]
+            for b in held:
+                b.ClearProject()
+            sm.UnloadProject(project, False)    # False: without saving it
+            if held:
+                sm.LoadProject(pro, False)      # False: not as the active project, as LoadBoard does
+                for b in held:
+                    b.SetProject(sm.GetProject(pro))
+                    _attach(k, path, b)
+
+
 def load(board_path: str):
     p = Path(board_path)
     if not p.exists():
         raise FileNotFoundError(f"No board at {p}")
     k = _ckey(p)
+    storage.use_board(p)
     if _BATCH["key"] == k:
         return _BATCH["board"]
     hit = _CACHE.get(k)
@@ -454,6 +497,7 @@ def load(board_path: str):
         _CACHE.move_to_end(k)
         return hit[1]
     b = pcbnew.LoadBoard(str(p))
+    _attach(k, p, b)
     _CACHE[k] = (_stamp(p), b)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -483,8 +527,29 @@ def save(board, board_path: str):
         _BATCH["dirty"] = True
         return
     check_not_open(board_path)
-    pcbnew.SaveBoard(str(board_path), board)
+    with storage.transaction():
+        storage.use_board(p)
+        _attach(k, p, board)
+        pro = p.with_suffix(".kicad_pro")
+        storage.record(p, pro, p.with_suffix(".kicad_prl"))  # SaveBoard writes all three
+        if not pcbnew.SaveBoard(str(board_path), board):
+            raise OSError(f"KiCad could not write {p} (disk full, or no write access?). Nothing was saved.")
+        _check_project_saved(pro)
     _CACHE[k] = (_stamp(p), board)
+
+
+def _check_project_saved(pro: Path):
+    """SaveBoard writes the .kicad_pro too, but returns True when that part failed. A saved project file
+    is byte for byte what pcbnew writes as a copy of the project."""
+    project = pcbnew.GetSettingsManager().GetProject(os.path.abspath(pro))
+    if project is None or pro.exists() and not os.access(pro, os.W_OK):  # KiCad leaves a read-only project alone
+        return
+    with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:
+        copy = Path(td) / pro.name
+        pcbnew.GetSettingsManager().SaveProjectCopy(str(copy), project)
+        if not (copy.exists() and pro.exists() and copy.read_bytes() == pro.read_bytes()):
+            raise OSError(f"KiCad could not write the project settings to {pro} (disk full, or no write "
+                          "access?). Nothing was saved.")
 
 
 def find_fp(board, ref: str):

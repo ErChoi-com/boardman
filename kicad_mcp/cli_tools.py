@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import storage
 from .app import check_not_open, cli, mcp
 
 
@@ -21,6 +22,8 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     if refill_zones:
         check_not_open(board_path)
         extra += ["--refill-zones", "--save-board"]  # keep --schematic-parity
+        storage.record(*(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl")))
+    storage.record(out)
     cli("pcb", "drc", "--format", "json", "--severity-all", "--units", "mm", *extra, "-o", str(out), board_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
 
@@ -48,6 +51,7 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     from .hierarchy import project_root
     schematic_path = str(project_root(schematic_path))
     out = Path(schematic_path).with_suffix(".erc.json")
+    storage.record(out)
     cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
     rep = json.loads(out.read_text(encoding="utf-8"))
     viol = [v for s in rep.get("sheets", []) for v in s.get("violations", [])]
