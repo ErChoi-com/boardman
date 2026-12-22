@@ -49,15 +49,16 @@ def _pins(work, mcu):
 
 
 def test_an_access_to_nowhere_is_an_error(work):
-    """0x50060000 (reserved on an F411) and 0x48000400 (port B on an F0, nothing on an F4).
+    """0x50070000 (reserved on every F4) and 0x48000400 (port B on an F0, nothing on an F4).
     Catches: Renode's warning not asked for, or not read."""
     sch = _sch(work, F411)
-    for address in (0x50060000, 0x48000400):
+    for address in (0x50070000, 0x48000400):
         out = F.run_firmware(sch, _elf(work, address), seconds=0.01)
         assert len(out["errors"]) == 1, out
         e = out["errors"][0]
         assert e.startswith(f"read and write at 0x{address:08X} to 0x{address + 4:08X}, first from code at 0x80000"), e
-        assert "STM32F411CEUx has nothing there" in e, e
+        assert "the STM32F411CEUx has nothing there" in e, e
+        assert not [x for x in out["not_modelled"] if "0x" in x], out["not_modelled"]
 
 
 def test_real_addresses_are_no_error(work):
@@ -69,6 +70,62 @@ def test_real_addresses_are_no_error(work):
         if address == 0x40022000:       # the warning was there to be told apart
             log = (work / f"{address:x}" / chip[1] / "renode" / "renode.log").read_text(encoding="utf-8", errors="replace")
             assert "(tag: 'FLASH_INTERFACE')" in log and "non existing peripheral at 0x40022000" in log, log[-2000:]
+
+
+def test_a_real_register_renode_leaves_out_is_not_an_error(work):
+    """CCM RAM and the core's cycle counter: good firmware uses both. They are named under
+    not_modelled. Catches: 'firmware for another chip' said of them, or nothing said at all."""
+    for address in (0x10000000, 0xE0001000):
+        out = F.run_firmware(_sch(work / f"{address:x}", F411), _elf(work, address), seconds=0.01)
+        said = [x for x in out["not_modelled"] if f"0x{address:08X}" in x]
+        assert out["errors"] == [] and len(said) == 1 and "Renode has nothing there" in said[0], out
+
+
+# registers the reference manuals give, some of them in no SVD file; and addresses no chip of the family has
+REAL = {
+    "STM32F407VGT6": (0x40013800, 0x40012000, 0x40040000, 0x50060800, 0x10000000, 0x40024000, 0x1FFF7A10, 0xA0000000, 0x60000000),
+    "STM32F412CGUx": (0x40013400, 0x40007400, 0xE0001000, 0xE0000000, 0xE0040000), "STM32F103C8T6": (0x40005C00, 0x40006000, 0x40022000, 0x1FFFF7E8),
+    "STM32F072CBTx": (0x40006C00, 0x40006000, 0x40007400, 0x1FFFF7AC, 0x1FFFF800, 0x48000000), "STM32F746VGTx": (0x1FF0F420, 0xA0001000, 0x40015800),
+    "STM32H753ZITx": (0x58000400, 0x52005000, 0x58004800, 0x1FF1E800, 0x38800000, 0x52009000), "STM32L072CBTx": (0x08080000, 0x1FF80050, 0x40005C00, 0x40025000),
+    "nRF52840-QIAA": (0x10000060, 0x1000120C, 0x5002A000, 0x40000EE4, 0xF0000FE0), "stm32f411ce": (0x40013800,), "RP2040": (0x12345678,)}
+NOWHERE = {
+    "STM32F407VGT6": (0x48000400, 0x50070000, 0x58024400, 0x00200000, 0xF0000000), "STM32F072CBTx": (0x40023C00, 0x50000000, 0x60000000),
+    "STM32F103C8T6": (0x48000400, 0x40023800), "STM32F746VGTx": (0x48000000, 0x58024400), "STM32H753ZITx": (0x48000400, 0x40023800),
+    "STM32L072CBTx": (0x40023800, 0x48000400), "nRF52840-QIAA": (0x4002B000, 0x48000400)}
+
+
+def test_each_family_knows_its_own_addresses():
+    for part, addresses in REAL.items():
+        assert [hex(a) for a in addresses if not F._is_real(a, part)] == [], part
+    for part, addresses in NOWHERE.items():
+        assert [hex(a) for a in addresses if F._is_real(a, part)] == [], part
+
+
+def test_only_another_chip_line_is_refused(work):
+    """Names as CubeMX, CMSIS, KiCad and the shops write them. Catches: a range symbol or an order code taken for
+    another chip, a text that names no chip refused, and another line let through."""
+    class Board:
+        mcu = "U1"
+
+    def refused(named, *parts):
+        Board.part_names = list(parts)
+        try:
+            F._refuse_other_chip(Board, _pins(work, named))
+        except ValueError as e:
+            assert named in str(e) and parts[0] in str(e), e
+            return True
+        return False
+    f407, f072 = ("STM32F407VGT6", "STM32F407VGTx"), ("STM32F072C_8-B_Tx", "STM32F072C_8-B_Tx")
+    for named in ("STM32F407VETx", "STM32F407V(E-G)Tx", "STM32F407xx", "stm32f407vg", "STM32F407VGT6TR", "STM32F4", "STM32F4xx",
+                  "STM32F40x", "STM32", "S", "MCU", "F407"):
+        assert not refused(named, *f407), named
+    for named in ("STM32F072C8Tx", "STM32F072CBT6", "STM32F072C(8-B)Tx"):
+        assert not refused(named, *f072), named
+    assert not refused("nRF52840_xxAA", "nRF52840-QIAA", "nRF52840") and not refused("STM32F072CBTx", "MCU", "STM32F072C8Tx")
+    assert not refused("ATmega328P", "ATmega328P-AU", "ATmega328P-A") and not refused("STM32G0B1CBT6", "STM32G0B1C_B-C-E_Tx")
+    for named, parts in (("STM32F072C8T6", f407), ("STM32F405RGT6", f407), ("STM32F411CEU6", f407), ("STM32F407VGT6", f072),
+                         ("nRF52832", ("nRF52840", "nRF52840")), ("RP2040", f407), ("ATtiny85", ("ATmega328P-AU", "ATmega328P-A"))):
+        assert refused(named, *parts), named
 
 
 def test_firmware_for_another_chip_is_not_run(work, monkeypatch):
@@ -94,15 +151,17 @@ def test_accesses_are_grouped_and_known_gaps_are_not_errors(work):
     """A polling loop is one line; a real block Renode leaves out without a tag is no error."""
     w = "12:00:00.0000 [WARNING] sysbus: [cpu: 0x80000DC] {} non existing peripheral at {}"
     log = work / "renode.log"
-    log.write_text("\n".join([w.format("ReadDoubleWord from", "0x4001381C.")] * 500 + [
-        w.format("WriteByte to", "0x40013828, value 0x20."),
-        w.format("ReadDoubleWord from", "0x5C001000."),
+    log.write_text("\n".join([w.format("ReadDoubleWord from", "0x40023C1C.")] * 500 + [
+        w.format("WriteByte to", "0x40023C28, value 0x20."),
+        w.format("ReadDoubleWord from", "0x5C001000."), w.format("ReadDoubleWord from", "0xE0042004."),
         "12:00:00.0000 [WARNING] sysbus: [cpu: 0x80000DC] (tag: 'CRS') ReadDoubleWord from non existing peripheral at 0x40006C00.",
-        "12:00:00.0000 [WARNING] sysbus: ReadDoubleWord from non existing peripheral at 0x70000000."]), encoding="utf-8")
-    errors = F._nothing_there(log, "stm32h753", "STM32H753ZI")
-    assert [e.split(":")[0] for e in errors] == ["read and write at 0x4001381C to 0x40013828, first from code at 0x80000DC",
-                                                 "read at 0x70000000"], errors
-    assert len(F._nothing_there(log, "stm32f4", "STM32F407")) == 3       # the exception is that chip's alone
-    log.write_text("\n".join(w.format("ReadByte from", f"0x{0x60000000 + 0x400 * i:08X}.") for i in range(50)), encoding="utf-8")
-    errors = F._nothing_there(log, "stm32f4", "STM32F407")
+        "12:00:00.0000 [WARNING] sysbus: ReadDoubleWord from non existing peripheral at 0x48000400.",
+        w.format("ReadDoubleWord from", "0x1FF1E800.")]), encoding="utf-8")
+    errors, unmodelled = F._nothing_there(log, "STM32H753ZI")
+    assert [e.split(":")[0] for e in errors] == ["read and write at 0x40023C1C to 0x40023C28, first from code at 0x80000DC",
+                                                 "read at 0x48000400"], errors
+    assert [e.split(",")[0] for e in unmodelled] == ["read at 0x1FF1E800"], unmodelled
+    log.write_text("\n".join(w.format("ReadByte from", f"0x{0xF1000000 + 0x400 * i:08X}.") for i in range(50)), encoding="utf-8")
+    errors, unmodelled = F._nothing_there(log, "STM32F407")
+    assert unmodelled == []
     assert len(errors) == F.MAX_ERRORS + 1 and errors[-1].startswith("and 30 more"), errors[-2:]

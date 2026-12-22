@@ -95,9 +95,42 @@ MAX_ERRORS = 20
 NOTHING_THERE = re.compile(r"\[WARNING\] sysbus: (?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-f]+)[^\]]*\] )?(?P<how>Read|Write)\w+ (?:from|to) "
                            r"non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)")
 NOTHING_BLOCK = 0x400                 # accesses this close are one peripheral: ST lays them out on 1 KB steps
-# real blocks a Renode chip file leaves out without a tag: {cpu: where they start}. H7: DBGMCU, which
-# Zephyr sets up at start
-UNTAGGED = {"stm32h753": (0x5C001000,)}
+# where each family has something, in 1 KB steps (address / 0x400, hex): the peripheral blocks of the makers' SVD files
+# (cmsis-svd-data, STMicro and Nordic; one family's files together, so what only another line of it has is not told
+# apart), and what those leave out: USB and backup RAM, H7 RAMECC, F4 CCM RAM, L0 data EEPROM, the external memory areas and
+# the register Nordic's errata read at 0xF0000FE0
+REAL_BLOCKS = [
+    (r"^STM32F0", (
+        "100000-100001 100004-100005 100008 10000A-10000C 10000E 100011-100013 100015-100019 10001B-10001E "
+        "100040-100041 100045-100047 100049 10004B-10004C 10004E 100050-100052 100056 100080-100081 100084 100088 "
+        "10008C 100090 120000-120005")),
+    (r"^STM32F10[0-3]", (
+        "100000-100008 10000A-10000C 10000E-10000F 100011-100019 10001B-10001E 100040-100055 100060 100080-100081 "
+        "100084 100088 10008C 180000-280003")),
+    (r"^STM32F4", (
+        "40000-4003F 100000-10001F 100040-100041 100044-100049 10004B-100052 100054-10005C 100080-10008A 10008C "
+        "10008E-100093 100098-100099 1000A0-1000A2 1000A4 1000AC-1000AE 100100-100200 140000-140004 140140 "
+        "140180-140182 180000-280000 280004 300000-37FFFF")),
+    (r"^STM32F7", (
+        "100000-10001F 100040-100041 100044-100045 100047-100049 10004B-100052 100054-100057 10005A-10005E "
+        "100080-10008A 10008C 10008E-100093 100098-100099 1000A0-1000A2 1000A4 1000AC-1000AE 100100-1001FF "
+        "140000-140004 140140 140144-140147 140180-140182 180000-280007 300000-37FFFF")),
+    (r"^STM32H7", (
+        "E2000-E2003 100000-100009 10000E-100017 10001B 10001D-10001F 100021-100022 100024-100025 100028-10002A "
+        "100040-100041 100044-100045 10004C-10004D 100050-100052 100054 100056-100058 10005C-10005D 100080-100082 "
+        "100088 1000A0-1000A4 100100-1002FF 120080 120084-120086 120089-12008D 140004-140007 14000C 144000-1443FF "
+        "148000-148004 148008-14800C 148010 148014 148018-14801C 148020-148024 160000-160001 160003 160005 160007 "
+        "160009-16000C 16000E-160010 160012 160015 160080-16008A 160091-160093 160095-160096 160098-160099 16009C 170004 "
+        "180000-27FFFF 300000-37FFFF")),
+    (r"^STM32L0", (
+        "20200-20217 100000-100001 100004-100005 100009-10000C 10000E 100011-100019 10001B-10001F 100040-100042 "
+        "100045 100047 100049 10004C 10004E 100056 100080 100084 100088 10008C 100090 100094 100098 140000-140004 "
+        "140007")),
+    (r"^NRF52840", (
+        "40000-40007 100000-1000A7 1000B4-1000B7 1000BC-1000BF 140000-140004 1400A8-1400AF 3C0003")),
+]
+ALWAYS_REAL = ((0x1FF00000, 0x20000000), (0xE0000000, 0xE0100000))   # ST boot ROM, unique ID, option bytes; the core's own
+DEBUG_UNIT = (0x5C001000, 0xE00E1000, 0xE0042000)     # DBGMCU: what a debugger may stop; start-up code sets it, and nothing follows
 # ADC inputs run_firmware's inputs can drive, per Renode CPU file: (ADC peripheral, its reference volts,
 # pin -> ADC channel). STM32F0: DS9826 (STM32F072x8/xB) Table 13 "pin definitions", additional
 # functions: PA0-PA7 = ADC_IN0-7, PB0-PB1 = ADC_IN8-9, PC0-PC5 = ADC_IN10-15 (the same on F030 / F042);
@@ -1004,9 +1037,18 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
     return [(t, cmds, e) for t, _, cmds, e in sorted(out, key=lambda x: (x[0], x[1]))]
 
 
-def _nothing_there(log: Path, cpu: str, part: str) -> list[str]:
-    """Errors from a run's accesses to addresses where the simulated chip has nothing,
-    one line per block of NOTHING_BLOCK bytes, in the order first met."""
+def _is_real(at: int, part: str) -> bool:
+    """Whether the chip has something at this address (True too for a chip REAL_BLOCKS doesn't know)."""
+    if any(lo <= at < hi for lo, hi in ALWAYS_REAL):
+        return True
+    text = next((t for p, t in REAL_BLOCKS if re.match(p, part, re.I)), None)
+    return text is None or any(int(a, 16) <= at // NOTHING_BLOCK <= int(z or a, 16)
+                               for a, _, z in (r.partition("-") for r in text.split()))
+
+
+def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
+    """(errors, not modelled) from a run's accesses to addresses where the simulated chip has nothing: an error where
+    the real chip has nothing either. One line per block of NOTHING_BLOCK bytes, in the order first met."""
     blocks: dict[int, dict] = {}
     with open(log, encoding="utf-8", errors="replace") as fh:      # line by line: a polling loop logs each try
         for ln in fh:
@@ -1015,26 +1057,36 @@ def _nothing_there(log: Path, cpu: str, part: str) -> list[str]:
                 b = blocks.setdefault(at // NOTHING_BLOCK, {"at": set(), "how": set(), "pc": m["pc"]})
                 b["at"].add(at)
                 b["how"].add(m["how"].lower())
-    errors = []
+    errors, unmodelled = [], []
     for n, b in blocks.items():
-        if n * NOTHING_BLOCK in UNTAGGED.get(cpu, ()):
+        if n * NOTHING_BLOCK in DEBUG_UNIT:
             continue
         lo, hi = min(b["at"]), max(b["at"])
-        where = f"0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
-        errors.append(f"{' and '.join(sorted(b['how']))} at {where}" + (f", first from code at {b['pc']}" if b["pc"] else "")
-                      + f": the simulated {part} has nothing there (a wrong address, firmware for another chip, or a "
-                        "peripheral Renode leaves out)")
-    more = len(errors) - MAX_ERRORS
-    return errors[:MAX_ERRORS] + ([f"and {more} more such places: see {log}"] if more > 0 else [])
+        what = (f"{' and '.join(sorted(b['how']))} at 0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
+                + (f", first from code at {b['pc']}" if b["pc"] else ""))
+        if _is_real(lo, part):
+            unmodelled.append(f"{what}: Renode has nothing there, so writes were lost and reads gave 0")
+        else:
+            errors.append(f"{what}: the {part} has nothing there (a wrong address, or firmware for another chip)")
+    return tuple(found[:MAX_ERRORS] + ([f"and {len(found) - MAX_ERRORS} more such places: see {log}"] if len(found) > MAX_ERRORS else [])
+                 for found in (errors, unmodelled))
+
+
+def _chip_line(name) -> str | None:
+    """The part of a chip's name that says which chip it is, without package and memory size: STM32F407, NRF52840,
+    ATMEGA328. None when the text names no chip ('MCU', '')."""
+    m = re.match(r"STM32(?:[A-Z]\d[0-9A-Z]{2}|[A-Z]{2}\d{2}|[A-Z]\d?)|[A-Z]+\d+", str(name or "").strip().upper())
+    return m.group(0) if m else None
 
 
 def _refuse_other_chip(S: _Sch, firmware: str | None):
-    """Raise when the firmware's pin file names another chip than the board's."""
+    """Raise when the firmware's pin file names another chip than the board's. Only the chip's line counts: another
+    package or memory size is check_firmware_pins' to report."""
     named = read_firmware(firmware).get("mcu") if firmware else None
-    if named and not _same_chip(named, S.part_names) and not any(
-            p.upper().startswith(named.strip().upper()) for p in S.part_names):     # 'STM32F072' for an STM32F072C8T6
-        raise ValueError(f"the firmware is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. Build it for "
-                         f"{S.part_names[0]}, or correct the chip in {firmware}")
+    a, board = _chip_line(named), [b for b in map(_chip_line, S.part_names) if b]
+    if a and board and not any(a in b or all(x == y or "X" in (x, y) for x, y in zip(a, b)) for b in board):
+        raise ValueError(f"the firmware's pin file {firmware} is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. "
+                         f"Build the firmware for {S.part_names[0]}, or correct the chip in the pin file")
 
 
 def _uart_text(b: bytes) -> str:
@@ -1050,7 +1102,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     addresses, and the parts with a register table as generated models) for `seconds` of virtual
     time. Returns {uart: {name: text}, leds: [{led, t, on}], inputs: [{at, ...the input, uart:
     {name: text printed from it to the next}}], held, errors, not_modelled, ran_seconds, dir}.
-    errors includes reads and writes at addresses where the chip has nothing.
+    errors includes reads and writes at addresses where the chip has nothing (told by its family, so not what only
+    another chip of the family has, nor RAM or flash beyond this one's size); not_modelled, those to a real
+    peripheral that Renode leaves out.
     Renode: the RENODE environment variable (executable or folder) or PATH. firmware: its pin file,
     which settles which bus a part is on and the pulls, and names the chip: another than the board's is refused.
     inputs: what happens to the board at a virtual time `at` (seconds), checked before the run:
@@ -1138,8 +1192,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
-    errors += _nothing_there(log, ex["cpu"], S.part_names[0])
-    host, not_modelled = {}, list(ex["not_modelled"])
+    nowhere, unmodelled = _nothing_there(log, next(n for n in S.part_names if renode_cpu(n)))
+    errors += nowhere
+    host, not_modelled = {}, list(ex["not_modelled"]) + unmodelled
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]
