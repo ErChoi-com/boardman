@@ -353,14 +353,26 @@ def _is_polarised(info) -> bool:
     return "POLARIZED" in lib or "POLARISED" in lib or lib.endswith(":CP") or "C_POL" in lib
 
 
+_TYPE_FIELD = {"dielectric", "type", "technology", "material"}      # a field that says what a part is made of
+_CERAMIC = re.compile(r"[xyz][2-9][c-hj-np-v]|[cb][0o][gh]|np[0o]|u2j|ceramic|mlcc")     # EIA codes: X7R, Y5V, C0G
+
+
+def _words(*texts) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", " ".join(str(t) for t in texts).lower()))
+
+
 def _dielectric(info) -> str:
-    text = " ".join([str(info.get("value", "")), str(info.get("footprint", "")), str(info.get("lib", ""))]
-                    + [f"{k} {v}" for k, v in info.get("fields", {}).items()]).lower()
-    if "tant" in text:
+    """'ceramic', 'tantalum', 'electrolytic' or 'unknown': from whole words of the Value, the fields that state a type,
+    the footprint and the symbol, never from a maker's name or a description. A ceramic code that is stated wins."""
+    stated = _words(info.get("value", ""), *(v for k, v in info.get("fields", {}).items() if _words(k) & _TYPE_FIELD))
+    text = stated | _words(info.get("footprint", ""), info.get("lib", ""))
+    if any(_CERAMIC.fullmatch(w) for w in stated):
+        return "ceramic"
+    if any(re.fullmatch(r"tant|tantal(um)?", w) for w in text):
         return "tantalum"
-    if _is_polarised(info) or "elec" in text or "cp_radial" in text or "cp_elec" in text:
+    if _is_polarised(info) or any(re.fullmatch(r"elec|cp|elko|(alumini?um)?electrolytic", w) for w in text):
         return "electrolytic"
-    if re.search(r"x[5-8][rst]|c0g|np0|ceramic|mlcc", text) or re.search(r":c_\d{4}_", text):
+    if re.search(r":c_\d{4}_", str(info.get("footprint", "")).lower()):
         return "ceramic"
     return "unknown"
 

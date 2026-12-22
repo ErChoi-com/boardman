@@ -613,3 +613,27 @@ def test_a_passive_the_dc_run_cannot_solve_is_named_not_skipped(work):
     assert "R1" in {n["part"] for n in out["needs"] if n["check"] == "resistor_power"}, out["needs"]
     r3 = by[("resistor_power", "R3")]
     _ap(r3["value"], (RAILS["+12V"]["max"] - RAILS["+5V"]["min"]) ** 2 / 1e3)
+
+
+def test_a_capacitors_type_is_read_from_what_states_it():
+    """Mistake caught: "elec" found inside "Dielectric" or "Samsung Electro-Mechanics", so a ceramic allowed 0.8 of its
+    rating, not 0.5; a real electrolytic or tantalum no longer known by its symbol, footprint or value."""
+    kind = lambda value="10u 16V", fp="", lib="Device:C", **fields: _S()._dielectric(  # noqa: E731
+        {"value": value, "footprint": fp, "lib": lib, "fields": fields})
+    chip = "Capacitor_SMD:C_0603_1608Metric"
+    for code in ("X5R", "X7R", "C0G", "COG", "NP0", "Y5V"):
+        for fp in ("", chip, "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm"):
+            assert kind(fp=fp, Dielectric=code) == "ceramic", (code, fp)
+        assert kind(f"100nF/50V/{code}") == "ceramic", code
+    assert kind(Dielectric="X7R", Manufacturer="Tantalum Electrolytic Co") == "ceramic"
+    for maker in ("Samsung Electro-Mechanics", "Tantronics Electronics", "Panasonic Electronic Components"):
+        assert kind(fp=chip, Manufacturer=maker, Supplier=maker) == "ceramic", maker
+        assert kind(Manufacturer=maker, Dielectric="") == "unknown", maker       # judged at the strictest limit
+    for got in (kind(lib="Device:C_Polarized"), kind(lib="Device:CP"), kind(lib="Device:C_Polarized_Small_US"),
+                kind(fp="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm"), kind(fp="Capacitor_SMD:CP_Elec_6.3x7.7"),
+                kind("100u 25V electrolytic"), kind(Type="Aluminum Electrolytic"), kind(Technology="Elko")):
+        assert got == "electrolytic", got
+    for got in (kind(fp="Capacitor_Tantalum_SMD:CP_EIA-3216-18_Kemet-A", lib="Device:C_Polarized"),
+                kind(fp="Capacitor_THT:CP_Radial_Tantal_D5.0mm_P2.50mm"), kind("10u 16V tantalum"),
+                kind("10u/16V/Tant"), kind(Material="Tantalum", lib="Device:C_Polarized")):
+        assert got == "tantalum", got
