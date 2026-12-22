@@ -528,6 +528,7 @@ def test_what_a_simulator_easily_leaves_out():
         w.close()
     got = {ln.split()[0]: ln.split()[1:] for ln in text.split("\r\n") if ln}
     assert got["pads"] == ["56", "1", "0", "1"] and got["bootsel"] == ["1"], got
+    assert got["reset"] == ["5", "0"] and got["systick"] == ["0", "3", "rosc", "0"] and "by the reset" not in text, got
     assert "A<seven" in text and got["loop"] == ["L"] and other == b"odd", (text, other)
     assert abs(int(got["adc"][0]) - 4096 / 3.0) <= 1 and got["adc"][1:3] == ["4095", "4095"], got
     assert 800 <= int(got["adc"][4]) < 840 and got["fifo"] == ["8", "8", "c0000"], got
@@ -536,8 +537,8 @@ def test_what_a_simulator_easily_leaves_out():
     assert 140 <= int(got["flash"][0]) <= 160 and got["flash"][1:] == ["a", "store", "ff"], got
     assert got["typed"] == ["32"] and got["awake"] == [] and got["again"] == ["beef"] and "past" not in got, got
     assert len(faults) == 1 and "flash's address 0x10100100" in faults[0], faults
-    said = ("uart1 sends, but no pin", "uart1 at 69", "a clock put out on GPIO21", "uart0: bytes typed faster", "the dormant state",
-            "more pin changes", "the watchdog reset", "the firmware stopped at a breakpoint")
+    said = ("uart1 sends, but no pin", "uart1 at 69", "a clock put out on GPIO21", "uart0: bytes typed faster",
+            "more pin changes", "the dormant state", "the watchdog reset", "the firmware stopped at a breakpoint")
     assert len(notes) == len(said) and all(n.startswith(x) for n, x in zip(notes, said)), "\n".join(notes)
 
 

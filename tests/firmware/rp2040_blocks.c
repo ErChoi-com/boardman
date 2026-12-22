@@ -15,11 +15,15 @@
 #include "hardware/structs/xosc.h"
 #include "hardware/sync.h"
 #include "hardware/watchdog.h"
+#include "hardware/xip_cache.h"
 #include "pico/stdlib.h"
 
 #define PAGE 0x100000                           /* a megabyte into the flash */
 static const uint8_t *const seen = (const uint8_t *)(XIP_BASE + PAGE);
 #define SAY(...) do { printf(__VA_ARGS__); uart_default_tx_wait_blocking(); } while (0)
+
+static volatile int ticks;
+void isr_systick(void) { ticks++; }
 
 int main(void) {
     uint32_t t, n;
@@ -34,6 +38,21 @@ int main(void) {
     /* pads and inputs nobody set up; GPIO22 has 10k to ground on the board */
     gpio_pull_up(20); gpio_set_input_enabled(22, true); gpio_disable_pulls(22); gpio_disable_pulls(21); busy_wait_us(2);
     SAY("pads %lx %d %d %d\n", pads_bank0_hw->io[19], gpio_get(20), gpio_get(22), gpio_get(21));
+    /* a block's reset takes its flags, interrupts and queues along */
+    gpio_init(3); gpio_set_dir(3, true); gpio_set_irq_enabled(3, GPIO_IRQ_EDGE_RISE, true); gpio_put(3, 1);
+    adc_init(); adc_fifo_setup(true, false, 1, false, false); adc_run(true);
+    pwm_set_wrap(3, 9); pwm_set_enabled(3, true); pio0->irq_force = 2; pio0->txf[0] = pio0->txf[0] = 0;
+    for (n = 0; n < 9; n++) pio0->txf[0] = 0;
+    busy_wait_us(20);
+    n = !!pwm_hw->intr + !!pio0->irq + !!pio0->fdebug + !!adc_fifo_get_level() + !!io_bank0_hw->proc0_irq_ctrl.ints[0];
+    t = RESETS_RESET_ADC_BITS | RESETS_RESET_PWM_BITS | RESETS_RESET_PIO0_BITS | RESETS_RESET_IO_BANK0_BITS;
+    uart_default_tx_wait_blocking();
+    reset_block(t); unreset_block_wait(t);
+    gpio_set_function(0, GPIO_FUNC_UART); gpio_set_function(1, GPIO_FUNC_UART);
+    SAY("reset %lu %d\n", n, !!pwm_hw->intr + !!pio0->irq + !!pio0->fdebug + !!adc_fifo_get_level() + !!io_bank0_hw->proc0_irq_ctrl.inte[0]);
+    uart_puts(uart0, "dropped by the reset"); reset_block(RESETS_RESET_UART0_BITS); unreset_block_wait(RESETS_RESET_UART0_BITS);
+    uart_init(uart0, 115200); SAY("\n");
+
     SAY("bootsel %lu\n", sio_hw->gpio_hi_in >> 1 & 1);
 
     /* serial: no pin, seven bits, loopback, an odd rate */
@@ -104,6 +123,10 @@ int main(void) {
     busy_wait_us(2); t = systick_hw->cvr; busy_wait_us(100); t -= systick_hw->cvr;
     for (n = k = 0; k < 64; k++) n += rosc_hw->randombit & 1;
     SAY("tick %lu ones %lu\n", t, n);
+    systick_hw->csr = 0; systick_hw->rvr = 999; systick_hw->cvr = 0; ticks = 0; systick_hw->csr = 3;
+    busy_wait_us(500); n = ticks; busy_wait_us(3000); systick_hw->csr = 0;
+    rosc_hw->ctrl = ROSC_CTRL_ENABLE_VALUE_DISABLE << ROSC_CTRL_ENABLE_LSB;
+    SAY("systick %lu %d rosc %lu\n", n, ticks, rosc_hw->status >> 31);
     clock_gpio_init(21, CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLK_SYS, 100);
 
     /* flash: programming only clears bits, a 64k block takes longer than its 16 sectors' commands, a store does nothing */
@@ -114,7 +137,8 @@ int main(void) {
     memset(page, 0x0f, sizeof page); flash_range_program(PAGE, page, sizeof page);
     restore_interrupts(t);
     printf("flash %lu %x", n / 1000, seen[3]);
-    *(volatile uint32_t *)(seen + 256) = 0;
+    xip_cache_invalidate_all(); xip_cache_invalidate_range(PAGE, 64);
+    *(volatile uint32_t *)(seen + 256) = 5;
     *(volatile uint8_t *)(seen + 257) = 0;
     SAY(" store %x\n", seen[257]);
 
@@ -125,7 +149,7 @@ int main(void) {
     SAY("typed %lu\n", n);
     gpio_init(6); gpio_set_dir(6, true);
     n = 1;
-    for (int i = 0; i < 20000; i++) { n = n * 1103515245u + 12345; gpio_put(6, n >> 16 & 1); }
+    for (int i = 0; i < 80000; i++) { n = n * 1103515245u + 12345; gpio_put(6, n >> 16 & 1); }
 
     xosc_hw->dormant = XOSC_DORMANT_VALUE_DORMANT;
     SAY("awake\n");

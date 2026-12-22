@@ -14,7 +14,7 @@ import { BootRom, bootable } from './rp2040_rom.mjs';
 
 const FLICKER_HZ = 60;      // a PWM output faster than this is a waveform, not separate events
 const EDGES_KEEP = 4000;    // edges reported per run and pin: a fast one doesn't push out the others
-const PINS = 30, FLASH = 0x10000000, SRAM = 0x20000000;
+const PINS = 30, FLASH = 0x10000000, XIP_REGISTERS = 0x14000000, SRAM = 0x20000000;
 const WATCHDOG = 0x40058, SSI = 0x18000, IO_QSPI = 0x40018, IO_BANK0 = 0x40014, QSPI_SS_CTRL = 0x0c;
 const FUNCTION = { 1: 'spi', 2: 'uart', 3: 'i2c', 4: 'pwm', 6: 'pio0', 7: 'pio1', 8: 'clock', 9: 'usb' };
 const TX_FIFO = 32;
@@ -154,8 +154,10 @@ class Rp2040 {
       rp[name] = (address, value) => {
         if (address & odd) this.crash(`${writes ? 'wrote' : 'read'} ${size} bytes at the odd address 0x${(address >>> 0).toString(16)},`);
         else if (writes && address >>> 0 < 0x4000) this.fault(`the firmware wrote to the boot ROM (0x${(address >>> 0).toString(16)}, a null pointer?): nothing is changed`, 'rom');
-        else if (writes && address >>> 0 >= FLASH && address >>> 0 < 0x15000000) this.fault(`the firmware wrote to the flash's address 0x${(address >>> 0).toString(16)} as if it were RAM: nothing is changed`, 'xip');
-        else return go(address, value);
+        else if (writes && address >>> 0 >= FLASH && address >>> 0 < XIP_REGISTERS) {
+          if (size === 4 && !value && address >>> 0 < FLASH + 0x1000000) return 0;           // the SDK's way to drop a cache line
+          this.fault(`the firmware wrote to the flash's address 0x${(address >>> 0).toString(16)} as if it were RAM: nothing is changed`, 'xip');
+        } else return go(address, value);
         return 0;
       };
     }
@@ -250,6 +252,7 @@ class Rp2040 {
         level();
       });
       const tx = () => rp.gpio.some((g, p) => g.functionSelect === 2 && p % 4 === 0 && ((p + 4) >> 3 & 1) === i);
+      u.drop = () => { sent.cancel(); queue.length = 0; u.rxFIFO.reset(); u.interruptStatus = 0; };
       const depth = () => (u.lineCtrlRegister & 0x10 ? TX_FIFO : 1) + 1;            // and the shift register
       const kept = { 0x34: 0x12, 0x48: 0 };      // FIFO levels (each byte interrupts at once here) and DMA enables
       const level = () => {                      // the requests to the DMA: room to send, something received
