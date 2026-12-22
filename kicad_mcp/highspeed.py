@@ -5,6 +5,7 @@ plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"to
 Pairs named like USB_D+/USB_D- or LVDS_P/LVDS_N are found by name without a plan (KiCad's rule)."""
 from __future__ import annotations
 
+import difflib
 import math
 
 import pcbnew
@@ -35,10 +36,15 @@ def net_lengths(board_path: str, nets: list[str] | None = None, pairs: bool = Tr
     """Routed length of nets (track + arc copper, mm) with via counts; for differential pairs (found by
     name: X+/X-, X_P/X_N, or both halves listed) the skew and how much of each runs coupled at its gap.
     nets: names to report (default: every routed net). Use it to check length matching after routing,
-    or to pick a target length for a length group."""
+    or to pick a target length for a length group. A net with no copper is 0 mm; a name that is not a net of the
+    board is an error."""
     b = load(board_path)
     cu = _copper_of(b)
     names = nets or sorted(n for n in cu if n)
+    known = sorted(str(n) for n in b.GetNetsByName().asdict() if str(n))
+    if gone := [n for n in names if n not in cu and n not in known]:
+        near = sorted({m for n in gone for m in difflib.get_close_matches(str(n), known, 3)}) or known[:20]
+        raise KeyError(f"No net {', '.join(map(repr, gone))} on this board; did you mean one of {near}?")
     rows = {}
     for n in names:
         d = cu.get(n, {"segs": [], "arc_mm": 0.0, "vias": 0})
