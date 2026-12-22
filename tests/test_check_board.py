@@ -267,6 +267,31 @@ def test_each_section_with_nothing_to_judge_says_so(work):
         assert s["passed"] is None and s["why"] and not s.get("skipped"), (name, s)
 
 
+def test_two_nets_joined_by_two_names_fail_unless_meant(work):
+    """Two labels on one spot short their nets, and KiCad only warns. Catches: the section passing a board with
+    shorted nets, and a join its designer excluded in KiCad still refused."""
+    p = _clean(work)
+    SC.label_pin(p["schematic"], "R1.2", "OTHER")  # R1.2 is on MID already
+    only = [s for s in SECTIONS if s != "erc"]
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert not erc["passed"] and any("multiple_net_names" in f and "MID" in f and "OTHER" in f for f in erc["failures"]), erc
+
+    pro = Path(p["project"])
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    rep = json.loads(Path(p["schematic"]).with_suffix(".erc.json").read_text(encoding="utf-8"))
+    v, = [v for s in rep["sheets"] for v in s["violations"] if v["type"] == "multiple_net_names"]
+    at = [str(round(v["items"][0]["pos"][k] * 1e4)) for k in "xy"]
+    data.setdefault("erc", {})["erc_exclusions"] = [
+        ["|".join(["multiple_net_names", *at, *(i["uuid"] for i in v["items"]), rep["sheets"][0]["uuid_path"], "", ""]), "meant"]]
+    pro.write_text(json.dumps(data), encoding="utf-8")
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert erc["passed"] and any("multiple_net_names" in w and "OTHER" in w for w in erc["warnings"]), erc
+
+    SC.label_pin(p["schematic"], "R3.2", "THIRD")  # another join, not excluded
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert not erc["passed"] and len(erc["failures"]) == 1 and "THIRD" in erc["failures"][0], erc
+
+
 def test_erc_errors_the_project_ignores_are_listed(work):
     p = _clean(work)
     _pin_open(p["schematic"])

@@ -1096,8 +1096,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
-            (fails if v.get("severity") == "error" else warns).append(
-                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+            # KiCad only warns when two names sit on one net, yet that is what a short between two nets looks like
+            joined = v.get("type") == "multiple_net_names" and not v.get("excluded")
+            (fails if joined or v.get("severity") == "error" else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
+                + (" - two nets are joined here; if that is meant, exclude this message in KiCad's ERC" if joined else ""))
         for i in lint_schematic(str(sch)).get("issues", []):
             if i.get("severity") == "error":
                 fails.append(f"lint {i.get('kind')}: {i.get('message') or i.get('ref') or i}")
