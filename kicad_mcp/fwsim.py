@@ -129,16 +129,25 @@ _AVR_SPACES = ((0x850000, None), (0x840000, None), (0x830000, None), (0x820000, 
 def elf_image(path: str) -> dict:
     """{machine, segments: [{space, addr, data}]} of a 32-bit ELF: what a programmer would write to the chip."""
     b = Path(path).read_bytes()
-    if b[:4] != b"\x7fELF" or b[4] != 1 or b[5] != 1:
-        raise ValueError(f"{path} is not a 32-bit little-endian ELF file")
+    if b[:4] != b"\x7fELF" or b[4:6] != b"\1\1":
+        what = ("empty" if not b else "an Intel HEX file: give the ELF it was made from" if re.match(rb":[0-9A-Fa-f]{10}", b) else
+                "an ELF file for a computer, not a microcontroller" if b[:5] == b"\x7fELF\2" else "not a 32-bit little-endian ELF file")
+        raise ValueError(f"{path} is {what}")
+    cut = f"{path} is cut short ({len(b)} bytes): copy or build it again"
+    if len(b) < 52:
+        raise ValueError(cut)
     machine, = struct.unpack_from("<H", b, 0x12)
-    phoff, = struct.unpack_from("<I", b, 0x1C)
-    phsize, phnum = struct.unpack_from("<HH", b, 0x2A)
+    phoff, shoff = struct.unpack_from("<2I", b, 0x1C)
+    phsize, phnum, shsize, shnum = struct.unpack_from("<4H", b, 0x2A)
+    if phoff + phsize * phnum > len(b) or shoff + shsize * shnum > len(b):      # a linker writes the section table last
+        raise ValueError(cut)
     out = []
     for i in range(phnum):
         kind, off, _vaddr, paddr, filesz = struct.unpack_from("<5I", b, phoff + i * phsize)
         if kind != 1 or not filesz:
             continue
+        if off + filesz > len(b):
+            raise ValueError(cut)
         space, addr = "flash", paddr
         if machine == EM_AVR:
             base, space = next((lo, s) for lo, s in _AVR_SPACES if paddr >= lo)
@@ -147,6 +156,74 @@ def elf_image(path: str) -> dict:
             out.append({"space": space, "addr": addr, "data": b[off:off + filesz]})
     return {"machine": machine, "segments": out, "device": _avr_device(b) if machine == EM_AVR else None,
             "arch": struct.unpack_from("<I", b, 0x24)[0] & 0x7F}
+
+
+RAM = (0x10000000, 0x40000000)          # where an STM32 or nRF52 can have its stack
+
+
+def check_arm_image(path: str, part: str, memory: dict | None = None) -> list[str]:
+    """Raise when this ELF isn't firmware the chip (an STM32 or nRF52) could start; Renode would run nothing and say nothing.
+    memory: {flash, ram} in bytes, as far as known. Returns what is to be said of a file that does run."""
+    image, memory = elf_image(path), memory or {}
+    if image["machine"] != EM_ARM:
+        raise ValueError(f"{path} is not ARM firmware (ELF machine {image['machine']}), and the board's chip is {part}")
+    start = 0 if part.upper().startswith("NRF") else 0x08000000
+    # an STM32 has its flash at 0 as well
+    code = sorted(((s["addr"] + (start if s["addr"] < 0x01000000 else 0), s["data"]) for s in image["segments"]
+                   if s["addr"] < 0x01000000 or start <= s["addr"] < start + 0x01000000), key=lambda x: x[0])
+    if not code:
+        raise ValueError(f"{path} has nothing for the flash of a {part} (0x{start:08X}): it is empty or built for another chip")
+    at, vectors = code[0]
+    stack, reset = struct.unpack_from("<2I", vectors) if len(vectors) >= 8 else (0, 0)
+    entry = (reset & ~1) + (start if reset < 0x01000000 else 0)
+    if not (reset & 1 and RAM[0] < stack <= RAM[1] and any(a <= entry < a + len(d) for a, d in code)):
+        raise ValueError(f"{path} doesn't start with a vector table (stack 0x{stack:08X}, reset 0x{reset:08X}, at 0x{at:08X}): a {part} "
+                         f"would not start it")
+    end = max(a + len(d) for a, d in code) - start
+    if end > memory.get("flash", end):
+        raise ValueError(f"{path} needs {end} bytes of flash, and the {part} has {memory['flash']}")
+    if 0x20000000 <= stack < 0x24000000 and stack - 0x20000000 > memory.get("ram", 1 << 30):
+        raise ValueError(f"{path} is built for a chip with more RAM: its stack starts at 0x{stack:08X}, and the {part} has "
+                         f"{memory['ram']} bytes from 0x20000000")
+    if at != start:
+        return [f"The firmware starts at 0x{at:08X} and was started there. The chip starts at 0x{start:08X}: on the board it needs its "
+                f"bootloader, which isn't simulated."]
+    return []
+
+
+def elf_symbols(path: str) -> dict:
+    """{name: (address, size)} of a 32-bit ELF's symbol table (stdlib only)."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"\x7fELF" or data[4] != 1:
+        raise ValueError(f"{path} is not a 32-bit ELF file")
+    e = "<" if data[5] == 1 else ">"
+    shoff, = struct.unpack_from(e + "I", data, 0x20)
+    shentsize, shnum = struct.unpack_from(e + "HH", data, 0x2E)
+    secs = [struct.unpack_from(e + "10I", data, shoff + i * shentsize) for i in range(shnum)]
+    out = {}
+    for s in secs:
+        if s[1] != 2:               # SHT_SYMTAB
+            continue
+        strtab = secs[s[6]]
+        for off in range(s[4], s[4] + s[5], 16):
+            name_i, value, size, _info, _other, _shndx = struct.unpack_from(e + "IIIBBH", data, off)
+            if name_i:
+                end = data.index(b"\0", strtab[4] + name_i)
+                out[data[strtab[4] + name_i:end].decode("latin-1")] = (value, size)
+    return out
+
+
+def _stack_limit(path: str, family: str) -> int | None:
+    """The address below which the stack is in something else: avr-gcc's variables, the end of what the Pico SDK keeps for it.
+    None: not known, or an RTOS gives each task a stack of its own among the variables."""
+    try:
+        names = elf_symbols(path)
+    except (ValueError, IndexError, struct.error):      # stripped, or not as expected: the file itself is checked elsewhere
+        return None
+    if "pxCurrentTCB" in names or "pxCurrentTCBs" in names:
+        return None
+    at = names.get("__bss_end" if family == "avr" else "__StackBottom")
+    return at and at[0] & (0xFFFF if family == "avr" else 0xFFFFFFFF)
 
 
 def _avr_device(b: bytes) -> str | None:
@@ -188,7 +265,7 @@ class Worker:
         threading.Thread(target=self._reader, daemon=True).start()
         threading.Thread(target=self._errors, daemon=True).start()
         try:
-            self.first = self.call({"op": "load", "chip": chip, "lib": str(lib.resolve()), "segments": [
+            self.first = self.call({"op": "load", "chip": chip, "stack": _stack_limit(elf, spec["family"]), "lib": str(lib.resolve()), "segments": [
                 {"space": s["space"], "addr": s["addr"], "b64": base64.b64encode(s["data"]).decode()}
                 for s in image["segments"] if s["space"] != "fuse"], **load}, START_S)
         except BaseException:

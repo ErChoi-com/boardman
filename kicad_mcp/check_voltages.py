@@ -106,6 +106,7 @@ def _kicad_netlist(schematic_path: str, work: Path):
                                        "value": S.first(c, "value")[1] if S.first(c, "value") else "",
                                        "footprint": S.first(c, "footprint")[1] if S.first(c, "footprint") else "",
                                        "fields": f,
+                                       "description": S.first(ls, "description")[1] if ls and S.first(ls, "description") else "",
                                        "dnp": any(S.first(x, "name") and S.first(x, "name")[1] == "dnp"
                                                   for x in S.walk(c, "property"))}
     nets = {}

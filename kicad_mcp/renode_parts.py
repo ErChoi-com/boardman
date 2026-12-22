@@ -376,23 +376,20 @@ def _bus_of(S, ref: str, roles: dict):
 
 def _level(S, ref: str, net: str, bus_nets: dict):
     """GND / VCC / SDA / SCL for a strap pin's net, or None for a signal."""
-    from .firmware import _ground, _head
+    from .conductors import conductors
+    from .firmware import _ground
+    same = [n for n in S.one(net) if n == net or not S.supply(n)]       # over closed jumpers and 0 ohm resistors
     for line, n in bus_nets.items():
-        if net == n:
+        if n in same:
             return line
     if _ground(net):
         return "GND"
     if S.supply(net):
         return "VCC"
-    rails = set()
-    for r, _ in S.nets.get(net, []):
-        if r == ref:
-            continue
-        ns = S.two_pin(r)
-        if _head(r) != "R" or not ns:
-            return None
-        far = ns[1] if ns[0] == net else ns[0]
-        rails.add("GND" if _ground(far) else "VCC" if S.supply(far) else None)
+    if any(r != ref and conductors(r, S.parts.get(r, {})) is None for n in same for r, _ in S.nets.get(n, [])):
+        return None
+    rails = {"GND" if _ground(far) else "VCC" if S.supply(far) else None
+             for n in same for far, _, _ in S.joins.get(n, []) if far not in same}
     return rails.pop() if len(rails) == 1 and None not in rails else None
 
 

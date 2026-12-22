@@ -42,8 +42,10 @@ class _Board:
     def supply(self, net):
         return net in (GND, VCC)
 
-    def two_pin(self, ref):
-        return None
+    joins: dict = {}            # no resistors or jumpers here: tests/test_conductors.py has those
+
+    def one(self, net):
+        return [net]
 
 
 def _addr(cls, value, pins):

@@ -47,7 +47,7 @@ from pathlib import Path
 from . import usb_overlay
 from .app import mcp
 from .conductors import ONE_NET_OHMS, conductors, fitted
-from .fwsim import chip_for
+from .fwsim import chip_for, check_arm_image
 from .verdict import verdict
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
@@ -328,6 +328,9 @@ def _head(ref: str) -> str:
     return "".join(ch for ch in ref if ch.isalpha()).upper()
 
 
+_CHIP_SIZE = re.compile(r"(STM32[A-Z]+\d\w{4}|nRF\d+)", re.I)      # line, pins and flash size: STM32F072C8
+
+
 class _Sch:
     def __init__(self, schematic: str, mcu: str | None):
         from .design_check import _netlist
@@ -360,6 +363,15 @@ class _Sch:
         self.gpio = gp.get(self.mcu, {})           # PA5 -> (pin number, net)
         info = self.parts[self.mcu]
         self.part_names = [str(info.get("value", "")), str(info.get("lib", "")).split(":")[-1]]
+
+    def memory(self) -> dict:
+        """{flash, ram} of the MCU in bytes, as far as KiCad's symbol says ("64KB flash, 16KB RAM"; of a range, the most)."""
+        info = self.parts[self.mcu]
+        value, symbol = (_CHIP_SIZE.match(n) for n in (self.part_names[0], self.part_names[1]))
+        if value and symbol and value[1].upper() != symbol[1].upper():          # another chip's symbol was used for this one
+            return {}
+        found = re.findall(r"(?:\d+-)?(\d+) ?([KM])i?B (flash|RAM)", str(info.get("description", "")), re.I)
+        return {kind.lower(): int(n) << (10 if unit in "Kk" else 20) for n, unit, kind in found}
 
     def pin(self, ref, num) -> dict:
         return self.parts.get(ref, {}).get("pins", {}).get(num, {})
@@ -926,6 +938,17 @@ def _pin(port, n, level):
 def _volts(adc, microvolts, channel):
     _board[adc, channel] = lambda: _volts(adc, microvolts, channel)
     IADCExtensions.SetVoltage(_m['sysbus.' + adc], microvolts, channel)
+_resets = [0]
+def _count_reset(m):
+    _resets[0] += 1
+monitor.Machine.MachineReset += _count_reset
+def _core():        # core_state's numbers
+    cpu, bus = monitor.Machine['sysbus.cpu'], monitor.Machine.SystemBus
+    pc, sp, primask = [int(cpu.GetRegister(n).RawValue) & 0xFFFFFFFF for n in (15, 13, 28)]
+    exc = int(bus.ReadDoubleWord(0xE000ED04)) & 511
+    known = 0x20000000 <= sp < 0x20000000 + 0x4000000 and sp & 3 == 0 and 3 <= exc <= 6
+    at, psr = [int(bus.ReadDoubleWord(sp + o)) if known else 0 for o in (24, 28)]
+    return [exc, primask & 1, int(bus.ReadWord(pc)) if pc < 0x40000000 else 0, pc, at, psr, _resets[0]]
 '''
 
 # IronPython run inside Renode (the monitor reads escapes in it: chr(10), not a backslash-n): every UART's bytes to uart_<name>.txt, each LED change (virtual
@@ -981,10 +1004,38 @@ _DONE = '''python """
 _f = open(%(dir)r + '/ran.txt', 'w')
 _f.write(repr(_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds))
 _f.close()
+_f = open(%(dir)r + '/core.txt', 'w')
+_f.write(' '.join(['%%d' %% v for v in _core()]))
+_f.close()
 for _f in _files:
     _f.close()
 """
 '''
+
+
+_EXCEPTIONS = {2: "NMI", 3: "HardFault", 4: "MemManage", 5: "BusFault", 6: "UsageFault", 11: "SVCall", 14: "PendSV", 15: "SysTick"}
+BRANCH_TO_SELF = 0xE7FE
+RESETS_MANY = 3
+
+
+def core_state(state: list) -> tuple[list, list]:
+    """(errors, notes) from what BOARD_PY's _core() saw at the end of a step: Renode itself says nothing of a firmware that has
+    crashed. state: [exception it is in, PRIMASK, instruction at PC, PC, PC and flags stacked by a fault, resets so far]."""
+    exc, primask, op, pc, at, psr, resets = state
+    errors, notes = [], []
+    if 3 <= exc <= 6:
+        where = f", from the code at 0x{at:08x}" if psr & 1 << 24 and at < 0x20000000 else ""       # its handler hasn't pushed more
+        errors.append(f"The firmware crashed: the chip is in {_EXCEPTIONS[exc]}{where}")
+    elif op == BRANCH_TO_SELF and exc:
+        errors.append(f"The firmware is in an endless loop at 0x{pc:08x}, in the handler of "
+                      f"{_EXCEPTIONS.get(exc) or f'interrupt {exc - 16}'}")
+    elif op == BRANCH_TO_SELF and primask:
+        notes.append("The firmware sits in an endless loop with interrupts off (main returned, or it stopped on purpose).")
+    if resets:
+        notes.append("The firmware or a watchdog reset the chip.")
+    if resets >= RESETS_MANY:
+        errors.append(f"The firmware or a watchdog keeps resetting the chip ({RESETS_MANY} times or more)")
+    return errors, notes
 
 
 def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
@@ -1113,6 +1164,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         from .bench_worker import run_board
         return run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
+    said = check_arm_image(elf, S.part_names[0], S.memory())
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
     for f in [*out.glob("*.txt"), out / "usb.json"]:
@@ -1174,7 +1226,11 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
-    host, not_modelled = {}, list(ex["not_modelled"])
+    host, not_modelled = {}, [*ex["not_modelled"], *said]
+    if (out / "core.txt").is_file():
+        crashed, noted = core_state([int(v) for v in (out / "core.txt").read_text().split()])
+        errors += crashed
+        not_modelled += noted
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]

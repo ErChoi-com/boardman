@@ -12,9 +12,10 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp import bench as B
 from kicad_mcp import cosim as C
 from kicad_mcp import schematic as SC
-from kicad_mcp.conductors import conductors
-from kicad_mcp.firmware import check_firmware_pins
+from kicad_mcp.conductors import conductors, fitted
+from kicad_mcp.firmware import _Sch, check_firmware_pins
 from kicad_mcp.project import create_project
+from kicad_mcp.renode_parts import _level
 
 from test_cosim_rc import unfit
 
@@ -70,8 +71,39 @@ def test_each_symbol_joins_the_pins_it_draws_joined():
     assert joins("Jumper:SolderJumper_3_Bridged123", "", "A", "C", "B") == [("n1", "n2", 1e-3), ("n2", "n3", 1e-3)]
     assert joins("Jumper:Jumper_2_Bridged", "", "A", "B") == [("n1", "n2", 1e-3)] == joins("Device:NetTie_2", "", "1", "2")
     assert joins("Device:FerriteBead", "600R", "", "") == [("n1", "n2", 0.1)]
-    for lib in ("Device:R_Potentiometer", "Device:R_Network_Dividers_x02_SIP", "Device:C", "Device:LED"):
-        assert joins(lib, "10k", "1", "2", "3") is None, lib
+    assert joins("Device:Polyfuse", "500mA", "", "") == [("n1", "n2", 0.5)]
+    assert joins("Device:R_Shunt", "R010", "", "", "", "") == [("n1", "n2", 1e-3), ("n2", "n3", 0.01), ("n3", "n4", 1e-3)]
+    for lib in ("Device:R_Potentiometer", "Device:R_Potentiometer_Trim", "Device:R_Network_Dividers_x02_SIP", "Device:C", "Device:LED"):
+        assert joins(lib, "10k", "1", "2", "3") is None and joins(lib, "10k", "1", "2") is None, lib
+
+    # a symbol made for one part is named after it: its reference tells
+    def named(ref, lib):
+        return conductors(ref, {"lib": lib, "value": "10k", "pins": {"1": {"name": "", "net": "a"}, "2": {"name": "", "net": "b"}}})
+    assert named("R7", "easyeda2kicad:0603WAF1002T5E") == [("R7", "a", "b", 10e3)] and named("U7", "easyeda2kicad:0603WAF1002T5E") is None
+    assert named("R7", "Device:Thermistor_NTC") is None
+    assert named("JP1", "mine:SJ_Bridged") == [("JP1.1", "a", "b", 1e-3)] and named("U1", "mine:Bridged_Amp") is None
+
+
+def test_dnp_as_a_value_counts_as_the_mark():
+    """Catches: a pull-up whose Value is DNP, for want of KiCad's mark, taken as fitted; a real value taken for one."""
+    parts, _, out = fitted({r: {"value": v} for r, v in (("R1", "DNP"), ("R2", " nc "), ("R3", "10k"), ("C1", "10nF"), ("U1", "DNP10"))}, {})
+    assert out == ["R1", "R2"] and sorted(parts) == ["C1", "R3", "U1"]
+
+
+def test_an_address_strap_is_read_over_a_jumper():
+    """The level of a part's address pin: 10k to ground with an open jumper to the supply, a closed jumper to ground, a 0 ohm
+    resistor to the supply, one with the MCU on it, one with two resistors against each other.
+    Catches: a strap called unknown for the jumper on it, or taken for tied while a chip can drive it."""
+    def check(d):
+        sch = _board(d, [
+            ("U5", "Interface_Expansion:PCF8574P", "PCF8574", {"1": "SA", "2": "SB", "3": "PB0", "4": "SD", "5": "SE"}),
+            ("R1", "Device:R", "10k", {"1": "SA", "2": "GND"}), ("JP1", "Jumper:SolderJumper_2_Open", "J", {"1": "SA", "2": "+3V3"}),
+            ("JP2", "Jumper:SolderJumper_2_Bridged", "J", {"1": "SB", "2": "GND"}), ("R2", "Device:R", "10k", {"1": "PB0", "2": "GND"}),
+            ("R3", "Device:R", "0R", {"1": "SD", "2": "+3V3"}),
+            ("R4", "Device:R", "10k", {"1": "SE", "2": "+3V3"}), ("R5", "Device:R", "10k", {"1": "SE", "2": "GND"})])
+        S = _Sch(sch, "U1")
+        assert [_level(S, "U5", n, {}) for n in ("SA", "SB", "PB0", "SD", "SE")] == ["GND", "GND", None, "VCC", None]
+    _in_folder(check)
 
 
 def test_the_bench_sees_through_jumpers_and_arrays_and_not_unfitted_parts():
@@ -101,14 +133,16 @@ def test_the_supply_goes_in_before_the_regulator_and_not_behind_the_jumper():
     """A regulator, a closed jumper, then the MCU. Catches: a second source on the MCU's side of the jumper, which hides what
     the regulator does; a second one for a regulator whose input is one with the first's; a rail whose volts come from the net's name on one side only."""
     def check(d):
-        def board(jumper):
+        def board(jumper, symbol=None):
             sch = _board(d / jumper, [
                 ("U2", "Regulator_Linear:XC6206PxxxMR", "XC6206P332MR", {"1": "GND", "2": "REG", "3": "+5V"}),
-                ("JP1", f"Jumper:SolderJumper_2_{jumper}", "J", {"1": "REG", "2": "VMCU"}),
+                ("JP1", symbol or f"Jumper:SolderJumper_2_{jumper}", "10uH", {"1": "REG", "2": "VMCU"}),
                 ("R1", "Device:R", "0R", {"1": "+5V", "2": "VIN2"}), ("R2", "Device:R", "see note", {"1": "AUX", "2": "GND"}),
                 ("U3", "Regulator_Linear:XC6206PxxxMR", "XC6206P182MR", {"1": "GND", "2": "AUX", "3": "VIN2"})], vdd="VMCU")
             return C.Board(sch, B.plan_bench(sch, str(d / jumper / "out")))
         closed, cut = board("Bridged"), board("Open")
+        for symbol in ("Fuse", "L"):
+            assert [s for s in board(symbol, f"Device:{symbol}").sources if "supply" in s] == ["vsupply"], symbol
         assert [s for s in closed.sources if "supply" in s] == ["vsupply"] and closed.values["supply"] == 5.0, closed.values
         assert [x for x in closed.skipped if x[0] == "R2" and "not understood" in x[1]], closed.skipped
         assert not [x for x in closed.skipped if x[0] == "JP1"] and [x for x in cut.skipped if x[0] == "JP1"], cut.skipped

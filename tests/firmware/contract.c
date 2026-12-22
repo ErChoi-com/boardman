@@ -7,6 +7,7 @@
  *   i: IN, OD, BTN, IN2 as read      d: ADC input 1 read as a logic level      e: edges seen on IN, falling then rising
  *   m: the variable `cell`      s: 100 dots and the milliseconds they took      l: a fixed loop's time, STM32 only (0.1 us)
  *   u, v: use a peripheral the simulator hasn't got, each another one      x: jumps to where there is nothing      r: resets the chip
+ *   h: stops for ever with interrupts off      o: calls itself without end
  *   anything else: comes back plus one */
 #include <stdint.h>
 static volatile uint32_t ticks, falls, rises;
@@ -149,6 +150,16 @@ static void reset(void) { R(0xE000ED0C) = 0x05FA0004; for (;;) { } }
 static uint32_t irqs(void) { return ticks; }
 #endif
 
+#if defined(__AVR__)
+#define IRQ_OFF() cli()
+#else
+#define IRQ_OFF() __asm__ volatile("cpsid i")
+#endif
+static uint32_t __attribute__((noinline)) deeper(uint32_t n) {
+    volatile uint32_t a[8];
+    a[n & 7] = n;
+    return n == 0xFFFFFFFFu ? 0 : deeper(n + 1) + a[n & 7];
+}
 static void number(uint32_t v) {
     char d[10];
     int n = 0;
@@ -175,6 +186,8 @@ int main(void) {
         else if (c == 's') { put('s'); uint32_t t = irqs(); for (int i = 0; i < 100; i++) put('.'); number(irqs() - t); }
         else if (c == 'u' || c == 'v') { unknown(c == 'v'); put((char)c); put('\n'); }
         else if (c == 'x') crash();
+        else if (c == 'h') { IRQ_OFF(); for (;;) { } }
+        else if (c == 'o') number(deeper(1));
         else if (c == 'r') reset();
         else put((char)(c + 1));
     }

@@ -26,7 +26,6 @@ import json
 import math
 import random
 import re
-import struct
 import time
 from pathlib import Path
 
@@ -35,6 +34,7 @@ from . import design_check as DC
 from .check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
 from . import simulate as SIM
+from .fwsim import elf_symbols
 from .conductors import JOINT_OHMS, ONE_NET_OHMS, conductors, fitted
 
 # ----------------------------------------------------------------------------- stand-in figures
@@ -114,28 +114,6 @@ def _value(text: str, kind: str = "") -> float | None:
     """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg, 0R47.
     One reader for every check (simulate.kicad_value)."""
     return SIM.kicad_value(text, kind)
-
-
-def elf_symbols(path: str) -> dict:
-    """{name: (address, size)} of a 32-bit ELF's symbol table (stdlib only)."""
-    data = Path(path).read_bytes()
-    if data[:4] != b"\x7fELF" or data[4] != 1:
-        raise ValueError(f"{path} is not a 32-bit ELF file")
-    e = "<" if data[5] == 1 else ">"
-    shoff, = struct.unpack_from(e + "I", data, 0x20)
-    shentsize, shnum = struct.unpack_from(e + "HH", data, 0x2E)
-    secs = [struct.unpack_from(e + "10I", data, shoff + i * shentsize) for i in range(shnum)]
-    out = {}
-    for s in secs:
-        if s[1] != 2:               # SHT_SYMTAB
-            continue
-        strtab = secs[s[6]]
-        for off in range(s[4], s[4] + s[5], 16):
-            name_i, value, size, _info, _other, _shndx = struct.unpack_from(e + "IIIBBH", data, off)
-            if name_i:
-                end = data.index(b"\0", strtab[4] + name_i)
-                out[data[strtab[4] + name_i:end].decode("latin-1")] = (value, size)
-    return out
 
 
 # ----------------------------------------------------------------------------- the circuit
@@ -226,6 +204,10 @@ class Board:
         return (next((self.rails[n] for n in nets if self.rails.get(n)), None) or (self.ldos[made][2] if made else None)
                 or next((v for n in nets if (v := _rail_volts(n.rsplit("/", 1)[-1]))), None) or vcc or 3.3)
 
+    def _join(self, a: str, b: str):
+        both = self.one.get(a, {a}) | self.one.get(b, {b})
+        self.one.update(dict.fromkeys(both, both))
+
     def _made(self, net: str) -> str | None:
         """The regulator's output this net is, or is one with; else None."""
         return next((n for n in sorted(self.one.get(net, {net})) if n in self.ldos), None)
@@ -278,6 +260,10 @@ class Board:
             return self.skipped.append((ref, "no pins in the netlist"))
         if kind.startswith("led"):
             return self._led(ref, p, value)
+        if re.match(r"(poly)?fuse", kind) and len(pins) == 2:
+            self.values[ref] = S["polyfuse_ohms"]
+            self._join(*nets)
+            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['polyfuse_ohms']:.6g}")
         joins = conductors(ref, p, value)
         if joins is not None:
             if any(ohms is None for *_, ohms in joins):
@@ -287,8 +273,7 @@ class Board:
             for name, a, b, ohms in joins:
                 v = self.values[name] = ohms if ohms <= JOINT_OHMS else self._draw(ohms, TOLERANCE["R"])
                 if ohms < ONE_NET_OHMS:
-                    both = self.one.get(a, {a}) | self.one.get(b, {b})
-                    self.one.update(dict.fromkeys(both, both))
+                    self._join(a, b)
                 if _node(a) != _node(b):
                     self.lines.append(f"R{name.replace('.', '_')} {_node(a)} {_node(b)} {v:.6g}")
             return None
@@ -305,10 +290,8 @@ class Board:
                 return self.skipped.append((ref, f"inductor value {value!r} not understood"))
             v = self._draw(v, TOLERANCE["L"])
             self.values[ref] = v
+            self._join(*nets)               # for the supplies: what is behind it isn't fed separately
             return self.lines.append(f"L{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
-        if lib.startswith("device:polyfuse") or lib.startswith("device:fuse"):
-            self.values[ref] = S["polyfuse_ohms"]
-            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['polyfuse_ohms']:.6g}")
         if lib.startswith("device:d"):
             by = self._by_name(p)
             if "A" not in by or "K" not in by:

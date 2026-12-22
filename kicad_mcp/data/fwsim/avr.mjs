@@ -85,7 +85,7 @@ const CHIPS = {
   },
 };
 
-const SLEEP = 0x9588, SEI = 0x9478, RETI = 0x9518;
+const SLEEP = 0x9588, SEI = 0x9478, RETI = 0x9518, PUSH = 0x920f, RCALL = 0xd000, CALL = 0x940e, ICALL = 0x9509;
 const BAUD = [1200, 2400, 4800, 9600, 14400, 19200, 28800, 31250, 38400, 57600, 76800, 115200, 125000, 230400, 250000,
               460800, 500000, 921600, 1e6, 2e6];
 
@@ -114,6 +114,8 @@ class Avr {
     this.notes = [];
     this.faults = [];
     this.resets = 0;
+    const ram = cfg.chip === 'attiny85' ? 0x60 : 0x100;
+    this.stackEnd = Math.max(cfg.stack ?? 0, ram);         // where the variables end, or the registers
     this.noted = new Set();
     this.edges = [];                        // [pin, seconds, 1 / 0 driven or null let go]
     this.drives = {};                       // pin -> what it drives now, the same three values
@@ -126,6 +128,13 @@ class Avr {
 
   fault(text, key = text) {     // what the firmware did wrong, not what this simulator lacks; once for each key
     if (!this.noted.has(key)) { this.noted.add(key); this.faults.push(text); }
+  }
+
+  stack(pc) {                   // after a push, a call or an interrupt; a frame's OUTs change the pointer byte by byte
+    const { SP } = this.cpu;
+    if (SP >= this.stackEnd) return;
+    this.fault(`the stack has grown into the firmware's variables, which end at 0x${this.stackEnd.toString(16)}: it was at `
+      + `0x${SP.toString(16)} with the code at 0x${(pc * 2).toString(16)}`, 'stack');
   }
 
   note(text) {
@@ -469,10 +478,12 @@ class Avr {
         if (op === SLEEP) { this.goToSleep(); this.events(); } else {
           if (op === 0xffff) this.fault(`the firmware ran into empty flash at 0x${(cpu.pc * 2).toString(16)}`, 'empty');
           if (op === 0xcfff && !cpu.interruptsEnabled) this.note('the firmware sits in an endless loop with interrupts off (main returned, or it stopped on purpose)');
+          const pc = cpu.pc;
           this.A.avrInstruction(cpu);
+          if ((op & 0xfe0f) === PUSH || (op & 0xf000) === RCALL || (op & 0xfe0e) === CALL || op === ICALL) this.stack(pc);
           this.events();
           // the instruction after SEI or RETI always runs before the next interrupt
-          if (op !== SEI && op !== RETI && this.interrupt()) cpu.cycles += 2;
+          if (op !== SEI && op !== RETI && this.interrupt()) { cpu.cycles += 2; this.stack(pc); }
         }
         if (cpu.pc >= prog.length) cpu.pc %= prog.length;
       }

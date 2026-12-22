@@ -165,7 +165,7 @@ namespace Antmicro.Renode.Peripherals.USB
                         u.Packets = Math.Max(u.Packets, 0);     // only an isochronous request has any, 16 bytes each after its data
                         u.Data = u.In ? new byte[0] : Read(s, u.Length);
                         u.List = Read(s, 16 * u.Packets);
-                        if(Volatile.Read(ref queued) + u.Data.Length > MostBytes)      // the clock stands still, or lags
+                        if(Volatile.Read(ref queued) + u.Bytes > MostBytes)      // the clock stands still, or lags
                         {
                             Error("the USB/IP client has over " + (MostBytes >> 20) + " MB waiting and is disconnected");
                             return;
@@ -181,7 +181,7 @@ namespace Antmicro.Renode.Peripherals.USB
                         Error("the USB/IP client has over " + MostArrived + " requests waiting and is disconnected");
                         return;
                     }
-                    Interlocked.Add(ref queued, u.Data.Length);
+                    Interlocked.Add(ref queued, u.Bytes);
                     arrived.Enqueue(u);
                 }
             }
@@ -269,7 +269,7 @@ namespace Antmicro.Renode.Peripherals.USB
             tick++;
             while(arrived.TryDequeue(out var u))
             {
-                Interlocked.Add(ref queued, -u.Data.Length);
+                Interlocked.Add(ref queued, -u.Bytes);
                 Take(u);
             }
             if(!device.Attached)
@@ -615,7 +615,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private State state;
         private ulong tick, wait;
         private int address, packet0, done;
-        private int queued;                             // bytes in `arrived`
+        private int queued;                             // bytes in `arrived`, packet lists too
 
         private enum State { Detached, Debounce, Running, Failed }
 
@@ -626,6 +626,7 @@ namespace Antmicro.Renode.Peripherals.USB
             public int Command, Seq, Ep, Flags, Length, Packets, Interval, Sent, Silent;
             public bool In, Toggle;
             public byte[] Setup, Data = new byte[0], List = new byte[0];
+            public int Bytes => Data.Length + List.Length;
             public ulong Next, Until, Over;
             public Stage Stage;
             public TcpClient From;

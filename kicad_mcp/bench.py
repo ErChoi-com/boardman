@@ -249,7 +249,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
-    return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
+    return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0], "memory": S.memory(),
             "repl": ex["repl"], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},

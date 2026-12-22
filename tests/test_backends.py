@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -280,6 +281,81 @@ def test_firmware_that_crashes_is_an_error(chip):
         except BackendError as e:
             r.errors.append(str(e))
         assert r.errors, r.notes
+
+
+@each
+def test_firmware_that_stops_overflows_or_keeps_resetting_is_said(chip):
+    """What a user has to hear of, with the pins and the serial port just gone quiet. Healthy firmware, and one reset, are no error.
+    Catches: a hang, a stack that ran into something else, or a reset loop that passes for a run without errors."""
+    def said(command, seconds=0.05, times=1):
+        with Rig(chip) as r:
+            r.run(0.01)
+            for _ in range(times):
+                r.b.uart_write(r.uart, [ord(command)])
+                r.run(seconds)
+            return " ".join(r.errors), " ".join(r.notes)
+    assert said("n")[0] == ""
+    errors, notes = said("h")
+    assert not errors and "endless loop with interrupts off" in notes, (errors, notes)
+    errors, _ = said("o")
+    assert ("HardFault" if chip == "stm32f072" else "stack has") in errors, errors
+    errors, notes = said("r")
+    assert not errors and "reset the chip" in notes, (errors, notes)
+    assert "keeps resetting the chip" in said("r", times=3)[0]
+
+
+@each
+def test_a_file_that_is_no_firmware_for_the_chip_is_refused(chip, tmp_path):
+    """Cut short anywhere, empty, the HEX or raw file, a program for a computer, no code, and (STM32) code that has no vector table
+    or is for a chip with more flash or RAM. On the bench and in run_firmware.
+    Catches: a simulator that runs nothing, or half of it, and calls the run clean."""
+    good = Path(_elf(chip)).read_bytes()
+    phoff, shoff = struct.unpack_from("<2I", good, 0x1C)
+    size, count = struct.unpack_from("<2H", good, 0x2A)
+    heads = [(at, struct.unpack_from("<8I", good, at)) for at in range(phoff, phoff + size * count, size)]
+    end = max(h[1] + h[4] for _, h in heads if h[0] == 1)
+
+    def edited(field, value):
+        b = bytearray(good)
+        for at, h in heads:
+            struct.pack_into("<I", b, at + 4 * field, value(h[field]))
+        return bytes(b)
+    bad = {"empty": b"", "short": good[:-1], "sections": good[:shoff], "code": good[:end - 1], "header": good[:30],
+           "HEX": b":100000000C9434000C94FF000C9451000C945100B1\n", "ELF": good[end - 64:end], "computer": b"\x7fELF\2\1\1" + bytes(80)}
+    for name, data in bad.items():
+        f = tmp_path / f"{name}.elf"
+        f.write_bytes(data)
+        with pytest.raises(ValueError, match={"computer": "computer", "HEX": "HEX", "ELF": "ELF", "empty": "empty"}.get(name, "cut short")):
+            with Rig(chip, str(f)):
+                pass
+    f.write_bytes(good[:end - 1])
+    sch, pins = _board(chip)
+    with pytest.raises(ValueError, match="cut short"):
+        F.run_firmware(sch, str(f), pins, seconds=0.01, out_dir=str(tmp_path / "o"))
+    f.write_bytes(edited(4, lambda _: 0))                       # segments that hold nothing
+    try:
+        with Rig(chip, str(f)) as r:
+            r.run(0.01)
+            assert "empty flash" in " ".join(r.errors), r.errors
+    except (ValueError, BackendError) as e:
+        assert re.search("boot loader|nothing for the flash", str(e)), e
+    if chip != "stm32f072":
+        return
+    vectors = good.index(struct.pack("<I", 0x20001000))
+    for at, value, why in ((0, 0x20008000, "more RAM"), (0, 0, "vector table"), (4, 0x0800_0200, "vector table"), (4, 0x0900_0001, "vector table")):
+        b = bytearray(good)
+        struct.pack_into("<I", b, vectors + at, value)
+        f.write_bytes(b)
+        with pytest.raises(ValueError, match=why):
+            with Rig(chip, str(f)):
+                pass
+    b = bytearray(good)
+    at, h = next(x for x in heads if x[1][0] == 1 and x[1][3] != 0x08000000 and x[1][3] >> 24 == 8)
+    struct.pack_into("<I", b, at + 12, 0x08010000)
+    f.write_bytes(b)
+    with pytest.raises(ValueError, match="bytes of flash|vector table"):
+        with Rig(chip, str(f)):
+            pass
 
 
 @each

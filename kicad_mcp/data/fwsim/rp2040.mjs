@@ -20,6 +20,8 @@ const WATCHDOG = 0x40058, SSI = 0x18000, IO_QSPI = 0x40018, IO_BANK0 = 0x40014, 
 const FUNCTION = { 1: 'spi', 2: 'uart', 3: 'i2c', 4: 'pwm', 6: 'pio0', 7: 'pio1', 8: 'clock', 9: 'usb' };
 const TX_FIFO = 32;
 const NOTES_KEEP = 100;
+// the same words in avr.mjs and firmware.py
+const STOPPED = 'the firmware sits in an endless loop with interrupts off (main returned, or it stopped on purpose)';
 const RAM_END = SRAM + 264 * 1024;
 // what the chip has at an address, whether rp2040js does or not: ROM, flash and its controls, RAM and its other
 // view, peripherals, SIO, the core's own. Anywhere else an access is a bus error
@@ -64,6 +66,17 @@ class Rp2040 {
     if (this.stopped) return;
     this.stopped = true;
     this.fault(`the firmware ${what} at 0x${(this.at >>> 0).toString(16)}: the chip takes a HardFault there, and the core stops here`);
+  }
+
+  stands(pc) {                  // a jump to itself
+    const { core } = this.rp;
+    if (core.waiting || this.rp.readUint16(pc) !== 0xe7fe) return;
+    if (core.IPSR) this.fault(`the firmware is in an endless loop at 0x${pc.toString(16)}, in the handler of ${core.IPSR < 16 ? `exception ${core.IPSR}` : `interrupt ${core.IPSR - 16}`}`, 'handler');
+    else if (core.PM) this.note(STOPPED);
+  }
+
+  deep(pc) {
+    this.fault(`the stack has outgrown what the firmware keeps for it, down to 0x${this.cfg.stack.toString(16)} (at 0x${pc.toString(16)})`, 'stack');
   }
 
   note(text) {
@@ -423,10 +436,12 @@ class Rp2040 {
           continue;
         }
         clock.tick(rp.core.executeInstruction() * 1e9 / rp.clkSys);
+        if (rp.core.PC === pc) this.stands(pc);
+        if (rp.core.SP < this.cfg.stack && !rp.core.SPSEL) this.deep(pc);
       }
       if (this.resetting) { this.resetting = false; 
         this.note(`${this.why} reset the chip`);
-        if (++this.resets === 3) this.note(`the firmware was reset 3 times so far, by ${this.why}: is it meant to?`);
+        if (++this.resets === 3) this.fault(`${this.why} keeps resetting the chip (3 times so far)`);
          this.build(rp); }
     }
   }

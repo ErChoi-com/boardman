@@ -723,8 +723,8 @@ def _renode_or_skip():
         return _F().renode_exe()
     except FileNotFoundError as e:
         if os.environ.get("PYTEST_CURRENT_TEST"):
-            import pytest
-            pytest.skip(str(e))
+            from needs import lacks
+            lacks(str(e))
         print(f"SKIP (no Renode): {e}")
         return None
 

@@ -14,7 +14,8 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe
+from .fwsim import check_arm_image
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, core_state, renode_args, renode_exe
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -33,7 +34,6 @@ RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and l
 COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
 
 
-EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
 NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?(?:\(tag: '([^']+)'\) )?\w+ (?:from|to) non existing "
                            r"peripheral at (0x[0-9A-Fa-f]+)")
@@ -275,7 +275,8 @@ def _snap():
     ev = ','.join(['"%s"' % e for e in _led_ev])
     del _led_ev[:]
     usb = _m['sysbus.' + USB].Drain() if USB else '[]'
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s}' % (t, regs, leds, ','.join(uarts), ev, usb))
+    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s,"core":[%s]}' % (
+        t, regs, leds, ','.join(uarts), ev, usb, ','.join(['%d' % v for v in _core()])))
 '''
 
 
@@ -325,13 +326,6 @@ def timer_duty(regs: dict, ch: int):
     return round(duty, 4)
 
 
-def elf_machine(path) -> int | None:
-    """e_machine of an ELF file, None for another file."""
-    with open(path, "rb") as f:
-        head = f.read(20)
-    return int.from_bytes(head[18:20], "little") if head[:4] == b"\x7fELF" else None
-
-
 class RenodeBackend(Backend):
     """An STM32 (or what else has its GPIO registers) in a Renode process of its own.
 
@@ -379,9 +373,7 @@ class RenodeBackend(Backend):
         self._levels: dict = {}
         self._volts: dict = {}
         self._hooks: dict = {}
-        machine = elf_machine(self.elf)
-        if machine != EM_ARM:
-            raise ValueError(f"{self.elf} is not ARM firmware (ELF machine {machine}), and the board's chip is {self.plan['mcu_part']}")
+        self._said = check_arm_image(self.elf, self.plan["mcu_part"], self.plan["memory"])
         self._due, self._ran = 0.0, 0           # ns asked for since the start, and run
         self._text: dict = {}                   # UART -> its UTF-8 decoder: a character may come in two steps
         self._unknown: set | None = set()       # accesses to nothing, told already; None: too many, no longer asked for
@@ -534,7 +526,10 @@ class RenodeBackend(Backend):
         s = json.loads(line[4:])
         errors = [f"Renode: {msg}" for msg in self._r.logged]
         self._r.logged.clear()
-        notes = self._accesses(errors)
+        notes, self._said = self._said + self._accesses(errors), []
+        crashed, noted = core_state(s["core"])
+        errors += crashed
+        notes += noted
         regs: dict = {}
         for (owner, name), v in zip(self._reg_index, s["regs"]):
             regs.setdefault(owner, {})[name] = v
