@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 import ci_parts as C
 from quality import properties as P
 
-SYSTEMS = ("ubuntu-24.04", "windows-2022")
+SYSTEMS = {"ubuntu-24.04": 3, "windows-2022": 3}
 
 
 def test_every_file_is_in_one_part_and_no_part_is_far_behind():
@@ -67,9 +68,9 @@ def test_the_check_sees_each_way_a_test_can_be_missed(work):
     run, or one job collects other tests than the rest."""
     def spoil(name, change):
         records, tests = _records(work / name, 3)
-        assert C.check(records, 3, list(SYSTEMS)) == []
+        assert C.check(records, SYSTEMS) == []
         change(records, tests)
-        return " | ".join(C.check(records, 3, list(SYSTEMS)))
+        return " | ".join(C.check(records, SYSTEMS))
 
     def edit(file, change):
         file.write_text(change(file.read_text()))
@@ -93,7 +94,7 @@ def test_the_check_sees_each_way_a_test_can_be_missed(work):
     for name, (change, words) in cases.items():
         said = spoil(name, change)
         assert said and all(w in said for w in words), (name, said)
-    assert C.check(_records(work / "more", 3)[0], 4, list(SYSTEMS)), "a fourth part that never ran"
+    assert C.check(_records(work / "more", 3)[0], {**SYSTEMS, "ubuntu-24.04": 4}), "a fourth part that never ran"
 
 
 def _plant(work: Path) -> Path:
@@ -134,7 +135,7 @@ def test_the_parts_of_a_small_suite_run_all_of_it(work):
             rec = records / f"here-{i}"
             assert _go(tests, "collect", rec) == 0
             codes += [_go(tests, what, "here", i, parts, rec) for what in ("tests", "scripts")]
-        assert C.check(records, parts, ["here"]) == [] and _go(tests, "check", records, parts, "here") == 0
+        assert C.check(records, {"here": parts}) == [] and _go(tests, "check", records, f"here:{parts}") == 0
         assert len([c for c in codes if c]) == (2 if parts == 1 else 3), codes      # test_b, test_c and bad_test
         ran = dict(ln.split(" ", 2)[::2][::-1] for d in records.iterdir() if (d / "ran.txt").is_file()
                    for ln in (d / "ran.txt").read_text(encoding="utf-8").splitlines())
@@ -149,5 +150,19 @@ def test_the_parts_of_a_small_suite_run_all_of_it(work):
     assert _go(tests, "collect", rec) == 0
     assert _go(tests, "tests", "here", 1, 1, rec) == 0         # a crash that even exits with 0
     _go(tests, "scripts", "here", 1, 1, rec)
-    said = C.check(work / "crash", 1, ["here"])
+    said = C.check(work / "crash", {"here": 1})
     assert len(said) == 1 and "ran in no part" in said[0] and "test_b.py::test_bad" in said[0], said
+
+
+def test_the_workflow_runs_and_checks_the_same_parts():
+    """Catches: a part added to the workflow's list but not to the final check, or left out of the list, before a
+    run of hours says so; a final job that is skipped (which reads as passed) when a part fails."""
+    text = (Path(C.__file__).parents[1] / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    listed = {}
+    for system, part, parts in re.findall(r"- \{os: (\S+), part: (\d+), parts: (\d+)\}", text):
+        listed.setdefault((system, int(parts)), []).append(int(part))
+    asked = {(s, int(n)) for s, n in re.findall(r"(\S+):(\d+)", re.search(r"ci_parts.py check records (.*)", text)[1])}
+    assert set(listed) == asked and {s for s, _ in asked} == set(SYSTEMS), (listed, asked)
+    assert all(got == list(range(1, n + 1)) for (_, n), got in listed.items()), listed
+    last = text[text.index("\n  all:"):]
+    assert "\n    needs: test\n    if: always()" in last and '[ "${{ needs.test.result }}" = success ]' in last, last

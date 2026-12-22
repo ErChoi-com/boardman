@@ -204,6 +204,9 @@ tests/
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
                        into the repo" check + fresh board cache
+  ci_parts.py          CI's parallel parts: deals the test files out by their time (ci_times.json; a file not in it
+                       still runs) and checks that the parts together ran every test once. `ci_parts.py plan
+                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
                        when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed

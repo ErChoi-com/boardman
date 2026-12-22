@@ -21,18 +21,31 @@ concurrency:
 env:
   RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
   ARM_GCC_VERSION: "13.2.rel1"   # the version Ubuntu 24.04's gcc-arm-none-eabi is built from
-  PARTS: "5"   # as many as matrix.part lists
   ARM_GCC_WINDOWS_SHA256: 51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f
 
 jobs:
   test:
+    name: ${{ matrix.os }} part ${{ matrix.part }} of ${{ matrix.parts }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]     # "all tests" names them too
-        part: [1, 2, 3, 4, 5]
+        # the check in "all tests" says how many parts each system has. A Windows runner is slower, some by half again
+        include:
+          - {os: ubuntu-24.04, part: 1, parts: 5}
+          - {os: ubuntu-24.04, part: 2, parts: 5}
+          - {os: ubuntu-24.04, part: 3, parts: 5}
+          - {os: ubuntu-24.04, part: 4, parts: 5}
+          - {os: ubuntu-24.04, part: 5, parts: 5}
+          - {os: windows-2022, part: 1, parts: 8}
+          - {os: windows-2022, part: 2, parts: 8}
+          - {os: windows-2022, part: 3, parts: 8}
+          - {os: windows-2022, part: 4, parts: 8}
+          - {os: windows-2022, part: 5, parts: 8}
+          - {os: windows-2022, part: 6, parts: 8}
+          - {os: windows-2022, part: 7, parts: 8}
+          - {os: windows-2022, part: 8, parts: 8}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -117,13 +130,13 @@ jobs:
         run: |
           code=0
           "$PY" tests/ci_parts.py collect "$RUNNER_TEMP/record" || code=1
-          "$PY" tests/ci_parts.py tests ${{ matrix.os }} ${{ matrix.part }} $PARTS "$RUNNER_TEMP/record" || code=1
+          "$PY" tests/ci_parts.py tests ${{ matrix.os }} ${{ matrix.part }} ${{ matrix.parts }} "$RUNNER_TEMP/record" || code=1
           exit $code
 
       - name: This part's whole-flow scripts (tests/*_test.py)
         if: success() || failure()
         run: |
-          "$PY" tests/ci_parts.py scripts ${{ matrix.os }} ${{ matrix.part }} $PARTS "$RUNNER_TEMP/record"
+          "$PY" tests/ci_parts.py scripts ${{ matrix.os }} ${{ matrix.part }} ${{ matrix.parts }} "$RUNNER_TEMP/record"
 
       - name: Keep the record of what ran
         if: always()
@@ -152,9 +165,8 @@ jobs:
       - uses: actions/download-artifact@v4
         if: always()
         with:
-          pattern: "*-*"
-          path: records
+          path: records   # a folder for each part
 
       - name: Together they ran every test of a plain run, once
         if: always()
-        run: python3 tests/ci_parts.py check records $PARTS ubuntu-24.04 windows-2022
+        run: python3 tests/ci_parts.py check records ubuntu-24.04:5 windows-2022:8

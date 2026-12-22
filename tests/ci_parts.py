@@ -4,7 +4,7 @@
     ci_parts.py collect RECORD                write what a plain `pytest` collects, and the whole-flow scripts
     ci_parts.py tests OS PART PARTS RECORD    run this part's tests/test_*.py, as `python -m pytest` would
     ci_parts.py scripts OS PART PARTS RECORD  run this part's whole-flow scripts (tests/*_test.py)
-    ci_parts.py check RECORDS PARTS OS...     fail unless the parts of each OS ran every test of the plain run once
+    ci_parts.py check RECORDS OS:PARTS...     fail unless the parts of each OS ran every test of the plain run once
     ci_parts.py times RECORDS                 write ci_times.json anew from the jobs' records
 
 A file is never cut in two: tests in one file may share a board (test_board_e2e runs in stages). Files are dealt
@@ -129,10 +129,11 @@ def _read(record: Path) -> tuple[list[str], list[tuple[str, float, str]]]:
             [(o, float(s), t) for o, s, t in (ln.split(" ", 2) for ln in lines)])
 
 
-def check(records: Path, parts: int, systems: list[str]) -> list[str]:
-    """What is wrong with the records RECORDS/<os>-<part>: [] when each OS ran the plain run's tests once each."""
+def check(records: Path, systems: dict[str, int]) -> list[str]:
+    """What is wrong with the records RECORDS/<os>-<part>, systems giving each OS's number of parts: [] when each
+    OS ran the plain run's tests once each."""
     bad = []
-    for system in systems:
+    for system, parts in systems.items():
         plain, by = None, {}
         for part in range(1, parts + 1):
             name = f"{system}-{part}"
@@ -187,8 +188,9 @@ def main(argv: list[str]) -> int:
             Path(record).mkdir(parents=True, exist_ok=True)
             run = run_tests if what == "tests" else run_scripts
             return run(_part(system, int(part), int(parts)), Path(record).resolve())
-        case ["check", records, parts, *systems] if systems:
-            bad = check(Path(records), int(parts), systems)
+        case ["check", records, *systems] if systems:
+            systems = {name: int(n) for name, n in (s.split(":") for s in systems)}
+            bad = check(Path(records), systems)
             print("\n".join(bad) or f"every test of a plain run ran once on {' and '.join(systems)}")
             return 1 if bad else 0
         case ["times", records]:
