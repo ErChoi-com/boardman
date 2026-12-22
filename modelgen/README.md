@@ -49,10 +49,11 @@ and interrupts.
 | `gen/catalogue.py` | Renode's peripheral classes from its assemblies -> `gen/classes.json` |
 | `gen/validate.py` | indexes downloaded SVDs / ELFs, with source strength and SHA-256 -> `gen/samples.json` (or a path given) |
 | `gen/pair.py` | pairs shipped Renode chips with their SVDs -> `gen/pairs.tsv` (or a path given); a third column lists other cores' SVDs |
-| `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file |
+| `gen/evaluate.py` | leave-one-out: rebuild each shipped chip from its SVD and diff against Renode's file; `EVAL_AGAINST=<eval.json>` lists every block that got worse and fails on any not explained in `gen/losses.tsv` |
 | `gen/loadcheck.py` | do the generated models load in Renode; per chip, what was left out, adjusted, covered or pruned (-> `loadcheck.json`) |
 | `gen/compare.py` | run Renode's own robot tests on generated vs shipped models |
 | `gen/newchip.py` | generate and load chips Renode does not ship (`gen/newchips.json`: SVD, core and memory from the datasheet) |
+| `gen/stdata.py` | a chip's interrupts from ST's own per-chip tables (stm32-data-generated) instead of its SVD's |
 | `gen/pdfsvd.py` | a minimal SVD from a reference manual's text (`pdftotext -layout`), for a chip with no SVD |
 | `fw/` | a bring-up firmware (GPIO, timer, ADC, UART) and `run.py`, which boots it on each new chip's model |
 | `svdx/` | extra SVD sources (vendor packs) |
@@ -70,10 +71,17 @@ The 196/373 was measured at 93401a6, before ac20feb changed stm32l552's hybrid (
 Nine chips Renode does not ship (STM32C011, STM32G431, PY32F002A, CH32V003, CH32V203, GD32VF103, RP2040, LPC845,
 ESP32-C3) all load; UART output works on 8, timers on 7 and GPIO on 6 (`reports/new_chips.md`), and two of them
 work as well from their reference manual's text alone.
+Interrupts (2026-12-22, same pair set, fresh inputs, 738 shipped blocks): the right lines on 554, from 494 at
+2ad8e4d; with ST's tables read where they exist, the SVD's own declarations otherwise, and names only for blocks
+nothing gives a line (`reports/irq_wiring.md`).
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)
 
 - Renode 1.17.1 portable: https://github.com/renode/renode/releases (set `RENODE`, or unpack to `modelgen/renode/`).
 - SVDs: https://github.com/cmsis-svd/cmsis-svd-data and vendor packs, under `modelgen/dl/`.
+- ST's interrupt tables (optional; used by `gen/stdata.py` when present): https://github.com/embassy-rs/stm32-data-generated
+  at commit e299a0ed4cdbf3577948f2332fa239c990e21a24, as `modelgen/dl/stm32-data-generated/`. Without it, or with
+  `MODELGEN_VENDOR_TABLES=0`, the generator uses the SVD's interrupts alone; `evaluate.py` then scores against ST's
+  tables as an independent check, and says which of the two it ran.
 - Renode's test binaries for `compare.py`: `urls.txt` (all) / `small.txt` (the small ones).

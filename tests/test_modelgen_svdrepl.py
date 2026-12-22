@@ -789,13 +789,11 @@ def test_small_readers_registration_forms_entries_and_names():
 
 
 # ============================================================================ interrupt wiring
-def test_interrupt_names_give_each_line_to_the_peripherals_they_name():
-    """A shared line declared under one peripheral (TIM1_BRK_TIM9 under TIM1, USART3_4 under USART3) serves
-    every peripheral its name names, each under the part of the name about it; a line declared under the
-    wrong peripheral (L0x3: TIM2 under TIM3, whose own TIM3 is under TIM6) moves to the one it names; a line
-    on a peripheral no interrupt name names stays (F103: TIM1_UP on TIM10 is TIM10's only line); a numbered
-    name of a peripheral (EXTI4_15) is that peripheral's. Catches: TIM9 left unwired, TIM3 wired to TIM2's
-    line, TIM10 losing its only line, EXTI4_15 read as a peripheral EXTI4."""
+def test_interrupt_names_give_lines_only_to_peripherals_that_declare_none():
+    """A line stays on the peripheral the SVD declares it under; a holder its name names keeps it under its own
+    part (TIM1_BRK).  A peripheral that declares no lines gets the lines whose names name it (TIM9 from
+    TIM1_BRK_TIM9, TIM2 from L0x3's misplaced TIM2), recorded as guesses; one with lines of its own gets none
+    from a name (TIM3 and TIM1 keep what the SVD states: vendor tables, not names, correct those)."""
     names = {"TIM1", "TIM9", "USART3", "USART4", "EXTI", "DMA1", "DMAMUX", "DMA2"}
     assert M.irq_owners("TIM1_BRK_TIM9", names) == [("TIM1", "TIM1_BRK"), ("TIM9", "TIM9")]
     assert M.irq_owners("USART3_4", names) == [("USART3", "USART3"), ("USART4", "USART4")]
@@ -808,9 +806,11 @@ def test_interrupt_names_give_each_line_to_the_peripherals_they_name():
         "TIM7": {"TIM6_DAC": 17}, "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}.items()}
     M._own_interrupts(p)
     got = {n: v["irqs"] for n, v in p.items()}
-    assert got == {"TIM1": {"TIM1_BRK": 24, "TIM1_UP": 25}, "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15},
-                   "TIM3": {"TIM3": 16}, "TIM6": {"TIM6_DAC": 17}, "TIM7": {"TIM6_DAC": 17},
+    assert got == {"TIM1": {"TIM1_BRK": 24}, "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15},
+                   "TIM3": {"TIM2": 15}, "TIM6": {"TIM3": 16}, "TIM7": {"TIM6_DAC": 17},
                    "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}, got
+    assert {n: v.get("irq_guess") for n, v in p.items() if v.get("irq_guess")} == {
+        "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15}}
 
 
 def test_range_carried_by_role_keeps_the_stream_number():
@@ -845,13 +845,49 @@ def test_build_counts_channels_like_the_examples_do():
     assert g["irqs"] == {"[0-2]": [30, 31, 32]} and g["props"] == {"numberOfChannels": "3", "numberOfEvents": "4"}, g
 
 
-def test_only_output_is_the_interrupt_only_when_named_like_one():
-    """A class whose only output is a reset line to another block (STM32F4_RCC.Timer9Reset) gets no
-    interrupt from it; an only output named IRQ/Interrupt still takes it. Catches: rcc Timer9Reset -> nvic@5."""
+def test_only_output_is_not_taken_as_the_interrupt():
+    """With no example and no output named like the role, a line is left unwired rather than given to a class's
+    only output (STM32F4_RCC.Timer9Reset is a reset line to a timer), whatever that output is called; an output
+    named IRQ is still taken. Catches: rcc Timer9Reset -> nvic@5."""
     cat = {"X.Rcc": {"outputs": ["Timer9Reset"], "ctors": [], "bus": True},
-           "X.Uart": {"outputs": ["Interrupt"], "ctors": [], "bus": True}}
+           "X.Uart": {"outputs": ["Interrupt"], "ctors": [], "bus": True},
+           "X.Spi": {"outputs": ["IRQ", "DMARequest"], "ctors": [], "bus": True}}
     assert M._conn(K(type="X.Rcc"), "RCC", [], cat) is None
-    assert M._conn(K(type="X.Uart"), "UART", [], cat) == "Interrupt"
+    assert M._conn(K(type="X.Uart"), "UART", [], cat) is None
+    assert M._conn(K(type="X.Spi"), "SPI", [], cat) == "IRQ"
+
+
+def test_repl_text_says_what_no_source_states():
+    """A generated block says which lines only a name gave it, which it left unwired and which counts it copied
+    from its example, as comments Renode skips. Catches: a guessed line or a copied count looking sourced."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": [], "peripherals": {"tim9": {
+        "type": "Timers.X", "addr": 0x40014000, "size": 0x400, "props": {"numberOfChannels": "4"},
+        "irqs": {"IRQ": [24]}, "links": [], "guessed": [("TIM9", 24)], "unwired": [("TIM9_CC", 25)],
+        "copied": ["numberOfChannels"]}}}
+    text = M.repl_text(model, core=False)
+    block = text[text.index("// TIM9 (line 24)"):]
+    assert "wired from the interrupt's name alone" in block.splitlines()[0]
+    assert "// TIM9_CC (line 25): not wired" in block
+    assert "// numberOfChannels: the example's value" in block
+    assert block.index("tim9: Timers.X @ sysbus") > block.index("// numberOfChannels")
+    assert "IRQ -> nvic@24" in block
+
+
+def test_outputs_an_example_puts_on_one_line_are_all_wired(work):
+    """An example driving one line from two outputs (F103 TIM8: Trigger and Commutation on 45) teaches the role
+    both: the generated block wires each of them to its own line, as Renode's f4 file does with
+    [TriggerInterrupt, CommutationInterrupt] -> nvic@[45, 45]. Catches: only the last output learned wired."""
+    R, _, svds = C.demo_family(work)
+    a = C.chip_repl().replace("    -> nvic@28\n", "    IRQ -> nvic@28\n    UpdateInterrupt -> nvic@28\n")
+    assert "UpdateInterrupt -> nvic@28" in a
+    (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
+    known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    assert "[IRQ, UpdateInterrupt]" in next(k for k in known if k["renode_name"] == "timer2")["conns"].values()
+    model, _ = M.generate(svds["demo_b"], known, C.CATALOGUE, reserved={"flash": "Memory.MappedMemory"})
+    t3 = model["peripherals"]["timer3"]
+    assert t3["irqs"] == {"[IRQ, UpdateInterrupt]": [29, 29]}, t3["irqs"]
+    text = M.repl_text(model, core=False)
+    assert "IRQ -> nvicInput29@0" in text and "UpdateInterrupt -> nvicInput29@1" in text, text
 
 
 def test_read_repl_counts_the_line_behind_a_combiner(work):

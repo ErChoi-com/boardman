@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
-from common import local_path
+from common import CORE_SUFFIX, local_path
 from validate import STRENGTH
 
 MIN_COVER = 0.8                 # share of the model's addresses the SVD must have
@@ -27,7 +27,6 @@ MIN_SHARED = 5                  # and at least this many
 MEMORY_TYPES = ("Memory.",)     # RAM / flash / ROM: no SVD lists them
 BITBAND = "BitBanding"          # bit-band alias regions (Miscellaneous.BitBanding): no SVD lists them either
 MIN_NAME_AGREE = 0.5            # share of shared addresses whose SVD and Renode names name the same block
-CORE_SUFFIX = re.compile(r"_(?:CM\d+[A-Z]*(?:_CORE\d+)?|CORE\d+)$", re.I)   # one core's view of a chip
 FAMILY_WILDCARD = re.compile(r"x+[0-9A-Za-wyz]")   # the x of STM32F0x2 stands for parts; STM32F103xx(_v2): packages
 
 

@@ -1,0 +1,14 @@
+# Blocks evaluate counts as worse than an earlier run, each looked at: chip <TAB> block <TAB> why.
+# evaluate.py with EVAL_AGAINST=<earlier eval.json> fails on any loss not listed here.
+# Against c276649 (SVD only), with ST's tables (stm32-data-generated e299a0ed):
+stm32g0	fdcan1	Renode leaves it unwired; ST and RM0444 vectors: FDCAN IT0/IT1 21/22
+stm32g0	fdcan2	Renode leaves it unwired; ST and RM0444 vectors: FDCAN IT0/IT1 21/22
+stm32g0	i2c1	Renode leaves it unwired; ST and RM0444 vectors: I2C1 23 (event and error)
+stm32l071	i2c1	Renode leaves it unwired; ST and RM0377 vectors: I2C1 23 (event and error)
+stm32l071	rtc	Renode leaves it unwired; ST and RM0377 vectors: RTC 2
+stm32l552	rtc	Renode leaves it unwired; SVD and RM0438: non-secure RTC 2 (ST files only RTC_S 3)
+# Against 2ad8e4d (the branch point), already lost at c276649:
+stm32g0	i2c2	Renode leaves it unwired; ST and RM0444 vectors: I2C2/I2C3 24
+stm32h7	bdma	Renode leaves it unwired; ST and RM0399 vectors: BDMA_CH0-7 129-136
+stm32l071	usart1	Renode leaves it unwired; ST and RM0377 vectors: USART1 27
+stm32l071	usart2	Renode leaves it unwired; ST and RM0377 vectors: USART2 28
