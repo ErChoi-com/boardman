@@ -5,7 +5,7 @@ from __future__ import annotations
 from . import schematic as SC
 from . import sexpr as S
 from .app import mcp
-from .sch_drawing_check import label_claimer
+from .sch_drawing_check import label_claimer, refuse_label_on_label
 from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_segment, _sch, _text, _wire_pts
 
 
@@ -95,6 +95,7 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         if spot is None:
             raise ValueError(f"No free point on the net of {pin} to put a label on")
         (x, y), ang, clear = spot
+        refuse_label_on_label(sch.text, name, x, y)
         sch.insert(SC._label_block("local", name, x, y, ang))
         taken[name.casefold()] = root
         added[root] = name

@@ -1160,6 +1160,12 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
     if not changed or dry_run:
         return changed
     check_not_open(sch.path)
+    from .sch_labels import labels_sharing_a_point
+    had = set(map(str, labels_sharing_a_point(original)))
+    clash = [c for c in labels_sharing_a_point(new) if str(c) not in had]
+    if clash:   # two label names moved onto one point would join their nets by name
+        raise ValueError(f"the tidy would put the labels {', '.join(clash[0][1])} on one point {clash[0][0]}; "
+                         "nothing was written")
     before = _netlist_partition(sch.path) if verify else None
     sch.text = new
     sch.save()

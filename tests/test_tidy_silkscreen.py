@@ -164,14 +164,26 @@ def test_tidy_shows_labels_clear_and_close(work):
                 if who in shown_box and _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_MM - 1e-6 \
                         and _gap(shown_box[who], cb) > _gap(r, cb) + 1e-6:
                     assert (ref, who) in named, f"{ref} is nearer {who} than {who}'s own label: not in unclear"
+        pad_of = {}
+        for who, pb in pads:
+            pad_of.setdefault(who, []).append(pb)
+        for ref, r in shown_box.items():   # ... and one nearer another part's pads than its own part's
+            mine = min((_gap(r, pb) for pb in pad_of.get(ref, [])), default=None)
+            for who in pad_of:
+                if who == ref or mine is None or (ref, who) in named:
+                    continue
+                theirs = min(_gap(r, pb) for pb in pad_of[who])
+                if theirs < mine - M.SILK_UNCLEAR_PAD_MM - 1e-6 and theirs < M.SILK_UNCLEAR_PAD_REACH_MM - 1e-6:
+                    raise AssertionError(f"{ref} is nearer {who}'s pads ({theirs:.2f}) than its own ({mine:.2f}): not in unclear")
         for u in t["unclear"]:
-            r = shown_box[u["label"]]
-            assert u["own_mm"] == round(_gap(r, cy[u["label"]]), 2), u
-            assert u["other_mm"] == round(_gap(r, cy[u["could_be_read_as"]]), 2), u
-            assert ("no label" in u["why"]) == (u["could_be_read_as"] not in shown_box), u
-        for a_, b_ in named:
-            assert a_ in shown_box, (a_, b_)
-            assert b_ not in shown_box or _gap(shown_box[b_], cy[b_]) > _gap(shown_box[a_], cy[b_]), (a_, b_)
+            r, a_, b_ = shown_box[u["label"]], u["label"], u["could_be_read_as"]
+            assert u["own_mm"] == round(_gap(r, cy[a_]), 2) and u["other_mm"] == round(_gap(r, cy[b_]), 2), u
+            if "no label" in u["why"]:
+                assert b_ not in shown_box, u
+            elif "further" in u["why"]:
+                assert b_ in shown_box and _gap(shown_box[b_], cy[b_]) > _gap(r, cy[b_]), u
+            else:
+                assert "pads" in u["why"] and u["other_pad_mm"] < u["own_pad_mm"] - M.SILK_UNCLEAR_PAD_MM + 0.01, u
         forget()
         drc = run_drc(pcb, max_items=500)
         bad = [v for v in drc["details"] if v.get("type") in SILK_DRC

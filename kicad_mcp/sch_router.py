@@ -596,9 +596,15 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         order = failed + [n for n in order if n not in failed]  # rip up: the losers route first
     _, out, blocks = best
     if blocks:
+        from .sch_labels import labels_sharing_a_point
         sch = SC.Sch(schematic_path)
+        had = set(map(str, labels_sharing_a_point(sch.text)))
         for blk in blocks:
             sch.insert(blk)
+        new = [c for c in labels_sharing_a_point(sch.text) if str(c) not in had]
+        if new:   # labels go on free cells only, so this is a bug if it ever happens: never written
+            raise ValueError(f"routing would put two label names on one point {new[0][0]}: {', '.join(new[0][1])} "
+                             "(their nets would be joined by name); nothing was written")
         sch.save()
     return out
 

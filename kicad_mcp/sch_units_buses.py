@@ -17,6 +17,7 @@ import re
 
 from . import sexpr as S
 from .app import mcp
+from .sch_labels import refuse_label_on_label
 from .schematic import (GRID, Sch, _label_block, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
                         _sym_summary, _uuid, _wire, add_symbol)
 
@@ -238,6 +239,7 @@ def _stub_label(sch: Sch, p: dict, net: str, kind: str, stub: float):
     end = (_snap(p["x_mm"] + ox * stub), _snap(p["y_mm"] + oy * stub))
     if end == (p["x_mm"], p["y_mm"]):
         end = (_snap(p["x_mm"] + ox * GRID), _snap(p["y_mm"] + oy * GRID))
+    refuse_label_on_label(sch.text, net, end[0], end[1])
     sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}.get((ox, oy), 0)))
 
@@ -338,6 +340,7 @@ def add_bus_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rota
     if rot not in (0, 90, 180, 270):
         raise ValueError("rotation_deg must be 0, 90, 180 or 270")
     sch = Sch(schematic_path)
+    refuse_label_on_label(sch.text, text.strip(), _snap(_mm(x_mm, "x_mm")), _snap(_mm(y_mm, "y_mm")))
     sch.insert(_label_block(kind, text.strip(), _snap(_mm(x_mm, "x_mm")), _snap(_mm(y_mm, "y_mm")), rot))
     sch.save()
     return {"label": text.strip(), "kind": kind, "members": members}

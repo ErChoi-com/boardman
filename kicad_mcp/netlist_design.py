@@ -76,6 +76,7 @@ def _name_nets(path: str, nets: dict) -> int:
     of the net's wires (no junction or crossing there), the one whose text runs over the least."""
     from . import schematic as SC
     from . import sch_router as R
+    from .sch_labels import refuse_label_on_label
     sch = SC.Sch(path)
     m = R._Model(sch, by_name=False)
     named = {t for _, t, _ in m._labels}
@@ -101,6 +102,7 @@ def _name_nets(path: str, nets: dict) -> int:
         else:
             _, cell, orient = best
             sch = SC.Sch(path)
+            refuse_label_on_label(sch.text, name, R._mm(cell[0]), R._mm(cell[1]))
             sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), 0 if orient == "H" else 90))
             sch.save()
         added += 1

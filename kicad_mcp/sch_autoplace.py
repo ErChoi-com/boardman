@@ -30,7 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
-from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
+from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, refuse_label_on_label, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID
 
@@ -1134,6 +1134,7 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
             sch.insert(SC._junction_block(pts[0]))
     else:
         pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(run[-1][0]), R._mm(run[-1][1]))]
+    refuse_label_on_label(sch.text, name, pts[-1][0], pts[-1][1])   # never two names on one point
     for u, v in zip(pts, pts[1:]):
         sch.insert(SC._wire([u, v]))
     sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",

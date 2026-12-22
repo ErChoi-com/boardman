@@ -7,6 +7,7 @@ sheet can be put through (check_board's 'drawing' section):
 - power_sideways    a power symbol not upright: ground must point down and supplies up (rotation 0)
 - off_grid          a pin end off the 1.27 mm grid
 - text_overlap      a Reference / Value / label on another text, on a body, or crossed by a wire
+- labels_on_one_point  labels of different names on one point: KiCad joins their nets by name
 - too_close         two part bodies closer than the project's min_clearance (style), not touching
 - power_upside_down a cap with its ground side above (or level with) its other side, or fed by a supply symbol
                     that sits below the cap (the rail runs up and back down): power flows down
@@ -36,6 +37,7 @@ from . import hierarchy as H
 from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
+from .sch_labels import labels_sharing_a_point, refuse_label_on_label  # noqa: F401  (re-exported)
 
 GRID = 1.27
 
@@ -494,6 +496,13 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         for pt, (a, b) in cross:
             add("wires_cross", f"the wire from {a} crosses the wire from {b} at {pt} "
                                f"({len(cross)} crossings on the sheet, max_crossings {max_crossings})")
+    by_pt: dict = {}
+    for head, text, pt, _ in labels:
+        by_pt.setdefault(pt, set()).add(text)
+    for pt, names in sorted(by_pt.items()):
+        if len(names) > 1:
+            add("labels_on_one_point", f"labels {', '.join(sorted(names))} sit on the same point {pt}: their nets are "
+                                       "joined by name (a short ERC only warns about); move one to its own net")
     texts = _text_boxes(tree) + _label_boxes(labels)
     for (ra, fa, ba), (rb, fb, bb) in itertools.combinations(texts, 2):
         if _overlap(ba, bb):

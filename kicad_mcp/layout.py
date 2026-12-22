@@ -580,6 +580,8 @@ SILK_LABEL_GAP_MM = 0.15       # label to label
 SILK_OWN_MARGIN_MM = 0.2        # a label is this much nearer its own part than any other part
 SILK_UNCLEAR_MM = 0.75          # reported as unclear: another part within this of as near, whose own label is further off
 SILK_UNCLEAR_BARE_MM = 0.3      # ... or an unlabelled part within this of as near (nothing else tells the two apart)
+SILK_UNCLEAR_PAD_MM = 0.25      # ... or another part's pads nearer the label than its own part's by more than this,
+SILK_UNCLEAR_PAD_REACH_MM = 1.5 # ... when those pads are within this of the label
 TIDY_SLIDES = (0.0, 0.25, -0.25, 0.5, -0.5)   # along a side, x the room the label has to slide in
 TIDY_STEP_RATIO = 0.5          # outward step, x the label height
 TIDY_NEAR_STEPS = 2            # steps tried first (upright, then on the body, then turned 90 degrees)
@@ -655,8 +657,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     and capacitors where they can be. A part with no label on the board is still on the assembly
     drawing (export_board_plot of the Fab layer): its fab-layer reference is added where the
     footprint has none (fab_reference_added). `unclear` lists the labels that pass the rule and could
-    still be taken for a neighbour's, each with that neighbour and why (the neighbour has no label, or
-    its own label lies further from it): check those on the assembly drawing before assembling by hand.
+    still be taken for a neighbour's, each with that neighbour and why (the neighbour has no label, its
+    own label lies further from it, or the label is nearer the neighbour's pads than its own part's): check those on the assembly drawing before assembling by hand.
     Fixes most silk_overlap / silk_over_copper DRC warnings."""
     if isinstance(gap_mm, bool) or not isinstance(gap_mm, (int, float)) or not 0 <= gap_mm <= 10:
         raise ValueError("gap_mm must be 0..10")
@@ -827,16 +829,27 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         if ref in left or not labels[ref].IsVisible():
             continue
         own = _gap(r, cys[ref])
+        own_pad = min((_gap(r, p) for p in pads[ref]), default=None)
         for k, c in cys.items():
-            if k == ref or side[k] != side[ref] or _gap(r, c) - own >= SILK_UNCLEAR_MM:
+            if k == ref or side[k] != side[ref]:
                 continue
             theirs = placed.get(k) if labels[k].IsVisible() else None
-            if (theirs is None and _gap(r, c) - own < SILK_UNCLEAR_BARE_MM) or \
-                    (theirs is not None and _gap(theirs, c) > _gap(r, c)):
+            why = None
+            if _gap(r, c) - own < SILK_UNCLEAR_MM:
+                if theirs is None and _gap(r, c) - own < SILK_UNCLEAR_BARE_MM:
+                    why = "the other part has no label"
+                elif theirs is not None and _gap(theirs, c) > _gap(r, c):
+                    why = "the other part's own label is further from it"
+            # courtyards can mislead (a connector's is far larger than its pads): the eye goes by the copper
+            their_pad = min((_gap(r, p) for p in pads[k]), default=None)
+            if why is None and own_pad is not None and their_pad is not None and \
+                    their_pad < own_pad - SILK_UNCLEAR_PAD_MM and their_pad < SILK_UNCLEAR_PAD_REACH_MM:
+                why = "it is nearer the other part's pads than its own"
+            if why:
                 unclear.append({"label": fps[ref].GetReference(), "could_be_read_as": fps[k].GetReference(),
-                                "own_mm": round(own, 2), "other_mm": round(_gap(r, c), 2),
-                                "why": ("the other part has no label" if theirs is None
-                                        else "the other part's own label is further from it")})
+                                "own_mm": round(own, 2), "other_mm": round(_gap(r, c), 2), "why": why,
+                                **({"own_pad_mm": round(own_pad, 2), "other_pad_mm": round(their_pad, 2)}
+                                   if why.startswith("it is nearer") else {})})
     unclear.sort(key=lambda u: (_natural(u["label"]), _natural(u["could_be_read_as"])))
     # a part with no label on the board must still be found on the assembly drawing: its reference on
     # its fab layer, added at the part's centre where the footprint has none
