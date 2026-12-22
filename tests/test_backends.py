@@ -76,14 +76,14 @@ def _build(chip: str) -> str:
                                                          "-Wl,--section-start=.vectors=0x08000000", "-Wl,-Ttext=0x08000100",
                                                          "-Wl,-Tbss=0x20000000", "-Wl,-evectors"])}[chip]
         if not shutil.which(cc):
-            raise unittest.SkipTest(f"no {cc}")
+            P.lacks(f"no {cc}")
         subprocess.run([cc, *flags, str(SOURCE), "-o", out, *(["-lgcc"] if chip == "stm32f072" else [])], check=True, capture_output=True)
     if chip != "stm32f072":
         try:
             fwsim.node_exe()
             fwsim.find_package({"atmega328p": "avr8js", "rp2040": "rp2040js"}[chip])
         except FileNotFoundError as e:
-            raise unittest.SkipTest(str(e)) from None
+            P.lacks(str(e))
     return out
 
 
