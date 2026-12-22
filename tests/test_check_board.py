@@ -310,6 +310,37 @@ def test_a_net_named_again_in_another_way_is_told_and_two_supplies_joined_fail(w
     assert any("multiple_net_names" in f and "+3V3" in f and "+1V8" in f for f in erc["failures"]), erc
 
 
+def test_a_label_with_a_hash_in_its_name_is_no_power_symbol():
+    same = _D()._same_kind_of_name
+    assert same(["Label 'CS#1'", "Label 'MID'"]) and same(["Symbol #PWR01 Pin 1 [Line]", "Symbol #PWR02 Pin 1 [Line]"])
+    assert not same(["Symbol #PWR01 Pin 1 [Line]", "Label 'VIN#1'"]) and not same(["Global Label 'A'", "Label 'B'"])
+
+
+def test_an_error_behind_hundreds_of_warnings_is_not_lost(work, monkeypatch):
+    """KiCad's report of a big board is long, and its errors can come last. Catches: only the first 500 read, in the
+    ERC and in the DRC, and the board passed."""
+    from kicad_mcp import cli_tools as C
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    p = _clean(work)
+    sync_pcb_from_schematic(p["schematic"], p["board"])
+    real = C.cli
+
+    def cli(*args, **kw):
+        said = real(*args, **kw)
+        out = Path(args[args.index("-o") + 1]) if "-o" in args else None
+        if out and args[1] in ("erc", "drc") and out.suffix == ".json":
+            rep = json.loads(out.read_text(encoding="utf-8"))
+            into = rep["sheets"][0]["violations"] if args[1] == "erc" else rep["violations"]
+            into += [{"type": "t", "severity": "warning", "description": f"warning {i}", "items": []} for i in range(3000)]
+            into.append({"type": "last_one", "severity": "error", "description": "the only error", "items": []})
+            out.write_text(json.dumps(rep), encoding="utf-8")
+        return said
+    monkeypatch.setattr(C, "cli", cli)
+    secs = _D().check_board(p["project"], INTENT, skip=[s for s in SECTIONS if s not in ("erc", "pcb")])["sections"]
+    for name in ("erc", "pcb"):
+        assert any("last_one" in f for f in secs[name]["failures"]), (name, secs[name]["failures"][:5])
+
+
 def test_erc_errors_the_project_ignores_are_listed(work):
     p = _clean(work)
     _pin_open(p["schematic"])
