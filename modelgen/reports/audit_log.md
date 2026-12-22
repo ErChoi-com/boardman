@@ -102,3 +102,23 @@ code; it did not re-run loadcheck. 101 tests pass. All checkpoint-2 findings are
 - The auditor did not re-run loadcheck; it read loadT.txt and checked the code it came from.
 - It gave no explicit clearance of c276649. Its must-fixes concerned the ST work and the report.
 - It did check l552 rtc against the SVD and RM0438.
+
+## Checkpoint 4: strict scorer and the checkpoint-3 should-fixes (1bb4357)
+
+The auditor re-ran every row from each commit's own files, extracted read-only with `git archive`, on
+Renode 1.17.0 and 1.17.1.
+- My eval files reproduce byte for byte on 1.17.0; their totals match on 1.17.1.
+- 110 tests pass.
+- Its own table is the one now in `reports/strict_scores.md`.
+
+| finding | kind | what was done |
+|---|---|---|
+| M1: the "start of branch (93401a6)" row was 2ad8e4d's numbers. The branch base is 2ad8e4d; 93401a6 gives found 647, set 489, exact 478 | must-fix | Row relabelled 2ad8e4d; 93401a6 added as its own row |
+| M2: the 9b1e46f rows showed a patched generator (sourced 8/14); clean 9b1e46f is sourced 0/0, copied 464/791 | must-fix | Clean values shown; the earlier draft's patch is named |
+| M3: tables must be on 1.17.1, with 768 shipped and alif at 0/29 stated; the 1.17.0 rows pair a 1.17.1 classes.json | must-fix | 1.17.1 table first; alif row and the classes.json pairing stated; 1.17.0 kept for history |
+| S1: the stated causes of set-right, wire-wrong were wrong (no DMA order, no timers) | should-fix | Corrected: f0 dma 7 vs 5 channels; l071 i2c2/3 ErrorInterrupt on the shared line |
+| S2: the 105 wiring misses had no cause breakdown | should-fix | The auditor's 7-group table added, with whose error each is; the wba52 "different lines" group is open |
+| S3: values only the generated block sets are never scored (87 on 61 blocks); links to nonexistent blocks are dropped on both sides | should-fix | Stated in the report's description of `props` |
+| S4: "neither rule changes a score" hid what removing them costs; `_irq_key`/`_irq_role` role matching is unmarked | should-fix | Reworded with the costs; role matching listed as unmarked |
+| N1: "default output stands for the whole block" is keyed on the catalogue's IRQ default, not a chip; removing it loses 100 blocks and gains none | note | Kept |
+| N2: `_own_interrupts` has no effect with ST's tables; `irq_owners` sibling expansion still has no effect | note | Kept for non-ST chips and a unit test; open |
