@@ -10,7 +10,10 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
   IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum),
   'no_supply' (a chip whose supply pin sits at 0 V), 'cap_voltage' (over the cap's rating from its
   Value like '100n 16V' or a Voltage field: a violation; above 80 %: a warning), 'resistor_power'
-  (V^2/R over the rating of its footprint size: a violation; above 50 %: a warning).
+  (V^2/R over the rating of its footprint size: a violation; above 50 %: a warning),
+  'sim_value_mismatch' (a resistor ngspice was given a value other than its drawn Value: the numbers are
+  for another circuit; a warning when the part has its own Sim.* fields).
+- Values are read as drawn (SI: '1M' is 1 MΩ, '10 k' is 10 kΩ), not as SPICE tokens (where M is milli).
 """
 from __future__ import annotations
 
@@ -153,6 +156,33 @@ def _tidy_passives(lines: list[str]) -> list[str]:
     return out
 
 
+SIM_FIELDS = re.compile(r"^Sim\.|^Spice_", re.I)   # a part whose simulation model is given apart from its Value
+VALUE_MATCH = 0.01                                # relative: 4k7 drawn and 4.7k simulated are one value
+
+
+def value_mismatches(parts: dict, sim_r: dict) -> list:
+    """[(ref, simulated token, why)] for each resistor whose value in the netlist ngspice ran is not its drawn
+    Value: kicad-cli or a model swapped something in, so the solved voltages are of another circuit.
+    why is '' when nothing explains it (a violation), else the reason it may be intended: the part has its
+    own Sim.* fields. A resistor not in the netlist, or whose Value or token is not a number, is not judged."""
+    out = []
+    for ref, info in sorted(parts.items()):
+        tok = sim_r.get(ref, sim_r.get("R" + ref))
+        if not ref.startswith("R") or tok is None:
+            continue
+        drawn = SIM.kicad_value(info.get("value"))
+        try:
+            ran = SIM._spice_value(str(tok))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if drawn is None or ran is None:
+            continue
+        if abs(drawn - ran) > VALUE_MATCH * max(abs(drawn), abs(ran), 1e-12):
+            own = sorted(k for k in info.get("fields", {}) if SIM_FIELDS.match(k))
+            out.append((ref, str(tok), f"its own simulation fields ({', '.join(own)}) set {tok}" if own else ""))
+    return out
+
+
 @mcp.tool()
 def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict | None = None,
                    margin_v: float = 0.3, timeout_s: float = 120) -> dict:
@@ -166,7 +196,9 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     Parts without a SPICE model are left out; nets they drive, or with no DC path, are 'unknown'.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
-    Returns {passed, nets {name: V}, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
+    Each resistor's simulated value is checked against its drawn Value (sim_value_mismatch: the voltages would
+    be for another circuit), and its DC current is given (currents {ref: A}, pin 1 to pin 2).
+    Returns {passed, nets {name: V}, currents, unknown {name: why}, violations, warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 
 
@@ -377,6 +409,15 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 violations.append({"check": "below_ground", "part": ref, "pin": f"{ref}.{pin}", "net": net,
                                    "volts": v, "ground": bot, "why": f"{v:.3g} V below the chip's ground {bot:.3g} V"})
 
+    # the circuit ngspice solved is the one drawn: each resistor's value in the netlist against its Value
+    sim_r = {n: v for n, k, _, v in elems if k == "R"}
+    for ref, sim_tok, why in value_mismatches(parts, sim_r):
+        (warnings if why else violations).append(
+            {"check": "sim_value_mismatch", "part": ref, "value": parts[ref]["value"], "simulated": sim_tok,
+             "why": why or f"{ref} is drawn as {parts[ref]['value']!r} but ngspice was given {sim_tok}: "
+                           f"every voltage here is for a different circuit"})
+    currents = {}
+
     # passives: cap ratings, resistor power
     for ref, info in sorted(parts.items()):
         pins = sorted(by_ref.get(ref, []))
@@ -395,10 +436,11 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 elif dv > 0.8 * rating:
                     warnings.append(item)
         elif ref[:1] == "R":
-            try:
-                r = SIM._spice_value(info["value"])
-            except (AttributeError, TypeError):
+            r = SIM.kicad_value(info["value"])     # the Value as drawn: '1M' is a megohm, not a milliohm
+            if r is None:
                 continue
+            if r > 0:                               # from pin 1 to pin 2 (Ohm's law on the solved voltages)
+                currents[ref] = SIM._sig((volts[pins[0][1]] - volts[pins[1][1]]) / r)
             m = re.search(r"(?:^|[_:])R_(\d{4})_", info["footprint"])
             if not m or m.group(1) not in _R_PKG_W or r <= 0:
                 continue
@@ -410,7 +452,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             elif p > 0.5 * rating:
                 warnings.append(item)
 
-    return {"passed": not violations, "nets": volts, "unknown": unknown_out, "violations": violations,
+    return {"passed": not violations, "nets": volts, "currents": currents, "unknown": unknown_out,
+            "violations": violations,
             "warnings": warnings, "rails": {k.lstrip("/"): v for k, v in rail_v.items()},
             "rails_unknown": sorted(rails_unknown), "skipped": sorted(set(skipped) | set(dropped)),
             **({"assumed_models": assumed} if assumed else {}),

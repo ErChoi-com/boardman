@@ -132,10 +132,7 @@ class Board:
             m = {"kind": "R", "nets": two, "value": d.get("r", 1e-3), "tol": None}
         elif re.match(r"Device:(R|C|L)(_Small)?(_US)?$", lib) and two:
             k = lib.split(":")[1][0]
-            try:
-                v = SIM._spice_value(val)
-            except (AttributeError, TypeError, ValueError):
-                v = None
+            v = SIM.kicad_value(val)                # the Value as drawn (SI: '1M' is mega)
             if not v:
                 self.left_out[ref] = f"value {val!r} is not a number"
                 return
