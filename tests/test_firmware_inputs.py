@@ -147,11 +147,11 @@ def test_each_input_is_read_on_its_real_pin(work):
     """Each button pressed (SW1 on PA2, SW2 on PB12, the thumbstick's push on PA7) makes the
     firmware read 0 on exactly that pin and 1 again when released; a voltage set on PA0 reads back
     as its ADC count; a pin driven low reads 0; PA6, pulled up in pins.json with nothing on it,
-    reads 1 from boot; USB is reported as not simulated.
+    reads 1 from boot; the USB host is there and finds no device, as this firmware never starts USB.
     Catches: a press landing on another port or pin, polarity inverted, the switch inside the
     thumbstick symbol not a button, the ADC channel misnumbered or volts misscaled (V vs uV),
     events applied out of order or at the wrong time, internal pulls ignored (PA6 reads 0),
-    USB silently passing for simulated."""
+    a USB device reported on a board whose firmware has none."""
     sch, fw = _board(work)
     events = [{"at": 0.0, "adc": "PA0", "volts": 1.65},
               {"at": 0.2, "press": "SW1"}, {"at": 0.3, "release": "SW1"},
@@ -162,7 +162,8 @@ def test_each_input_is_read_on_its_real_pin(work):
     out = F.run_firmware(sch, _elf(work), fw, seconds=1.0, out_dir=str(work / "renode"), inputs=events)
     assert out["errors"] == [], out
     assert out["held"] == {"PA6": True}, out
-    assert any(m.startswith("USB (PA11, PA12)") for m in out["not_modelled"]), out
+    assert not any(m.startswith("USB (PA11, PA12)") for m in out["not_modelled"]), out
+    assert out["usb"]["configured"] is False and out["usb"]["reports"] == [], out["usb"]
     got = out["inputs"]
     assert [{k: v for k, v in e.items() if k not in ("at", "uart")} for e in got] == \
            [{k: v for k, v in e.items() if k != "at"} for e in events], got

@@ -483,7 +483,8 @@ class Cosim:
             self.report_uart = report_uart
             self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
             self.tick = self._warm_up(warm_up_s)
-            # reports come from the USB host when it has the board configured, unless a UART is asked for
+            # reports come from the USB host when it has the board configured as a HID device, unless a UART is
+            # asked for; what stopped an enumeration is in bench.errors
             self.over_usb = report_uart is None and self._enumerated(warm_up_s + 0.3)
             self.slice = float(slice_s) if slice_s else (self.tick / 2 if self.tick else 0.5e-3)
             self.spice: Stepper | None = None
@@ -514,7 +515,7 @@ class Cosim:
         if not self._configured():
             return False
         self.bench.run(0.005)           # the class requests after it, and the first report
-        return True
+        return "HID" in self.bench.state()["usb"]["interfaces"]
 
     def _configured(self) -> bool:
         return bool(self.bench.state().get("usb", {}).get("configured"))

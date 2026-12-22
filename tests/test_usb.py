@@ -1,8 +1,8 @@
-"""USB on the simulated STM32F072 (kicad_mcp/usb_overlay.py): two drivers written by different people,
-unmodified, enumerated by the simulated host; and the peripheral's own rules, checked register by register.
+"""USB on the simulated STM32F072 (kicad_mcp/usb_overlay.py): two drivers, unmodified, enumerated by the
+simulated host; and the peripheral's own rules, checked register by register.
 
-The drivers: the gamepad example's bare-metal HID one (examples/gamepad-two-stick/firmware/usb.c), run on
-its board, and libopencm3's, under a CDC echo (tests/firmware/usb_cdc_echo.c). libopencm3 is LGPL, so it
+The drivers: this project's own gamepad example's bare-metal HID one (examples/gamepad-two-stick/firmware/usb.c), run on
+its board, and an independent one, libopencm3's, under a CDC echo (tests/firmware/usb_cdc_echo.c). libopencm3 is LGPL, so it
 isn't here: set LIBOPENCM3 to a checkout of LIBOPENCM3_COMMIT built with `make TARGETS=stm32/f0 lib`.
 
 Needs Renode (RENODE), kicad-cli and arm-none-eabi-gcc. About a minute.
@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp import usb_overlay as U
 from kicad_mcp.bench import Renode, _mon_path
-from kicad_mcp.firmware import run_firmware
+from kicad_mcp.firmware import export_renode, run_firmware
 
 HERE = Path(__file__).resolve().parent
 GAMEPAD = HERE.parent / "examples" / "gamepad-two-stick"
@@ -48,8 +49,9 @@ def _hid_events() -> list:
             {"t": 0.1, "event": "control", "name": "string_1", "error": None, "data": "0803440049005900"},
             {"t": 0.1, "event": "configured"},
             {"t": 0.1, "event": "control", "name": "set_idle", "error": "stall", "data": ""},
-            {"t": 0.1, "event": "control", "name": "report_descriptor", "error": None, "data": report},
-            {"t": 0.2, "event": "report", "ep": 1, "data": "05fe"},
+            {"t": 0.1, "event": "control", "name": "report_descriptor", "error": None, "data": report,
+             "setup": "8106002200002200"},
+            {"t": 0.2, "event": "report", "ep": 1, "interface": 0, "data": "05fe"},
             {"t": 0.3, "event": "out", "ep": 1, "data": "80"},
             {"t": 0.4, "event": "error", "why": "endpoint 1 IN stalled: no longer used"}]
 
@@ -71,6 +73,21 @@ def test_summary_reports_a_failed_enumeration():
     s = U.summary(e)
     assert not s["configured"] and s["errors"] == [{"t": 0.1, "why": "set_configuration: stall"}]
     assert not U.summary(_hid_events() + [{"t": 0.5, "event": "detached"}])["configured"]
+
+
+def test_each_interface_has_its_own_report_descriptor():
+    """A composite device: the second interface's descriptor must not decode the first one's reports.
+    Catches: one set of fields for the whole device, and a list that grows without limit."""
+    second = "05010902a10109301581257f750895018106c0"          # one relative X byte
+    e = _hid_events()[:6] + [{"t": 0.1, "event": "control", "name": "report_descriptor", "error": None, "data": second,
+                              "setup": "8106002201001300"},
+                             {"t": 0.2, "event": "report", "ep": 1, "interface": 0, "data": "05fe"},
+                             {"t": 0.3, "event": "report", "ep": 2, "interface": 1, "data": "fe"}]
+    s = U.Summary()
+    assert s.add(e) == [] and s.add([{"t": 1, "event": "error", "why": "x"}]) == [{"t": 1, "why": "x"}]
+    assert [x["fields"] for x in s.out["reports"]] == [{"Button 1": 1, "Button 2": 0, "Button 3": 1, "X": -2}, {"X": -2}]
+    s.add(e[-1:] * (U.KEEP + 5))
+    assert len(s.out["reports"]) == U.KEEP and s.out["reports_total"] == U.KEEP + 7
 
 
 def test_a_repeated_usage_keeps_all_its_values():
@@ -292,6 +309,72 @@ def test_32_bit_access_works_too():
     m.write(BTABLE, 0)
 
 
+def test_a_bus_reset_clears_the_device_but_not_received_packets():
+    """USB reset: address and EF 0, endpoints disabled with their toggles 0, a CTR not yet served kept, the reset
+    lasting 10 ms before frames. Catches a stale address or toggle surviving into the next enumeration."""
+    m = _bare()
+    _powered(m)
+    assert m.setup(bytes(8)) == "Ack"
+    m.write(DADDR, 0x85)
+    m.r.py("d.HostReset()")
+    assert m.read(DADDR) == 0 and m.read(_epr(0)) & 0xF870 == 0x8000, hex(m.read(_epr(0)))
+    assert m.read(ISTR) & RESET
+    m.write(ISTR, 0)
+    m.r.cmd('emulation RunFor "0.008"')
+    assert not m.read(ISTR) & SOF
+    m.r.cmd('emulation RunFor "0.004"')
+    assert m.read(ISTR) & SOF
+    first = m.read(FNR) & 0x7FF
+    m.r.cmd('emulation RunFor "0.005"')
+    assert (m.read(FNR) & 0x7FF) - first == 5
+
+
+def test_enable_mask_table_and_status_bits():
+    """EF off: no answer. The interrupt line: only flags whose CNTR mask is set. BTABLE: the table where it says.
+    A SETUP leaves an unserved CTR_TX. EP_KIND on a control endpoint: an OUT that isn't empty is refused.
+    Catches each of these ignored, which works with a driver that never depends on it."""
+    m = _bare()
+    _powered(m)
+    irq = "d.IRQ.IsSet"
+    m.write(DADDR, 0)
+    assert m.setup(bytes(8)) == "None"
+    m.write(DADDR, 0x80)
+    m.write(BTABLE, 0x200)
+    for off, v in ((0x200, 0x240), (0x202, 0), (0x204, 0x280), (0x206, 0x8400)):
+        m.write(PMA + off, v)
+    m.write(CNTR, WKUP)
+    _toggle(m, 0, {4: VALID})
+    assert m.in_(0)[0] == "Ack" and m.setup(b"abcdefgh") == "Ack"
+    assert m.read(PMA + 0x280) == 0x6261 and m.read(PMA + 0x206) & 0x3FF == 8
+    assert m.read(_epr(0)) & 0x8080 == 0x8080
+    assert m.ask(irq) == "False"
+    m.write(CNTR, CTR)
+    assert m.ask(irq) == "True"
+    m.write(BTABLE, 0)
+    _powered(m)
+    m.write(_epr(0), 0x0300 | m.read(_epr(0)) & 0x8080)
+    assert m.out(0, b"x", False) == "Stall" and m.out(0, b"", False) == "Ack"
+
+
+def test_what_is_not_simulated_is_logged_as_an_error():
+    """Catches: firmware that sets up an isochronous or double-buffered endpoint, or charger detection, running on
+    with no word that it gets nothing."""
+    m = _bare()
+    for epr, what in ((0x0403, "isochronous"), (0x0103, "double-buffered")):
+        _powered(m)
+        m.r.logged.clear()
+        m.write(_epr(3), epr | VALID << 4 | VALID << 12)
+        assert m.in_(3)[0] == "None" and m.out(3, b"x", False) == "None"
+        assert any(what in x for x in m.r.logged), (what, m.r.logged)
+    m.r.logged.clear()
+    m.write(BCDR, 0x8001)
+    m.write(BCDR, 0x8000)
+    assert m.ask("d.Attached") == "True"
+    assert any("charger" in x for x in m.r.logged), m.r.logged
+    m.write(CNTR, 2)
+    assert m.ask("d.Attached") == "False"
+
+
 def test_suspend_resume_and_the_missed_frames():
     """An idle bus raises SUSP after 3 ms and ESOF each missed frame until FSUSP is set; a resume the firmware
     drives is timed by ESOFs, reaches the host, and ends in WKUP and frames again.
@@ -306,17 +389,20 @@ def test_suspend_resume_and_the_missed_frames():
     assert m.read(ISTR) & (SOF | ESOF | SUSP) == ESOF
     m.r.cmd('emulation RunFor "0.003"')
     assert m.read(ISTR) & (SOF | ESOF | SUSP) == ESOF | SUSP
-    m.write(CNTR, 0x0008)
+    m.r.py("d.HostResume()")
+    assert not m.read(ISTR) & WKUP, "WKUP is for a peripheral in suspend mode"
+    m.r.py("d.HostSuspend()")
+    m.write(CNTR, 0x000C)
     m.write(ISTR, 0)
     m.r.cmd('emulation RunFor "0.005"')
     assert m.read(ISTR) & (SOF | ESOF | SUSP) == 0
     m.r.py("w = []")
     m.r.py("d.RemoteWakeup += lambda: w.append(1)")
-    m.write(CNTR, 0x0018)
+    m.write(CNTR, 0x001C)
     m.r.cmd('emulation RunFor "0.002"')
     assert m.read(ISTR) & (SOF | ESOF | WKUP) == ESOF and m.ask("len(w)") == "1"
     m.r.py("d.HostResume()")
-    assert m.read(ISTR) & WKUP
+    assert m.read(ISTR) & WKUP and not m.read(CNTR) & 0x0004
     m.write(CNTR, 0)
     m.write(ISTR, 0)
     m.r.cmd('emulation RunFor "0.018"')
@@ -326,12 +412,18 @@ def test_suspend_resume_and_the_missed_frames():
 
 
 # ---------------------------------------------------------------------------- a whole board: HID
-def _gamepad() -> Path:
+def _gamepad(*subs) -> Path:
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
-    d = _folder("gamepad")
+    d = _folder("game pad")             # a space: paths go through Renode's monitor
     shutil.copytree(GAMEPAD / "board", d / "board")
     shutil.copytree(GAMEPAD / "firmware", d / "firmware", ignore=shutil.ignore_patterns("out"))
+    usb_c = d / "firmware" / "usb.c"
+    text = usb_c.read_text(encoding="utf-8")
+    for old, new in subs:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    usb_c.write_text(text, encoding="utf-8")
     subprocess.run(["sh", str(d / "firmware" / "build.sh")], check=True, capture_output=True, timeout=300)
     return d
 
@@ -360,12 +452,120 @@ def test_gamepad_enumerates_and_its_reports_follow_the_board():
     assert abs(moved["X"] - 64) <= 1, f"0.825 V of 3.3 V is a quarter: 64 of 255, not {moved['X']}"
     assert {k: v for k, v in after.items() if k != "X"} == {k: v for k, v in before.items() if k != "X"}
     assert u["out"] == [{"t": u["out"][0]["t"], "ep": 1, "data": "80"}]
-    assert 0 <= u["out"][0]["t"] - 0.3 <= 0.0015, "the endpoint is polled every millisecond"
+    assert 0 <= u["out"][0]["t"] - 0.3 <= 0.0015, "an endpoint left alone for its interval is served at once"
     duty = [i["value"] for i in out["inputs"] if "value" in i]
     assert duty == [0, 2400 * (128 * 60 // 255) // 100], duty     # logic.c caps the motor at 60 %
 
 
+# ---------------------------------------------------------------------------- the host, against devices that differ
+OUT_EP = "    7, 5, 0x01, 3, 64, 0, 8                      /* EP1 OUT interrupt, 8 ms */\n"
+IN_EP, INTERFACE = "7, 5, 0x81, 3, 64, 0, 1,", "9, 4, 0, 0, 2, 3, 0, 0, 0,"
+CFG_LEN, ONE = "#define CFG_LEN (9 + 9 + 9 + 7 + 7)", "9, 2, CFG_LEN, 0, 1, 1,"
+
+
+def _device(*subs) -> Machine:
+    """The gamepad's firmware with its usb.c changed, on a bare chip."""
+    d = _gamepad(*subs)
+    m = Machine(d, d / "firmware" / "out" / "gamepad.elf")
+    m.run(0.25)
+    return m
+
+
+def test_the_host_keeps_the_times_of_a_real_one():
+    """USB 2.0 7.1.7.3 and 7.1.7.5: 100 ms from attach to reset, 10 ms of reset and 10 of recovery, twice (once to
+    learn EP0's size); then EP1 IN every bInterval = 1 ms; a remote wakeup is answered; an MCU reset is a detach.
+    Catches firmware that is too slow for a PC but passes on an impatient, or a too patient, host."""
+    m = _device()
+    try:
+        assert U.summary(m.events)["errors"] == []
+        at = {k: [e["t"] for e in m.events if e["event"] == k] for k in ("attached", "reset", "control")}
+        assert len(at["reset"]) == 2 and abs(at["reset"][0] - at["attached"][0] - 0.1) < 1e-3, at
+        for r in at["reset"]:
+            assert next(t for t in at["control"] if t > r) - r >= 0.02, at
+        n = int(m.ask(f"monitor.Machine['sysbus.{U.HOST}'].ReportCount"))
+        m.run(0.1)
+        assert abs(int(m.ask(f"monitor.Machine['sysbus.{U.HOST}'].ReportCount")) - n - 100) <= 10
+        m.host("Suspend")
+        m.run(0.01)
+        cntr = m.read(CNTR)
+        m.write(CNTR, cntr | 0x10)                  # RESUME, as firmware that wakes the PC sets it
+        m.run(0.003)
+        m.write(CNTR, cntr)
+        m.run(0.05)
+        assert [e["event"] for e in m.events if e["event"] in ("suspend", "remote_wakeup", "resume")] == [
+            "suspend", "remote_wakeup", "resume"]
+        m.r.cmd("machine Reset")
+        m.run(0.01)
+        assert "detached" in [e["event"] for e in m.events] and not U.summary(m.events)["configured"]
+    finally:
+        m.r.close()
+
+
+def test_a_report_without_an_out_endpoint_goes_by_set_report():
+    """Catches: SET_REPORT never sent or with the wrong data; text typed at a HID device vanishing unsaid; a wrong
+    toggle from the device taken as good."""
+    m = _device((OUT_EP, ""), (IN_EP, IN_EP[:-1]), (INTERFACE, INTERFACE.replace("0, 0, 2, 3", "0, 0, 1, 3")),
+                (CFG_LEN, CFG_LEN.replace("7 + 7", "7")))
+    try:
+        m.host('SendReport "80"')
+        m.type("hi")
+        m.run(0.02)
+        sent = [e for e in m.events if e["event"] == "control" and e["name"] == "set_report"]
+        assert [(e["data"], e["error"], e["setup"]) for e in sent] == [("80", None, "2109000200000100")], sent
+        assert [x["why"][:21] for x in U.summary(m.events)["errors"]] == ["2 typed bytes dropped"], m.events[-4:]
+        e = m.read(_epr(1))
+        m.write(_epr(1), e & 0x070F | 0x8080 | 0x40)            # flips DTOG_TX
+        m.run(0.01)
+        assert "data toggle" in U.summary(m.events)["errors"][-1]["why"]
+    finally:
+        m.r.close()
+
+
+BAD = {     # what is wrong: (the change to the gamepad's usb.c, the error the host reports)
+    "a 4-byte configuration header": ([("if (type == 2) {", "if (type == 2 && wLength == 9) { ep0_send(cfg_desc, 4, 9); return; }\n"
+                                        "        if (type == 2) {")], "enumeration stopped at configuration_header: 4 bytes"),
+    "a 9-byte device descriptor": ([("ep0_send(dev_desc, sizeof dev_desc, wLength)", "ep0_send(dev_desc, 9, wLength)")],
+                                   "enumeration stopped at device_descriptor: 9 bytes"),
+    "isochronous audio": ([(CFG_LEN, CFG_LEN[:-1] + " + 9 + 9 + 7)"), (ONE, ONE.replace("0, 1, 1", "0, 2, 1")), (
+        OUT_EP, OUT_EP.replace("0, 8 ", "0, 8,") + "9,4,1,0,0,1,2,0,0, 9,4,1,1,1,1,2,0,0, 7,5,0x83,1,32,0,1\n")],
+        "endpoint 3 is isochronous"),
+    "mass storage": ([(INTERFACE, "9, 4, 0, 0, 2, 8, 6, 0x50, 0,"), (IN_EP, "7, 5, 0x81, 2, 64, 0, 1,"),
+                      (OUT_EP, OUT_EP.replace("0x01, 3", "0x01, 2"))], "class 8, subclass 6"),
+    "a report longer than its endpoint": ([(IN_EP, IN_EP.replace("64", "4"))], "endpoint 1 IN sent 7 bytes"),
+    "a status stage with data": ([("    BT_COUNT_TX(BT_EP0) = 0;\n    tx_left = 0;", "    BT_COUNT_TX(BT_EP0) = 1;\n    tx_left = 0;")],
+                                 "status stage was not an empty DATA1"),
+    "a data stage starting with DATA0": ([("    tx_zlp = (len < wlength)", "    USB_EPR(0) = (USB_EPR(0) & EP_MASK) | EP_CTR_RX | "
+                                           "EP_CTR_TX | EP_DTOG_TX;\n    tx_zlp = (len < wlength)")], "wrong data toggle in the data stage"),
+}
+
+
+def test_the_host_says_why_a_device_fails():
+    """Catches: an enumeration that stops, or a function left unused, with an empty error list."""
+    def errors(what):
+        m = _device(*BAD[what][0])
+        try:
+            return [e["why"] for e in U.summary(m.events)["errors"]]
+        finally:
+            m.r.close()
+    with ThreadPoolExecutor(min(3, os.cpu_count() or 1)) as pool:
+        got = dict(zip(BAD, pool.map(errors, BAD)))
+    unsaid = {what: got[what] for what, (_, why) in BAD.items() if not any(why in e for e in got[what])}
+    assert not unsaid, unsaid
+
+
 # ---------------------------------------------------------------------------- the second driver: CDC
+def test_other_peripherals_without_a_model_are_still_named():
+    """The DAC next to USB in the pin file. Catches: the USB note taking the place of all the other notes."""
+    d = _gamepad()
+    pins = d / "firmware" / "pins.json"
+    data = json.loads(pins.read_text(encoding="utf-8"))
+    data["pins"]["PA4"] = {**data["pins"].get("PA4", {}), "function": "DAC_OUT1"}
+    pins.write_text(json.dumps(data), encoding="utf-8")
+    ex = export_renode(str(next((d / "board").glob("*.kicad_sch"))), str(d / "out"), str(d / "firmware"))
+    notes = [x for x in ex["not_modelled"] if x.startswith(("DAC", "USB"))]
+    assert len(notes) == 2 and notes[0].startswith("DAC (PA4)") and notes[1] == U.LIMITS, notes
+
+
 @functools.lru_cache(None)
 def _cdc() -> Machine:
     lib = Path(os.environ.get("LIBOPENCM3") or "/nonexistent")

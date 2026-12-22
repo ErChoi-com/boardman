@@ -28,8 +28,12 @@ namespace Antmicro.Renode.Peripherals.USB
             device.RemoteWakeup += () => { Log("remote_wakeup", ""); remoteWakeup = true; };
         }
 
-        public void Reset()
+        public void Reset()                     // the MCU's reset lets go of the pull-up
         {
+            if(state != State.Detached)
+            {
+                Log("detached", "");
+            }
             Forget();
             timer.Enabled = true;
         }
@@ -45,23 +49,15 @@ namespace Antmicro.Renode.Peripherals.USB
             }
         }
 
-        // an output report: to the interrupt OUT endpoint when the device has one, else SET_REPORT on EP0
+        // an output report, its report ID first if the device uses them: to the HID interface that has it
         public void SendReport(string hex)
         {
-            var data = Bytes(hex);
-            var pipe = outs.FirstOrDefault(p => p.Type == Interrupt);
-            if(pipe != null)
+            if(!configured)
             {
-                pipe.Queue.Enqueue(data);
+                Error("output report not sent: the device is not configured");
+                return;
             }
-            else if(configured)
-            {
-                Control(0x21, 0x09, 0x0200, hidInterface, data, "set_report", null);
-            }
-            else
-            {
-                Log("error", Field("why", "report not sent: the device is not configured"));
-            }
+            reports.Enqueue(Bytes(hex));
         }
 
         public void Request(int requestType, int request, int value, int index, int length, string hex)
@@ -74,7 +70,7 @@ namespace Antmicro.Renode.Peripherals.USB
         {
             if(state != State.Running)
             {
-                Log("error", Field("why", "not suspended: the device is not enumerated"));
+                Error("not suspended: the device is not enumerated");
                 return;
             }
             suspended = true;
@@ -125,6 +121,12 @@ namespace Antmicro.Renode.Peripherals.USB
                 return;
             }
             tick++;
+            if(typed.Count > 0 && !outs.Any(p => p.Type == Bulk))
+            {
+                Error(typed.Count + " typed bytes dropped: " + (configured ? "the device has no serial port (CDC data) that takes them"
+                                                                           : "the device is not configured"));
+                typed.Clear();
+            }
             if(!device.Attached)
             {
                 if(state != State.Detached)
@@ -189,6 +191,10 @@ namespace Antmicro.Renode.Peripherals.USB
                 current = requests.Dequeue();
                 current.Started = tick;
             }
+            if(current == null && reports.Count > 0)    // the report descriptors, asked for first, are read
+            {
+                Report(reports.Dequeue());
+            }
             if(current != null)
             {
                 Advance(current);
@@ -212,11 +218,58 @@ namespace Antmicro.Renode.Peripherals.USB
                     }
                     p.Queue.Enqueue(chunk.ToArray());
                 }
-                if(p.Queue.Count > 0 && tick >= p.Next)
+                if(p.Queue.Count > 0 && tick >= p.Next && outs.Contains(p))
                 {
                     p.Next = tick + (p.Type == Interrupt ? (ulong)p.Interval * Ms(1) : 1);
                     PollOut(p);
                 }
+            }
+        }
+
+        // interrupt OUT when the interface has one (HID 1.11 4.4), else SET_REPORT (7.2.2)
+        private void Report(byte[] data)
+        {
+            var h = hids.FirstOrDefault(x => x.HasOutput && (!x.HasIds || x.OutputIds.Contains(data[0])));
+            if(h == null)
+            {
+                Error("output report not sent: no HID interface of the device has " + (hids.Any(x => x.HasOutput)
+                      ? "an output report with ID " + data[0] : "an output report"));
+                return;
+            }
+            var pipe = outs.FirstOrDefault(p => p.Type == Interrupt && p.Interface == h.Number);
+            if(pipe == null)
+            {
+                Control(0x21, 0x09, 0x0200 | (h.HasIds ? data[0] : 0), h.Number, data, "set_report", null);
+                return;
+            }
+            for(var i = 0; i < data.Length; i += pipe.Size)
+            {
+                pipe.Queue.Enqueue(data.Skip(i).Take(pipe.Size).ToArray());
+            }
+        }
+
+        // which output reports a report descriptor declares (HID 1.11 6.2.2: items of 0, 1, 2 or 4 data bytes)
+        private static void OutputReports(Hid h, List<byte> d)
+        {
+            var id = (byte)0;
+            for(var i = 0; i < d.Count;)
+            {
+                if(d[i] == 0xFE)                // a long item: its size is the next byte
+                {
+                    i += 3 + (i + 1 < d.Count ? d[i + 1] : 0);
+                    continue;
+                }
+                if((d[i] & 0xFC) == 0x84 && i + 1 < d.Count)
+                {
+                    h.HasIds = true;
+                    id = d[i + 1];
+                }
+                else if((d[i] & 0xFC) == 0x90)
+                {
+                    h.HasOutput = true;
+                    h.OutputIds.Add(id);
+                }
+                i += 1 + ((d[i] & 3) == 3 ? 4 : d[i] & 3);
             }
         }
 
@@ -228,16 +281,27 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 if(data1 != p.Data1)
                 {
-                    Log("error", Field("why", "endpoint " + p.Number + " IN repeated a data toggle: packet dropped"));
+                    Error("endpoint " + p.Number + " IN repeated a data toggle: packet dropped");
                     return;
                 }
                 p.Data1 = !p.Data1;
+                if(data.Length > p.Size)
+                {
+                    Error("endpoint " + p.Number + " IN sent " + data.Length + " bytes, more than the " + p.Size
+                          + " in its descriptor: no longer used");
+                    ins.Remove(p);
+                    return;
+                }
                 if(p.Type == Bulk)
                 {
                     foreach(var b in data)
                     {
                         CharReceived?.Invoke(b);
                     }
+                }
+                else if(p.Class != ClassHid)
+                {
+                    Log("notification", Field("ep", p.Number) + "," + Field("data", Hex(data)));
                 }
                 else
                 {
@@ -246,7 +310,7 @@ namespace Antmicro.Renode.Peripherals.USB
                     if(hex != p.Last)       // a device may send the same report every millisecond
                     {
                         p.Last = hex;
-                        Log("report", Field("ep", p.Number) + "," + Field("data", hex));
+                        Log("report", Field("ep", p.Number) + "," + Field("interface", p.Interface) + "," + Field("data", hex));
                     }
                 }
             }
@@ -411,7 +475,7 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 return false;
             }
-            Log("error", Field("why", "enumeration stopped at " + t.Name + ": " + t.Error));
+            Error("enumeration stopped at " + t.Name + ": " + t.Error);
             state = State.Failed;
             return true;
         }
@@ -447,11 +511,23 @@ namespace Antmicro.Renode.Peripherals.USB
                 {
                     return;
                 }
-                strings = d.Got.Count == 18 ? new[] { d.Got[14], d.Got[15], d.Got[16] } : new byte[0];
+                if(d.Got.Count != 18 || d.Got[1] != 1)
+                {
+                    d.Error = d.Got.Count + " bytes, not the 18 of a device descriptor";
+                    Failed(d);
+                    return;
+                }
+                strings = new[] { d.Got[14], d.Got[15], d.Got[16] };
                 Control(0x80, 6, 0x0200, 0, new byte[9], "configuration_header", h =>
                 {
-                    if(Failed(h) || h.Got.Count < 9)
+                    if(Failed(h))
                     {
+                        return;
+                    }
+                    if(h.Got.Count != 9 || h.Got[1] != 2 || h.Got[2] + (h.Got[3] << 8) < 9)
+                    {
+                        h.Error = h.Got.Count + " bytes, not the 9 a configuration descriptor starts with";
+                        Failed(h);
                         return;
                     }
                     Control(0x80, 6, 0x0200, 0, new byte[h.Got[2] | (h.Got[3] << 8)], "configuration_descriptor", Configure);
@@ -465,14 +541,20 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 return;
             }
+            var config = t.Got.ToArray();
+            if(config.Length != t.Data.Length)
+            {
+                t.Error = config.Length + " bytes of the " + t.Data.Length + " its header announces";
+                Failed(t);
+                return;
+            }
             // strings with the 255 a PC asks for: the device ends the data early
             Control(0x80, 6, 0x0300, 0, new byte[255], "string_languages", null);
             foreach(var s in strings.Where(x => x != 0))
             {
                 Control(0x80, 6, 0x0300 | s, 0x0409, new byte[255], "string_" + s, null);
             }
-            var config = t.Got.ToArray();
-            Control(0x00, 9, config.Length > 5 ? config[5] : 1, 0, new byte[0], "set_configuration", c =>
+            Control(0x00, 9, config[5], 0, new byte[0], "set_configuration", c =>
             {
                 if(!Failed(c))
                 {
@@ -485,7 +567,8 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private void Interfaces(byte[] config)
         {
-            int cls = 0, number = 0, alternate = 0;
+            int cls = 0, number = 0, alternate = 0, serial = -1;
+            var driven = false;
             for(var i = 0; i + 1 < config.Length && config[i] >= 2; i += config[i])
             {
                 var type = config[i + 1];
@@ -494,30 +577,50 @@ namespace Antmicro.Renode.Peripherals.USB
                     number = config[i + 2];
                     alternate = config[i + 3];
                     cls = config[i + 5];
-                    if(cls == 2)                // CDC control: 115200 8N1, then DTR and RTS on, as opening the port does
+                    var modem = cls == ClassCdc && config[i + 6] == 2;          // the abstract control model
+                    serial = cls == ClassCdcData && serial < 0 ? number : serial;
+                    driven = alternate == 0 && (cls == ClassHid || modem || (cls == ClassCdcData && serial == number));
+                    if(alternate != 0)
+                    {
+                        Error("interface " + number + "'s alternate setting " + alternate + " is never selected: not simulated");
+                    }
+                    else if(!driven)
+                    {
+                        Error("interface " + number + " (class " + cls + ", subclass " + config[i + 6] + ") is enumerated and left alone: "
+                              + (cls == ClassCdcData ? "one serial port is simulated" : "the simulated host has no driver for it"));
+                    }
+                    if(driven && modem)         // CDC control: 115200 8N1, then DTR and RTS on, as opening the port does
                     {
                         Control(0x21, 0x20, 0, number, new byte[] { 0x00, 0xC2, 0x01, 0x00, 0, 0, 8 }, "set_line_coding", null);
                         Control(0x21, 0x22, 3, number, new byte[0], "set_control_line_state", null);
                     }
                 }
-                else if(type == 0x21 && cls == 3 && config[i] >= 9)
+                else if(type == 0x21 && cls == ClassHid && driven && config[i] >= 9)
                 {
-                    hidInterface = number;
+                    var hid = new Hid { Number = number };
+                    hids.Add(hid);
                     Control(0x21, 0x0A, 0, number, new byte[0], "set_idle", null);       // a device may stall this one
-                    Control(0x81, 6, 0x2200, number, new byte[config[i + 7] | (config[i + 8] << 8)], "report_descriptor", null);
+                    Control(0x81, 6, 0x2200, number, new byte[config[i + 7] | (config[i + 8] << 8)], "report_descriptor",
+                            t => OutputReports(hid, t.Got));
                 }
-                else if(type == 5 && config[i] >= 7 && alternate == 0)
+                else if(type == 5 && config[i] >= 7)
                 {
                     var p = new Pipe
                     {
+                        Class = cls, Interface = number,
                         Number = config[i + 2] & 0x0F, Type = config[i + 3] & 3, Interval = Math.Max(1, (int)config[i + 6]),
                         Size = (config[i + 4] | (config[i + 5] << 8)) & 0x7FF,
                     };
                     if(p.Type != Interrupt && p.Type != Bulk)
                     {
-                        Log("error", Field("why", "endpoint " + p.Number + " is isochronous: not simulated"));
+                        Error("endpoint " + p.Number + " is " + (p.Type == 1 ? "isochronous" : "a second control endpoint")
+                              + ": not simulated");
                     }
-                    else
+                    else if(driven && p.Size == 0)
+                    {
+                        Error("endpoint " + p.Number + " has a packet size of 0: not used");
+                    }
+                    else if(driven)
                     {
                         ((config[i + 2] & 0x80) != 0 ? ins : outs).Add(p);
                     }
@@ -528,13 +631,20 @@ namespace Antmicro.Renode.Peripherals.USB
         private void Forget()
         {
             state = State.Detached;
+            var lost = typed.Count + reports.Count + outs.Sum(p => p.Queue.Count);
+            if(lost > 0)
+            {
+                Error("the device left the bus with " + lost + " typed bytes or reports not sent");
+            }
             requests.Clear();
+            reports.Clear();
             typed.Clear();
+            hids.Clear();
             ins.Clear();
             outs.Clear();
             current = null;
             strings = new byte[0];
-            address = packet0 = hidInterface = 0;
+            address = packet0 = 0;
             configured = suspended = remoteWakeup = false;
             wait = 0;
             ReportCount = 0;
@@ -550,6 +660,8 @@ namespace Antmicro.Renode.Peripherals.USB
                            + "," + Field("event", kind) + (fields == "" ? "" : "," + fields) + "}");
             }
         }
+
+        private void Error(string why) => Log("error", Field("why", why));
 
         private static string Field(string k, string v) => "\"" + k + "\":" + Quote(v);
 
@@ -574,6 +686,7 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us
         private const int NewAddress = 5, SilentTries = 24, Bulk = 2, Interrupt = 3;
+        private const int ClassCdc = 2, ClassHid = 3, ClassCdcData = 10;
 
         private readonly IMachine machine;
         private readonly BoardmanStm32Usb device;
@@ -581,12 +694,14 @@ namespace Antmicro.Renode.Peripherals.USB
         private readonly List<string> events = new List<string>();
         private readonly Queue<Transfer> requests = new Queue<Transfer>();
         private readonly Queue<byte> typed = new Queue<byte>();
+        private readonly Queue<byte[]> reports = new Queue<byte[]>();
+        private readonly List<Hid> hids = new List<Hid>();
         private readonly List<Pipe> ins = new List<Pipe>();
         private readonly List<Pipe> outs = new List<Pipe>();
         private Transfer current;
         private State state;
         private ulong tick, wait;
-        private int address, packet0, hidInterface;
+        private int address, packet0;
         private bool configured, suspended, remoteWakeup;
         private byte[] strings = new byte[0];
 
@@ -594,9 +709,16 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private enum Stage { Setup, Data, Status }
 
+        private class Hid
+        {
+            public int Number;
+            public bool HasOutput, HasIds;
+            public readonly HashSet<byte> OutputIds = new HashSet<byte>();
+        }
+
         private class Pipe
         {
-            public int Number, Type, Interval, Size, Silent;
+            public int Class, Interface, Number, Type, Interval, Size, Silent;
             public ulong Next;
             public bool Data1;
             public string Last;

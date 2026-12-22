@@ -41,8 +41,8 @@ from pathlib import Path
 
 from .app import mcp
 from .fwsim import chip_for
-from .usb_overlay import output_report, summary
-from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _renode_port, _Sch, export_renode,
+from .usb_overlay import Summary, output_report
+from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _mon_path, _renode_port, _Sch, export_renode,
                        pin_name, read_firmware, renode_exe)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
@@ -278,7 +278,8 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
-            "uarts": uarts + ([ex["usb"]] if ex["usb"] else []), "firmware_uarts": ex["uarts"],
+            "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
+            "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
             "not_simulated": not_simulated, **board}
 
 
@@ -352,11 +353,6 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
 
 class RenodeError(RuntimeError):
     pass
-
-
-def _mon_path(path) -> str:
-    """A file argument for the monitor: forward slashes, spaces escaped (it can't take a quoted @path)."""
-    return "@" + Path(path).resolve().as_posix().replace(" ", "\\ ")
 
 
 class Renode:
@@ -639,7 +635,8 @@ class Bench:
         self._applied_hooks: dict = {}
         self.led_events: list = []
         self.usb_total = 0
-        self.usb_events: list = []      # what the simulated USB host saw since the board started
+        self.usb = Summary()
+        self.usb_events: list = []      # the last of what the simulated USB host saw since the board started
         self.last: dict = {"t": 0.0}
         self.regs: dict = {}
         self.t = 0.0
@@ -792,10 +789,9 @@ class Bench:
         del self.led_events[:-LED_EVENTS_KEEP]
         self.usb_total += len(s["usb"])
         self.usb_events += s["usb"]
-        if len(self.usb_events) > USB_EVENTS_KEEP:      # the enumeration stays, old reports go
-            old = self.usb_events[:-USB_EVENTS_KEEP // 2]
-            self.usb_events = ([e for e in old if e["event"] not in ("report", "out")]
-                               + self.usb_events[-USB_EVENTS_KEEP // 2:])
+        del self.usb_events[:-USB_EVENTS_KEEP]
+        for e in self.usb.add(s["usb"]):
+            self._error(f"USB: {e['why']}")
         self.regs = regs                # the raw registers read this step (timers, ports), for co-simulation
         self.last = self._decode(regs, s["leds"])
 
@@ -932,9 +928,10 @@ class Bench:
         with self._ulock:
             totals = dict(self.uart_total)
         if self.plan["usb"]:
-            u = summary(list(self.usb_events))
-            s["usb"] = {**{k: u[k] for k in ("configured", "device", "interfaces", "errors")},
-                        "report": u["reports"][-1] if u["reports"] else None}
+            u = self.usb.out
+            s["usb"] = {**{k: u[k] for k in ("configured", "device")},
+                        "interfaces": list(u["interfaces"]), "errors": list(u["errors"]),
+                        "report": next(iter(u["reports"][-1:]), None)}
         s.update(running=self._running.is_set(), speed=self.speed, mips=self.mips, errors=list(self.errors),
                  uart_total=totals, closed=self._closed)
         return s
