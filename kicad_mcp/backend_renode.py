@@ -6,13 +6,15 @@ import codecs
 import contextlib
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RENODE_ARGS, RESET_VECTORS, _mon_path, renode_exe
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -50,9 +52,11 @@ class Renode:
     def __init__(self, exe: Path | None = None, log: Path | None = None):
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None
+        # its own configuration and history, which Renode rewrites on every command
+        self._home = Path(tempfile.mkdtemp(prefix="tracewright-renode-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *RENODE_ARGS], cwd=exe.parent, stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
         self.wall_s = COMMAND_S
@@ -166,6 +170,7 @@ class Renode:
                 with self._got:
                     self._log.close()
                     self._log = None
+            shutil.rmtree(self._home, ignore_errors=True)
 
 
 # IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.

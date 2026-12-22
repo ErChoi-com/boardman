@@ -13,6 +13,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -36,6 +37,12 @@ CLK = 125_000_000                       # clk_sys as the SDK sets it
 LINE = re.compile(r"pot (\d+) rc (\d+) irqs (\d+) ticks (\d+) loop (\d+) gate (\d+) sw (\d)[\r\n]")
 
 
+def lacks(why: str):
+    """A tool or download that isn't here: a skip. But the Linux CI job installs them all, so there it is a failure."""
+    assert not (os.environ.get("CI") and sys.platform == "linux"), why
+    raise unittest.SkipTest(why)
+
+
 def _once(key, make):
     if key not in _MADE:
         _MADE[key] = make()
@@ -47,14 +54,14 @@ def _build(name: str, files: dict) -> str:
     def build():
         for tool in ("arm-none-eabi-gcc", "cmake", "ninja"):
             if not shutil.which(tool):
-                raise unittest.SkipTest(f"{tool} is needed to build the test firmware")
+                lacks(f"{tool} is needed to build the test firmware")
         if not (Path(os.environ.get("PICO_SDK_PATH") or "/nowhere") / "pico_sdk_init.cmake").is_file():
-            raise unittest.SkipTest("PICO_SDK_PATH doesn't name a Pico SDK")
+            lacks("PICO_SDK_PATH doesn't name a Pico SDK")
         try:
             fwsim.node_exe()
             fwsim.find_package("rp2040js")
         except FileNotFoundError as e:
-            raise unittest.SkipTest(str(e)) from None
+            lacks(str(e))
         d = _DIR / name
         d.mkdir()
         for to, src in files.items():
@@ -251,7 +258,7 @@ def test_an_sdk_example_sends_serial_from_pio():
     Catches: PIO time not following the state machine's divider and delays, bits lost between steps."""
     ex = Path(os.environ.get("PICO_EXAMPLES_PATH") or "/nowhere") / "pio" / "uart_tx"
     if not ex.is_dir():
-        raise unittest.SkipTest("PICO_EXAMPLES_PATH doesn't name pico-examples")
+        lacks("PICO_EXAMPLES_PATH doesn't name pico-examples")
     # pioasm would have to be built for the host: this is uart_tx.pio assembled (pull side 1 [7]; set x, 7 side 0
     # [7]; out pins, 1; jmp x-- [6]) with the init function's c-sdk part taken from the file
     pio = (ex / "uart_tx.pio").read_text(encoding="utf-8")

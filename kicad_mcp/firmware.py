@@ -842,6 +842,15 @@ def _hold_lines(held: dict) -> list[str]:
     return [f"sysbus.{_renode_port(p)[0]} OnGPIO {_renode_port(p)[1]} {str(v).lower()}" for p, v in sorted(held.items())]
 
 
+def renode_args(home: Path) -> list[str]:
+    """Renode's arguments, with its configuration and history of commands in the folder `home`. By default all the user's Renodes
+    share one history file: on Windows two that write it at once stop, and our commands would end up in it."""
+    home = Path(home).resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config").write_text(f"[general]\nhistory-path = {(home / 'history').as_posix()}\n", encoding="utf-8")
+    return [*RENODE_ARGS, "--config", str(home / "config")]
+
+
 def renode_exe() -> Path:
     """The Renode executable: the RENODE environment variable (the executable or its folder),
     else renode on PATH."""
@@ -1106,7 +1115,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     errors = []
     with open(log, "wb") as fh:
         try:
-            subprocess.run([str(exe), *RENODE_ARGS, "-e", f"include {_mon_path(run)}"], cwd=exe.parent, stdin=subprocess.DEVNULL,
+            subprocess.run([str(exe), *renode_args(out / "renode"), "-e", f"include {_mon_path(run)}"], cwd=exe.parent, stdin=subprocess.DEVNULL,
                            stdout=fh, stderr=subprocess.STDOUT, timeout=limit, check=False)
         except subprocess.TimeoutExpired:
             errors.append(f"Renode still running after {limit:g} s wall time: killed")
