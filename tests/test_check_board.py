@@ -140,10 +140,11 @@ def test_clean_board_passes_every_section(work):
         bad = {n: s["failures"] for n, s in out["sections"].items() if s["passed"] is False}
         checked = {n for n, s in out["sections"].items() if s["passed"]}
         assert checked == set(SECTIONS) - {"analog", "signals", "pcb", "copper"}, out["not_checked"]
-        assert out["sections"]["analog"]["status"] == "doesn't apply", out["sections"]["analog"]
+        for n in ("analog", "signals"):
+            assert out["sections"][n]["status"] == "doesn't apply", out["sections"][n]
         assert out["status"] == "partly checked" and not bad, bad
         assert out["why"] == ("No problems found in erc, voltages, design, worst_case, stress, drawing. "
-                              "Not checked: signals, pcb, copper."), out["why"]
+                              "Not checked: pcb, copper."), out["why"]
         assert out["sections"]["pcb"].get("skipped") is True, out["sections"]["pcb"]
 
     P.postcondition(f, gen, holds, seeds=range(3))
@@ -312,9 +313,8 @@ def test_a_board_that_was_mostly_not_checked_does_not_pass(work):
     out = _D().check_board(_header_and_two_resistors(work)["project"], {})
     _shape_ok(out)
     assert out["status"] == "partly checked" and out["passed"] is None, out
-    for name in ("voltages", "signals"):
-        assert out["sections"][name]["status"] == "not checked", out["sections"][name]
-        assert name in out["why"].split("Not checked:")[1], out["why"]
+    assert out["sections"]["voltages"]["status"] == "not checked", out["sections"]["voltages"]
+    assert "voltages" in out["why"].split("Not checked:")[1], out["why"]
     from kicad_mcp.check_voltages import check_voltages
     from kicad_mcp.signals import check_signals
     sch = _header_and_two_resistors(work / "again")["schematic"]
@@ -346,7 +346,7 @@ def test_a_part_left_unconnected_still_has_its_checks(work):
 def test_doesnt_apply_says_what_was_looked_for(work):
     p = _header_and_two_resistors(work)
     out = _D().check_board(p["project"], {})
-    for name, part in (("design", "no LED, crystal"), ("analog", "no amplifier")):
+    for name, part in (("design", "no LED, crystal"), ("analog", "no amplifier"), ("signals", "no chip")):
         s = out["sections"][name]
         assert s["status"] == "doesn't apply" and s["passed"] is None and part in s["why"], s
         assert any(n.startswith(f"{name}: ") for n in out["not_applicable"]), out["not_applicable"]
@@ -399,6 +399,50 @@ def test_a_part_nobody_recognises_is_never_called_absent():
                       ("U3", ("Sensor_Temperature:LM35", ["VOUT"])), ("TH1", ("Device:Thermistor_NTC", "12")),
                       ("J2", ("Connector_Audio:AudioJack3", "TRS")), ("J3", ("Connector:Conn_Coaxial", "12"))):
         assert D._no_analog(board({"R1": r, ref: part})) is None, part
+
+
+def test_signals_dont_apply_only_to_a_board_with_nothing_that_signals(tmp_path):
+    """Catches: 'doesn't apply' said over a socket, a bus, a pair, a length rule, or a part nobody recognises."""
+    from types import SimpleNamespace
+    sch = tmp_path / "b.kicad_sch"
+
+    def left(part=None, nets=("A", "B")):
+        parts = {"R1": ("Device:R", "passive"), "J1": ("Connector_Generic:Conn_01x04", "passive"), "Q1": ("Transistor_FET:2N7002", "passive"),
+                 "D1": ("Device:LED", "passive"), **({"X9": part} if part else {})}
+        return _D()._signal_parts(SimpleNamespace(
+            parts={r: {"lib": lib, "pins": {"1": {"name": "1", "type": t}}} for r, (lib, t) in parts.items()}, nets={n: [] for n in nets}), sch)
+    assert left() == []
+    for part in (("Connector:USB_C_Receptacle", "passive"), ("Connector:RJ45", "passive"), ("Connector:Conn_Coaxial", "passive"),
+                 ("my_lib:Thing", "passive"), ("LED:WS2812B", "passive"), ("", "passive"), ("Device:Crystal", "passive"),
+                 ("Connector_Generic:Conn_01x02", "output"), ("MCU_ST_STM32F4:STM32F407VGTx", "bidirectional")):
+        assert [x.split()[0] for x in left(part)] == ["X9"], part
+    for nets in (("CAN_P", "CAN_N"), ("TX+", "TX-"), ("USB_DP", "A"), ("SDA", "A")):
+        assert left(nets=nets), nets
+    (tmp_path / "b.kicad_dru").write_text("(version 1)\n(rule clk (constraint length (max 30mm)))", encoding="utf-8")
+    assert left() == ["a length rule in b.kicad_dru"]
+
+
+def test_a_transistor_with_no_analog_intent_is_named_with_the_intent_to_give(work):
+    """Catches: a transistor stage nobody looked at behind a reason that doesn't name it; an example the intent refuses."""
+    import json
+    import re
+    p = create_project(str(work / "q"), "b")
+    sch = p["schematic"]
+    SC.add_symbol(sch, "Transistor_BJT:MMBT3904", 40 * G, 40 * G, ref="Q1", value="MMBT3904")
+    for ref, x, nets in (("R1", 24, ("IN", "BASE")), ("R2", 56, ("+5V", "OUT"))):
+        SC.add_symbol(sch, "Device:R", x * G, 24 * G, ref=ref, value="10k")
+        SC.label_pin(sch, f"{ref}.1", nets[0])
+        SC.label_pin(sch, f"{ref}.2", nets[1])
+    SC.label_pin(sch, "Q1.1", "BASE")
+    SC.label_pin(sch, "Q1.3", "OUT")
+    SC.connect_power(sch, "Q1.2", "GND")
+    s = _D().check_board(p["project"], {}, skip=[x for x in SECTIONS if x != "analog"])["sections"]["analog"]
+    assert s["status"] == "not checked" and "Q1" in s["why"], s
+    given = [json.loads(m) for m in re.findall(r'\{"analog".*?\}\}\}\}', s["why"])]
+    assert [list(g["analog"]) for g in given] == [["clamp"], ["ac"]], s["why"]
+    for g in given:
+        assert "BASE" in json.dumps(g) and "OUT" in json.dumps(g)
+        _D().load_intent(g, sch)
 
 
 def _gate_pair(work, name, **power):

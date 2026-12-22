@@ -927,6 +927,55 @@ def _no_analog(b: _Board) -> dict | None:
                      "names no filter or adc net")
 
 
+# parts that neither send nor take a signal, and connectors that carry no fast one by their name
+_NO_SIGNALS = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE|D|LED|Q)(_\w+)?$|DEVICE:FUSE|DIODE:|TRANSISTOR_\w+:|"
+                         r"SWITCH:|MECHANICAL:|JUMPER:|CONNECTOR_GENERIC\w*:|"
+                         r"CONNECTOR:(CONN_\d+X\d+|SCREW_TERMINAL|BARREL_JACK|TESTPOINT|BATTERY)|BATTERY")
+_SIGNAL_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
+_FAST_RULE = re.compile(r"\(constraint\s+(length|skew|diff_pair_\w+)", re.I)
+_TRANSISTOR = re.compile(r"DEVICE:Q(_\w+)?$|TRANSISTOR_\w+:")
+
+
+def _pairs(nets) -> list[str]:
+    """Nets named as the two halves of a differential pair, as KiCad pairs them: X+ and X-, X_P and X_N, XP and XN."""
+    have = set(nets)
+    return [f"{n}/{n[:-1]}{o}" for n in sorted(have) for e, o in (("+", "-"), ("P", "N"))
+            if len(n) > 1 and n.endswith(e) and f"{n[:-1]}{o}" in have]
+
+
+def _signal_parts(b: _Board, sch: Path) -> list[str]:
+    """What on the board could carry a signal worth checking: empty when every part is a kind known to send and take
+    none, and nothing points to a bus, a pair or a length goal."""
+    out = []
+    for ref, info in sorted(b.parts.items()):
+        if ref.startswith("#"):
+            continue
+        lib = info.get("lib", "").upper()
+        if not _NO_SIGNALS.match(lib) or _LED_IN_IT.search(lib.split(":")[-1].removeprefix("LED")) or any(
+                d.get("type") in _SIGNAL_TYPES for d in info.get("pins", {}).values()):
+            out.append(f"{ref} ({info.get('lib') or 'no library'})")
+    out += [f"nets {x}" for x in _pairs(b.nets)]
+    out += [f"net {n}" for n in sorted(b.nets) if _BUS_NAME.search(n.upper())]
+    for f in sch.parent.glob("*.kicad_dru"):
+        if m := _FAST_RULE.search(f.read_text(encoding="utf-8", errors="replace")):
+            out.append(f"a {m[1].lower()} rule in {f.name}")
+    return out
+
+
+def _transistors(b: _Board) -> str | None:
+    """Why the analog section left the transistors alone, with the intent that would have them looked at."""
+    qs = [(r, i) for r, i in sorted(b.parts.items()) if _TRANSISTOR.match(i.get("lib", "").upper())]
+    if not qs:
+        return None
+    pins = {str(d.get("name", "")).upper(): d.get("net") for d in qs[0][1].get("pins", {}).values()}
+    i, o = pins.get("B") or pins.get("G") or "<input net>", pins.get("C") or pins.get("D") or "<output net>"
+    return (f"transistor(s) {', '.join(r for r, _ in qs)} not looked at: say in the intent what the circuit does. "
+            f"For {qs[0][0]} as a switch, swept from off to on: "
+            + json.dumps({"analog": {"clamp": {i: {"out": o, "range": [0, 3.3], "out_limit": [0, 5]}}}})
+            + "; as an amplifier: " + json.dumps({"analog": {"ac": {qs[0][0]: {"in": i, "out": o, "gain_db": "20±1"}}}})
+            + ", with your own values. The transistor needs a SPICE model on its symbol")
+
+
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
 _RECORD = Path(".kicad-mcp") / "check_board.json"   # how check_board last ended, and on which files
 _SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper")
@@ -1166,6 +1215,13 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res["unknown"]:
             warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
                          f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
+        if res.get("why") and not (fails or warns or res["unknown"]):
+            if not (there := _signal_parts(_Board(str(sch), it), sch)) and not any((it.get("signals") or {}).values()):
+                return {"absent": not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, switch or plain "
+                                            "connector: no chip, no USB, Ethernet or other signal connector, no differential pair and "
+                                            "no length rule")}
+            if there:
+                return {"why": f"{res['why']}. Not judged: {', '.join(there[:8])}" + (" ..." if len(there) > 8 else "")}
         # what is plugged into a connector is off the board, and no intent can settle it: told, not a gap
         own = [u for u in res["unknown"] if not any(CV.CONNECTOR_REF.match(u[k].split(".")[0]) for k in ("driver", "receiver"))]
         return {"why": res.get("why"), "gaps": [f"{len(own)} driver/receiver pair(s) with a supply not known, e.g. {own[0]['driver']} -> "
@@ -1177,7 +1233,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if not analog_check.wanted(it):
             if absent := _no_analog(_Board(str(sch), it)):
                 return {"absent": absent}
-            return {"why": "nothing to check: give analog ac, noise, clamp or startup in the intent"}
+            why = "nothing to check: give analog ac, noise, clamp or startup in the intent"
+            return {"why": "; ".join(filter(None, (why, _transistors(_Board(str(sch), it)))))}
         res = analog_check.run(str(sch), it)
         for f in res["findings"]:
             if not f["ok"]:
