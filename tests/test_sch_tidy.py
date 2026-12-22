@@ -477,3 +477,48 @@ def test_tools_never_crash_on_hostile_input(work):
             raise
 
     P.never_crashes(f, gen, allowed=ALLOWED, seeds=range(40))
+
+
+def test_tidy_on_a_sheet_that_carries_two_names_on_one_point(work):
+    """People open broken sheets. On the random sheets above, with a second label name written
+    straight into the file on the point of a label that is there (the tools refuse to draw that):
+    tidy does not crash, adds no such pair, and does not hide the short: the same pins stay
+    joined, and both names are still on that net, either on one point again (then the drawing
+    check names both) or apart on its wires, where KiCad's ERC reports two names on one net."""
+    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.sch_labels import _LABEL_AT, labels_sharing_a_point
+
+    def labels(sch):
+        return [(m.group(2), float(m.group(3)), float(m.group(4)))
+                for m in _LABEL_AT.finditer(Path(sch).read_text(encoding="utf-8"))]
+
+    def shorts(sch):
+        return sorted(tuple(n) for _, n in labels_sharing_a_point(Path(sch).read_text(encoding="utf-8")))
+
+    def f(case):
+        sch = _build(work, case)
+        if not labels(sch):
+            return None
+        name, x, y = labels(sch)[0]
+        s = SC.Sch(sch)
+        s.insert(SC._label_block("local", "SHORTED", x, y, 0))
+        s.save()
+        before = (shorts(sch), _partition(sch))
+        M.tidy_schematic(sch, verify=False)
+        told = [i["what"] for i in check_drawing(sch)["issues"] if i["kind"] == "labels_on_one_point"]
+        two = [d for d in run_erc(sch, max_items=1000)["details"] if d["type"] == "multiple_net_names"]
+        return name, before, (shorts(sch), _partition(sch)), {n for n, _, _ in labels(sch)}, told, two
+
+    def holds(case, out):
+        if out is None:
+            return True
+        name, before, after, names, told, two = out
+        assert len(before[0]) == 1 and "SHORTED" in before[0][0], before[0]
+        assert set(after[0]) <= set(before[0]), f"pairs before {before[0]}, after {after[0]}"
+        assert after[1] == before[1], "the tidy changed which pins are joined"
+        assert {"SHORTED", name} <= names, f"a name of the shorted net is gone: {names}"
+        assert len(told) == len(after[0])
+        assert after[0] or any("SHORTED" in str(v) for v in two), f"the short is no longer told: {two}"
+        return True
+
+    P.postcondition(f, _gen_sheet, holds, seeds=range(10))

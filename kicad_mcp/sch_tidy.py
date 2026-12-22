@@ -1161,8 +1161,13 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
         return changed
     check_not_open(sch.path)
     from .sch_labels import labels_sharing_a_point
-    had = set(map(str, labels_sharing_a_point(original)))
-    clash = [c for c in labels_sharing_a_point(new) if str(c) not in had]
+    had = [tuple(names) for _, names in labels_sharing_a_point(original)]   # a pair the sheet came with may
+    clash = []                                                              # move with its part; no new one
+    for c in labels_sharing_a_point(new):
+        if tuple(c[1]) in had:
+            had.remove(tuple(c[1]))
+        else:
+            clash.append(c)
     if clash:   # two label names moved onto one point would join their nets by name
         raise ValueError(f"the tidy would put the labels {', '.join(clash[0][1])} on one point {clash[0][0]}; "
                          "nothing was written")

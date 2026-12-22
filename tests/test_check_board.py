@@ -271,7 +271,8 @@ def test_two_nets_joined_by_two_names_fail_unless_meant(work):
     """Two labels on one spot short their nets, and KiCad only warns. Catches: the section passing a board with
     shorted nets, and a join its designer excluded in KiCad still refused."""
     p = _clean(work)
-    SC.label_pin(p["schematic"], "R1.2", "OTHER")  # R1.2 is on MID already
+    SC.label_pin(p["schematic"], "R1.2", "OTHER", stub_mm=7.62)  # R1.2 is on MID already; the second name goes
+    # further out on the same wire, as label_pin refuses two names on one point
     only = [s for s in SECTIONS if s != "erc"]
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
     assert not erc["passed"] and any("multiple_net_names" in f and "MID" in f and "OTHER" in f for f in erc["failures"]), erc
@@ -287,7 +288,7 @@ def test_two_nets_joined_by_two_names_fail_unless_meant(work):
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
     assert erc["passed"] and any("multiple_net_names" in w and "OTHER" in w for w in erc["warnings"]), erc
 
-    SC.label_pin(p["schematic"], "R3.2", "THIRD")  # another join, not excluded
+    SC.label_pin(p["schematic"], "R3.2", "THIRD", stub_mm=7.62)  # another join, not excluded
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
     assert not erc["passed"] and len(erc["failures"]) == 1 and "THIRD" in erc["failures"][0], erc
 
@@ -298,7 +299,7 @@ def test_a_net_named_again_in_another_way_is_told_and_two_supplies_joined_fail(w
     only = [s for s in SECTIONS if s != "erc"]
     p = _clean(work)
     SC.label_pin(p["schematic"], "R1.1", "VIN")                      # +5V's local name
-    SC.label_pin(p["schematic"], "R1.2", "ADC_IN", kind="global")    # MID's global one
+    SC.label_pin(p["schematic"], "R1.2", "ADC_IN", kind="global", stub_mm=7.62)    # MID's global one, further out
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
     said = [w for w in erc["warnings"] if "multiple_net_names" in w]
     assert erc["passed"] and any("VIN" in w for w in said) and any("ADC_IN" in w for w in said), erc
