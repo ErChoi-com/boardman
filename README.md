@@ -285,8 +285,8 @@ missing fails and names it.
 | everything | KiCad 10: `kicad-cli` and the `pcbnew` Python module | 10.0.9 |
 | everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
-| `run_firmware`, the end-to-end test | Renode | 1.17.0 |
-| the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| `run_firmware`, the end-to-end test | Renode | 1.17.1 |
+| the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
 | the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
@@ -297,9 +297,10 @@ Ubuntu 24.04:
 
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
-sudo apt install kicad kicad-symbols kicad-footprints kicad-packages3d libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
-# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.0_amd64.deb)
-sudo apt install ./renode_1.17.0_amd64.deb
+sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
+  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
+# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
+sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
 git clone https://github.com/ErChoi-com/boardman && cd boardman
@@ -322,8 +323,9 @@ claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\serve
 ```
 
 KiCad's Windows install includes ngspice. Renode: the portable build from
-https://github.com/renode/renode/releases (tested with 1.17), with `RENODE` set to its folder or
-executable, or on PATH. ARM GCC: Arm's GNU toolchain installer, on PATH.
+https://github.com/renode/renode/releases (tested with 1.17.1), with `RENODE` set to its folder or
+executable, or on PATH. ARM GCC: Arm's GNU toolchain (tested with 13.2.rel1) from
+https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads, its `bin` folder on PATH.
 
 The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
 
