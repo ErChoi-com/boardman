@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from . import sexpr as S
-from .app import KICAD_BIN, KICAD_SHARE, check_not_open
+from . import storage
 
 Sym = S.Sym
 INDENT = "\t"
@@ -215,30 +215,14 @@ def replace_span(text: str, s: int, e: int, node) -> str:
 
 
 # ----------------------------------------------------------------------------- safety
-def _under(p: Path, root: Path) -> bool:
-    try:
-        p.resolve().relative_to(root.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
-
-
-def guard_writable(path: Path) -> Path:
-    """Refuse KiCad's installed (stock) libraries and files open in the GUI."""
-    for root in (KICAD_SHARE, KICAD_BIN.parent):
-        if _under(path, root):
-            raise PermissionError(f"{path} is part of KiCad's installed libraries; copy the part into a project "
-                                  "library first (copy_library_symbol / copy_library_footprint)")
-    check_not_open(path)
-    return path
+guard_writable = storage.guard_writable
 
 
 def write(path: Path, text: str):
     """Write text (with \\n line ends) keeping the file's own line ends (CRLF stays CRLF)."""
     parse(text)  # never write something that does not parse
-    guard_writable(path)
     crlf = path.exists() and b"\r\n" in path.read_bytes()[:4096]
-    path.write_text(text, encoding="utf-8", newline="\r\n" if crlf else "\n")
+    storage.write_text(path, text, newline="\r\n" if crlf else "\n", stock_guard=True)
 
 
 def read(path: Path) -> str:

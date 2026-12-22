@@ -11,7 +11,7 @@ import re
 import uuid as _uuidlib
 from pathlib import Path
 
-from . import sexpr as S
+from . import sexpr as S, storage
 from .app import check_not_open, mcp
 
 _SHEET_SHAPES = ("input", "output", "bidirectional", "tri_state", "passive")
@@ -106,9 +106,9 @@ def _next_page(root: Path) -> int:
 
 
 def _empty_sheet(path: Path, paper: str = "A4"):
-    path.write_text(
-        f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{_uuid()}")\n'
-        f'\t(paper "{paper}")\n\t(lib_symbols)\n)\n', encoding="utf-8")
+    storage.write_text(
+        path, f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{_uuid()}")\n'
+        f'\t(paper "{paper}")\n\t(lib_symbols)\n)\n')
 
 
 def _insert_top(text: str, block: str) -> str:
@@ -177,14 +177,14 @@ def fix_instances(start) -> list[str]:
             block = block[:m.start()] + inst + block[ie:]
             new = new[:s] + block + new[e:]
         if new != text:
-            check_not_open(f)
-            f.write_text(new, encoding="utf-8")
+            storage.write_text(f, new)
             changed.append(str(f))
     return changed
 
 
 # ----------------------------------------------------------------------------- tools
 @mcp.tool()
+@storage.transaction()
 def add_sheet(schematic_path: str, name: str, x_mm: float = 50.8, y_mm: float = 50.8, width_mm: float = 30.48,
               height_mm: float = 20.32, file: str | None = None) -> dict:
     """Add a hierarchical sub-sheet to a schematic. Creates <file> (default '<name>.kicad_sch' next to
@@ -217,13 +217,14 @@ def add_sheet(schematic_path: str, name: str, x_mm: float = 50.8, y_mm: float = 
         f'\t\t\t{_eff(justify="left top")}\n\t\t)\n'
         f'\t\t(instances\n\t\t\t(project {S.q(project)}\n{inst}\n\t\t\t)\n\t\t)\n\t)')
     text = _insert_top(parent.read_text(encoding="utf-8"), block)
-    parent.write_text(text, encoding="utf-8")
+    storage.write_text(parent, text)
     fixed = fix_instances(root)
     return {"sheet": name, "file": str(child), "created_file": created, "page": page,
             "at": [x, y], "size": [w, h], "instances_updated": fixed}
 
 
 @mcp.tool()
+@storage.transaction()
 def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidirectional", side: str = "left",
                   offset_mm: float | None = None, child_pin: str | None = None) -> dict:
     """Add a pin to a sub-sheet's box in the parent (schematic_path = the parent file) and the matching
@@ -270,7 +271,7 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
     i = text.rfind("(instances", s, e)
     i = text.rfind("\n", s, i) + 1
     text = text[:i] + "\t\t" + pin + "\n" + text[i:]
-    parent.write_text(text, encoding="utf-8")
+    storage.write_text(parent, text)
 
     from . import schematic as sc
     if existing:  # the sub-sheet already has this port (e.g. another copy of the same sheet)
@@ -303,7 +304,7 @@ def _set_last_hlabel_shape(child: Path, name: str, shape: str):
     if ms:
         m = ms[-1]
         t = t[:m.start()] + f"(hierarchical_label {S.q(name)}\n\t\t(shape {shape})" + t[m.end():]
-        child.write_text(t, encoding="utf-8")
+        storage.write_text(child, t)
 
 
 def sheet_pin_xy(schematic_path, pin_ref: str) -> dict | None:
@@ -339,6 +340,7 @@ def list_sheets(schematic_path: str) -> list[dict]:
 
 
 @mcp.tool()
+@storage.transaction()
 def remove_sheet(schematic_path: str, sheet: str, delete_file: bool = False) -> dict:
     """Remove a sub-sheet box from the parent. delete_file also deletes its .kicad_sch when no other
     sheet still uses it."""
@@ -350,11 +352,11 @@ def remove_sheet(schematic_path: str, sheet: str, delete_file: bool = False) -> 
         raise KeyError(f"No sheet {sheet!r} in {parent.name}")
     s, e = blk["span"]
     ls = text.rfind("\n", 0, s) + 1
-    parent.write_text(text[:ls] + text[e:].lstrip(" \t").removeprefix("\n"), encoding="utf-8")
+    storage.write_text(parent, text[:ls] + text[e:].lstrip(" \t").removeprefix("\n"))
     child = (parent.parent / blk["file"]).resolve()
     deleted = False
     if delete_file and child.exists() and child not in {n["file"] for n in tree(start=parent)}:
-        child.unlink()
+        storage.delete(child)
         deleted = True
     fix_instances(parent)
     return {"removed": sheet, "file_deleted": deleted}

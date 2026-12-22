@@ -12,8 +12,8 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 
-from . import sexpr as S
-from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from . import sexpr as S, storage
+from .app import KICAD_CONFIG, SYMBOL_DIR, mcp
 
 GRID = 1.27
 
@@ -155,8 +155,7 @@ class Sch:
         return S.first(self.tree, "uuid")[1]
 
     def save(self):
-        check_not_open(self.path)
-        self.path.write_text(self.text, encoding="utf-8")
+        storage.write_text(self.path, self.text)
 
     def insert(self, block: str):
         """Insert a top-level item before (sheet_instances ...) or the final ')'."""
