@@ -3,7 +3,7 @@ catches one that does not, naming the seed that broke it.
 
 Copied from ErChoi-com/DiscordBot tests/test_quality_properties.py (MIT), with pytest.raises and
 monkeypatch replaced by the two helpers below so tests/run_tests.py runs it, plus tests for the
-templates boardman added or changed (catches, order_independent, numpy's False)."""
+templates tracewright added or changed (catches, order_independent, numpy's False)."""
 from __future__ import annotations
 
 import contextlib
@@ -326,7 +326,7 @@ def test_a_seed_offset_tries_new_cases_and_names_the_seed_it_broke_at():
     assert shifted == [ints(__import__("random").Random(s)) for s in range(1000, 1020)]
 
 
-# ----------------------------------------------------------------------- boardman's additions
+# ----------------------------------------------------------------------- tracewright's additions
 def test_order_independent_tries_an_order_that_differs():
     """The shuffle is seeded by the list's length, and for five items it leaves the first one in
     place: a function that returns its first item must still be caught on five-item lists."""
