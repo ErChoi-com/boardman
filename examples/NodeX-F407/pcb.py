@@ -47,6 +47,10 @@ EDGE = {
 }
 # Nets without a label get their name from KiCad (Net-(J8-Pin_4)), and which nets the schematic
 # layout labels can change from one build to the next: such nets are given by one of their pads.
+# The DRV8833's charge-pump and VINT capacitors belong right at pins 11 and 14. When the placer turns
+# the chip so that those pins face the MCU, the spot beside them lies just outside the motor area, the
+# capacitors land 5 mm away and their two connections cannot be routed: they may use the strip between.
+PIN_CAPS = {ref: (X0 + 78, Y0 + 24, X0 + W - 1, Y0 + 66) for ref in ("C50", "C51")}
 POWER = ["+12V", "+5V", "+9V", "VBUS"]
 POWER_PADS = ["J1.1", "J8.1", "J8.2", "J8.3", "J8.4", "D2.1", "D3.1"]   # input, motor outputs, switch nodes
 RAILS_3V3 = ["+3V3", "+3.3VA"]
@@ -128,7 +132,7 @@ def place(folder: Path, effort: float = 1.0) -> dict:
     for ref, sheet in where.items():
         if ref.startswith("H"):
             continue
-        regions[ref] = list(EDGE.get(ref) or AREAS.get(sheet) or (X0 + 1, Y0 + 1, X0 + W - 1, Y0 + H - 1))
+        regions[ref] = list(EDGE.get(ref) or PIN_CAPS.get(ref) or AREAS.get(sheet) or (X0 + 1, Y0 + 1, X0 + W - 1, Y0 + H - 1))
     t = time.time()
     r = layout.auto_place(str(pcb), constraints={"regions": regions, "hot": ["U2", "U3", "U11", "U4"],
                                                   "hot_spacing_mm": 8},
