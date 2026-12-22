@@ -30,6 +30,8 @@ def parse(text: str):
             stack.append(cur)
             cur = []
         elif m.group(2):
+            if not stack:
+                raise ValueError(f"unbalanced ')' at {pos}")
             done = cur
             cur = stack.pop()
             cur.append(done)
@@ -37,7 +39,35 @@ def parse(text: str):
             cur.append(m.group(3).replace('\\"', '"').replace("\\\\", "\\"))
         else:
             cur.append(Sym(m.group(4)))
+    if stack:
+        raise ValueError("unbalanced '(': the expression is not closed (a file cut short?)")
     return cur[0] if len(cur) == 1 else cur
+
+
+_SCAN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[()"]', re.S)
+
+
+def check(text: str, many: bool = False):
+    """Raise ValueError unless text is one complete expression (many: any number of them) and nothing
+    else. Much faster than parse(), for a check before every write."""
+    depth = end = 0
+    for m in _SCAN.finditer(text):
+        c = m.group()
+        if c == "(":
+            if depth == 0 and (text[end:m.start()].strip() or end and not many):
+                raise ValueError(f"text outside the expression at {end}")
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            end = m.end()
+            if depth < 0:
+                raise ValueError(f"unbalanced ')' at {end}")
+        elif c == '"':
+            raise ValueError(f"the string starting at {m.start()} is not closed")
+    if depth:
+        raise ValueError("unbalanced '(': the expression is not closed (a file cut short?)")
+    if text[end:].strip() or not end and not many:
+        raise ValueError(f"text outside the expression at {end}" if text.strip() else "empty")
 
 
 def find(node, head: str):
