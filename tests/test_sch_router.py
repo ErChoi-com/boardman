@@ -265,6 +265,16 @@ def _walled(work, parts, pitch=25.4, wall_x=63.5):
     return sch
 
 
+def _wired_together(sch, a, b) -> bool:
+    """Pins a and b are on one piece of wire (a label or power symbol joining them does not count),
+    as the drawing check's floating_cap rule sees it."""
+    from kicad_mcp.sch_drawing_check import _connectivity, _wires_and_labels
+    s = SC.Sch(sch)
+    segs, labels = _wires_and_labels(S.parse(s.text))
+    _, _, phys, _ = _connectivity(s, segs, labels)
+    return phys.find(("P", a)) == phys.find(("P", b))
+
+
 def _crossings(sch) -> int:
     from kicad_mcp.sch_drawing_check import check_drawing
     from kicad_mcp.style import set_schematic_style
@@ -327,10 +337,18 @@ def test_a_forced_wire_is_only_drawn_where_it_serves_the_capacitor(work):
     out = R.route_schematic(sch, {"N": ["R1.1", "R2.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=["R2.1"])
     assert (out["wired"], out["labelled"], _crossings(sch)) == (1, 1, 0), out
     assert _groups(sch) == {frozenset({"R1.1", "R2.1", "C1.1"}), WALL}, _groups(sch)
+    # a part in the straight way makes the forced wire 43.2 mm for pins 25.4 mm apart: over max_length
     sch = _walled(work, [("Device:R", "R1"), ("Device:C", "C1")])
+    SC.add_symbol(sch, "Device:R", 69.85, 96.52, ref="R9")
     out = R.route_schematic(sch, {"N": ["R1.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"],
-                            max_length=20.32)
+                            max_length=30.48)
     assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
+    assert out["why_labelled"] == {"N": "43.2 mm, over max_length"}, out
+    sch = _walled(work, [("Device:R", "R1"), ("Device:C", "C1")])
+    SC.add_symbol(sch, "Device:R", 69.85, 96.52, ref="R9")
+    out = R.route_schematic(sch, {"N": ["R1.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"],
+                            max_length=45.72)
+    assert (out["wired"], out["labelled"]) == (1, 0) and _wired_together(sch, "C1.1", "R1.1"), out
 
 
 def test_a_short_hop_may_cross_and_a_longer_one_may_not(work):
@@ -342,6 +360,9 @@ def test_a_short_hop_may_cross_and_a_longer_one_may_not(work):
             SC.connect_power(sch, "RW1.1", "power:+3V3")
             SC.connect_power(sch, "RW1.2", "power:+3V3")
         out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, crossings=False, **kw)
+        nets = {g for g in _groups(sch) if not g & {"RW1.1"}}   # a hop joined to the wire it crosses merges them
+        assert (nets == {frozenset({"R1.1", "R2.1"}), WALL}) or rail, (pitch, kw, _groups(sch))
+        assert frozenset({"R1.1", "R2.1"}) in _groups(sch), (pitch, kw, _groups(sch))
         return out["wired"], out["labelled"], _crossings(sch)
     assert run(10.16, 55.88) == (1, 0, 1)                    # 10.16 mm: at the signal limit
     assert run(11.43, 55.88) == (0, 1, 0)                    # 11.43 mm: over it
@@ -349,3 +370,27 @@ def test_a_short_hop_may_cross_and_a_longer_one_may_not(work):
     assert run(11.43, 55.88, rail=True) == (1, 0, 1)         # the same wire over a rail: within hop (12.7)
     assert run(13.97, 55.88, rail=True) == (0, 1, 0)         # 13.97 mm over a rail: over hop
     assert run(10.16, 55.88, hop=0) == (0, 1, 0)             # no hops at all
+
+
+def test_the_capacitor_is_served_wherever_the_tree_starts(work):
+    """The cap alone on one side of the wall, a plain resistor and the served pin on the other,
+    at two spacings and in both pin orders (so the tree starts at the cap in some, at the served pin
+    in others): the cap's piece of wire always holds the served pin, by one forced wire aimed at it.
+    Catches: the pins tried in distance order on the last turn, so the resistor is labelled first and
+    the served pin then reaches the resistor, never the cap."""
+    for down in (17.78, 22.86):
+        for order in (["R1.1", "R2.1", "C1.1"], ["C1.1", "R2.1", "R1.1"]):
+            sch = _fresh(work)
+            SC.add_symbol(sch, "Device:C", 50.8, 101.6, ref="C1")
+            SC.add_symbol(sch, "Device:R", 76.2, 101.6 - 17.78, ref="R2")
+            SC.add_symbol(sch, "Device:R", 76.2, 101.6 + down, ref="R1")
+            SC.add_symbol(sch, "Device:R", 63.5, 36.83, ref="RW1")
+            SC.add_symbol(sch, "Device:R", 63.5, 166.37, ref="RW2")
+            s = SC.Sch(sch)
+            s.insert(SC._wire([(63.5, 40.64), (63.5, 162.56)]))
+            s.save()
+            out = R.route_schematic(sch, {"N": order}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"],
+                                    max_length=63.5)
+            assert out["wired"] + out["labelled"] == out["connections"], (down, order, out)
+            assert _groups(sch) == {frozenset(order), WALL}, (down, order, _groups(sch))
+            assert _wired_together(sch, "C1.1", "R1.1"), (down, order, out)

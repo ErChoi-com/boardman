@@ -712,9 +712,14 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                 c = m.pins[p]["cell"]
                 return min(abs(c[0] - t[0]) + abs(c[1] - t[1]) for t in tree_pins or list(goals))
             last_turn = all(q in waited for q in left)
-            # on the last turn the pins that still need a served_by pin go first: wired across, the
-            # rest of the net can then reach them by a clear way instead of taking labels
-            p = min([q for q in left if q not in waited] or left, key=lambda q: (not (last_turn and needy(q)), dist(q)))
+            # on the last turn the pins whose wire would serve go first, whichever side the needy piece
+            # is on (the pin's own, or one already in the tree): wired across, the rest of the net can
+            # then reach them by a clear way instead of taking labels
+            joined = [q for q in pins if q not in left]
+
+            def helps(q):
+                return needy(q) or (bool(group(q) & served_by) and any(needy(t) for t in joined))
+            p = min([q for q in left if q not in waited] or left, key=lambda q: (not (last_turn and helps(q)), dist(q)))
             hopped = None
             src = m.pins[p]
             srcc = m.comp(src["node"])
@@ -745,12 +750,12 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                         waited.add(p)
                         out["connections"] -= 1
                         continue
-                    over = _astar(m, src, {tree, srcc}, tree, goals, box, lim)
-                    far = owner.get(over[-1]) if over else None
-                    if far is None and over:  # it lands on a wire that was there before: the nearest pin's
-                        far = min((q for q in pins if q not in left), key=lambda q: abs(
-                            m.pins[q]["cell"][0] - over[-1][0]) + abs(m.pins[q]["cell"][1] - over[-1][1]), default=None)
-                    if over and far is not None and serves(p, far):
+                    # aim at the piece that makes the wire serve: a needy pin goes for a served_by
+                    # piece, a served_by pin for a needy one (the nearest cell of the tree may be neither)
+                    aim = {c for c in goals if c in owner and serves(p, owner[c])}
+                    over = _astar(m, src, {tree, srcc}, tree, aim, (min(c[0] for c in aim), min(c[1] for c in aim),
+                                  max(c[0] for c in aim), max(c[1] for c in aim)), lim) if aim else None
+                    if over:
                         cells, why, hopped = over, None, "_forced"
             if cells and len(cells) > 1:
                 d = min(abs(src["cell"][0] - g[0]) + abs(src["cell"][1] - g[1]) for g in goals)
