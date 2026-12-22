@@ -262,7 +262,7 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
     Each resistor's simulated value is checked against its drawn Value (sim_value_mismatch: the voltages would
     be for another circuit), and its DC current is given (currents {ref: A}, pin 1 to pin 2).
-    Returns {status, passed (None: not checked, with why), nets {name: V}, currents, unknown {name: why}, violations,
+    Returns {status, passed (None: partly or not checked, with why), judged [nets and parts], nets {name: V}, currents, unknown {name: why}, violations,
     warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 
@@ -466,7 +466,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             volts[short] = SIM._sig(low[sp(full).lstrip("/").lower()])
     unknown_out = {k.lstrip("/"): why for k, why in unknown.items()}
     violations, warnings, cant = [], [], []
-    judged = any(n not in {k.lstrip('/') for k in rail_v} and n != "GND" for n in volts)
+    judged = [n for n in want if n not in unknown_out]     # what a value was held against
 
     for net, (lo, hi) in sorted(want.items()):
         if net in unknown_out:
@@ -496,7 +496,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                     f"{', '.join(blind)} (pass rails={{'{blind[0]}': volts}})"})
             cant.append(f"{ref}'s pins: no voltage known for its supply {', '.join(blind)}")
             continue
-        top, bot, judged = max(sup), min(sup), True
+        top, bot = max(sup), min(sup)
+        judged.append(ref)
         for pin, net, t in pins:
             if t == "power_in" and net in volts and abs(volts[net]) < 1e-6 and top > 0 and \
                     net not in ("GND",) and _rail_volts(net) is None and net not in {k.lstrip("/") for k in rail_v}:
@@ -531,7 +532,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                                               if k.lower() in ("voltage", "rating", "voltage rating", "v")])
             m = _RATING.search(src)
             if m:
-                rating, judged = float(m.group(1)), True
+                rating = float(m.group(1))
+                judged.append(ref)
                 item = {"check": "cap_voltage", "part": ref, "volts": SIM._sig(dv), "rating": rating}
                 if dv > rating:
                     violations.append(item)
@@ -555,7 +557,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                     warnings.append({"check": "resistor_power", "part": ref, "why": f"can not check: {e}"})
                     cant.append(f"{ref}'s power: {e}")
                     continue
-            p, rating, judged = dv * dv / r, _R_PKG_W[m.group(1)], True
+            judged.append(ref)
+            p, rating = dv * dv / r, _R_PKG_W[m.group(1)]
             item = {"check": "resistor_power", "part": ref, "watts": SIM._sig(p), "rating_w": rating,
                     "package": m.group(1)}
             if p > rating:
@@ -563,10 +566,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             elif p > 0.5 * rating:
                 warnings.append(item)
 
-    if not judged and not violations and not cant:
-        cant.append("nothing to judge: no expected range, chip, capacitor rating or resistor size on a net whose "
-                    "voltage is known")
-    return {**verdict(violations, "; ".join(cant) or None), "nets": volts, "currents": currents,
+    if not judged and not cant:
+        cant.append("nothing to hold a voltage against: no chip with a known supply, no rated part between known "
+                    "nets, no net with a wanted range")
+    return {**verdict(violations, "; ".join(cant) or None, partly=bool(judged)), "judged": sorted(judged), "nets": volts, "currents": currents,
             "unknown": unknown_out, "violations": violations,
             "warnings": warnings, "rails": {k.lstrip("/"): v for k, v in rail_v.items()},
             "rails_unknown": sorted(rails_unknown), "skipped": sorted(set(skipped) | set(dropped)),

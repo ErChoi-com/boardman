@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 
 from .app import mcp
+from .verdict import verdict
 
 CROSS_MARGIN_V = 0.3
 # a supply by its name (the leaf after the sheet path): +3V3, 5V_VIN, P3V3_AUX, VCC_IO, FLASH_PWR
@@ -214,7 +215,10 @@ def check_signals_board(b, it) -> dict:
         if not pulled:
             warnings.append({"check": "pull_up", "net": n, "why": f"{n} is open-drain and has no resistor to a rail"})
     failed = [f for f in findings if not f["ok"]]
-    return {"passed": not failed, "findings": findings, "warnings": warnings, "unknown": unknown}
+    # what these rules are about: a chip's signal pin on a net (a header on its own drives and receives nothing known)
+    chips = {r for n, m in nets.items() if not n.startswith(UNCONNECTED) for r, _, d in m if not connector(r) and d.get("type") in DRIVES + RECEIVES + OPEN}
+    return {**verdict(failed, None if chips else "no chip with a signal pin on a net"),
+            "findings": findings, "warnings": warnings, "unknown": unknown}
 
 
 @mcp.tool()
@@ -224,7 +228,7 @@ def check_signals(path: str, intent: dict | str | None = None) -> dict:
     its parts.vin_max, else its supply + 0.3 V: fails), logic_level (high level under the receiver's
     threshold, parts.vih else 0.7 x supply: warns), pull_up (open-drain line with no resistor or
     LED to a rail: warns). intent signals: {allow_tied {ref: [pins]}, pulled_internally [nets]}.
-    Returns {passed, findings, warnings, unknown}."""
+    Returns {passed (None, with why, when no chip has a signal to judge), findings, warnings, unknown}."""
     from .design_check import _Board, _project, load_intent
     sch, _ = _project(path)
     it = load_intent(intent, str(sch))

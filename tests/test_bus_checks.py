@@ -5,6 +5,7 @@ inside the spec; and each case the maths can't be done in is a need, never a sil
 """
 from __future__ import annotations
 
+import pytest
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
@@ -69,14 +70,15 @@ def test_i2c_rise_sink_and_capacitance_match_um10204(work):
 
 def test_i2c_line_without_its_capacitance_or_pullup_is_a_need(work):
     """A pulled-up SDA with no intent, and an intent naming SCL that has no pull-up: each is in
-    needs, with no i2c finding, and the design is not checked rather than passed. Catches: a default Cb invented, an
+    needs, with no i2c finding, and the design neither fails nor passes. Catches: a default Cb invented, an
     intent line with nothing on it dropped silently."""
     sch = _new(work)
     _r(sch, "R1", "+3V3", "I2C_SDA", "4.7k", 40)
     _r(sch, "R2", "I2C_SCL", "GND", "100k", 80)
     out = _D().check_design(sch, {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}})
     assert {(n["check"], n["part"]) for n in out["needs"]} == {("i2c_rise", "I2C_SDA"), ("i2c_rise", "I2C_SCL")}, out
-    assert not out["findings"] and out["passed"] is None and out["why"], out   # nothing computed: not a pass
+    assert not [f for f in out["findings"] if f["check"].startswith("i2c")], out
+    assert out["passed"] is None and out["why"], out
 
 
 def test_i2c_pullup_rail_voltage_and_its_tolerance(work):
@@ -240,3 +242,22 @@ def test_the_side_of_a_usb_pin_is_read_from_its_name():
                        ("USBDM", "D−"), ("USB_DN", "D−"), ("USB_DP/USB_DM", None), ("PA12", None), ("SDP", None),
                        ("ADDN", None), ("USB_OTG_FS_ID", None), ("DM3", "D−"), ("VDD", None), ("CMD", None)):
         assert usb_side(name) == side, (name, usb_side(name), side)
+
+
+def test_a_pull_up_the_board_can_not_show_is_settled_by_the_intent_and_said_so(work):
+    """Mistake caught: a board whose chip has the USB pull-up inside never getting past 'partly checked'; the user's
+    word shown as something the check found; a wrong pull-up on the board excused by it."""
+    port = _port(work)
+    assert "usb.pullup" in _need(port, "usb_pullup")["J1"], port
+    for word in ("internal", "host"):
+        out = _port(work, intent={"usb": {"pullup": word}})
+        f, = _find(out, "usb_pullup")
+        assert not out["needs"] and out["passed"] and f["stated"] and "not checked" in f["formula"], out
+    out = _port(work, {"+3V3": ["R5.1"], "MDP": ["R3.2", "U1.33", "R5.2"]}, {"R5": "15k"}, {"usb": {"pullup": "internal"}})
+    assert ("usb_pullup", "MDP") in _bad(out), out
+    with pytest.raises(ValueError, match="usb.pullup"):
+        _port(work, intent={"usb": {"pullup": "yes"}})
+    sch = _new(work)
+    _r(sch, "R1", "SENSOR_SDA", "OTHER", "22", 40)
+    out = _D().check_design(sch, {"signals": {"pulled_internally": ["SENSOR_SDA"]}})
+    assert not out["needs"] and _find(out, "i2c_rise")[0]["stated"], out

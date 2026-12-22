@@ -23,11 +23,14 @@ corner of its parts' tolerances, into the same findings / needs lists.
   usb_pullup           the resistor from D+ (full speed) or D− (low speed) to a rail, also behind
                        a series resistor                                want: 1.5 kΩ ± 5 %
   usb_pullup_rail      that rail                                        want: 3.0 to 3.6 V
-      USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs (a host, or a chip
-      with its own pull-up).
+      USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs, unless the intent says why:
+      usb.pullup "internal" (the chip has its own) or "host" (a host has none). A pull-up that is there is checked
+      all the same.
+A line of signals.pulled_internally needs no I2C pull-up on the board either. What the intent settles this way is a
+finding with stated: true, whose formula says it was not checked.
 Nothing is passed over in silence: what can't be worked out is in needs, with the reason.
 
-intent = {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}, "usb": {"rd_tol": "10%"}}
+intent = {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}, "usb": {"rd_tol": "10%", "pullup": "internal"}}
 """
 from __future__ import annotations
 
@@ -45,6 +48,7 @@ USB_RD = 5.1e3              # Type-C sink Rd
 USB_RD_TOL = 0.20           # a sink that does not read CC (ST AN5225 table 6, from the Type-C spec)
 USB_PULLUP = (1425.0, 1575.0)   # 1.5 kΩ ± 5 %, USB 2.0 table 7-7
 USB_PULLUP_RAIL = (3.0, 3.6)
+USB_NO_PULLUP = {"internal": "the chip has the pull-up inside", "host": "this port is a host, which has no pull-up"}
 I2C_LINES = ("SCL", "SDA")
 CC_PINS = ("CC", "CC1", "CC2")
 
@@ -65,7 +69,11 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
             raise ValueError(f"i2c[{n!r}].cb_pf must be above 0")
         out["i2c"][net(n, "i2c")] = {"mode": mode, "cb": cb * 1e-12, "cb_pf": cb}
     u = dictv(it.get("usb", {}), "usb")
-    only(u, ("rd_tol",), "usb")
+    only(u, ("rd_tol", "pullup"), "usb")
+    if "pullup" in u:
+        if u["pullup"] not in USB_NO_PULLUP:
+            raise ValueError(f"usb.pullup: one of {list(USB_NO_PULLUP)}, got {u['pullup']!r}")
+        out["usb"]["pullup"] = u["pullup"]
     if "rd_tol" in u:
         out["usb"]["rd_tol"] = tol(u["rd_tol"], "usb.rd_tol")
     return out
@@ -113,6 +121,12 @@ def _unwired(net) -> bool:
     return not net or str(net).startswith("unconnected-")
 
 
+def _stated(check, part, parts, what) -> dict:
+    """What the user says in the intent and the board can't show: told apart from what was checked."""
+    return {"check": check, "part": part, "parts": parts, "formula": f"stated in the intent, not checked: {what}",
+            "value": None, "unit": "", "range": None, "want": None, "ok": True, "stated": True}
+
+
 def _fitted(b, ref) -> bool:
     return not ref.startswith("#") and not b.parts.get(ref, {}).get("dnp")
 
@@ -141,11 +155,15 @@ def i2c(b, findings, needs, corners, finding):
                 needs.append({"check": "i2c_rise", "part": net,
                               "why": ", ".join(f"{r} pulls {net} up to {o}" for r, o in odd)
                               + f", whose voltage isn't known: give rails.{odd[0][1]}"})
+            elif net in (b.it.get("signals") or {}).get("pulled_internally", ()):
+                seen.add(net)
+                findings.append(_stated("i2c_rise", net, [], f"{net} is pulled up inside a chip (signals.pulled_internally)"))
             elif net not in b.it["i2c"]:      # one the intent names is listed at the end
                 seen.add(net)
                 needs.append({"check": "i2c_rise", "part": net,
                               "why": "looks like an I2C line, and no resistor pulls it up to a rail on this board: inside "
-                                     "a chip, in a resistor array, or on another board? (not checked)"})
+                                     "a chip (then name it in signals.pulled_internally), in a resistor array, or on another board? "
+                                     "(not checked)"})
             continue
         seen.add(net)
         spec = b.it["i2c"].get(net)
@@ -368,6 +386,9 @@ def _pullup(b, conn, lines, findings, needs, finding):
                                         b.value(r), "Ω", (lo, hi), USB_PULLUP))
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
-    if not found:
+    if not found and (said := b.it["usb"].get("pullup")):
+        findings.append(_stated("usb_pullup", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
+    elif not found:
         needs.append({"check": "usb_pullup", "part": conn,
-                      "why": "no pull-up on D+ or D−: a host, or the chip's own pull-up (not checked)"})
+                      "why": "no pull-up on D+ or D−: a host, or the chip's own pull-up? Say which in the intent, "
+                             "usb.pullup \"host\" or \"internal\" (not checked)"})

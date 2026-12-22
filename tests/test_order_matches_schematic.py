@@ -154,6 +154,40 @@ def test_a_value_changed_only_in_the_schematic_stops_the_order(work):
     _blocked_naming(pcb, "Value (R1)")      # KiCad's text gives the board's value, not the new one
 
 
+def test_a_value_changed_only_on_the_board_stops_the_order(work):
+    pcb, _ = _gamepad(work)
+    b = pcbnew.LoadBoard(pcb)
+    b.FindFootprintByReference("R1").SetValue("999k")
+    b.Save(pcb)
+    forget(pcb)
+    _blocked_naming(pcb, "Value (R1)")
+
+
+def test_another_size_only_on_the_board_stops_the_order(work):
+    """A 1206 where the schematic has a smaller resistor: same reference, value, pads and nets."""
+    pcb, _ = _gamepad(work)
+    b = pcbnew.LoadBoard(pcb)
+    old = b.FindFootprintByReference("R1")
+    new = load_footprint("Resistor_SMD:R_1206_3216Metric", work)
+    assert new.GetFPID().GetUniStringLibId() != old.GetFPID().GetUniStringLibId()
+    new.SetReference("R1")
+    new.SetValue(old.GetValue())
+    new.SetPath(old.GetPath())
+    new.SetPosition(old.GetPosition())
+    for f in old.GetFields():
+        if f.GetName() not in ("Reference", "Value", "Footprint"):
+            new.SetField(f.GetName(), f.GetText())
+    for pad in new.Pads():
+        pad.SetNet(old.FindPadByNumber(pad.GetNumber()).GetNet())
+    b.Add(new)
+    b.Delete(old)
+    b.Save(pcb)
+    forget(pcb)
+    res = _order(pcb, "drc", "unrouted", "silk_labels", "silk_edge")
+    assert res["ok"] is False and _codes(res) == ["parity"], res
+    assert "R1" in res["blocked_by"][0]["why"] and "R_1206_3216Metric" in res["blocked_by"][0]["why"], res
+
+
 def test_two_nets_swapped_only_in_the_schematic_stop_the_order(work):
     """Each label for BTN_UP becomes BTN_DOWN and back: every part and value is as it was."""
     pcb, sch = _gamepad(work)
@@ -240,6 +274,31 @@ def test_a_difference_the_project_ignores_refuses_the_order(work):
     res = _order(pcb)
     assert res["ok"] is False and _codes(res) == ["parity"], res
     assert any(n.startswith("parity:") and "missing_footprint" in n for n in res["not_checked"]), res
+
+
+def test_an_ignored_field_difference_is_told_but_does_not_refuse(work):
+    """A field changes no part, value, footprint or net. Catches: every ignored kind refusing the order,
+    or this one passing as compared."""
+    pcb, _ = _gamepad(work)
+    _ignore(pcb, "footprint_symbol_field_mismatch")
+    res = _order(pcb)
+    assert res["ok"] is True and res["checks"]["parity"]["status"] == "not checked", res
+    for said in (res["not_checked"], _manifest(res)["not_checked"]):
+        assert any(n.startswith("parity:") and "footprint_symbol_field_mismatch" in n for n in said), said
+
+
+def test_every_ignored_kind_that_changes_the_product_refuses(work):
+    """Catches: a kind dropped from those that refuse. KiCad 10 sets none of them to 'ignore' itself."""
+    pcb, _ = _gamepad(work)
+    pro = Path(pcb).with_suffix(".kicad_pro")
+    fresh = pro.read_text(encoding="utf-8")
+    sev = json.loads(fresh)["board"]["design_settings"]["rule_severities"]
+    assert all(sev[k] == "warning" for k in PARITY_KINDS), sev
+    for kind in ("missing_footprint", "extra_footprint", "duplicate_footprints", "net_conflict", "footprint_symbol_mismatch"):
+        pro.write_text(fresh, encoding="utf-8")
+        _ignore(pcb, kind)
+        res = _order(pcb)
+        assert res["ok"] is False and _codes(res) == ["parity"] and kind in res["blocked_by"][0]["why"], (kind, res)
 
 
 def test_a_fault_the_project_ignores_is_not_a_pass(work):

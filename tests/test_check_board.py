@@ -103,13 +103,19 @@ def _shape_ok(out, skipped=()):
         assert secs[name].get("skipped") is True and not secs[name]["failures"], (name, secs[name])
         assert not any(f.startswith(f"{name}:") for f in out["failures"]), (name, out["failures"])
     for name, s in secs.items():
-        assert s["passed"] is {"passed": True, "failed": False, "not checked": None}[s["status"]], (name, s)
+        assert s["passed"] is {"passed": True, "failed": False}.get(s["status"]), (name, s)
+        assert s["status"] in ("passed", "failed", "not checked", "partly checked", "doesn't apply"), (name, s)
         assert (s["passed"] is False) is bool(s["failures"]), (name, s)
         assert s.get("why") if s["passed"] is None else not (s["passed"] and s.get("why")), (name, s)
         assert not s.get("skipped") or s["passed"] is None, (name, s)
-        assert any(n.startswith(f"{name}: ") for n in out["not_checked"]) or s["passed"] is not None, (name, out)
-    assert out["passed"] is all(s["passed"] is not False for s in secs.values()), out
-    assert out["passed"] is (not out["failures"]), out
+        listed = "not_applicable" if s["status"] == "doesn't apply" else "not_checked"
+        assert any(n.startswith(f"{name}: ") for n in out[listed]) or s["passed"] is not None, (name, out)
+    ends = {s["status"] for s in secs.values()} - {"doesn't apply"}
+    want = ("failed" if "failed" in ends else "passed" if ends == {"passed"} else
+            "partly checked" if ends & {"passed", "partly checked"} else "not checked")
+    assert out["status"] == want and out["passed"] is {"passed": True, "failed": False}.get(want), (want, out)
+    assert (out["passed"] is False) is bool(out["failures"]), out
+    assert out["not_looked_at"], out
     for f in out["failures"]:
         sec = f.split(":", 1)[0]
         assert sec in secs and ":" in f, f"failure does not start with a section name: {f!r}"
@@ -118,8 +124,8 @@ def _shape_ok(out, skipped=()):
 # ----------------------------------------------------------------------------- tests
 
 def test_clean_board_passes_every_section(work):
-    """The clean board, given as .kicad_pro, .kicad_sch or the project folder, passes with every
-    section present and pcb skipped (no footprints placed). Catches: a section missing from the
+    """The clean board, given as .kicad_pro, .kicad_sch or the project folder, passes every section
+    that has something to look at (no board and no chip here), and one sentence names the rest. Catches: a section missing from the
     report, a false alarm on a correct design, a path form not understood."""
     def gen(rng):
         return rng.choice(["project", "schematic", "dir"])
@@ -133,8 +139,11 @@ def test_clean_board_passes_every_section(work):
         _shape_ok(out)
         bad = {n: s["failures"] for n, s in out["sections"].items() if s["passed"] is False}
         checked = {n for n, s in out["sections"].items() if s["passed"]}
-        assert checked == set(SECTIONS) - {"analog", "pcb", "copper"}, out["not_checked"]   # no analog intent, no board
-        assert out["passed"] is True and not bad, bad
+        assert checked == set(SECTIONS) - {"analog", "signals", "pcb", "copper"}, out["not_checked"]
+        assert out["sections"]["analog"]["status"] == "doesn't apply", out["sections"]["analog"]
+        assert out["status"] == "partly checked" and not bad, bad
+        assert out["why"] == ("No problems found in erc, voltages, design, worst_case, stress, drawing. "
+                              "Not checked: signals, pcb, copper."), out["why"]
         assert out["sections"]["pcb"].get("skipped") is True, out["sections"]["pcb"]
 
     P.postcondition(f, gen, holds, seeds=range(3))
@@ -184,7 +193,8 @@ def test_skip_leaves_sections_out(work):
             raise AssertionError(f"skip={skip} was accepted")
         out = _D().check_board(p["project"], INTENT, skip=skip)
         _shape_ok(out, skipped=skip)
-        assert out["passed"] is True, out["failures"]
+        assert out["status"] == "partly checked", out["failures"]
+        assert "design: you asked to skip it" in out["not_checked"], out["not_checked"]
         assert not any(f.startswith(("design:", "stress:")) for f in out["failures"]), out["failures"]
 
     P.for_all(gen, check, seeds=range(5))
@@ -207,7 +217,7 @@ def test_intent_json_in_the_project_is_used_when_intent_is_none(work):
 
     def holds(c, out):
         _shape_ok(out)
-        assert out["passed"] is c[2], out["failures"]
+        assert out["status"] == ("partly checked" if c[2] else "failed"), out["failures"]
         if not c[2]:
             assert any(f.split(":", 1)[0] in ("voltages", "worst_case") and "MID" in f for f in out["failures"]), \
                 out["failures"]
@@ -234,7 +244,7 @@ def test_a_schematic_with_nothing_to_compute_is_not_a_design_pass(work):
     res = _D().check_design(p["schematic"], {})
     assert res["findings"] == [] and res["passed"] is None and res["why"], res
     out = _D().check_board(p["project"], {}, skip=[s for s in SECTIONS if s != "design"])
-    assert out["sections"]["design"]["status"] == "not checked" and out["passed"] is None, out
+    assert out["sections"]["design"]["status"] == "doesn't apply" and out["status"] == "not checked", out
 
 
 def test_an_empty_schematic_passes_nothing(work):
@@ -280,3 +290,75 @@ def test_a_board_kicad_cannot_compare_is_listed(work, monkeypatch):
         **real(*a, **k), "schematic_parity": None, "schematic_parity_not_checked": "could not read it"})
     out = _D().check_board(p["project"], INTENT, skip=[s for s in SECTIONS if s != "pcb"])
     assert "pcb: schematic against PCB: could not read it" in out["not_checked"], out["not_checked"]
+
+
+def _header_and_two_resistors(work):
+    """J1 - R1 - R2 - J1: three connected parts, no chip, no rail with a voltage."""
+    p = create_project(str(work / "three"), "b")
+    sch = p["schematic"]
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 24 * G, 24 * G, ref="J1", value="IN",
+                  footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    for ref, y in (("R1", 24), ("R2", 40)):
+        SC.add_symbol(sch, "Device:R", 40 * G, y * G, ref=ref, value="10k", footprint=_RFP)
+    for pin, net in (("J1.1", "A"), ("R1.1", "A"), ("R1.2", "B"), ("R2.1", "B"), ("R2.2", "C"), ("J1.2", "C")):
+        SC.label_pin(sch, pin, net)
+    return p
+
+
+def test_a_board_that_was_mostly_not_checked_does_not_pass(work):
+    """Three parts with no voltage and no chip, and an empty project's ERC. Catches: the whole board
+    'passed' because the few sections that looked found nothing, and voltages or signals 'passed'
+    with nothing to judge."""
+    out = _D().check_board(_header_and_two_resistors(work)["project"], {})
+    _shape_ok(out)
+    assert out["status"] == "partly checked" and out["passed"] is None, out
+    for name in ("voltages", "signals"):
+        assert out["sections"][name]["status"] == "not checked", out["sections"][name]
+        assert name in out["why"].split("Not checked:")[1], out["why"]
+    from kicad_mcp.check_voltages import check_voltages
+    from kicad_mcp.signals import check_signals
+    sch = _header_and_two_resistors(work / "again")["schematic"]
+    for res in (check_voltages(sch), check_signals(sch, {})):
+        assert res["passed"] is None and res["why"], res
+
+
+def _with(work, name, lib, **nets):
+    p = create_project(str(work / name), "b")
+    SC.add_symbol(p["schematic"], lib, 40 * G, 40 * G, ref={"Sen": "U1", "Con": "J1", "Dev": "D1"}.get(lib[:3], "U1"), value="X")
+    for pin, net in nets.items():
+        SC.label_pin(p["schematic"], pin.replace("_", ".", 1), net)
+    return p
+
+
+def test_a_part_left_unconnected_still_has_its_checks(work):
+    """A USB-C socket with its CC pins open, an I2C sensor with no pull-ups, an amplifier and a TVS
+    with no analog intent. Catches: 'doesn't apply' said because no net or finding came up."""
+    only = lambda n: [s for s in SECTIONS if s != n]  # noqa: E731
+    for name, lib, nets, sec in (
+            ("usb", "Connector:USB_C_Receptacle_USB2.0_16P", {"J1_A4": "VBUS", "J1_A1": "GND"}, "design"),
+            ("i2c", "Sensor:BME280", {"U1_3": "SDA_X", "U1_4": "CLK_X"}, "design"),
+            ("amp", "Amplifier_Operational:MCP6001-OT", {"U1_1": "OUT"}, "analog"),
+            ("tvs", "Device:D_TVS", {"D1_1": "IN"}, "analog")):
+        s = _D().check_board(_with(work, name, lib, **nets)["project"], {}, skip=only(sec))["sections"][sec]
+        assert s["status"] in ("not checked", "partly checked", "failed"), (name, s)
+
+
+def test_doesnt_apply_says_what_was_looked_for(work):
+    p = _header_and_two_resistors(work)
+    out = _D().check_board(p["project"], {})
+    for name, part in (("design", "crystal"), ("analog", "amplifier")):
+        s = out["sections"][name]
+        assert s["status"] == "doesn't apply" and s["passed"] is None and part in s["why"], s
+        assert any(n.startswith(f"{name}: ") for n in out["not_applicable"]), out["not_applicable"]
+        assert not any(n.startswith(f"{name}: ") for n in out["not_checked"]) and name not in out["why"], out["why"]
+
+
+def test_the_whole_is_passed_only_when_all_that_applies_passed():
+    from kicad_mcp.verdict import not_there, overall, verdict
+    ok, bad, gap, half, none = verdict([]), verdict(["x"]), verdict([], "w"), verdict([], "w", partly=True), not_there("no such part")
+    for checks, want in (((ok, ok), "passed"), ((ok, none), "passed"), ((none, none), "not checked"), ((ok, gap), "partly checked"),
+                         ((ok, half), "partly checked"), ((half,), "partly checked"), ((gap, none), "not checked"),
+                         ((ok, bad), "failed"), ((bad, gap), "failed"), ((), "not checked")):
+        out = overall({f"c{i}": c for i, c in enumerate(checks)})
+        assert out["status"] == want and out["passed"] is {"passed": True, "failed": False}.get(want), (checks, out)
+        assert ("why" in out) is (want in ("partly checked", "not checked") or gap in checks or half in checks), out

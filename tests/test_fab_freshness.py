@@ -94,6 +94,85 @@ def test_a_package_from_an_older_board_is_flagged(work):
     assert [m[:22] for m in F.stale_packages(pcb)] == ["fab/old has no record "]
 
 
+def test_the_package_says_how_check_board_ended_on_this_design(work):
+    """Never run; run on this design; then the board, the schematic or the intent changed. The package is
+    written each time. Catches: an order that says nothing about a check_board that failed or never ran, or
+    that takes one made on another version as its own."""
+    pcb = _project(work, datasheet="drawing")
+
+    def order():
+        res = _call(F.fab_package, str(pcb))
+        assert res["ok"] is True, res
+        man = json.loads((work / "fab" / "jlcpcb" / F.MANIFEST).read_text(encoding="utf-8"))
+        assert man["check_board"] == res["check_board"], man
+        told = [n for n in res["notes"] if n.startswith("check_board: ")]
+        assert bool(told) is (res["check_board"]["passed"] is not True), res["notes"]
+        return res["check_board"]
+
+    def check():
+        return DC.check_board(str(work), skip=[s for s in DC._SECTIONS if s not in ("erc", "pcb")])
+    never = order()
+    assert never["status"] == "not checked" and "has not been run" in never["why"], never
+    ended = check()
+    assert ended["status"] == "failed", ended     # J1 is on the board alone, and no pin of it is connected
+    now = order()
+    assert (now["status"], now["passed"], now["failures"]) == ("failed", False, ended["failures"]), now
+
+    b = load(str(pcb))
+    b.FindFootprintByReference("J1").SetPosition(pcbnew.VECTOR2I_MM(20, 20))
+    b.Save(str(pcb))
+    old = order()
+    assert old["status"] == "not checked" and "another version (it said: failed)" in old["why"], old
+    assert "p.kicad_pcb" in old["why"] and "p.kicad_sch" not in old["why"], old
+    for name, change in (("p.kicad_sch", lambda: (work / "p.kicad_sch").write_text(SCH + "\n", encoding="utf-8")),
+                         ("intent", lambda: (work / "intent.json").write_text('{"ambient_c_max": 50}', encoding="utf-8"))):
+        check()
+        assert order()["status"] == "failed"
+        change()
+        old = order()
+        assert old["status"] == "not checked" and old["why"].endswith(f"not the same now: {name}"), old
+
+
+def test_a_check_with_another_intent_is_not_this_designs(work):
+    pcb = _project(work, datasheet="drawing")
+    DC.check_board(str(work), intent={"ambient_c_max": 90}, skip=[s for s in DC._SECTIONS if s != "erc"])
+    out = DC.last_check(str(pcb))
+    assert out["status"] == "not checked" and out["why"].endswith("intent"), out
+
+
+def test_a_refusal_names_the_old_package_still_on_disk(work):
+    """Order, break the board, order again. Catches: 'Nothing was exported' with the old zip beside it,
+    unmentioned; the user's files deleted; a package of this same design called old."""
+    pcb = _project(work, datasheet="drawing")
+    zip_ = Path(_call(F.fab_package, str(pcb))["zip"])
+    was = zip_.read_bytes()
+    lib = work / "p_lib.pretty" / "Part2.kicad_mod"
+    good = lib.read_text(encoding="utf-8")
+
+    lib.unlink()            # refused, and the design itself is the one that was packaged
+    res = _call(F.fab_package, str(pcb))
+    assert res["ok"] is False and [o["outdated"] for o in res["old_packages"]] == [False], res
+    assert zip_.name in res["note"] and not (zip_.parent / F.OLD_NOTE).exists(), res["note"]
+
+    lib.write_text(good, encoding="utf-8")
+    b = load(str(pcb))
+    for d in list(b.GetDrawings()):
+        b.Delete(d)
+    b.Save(str(pcb))
+    res = _call(F.fab_package, str(pcb))
+    assert res["ok"] is False, res
+    old, = res["old_packages"]
+    assert old["outdated"] is True and "p.kicad_pcb" in old["why"] and zip_.name in old["files"], old
+    assert zip_.name in res["note"] and "do not order it" in res["note"], res["note"]
+    assert "Do not order" in (zip_.parent / F.OLD_NOTE).read_text(encoding="utf-8")
+    assert zip_.read_bytes() == was, "the user's files are theirs to delete"
+
+    (zip_.parent / F.MANIFEST).unlink()         # no record: named, not judged, nothing written
+    (zip_.parent / F.OLD_NOTE).unlink()
+    res = _call(F.fab_package, str(pcb))
+    assert res["old_packages"][0]["outdated"] is None and not (zip_.parent / F.OLD_NOTE).exists(), res
+
+
 def test_stock_parts_copied_into_the_project_say_where_they_came_from(work):
     from kicad_mcp import sch_project_more as SPM
     pcb = _project(work, datasheet="")

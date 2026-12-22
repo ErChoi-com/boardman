@@ -260,7 +260,7 @@ def test_regulator_with_unknown_vref_is_a_need_not_a_failure(work):
     out = _D().check_design(sch, {})
     assert not _find(out, "regulator_output", "U1"), out
     assert any(n["check"] == "regulator_output" and n["part"] == "U1" and n.get("why") for n in out["needs"]), out
-    assert out["passed"] is True, out
+    assert out["passed"] is None and out["why"], out     # not computed: neither
 
 
 # ----------------------------------------------------------------------------- led_current
@@ -365,7 +365,7 @@ def test_crystal_load_matches_series_caps_plus_stray(work):
 
 
 def test_crystal_without_load_is_a_need(work):
-    """No load_pf anywhere: the crystal goes in `needs` and the design still passes. Catches: a
+    """No load_pf anywhere: the crystal goes in `needs` and the design neither fails nor passes. Catches: a
     default load_pf invented, or a crystal failing the board for missing data."""
     def gen(rng):
         return {"c1": rng.choice(_CAPS_PF), "c2": rng.choice(_CAPS_PF)}
@@ -378,7 +378,7 @@ def test_crystal_without_load_is_a_need(work):
     def holds(c, out):
         assert any(n["check"] == "crystal_load" and n["part"] == "Y1" for n in out["needs"]), out
         assert not [x for x in _find(out, "crystal_load", "Y1") if not x["ok"]], out
-        assert out["passed"] is True, out
+        assert out["passed"] is None and out["why"], out
 
     P.postcondition(f, gen, holds, seeds=range(2))
 
