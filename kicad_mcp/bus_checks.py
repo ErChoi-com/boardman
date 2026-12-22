@@ -201,9 +201,57 @@ def i2c(b, findings, needs, corners, finding):
         needs.append({"check": "i2c_rise", "part": net, "why": f"intent i2c names {net}, but it has no pull-up to a rail"})
 
 
+def _joined(b, ref, pin) -> list:
+    """The other nets that a part's pin is joined to by copper alone: a jumper drawn bridged, a net tie."""
+    info = b.parts[ref]
+    m = re.match(r"Jumper:\w*Bridged(\d*)", str(info.get("lib", ""))) or re.match(r"Device:NetTie_2()", str(info.get("lib", "")))
+    pins = info.get("pins", {})
+    if not m or m[1] and pin not in m[1]:
+        return []
+    return [d["net"] for q, d in pins.items() if q != pin and (not m[1] or q in m[1]) and d.get("net") not in (None, pins[pin].get("net"))]
+
+
+def _in_series(b, net, needs) -> set:
+    """The nets a slow bus line goes on to: past a resistor up to I2C_SERIES (0 ohm links too), a bead, a bridged jumper."""
+    from . import simulate as SIM
+    out = set()
+    for r, p in b.nets.get(net, []):
+        if not _fitted(b, r):
+            continue
+        out |= set(_joined(b, r, p))
+        o = next((x for x in b.two_pin(r) or () if x != net), None)
+        if o and "FERRITE" in str(b.parts[r].get("lib", "")).upper():
+            out.add(o)
+        elif o and r[:1] == "R":
+            try:
+                if SIM.read_value(b.parts[r].get("value", ""), "R") <= I2C_SERIES:
+                    out.add(o)
+            except ValueError as e:
+                needs.append({"check": "i2c_order", "part": net, "why": f"{r}: {e}: what is behind it is not looked at"})
+    return out
+
+
 _I2C_NAME = re.compile(r"(?:\w*I2C\d*_?|IIC\d*_?)?(SCL|SDA)(?:\d+|[AB]|IN\d*|OUT\d*)?|SMB_?(CLK|DAT|DATA)")
 _SERIAL = re.compile(r"SC[LK]\d*|SCLK\d*|SPC|SD[AIO]\d*|SDIO|SPI|CLK|SMBUS|SM(CLK|DAT|DATA)|I2C\d*|CCLK|MOSI|MISO")    # no other use
 _CLOCK, _DATA = re.compile(r"SCK|SCLK|SPC"), re.compile(r"SDI|SDIO|SDATA|DIN|MOSI")
+
+
+_CLOCK_NET, _DATA_NET = re.compile(r"(CLK|SCK|SCLK)\d*"), re.compile(r"(DAT|DATA|SDATA|SDIO)\d*")
+
+
+def _net_side(name) -> str | None:
+    """'SCL' or 'SDA' for a net called like a clock or a data line."""
+    words = [t for t in re.split(r"[^A-Z0-9]+", str(name).upper()) if t]
+    c, d = any(_CLOCK_NET.fullmatch(t) for t in words), any(_DATA_NET.fullmatch(t) for t in words)
+    return "SCL" if c and not d else "SDA" if d and not c else None
+
+
+def _line_role(net) -> str | None:
+    """The side of an I2C line by the net's name: SENS_SCL, or I2C_CLK."""
+    own = _i2c_names(net)
+    if own:
+        return own.pop() if len(own) == 1 else None
+    return _net_side(net) if re.search(r"(?<![A-Z0-9])(I2C|IIC|I²C|SMB|SMBUS)\d*(?![A-Z0-9])", str(net).upper()) else None
 
 
 def _i2c_names(name) -> set:
@@ -235,10 +283,10 @@ def i2c_order(b, findings, needs, corners, finding):
                 and (role := _i2c_role(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", "")))[0]]
     lines, named = {}, {}
     for net in sorted(b.nets):
-        if not open_(net) and len(own := _i2c_names(net)) == 1:
-            named[net] = next(iter(own))
+        if not open_(net) and (own := _line_role(net)):
+            named[net] = own
     for net in sorted(b.nets):
-        if open_(net) or _i2c_names(net):
+        if open_(net) or net in named or _i2c_names(net):
             continue
         by = {}
         for r, p, role, sure in pins(net):
@@ -252,12 +300,20 @@ def i2c_order(b, findings, needs, corners, finding):
     lines.update(named)
     behind: dict = {}      # net without a name of its own, behind a series resistor -> the roles it is reached from
     for net, role in lines.items():
-        for r, o in b.on(net, "R"):
-            try:
-                if o not in named and not open_(o) and _fitted(b, r) and b.value(r) <= I2C_SERIES and (net in named or o not in lines):
-                    behind.setdefault(o, {}).setdefault(role, []).append(net)
-            except ValueError:
-                pass
+        for o in _in_series(b, net, needs):
+            if o not in named and not open_(o) and (net in named or o not in lines):
+                behind.setdefault(o, {}).setdefault(role, []).append(net)
+    # a chip whose SDA is on a line called ..._SCLK and whose SCL is on one called ..._SDATA: one alone may be SPI
+    for r in sorted(b.parts):
+        crossed = {}
+        for p, d in b.parts[r].get("pins", {}).items() if _fitted(b, r) else ():
+            its, sure = _i2c_role(d.get("name", ""))
+            side = _net_side(d.get("net")) if sure == "pure" and d.get("net") not in named else None
+            if side and side != its and not open_(d["net"]):
+                crossed[its] = (p, d["net"], side)
+        for its, (p, net, side) in sorted(crossed.items()) if len(crossed) == 2 else ():
+            findings.append(finding("i2c_order", net, [r], f"{r}.{p} {b.parts[r]['pins'][p]['name']}, its {'clock' if its == 'SCL' else 'data'}, "
+                                    f"is on {net}, by its name the {'clock' if side == 'SCL' else 'data'}", 0, "", (0, 0), (1, 1)))
     on: dict = {}          # chip -> [(line, its role, pin, pin's role, sure)]
     for net, role in lines.items():
         for n in [net, *(o for o, roles in behind.items() if roles.keys() == {role} and net in roles[role])]:
@@ -398,7 +454,11 @@ def _follow(b, net, conn) -> tuple[list, list, set]:
                                                         and b.rail(o) is None and not _supply(b, o)]):
                 seen.update(on)
                 todo.extend((o, path + [r]) for o in on)
-            elif re.match(r"(R|L|FB|D|RV|F)\d", r) or _is_protection(b.parts[r]) or CONNECTOR_REF.match(r):
+            elif on := _joined(b, r, p):
+                new = [o for o in on if o not in seen]
+                seen.update(new)
+                todo.extend((o, path + [r]) for o in new)
+            elif re.match(r"(R|L|FB|D|RV|F|JP)\d", r) or _is_protection(b.parts[r]) or CONNECTOR_REF.match(r):
                 stops.add(r)
             else:
                 ends.append((r, p, path))
