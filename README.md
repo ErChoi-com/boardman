@@ -379,6 +379,8 @@ Renode run, one stage per test (about 15 minutes).
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
+- KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
+  time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc; no noise or pole-zero analysis.

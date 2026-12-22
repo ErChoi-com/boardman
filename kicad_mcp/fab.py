@@ -312,7 +312,7 @@ def _not_placed(fp) -> str | None:
     """Why a footprint is not in the placement file, None when it is."""
     if why := _not_bought(fp):
         return why
-    return ("marked 'exclude from position files': in the BOM, but not placed by the fab"
+    return ("marked 'exclude from position files': in the BOM, not placed by the machine: solder it by hand or take it off the BOM"
             if fp.GetAttributes() & pcbnew.FP_EXCLUDE_FROM_POS_FILES else None)
 
 

@@ -169,7 +169,7 @@ def test_what_is_not_placed_is_named_with_its_reason(work):
     assert bom == {"R1", "R2"} and set(_rows(res["cpl"])) == {"R1"}
     why = {r: x["why"] for x in res["left_out"] for r in x["refs"]}
     assert set(why) == {"R2", "R3", "R4", "JP1", "H1"}, why
-    assert "position files" in why["R2"] and "do not populate" in why["R3"] and "bill of materials" in why["R4"] and "copper or a hole" in why["JP1"]
+    assert "position files" in why["R2"] and "in the BOM" in why["R2"] and "by hand" in why["R2"] and "do not populate" in why["R3"] and "bill of materials" in why["R4"] and "copper or a hole" in why["JP1"]
     sheet = (work / "b" / "fab" / "jlcpcb" / F.PLACEMENT_NOTE).read_text(encoding="utf-8")
     assert all(re.search(rf"^[^:]*\b{r}\b[^:]*: ", sheet, re.M) for r in why), sheet
 
