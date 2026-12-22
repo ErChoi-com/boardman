@@ -5,6 +5,7 @@ hid-generic, evdev and cdc-acm drivers take the device. Two devices: the STM32F0
 the RP2040 in rp2040js with TinyUSB's own examples, unmodified (TINYUSB_PATH: a checkout). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
 and TRACEWRIGHT_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
+import json
 import os
 import re
 import shutil
@@ -328,6 +329,29 @@ class Pico:
 
     def status(self) -> str:
         return self.w.call({"op": "usbip_status"})["status"]
+
+
+def test_the_rp2040s_usb_port_packet_by_packet():
+    """The controller's registers without firmware or network: what usb.h in the Pico SDK says of each.
+    Catches: the second of two finished buffers lost or taken for the first, a repeated packet stored twice, a revoked buffer sent,
+    a stall without its arm bit, frames that never end their interrupt."""
+    try:
+        cmd = [fwsim.node_exe(), str(HERE / "firmware" / "rp2040_usb_port.mjs"), str(fwsim.find_package("rp2040js")),
+               str(Path(fwsim.WORKER).parent / "rp2040_usb.mjs")]
+    except FileNotFoundError as e:
+        _skip(str(e))
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[-2000:]
+    ack = {"is": "ack"}
+    in2, out2 = 1 << 4, 1 << 5
+    assert json.loads(r.stdout) == {
+        "off": False, "on": True, "reset": [1, 0], "afterReset": [0, 1],
+        "address": ["none", "ack", 0x04030201, 1], "closed": "none", "idle": ["nak", "nak"],
+        "in": [{**ack, "data": [10, 11], "data1": False}, {**ack, "data": [20], "data1": True}, {"is": "nak"}],
+        "inEvents": [[in2, 0], [in2, in2], [0, 0]], "inLeft": 0,
+        "out": ["ack", "ack", 1, "ack", "nak"], "outEvents": [[out2, 0], [out2, out2]], "outData": [[1, 2, 3], 4, 3, 1],
+        "abort": ["nak", in2, 1], "again": [[10], 0], "stall": ["nak", "stall", "nak", "stall"],
+        "sof": [1, 2, 0], "dropped": [False, 0, 0], "notes": []}
 
 
 def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():

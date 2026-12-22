@@ -143,7 +143,7 @@ jobs:
 
       # the RP2040's own SDK and examples, and a stock Linux to be a simulated device's USB host. On Windows the tests
       # that need them say they are skipped
-      - name: Pico SDK and a Linux for the USB tests (Linux)
+      - name: Pico SDK, TinyUSB and a Linux for the USB tests (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends libstdc++-arm-none-eabi-newlib cmake ninja-build \
@@ -152,6 +152,7 @@ jobs:
           cd "$RUNNER_TEMP"
           fetch pico-sdk raspberrypi/pico-sdk 2.1.1
           fetch pico-examples raspberrypi/pico-examples sdk-2.1.1
+          fetch tinyusb hathach/tinyusb 7b6a8027232c8d606d21a8d839a563cd3f0a3a57
           # the kernel's files are only read, nothing is installed
           mkdir -p linux/deb && cd linux/deb
           k=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}' | sed 's/^linux-image-//')
@@ -159,6 +160,7 @@ jobs:
           for d in *.deb; do dpkg -x "$d" ..; done
           chmod -R a+rX ..
           { echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk"; echo "PICO_EXAMPLES_PATH=$RUNNER_TEMP/pico-examples"
+            echo "TINYUSB_PATH=$RUNNER_TEMP/tinyusb"
             echo "TRACEWRIGHT_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
 
       - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)

@@ -112,6 +112,11 @@ Copyright (c) 2020 Raspberry Pi (Trading) Ltd.)
 
 `tests/test_fwsim_rp2040.py` builds its RP2040 test programs with an unmodified checkout, when one is given.
 
+## TinyUSB
+https://github.com/hathach/tinyusb (MIT License, Copyright (c) 2012-2026 Ha Thach)
+
+`tests/test_usbip.py` builds two of its examples, unmodified, from a checkout of commit 7b6a802, when one is given.
+
 # Fetched at setup, not included
 
 ## avr8js

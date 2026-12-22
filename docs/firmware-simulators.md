@@ -52,6 +52,7 @@ machine in the same emulation, which tracewright doesn't start today. Don't writ
 
 ## USB on other chips
 
-tracewright's USB device model is the STM32F0's full-speed peripheral and covers the STM32F042 and F072. The RP2040's USB is
-reported as not simulated. The host side (`TracewrightUsbHost.cs`, `TracewrightUsbIp.cs`) only needs a device that answers
-SETUP, IN and OUT packets, so another chip needs a new device model and nothing else.
+tracewright models two USB devices: the STM32F0's full-speed peripheral (STM32F042 and F072) and the RP2040's
+(`rp2040_usb.mjs`, on rp2040js). The RP2040's has no quick host of its own: it is offered to a Linux over USB/IP, see
+[usb-real-drivers.md](usb-real-drivers.md). The host side only needs a device that answers SETUP, IN and OUT packets, so
+another chip needs a new device model and nothing else.
