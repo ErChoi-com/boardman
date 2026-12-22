@@ -26,6 +26,14 @@ delete the rest. Run:  .venv/Scripts/python.exe tests/run_tests.py <feature>
                                       once a mistake is put in  naming R2's net
     for_all(gen, check)               anything else
 
+State that is a plain set, map, queue or counter under another name has its rules written already
+(quality/structures.py: `from quality import structures as ST`); reopen= adds a save-and-load step:
+
+    ST.behaves_like_map(make, keys, values, put=, get=, delete=, items=, reopen=)    fields, tables
+    ST.behaves_like_set(make, items, add=, remove=, contains=, members=, reopen=)    an index
+    ST.behaves_like_queue(make, items, push=, pop=, order="fifo"|"lifo"|"priority")  work waiting
+    ST.behaves_like_counter(make, keys, add=, get=, reset=)                          totals
+
 Choose what to test from what could go wrong, not from this list. Every test must be able to
 fail for a real mistake: name that mistake in its docstring. If you can't name one, don't write
 the test (a law that holds by construction, like KVL in a SPICE solution, checks nothing).

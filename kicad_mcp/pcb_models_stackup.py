@@ -23,6 +23,7 @@ import pcbnew
 from . import app
 from . import sexpr as S
 from .app import KICAD_SHARE, check_not_open, find_fp, load, mcp, save
+from .calculators import stacked_er, sublayers
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -380,8 +381,21 @@ def _read_stackup(text: str):
                 v = S.first(l, key)
                 if v:
                     d[k] = v[1] if k in ("material", "color") else float(v[1])
-            if S.first(l, "addsublayer"):
-                d["sublayers"] = len(th)
+            sheets = sublayers(l)
+            if len(sheets) > 1:                # several sheets in one: each, and what they make together
+                keys = (("thickness", "thickness_mm"), ("material", "material"), ("epsilon_r", "epsilon_r"),
+                        ("loss_tangent", "loss_tangent"))
+                d["sublayers"] = [{name: v[1] if name == "material" else float(v[1]) for head, name in keys
+                                   if (v := S.first(sh, head))} for sh in sheets]
+                subs = d["sublayers"]
+                if all(x.get("epsilon_r", 0) > 0 and x.get("thickness_mm", 0) > 0 for x in subs):
+                    d["epsilon_r"] = round(stacked_er([(x["thickness_mm"], x["epsilon_r"]) for x in subs]), 6)
+                    share = [x["thickness_mm"] / x["epsilon_r"] for x in subs]
+                    d["loss_tangent"] = round(sum(s_ * x.get("loss_tangent", 0) for s_, x in zip(share, subs)) / sum(share), 6)
+                else:
+                    d.pop("epsilon_r", None)
+                if names := list(dict.fromkeys(x["material"] for x in subs if "material" in x)):
+                    d["material"] = " + ".join(names)
             lb = next(b for b in S.top_level_blocks(text, "layer", s) if text.startswith(f"(layer {S.q(l[1])}", b[0]))
             d["_raw"] = text[lb[0]:lb[1]]
             layers.append(d)
@@ -420,6 +434,8 @@ def _copper_count_from_text(text: str) -> int:
 def get_stackup_layers(board_path: str) -> dict:
     """The board's physical stackup, read from the file: each layer top to bottom (name, type
     copper/core/prepreg/mask..., thickness_mm, material, epsilon_r, loss_tangent), the copper finish
+    (a dielectric made of several sheets has 'sublayers', each sheet's own figures; its thickness_mm is their
+    total and its epsilon_r the combined one, as capacitors in series),
     and the board thickness. has_stackup=False means the board has no explicit stackup yet and
     KiCad's default for its copper count is shown."""
     p = Path(board_path)

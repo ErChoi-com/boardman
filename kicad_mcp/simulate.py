@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
@@ -204,46 +205,114 @@ def _spice_value(s: str) -> float:
     return float(m.group(1)) * mult.get((m.group(2) or "").lower(), 1.0)
 
 
-_SI = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3,
-       "M": 1e6, "G": 1e9, "g": 1e9, "T": 1e12, "t": 1e12, "R": 1.0, "r": 1.0}
-_KICAD_VALUE = re.compile(
-    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?\s*"   # 10, 4, 2.2, 1E3 (absent in R47)
-    r"((?i:meg)|[fpnuµμmkKMGgTtRr])?"                         # the prefix, or RKM's decimal point
-    r"(\d+)?"                                                 # 4k7's 7
-    r"\s*(Ω|Ω|(?i:ohms?)|[FHVAW]|Hz)?\s*($|\s|/|,|±|%)")
-_ONLY_RATING = ("W", "%")                                    # '1/4W', '5%': a rating or tolerance, not a value
+_SI = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
+_PART_UNIT = {"R": r"(?:Ω|[Oo][Hh][Mm][Ss]?|OHMS?|R)", "C": r"(?:[Ff](?:arads?)?)", "L": r"(?:[Hh](?:enrys?|enries)?)",
+              "V": "V", "A": "A", "H": "Hz"}
+_UNIT_OF = {"R": "a resistor", "C": "a capacitor", "L": "an inductor", "V": "a voltage", "A": "a current",
+            "H": "a frequency"}
+_ANY_UNIT = "(?:Hz|" + "|".join(_PART_UNIT.values()) + ")"
+_PREFIX = r"(?:[Mm][Ee][Gg]|[pPnNuUμmkKMGgTt]|f)"
+_NUMBER = r"(?:\d{1,3}(?: \d{3})+(?:[.,]\d+)?|[\d.,]*\d[\d.,]*(?:[eE][+-]?\d+)?)"
+_END = r"(?=$|[\s,;/_(±+-])"
+_PLAIN = re.compile(rf"({_NUMBER}) ?({_PREFIX}?) ?({_ANY_UNIT}?){_END}")
+_RKM = re.compile(rf"(\d*)({_PREFIX}|[RΩ])(\d{{1,3}})({_ANY_UNIT}?){_END}")
+_SIZE = re.compile(r"0075|0100|0201|0402|0603|0805|1008|1206|1210|1218|1806|1808|1812|2010|2220|2225|2512|2816|"
+                   r"3216|3225|1005|1608|2012|2520")
+_NOTE = re.compile(r"[±+-]?/?-?\d+(?:[.,]\d+)?\s*(?:%|ppm(?:/.*)?|[mkµμ]?V(?:DC|AC|dc|ac)?\d*|m?A|m?W)|\d+/\d+\s*W", re.A)
 
 
-def _separators(text: str) -> str:
-    """A comma between digits as KiCad reads it (sim_value.cpp convertSeparators): a decimal point, except
-    ',' followed by exactly three digits after a mantissa other than 0 ('1,000'), which groups thousands."""
-    return re.sub(r"(?<=\d),(?=\d)", lambda m: "" if re.match(r"\d{3}(?!\d)", text[m.end():]) and
-                  not re.search(r"(?:^|[^\d.])0$", text[:m.start()]) else ".", text)
+def _number(s: str) -> float:
+    """The digits, with '.' and ',' read as KiCad reads them."""
+    exp = re.search(r"[eE][+-]?\d+$", s)
+    tail, s = (exp[0], s[:exp.start()]) if exp else ("", s)
+    s = s.replace(" ", "")
+    marks = [c for c in s if c in ".,"]
+    if len(set(marks)) == 2:                       # both: the last is the decimal point
+        dec = marks[-1]
+        if marks.count(dec) > 1 or not re.fullmatch(rf"\d{{1,3}}(?:[.,]\d{{3}})*{re.escape(dec)}\d*", s):
+            raise ValueError
+        s = s.replace("," if dec == "." else ".", "").replace(dec, ".")
+    elif len(marks) > 1:                           # the same one twice: thousands
+        if not re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", s):
+            raise ValueError
+        s = re.sub("[.,]", "", s)
+    elif marks == [","]:
+        whole, _, frac = s.partition(",")
+        s = whole + frac if len(frac) == 3 and whole not in ("", "0") else f"{whole}.{frac}"
+    return float(s + tail)
 
 
-def kicad_value(s) -> float | None:
-    """A part's Value as KiCad writes it on a schematic (SI notation), not a SPICE token: '1M' and '1MΩ' are
-    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, '1,5k' is 1.5k and '1,000' is
-    1000 (KiCad's separator rule), RKM 4k7, 1M5, 0R47, R47, 2u2, 1E3; units (Ω, ohm, F, H, V, A, Hz) and a
-    tolerance or rating after a space ('10k 1%', '100n 16V') ignored.  None when it is not a value: a name
-    ('R', 'DNP', ''), or a rating or tolerance alone ('1/4W', '5%').  KiCad's own grammar: InferSimModel and
-    UnitPrefixToExponent in eeschema/sim (sim_model.cpp, sim_value.cpp), where SI 'M' is 6 and 'm' is -3.
-    SPICE's rule (M = milli) is _spice_value, for netlist tokens; reading a drawn Value with it makes a 1M
-    pull-up 1 mΩ."""
-    text = _separators(str(s or ""))
-    m = _KICAD_VALUE.match(text)
-    if not m or not (m.group(1) or (m.group(2) and m.group(3))):
+def read_value(text, kind: str = "") -> float:
+    """The number a part's Value states, in base units: what kicad_value returns, or ValueError saying why it
+    can't be read, for a check that reports the reason.
+
+    The rules are KiCad's own, from SIM_MODEL::InferSimModel (eeschema/sim/sim_model.cpp, KiCad 10), which writes
+    the SPICE netlist from the same Values:
+    - prefixes f p n u m k M G T; 'Meg' is mega too; k, p, n and u also as capitals; either micro sign.
+    - '10 k', '10kΩ', '10 kohm', '100 nF': spaces and the unit are allowed.
+    - 4k7, 4R7, 0R47, 2u2: the letter is the decimal point. '4E7' and '1E3' are exponents.
+    - one '.' or ',' is a decimal point, unless exactly three digits follow a ',' ('3,300u' is 3300u; '0,100u'
+      is 0.1u). With both, the last is the decimal point.
+    Read here though KiCad does not: R47 and 4k02 (IEC 60062), and a tolerance, rating, size or word after the
+    value ('10k 1%', '100n 16V X7R'). Refused though KiCad reads it, because it has two meanings: '10 5' (KiCad:
+    105). With kind 'R', 'C' or 'L' (a reference like 'R12' works too) another kind's unit is refused, and so are
+    a resistor in femto, pico or nano, a capacitor '104' or '0.1' (KiCad: 104 and 0.1 farad) and a capacitor or inductor in kilo or mega."""
+    raw = str(text)
+    kind = kind[:1].upper()
+
+    def no(why):
+        return ValueError(f"value {raw!r} {why}")
+    s = " ".join(unicodedata.normalize("NFKC", raw).replace("Ω", "Ω").split())
+    if m := _RKM.match(s):
+        whole, prefix, frac, unit = m.groups()
+        if prefix in "RΩ":
+            prefix, unit = "", unit or "R"
+        num = float(f"{whole or 0}.{frac}")
+    elif m := _PLAIN.match(s):
+        try:
+            num = _number(m[1])
+        except ValueError:
+            raise no("is not a number") from None
+        prefix, unit = m[2], m[3]
+        if prefix and "e" in m[1].lower():
+            raise no("has an exponent and a prefix")
+    else:
+        raise no("is not a number with an optional prefix and unit, like 4.7k, 4k7, 100 nF")
+    if prefix.lower() == "meg":
+        prefix = "M"
+    prefix = prefix if prefix in ("m", "M", "") else {"μ": "u", "g": "G", "t": "T"}.get(prefix.lower(), prefix.lower())
+    if unit:
+        is_a = next(k for k, u in _PART_UNIT.items() if re.fullmatch(u, unit))
+        if kind in ("R", "C", "L") and is_a != kind:
+            raise no(f"has the unit of {_UNIT_OF[is_a]}")
+    if not (prefix or unit) and re.match(r"/\d+\s*W", s[m.end():]):
+        raise no("is a power rating")
+    for note in re.split(r"[\s;,/_()]+(?!\d+\s*W)", s[m.end():].strip()):
+        note = note.strip()
+        if not note or _NOTE.fullmatch(note) or _SIZE.fullmatch(note):
+            continue
+        if not (prefix or unit) or note[0].isdigit() and (note.isdigit() or _PLAIN.match(note) or _RKM.match(note)):
+            raise no(f"can be read more than one way (what is {note!r}?)")
+    if kind == "R" and prefix in ("f", "p", "n"):
+        raise no("would be a resistor of under a micro-ohm")
+    if kind in ("C", "L"):
+        if prefix in ("k", "M", "G", "T"):
+            raise no(f"would be {'a capacitor' if kind == 'C' else 'an inductor'} of {num:g} "
+                     f"{({'k': 'kilo', 'M': 'mega', 'G': 'giga', 'T': 'tera'})[prefix]}{'farad' if kind == 'C' else 'henry'}")
+        if not prefix and not unit and (num >= 1 or not re.match(r"[\d.,]+e", s, re.I)):     # 1e-7 is farads, 0.1 mostly microfarads
+            raise no(f"has no prefix or unit: {'pF, µF' if kind == 'C' else 'nH, µH'}, or a three-digit code?")
+    return num * _SI[prefix]
+
+
+def kicad_value(s, kind: str = "") -> float | None:
+    """A part's Value as KiCad draws it (SI notation: '1M' is 1 MΩ, '10 k' 10 kΩ, 4k7, R47, '1,5k', '100n 16V'), or
+    None when it is not a value: a name ('DNP', ''), a rating or tolerance alone ('1/4W', '5%'), or text with two
+    meanings. The one reader of drawn Values; read_value is the same with the reason. SPICE's rule (M = milli) is
+    _spice_value, for netlist tokens. A caller lists a None as an error or as not checked."""
+    try:
+        return read_value(s, kind)
+    except ValueError:
         return None
-    num, pre, frac, unit, end = m.group(1), m.group(2) or "", m.group(3), m.group(4) or "", m.group(5)
-    if unit == "W" or end == "%" or (end == "/" and not pre and not unit):
-        return None                          # '1/4W', '5%', '10k%': a rating or a tolerance
-    mult = 1e6 if pre.lower() == "meg" else _SI.get(pre, 1.0)
-    if frac and not pre:                     # '10 7': not a value
-        return None
-    if num and ("." in num or "e" in num.lower()) and frac:
-        return None                          # '1.5k7': not RKM
-    whole = float(num) if num else 0.0
-    return (whole + (float("0." + frac) if frac else 0.0)) * mult
 
 
 _NGSPICE_TOKEN = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(meg|mil|[fpnumkgt])?[a-z]*$", re.I)
