@@ -58,7 +58,8 @@ TinyUSB's own examples, unmodified, on a simulated RP2040:
 - Ubuntu's `linux-image`, `linux-modules` and `linux-modules-extra` packages: 168 MB for 6.8.0-155. CI takes whichever
   version Ubuntu's signed package list names that day; it isn't pinned.
 - QEMU (`qemu-system-x86`), busybox, zstd and cpio from the distribution.
-- TinyUSB (MIT) and the Pico SDK (BSD 3-Clause) for the RP2040's test firmware, at pinned versions.
+- TinyUSB (MIT), from https://github.com/hathach/tinyusb at commit 7b6a802 of December 2026, and the Pico SDK 2.1.1
+  (BSD 3-Clause), for the RP2040's test firmware. TinyUSB's `tools/get_deps.py` isn't run: the RP2040 needs nothing it fetches.
 - The kernel, QEMU and busybox are under the GPL. They run as separate programs. Nothing of them is copied into this repository
   or linked with it.
 
@@ -66,6 +67,7 @@ TinyUSB's own examples, unmodified, on a simulated RP2040:
 
 - Cable, connector, signal quality, supply current and hubs: USB/IP carries finished transfers, not the wire.
 - Only the STM32F042, the STM32F072 and the RP2040 have a USB model; only the F072 and the RP2040 were run.
+- The ATmega32U4, and every other chip with USB: not covered.
 - Audio and vendor-specific drivers: not tried. Isochronous endpoints aren't simulated.
 - Windows and macOS judge descriptors by their own rules. A board that Linux takes can still fail there.
 - Firmware built with ST's USB library or Zephyr: not tried yet. TinyUSB was only run on the RP2040.

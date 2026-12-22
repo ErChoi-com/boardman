@@ -402,7 +402,7 @@ class Stepper:
         {vector: {last, min, max, mean}} over the slice."""
         if until > self.tstop * (1 + 1e-9):
             raise SpiceError(f"stopped at {self.t:g} s: a run ends at {self.tstop:g} s at the latest with steps of {self.tstep_max:g} s. "
-                             "What was simulated until then is unaffected; start a new run, or use longer slices.")
+                             "What was simulated until then is unaffected; make the run shorter, or its slices longer.")
         need = (self.points + self._slice_points) * self.kept * 8
         if need > self.memory:
             raise SpiceError(f"stopped at {self.t:g} s, before the memory runs out: ngspice keeps every time point, and another "
