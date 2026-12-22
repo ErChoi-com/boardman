@@ -67,7 +67,6 @@ IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "p
 VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD", "3V3")
 VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD", "ADC_VREF")
 MODULE_USB = (5.0, 200.0)       # a Pico's USB socket: volts on VBUS; ohms from 3V3 to ADC_VREF on the module
-RESTART_OPTIONS = " abstol=1e-9"
 RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
@@ -321,9 +320,12 @@ class Board:
             self.currents[ref] = f"vi_{m}"
             self.save.add(f"i(vi_{m})")
             self.values[ref] = r
+            # The ammeter stays off the supply's node. There ngspice can solve its current as what is left of the current in
+            # the rail's capacitors, C/step * V: with 5 uF and a picosecond's step that is rounded to 1 nA, more than the
+            # 1 pA it must settle to, and each smaller step it then tries makes it worse, until it gives up or crawls.
             self.lines += [
-                f"Vi_{m} {_node(a)} {m}_1 0",
-                f"R{ref} {m}_1 {m}_2 {r:.6g}",
+                f"R{ref} {_node(a)} {m}_1 {r:.6g}",
+                f"Vi_{m} {m}_1 {m}_2 0",
                 f"L{ref} {m}_2 {m}_3 {ell:.6g}",
                 f"B{ref}emf {m}_3 {_node(b)} V={ke:.6g}*v({m}_w)",
                 f"B{ref}t 0 {m}_w I={ke:.6g}*i(vi_{m})",
@@ -445,8 +447,8 @@ class Board:
         smin = f"(({reg}+{drop}-sqrt(({reg}-{drop})*({reg}-{drop})+1e-4))/2)"
         self.lines += [
             f"B{ref} {m}_o 0 V=({smin}+sqrt({smin}*{smin}+1e-4))/2",
-            f"R{ref}o {m}_o {m}_r {S['ldo_rout']:.6g}",
-            f"Vi_{m} {m}_r {nvo} 0",
+            f"Vi_{m} {m}_o {m}_r 0",                # off the rail's node, as the motor's
+            f"R{ref}o {m}_r {nvo} {S['ldo_rout']:.6g}",
             f"F{ref} {nvi} 0 Vi_{m} 1",
             f"I{ref}q {nvi} 0 {S['ldo_iq']:.6g}",
         ]
@@ -624,9 +626,9 @@ class Cosim:
             return (0.0, 1.0, want[1], want[2], 20e-9)
         return (want[1], want[1], 1e3, 1.0, 1e-9)
 
-    def _start_spice(self, options: str = ""):
+    def _start_spice(self):
         tmax = self.slice / 10
-        lines = [ln + options if ln.startswith(".options") else ln for ln in self.board.netlist()]
+        lines = self.board.netlist()
         self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
 
     # -- inputs
@@ -767,23 +769,7 @@ class Cosim:
                     else:
                         pulses[k] = self._shape(v)
                     self._sent[k] = v
-            try:
-                vec = self.spice.step(until, pulses=pulses, pwl=pwl)
-            except SpiceError as e:
-                if self.trace or not e.stalled:
-                    raise
-                # about one circuit in 150 stalls ngspice in its first picoseconds, whichever way it is written; the
-                # same circuit starts with another tolerance for currents near zero
-                self.spice.close()
-                self._start_spice(RESTART_OPTIONS)
-                try:
-                    vec = self.spice.step(until, pulses=pulses, pwl=pwl)
-                except SpiceError as again:
-                    self.spice.close()
-                    raise SpiceError("ngspice can't start this circuit, with currents solved to 1 pA (abstol=1e-12) or to 1 nA "
-                                     f"(abstol=1e-9), so nothing was simulated: {again.stalled or again}") from None
-                self.bench.add_note("Co-simulation: ngspice could not start this circuit with its usual abstol=1e-12 (currents "
-                                    "solved to 1 pA). This run used abstol=1e-9: don't read currents near 1 nA from it.")
+            vec = self.spice.step(until, pulses=pulses, pwl=pwl)
             self.t = self.spice.t
             if not self.trace:
                 self._check_supply(vec)

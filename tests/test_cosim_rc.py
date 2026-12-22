@@ -50,7 +50,7 @@ def _board(d: Path) -> str:
 def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
     """1 kHz, 35 %, 3.3 V into 10k / 100n: mean, lowest and highest voltage, and the ADC's mean of them. The ripple
     depends on the period against RC, so it shows time running faster on one side; the mean shows the duty.
-    A circuit ngspice can't start is started with another tolerance, with the same result, and the run says so.
+    A circuit without a solution is an error in ngspice's words, and leaves no data.
     With slices too long for the ripple the result says so, and with short ones it doesn't.
     Catches: a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
     if not shutil.which("arm-none-eabi-gcc"):
@@ -76,31 +76,6 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
             assert not c.bench.errors, c.bench.errors
             vdd = c.board.values.get("supply")
             assert not [n for n in c.bench.state()["noticed"] if "ripples" in n], c.bench.state()["noticed"]
-            real, starts = C.Stepper, []
-
-            class Stalls(real):                             # what about one circuit in 150 does, by chance
-                def __init__(self, lines, *a, **k):
-                    starts.append(lines[[ln.startswith(".options") for ln in lines].index(True)])
-                    super().__init__(lines, *a, **k)
-
-                def step(self, *a, **k):
-                    if len(starts) == 1:
-                        e = C.SpiceError("Timestep too small")
-                        e.stalled = str(e)
-                        raise e
-                    return super().step(*a, **k)
-            C.Stepper = Stalls
-            try:
-                c.restart_circuit()
-                c.run(0.012)
-                t0 = c.t
-                c.run(0.01)
-                again = c.rail("RC", since=t0)
-            finally:
-                C.Stepper = real
-            assert len(starts) == 2 and "abstol" not in starts[0] and "abstol=1e-9" in starts[1], starts
-            assert all(abs(again[k] - got[k]) < 2e-3 for k in ("min", "max", "mean")), (again, got)
-            assert any("used abstol=1e-9" in n for n in c.bench.state()["noticed"]), c.bench.state()["noticed"]
             c.restart_circuit()
             nets = c.board.netlist()
             c.board.netlist = lambda: [nets[0], "Bnever never 0 V=v(never)>0.5?0:1", *nets[1:]]      # has no solution
@@ -108,7 +83,7 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
                 c.run(0.012)
                 raise AssertionError("a circuit without a solution ran")
             except C.SpiceError as e:
-                assert "abstol=1e-9" in str(e) and "Timestep too small" in str(e) and "never" in str(e), e
+                assert "Timestep too small" in str(e) and "never" in str(e), e
             assert c.trace == [] and c.t == 0, (c.trace, c.t)
             c.slice = 5e-4                                  # two slices a period: too few, and the run has to say so
             c.restart_circuit()

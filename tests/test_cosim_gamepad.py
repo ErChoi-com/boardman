@@ -272,3 +272,15 @@ def test_rumble_check_catches_a_gate_that_never_turns_on():
     catches(check, lambda rng: {"seed": rng.randrange(1 << 30), "level": 200, "host": 5.0},
             break_it=lambda case: {**case, "override": {"R6": "1M"}},
             named=lambda _: ["not reaching"], seeds=CASES[:1])
+
+
+def test_circuits_whose_motor_current_was_lost_in_rounding_start():
+    """Three seeds of 400 that ngspice gave up on (1, 353) or crawled through (381) while the motor's ammeter sat on the
+    5 V rail's node. At rest the motor carries only its transistor's leakage, and that has to read steadily.
+    Catches: an ammeter on a node with microfarads on it."""
+    c = _sim()
+    for seed in (1, 353, 381):
+        c.restart_circuit(seed)
+        c.run(4 * c.slice)
+        i = [x["v"]["i(vi_m1)"] for x in c.trace[1:]]
+        assert all(0 < v["min"] and v["max"] - v["min"] < 1e-11 for v in i), (seed, i)
