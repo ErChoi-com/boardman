@@ -78,7 +78,6 @@ What the user asks for directly goes ahead of this list. We only advise on order
 | Advice | What happens otherwise | How sure |
 |---|---|---|
 | Don't merge PR 21 without the CC and pull-up fix | A board that gets no power, or a dead sensor, is called "passed" | Sure: we ran it |
-| Refuse capital M | A limit is a billion times too small, and nobody is told | Sure: we ran it |
 | Merge `kicad-polish` with the rest | Without it `test_07c` fails, so no clean test run | Sure for that test. Others may fail too |
 | Stop growing branches | More conflicts and slower test runs | Likely |
 | The "not now" list | Later merges and higher usage; no wrong board | A judgement |
