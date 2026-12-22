@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -152,7 +153,7 @@ def shift_drill(text, dx, only=None):
     def move(m):
         nonlocal n
         n += 1
-        return f"X{float(m[1]) + dx:g}Y" if only is None or n == only else m[0]
+        return f"X{float(m[1]) + dx:.4f}Y" if only is None or n == only else m[0]
     return re.sub(r"X(-?[\d.]+)Y", move, text)
 
 
@@ -201,7 +202,11 @@ def unfilled_ground(c, f):
     for g in (tmp / "g").glob("*.g*"):
         if g.suffix != ".gbrjob":
             shutil.copy(g, c.gerbers / g.name)
-    return [("nets", r"net /?GND is open: \w+-\w+"), ("fresh", r"copper layer \d: differs .* missing\)")]
+    # KiCad's own DRC says whether that cuts pads off; where tracks join them all, only the copper is missing
+    subprocess.run([c.cli, "pcb", "drc", "--format", "json", "-o", str(tmp / "drc.json"), str(pcb)], check=True,
+                   capture_output=True)
+    cut = bool(json.loads((tmp / "drc.json").read_text(encoding="utf-8"))["unconnected_items"])
+    return [("fresh", r"copper layer \d: differs .* missing\)")] + cut * [("nets", r"net /?GND is open: .* cut off")]
 
 
 @fault("a missing line in the parts list", plan=True)
@@ -260,6 +265,16 @@ def cut_track(c, f):
         t, f"%ADD990C,{w * 1.6:.3f}*%\n%LPC*%\nD990*\nX{fmt(x)}Y{fmt(y)}D03*\n%LPD*%\n"))
     a = "|".join(re.escape(p.name) for p in pads)
     return [("nets", rf"net {re.escape(net)} is open: ({a}) is cut off .* gap is 0\.\d+ mm")]
+
+
+@fault("one track left hanging by a hair")
+def hanging_track(c, f):
+    net, w, (x, y), _ = f.lonely_track()
+    c.sub(c.file(".gtl"), lambda t: draw(
+        t, f"%ADD990C,{w * 1.6:.3f}*%\n%LPC*%\nD990*\nX{fmt(x)}Y{fmt(y)}D03*\n%LPD*%\n%ADD991C,0.020000*%\nD991*\nG01*\n"
+           + "".join(f"X{fmt(x - dx * w)}Y{fmt(y - dy * w)}D02*\nX{fmt(x + dx * w)}Y{fmt(y + dy * w)}D01*\n"
+                     for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)))))
+    return [("nets", rf"net {re.escape(net)}: .*by copper thinner than 0\.04 mm")]
 
 
 @fault("a short between neighbouring pads")
@@ -345,7 +360,7 @@ def hole_not_plated(c, f):
 @fault("one hole moved 0.2 mm")
 def one_hole(c, f):
     c.sub(next(c.gerbers.glob("*-PTH.drl")), lambda t: shift_drill(t, 0.2, only=1))
-    return [("holes", r"no 0?\.?\d.* plated hole at .*near \w+-.*0\.20 mm away")]
+    return [("holes", r"no 0?\.?\d.* plated hole at .*(near|a via of net) .*0\.20 mm away")]
 
 
 @fault("a drill size changed")
@@ -394,11 +409,26 @@ def no_paste(c, f):
 
 @fault("top and bottom copper files swapped")
 def swapped_files(c, f):
-    a, b = c.file(".gtl"), c.file(".gbl")
-    x, y = a.read_bytes(), b.read_bytes()
+    a, b = c.file(".gtl"), c.file(".gbl")   # without the marks inside that would give it away at once
+    x, y = (re.sub(rb"[^\n]*TF\.FileFunction[^\n]*\n", b"", g.read_bytes()) for g in (a, b))
     a.write_bytes(y)
     b.write_bytes(x)
     return [("nets", "")]
+
+
+@fault("a missing inner layer")
+def missing_inner(c, f):
+    c.file(".g1").unlink()
+    return [("files", r"missing: copper layer 2 \(In1\.Cu\)")]
+
+
+@fault("two inner layers swapped")
+def swapped_inner(c, f):
+    a, b = c.file(".g1"), c.file(".g2")
+    x, y = (re.sub(rb"[^\n]*TF\.FileFunction[^\n]*\n", b"", g.read_bytes()) for g in (a, b))
+    a.write_bytes(y)
+    b.write_bytes(x)
+    return [("fresh", "copper layer 2: differs"), ("fresh", "copper layer 3: differs")]
 
 
 @fault("a wrong value in the parts list")

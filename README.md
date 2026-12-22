@@ -205,6 +205,8 @@ tests/
                        exactly its planted mistake and nothing else, fixed limits can't be switched off,
                        constraints layer in order, a term named both hard and soft is refused, and only a better
                        candidate with no hard limit worse than the design has now is written
+  outside/             check_package.py: is a fab package really this board? Shares nothing with kicad_mcp (see
+                       "Outside check of a package"); faults.py plants faults in copies of a package to prove it
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
                        symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
@@ -333,6 +335,48 @@ without `--with-deps`), then
 Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first
 run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
 Renode run, one stage per test (about 15 minutes).
+
+## Outside check of a package
+
+`tests/outside/check_package.py` says whether a fab package (Gerbers, drill files, parts list, position file) is really the
+board in a KiCad project. It imports nothing from `kicad_mcp`: it reads the files with gerbonara, does the geometry with
+shapely, and compares with KiCad's own exports of a copy of the project. It changes neither the package nor the project.
+
+```
+pip install gerbonara shapely
+python tests/outside/check_package.py <project>/fab/jlcpcb <project>
+```
+
+The package is the folder or the zip; `--json` for the full result; kicad-cli comes from PATH, `KICAD_CLI` or `--kicad-cli`.
+Each check ends as passed, failed or not checked, with the place or the part. Exit code: 0 all passed, 1 failed, 2 something
+not checked, 3 could not start.
+
+| Check | Compared with |
+|---|---|
+| Files: every layer there, none empty or cut off, names the fab knows, zip the same as the folder | The board's layers |
+| Copper: every net on one piece, no piece on two nets, through plated holes, no neck under 0.04 mm | KiCad's IPC-D-356 net list |
+| Board nets | The schematic |
+| Holes: count, size, place, plated or not, inside their pads | KiCad's drill export and net list |
+| Outline: closed, right size, copper and holes inside | KiCad's board statistics |
+| Solder mask and paste on each pad that needs them; no opening over two nets | Net list and board |
+| Every layer the same as a fresh export, copper areas filled again | KiCad's Gerber export |
+| Parts list and positions: each fitted part once, value, order number, side, x, y | Schematic and KiCad's position export |
+| Turns the package adds | A person: see below |
+
+**Turns.** Fabs count a part's zero angle their own way, so a package may turn parts on purpose. The checker reports "changed
+by N degrees" as not checked: compare pin 1 with the datasheet and the fab's picture. It fails a part turned unlike others with
+the same footprint. Once a person has accepted the turns, write them down and give them with `--turns`; anything else then
+fails: `{"SOT-23-5": -90, "LED_0603_1608Metric": 0}` (footprint name or reference). List the diodes that must stay at 0 too: a
+lone diode turned round can't be told from a wanted turn without the list.
+
+**Prove it on a board:** `python tests/outside/faults.py <package folder> <project>` breaks copies of the package in 30-odd ways
+and says which were caught.
+
+**It can't see:** whether the design works, or the schematic is right; whether a footprint fits the part, or pin 1 is where the
+fab thinks; spacing and width limits (KiCad's DRC does those); faults in KiCad's own exports that also are in the package;
+wrong or missing silkscreen text the board has too; layer thickness, finish and other order options; V-cuts and panels. It
+refuses, rather than guesses at, Gerbers with repeated blocks or turned or mirrored pens, and it expects Gerbers, holes and
+positions all measured from KiCad's page origin.
 
 ## Typical flow
 

@@ -1046,11 +1046,15 @@ class Checker:
         return self.holes
 
     def near(self, x, y, layer=None):
-        """'near U1-5' for a place, from the net list."""
+        """'near U1-5' for a place, from the net list; a via by its net."""
         try:
-            pts = [p for p in self.ref.points if p.ref != "VIA" and (layer is None or p.access in (0, layer))]
+            pts = [p for p in self.ref.points if layer is None or p.access in (0, layer)]
         except Unreadable:
             pts = []
+        via = next((p for p in pts if p.ref == "VIA" and math.dist((p.x, p.y), (x, y)) < 0.02), None)
+        if via:
+            return f"{xy(x, y)}, a via of net {via.net}"
+        pts = [p for p in pts if p.ref != "VIA"]
         if not pts:
             return xy(x, y)
         p = min(pts, key=lambda q: math.dist((q.x, q.y), (x, y)))
@@ -1430,7 +1434,7 @@ class Checker:
         if ext(a) > 0 and ext(b) > 0:
             k = ext(a) / ext(b)
             for f, words in ((25.4, "read in inches but written in mm"), (1 / 25.4, "read in mm but written in inches")):
-                if abs(k / f - 1) < 0.02:
+                if abs(k / f - 1) < 0.3:   # nothing else puts places 25 times too far apart
                     return f"inch and mm are mixed up: the {what} are {words}, {k:.3g} times too {'far' if k > 1 else 'near'}"
         if len(a) != len(b):
             return None

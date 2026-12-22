@@ -135,7 +135,10 @@ def test_nodex_package_fails_only_where_it_is_wrong():
 
 # ---------------------------------------------------------------- planted faults
 
-@pytest.mark.parametrize("name", list(faults.FAULTS))
+INNER = ["missing_inner", "swapped_inner"]   # need a board with inner layers
+
+
+@pytest.mark.parametrize("name", [n for n in faults.FAULTS if n not in INNER])
 def test_planted_fault_is_caught_and_named(gamepad, name, tmp_path):
     try:
         r, got = faults.plant(name, gamepad["dir"], gamepad["facts"], tmp_path, cli(), gamepad["result"]["turns"])
@@ -144,6 +147,16 @@ def test_planted_fault_is_caught_and_named(gamepad, name, tmp_path):
     assert r["verdict"] == "failed"
     for check, words, said in got:
         assert said, f"{check} says nothing like {words!r}: {problems(r)}"
+
+
+@pytest.mark.parametrize("name", INNER)
+def test_planted_fault_in_an_inner_layer_is_caught(name, tmp_path):
+    ref = cp.Reference(NODEX, cli())
+    try:
+        _, got = faults.plant(name, NODEX / "fab" / "jlcpcb", faults.Facts(ref), tmp_path, cli())
+    finally:
+        ref.close()
+    assert all(said for *_, said in got), got
 
 
 def test_a_lone_diode_turned_round_is_never_a_pass(gamepad, tmp_path):
