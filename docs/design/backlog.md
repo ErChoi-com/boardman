@@ -53,6 +53,7 @@ PR 24 also holds order-package work beyond this table. It is written; it goes in
 | 13 | F12: changing goals in the intent; analog inputs count as inputs | The gamepad can't reach "passed" |
 | 14 | Late part swap | About 25 edits for one part |
 | 15 | `route_board` has no time limit | 5 minutes for 44 connections |
+| | `open_in_kicad` starts `.exe` files on every system (read in 0efddd5) | Opening KiCad fails on Linux and macOS. Small fix |
 | 16 | The drawing rework (`kicad-polish` after c25e264) | Drawings harder to read |
 | 17 | Messages: "0.0 resistors, want 1.0–1.0 resistors"; no "add pull-ups" in the I2C text | Unclear, not wrong |
 | 18 | Fewer tools by default (47) | Slower, more mistakes by the assistant |
