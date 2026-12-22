@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import weakref
 from collections import OrderedDict
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import wx  # noqa: E402  (before pcbnew: its first wx log must not become a dialog)
@@ -24,6 +25,7 @@ import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
 from . import storage  # noqa: E402
+from .kicad.cli import lock_file, no_empty_lock_left  # noqa: E402
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -427,11 +429,14 @@ def movable(fp):
 # worker force a reload.
 # The project (net classes, design rules, text variables...) is not part of the board: pcbnew's settings
 # manager loads the .kicad_pro once, every board loaded from that path shares it, and it stays, edits
-# included, when the board is forgotten and loaded again. drop_boards() is what gets rid of it.
+# included, when the board is forgotten and loaded again. drop_boards() is what gets rid of it; load() calls
+# it when something other than pcbnew changed the .kicad_pro, or the next save would bring the old one back.
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
 _SAVED_SETTINGS: dict[str, dict | None] = {}  # .kicad_pro -> pcbnew's settings when last loaded or saved
+_PRO_STAMP: dict[str, tuple | None] = {}      # .kicad_pro -> how the file was then; pcbnew's copy is stale when it changed
+_LOADED_LOCKED: set[str] = set()    # .kicad_pro loaded while locked: pcbnew keeps such a project read-only
 _ATTACHED: dict[str, tuple[set, list]] = {}  # board key -> (its .kicad_pro as pcbnew was given it, weak refs to boards)
 
 
@@ -440,10 +445,12 @@ def _ckey(p: Path) -> str:
 
 
 def _stamp(p: Path) -> tuple:
-    st = p.stat()
-    pro = p.with_suffix(".kicad_pro")
-    ps = pro.stat() if pro.exists() else None
-    return (st.st_mtime_ns, st.st_size, ps.st_mtime_ns if ps else 0, ps.st_size if ps else 0)
+    return _file_stamp(p), _file_stamp(p.with_suffix(".kicad_pro"))
+
+
+def _file_stamp(p: Path) -> tuple | None:
+    st = p.stat() if p.exists() else None
+    return st and (st.st_mtime_ns, st.st_size)
 
 
 def forget(board_path: str | None = None):
@@ -452,6 +459,16 @@ def forget(board_path: str | None = None):
         _CACHE.clear()
     else:
         _CACHE.pop(_ckey(Path(board_path)), None)
+
+
+@contextmanager
+def _loading(pro: str | Path):
+    """Around pcbnew loading this project: note how its file was, and whether it was locked."""
+    key = os.path.abspath(pro)
+    _PRO_STAMP[key] = _file_stamp(Path(pro))
+    with no_empty_lock_left(pro) as lock:
+        yield
+        _LOADED_LOCKED.add(key) if lock.exists() else _LOADED_LOCKED.discard(key)
 
 
 def _attach(k: str, board_path, board):
@@ -482,12 +499,14 @@ def drop_boards(board_paths):
             for b in held:
                 b.ClearProject()
             _SAVED_SETTINGS.pop(pro, None)
+            _PRO_STAMP.pop(pro, None)
             with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:    # it is written there first
                 sm.SaveProjectAs(str(Path(td) / "dropped.kicad_pro"), project)
             if sm.GetProject(pro) is not None:
                 raise RuntimeError(f"KiCad did not let go of the settings of {pro}: restart the server")
             if held:
-                sm.LoadProject(pro, False)      # False: not as the active project, as LoadBoard does
+                with _loading(pro):
+                    sm.LoadProject(pro, False)      # False: not as the active project, as LoadBoard does
                 for b in held:
                     b.SetProject(sm.GetProject(pro))
                     _attach(k, path, b)
@@ -502,13 +521,19 @@ def load(board_path: str):
     _USED.add(os.path.abspath(p))
     if _BATCH["key"] == k:
         return _BATCH["board"]
+    pro = p.with_suffix(".kicad_pro")
+    if os.path.abspath(pro) in _LOADED_LOCKED and not lock_file(pro).exists():
+        drop_boards([p])
     hit = _CACHE.get(k)
     if hit and hit[0] == _stamp(p):
         _CACHE.move_to_end(k)
         return hit[1]
-    b = pcbnew.LoadBoard(str(p))
+    if pcbnew.GetSettingsManager().GetProject(os.path.abspath(pro)) is not None \
+            and _PRO_STAMP.get(os.path.abspath(pro)) != _file_stamp(pro):
+        drop_boards([p])        # LoadBoard would give the board the project as pcbnew still holds it
+    with _loading(pro):
+        b = pcbnew.LoadBoard(str(p))
     _attach(k, p, b)
-    pro = p.with_suffix(".kicad_pro")
     try:
         _SAVED_SETTINGS[os.path.abspath(pro)] = _project_settings(pro)
     except (OSError, ValueError):       # no room for the copy: the save will say so
@@ -551,6 +576,7 @@ def save(board, board_path: str):
         if not ok:
             raise OSError(f"KiCad could not write {p} (disk full, or no write access?). Nothing was saved.")
         _check_project_saved(pro)
+        _PRO_STAMP[os.path.abspath(pro)] = _file_stamp(pro)
     _CACHE[k] = (_stamp(p), board)
 
 
@@ -580,9 +606,14 @@ def _check_project_saved(pro: Path):
     the project is read-only or open in KiCad's project manager. It also leaves the file alone when no
     setting changed, whatever the file says by now, so only settings changed since the load or the last
     save must be in it."""
-    key = os.path.abspath(pro)
-    why = (f"KiCad could not write the project settings to {pro} (disk full, a read-only file, or the project "
-           "is open in KiCad?). Nothing was saved.")
+    key, lock = os.path.abspath(pro), lock_file(pro)
+    why = f"KiCad could not write the project settings to {pro}"
+    if lock.exists() and not lock.stat().st_size:
+        why += (f": {lock} is an empty lock file, left when the disk was full. If the project is not open in "
+                "KiCad, delete that file and try again.")
+    else:
+        why += " (disk full, a read-only file, or the project is open in KiCad?)."
+    why += " Nothing was saved."
     try:
         now = _project_settings(pro)
         if now is not None and _SAVED_SETTINGS.get(key, now) != now:

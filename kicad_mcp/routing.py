@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import storage
+from .kicad.cli import no_empty_lock_left
 from .app import iu, check_not_open, copper_layer, find_pad, get_or_create_net, layer_id, load, mcp, mm, pt, save, width
 from .rules import net_class_widths
 
@@ -217,7 +218,8 @@ def _fill(board_path: str) -> str:
     check_not_open(board_path)
     worker = Path(__file__).with_name("_fill_worker.py")
     with storage.transaction(), storage.external(
-            *(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl"))):
+            *(Path(board_path).with_suffix(e) for e in (".kicad_pcb", ".kicad_pro", ".kicad_prl"))), \
+            no_empty_lock_left(Path(board_path).with_suffix(".kicad_pro")):
         r = subprocess.run([sys.executable, str(worker), str(board_path)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=600)
         last = [l for l in r.stdout.splitlines() if l.startswith("FILLED ")]

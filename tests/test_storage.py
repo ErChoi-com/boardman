@@ -471,6 +471,32 @@ def test_a_tool_that_fails_leaves_no_project_settings_behind(project):
     assert pro.read_bytes() == before
 
 
+def test_a_full_disk_leaves_no_lock_on_the_project(project, work):
+    """KiCad locks the project while it loads it, and on a full disk leaves the lock file there empty.
+    Fails if that stays (nothing can save a project setting any more, not even after a restart), if a lock
+    that was there before is removed, or if the error does not name an empty one."""
+    b, lock = project["board"], work / "~t.kicad_pro.lck"
+    BD.add_text(b, "x", 5, 5)
+    with _files_up_to(0):
+        for _ in range(2):
+            _fails(lambda: RL.set_net_class(b, "Full", track_width_mm=0.7), OSError)
+            assert not lock.exists()
+        for run in (lambda: RT._fill(b), lambda: app.run_cli("pcb", "drc", "-o", os.devnull, b)):
+            with contextlib.suppress(RuntimeError, OSError):
+                run()
+            assert not lock.exists()
+    RL.set_net_class(b, "Later", track_width_mm=0.7)
+    text = Path(project["project"]).read_text(encoding="utf-8")
+    assert "Later" in text and "Full" not in text
+    for content in ("", '{"hostname": "other", "username": "u"}'):
+        lock.write_text(content)
+        app.drop_boards([b])
+        e = _fails(lambda: RL.set_net_class(b, "Locked", track_width_mm=0.7), OSError)
+        assert lock.read_text() == content and (str(lock) in str(e) and "delete that file" in str(e)) == (not content), e
+        lock.unlink()
+    RL.set_net_class(b, "Unlocked", track_width_mm=0.7)
+
+
 def test_kicad_cli_leaves_no_kicad_prl(project, work):
     """kicad-cli writes <project>.kicad_prl beside any project it reads. Fails if a tool that only reads
     leaves it there or rewrites the user's, also with two runs at once, or takes away the one KiCad
@@ -639,7 +665,7 @@ DIRECT_WRITERS = {
     "_fill_worker.py": 1, "app.py": 1, "bench.py": 2, "bench_web.py": 1, "checkpoints.py": 7, "circuit_tests.py": 2,
     "copper_check.py": 2, "cost.py": 2, "custom_parts.py": 4, "drawing_sheet.py": 5, "explore_core.py": 4,
     "explore_pcb.py": 1, "exports.py": 8, "design_check.py": 1, "fab.py": 8, "firmware.py": 5, "footprint_editor.py": 2, "fw_props.py": 2,
-    "guided_route.py": 1, "image_convert.py": 4, "kicad/cli.py": 2, "layout.py": 1, "netlist_design.py": 3,
+    "guided_route.py": 1, "image_convert.py": 4, "layout.py": 1, "netlist_design.py": 3,
     "panelize.py": 3, "pcb_models_stackup.py": 2, "pcb_more.py": 8, "pcb_vias_arcs.py": 1, "pcm.py": 4,
     "project.py": 2, "renode_stub.py": 2, "sch_graphics_variants.py": 5, "sch_nets.py": 1, "sch_project_more.py": 10,
     "sch_tidy.py": 1, "schematic_extra.py": 1, "simulate.py": 3, "specctra.py": 1, "style.py": 1,
@@ -668,7 +694,8 @@ def test_direct_writes_only_get_fewer():
     without the list above being shortened."""
     root = Path(app.__file__).parent
     now = {p.relative_to(root).as_posix(): _direct_writes(p.read_text(encoding="utf-8")) for p in root.rglob("*.py")
-           if not p.relative_to(root).parts[0].startswith(("_copper", "_mixelpixx", "legacy")) and p.name != "storage.py"}
+           if not p.relative_to(root).parts[0].startswith(("_copper", "_mixelpixx", "legacy")) and p.name != "storage.py"
+           and p != root / "kicad" / "cli.py"}      # it tidies up after kicad-cli
     now = {k: n for k, n in now.items() if n}
     assert now == DIRECT_WRITERS, {k: (DIRECT_WRITERS.get(k, 0), now.get(k, 0)) for k in now.keys() | DIRECT_WRITERS.keys()
                                    if now.get(k, 0) != DIRECT_WRITERS.get(k, 0)}
