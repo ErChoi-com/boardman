@@ -39,6 +39,8 @@ int main(void) {
     printf("d2i %ld %lu %lld %llu\n", (long)(int32_t)w, (unsigned long)(uint32_t)-w, (long long)(w * 1e6), (unsigned long long)(-w * 1e6));
     printf("floor %ld %ld\n", (long)float2int(x), (long)double2int(w));
     printf("fix %ld %ld %ld\n", (long)float2fix(x, 4), (long)double2fix(w, 8), (long)float2int(1e20f));
+    volatile float tiny = 1e-39f, big = 1.5e19f, neg = -4.0f;
+    printf("edge %llu %d\n", (unsigned long long)float2ufix64(big, 0), sqrtf(neg) < -1e38f); pf("tiny", tiny * 1e10f);
     pf("fix2f", fix2float(-12345, 6)); pd("fix2d", fix2double(-12345, 6));
     pd("f2d", (double)y); pf("d2f", (float)z);
     pf("~fsqrt", sqrtf(y)); pf("~fsin", sinf(y)); pf("~fcos", cosf(y)); pf("~ftan", tanf(y)); pf("~fexp", expf(y)); pf("~fln", logf(y));

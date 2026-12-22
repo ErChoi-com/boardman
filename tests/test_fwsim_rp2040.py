@@ -230,6 +230,7 @@ def test_the_boot_rom_stand_in_gives_the_right_numbers():
     y, z = struct.unpack(">f", struct.pack(">f", 0.7))[0], 0.7
     assert got["fix2f"] == [[flt(-12345 / 64)]] and got["fix2d"] == [[dbl(-12345 / 64)]] and got["f2d"] == [[dbl(y)]]
     assert got["d2f"] == [[flt(z)]]
+    assert got["edge"] == [[str(int(struct.unpack(">f", struct.pack(">f", 1.5e19))[0])), "1"]] and got["tiny"] == [["00000000"]], got["edge"]
     for name, f in (("sqrt", math.sqrt), ("sin", math.sin), ("cos", math.cos), ("tan", math.tan), ("exp", math.exp),
                     ("ln", math.log), ("atan2", lambda x: math.atan2(x, -1.0))):
         for k, x, enc in (("f", y, flt), ("d", z, dbl)):
