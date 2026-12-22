@@ -44,13 +44,11 @@ All are journey 1; the table names what else each covers. Each one has a planted
 Judge each with [the scorecard](journey-1-scorecard.md) and P1 to P6. Journey 2: change one part on a finished board, on 2,
 4 and 5. Journey 4: give 3 and 6 to a fresh assistant as someone else's board.
 
-**Expected gap:** the fab limits on record are for 2 layers only. For board 2 the package must say "not checked". We tried to look up the 4-layer limits on 22
-December. The fab's site is blocked from here, and search extracts of its pages contradict each other (smallest via hole 0.15 or
-0.25 mm, ring 0.13, 0.20 or 0.25 mm). So no limits go in until someone reads the live page. This does not hold up
-round one: its boards have two layers.
+**Expected gap:** the fab limits on record are for 2 layers only. For board 2 the package must say "not checked". The values from the
+fab's own page are now in [fab-limits-jlcpcb.md](fab-limits-jlcpcb.md); they still have to go into the code.
 
-**Datasheets.** Judging boards 3 and 4 needs the makers' datasheets. Without access to them, those points are "can't tell" and
-go to a person.
+**Datasheets.** The Texas Instruments site can be read from here. A part from another maker whose datasheet can't be opened: "can't tell", with
+the document and page a person must look at.
 
 ## 3. Customization
 
