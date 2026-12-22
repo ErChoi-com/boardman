@@ -75,7 +75,6 @@ modelgen.gen.compare.declared_by_dependents
 modelgen.gen.compare.references
 modelgen.gen.compare.suites_loading
 modelgen.gen.evaluate.device
-modelgen.gen.evaluate.score
 modelgen.gen.newchip.block_at
 modelgen.gen.pdfsvd.address_table
 modelgen.gen.pdfsvd.registers

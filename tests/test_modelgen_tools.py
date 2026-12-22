@@ -181,6 +181,38 @@ def test_evaluate_scores_a_leave_one_out_rebuild(work):
     assert EV.pairs(R, svd_dir, noted) == EV.pairs(R, svd_dir, pairs)
 
 
+def test_evaluate_counts_what_a_rebuild_gets_wrong(work):
+    """A shipped file with a peripheral moved off its SVD address, one with another class and one with
+    another interrupt: each is listed as wrong and counted once, and the rest still agree. The chip's SVD
+    under a second file name is the same chip, not an example. Catches: a missing, misnamed-class or
+    mis-wired peripheral left out of `wrong` (the score reads perfect while the model is not), and
+    leave-one-out by file name alone, which hands the chip its own blocks."""
+    R, pairs, svds = C.demo_family(work)
+    b = R / "platforms/cpus/demo_b.repl"
+    good = b.read_text()
+    twin = R / "platforms/cpus/demo_b2.repl"                    # demo_b again, its SVD under another name
+    twin.write_text(good)
+    (work / "TWIN.svd").write_text(svds["demo_b"].read_text())
+    pairs.write_text(pairs.read_text() + f"demo_b2.repl\t{work / 'TWIN.svd'}\n")
+    learnt = []
+    with C.patched(EV.G, learn=lambda ps, real=G.learn: learnt.append([Path(r).stem for r, _ in ps]) or real(ps)):
+        EV.main(R, work, pairs, work / "eval.json")
+    assert learnt == [["demo_b", "demo_b2"], ["demo_a"], ["demo_a"]], learnt
+
+    known = G.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    model, _ = G.generate(svds["demo_b"], known, EV.CATALOGUE)
+    model["peripherals"].pop(next(n for n, p in model["peripherals"].items() if p["addr"] == 0x40000400))
+    rows = {r["ship"]: r for r in EV.score(b, model)}
+    assert rows["timer3"]["found"] is False and rows["timer2"]["found"] and rows["timer2"]["type_ok"], rows
+    twin.unlink()
+    for old, new in (("timer3: Timers.STM32_Timer", "timer3: Timers.STM32L0_LpTimer"), ("nvic@29", "nvic@30")):
+        assert good.count(old) == 1, old
+        b.write_text(good.replace(old, new))
+        v = EV.main(R, work, pairs, work / "eval.json")["demo_b"]
+        assert [r["ship"] for r in v["wrong"]] == ["timer3"], (new, v["wrong"])
+        assert (v["found"], v["type_ok"], v["irq_ok"]) == ((6, 5, 6) if "Lp" in new else (6, 6, 5)), (new, v)
+
+
 def test_a_generated_chip_loads_in_renode(work):
     """Optional, when Renode is installed: demo_b's hybrid, generated from demo_a, loads in the real Renode.
     Catches: a generated file that only the stand-ins accept (a property or class name Renode refuses)."""

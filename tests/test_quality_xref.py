@@ -14,7 +14,7 @@ from pathlib import Path
 from quality import xref as X
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_GAPS = 93      # the length of quality/untested.txt: lower it with the list, never raise it
+MAX_GAPS = 92      # the length of quality/untested.txt: lower it with the list, never raise it
 README_OTHER = {"hello_world"}      # Zephyr's sample program
 
 
@@ -127,6 +127,7 @@ CALLS = {     # test source -> what it covers
     "from kicad_mcp.batch import sch_apply\ndef test_a():\n    ops = [{'op': 'pour'}]\n    sch_apply('s', ops)": {"add_zone", "sch_apply"},
     "import common\nfrom kicad_mcp import firmware as F\ndef _h(): return F.pins(common.read('p'))\ndef test_a(): _h()":
         {"firmware.pins", "modelgen.gen.common.read"},
+    "from helpers import _B\ndef test_a(): _B().add_via(1, 2)": {"add_via"},
     "import helpers as C\ndef test_a(): C.run_script('common.py', 1)": {"modelgen.gen.common.main"},
 }
 MENTIONS = [  # none of these runs a tool
@@ -141,7 +142,8 @@ MENTIONS = [  # none of these runs a tool
 def test_each_kind_of_call_is_seen(work):
     """Catches: a way tests reach a tool that the check misses, which would report a tested tool as a gap."""
     for i, (src, want) in enumerate(CALLS.items()):
-        r = _plant(work / str(i), src, **{"tests/helpers.py": "def run_script(name, *a): ..."})
+        r = _plant(work / str(i), src, **{
+            "tests/helpers.py": "def run_script(name, *a): ...\ndef _B():\n    from kicad_mcp import board\n    return board"})
         assert _covered(r) == want, (src, _covered(r))
         assert not r.unknown, (src, r.unknown)
 

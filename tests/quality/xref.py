@@ -106,6 +106,9 @@ class Repo:
             m.imports = self.imports(m.tree.body, m)
             m.gives = {n.name: ref for n in m.tree.body if isinstance(n, DEFS) and isinstance(n.body[-1], ast.Return)
                        and (ref := self.resolve(n.body[-1].value, self.imports(n.body, m))) and len(ref) == 1}
+        for m in self.modules.values():       # _D imported from another test file gives what it gives there
+            m.gives.update({k: g for k, v in m.imports.items() if len(v) == 2 and v[0] in self.modules
+                            and (g := self.modules[v[0]].gives.get(v[1]))})
             m.imports.update(self.aliases(m.tree.body, m, m.imports))
         self.tools: dict[str, tuple[str, str]] = {}           # tool name -> (module, function)
         for m in self.modules.values():
