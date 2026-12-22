@@ -293,9 +293,11 @@ def test_a_resistor_simulated_at_another_value_is_flagged():
     only explained. Catches: voltages reported for a circuit other than the one drawn."""
     parts = {"R1": {"value": "4k7", "fields": {}}, "R2": {"value": "1M", "fields": {}},
              "R3": {"value": "10k", "fields": {}}, "R4": {"value": "10k", "fields": {"Sim.Params": "r=22k"}},
-             "R5": {"value": "R", "fields": {}}, "C1": {"value": "100n", "fields": {}}}
-    sim = {"R1": "4.7k", "R2": "1Meg", "R3": "1k", "R4": "22k", "R5": "1k", "C1": "1u"}
+             "R5": {"value": "R", "fields": {}}, "R6": {"value": "R47", "fields": {}},
+             "C1": {"value": "100n", "fields": {}}}
+    sim = {"R1": "4.7k", "R2": "1Meg", "R3": "1k", "R4": "22k", "R5": "1k", "R6": "R47", "C1": "1u"}
     got = {ref: why for ref, _, why in M.value_mismatches(parts, sim)}
-    assert set(got) == {"R3", "R4"}, got
+    assert set(got) == {"R3", "R4", "R6"}, got        # R6: ngspice reads no number in 'R47'
+    assert got["R6"] == "", got
     assert got["R3"] == "" and "Sim.Params" in got["R4"], got
     assert [r for r, _, _ in M.value_mismatches(parts, {"R2": "1M"})] == ["R2"]   # SPICE '1M' is 1 mΩ: flagged

@@ -205,24 +205,38 @@ def _spice_value(s: str) -> float:
 
 
 _SI = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3,
-       "M": 1e6, "G": 1e9, "T": 1e12, "R": 1.0, "r": 1.0}
+       "M": 1e6, "G": 1e9, "g": 1e9, "T": 1e12, "t": 1e12, "R": 1.0, "r": 1.0}
 _KICAD_VALUE = re.compile(
-    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)?\s*"      # 10, 4, 2.2, 1e3 (absent in R47)
-    r"((?i:meg)(?![a-z])|[fpnuµμmkKMGTRr])?"                   # the prefix, or RKM's decimal point
+    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)?\s*"   # 10, 4, 2.2, 1E3 (absent in R47)
+    r"((?i:meg)|[fpnuµμmkKMGgTtRr])?"                         # the prefix, or RKM's decimal point
     r"(\d+)?"                                                 # 4k7's 7
-    r"\s*(?:Ω|(?i:ohms?)|[FHVAW]|Hz)?\s*(?:$|\s|/|,|±|%)")
+    r"\s*(Ω|Ω|(?i:ohms?)|[FHVAW]|Hz)?\s*($|\s|/|,|±|%)")
+_ONLY_RATING = ("W", "%")                                    # '1/4W', '5%': a rating or tolerance, not a value
+
+
+def _separators(text: str) -> str:
+    """A comma between digits as KiCad reads it (sim_value.cpp convertSeparators): a decimal point, except
+    ',' followed by exactly three digits after a mantissa other than 0 ('1,000'), which groups thousands."""
+    return re.sub(r"(?<=\d),(?=\d)", lambda m: "" if re.match(r"\d{3}(?!\d)", text[m.end():]) and
+                  not re.search(r"(?:^|[^\d.])0$", text[:m.start()]) else ".", text)
 
 
 def kicad_value(s) -> float | None:
     """A part's Value as KiCad writes it on a schematic (SI notation), not a SPICE token: '1M' and '1MΩ' are
-    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, '1,5k' is 1.5k, RKM 4k7, 1M5, 0R47, R47, 2u2,
-    units (Ω, ohm, F, H, V, A, W, Hz) and a tolerance or rating after a space ('10k 1%', '100n 16V') ignored.
-    None when it is not a number ('R', 'DNP', '').  SPICE's own rule (M = milli) is _spice_value, for netlist
-    tokens; reading a schematic Value with it makes a 1M pull-up 1 mΩ."""
-    m = _KICAD_VALUE.match(re.sub(r"(?<=\d),(?=\d)", ".", str(s or "")))   # 1,5k: a decimal comma
+    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, '1,5k' is 1.5k and '1,000' is
+    1000 (KiCad's separator rule), RKM 4k7, 1M5, 0R47, R47, 2u2, 1E3; units (Ω, ohm, F, H, V, A, Hz) and a
+    tolerance or rating after a space ('10k 1%', '100n 16V') ignored.  None when it is not a value: a name
+    ('R', 'DNP', ''), or a rating or tolerance alone ('1/4W', '5%').  KiCad's own grammar: InferSimModel and
+    UnitPrefixToExponent in eeschema/sim (sim_model.cpp, sim_value.cpp), where SI 'M' is 6 and 'm' is -3.
+    SPICE's rule (M = milli) is _spice_value, for netlist tokens; reading a drawn Value with it makes a 1M
+    pull-up 1 mΩ."""
+    text = _separators(str(s or ""))
+    m = _KICAD_VALUE.match(text)
     if not m or not (m.group(1) or (m.group(2) and m.group(3))):
         return None
-    num, pre, frac = m.group(1), m.group(2) or "", m.group(3)
+    num, pre, frac, unit, end = m.group(1), m.group(2) or "", m.group(3), m.group(4) or "", m.group(5)
+    if unit == "W" or end == "%" or (end == "/" and not pre and not unit):
+        return None                          # '1/4W', '5%', '10k%': a rating or a tolerance
     mult = 1e6 if pre.lower() == "meg" else _SI.get(pre, 1.0)
     if frac and not pre:                     # '10 7': not a value
         return None
@@ -230,6 +244,23 @@ def kicad_value(s) -> float | None:
         return None                          # '1.5k7': not RKM
     whole = float(num) if num else 0.0
     return (whole + (float("0." + frac) if frac else 0.0)) * mult
+
+
+_NGSPICE_TOKEN = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(meg|mil|[fpnumkgt])?[a-z]*$", re.I)
+
+
+def ngspice_value(tok) -> float | None:
+    """A netlist token as ngspice reads it: a number, an optional scale (M is milli, Meg mega) and letters it
+    ignores.  None for anything else, RKM included ('4k7', 'R47'): ngspice does not read those as drawn, so a
+    check comparing with what it ran can not take them as equal."""
+    t = str(tok or "").strip()
+    m = _NGSPICE_TOKEN.match(t)
+    if not m:
+        return None
+    lead = re.match(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?", t, re.I).group(0)
+    mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6, "g": 1e9,
+            "t": 1e12, "mil": 25.4e-6}.get((m.group(1) or "").lower(), 1.0)
+    return float(lead) * mult
 
 
 def _sweep(p: dict, what: str) -> str:
