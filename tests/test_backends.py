@@ -263,6 +263,7 @@ def test_a_dead_or_hung_simulator_is_an_error_and_a_restart_is_clean(chip):
     start() gives a chip at time 0 that boots again and forgot its inputs.
     Catches: waiting for ever, results from a dead simulator, a pin still held from before."""
     with Rig(chip) as r:
+        limit = r.b.wall_s
         for how in ("kill", "stop"):
             r.inputs(IN=0)
             r.run(0.02)
@@ -284,6 +285,7 @@ def test_a_dead_or_hung_simulator_is_an_error_and_a_restart_is_clean(chip):
                 r.run(0.02)
             if how == "stop" and p.poll() is None:
                 p.kill()
+            r.b.wall_s = limit
             r.b.start()
             r.text, r.pins = "", dict.fromkeys(r.pins)
             r.inputs()

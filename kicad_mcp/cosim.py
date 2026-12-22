@@ -67,6 +67,7 @@ IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "p
 VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD", "3V3")
 VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD", "ADC_VREF")
 MODULE_USB = (5.0, 200.0)       # a Pico's USB socket: volts on VBUS; ohms from 3V3 to ADC_VREF on the module
+RESTART_OPTIONS = " abstol=1e-9"
 RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
@@ -623,9 +624,9 @@ class Cosim:
             return (0.0, 1.0, want[1], want[2], 20e-9)
         return (want[1], want[1], 1e3, 1.0, 1e-9)
 
-    def _start_spice(self):
+    def _start_spice(self, options: str = ""):
         tmax = self.slice / 10
-        lines = self.board.netlist()
+        lines = [ln + options if ln.startswith(".options") else ln for ln in self.board.netlist()]
         self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice)
 
     # -- inputs
@@ -766,7 +767,18 @@ class Cosim:
                     else:
                         pulses[k] = self._shape(v)
                     self._sent[k] = v
-            vec = self.spice.step(until, pulses=pulses, pwl=pwl)
+            try:
+                vec = self.spice.step(until, pulses=pulses, pwl=pwl)
+            except SpiceError:
+                if self.trace:
+                    raise
+                # about one circuit in 150 stalls ngspice in its first picoseconds, whichever way it is written; the
+                # same circuit starts with another tolerance for currents near zero
+                self.spice.close()
+                self._start_spice(RESTART_OPTIONS)
+                vec = self.spice.step(until, pulses=pulses, pwl=pwl)
+                self.bench.add_note("Co-simulation: ngspice could not start this circuit at its usual tolerance; currents are "
+                                    "solved to 1 nA here, not 1 pA.")
             self.t = self.spice.t
             if not self.trace:
                 self._check_supply(vec)

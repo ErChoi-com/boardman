@@ -372,7 +372,7 @@ def test_a_pico_module_is_in_the_circuit_with_its_own_supplies():
 
 def test_dma_moves_its_data_when_the_request_comes():
     """64 transfers at a 10 kHz PWM's wraps take 6.3 to 6.4 ms, at a 1 MHz pacing timer 64 us, 2000 words unpaced
-    16 us at 125 MHz; four bytes arrive by DMA from the serial port; a channel without an end leaves the core running.
+    16 us at 125 MHz; 100 bytes to the serial port none of which is lost; four bytes arrive by DMA from the serial port; a channel without an end leaves the core running.
     Catches: rp2040js's own pacing (a wrap's request never dropped, the timers' fraction upside down, no time at all
     for unpaced ones, which then never let go), no request from a received byte."""
     text, faults, notes = "", [], []
@@ -392,6 +392,9 @@ def test_dma_moves_its_data_when_the_request_comes():
             return text[n:].split()
         text += bytes(w.run(0.02)["uart"].get("uart0", [])).decode()
         got = {c: ask(c) for c in "wtme"}
+        sent = ask("s")
+        assert sent[0] == "".join(chr(48 + i % 75) for i in range(100)) and sent[1] == "s", sent
+        assert abs(int(sent[2]) - 67 * 1e7 / 115200) < 100, sent            # 33 of them are still on their way
         assert ask("r", b"DMA!") == ["r", "DMA!"], text
         assert ask("d") == ["d", "on"] and len(faults) == 1 and "DMA channel 0" in faults[0] and "bus error" in faults[0], (text, faults)
     finally:
@@ -428,3 +431,61 @@ def _dma_worker() -> fwsim.Worker:
         "hardware_flash)", "hardware_flash hardware_dma)")
     return fwsim.Worker("rp2040", _build("dma", {"CMakeLists.txt": cm, "rp2040_dma.c": FW / "rp2040_dma.c"}), avcc=3.3,
                         aref=None, pulls={}, pins=["GPIO0"])
+
+
+def test_peripherals_against_calculated_values():
+    """tests/firmware/rp2040_more.c, on the unmodified SDK. Serial: 40 bytes of 12 bits at 9600 baud take 50 ms, and 7 of
+    them wait for room in the FIFO. PWM: centre-aligned, inverted, with a fractional divider; rising and falling edges
+    counted; a new level at the next wrap; an interrupt a wrap. ADC: 0.706 V from the temperature sensor, 50 or 51
+    samples in 5 ms at 10 kHz. PIO: a divider of 2.5, a stalled and a stopped machine. SPI: 100 bytes at 1 MHz. A
+    48 MHz clk_sys. What isn't there (SPI parts, a USB host, the second core) is said.
+    Catches: parity and stop bits left out of a byte's time, a FIFO of the wrong depth, a level that counts at once, the
+    fraction of a divider dropped, a clock change that reaches only one side."""
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "rp2040_more.c").replace(
+        "hardware_flash)", "hardware_flash hardware_spi pico_multicore)")
+    w = fwsim.Worker("rp2040", _build("more", {"CMakeLists.txt": cm, "rp2040_more.c": FW / "rp2040_more.c"}), avcc=3.3,
+                     aref=None, pulls={}, pins=[f"GPIO{i}" for i in (2, 3, 5, 7, 8, 10, 12, 14, 16, 17, 20, 21)])
+    text, sent, notes, faults, pins = "", b"", [], [], {}
+
+    def go(seconds):
+        nonlocal text, sent
+        s = w.run(seconds)
+        text += bytes(s["uart"].get("uart0", [])).decode()
+        sent += bytes(s["uart"].get("uart1", []))
+        notes.extend(s["notes"])
+        faults.extend(s["faults"])
+        return s["pins"]
+    try:
+        for word in ("count\r\n", "spi ", "core1\r\n"):
+            while word not in text:
+                pins[word] = go(0.001)
+                assert len(text) < 2000 and w.run(0)["t"] < 1.0, text
+            if word == "count\r\n":
+                w.call({"op": "uart", "name": "uart1", "bytes": list(b"hello")})
+                for i in range(10):
+                    for v in (1, 0):
+                        w.call({"op": "set", "pins": {"GPIO5": v, "GPIO7": v if i < 9 else 1}})
+                        go(0.0001)
+        go(0.01)
+    finally:
+        w.close()
+    got = {ln.split()[0]: ln.split()[1:] for ln in text.split("\r\n") if ln}
+    assert got["pulls"] == ["0", "1", "keep", "1", "0"], got
+    wait, all_ = (int(x) for x in got["uart"])
+    byte = 12e6 / 9600
+    assert abs(all_ - 40 * byte) < 40 and abs(wait - 7 * byte) < 40, (got["uart"], byte)
+    assert sent == bytes(ord("A") + i % 26 for i in range(40)), sent
+    assert got["latch"] == ["0", "1", "wraps", "10"], got
+    assert got["temp"][0] == str(int(0.706 / 3.3 * 4096)) and int(got["temp"][2]) in (50, 51), got
+    assert got["pio"] == ["1", "0", "0"] and got["counted"] == ["10", "4", "heard", "hello"], got       # 9 falling edges, by 2
+    assert 800 <= int(got["spi"][0]) < 860 and got["spi"][1] == "0", got
+    assert got["clk"][0] == "48000000" and abs(int(got["clk"][2]) - 5000) < 15 and "never" not in got, got
+    for when, clk in (("count\r\n", CLK), ("core1\r\n", 48e6)):
+        for pin, hz, duty in (("GPIO16", clk / 2000, 0.25), ("GPIO17", clk / 2000, 0.9), ("GPIO12", clk / (85 / 16) / 2500, 0.4),
+                              ("GPIO10", clk / 256 / 100, 0.25),
+                              ("GPIO20", clk / 2.5 / 16, 0.5)):
+            q = pins[when][pin]
+            assert abs(q["hz"] / hz - 1) < 1e-4 and abs(q["duty"] - duty) < 1e-4, (when, pin, q, hz, duty)
+    assert pins["count\r\n"]["GPIO3"]["pull"] == "down" and pins["count\r\n"]["GPIO3"]["level"] == 0, pins
+    assert pins["count\r\n"]["GPIO8"]["level"] == 1 and pins["count\r\n"]["GPIO8"]["af"] == "uart1 TX", pins
+    assert faults == [] and [n.split(":")[0] for n in notes] == ["the temperature sensor", "SPI0", "USB", "the second core"], (notes, faults)

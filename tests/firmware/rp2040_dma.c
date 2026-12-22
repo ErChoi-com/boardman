@@ -2,6 +2,7 @@
  * w t m: 64 transfers paced by a 10 kHz PWM's wraps, 64 by a 1 MHz DMA timer, 2000 words as fast as they go: us taken
  * r: four bytes received by DMA      e: a channel without an end, and what the core still does in 1 ms
  * x y o u z: a jump to where there is no memory, one into RAM that holds no code, a load from an odd address, an undefined instruction, a null write
+ * s: 100 bytes sent by DMA, which must wait for room in the port's FIFO
  * d: DMA from an address with nothing behind it */
 #include <stdio.h>
 #include <string.h>
@@ -64,6 +65,14 @@ int main(void) {
             while (time_us_32() - t < 1000) n++;
             printf("e %d %d\n", dma_channel_is_busy(ch), n > 1000);
             dma_channel_abort(ch);
+        } else if (k == 's') {
+            static char out[100];
+            for (int i = 0; i < 100; i++) out[i] = (char)('0' + i % 75);
+            channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
+            channel_config_set_dreq(&c, uart_get_dreq(uart0, true));
+            uint32_t t = timed(ch, &c, &uart_get_hw(uart0)->dr, out, 100);
+            uart_default_tx_wait_blocking();
+            printf("\ns %lu\n", t);
         } else if (k == 'd') {
             dma_channel_configure(ch, &c, to, (const void *)0x30000000, 4, true);
             sleep_us(10);
