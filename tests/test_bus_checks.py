@@ -157,3 +157,86 @@ def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resisto
     _r(sch, "R1", "DP", "USB_DP", "22", 60)
     out = _D().check_design(sch, {})
     assert [(n["check"], n["part"]) for n in out["needs"]] == [("usb_pullup", "J1")] and not _find(out, "usb_pullup"), out
+
+
+# ----------------------------------------------------------------------------- nothing passed over in silence
+_C16 = ("Connector:USB_C_Receptacle_USB2.0_16P", "USB-C")
+_MCU = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")       # pin 32 PA11: USB_DM, 33 PA12: USB_DP
+_PORT = {"GND": ["J1.A1", "R1.2", "R2.2", "U1.8"], "+5V": ["J1.A4"], "CC1": ["J1.A5", "R1.1"], "CC2": ["J1.B5", "R2.1"],
+         "DP": ["J1.A6", "J1.B6", "R3.1"], "DN": ["J1.A7", "J1.B7", "R4.1"], "MDP": ["R3.2", "U1.33"], "MDN": ["R4.2", "U1.32"]}
+_PARTS = {"J1": _C16, "U1": _MCU, "R1": "5.1k", "R2": "5.1k", "R3": "22", "R4": "22"}
+
+
+def _port(work, change=None, parts=None, intent=None):
+    """The good port with some nets rewired ({net: pins, or None}); check_design's answer."""
+    import _validation as V
+    nets = {n: p for n, p in {**_PORT, **(change or {})}.items() if p}
+    used = {p.split(".")[0] for ps in nets.values() for p in ps}
+    sch = V.schematic(work / f"p{len(list(work.iterdir()))}", {r: v for r, v in {**_PARTS, **(parts or {})}.items() if r in used}, nets)
+    return _D().check_design(sch, intent or {})
+
+
+def _bad(out):
+    return {(f["check"], f["part"]) for f in out["findings"] if not f["ok"]}
+
+
+def _need(out, check):
+    return {n["part"]: n["why"] for n in out["needs"] if n["check"] == check}
+
+
+def test_a_usb_c_port_with_a_cc_fault_fails_and_a_good_one_does_not(work):
+    """Mistake caught: CC pins looked for from the nets, so a pin with nothing on it is never seen and removing
+    both resistors reads better than having them; one resistor shared by both pins; a source's pull-ups, or CC
+    pins that go to a chip, failed as if they were a sink's."""
+    good = _port(work)
+    assert good["passed"] and not _bad(good) and not _need(good, "usb_cc_rd"), good
+    both = {("usb_cc_open", "J1 CC1"), ("usb_cc_open", "J1 CC2")}
+    assert _bad(_port(work, {"CC1": None, "CC2": None, "GND": ["J1.A1", "U1.8"]})) == both
+    assert _bad(_port(work, {"CC2": None, "GND": ["J1.A1", "U1.8", "R1.2"]})) == {("usb_cc_open", "J1 CC2")}
+    assert _bad(_port(work, {"CC2": ["J1.B5", "C1.1"], "GND": ["J1.A1", "U1.8", "R1.2", "C1.2"]}, {"C1": "1n"})) \
+        == {("usb_cc_open", "CC2")}         # a capacitor sets no role
+    shared = _port(work, {"CC1": ["J1.A5", "J1.B5", "R1.1"], "CC2": None, "GND": ["J1.A1", "U1.8", "R1.2"]})
+    assert _bad(shared) == {("usb_cc_shared", "CC1")} and not _find(shared, "usb_cc_rd"), shared
+    assert _bad(_port(work, {"CC1": None, "GND": ["J1.A1", "J1.A5", "U1.8", "R2.2"]})) == {("usb_cc_rd", "GND")}
+    source = _port(work, {"CC1": ["J1.A5", "R1.1"], "CC2": ["J1.B5", "R2.1"], "GND": ["J1.A1", "U1.8"],
+                          "+5V": ["J1.A4", "R1.2", "R2.2"]}, {"R1": "56k", "R2": "56k"})
+    assert not _bad(source) and set(_need(source, "usb_cc_rd")) == {"CC1", "CC2"}, source
+    chip = _port(work, {"CC1": ["J1.A5", "U1.10"], "CC2": ["J1.B5", "U1.11"], "GND": ["J1.A1", "U1.8"]})
+    assert not _bad(chip) and "U1" in _need(chip, "usb_cc_rd")["CC1"], chip
+
+
+def test_usb_data_lines_are_followed_to_the_chip(work):
+    """Mistake caught: D+ and D− swapped between the connector and the chip, or shorted, passing in silence; a
+    side guessed for a pin that doesn't state one; an open data pin not said."""
+    good = _port(work)
+    assert {f["part"] for f in _find(good, "usb_data_order")} == {"DP", "DN"} and not _need(good, "usb_data_order"), good
+    swapped = {("usb_data_order", "DP"), ("usb_data_order", "DN")}
+    assert _bad(_port(work, {"MDP": ["R3.2", "U1.32"], "MDN": ["R4.2", "U1.33"]})) == swapped       # at the chip
+    assert _bad(_port(work, {"DP": ["J1.A7", "J1.B7", "R3.1"], "DN": ["J1.A6", "J1.B6", "R4.1"]})) == swapped
+    short = _port(work, {"DP": ["J1.A6", "J1.B6", "J1.A7", "J1.B7", "R3.1"], "DN": None, "MDN": None})
+    assert _bad(short) == {("usb_data_order", "DP")}, short
+    dumb = _port(work, {"MDP": ["R3.2", "U1.10"], "MDN": ["R4.2", "U1.11"]})        # PA0, PA1: no USB function
+    assert not _bad(dumb) and set(_need(dumb, "usb_data_order")) == {"DP", "DN"}, dumb
+    half = _port(work, {"DP": ["J1.A6", "R3.1"]})
+    assert _bad(half) == {("usb_data_lines", "J1")} and "B6" in _find(half, "usb_data_lines")[0]["formula"], half
+    power = _port(work, {"DP": None, "DN": None, "MDP": None, "MDN": None, "GND": ["J1.A1", "R1.2", "R2.2"]})
+    assert not _bad(power) and "power-only" in _find(power, "usb_data_lines")[0]["formula"], power
+
+
+def test_pull_ups_that_can_not_be_judged_are_said(work):
+    """Mistake caught: an I2C line with no pull-up on the board, or a USB pull-up to a power net of unknown
+    voltage, left out of the answer. Neither fails: the pull-up may be in a chip or on another board."""
+    sch = _new(work)
+    _r(sch, "R1", "SENSOR_SDA", "OTHER", "22", 40)
+    out = _D().check_design(sch, {})
+    assert set(_need(out, "i2c_rise")) == {"SENSOR_SDA"} and not _bad(out) and not out["passed"], out
+    out = _port(work, {"+VDC": ["R5.1"], "MDP": ["R3.2", "U1.33", "R5.2"]}, {"R5": "1.5k"})
+    assert "rails.+VDC" in _need(out, "usb_pullup")["MDP"] and not _bad(out), out
+
+
+def test_the_side_of_a_usb_pin_is_read_from_its_name():
+    from kicad_mcp.bus_checks import usb_side
+    for name, side in (("D+", "D+"), ("DP1", "D+"), ("USB_OTG_FS_DP", "D+"), ("GPIO19/USB_D-", "D−"), ("UD-", "D−"),
+                       ("USBDM", "D−"), ("USB_DN", "D−"), ("USB_DP/USB_DM", None), ("PA12", None), ("SDP", None),
+                       ("ADDN", None), ("USB_OTG_FS_ID", None), ("DM3", "D−"), ("VDD", None), ("CMD", None)):
+        assert usb_side(name) == side, (name, usb_side(name), side)

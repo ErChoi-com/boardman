@@ -11,13 +11,21 @@ corner of its parts' tolerances, into the same findings / needs lists.
       A line is I2C when its name or a pin on it says SCL / SDA; Cb (and the mode) come from
       intent i2c.<net>: {mode, cb_pf}, else the line is listed in needs.
   usb_cc_rd            the resistor from a Type-C CC pin to ground     want: 5.1 kΩ ± rd_tol
+      Every CC pin of the connector is looked at. usb_cc_open (fails): nothing on the pin sets a role, so a
+      Type-C charger or host never switches the port on. usb_cc_shared (fails): two CC pins on one net, where an
+      e-marked cable's Ra pulls both down. A pin that goes to a chip or another connector is listed in needs.
       USB Type-C spec, sink Rd: ±20 % for a sink that does not read CC to learn the current it may
       draw, ±10 % for one that does (intent usb.rd_tol). A CC pull-up (a source's Rp) is listed in needs.
+  usb_data_lines       the D+ and D− pins of the connector that are wired      want: all, or none (power only)
+  usb_data_order       D+ goes to a chip's D+ and D− to its D− (1 = yes)       want: 1
+      Followed through series resistors. The chip pin's side is its name or, in KiCad's symbol, one of its other
+      functions. A line that can't be followed, or a pin that doesn't say, is listed in needs.
   usb_pullup           the resistor from D+ (full speed) or D− (low speed) to a rail, also behind
                        a series resistor                                want: 1.5 kΩ ± 5 %
   usb_pullup_rail      that rail                                        want: 3.0 to 3.6 V
       USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs (a host, or a chip
       with its own pull-up).
+Nothing is passed over in silence: what can't be worked out is in needs, with the reason.
 
 intent = {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}, "usb": {"rd_tol": "10%"}}
 """
@@ -39,7 +47,6 @@ USB_PULLUP = (1425.0, 1575.0)   # 1.5 kΩ ± 5 %, USB 2.0 table 7-7
 USB_PULLUP_RAIL = (3.0, 3.6)
 I2C_LINES = ("SCL", "SDA")
 CC_PINS = ("CC", "CC1", "CC2")
-DATA_PINS = {"D+": "D+", "DP": "D+", "D-": "D−", "DM": "D−", "DN": "D−"}
 
 
 def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
@@ -82,7 +89,7 @@ def _rails_on(b, net):
     """[(resistor, rail net, (nom, min, max))] for resistors from net to a known non-ground rail."""
     out = []
     for r, o in b.on(net, "R"):
-        if b.ground(o):
+        if b.ground(o) or not _fitted(b, r):
             continue
         v = b.rail(o)
         if v is not None:
@@ -102,23 +109,44 @@ def _corner_ranges(b, refs):
     return out
 
 
+def _unwired(net) -> bool:
+    return not net or str(net).startswith("unconnected-")
+
+
+def _fitted(b, ref) -> bool:
+    return not ref.startswith("#") and not b.parts.get(ref, {}).get("dnp")
+
+
+def _supply_unknown(b, net) -> list:
+    """[(resistor, power net)] for resistors from net to a power net whose voltage isn't known."""
+    from .check_voltages import _power_names
+    if getattr(b, "_power_net_names", None) is None:
+        b._power_net_names = _power_names(b.path)
+    return sorted((r, o) for r, o in b.on(net, "R")
+                  if o in b._power_net_names and b.rail(o) is None and not b.ground(o) and _fitted(b, r))
+
+
 def i2c(b, findings, needs, corners, finding):
-    seen, power = set(), None
+    seen = set()
     for net in sorted(b.nets):
         if not (set(I2C_LINES) & (_tokens(net) | _pin_names(b, net))) and net not in b.it["i2c"]:
-            continue
+            continue          # not an I2C line
+        if _unwired(net) or b.ground(net) or b.rail(net) is not None:
+            continue          # a pin left open, or strapped to a supply (a sensor's SPI mode): no bus here
         ups = _rails_on(b, net)
         if not ups:
-            if power is None:
-                from .check_voltages import _power_names
-                power = _power_names(b.path)
-            odd = sorted((r, o) for r, o in b.on(net, "R") if o in power and b.rail(o) is None)
+            odd = _supply_unknown(b, net)
             if odd:           # pulled up to a power net of unknown voltage: the maths can't be done
                 seen.add(net)
                 needs.append({"check": "i2c_rise", "part": net,
                               "why": ", ".join(f"{r} pulls {net} up to {o}" for r, o in odd)
                               + f", whose voltage isn't known: give rails.{odd[0][1]}"})
-            continue          # no pull-up: check_signals warns of an open-drain line without one
+            elif net not in b.it["i2c"]:      # one the intent names is listed at the end
+                seen.add(net)
+                needs.append({"check": "i2c_rise", "part": net,
+                              "why": "looks like an I2C line, and no resistor pulls it up to a rail on this board: inside "
+                                     "a chip, in a resistor array, or on another board? (not checked)"})
+            continue
         seen.add(net)
         spec = b.it["i2c"].get(net)
         if spec is None:
@@ -147,45 +175,188 @@ def i2c(b, findings, needs, corners, finding):
         needs.append({"check": "i2c_rise", "part": net, "why": f"intent i2c names {net}, but it has no pull-up to a rail"})
 
 
-def _connector_pins(b, names):
-    """{net: (connector, line)} for connector pins named in names {pin name: line}."""
+def usb_side(name) -> str | None:
+    """'D+' or 'D−' for a pin or function named so: D+, DP, DM, DN1, USB_DP, USB_OTG_FS_DM, UD+, GPIO19/USB_D-."""
+    sides = set()
+    for t in re.split(r"[/,\s()|]+", str(name).upper()):
+        if m := re.fullmatch(r"(?:U|\w*USB\w*_|USB|\w*_[FH]S_|IO_)?_?D_?([P+MN\-−])\d*", t):
+            sides.add("D+" if m[1] in "P+" else "D−")
+    return sides.pop() if len(sides) == 1 else None
+
+
+def _usb_connectors(b) -> dict:
+    """{ref: {pin: (name, net or None)}} of the fitted connectors with USB pins (VBUS, or USB in the symbol)."""
     out = {}
     for r, info in sorted(b.parts.items()):
-        if r.startswith("#") or not CONNECTOR_REF.match(r):
+        lib = str(info.get("lib", "")).upper()
+        if not _fitted(b, r) or not (CONNECTOR_REF.match(r) or lib.startswith("CONNECTOR")):
             continue
-        for p, d in info.get("pins", {}).items():
-            lab = str(d.get("name", "")).upper()
-            n = str(d.get("net", "")).lstrip("/")
-            if lab in names and n and not n.startswith("unconnected-"):
-                out.setdefault(n, (r, names[lab]))
+        pins = {p: (str(d.get("name", "")).upper(), str(d.get("net", "")).lstrip("/")) for p, d in info.get("pins", {}).items()}
+        if "USB" in lib or any(n.startswith("VBUS") for n, _ in pins.values()):
+            out[r] = {p: (n, None if _unwired(net) else net) for p, (n, net) in pins.items()}
     return out
 
 
-def usb(b, findings, needs, corners, finding):
+def _reaches(b, net, conn) -> list:
+    """The other fitted parts with a pin on net that could set it: not capacitors, test points or holes."""
+    return sorted({r for r, _ in b.nets.get(net, []) if r != conn and _fitted(b, r)
+                   and not re.match(r"(C|TP|H|MH|FID)\d", r)})
+
+
+def _is_protection(info) -> bool:
+    return str(info.get("lib", "")).upper().startswith(("POWER_PROTECTION", "DEVICE:D_", "DIODE:")) or \
+        "TVS" in str(info.get("lib", "")).upper()
+
+
+def _cc(b, conn, pins, findings, needs, finding):
+    """Type-C's configuration pins, from the connector's side: each needs a role of its own."""
     tol = b.it["usb"].get("rd_tol", USB_RD_TOL)
-    for net, (conn, _) in sorted(_connector_pins(b, {p: p for p in CC_PINS}).items()):
-        downs = [r for r, o in b.on(net, "R") if b.ground(o)]
-        if _rails_on(b, net):
-            needs.append({"check": "usb_cc_rd", "part": net,
-                          "why": f"{conn} {net} is pulled up (a source's Rp): its current advertisement is not checked"})
+    cc = {}
+    for p, (name, net) in sorted(pins.items()):
+        if name in CC_PINS:
+            cc.setdefault(net or f"{conn} {name}", []).append((p, name, net))
+    for part, on in sorted(cc.items()):
+        names, net = sorted({n for _, n, _ in on}), on[0][2]
+        where = f"{conn} {' and '.join(names)}"
+        if net and len(names) > 1:
+            findings.append(finding("usb_cc_shared", net, [conn], f"{where} are both on {net}: each needs its own "
+                                    f"resistor", len(names), "CC pins on one net", (len(names), len(names)), (1, 1)))
             continue
-        if len(downs) != 1:
-            needs.append({"check": "usb_cc_rd", "part": net, "why": f"not one resistor to ground on {net}: {downs}"})
+        there = _reaches(b, net, conn) if net else []
+        if net and b.ground(net):
+            findings.append(finding("usb_cc_rd", net, [conn], f"{where} straight to ground", 0.0, "Ω", (0.0, 0.0),
+                                    (USB_RD * (1 - tol), USB_RD * (1 + tol))))
             continue
-        try:
-            (lo, hi), = _corner_ranges(b, downs)
-        except ValueError as e:
-            needs.append({"check": "usb_cc_rd", "part": net, "why": str(e)})
+        if net and b.rail(net) is not None:
+            findings.append(finding("usb_cc_open", net, [conn], f"{where} straight to {net}: no resistor sets a role",
+                                    0, "resistors", (0, 0), (1, 1)))
+            continue
+        if not there:
+            findings.append(finding("usb_cc_open", part, [conn], f"nothing is on {where}: a sink needs 5.1 kΩ to ground on "
+                                    f"it, a source a pull-up; without one a Type-C supply stays off", 0, "resistors",
+                                    (0, 0), (1, 1)))
+            continue
+        downs = [r for r, o in b.on(net, "R") if b.ground(o) and _fitted(b, r)]
+        ups = [r for r, _, _ in _rails_on(b, net)] + [r for r, _ in _supply_unknown(b, net)]
+        others = [r for r in there if r not in downs and r not in ups and not _is_protection(b.parts.get(r, {}))]
+        if ups:
+            why = f"{conn} {net} is pulled up (a source's Rp): its current advertisement is not checked"
+        elif len(downs) == 1:
+            why = None
+        elif others:
+            why = f"{where} goes to {', '.join(others)}: its resistor is there, or inside it (not checked)"
+        elif downs:
+            why = f"not one resistor to ground on {net}: {downs}"
+        else:
+            findings.append(finding("usb_cc_open", part, [conn] + there, f"only {', '.join(there)} on {where}: no resistor "
+                                    f"sets its role", 0, "resistors", (0, 0), (1, 1)))
+            continue
+        if why is None:
+            try:
+                (lo, hi), = _corner_ranges(b, downs)
+            except ValueError as e:
+                why = str(e)
+        if why:
+            needs.append({"check": "usb_cc_rd", "part": net, "why": why})
             continue
         findings.append(finding("usb_cc_rd", net, downs, f"{downs[0]} {b.value(downs[0]):g} Ω to ground",
                                 b.value(downs[0]), "Ω", (lo, hi), (USB_RD * (1 - tol), USB_RD * (1 + tol))))
-    lines = _connector_pins(b, DATA_PINS)
-    if not lines:
-        return
+
+
+def _follow(b, net, conn) -> tuple[list, list]:
+    """What a data line reaches from net through series resistors: ([(chip, pin, path)], [parts it stops at])."""
+    ends, stops, seen, todo = [], set(), {net}, [(net, [])]
+    while todo:
+        n, path = todo.pop(0)
+        for r, p in b.nets.get(n, []):
+            if r == conn or not _fitted(b, r) or re.match(r"(C|TP|H|MH|FID)\d", r) or r in path:
+                continue
+            if r[:1] == "R" and b.two_pin(r):
+                o = next((x for x in b.two_pin(r) if x != n), None)
+                if o and o not in seen and not b.ground(o) and b.rail(o) is None and not _supply(b, o):
+                    seen.add(o)
+                    todo.append((o, path + [r]))
+            elif re.match(r"(R|L|FB|D|RV|F)\d", r) or _is_protection(b.parts[r]) or CONNECTOR_REF.match(r):
+                stops.add(r)
+            else:
+                ends.append((r, p, path))
+    return ends, sorted(stops)
+
+
+def _supply(b, net) -> bool:
+    from .signals import SUPPLY_NAME
+    return bool(SUPPLY_NAME.search(net.rsplit("/", 1)[-1]))
+
+
+def _data_order(b, conn, lines, findings, needs, finding):
+    """lines {net: 'D+' or 'D−'}: does each reach the chip pin of the same side?"""
+    from .renode_parts import _alternates
+    functions: dict = {}
+    for net, side in sorted(lines.items(), key=lambda kv: kv[1]):
+        ends, stops = _follow(b, net, conn)
+        told, silent = [], []
+        for r, p, path in ends:
+            info = b.parts[r]
+            lib = str(info.get("lib", ""))
+            pin = info.get("pins", {}).get(p, {}).get("name", "")
+            got = usb_side(pin)
+            if got is None:
+                if lib not in functions:
+                    functions[lib] = _alternates(b.path, lib)
+                sides = {x for f in functions[lib].get(p, ()) if (x := usb_side(f))}
+                got = sides.pop() if len(sides) == 1 else None
+            own = {n for q, d in info.get("pins", {}).items() if usb_side(d.get("name", "")) for n in [d.get("net")]}
+            if got is None or got != side and len(own) > 2:   # a hub or switch: some take a pair turned round
+                silent.append(f"{r}.{p} {pin}".strip())
+            else:
+                told.append((r, p, pin, got, path))
+        for r, p, pin, got, path in told:
+            ok = 1 if got == side else 0
+            through = f" through {', '.join(path)}" if path else ""
+            findings.append(finding("usb_data_order", net, [conn] + path + [r],
+                                    f"{conn} {side} goes{through} to {r}.{p} {pin}, its {got}", ok, "", (ok, ok), (1, 1)))
+        if not told:
+            needs.append({"check": "usb_data_order", "part": net, "why": f"{conn} {side}: " + (
+                f"neither the name nor the other functions of {', '.join(silent)} say whether it is D+ or D−" if silent
+                else f"can't be followed past {', '.join(stops)} to a chip" if stops else "goes to no chip")
+                + " (not checked)"})
+
+
+def usb(b, findings, needs, corners, finding):
+    for conn, pins in _usb_connectors(b).items():
+        _cc(b, conn, pins, findings, needs, finding)
+        data = {p: (side, net) for p, (name, net) in pins.items() if (side := usb_side(name))}
+        if not data:
+            continue          # a connector with no data pins (power only)
+        wired = {p: d for p, d in data.items() if d[1] and _reaches(b, d[1], conn)}
+        n, total = len(wired), len(data)
+        gone = sorted(f"{side} ({p})" for p, (side, _) in data.items() if p not in wired)
+        findings.append(finding("usb_data_lines", conn, [conn], f"{conn}: no data pin is wired: a power-only port" if not n else
+                                f"{conn}: open data pins {', '.join(gone)}" if gone else f"{conn}: every data pin is wired",
+                                n, "of its data pins", (n, n), (total, total) if n else (0, 0)))
+        if not n:
+            continue
+        lines: dict = {}
+        for side, net in wired.values():
+            lines.setdefault(net, set()).add(side)
+        both = sorted(net for net, sides in lines.items() if len(sides) > 1)
+        lines = {net: next(iter(sides)) for net, sides in lines.items() if len(sides) == 1}
+        for net in both:
+            findings.append(finding("usb_data_order", net, [conn], f"{conn} D+ and D− are both on {net}", 0, "", (0, 0), (1, 1)))
+        if len(set(lines.values())) == 2:      # with one side missing the port has failed above already
+            _data_order(b, conn, lines, findings, needs, finding)
+        _pullup(b, conn, lines, findings, needs, finding)
+
+
+def _pullup(b, conn, lines, findings, needs, finding):
     found = False
-    for net, (conn, line) in sorted(lines.items()):
+    for net, line in sorted(lines.items()):
         reach = [net] + [o for _, o in b.on(net, "R") if not b.ground(o) and b.rail(o) is None]
         for n in reach:
+            for r, o in _supply_unknown(b, n):
+                found = True
+                needs.append({"check": "usb_pullup", "part": n,
+                              "why": f"{r} pulls {line} up to {o}, whose voltage isn't known: give rails.{o}"})
             for r, rail, v in _rails_on(b, n):
                 found = True
                 try:
@@ -198,6 +369,5 @@ def usb(b, findings, needs, corners, finding):
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
     if not found:
-        conn = sorted({c for c, _ in lines.values()})
-        needs.append({"check": "usb_pullup", "part": ", ".join(conn),
+        needs.append({"check": "usb_pullup", "part": conn,
                       "why": "no pull-up on D+ or D−: a host, or the chip's own pull-up (not checked)"})
