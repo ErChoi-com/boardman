@@ -86,6 +86,14 @@ def test_only_what_the_tests_miss_survives(work):
     assert "__name__" not in " ".join(target.read_text().splitlines()[m.line - 1] for m, _ in r.results)
 
 
+def test_every_mutant_differs_from_the_source():
+    """Catches: a small number whose change is rounded away (1e-12 to 1e-12), listed as a survivor for ever."""
+    src = "def f(x):\n    return x * 1e-12 + 1.5e-300 - 0.0 + 0 + 2.5 + 1e18 if x < 3 or not x else min(x, True)\n"
+    import ast
+    seen = [ast.dump(M.apply(src, m)) for m in M.mutants(src)]
+    assert len(seen) >= 15 and ast.dump(ast.parse(src)) not in seen and len(set(seen)) == len(seen), seen
+
+
 def test_a_mutant_that_never_ends_is_killed(work):
     """Catches: a loop made endless by its mutant stopping the whole run."""
     target = _plant(work, "import planted_mod as P\ndef test_a():\n    n = 9\n    while not P.edge_untested(n): n -= 1\n")

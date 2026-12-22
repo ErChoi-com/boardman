@@ -116,7 +116,7 @@ def mutants(source: str, lines: set[int] | None = None) -> Iterator[Mutant]:
 
 
 def _other(v):
-    return not v if type(v) is bool else v + 1 if type(v) is int else round(v * 1.1, 12) or 0.1
+    return not v if type(v) is bool else v + 1 if type(v) is int else float(f"{v * 1.1:.12g}") or 0.1
 
 
 def apply(source: str, m: Mutant) -> ast.Module:

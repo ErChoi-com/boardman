@@ -77,6 +77,12 @@ def test_i2c_line_without_its_capacitance_or_pullup_is_a_need(work):
     out = _D().check_design(sch, {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}})
     assert {(n["check"], n["part"]) for n in out["needs"]} == {("i2c_rise", "I2C_SDA"), ("i2c_rise", "I2C_SCL")}, out
     assert not [f for f in out["findings"] if f["check"].startswith("i2c")] and out["passed"], out
+    try:
+        _D().check_design(sch, {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 0}}})
+    except ValueError as e:
+        assert "cb_pf must be above 0" in str(e), e
+    else:
+        raise AssertionError("a bus of 0 pF passed")
 
 
 def test_i2c_pullup_rail_voltage_and_its_tolerance(work):
@@ -148,8 +154,10 @@ def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resisto
         out = _D().check_design(sch, {"rails": rails})
         up, rv = _one(out, "usb_pullup", "USB_DP"), _one(out, "usb_pullup_rail", rail)
         assert up["parts"] == ["R2"] and _rel(up["value"], _val(rp), 1e-9), up
+        assert list(up["want"]) == [1425, 1575] and list(rv["want"]) == [3.0, 3.6], (up, rv)
         assert up["ok"] is (rp == "1.5k") and rv["ok"] is (rail == "+3V3" and not rng), (up, rv)
         assert tuple(rv["range"]) == (rng or (rv["value"],) * 2), rv
+        assert rv["value"] == (5.0 if rail == "+5V" else 3.3), rv
         assert out["needs"] == [], out["needs"]
     sch = _new(work)
     _usb_c(sch)
