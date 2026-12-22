@@ -216,7 +216,8 @@ def _pdf_text(data: bytes) -> str:
 def _gencad(text: str) -> str:
     """GenCAD lists each footprint once, with the value of whichever of its parts comes first in KiCad's memory
     (export_gencad_writer.cpp, createDevicesSection, says so), so a board with two values on one footprint can
-    differ from run to run. Any value a part of that device has is as good; another one stays, and shows."""
+    differ from run to run. Read in KiCad's source, and it fits the failures seen on Windows; 40 exports on Linux were
+    all the same. Any value a part of that device has is as good; another one stays, and shows."""
     text = text.replace("\r\n", "\n")
     values: dict = {}
     for dev, val in re.findall(r'^COMPONENT .*\nDEVICE "DEV_(.*)"\n(?:(?!COMPONENT |\$).*\n)*?SHEET "RefDes: .*?, Value: (.*)"$', text, re.M):
