@@ -773,6 +773,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
             *[f"include {_mon_path(c)}" for c in includes],      # compile the generated models before the board names them
             f'$name?="{name}"', "mach create $name", f"machine LoadPlatformDescription {_mon_path(repl)}"]
     resc.append("sysbus LoadELF @" + str(elf).replace(" ", "\\ ") if elf else "# sysbus LoadELF @<path to your firmware .elf>")
+    resc.append(RESET_VECTORS if elf else "# after it: " + RESET_VECTORS)
     resc += _hold_lines(held)
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
@@ -815,6 +816,12 @@ def _uart_connectors(schematic: str, S: _Sch, cpu: str) -> dict:
             if at and _bus_class(inst) == "UART" and line in ("TX", "RX"):
                 out.setdefault(_renode_uart(inst, cpu), {}).setdefault(line, []).extend(at)
     return {u: {k: sorted(set(v)) for k, v in d.items()} for u, d in sorted(out.items())}
+
+
+# Where the firmware's vector table is, Renode works out once, on the first start: after a reset of the firmware's own the
+# core would read its stack pointer and first address from 0. So it is told to go back to the same place. (Cortex-M only.)
+RESET_VECTORS = ("python \"_c = monitor.Machine['sysbus.cpu']; hasattr(_c, 'InitVectorTableOffset') and setattr(_c, "
+                 "'InitVectorTableOffset', monitor.Machine.SystemBus.GetLookup(_c).FirstNotNullSectionAddress)\"")
 
 
 def _hold_lines(held: dict) -> list[str]:
@@ -1043,7 +1050,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
     resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
-            f"sysbus LoadELF {_mon_path(elf)}", f"logLevel {RENODE_LOG_LEVEL}",
+            f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}",
             _TAP % {"dir": d, "leds": leds}, *_hold_lines(ex["held"]), "emulation SetGlobalAdvanceImmediately true"]
     now = 0.0
     for i, (t, cmds, _) in enumerate(timed):

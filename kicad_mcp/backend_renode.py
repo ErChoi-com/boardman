@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import RENODE_ARGS, _mon_path, renode_exe
+from .firmware import RENODE_ARGS, RESET_VECTORS, _mon_path, renode_exe
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -169,6 +169,7 @@ class Renode:
 
 # IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.
 _SETUP_PY = r'''
+from Antmicro.Renode.Peripherals.Sensor import IADCExtensions
 from Antmicro.Renode.Peripherals.UART import IUART
 _m = monitor.Machine
 _bus = _m.SystemBus
@@ -188,19 +189,29 @@ def _led_tap(name):
     return h
 for _name, _path in LEDS:
     _m[_path].StateChanged += _led_tap(_name)
+_board = {}         # what the board does to the chip's pins: a reset of the chip clears it from the ports
 def _btn(path, pressed):
-    if pressed:
-        _m[path].Press()
-    else:
-        _m[path].Release()
+    _board[path] = lambda: _btn(path, pressed)
+    b = _m[path]
+    if b.Pressed == pressed:        # so that its pin is told again
+        b.Toggle()
+    b.Toggle()
 def _pin(port, n, level):
+    _board[port, n] = lambda: _pin(port, n, level)
     _m['sysbus.' + port].OnGPIO(n, level)
+def _volts(adc, microvolts, channel):
+    _board[adc, channel] = lambda: _volts(adc, microvolts, channel)
+    IADCExtensions.SetVoltage(_m['sysbus.' + adc], microvolts, channel)
+def _was_reset(m):
+    _odr.clear()
+    for again in list(_board.values()):
+        again()
+_m.MachineReset += _was_reset
 # Renode's STM32F1 port has no output register of its own: it ignores what is written there for an input, which is where that
 # input's pull is chosen, and reads back the pin instead. So the register is kept here, for the port's two hooks. Hooks and
 # monitor share one Python, and `sys` is where they meet.
 import sys
 _odr = {}
-_m.MachineReset += lambda m: _odr.clear()
 def _f1_cfg(p):
     return int(p.ReadDoubleWord(0)) | (int(p.ReadDoubleWord(4)) << 32)
 def _f1_inputs(c):
@@ -233,20 +244,13 @@ def _f1_write(p, name, offset, value, auto):
             p.OnGPIO(n, up)
     return (v & ~now) | (int(p.ReadDoubleWord(12)) & now) if offset == 12 else value
 def _f1_read(p, name, offset, value, auto):
-    o, c = _odr.get(name, 0), _f1_cfg(p)
-    if offset == 12:
-        now = _f1_inputs(c)
-        return (int(value) & ~now) | (o & now)
-    if offset == 8:
-        v = int(value)
-        for n, ext in auto:
-            pull = _f1_pull(c, o, n, ext)
-            if pull:
-                v = v | 1 << n if pull == 'up' else v & ~(1 << n)
-        return v
-    return value
+    if offset != 12:
+        return value
+    now = _f1_inputs(_f1_cfg(p))
+    return (int(value) & ~now) | (_odr.get(name, 0) & now)
 sys.tw_f1_write, sys.tw_f1_read = _f1_write, _f1_read
 def _free(port, n, ext, f1):
+    _board[port, n] = lambda: _free(port, n, ext, f1)
     p = _m['sysbus.' + port]
     if f1:
         up = _f1_pull(_f1_cfg(p), _odr.get(port, 0), n, ext) == 'up'
@@ -414,6 +418,7 @@ class RenodeBackend(Backend):
         r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
         r.cmd("logLevel 2 sysbus")
         r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
+        r.cmd(RESET_VECTORS)
         r.cmd(f"cpu PerformanceInMips {int(self.mips)}")
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
@@ -448,7 +453,7 @@ class RenodeBackend(Backend):
             for a in p["analog"]:
                 v = volts[a["pin"]]
                 if self._volts.get(a["pin"]) != v:
-                    hooks.append(f"sysbus.{p['adc']} SetVoltage {int(round(v * 1e6))} {a['channel']}")
+                    py.append(f"_volts('{p['adc']}', {int(round(v * 1e6))}, {a['channel']})")
                     self._volts[a["pin"]] = v
         for do, lines in ((self._r.py, py), (self._r.cmd, hooks)):
             for c in lines:
@@ -466,7 +471,7 @@ class RenodeBackend(Backend):
         if p["gpio_layout"] not in ("v2", "f1"):
             return {}
         if p["gpio_layout"] == "f1":
-            return self._f1_hooks("read", held, p["digital"] + p["analog"])
+            return self._f1_hooks("read", held, p["digital"])
         by_port: dict = {}
         for d in p["digital"] + p["analog"]:    # an analog input the firmware reads as a plain input gets them too
             q = p["pins"][d["pin"]]

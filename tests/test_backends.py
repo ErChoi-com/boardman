@@ -19,6 +19,7 @@ import pytest
 import kicad_mcp  # noqa: F401
 import test_fwsim_rp2040 as P
 from kicad_mcp import bench as B
+from kicad_mcp import firmware as F
 from kicad_mcp import fwsim
 from kicad_mcp import schematic as SC
 from kicad_mcp.backend import BackendError
@@ -43,8 +44,8 @@ CHIPS = {
                    "PB6": "BTN", "PB7": "IN2", "PB1": "LED2"},
                   "usart1", 4095 / 3.3, 18.0, "+3V3"),
 }
-# the register the firmware's `u` writes, in a peripheral the simulator hasn't got
-LACKS = {"atmega328p": 0x4C, "stm32f072": 0x40024000}         # the RP2040's backend reads RAM and flash only
+# a register the firmware's `u` or `v` writes, in a peripheral the simulator hasn't got
+LACKS = {"atmega328p": 0x4C, "stm32f072": 0x40007800}         # the RP2040's backend reads RAM and flash only
 each = pytest.mark.parametrize("chip", CHIPS)
 
 
@@ -269,6 +270,25 @@ def test_firmware_that_crashes_is_an_error(chip):
 
 
 @each
+def test_inputs_outlast_the_firmwares_own_reset(chip):
+    """The firmware resets the chip: it starts again, and what is held, let go, pressed or pulled is as it was.
+    Catches: a simulator that drops the board's levels with the chip's registers."""
+    with Rig(chip) as r:
+        r.inputs(volts=1.5, IN=1, IN2=1, BTN=0)
+        r.run(0.01)
+        for held in (1, None):
+            r.inputs(IN2=held)
+            r.run(0.002)
+            before = r.ask("i"), int(r.ask("a"))
+            assert before[0] == "1101", before
+            boots = r.text.count("boot\n")
+            r.b.uart_write(r.uart, [ord("r")])
+            r.run(0.05)
+            assert r.text.count("boot\n") == boots + 1, r.text[-40:]
+            assert (r.ask("i"), abs(int(r.ask("a")) - before[1]) <= 1) == (before[0], True), (held, r.text[-40:])
+
+
+@each
 def test_the_chips_speed(chip):
     """`mips` where the simulator has it: a fixed loop takes four times as long at a quarter of it. Elsewhere it is refused."""
     with Rig(chip) as r:
@@ -457,7 +477,7 @@ def test_what_a_backend_cannot_do_reaches_the_user(chip):
 
 def test_an_stm32f1s_pulls_reach_its_interrupts():
     """The F1's pulls sit in other registers than every later STM32's. Holding and letting go each pin, both ways round.
-    Catches: a held pin that never interrupts, the wrong half of CRL/CRH or BSRR."""
+    Catches: a held pin that never interrupts, the wrong half of BSRR, an output that forgets the level set before it was one."""
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
     elf = _DIR / "f1.elf"
@@ -469,14 +489,15 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
     for p in SC.get_symbol_pins(sch, "U1"):
         if p["name"].startswith(("VDD", "VBAT", "VSS")):
             SC.connect_power(sch, p["pin"], "GND" if p["name"].startswith("VSS") else "+3V3")
-        elif p["name"] in ("PA3", "PA4"):
-            SC.label_pin(sch, p["pin"], {"PA3": "DOWN", "PA4": "UP"}[p["name"]])
-    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 40, 100, ref="J1", value="header")
-    for i, net in enumerate(("DOWN", "UP"), 1):
+        elif p["name"] in ("PA3", "PA4", "PA0"):
+            SC.label_pin(sch, p["pin"], {"PA3": "DOWN", "PA4": "UP", "PA0": "AIN"}[p["name"]])
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x03", 40, 100, ref="J1", value="header")
+    for i, net in enumerate(("DOWN", "UP", "AIN"), 1):
         SC.label_pin(sch, f"J1.{i}", net)
     pins = _DIR / "f1.json"
     pins.write_text(json.dumps({"mcu": "STM32F103C8T6", "sysclk_hz": 8_000_000, "pins": {
-        "PA3": {"function": "GPIO_Input", "label": "DOWN"}, "PA4": {"function": "GPIO_Input", "label": "UP"}}}))
+        "PA3": {"function": "GPIO_Input", "label": "DOWN"}, "PA4": {"function": "GPIO_Input", "label": "UP"},
+        "PA0": {"function": "GPIO_Input", "label": "AIN"}}}))
     plan, b = B.backend_for(sch, str(elf), str(pins), None, Path(tempfile.mkdtemp(dir=_DIR)), 48)
     at = elf_symbols(str(elf))
 
@@ -485,7 +506,7 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
     try:
         b.start()
         held = dict.fromkeys(d["pin"] for d in plan["digital"])
-        assert set(held) == {"PA3", "PA4"}
+        assert set(held) == {"PA0", "PA3", "PA4"}
         b.set_inputs(held, {})
         b.advance(0.001)
         got = [(read("level"), read("falls"), read("rises"))]
@@ -495,6 +516,16 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
             s = b.advance(0.001)
             assert s.errors == [], s.errors
             got.append((read("level"), read("falls"), read("rises")))
-        assert got == [(1, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 1), (1, 1, 1), (3, 1, 2), (1, 2, 2)], got
+        assert got == [(13, 0, 0), (13, 0, 0), (12, 1, 0), (13, 1, 1), (13, 1, 1), (15, 1, 2), (13, 2, 2)], got
     finally:
         b.stop()
+
+
+@each
+def test_run_firmware_goes_on_after_a_reset(chip):
+    """The same reset in a run_firmware run. Catches: a Cortex-M that comes back with stack and start address 0."""
+    sch, pins = _board(chip)
+    out = F.run_firmware(sch, _elf(chip), pins, seconds=0.1, out_dir=str(_DIR / f"run_{chip}"),
+                         inputs=[{"at": 0.02, "uart": CHIPS[chip][3], "text": "r"}, {"at": 0.08, "uart": CHIPS[chip][3], "text": "A"}])
+    text = "".join(out["uart"].values())
+    assert text.count("boot") == 2 and text.rstrip().endswith("B") and out["errors"] == [], (text, out["errors"])

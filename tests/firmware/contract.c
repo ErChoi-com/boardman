@@ -6,7 +6,7 @@
  *   a, b: one reading of ADC input 1, 2      c: a conversion's time in tenths of a microsecond      n: interrupts so far
  *   i: IN, OD, BTN, IN2 as read      d: ADC input 1 read as a logic level      e: edges seen on IN, falling then rising
  *   m: the variable `cell`      s: 100 dots and the milliseconds they took      l: a fixed loop's time, STM32 only (0.1 us)
- *   u, v: use a peripheral the simulator hasn't got, each another one      x: jumps to where there is nothing
+ *   u, v: use a peripheral the simulator hasn't got, each another one      x: jumps to where there is nothing      r: resets the chip
  *   anything else: comes back plus one */
 #include <stdint.h>
 static volatile uint32_t ticks, falls, rises;
@@ -18,15 +18,17 @@ static uint32_t adc(int second);
 static uint32_t conversion(void), loop(void);
 static int in(void), od_read(void), btn(void), in2(void), logic(void);
 static void od(int low);
-static void unknown(int second), crash(void);
+static void unknown(int second), crash(void), reset(void);
 static uint32_t irqs(void);
 
 #if defined(__AVR__)                /* ATmega328P at 16 MHz: LED PB0, PWM PD5, IN PD2, OD PD3, ADC PC0, PC1, BTN PD4, IN2 PD7, LED2 PB1 */
 #include <avr/interrupt.h>
 #include <avr/io.h>
+#include <avr/wdt.h>
 ISR(TIMER1_COMPA_vect) { if (++ticks % 10 == 0) PINB = 1; }
 ISR(INT0_vect) { if (PIND & 4) rises++; else falls++; }
 static void init(void) {
+    MCUSR = 0; wdt_disable();       /* it stays on through its own reset */
     DDRB = 3; DDRD = 1 << 5; PORTD = 1 << 2 | 1 << 3 | 1 << 4;
     EICRA = _BV(ISC00); EIMSK = _BV(INT0);
     OCR1A = 1999; TCCR1B = _BV(WGM12) | _BV(CS11); TIMSK1 = _BV(OCIE1A);
@@ -52,6 +54,7 @@ static uint32_t loop(void) { return 0; }
 static void od(int low) { if (low) { PORTD &= ~8; DDRD |= 8; } else { DDRD &= ~8; PORTD |= 8; } }
 static void unknown(int second) { if (second) TWCR = _BV(TWEN) | _BV(TWINT) | _BV(TWSTA); else SPCR = _BV(SPE) | _BV(MSTR); }
 static void crash(void) { ((void (*)(void))0x3F00)(); }
+static void reset(void) { wdt_enable(WDTO_15MS); for (;;) { } }
 static uint32_t irqs(void) { uint32_t n; cli(); n = ticks; sei(); return n; }
 
 
@@ -60,6 +63,7 @@ static uint32_t irqs(void) { uint32_t n; cli(); n = ticks; sei(); return n; }
 #include "hardware/i2c.h"
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
+#include "hardware/watchdog.h"
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 static repeating_timer_t timer;
@@ -96,6 +100,7 @@ static int logic(void) { int v; gpio_set_input_enabled(26, true); busy_wait_us(1
 static uint32_t loop(void) { return 0; }
 static void od(int low) { gpio_set_dir(4, low); }
 static void crash(void) { ((void (*)(void))0x30000001)(); }
+static void reset(void) { watchdog_reboot(0, 0, 0); for (;;) { } }
 static void unknown(int second) { uint8_t b = 0; if (second) { spi_init(spi0, 1000000); spi_write_blocking(spi0, &b, 1); return; } i2c_init(i2c0, 100000); i2c_write_timeout_us(i2c0, 0x40, &b, 1, false, 2000); }
 static uint32_t irqs(void) { return ticks; }
 
@@ -140,6 +145,7 @@ static int logic(void) { int v; R(0x48000000) &= ~3u; v = R(0x48000010) & 1; R(0
 static void od(int low) { R(0x48000418) = low ? 1u << 21 : 1u << 5; }
 static void unknown(int second) { R(second ? 0x40007800 : 0x40024000) = 1; }     /* the touch controller, HDMI-CEC */
 static void crash(void) { ((void (*)(void))0x30000001)(); }
+static void reset(void) { R(0xE000ED0C) = 0x05FA0004; for (;;) { } }
 static uint32_t irqs(void) { return ticks; }
 #endif
 
@@ -169,6 +175,7 @@ int main(void) {
         else if (c == 's') { put('s'); uint32_t t = irqs(); for (int i = 0; i < 100; i++) put('.'); number(irqs() - t); }
         else if (c == 'u' || c == 'v') { unknown(c == 'v'); put((char)c); put('\n'); }
         else if (c == 'x') crash();
+        else if (c == 'r') reset();
         else put((char)(c + 1));
     }
 }
