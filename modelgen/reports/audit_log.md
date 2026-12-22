@@ -122,3 +122,34 @@ Renode 1.17.0 and 1.17.1.
 | S4: "neither rule changes a score" hid what removing them costs; `_irq_key`/`_irq_role` role matching is unmarked | should-fix | Reworded with the costs; role matching listed as unmarked |
 | N1: "default output stands for the whole block" is keyed on the catalogue's IRQ default, not a chip; removing it loses 100 blocks and gains none | note | Kept |
 | N2: `_own_interrupts` has no effect with ST's tables; `irq_owners` sibling expansion still has no effect | note | Kept for non-ST chips and a unit test; open |
+
+## Checkpoints 5 and 6: voltage and current checks (outside modelgen)
+
+These commits answer the user's request to improve voltage and current checking. They are on branch `voltage-checks` (draft PR #22). The first three are also here, as 5de6f32, c8bd7b2 and 97d7d4a. Not run: anything needing KiCad 10. ngspice tests ran here.
+
+**Checkpoint 5** audited 5de6f32 and c8bd7b2, which read schematic values as drawn. The auditor confirmed from KiCad's source that SI `M` is mega, and that kicad-cli 7.0.11 exports `1M` as `1Meg`.
+
+| finding | kind | what was done |
+|---|---|---|
+| S1: `1,000` read as 1, where KiCad reads 1000 | should-fix | KiCad's comma rule (97d7d4a) |
+| S2: the netlist side read with RKM, which ngspice lacks | should-fix | `ngspice_value`; an RKM token is flagged (97d7d4a) |
+| S3: intent strings read with SPICE rules (`8MHz` → 8 mHz) | should-fix | design_check is the bugfix session's file; sent to it |
+| S4: `1/4W` and `5%` read as values; `1E3` and `1Megohm` refused | should-fix | Fixed (97d7d4a) |
+| N1–N5: old vs new readings on the repo's 140 values; no false mismatches on shipped boards | note | Kept |
+
+**Checkpoint 6** audited 48bf766: dc_currents and stress._dc_parts. Fixed in 7566695; each must-fix has a test built from the auditor's probe.
+
+| finding | kind | what was done |
+|---|---|---|
+| M1: a three-pin diode part crashed `check_stress` | must-fix | "not checked: more than two terminals" |
+| M2: per-part Kirchhoff on a subcircuit grounded inside gave wrong-sign currents silently | must-fix | No per-part rule for X; those parts stay unknown |
+| M3: LED1 (element DLED1) missed, and the check said "doesn't apply" | must-fix | Diodes selected by LED, element letter or ref |
+| S1: a Kirchhoff failure did not void the other checks | should-fix | They become not checked, with no currents |
+| S2: the new checks could mark a power-path part as covered | should-fix | Coverage is worked out before them |
+| S3: MOSFETs always unknown; VDMOS read with 4 nodes | should-fix | Terminals on one node merged; VDMOS from its .model. check_voltages' `_elements` still has `M: 4` (not my file) |
+| S4: X parameters read as nodes, .subckt bodies read as top-level, L/E/H branch currents unused | should-fix | Fixed |
+| S5: connector_pin is a budget, not a measurement | should-fix | Labelled as one; judged only where the rail's power enters |
+| S6: part_power said "doesn't apply" when it should say "not checked"; RV/RT dropped | should-fix | Fixed; resistors left out by element letter |
+| N2: false Kirchhoff failures above about 1 kV, from rshunt's leak | note | Limit adds abs(V)/1e12 per node |
+| N4: a broad except hid solver bugs | note | A solver fault is raised |
+| `simulate.ngspice_value` and `dc_currents.token_value` are copies of one rule | note | Open: simulate.py is the supervisor agent's file |
