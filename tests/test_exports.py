@@ -213,6 +213,18 @@ def _pdf_text(data: bytes) -> str:
     return data.decode("latin-1")
 
 
+def _gencad(text: str) -> str:
+    """GenCAD lists each footprint once, with the value of whichever of its parts comes first in KiCad's memory
+    (export_gencad_writer.cpp, createDevicesSection, says so), so a board with two values on one footprint can
+    differ from run to run. Any value a part of that device has is as good; another one stays, and shows."""
+    text = text.replace("\r\n", "\n")
+    values: dict = {}
+    for dev, val in re.findall(r'^COMPONENT .*\nDEVICE "DEV_(.*)"\n(?:(?!COMPONENT |\$).*\n)*?SHEET "RefDes: .*?, Value: (.*)"$', text, re.M):
+        values.setdefault(dev, set()).add(val)
+    return re.sub(r'^DEVICE "DEV_(.*)"\nPART "(.*)"$',
+                  lambda m: f'DEVICE "DEV_{m[1]}"\nPART <one of its parts>' if m[2] in values.get(m[1], ()) else m[0], text, flags=re.M)
+
+
 def _first_difference(a, b, where="") -> str | None:
     """Where two exports first differ, with the text around it; None when they are the same."""
     if a == b:
@@ -734,6 +746,8 @@ def test_exporting_twice_gives_the_same_content(work):
                 out.append((json.dumps(j, sort_keys=True), len(p.read_bytes())))
             elif fmt == "pdf":
                 out.append(_norm(_pdf_text(p.read_bytes())))
+            elif fmt == "gencad":
+                out.append(_norm(_gencad(p.read_bytes().decode("latin-1"))))
             else:
                 out.append(_norm(p.read_bytes().decode("latin-1")))
         return out
@@ -745,6 +759,22 @@ def test_exporting_twice_gives_the_same_content(work):
             assert d is None, f"{'/'.join(what)}, exported twice, differs{d}"
 
     P.for_all(gen, same, seeds=range(3), template="deterministic")
+
+
+def test_gencad_names_any_part_of_a_footprint_and_no_other(work):
+    """The two failures seen on Windows, made here: the demo's 0805 resistors are 10k, 4k7 and 1k. Catches: the export
+    called different for it, and a value no part of that footprint has, or a component's own value, let through."""
+    d = _design(work)
+    text = Path(exports.export_fabrication(d["board"], "gencad")["file"]).read_bytes().decode("latin-1").replace("\r\n", "\n")
+    dev = 'DEVICE "DEV_Resistor_SMD:R_0805_2012Metric"\nPART "'
+    now = re.search(re.escape(dev) + '(.*)"', text)[1]
+    others = {"10k", "4k7", "1k"} - {now}
+    assert len(others) == 2 and text.count(dev) == 1, now
+    for v in others:
+        assert _gencad(text.replace(dev + now, dev + v)) == _gencad(text), v
+    for wrong in (text.replace(dev + now, dev + "100n"), text.replace("RefDes: R3, Value: 1k", "RefDes: R3, Value: 10k"),
+                  text.replace('COMPONENT "R1"', 'COMPONENT "R9"')):
+        assert wrong != text and _gencad(wrong) != _gencad(text)
 
 
 def test_a_difference_between_two_pdfs_is_found_and_shown():
