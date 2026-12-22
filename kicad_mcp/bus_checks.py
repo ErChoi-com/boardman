@@ -422,10 +422,11 @@ def _pullup(b, conn, lines, findings, needs, finding):
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
     said = b.it["usb"].get("pullup")
-    if not found and said in USB_NO_PULLUP:
+    if not found and said in USB_NO_PULLUP and said != "charger":      # this port reaches a chip
         findings.append(_stated("usb_pullup", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
     elif not found:
         needs.append({"check": "usb_pullup", "part": conn,
-                      "why": ("usb.pullup says \"device\", but no pull-up is on D+ or D−" if said else
+                      "why": (f"usb.pullup says \"{said}\", but this port reaches a chip and no pull-up is on D+ or D−"
+                              if said == "charger" else "usb.pullup says \"device\", but no pull-up is on D+ or D−" if said else
                               "no pull-up on D+ or D−") + ": a host, or the chip's own pull-up? Say which in the intent, "
                              "usb.pullup \"host\" or \"internal\" (not checked)"})
