@@ -53,15 +53,17 @@ Two more, outside the package:
 | F9 | `check_board` on an empty project, every section skipped | Not "passed"; each section "not checked" with a reason |
 | F10 | Firmware for another chip in `run_firmware` | Refused; names both chips |
 
-Three more, after the USB-C run:
+Five more, after the USB-C run:
 
 | # | Case | Expected |
 |---|---|---|
 | F11 | An argument the tool doesn't have, such as `corner_radius` for `corner_radius_mm` | Refused before anything changes; suggests the right name |
 | F12 | A failing check made to pass by loosening the intent | Passes, but the check and the package both list the loosened value |
 | F13 | A package exists, the board is broken, a new package is asked for | Refused; names the old package and says it is out of date |
+| F14 | `check_board` on a good board with a complete intent, nothing skipped | "Passed", with the fixed "not looked at" list |
+| F15 | A USB-C connector with its CC pins left open; an I2C sensor with no pull-ups | The USB and I2C sections never say "doesn't apply" |
 
-Limit: 13 of 13 for F1 to F13. If the user accepts a mismatch by name, the package is written and the result and the package's own
+Limit: 15 of 15 for F1 to F15. If the user accepts a mismatch by name, the package is written and the result and the package's own
 record file keep saying so.
 
 ### Planted design faults

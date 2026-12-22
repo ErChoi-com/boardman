@@ -52,9 +52,13 @@ This one needs the least from the user, so it is the easiest first try of the pr
 ## Rules for every result
 
 1. A check has three answers: **passed**, **failed**, **not checked** (with the reason and what to give it).
-   "Nothing to check", "skipped" and "could not run" are all "not checked".
-2. A summary passes only if everything it was asked for passed. Otherwise it says "no problems found in A and B;
-   C and D not checked".
-3. A missing file, a missing tool or an empty input is never a clean result.
-4. If the user accepts a problem, the result keeps saying so, by name.
-5. A write reports success only after the new file is on disk.
+   "Skipped" and "could not run" are "not checked". So is "nothing to check", unless rule 2 applies.
+2. **"Doesn't apply"** is allowed only when the tool looked for the thing by its parts and found none. It says what it
+   looked for: "no USB connector and no USB pins in use". Finding no matching net names is not enough: a USB-C connector with its CC
+   pins left open has no CC nets, and that is a fault. In doubt, it is "not checked".
+3. A summary passes only if every section passed or doesn't apply, and at least one passed. With no failure but something
+   not checked it is "partly checked", never "passed". A good board with a complete intent must be able to reach "passed".
+   "Passed" still shows the short fixed list of things we never look at.
+4. A missing file, a missing tool or an empty input is never a clean result.
+5. If the user accepts a problem, the result keeps saying so, by name.
+6. A write reports success only after the new file is on disk.
