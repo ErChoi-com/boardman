@@ -143,6 +143,49 @@ def test_connect_pins_routes_around_parts(work):
     P.postcondition(run, _gen_layout, holds, seeds=range(8))
 
 
+def test_route_schematic_nets_passes_its_choices_on(work):
+    """The tool: two nets and a pin left out, then each option read back from the file and kicad-cli's netlist.
+    Catches: an argument in the wrong place (label_kind taken as the fallback), a pin that wasn't named joined,
+    fallback='none' drawing labels anyway, a report that doesn't match what is on the page."""
+    def fresh(far):
+        sch = _fresh(work)
+        for i, x in enumerate((50.8, 76.2, far)):
+            SC.add_symbol(sch, "Device:R", x, 76.2, ref=f"R{i + 1}")
+        return sch
+
+    def labels(sch):
+        tree = S.parse(Path(sch).read_text(encoding="utf-8"))
+        return sorted(x[1] for x in S.find(tree, "label")), sorted(x[1] for x in S.find(tree, "global_label"))
+
+    nets = {"A": ["R1.1", "R2.1", "R3.1"], "B": ["R1.2", "R2.2"]}
+    sch = fresh(101.6)
+    out = R.route_schematic_nets(sch, nets)
+    assert _groups(sch) == {frozenset(p) for p in nets.values()}, _groups(sch)
+    assert (out["nets"], out["wired"], out["labelled"], out["unrouted"]) == (2, 3, 0, []) and labels(sch) == ([], []), out
+    text = Path(sch).read_text(encoding="utf-8")
+    R.route_schematic_nets(sch, nets)
+    assert Path(sch).read_text(encoding="utf-8") == text, "a second run changed the file"
+
+    wall = {"A": ["R1.1", "R3.2"]}             # round the outside is more than 1x the straight distance + 10 mm
+    for kind, want in (("local", (["A", "A"], [])), ("global", ([], ["A", "A"]))):
+        sch = fresh(101.6)
+        _block(sch)
+        out = R.route_schematic_nets(sch, wall, label_kind=kind, max_detour=1.0)
+        assert labels(sch) == want and out["labelled"] and _groups(sch) == {frozenset(wall["A"])}, (kind, labels(sch), out)
+    sch = fresh(101.6)
+    _block(sch)
+    text = Path(sch).read_text(encoding="utf-8")
+    out = R.route_schematic_nets(sch, wall, fallback="none", max_detour=1.0)
+    assert out["unrouted"] and not _groups(sch) and Path(sch).read_text(encoding="utf-8") == text, out
+    out = R.route_schematic_nets(sch, wall, max_detour=20)
+    assert out["wired"] == 1 and labels(sch) == ([], []) and _groups(sch) == {frozenset(wall["A"])}, out
+
+
+def _block(sch):
+    """Tall connectors between R2 and R3: a wire from one side to the other has to go far round."""
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x40", 88.9, 76.2, ref="J1")
+
+
 def test_hostile_routes_refused(work):
     sch = _fresh(work)
     SC.add_symbol(sch, "Device:R", 50.8, 50.8)

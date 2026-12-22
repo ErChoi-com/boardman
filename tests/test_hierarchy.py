@@ -80,3 +80,69 @@ def test_reused_sheet_check_catches_crossed_wiring(work):
     """The check must not pass by counting parts alone: wire both root parts to copy 0 and it fails."""
     P.catches(lambda root: _check(root, 2), lambda rng: _build(2, rng.random() < 0.5),
               break_it=lambda root: _build(2, True, wiring=[0, 0]), seeds=range(1))
+
+
+def _parts(root):
+    """{ref: (value, sheet)} and the nets of two pins or more, from kicad-cli's netlist of the project."""
+    from kicad_mcp.sync import _read_netlist
+    comps, nets = _read_netlist(root)
+    return ({c["ref"]: (c["value"], c["sheet_names"]) for c in comps},
+            {frozenset(f"{r}.{p}" for r, p in n["nodes"]) for n in nets if len(n["nodes"]) > 1})
+
+
+def test_removing_a_sheet_takes_its_copy_and_nothing_else(work):
+    """Two copies of ch.kicad_sch and a sheet of its own (Solo.kicad_sch): the netlist loses exactly the removed
+    copy's parts, the others keep their references and nets, and the rest of the root file is as it was.
+    delete_file deletes a file only with its last copy. Catches: the wrong box removed, the file of a sheet still
+    in use deleted (the other copy's circuit is gone for good), the copies left renumbered."""
+    from kicad_mcp import hierarchy as H, schematic as sc
+    root = _build(2, True)
+    here = Path(root).parent
+    H.add_sheet(root, "Solo", x_mm=152.4, y_mm=101.6)
+    sc.add_symbol(str(here / "Solo.kicad_sch"), "Device:C", 101.6, 76.2, value="SOLO")
+    text = Path(root).read_text(encoding="utf-8")
+    box = next(b for b in H.sheet_blocks(text) if b["name"] == "S0")
+    before, joined = _parts(root)
+    solo = (here / "Solo.kicad_sch").read_bytes()
+    assert sorted(v for v, _ in before.values()) == ["CHILD", "CHILD", "ROOT0", "ROOT1", "SOLO"] and len(joined) == 2, (before, joined)
+
+    assert H.remove_sheet(root, "S0", delete_file=True) == {"removed": "S0", "file_deleted": False}
+    after, left = _parts(root)
+    gone = {r for r, (_, sheet) in before.items() if sheet == "/S0/"}
+    assert len(gone) == 1 and after == {r: v for r, v in before.items() if r not in gone}, (before, after)
+    assert left == {n for n in joined if not any(p.split(".")[0] in gone for p in n)} and len(left) == 1, (joined, left)
+    s, e = box["span"]
+    now = Path(root).read_text(encoding="utf-8")
+    assert "".join(now.split()) == "".join((text[:s] + text[e:]).split()), "more than the sheet's box changed"
+    assert (here / "Solo.kicad_sch").read_bytes() == solo and (here / "ch.kicad_sch").exists()
+
+    assert H.remove_sheet(root, "S1") == {"removed": "S1", "file_deleted": False}
+    assert (here / "ch.kicad_sch").exists(), "deleted without being asked to"
+    assert H.remove_sheet(root, "Solo", delete_file=True) == {"removed": "Solo", "file_deleted": True}
+    assert not (here / "Solo.kicad_sch").exists()
+    assert sorted(v for v, _ in _parts(root)[0].values()) == ["ROOT0", "ROOT1"], _parts(root)
+    now = Path(root).read_bytes()
+    try:
+        H.remove_sheet(root, "S0", delete_file=True)
+    except KeyError as e:
+        assert "S0" in str(e), e
+    else:
+        raise AssertionError("removed a sheet that isn't there")
+    assert Path(root).read_bytes() == now
+
+
+def test_removing_a_nested_sheet_keeps_a_file_the_root_uses(work):
+    """A sheet inside a sub-sheet whose file the root uses too. Catches: only the sub-sheet's own tree searched
+    for other uses, so that delete_file takes the root's circuit with it."""
+    from kicad_mcp import hierarchy as H, schematic as sc
+    from kicad_mcp.project import create_project
+    root = create_project(str(work / "n"), "n")["schematic"]
+    here = Path(root).parent
+    H.add_sheet(root, "Mid")
+    H.add_sheet(root, "Shared", x_mm=101.6, file="leaf.kicad_sch")
+    mid = str(here / "Mid.kicad_sch")
+    H.add_sheet(mid, "Inner", file="leaf.kicad_sch")
+    sc.add_symbol(str(here / "leaf.kicad_sch"), "Device:R", 101.6, 76.2, value="LEAF")
+    assert sorted(_parts(root)[0].values()) == [("LEAF", "/Mid/Inner/"), ("LEAF", "/Shared/")], _parts(root)
+    assert H.remove_sheet(mid, "Inner", delete_file=True)["file_deleted"] is False
+    assert (here / "leaf.kicad_sch").exists() and list(_parts(root)[0].values()) == [("LEAF", "/Shared/")], _parts(root)

@@ -3,7 +3,6 @@
 # something new has no test. Write the test, then delete the line.
 
 # tools (live_* need a running KiCad PCB editor)
-distribute_footprints
 generate_teardrops
 list_footprint_libraries
 list_projects
@@ -19,10 +18,7 @@ live_select
 live_selection
 live_status
 open_in_kicad
-remove_sheet
-route_schematic_nets
 tool_groups
-wire_power
 
 # functions no tested function reaches
 bench.main
