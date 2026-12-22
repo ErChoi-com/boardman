@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -164,7 +165,9 @@ def _linux() -> tuple[Path, Path]:
     kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
     missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
     if not kernel or missing:
-        raise unittest.SkipTest(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+        why = (f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+        assert not (os.environ.get("CI") and sys.platform == "linux"), why + "; the Linux CI job installs it"
+        raise unittest.SkipTest(why)
     d = T._folder("linux")
     for x in ("bin", "mod", "dev", "proc", "sys"):
         (d / "root" / x).mkdir(parents=True, exist_ok=True)
