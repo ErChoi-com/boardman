@@ -1,0 +1,511 @@
+{
+ "chip": "STM32G431",
+ "family": "G4",
+ "layout": "v3_g4",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
+ "manual": "RM0440 Rev 9",
+ "svd_file": "cmsis-svd-stm32/stm32g4/STM32G431.svd",
+ "svd_peripheral": "ADC1",
+ "size": "0x100",
+ "size_source": "RM0440 Table 180 p.710 (ADC global register map; ADC2 at 0x100)",
+ "registers": {
+  "ISR": {
+   "offset": "0x00",
+   "reset": "0x0"
+  },
+  "IER": {
+   "offset": "0x04",
+   "reset": "0x0"
+  },
+  "CR": {
+   "offset": "0x08",
+   "reset": "0x20000000"
+  },
+  "CFGR": {
+   "offset": "0x0C",
+   "reset": "0x80000000"
+  },
+  "CFGR2": {
+   "offset": "0x10",
+   "reset": "0x0"
+  },
+  "SMPR1": {
+   "offset": "0x14",
+   "reset": "0x0"
+  },
+  "SMPR2": {
+   "offset": "0x18",
+   "reset": "0x0"
+  },
+  "TR1": {
+   "offset": "0x20",
+   "reset": "0xFFF0000"
+  },
+  "TR2": {
+   "offset": "0x24",
+   "reset": "0xFF0000"
+  },
+  "TR3": {
+   "offset": "0x28",
+   "reset": "0xFF0000"
+  },
+  "SQR1": {
+   "offset": "0x30",
+   "reset": "0x0"
+  },
+  "SQR2": {
+   "offset": "0x34",
+   "reset": "0x0"
+  },
+  "SQR3": {
+   "offset": "0x38",
+   "reset": "0x0"
+  },
+  "SQR4": {
+   "offset": "0x3C",
+   "reset": "0x0"
+  },
+  "DR": {
+   "offset": "0x40",
+   "reset": "0x0"
+  },
+  "JSQR": {
+   "offset": "0x4C",
+   "reset": "0x0"
+  },
+  "OFR1": {
+   "offset": "0x60",
+   "reset": "0x0"
+  },
+  "OFR2": {
+   "offset": "0x64",
+   "reset": "0x0"
+  },
+  "OFR3": {
+   "offset": "0x68",
+   "reset": "0x0"
+  },
+  "OFR4": {
+   "offset": "0x6C",
+   "reset": "0x0"
+  },
+  "JDR1": {
+   "offset": "0x80",
+   "reset": "0x0"
+  },
+  "JDR2": {
+   "offset": "0x84",
+   "reset": "0x0"
+  },
+  "JDR3": {
+   "offset": "0x88",
+   "reset": "0x0"
+  },
+  "JDR4": {
+   "offset": "0x8C",
+   "reset": "0x0"
+  },
+  "AWD2CR": {
+   "offset": "0xA0",
+   "reset": "0x0"
+  },
+  "AWD3CR": {
+   "offset": "0xA4",
+   "reset": "0x0"
+  },
+  "DIFSEL": {
+   "offset": "0xB0",
+   "reset": "0x0"
+  },
+  "CALFACT": {
+   "offset": "0xB4",
+   "reset": "0x0"
+  },
+  "GCOMP": {
+   "offset": "0xC0",
+   "reset": "0x0"
+  }
+ },
+ "fields": {
+  "ADRDY": [
+   "ISR",
+   0
+  ],
+  "EOSMP": [
+   "ISR",
+   1
+  ],
+  "EOC": [
+   "ISR",
+   2
+  ],
+  "EOS": [
+   "ISR",
+   3
+  ],
+  "OVR": [
+   "ISR",
+   4
+  ],
+  "JEOC": [
+   "ISR",
+   5
+  ],
+  "JEOS": [
+   "ISR",
+   6
+  ],
+  "AWD1": [
+   "ISR",
+   7
+  ],
+  "AWD2": [
+   "ISR",
+   8
+  ],
+  "AWD3": [
+   "ISR",
+   9
+  ],
+  "JQOVF": [
+   "ISR",
+   10
+  ],
+  "ADRDYIE": [
+   "IER",
+   0
+  ],
+  "EOSMPIE": [
+   "IER",
+   1
+  ],
+  "EOCIE": [
+   "IER",
+   2
+  ],
+  "EOSIE": [
+   "IER",
+   3
+  ],
+  "OVRIE": [
+   "IER",
+   4
+  ],
+  "JEOCIE": [
+   "IER",
+   5
+  ],
+  "JEOSIE": [
+   "IER",
+   6
+  ],
+  "AWD1IE": [
+   "IER",
+   7
+  ],
+  "AWD2IE": [
+   "IER",
+   8
+  ],
+  "AWD3IE": [
+   "IER",
+   9
+  ],
+  "JQOVFIE": [
+   "IER",
+   10
+  ],
+  "ADEN": [
+   "CR",
+   0
+  ],
+  "ADDIS": [
+   "CR",
+   1
+  ],
+  "ADSTART": [
+   "CR",
+   2
+  ],
+  "ADSTP": [
+   "CR",
+   4
+  ],
+  "ADVREGEN": [
+   "CR",
+   28
+  ],
+  "DEEPPWD": [
+   "CR",
+   29
+  ],
+  "ADCAL": [
+   "CR",
+   31
+  ],
+  "DMA_EN": [
+   "CFGR",
+   0
+  ],
+  "DMACFG": [
+   "CFGR",
+   1
+  ],
+  "RES": [
+   "CFGR",
+   3,
+   2
+  ],
+  "OVRMOD": [
+   "CFGR",
+   12
+  ],
+  "CONT": [
+   "CFGR",
+   13
+  ],
+  "ALIGN": [
+   "CFGR",
+   15
+  ],
+  "DISCEN": [
+   "CFGR",
+   16
+  ],
+  "L": [
+   "SQR1",
+   0,
+   4
+  ],
+  "SQ1": [
+   "SQR1",
+   6,
+   5
+  ],
+  "SQ2": [
+   "SQR1",
+   12,
+   5
+  ],
+  "SQ3": [
+   "SQR1",
+   18,
+   5
+  ],
+  "SQ4": [
+   "SQR1",
+   24,
+   5
+  ],
+  "SQ5": [
+   "SQR2",
+   0,
+   5
+  ],
+  "SQ6": [
+   "SQR2",
+   6,
+   5
+  ],
+  "SQ7": [
+   "SQR2",
+   12,
+   5
+  ],
+  "SQ8": [
+   "SQR2",
+   18,
+   5
+  ],
+  "SQ9": [
+   "SQR2",
+   24,
+   5
+  ],
+  "SQ10": [
+   "SQR3",
+   0,
+   5
+  ],
+  "SQ11": [
+   "SQR3",
+   6,
+   5
+  ],
+  "SQ12": [
+   "SQR3",
+   12,
+   5
+  ],
+  "SQ13": [
+   "SQR3",
+   18,
+   5
+  ],
+  "SQ14": [
+   "SQR3",
+   24,
+   5
+  ],
+  "SQ15": [
+   "SQR4",
+   0,
+   5
+  ],
+  "SQ16": [
+   "SQR4",
+   6,
+   5
+  ],
+  "DR_DATA": [
+   "DR",
+   0,
+   16
+  ],
+  "CALFACT": [
+   "CALFACT",
+   0,
+   7
+  ]
+ },
+ "sections": {
+  "power": {
+   "version": "deeppwd_regulator",
+   "source": "RM0440 §21.4.6 p.603-604; ADC_CR DEEPPWD, ADVREGEN p.681"
+  },
+  "calibration": {
+   "version": "adcal",
+   "factor_writable": "enabled_only",
+   "source": "RM0440 §21.4.8 p.604-606; ADC_CR ADCAL p.681; ADC_CALFACT CALFACT_S p.704; RM0440 §21.4.9 p.607 caution",
+   "aden_ignored_after_clocks": 4
+  },
+  "enable": {
+   "version": "aden_adrdy",
+   "source": "RM0440 §21.4.9 p.607; ADC_CR ADEN, ADDIS p.683; ADC_ISR ADRDY p.678"
+  },
+  "start": {
+   "version": "adstart",
+   "source": "RM0440 §21.4.15 p.613; ADC_CR ADSTART p.683"
+  },
+  "channels": {
+   "version": "sqr",
+   "slots": [
+    "SQ1",
+    "SQ2",
+    "SQ3",
+    "SQ4",
+    "SQ5",
+    "SQ6",
+    "SQ7",
+    "SQ8",
+    "SQ9",
+    "SQ10",
+    "SQ11",
+    "SQ12",
+    "SQ13",
+    "SQ14",
+    "SQ15",
+    "SQ16"
+   ],
+   "source": "RM0440 §21.4.11 p.609; ADC_SQR1 L p.695"
+  },
+  "flags": {
+   "ADRDY": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR ADRDY p.678"
+   },
+   "EOSMP": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR EOSMP p.678"
+   },
+   "EOC": {
+    "clear": [
+     "write1",
+     "read_dr"
+    ],
+    "when": "each",
+    "source": "RM0440 ADC_ISR EOC p.678"
+   },
+   "EOS": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR EOS p.678"
+   },
+   "OVR": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR OVR p.678"
+   },
+   "JEOC": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR JEOC p.678"
+   },
+   "JEOS": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR JEOS p.677"
+   },
+   "AWD1": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR AWD1 p.677"
+   },
+   "AWD2": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR AWD2 p.677"
+   },
+   "AWD3": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR AWD3 p.677"
+   },
+   "JQOVF": {
+    "clear": "write1",
+    "source": "RM0440 ADC_ISR JQOVF p.677"
+   }
+  },
+  "overrun": {
+   "when": "always",
+   "on": "eoc_set",
+   "keep": "ovrmod",
+   "stops": "no",
+   "blocks": "dma",
+   "source": "RM0440 ADC_ISR OVR p.678; ADC_CFGR OVRMOD p.687; §21.4.26 ADC overrun p.640, DMA p.641"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "source": "RM0440 ADC_CFGR RES p.687, ALIGN p.686; RM0440 §21.4.26 p.636, Fig.117 p.638 (6-bit left alignment on a byte basis)",
+   "align6": "byte"
+  },
+  "dma": {
+   "version": "request_per_conversion",
+   "source": "RM0440 §21.4.26 p.641; ADC_CFGR DMAEN p.688"
+  },
+  "interrupts": {
+   "ADRDY": "ADRDYIE",
+   "EOSMP": "EOSMPIE",
+   "EOC": "EOCIE",
+   "EOS": "EOSIE",
+   "OVR": "OVRIE",
+   "JEOC": "JEOCIE",
+   "JEOS": "JEOSIE",
+   "AWD1": "AWD1IE",
+   "AWD2": "AWD2IE",
+   "AWD3": "AWD3IE",
+   "JQOVF": "JQOVFIE",
+   "source": "RM0440 §21.6 p.676; ADC_IER p.679-680"
+  },
+  "stop": {
+   "version": "adstp",
+   "source": "RM0440 §21.4.17 p.614; ADC_CR ADSTP p.682"
+  }
+ },
+ "dma_request": {
+  "to": "dmamux",
+  "number": 5,
+  "source": "RM0440 DMAMUX request table p.420 (request 5 is ADC1)"
+ }
+}

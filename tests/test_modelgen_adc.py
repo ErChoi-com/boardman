@@ -1,0 +1,128 @@
+"""The ADC recipe checker and build script (modelgen/adc). Needs the downloaded SVDs and the manuals' text;
+skipped without them."""
+import copy
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ADC = Path(__file__).resolve().parent.parent / "modelgen" / "adc"
+SVD = ADC.parent / "dl"
+MANUALS = Path(os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
+sys.path.insert(0, str(ADC))
+sys.path.insert(0, str(ADC.parent / "gen"))
+
+pytestmark = pytest.mark.skipif(not (SVD.exists() and MANUALS.exists()), reason="SVDs or manual text not here")
+
+CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011"]
+
+
+def check(recipe, tmp_path):
+    import check_recipe
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps(recipe, ensure_ascii=False))
+    return check_recipe.check(str(p), str(SVD), str(MANUALS))
+
+
+def load(chip):
+    return json.loads((ADC / "recipes" / f"{chip}.json").read_text())
+
+
+@pytest.mark.parametrize("chip", CHIPS)
+def test_build_chips_have_no_faults(chip, tmp_path):
+    faults, _ = check(load(chip), tmp_path)
+    assert faults == []
+
+
+def test_wrong_field_place_is_caught(tmp_path):
+    r = load("stm32g431")
+    r["fields"]["EOC"] = ["ISR", 3]
+    faults, _ = check(r, tmp_path)
+    assert any("field EOC" in f for f in faults)
+
+
+def test_unmentioned_register_is_caught(tmp_path):
+    r = load("stm32f407")
+    del r["registers"]["JDR4"]
+    faults, _ = check(r, tmp_path)
+    assert any("JDR4" in f and "does not name" in f for f in faults)
+
+
+def test_wrong_reset_is_caught(tmp_path):
+    r = load("stm32g431")
+    r["registers"]["CR"]["reset"] = "0x0"
+    faults, _ = check(r, tmp_path)
+    assert any("register CR: reset" in f for f in faults)
+
+
+def test_combination_not_allowed_is_caught(tmp_path):
+    r = load("stm32f103")
+    r["sections"]["enable"]["version"] = "aden_adrdy"
+    faults, _ = check(r, tmp_path)
+    assert any("goes only with" in f for f in faults) and any("needs field ADEN" in f for f in faults)
+
+
+def test_none_fits_is_reported_not_filled(tmp_path):
+    r = load("stm32c011")
+    r["sections"]["power"] = {"version": "none_fits", "why": "test", "source": "RM0490 §16.4.2 p.292"}
+    faults, _ = check(r, tmp_path)
+    assert any("fits no version (test)" in f for f in faults)
+
+
+def test_missing_source_is_caught(tmp_path):
+    r = load("stm32c011")
+    del r["sections"]["stop"]["source"]
+    faults, _ = check(r, tmp_path)
+    assert "section stop has no source" in faults
+
+
+@pytest.mark.parametrize("change,expect", [
+    (("RM0008 §11.11 Table 71 p.236", "RM0008 §11.11 Table 71 p.235"), "mentions none of"),
+    (("RM0008 §11.4 p.223", "RM0008 §11.5 p.223"), "§11.5 is on p.224"),
+])
+def test_wrong_page_or_section_is_caught(change, expect, tmp_path):
+    r = json.loads((ADC / "recipes" / "stm32f103.json").read_text().replace(*change))
+    faults, _ = check(r, tmp_path)
+    assert any(expect in f for f in faults)
+
+
+def test_wrong_figure_page_is_caught(tmp_path):
+    r = json.loads((ADC / "recipes" / "stm32g431.json").read_text().replace("Fig.117 p.638", "Fig.117 p.637"))
+    faults, _ = check(r, tmp_path)
+    assert any("Figure 117 is on p.638" in f for f in faults)
+
+
+def test_build_replaces_the_block_and_names_the_class(tmp_path):
+    import build
+    gen = "flash: Memory.MappedMemory @ sysbus 0x08000000\n    size: 0x4000\n\n" \
+          "adc1: Analog.STM32_ADC @ sysbus <0x40012400, +0x400>\n    IRQ -> nvic@18\n\n" \
+          "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n"
+    out = build.build(str(ADC / "recipes" / "stm32f103.json"), gen, str(SVD), str(MANUALS))
+    assert "Analog.STM32_ADC" not in out
+    assert "adc1: Analog.TracewrightAdc @ sysbus 0x40012400" in out
+    assert "// needs: kicad_mcp/data/renode/TracewrightAdc.cs" in out
+    assert "    IRQ -> nvic@18" in out and "    DMARequest -> dma1@1" in out
+    out = build.set_memory(out, ["flash=0x08000000:0x20000"])
+    assert "size: 0x20000" in out and out.count("flash:") == 1
+
+
+def test_build_refuses_a_recipe_with_faults(tmp_path):
+    import build
+    r = load("stm32f103")
+    r["fields"]["EOC"] = ["SR", 3]
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps(r))
+    with pytest.raises(SystemExit):
+        build.build(str(p), "adc1: Analog.STM32_ADC @ sysbus 0x40012400\n", str(SVD), str(MANUALS))
+
+
+def test_every_version_is_in_the_module():
+    cs = (ADC.parent.parent / "kicad_mcp" / "data" / "renode" / "TracewrightAdc.cs").read_text()
+    spec = json.loads((ADC / "sections.json").read_text())["sections"]
+    for name, sec in spec.items():
+        for v, d in sec.get("versions", {}).items():
+            impl = d.get("implemented_by", f"{name} {v}").split()[1]
+            if impl != "none":
+                assert f'"{impl}"' in cs, f"{name} version {v} is not in TracewrightAdc.cs"

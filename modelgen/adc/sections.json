@@ -1,0 +1,279 @@
+{
+ "_about": "The ADC sections, their versions, the fields each version needs, the versions it goes with, and how to tell the versions apart from the manual. check_recipe.py checks recipes against this file; TracewrightAdc.cs implements each version. A version not listed here does not exist: a chip that fits none is reported, not fitted.",
+ "sections": {
+  "power": {
+   "tell": "Find what the manual requires before the ADC may be enabled or calibrated.",
+   "versions": {
+    "none": {
+     "needs": [],
+     "tell": "Nothing to switch on before enabling (no regulator bit, no wake-up step)."
+    },
+    "adon_wakeup": {
+     "needs": [
+      "ADON"
+     ],
+     "with": {
+      "enable": [
+       "adon"
+      ]
+     },
+     "tell": "ADON=1 written while ADON=0 wakes the ADC; ADON=1 written again starts a conversion (F1)."
+    },
+    "regulator": {
+     "needs": [
+      "ADVREGEN"
+     ],
+     "with": {
+      "enable": [
+       "aden_adrdy"
+      ]
+     },
+     "tell": "An ADVREGEN bit must be set (and a start-up time waited) before calibration or ADEN; no DEEPPWD bit."
+    },
+    "deeppwd_regulator": {
+     "needs": [
+      "ADVREGEN",
+      "DEEPPWD"
+     ],
+     "with": {
+      "enable": [
+       "aden_adrdy"
+      ]
+     },
+     "tell": "DEEPPWD is set at reset and must be cleared, then ADVREGEN set. Writing DEEPPWD = 1 clears ADVREGEN (the version assumes this; a chip where it does not is a different version)."
+    }
+   }
+  },
+  "calibration": {
+   "tell": "Find the calibration procedure and how the end is signalled.",
+   "versions": {
+    "none": {
+     "needs": [],
+     "tell": "The manual describes no calibration bit."
+    },
+    "rstcal_cal": {
+     "needs": [
+      "RSTCAL",
+      "CAL"
+     ],
+     "with": {
+      "enable": [
+       "adon"
+      ]
+     },
+     "tell": "RSTCAL then CAL, each set by software and cleared by hardware, with the ADC on (ADON=1). Give factor_in_dr yes if the manual says DR holds the calibration factor once calibration ends.",
+     "keys": {
+      "factor_in_dr": [
+       "yes",
+       "no"
+      ]
+     }
+    },
+    "adcal": {
+     "needs": [
+      "ADCAL"
+     ],
+     "optional": [
+      "EOCAL",
+      "CALFACT",
+      "AUTOFF"
+     ],
+     "with": {
+      "enable": [
+       "aden_adrdy"
+      ]
+     },
+     "keys": {
+      "factor_writable": [
+       "always",
+       "enabled_only",
+       "disabled_only"
+      ],
+      "factor_in_dr": [
+       "yes",
+       "no"
+      ],
+      "aden_ignored_after_clocks": "int"
+     },
+     "tell": "ADCAL set with ADEN=0, cleared by hardware at the end. Give EOCAL if the ISR has it. Give CALFACT if the block has a calibration factor field, and factor_writable as the manual's CALFACT description says. Give factor_in_dr yes if the manual says DR holds the calibration factor once calibration ends. If the manual says ADEN is ignored for some ADC clock cycles after ADCAL clears, give that count as aden_ignored_after_clocks."
+    }
+   }
+  },
+  "enable": {
+   "tell": "Find how the ADC is switched on and how software knows it is ready.",
+   "versions": {
+    "adon": {
+     "needs": [
+      "ADON"
+     ],
+     "tell": "An ADON bit switches the ADC on and off; no ready flag."
+    },
+    "aden_adrdy": {
+     "needs": [
+      "ADEN",
+      "ADDIS",
+      "ADRDY"
+     ],
+     "tell": "ADEN=1 switches on and ADRDY is set when ready; ADDIS=1 switches off, cleared by hardware."
+    }
+   }
+  },
+  "start": {
+   "tell": "Find how software starts a regular conversion.",
+   "versions": {
+    "swstart": {
+     "needs": [
+      "SWSTART"
+     ],
+     "keys": {
+      "requires": "object"
+     },
+     "tell": "A SWSTART bit, cleared by hardware when the conversion starts. If the manual says SWSTART counts only when a trigger select field has a value (F1: EXTSEL=111 and EXTTRIG=1), give those in 'requires'."
+    },
+    "adstart": {
+     "needs": [
+      "ADSTART"
+     ],
+     "tell": "An ADSTART bit, kept set during the conversions and cleared by hardware at the end."
+    }
+   }
+  },
+  "channels": {
+   "tell": "Find how the regular channels are chosen.",
+   "versions": {
+    "sqr": {
+     "needs": [
+      "L"
+     ],
+     "optional": [
+      "SCAN"
+     ],
+     "keys": {
+      "slots": "list"
+     },
+     "tell": "Sequence registers SQRx with a length field L (count-1) and slots SQ1..SQn. Give 'slots' in order, each slot also as a field. Give SCAN if a scan bit must be set for more than one channel."
+    },
+    "chselr_mask": {
+     "needs": [
+      "CHSELR"
+     ],
+     "optional": [
+      "SCANDIR"
+     ],
+     "tell": "One CHSELR register with a bit per channel, converted in channel order (SCANDIR reverses it); no sequence mode."
+    },
+    "chselr_mask_or_seq": {
+     "needs": [
+      "CHSELR",
+      "CHSELRMOD"
+     ],
+     "optional": [
+      "SCANDIR",
+      "CCRDY"
+     ],
+     "tell": "CHSELR is a bit mask when CHSELRMOD=0, and 8 slots of 4 bits ended by 0xF when CHSELRMOD=1. Give CHSELR as the whole register (bit 0, width 32). CCRDY is set once a write to CHSELR, or a change of CHSELRMOD or SCANDIR, is applied; ADSTART is ignored until then."
+    }
+   }
+  },
+  "flags": {
+   "tell": "For each status flag the sections use (EOC, EOS, OVR, STRT, ADRDY, EOCAL, CCRDY and any other in the status register), how software clears it.",
+   "keys": {
+    "clear": [
+     "write0",
+     "write1",
+     "read_dr",
+     "hardware"
+    ],
+    "when": [
+     "each",
+     "end_of_group",
+     "eocs"
+    ]
+   },
+   "needs": [
+    "EOC"
+   ]
+  },
+  "overrun": {
+   "tell": "Find when the overrun flag is set ('when': never/always/only with DMA or EOCS; 'on': a conversion ends while EOC is still set, or DR was not read), what DR holds after it (old, new, as OVRMOD says, or not_known when the manual does not say), whether the conversion in progress is aborted ('stops') and what is ignored until OVR is cleared ('blocks': dma, dma_and_starts, no).",
+   "keys": {
+    "when": [
+     "never",
+     "always",
+     "dma_or_eocs"
+    ],
+    "on": [
+     "eoc_set",
+     "dr_unread"
+    ],
+    "keep": [
+     "old",
+     "new",
+     "ovrmod",
+     "not_known"
+    ],
+    "stops": [
+     "yes",
+     "no"
+    ],
+    "blocks": [
+     "dma",
+     "dma_and_starts",
+     "no"
+    ]
+   },
+   "with_field": {
+    "always": [
+     "OVR"
+    ],
+    "dma_or_eocs": [
+     "OVR"
+    ]
+   }
+  },
+  "data": {
+   "tell": "The resolution: a number, or {field, values: {field value: bits}}. DR_DATA is the data field. align6: where 6-bit left-aligned data sit: byte (bits 7:2) or word (bits 15:10); leave it out when the ADC has no 6-bit mode.",
+   "needs": [
+    "DR_DATA"
+   ],
+   "keys": {
+    "align6": [
+     "byte",
+     "word"
+    ]
+   }
+  },
+  "dma": {
+   "tell": "DMA_EN is the bit that enables DMA requests.",
+   "needs": [
+    "DMA_EN"
+   ]
+  },
+  "interrupts": {
+   "tell": "Each flag with its interrupt-enable field."
+  },
+  "stop": {
+   "tell": "Find how a running conversion is stopped.",
+   "versions": {
+    "adon_off": {
+     "needs": [
+      "ADON"
+     ],
+     "tell": "Clearing ADON stops the ADC (the enable version adon does this; only with it).",
+     "with": {
+      "enable": [
+       "adon"
+      ]
+     },
+     "implemented_by": "enable adon"
+    },
+    "adstp": {
+     "needs": [
+      "ADSTP"
+     ],
+     "tell": "An ADSTP bit stops the conversion and is cleared by hardware when stopped."
+    }
+   }
+  }
+ }
+}
