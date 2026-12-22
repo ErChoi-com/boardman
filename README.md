@@ -228,6 +228,7 @@ tests/
                        sync puts every pad on its schematic pin's net
   test_diff_pairs.py   measured skew / edge gap match what was routed, a moved half or wrong width is caught,
                        kicad-cli DRC reads the rule and agrees on skew, non-pairs refused
+  test_sexpr_writing.py  coordinates of any size and strings with any character read back the same, in KiCad too
   test_storage.py      a failed write, a failed or dry-run batch and a later error leave every project file byte for
                        byte as it was, and nothing in pcbnew's memory for the next save to bring back
   test_checkpoints.py  restore undoes any mix of edits byte for byte (and is itself undone), damaged checkpoints
