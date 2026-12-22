@@ -14,11 +14,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+import warnings
+from collections import Counter
 from pathlib import Path
 
 import pcbnew
@@ -432,6 +435,57 @@ def test_ctrl_c_rolls_back_too(work, monkeypatch):
     monkeypatch.setattr(storage, "_put_back", put_back)
     _fails(lambda: edit(ValueError("op")), KeyboardInterrupt)
     assert {f.name: f.read_text() for f in work.iterdir()} == before and storage._OPEN == []
+
+
+def test_an_impatient_ctrl_c_leaves_nothing_half_undone(work):
+    """Ctrl-C again and again, at any moment of a batch. Fails if a file is left changed or a transaction
+    open, if the operation carries on, or if Ctrl-C no longer works afterwards."""
+    if os.name == "nt":
+        raise unittest.SkipTest("needs a signal to one process")
+    fs = [work / f"{i}.txt" for i in range(4)]
+    for f in fs:
+        f.write_text("old")
+    before, dirs, main, raised = _snap(work), _undo_dirs(), threading.get_ident(), 0
+    seen = Counter()
+    warnings.simplefilter("ignore", ResourceWarning)    # a read cut short is closed by the garbage collector
+    for n in range(300):
+        stop = threading.Event()
+
+        def nag():
+            stop.wait(n % 60 / 10000)
+            while not stop.is_set():
+                signal.pthread_kill(main, signal.SIGINT)
+                stop.wait(0.0002)
+        t = threading.Thread(target=nag)
+        done = False
+        try:
+            try:
+                with storage.transaction():
+                    t.start()
+                    for _ in range(3):
+                        for f in fs:
+                            storage.write_text(f, f"new {n}")
+                        with contextlib.suppress(ValueError), storage.transaction():
+                            storage.write_text(fs[0], "inner")
+                            storage.write_text(work / "created.txt", "new")
+                            raise ValueError
+                    done = True
+            finally:
+                while t.is_alive():     # the nagging must end before this loop goes on
+                    with contextlib.suppress(KeyboardInterrupt):
+                        stop.set()
+                        t.join()
+        except KeyboardInterrupt:
+            raised += 1
+        now = _snap(work)
+        seen["kept" if done and now != before else "undone"] += 1
+        whole = {f.name: (f"new {n}".encode(), before[f.name][1]) for f in fs}
+        assert now == before or done and now == whole, (n, done, {k: v[0] for k, v in now.items()})
+        assert not storage._OPEN and signal.getsignal(signal.SIGINT) is signal.default_int_handler
+        for f in fs:
+            f.write_text("old")
+    assert raised > 250 and seen["undone"] > 100, (raised, seen)
+    assert len(_undo_dirs() - dirs) <= 3       # removing one can itself be interrupted
 
 
 _CRASH = """

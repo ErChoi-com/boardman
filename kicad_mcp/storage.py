@@ -15,8 +15,10 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -129,7 +131,8 @@ def write_bytes(path: str | Path, data: bytes, stock_guard: bool = False):
         guard_writable(p) if stock_guard else app.check_not_open(p)
     if target.suffix in _SEXPR or target.name in _TABLES:
         check_syntax(target, data.decode("utf-8"))
-    with transaction(), external(target):   # a transaction of its own: writing in place can fail half-way
+    # a transaction of its own: writing in place can fail half-way
+    with transaction(), external(target), _CTRL_C.waits():
         _replace(target, data)
 
 
@@ -166,6 +169,7 @@ class _File:
         self.old, self.backup = old, backup     # what was there first, and where its content is kept
         self.last = _UNWRITTEN                  # what the transaction wrote last
         self.foreign = False                    # somebody else wrote it between two of our writes
+        self.writing = False                    # a write has begun: what is there now is ours, whole or not
 
 
 class _Transaction:
@@ -192,11 +196,13 @@ class _Transaction:
             self.files[p] = _File(now, None if data is None else self.backup(p, data))
         elif f.last is not _UNWRITTEN and not _same(now, f.last):
             f.foreign = True
+        self.files[p].writing = True
 
     def after(self, p: Path):
         f, now = self.files[p], _state(p)[0]
         if f.last is not _UNWRITTEN or not _same(now, f.old):
             f.last = now
+        f.writing = False
 
     def take_over(self, inner: "_Transaction"):
         """The changes of an inner transaction are part of this one now."""
@@ -209,6 +215,7 @@ class _Transaction:
             g.foreign |= f.foreign or g.last is not _UNWRITTEN and not _same(f.old, g.last)
             if f.last is not _UNWRITTEN:
                 g.last = f.last
+            g.writing |= f.writing
 
 
 _OPEN: list[_Transaction] = []      # innermost last
@@ -236,19 +243,64 @@ def _same(a: tuple | None, b: tuple | None) -> bool:
     return a == b or bool(a and b) and a[:2] == b[:2]
 
 
+class _CtrlC:
+    """Ctrl-C while a transaction is open. The first one stops the operation as always; later ones, and any
+    that comes while one file is copied or written or a transaction is being ended, wait until that is done, or an
+    impatient second one would stop the undoing half-way. Only in the main thread, where Python delivers them."""
+    old, wait, held = None, False, False
+
+    def start(self):
+        old = signal.getsignal(signal.SIGINT)
+        if callable(old) and threading.current_thread() is threading.main_thread():
+            self.wait = self.held = False
+            self.old = old
+            signal.signal(signal.SIGINT, self.on)
+
+    def on(self, num, frame):
+        if self.wait:
+            self.held = True
+            return
+        self.wait = True
+        self.old(num, frame)        # raises KeyboardInterrupt, and from here on they wait
+        self.wait = False           # ... or not: a handler of the server's own
+
+    @contextmanager
+    def waits(self):
+        was, self.wait = self.wait, True
+        try:
+            yield
+        finally:
+            self.wait = was
+            if self.held and not was:
+                self.held = False
+                self.on(signal.SIGINT, None)
+
+    def stop(self):
+        old, self.old = self.old, None
+        if old:
+            signal.signal(signal.SIGINT, old)
+            if self.held and not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+                old(signal.SIGINT, None)
+
+
+_CTRL_C = _CtrlC()
+
+
 @contextmanager
 def external(*paths: str | Path, follow: bool = True):
     """Around a write by something outside this module: remember these files as they are, and afterwards
     what was written, so that the transaction can undo it. No effect outside a transaction."""
     tx = _OPEN[-1] if _OPEN else None
     ps = [Path(os.path.realpath(p) if follow else os.path.abspath(p)) for p in paths] if tx else []
-    for p in ps:
-        tx.before(p)
+    with _CTRL_C.waits():
+        for p in ps:
+            tx.before(p)
     try:
         yield
     finally:
-        for p in ps:
-            tx.after(p)
+        with _CTRL_C.waits():
+            for p in ps:
+                tx.after(p)
 
 
 def use_board(board_path: str | Path):
@@ -261,9 +313,9 @@ def use_board(board_path: str | Path):
 def _put_back(p: Path, f: _File) -> str | None:
     """Undo what the transaction did to p. Returns why not, if it must not."""
     now = _state(p)[0]
-    if _same(now, f.old) or f.last is _UNWRITTEN:
+    if _same(now, f.old) or f.last is _UNWRITTEN and not f.writing:
         return None
-    if f.foreign or not _same(now, f.last):
+    if f.foreign or not (f.writing or _same(now, f.last)):
         return "another program changed it meanwhile; that newer version was left alone"
     if f.old is None:
         p.unlink()
@@ -307,18 +359,18 @@ def _close(tx: _Transaction, undo: bool, error: BaseException | None):
     the operation's own error is then named first."""
     problems, interrupt = _undo(tx) if undo else ([], None)
     stale = []
-    _OPEN.pop()
     tx.root.kept |= bool(problems)
-    if _OPEN:
-        _OPEN[-1].take_over(tx)
-    elif tx.dir and not tx.kept:
-        shutil.rmtree(tx.dir, ignore_errors=True)
     if undo:
         for fn in _ON_ROLLBACK:
             try:
                 fn(tx.boards)
             except Exception as e:      # the others still have to run
                 stale.append(f"{type(e).__name__}: {e}")
+    if len(_OPEN) > 1:
+        _OPEN[-2].take_over(tx)
+    _OPEN.remove(tx)        # only now: interrupted before this, transaction() does it all again
+    if not _OPEN and tx.dir and not tx.kept:
+        shutil.rmtree(tx.dir, ignore_errors=True)
     text = "\n".join(["Not every file could be put back as it was: " + "; ".join(problems)] * bool(problems)
                      + ["What KiCad holds in memory could not be undone, restart the server before the next "
                         "change: " + "; ".join(stale)] * bool(stale))
@@ -340,11 +392,25 @@ def transaction(dry_run: bool = False):
     used. A file somebody else changed after us is left alone and named in a RollbackError, with where our
     original is. A transaction inside another is part of it: its failure undoes its own changes, and the
     outer one's failure undoes them all."""
+    outermost = not _OPEN
     tx = _Transaction(_OPEN[-1] if _OPEN else None)
-    _OPEN.append(tx)
     try:
-        yield
-    except BaseException as e:
-        _close(tx, True, e)
-        raise
-    _close(tx, dry_run, None)
+        if outermost:
+            _CTRL_C.start()
+        _OPEN.append(tx)
+        try:
+            yield
+        except BaseException as e:
+            with _CTRL_C.waits():
+                _close(tx, True, e)
+            raise
+        with _CTRL_C.waits():
+            _close(tx, dry_run, None)
+    finally:
+        try:
+            if tx in _OPEN:     # a Ctrl-C between two of the lines above
+                with _CTRL_C.waits():
+                    _close(tx, True, sys.exc_info()[1])
+        finally:
+            if outermost:
+                _CTRL_C.stop()
