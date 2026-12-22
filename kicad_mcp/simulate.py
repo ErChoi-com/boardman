@@ -215,11 +215,11 @@ _KICAD_VALUE = re.compile(
 
 def kicad_value(s) -> float | None:
     """A part's Value as KiCad writes it on a schematic (SI notation), not a SPICE token: '1M' and '1MΩ' are
-    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, RKM 4k7, 1M5, 0R47, R47, 2u2,
+    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, '1,5k' is 1.5k, RKM 4k7, 1M5, 0R47, R47, 2u2,
     units (Ω, ohm, F, H, V, A, W, Hz) and a tolerance or rating after a space ('10k 1%', '100n 16V') ignored.
     None when it is not a number ('R', 'DNP', '').  SPICE's own rule (M = milli) is _spice_value, for netlist
     tokens; reading a schematic Value with it makes a 1M pull-up 1 mΩ."""
-    m = _KICAD_VALUE.match(str(s or ""))
+    m = _KICAD_VALUE.match(re.sub(r"(?<=\d),(?=\d)", ".", str(s or "")))   # 1,5k: a decimal comma
     if not m or not (m.group(1) or (m.group(2) and m.group(3))):
         return None
     num, pre, frac = m.group(1), m.group(2) or "", m.group(3)
