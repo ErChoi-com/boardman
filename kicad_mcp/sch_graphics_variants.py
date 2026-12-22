@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 
 from . import hierarchy as H
-from . import sexpr as S
+from . import sexpr as S, storage
 from .app import check_not_open, cli, mcp
 from .schematic import Sch, _lib_file, _lib_pins, _prop, _resolve_symbol, _uuid
 
@@ -316,7 +316,7 @@ def _write_registry(schematic_path: str, reg: dict):
         return
     d.setdefault("kicad_mcp", {})["variants"] = reg
     check_not_open(pro)
-    pro.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+    storage.write_text(pro, json.dumps(d, indent=2) + "\n")
 
 
 def _variant_blocks(text: str, path_start: int):

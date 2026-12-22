@@ -17,7 +17,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from .app import check_not_open, forget, mcp
+from . import storage
+from .app import check_not_open, drop_boards, forget, mcp
 
 DIR = ".checkpoints"
 _FILE_GLOBS = ("*.kicad_sch", "*.kicad_pcb", "*.kicad_pro", "*.kicad_dru", "*.kicad_sym",
@@ -174,13 +175,16 @@ def restore_checkpoint(project: str, checkpoint_id: str) -> dict:
     for rel in st["changed"] + st["removed_since"] + st["added_since"]:
         check_not_open(pd / rel)
     undo = checkpoint(str(pd), label="before-restore")
-    for rel in st["changed"] + st["removed_since"]:
-        dst = pd / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(cp / "files" / rel, dst)
-    for rel in st["added_since"]:
-        (pd / rel).unlink()
+    back, gone = st["changed"] + st["removed_since"], st["added_since"]
+    with storage.transaction(), storage.external(*(pd / rel for rel in back + gone), follow=False):
+        for rel in back:
+            dst = pd / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cp / "files" / rel, dst)
+        for rel in gone:
+            (pd / rel).unlink()
     forget()  # boards cached by path: drop them, the files changed under them
+    drop_boards({pd / rel for rel in [*man["files"], *gone] if rel.endswith(".kicad_pcb")})  # and their settings
     return {"restored": cp.name, "undo_id": undo["id"], "changed": st["changed"],
             "recreated": st["removed_since"], "removed": st["added_since"]}
 

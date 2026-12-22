@@ -544,6 +544,66 @@ def test_a_tool_that_fails_leaves_no_project_settings_behind(project):
     assert pro.read_bytes() == before
 
 
+def _classes(pro) -> dict:
+    return {c["name"]: c["track_width"] for c in json.loads(Path(pro).read_text(encoding="utf-8"))["net_settings"]["classes"]}
+
+
+def test_a_board_save_keeps_what_others_wrote_to_the_project(project, work):
+    """pcbnew keeps a project once loaded, and writes it with every board save. Fails if a save after a
+    restore, or after a tool or a person edited the .kicad_pro as text, brings the old settings back."""
+    from kicad_mcp import checkpoints as CK, drawing_sheet as DS, pcb_more as PM
+    from kicad_mcp import sch_graphics_variants as GV, sch_project_more as SM
+    b, pro, sch = project["board"], Path(project["project"]), project["schematic"]
+    RL.set_net_class(b, "Old", track_width_mm=0.3)
+    cp = CK.checkpoint(str(work))["id"]
+    was = _classes(pro)
+    for _ in range(2):
+        RL.set_net_class(b, "Old", track_width_mm=0.9)
+        RL.set_net_class(b, "New", track_width_mm=0.7)
+        CK.restore_checkpoint(str(work), cp)
+        BD.add_text(b, "x", 5, 5)
+        assert _classes(pro) == was
+    sheet = Path(app.KICAD_SHARE) / "template" / "pagelayout_default.kicad_wks"
+    shutil.copy(sheet, work / "own.kicad_wks")
+    BD.place_footprint(b, R0805, "R1", "1k", 20, 20)
+    RT.assign_net(b, "GND", ["R1.1"])
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1", value="1k", footprint="x")
+
+    def by_hand():
+        d = json.loads(pro.read_text(encoding="utf-8"))
+        d["net_settings"]["classes"][0]["track_width"] = 0.45
+        pro.write_text(json.dumps(d), encoding="utf-8")
+    for edit, kept in ((lambda: DS.assign_drawing_sheet(str(pro), str(work / "own.kicad_wks")), "own.kicad_wks"),
+                       (lambda: GV.create_variant(sch, "Lite"), "Lite"),
+                       (lambda: SM.add_netclass_directive(sch, "Directive", pin="R1.1"), "Directive"),
+                       (lambda: PM.set_net_color(b, "GND", "#112233"), "17, 34, 51"), (by_hand, "0.45")):
+        edit()
+        BD.add_text(b, "y", 5, 5)
+        assert kept in pro.read_text(encoding="utf-8"), f"the board save lost {kept}"
+
+
+def test_a_restore_that_fails_changes_nothing(project, work, monkeypatch):
+    """Fails if a restore that cannot write every file leaves the project half restored."""
+    from kicad_mcp import checkpoints as CK
+    cp = CK.checkpoint(str(work))["id"]
+    BD.add_text(project["board"], "x", 5, 5)
+    SC.add_symbol(project["schematic"], "Device:R", 50.8, 50.8, ref="R1", value="1k", footprint="x")
+    (work / "n.kicad_dru").write_text("(version 1)\n")
+    names = ("t.kicad_sch", "t.kicad_pcb", "t.kicad_pro", "n.kicad_dru")
+    before, real, n = {f: (work / f).read_bytes() for f in names}, shutil.copyfile, [0]
+
+    def copy(src, dst, **kw):
+        if Path(dst).parent == work:
+            n[0] += 1
+            if n[0] == 2:
+                Path(dst).write_bytes(b"half")
+                raise OSError(28, "No space left on device")
+        return real(src, dst, **kw)
+    monkeypatch.setattr(CK.shutil, "copyfile", copy)
+    _fails(lambda: CK.restore_checkpoint(str(work), cp), OSError)
+    assert n[0] == 2 and {f: (work / f).read_bytes() for f in names} == before
+
+
 def test_a_rollback_needs_no_temp_folder_and_runs_every_handler(project, work, monkeypatch):
     """Fails if refused project settings stay in pcbnew when no temporary folder can be used, or if one
     on_rollback handler that fails keeps the others from running or goes unreported."""
@@ -761,11 +821,11 @@ def test_files_and_folders_without_write_access(work):
 # too; those may stay.)
 DIRECT_WRITERS = {
     "_fill_worker.py": 1, "app.py": 1, "bench.py": 2, "bench_web.py": 1, "checkpoints.py": 7, "circuit_tests.py": 2,
-    "copper_check.py": 2, "cost.py": 2, "custom_parts.py": 4, "drawing_sheet.py": 5, "explore_core.py": 4,
+    "copper_check.py": 2, "cost.py": 2, "custom_parts.py": 4, "drawing_sheet.py": 3, "explore_core.py": 4,
     "explore_pcb.py": 1, "exports.py": 8, "design_check.py": 1, "fab.py": 8, "firmware.py": 5, "footprint_editor.py": 2, "fw_props.py": 2,
     "guided_route.py": 1, "image_convert.py": 4, "layout.py": 1, "netlist_design.py": 3,
-    "panelize.py": 3, "pcb_models_stackup.py": 2, "pcb_more.py": 8, "pcb_vias_arcs.py": 1, "pcm.py": 4,
-    "project.py": 2, "renode_stub.py": 2, "sch_graphics_variants.py": 5, "sch_nets.py": 1, "sch_project_more.py": 10,
+    "panelize.py": 3, "pcb_models_stackup.py": 2, "pcb_more.py": 7, "pcb_vias_arcs.py": 1, "pcm.py": 4,
+    "project.py": 2, "renode_stub.py": 2, "sch_graphics_variants.py": 4, "sch_nets.py": 1, "sch_project_more.py": 9,
     "sch_tidy.py": 1, "schematic_extra.py": 1, "simulate.py": 3, "specctra.py": 1, "style.py": 1,
 }
 

@@ -17,11 +17,10 @@ from __future__ import annotations
 import base64
 import json
 import math
-import os
 import re
 from pathlib import Path
 
-from . import sexpr as S
+from . import sexpr as S, storage
 from .app import KICAD_SHARE, mcp
 
 TEMPLATE_DIR = KICAD_SHARE / "template"
@@ -587,7 +586,5 @@ def assign_drawing_sheet(target: str, wks_path: str, apply_to: str = "both") -> 
         raise ValueError(f"{pro} is not valid JSON: {exc}") from None
     for k in keys:
         data.setdefault(k, {})["page_layout_descr_file"] = rel
-    tmp = pro.with_suffix(".kicad_pro.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, pro)
+    storage.write_text(pro, json.dumps(data, indent=2) + "\n")
     return {"project": str(pro), "drawing_sheet": rel, "apply_to": list(keys)}

@@ -34,7 +34,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from . import schematic as SC
-from . import sexpr as S
+from . import sexpr as S, storage
 from .app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
 
 GRID = 1.27
@@ -1663,7 +1663,7 @@ def _define_netclass(sch: SC.Sch, name: str) -> bool:
     new = {**default, "name": name, "priority": sum(1 for c in classes if c.get("name") != "Default")}
     classes.append(new)
     check_not_open(pro)
-    pro.write_text(json.dumps(data, indent=2) + ("\n" if raw.endswith("\n") else ""), encoding="utf-8")
+    storage.write_text(pro, json.dumps(data, indent=2) + ("\n" if raw.endswith("\n") else ""))
     return True
 
 

@@ -34,7 +34,7 @@ from pathlib import Path
 import pcbnew
 
 from . import app
-from . import sexpr as S
+from . import sexpr as S, storage
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from .app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
                   save)
@@ -1397,7 +1397,7 @@ def _write_pro(board_path, d):
     check_not_open(board_path)
     p = _pro(board_path)
     check_not_open(p)
-    p.write_bytes((json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    storage.write_text(p, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 
 
 @mcp.tool()
