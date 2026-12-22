@@ -3,7 +3,7 @@
 Renode has no usable ATmega328P, ATtiny85 or RP2040. Those run on avr8js and rp2040js (MIT), JavaScript simulators,
 inside a Node.js process started from data/fwsim/worker.mjs and driven by JSON lines. The packages aren't part of this
 project: `python -m kicad_mcp.fwsim` fetches the pinned releases into the tools folder, checked by their hashes.
-bench_worker.py puts a board around it, with the same methods as the Renode bench.
+bench_worker.WorkerBackend makes it a backend of the bench.
 """
 import base64
 import collections
@@ -21,6 +21,8 @@ import tarfile
 import threading
 import urllib.request
 from pathlib import Path
+
+from .backend import BackendError
 
 NODE_ENV = "NODE"                       # Node.js, when it isn't on PATH
 TOOLS_ENV = "BOARDMAN_TOOLS"            # where the fetched packages are kept
@@ -56,7 +58,7 @@ LIMITS = {
 }
 
 
-class SimError(RuntimeError):
+class SimError(BackendError):
     pass
 
 
@@ -201,7 +203,10 @@ class Worker:
         for line in self._p.stderr:
             self._err.append(line.rstrip())
 
-    def call(self, msg: dict, limit: float = STEP_WALL_S) -> dict:
+    wall_s = STEP_WALL_S
+
+    def call(self, msg: dict, limit: float | None = None) -> dict:
+        limit = self.wall_s if limit is None else limit
         try:
             self._p.stdin.write(json.dumps(msg) + "\n")
             self._p.stdin.flush()
@@ -223,7 +228,7 @@ class Worker:
         return ans
 
     def run(self, seconds: float) -> dict:
-        return self.call({"op": "run", "s": seconds}, STEP_WALL_S + WALL_PER_VIRTUAL * seconds)
+        return self.call({"op": "run", "s": seconds}, self.wall_s + WALL_PER_VIRTUAL * seconds)
 
     def close(self):
         if self._p.poll() is None:

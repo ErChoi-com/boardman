@@ -1,5 +1,5 @@
-"""The bench for chips Renode doesn't have: the same board, inputs and outputs as bench.Bench, with the
-firmware running in one of fwsim.py's simulators. run_board is run_firmware for these chips.
+"""The backend for chips Renode doesn't have: the firmware runs in one of fwsim.py's simulators, for bench.Bench.
+plan_worker is the bench's plan of such a board, run_board is run_firmware for these chips.
 
 Differences a caller can see: PWM is measured from the pin's edges ("hz" and "duty" on the pin) instead of
 read from timer registers; an analog input takes the real volts on the pin, and the chip's own reference
@@ -13,7 +13,8 @@ import re
 from pathlib import Path
 
 from . import fwsim
-from .bench import STEP_MAX_S, Bench, board_plan
+from .backend import Backend, Snapshot
+from .bench import Bench, board_plan
 from .check_voltages import _rail_volts
 from .firmware import MAX_RUN_SECONDS, _head, _leds_buttons, _only_keys, _Sch, pin_name, read_firmware
 
@@ -86,6 +87,20 @@ def _clock(name: str, chip: dict, fw: dict, crystal: float | None, elf: str, fit
     return {"osc_hz": want}, f"Clock: a {want / 1e6:g} MHz crystal, and from it what the firmware sets."
 
 
+def _unchecked(chip: dict, part: str, own_clock: bool) -> list:
+    """What to say of the chip file's figures nobody compared with the datasheet ("verified": false)."""
+    io, lines = chip["io"], []
+    if not chip["verified"]["electrical"]:
+        level = {k: " + ".join(x for x in (f"{a:g} x VCC" if a else "", f"{b:g} V" if b else "") if x) for k, (a, b) in
+                 (("vil", io["vil"]), ("vih", io["vih"]))}
+        lines.append(f"Not checked against the {part} datasheet: an input is low up to {level['vil']} and high from {level['vih']}, "
+                     f"pull-ups of {io['pull_up_ohms'][0] / 1e3:g}k, outputs of {io['ron_ohms'][0]:g} ohm, {io['idd_amp'][0] * 1e3:g} mA "
+                     f"of supply current. A result that hangs on one of these needs the datasheet.")
+    if own_clock and not chip["verified"]["clock"]:
+        lines.append(f"Not checked against the {part} datasheet: its internal oscillator's {chip['clock']['internal_hz'] / 1e6:g} MHz.")
+    return lines
+
+
 def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str | None = None) -> dict:
     """The bench's view of a board whose chip fwsim covers (the counterpart of bench.plan_bench)."""
     from .cosim import _intent
@@ -100,6 +115,7 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     fitted, crystal = _crystal(S, chip["clock"]["crystal_pins"])
     clock, said = _clock(name, chip, fw, crystal, elf, fitted)
     not_simulated.append(said)
+    not_simulated += _unchecked(chip, S.part_names[0], "internal" in said or "a new chip" in said)
 
     # pins that aren't free I/O on this board: the crystal's, and the reset pin
     special = {chip["reset_pin"]} | (set(chip["clock"]["crystal_pins"]) if fitted else set())
@@ -135,60 +151,43 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
             "pulls": {p: q["pull_external"] for p, q in board["pins"].items() if q["pull_external"]}, **board}
 
 
-class WorkerBench(Bench):
-    """A bench whose chip runs in an fwsim worker process."""
+class WorkerBackend(Backend):
+    """A chip in an fwsim worker process."""
+    analog_levels = True
 
-    def _make_plan(self) -> dict:
-        return plan_worker(self.schematic, self.elf, self.firmware, self.mcu)
+    def __init__(self, plan: dict, elf: str):
+        self.plan, self.elf = plan, str(elf)
+        self.sim: fwsim.Worker | None = None
+        self.hz = 0.0
 
-    def _boot(self):
-        with self._lock:
-            self._halt()
-            p = self.plan
-            self._levels: dict = {}         # analog pin -> the logic level its volts make
-            self._decode_text: dict = {}    # UART -> its UTF-8 decoder: a character may come in two steps
-            self._led_seen: dict = {}
-            self._sent = ({}, {})
-            self._supply = {"avcc": p["avcc"], "aref": p["aref"]}
-            self._vcc = p["vcc"]
-            self._sim = fwsim.Worker(p["cpu"], self.elf, **p["clock"], avcc=p["avcc"], aref=p["aref"],
-                                     pins=sorted(p["pins"]), pulls=p["pulls"])
-            try:
-                self._apply()
-                self._take(self._sim.call({"op": "snap"}))
-            except BaseException:
-                self._halt()
-                raise
+    def start(self):
+        self.stop()
+        p = self.plan
+        self._levels: dict = {}         # analog pin -> the logic level its volts make
+        self._text: dict = {}           # UART -> its UTF-8 decoder: a character may come in two steps
+        self._lit: dict = {}
+        self._sent = ({}, {})
+        self._supply = {"avcc": p["avcc"], "aref": p["aref"]}
+        self._vcc = p["vcc"]
+        self.sim = fwsim.Worker(p["cpu"], self.elf, **p["clock"], avcc=p["avcc"], aref=p["aref"],
+                                pins=sorted(p["pins"]), pulls=p["pulls"])
+        self.sim.wall_s = self.wall_s
 
     @property
-    def _driven(self) -> set:
-        """The analog pins that were given a voltage."""
-        return self.__dict__.setdefault("_driven_pins", set())
+    def process(self):
+        return self.sim and self.sim._p
 
-    def set(self, name: str, value):
-        """As Bench.set; an analog pin also takes 'high', 'low' and 'auto', since it may be used as a digital one."""
-        kind, d = self._find(name)
-        if kind != "analog":
-            return super().set(name, value)
-        word = str(value).lower()
-        with self._turn():
-            if word in ("auto", "none", "release", "pull"):
-                self.held.pop(d["pin"], None)
-                self._driven.discard(d["pin"])
-                return None
-            if word in ("high", "low"):
-                self.held[d["pin"]] = word == "high"
-                return None
-        super().set(name, value)
-        self.held.pop(d["pin"], None)
-        self._driven.add(d["pin"])
-        return None
-
-    def _halt(self):
-        sim, self._sim = getattr(self, "_sim", None), None
+    def stop(self):
+        sim, self.sim = self.sim, None
         if sim:
             sim.close()
 
+    def _call(self, msg: dict) -> dict:
+        if self.sim is None:
+            raise fwsim.SimError("the board isn't running (its last start failed, or its simulator stopped); restart it")
+        return self.sim.call(msg)
+
+    # -- the board's side
     def _level(self, pin: str, volts: float) -> int:
         """What a digital read of a pin at `volts` gives, keeping the last level between the thresholds."""
         io = self.plan["io"]
@@ -196,61 +195,61 @@ class WorkerBench(Bench):
         self._levels[pin] = 1 if volts >= hi else 0 if volts <= lo else self._levels.get(pin, 0)
         return self._levels[pin]
 
-    def _apply(self, force: bool = False):
-        p, pins, volts = self.plan, {}, {}
-        for b in p["buttons"]:                  # released: nothing drives the pin but its pulls
-            pins[b["pin"]] = (1 if b["pressed_level"] == "high" else 0) if self.pressed[b["id"]] else None
-        for d in p["digital"]:
-            held = self.held.get(d["pin"])
-            pins[d["pin"]] = None if held is None else int(held)
-        for a in p["analog"]:
-            v = self.volts[a["pin"]]
-            held = self.held.get(a["pin"])
-            volts[a["pin"]] = v if held is None else self._vcc * held
-            if a["pin"] in p["analog_only"]:
-                continue
-            if held is not None:
-                pins[a["pin"]] = int(held)
-            else:                               # until someone gives it volts, a digital read sees the pulls
-                pins[a["pin"]] = self._level(a["pin"], v) if a["pin"] in self._driven else None
-        was_pins, was_volts = ({}, {}) if force else self._sent
+    def set_inputs(self, pins, volts, driven=frozenset()):
+        pins, volts = dict(pins), dict(volts)
+        for a in self.plan["analog"]:
+            pin = a["pin"]
+            if pins.get(pin) is not None:
+                volts[pin] = self._vcc * pins[pin]
+            elif pin in driven:
+                pins[pin] = self._level(pin, volts[pin])
+            if pin in self.plan["analog_only"]:
+                pins.pop(pin, None)
+        was_pins, was_volts = self._sent
         dp = {k: v for k, v in pins.items() if k not in was_pins or was_pins[k] != v}
         dv = {k: v for k, v in volts.items() if was_volts.get(k) != v}
         if dp or dv:
-            self._sim.call({"op": "set", "pins": dp, "volts": dv})
+            self._call({"op": "set", "pins": dp, "volts": dv})
         self._sent = (pins, volts)
+        return []
 
-    def _advance(self, seconds: float):
-        if self._sim is None:
-            raise fwsim.SimError("the board isn't running (its last start failed, or its simulator stopped); restart it")
+    def set_supply(self, vcc, avcc=None, aref=None):
+        self._vcc = vcc
+        want = {"avcc": round(avcc if avcc is not None else vcc, 4),
+                "aref": round(aref, 4) if aref is not None else self.plan["aref"]}
+        if want != self._supply:
+            self._call({"op": "supply", **want})
+            self._supply = want
+
+    # -- time
+    def advance(self, seconds):
+        if self.sim is None:
+            self._call({})                      # says why
+        self.sim.wall_s = self.wall_s
         try:
-            self._apply()
-            self._take(self._sim.run(seconds))
+            return self._snapshot(self.sim.run(seconds))
         except fwsim.SimError:
-            self._halt()                        # nothing after this can be trusted: only a restart goes on
+            self.stop()                         # nothing after this can be trusted: only a restart goes on
             raise
 
-    def _take(self, s: dict):
-        """A worker's snapshot into the bench's state."""
-        self.t = float(s["t"])
+    def snapshot(self):
+        return self._snapshot(self._call({"op": "snap"}))
+
+    def _snapshot(self, s: dict) -> Snapshot:
+        self.hz = s["hz"]
+        out = Snapshot(t=float(s["t"]), pins={}, leds={}, errors=[f"{f[0].upper()}{f[1:]}" for f in s["faults"]])
         for name, codes in s["uart"].items():
-            dec = self._decode_text.setdefault(name, codecs.getincrementaldecoder("utf-8")(errors="replace"))
-            self._uart_add(name, dec.decode(bytes(codes)).replace("\r", ""))
-        for f in s["faults"]:
-            self._error(f"{f[0].upper()}{f[1:]}")
+            dec = self._text.setdefault(name, codecs.getincrementaldecoder("utf-8")(errors="replace"))
+            out.uart[name] = dec.decode(bytes(codes)).replace("\r", "")
         for n in s["notes"]:
             plain = n.startswith(("the firmware", "more pin", "a watchdog")) or n.endswith("reset the chip")
-            text = f"{n[0].upper()}{n[1:]}." if plain else f"The firmware used what isn't simulated: {n}."
-            if text not in self.plan["not_simulated"]:
-                self.plan["not_simulated"].append(text)
-        self.hz = s["hz"]
-        pins, by_pin = {}, {}
-        for pin, q in self.plan["pins"].items():
+            out.notes.append(f"{n[0].upper()}{n[1:]}." if plain else f"The firmware used what isn't simulated: {n}.")
+        for pin in self.plan["pins"]:
             w = s["pins"].get(pin)
             if w is None:                       # an analog-only pin
-                pins[pin] = {"mode": "analog", "net": q["net"], "volts": self.volts.get(pin)}
+                out.pins[pin] = {"mode": "analog"}
                 continue
-            d = {"mode": "af" if w.get("af") else "out" if w["oe"] else "in", "level": w["level"], "net": q["net"]}
+            d = {"mode": "af" if w.get("af") else "out" if w["oe"] else "in", "level": w["level"]}
             if w["oe"] is not None:
                 d["oe"] = bool(w["oe"])
             if w["pull"]:
@@ -261,71 +260,47 @@ class WorkerBench(Bench):
                 d["hz"], d["duty"] = w["hz"], round(w["duty"], 5)
             elif str(w.get("af", "")).startswith(("timer", "pwm")) and w["oe"]:
                 d["duty"] = float(w["level"])   # a compare output that isn't moving: 0 % or 100 %
-            if pin in self.held:
-                d["held"] = "high" if self.held[pin] else "low"
-            if pin in self.volts:
-                d["volts"] = self.volts[pin]
-            pins[pin] = d
-            by_pin[pin] = w
-        self._leds(s, by_pin)
-        self.last = self._board_state(pins, [self._led_seen.get(d["id"], False) for d in self.plan["leds"]])
-        for d in self.plan["leds"]:
-            q = pins[d["pin"]]
-            if q.get("oe") and "duty" in q:
-                self.last["leds"][d["id"]]["duty"] = round(q["duty"] if d["active"] == "high" else 1 - q["duty"], 5)
+            out.pins[pin] = d
+        self._leds(s, out)
+        return out
 
-    def _leds(self, s: dict, by_pin: dict):
+    def _leds(self, s: dict, out: Snapshot):
         """LED events from the pins' edges, at the times they happened; a PWM counts as on (dimmed)."""
         for led in self.plan["leds"]:
-            lit = 1 if led["active"] == "high" else 0
+            ref, lit, w = led["id"], 1 if led["active"] == "high" else 0, s["pins"][led["pin"]]
+            for t, on in [*((t, v == lit) for pin, t, v in s["edges"] if pin == led["pin"] and w.get("hz", 0) < FLICKER_HZ),
+                          (w.get("since", s["t"]), bool(w["oe"]) and (w.get("hz", 0) >= FLICKER_HZ or w["level"] == lit))]:
+                if self._lit.get(ref, False) != on:
+                    self._lit[ref] = on
+                    out.led_events.append({"t": t, "led": ref, "on": on})
+            q = out.pins[led["pin"]]
+            out.leds[ref] = {"on": self._lit.get(ref, False)}
+            if q.get("oe") and "duty" in q:
+                out.leds[ref]["duty"] = round(q["duty"] if lit else 1 - q["duty"], 5)
 
-            def event(t, on, led=led):
-                if self._led_seen.get(led["id"], False) != on:
-                    self._led_seen[led["id"]] = on
-                    self.led_events.append({"t": t, "led": led["id"], "on": on})
-            w = by_pin[led["pin"]]
-            for pin, t, v in s["edges"] if w.get("hz", 0) < FLICKER_HZ else ():
-                if pin == led["pin"]:
-                    event(t, v == lit)
-            event(w.get("since", s["t"]), bool(w["oe"]) and (w.get("hz", 0) >= FLICKER_HZ or w["level"] == lit))
-        del self.led_events[:-self.led_keep]
-
+    # -- the rest
     def _address(self, a: int) -> int:
         """avr-gcc's RAM symbols are 0x800000 up; elsewhere an address is what it says."""
         return a & 0x7FFFFF if fwsim.CHIPS[self.plan["cpu"]]["family"] == "avr" and a >= 0x800000 else a
 
-    def _poke(self, address: int, data: bytes):
-        self._sim.call({"op": "write", "addr": self._address(address), "bytes": list(data)})
+    def write_memory(self, address, data):
+        self._call({"op": "write", "addr": self._address(address), "bytes": list(data)})
 
-    def peek(self, address: int, n: int = 1) -> bytes:
-        with self._turn():
-            return bytes(self._sim.call({"op": "read", "addr": self._address(address), "n": n})["bytes"])
+    def read_memory(self, address, n):
+        return bytes(self._call({"op": "read", "addr": self._address(address), "n": n})["bytes"])
 
-    def _type(self, uart: str, codes: list):
-        self._sim.call({"op": "uart", "name": uart, "bytes": codes})
+    def uart_write(self, uart, codes):
+        self._call({"op": "uart", "name": uart, "bytes": codes})
 
-    def _set_speed(self, mips: float):
+    def set_speed(self, mips):
         raise ValueError(f"{self.plan['cpu']} runs at its own clock ({self.hz / 1e6:g} MHz); mips is a Renode setting")
-
-    def systick_load(self):
-        return None
-
-    def set_supply(self, vcc: float, avcc: float | None = None, aref: float | None = None):
-        """The chip's supply, its ADC supply and its AREF pin (None: as planned), as the circuit has them now."""
-        self._vcc = vcc
-        want = {"avcc": round(avcc if avcc is not None else vcc, 4),
-                "aref": round(aref, 4) if aref is not None else self.plan["aref"]}
-        if want != self._supply:
-            with self._turn():
-                self._sim.call({"op": "supply", **want})
-            self._supply = want
 
 
 # ----------------------------------------------------------------------------- run_firmware
 ACTIONS = {"press": (), "release": (), "adc": ("volts",), "pin": ("level",), "uart": ("text",), "read": ()}
 
 
-def _event(b: WorkerBench, i: int, e, seconds: float):
+def _event(b: Bench, i: int, e, seconds: float):
     """One of run_firmware's inputs, checked against the board: (at, what to do, the input)."""
     w, p = f"inputs[{i}]", b.plan
     if not isinstance(e, dict) or "at" not in e:
@@ -381,7 +356,7 @@ def run_board(schematic: str, elf: str, firmware: str | None, seconds: float, ou
     if not 0 < seconds <= MAX_RUN_SECONDS:
         raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
     out = Path(out_dir)
-    b = WorkerBench(schematic, elf, firmware, mcu=mcu, work_dir=str(out))
+    b = Bench(schematic, elf, firmware, mcu=mcu, work_dir=str(out))
     try:
         todo = sorted((_event(b, i, e, seconds) for i, e in enumerate(inputs or [])), key=lambda x: x[0])
         b.volts = dict.fromkeys(b.volts, 0.0)
@@ -389,8 +364,8 @@ def run_board(schematic: str, elf: str, firmware: str | None, seconds: float, ou
         errors, applied, cur, sent = [], [], {}, None
 
         def until(t):
-            while b.t < t - 1e-9:
-                b._step(min(t - b.t, STEP_MAX_S))
+            if t - b.t > 1e-9:
+                b.run(t - b.t)
         try:
             for t, do, e in [*todo, (seconds, None, None)]:
                 until(t)

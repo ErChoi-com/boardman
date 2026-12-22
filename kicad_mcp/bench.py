@@ -30,8 +30,6 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-import json
-import os
 import re
 import subprocess
 import tempfile
@@ -40,38 +38,26 @@ import time
 from pathlib import Path
 
 from .app import mcp
+from .backend import Backend, Snapshot
+from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
-from .usb_overlay import USBIP, Summary, output_report
-from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _mon_path, _renode_port, _Sch, export_renode,
+from .usb_overlay import Summary, output_report
+from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode,
                        pin_name, read_firmware, renode_exe)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
 SLICE_S = 0.02                  # virtual seconds per step of the run loop (inputs apply between steps)
 DEFAULT_MIPS = 10               # Renode instructions per virtual microsecond: low runs near real time
 MIN_MIPS, MAX_MIPS = 1, 1000
-RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
-COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
 MAX_STEP_S = 600.0              # longest single run(seconds) call
 UART_KEEP = 64 * 1024           # characters of each UART's output kept
 LED_EVENTS_KEEP = 2000
 USB_EVENTS_KEEP = 2000
-# the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
-PROMPT = re.compile(rb"(?:^|\n)\r?\([\w.\-]+\) (?=[^\n]*$)")
-# Renode logs from another thread: a line can land after the prompt, or in the middle of it
-LOG_LINE = re.compile(rb"\[\d\d:\d\d:\d\d\.\d+\] \[([A-Z]+)\] ([^\n]*?)\r?\n")
-MONITOR_ERROR = re.compile(r"There was an error executing command|Could not find|not provide a field|Error:|"
-                           r"Could not tokenize")
 # ADC1 input channel of each pin on the STM32 families Renode models (F0, F1, F4, F7, L0): PA0-7 = 0-7,
 # PB0-1 = 8-9, PC0-5 = 10-15. A pin file's ADC_IN<n> overrides it.
 STM32_ADC_CH = {**{f"PA{i}": i for i in range(8)}, "PB0": 8, "PB1": 9, **{f"PC{i}": 10 + i for i in range(6)}}
 ADC_TABLE_CPUS = ("stm32f0", "stm32f042", "stm32f072", "stm32f103", "stm32f4", "stm32f412", "stm32f429",
                   "stm32f746", "stm32f777", "stm32l072")
-# GPIO register offsets: STM32 (F0/F4/F7/L0/H7 style) and STM32F1
-GPIO_V2 = ("MODER", 0x00), ("PUPDR", 0x0C), ("IDR", 0x10), ("ODR", 0x14), ("AFRL", 0x20), ("AFRH", 0x24)
-GPIO_F1 = ("CRL", 0x00), ("CRH", 0x04), ("IDR", 0x08), ("ODR", 0x0C)
-TIMER_REGS = (("CR1", 0x00), ("CCMR1", 0x18), ("CCMR2", 0x1C), ("CCER", 0x20), ("PSC", 0x28), ("ARR", 0x2C),
-              ("CCR1", 0x34), ("CCR2", 0x38), ("CCR3", 0x3C), ("CCR4", 0x40))
-MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 # net names that say a line is digital, for boards with no pin file (an ADC-capable pin is otherwise an analog input)
 DIGITAL_NET = re.compile(r"(^|[_\-/])(SW|BTN|BUTTON|KEY|PUSH|PWM|LED|TX|RX|EN|CS|NSS|SCK|SCL|SDA|MOSI|MISO|INT|IRQ|"
                          r"N?RST|RESET|DIR|STEP|CLK|BOOT|DE|RE|CTS|RTS)\d*($|[_\-/])", re.I)
@@ -351,230 +337,10 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
             "analog": analog, "sticks": sticks, "digital": digital, "usb_parts": usb_parts}
 
 
-class RenodeError(RuntimeError):
-    pass
-
-
-class Renode:
-    """A Renode process driven through its monitor on stdin / stdout, one command at a time."""
-
-    def __init__(self, exe: Path | None = None, log: Path | None = None):
-        exe = Path(exe or renode_exe())
-        self._log = open(log, "ab") if log else None
-        # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *RENODE_ARGS], cwd=exe.parent, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
-        self._buf = b""
-        self.logged: list = []          # the errors Renode logged
-        self._eof = False
-        self._got = threading.Condition()
-        self._lock = threading.RLock()
-        # a reader thread, since a pipe can't be polled with a timeout on Windows
-        self._rthread = threading.Thread(target=self._reader, name="renode-out", daemon=True)
-        self._rthread.start()
-        try:
-            self._read_prompt(RENODE_START_S)
-        except Exception:
-            self.close()
-            raise
-
-    def _reader(self):
-        while True:
-            try:
-                data = self.p.stdout.read(65536)
-            except (OSError, ValueError):
-                data = b""
-            with self._got:
-                if not data:
-                    self._eof = True
-                    self._got.notify_all()
-                    return
-                if self._log:
-                    try:
-                        self._log.write(data)
-                        self._log.flush()
-                    except (OSError, ValueError):
-                        pass
-                self._buf += data
-                self._got.notify_all()
-
-    def _read_prompt(self, limit: float) -> str:
-        end = time.monotonic() + limit
-        with self._got:
-            while True:
-                self.logged += [m[2].decode("utf-8", errors="replace") for m in LOG_LINE.finditer(self._buf) if m[1] == b"ERROR"]
-                self._buf = LOG_LINE.sub(b"", self._buf)
-                m = PROMPT.search(self._buf)
-                if m:
-                    out, self._buf = self._buf[:m.start()], self._buf[m.end():]
-                    return out.decode("utf-8", errors="replace")
-                if self._eof:
-                    raise RenodeError("Renode stopped: " + self._buf.decode("utf-8", errors="replace")[-2000:])
-                left = end - time.monotonic()
-                if left <= 0:
-                    raise RenodeError(f"Renode did not answer within {limit:g} s")
-                self._got.wait(min(left, 0.5))
-
-    def cmd(self, line: str, limit: float = COMMAND_S, check: bool = True) -> str:
-        """Run one monitor command; returns its output (the echoed command removed)."""
-        if "\n" in line:
-            raise ValueError("one line per monitor command")
-        with self._lock:
-            if self.p.poll() is not None:
-                raise RenodeError("Renode is not running")
-            try:
-                self.p.stdin.write((line + "\n").encode("utf-8"))
-                self.p.stdin.flush()
-                out = self._read_prompt(limit)
-            except (RenodeError, OSError) as e:
-                # a command still in flight would answer the next one: this Renode can't be trusted again
-                self.kill()
-                raise RenodeError(f"Renode stopped answering ({line[:60]}): {e}; restart the board") from None
-        out = out.replace("\r", "")
-        i = out.find(line)              # the echoed command (log lines may come before it)
-        if i >= 0:
-            out = out[:i] + out[i + len(line):]
-        out = out.strip("\n")
-        if check and MONITOR_ERROR.search(out):
-            raise RenodeError(f"{line!r}: {out.strip()}")
-        return out
-
-    def py(self, code: str, limit: float = COMMAND_S) -> str:
-        """Run one line of IronPython in the monitor's Python scope; returns what it printed."""
-        if '"' in code:
-            raise ValueError("no double quotes in monitor Python")
-        return self.cmd(f'python "{code}"', limit)
-
-    def kill(self):
-        if self.p.poll() is None:
-            self.p.kill()
-            try:
-                self.p.wait(10)
-            except subprocess.TimeoutExpired:
-                pass
-
-    def close(self):
-        with self._lock:
-            if self.p.poll() is None:
-                try:
-                    self.p.stdin.write(b"quit\n")
-                    self.p.stdin.flush()
-                    self.p.wait(10)
-                except (OSError, subprocess.TimeoutExpired):
-                    self.kill()
-            self._rthread.join(5)       # it reads to the end of Renode's output first
-            for f in (self.p.stdin, self.p.stdout):
-                try:
-                    f.close()
-                except OSError:
-                    pass
-            if self._log:
-                with self._got:
-                    self._log.close()
-                    self._log = None
-
-
-# IronPython defined once in Renode: taps on every UART and LED, input helpers, one-call snapshot.
-_SETUP_PY = r'''
-from Antmicro.Renode.Peripherals.UART import IUART
-_m = monitor.Machine
-_bus = _m.SystemBus
-_uart_out = {}
-_led_ev = []
-def _uart_tap(name):
-    def h(c):
-        _uart_out[name].append(int(c))
-    return h
-for _u in _m.GetPeripheralsOfType[IUART]():
-    _n = _m.GetLocalName(_u)
-    _uart_out[_n] = []
-    _u.CharReceived += _uart_tap(_n)
-def _led_tap(name):
-    def h(led, on):
-        _led_ev.append('%r %s %d' % (_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds, name, 1 if on else 0))
-    return h
-for _name, _path in LEDS:
-    _m[_path].StateChanged += _led_tap(_name)
-def _btn(path, pressed):
-    if pressed:
-        _m[path].Press()
-    else:
-        _m[path].Release()
-def _pin(port, n, level):
-    _m['sysbus.' + port].OnGPIO(n, level)
-def _uin(name, codes):
-    u = _m['sysbus.' + name]
-    for c in codes:
-        u.WriteChar(c)
-def _snap():
-    t = _m.ElapsedVirtualTime.TimeElapsed.TotalSeconds
-    regs = ','.join(['%d' % int(_bus.ReadDoubleWord(a)) for a in ADDRS])
-    leds = ','.join(['%d' % (1 if _m[p].State else 0) for _n, p in LEDS])
-    uarts = []
-    for k in _uart_out.keys():
-        v = _uart_out[k]
-        if v:
-            uarts.append('"%s":[%s]' % (k, ','.join(['%d' % c for c in v])))
-            del v[:]
-    ev = ','.join(['"%s"' % e for e in _led_ev])
-    del _led_ev[:]
-    usb = _m['sysbus.' + USB].Drain() if USB else '[]'
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s}' % (t, regs, leds, ','.join(uarts), ev, usb))
-'''
-
-
-def _bits(v: int, shift: int, width: int) -> int:
-    return (v >> shift) & ((1 << width) - 1)
-
-
-def decode_pin(layout: str, regs: dict, line: int) -> dict:
-    """Mode ('in', 'out', 'af', 'analog'), pull and level of one pin from its port's registers."""
-    if layout == "f1":
-        cfg = _bits(regs["CRL"] if line < 8 else regs["CRH"], 4 * (line % 8), 4)
-        mode, cnf = cfg & 3, cfg >> 2
-        odr = _bits(regs["ODR"], line, 1)
-        if mode == 0:
-            kind = {0: "analog", 1: "in", 2: "in"}.get(cnf, "in")
-            pull = ("up" if odr else "down") if cnf == 2 else None
-            return {"mode": kind, "pull": pull, "level": _bits(regs["IDR"], line, 1), "af": None}
-        return {"mode": "af" if cnf & 2 else "out", "pull": None,
-                "level": odr if not cnf & 2 else _bits(regs["IDR"], line, 1), "af": None}
-    mode = MODES[_bits(regs["MODER"], 2 * line, 2)]
-    pull = {1: "up", 2: "down"}.get(_bits(regs["PUPDR"], 2 * line, 2))
-    af = _bits(regs["AFRL"] if line < 8 else regs["AFRH"], 4 * (line % 8), 4)
-    level = _bits(regs["ODR"] if mode == "out" else regs["IDR"], line, 1)
-    return {"mode": mode, "pull": pull, "level": level, "af": af if mode == "af" else None}
-
-
-def timer_duty(regs: dict, ch: int):
-    """A timer channel's output duty 0..1 from its registers, or None while the channel is not driving."""
-    if not regs["CR1"] & 1 or not _bits(regs["CCER"], 4 * ch, 1):
-        return None
-    ccmr = regs["CCMR1"] if ch < 2 else regs["CCMR2"]
-    ocm = _bits(ccmr, 4 if ch % 2 == 0 else 12, 3)
-    arr = regs["ARR"]
-    ccr = regs[f"CCR{ch + 1}"]
-    if ocm == 4:
-        duty = 0.0
-    elif ocm == 5:
-        duty = 1.0
-    elif ocm in (6, 7):
-        duty = min(1.0, ccr / (arr + 1)) if arr else 0.0
-        if ocm == 7:
-            duty = 1.0 - duty
-    else:
-        return None                     # frozen / toggle / match modes: no steady duty
-    if _bits(regs["CCER"], 4 * ch + 1, 1):
-        duty = 1.0 - duty               # active low output
-    return round(duty, 4)
-
-
 class Bench:
-    """One board, its firmware and a Renode machine kept running.
+    """One board and its firmware kept running: the plan of the board, its inputs, the session and what is shown.
 
-    What is Renode's own is in the methods from _make_plan to _set_speed; bench_worker.WorkerBench
-    replaces those for the chips other simulators run. make_bench picks the class."""
+    The chip runs in a backend.Backend, the one that has it (backend_for). mips only counts in Renode."""
     uart_keep, led_keep = UART_KEEP, LED_EVENTS_KEEP
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
@@ -590,14 +356,14 @@ class Bench:
         self.dir = Path(work_dir or tempfile.mkdtemp(prefix="boardman-bench-"))
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
-            self.plan = self._make_plan()
+            self.plan, self.backend = backend_for(self.schematic, self.elf, self.firmware, self.mcu, self.dir, self.mips)
+            self.plan["not_simulated"] += [why for why in self.backend.cannot.values() if why not in self.plan["not_simulated"]]
             self._planned = len(self.plan["not_simulated"])        # what comes after these was noticed while running
         except BaseException:
             self._remove_dir()
             raise
         self._lock = threading.RLock()
         self._waiting, self._wlock = 0, threading.Lock()
-        self._renode: Renode | None = None
         self._running = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -619,23 +385,13 @@ class Bench:
             import shutil
             shutil.rmtree(self.dir, ignore_errors=True)
 
-    def _make_plan(self) -> dict:
-        plan = plan_bench(self.schematic, str(self.dir), self.firmware, self.mcu)
-        used = {q["port"] for q in plan["pins"].values()}
-        if not plan["gpio_layout"] or not used or not used <= set(plan["ports"]):
-            raise ValueError(f"the bench reads STM32 GPIO registers, and {plan['cpu']} "
-                             f"({plan['mcu_part']}) isn't one it can read yet; run_firmware still runs it")
-        return plan
-
     # -- inputs and their defaults
     def _reset_inputs(self):
         self.pressed = {b["id"]: False for b in self.plan["buttons"]}
         self.held = {}                  # pin -> True / False: held by the user (else follows the pulls)
         self.volts = {a["pin"]: round(self.plan["vref"] / 2, 4) for a in self.plan["analog"]}
         self.usbip_port = None
-        self._applied_pin: dict = {}
-        self._applied_volts: dict = {}
-        self._applied_hooks: dict = {}
+        self.driven: set = set()        # the analog inputs someone gave volts: a digital read sees those too
         self.led_events: list = []
         self.usb_total = 0
         self.usb = Summary()
@@ -644,187 +400,61 @@ class Bench:
         self.regs: dict = {}
         self.t = 0.0
 
-    def _addr_list(self):
-        p = self.plan
-        layout = GPIO_F1 if p["gpio_layout"] == "f1" else GPIO_V2
-        used_ports = sorted({q["port"] for q in p["pins"].values()})
-        self._addrs, self._reg_index = [], []
-        for port in used_ports:
-            for name, off in layout:
-                self._reg_index.append((port, name))
-                self._addrs.append(p["ports"][port] + off)
-        timers = {q["timer"][0] for q in p["pins"].values() if q["timer"]}
-        for key, (timer, _) in p["timer_af"].items():
-            port, rest = key.split("#")
-            line = int(rest.split("@")[0])
-            if any(q["port"] == port and q["line"] == line for q in p["pins"].values()):
-                timers.add(timer)
-        for timer in sorted(t for t in timers if t in p["timers"]):
-            for name, off in TIMER_REGS:
-                self._reg_index.append((timer, name))
-                self._addrs.append(p["timers"][timer] + off)
-
     def _boot(self):
         with self._lock:
-            self._halt()
-            self._addr_list()
-            self._renode = Renode(log=self.dir / "renode.log")
+            self.backend.start()
             try:
-                self._load()
+                self._push()
+                self._take(self.backend.snapshot())
             except BaseException:
-                self._renode.close()
-                self._renode = None
+                self.backend.stop()
                 raise
 
-    def _halt(self):
-        if self._renode:
-            self._renode.close()
-            self._renode = None
-
-    def _load(self):
-            r = self._renode
-            r.cmd("logLevel 3")
-            name = re.sub(r"\W", "_", Path(self.schematic).stem) or "board"
-            for c in self.plan["includes"]:
-                r.cmd(f"include {_mon_path(c)}", RENODE_START_S)
-            r.cmd(f'mach create "{name}"', RENODE_START_S)
-            r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
-            r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
-            r.cmd(f"cpu PerformanceInMips {int(self.mips)}")
-            r.cmd("emulation SetGlobalAdvanceImmediately true")
-            setup = self.dir / "bench_setup.py"
-            leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-            setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n" + _SETUP_PY, encoding="utf-8")
-            codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
-            r.py(f"execfile(''.join(map(unichr, {codes})))")
-            self._apply(force=True)
-            self._read()
-
     # -- one step
-    def _apply(self, force: bool = False):
-        """Push the inputs that changed into Renode: buttons, held / pulled pins, ADC voltages."""
-        r, p = self._renode, self.plan
-        calls = []
+    def _push(self):
+        """The inputs as they are now, to the chip: buttons, held pins, volts. Nothing pressed or held: only pulls act."""
+        p, pins = self.plan, {}
         for b in p["buttons"]:
-            want = self.pressed[b["id"]]
-            if force or self._applied_pin.get(b["id"]) != want:
-                calls.append(f"_btn('{b['path']}', {want})")
-                self._applied_pin[b["id"]] = want
-        for d in p["digital"]:
-            pin = p["pins"][d["pin"]]
-            level = self.held.get(d["pin"], False)      # let go: low under the pull, which the hook applies
-            if force or self._applied_pin.get(d["pin"]) != level:
-                calls.append(f"_pin('{pin['port']}', {pin['line']}, {level})")
-                self._applied_pin[d["pin"]] = level
-        hooks = self._pull_hooks()
-        if force or hooks != self._applied_hooks:
-            calls += [f"sysbus SetHookAfterPeripheralRead sysbus.{port} \"{script}\"" for port, script in hooks.items()
-                      if force or self._applied_hooks.get(port) != script]
-            self._applied_hooks = hooks
-        if p["adc"]:
-            for a in p["analog"]:
-                v = self.volts[a["pin"]]
-                if force or self._applied_volts.get(a["pin"]) != v:
-                    calls.append(f"sysbus.{p['adc']} SetVoltage {int(round(v * 1e6))} {a['channel']}")
-                    self._applied_volts[a["pin"]] = v
-        for c in calls:
-            try:
-                r.cmd(c) if c.startswith("sysbus") else r.py(c)
-            except RenodeError as e:
-                self._error(str(e))
+            if self.pressed[b["id"]] or b["pin"] not in pins:
+                pins[b["pin"]] = (1 if b["pressed_level"] == "high" else 0) if self.pressed[b["id"]] else None
+        for d in p["digital"] + p["analog"]:
+            held = self.held.get(d["pin"])
+            pins[d["pin"]] = None if held is None else int(held)
+        for e in self.backend.set_inputs(pins, dict(self.volts), frozenset(self.driven)):
+            self.add_error(e)
 
-    def _pull_hooks(self) -> dict:
-        """Renode applies no pull-ups or pull-downs: a read hook on each port's input register puts the
-        pulls in, for the pins nothing else drives (not a button, not held by the user): the firmware's
-        own pull as it is set in the registers, else a pull resistor on the board."""
-        p = self.plan
-        if p["gpio_layout"] not in ("v2", "f1"):
-            return {}
-        by_port: dict = {}
-        for d in p["digital"] + p["analog"]:    # an analog input the firmware reads as a plain input gets them too
-            q = p["pins"][d["pin"]]
-            lines = by_port.setdefault(q["port"], [])   # a port whose pins are all held keeps a hook that pulls none
-            if d["pin"] not in self.held:
-                lines.append((q["line"], q["pull_external"]))
-        out = {}
-        for port, lines in sorted(by_port.items()):
-            auto = sorted(n for n, _ in lines)
-            ext_up = sorted(n for n, e in lines if e == "up")
-            ext_dn = sorted(n for n, e in lines if e == "down")
-            if p["gpio_layout"] == "f1":    # CNF/MODE 0b1000 = pulled input (ODR picks up / down), 0b0100 floating
-                out[port] = (f"if offset == 8: c = self.ReadDoubleWord(0) | (self.ReadDoubleWord(4) << 32); "
-                             f"o = self.ReadDoubleWord(12); "
-                             f"up = sum([1 << n for n in {auto} if ((c >> 4*n) & 15 == 8 and (o >> n) & 1) or "
-                             f"((c >> 4*n) & 15 == 4 and n in {ext_up})]); "
-                             f"dn = sum([1 << n for n in {auto} if ((c >> 4*n) & 15 == 8 and not (o >> n) & 1) or "
-                             f"((c >> 4*n) & 15 == 4 and n in {ext_dn})]); value = (value | up) & ~dn")
-            else:                           # MODER 00 = input; PUPDR 01 up, 10 down, 00 none
-                out[port] = (f"if offset == 16: m = self.ReadDoubleWord(0); q = self.ReadDoubleWord(12); "
-                             f"up = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 1 or "
-                             f"((q >> 2*n) & 3 == 0 and n in {ext_up}))]); "
-                             f"dn = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 2 or "
-                             f"((q >> 2*n) & 3 == 0 and n in {ext_dn}))]); value = (value | up) & ~dn")
-        return out
+    def add_note(self, msg: str):
+        """Something about this run the user has to know: it shows in `noticed` and not_simulated, once."""
+        if msg not in self.plan["not_simulated"]:
+            self.plan["not_simulated"].append(msg)
 
-    def _error(self, msg: str):
+    def add_error(self, msg: str):
         if msg not in self.errors:
             self.errors.append(msg)
             del self.errors[:-20]
 
-    def _read(self):
-        out = self._renode.py("_snap()")
-        line = next((ln for ln in out.splitlines() if ln.startswith("SNAP")), None)
-        if line is None:
-            raise RenodeError(f"no snapshot from Renode: {out[-500:]}")
-        s = json.loads(line[4:])
-        for msg in self._renode.logged:
-            self._error(f"Renode: {msg}")
-        self._renode.logged.clear()
-        self.t = float(s["t"])
-        regs: dict = {}
-        for (owner, name), v in zip(self._reg_index, s["regs"]):
-            regs.setdefault(owner, {})[name] = v
-        for name, codes in s["uart"].items():
-            self._uart_add(name, bytes(codes).decode("utf-8", errors="replace").replace("\r", ""))
-        for e in s["ev"]:
-            t, ref, on = e.split()
-            self.led_events.append({"t": float(t), "led": ref, "on": on == "1"})
+    def _take(self, s: Snapshot):
+        """What the chip did in a step, into the bench's state."""
+        self.t = s.t
+        for name, text in s.uart.items():
+            self._uart_add(name, text)
+        self.led_events += s.led_events
         del self.led_events[:-self.led_keep]
-        self.usb_total += len(s["usb"])
-        self.usb_events += s["usb"]
+        self.usb_total += len(s.usb)
+        self.usb_events += s.usb
         del self.usb_events[:-USB_EVENTS_KEEP]
-        for e in self.usb.add(s["usb"]):
-            self._error(f"USB: {e['why']}")
-        notes = self.plan["not_simulated"]
-        notes += [n for n in (f"USB: {w}" for w in self.usb.out["not_simulated"]) if n not in notes]
-        self.regs = regs                # the raw registers read this step (timers, ports), for co-simulation
-        self.last = self._decode(regs, s["leds"])
-
-    def _advance(self, seconds: float):
-        if self._renode is None:
-            raise RenodeError("the board isn't running (its last start failed); restart it")
-        self._apply()
-        self._renode.cmd(f'emulation RunFor "{seconds:.6f}"', COMMAND_S + 30 * seconds)
-        self._read()
-
-    def _poke(self, address: int, data: bytes):
-        for i, b in enumerate(data):
-            self._renode.cmd(f"sysbus WriteByte {address + i:#x} {b}")
-
-    def _type(self, uart: str, codes: list):
-        for i in range(0, len(codes), 64):
-            self._renode.py(f"_uin('{uart}', {codes[i:i + 64]!r})")
-
-    def _set_speed(self, mips: float):
-        self._renode.cmd(f"cpu PerformanceInMips {int(mips)}")
-
-    def systick_load(self) -> int | None:
-        """SysTick's reload value, when the chip has one the firmware set."""
-        try:
-            out = self._renode.cmd("sysbus ReadDoubleWord 0xE000E014")
-            return int(re.findall(r"0x[0-9A-Fa-f]+|\d+", out)[-1], 0) or None
-        except (RenodeError, IndexError, ValueError):
-            return None
+        for e in s.errors + [f"USB: {e['why']}" for e in self.usb.add(s.usb)]:
+            self.add_error(e)
+        for n in s.notes + [f"USB: {w}" for w in self.usb.out["not_simulated"]]:
+            self.add_note(n)
+        self.regs = s.regs              # for co-simulation, which works a PWM's frequency out of them
+        for pin, d in s.pins.items():
+            d["net"] = self.plan["pins"][pin]["net"]
+            if pin in self.held:
+                d["held"] = "high" if self.held[pin] else "low"
+            if pin in self.volts and (d.get("mode") == "analog" or "oe" in d):
+                d["volts"] = self.volts[pin]
+        self.last = self._board_state(s.pins, s.leds)
 
     def _uart_add(self, name: str, text: str):
         with self._ulock:
@@ -844,31 +474,11 @@ class Bench:
                     out[u] = self.uart_text[u][-n:]
             return out, dict(self.uart_total)
 
-    def _decode(self, regs: dict, led_states: list) -> dict:
-        p = self.plan
-        pins = {}
-        for pin, q in p["pins"].items():
-            d = decode_pin(p["gpio_layout"] or "v2", regs.get(q["port"], {}), q["line"]) if q["port"] in regs else {}
-            d.update(net=q["net"])
-            timer = q["timer"]
-            if timer is None and d.get("mode") == "af" and d.get("af") is not None:
-                t = p["timer_af"].get(f"{q['port']}#{q['line']}@{d['af']}")
-                timer = tuple(t) if t else None
-            if d.get("mode") == "af" and timer and timer[0] in regs:
-                d["timer"] = f"{timer[0]} ch{timer[1] + 1}"
-                d["duty"] = timer_duty(regs[timer[0]], timer[1])
-            if pin in self.held:
-                d["held"] = "high" if self.held[pin] else "low"
-            if pin in self.volts and d.get("mode") == "analog":
-                d["volts"] = self.volts[pin]
-            pins[pin] = d
-        return self._board_state(pins, led_states)
-
-    def _board_state(self, pins: dict, led_states: list) -> dict:
+    def _board_state(self, pins: dict, lit: dict) -> dict:
         p = self.plan
         leds = {}
-        for led, on in zip(p["leds"], led_states):
-            leds[led["id"]] = {"on": bool(on), "colour": led["colour"], "pin": led["pin"]}
+        for led in p["leds"]:
+            leds[led["id"]] = {"on": False, "colour": led["colour"], "pin": led["pin"], **lit.get(led["id"], {})}
         for led in p["rail_leds"]:
             leds[led["ref"]] = {"on": True, "colour": led["colour"], "pin": None, "rail": True}
         loads = {}
@@ -907,7 +517,8 @@ class Bench:
 
     def _step(self, seconds: float):
         with self._lock:
-            self._advance(seconds)
+            self._push()
+            self._take(self.backend.advance(seconds))
 
     # -- public
     def run(self, seconds: float) -> dict:
@@ -982,11 +593,15 @@ class Bench:
         with self._turn():
             if kind == "button":
                 self.pressed[d["id"]] = _truthy(value)
+            elif kind == "analog" and str(value).lower() in ("auto", "none", "release", "pull", "high", "low"):
+                self._analog_level(d, str(value).lower())
             elif kind == "analog":
                 v = float(value)
                 if not 0 <= v <= self.plan["vref"] + 1e-9:
                     raise ValueError(f"{d['net']}: {v} V is outside 0..{self.plan['vref']} V (the ADC's reference)")
                 self.volts[d["pin"]] = round(v, 4)
+                self.held.pop(d["pin"], None)
+                self.driven.add(d["pin"])
             else:
                 s = str(value).lower()
                 if s in ("auto", "none", "release", "pull"):
@@ -998,13 +613,35 @@ class Bench:
                 else:
                     raise ValueError(f"{d['net']}: give high, low or auto, not {value!r}")
 
+    def _analog_level(self, d: dict, word: str):
+        """An analog input used as a digital one: held at a level, or let go to its pulls."""
+        if not self.backend.analog_levels:
+            raise ValueError(f"{d['net']}: give volts; this simulator can't hold an analog input at a logic level")
+        self.held.pop(d["pin"], None)
+        self.driven.discard(d["pin"])
+        if word in ("high", "low"):
+            self.held[d["pin"]] = word == "high"
+
     def write_memory(self, address: int, data: bytes):
         """Write bytes into the machine's memory (what a host would have sent, for example: the
         co-simulation sets output-report variables this way on a chip whose USB isn't simulated)."""
         if not 0 <= int(address) < 1 << 32 or not 0 < len(data) <= 64:
             raise ValueError("address must be 32-bit and data 1..64 bytes")
         with self._turn():
-            self._poke(int(address), bytes(data))
+            self.backend.write_memory(int(address), bytes(data))
+
+    def peek(self, address: int, n: int = 1) -> bytes:
+        """Bytes of the machine's memory."""
+        with self._turn():
+            return self.backend.read_memory(int(address), n)
+
+    def set_supply(self, vcc: float, avcc: float | None = None, aref: float | None = None):
+        with self._turn():
+            self.backend.set_supply(vcc, avcc, aref)
+
+    def systick_load(self) -> int | None:
+        with self._turn():
+            return self.backend.systick_load()
 
     def usb_report(self, data):
         """A HID output report from the simulated USB host: bytes, byte values or a hex string, with the
@@ -1015,7 +652,7 @@ class Bench:
             raise ValueError("the USB device is handed to a USB/IP client: its own host sends the reports")
         report = output_report(data)
         with self._turn():
-            self._renode.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
+            self.backend.usb_report(report)
 
     def usbip(self, port: int = 0) -> int:
         """Hand the USB device to a real Linux PC in place of the simulated host: a USB/IP server on this machine's
@@ -1023,27 +660,25 @@ class Bench:
         if not self.plan["usb"]:
             raise KeyError("this board's machine has no simulated USB")
         with self._turn():
-            self._renode.cmd(f"sysbus.{self.plan['usb']} Paused true")
-            out = self._renode.cmd(f"sysbus.{USBIP} Listen {int(port)}")
-            self.usbip_port = int(out.strip().split()[-1], 0)
+            self.usbip_port = self.backend.usbip(port)
         return self.usbip_port
 
     def usbip_status(self) -> str:
         with self._turn():
-            return self._renode.cmd(f"sysbus.{USBIP} Status").strip()
+            return self.backend.usbip_status()
 
     def uart_write(self, uart: str, text: str):
         if uart not in self.plan["uarts"]:
             raise KeyError(f"no UART {uart!r}; this chip has {', '.join(self.plan['uarts'])}")
         codes = list(text.encode("utf-8"))
         with self._turn():
-            self._type(uart, codes)
+            self.backend.uart_write(uart, codes)
 
     def set_mips(self, mips: float):
         if not MIN_MIPS <= mips <= MAX_MIPS:
             raise ValueError(f"mips must be in [{MIN_MIPS}, {MAX_MIPS}]")
         with self._turn():
-            self._set_speed(mips)
+            self.backend.set_speed(mips)
             self.mips = float(mips)
 
     def restart(self):
@@ -1051,7 +686,7 @@ class Bench:
         was = self._running.is_set()
         self.pause()
         with self._turn():
-            pressed, held, volts, last = dict(self.pressed), dict(self.held), dict(self.volts), self.last
+            pressed, held, volts, last, driven = dict(self.pressed), dict(self.held), dict(self.volts), self.last, self.driven
             self._reset_inputs()
             self.last = dict(last, t=0.0)   # the page keeps showing the board while it boots
             for u in self.plan["firmware_uarts"] or self.uart_text:
@@ -1059,6 +694,7 @@ class Bench:
             self.pressed.update(pressed)
             self.held.update(held)
             self.volts.update(volts)
+            self.driven |= driven
             self.errors = []
             self._boot()
         if was and not self._closed:
@@ -1076,7 +712,7 @@ class Bench:
             try:
                 self._step(SLICE_S)
             except Exception as e:      # noqa: BLE001  (shown on the page, the loop stops)
-                self._error(f"run stopped: {e}")
+                self.add_error(f"run stopped: {e}")
                 self._running.clear()
                 continue
             if self.speed > 0:
@@ -1108,17 +744,24 @@ class Bench:
         if self._thread:
             self._thread.join(5)
         with self._turn(closing=True):
-            self._halt()
+            self.backend.stop()
         self._remove_dir()
+
+
+def backend_for(schematic: str, elf: str, firmware: str | None, mcu: str | None, folder: Path, mips: float) -> tuple[dict, Backend]:
+    """The plan of the board and the backend that has its chip, not started yet."""
+    if any(chip_for(n) for n in _Sch(schematic, mcu).part_names):
+        from .bench_worker import WorkerBackend, plan_worker
+        plan = plan_worker(schematic, elf, firmware, mcu)
+        return plan, WorkerBackend(plan, elf)
+    plan = plan_bench(schematic, str(folder), firmware, mcu)
+    return plan, RenodeBackend(plan, elf, folder, mips)
 
 
 def make_bench(schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
                mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None) -> Bench:
     """A running bench on the simulator that has the board's chip."""
-    from .bench_worker import WorkerBench
-    S = _Sch(schematic, mcu)
-    cls = WorkerBench if any(chip_for(n) for n in S.part_names) else Bench
-    return cls(schematic, elf, firmware, pcb, mcu, mips, work_dir)
+    return Bench(schematic, elf, firmware, pcb, mcu, mips, work_dir)
 
 
 def _truthy(v) -> bool:

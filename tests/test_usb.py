@@ -25,7 +25,7 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import usb_overlay as U
-from kicad_mcp.bench import Renode, _mon_path
+from kicad_mcp.backend_renode import Renode, _mon_path
 from kicad_mcp.firmware import export_renode, run_firmware
 
 HERE = Path(__file__).resolve().parent

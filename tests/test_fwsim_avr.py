@@ -708,7 +708,7 @@ def test_a_simulator_that_dies_is_reported_and_leaves_nothing_behind():
     Catches: a wait without end on a dead process, an orphan node process, the wrong ELF run as noise."""
     b = B.make_bench(_board(), _elf("avr_loop", "atmega328p", 16_000_000))
     try:
-        p = b._sim._p
+        p = b.backend.sim._p
         p.kill()
         try:
             b.run(0.01)
@@ -716,10 +716,10 @@ def test_a_simulator_that_dies_is_reported_and_leaves_nothing_behind():
             assert "stopped" in str(e)
         else:
             raise AssertionError("a dead simulator went unnoticed")
-        assert p.poll() is not None and b._sim is None
+        assert p.poll() is not None and b.backend.sim is None
         b.restart()
         assert b.run(0.01)["t"] > 0.009
-        q = b._sim._p
+        q = b.backend.sim._p
     finally:
         b.close()
     assert q.poll() is not None

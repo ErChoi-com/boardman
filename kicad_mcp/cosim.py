@@ -66,6 +66,9 @@ SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0
 IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "pull_up_ohms", "pin_farad": "pin_farad"}
 VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD")
 VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD")
+RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
+RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
+RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
@@ -78,7 +81,7 @@ NOT_MODELLED = [
     "VDDA before it is handed over, which is what a ratiometric ADC sees.",
     "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
     "An analog input holds its voltage for a slice: ripple with a period of only a few slices is read as noise "
-    "(give slice_s a tenth of the ripple's period to see it as it is).",
+    "(give slice_s a tenth of the ripple's period to see it as it is); a run where that happens says so in `noticed`.",
     "A single pulse from a pin that starts and ends inside one slice never reaches the circuit (a repeating one "
     "does, by its measured frequency and duty).",
     "A switching regulator has no model: with no USB connector and no linear regulator on the board the MCU's rail "
@@ -584,6 +587,7 @@ class Cosim:
         self._want.update({k: [(0.0, v)] for k, v in self.board.sources.items() if k in self.board.pwl})
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
+        self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
 
     @staticmethod
     def _level_shape(v: float) -> tuple:
@@ -743,6 +747,7 @@ class Cosim:
             self.t = self.spice.t
             if not self.trace:
                 self._check_supply(vec)
+            self._watch_ripple(vec)
             self._inputs_to_renode(vec)
             self.bench.run(dt)
             self.trace.append({"t": self.t, "v": vec})
@@ -750,13 +755,39 @@ class Cosim:
             self._read_usb()
         return self
 
+    def _watch_ripple(self, vec: dict):
+        """Says so when an analog input goes up and down faster than the slices can carry to the firmware."""
+        for an in self.plan["analog"]:
+            b = self.board.pins.get(an["pin"])
+            v = vec.get(f"v({b['node']})") if b else None
+            if not v:
+                continue
+            was = self._ripple.setdefault(an["pin"], [v["last"], 0, []])
+            step, (last, way, turns) = RIPPLE_STEP * self.plan["vref"], was
+            over, under = v["max"] - max(last, v["last"]), min(last, v["last"]) - v["min"]
+            path = [last, v["last"]]
+            if max(over, under) > step:                         # there and back inside the slice
+                path.insert(1, v["max"] if over >= under else v["min"])
+            n = 0
+            for a, z in zip(path, path[1:]):
+                if abs(z - a) > step:
+                    n += bool(way) and (z > a) != (way > 0)
+                    way = z - a
+            was[:] = [v["last"], way, [*turns, n][-RIPPLE_SPAN:]]
+            if len(was[2]) < RIPPLE_SPAN or sum(was[2]) < RIPPLE_TURNS:
+                continue
+            pwms = [w[1] for w in self._want.values() if w[0] == "pwm"]
+            period = 1 / min(pwms) if pwms else 2 * RIPPLE_SPAN * self.slice / sum(was[2])
+            self.bench.add_note(f"Co-simulation: {an['net']} ripples faster than the {self.slice * 1e3:g} ms slices show the "
+                                f"firmware, so an ADC reading is any point of the ripple: give slice_s about {period / 10:.1g}.")
+
     def _check_supply(self, vec: dict):
         """After the first slice: a rail with no source in the circuit would run the firmware on made-up voltages."""
         bd = self.board
         v = (vec.get(f"v({bd.vdd})") or {}).get("last") if bd.vdd else None
         want = bd.nominal(self.plan.get("vcc"))
         if v is not None and not 0.5 * want <= v <= 1.5 * want:
-            self.bench._error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
+            self.bench.add_error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
                               f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
 
     def _read_usb(self):
