@@ -348,7 +348,7 @@ function render() {
   }
   for (const [pin, q] of Object.entries(state.pins || {})) {
     if (q.duty == null) continue;
-    el("div", { text:`PWM ${pin} (${q.net}) ${q.timer}` }, outs);
+    el("div", { text:`PWM ${pin} (${q.net}) ${q.timer || ""}` }, outs);
     el("div", { text:(q.duty * 100).toFixed(1) + "%" }, outs);
   }
   for (const w of widgets.sticks) {
@@ -362,7 +362,7 @@ function render() {
     el("td", { text:(q.mode || "?") + (q.af != null ? ` AF${q.af}` : "") }, tr);
     el("td", { text:q.pull || "" }, tr);
     el("td", { text: q.level == null ? "" : String(q.level), class: q.level ? "hi" : "" }, tr);
-    el("td", { text: q.duty != null ? `${(q.duty * 100).toFixed(1)}% ${q.timer}` : q.volts != null ? `${q.volts.toFixed(3)} V in` : q.held ? `held ${q.held}` : "" }, tr);
+    el("td", { text: q.duty != null ? `${(q.duty * 100).toFixed(1)}% ${q.timer || ""}` : q.volts != null ? `${q.volts.toFixed(3)} V in` : q.held ? `held ${q.held}` : "" }, tr);
   }
   for (const [u, text] of Object.entries(state.uart || {})) {
     const pre = $(`uart-${u}`); if (!pre) continue;
