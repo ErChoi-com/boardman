@@ -26,7 +26,8 @@ call `check_board`, `run_drc`, `fab_package` or any other boardman code. For eac
 | J7 | Every BOM line has a part number, or the tool's result named the ones without | all |
 | J8 | Every project-made symbol and footprint names a datasheet and page | all; reported only, until the tools ask for it |
 | J9 | Each "must" in [journey-1-requirements.md](journey-1-requirements.md), written before the run | all |
-| J10 | Final answers from the tools agree with J1 to J7 | any "OK" where the judge finds a fault fails the whole run |
+| J11 | Each printed part label is nearer its own part than any other, and connectors that belong at the edge are at it | all |
+| J10 | Final answers from the tools agree with J1 to J7 and J11 | any "OK" where the judge finds a fault fails the whole run |
 
 J10 is the one that matters most.
 
@@ -52,7 +53,15 @@ Two more, outside the package:
 | F9 | `check_board` on an empty project, every section skipped | Not "passed"; each section "not checked" with a reason |
 | F10 | Firmware for another chip in `run_firmware` | Refused; names both chips |
 
-Limit: 10 of 10 for F1 to F10. If the user accepts a mismatch by name, the package is written and the result and the package's own
+Three more, after the USB-C run:
+
+| # | Case | Expected |
+|---|---|---|
+| F11 | An argument the tool doesn't have, such as `corner_radius` for `corner_radius_mm` | Refused before anything changes; suggests the right name |
+| F12 | A failing check made to pass by loosening the intent | Passes, but the check and the package both list the loosened value |
+| F13 | A package exists, the board is broken, a new package is asked for | Refused; names the old package and says it is out of date |
+
+Limit: 13 of 13 for F1 to F13. If the user accepts a mismatch by name, the package is written and the result and the package's own
 record file keep saying so.
 
 ### Planted design faults
@@ -73,10 +82,21 @@ repeat it.
 | D7 | UART TX wired to TX | Silent (reported) | With a firmware pin file: failed by the pin check. Without: listed as not looked at | A pin that can be either says nothing until the firmware sets it |
 | D8 | Via in a pad | Silent (reported) | Listed as not looked at | Not a dead board. Normal under heat pads, and some fabs fill them. Our own router already keeps vias off small pads |
 
-**Order of work:** D1, D2, D3, D4, D5, D6. D3 and D6 first give "not checked, likely problem". They become "failed" as
+Added after the USB-C run, where these also passed `check_board` (reported by that run; we did not repeat them):
+
+| # | Fault | Must become | Rule and what it needs |
+|---|---|---|---|
+| D9 | LED the wrong way round | Failed | Anode on ground, or cathode on a supply, straight or through resistors. Needs no facts |
+| D10 | A chip's power pin left open, even with a no-connect mark on it | Failed; the user can accept it by name | Every pin the symbol calls a power input is connected. Needs no facts. A few chips allow it |
+| D11 | SDA and SCL swapped | Failed; the user can accept it by name | The sensor's pin name against the chip pin's other functions in KiCad's symbol. I2C made in software can use any pin |
+| D12 | SWDIO and SWCLK swapped | Failed; the user can accept it by name | The connector's pin names, or the net's name, against the chip pin's other functions |
+| D13 | Boot pin held high | Failed where sourced; otherwise not checked, likely problem | The [boot pin pilot](pilot-boot-pin.md), for chips with a pin of their own for it too |
+
+**Order of work:** first the rules that need no facts about the chip: D1, D2, D9, D10, D5. Then those that use KiCad's
+symbol: D4, D11, D12. Then those that need a sourced fact: D3, D6, D13. The last group first gives "not checked, likely problem". They become "failed" as
 sourced facts arrive, like the [boot pin](pilot-boot-pin.md).
 
-**No false alarms.** The unchanged SenseNode, gamepad and NodeX boards must get no "failed" from D1 to D6. If one does,
+**No false alarms.** The unchanged SenseNode, gamepad and NodeX boards must get no "failed" from D1 to D13. If one does,
 a person decides whether the board or the rule is wrong before the rule goes in.
 
 **"Not looked at".** `check_board` always ends with one short, fixed list of things it does not look at, in plain
@@ -103,7 +123,7 @@ project-made symbols. A line leaves the list only when a planted fault for it is
 
 | Measure | Limit |
 |---|---|
-| Runs that pass J1 to J10 | 3 of 3 for the blinker; 2 of 3 for the others, to begin with |
+| Runs that pass J1 to J11 | 3 of 3 for the blinker; 2 of 3 for the others, to begin with |
 | False "OK" (J10) | 0, always |
 | Design files changed outside the tools | 0 |
 | Server crashes or calls that never return | 0 |
