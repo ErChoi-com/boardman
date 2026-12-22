@@ -260,7 +260,7 @@ def test_regulator_with_unknown_vref_is_a_need_not_a_failure(work):
     out = _D().check_design(sch, {})
     assert not _find(out, "regulator_output", "U1"), out
     assert any(n["check"] == "regulator_output" and n["part"] == "U1" and n.get("why") for n in out["needs"]), out
-    assert out["passed"] is True, out
+    assert out["passed"] is None and out["why"], out     # not computed: neither
 
 
 # ----------------------------------------------------------------------------- led_current
@@ -365,7 +365,7 @@ def test_crystal_load_matches_series_caps_plus_stray(work):
 
 
 def test_crystal_without_load_is_a_need(work):
-    """No load_pf anywhere: the crystal goes in `needs` and the design still passes. Catches: a
+    """No load_pf anywhere: the crystal goes in `needs` and the design neither fails nor passes. Catches: a
     default load_pf invented, or a crystal failing the board for missing data."""
     def gen(rng):
         return {"c1": rng.choice(_CAPS_PF), "c2": rng.choice(_CAPS_PF)}
@@ -378,7 +378,7 @@ def test_crystal_without_load_is_a_need(work):
     def holds(c, out):
         assert any(n["check"] == "crystal_load" and n["part"] == "Y1" for n in out["needs"]), out
         assert not [x for x in _find(out, "crystal_load", "Y1") if not x["ok"]], out
-        assert out["passed"] is True, out
+        assert out["passed"] is None and out["why"], out
 
     P.postcondition(f, gen, holds, seeds=range(2))
 
@@ -803,3 +803,107 @@ def test_discrete_regulator_named_by_its_fb_net(work):
         assert "NOPE" in str(e)
     else:
         raise AssertionError("an fb net that is not in the schematic must be refused")
+
+
+def test_intent_text_is_read_as_people_write_it(work):
+    """Through every reader that load_intent hands _num to. Catches: '1M' or '8MHz' read by SPICE's rule as milli, so
+    a wrong goal looks met, and a prefix lost on a key that is named after its unit."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    SC.add_symbol(sch, "Device:Crystal", 200, 60, ref="Y1", value="8MHz")
+    it = _D().load_intent({
+        "rails": {"+5V": "5 V"}, "nets": {"MID": "2500mV±100mV"}, "filters": {"MID": "1M±10%"},
+        "regulators": {"R1": {"vref": "800m"}}, "adc": {"MID": {"full_scale": "3.3V"}},
+        "leds": {"default": {"vf": "2.1V", "min_ma": "500uA", "max_ma": "20mA"}},
+        "crystals": {"Y1": {"load_pf": "18pF", "freq_mhz": "8MHz", "esr_ohm": "0.1k", "gm_ma_v": "25 mA/V", "c0_pf": 7}},
+        "loads": {"+5V": "250mA"}, "parts": {"R1": {"v_abs": "4 V"}}, "ambient_c_max": "50 °C",
+        "copper": {"temp_rise_c": "10", "drop_max": "50m"}, "i2c": {"MID": {"cb_pf": "50p"}},
+        "environment": {"temp_c": ["-20", "70"], "esd_kv": "8kV"}}, sch)
+
+    def near(got, want):
+        assert abs(got - want) <= 1e-9 * abs(want), (got, want)
+    near(it["rails"]["+5V"][0], 5)
+    for got, want in zip(it["nets"]["MID"] + it["filters"]["MID"], (2.4, 2.6, 0.9e6, 1.1e6)):
+        near(got, want)
+    y, led = it["crystals"]["Y1"], it["leds"]["default"]
+    for got, want in ((it["regulators"]["R1"]["vref"], 0.8), (led["min_ma"], 0.5), (led["max_ma"], 20), (y["load_pf"], 18),
+                      (y["freq_mhz"], 8), (y["esr_ohm"], 100), (y["gm_ma_v"], 25), (y["c0_pf"], 7),
+                      (it["copper"]["drop_max"], 0.05), (it["i2c"]["MID"]["cb_pf"], 50), (it["environment"]["esd_kv"], 8)):
+        near(got, want)
+    for key, text, want in (
+            ("analog.startup.stop_ms", "20ms", 20), ("analog.startup.settle['OUT'].by_ms", "5 ms", 5), ("analog.noise['N'].max_uv", "50uV", 50),
+            ("analog.noise['N'].extra_uv['OUT']", "5uV", 5), ("analog.clamp['C'].linear_err_mv", "1mV", 1),
+            ("analog.noise['N'].max_uvpp", "0.3mV", 300), ("analog.clamp['C'].max_ma['R1']", "5mA", 5),
+            ("analog.startup.rails['+5V'].rise_ms", "1ms", 1), ("copper.drop_max", "3%", 0.03), ("parts['U1'].eff", "90%", 0.9),
+            ("parts['U1'].fsw", "1.4MHz", 1.4e6), ("parts['U1'].theta_ja", "50 °C/W", 50), ("parts['U1'].tj_max", "125 degC", 125),
+            ("rails['+3V3']", "3V3", 3.3), ("parts['R1'].r", "0R1", 0.1), ("parts['R1'].r", "80R", 80), ("parts['R1'].r", "10M", 1e7),
+            ("crystals['Y1'].gm_ma_v", "25 mS", 25),
+            ("analog.models['U1'].noise_nv", "120nV", 120), ("analog.models['U1'].noise_nv", "0.12uV", 120),
+            ("derating['theta_ja_scale']", "120%", 1.2), ("derating['cap_ripple']", "80%", 0.8), ("derating['tj_margin_c']", "25 °C", 25),
+            ("nets['A']", "-3V3", -3.3), ("parts['U1'].i_max", "1A5", 1.5), ("parts['D1'].esd_kv", "2000V", 2), ("parts['D1'].esd_kv", "±8kV", 8),
+            ("parts['D1'].esd_kv", 30, 30), ("parts['U1'].vout_tc", "100ppm/°C", 1e-4), ("parts['U1'].vout_tc", "-50 ppm", -5e-5),
+            ("parts['U1'].vout_tc", "0.01%", 1e-4), ("parts['Q1'].vgs_max", "±12V", 12), ("parts['U1'].tj_max", "150 ℃", 150),
+            ("parts['Q1'].vgs_max", "+/-20V", 20), ("parts['Q1'].vgs_max", "+-20V", 20), ("parts['U1'].vout_tc", "100 PPM/°C", 1e-4),
+            ("parts['U1'].vout_tc", "100 ppm/degC", 1e-4), ("analog.models['U1'].noise_nv", "5nV/rt(Hz)", 5),
+            ("analog.models['U1'].noise_nv", "4.5nV/√(Hz)", 4.5), ("parts['D1'].vrrm", "15kV", 15e3), ("parts['Q1'].rds_on", "85m", 0.085), ("analog.models['U1'].noise_nv", "120 nV/√Hz", 120),
+            ("analog.models['U1'].r_out", "10 mohm", 0.01), ("analog.models['D1'].is", "5nA", 5e-9), ("analog.noise['N'].band", "10kHz", 1e4),
+            ("analog.ac['C'].atten_db frequency", "1MHz", 1e6), ("analog.ac['C'].hold['IN']", "1V8", 1.8), ("analog.temperature", "-40°C", -40), ("environment.temp_c", "−20", -20), ("rails['+5V']", "5 VDC", 5),
+            ("crystals['Y1'].freq_mhz", "32.768kHz", 0.032768), ("crystals['Y1'].want", "18pF", 18), ("nets['A']", "-50 mV", -0.05)):
+        near(_D()._num(text, key), want)
+    near(_D()._num("1meg", "x"), 1e6)
+    near(_D()._num("1MEG", "x"), 1e6)
+    near(_D()._num("4k7", "x"), 4700)
+    near(_D()._num("1m", "x"), 1e-3)
+    an = _D().load_intent({"analog": {"ac": {"CH": {"in": "+5V", "out": "MID", "f3db": "1.5MHz±10%"}}}}, sch)
+    near(an["analog"]["ac"]["CH"]["f3db"][0], 1.35e6)
+
+
+def test_an_intent_that_cannot_be_meant_is_refused_with_its_text(work):
+    """Catches: a 3 MV rail (or, read as milli, a 3 mV one) taken as the goal, and unreadable text half read."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    for text, intent in (("3M", {"rails": {"+5V": "3M"}}), ("3m", {"rails": {"+5V": {"nom": "3m"}}}),
+                         ("3 MV", {"nets": {"MID": "3 MV±5%"}}), ("5 volts or so", {"rails": {"+5V": "5 volts or so"}}),
+                         ("2.5x", {"nets": {"MID": "2.5x±5%"}}), ("1k2k", {"filters": {"MID": "1k2k"}}),
+                         ("2MA", {"loads": {"+5V": "2MA"}}), ("8 MHZ!", {"filters": {"MID": "8 MHZ!"}}),
+                         ("5W", {"loads": {"+5V": "5W"}}), ("500MA", {"parts": {"R1": {"i_max": "500MA"}}}),
+                         ("500M", {"parts": {"R1": {"i_max": "500M"}}}), ("250MW", {"parts": {"R1": {"p_max": "250MW"}}}),
+                         ("1.5 mhz", {"filters": {"MID": "1.5 mhz"}}), ("5%", {"rails": {"+5V": "5%"}})):
+        try:
+            _D().load_intent(intent, sch)
+        except ValueError as e:
+            assert repr(text) in str(e), (text, str(e))
+        else:
+            raise AssertionError(f"accepted {intent}")
+    for key, text in (("crystals['Y1'].gm_ma_v", "0.05 MA/V"), ("crystals['Y1'].gm_ma_v", "50M"), ("crystals['Y1'].freq_mhz", "8mhz"),
+                      ("derating['tj_margin_c']", "25%"), ("derating['cap_reverse_v']", "10%"), ("derating['tj_margin_c']", "25V"),
+                      ("parts['U1'].tj_max", "150K"), ("ambient_c_max", "323K"), ("environment.temp_c", "70K"), ("parts['U1'].i_max", "5W"),
+                      ("parts['U1'].v_max", "30A"), ("parts['U1'].vout_tol", "50mV"), ("parts['U1'].i_max", "0.1MA"),
+                      ("parts['U1'].i_max", "0.5M"), ("parts['U1'].p_max", "0.1MW"), ("rails['+5V']", "V5"), ("ambient_c_max", "122F"), ("parts['D1'].esd_kv", 2000), ("environment.esd_kv", 8000),
+                      ("parts['D1'].clamp amps", "12V"), ("parts['D1'].clamp volts", "1A"), ("parts['U1'].vout_tc", "5V"),
+                      ("parts['U1'].vout_tc", "0.3mV"), ("parts['Q1'].rds_on", "85M"), ("analog.models['D1'].is", "5W"),
+                      ("analog.models['D1'].rs", "5V"), ("analog.models['D1'].bv", "75A"), ("analog.models['D1'].ibv", "5uV"),
+                      ("analog.models['L1'].r_dc", "150mV"), ("analog.models['U1'].volts", "2A5"), ("analog.temperature", "85V"),
+                      ("analog.noise['N'].band", "10V"), ("analog.ac['C'].passband", "10V")):
+        try:
+            _D()._num(text, key)
+        except ValueError as e:
+            assert repr(text) in str(e)
+        else:
+            raise AssertionError(f"accepted {key} {text}")
+
+
+def test_a_clamp_curve_with_its_units_swapped_is_refused(work):
+    """[[amps, volts]]: catches '12V' read as 12 A, and a frequency key refused for being no dB."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    it = _D().load_intent({"parts": {"R1": {"clamp": [["1A", "12V"], [16, "18 V"]]}},
+                           "analog": {"ac": {"C": {"in": "+5V", "out": "MID", "atten_db": {"1MHz": "20dB"}, "phase_deg": {"10k": [-90, 0]}}}}}, sch)
+    assert it["parts"]["R1"]["clamp"] == [[1, 12], [16, 18]] and list(it["analog"]["ac"]["C"]["atten_db"].items()) == [(1e6, 20)]
+    for clamp in ([["12V", "1A"]], [[1, "12W"]]):
+        try:
+            _D().load_intent({"parts": {"R1": {"clamp": clamp}}}, sch)
+        except ValueError as e:
+            assert "clamp" in str(e)
+        else:
+            raise AssertionError(clamp)

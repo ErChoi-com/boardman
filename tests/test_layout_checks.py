@@ -29,6 +29,7 @@ import test_stress as TS
 from kicad_mcp import explore_core as E
 from kicad_mcp import explore_pcb as X
 from kicad_mcp import layout_checks as L
+from kicad_mcp.app import get_or_create_net, pt
 from kicad_mcp.calculators import differential, impedance, layer_geometry
 from kicad_mcp.sync import sync_pcb_from_schematic
 
@@ -44,14 +45,29 @@ def _refused(f, cases):
         raise AssertionError(f"accepted {x!r}")
 
 
+def _plane(b, layer, net="GND", box=(100.5, 100.5, 139.5, 129.5)):
+    """A filled pour: what an impedance is measured against."""
+    z = pcbnew.ZONE(b)
+    z.SetLayer(layer)
+    z.SetNet(get_or_create_net(b, net))
+    o = z.Outline()
+    o.NewOutline()
+    x0, y0, x1, y1 = box
+    for q in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        o.Append(pt(*q))
+    b.Add(z)
+    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+
+
 def _pair_board(work, tag, w, gap, length=10.0, y=103.0):
-    """USB_D+ and USB_D- side by side on F.Cu, centre to centre w + gap apart, plus a SIG track."""
+    """USB_D+ and USB_D- side by side on F.Cu, centre to centre w + gap apart, plus a SIG track, over a plane."""
     pcb = TB._board(work, tag)
 
     def plant(b):
         TB._track(b, "USB_D+", pcbnew.F_Cu, [(104.0, y), (104.0 + length, y)], w)
         TB._track(b, "USB_D-", pcbnew.F_Cu, [(104.0, y + w + gap), (104.0 + length, y + w + gap)], w)
         TB._track(b, "SIG", pcbnew.F_Cu, [(104.0, 127.0), (110.0, 127.0)], 0.25)
+        _plane(b, pcbnew.B_Cu)
     return TB._edit(pcb, plant)
 
 
@@ -103,7 +119,9 @@ def test_an_uncoupled_pair_is_two_single_lines_and_other_nets_are_their_own(work
             assert f["kind"] == "single" and abs(f["z_ohm"] - impedance(kind, 0.25, h, er, t)) <= 0.5, f
     assert {f["net"] for f in r["findings"]} == {"USB_D+", "USB_D-", "SIG"}
     assert {f["net"] for f in L.check_impedance(pcb, {"SIG": 50}, 10)["findings"]} == {"SIG"}
-    assert L.check_impedance(pcb, {}, 10) == {"passed": True, "off_target_mm": 0.0, "findings": [], "not_checked": []}
+    assert L.check_impedance(pcb, {}, 10) == {
+        "status": "not checked", "passed": None, "why": "no impedance target given", "off_target_mm": 0.0,
+        "findings": [], "not_checked": []}
 
 
 def test_targets_come_from_the_layout_constraints_and_steer_the_search(work):
@@ -146,6 +164,44 @@ def test_tracks_it_cannot_work_out_are_listed_not_passed(work):
         r = L.impedance_findings(pcb, [("SIG", lay, (104, 103, 110, 103), w)], {"SIG": 50}, 10)
         assert not r["passed"] and r["findings"] == [] and len(r["not_checked"]) == 1, r
         assert why in r["not_checked"][0]["why"], r
+
+
+def test_the_planes_are_the_copper_that_is_there(work):
+    """Mistake caught: the next layer taken for the plane when its copper stops short, belongs to the track
+    itself, or is two layers down; an inner track with a plane on one side given a figure as if on both; the
+    opening a plane has round a via's hole read as a missing plane."""
+    from kicad_mcp.pcb_models_stackup import set_stackup
+    x0, x1, y = 104.0, 124.0, 103.0
+
+    def run(tag, layer, plant, target=50):
+        pcb = TB._board(work, tag)
+        b = pcbnew.LoadBoard(pcb)
+        b.SetCopperLayerCount(4)
+        TB._track(b, "SIG", layer, [(x0, y), (x1, y)], 0.2)
+        plant(b)
+        b.Save(pcb)
+        TB.forget()
+        set_stackup(pcb, copper_layers=4, dielectrics=[{"index": i, "thickness_mm": h, "epsilon_r": 4.5}
+                                                       for i, h in ((1, 0.2), (2, 1.1), (3, 0.2))])
+        return L.check_impedance(pcb, {"SIG": target}, 10), pcb
+
+    full, pcb = run("near", pcbnew.F_Cu, lambda b: _plane(b, pcbnew.In1_Cu))
+    near = round(impedance("microstrip", 0.2, 0.2, 4.5, layer_geometry(pcb, "F.Cu")["thickness_mm"]))
+    assert full["not_checked"] == [] and [f["z_ohm"] for f in full["findings"]] == [near], full
+    deep, _ = run("deep", pcbnew.F_Cu, lambda b: _plane(b, pcbnew.In2_Cu))
+    assert deep["not_checked"] == [] and deep["findings"][0]["z_ohm"] > 1.5 * near and deep["passed"] is False, deep
+    half, _ = run("half", pcbnew.F_Cu, lambda b: _plane(b, pcbnew.In1_Cu, box=(100.5, 100.5, 114.0, 129.5)))
+    assert abs(half["not_checked"][0]["length_mm"] - 10) <= 0.5 and not half["passed"], half
+    assert sorted((f["ok"] is None, round(f["length_mm"])) for f in half["findings"]) == [(False, 10), (True, 10)], half
+    own, _ = run("own", pcbnew.F_Cu, lambda b: _plane(b, pcbnew.In1_Cu, "SIG"))
+    assert own["passed"] is None and own["not_checked"], own
+    one, _ = run("one", pcbnew.In1_Cu, lambda b: _plane(b, pcbnew.In2_Cu))
+    assert one["passed"] is None and one["findings"][0]["ok"] is None, one
+    both, _ = run("both", pcbnew.In1_Cu, lambda b: (_plane(b, pcbnew.F_Cu), _plane(b, pcbnew.In2_Cu)))
+    assert both["not_checked"] == [] and both["findings"][0]["ok"] is not None, both
+    hole, _ = run("hole", pcbnew.F_Cu, lambda b: (TB._via(b, "SIG", 110.0, y), TB._via(b, "+5V", 116.0, y + 0.6),
+                                                  _plane(b, pcbnew.In1_Cu)), near)
+    assert hole["passed"] is True and hole["findings"][0]["length_mm"] == x1 - x0, hole
 
 
 def test_only_a_parallel_neighbour_alongside_sets_the_gap():
@@ -220,3 +276,142 @@ def test_copper_overload_counts_what_check_copper_fails(work):
         n = TB._counts(pcb)["copper_overload"]
         assert n == direct and (n > 0) == (w5 == 0.1), (w5, n, direct)
     assert E.load(pcb, "pcb")["hard"].count("copper_overload") == 1
+
+
+def _over_ground(work, tag, w, beside=None, net="GND", tracks=(), h=1.53):
+    """SIG, w wide, 25 mm along F.Cu of a 2-layer board with GND under it; beside: a pour of net that far from it."""
+    from kicad_mcp.pcb_models_stackup import set_stackup
+    pcb = TB._board(work, tag)
+
+    def plant(b):
+        TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, 121.5), (131.0, 121.5)], w)
+        for name, dy, wide, x0, x1 in tracks:
+            TB._track(b, name, pcbnew.F_Cu, [(x0, 121.5 + dy), (x1, 121.5 + dy)], wide)
+        _plane(b, pcbnew.B_Cu)
+        for side in (-1, 1) if beside else ():
+            y = sorted((121.5 + side * (w / 2 + beside), 121.5 + side * 7))
+            _plane(b, pcbnew.F_Cu, net, (104.5, y[0], 132.5, y[1]))
+            TB._via(b, net, 105.5, 121.5 + side * 6)
+        for z in b.Zones():
+            z.SetLocalClearance(10000)
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    set_stackup(pcb, dielectrics=[{"index": 1, "thickness_mm": h, "epsilon_r": 4.5}])
+    return TB._edit(pcb, plant)
+
+
+def test_a_pour_beside_the_track_counts(work):
+    """Mistake caught: a 2.9 mm track with GND 0.5 mm beside it passed as 49 ohm (41 with the pour, 34 at 0.2 mm), and
+    a 1.2 mm one that is right with GND at 0.2 mm failed as 78. Reference: the closed form for grounded coplanar
+    lines, within the 4 % that copper thickness takes off."""
+    from test_line_field import _grounded_coplanar
+    for i, (w, g, ok) in enumerate(((2.9, None, True), (2.9, 0.5, False), (2.9, 0.2, False), (1.2, None, False), (1.2, 0.2, True))):
+        f, = L.check_impedance(_over_ground(work, f"cp{i}", w, g), {"SIG": 50}, 10)["findings"]
+        assert f["ok"] is ok, (w, g, f)
+        if g:
+            assert 0.92 < f["z_ohm"] / _grounded_coplanar(w, g, 1.53, 4.5) < 1.01 and abs(f["pour_gap_mm"] - g) < 0.03, (w, g, f)
+
+
+def test_a_pour_of_the_tracks_own_net_or_a_track_beside_it_is_not_passed_over(work):
+    """Mistake caught: a track inside its own net's pour judged by its own width; a neighbouring track that decides
+    whether the impedance is in tolerance not said, wherever along the track it runs."""
+    r = L.check_impedance(_over_ground(work, "own", 2.9, 0.01, "SIG"), {"SIG": 50}, 10)
+    assert r["passed"] is None and "own net" in r["why"], r
+    r = L.check_impedance(_over_ground(work, "nb", 2.9, tracks=[("OTHER", 1.45 + 0.2 + 0.5, 1.0, 109.0, 117.0),
+                                                              ("OTHER", -1.45 - 0.2 - 0.5, 1.0, 109.0, 117.0)]), {"SIG": 50}, 10)
+    assert r["passed"] is None and "OTHER" in r["why"] and r["findings"][0]["ok"] is None, r
+    r = L.check_impedance(_over_ground(work, "far", 2.9, tracks=[("OTHER", 5.5, 0.2, 109.0, 117.0)]), {"SIG": 50}, 10)
+    assert r["passed"] is True, r
+
+
+def _pads_free(work, tag, plant, h=1.53):
+    from kicad_mcp.pcb_models_stackup import set_stackup
+    pcb = TB._board(work, tag)
+    set_stackup(pcb, dielectrics=[{"index": 1, "thickness_mm": h, "epsilon_r": 4.5}])
+
+    def all_(b):
+        _plane(b, pcbnew.B_Cu)
+        plant(b)
+        for z in b.Zones():
+            z.SetLocalClearance(10000)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    return TB._edit(pcb, all_)
+
+
+def _area(b, net, corners):
+    z = pcbnew.ZONE(b)
+    z.SetLayer(pcbnew.F_Cu)
+    if net:
+        z.SetNet(get_or_create_net(b, net))
+    z.Outline().NewOutline()
+    for q in corners:
+        z.Outline().Append(pt(*q))
+    b.Add(z)
+
+
+def _strip(b, net, y0, y1, x0=104.5, x1=132.5, via=True):
+    if via:
+        TB._via(b, net, x0 + 0.5, (y0 + y1) / 2)
+    _area(b, net, ((x0, min(y0, y1)), (x1, min(y0, y1)), (x1, max(y0, y1)), (x0, max(y0, y1))))
+
+
+def test_copper_that_is_not_two_even_pours_is_never_a_silent_pass(work):
+    """Mistake caught: the pour between the halves of a pair left out (77 ohm said, about 71 right by a finite-difference
+    solution); a pair with a pour on one side judged as if it had two; the longest gap of a tapering pour taken for all
+    of it; a pour with no net, or a loose piece, taken as ground."""
+    Y = 121.5
+
+    def pair(w, gap):
+        def tracks(b):
+            for net, s in (("USB_D+", -1), ("USB_D-", 1)):
+                TB._track(b, net, pcbnew.F_Cu, [(106.0, Y + s * (w + gap) / 2), (131.0, Y + s * (w + gap) / 2)], w)
+        return tracks
+
+    def between(b):
+        pair(2.0, 3.0)(b)
+        _strip(b, "GND", Y - 1.3, Y + 1.3)
+
+    def one_side(b):
+        pair(0.8, 0.15)(b)
+        _strip(b, "GND", Y + 0.95 + 0.2, Y + 7)
+
+    def two_sides(b):
+        one_side(b)
+        _strip(b, "GND", Y - 0.95 - 0.2, Y - 7)
+
+    def taper(b):
+        TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, Y), (131.0, Y)], 2.9)
+        for s in (-1, 1):
+            _area(b, "GND", ((104.5, Y + s * 1.55), (132.5, Y + s * 4.5), (132.5, Y + s * 7), (104.5, Y + s * 7)))
+            TB._via(b, "GND", 105.5, Y + s * 6)
+
+    def loose(net):
+        def plant(b):
+            TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, Y), (131.0, Y)], 2.9)
+            for s in (-1, 1):
+                _strip(b, net, Y + s * 1.65, Y + s * 2.65, via=False)
+        return plant
+    both = L.check_impedance(_pads_free(work, "two", two_sides), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
+    none = L.check_impedance(_pads_free(work, "no", pair(0.8, 0.15)), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
+    assert both < 0.97 * none, (both, none)
+    def even(b):          # 0.5 mm from both halves
+        pair(0.8, 0.15)(b)
+        for s in (-1, 1):
+            _strip(b, "GND", Y + s * (0.875 + 0.5), Y + s * 7)
+    r = L.check_impedance(_pads_free(work, "even", even), {"USB_*": 90}, 10)
+    assert r["passed"] is False and {round(f["z_ohm"]) for f in r["findings"]} == {80}, r      # 81 is the least that passes
+    mid = (both + none) / 2
+    edge = 100 * (none / mid - 1) * 0.6          # a tolerance only one of the two is in
+    for tag, plant, targets, tol, why in (
+            ("btw", between, {"USB_*": 80}, 10, "between the two halves"), ("one", one_side, {"USB_*": none}, edge, "one half"),
+            ("tap", taper, {"SIG": 50}, 10, "changes along it"), ("nonet", loose(None), {"SIG": 50}, 10, "tied to nothing"),
+            ("loose", loose("GND"), {"SIG": 50}, 10, "tied to nothing")):
+        r = L.check_impedance(_pads_free(work, tag, plant), targets, tol)
+        assert r["passed"] is None and why in r["why"], (tag, r)
+    assert L.check_impedance(_pads_free(work, "far", one_side), {"USB_*": 60}, 10)["passed"] is False     # wrong either way
+
+
+def test_a_target_that_names_no_track_is_said(work):
+    """Mistake caught: a misspelt net in the targets reads as checked."""
+    r = L.check_impedance(_over_ground(work, "sp", 2.9), {"SIG": 50, "SGI": 50}, 10)
+    assert r["status"] == "partly checked" and "SGI" in r["why"], r
