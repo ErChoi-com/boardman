@@ -6,7 +6,10 @@ sheet can be put through (check_board's 'drawing' section):
 - parts_overlap     two part bodies on top of each other
 - power_sideways    a power symbol not upright: ground must point down and supplies up (rotation 0)
 - off_grid          a pin end off the 1.27 mm grid
-- text_overlap      a Reference / Value / label on another text, on a body, or crossed by a wire
+- text_overlap      a Reference / Value / label on another text, on a body, on another part's pin,
+                    or crossed by a wire. Text widths are KiCad's own (sch_text.text_width)
+- in_title_block    a part, wire, label or text inside the page's title block (bottom right corner)
+- outside_frame     a part, wire, label or text on or outside the page's frame
 - labels_on_one_point  labels of different names on one point: KiCad joins their nets by name
 - too_close         two part bodies closer than the project's min_clearance (style), not touching
 - power_upside_down a cap with its ground side above (or level with) its other side, or fed by a supply symbol
@@ -38,8 +41,10 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .sch_labels import labels_sharing_a_point, refuse_label_on_label  # noqa: F401  (re-exported)
+from .sch_text import page, text_width
 
 GRID = 1.27
+TEXT_ROOM = 0.5       # a text closer than this to a foreign wire, pin or text reads as touching it
 
 
 def _k(x, y):
@@ -76,7 +81,7 @@ def _text_boxes(tree) -> list[tuple]:
             if rot in (90, 270):
                 ang = 90 - ang
             size = _font(p)
-            w, h = len(str(p[2])) * size * 0.72, size
+            w, h = text_width(str(p[2]), size), size
             eff = S.first(p, "effects")
             just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
             if ang == 0:
@@ -92,7 +97,7 @@ def _text_boxes(tree) -> list[tuple]:
 def _label_boxes(labels) -> list[tuple]:
     out = []
     for head, text, (x, y), ang in labels:
-        L = len(text) * 1.27 * 0.72 + (0.3 if head == "label" else 2.6)
+        L = text_width(text) + (0.3 if head == "label" else 2.6)
         dx, dy = {0: (1, 0), 90: (0, -1), 180: (-1, 0), 270: (0, 1)}.get(ang, (1, 0))
         ex, ey = x + dx * L, y + dy * L
         if head == "label":
@@ -504,17 +509,74 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
             add("labels_on_one_point", f"labels {', '.join(sorted(names))} sit on the same point {pt}: their nets are "
                                        "joined by name (a short ERC only warns about); move one to its own net")
     texts = _text_boxes(tree) + _label_boxes(labels)
-    for (ra, fa, ba), (rb, fb, bb) in itertools.combinations(texts, 2):
+    anchor = {id(t): pt for t, (_, _, pt, _) in zip(texts[-len(labels):] if labels else [], labels)}
+    pin_lines = _pin_lines(s)
+    near = lambda box: (box[0] - TEXT_ROOM, box[1] - TEXT_ROOM, box[2] + TEXT_ROOM, box[3] + TEXT_ROOM)  # noqa: E731
+    for ta, tb in itertools.combinations(texts, 2):
+        (ra, fa, ba), (rb, fb, bb) = ta, tb
         if _overlap(ba, bb):
             add("text_overlap", f"{ra} {fa} on {rb} {fb}")
-    for ref, field, box in texts:
+        elif _overlap(near(ba), bb) and ra != rb:
+            add("text_overlap", f"{ra} {fa} less than {TEXT_ROOM} mm from {rb} {fb}: they read as one text")
+    for t in texts:
+        ref, field, box = t
         hit = sorted({o for o, b in shapes if _overlap(box, b) and o != ref})
         if hit:
             add("text_overlap", f"{ref} {field} on the body of {hit}")
+        own = anchor.get(id(t))   # a label sits on its own wire
         wires = [sg for sg in segs if _seg_in_box(sg, box)]
+        close = [sg for sg in segs if not wires and _seg_in_box(sg, near(box))
+                 and not (own and _on_seg(own, sg, 0.02))]
         if wires:
             add("text_overlap", f"{ref} {field} crossed by wire {wires[0][0]}–{wires[0][1]}")
+        elif close:
+            add("text_overlap", f"{ref} {field} less than {TEXT_ROOM} mm from wire {close[0][0]}–{close[0][1]}")
+        pins = sorted({pin for pin, sg in pin_lines if pin.rpartition(".")[0] != ref and _seg_in_box(sg, near(box))
+                       and not (own and _on_seg(own, sg, 0.02))})
+        if pins:
+            add("text_overlap", f"{ref} {field} on the pin {', '.join(pins)}")
+    _page(s.text, bodies, segs, texts, add)
     return issues
+
+
+def _pin_lines(s) -> list[tuple]:
+    """(pin, ((x, y) at its end, (x, y) at the body)) of every drawn pin on the sheet."""
+    out = []
+    for _, _, t in s.placed():
+        info = SC._sym_summary(t)
+        try:
+            lib = s.lib_symbol_tree(info["lib_id"])
+            ends = SC._pin_positions(s, t)
+        except KeyError:
+            continue
+        for lp, p in zip(SC._lib_pins(lib, info["unit"]), ends):
+            ox, oy = p["outward"]
+            out.append((p["pin"], ((p["x_mm"], p["y_mm"]), (p["x_mm"] - ox * lp["length"], p["y_mm"] - oy * lp["length"]))))
+    return out
+
+
+def _page(text: str, bodies: dict, segs: list, texts: list, add) -> None:
+    """Things inside the title block or on / outside the frame, one finding per part or label."""
+    pg = page(text)
+    frame, title = pg["frame"], pg["title_block"]
+    things: dict = {}
+    for ref, bs in bodies.items():
+        things.setdefault(ref if not ref.startswith("#") else "a power symbol", []).extend(bs)
+    for ref, field, box in texts:
+        things.setdefault(ref if field == "label" else (ref if not ref.startswith("#") else "a power symbol"), []).append(box)
+    wires = [(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])) for a, b in segs]
+    if wires:
+        things["wires"] = wires
+    inside = sorted(n for n, bs in things.items()
+                    if any(b[0] < title[2] and title[0] < b[2] and b[1] < title[3] and title[1] < b[3] for b in bs))
+    out = sorted(n for n, bs in things.items()
+                 if any(b[0] < frame[0] or b[1] < frame[1] or b[2] > frame[2] or b[3] > frame[3] for b in bs))
+    if inside:
+        add("in_title_block", f"{', '.join(inside)}: drawn inside the title block of the {pg['paper']} page "
+                              f"(x {title[0]:g}-{title[2]:g}, y {title[1]:g}-{title[3]:g} mm); keep that corner clear")
+    if out:
+        add("outside_frame", f"{', '.join(out)}: on or outside the frame of the {pg['paper']} page "
+                             f"({frame[0]:g} mm inside the paper's edge)")
 
 
 def _wires_and_labels(tree) -> tuple[list, list]:
