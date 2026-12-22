@@ -803,3 +803,52 @@ def test_discrete_regulator_named_by_its_fb_net(work):
         assert "NOPE" in str(e)
     else:
         raise AssertionError("an fb net that is not in the schematic must be refused")
+
+
+def test_intent_text_is_read_as_people_write_it(work):
+    """Through every reader that load_intent hands _num to. Catches: '1M' or '8MHz' read by SPICE's rule as milli, so
+    a wrong goal looks met, and a prefix lost on a key that is named after its unit."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    SC.add_symbol(sch, "Device:Crystal", 200, 60, ref="Y1", value="8MHz")
+    it = _D().load_intent({
+        "rails": {"+5V": "5 V"}, "nets": {"MID": "2500mV±100mV"}, "filters": {"MID": "1M±10%"},
+        "regulators": {"R1": {"vref": "800m"}}, "adc": {"MID": {"full_scale": "3.3V"}},
+        "leds": {"default": {"vf": "2.1V", "min_ma": "500uA", "max_ma": "20mA"}},
+        "crystals": {"Y1": {"load_pf": "18pF", "freq_mhz": "8MHz", "esr_ohm": "0.1k", "gm_ma_v": "25 mA/V", "c0_pf": 7}},
+        "loads": {"+5V": "250mA"}, "parts": {"R1": {"v_abs": "4 V"}}, "ambient_c_max": "50 °C",
+        "copper": {"temp_rise_c": "10", "drop_max": "50m"}, "i2c": {"MID": {"cb_pf": "50p"}},
+        "environment": {"temp_c": ["-20", "70"], "esd_kv": "8kV"}}, sch)
+
+    def near(got, want):
+        assert abs(got - want) <= 1e-9 * abs(want), (got, want)
+    near(it["rails"]["+5V"][0], 5)
+    for got, want in zip(it["nets"]["MID"] + it["filters"]["MID"], (2.4, 2.6, 0.9e6, 1.1e6)):
+        near(got, want)
+    y, led = it["crystals"]["Y1"], it["leds"]["default"]
+    for got, want in ((it["regulators"]["R1"]["vref"], 0.8), (led["min_ma"], 0.5), (led["max_ma"], 20), (y["load_pf"], 18),
+                      (y["freq_mhz"], 8), (y["esr_ohm"], 100), (y["gm_ma_v"], 25), (y["c0_pf"], 7),
+                      (it["copper"]["drop_max"], 0.05), (it["i2c"]["MID"]["cb_pf"], 50), (it["environment"]["esd_kv"], 8)):
+        near(got, want)
+    near(_D()._num("1meg", "x"), 1e6)
+    near(_D()._num("1MEG", "x"), 1e6)
+    near(_D()._num("4k7", "x"), 4700)
+    near(_D()._num("1m", "x"), 1e-3)
+    an = _D().load_intent({"analog": {"ac": {"CH": {"in": "+5V", "out": "MID", "f3db": "1.5MHz±10%"}}}}, sch)
+    near(an["analog"]["ac"]["CH"]["f3db"][0], 1.35e6)
+
+
+def test_an_intent_that_cannot_be_meant_is_refused_with_its_text(work):
+    """Catches: a 3 MV rail (or, read as milli, a 3 mV one) taken as the goal, and unreadable text half read."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    for text, intent in (("3M", {"rails": {"+5V": "3M"}}), ("3m", {"rails": {"+5V": {"nom": "3m"}}}),
+                         ("3 MV", {"nets": {"MID": "3 MV±5%"}}), ("5 volts or so", {"rails": {"+5V": "5 volts or so"}}),
+                         ("2.5x", {"nets": {"MID": "2.5x±5%"}}), ("1k2k", {"filters": {"MID": "1k2k"}}),
+                         ("2MA", {"loads": {"+5V": "2MA"}}), ("8 MHZ!", {"filters": {"MID": "8 MHZ!"}})):
+        try:
+            _D().load_intent(intent, sch)
+        except ValueError as e:
+            assert repr(text) in str(e), (text, str(e))
+        else:
+            raise AssertionError(f"accepted {intent}")

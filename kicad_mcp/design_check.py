@@ -82,13 +82,42 @@ _PCT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
 
 
 # ----------------------------------------------------------------------------- intent
+_PREFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3,
+           "M": 1e6, "meg": 1e6, "G": 1e9}
+_QUANTITY = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*((?i:meg)|[fpnuµμmkKMG])?"
+                       r"((?i:V|A|Hz|F|H|W|s|S|Ω|Ω|ohms?|dB|C|°C|°|deg|A/V|V/V))?")
+_RKM_VALUE = re.compile(r"(\d+)([kKMmunp])(\d+)")         # 4k7
+_KEY_UNIT = {"_pf": 1e-12, "_ma": 1e-3, "_ma_v": 1e-3, "_mhz": 1e6, "_kv": 1e3}    # a key's own unit: load_pf 18 is 18 pF
+# (which keys, unit, least and most that is not a slip of the pen). A range or a wanted value may be small or 0
+_SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
+    (r"rails\[", "V", 0.01, 1e4), (r"nets\[|adc\[|regulators\[.*(vref|want)|leds\[.*(vf|_v)", "V", 0, 1e4),
+    (r"loads\[", "A", 0, 1e4), (r"leds\[.*_ma$", "mA", 0, 1e5), (r"filters\[", "Hz", 0, 1e12),
+    (r"_pf$|crystals\[.*want", "pF", 0, 1e6), (r"freq_mhz$", "MHz", 0, 1e5))]
+
+
 def _num(v, what: str) -> float:
+    """A number of the intent, or text as people write it: '1M' is mega and '1m' milli ('1meg' works too), '4k7',
+    '3.3 V', '100 mA'. For a key named after its unit (load_pf, freq_mhz) text with a unit or prefix is
+    converted: '18pF' is 18. Text it can't read, or a value absurd for the quantity, is a ValueError."""
+    x = v
     if isinstance(v, str):
-        try:
-            v = SIM._spice_value(v)
-        except AttributeError:
-            raise ValueError(f"{what}: {v!r} is not a number") from None
-    return CV._finite(v, what)
+        t = v.strip()
+        if m := _RKM_VALUE.fullmatch(t):
+            x, scaled = float(f"{m[1]}.{m[3]}") * _PREFIX[m[2]], True
+        elif m := _QUANTITY.fullmatch(t):
+            pre = m[2] or ""
+            x, scaled = float(m[1]) * _PREFIX["meg" if len(pre) == 3 else pre], bool(m[2] or m[3])
+        else:
+            raise ValueError(f"{what}: {v!r} is not a number like 3.3, '4.7k', '100m' (milli) or '1M' (mega)")
+        if scaled:
+            key = next((k for k in sorted(_KEY_UNIT, key=len, reverse=True) if what.endswith(k)), None) or (
+                "_pf" if what.startswith("crystals[") and what.endswith("].want") else None)
+            x /= _KEY_UNIT.get(key, 1.0)
+    x = CV._finite(x, what)
+    for keys, unit, lo, hi in _SANE:
+        if keys.search(what) and (abs(x) > hi or 0 < abs(x) < lo):
+            raise ValueError(f"{what}: {v!r} reads as {x:g} {unit}, which can't be meant ('M' is mega, 'm' is milli)")
+    return x
 
 
 def _tol(v, what: str) -> float:
@@ -115,11 +144,11 @@ def _want(spec, nominal: float | None, what: str) -> tuple[float, float]:
             raise ValueError(f"{what}: min {lo} is above max {hi}")
         return lo, hi
     if isinstance(spec, str):
-        m = re.fullmatch(r"\s*([+-]?[\d.]+(?:e[+-]?\d+)?[a-zA-Z]*)?\s*(?:(±|\+/?-)\s*([\d.]+)\s*(%?))?\s*", spec)
+        m = re.fullmatch(r"\s*(.*?)\s*(?:(±|\+/?-)\s*(.+?)\s*(%?))?\s*", spec)
         if not m or not (m.group(1) or m.group(2)):
             raise ValueError(f"{what}: {spec!r} is not like '12±5%', '1.6k±10%', '±15%' or [min, max]")
         if m.group(1):
-            v = _num(re.sub(r"(?i)(v|hz|a|f)$", "", m.group(1)) or m.group(1), what)
+            v = _num(m.group(1), what)
         elif nominal is None:
             raise ValueError(f"{what}: {spec!r} needs a value to be relative to")
         else:
@@ -127,7 +156,9 @@ def _want(spec, nominal: float | None, what: str) -> tuple[float, float]:
         if not m.group(2):
             d = abs(v) * 0.01
         else:
-            t = float(m.group(3))
+            t = _num(m.group(3), "percent" if m.group(4) else what)
+            if t < 0:
+                raise ValueError(f"{what}: {spec!r}: the tolerance can't be negative")
             d = abs(v) * t / 100 if m.group(4) else t
         return v - d, v + d
     v = _num(spec, what)
@@ -962,7 +993,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     wasn't checked: tell the user that sentence. not_looked_at is a fixed list of what no section covers. The
     result is kept in <project>/.kicad-mcp for fab_package.
 
-    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
+    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %; in text M is mega,
+    m is milli, and '18pF' works for load_pf):
       rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
       nets {"VREF": "2.5±2%", "ADC_IN": [0, 3.3]}       DC ranges (what check_voltages calls expect)
       regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}   (+ "fb": "NET" for a
