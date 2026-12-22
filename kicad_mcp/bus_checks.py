@@ -348,7 +348,8 @@ def usb(b, findings, needs, corners, finding):
         data = {p: (side, net) for p, (name, net) in pins.items() if (side := usb_side(name))}
         if not data:
             continue          # a connector with no data pins (power only)
-        wired = {p: d for p, d in data.items() if d[1] and _reaches(b, d[1], conn)}
+        sides = {net: {s for s, n in data.values() if n == net} for _, net in data.values() if net}
+        wired = {p: d for p, d in data.items() if d[1] and (_reaches(b, d[1], conn) or len(sides[d[1]]) > 1)}
         n, total = len(wired), len(data)
         gone = sorted(f"{side} ({p})" for p, (side, _) in data.items() if p not in wired)
         findings.append(finding("usb_data_lines", conn, [conn], f"{conn}: no data pin is wired: a power-only port" if not n else

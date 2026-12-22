@@ -134,6 +134,12 @@ def test_usb_c_rd_is_5k1_within_the_sink_tolerance(work):
     assert [(n["check"], n["part"]) for n in out["needs"]] == [("usb_cc_rd", "CC1")] and not _find(out, "usb_cc_rd"), out
 
 
+def _chip(sch):
+    """The microcontroller the lines go to: with no chip there is no port to check."""
+    SC.add_symbol(sch, _MCU[0], 200, 100, ref="U1", value=_MCU[1])
+    SC.label_pin(sch, "U1.33", "USB_DP")
+
+
 def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resistor(work):
     """D+ through a 22 Ω series resistor, then a pull-up to a rail: the pull-up against 1.5 kΩ ± 5 %
     and its rail against 3.0–3.6 V. No pull-up on either line is a need. Catches: the pull-up not
@@ -143,6 +149,7 @@ def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resisto
                           ("1.5k", "+3V3", (2.9, 3.4))):
         sch = _new(work)
         _usb_c(sch)
+        _chip(sch)
         SC.label_pin(sch, "J1.A6", "DP")
         _r(sch, "R1", "DP", "USB_DP", "22", 60)
         _r(sch, "R2", rail, "USB_DP", rp, 90)
@@ -155,6 +162,7 @@ def test_usb_full_speed_pullup_is_1k5_to_a_3v3_rail_even_behind_a_series_resisto
         assert out["needs"] == [], out["needs"]
     sch = _new(work)
     _usb_c(sch)
+    _chip(sch)
     SC.label_pin(sch, "J1.A6", "DP")
     _r(sch, "R1", "DP", "USB_DP", "22", 60)
     out = _D().check_design(sch, {})
