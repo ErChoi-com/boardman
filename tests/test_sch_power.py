@@ -129,6 +129,7 @@ def test_a_lone_capacitor_goes_to_the_nearest_load(work):
         (("R1", 40, 60), ("R2", 88, 60), ["C1.1", "R2.1"]),                       # 30 and 18 away
         (("R1", 53, 60), ("R2", 95, 60), ["C1.1", "R1.1"]),                       # 17 and 25
         (("R1", 60, 72), ("R2", 88, 60), ["C1.1", "R2.1"]),                       # 10 + 12 and 18
+        (("R1", 60, 48), ("R2", 88, 60), ["C1.1", "R2.1"]),                       # the same, from above
         (("R1", 41, 60), ("R3", 52, 60), ("R2", 90, 60), ["C1.1", "R1.1", "R3.1"]),   # 29 and 18, and 20
     )
     for *loads, want in cases:
@@ -154,13 +155,14 @@ def test_the_symbol_is_at_the_rails_end_of_the_group(work):
 
 
 def test_level_pins_give_the_symbol_to_the_one_facing_it(work):
-    """Two pins level with each other, one pointing up and one sideways, in either order. Catches: the first one
-    taken, whose symbol then hangs on a bent stub."""
-    for order in (("R1.1", "R2.1"), ("R2.1", "R1.1")):
-        sch = _parts(work, ("R1", 60, 60, 270), ("R2", 70, 60, 0))
-        PW.wire_power(sch, "+5V", list(order))
-        (x, y), = _symbol_places(sch, "+5V")
-        assert (x, y < 60) == (70, True), (order, x, y)
+    """Two pins level with each other, one pointing the symbol's way (up for a supply, down for ground) and one
+    sideways, in either order. Catches: the first one taken, whose symbol then hangs on a bent stub."""
+    for rail, rot in (("+5V", 0), ("GND", 180)):
+        for order in (("R1.1", "R2.1"), ("R2.1", "R1.1")):
+            sch = _parts(work, ("R1", 60, 60, 270), ("R2", 70, 60, rot))
+            PW.wire_power(sch, rail, list(order))
+            (x, y), = _symbol_places(sch, rail)
+            assert x == 70 and (y < 60) == (rail == "+5V") and y != 60, (rail, order, x, y)
 
 
 def test_bad_pins_change_nothing(work):
