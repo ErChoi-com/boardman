@@ -164,3 +164,123 @@ DMA transfers are 32-bit to 32-bit from ADC_DR (RM0008 §11.12 p.237 asks for wo
 19. **Timing assumed by polling tests:** test E reads each result before the next conversion completes,
     which holds on a chip (sample times of 160 to 640 ADC cycles). A model that finishes a whole sequence
     at once will show an overrun and lost data there.
+
+## Second set: STM32L151, STM32L053 (L0x3), STM32U575, PY32F030
+
+Written the same way, from the reference manuals only, and only compiled.
+
+| chip | firmware | expected results | sources | manual |
+|---|---|---|---|---|
+| STM32L151 | `l151.c` | `l151.expected.json` (50 words, 0 "not known") | `l151.sources.md` | RM0038 Rev 18 |
+| STM32L053 (L0x3) | `l0x3.c` | `l0x3.expected.json` (58 words, 3 "not known") | `l0x3.sources.md` | RM0367 Rev 8 |
+| STM32U575 (ADC1) | `u575.c` | `u575.expected.json` (59 words, 4 "not known") | `u575.sources.md` | RM0456 Rev 7 |
+| PY32F030 | `py32f030.c` | `py32f030.expected.json` (52 words, 0 "not known") | `py32f030.sources.md` | PY32F030 reference manual V1.2 (Chinese) |
+
+Build as above with `-mcpu=cortex-m3` (L151), `-mcpu=cortex-m0plus` (L0x3, PY32F030) or `-mcpu=cortex-m33`
+(U575); all four build without warnings with `-Wall -Wextra` (1.6 to 2.2 KiB). `link.ld` is unchanged.
+PY32F030 citations read `PY32F030_RM §x.y p.N`: the Chinese manual's own section numbers and its "N/412" page
+footer (the English PY32F003 manual was only a reading aid; the SVD was used only to cross-check base addresses).
+U575 results are 14-bit (`resolution_bits` = 14 in its JSON; named `RES12`/`RES8` words use 12 or 8 bits).
+Timeout codes `0xE1nn` belong to test `a` (L151 HSIRDY/ADONS, U575 LDORDY); the rest are as above. On U575
+`stop(n)` uses only n; on L151 `on(n)`/`off(n)` wait for ADONS and `seq(.., n)` for RCNR = 0.
+
+Chip-specific (`I`) tests and differences:
+- L151: no calibration (no `B` words); "ready" is ADONS, and every SQRx write is followed by RCNR = 0.
+  `E` uses EOCS = 1 (EOC per conversion); EOC clearing by writing 0 is tested with EOCS = 0. `G` checks that
+  DR keeps channel 1, RCNR stays 0 while OVR = 1, SWSTART is ignored while OVR = 1, and recovery. `H` stops
+  continuous conversions by rewriting SQR5 (the L1 has no ADSTP) and powers off (ADONS = 0). `I`: freeze
+  mode (DELS = 001: the next conversion waits for a DR read, or for EOC cleared by writing 0, seen on STRT);
+  8-bit left alignment (half-word basis, bits 15:8), 6-bit left (byte basis, bits 7:2), 12-bit left;
+  PDI = 1. RES, SCAN, DELS, PDI and SMPRx are written with ADON = 0, so the ADC is powered off around them.
+- L0x3: ADVREGEN set by software in `A`; calibration with EOCAL, DR[6:0] = CALFACT and CALFACT forcing
+  while ADEN = 1 (`B`). No sequencer registers: `E`/`F` use SCANDIR = 1, i.e. order 5, 3, 1 (word names say
+  so); `I` adds SCANDIR = 0 (1, 3, 5), RES 8-bit and 6-bit left, OVRMOD = 1, WAIT mode, AUTOFF (no ADRDY,
+  conversion still works), and ADVREGEN = 0 followed by ADEN = 1 setting ADVREGEN again.
+- U575: VDDA validated (PWR_SVMCR.ASV) before use; DEEPPWD = 0, ADVREGEN = 1, LDORDY (`A`); calibration with
+  ADCALLIN = 1 and the factor read through CAPTURE_COEF / CALINDEX / CALFACT2 (`B`); PCSEL set for each
+  channel; configuration written with ADEN = 1. `G` waits for OVR with the 8-stage DR FIFO. `I`: DR FIFO
+  (5, 1, 3 converted unread, then read in order), RES encodings 01 (12-bit) and 11 (8-bit), LSHIFT = 2
+  (14-bit data in bits 15:2), AUTDLY, and DEEPPWD = 1 clearing ADVREGEN and LDORDY.
+- PY32F030: no ADRDY, no ADDIS, no regulator; ADEN is "rs", so the ADC is calibrated once before the first
+  enable and stays enabled to the end (`H` stops with ADSTP only). CCSR CALON / CALFAIL after calibration.
+  Order by SCANDIR only (as L0x3). `I`: SCANDIR = 0, OVRMOD = 1, WAIT mode, 12-bit left alignment, and a
+  write of 0 to ADEN leaving the ADC enabled. Resolution is not tested (see item 33).
+
+Not tested because the manual calls the write forbidden or gives no defined result: ADSTART with ADEN = 0
+(RM0367 §14.3.7 p.311, RM0456 §33.4.10 p.1283, PY32F030_RM §14.10.3 p.151 note); SWSTART with ADONS = 0 or
+RCNR = 1 on L151 (§12.15.3 p.294); ADCAL or CFGR1/CFGR2 writes with ADEN = 1 on L0x3 (§14.3.7 p.311).
+
+| chip | ADC clock | pins (analog) | DMA |
+|---|---|---|---|
+| L151 | HSI 16 MHz / 4 = 4 MHz (ADC_CCR.ADCPRE = 10, the ADC clock is always HSI); CPU on MSI 2.1 MHz, DELS = 011 | PA1, PA3, PA5 (MODER = 11; RM0038 Table 41 p.196-197) | DMA1 channel 1 (Table 55 p.255) |
+| L0x3 | PCLK/2 (CKMODE = 01, about 1 MHz from MSI), LFMEN = 1 | PA1, PA3, PA5 (datasheet; MODER = 11, also the reset state) | DMA1 channel 1, DMA_CSELR.C1S = 0000 (RM0367 §11.3.2 Table 51 p.266, §11.6.7 p.285) |
+| U575 | HCLK = MSIS 4 MHz (RCC_CCIPR3.ADCDACSEL = 000), PRESC /1 | datasheet; no GPIO write (analog is the reset state, §13.4.1 p.633) | GPDMA1 channel 0, REQSEL = 0 = adc1_dma (RM0456 Table 137 p.687), word to word, BNDT = 12 bytes, LLR = 0 |
+| PY32F030 | PCLK = HCLK = HSISYS after reset (CKMODE = 0000) | PA1, PA3, PA5 (datasheet; MODER = 11, also the reset state) | DMA channel 1, SYSCFG_CFGR3.DMA1_MAP = 00000 = ADC (§10.1.3 p.95-97, 表 11-3 p.103) |
+
+### What the manuals left unclear (continued)
+
+20. **L151, meaning of EOC with EOCS:** ADC_SR (§12.15.1 p.290) describes EOC = 1 as "conversion complete
+    (EOCS = 0), or sequence complete (EOCS = 1)", the reverse of ADC_CR2.EOCS (p.295) and §12.11.2 p.284-285
+    (EOCS = 1: EOC after each conversion). The firmware follows CR2 and §12.11.2.
+21. **L151, 8-bit right-aligned format** is not shown (Fig.44-46 p.276 cover 12-bit and 6-bit left only).
+    Only the stated left-aligned forms are tested (half-word basis for 8-bit, byte basis for 6-bit).
+22. **L151, "ADC_DR is emptied by reading it or by clearing the EOC bit"** (§12.11.4 p.285): whether DR then
+    still reads the old value is not stated; the EOC write-0 test runs with EOCS = 0 and DMA = 0 to stay
+    outside that rule. Whether a SWSTART ignored while OVR = 1 stays pending until OVR is cleared is not
+    stated either (§12.11.1 p.284 describes the DMA case); the firmware rewrites the sequence after clearing
+    OVR, which resets any pending conversion (§12.3.3 note p.270).
+23. **L151, freeze mode with EOCS = 1:** the delay is inserted after each sequence when EOCS = 1 (note
+    p.280); whether the freeze (DELS = 001) then also applies per conversion is not stated. The freeze test
+    uses one channel, CONT = 1, EOCS = 0, and observes STRT.
+24. **L151, required delay:** note 3 p.296 asks for 7 or 15 APB cycles of delay depending on the APB/ADC clock
+    ratio "if the ADC is the only peripheral". The firmware uses DELS = 011 (15 cycles) everywhere except in
+    the freeze test.
+25. **L0x3, resolution format:** §14.4.2 p.316 says the result "is always 12 bits wide" with unused LSBs read
+    as zero, while Figure 44 p.320 shows 8-bit right-aligned data in bits 7:0 and 6-bit left-aligned data in
+    bits 7:2 (as item 16 for C011). The expectations follow Figure 44.
+26. **L0x3 and PY32F030 have no arbitrary channel order** (CHSELR bit mask, SCANDIR only: RM0367 §14.3.8
+    p.311, PY32F030_RM §14.3.6 p.136-137), so the "5, 1, 3" tests convert 5, 3, 1 (SCANDIR = 1).
+27. **L0x3, ADEN right after calibration:** RM0367 has no "four ADC clock cycles" caution (RM0490 and RM0440
+    have one); it says only to wait for ADCAL = 0 after EOCAL (§14.3.3 p.306). Not tested.
+28. **U575, overrun definition:** §33.4.26 p.1303 sets OVR when a conversion completes with the eight-stage DR
+    FIFO full, but ADC_ISR.OVR (§33.6.1 p.1342) is set when a conversion completes "while EOC was already
+    set". `I_FIFO_OVR` is therefore "not known"; `G` is written to pass under either reading (it waits for OVR
+    and checks the first DR read, channel 1). Whether EOC stays 1 while the FIFO still holds data is not
+    stated (`I_FIFO_EOC_AFTER_FIRST_READ`, "not known").
+29. **U575, calibration factors:** values after calibration are not given (`B_CALFACT2_IDX0`, "not known").
+    Index 1001 is said to be "reset" once a calibration completes (note p.1281); the expectation reads that as
+    the Table 309 reset value 0x3000 1100. The "extended calibration mode" exists "on some product versions"
+    (p.1281) and is not used.
+30. **U575, AUTDLY with the DR FIFO:** §33.4.28 p.1306 says a new conversion waits until DR is read or EOC is
+    cleared; how this combines with the eight-stage FIFO is not stated. `I_AUTDLY_OVR` = 0 follows §33.4.28.
+31. **U575, analog supply and clock:** PWR_SVMCR.ASV is "mandatory to use the analog peripherals" (§10.10.5
+    p.451); what the ADC does without it is not stated. The ADC kernel clock from HCLK needs a ~50 % duty
+    cycle (§11.4.13 p.499), so HPRE stays /1. tSTAB, tADCVREG_STUP and the maximum ADC clock are datasheet
+    values.
+32. **U575, pins:** RM0456 §33.4.2 Table 304 p.1271 lists ADCx_INy without a pin map (the map is in the
+    datasheet); GPIO reset state is analog (§13.4.1 p.633), so the firmware writes no GPIO register.
+33. **PY32F030, disabling the ADC:** ADC_CR.ADEN is "rs" (writing 0 has no effect, §1 p.18) and there is no
+    ADDIS bit; the disable procedure (§14.3.3 p.135) only stops conversions with ADSTP. The manual gives no
+    way to set ADEN = 0 again. Consequences: calibration (ADEN = 0 only, §14.3.2 p.135) is done once, before
+    the first enable; RESSEL ("only when ADEN = 0", §14.10.4 p.153) and CKMODE (§14.10.5 p.154) cannot be
+    changed afterwards, so no resolution test is done. `I_ADEN_AFTER_W0` = 1 records the rs reading.
+34. **PY32F030, when CFGR1 may be written:** §14.3.5 p.136 allows ADC_CFGRi writes only with ADEN = 1 and
+    ADSTART = 0, while the RESSEL field (p.153) may be written only with ADEN = 0. The firmware writes CFGR1
+    only with ADEN = 1 and keeps RESSEL = 00 (its reset value).
+35. **PY32F030, calibration clock:** calibration "only supports the system clock as ADC clock" (§14.3.2
+    p.135), but CKMODE offers PCLK or HSI with dividers (§14.10.5 p.153-154). The firmware uses CKMODE = 0000
+    (PCLK, equal to SYSCLK after reset since HPRE = PPRE = /1, §8.6.3 p.66-67).
+36. **PY32F030, data format for 10/8/6-bit:** the alignment table (§14.5.1 p.143) is garbled in the text (rows
+    with DATA[9:0], DATA[7:0], DATA[6:0] and extra zero fields), and §14.4.1 p.140 says the result is 12 bits
+    wide with zero low bits. Only 12-bit right and left alignment are tested.
+37. **PY32F030, ADEN after calibration:** "ADEN cannot be set during 4 ADC clocks after ADCAL is cleared by
+    hardware and ADCAL = 1" (§14.3.3 p.135) is self-contradictory as written; since ADEN cannot be cleared,
+    an ignored ADEN could not be retried cleanly, so the firmware waits (POSTCAL_DELAY) instead of testing it.
+38. **PY32F030, enable without a ready flag:** Fig.14-2 p.135 shows an "8T" setup after ADEN; there is no ADRDY.
+    The firmware waits a fixed delay. Fig.14-11 p.146 (wait mode) is captioned with "AUTDLY = 1", a bit this ADC
+    does not have; the firmware uses CFGR1.WAIT (bit 14, p.152).
+39. **PY32F030, reference voltage:** the ADC chapter names no separate reference input (Fig.14-1 p.134 shows
+    only VCCA/VDDA) and its formulas use VCC (§14.8 p.148). The inputs assume VCC = 3.3 V.
+40. **PY32F030, overrun flag wording:** ADC_ISR.OVR (§14.10.1 p.149) reads "set when EOC is set, indicating a new
+    conversion has completed" in the Chinese text; §14.5.2 p.143 (OVR when a conversion completes while EOC = 1)
+    is used.

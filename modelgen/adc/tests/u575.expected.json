@@ -1,0 +1,418 @@
+{
+ "chip": "STM32U575 (ADC1)",
+ "vref_volts": 3.3,
+ "inputs": {
+  "1": 0.5,
+  "3": 1.5,
+  "5": 2.5
+ },
+ "resolution_bits": 14,
+ "result_base": "RAM_BASE + 0x100",
+ "results": [
+  {
+   "word": 0,
+   "name": "DONE",
+   "expect": 2915094736,
+   "source": "firmware: written last; absent if the run did not reach the end"
+  },
+  {
+   "word": 1,
+   "name": "ERR_FIRST",
+   "expect": 0,
+   "source": "firmware: first timeout code (README.md); every wait here ends per the manual sections cited in the .c"
+  },
+  {
+   "word": 2,
+   "name": "ERR_COUNT",
+   "expect": 0,
+   "source": "firmware: number of timeouts"
+  },
+  {
+   "word": 3,
+   "name": "ERR_LAST",
+   "expect": 0,
+   "source": "firmware: last timeout code"
+  },
+  {
+   "word": 4,
+   "name": "A_CR_RESET",
+   "expect": 536870912,
+   "source": "RM0456 \u00a733.6.3 p.1345 (reset value 0x2000 0000: DEEPPWD = 1), \u00a733.4.6 p.1277"
+  },
+  {
+   "word": 5,
+   "name": "A_CFGR1_RESET",
+   "expect": 2147483648,
+   "source": "RM0456 \u00a733.6.4 p.1348 (reset value 0x8000 0000)"
+  },
+  {
+   "word": 6,
+   "name": "A_CR_AFTER_DEEPPWD0",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.6 p.1277 step 1"
+  },
+  {
+   "word": 7,
+   "name": "A_LDORDY",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.6 p.1277 step 2, \u00a733.6.1 p.1342 (LDORDY: regulator ready)"
+  },
+  {
+   "word": 8,
+   "name": "A_CR_AFTER_REGULATOR",
+   "expect": 268435456,
+   "source": "RM0456 \u00a733.6.3 p.1346 (ADVREGEN = 1)"
+  },
+  {
+   "word": 9,
+   "name": "B_CR_AFTER_CAL",
+   "expect": 268500992,
+   "source": "RM0456 \u00a733.4.8 p.1279 step 5, \u00a733.6.3 p.1345-1346 (ADCAL cleared by hardware; ADVREGEN and ADCALLIN as written)"
+  },
+  {
+   "word": 10,
+   "name": "B_CALFACT2_IDX0",
+   "expect": "not known",
+   "source": "RM0456 \u00a733.4.8 p.1280 (offset factors after calibration; values not given)"
+  },
+  {
+   "word": 11,
+   "name": "B_CALFACT2_IDX9",
+   "expect": 805310720,
+   "source": "RM0456 \u00a733.4.8 Table 309 p.1281 (index 1001 reset value 0x3000 1100) and note p.1281 (index 1001 is reset once a calibration completes)"
+  },
+  {
+   "word": 12,
+   "name": "C_ADRDY",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.9 p.1282 step 3"
+  },
+  {
+   "word": 13,
+   "name": "C_ADEN",
+   "expect": 1,
+   "source": "RM0456 \u00a733.6.3 p.1348"
+  },
+  {
+   "word": 14,
+   "name": "D_EOC",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.14 p.1286"
+  },
+  {
+   "word": 15,
+   "name": "D_EOS",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.14 p.1286"
+  },
+  {
+   "word": 16,
+   "name": "D_ADSTART_AFTER",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.16 p.1288, \u00a733.6.3 p.1347 (cleared at EOS in single mode, software trigger)"
+  },
+  {
+   "word": 17,
+   "name": "D_DATA_CH5",
+   "expect": {
+    "min": 12409,
+    "max": 12413
+   },
+   "source": "RM0456 \u00a733.4.26 Fig.237 p.1299 (14-bit right aligned), \u00a733.6.13 p.1359"
+  },
+  {
+   "word": 18,
+   "name": "D_EOC_AFTER_READ",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295 (EOC cleared by reading ADC_DR)"
+  },
+  {
+   "word": 19,
+   "name": "D_EOS_AFTER_READ",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.24 p.1296 (EOS cleared by writing 1)"
+  },
+  {
+   "word": 20,
+   "name": "D_EOS_AFTER_W1",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.24 p.1296"
+  },
+  {
+   "word": 21,
+   "name": "E_DATA0_CH5",
+   "expect": {
+    "min": 12409,
+    "max": 12413
+   },
+   "source": "RM0456 \u00a733.4.11 p.1284, \u00a733.6.9 p.1356-1357 (SQ1..3 = 5, 1, 3)"
+  },
+  {
+   "word": 22,
+   "name": "E_EOC0_AFTER_READ",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295"
+  },
+  {
+   "word": 23,
+   "name": "E_DATA1_CH1",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.11 p.1284"
+  },
+  {
+   "word": 24,
+   "name": "E_EOC1_AFTER_READ",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295"
+  },
+  {
+   "word": 25,
+   "name": "E_DATA2_CH3",
+   "expect": {
+    "min": 7445,
+    "max": 7449
+   },
+   "source": "RM0456 \u00a733.4.11 p.1284"
+  },
+  {
+   "word": 26,
+   "name": "E_EOC2_AFTER_READ",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295"
+  },
+  {
+   "word": 27,
+   "name": "E_EOS",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.24 p.1296"
+  },
+  {
+   "word": 28,
+   "name": "E_OVR",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.26 p.1303 (data read before the DR FIFO fills)"
+  },
+  {
+   "word": 29,
+   "name": "E_EOC_AFTER_W1",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295 (EOC cleared by writing 1)"
+  },
+  {
+   "word": 30,
+   "name": "E_DATA_AFTER_W1_CH1",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.23 p.1295, \u00a733.6.13 p.1359"
+  },
+  {
+   "word": 31,
+   "name": "F_TCF",
+   "expect": 1,
+   "source": "RM0456 \u00a717.8.8 p.740, \u00a717.4.9 p.711 (TCF set at channel completion), Table 137 p.687 (request 0 = adc1_dma)"
+  },
+  {
+   "word": 32,
+   "name": "F_BNDT",
+   "expect": 0,
+   "source": "RM0456 \u00a717.8.12 p.750-751 (BNDT decremented to 0; LLR = 0, no reload)"
+  },
+  {
+   "word": 33,
+   "name": "F_CH_EN_AFTER",
+   "expect": 0,
+   "source": "RM0456 \u00a717.4.2 p.694, \u00a717.4.9 p.711, \u00a717.8.9 p.742 (EN de-asserted by hardware at channel transfer complete)"
+  },
+  {
+   "word": 34,
+   "name": "F_BUF0_CH5",
+   "expect": {
+    "min": 12409,
+    "max": 12413
+   },
+   "source": "RM0456 \u00a733.4.26 p.1305 (DMNGT = 01, one-shot: a request after each conversion)"
+  },
+  {
+   "word": 35,
+   "name": "F_BUF1_CH1",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.26 p.1305"
+  },
+  {
+   "word": 36,
+   "name": "F_BUF2_CH3",
+   "expect": {
+    "min": 7445,
+    "max": 7449
+   },
+   "source": "RM0456 \u00a733.4.26 p.1305"
+  },
+  {
+   "word": 37,
+   "name": "F_OVR",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.26 p.1305-1306 (one-shot: no request after the last transfer, no overrun)"
+  },
+  {
+   "word": 38,
+   "name": "G_OVR",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.26 p.1303 (OVR once a conversion completes with the eight-stage DR FIFO full)"
+  },
+  {
+   "word": 39,
+   "name": "G_EOC",
+   "expect": 1,
+   "source": "RM0456 \u00a733.6.1 p.1342 (data not read)"
+  },
+  {
+   "word": 40,
+   "name": "G_DR_FIRST",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.26 p.1303 (OVRMOD = 0: old data kept up to FIFO depth; the first read returns the first result, channel 1)"
+  },
+  {
+   "word": 41,
+   "name": "H_ADSTP_ADSTART_AFTER",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.18 p.1289-1290"
+  },
+  {
+   "word": 42,
+   "name": "H_ADEN_AFTER_ADSTP",
+   "expect": 1,
+   "source": "RM0456 \u00a733.4.18 p.1289 (the ADC stays enabled)"
+  },
+  {
+   "word": 43,
+   "name": "H_CR_AFTER_ADDIS",
+   "expect": 268500992,
+   "source": "RM0456 \u00a733.4.9 p.1282, \u00a733.6.3 p.1348 (ADEN, ADDIS cleared by hardware; ADVREGEN, ADCALLIN kept)"
+  },
+  {
+   "word": 44,
+   "name": "H_ADRDY_AFTER_ADDIS",
+   "expect": "not known",
+   "source": "RM0456 \u00a733.4.9 p.1282 step 4 (clearing ADRDY is 'optional'; its state after ADDIS is not stated)"
+  },
+  {
+   "word": 45,
+   "name": "I_FIFO_OVR",
+   "expect": "not known",
+   "source": "RM0456 \u00a733.4.26 p.1303 says OVR needs a full FIFO (0 here), \u00a733.6.1 p.1342 says OVR is set when a conversion completes with EOC already set (1 here); see README"
+  },
+  {
+   "word": 46,
+   "name": "I_FIFO0_CH5",
+   "expect": {
+    "min": 12409,
+    "max": 12413
+   },
+   "source": "RM0456 \u00a733.4.26 p.1303 (eight-stage DR FIFO: oldest data first)"
+  },
+  {
+   "word": 47,
+   "name": "I_FIFO_EOC_AFTER_FIRST_READ",
+   "expect": "not known",
+   "source": "RM0456 \u00a733.4.23 p.1295 says reading DR clears EOC; with data left in the FIFO the state is not stated"
+  },
+  {
+   "word": 48,
+   "name": "I_FIFO1_CH1",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.26 p.1303"
+  },
+  {
+   "word": 49,
+   "name": "I_FIFO2_CH3",
+   "expect": {
+    "min": 7445,
+    "max": 7449
+   },
+   "source": "RM0456 \u00a733.4.26 p.1303"
+  },
+  {
+   "word": 50,
+   "name": "I_FIFO_EOC_AFTER_3_READS",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.23 p.1295 (EOC cleared by reading DR; the FIFO is empty)"
+  },
+  {
+   "word": 51,
+   "name": "I_RES12_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0456 \u00a733.4.22 p.1295, \u00a733.6.4 p.1351 (RES = 01: 12-bit), \u00a733.4.26 Fig.237 p.1299 (D11..D0 in bits 11:0)"
+  },
+  {
+   "word": 52,
+   "name": "I_RES8_CH5",
+   "expect": {
+    "min": 191,
+    "max": 195
+   },
+   "source": "RM0456 \u00a733.6.4 p.1351 (RES = 11: 8-bit), \u00a733.4.26 Fig.237 p.1299"
+  },
+  {
+   "word": 53,
+   "name": "I_LSHIFT2_CH5",
+   "expect": {
+    "min": 49636,
+    "max": 49652
+   },
+   "source": "RM0456 \u00a733.4.26 Fig.239 p.1300 (14-bit data, LSHIFT = 2: D13..D0 in bits 15:2), \u00a733.6.5 p.1352"
+  },
+  {
+   "word": 54,
+   "name": "I_AUTDLY_OVR",
+   "expect": 0,
+   "source": "RM0456 \u00a733.4.28 p.1306-1307 (AUTDLY = 1: a new conversion starts only once DR is read)"
+  },
+  {
+   "word": 55,
+   "name": "I_AUTDLY_DATA0_CH1",
+   "expect": {
+    "min": 2480,
+    "max": 2484
+   },
+   "source": "RM0456 \u00a733.4.28 p.1306"
+  },
+  {
+   "word": 56,
+   "name": "I_AUTDLY_DATA1_CH3",
+   "expect": {
+    "min": 7445,
+    "max": 7449
+   },
+   "source": "RM0456 \u00a733.4.28 p.1306-1307 (reading DR lets the next conversion start)"
+  },
+  {
+   "word": 57,
+   "name": "I_CR_AFTER_DEEPPWD",
+   "expect": 536870912,
+   "source": "RM0456 \u00a733.4.6 p.1277 note (setting DEEPPWD clears ADVREGEN)"
+  },
+  {
+   "word": 58,
+   "name": "I_LDORDY_AFTER_DEEPPWD",
+   "expect": 0,
+   "source": "RM0456 \u00a733.6.1 p.1342 (LDORDY = 0: regulator disabled), \u00a733.4.6 p.1277"
+  }
+ ]
+}
