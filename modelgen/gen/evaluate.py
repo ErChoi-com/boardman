@@ -61,9 +61,56 @@ def device(svd):
     return (G.read_svd(svd)["name"] or svd.name.split(".")[0]).upper()
 
 
+def _out(typ, conn):
+    """The output a connection names: '-> nvic@5' (no name) is the class's default, its IRQ or its only output."""
+    if conn != "":
+        return conn
+    outs = CATALOGUE.get(typ, {}).get("outputs") or []
+    return "IRQ" if "IRQ" in outs or not outs else outs[0] if len(outs) == 1 else ""
+
+
+def wiring(typ, irqs):
+    """{(output, line)}: each output of a block on each controller line (a range's k-th output on its k-th line;
+    lines behind a CombinedInput as read_repl gives them)."""
+    return {(_out(typ, src), n) for conn, nv in irqs.items() for src, n in G._wires(conn, nv)}
+
+
+def _expand_links(typ, links, addr_of):
+    """{(output, target address, input)} for links to blocks other than combiners (dma2@1)."""
+    out = set()
+    for conn, tgt, idx in links or ():
+        a = addr_of(tgt)
+        if a is None:
+            continue
+        srcs = G._range_sources(conn) or [conn]
+        pairs = zip(srcs, idx) if len(srcs) == len(idx) else ((conn, i) for i in idx)
+        out |= {(_out(typ, s), a, i) for s, i in pairs}
+    return out
+
+
+def _value(v, addr_of):
+    """A constructor value to compare: a block named by its address, a number as a number, else the text."""
+    a = addr_of(v)
+    if a is not None:
+        return ("block", a)
+    try:
+        return ("num", int(str(v), 0))
+    except ValueError:
+        return ("text", str(v).strip('"'))
+
+
 def score(chip_repl, model):
-    ship = {n: e for n, e in G.read_repl(chip_repl).items() if e.get("addr") is not None and e.get("type")}
-    gen_by_addr = {p["addr"]: (n, p) for n, p in model["peripherals"].items()}
+    """Per shipped block: found, class, name; interrupts as a set of line numbers (irq_ok, the old measure) and as
+    the exact (output, line) wiring (irq_exact); links to other blocks by their address (links_ok); and the
+    constructor values the shipped block sets, each as the generator's own (sourced from this chip), a block
+    reference, or copied from its example (props)."""
+    R = G.read_repl(chip_repl)
+    ship = {n: e for n, e in R.items() if e.get("addr") is not None and e.get("type")}
+    ship_addr = lambda t: R[t]["addr"] if t in R and R[t].get("addr") is not None and \
+        not str(R[t].get("type", "")).endswith("CombinedInput") else None
+    gp_all = model["peripherals"]
+    gen_addr = lambda t: gp_all[t]["addr"] if t in gp_all and gp_all[t].get("addr") is not None else None
+    gen_by_addr = {p["addr"]: (n, p) for n, p in gp_all.items()}
     rows = []
     for n, e in ship.items():
         g = gen_by_addr.get(e["addr"])
@@ -73,12 +120,25 @@ def score(chip_repl, model):
         gn, gp = g
         si = sorted(v for vs in e["irqs"].values() for v in vs)
         gi = sorted(v for vs in gp["irqs"].values() for v in vs)
+        sw, gw = wiring(e["type"], e["irqs"]), wiring(gp["type"], gp["irqs"])
+        sl = _expand_links(e["type"], e.get("links"), ship_addr)
+        gl = _expand_links(gp["type"], gp.get("links"), gen_addr)
+        props = {}
+        for k, v in e["props"].items():
+            kind = "sourced" if k in gp.get("sourced", ()) else "assumed" if k in gp.get("assumed", ()) else \
+                "ref" if ship_addr(v) is not None else "copied"
+            props[k] = {"kind": kind, "ok": k in gp["props"] and _value(gp["props"][k], gen_addr) == _value(v, ship_addr),
+                        "ship": v, "gen": gp["props"].get(k)}
         rows.append({"ship": n, "gen": gn, "addr": hex(e["addr"]), "found": True, "type_ok": gp["type"] == e["type"],
                      "type": e["type"], "gen_type": gp["type"], "name_ok": gn == n,
-                     "irq_ok": set(si) == set(gi), "irqs": si, "gen_irqs": gi, "from": gp["from"]})
+                     "irq_ok": set(si) == set(gi), "irqs": si, "gen_irqs": gi,
+                     "irq_exact": sw == gw, "wires_missing": sorted(sw - gw), "wires_extra": sorted(gw - sw),
+                     "links_judged": bool(sl or gl), "links_ok": sl == gl,
+                     "props": props, "from": gp["from"]})
     return rows
 
 
+PROP_KINDS = ("sourced", "assumed", "ref", "copied")
 CATALOGUE = json.loads((Path(__file__).parent / "classes.json").read_text())
 
 
@@ -101,33 +161,49 @@ def one(P, repl, svd):
             r["irq_st_ok"] = set(r["gen_irqs"]) == set(r["st_irqs"])
             r["ship_st_agree"] = set(r["irqs"]) == set(r["st_irqs"])
             st.append(r)
+    ship_addrs = {int(r["addr"], 16) for r in rows}
+    extra = sorted(n for n, p in model["peripherals"].items() if p.get("addr") in in_svd and p["addr"] not in ship_addrs)
+    pr = [p for r in f for p in r["props"].values()]
     return {"svd": svd.name, "shipped": len(judged), "found": len(f),
             "type_ok": sum(r["type_ok"] for r in f), "name_ok": sum(r["name_ok"] for r in f),
-            "irq_ok": sum(r["irq_ok"] for r in f), "gen_total": len(model["peripherals"]),
+            "irq_ok": sum(r["irq_ok"] for r in f), "irq_exact": sum(r["irq_exact"] for r in f),
+            "links_judged": sum(r["links_judged"] for r in f), "links_ok": sum(r["links_judged"] and r["links_ok"] for r in f),
+            **{f"props_{k}": sum(p["kind"] == k for p in pr) for k in PROP_KINDS},
+            **{f"props_{k}_ok": sum(p["kind"] == k and p["ok"] for p in pr) for k in PROP_KINDS},
+            "extra": len(extra), "extra_blocks": extra, "gen_total": len(model["peripherals"]),
             "unmatched_svd": len(missing), "st_judged": len(st), "irq_st_ok": sum(r["irq_st_ok"] for r in st),
             "renode_st_disagree": [f"{r['ship']}: Renode {r['irqs']} ST {r['st_irqs']}" for r in st
                                    if not r["ship_st_agree"]],
-            "wrong": [r for r in judged if not r["found"] or not (r["type_ok"] and r["irq_ok"])]}
+            "wrong": [r for r in judged if not r["found"] or not (r["type_ok"] and r["irq_exact"] and r["links_ok"]
+                                                           and all(p["ok"] for p in r["props"].values()))]}
 
 
 LOSSES = Path(__file__).parent / "losses.tsv"   # chip <TAB> block <TAB> why: losses looked at and explained
-WHAT = ("found", "class", "interrupt")
+WHAT = ("found", "class", "interrupt", "wiring", "links", "values")
 
 
 def _flags(summary):
-    return {(c, r["ship"]): (r["found"], r.get("type_ok", False), r.get("irq_ok", False))
-            for c, v in summary.items() for r in v["wrong"]}
+    """(chip, block) -> one flag per WHAT for each block in "wrong"; None where the file did not score it (an
+    eval file from before the exact wiring, links and values were scored)."""
+    def f(r):
+        return (r["found"], r.get("type_ok", False), r.get("irq_ok", False), r.get("irq_exact"),
+                r.get("links_ok"), None if "props" not in r else all(p["ok"] for p in r["props"].values()))
+    return {(c, r["ship"]): f(r) for c, v in summary.items() for r in v["wrong"]}
 
 
 def losses(prev: dict, now: dict) -> list:
-    """[((chip, block), [what got worse])] for each block found, typed or wired right in prev and not now
-    (a block not in "wrong" is right on all three); chips prev did not judge are left out."""
+    """[((chip, block), [what got worse])] for each block right on a count in prev and not now (a block not in
+    "wrong" is right on all of them); the wiring, link and value counts are compared only when prev scored them
+    (its chip has "irq_exact"); chips prev did not judge are left out."""
     a, b = _flags(prev), _flags(now)
     out = []
     for k, fb in sorted(b.items()):
-        fa = a.get(k, (True, True, True))
-        worse = [w for w, x, y in zip(WHAT, fa, fb) if x and not y]
-        if worse and k[0] in prev:
+        if k[0] not in prev:
+            continue
+        n = len(WHAT) if "irq_exact" in prev[k[0]] else 3
+        fa = a.get(k, (True,) * len(WHAT))
+        worse = [w for w, x, y in list(zip(WHAT, fa, fb))[:n] if x and y is not None and not y]
+        if worse:
             out.append((k, worse))
     return out
 
@@ -159,10 +235,18 @@ def main(ren, svd_dir, extra=None, out=Path(__file__).parent / "eval.json"):
     summary = {r.stem: v for (r, _), v in zip(P, results)}
     Path(out).write_text(json.dumps(summary, indent=1, default=str))
     tot = {k: sum(v[k] for v in summary.values()) for k in ("shipped", "found", "type_ok", "name_ok", "irq_ok")}
+    strict = {k: sum(v[k] for v in summary.values()) for k in
+              ["irq_exact", "links_judged", "links_ok", "extra"] + [f"props_{k}{o}" for k in PROP_KINDS for o in ("", "_ok")]}
     for c, v in summary.items():
         print(f"{c:18s} {v['svd']:22s} shipped {v['shipped']:3d} found {v['found']:3d} type {v['type_ok']:3d} "
               f"name {v['name_ok']:3d} irq {v['irq_ok']:3d}  (+{v['gen_total'] - v['found']} not in Renode's file)")
     print("TOTAL", tot)
+    print(f"STRICT wiring exact {strict['irq_exact']} of {tot['found']} found (irq as a set of lines: {tot['irq_ok']}); "
+          f"links {strict['links_ok']}/{strict['links_judged']}; values: this chip's {strict['props_sourced_ok']}/"
+          f"{strict['props_sourced']}, assumed (needed to construct, no source) {strict['props_assumed_ok']}/"
+          f"{strict['props_assumed']}, block references {strict['props_ref_ok']}/{strict['props_ref']}, copied from "
+          f"the example {strict['props_copied_ok']}/{strict['props_copied']}; generated blocks Renode's file lacks "
+          f"{strict['extra']}")
     st = {k: sum(v[k] for v in summary.values()) for k in ("st_judged", "irq_st_ok")}
     st["renode_st_disagree"] = sum(len(v["renode_st_disagree"]) for v in summary.values())
     print("ST's own tables (found blocks ST's data covers): judged", st["st_judged"], "generated = ST",

@@ -949,3 +949,27 @@ def test_combiner_keeps_an_outputs_other_lines():
         "b": {"type": "X.B", "addr": 0x40001000, "size": 0x400, "props": {}, "irqs": {"IRQ": [10]}}}}
     text = M.repl_text(model, core=False)
     assert "    IRQ -> nvic@9 | nvicInput10@0" in text and "    IRQ -> nvicInput10@1" in text, text
+
+
+def test_every_output_a_vendor_signal_on_the_line_names_is_wired():
+    """ST puts BRK, UP, TRG and COM of F091 TIM1 on line 13: the role's output (Break) and the output each
+    other signal names are all wired, once each.  A class default (IRQ) stands for the whole block, so a
+    one-line timer gets no per-signal outputs as well.  An output list learned for one set of signals is used
+    only for that same set, and a joined key is never matched by name.  Catches: only BreakInterrupt on 13
+    (Update, Trigger, Commutation never reach the NVIC); IRQ and UpdateInterrupt both on TIM2's line; F0's
+    four-output list put on a line that carries only BRK."""
+    cat = {"T": {"outputs": ["IRQ", "BreakInterrupt", "UpdateInterrupt", "TriggerInterrupt",
+                             "CommutationInterrupt"]}}
+    ex = {"type": "T", "conns": {"BRK": "BreakInterrupt", "UP": "UpdateInterrupt", "TRG": "TriggerInterrupt",
+                                 "COM": "CommutationInterrupt", "": "IRQ"}}
+    k = {"type": "T", "conns": {}}
+    got = M._line_outputs(k, "BRK", ["BRK", "COM", "TRG", "UP"], [ex], cat)
+    assert sorted(got) == ["BreakInterrupt", "CommutationInterrupt", "TriggerInterrupt", "UpdateInterrupt"], got
+    assert M._line_outputs(k, "", ["CC", "TRG", "UP"], [ex], cat) == ["IRQ"]
+    lst = {"type": "T", "conns": {"BRK+COM+TRG+UP": "[TriggerInterrupt, CommutationInterrupt]"}}
+    got = M._line_outputs(k, "BRK", ["BRK", "COM", "TRG", "UP"], [lst, ex], cat)
+    assert got[0] == "[TriggerInterrupt, CommutationInterrupt]" and sorted(got[1:]) == \
+        ["BreakInterrupt", "UpdateInterrupt"], got
+    assert M._line_outputs(k, "BRK", ["BRK"], [lst, ex], cat) == ["BreakInterrupt"]
+    assert M._line_outputs(k, "XYZ", ["BRK", "CC"], [{"type": "T", "conns": {}}],
+                           {"T": {"outputs": ["BreakInterrupt"]}}) == ["BreakInterrupt"]   # BRK names it; no "BRK+CC" fit

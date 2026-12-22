@@ -1,0 +1,148 @@
+"""modelgen/gen/evaluate.py's score() is the measure every generator change is judged by, so each kind of wrong
+model must lower a number: a model that wires the right line numbers to the wrong outputs, reverses a DMA's
+channels, copies a wrong channel count, drops a link to another block or adds a block the chip's file does not
+have must not score like the shipped file.  Each test plants one error in a copy of a small shipped file and
+checks that exactly the count it concerns drops, and that the old set-of-lines measure (kept so history stays
+comparable) is blind to the wiring errors it is blind to."""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+GEN = Path(__file__).resolve().parents[1] / "modelgen" / "gen"
+if str(GEN) not in sys.path:
+    sys.path.insert(0, str(GEN))
+import evaluate as EV  # noqa: E402
+
+SHIPPED = """nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    IRQ -> cpu@0
+
+dma1: DMA.STM32DMA @ sysbus 0x40026000
+    [0-6] -> nvic@[11, 12, 13, 14, 15, 16, 17]
+
+i2c1: I2C.STM32F1_I2C @ sysbus 0x40005400
+    EventInterrupt -> nvic@31
+    ErrorInterrupt -> nvic@32
+
+usart1: UART.STM32_UART @ sysbus 0x40011000
+    -> nvic@37
+    DMARequest -> dma1@4
+
+timer2: Timers.STM32_Timer @ sysbus 0x40000000
+    -> nvic@28
+    frequency: 10000000
+    initialLimit: 0xFFFFFFFF
+"""
+
+
+def _model():
+    """The generated model that is the shipped file exactly."""
+    p = {
+        "dma1": {"type": "DMA.STM32DMA", "addr": 0x40026000, "props": {}, "from": "t",
+                 "irqs": {"[0-6]": [11, 12, 13, 14, 15, 16, 17]}, "links": []},
+        "i2c1": {"type": "I2C.STM32F1_I2C", "addr": 0x40005400, "props": {}, "from": "t",
+                 "irqs": {"EventInterrupt": [31], "ErrorInterrupt": [32]}, "links": []},
+        "usart1": {"type": "UART.STM32_UART", "addr": 0x40011000, "props": {}, "from": "t",
+                   "irqs": {"IRQ": [37]}, "links": [("DMARequest", "dma1", [4])]},
+        "timer2": {"type": "Timers.STM32_Timer", "addr": 0x40000000, "from": "t", "irqs": {"IRQ": [28]},
+                   "props": {"frequency": "10000000", "initialLimit": "0xFFFFFFFF"}, "links": [],
+                   "sourced": ["initialLimit"]},
+    }
+    return {"peripherals": p}
+
+
+def _score(work, model):
+    f = work / "chip.repl"
+    f.write_text(SHIPPED)
+    return {r["ship"]: r for r in EV.score(f, model)}
+
+
+def _counts(rows):
+    rows = [r for r in rows.values() if r["found"]]
+    pr = [p for r in rows for p in r["props"].values()]
+    return {"irq_ok": sum(r["irq_ok"] for r in rows), "irq_exact": sum(r["irq_exact"] for r in rows),
+            "links_ok": sum(r["links_judged"] and r["links_ok"] for r in rows),
+            "props_ok": sum(p["ok"] for p in pr)}
+
+
+def test_the_shipped_file_itself_scores_full(work):
+    """The baseline every planted error is measured from: all four blocks right on every count; '-> nvic@37'
+    (no output name) is the class's default output, so the model's IRQ wire is the same wire."""
+    c = _counts(_score(work, _model()))
+    assert c == {"irq_ok": 4, "irq_exact": 4, "links_ok": 1, "props_ok": 2}, c
+
+
+def test_swapped_event_and_error_lines_lower_the_exact_wiring_only(work):
+    """I2C Event on 32 and Error on 31: the same set of lines, so the old measure cannot see it."""
+    m = _model()
+    m["peripherals"]["i2c1"]["irqs"] = {"EventInterrupt": [32], "ErrorInterrupt": [31]}
+    r = _score(work, m)
+    assert r["i2c1"]["irq_ok"] and not r["i2c1"]["irq_exact"]
+    assert r["i2c1"]["wires_missing"] == [["ErrorInterrupt", 32], ["EventInterrupt", 31]] or \
+        r["i2c1"]["wires_missing"] == [("ErrorInterrupt", 32), ("EventInterrupt", 31)]
+    assert _counts(r)["irq_exact"] == 3
+
+
+def test_reversed_dma_channels_lower_the_exact_wiring(work):
+    m = _model()
+    m["peripherals"]["dma1"]["irqs"] = {"[0-6]": [17, 16, 15, 14, 13, 12, 11]}
+    r = _score(work, m)
+    assert r["dma1"]["irq_ok"] and not r["dma1"]["irq_exact"]
+
+
+def test_a_wrong_count_lowers_the_values_and_says_where_it_came_from(work):
+    """initialLimit is the generator's own (sourced); frequency copied from an example: each is counted under
+    its kind, so a wrong sourced value and a wrong copied one are told apart."""
+    m = _model()
+    m["peripherals"]["timer2"]["props"] = {"frequency": "8000000", "initialLimit": "0xFFFF"}
+    r = _score(work, m)
+    p = r["timer2"]["props"]
+    assert p["initialLimit"]["kind"] == "sourced" and not p["initialLimit"]["ok"]
+    assert p["frequency"]["kind"] == "copied" and not p["frequency"]["ok"]
+    assert _counts(r)["props_ok"] == 0
+    m["peripherals"]["timer2"]["props"] = {"frequency": "10000000", "initialLimit": "4294967295"}
+    assert _counts(_score(work, m))["props_ok"] == 2          # 0xFFFFFFFF and 4294967295 are one value
+
+
+def test_a_missing_link_lowers_the_links(work):
+    m = _model()
+    m["peripherals"]["usart1"]["links"] = []
+    r = _score(work, m)
+    assert r["usart1"]["links_judged"] and not r["usart1"]["links_ok"] and r["usart1"]["irq_exact"]
+    assert _counts(r)["links_ok"] == 0
+
+
+def test_a_link_to_the_wrong_block_lowers_the_links(work):
+    """A link is judged by its target's address, not its name: dma1@5 and a renamed dma both count."""
+    m = _model()
+    m["peripherals"]["usart1"]["links"] = [("DMARequest", "dma1", [5])]
+    assert _counts(_score(work, m))["links_ok"] == 0
+    m = _model()
+    m["peripherals"]["dma"] = m["peripherals"].pop("dma1")
+    m["peripherals"]["usart1"]["links"] = [("DMARequest", "dma", [4])]
+    r = _score(work, m)
+    assert _counts(r)["links_ok"] == 1 and not r["dma1"]["name_ok"]
+
+
+def test_an_extra_block_is_counted_not_hidden(work):
+    """A block the shipped file does not have is no shipped row: one() counts it (extra) among the blocks at the
+    SVD's addresses, and score() leaves every shipped row as it was."""
+    m = _model()
+    m["peripherals"]["spi9"] = {"type": "SPI.STM32SPI", "addr": 0x40013000, "props": {}, "irqs": {"IRQ": [35]},
+                                "from": "t", "links": []}
+    r = _score(work, m)
+    assert set(r) == {"nvic", "dma1", "i2c1", "usart1", "timer2"} or set(r) == {"dma1", "i2c1", "usart1", "timer2"}
+    assert _counts(r) == _counts(_score(work, _model()))
+
+
+def test_losses_name_each_count_that_got_worse():
+    """A block right on every count before and wired wrong now is a loss on 'wiring'; an eval file from before
+    the exact wiring was scored does not make every block a wiring loss."""
+    prev = {"c": {"wrong": [], "irq_exact": 4}}
+    now = {"c": {"wrong": [{"ship": "i2c1", "found": True, "type_ok": True, "irq_ok": True, "irq_exact": False,
+                            "links_ok": True, "props": {}}]}}
+    assert EV.losses(prev, now) == [(("c", "i2c1"), ["wiring"])]
+    old = {"c": {"wrong": [{"ship": "x", "found": True, "type_ok": False, "irq_ok": True}]}}
+    assert EV.losses(old, now) == []
+    assert EV.losses(copy.deepcopy(now), now) == []

@@ -19,6 +19,8 @@ MIN_CLASS_SIMILARITY = 0.1    # a library class whose examples share this much w
 MIN_LAYOUT_SIMILARITY = 0.5   # (register, offset) Jaccard at which another family's class is taken as the same IP
 MIN_ABBREVIATION_GAP = 2      # an abbreviation drops at least this many letters (WDT ~ WATCHDOG, not RTC ~ RSTC)
 CATCH_ALL = ("Miscellaneous",)  # Renode namespaces of every kind of block: being in one says nothing of a kind
+BY_ORDER = " by order"         # marks a line carried over by position, not by any name or table
+SIGNAL_SET = "+"              # key of the vendor signals sharing a line, for an output list learned from them
 
 
 # ----------------------------------------------------------------------------- .repl
@@ -460,8 +462,12 @@ def learn(pairs) -> list[dict]:
                 iname = next((k for k, x in sp["irqs"].items() if x == v), None)
                 if iname:
                     conns[_irq_role(iname, sn)] = conn
-                for sig in sorted(x for x, sv in (sp.get("signals") or {}).items() if sv == v):
-                    conns.setdefault(sig, conn)            # the vendor's signal on that line: EV, ER
+                sigs = sorted(x for x, sv in (sp.get("signals") or {}).items() if sv == v)
+                if len(outs) == 1 and conn not in ("", "IRQ"):   # a class's default output names no signal
+                    for sig in sigs:
+                        conns.setdefault(sig, conn)        # the vendor's signal on that line: EV, ER
+                elif sigs:                                 # a list is known only for the whole set of signals
+                    conns.setdefault(SIGNAL_SET.join(sigs), conn)   # on the line (BRK+COM+TRG+UP)
             known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
                           "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
@@ -986,7 +992,7 @@ def _chunks(lines):
     return out
 
 
-def _range_targets(pattern, irqs, pname, taken=frozenset()):
+def _range_targets(pattern, irqs, pname, taken=frozenset(), order=True):
     """Carry a learned source->line pattern over to this chip: by interrupt role, or else by order
     (the k-th distinct line there is the k-th lowest interrupt here not yet wired).  By role, a source whose
     role this chip has no interrupt for gets None (F429's EXTI 16-18, 22: PVD, RTC_Alarm, OTG_FS_WKUP,
@@ -1007,7 +1013,7 @@ def _range_targets(pattern, irqs, pname, taken=frozenset()):
                 best = got
     distinct = sorted({v for v, _ in pattern})
     mine = sorted(set(irqs.values()) - set(taken))
-    if len(distinct) == len(mine) and mine:
+    if order and len(distinct) == len(mine) and mine:
         m = dict(zip(distinct, mine))
         return [m[v] for v, _ in pattern]
     return best
@@ -1026,6 +1032,28 @@ def _cls(t):
     return (t or "").rpartition(".")[2]
 
 
+def _line_outputs(k, role, sigs, known, catalogue) -> list:
+    """The outputs of k's class to wire to one line: an output list an example learned for exactly these
+    vendor signals (BRK+COM+TRG+UP), the output for the interrupt's role, and the output each vendor signal on
+    the line names (F091 TIM1: BRK, UP, TRG and COM all on 13), each output once.  When the role's output is the
+    class's default (STM32_Timer IRQ on TIM2's one line), it stands for the whole block: no per-signal outputs."""
+    key = SIGNAL_SET.join(sigs)
+    whole = next((x["conns"][key] for x in [k] + known if x["type"] == k["type"] and key in x["conns"]),
+                 None) if len(sigs) > 1 else None            # learned only: never a name match on a joined key
+    conn = _conn(k, role, known, catalogue)
+    each = [c for sig in sigs for c in [_conn(k, sig, known, catalogue, fallback=False)] if c is not None] \
+        if conn not in ("", "IRQ") else []
+    conns, have = [], set()
+    for c in ([whole] if whole else []) + ([conn] if conn is not None else []) + each:
+        new = [x for x in (_range_sources(c) or [c]) if x not in have]
+        if new and len(new) == len(_range_sources(c) or [c]):
+            conns.append(c)
+        else:                                    # a list part of which is already wired: its other outputs
+            conns += new
+        have |= set(new)
+    return conns
+
+
 def _build(sn, sp, k, score, known, catalogue, device):
     """The block for SVD peripheral sn as an instance of example k: its class, constructor properties,
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
@@ -1037,15 +1065,22 @@ def _build(sn, sp, k, score, known, catalogue, device):
     sources = _numbered_sources(k)
     if sources and not named and sp.get("signals"):   # the vendor's per-signal table: CH1..CH7, EXTI0..EXTI15
         named = _indexed_lines(sp["signals"], "", min(sources))
-    if sources and not named:                    # DMA1_Channel2_3: channels 2 and 3 of the example's sources
-        named = _indexed_lines(own_lines, sn, min(sources))
+    guessed = []
+    if sources and not named:                    # DMA1_Channel2_3: channels 2 and 3 of the example's sources,
+        named = _indexed_lines(own_lines, sn, min(sources))   # read from the interrupt's name: a guess, said so
+        guessed += [(f"{sn} output {i}", v) for i, v in sorted(named.items())]
     for conn, src in _chunks(sorted(named)):
         irqs[conn] = [named[i] for i in src]
         taken |= set(irqs[conn])
     for conn, pattern in (k.get("ranges") or {}).items():
         if any(i in named for i in (_numbered(conn) or [])):
             continue                                 # the SVD names say where these lines go
-        tg = _range_targets(pattern, sp["irqs"], sn, taken)
+        tg = _range_targets(pattern, sp["irqs"], sn, taken, order=False)
+        if not tg or None in tg:                 # by order: the k-th line there is the k-th here, a guess
+            by_order = _range_targets(pattern, sp["irqs"], sn, taken)
+            if by_order != tg and by_order and None not in by_order:
+                tg = by_order
+                guessed += [(f"{sn} {conn}{BY_ORDER}", v) for v in sorted(set(tg))]
         srcs = _range_sources(conn)
         if tg and None in tg and srcs and len(srcs) == len(tg):    # only the sources whose role is here
             kept = [(x, t) for x, t in zip(srcs, tg) if t is not None]
@@ -1058,10 +1093,8 @@ def _build(sn, sp, k, score, known, catalogue, device):
     for iname, v in sorted(sp["irqs"].items(), key=lambda t: t[1]):
         if v in taken:
             continue
-        conn = _conn(k, _irq_role(iname, sn), known, catalogue)
-        conns = [conn] if conn is not None else list(dict.fromkeys(   # I2C2 says nothing; its EV and ER do
-            c for sig in sorted(x for x, sv in signals.items() if sv == v)
-            for c in [_conn(k, sig, known, catalogue, fallback=False)] if c is not None))
+        conns = _line_outputs(k, _irq_role(iname, sn), sorted(x for x, sv in signals.items() if sv == v),
+                              known, catalogue)
         if not conns:                                # no output of this class fits: unwired, and said so
             unwired.append((iname, v))
         for c in conns:
@@ -1075,21 +1108,22 @@ def _build(sn, sp, k, score, known, catalogue, device):
     props = _props_for(k, known, device, idx)
     mine = [int(x) for c in irqs for x in (_range_sources(c) or [c]) if x.isdigit()]
     same = [x for x in known if x["type"] == k["type"]]
-    copied = []
+    copied, sourced = [], []
     for prop in props:                           # numberOfChannels: in every example, the count of its numbered outputs
         if not prop.startswith(COUNT_PARAM):
             continue
         counts = [(_number(x["props"][prop]), len(_numbered_sources(x))) for x in same if prop in x["props"]]
         if mine and counts and all(a == b and b for a, b in counts):
             props[prop] = str(max(mine) + 1)
-        elif _count(prop, sp["arrays"]) is not None:   # this chip's register array (EVENTS_COMPARE[6])
-            props[prop] = str(_count(prop, sp["arrays"]))
-        else:                                    # nothing of this chip's states it: the example's, and said so
-            copied.append(prop)
+            sourced.append(prop)
+        else:                                    # the example's, and said so.  Not the SVD's register array: an
+            copied.append(prop)                  # SVD gives every instance its IP's largest (nRF52840 TIMER0-2: 6
+                                                 # EVENTS_COMPARE, Renode's 4); generate() uses it only when no
+                                                 # example sets the argument
     wired = {n for nv in irqs.values() for n in nv}
     return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": props,
-            "irqs": irqs, "unwired": unwired, "copied": copied,
-            "guessed": sorted((i, v) for i, v in (sp.get("irq_guess") or {}).items() if v in wired), "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
+            "irqs": irqs, "unwired": unwired, "copied": copied, "sourced": sourced,
+            "guessed": sorted([(i, v) for i, v in (sp.get("irq_guess") or {}).items() if v in wired] + guessed), "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
             "example": (k["chip"], k["renode_name"]),
             "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
             "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
@@ -1275,7 +1309,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
                     g["props"][prm] = prm
                     g.setdefault("refs", set()).add(prm)
                 elif req and prm not in g["props"] and _count(prm, g.get("arrays", {})):
-                    g["props"][prm] = _count(prm, g["arrays"])
+                    g["props"][prm] = _count(prm, g["arrays"])   # the SVD's array, sized for the IP's largest
+                    g.setdefault("assumed", []).append(prm)       # instance: needed to construct, not stated
     by_stem = {}
     for n, g in gen.items():
         by_stem.setdefault(g.get("stem"), []).append(n)
@@ -1410,9 +1445,13 @@ def write_repl(model: dict, path: Path) -> str:
 def provenance(p: dict) -> list[str]:
     """Comment lines saying what in a block no source states: lines wired only because an interrupt's name names
     the block, lines left unwired because no output of the class fits, counts copied from the example."""
-    out = [f"// {i} (line {v}): wired from the interrupt's name alone; no table states it" for i, v in p.get("guessed", ())]
+    out = [f"// {i.removesuffix(BY_ORDER)} (line {v}): wired by order (the example's k-th line is this chip's k-th); "
+           f"no table states it" if i.endswith(BY_ORDER) else
+           f"// {i} (line {v}): wired from the interrupt's name alone; no table states it" for i, v in p.get("guessed", ())]
     out += [f"// {i} (line {v}): not wired; no output of {p['type']} is known to drive it" for i, v in p.get("unwired", ())]
     out += [f"// {c}: the example's value; this chip's sources do not state it" for c in p.get("copied", ())]
+    out += [f"// {c}: the size of the SVD's register array, which is the IP's largest; assumed so the block can be "
+            f"built, not stated for this instance" for c in p.get("assumed", ())]
     return out
 
 
