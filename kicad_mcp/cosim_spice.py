@@ -423,7 +423,8 @@ class Stepper:
             if not all(math.isfinite(x) for x in nums) or freq <= 0:
                 raise ValueError(f"{name}: bad pulse {nums}")
             period = 1.0 / freq
-            edge = min(edge, period / 20)
+            # ngspice drops one of two corners closer than tmax * 5e-5, so an edge is at least `gap` long; the mean stays
+            edge = min(max(edge, self.gap), period / 20)
             if duty <= 0 or duty >= 1:      # a steady level: no edges for ngspice to place steps at
                 level = hi if duty >= 1 else lo
                 # flat, with its corners on the grid's own breakpoints when there is a grid: ngspice asks a
