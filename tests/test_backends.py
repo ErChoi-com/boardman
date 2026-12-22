@@ -53,8 +53,19 @@ def _elf(chip: str) -> str:
     if ("elf", chip) in _MADE:
         return _MADE["elf", chip]
     if ("no elf", chip) in _MADE:
-        raise AssertionError("contract.c doesn't build, see the first failure")
-    _MADE["no elf", chip] = True
+        raise _MADE["no elf", chip]
+    try:
+        _MADE["elf", chip] = _build(chip)
+    except unittest.SkipTest as e:                             # a tool is missing: a skip each time
+        _MADE["no elf", chip] = unittest.SkipTest(str(e))
+        raise
+    except Exception as e:
+        _MADE["no elf", chip] = AssertionError(f"contract.c doesn't build: {e}")
+        raise
+    return _MADE["elf", chip]
+
+
+def _build(chip: str) -> str:
     out = str(_DIR / f"{chip}.elf")
     if chip == "rp2040":
         cm = (P.FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "contract.c").replace("hardware_pwm", "hardware_pwm hardware_spi")
@@ -73,7 +84,6 @@ def _elf(chip: str) -> str:
             fwsim.find_package({"atmega328p": "avr8js", "rp2040": "rp2040js"}[chip])
         except FileNotFoundError as e:
             raise unittest.SkipTest(str(e)) from None
-    _MADE["elf", chip] = out
     return out
 
 
@@ -553,3 +563,24 @@ def test_an_error_renode_logs_reaches_the_bench():
         r.run(0.001)
         assert r.errors == ["Renode: Script: it broke"], r.errors
         assert r.run(0.001).errors == []
+
+
+def test_each_renode_keeps_its_own_history():
+    """Two at once write their commands to a file each, and it is gone when they are closed.
+    Catches: the one history file of the user, which stops the second Renode on Windows and fills with our commands."""
+    from kicad_mcp.backend_renode import Renode
+    from kicad_mcp.firmware import renode_exe
+    try:
+        renode_exe()
+    except Exception as e:
+        raise unittest.SkipTest(str(e)) from None
+    a, b = Renode(), Renode()
+    try:
+        for r, word in ((a, "one"), (b, "two")):
+            r.cmd(f'python "print(\'{word}\')"')
+        seen = [(r._home / "history").read_text(encoding="utf-8") for r in (a, b)]
+        assert "one" in seen[0] and "two" not in seen[0] and "two" in seen[1] and "one" not in seen[1], seen
+    finally:
+        a.close()
+        b.close()
+    assert not a._home.exists() and not b._home.exists()
