@@ -229,17 +229,32 @@ def test_copper_thickness_lowers_z0_as_other_formulas_say():
 
 
 def test_pair_coupling_by_hand():
-    """Catches: the gap measured against the wrong length, a coupling factor or decay off, Zodd not half of Zdiff."""
+    """The rough method by its own published formula, Zdiff = 2 Z0 (1 - k exp(-d gap / h)), and the default one for
+    strips without thickness by Cohn's exact odd mode (1955): 60 pi / sqrt(er) K(k') / K(k), k = tanh(pi w / 2b) /
+    tanh(pi (w + gap) / 2b), with K from the arithmetic-geometric mean. Catches: the gap measured against the wrong
+    length, a coupling factor or decay off, Zodd not half of Zdiff, one track's impedance doubled for a pair's."""
+    def agm(a, b):
+        for _ in range(40):
+            a, b = (a + b) / 2, math.sqrt(a * b)
+        return a
+
     for kind, h, k, d in (("microstrip", 0.2, 0.48, 0.96), ("stripline", 0.5, 0.347, 2.9)):
-        for gap in (0.1, 0.2, 0.5):
-            r = C.calc_impedance(0.2, f"diff_{kind}", h, 4.2, 0.035, gap)
+        for gap in (0.25, 0.5):
+            r = C.calc_impedance(0.2, f"diff_{kind}", h, 4.2, 0.035, gap, method="ipc2141")
             assert _rel(r["zdiff_ohm"], 2 * r["z0_ohm"] * (1 - k * math.exp(-d * gap / h)), 1e-3), (kind, gap, r)
             assert _rel(r["zodd_ohm"], r["zdiff_ohm"] / 2, 1e-3) and r["spacing_mm"] == gap, r
+    for w, gap, b, er in ((0.2, 0.05, 0.5, 4.2), (0.2, 0.2, 0.5, 4.2), (0.4, 0.1, 0.5, 2.2), (0.1, 0.5, 0.5, 4.5)):
+        kc = math.tanh(math.pi * w / 2 / b) / math.tanh(math.pi * (w + gap) / 2 / b)
+        exact = 60 * math.pi / math.sqrt(er) * agm(1, math.sqrt(1 - kc * kc)) / agm(1, kc)      # K(k) = pi / 2 agm(1, k')
+        r = C.calc_impedance(w, "diff_stripline", b, er, 0, gap)
+        assert _rel(r["zdiff_ohm"], exact, 0.015) and _rel(r["zodd_ohm"], r["zdiff_ohm"] / 2, 1e-3), (w, gap, r, exact)
 
 
 def test_layer_geometry_from_a_stackup_worked_by_hand(work):
-    """A 4-layer stack with a different height, er and copper on every layer. Catches: the outer layers measured
-    to the wrong side, an inner layer's own copper left out, er averaged without the heights, solder mask counted."""
+    """A 4-layer stack with a different height, er and copper on every layer. An inner track is two capacitors
+    side by side, one to each plane, so er is weighted by 1 / height. Catches: the outer layers measured to the
+    wrong side, an inner layer's own copper left out, er averaged without the heights, the farther plane taken for
+    the nearer, solder mask counted."""
     b = work / "stack.kicad_pcb"
     b.write_text('''(kicad_pcb (setup (stackup
         (layer "F.Mask" (type "Top Solder Mask") (thickness 0.01) (epsilon_r 3.3))
@@ -251,14 +266,16 @@ def test_layer_geometry_from_a_stackup_worked_by_hand(work):
         (layer "dielectric 3" (type "prepreg") (thickness 0.3) (epsilon_r 3.5))
         (layer "B.Cu" (type "copper") (thickness 0.07)))))''', encoding="utf-8")
     want = {"F.Cu": ("microstrip", 0.1, 4.0, 0.05), "B.Cu": ("microstrip", 0.3, 3.5, 0.07),
-            "in1.cu": ("stripline", 0.1 + 0.02 + 1.2, (0.1 * 4.0 + 1.2 * 4.6) / 1.3, 0.02),
-            "In2.Cu": ("stripline", 1.2 + 0.03 + 0.3, (1.2 * 4.6 + 0.3 * 3.5) / 1.5, 0.03)}
+            "in1.cu": ("stripline", 0.1 + 0.02 + 1.2, (4.0 / 0.1 + 4.6 / 1.2) / (1 / 0.1 + 1 / 1.2), 0.02),
+            "In2.Cu": ("stripline", 1.2 + 0.03 + 0.3, (4.6 / 1.2 + 3.5 / 0.3) / (1 / 1.2 + 1 / 0.3), 0.03)}
+    nearer = {"in1.cu": 0.1, "In2.Cu": 0.3}      # the plane next to each inner layer
     for layer, (kind, h, er, t) in want.items():
         g = C.layer_geometry(str(b), layer)
         assert g["kind"] == kind and all(_rel(g[k], v, 1e-9) for k, v in
                                          (("height_mm", h), ("er", er), ("thickness_mm", t))), (layer, g)
         r = C.calc_impedance(0.2, board_path=str(b), layer=layer)
-        assert _rel(r["z0_ohm"], getattr(C, kind)(0.2, h, er, t)["z0_ohm"], 1e-3), (layer, r)
+        off = {"to_plane_mm": nearer[layer]} if layer in nearer else {}
+        assert _rel(r["z0_ohm"], getattr(C, kind)(0.2, h, er, t, **off)["z0_ohm"], 1e-3), (layer, r)
     assert C.calc_impedance(0.2, board_path=str(b), er=2.0)["er"] == 2.0, "an er given by hand is used"
 
 

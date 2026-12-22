@@ -10,7 +10,9 @@ no longer matches the layers, and a file pcbnew refuses to read.
 from __future__ import annotations
 
 import math
+import re
 import subprocess
+import unittest
 from pathlib import Path
 
 import pcbnew
@@ -328,3 +330,70 @@ def test_check_3d_models_names_each_part_drawn_without_a_body(board):
     assert M.check_3d_models(_fresh(board)) == {"passed": True, "parts": 5, "missing": []}
     assert "parts_without_3d_model" not in render_3d(board, width=64, height=64,
                                                      output=str(Path(board).parent / "r.png"))
+
+
+# ------------------------------------------------------------------- dielectrics of several sheets
+def _saved_stack(board, *dielectrics):
+    """The board with these dielectric bodies, loaded and saved by KiCad: the stackup text is KiCad's own."""
+    M.set_stackup(board, copper_layers=len(dielectrics) + 1)
+    text = Path(board).read_text(encoding="utf-8")
+    for i, body in enumerate(dielectrics, 1):
+        s = text.index(f'(layer "dielectric {i}"')
+        text = text[:s] + f'(layer "dielectric {i}" (type "core") {body})' + text[M.S.block_end(text, s):]
+    Path(board).write_text(text, encoding="utf-8")
+    pcbnew.SaveBoard(board, pcbnew.LoadBoard(board))
+    app.forget()
+    return Path(board).read_text(encoding="utf-8")
+
+
+def _sheet(h, er, name="FR4"):
+    return f'(thickness {h}) (material "{name}") (epsilon_r {er}) (loss_tangent 0.02)'
+
+
+def test_every_sheet_of_a_dielectric_counts(board):
+    """Mistake caught: only the first sheet read, so 0.1 mm + 1.2 mm is a 0.1 mm board and a 0.2 mm track is
+    44.8 ohm where it is 130.6; a plain average of er; get_stackup_layers never showing the sheets."""
+    from kicad_mcp.calculators import board_stackup, calc_impedance, calc_width_for_impedance
+    text = _saved_stack(board, _sheet(0.1, 4.5) + " addsublayer " + _sheet(1.2, 4.5))
+    assert "addsublayer" in text
+    d = next(s for s in board_stackup(board) if s["type"] == "dielectric")
+    assert math.isclose(d["thickness_mm"], 1.3) and math.isclose(d["er"], 4.5), d
+    z = calc_impedance(0.2, board_path=board, layer="F.Cu")
+    assert math.isclose(z["height_mm"], 1.3) and abs(z["z0_ohm"] - 130.6) < 0.5, z
+    assert "er_note" not in z and "assumed" not in z, z
+    assert abs(calc_width_for_impedance(50, board_path=board, layer="F.Cu")["width_mm"] - 2.40) < 0.02
+
+    _saved_stack(board, _sheet(0.2, 3.0, "PTFE") + " addsublayer " + _sheet(0.4, 6.0))
+    z = calc_impedance(0.2, board_path=board, layer="F.Cu")
+    assert math.isclose(z["er"], 4.5, abs_tol=1e-3) and "series" in z["er_note"], z      # 0.6 / (0.2/3 + 0.4/6), not 5
+    lay = next(x for x in M.get_stackup_layers(board)["layers"] if x["name"] == "dielectric 1")
+    assert [(x["thickness_mm"], x["epsilon_r"], x["material"]) for x in lay["sublayers"]] == \
+        [(0.2, 3.0, "PTFE"), (0.4, 6.0, "FR4")], lay
+    assert math.isclose(lay["thickness_mm"], 0.6) and math.isclose(lay["epsilon_r"], 4.5) and \
+        lay["material"] == "PTFE + FR4", lay
+
+
+def test_figures_the_stackup_leaves_out_are_said(board):
+    """Mistake caught: 0.1 mm or er 4.5 taken for a missing figure without a word."""
+    from kicad_mcp.calculators import calc_impedance
+    text = _saved_stack(board, _sheet(0.3, 4.2))       # KiCad writes both; another tool, or an old file, may not
+    i = text.index('(layer "dielectric 1"')
+    for gone, key in (("epsilon_r", "er"), ("thickness", "height_mm")):
+        text = text[:i] + re.sub(rf"\({gone} [^)]*\)", "", text[i:], count=1)
+        Path(board).write_text(text, encoding="utf-8")
+        app.forget()
+        z = calc_impedance(0.2, board_path=board, layer="F.Cu")
+        assert z[key] == {"er": 4.5, "height_mm": 0.1}[key], z
+        assert [x for x in z["assumed"] if "dielectric 1" in x and gone in x], z
+
+
+def test_a_stackup_from_kicads_own_demo_board():
+    """KiCad's demo with 4 layers: its prepregs are two sheets of 0.06813 mm."""
+    from kicad_mcp.calculators import layer_geometry
+    demo = Path("/usr/share/kicad/demos/tiny_tapeout/tinytapeout-demo.kicad_pcb")
+    if not demo.is_file():
+        raise unittest.SkipTest("KiCad's demos are not installed")
+    lays = {x["name"]: x for x in M.get_stackup_layers(str(demo))["layers"]}
+    assert len(lays["dielectric 1"]["sublayers"]) == 2 and math.isclose(lays["dielectric 1"]["thickness_mm"], 0.13626)
+    g = layer_geometry(str(demo), "F.Cu")
+    assert math.isclose(g["height_mm"], 0.13626) and math.isclose(g["er"], 4.3), g

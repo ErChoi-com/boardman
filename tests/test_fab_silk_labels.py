@@ -38,6 +38,7 @@ def _board(work, label_at):
     for ref, x in (("R1", 20), ("R2", 30)):
         fp = load_footprint("Resistor_SMD:R_0805_2012Metric", work)
         fp.SetReference(ref)
+        fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)   # "not in schematic": there is no symbol for it
         fp.SetPosition(pcbnew.VECTOR2I_MM(x, 20))
         b.Add(fp)
         if ref == "R2":

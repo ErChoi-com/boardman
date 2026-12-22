@@ -42,7 +42,6 @@ bench.controls
 bench.renode_platform_dir
 bench.repl_info
 bench_web.board_picture
-cosim.elf_symbols
 cosim_spice.codemodels
 firmware.check_pins
 firmware.renode_bases

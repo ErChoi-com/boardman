@@ -14,7 +14,7 @@ from pathlib import Path
 from quality import xref as X
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_GAPS = 86      # the length of quality/untested.txt: lower it with the list, never raise it
+MAX_GAPS = 85      # the length of quality/untested.txt: lower it with the list, never raise it
 README_OTHER = {"hello_world"}      # Zephyr's sample program
 
 

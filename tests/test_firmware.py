@@ -286,6 +286,17 @@ def test_a_different_chip_fails(work):
         assert (not _bad(res, "mcu")) == ok, (mcu, res["findings"])
 
 
+def test_a_pin_file_with_no_pins_is_not_a_pass(work):
+    """Nothing in the file to compare: passed is None and says why, in each format; a chip that is
+    named and wrong still fails. Catches: an empty pin map read as 'every pin matches'."""
+    sch = _mcu(work)
+    for fmt in ("ioc", "dts", "json"):
+        res = _F().check_firmware_pins(sch, _write(work, dict(GOOD, pins={}), fmt))
+        assert res["passed"] is None and res["status"] == "not checked" and "no pins" in res["why"], (fmt, res)
+    res = _F().check_firmware_pins(sch, _write(work, {"mcu": "STM32F103C8Tx", "pins": {}}, "json"))
+    assert res["passed"] is False and _bad(res, "mcu"), res
+
+
 def test_uart_lines_must_cross(work):
     """The MCU's TX goes to the bridge's RXD. Wired TX to TXD fails on both lines; a header (pins
     with no role) says nothing. Catches: UART roles compared like I2C's (same name = right)."""
@@ -396,6 +407,24 @@ def test_renode_refuses_a_chip_it_cannot_run(work):
         assert not (work / "rp_sim" / "board.repl").exists()
         return
     raise AssertionError("exported a board for a chip Renode cannot run")
+
+
+def test_each_renode_has_a_configuration_and_history_of_its_own(work):
+    """Catches: a history file shared by two Renodes, a relative folder read from Renode's own directory, a folder
+    with a space or backslashes that Renode's configuration reads wrongly, the home folder not made."""
+    from kicad_mcp import firmware as FW
+    seen = set()
+    for home in (work / "a" / "b", work / "with space"):
+        args = FW.renode_args(home)
+        assert args[:-2] == list(FW.RENODE_ARGS) and args[-2] == "--config", args
+        config = Path(args[-1])
+        assert config.is_absolute() and config.parent == home.resolve(), args
+        section, line = config.read_text(encoding="utf-8").splitlines()
+        name, _, history = line.partition(" = ")
+        assert (section, name) == ("[general]", "history-path") and "\\" not in history, line
+        assert Path(history).parent == home.resolve(), line
+        seen.add(history)
+    assert len(seen) == 2
 
 
 def test_renode_cpu_file_per_chip(work):

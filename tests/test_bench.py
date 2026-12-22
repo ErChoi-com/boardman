@@ -16,8 +16,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 import kicad_mcp  # noqa: F401
 from kicad_mcp import bench as B
+from kicad_mcp.backend_renode import RenodeBackend
 from kicad_mcp import bench_web as W
 
 DATA = Path(__file__).resolve().parent / "testdata" / "gamepad"
@@ -151,14 +154,14 @@ def test_pull_hook_stays_on_a_port_whose_pins_are_all_held():
     class Fake:
         plan = {"gpio_layout": "v2", "digital": [{"pin": "PA7"}], "analog": [],
                 "pins": {"PA7": {"port": "gpioPortA", "line": 7, "pull_external": None}}}
-        held = {}
-    free = B.Bench._pull_hooks(Fake)["gpioPortA"]
+    held = set()
+    free = RenodeBackend._pull_hooks(Fake, held)["gpioPortA"]
     assert "[7]" in free
-    Fake.held = {"PA7": False}
-    held = B.Bench._pull_hooks(Fake)["gpioPortA"]
-    assert "[7]" not in held and "for n in []" in held
+    held = {"PA7"}
+    hook = RenodeBackend._pull_hooks(Fake, held)["gpioPortA"]
+    assert "[7]" not in hook and "for n in []" in hook
     Fake.plan = dict(Fake.plan, gpio_layout=None)
-    assert B.Bench._pull_hooks(Fake) == {}      # registers it can't read: no hooks at all
+    assert RenodeBackend._pull_hooks(Fake, held) == {}      # registers it can't read: no hooks at all
 
 
 # ---------------------------------------------------------------------------- with Renode
@@ -166,7 +169,7 @@ def test_plan_finds_the_gamepads_inputs_and_outputs(work):
     """The bench reads from the schematic what a user can drive and watch.
     Catches: a button missed, the thumbstick's axes not paired (or its push missed), the rumble
     motor behind its MOSFET not found, the flyback diode taken for a load, the power LED missed,
-    USB not reported as unsimulated."""
+    what the simulated USB leaves out not said."""
     board, elf = _copy(work)
     sch = str(Path(board) / "gamepad.kicad_sch")
     p = B.plan_bench(sch, str(work), str(Path(elf).with_name("pins.json")), None)
@@ -183,21 +186,54 @@ def test_plan_finds_the_gamepads_inputs_and_outputs(work):
     assert any(n.startswith("USB") for n in p["not_simulated"]), p["not_simulated"]
 
 
+def test_the_board_plan_is_the_same_board_whichever_simulator_asks(work):
+    """board_plan on the gamepad, for a made-up simulator that names ports and channels its own way and lacks PB15
+    (button Y). Read off the schematic by hand: PA0 / PA1 are the stick, PA7 its push, PA6 drives M1 through Q1.
+    Catches: Renode's port names or ADC table used for another simulator, a pin it hasn't got listed as there, an
+    ADC channel given where it has no ADC, the pin file's channel not preferred to the chip's own."""
+    from kicad_mcp import firmware as FW
+    board, elf = _copy(work)
+    S = FW._Sch(str(Path(board) / "gamepad.kicad_sch"), None)
+    leds, buttons = FW._leds_buttons(S)
+    fw = FW.read_firmware(str(Path(elf).with_name("pins.json")))
+
+    def place(pin):
+        return None if pin == "PB15" else (f"port{pin[1]}", int(pin[2:]))
+
+    buttons = {r: b for r, b in buttons.items() if b["pin"] != "PB15"}
+    p = B.board_plan(S, fw, leds, buttons, place, {"PA0": 7, "PA5": 5}.get, True)
+    assert "PB15" not in p["pins"] and (p["pins"]["PB12"]["port"], p["pins"]["PB12"]["line"]) == ("portB", 12)
+    assert {b["label"]: (b["pin"], b["path"].split(".")[1]) for b in p["buttons"]}["A"] == ("PB12", "portB")
+    assert {b["label"] for b in p["buttons"]} >= {"UP", "DOWN", "X", "SELECT"}
+    assert {a["net"]: a["channel"] for a in p["analog"]} == {"STICK_X": 0, "STICK_Y": 1}, "the pin file says IN0"
+    assert [(s["part"], s["x"], s["y"], s["press"]) for s in p["sticks"]] == [("U4", "STICK_X", "STICK_Y", "STICK_SW")]
+    assert [(ld["ref"], ld["via"], ld["pin"]) for ld in p["loads"]] == [("M1", "Q1", "PA6")]
+    assert p["pins"]["PA6"]["timer"] == ("timer3", 0) and p["pins"]["PA11"]["usb"] and not p["pins"]["PA6"]["usb"]
+    no_file = B.board_plan(S, {"pins": {}}, leds, buttons, place, {"PA0": 7, "PA5": 5}.get, True)
+    assert {a["net"]: a["channel"] for a in no_file["analog"]} == {"STICK_X": 7}, "a button's pin is no input voltage"
+    none = B.board_plan(S, fw, leds, buttons, place, lambda pin: 3, False)
+    assert none["analog"] == [] == none["sticks"] and all(d["adc_channel"] is None for d in none["pins"].values())
+
+
 def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
     """The firmware running on the bench sees what the user does and drives what it should.
     Catches: the stick's push read as held at boot (Renode applies no pull-ups: the bench must),
     a press not reaching the pin, ADC voltages on the wrong channel, the motor's PWM duty not read
-    back from TIM3 through PA6's alternate function, inputs lost on a restart."""
+    back from TIM3 through PA6's alternate function, inputs lost on a restart, a USB host that never
+    configures the board (its LED then blinks)."""
     board, elf = _copy(work)
     b = B.Bench(str(Path(board) / "gamepad.kicad_sch"), elf, None, str(Path(board) / "gamepad.kicad_pcb"),
                 None, B.DEFAULT_MIPS, str(Path(work) / "bench"))
     try:
-        b.run(1.7)                     # the LED blinks: on from 1.5 to 2 s while USB is not configured
+        b.run(1.7)                     # not configured, the LED would blink: on from 1.5 to 2 s
         x, y, hat, rumble, btn = _last_report(b)
         assert "GAMEPAD fw" in b.uart_text["usart1"]
         assert btn == "-" and rumble == 0, (x, y, hat, rumble, btn)      # nothing pressed at boot
         assert abs(x - 2048) <= 8 and abs(y - 2048) <= 8                 # stick in the middle
-        assert b.state()["leds"]["D2"]["on"] is True
+        usb = b.state()["usb"]
+        assert usb["configured"] and usb["interfaces"] == ["HID"] and usb["errors"] == [], usb
+        assert usb["report"]["fields"]["X"] == x >> 4 and b.errors == [], (usb["report"], b.errors)
+        assert b.state()["leds"]["D2"]["on"] is False
         assert b.state()["leds"]["D1"] == {"on": True, "colour": "green", "pin": None, "rail": True}
 
         b.press("A")
@@ -206,6 +242,7 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
         b.run(0.6)
         x, y, _, _, btn = _last_report(b)
         assert btn == "A" and x == 4095 and abs(y - 1024) <= 8, (x, y, btn)
+        assert b.state()["leds"]["D2"]["on"] is True                     # lit while a button is held
         b.press("A", False)
 
         b.press("STICK_SW")
@@ -273,3 +310,21 @@ def test_bench_page_shows_the_board_and_takes_presses(work):
         assert _reports(out["uart"]["usart1"])[-1][4] == "-"
     finally:
         B.bench_close(r["id"])
+
+
+def test_a_log_line_does_not_hide_the_prompt():
+    """Renode logs from another thread, also into the middle of its prompt. Catches: a logged error leaving the
+    bench waiting out its time limit, the error itself being lost, and a look-alike ending a command early."""
+    import threading
+    from kicad_mcp.bench import Renode, RenodeError
+    log = b"[04:27:34.0956] [ERROR] usb: not simulated\r\n"
+
+    def read(raw):
+        r = object.__new__(Renode)
+        r._buf, r._eof, r._got, r.logged = raw, False, threading.Condition(), []
+        return r._read_prompt(0.05), r.logged
+    for raw in (b"0x10\r\n(usb) ", log + b"0x10\r\n(usb) ", b"0x10\r\n(usb) " + log, b"0x10\r\n(" + log + b"usb) "):
+        out, logged = read(raw)
+        assert out.strip() == "0x10" and logged == ["usb: not simulated"] * raw.count(b"ERROR"), raw
+    with pytest.raises(RenodeError):
+        read(b"\n(usb) sysbus Read\r\n0x10\r\n")
