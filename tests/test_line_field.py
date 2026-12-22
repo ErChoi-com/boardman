@@ -5,6 +5,8 @@ tests/_validation.py), figures of a separate finite-difference solution of Lapla
 the same cross-sections, extrapolated in the step), and the inequalities physics sets."""
 from __future__ import annotations
 
+import math
+
 import _validation as V
 from quality import properties as P
 
@@ -71,3 +73,39 @@ def test_the_rough_pair_formula_refuses_gaps_it_can_not_answer():
         except ValueError:
             continue
         raise AssertionError(f"{kind}: {r}")
+
+
+def _agm(k):
+    """Complete elliptic integral K(k)."""
+    a, b = 1.0, math.sqrt(1 - k * k)
+    while abs(a - b) > 1e-14:
+        a, b = (a + b) / 2, math.sqrt(a * b)
+    return math.pi / (2 * a)
+
+
+def _grounded_coplanar(w, g, h, er):
+    """The closed form for a track with ground g beside it and under it (conformal mapping: R. N. Simons, "Coplanar
+    Waveguide Circuits, Components, and Systems", 2001, conductor-backed CPW); zero thickness, w / 2 + g up to h or so."""
+    k, k1 = w / (w + 2 * g), math.tanh(math.pi * w / 4 / h) / math.tanh(math.pi * (w / 2 + g) / 2 / h)
+    c = lambda x: math.sqrt(1 - x * x)  # noqa: E731
+    r = _agm(c(k)) / _agm(k) * _agm(k1) / _agm(c(k1))
+    return 60 * math.pi / math.sqrt((1 + er * r) / (1 + r)) / (_agm(k) / _agm(c(k)) + _agm(k1) / _agm(c(k1)))
+
+
+def test_ground_beside_the_track_agrees_with_the_closed_form():
+    """Mistake caught: a pour beside the track left out (a 2.9 mm track over 1.53 mm is 50 ohm, 42 with GND 0.5 mm
+    beside it), held at the track's voltage, its charge counted as the track's, on one side only."""
+    def gen(rng):
+        h = rng.choice([0.2, 0.5, 1.53])
+        w = h * rng.uniform(0.5, 2)
+        return w, h * rng.uniform(0.07, 0.35), h, rng.uniform(2, 10)
+
+    def ours(c):
+        w, g, h, er = c
+        return F.impedance(w, h, er, 0, beside=tuple((s, g, 3 * (h + g)) for s in (-1, 1)))
+    P.matches_reference(ours, lambda c: _grounded_coplanar(*c), gen, eq=lambda a, b: abs(a / b - 1) < 0.015, seeds=range(40))
+    alone, one, two = (F.impedance(1.2, 1.53, 4.5, 0.035, beside=b)
+                       for b in ((), ((1, 0.2, 5),), ((-1, 0.2, 5), (1, 0.2, 5))))
+    assert two < one < alone and abs(one - F.impedance(1.2, 1.53, 4.5, 0.035, beside=((-1, 0.2, 5),))) < 1e-6 * one
+    pair, closed_in = (F.impedance(0.8, 1.5, 4.5, 0.035, None, 0.15, b) for b in ((), ((1, 0.2, 5),)))
+    assert closed_in < pair < alone

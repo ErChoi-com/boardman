@@ -1,8 +1,8 @@
 """Board checks the layout search scores candidates with, also usable on their own (and as test stages):
 
 - check_impedance: each routed track of a net with an impedance target, worked out from its width, its
-  layer's stackup, the plane copper that lies under and over it, and (for a differential pair) its gap to the
-  other half, against the target. Where no plane runs along it, the result is "not checked".
+  layer's stackup, the plane copper that lies under and over it, the pours beside it, and (for a differential
+  pair) its gap to the other half, against the target. Where no plane runs along it, the result is "not checked".
 - check_part_heat: each part's dissipation and junction temperature, from the stress power tree, and which
   parts run hot enough to keep apart.
 
@@ -14,6 +14,9 @@ import math
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
+
+from . import line_field
 from .app import load, mcp
 from .calculators import differential, impedance, layer_geometry
 from .verdict import verdict
@@ -21,6 +24,9 @@ from .verdict import verdict
 PLANE_STEP_MM = 0.5         # how finely the copper under a track is looked at
 PLANE_HOLE_MM = 0.5         # the opening a plane has around a hole's pad, no gap in the plane
 PLANE_GAP_MM = 0.5          # length without a plane, away from holes, that is still let pass
+BESIDE_H = 3                # copper beside a track further off than this many plane distances changes nothing (< 1 %)
+BESIDE_STEP = 1.04          # gaps are told apart by this factor: under 0.5 % in the impedance
+BESIDE_MIN_MM = 1.0         # a shorter stretch with another gap beside it counts with the rest of its segment
 HEAT_CHECKS = ("linear_heat", "link_heat")
 
 
@@ -61,8 +67,32 @@ def _gap(s, w, others):
     return best
 
 
+def _side(s, o) -> int:
+    """Which side of segment s the middle of o lies on: 1 to the left of its direction (x right, y up), else -1."""
+    mx, my = (o[0] + o[2]) / 2 - s[0], (o[1] + o[3]) / 2 - s[1]
+    return 1 if (s[2] - s[0]) * my - (s[3] - s[1]) * mx > 0 else -1
+
+
+def _alongside(s, w, o, wo):
+    """Edge gap between segments s and o where they run side by side, within 10 degrees, for BESIDE_MIN_MM or more
+    (or for all of a shorter s); None when they don't."""
+    ls, lo = math.hypot(s[2] - s[0], s[3] - s[1]), math.hypot(o[2] - o[0], o[3] - o[1])
+    if not ls or not lo:
+        return None
+    d = ((s[2] - s[0]) / ls, (s[3] - s[1]) / ls)
+    if abs(d[0] * (o[3] - o[1]) - d[1] * (o[2] - o[0])) / lo > math.sin(math.radians(10)):
+        return None
+    v = [(o[i] - s[0]) * d[0] + (o[i + 1] - s[1]) * d[1] for i in (0, 2)]
+    u = [(o[i + 1] - s[1]) * d[0] - (o[i] - s[0]) * d[1] for i in (0, 2)]
+    a, b = max(0.0, min(v)), min(ls, max(v))
+    if b - a < min(BESIDE_MIN_MM, 0.9 * ls):
+        return None
+    at = lambda x: abs(u[0] + (x - v[0]) / (v[1] - v[0]) * (u[1] - u[0]))  # noqa: E731
+    return min(at(a), at(b)) - (w + wo) / 2
+
+
 class _Planes:
-    """The filled zones of a board, asked which copper layers lie over and under a point of a track."""
+    """The filled zones of a board, asked which copper lies over, under and beside a point of a track."""
 
     def __init__(self, b):
         import pcbnew
@@ -79,6 +109,7 @@ class _Planes:
                     self.fills[lay].append((z.GetNetname(), poly, poly.BBox()))
                 else:
                     self.empty = True
+        self.edges = {}
         self.holes = [(t.GetPosition(), t.GetWidth(self.stack[0]) / 2) for t in b.GetTracks()
                       if t.Type() == pcbnew.PCB_VIA_T]
         self.holes += [(p.GetPosition(), p.GetBoundingRadius()) for p in b.GetPads() if p.GetDrillSize().x > 0]
@@ -88,6 +119,59 @@ class _Planes:
             if any(n != net and box.Contains(p) and poly.Contains(p) for n, poly, box in self.fills.get(lay, ())):
                 return self.name[lay]
         return None
+
+    def _outline(self, lay) -> list:
+        """[(net, its fill's edges [(x1, y1, x2, y2)] in mm)] of a layer."""
+        if lay not in self.edges:
+            self.edges[lay] = []
+            for net, poly, _ in self.fills.get(lay, ()):
+                rows = []
+                for i in range(poly.OutlineCount()):
+                    for line in (poly.Outline(i), *(poly.Hole(i, k) for k in range(poly.HoleCount(i)))):
+                        p = np.array([(line.CPoint(k).x, line.CPoint(k).y) for k in range(line.PointCount())]) / 1e6
+                        rows.append(np.hstack([p, np.roll(p, -1, axis=0)]))
+                self.edges[lay].append((net, np.vstack(rows)))
+        return self.edges[lay]
+
+    def beside(self, net, lay, s, w, reach) -> dict:
+        """{(gap to a pour on side -1, on side 1), in mm, None for none within reach: mm of segment s that has them}.
+        ValueError where the track runs in a pour of its own net: it is no track of width w there."""
+        length = math.hypot(s[2] - s[0], s[3] - s[1])
+        pours = self._outline(lay)
+        if not length or not pours:
+            return {(None, None): length}
+        d = ((s[2] - s[0]) / length, (s[3] - s[1]) / length)
+        n, out, inside = max(1, math.ceil(length / PLANE_STEP_MM)), defaultdict(float), 0.0
+        near = []
+        for name, e in pours:             # across the track (u) and along it (v), from its start
+            u = -(e[:, ::2] - s[0]) * d[1] + (e[:, 1::2] - s[1]) * d[0]
+            v = (e[:, ::2] - s[0]) * d[0] + (e[:, 1::2] - s[1]) * d[1]
+            keep = (v.max(1) >= 0) & (v.min(1) <= length) & (v[:, 0] != v[:, 1])
+            near.append((name, u[keep], v[keep]))
+        for k in range(n):
+            at, best = (k + 0.5) * length / n, {-1: None, 1: None}
+            for name, u, v in near:
+                hit = (v.min(1) <= at) & (v.max(1) > at)
+                if not hit.any():
+                    continue
+                uh, vh = u[hit], v[hit]
+                x = np.sort(uh[:, 0] + (at - vh[:, 0]) / (vh[:, 1] - vh[:, 0]) * (uh[:, 1] - uh[:, 0]))
+                if name == net:            # inside, just past the track's edge, when an odd number of edges lie beyond
+                    inside += any(np.count_nonzero(x * side > w / 2 + 0.01) % 2 for side in (-1, 1)) * length / n
+                    continue
+                for side in (-1, 1):
+                    far = x[x * side > 0] * side
+                    if len(far) and far.min() - w / 2 <= reach:
+                        gap = max(float(far.min()) - w / 2, 0.01)
+                        best[side] = gap if best[side] is None else min(best[side], gap)
+            out[tuple(None if best[i] is None else round(BESIDE_STEP ** round(math.log(best[i], BESIDE_STEP)), 4)
+                      for i in (-1, 1))] += length / n
+        if inside > max(BESIDE_MIN_MM, w):
+            raise ValueError(f"{inside:.3g} mm of it runs in a pour of its own net, so its width is not the track's there")
+        most = max(out, key=out.get)       # a notch in the pour at a pad or a via, not a line of its own
+        for key in [k for k, mm in out.items() if k != most and mm < BESIDE_MIN_MM]:
+            out[most] += out.pop(key)
+        return dict(out)
 
     def along(self, net, lay, s) -> dict:
         """{(plane above, plane below): mm of segment s that has them}; None: no plane on a side that needs one,
@@ -126,6 +210,22 @@ def impedance_findings(board_path: str, segs: list, targets: dict, tolerance_pct
         by[(n, lay)].append((s, w))
     planes = _Planes(load(board_path))
     geo, groups, bare, not_checked = {}, defaultdict(float), defaultdict(float), []
+    on_layer = defaultdict(list)
+    for n, lay, s, w in segs:
+        on_layer[lay].append((n, s, w))
+
+    def neighbours(net, other, lay, s, w, reach) -> dict:
+        """{side: (gap, width, net)} of the nearest track of another net along s on each side."""
+        out = {}
+        for n, o, wo in on_layer[lay]:
+            if n not in (net, other) and max(o[0], o[2]) >= min(s[0], s[2]) - reach - w - wo and \
+                    min(o[0], o[2]) <= max(s[0], s[2]) + reach + w + wo and \
+                    max(o[1], o[3]) >= min(s[1], s[3]) - reach - w - wo and \
+                    min(o[1], o[3]) <= max(s[1], s[3]) + reach + w + wo:
+                g, side = _alongside(s, w, o, wo), _side(s, o)
+                if g is not None and g <= reach and (side not in out or g < out[side][0]):
+                    out[side] = (max(g, 0.01), wo, n)
+        return out
 
     def work(net, lay, s, w, target, over_under, length):
         name = pcbnew.BOARD.GetStandardLayerName(lay)
@@ -139,14 +239,46 @@ def impedance_findings(board_path: str, segs: list, targets: dict, tolerance_pct
         if gap is not None and gap > 5 * g["height_mm"]:
             gap = None                     # too far apart to couple
         geom = (w, g["height_mm"], g["er"], g["thickness_mm"])
+        t = g["thickness_mm"]
+        strip = g["kind"] == "stripline"
+        below = near if near is not None else (g["height_mm"] - t) / 2 if strip else g["height_mm"]
+        shape = (round(w, 6), below, g["er"], t, g["height_mm"] - t - below if strip else None,
+                 None if gap is None else round(max(gap, 0.01), 3))
+        reach = BESIDE_H * below
+        inner = None                       # the side the pair's other half is on
+        if gap is not None:
+            inner = _side(s, min(by[(other, lay)], key=lambda o: q if (q := _gap(s, w, [o])) is not None else math.inf)[0])
+        tracks = {k: v for k, v in neighbours(net, other, lay, s, w, reach).items() if k != inner}
+
+        def factor(sides) -> float:
+            """What grounded copper {side: (gap, width)} makes of the impedance without it."""
+            if gap is not None:            # the other half has the same beside it
+                sides = {1: v for k, v in sides.items() if k != inner}
+            key = tuple((k, a, b) for k, (a, b) in sorted(sides.items()))
+            return line_field.impedance(*shape, beside=key) / line_field.impedance(*shape) if key else 1.0
+
+        def told(gap_mm):
+            return (gap_mm, round(3 * (below + gap_mm), 4))
         if pair and gap is not None:       # to the micron: the same shape is worked out once
             z = differential(g["kind"], round(w, 6), g["height_mm"], round(max(gap, 0.01), 3), g["er"],
                              g["thickness_mm"], to_plane_mm=near)["zdiff_ohm"]
         else:
             z = impedance(g["kind"], *geom, to_plane_mm=near) * (2 if pair else 1)
-        key = (net, name, round(w, 3), None if gap is None else round(round(gap / 0.05) * 0.05, 2),
-               "diff" if pair else "single", target, round(z), over_under is not None)
-        groups[key] += length
+        pours = planes.beside(net, lay, s, w, reach)
+        whole = sum(pours.values())
+        for (left, right), mm in pours.items():
+            sides = {k: told(v) for k, v in ((-1, left), (1, right)) if v is not None and k != inner}
+            z1 = z * factor(sides)
+            closer = {k: (round(v[0], 3), v[1]) for k, v in tracks.items() if k not in sides or v[0] < sides[k][0]}
+            z2 = z * factor({**sides, **closer}) if closer else z1
+            z1, z2 = round(z1), round(z2)
+            key = (net, name, round(w, 3), None if gap is None else round(round(gap / 0.05) * 0.05, 2),
+                   "diff" if pair else "single", target, z1, over_under is not None,
+                   min((round(v[0], 2) for v in sides.values()), default=None),
+                   (z2, min(closer.values())[0], tracks[min(closer, key=lambda k: closer[k][0])][2])
+                   if (abs(z1 - target) <= target * tolerance_pct / 100) != (abs(z2 - target) <= target * tolerance_pct / 100)
+                   else None)
+            groups[key] += length * mm / whole if whole else length
 
     for net, lay, s, w in segs:
         pats = [p for p in targets if E.matches(net, [p])]
@@ -168,12 +300,17 @@ def impedance_findings(board_path: str, segs: list, targets: dict, tolerance_pct
                             "why": f"no plane along {mm:.3g} mm of {net} on {name}, so it has no such impedance there"
                                    + (" (zones are not filled: fill them first)" if planes.empty else "")})
     findings, off = [], 0.0
-    for (net, name, w, gap, kind, target, z, plane), L in sorted(groups.items(), key=lambda kv: [str(x) for x in kv[0]]):
+    for (net, name, w, gap, kind, target, z, plane, pour, track), L in sorted(groups.items(), key=lambda kv: [str(x) for x in kv[0]]):
         near_target = abs(z - target) <= target * tolerance_pct / 100
         ok = near_target if plane or (net, name) not in bare else None
+        if track and ok is not None:       # a neighbour held still counts as ground, one switching along does not
+            ok = None
+            not_checked.append({"net": net, "layer": name, "length_mm": round(L, 2),
+                                "why": f"{track[2]} runs {track[1]:g} mm beside {net} on {name}: {z} ohm without it, "
+                                       f"{track[0]} ohm with it held still, and only one of the two is in tolerance"})
         off += L if ok is False else 0
         findings.append({"net": net, "layer": name, "kind": kind, "width_mm": w, "gap_mm": gap,
-                         "length_mm": round(L, 2), "z_ohm": z, "target_ohm": target, "ok": ok,
+                         **({"pour_gap_mm": pour} if pour is not None else {}), "length_mm": round(L, 2), "z_ohm": z, "target_ohm": target, "ok": ok,
                          **({} if ok is not None else {"if_plane_ok": near_target})})
     why = None
     if not_checked:
@@ -193,7 +330,9 @@ def check_impedance(board_path: str, targets: dict | None = None, tolerance_pct:
     from its gap to that half where they run side by side (uncoupled where they don't); other nets to their
     single-ended impedance. Each track's width with its layer's stackup (microstrip outside, stripline inside)
     and the filled zones that lie over and under it. Where no plane runs along a track it is not checked: its
-    finding has ok None and the figure it would have over the next copper layer. Copper beside it is ignored.
+    finding has ok None and the figure it would have over the next copper layer. A pour beside it on its own layer
+    counts as ground (pour_gap_mm, up to 3 plane distances away). A track of another net beside it is not checked
+    when it decides the matter; pads and copper drawings beside it are ignored.
     Default targets and tolerance_pct: the layout constraints' params.impedance (none by default) and
     params.impedance_tolerance_pct (10). Returns {status, passed (None: not checked, with why), off_target_mm, findings [{net, layer, kind, width_mm,
     gap_mm, length_mm, z_ohm, target_ohm, ok}], not_checked, assumed (figures the stackup leaves out, and

@@ -1,6 +1,6 @@
 """Capacitance of a track, or of an edge-coupled pair, from its cross-section: a small two-dimensional field
 solution by the method of moments, for the shapes no closed formula covers well (a pair with a narrow gap, an
-inner track nearer one plane than the other). Pure numpy, about a millisecond per shape.
+inner track nearer one plane than the other, a pour beside the track). Pure numpy, a few milliseconds per shape.
 
 The copper's surface is cut into strips of uniform charge, finer towards the corners, and each strip's middle is
 held at one volt. R. F. Harrington, "Field Computation by Moment Methods" (1968), ch. 2. The planes and the
@@ -12,7 +12,8 @@ dielectric's surface are in the potential of a line charge, so only the copper i
   -ln r + K ln r(2h) - sum over n >= 1 of (-1)^n K^(n-1) (1-K^2) ln r(2h - 2nh). P. Silvester, "TEM wave
   properties of microstrip transmission lines", Proc. IEE 115 (1968).
 
-A pair driven +1 V and -1 V (the odd mode) is one track and its negative mirror image.
+A pair driven +1 V and -1 V (the odd mode) is one track and its negative mirror image. Grounded copper beside the
+track is more strips, held at zero volts.
 """
 from __future__ import annotations
 
@@ -60,19 +61,24 @@ def _mean_log(u, v, L):
 
 @functools.lru_cache(maxsize=4096)
 def capacitance(w: float, h: float, er: float, t: float = 0.0, above: float | None = None,
-                gap: float | None = None) -> float:
+                gap: float | None = None, beside: tuple = ()) -> float:
     """F/m of one track to ground: width w, thickness t, its underside h over the lower plane. above: the
     distance from its top to an upper plane (dielectric er everywhere), None for a track on the surface of a
-    dielectric er with air above. gap: a second equal track that far beside it, driven the opposite way."""
+    dielectric er with air above. gap: a second equal track that far beside it, driven the opposite way. beside:
+    grounded copper on the same layer, ((side, gap, width), ...) with side -1 or 1; for a pair only side 1, away from
+    the other half, which has the same beside it."""
     if t < 1e-3 * min(w, h):
         t = 0.0                                 # thinner than the strips can tell from nothing
     x0 = 0.0 if gap is None else (gap + w) / 2
-    x, dx = _cuts(x0 - w / 2, x0 + w / 2, _FLAT)
-    faces = [(x, np.full(_FLAT, h), dx, True)]
-    if t:
-        y, dy = _cuts(h, h + t, _SIDE)
-        faces += [(x, np.full(_FLAT, h + t), dx, True)]
-        faces += [(np.full(_SIDE, x0 + s * w / 2), y, dy, False) for s in (-1, 1)]
+    faces = []
+    for a, b in [(x0 - w / 2, x0 + w / 2)] + [sorted((x0 + s * (w / 2 + g), x0 + s * (w / 2 + g + wide))) for s, g, wide in beside]:
+        x, dx = _cuts(a, b, _FLAT)
+        faces.append((x, np.full(_FLAT, h), dx, True))
+        if t:
+            y, dy = _cuts(h, h + t, _SIDE)
+            faces += [(x, np.full(_FLAT, h + t), dx, True)]
+            faces += [(np.full(_SIDE, e), y, dy, False) for e in (a, b)]
+    own = 2 * (_FLAT + _SIDE) if t else _FLAT     # the track's strips come first
     X, Y, L = (np.concatenate([f[i] for f in faces]) for i in range(3))
     flat = np.concatenate([np.full(len(f[0]), f[3]) for f in faces])
 
@@ -115,12 +121,23 @@ def capacitance(w: float, h: float, er: float, t: float = 0.0, above: float | No
 
     phi = plates if above is not None else surface
     A = phi(1) if gap is None else phi(1) - phi(-1)
-    q = np.linalg.solve(A, np.ones(len(X)))
-    return float(2 * math.pi * EPS0 * (er if above is not None else 1.0) * q.sum())
+    # one conductor at a time, the others' charge held, until nothing moves (the matrix is positive definite, so it
+    # settles): a system of over 100 unknowns goes to the BLAS threads, a second each on a busy machine
+    V, q = (np.arange(len(X)) < own).astype(float), np.zeros(len(X))
+    blocks = [slice(i, i + own) for i in range(0, len(X), own)]
+    for _ in range(500):
+        last = q.copy()
+        for s in blocks:
+            q[s] += np.linalg.solve(A[s, s], V[s] - A[s] @ q)
+        if len(blocks) == 1 or np.abs(q - last).max() < 1e-9 * np.abs(q).max():
+            break
+    else:
+        raise ValueError("the field solution did not settle")
+    return float(2 * math.pi * EPS0 * (er if above is not None else 1.0) * q[:own].sum())
 
 
 def impedance(w: float, h: float, er: float, t: float = 0.0, above: float | None = None,
-              gap: float | None = None) -> float:
+              gap: float | None = None, beside: tuple = ()) -> float:
     """Ohm of the track to ground (its odd-mode impedance when gap is given): 1 / (c sqrt(C C_air))."""
-    c = capacitance(w, h, er, t, above, gap)
-    return 1 / (C0_M * math.sqrt(c * (c / er if above is not None else capacitance(w, h, 1.0, t, None, gap))))
+    c = capacitance(w, h, er, t, above, gap, beside)
+    return 1 / (C0_M * math.sqrt(c * (c / er if above is not None else capacitance(w, h, 1.0, t, None, gap, beside))))

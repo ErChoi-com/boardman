@@ -276,3 +276,47 @@ def test_copper_overload_counts_what_check_copper_fails(work):
         n = TB._counts(pcb)["copper_overload"]
         assert n == direct and (n > 0) == (w5 == 0.1), (w5, n, direct)
     assert E.load(pcb, "pcb")["hard"].count("copper_overload") == 1
+
+
+def _over_ground(work, tag, w, beside=None, net="GND", tracks=(), h=1.53):
+    """SIG, w wide, 25 mm along F.Cu of a 2-layer board with GND under it; beside: a pour of net that far from it."""
+    from kicad_mcp.pcb_models_stackup import set_stackup
+    pcb = TB._board(work, tag)
+
+    def plant(b):
+        TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, 121.5), (131.0, 121.5)], w)
+        for name, dy, wide, x0, x1 in tracks:
+            TB._track(b, name, pcbnew.F_Cu, [(x0, 121.5 + dy), (x1, 121.5 + dy)], wide)
+        _plane(b, pcbnew.B_Cu)
+        for side in (-1, 1) if beside else ():
+            y = sorted((121.5 + side * (w / 2 + beside), 121.5 + side * 7))
+            _plane(b, pcbnew.F_Cu, net, (104.5, y[0], 132.5, y[1]))
+        for z in b.Zones():
+            z.SetLocalClearance(10000)
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    set_stackup(pcb, dielectrics=[{"index": 1, "thickness_mm": h, "epsilon_r": 4.5}])
+    return TB._edit(pcb, plant)
+
+
+def test_a_pour_beside_the_track_counts(work):
+    """Mistake caught: a 2.9 mm track with GND 0.5 mm beside it passed as 49 ohm (41 with the pour, 34 at 0.2 mm), and
+    a 1.2 mm one that is right with GND at 0.2 mm failed as 78. Reference: the closed form for grounded coplanar
+    lines, within the 4 % that copper thickness takes off."""
+    from test_line_field import _grounded_coplanar
+    for i, (w, g, ok) in enumerate(((2.9, None, True), (2.9, 0.5, False), (2.9, 0.2, False), (1.2, None, False), (1.2, 0.2, True))):
+        f, = L.check_impedance(_over_ground(work, f"cp{i}", w, g), {"SIG": 50}, 10)["findings"]
+        assert f["ok"] is ok, (w, g, f)
+        if g:
+            assert 0.92 < f["z_ohm"] / _grounded_coplanar(w, g, 1.53, 4.5) < 1.01 and abs(f["pour_gap_mm"] - g) < 0.03, (w, g, f)
+
+
+def test_a_pour_of_the_tracks_own_net_or_a_track_beside_it_is_not_passed_over(work):
+    """Mistake caught: a track inside its own net's pour judged by its own width; a neighbouring track that decides
+    whether the impedance is in tolerance not said, wherever along the track it runs."""
+    r = L.check_impedance(_over_ground(work, "own", 2.9, 0.01, "SIG"), {"SIG": 50}, 10)
+    assert r["passed"] is None and "own net" in r["why"], r
+    r = L.check_impedance(_over_ground(work, "nb", 2.9, tracks=[("OTHER", 1.45 + 0.2 + 0.5, 1.0, 109.0, 117.0),
+                                                              ("OTHER", -1.45 - 0.2 - 0.5, 1.0, 109.0, 117.0)]), {"SIG": 50}, 10)
+    assert r["passed"] is None and "OTHER" in r["why"] and r["findings"][0]["ok"] is None, r
+    r = L.check_impedance(_over_ground(work, "far", 2.9, tracks=[("OTHER", 5.5, 0.2, 109.0, 117.0)]), {"SIG": 50}, 10)
+    assert r["passed"] is True, r
