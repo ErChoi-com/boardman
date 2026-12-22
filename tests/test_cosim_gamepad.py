@@ -107,9 +107,11 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
     Catches: ngspice stepping over the edges of a source changed mid-run (it asks a PULSE source for
     its next corner only once the last corner it was given has passed, so a flat shape with far
     corners, or a PWM whose edges don't start on a breakpoint, leaves the wave sampled once per tmax
-    and its mean anywhere), and slices that drift off the grid."""
-    # flat at first, with its corners on the slice grid (a corner at 500 s would hide the change until then)
-    net = ["* pwm into an RC", "Vp a 0 pulse(0 0 0 1n 1n 250u 500u)", "R1 a b 1k", "C1 b 0 1n"]
+    and its mean anywhere), slices that drift off the grid, and every node of the circuit kept in memory at
+    every time point (`delete all` takes the .save lines along with an old stop)."""
+    net = ["* pwm into an RC", "Vp a 0 pulse(0 0 0 1n 1n 250u 500u)", "R1 a b 1k", "C1 b 0 1n",
+           *[f"Rm{i} b m{i} 1meg\nRn{i} m{i} 0 1meg" for i in range(20)]]
+    net = [x for ln in net for x in ln.split("\n")]
 
     def case(rng):
         return {"freq": rng.choice([1e3, 20e3, 48e3, 100e3]) * rng.uniform(0.9, 1.1),
@@ -119,10 +121,10 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
         g = 5e-4
         with Stepper(net, ["v(a)"], tstop=1e4, tmax=g / 10, grid=g) as s:
             for k in range(1, c["start"] + 1):
-                s.step(k * g)
-            s.step((c["start"] + 1) * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)})
-            for k in range(c["start"] + 2, c["start"] + 5):
-                r = s.step(k * g)
+                s.step(k * g, pulses={"vp": (0.0, 0.0, 1e3, 1.0, 1e-9)} if k == 1 else None)
+            assert s.kept == 3, s.kept          # the time, the clock and what was asked for
+            for k in range(c["start"] + 1, c["start"] + 5):
+                r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)} if k == c["start"] + 1 else None)
                 assert abs(s.t - k * g) < 1e-9, f"slice ended at {s.t}, not on the grid at {k * g}"
                 mean = r["v(a)"]["mean"]
                 # whole periods in a slice, plus at most one part period

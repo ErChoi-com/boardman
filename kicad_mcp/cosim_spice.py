@@ -8,14 +8,18 @@ pin, a GPIO level) and carry on from where it stopped. libngspice can do that in
   source in the netlist, reshaped between slices with `alter @v[pulse] = [...]`, so no Python runs at
   ngspice's time points and a PWM's edges are simulated, not averaged. ngspice only puts time steps on
   a PULSE or PWL source's corners as it reaches them, one corner ahead, so with `grid` a source no one
-  changes puts breakpoints at every slice's end and 1 ns after it, a flat source keeps its corners on
-  those, and a changed source starts its edges 1 ns after the slice's end;
+  changes puts breakpoints at every slice's end and `gap` after it, a flat source keeps its corners on
+  those, and a changed source starts its edges `gap` after the slice's end;
 - EXTERNAL voltage sources (`V1 n 0 dc 0 external`, answered through GetVSRCData) are still supported
   for a value that must follow the orchestrator at every time point; note that ngspice adds the dc
   value to the callback's (keep it 0), and that one Python call per source per time point is slow;
-- the transient stops at a slice's end with `stop when time > t` and goes on with `resume`, the
+- the transient stops at a slice's end with `stop when v(grid_time) > t` and goes on with `resume`, the
   breakpoint mechanism of ngspice's own interactive front end (an old stop is deleted first, or it
-  would stop again at every time point);
+  would stop again at every time point). v(grid_time) is a source that ramps 1 V/s. ngspice 47 (KiCad for
+  Windows) turns `stop when time > t` into a time step at t, just before the slice's end, and then leaves
+  out the slice's end as too close to it;
+- only the vectors asked for are kept, but at every time point: memory grows with the run, 8 bytes a vector
+  and point;
 - after each slice the worker reads the saved vectors from where the last slice ended and sends back,
   per vector, its last value, minimum, maximum and time-weighted mean over the slice, so a rail dip
   between two slice boundaries is still seen.
@@ -132,6 +136,8 @@ def _worker() -> int:
     ng.ngGet_Vec_Info.argtypes = [C.c_char_p]
     ng.ngGet_Vec_Info.restype = C.POINTER(VecInfo)
     ng.ngSpice_CurPlot.restype = C.c_char_p
+    ng.ngSpice_AllVecs.argtypes = [C.c_char_p]
+    ng.ngSpice_AllVecs.restype = C.POINTER(C.c_char_p)
     ng.ngSpice_Init(*cbs[:6], None)
     ident = C.c_int(0)
     # no GetSyncData: with one, ngspice hands each rejected time step to it to shorten, and a callback
@@ -141,7 +147,9 @@ def _worker() -> int:
     def cmd(c: str) -> int:
         return ng.ngSpice_Command(c.encode())
 
-    for c in ("set noaskquit", "set nomoremode", "set ngbehavior=ps"):
+    for c in ("set noaskquit", "set nomoremode", "set ngbehavior=ps",
+              # ngspice 47 exits on Windows if tstop / tstep points wouldn't fit in memory; tstop is only a bound here
+              "set no_mem_check"):
         cmd(c)
     for cm in first.get("codemodels", []):
         cmd(f"codemodel {cm}")
@@ -187,8 +195,9 @@ def _worker() -> int:
                 return 3
             cmd(c)
         until = float(req["until"])
-        cmd("delete all")
-        cmd(f"stop when time > {float(req.get('stop', until))!r}")
+        if started:                     # the old stop; before the first run this would delete the .save lines too
+            cmd("delete all")
+        cmd(f"stop when v(grid_time) > {float(req.get('stop', until))!r}")
         if not started:
             cmd(f"tran {tstep!r} {tstop!r} 0 {tmax!r}")
             started = True
@@ -223,7 +232,8 @@ def _worker() -> int:
             res[s] = [ys[-1], min(body), max(body), area / span if span > 0 else ys[-1]]
         last_i = n
         t_now = t_end
-        send({"t": t_now, "points": n, "vec": res})
+        kept = ng.ngSpice_AllVecs(ng.ngSpice_CurPlot())
+        send({"t": t_now, "points": n, "kept": next(i for i in range(1 << 20) if not kept[i]), "vec": res})
     sys.stdout = out
     os._exit(0)                 # skip ngspice's teardown: not needed, and it can hang
 
@@ -278,16 +288,17 @@ class Stepper:
         lib = lib or ngspice_lib()
         body = [ln for ln in netlist if ln.strip().lower() != ".end"]
         self.grid = float(grid) if grid else None
+        # ngspice skips a breakpoint closer than tmax * 5e-5 to the one before
+        self.gap = max(1e-9, tmax * 2e-4)
+        body += [f"Vgrid_time grid_time 0 pwl(0 0 {tstop!r} {tstop!r})", "Rgrid_time grid_time 0 1meg"]
         if self.grid:
-            # a source nobody changes, whose edges put ngspice breakpoints at every slice's end and 1 ns
+            # a source nobody changes, whose edges put ngspice breakpoints at every slice's end and `gap`
             # after it: a slice stops exactly on the grid, and a changed source whose first edge is at
-            # that 1 ns breakpoint gets ngspice's chain of breakpoints over all its later edges
-            body += [f"Vgrid_mark grid_mark 0 pulse(0 0 0 1n 1n {self.grid / 2!r} {self.grid!r})",
-                     "Rgrid_mark grid_mark 0 1meg"]
+            # that second breakpoint gets ngspice's chain of breakpoints over all its later edges
+            body += [f"Vgrid_mark grid_mark 0 pulse({' '.join(map(repr, self.flat(0.0)))})", "Rgrid_mark grid_mark 0 1meg"]
         if not body or not body[0].startswith("*"):
             body.insert(0, "* tracewright co-simulation")
-        save_cards = " ".join(save)
-        body += [f".save {save_cards}", ".end"]
+        body += [f".save v(grid_time) {' '.join(save)}", ".end"]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.save = [s.lower() for s in save]
         self.p = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()), "--worker"],
@@ -296,15 +307,22 @@ class Stepper:
         self._err: list[str] = []
         threading.Thread(target=self._drain, daemon=True).start()
         self.t = 0.0
-        self.points = 0
+        self.points = 0             # time points so far, and the vectors ngspice keeps of each
+        self.kept = 0
         self._send({"lib": lib, "codemodels": codemodels(lib), "netlist": body, "save": save,
                     "tstep": tstep or tmax, "tstop": tstop, "tmax": tmax})
         self._recv(START_S)
 
     @property
     def edge_start(self) -> float:
-        """Where a changed source's first edge goes: the grid's breakpoint 1 ns after now, if there is a grid."""
-        return self.t + 1e-9 if self.grid else self.t
+        """Where a changed source's first edge goes: the grid's breakpoint `gap` after now, if there is a grid."""
+        return self.t + self.gap if self.grid else self.t
+
+    def flat(self, level: float) -> list:
+        """A level as a PULSE shape with corners at each slice's end and `gap` after it. The slice's end is the end
+        of the rise, not the period's start: a time step that lands a rounding error early there would miss `gap`."""
+        g = self.grid
+        return [level, level, g / 2, g / 2, g / 8, self.gap, g]
 
     def _drain(self):
         for ln in self.p.stderr:
@@ -347,7 +365,7 @@ class Stepper:
         pulses: {pulse source: (low, high, freq, duty, edge)} reshapes a PULSE source in the netlist
         (a PWM output, or a steady level with duty 0), or (v1, v2, td, tr, tf, pw, per) gives the shape as
         it is. With a grid, a PULSE source in the netlist should start flat with its corners on the grid
-        (`pulse(0 0 0 1n 1n {grid/2} {grid})`) or be set on the first step, before ngspice starts: ngspice places its time steps on the edges, so a
+        (flat()) or be set on the first step, before ngspice starts: ngspice places its time steps on the edges, so a
         large tmax stays exact, and no Python runs at each time point. pwl: {pwl source: [[t, v], ...]}
         reshapes a PWL source (a switch's bounce), times absolute. Returns
         {vector: {last, min, max, mean}} over the slice."""
@@ -372,9 +390,7 @@ class Stepper:
                 # flat, with its corners on the grid's own breakpoints when there is a grid: ngspice asks a
                 # PULSE source for its next corner only once the last one it was told has passed, so a far
                 # corner (500 s) would hide whatever the source is changed to next
-                g = self.grid
-                shape = ([level, level, 0.0, 1e-9, 1e-9, g / 2, g] if g else
-                         [level, level, 0.0, edge, edge, 500.0, 1000.0])
+                shape = self.flat(level) if self.grid else [level, level, 0.0, edge, edge, 500.0, 1000.0]
             else:
                 # the first edge at the time ngspice stopped: ngspice chains a PULSE source's breakpoints
                 # from one edge to the next, and only starts the chain when a breakpoint lands on an edge;
@@ -403,7 +419,7 @@ class Stepper:
             req["stop"] = k * self.grid - 1e-10     # stop on the grid's breakpoint, not the point after it
         self._send(req)
         r = self._recv(STEP_WALL_S)
-        self.t, self.points = float(r["t"]), int(r["points"])
+        self.t, self.points, self.kept = float(r["t"]), int(r["points"]), int(r["kept"])
         return {k: (None if v is None else dict(zip(("last", "min", "max", "mean"), v))) for k, v in r["vec"].items()}
 
     def close(self):
