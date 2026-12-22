@@ -35,8 +35,10 @@ def _scratch_board() -> Path:
 BOARD = _scratch_board()
 SEEDS = range(4)
 
-pytestmark = pytest.mark.skipif(not (shutil.which("ngspice") and shutil.which("kicad-cli")),
-                                reason="needs ngspice and kicad-cli")
+# ngspice is a library here (libngspice, or KiCad's own ngspice.dll on Windows), not a program: looking for an
+# `ngspice` executable skipped every test on machines that have the library and no program (Windows CI). A
+# missing library fails the tests with simulate.py's install hint instead of hiding them.
+pytestmark = pytest.mark.skipif(not shutil.which("kicad-cli"), reason="needs kicad-cli")
 
 
 def _intent(**parts):
