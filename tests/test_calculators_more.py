@@ -322,6 +322,23 @@ def test_attenuator_below_minimum_loss_refused():
     raise AssertionError("3 dB 50->100 ohm pi pad accepted")
 
 
+def test_minimum_loss_pad_and_splitter_published_values():
+    """The 75 to 50 ohm minimum-loss pad: 5.72 dB, 43.3 ohm in series and 86.6 ohm across; a resistive splitter
+    loses 6.02 dB. Catches: a limit off by a few tenths of a dB, either way round."""
+    for zin, zout in ((75, 50), (50, 75)):
+        for kind in ("pi", "tee"):
+            try:
+                M.attenuator(kind, 5.71, zin, zout)
+            except ValueError as e:
+                assert "5.719 dB" in str(e), e
+            else:
+                raise AssertionError(f"5.71 dB {zin}->{zout} ohm {kind} pad accepted")
+    pad = M.attenuator("tee", 5.7195, 75, 50)
+    assert abs(pad["r_series_in"] - 43.3) < 0.05 and abs(pad["r_shunt"] - 86.6) < 0.05 and 0 <= pad["r_series_out"] < 0.05, pad
+    split = M.attenuator("splitter", 0, 50)
+    assert abs(split["r_arm"] - 16.667) < 1e-3 and abs(split["attenuation_db"] - 6.0206) < 1e-4, split
+
+
 # ----------------------------------------------------------------------------- monotonic physics
 CONDITIONS = ["B1", "B2", "B3", "B4", "A5", "A6", "A7"]
 
