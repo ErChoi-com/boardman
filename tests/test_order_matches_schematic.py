@@ -419,6 +419,25 @@ def test_a_fault_found_does_not_hide_what_was_not_looked_for(work):
     assert any(n.startswith("parity:") and "extra_footprint" in n for n in _manifest(res)["not_checked"]), _manifest(res)
 
 
+def test_two_nets_joined_under_two_names_stop_the_order(work):
+    """Two labels on one spot: KiCad only warns, and the board follows the schematic, so parity sees nothing. Catches:
+    the shorted board ordered, as the saved NodeX could be; and a net with one name refused."""
+    p = create_project(str(work / "j"), "j")
+    sch = p["schematic"]
+    for i, ref in enumerate(("R1", "R2")):
+        add_symbol(sch, "Device:R", 50.8 + 25.4 * i, 50.8, ref=ref, value="10k")
+        for pin, net in (("1", "A"), ("2", "B")):
+            label_pin(sch, f"{ref}.{pin}", net)
+
+    def erc():
+        res = _call(F.fab_package, p["board"], waive=[c for c in F.CHECKS if c != "erc"])
+        return [x for x in res.get("blocked_by", []) if x["code"] == "erc"]
+    assert erc() == []
+    label_pin(sch, "R1.1", "OTHER")
+    said, = erc()
+    assert "1 ERC error" in said["why"] and "OTHER" in said["why"] and "exclude" in said["fix"], said
+
+
 # ---------------------------------------------------------------- what counts as a part
 def _fp(work, lib, ref, attrs=None, **fields):
     fp = load_footprint(lib, work)

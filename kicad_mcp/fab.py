@@ -458,11 +458,13 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if erc is not None:
         if off := not_reported(erc.get("ignored_by_project", [])):
             gaps["erc"] = off
-        errs = [d for d in erc["details"] if d["severity"] == "error"]
+        from .design_check import joins_two_nets
+        errs = [d for d in erc["details"] if d["severity"] == "error" or joins_two_nets(d)]
         facts["erc"] = {"violations": erc["violations"], "errors": len(errs)}
         if errs:
             blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {[d['description'] for d in errs[:3]]}",
-                             "fix": "fix the schematic, or waive=['erc']"})
+                             "fix": "fix the schematic, or waive=['erc']" + (
+                                 "; two nets joined on purpose: exclude that message in KiCad's ERC" if any(map(joins_two_nets, errs)) else "")})
     drc = run_drc(board_path, max_items=None, refill_zones=False)
     errs = [d for d in drc["details"] if d.get("severity") == "error"]
     facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"],

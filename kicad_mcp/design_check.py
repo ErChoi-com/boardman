@@ -892,6 +892,13 @@ def _same_kind_of_name(items: list) -> bool:
     return len(items) > 1 and len(kinds) == 1 and None not in kinds
 
 
+def joins_two_nets(v: dict) -> bool:
+    """Whether an ERC message of run_erc says that two nets are one, and nobody excluded it. KiCad only warns when a net has
+    two names. Two of one kind is what two labels on one spot look like; a net named once more in another way (a local
+    name for a rail) is common practice."""
+    return v.get("type") == "multiple_net_names" and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+
+
 _NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
 # "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
 # library, the project's own too, could be anything, whatever it is called
@@ -1172,10 +1179,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
-            # KiCad only warns when a net has two names. Two of one kind is what two labels on one spot look like; a net
-            # named once more in another way (a local name for a rail) is common practice and stays a warning
-            twice = v.get("type") == "multiple_net_names"
-            joined = twice and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+            twice, joined = v.get("type") == "multiple_net_names", joins_two_nets(v)
             (fails if joined or v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
                 + (" (KiCad names two names per net, there may be more)" if twice else "")
