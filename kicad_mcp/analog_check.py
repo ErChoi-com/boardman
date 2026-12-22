@@ -80,6 +80,7 @@ from pathlib import Path
 
 from . import check_voltages as CV
 from . import simulate as SIM
+from . import verdict as VD
 from .app import mcp
 
 KEYS = ("analog",)
@@ -1485,9 +1486,9 @@ def run(schematic_path: str, it: dict, plot_dir: str | None = None, timeout_s: f
     from .design_check import _Board
     an = dict(it.get("analog") or {})
     findings, needs, extra = [], [], {}
-    if not wanted(it):
-        return {"passed": True, "findings": [], "needs": [], "note": "nothing to check: give analog ac, noise, clamp "
-                                                                     "or startup in the intent"}
+    if not wanted(it):                           # nothing was looked at: not a pass (verdict.py)
+        return {**VD.verdict(False, "nothing to check: give analog ac, noise, clamp or startup in the intent"),
+                "findings": [], "needs": []}
     timeout = CV._finite(timeout_s, "timeout_s")
     b = _Board(schematic_path, it)
     temps = sorted({_TNOM, *an["temperature"]})
@@ -1526,8 +1527,9 @@ def run(schematic_path: str, it: dict, plot_dir: str | None = None, timeout_s: f
     for n in needs:
         if not n["why"].startswith("unchecked"):
             n["why"] = "unchecked: " + n["why"]
-    return {"passed": all(f["ok"] for f in findings) and not needs,
-            "findings": findings, "needs": needs, "temperatures": temps, **extra}
+    failed = not all(f["ok"] for f in findings)
+    v = VD.verdict(failed or bool(needs))       # an item asked for and not judged fails (see above)
+    return {**v, "findings": findings, "needs": needs, "temperatures": temps, **extra}
 
 
 @mcp.tool()
@@ -1542,8 +1544,8 @@ def check_analog(schematic_path: str, intent: dict | str | None = None, plot_dir
     supply while rails ramp, settling, inrush). Parts with no SPICE model take analog.models (tvs,
     bead, source, clamp, diode, short) or are left out; what can't then be computed is listed in
     needs as unchecked and fails. plot_dir: write each response and noise density as a PNG.
-    Returns {passed, findings [{check, item, what, value, range, want, ok}], needs, temperatures,
-    monte_carlo?, plots?}."""
+    Returns {status, passed, findings [{check, item, what, value, range, want, ok}], needs, temperatures,
+    monte_carlo?, plots?}: passed None with status 'not checked' and why when the intent asks for nothing."""
     from .design_check import load_intent
     it = load_intent(intent, schematic_path)
     return run(schematic_path, it, plot_dir, timeout_s)

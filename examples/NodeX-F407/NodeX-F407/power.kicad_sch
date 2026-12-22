@@ -3685,6 +3685,121 @@
 		)
 		(embedded_fonts no)
 	)
+		(symbol "power:PWR_FLAG"
+		(power global)
+		(pin_numbers
+			(hide yes)
+		)
+		(pin_names
+			(offset 0)
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "#FLG"
+			(at 0 1.905 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 0 3.81 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "ki_keywords" "flag power"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(symbol "PWR_FLAG_0_0"
+			(pin power_out line
+				(at 0 0 90)
+				(length 0)
+				(name ""
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(symbol "PWR_FLAG_0_1"
+			(polyline
+				(pts
+					(xy 0 0) (xy 0 1.27) (xy -1.016 1.905) (xy 0 2.54) (xy 1.016 1.905) (xy 0 1.27)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+		)
+		(embedded_fonts no)
+	)
 	)
 	(symbol
 		(lib_id "Connector_Generic:Conn_01x02")
@@ -10055,5 +10170,474 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "ec1e7424-da2e-4477-af94-dfdfb56f7065")
+	)
+	(wire
+		(pts (xy 86.36 53.34) (xy 77.47 53.34))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7391e46d-e179-4106-a8c5-732563d2316b")
+	)
+	(wire
+		(pts (xy 77.47 53.34) (xy 77.47 49.53))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "887b94e4-f0f0-4ae9-99f0-d47eef37440e")
+	)
+	(junction
+		(at 86.36 53.34)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "2d87a914-47b7-42eb-a6e6-70e427ade3ac")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 77.47 49.53 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(uuid "52857aec-a293-4b4e-8a3c-faa5c3de3f01")
+		(property "Reference" "#PWR0125"
+			(at 77.47 47.625 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 77.47 45.72 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 77.47 49.53 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 77.47 49.53 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 77.47 49.53 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "0731fe3e-e798-4053-87e0-3f3440801525")
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff"
+					(reference "#PWR0125")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 109.22 41.91) (xy 109.22 39.37))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "fd31325c-9bd4-4d12-9f15-8395f6e641fa")
+	)
+	(junction
+		(at 109.22 41.91)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "360276b5-5124-4e7f-8cc6-ade84bf0b5c2")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 109.22 39.37 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(uuid "ff71e09e-36b6-40ab-a6ed-bc5f19fdb5f7")
+		(property "Reference" "#PWR0126"
+			(at 109.22 37.465 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 109.22 35.56 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 109.22 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 109.22 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 109.22 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "0f5413fe-fd4a-477f-8a09-6c4444037afa")
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff"
+					(reference "#PWR0126")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 162.56 41.91) (xy 162.56 39.37))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9654144e-b399-4324-a50a-b7d4fa73ada7")
+	)
+	(junction
+		(at 162.56 41.91)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "196a2032-c653-4d09-955c-d27fd25f1443")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 162.56 39.37 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(uuid "20f4bf28-4752-451a-9781-0ed27cffd48c")
+		(property "Reference" "#PWR0127"
+			(at 162.56 37.465 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 162.56 35.56 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 162.56 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 162.56 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 162.56 39.37 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "2e0e3860-3088-4331-bf43-b156d16479d4")
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff"
+					(reference "#PWR0127")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 123.19 123.19) (xy 127 123.19))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0da1c176-8a6e-465a-8ecf-5488c1af5961")
+	)
+	(wire
+		(pts (xy 127 123.19) (xy 127 119.38))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "dc84a66b-0c4e-4fef-b63f-4a2c611c0765")
+	)
+	(junction
+		(at 123.19 123.19)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "5a167c2f-4a2d-4034-9635-b77c82214b38")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 127 119.38 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(uuid "6bd99d0b-f560-4a8f-ac2d-5f1703d25328")
+		(property "Reference" "#PWR0128"
+			(at 127 117.475 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 127 115.57 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 127 119.38 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 127 119.38 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 127 119.38 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "608d1fee-1e28-42bf-a5d6-af42c6254788")
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff"
+					(reference "#PWR0128")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts (xy 219.71 100.33) (xy 224.79 100.33))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "0f905a63-961e-4bb8-bb75-fb3e46f46686")
+	)
+	(wire
+		(pts (xy 224.79 100.33) (xy 224.79 96.52))
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f7e9256b-3498-47e9-84fd-0720be9ddf4b")
+	)
+	(junction
+		(at 219.71 100.33)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "ebc1849a-173e-4c5d-a3f1-5f36d15c29e7")
+	)
+	(symbol
+		(lib_id "power:PWR_FLAG")
+		(at 224.79 96.52 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board no)
+		(dnp no)
+		(uuid "0748c4ea-191a-4c32-8686-c13aeb37defb")
+		(property "Reference" "#PWR0129"
+			(at 224.79 94.615 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "PWR_FLAG"
+			(at 224.79 92.71 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 224.79 96.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 224.79 96.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Special symbol for telling ERC where power comes from"
+			(at 224.79 96.52 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "1463bf3e-1527-4bcd-b966-afab94bb9b2e")
+		)
+		(instances
+			(project "NodeX-F407"
+				(path "/fb83f8e2-fa06-4dc1-9405-3bf568af7182/b61f01c9-ba26-482b-82f8-c699d6429aff"
+					(reference "#PWR0129")
+					(unit 1)
+				)
+			)
+		)
 	)
 )

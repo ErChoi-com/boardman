@@ -47,6 +47,7 @@ from pathlib import Path
 from . import usb_overlay
 from .app import mcp
 from .fwsim import chip_for
+from .verdict import verdict
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
 FW_SUFFIXES = (".ioc", ".json", ".overlay", ".dts")
@@ -452,7 +453,8 @@ def check_pins(S: _Sch, fw: dict) -> dict:
     for p, (num, net) in sorted(S.gpio.items()):
         if p not in fw["pins"] and S.wired(net, num) and not S.supply(net):
             warnings.append({"check": "unused", "pin": p, "why": f"{p} is wired to {net} but the firmware never sets it up"})
-    return {"passed": not findings, "mcu": S.mcu, "findings": findings, "warnings": warnings, "unknown": unknown}
+    why = None if fw["pins"] else "the firmware's pin file sets up no pins"
+    return {**verdict(findings, why), "mcu": S.mcu, "findings": findings, "warnings": warnings, "unknown": unknown}
 
 
 @mcp.tool()
@@ -461,7 +463,8 @@ def check_firmware_pins(schematic: str, firmware: str, mcu: str | None = None) -
     pins.json ({mcu, pins: {PA5: {function, label, pull}}}) or a folder holding one. Fails on the
     wrong chip, a pin the chip lacks, a used pin wired nowhere, swapped pins (firmware's label is a
     net on another pin), crossed bus lines (SCL-SDA, TX-TXD), an output on a driven net; warns on
-    floating inputs, wired pins never set up, labels unlike the net. mcu: the MCU's ref if not
+    floating inputs, wired pins never set up, labels unlike the net. passed is None, with why, when the
+    file sets up no pins. mcu: the MCU's ref if not
     found by itself."""
     fw = read_firmware(firmware)
     return check_pins(_Sch(schematic, mcu), fw)
