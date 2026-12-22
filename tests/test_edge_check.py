@@ -158,10 +158,20 @@ def test_a_socket_hanging_off_the_board_is_reported(board):
     place_footprint(board, USB_C, "J1", "USB_C", 125, 139, rotation_deg=180)   # mouth faces up, body over the bottom edge
     forget()
     assert layout_report(board)["outside_outline"] == ["J1"]
-    move_footprint(board, "J1", 125, 100 + 3.65, )
+    move_footprint(board, "J1", 125, 100 + 3.65)
     forget()
     assert layout_report(board)["outside_outline"] == []   # mouth on the top edge: where it belongs
-
+    # the same on the bottom side, where the footprint is mirrored: flush on each edge is not "outside"
+    for i, rot in enumerate((0, 90, 180, 270)):
+        ref = f"JB{i}"
+        place_footprint(board, USB_C, ref, "USB_C", 125, 120, rotation_deg=rot, side="bottom")
+        e = _row(check_edge_connectors(board), ref)
+        move_footprint(board, ref, *e["move_mm"], relative=True)
+        forget()
+        assert _row(check_edge_connectors(board), ref)["set_back_mm"] == pytest.approx(0, abs=1e-3), rot
+        assert layout_report(board)["outside_outline"] == [], (rot, e["faces"])
+        move_footprint(board, ref, 125, 120)   # back inside, out of the next one's way
+        forget()
 
 def test_layout_report_judges_courtyard_overlap_on_the_shapes_as_drc_does(board):
     """A 0603 tucked into the corner a SOT-23-5's stepped courtyard leaves free: the two boxes

@@ -192,7 +192,7 @@ def _outside(snap: dict, edge: float = 0.0) -> list[str]:
         if d.get("edge_hint") and r[0] < x1 and r[2] > x0 and r[1] < y1 and r[3] > y0:
             # edge connector (USB, RJ45...): its mouth is meant to sit on / past the edge. Only then:
             # with the mouth inside the board, a body hanging over another edge is simply off the board
-            hx, hy = P.tf(d["edge_hint"][0], d["edge_hint"][1], part.rot)
+            hx, hy = part.ltf(d["edge_hint"][0], d["edge_hint"][1], part.rot)   # ltf: a bottom part is mirrored
             mx, my = part.x + hx, part.y + hy
             if mx <= x0 + _EDGE_TOL or mx >= x1 - _EDGE_TOL or my <= y0 + _EDGE_TOL or my >= y1 - _EDGE_TOL:
                 continue
@@ -770,9 +770,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
                 hidden.append(ref)
             else:
                 left.append(ref)
+                placed[ref] = _bbox_mm(t.GetBoundingBox())   # it stays and prints: later labels keep off it
             continue
         moved.append(ref)
-    rotated = [k for k in placed if labels[k].GetTextAngleDegrees()]
+    rotated = [k for k in placed if labels[k].GetTextAngleDegrees() and k not in left]
     # a part with no label on the board must still be found on the assembly drawing: its reference on
     # its fab layer, added at the part's centre where the footprint has none
     fab_added = []

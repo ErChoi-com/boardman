@@ -163,7 +163,8 @@ def check_edge_connectors(board_path: str) -> dict:
     or not square to the board) is listed in notes and doesn't fail. A project copy of a library
     socket (same footprint name) counts as that socket.
     auto_place seats a socket whose mouth it can tell on an edge it fits, marked or not (one that
-    fits no edge is in its `unplaced`); a mouth it can't tell (most barrel jacks, many RJ45s) is
+    fits no edge is placed inside the board like any part, or left in `unplaced`: this check then
+    fails it); a mouth it can't tell (most barrel jacks, many RJ45s) is
     placed like any connector. With no "PCB Edge" marker the mouth is taken as the body's end, which
     is flush: most real sockets are meant to overhang by 0.5-1.5 mm, which only the marker tells.
     Such a footprint also keeps its silk past the mouth, so flush on the edge it leaves DRC
