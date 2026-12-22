@@ -767,7 +767,8 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
     min / max. Checks the nets in intent nets against their ranges and the nets in intent adc against
     full_scale. Returns {passed, nets {net: {nominal, min, max, want, ok}}, adc {net: {max,
     full_scale, ok}}, tolerances {ref: fraction}, rails {net: [min, max]}}. A net the simulation can
-    not compute is reported with 'unknown' and ok None (not a failure)."""
+    not compute is reported with 'unknown' and ok None (not a failure). One that only a connector feeds is given, not
+    computed: its range is what comes in (given true, ok None), and an adc on it is held to that range."""
     it = load_intent(intent, schematic_path)
     timeout = CV._finite(timeout_s, "timeout_s")
     b = _Board(schematic_path, it)
@@ -798,9 +799,11 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                     rails_used[net] = [lo, hi]
                     if hi > lo:
                         vars_.append((name, lo, hi, nom))
-        live = [n for n in targets if n not in unknown and n in full and sp(full[n]) != "0"]
+        for n in ctx["given"]:
+            out_nets[n] = {"given": True, "min": it["nets"][n][0], "max": it["nets"][n][1], "ok": None}
+        live = [n for n in targets if n not in unknown and n not in ctx["given"] and n in full and sp(full[n]) != "0"]
         for n in targets:
-            if n in unknown:
+            if n in unknown and n not in ctx["given"]:
                 out_nets.setdefault(n, {"unknown": unknown[n], "ok": None})
 
         def run(copies: list[dict]) -> list[dict]:
@@ -854,7 +857,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
     CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
                        rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
     for n, e in out_nets.items():
-        if "unknown" in e:
+        if "unknown" in e or "given" in e:
             continue
         lo, hi = min(e["min"], e["max"]), max(e["min"], e["max"])
         e["min"], e["max"] = lo, hi
@@ -871,10 +874,11 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                           "ok": bool(e.get("max") is not None and e["max"] <= a["full_scale"] + 1e-9
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
-    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()]]
-    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None]
+    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()] if "given" not in e]
+    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None and "given" not in e]
     some = any(ok is not None for ok in ends)
-    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed"
+    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed" \
+        if dark or not nets else "the intent's nets only say what is plugged in: nothing to compute"
     return {**verdict(False in ends, why, partly=some), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
@@ -1176,7 +1180,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
                  or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
-        judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x)]
+        judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x) or res["given"]]
         return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
             "no chip with a known supply and no net with a wanted range: give intent rails and nets")}
 
@@ -1202,14 +1206,16 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for n, e in res["nets"].items():
             if e.get("ok") is False:
                 fails.append(f"{n}: {e['min']}–{e['max']} V over tolerances, want {e['want'][0]}–{e['want'][1]} V")
-            elif e.get("ok") is None:
+            elif e.get("ok") is None and not e.get("given"):
                 warns.append(f"{n}: {e.get('unknown')}")
         for n, e in res["adc"].items():
             if e.get("ok") is False:
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
-        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items()]
+        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items() if not e.get("given")]
+        if not ends:
+            return {"absent": not_there(res["why"])}
         gaps = [f"{n}: {e.get('unknown')}" for n, e in ends if e.get("ok") is None]
         return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 

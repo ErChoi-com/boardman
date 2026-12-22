@@ -623,3 +623,36 @@ def test_supply_pins_left_open_on_purpose_do_not_fail(work):
     assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1"]}, ("U1.7",), edit=module) == [[], ["U1.7"]]
     amp = ("Amplifier_Operational:LM358", "LM358")
     assert _opened(work, {"A": ["U1.1", "U1.2"], "B": ["U1.3"]}, part=amp) == [[], []]
+
+
+def test_a_range_given_for_what_a_plug_brings_settles_the_board(work):
+    """Mistake caught: connector, 1k, 50 V capacitor to ground could never pass: with nets.SENSE given, as asked, voltages and
+    worst_case still said SENSE has no DC path. The same with a microcontroller's pin behind the resistor. A net the board
+    itself makes is not settled by saying what is wanted there."""
+    from kicad_mcp.design_check import check_board, worst_case
+    import _validation as V
+    skip = ["erc", "design", "signals", "analog", "drawing", "pcb", "copper"]
+    base = {"J1": V.HEADER2, "R1": ("Device:R", "1k", _R06), "C1": "100n 50V"}
+    nets = {"SENSE": ["J1.1", "R1.1"], "M": ["R1.2", "C1.1"], "GND": ["J1.2", "C1.2"]}
+    clamp = {**base, "U1": _MCU, "C9": "100n 16V", "D1": ("Device:D_TVS", "SMAJ15A")}
+    more = _mcu(P3V3=["C9.1"], SENSE=["J1.1", "R1.1", "D1.1"], M=["R1.2", "C1.1", "U1.10"], GND=["J1.2", "C1.2", "C9.2", "D1.2"])
+    for sch, it in ((_board(work, base, nets), {}), (_board(work, clamp, more), _3V3)):
+        for want, passed in (([0, 5], True), (None, None)):
+            out = check_board(sch, intent={**it, **({"nets": {"SENSE": want}} if want else {})}, skip=skip)
+            got = {k: out["sections"][k]["status"] for k in ("voltages", "worst_case", "stress")}
+            if passed:
+                assert got["voltages"] == got["stress"] == "passed" and got["worst_case"] == "doesn't apply", (got, out["sections"])
+            else:
+                assert "partly checked" in got.values() or "not checked" in got.values(), got
+    out = check_board(_board(work, base, nets), intent={"nets": {"SENSE": [0, 40]}}, skip=skip)
+    assert out["passed"] is False and any("C1" in f for f in out["failures"]), out
+    sch = _board(work, base, nets)
+    r = worst_case(sch, {"nets": {"SENSE": [0, 5]}, "adc": {"SENSE": {"full_scale": 3.3}}})
+    assert r["passed"] is False and r["adc"]["SENSE"]["max"] == 5, r
+    assert worst_case(sch, {"nets": {"SENSE": [0, 5]}})["passed"] is None
+    # what the board makes and sends out: a regulator, a divider from a rail
+    sch = _board(work, {"U1": ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3"), "J1": V.HEADER2},
+                 {"+5V": ["U1.3"], "GND": ["U1.1", "J1.2"], "VREG": ["U1.2", "J1.1"]})
+    assert M.check_voltages(sch, expect={"VREG": [3.2, 3.4]})["given"] == []
+    sch = _board(work, {"R1": "10k", "R2": "10k", "J1": V.HEADER2}, {"+5V": ["R1.1"], "MID": ["R1.2", "R2.1", "J1.1"], "GND": ["R2.2", "J1.2"]})
+    assert M.check_voltages(sch, expect={"MID": [1, 2]})["passed"] is False
