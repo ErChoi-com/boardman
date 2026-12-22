@@ -62,7 +62,8 @@ class Mutant:
 # -------------------------------------------------------------------- the edits
 
 def _not_behaviour(tree: ast.AST) -> set[int]:
-    """ids of nodes left alone: annotations, docstrings, format specs, error messages, round()'s digits."""
+    """ids of nodes left alone: annotations, docstrings, format specs, error messages, round()'s digits, and
+    `if __name__ == "__main__":`, which turned round would run the script with this tool's arguments."""
     skip: set[int] = set()
     for n in ast.walk(tree):
         leave = []
@@ -74,6 +75,8 @@ def _not_behaviour(tree: ast.AST) -> set[int]:
             leave = [n.exc]
         elif isinstance(n, ast.Assert):
             leave = [n.msg]
+        elif isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and getattr(n.test.left, "id", "") == "__name__":
+            leave = [n]
         elif isinstance(n, ast.Call) and getattr(n.func, "id", "") == "round":
             leave = n.args[1:]
         elif isinstance(n, (ast.Module, ast.ClassDef, *DEFS)) and n.body and isinstance(n.body[0], ast.Expr):

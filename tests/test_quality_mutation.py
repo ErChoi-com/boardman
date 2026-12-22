@@ -32,6 +32,8 @@ MODULE = '''
     @functools.lru_cache(maxsize=None)
     def cached(x):
         return x - 1
+    if __name__ == "__main__":
+        open(__file__ + ".ran", "w").close()
 '''
 USER = "from planted_mod import LIMIT, checked\ndef both(x):\n    return checked(x) and x < LIMIT"
 TESTS = '''
@@ -72,7 +74,8 @@ def _plant(work, tests=TESTS):
 
 def test_only_what_the_tests_miss_survives(work):
     """Catches: a mutant judged against the unchanged function (a default, a cached function, a constant
-    another module imported), an edit to a docstring or an error message, a line no test runs mutated."""
+    another module imported), an edit to a docstring or an error message, a line no test runs mutated,
+    the script part of a module run (its default arguments can be real files)."""
     target = _plant(work)
     r = M.run(target, ["planted"], root=work.resolve())
     assert {(m.line, m.change) for m, o in r.results if o != "killed"} == {(8, "<= -> <"), (8, "3 -> 4")}, r.results
@@ -80,6 +83,7 @@ def test_only_what_the_tests_miss_survives(work):
     assert {m.line for m, _ in r.results} == {4, 5, 6, 8, 10, 12, 16, 18, 21}, r.results
     assert "survived  planted_mod.py:8  <= -> <" in r.render(target.read_text())
     assert target.read_text() == textwrap.dedent(MODULE).lstrip(), "the source was edited"
+    assert "__name__" not in " ".join(target.read_text().splitlines()[m.line - 1] for m, _ in r.results)
 
 
 def test_a_mutant_that_never_ends_is_killed(work):
