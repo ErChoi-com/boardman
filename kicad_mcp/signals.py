@@ -83,6 +83,7 @@ def check_signals_board(b, it) -> dict:
     sg = it.get("signals") or {"allow_tied": {}, "pulled_internally": []}
     parts_cfg = it.get("parts", {})
     findings, warnings, unknown = [], [], []
+    judged = 0      # parts, pairs and lines a rule was held against
     pins = {r: info.get("pins", {}) for r, info in b.parts.items()}
 
     def volts(n):
@@ -135,6 +136,7 @@ def check_signals_board(b, it) -> dict:
         for p, d in ps.items():
             if d.get("type") == "input" and d.get("net") and not supply_net(d["net"]):
                 by_net.setdefault(d["net"], set()).add(_pin_label(p, d))
+        judged += sum(map(len, by_net.values())) > 1
         for n, labels in sorted(by_net.items()):
             if len(labels) < 2:
                 continue
@@ -170,6 +172,7 @@ def check_signals_board(b, it) -> dict:
                     if ddom is None or ddom == "multi":
                         continue        # nor the driver's high level
                 limit = vin_max if vin_max is not None else (rdom[2] + CROSS_MARGIN_V if r_known else None)
+                judged += limit is not None
                 if limit is not None and ddom[2] > limit + 1e-12:
                     findings.append({"check": "cross_domain", "net": n, "driver": f"{dr}.{dp}", "receiver": f"{rr}.{rp}",
                                      "value": ddom[2], "limit": limit, "unit": "V", "ok": False,
@@ -210,14 +213,16 @@ def check_signals_board(b, it) -> dict:
         push = any(d.get("type") == "output" for _, _, d in members)
         if not (is_open or named) or push:
             continue
+        judged += 1
         pulled = [r for r, other in b.on(n, "R") if to_rail(other)]
         pulled += [r for r, other in leds(n) if to_rail(other) or any(to_rail(o) for _, o in b.on(other, "R"))]
         if not pulled:
             warnings.append({"check": "pull_up", "net": n, "why": f"{n} is open-drain and has no resistor to a rail"})
     failed = [f for f in findings if not f["ok"]]
-    # what these rules are about: a chip's signal pin on a net (a header on its own drives and receives nothing known)
-    chips = {r for n, m in nets.items() if not n.startswith(UNCONNECTED) for r, _, d in m if not connector(r) and d.get("type") in DRIVES + RECEIVES + OPEN}
-    return {**verdict(failed, None if chips else "no chip with a signal pin on a net"),
+    why = None if judged else (
+        f"no supply known for any of the {len(unknown)} driver/receiver pair(s)" if unknown else
+        "no chip drives another, no chip has two signal inputs and no line is open-drain: nothing to compare")
+    return {**verdict(failed, why),
             "findings": findings, "warnings": warnings, "unknown": unknown}
 
 
@@ -228,7 +233,7 @@ def check_signals(path: str, intent: dict | str | None = None) -> dict:
     its parts.vin_max, else its supply + 0.3 V: fails), logic_level (high level under the receiver's
     threshold, parts.vih else 0.7 x supply: warns), pull_up (open-drain line with no resistor or
     LED to a rail: warns). intent signals: {allow_tied {ref: [pins]}, pulled_internally [nets]}.
-    Returns {passed (None, with why, when no chip has a signal to judge), findings, warnings, unknown}."""
+    Returns {passed (None, with why, when there was nothing to compare), findings, warnings, unknown}."""
     from .design_check import _Board, _project, load_intent
     sch, _ = _project(path)
     it = load_intent(intent, str(sch))

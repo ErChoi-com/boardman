@@ -340,13 +340,13 @@ def test_a_part_left_unconnected_still_has_its_checks(work):
             ("amp", "Amplifier_Operational:MCP6001-OT", {"U1_1": "OUT"}, "analog"),
             ("tvs", "Device:D_TVS", {"D1_1": "IN"}, "analog")):
         s = _D().check_board(_with(work, name, lib, **nets)["project"], {}, skip=only(sec))["sections"][sec]
-        assert s["status"] in ("not checked", "partly checked", "failed"), (name, s)
+        assert s["status"] in ("not checked", "partly checked") and not s["failures"], (name, s)
 
 
 def test_doesnt_apply_says_what_was_looked_for(work):
     p = _header_and_two_resistors(work)
     out = _D().check_board(p["project"], {})
-    for name, part in (("design", "crystal"), ("analog", "amplifier")):
+    for name, part in (("design", "no LED, crystal"), ("analog", "no amplifier")):
         s = out["sections"][name]
         assert s["status"] == "doesn't apply" and s["passed"] is None and part in s["why"], s
         assert any(n.startswith(f"{name}: ") for n in out["not_applicable"]), out["not_applicable"]
@@ -372,3 +372,91 @@ def test_a_filter_of_plain_parts_is_an_analog_circuit(work):
     SC.connect_power(p["schematic"], "C1.2", "GND")
     s = _D().check_board(p["project"], {}, skip=[x for x in SECTIONS if x != "analog"])["sections"]["analog"]
     assert s["status"] == "not checked", s
+
+
+def test_a_part_nobody_recognises_is_never_called_absent():
+    """The parts as the netlist gives them. Catches: 'no LED', 'no regulator' or 'no I2C' said of a project's own
+    symbol, a part with another reference, or a bus known only by its net or pin names."""
+    from types import SimpleNamespace
+    D = _D()
+
+    def board(parts, nets=("A", "B")):
+        return SimpleNamespace(
+            parts={r: {"lib": lib, "pins": {str(i): {"name": n} for i, n in enumerate(pins)}} for r, (lib, pins) in parts.items()},
+            nets={n: [] for n in nets}, it={k: {} for k in ("filters", "regulators", "crystals", "i2c", "usb", "adc")},
+            rail=lambda n: None, on=lambda n, k: [])
+    r, hdr = ("Device:R", "12"), ("Connector_Generic:Conn_01x04", ["Pin_1", "Pin_2"])
+    assert D._no_design_maths(board({"R1": r, "J1": hdr})) and D._no_analog(board({"R1": r, "J1": hdr}))
+    for part in (("my_lib:AP2112K", ["VIN", "GND", "EN", "VOUT"]), ("my_lib:LED_RED", "KA"), ("Device:LED", "KA"),
+                 ("Device:Crystal", "12"), ("Regulator_Linear:AP2112K-3.3", ["VIN"]), ("Connector:USB_C_Receptacle", ["CC1"]),
+                 ("Connector_Generic:Conn_01x02", ["SDA", "SCL"]), ("74xx:FAKE", ["USB_DP"]), ("", "12")):
+        assert D._no_design_maths(board({"R1": r, "X9": part})) is None, part
+    for net in ("I2C_SDA", "SCL1", "USB_DP", "D+", "sheet/CC1"):
+        assert D._no_design_maths(board({"R1": r, "J1": hdr}, (net,))) is None, net
+    for ref, part in (("VD1", ("Device:D_Schottky", "KA")), ("T1", ("my_lib:BC847", "BCE")), ("ZD1", ("my_lib:BZX84", "KA")),
+                      ("U1", ("MCU_X:Y", ["IN+", "IN-"])), ("U2", ("Amplifier_Operational:LM358", "12")), ("RV1", ("Device:R_Potentiometer", "123")),
+                      ("U3", ("Sensor_Temperature:LM35", ["VOUT"])), ("TH1", ("Device:Thermistor_NTC", "12"))):
+        assert D._no_analog(board({"R1": r, ref: part})) is None, part
+
+
+def _gate_pair(work, name, **power):
+    """U1 drives U2's input; each chip's supply net from power."""
+    p = create_project(str(work / name), "b")
+    sch = p["schematic"]
+    for i, ref in enumerate(("U1", "U2")):
+        SC.add_symbol(sch, "74xGxx:74LVC1G14", (24 + 32 * i) * G, 24 * G, ref=ref, value="74LVC1G14")
+        SC.label_pin(sch, f"{ref}.5", power[ref])
+        SC.connect_power(sch, f"{ref}.3", "GND")
+    SC.label_pin(sch, "U1.4", "SIG")
+    SC.label_pin(sch, "U2.2", "SIG")
+    return p
+
+
+def test_a_gap_inside_a_section_keeps_it_from_passing(work):
+    """Each section judges something and has to leave something. Catches: the gap swallowed, or only in the warnings."""
+    def end(p, name, intent):
+        out = _D().check_board(p["project"], intent, skip=[s for s in SECTIONS if s != name])
+        return out["sections"][name], out
+
+    p = _clean(work)        # MID is judged; FLOAT hangs on a capacitor, D9 is fed from a connector
+    sch = p["schematic"]
+    SC.add_symbol(sch, "Device:C", 56 * G, 24 * G, ref="C1", value="1u")
+    SC.label_pin(sch, "C1.1", "FLOAT")
+    SC.connect_power(sch, "C1.2", "GND")
+    SC.add_symbol(sch, "Device:R", 72 * G, 24 * G, ref="R9", value="1k", footprint=_RFP)
+    SC.add_symbol(sch, "Device:LED", 72 * G, 40 * G, ref="D9", value="LED")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 88 * G, 24 * G, ref="J9", value="IN")
+    for pin, net in (("R9.1", "LX"), ("R9.2", "LXA"), ("D9.2", "LXA"), ("J9.1", "LX"), ("J9.2", "LX")):
+        SC.label_pin(sch, pin, net)
+    SC.connect_power(sch, "D9.1", "GND")
+    two = {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%", "FLOAT": [1, 2]}}
+    for name, says in (("voltages", "FLOAT"), ("worst_case", "FLOAT"), ("design", "D9")):
+        s, out = end(p, name, two)
+        assert s["status"] == "partly checked" and s["passed"] is None and says in s["why"], (name, s)
+        assert out["status"] == "partly checked" and out["why"].startswith("No problems found in"), out["why"]
+
+    known = _gate_pair(work, "known", U1="+3V3", U2="+3V3")
+    s, _ = end(known, "signals", {"rails": {"+3V3": 3.3}})
+    assert s["status"] == "passed", s
+    sch = known["schematic"]        # a third gate, with a supply nobody knows
+    SC.add_symbol(sch, "74xGxx:74LVC1G14", 88 * G, 24 * G, ref="U3", value="74LVC1G14")
+    for pin, net in (("U3.5", "VODD"), ("U3.2", "SIG")):
+        SC.label_pin(sch, pin, net)
+    SC.connect_power(sch, "U3.3", "GND")
+    s, _ = end(known, "signals", {"rails": {"+3V3": 3.3}})
+    assert s["status"] == "partly checked" and "U3" in s["why"], s
+
+
+def test_signals_with_nothing_compared_is_not_a_pass(work):
+    """One gate, its input and output on a resistor each: no rule has anything to compare."""
+    from kicad_mcp.signals import check_signals
+    p = create_project(str(work / "one"), "b")
+    sch = p["schematic"]
+    SC.add_symbol(sch, "74xGxx:74LVC1G14", 24 * G, 24 * G, ref="U1", value="74LVC1G14")
+    for i, (pin, net) in enumerate((("U1.2", "IN"), ("U1.4", "OUT"))):
+        SC.add_symbol(sch, "Device:R", (56 + 16 * i) * G, 24 * G, ref=f"R{i + 1}", value="10k")
+        SC.label_pin(sch, pin, net)
+        SC.label_pin(sch, f"R{i + 1}.1", net)
+        SC.connect_power(sch, f"R{i + 1}.2", "GND")
+    res = check_signals(sch, {})
+    assert res["passed"] is None and res["why"] and not res["unknown"], res

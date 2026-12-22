@@ -808,42 +808,45 @@ NOT_LOOKED_AT = [
     "what is plugged into a connector: its voltages, levels and current",
     "how a supply starts, and RC filters the intent does not name",
 ]
-_USB_PIN = re.compile(r"D[+-]|DP\d?|D[MN]\d?|CC\d?|VCONN|USB\w*|\w*USB_?D[PMN+-]")
+# "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
+# library, the project's own too, could be anything, whatever it is called
+_PLAIN = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE)(_(?!POT|PHOTO|VARIABLE|TRIM)\w+)?$|DEVICE:FUSE|CONNECTOR\w*:(?!.*USB)|"
+                    r"SWITCH:|MECHANICAL:|JUMPER:|74\w*:|4XXX\w*:")
+_NO_MATHS = re.compile(r"DEVICE:(D|Q|R)(_\w+)?$|DIODE:|TRANSISTOR_\w+:|AMPLIFIER_\w+:|COMPARATOR:")
+_NO_ANALOG = re.compile(r"DEVICE:(LED|CRYSTAL|RESONATOR)(_\w+)?$|LED:|OSCILLATOR:|CONNECTOR\w*:|MCU_\w+:|MEMORY_\w+:|REGULATOR_\w+:|"
+                        r"INTERFACE(_USB|_UART|_EXPANSION)?:|SENSOR\w*:")
+_BUS_NAME = re.compile(r"(?<![A-Z])(SDA|SCL|USB|D[+-]|DP|DM|CC[12]?)(?![A-Z])")
 _AMP_PIN = re.compile(r"[+-]|(?!D[+-]|VREF)\w*[+-]|[+-]\w+|\w*IN_?[A-D]?_?[PNM]\d*|AIN\d*")
-_ANALOG_LIB = re.compile(r"AMPLIFIER|COMPARATOR|REFERENCE|ANALOG|AUDIO|TRANSISTOR|POTENTIOMETER|THERMISTOR|VARISTOR|TVS|ZENER|"
-                         r"OPTO|MICROPHONE|SPEAKER|PHOTO|JOYSTICK|_POT|:Q_|SIMULATION")
 
 
 def _parts_of(b: _Board):
-    """(ref, library name, pin names) of every part, in capitals."""
+    """(library name, pin names) of every part, in capitals."""
     for ref, info in sorted(b.parts.items()):
         if not ref.startswith("#"):
-            names = {t for d in info.get("pins", {}).values()
-                     for t in re.split(r"[/\s,()]+", re.sub(r"~?\{|\}", "", str(d.get("name", ""))).upper()) if t}
-            yield ref, f"{info.get('lib', '')} {info.get('value', '')}".upper(), names
+            yield info.get("lib", "").upper(), {
+                t for d in info.get("pins", {}).values()
+                for t in re.split(r"[/\s,()]+", re.sub(r"~?\{|\}", "", str(d.get("name", ""))).upper()) if t}
 
 
 def _no_design_maths(b: _Board) -> dict | None:
-    """'Doesn't apply' for check_design when the sheet has none of the parts it computes, told by the
-    parts and their pins, connected or not; None when there is one, or the intent names one. Any chip but plain
-    logic counts as one: its pins can be a bus under other names (a BME280's I2C pins are SDI and SCK)."""
-    for ref, lib, names in _parts_of(b):
-        letters = re.match(r"[A-Z]*", ref.upper()).group(0)
-        if (names & set(_FB_PINS) or re.search(r"LED|CRYSTAL|RESONATOR|OSCILLATOR|REGULATOR|CONVERTER|USB", lib)
-                or "LED" in letters or letters in ("Y", "X", "XTAL")
-                or not re.match(r"74|4XXX", lib) and any(d.get("type") == "power_in" for d in b.parts[ref].get("pins", {}).values())
-                or any(re.search(r"SDA|SCL", n) or _USB_PIN.fullmatch(n) for n in names)):
+    """'Doesn't apply' for check_design when every part is a kind known to have none of what it computes, and
+    no pin or net is named like a bus; None in any doubt, or when the intent names something to compute."""
+    for lib, names in _parts_of(b):
+        if not (_PLAIN.match(lib) or _NO_MATHS.match(lib)) or any(_BUS_NAME.search(n) for n in names):
             return None
-    if any(b.it[k] for k in ("filters", "regulators", "crystals", "i2c", "usb")) or not b.parts:
+    if (any(b.it[k] for k in ("filters", "regulators", "crystals", "i2c", "usb")) or not b.parts
+            or any(_BUS_NAME.search(n.upper()) for n in b.nets)):
         return None
-    return not_there("looked at every part and its pins: no LED, crystal, regulator, USB or I2C pin, nor any chip but plain logic")
+    return not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, amplifier, switch, connector or "
+                     "plain logic chip: no LED, crystal or regulator, and no pin or net named as USB or I2C")
 
 
 def _no_analog(b: _Board) -> dict | None:
-    """'Doesn't apply' for the analog section when no part makes, shapes or limits an analog signal."""
-    for ref, lib, names in _parts_of(b):
-        if (re.match(r"(Q|RV|RT|TH|D(?!S))\d", ref.upper()) and "LED" not in lib or _ANALOG_LIB.search(lib)
-                or any(_AMP_PIN.fullmatch(n) for n in names)):
+    """'Doesn't apply' for the analog section when every part is a kind known to make no analog signal; None in any doubt."""
+    for lib, names in _parts_of(b):
+        if not (_PLAIN.match(lib) or _NO_ANALOG.match(lib)) or any(_AMP_PIN.fullmatch(n) for n in names):
+            return None
+        if lib.startswith("SENSOR") and not names & {"SDA", "SDI", "SCL", "SCK", "SCLK"}:    # a sensor with an analog output
             return None
     for n in b.nets:    # a filter of plain parts: a capacitor behind an inductor, a series resistor or a divider
         if b.rail(n) is None and b.on(n, "C"):
@@ -852,8 +855,9 @@ def _no_analog(b: _Board) -> dict | None:
                 return None
     if b.it["filters"] or b.it["adc"] or not b.parts:
         return None
-    return not_there("looked at every part and its pins: no amplifier, comparator, reference, transistor, diode other than "
-                     "an LED, potentiometer, thermistor or RC or LC filter, and the intent names no filter or adc net")
+    return not_there("every part is of a kind with no analog signal of its own (no amplifier, comparator, reference, transistor, "
+                     "diode but an LED, potentiometer or thermistor), no RC or LC filter was found, and the intent "
+                     "names no filter or adc net")
 
 
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
@@ -1145,11 +1149,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             gaps.append(f"schematic against PCB: {rep['schematic_parity_not_checked']}")
         from .app import load
         from .fab import stale_packages, unsourced_footprints
-        fails += stale_packages(pcb)
+        old = stale_packages(pcb)
+        fails += old
         for lib_name, refs in unsourced_footprints(load(str(pcb)), pcb.parent).items():
             fails.append(f"{lib_name} ({', '.join(refs)}) is a project footprint with no datasheet: redraw it "
                          "from the part's drawing with create_footprint(..., datasheet=...)")
-        return {"gaps": gaps}
+        return {"gaps": gaps, "old_packages": old}
 
     def copper(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
@@ -1176,11 +1181,16 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
            "not_checked": unchecked({n: secs[n] for n in _SECTIONS}),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
            "not_looked_at": list(NOT_LOOKED_AT)}
+    # kept for fab_package, which replaces the old package: that one being old is no fault of the board
+    kept = dict(secs)
+    if old := secs["pcb"].get("old_packages"):
+        left = [f for f in secs["pcb"]["failures"] if f not in old]
+        kept["pcb"] = {**verdict(left, secs["pcb"].get("why"), partly=True), "failures": left}
+    record = {**overall({n: kept[n] for n in _SECTIONS}), "not_checked": res["not_checked"],
+              "failures": [f"{n}: {f}" for n in _SECTIONS for f in kept[n]["failures"]]}
     try:
         (sch.parent / _RECORD).parent.mkdir(exist_ok=True)
-        (sch.parent / _RECORD).write_text(json.dumps({
-            "checked": checked, **{k: res[k] for k in ("status", "passed", "why", "failures", "not_checked") if k in res}},
-            indent=1), encoding="utf-8")
+        (sch.parent / _RECORD).write_text(json.dumps({"checked": checked, **record}, indent=1), encoding="utf-8")
     except OSError:   # a folder we may not write to: the answer stands, and fab_package says it wasn't run
         pass
     return res

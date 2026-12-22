@@ -77,6 +77,8 @@ def _left_behind(pcb: Path, out: Path) -> list[dict]:
     for d in sorted({*(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()), *([out] if out.is_dir() else [])}):
         try:
             made = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+            if made.get("board", pcb.name) != pcb.name:     # another board of this project: not this order's business
+                continue
             was = made.get("made_from") or {pcb.name: made["board_sha256"]}
         except (OSError, ValueError, AttributeError, KeyError):
             made = was = None
@@ -93,9 +95,13 @@ def _left_behind(pcb: Path, out: Path) -> list[dict]:
             except OSError:
                 pass
         else:
-            why = "made earlier from this same design" + (
-                f", with these problems accepted: {', '.join(a['code'] for a in made['accepted'])}" if made.get("accepted") else "")
-        found.append({"dir": str(d), "files": files, "outdated": None if was is None else bool(changed), "why": why})
+            (d / OLD_NOTE).unlink(missing_ok=True)      # the design is again the one it was made from
+            why = ("made earlier from this same design" if "made_from" in made else
+                   "made earlier from this same board file; which schematic it was is not on record")
+            if made.get("accepted"):
+                why += f", with these problems accepted: {', '.join(a['code'] for a in made['accepted'])}"
+        outdated = None if was is None or not changed and "made_from" not in made else bool(changed)
+        found.append({"dir": str(d), "files": files, "outdated": outdated, "why": why})
     return found
 
 
