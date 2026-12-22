@@ -127,6 +127,10 @@ int main(void) {
     busy_wait_us(500); n = ticks; busy_wait_us(3000); systick_hw->csr = 0;
     rosc_hw->ctrl = ROSC_CTRL_ENABLE_VALUE_DISABLE << ROSC_CTRL_ENABLE_LSB;
     SAY("systick %lu %d rosc %lu\n", n, ticks, rosc_hw->status >> 31);
+    /* a reload of 0: nothing, from the start and after the last period; then it runs again */
+    systick_hw->rvr = 0; systick_hw->cvr = 0; ticks = 0; systick_hw->csr = 3; busy_wait_us(50); n = ticks; k = systick_hw->cvr;
+    systick_hw->rvr = 99; busy_wait_us(1050); t = ticks; systick_hw->rvr = 0; busy_wait_us(500);
+    SAY("still %lu %lu %lu %lu %lu\n", n, k, t, ticks - t, (uint32_t)systick_hw->cvr); systick_hw->csr = 0;
     clock_gpio_init(21, CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLK_SYS, 100);
 
     /* flash: programming only clears bits, a 64k block takes longer than its 16 sectors' commands, a store does nothing */

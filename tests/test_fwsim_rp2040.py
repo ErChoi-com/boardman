@@ -529,6 +529,7 @@ def test_what_a_simulator_easily_leaves_out():
     got = {ln.split()[0]: ln.split()[1:] for ln in text.split("\r\n") if ln}
     assert got["pads"] == ["56", "1", "0", "1"] and got["bootsel"] == ["1"], got
     assert got["reset"] == ["5", "0"] and got["systick"] == ["0", "3", "rosc", "0"] and "by the reset" not in text, got
+    assert got["still"] == ["0", "0", "10", "1", "0"], got
     assert "A<seven" in text and got["loop"] == ["L"] and other == b"odd", (text, other)
     assert abs(int(got["adc"][0]) - 4096 / 3.0) <= 1 and got["adc"][1:3] == ["4095", "4095"], got
     assert 800 <= int(got["adc"][4]) < 840 and got["fifo"] == ["8", "8", "c0000"], got
