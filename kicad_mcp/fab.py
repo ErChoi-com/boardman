@@ -443,6 +443,82 @@ def below_fab_limits(board_path: str, fab: str) -> list[dict]:
             for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
 
 
+def _gap(p, q, upto: float) -> float:
+    """The copper gap between two pads in mm, looked for up to `upto`."""
+    a, c = p.GetEffectiveShape(pcbnew.F_Cu), q.GetEffectiveShape(pcbnew.F_Cu)
+    lo, hi = 0.0, upto
+    while hi - lo > 0.001:
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if a.Collide(c, iu(mid)) else (mid, hi)
+    return hi if hi == upto else lo
+
+
+def _ring_advice(fp, need: float, gap: float) -> str | None:
+    """What is wrong with the rings of a part's holes and what would do, or None when no hole of it is under `need` mm.
+    gap: what the fab needs between two pads."""
+    thin, sizes, now = {}, [], []
+    for p in fp.Pads():
+        if p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or _is_via(p):
+            continue
+        size, hole = (p.GetSizeX(), p.GetSizeY()), (p.GetDrillSizeX(), p.GetDrillSizeY())
+        ring = mm(min(s - h for s, h in zip(size, hole))) / 2
+        if ring < need - 0.0005:
+            wide = [max(mm(s), math.ceil(round((mm(h) + 2 * need) * 100, 3)) / 100) for s, h in zip(size, hole)]
+            big = pcbnew.PAD(p)
+            big.SetSize(pcbnew.VECTOR2I(*map(iu, wide)))
+            thin[p.m_Uuid.AsString()] = big
+            now.append(ring)
+            sizes.append(f"{wide[0]:g} x {wide[1]:g} mm for the {' x '.join(f'{mm(h):g}' for h in dict.fromkeys(hole))} mm hole")
+    if not thin:
+        return None
+    pads = [thin.get(p.m_Uuid.AsString(), p) for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    gaps = [_gap(p, q, 1.0) for p in thin.values() for q in pads if p.GetNumber() != q.GetNumber()]
+    room = ("" if not gaps or min(gaps) >= 1 else f"; the pads then keep {min(gaps):.2f} mm between them, enough ({gap:g} needed)"
+            if min(gaps) >= gap else f"; but the pads would then be only {min(gaps):.2f} mm apart ({gap:g} needed): take a part with a wider pitch or thinner leads")
+    return (f"the ring around {len(thin)} plated hole(s) is {min(now):.3g} mm, {need:g} is needed; "
+            f"pads of {', '.join(dict.fromkeys(sizes))} would do{room}")
+
+
+def _limit_spots(b, limits: dict, found: list[dict]) -> list[dict]:
+    """The DRC's findings below the fab's limits as [{name, text, parts}]: a part's thin rings once, under its footprint's
+    name. parts: those a spot lies wholly within, so it can be accepted for them; none when a track or an area is in it."""
+    fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
+    out, rings = [], {}
+    for d in found:
+        items = [str(i) for i in d.get("items") or []]
+        refs = [m[1] if (m := re.search(r"\bpad\b.* of (\S+)(?: on \S+)?$", i, re.I)) else None for i in items]
+        parts = sorted(set(refs)) if refs and None not in refs else []
+        if d["type"] == "annular_width" and parts and parts[0] in fps:
+            ref = parts[0]
+            if ref not in rings:
+                rings[ref] = _ring_advice(fps[ref], limits["part_ring_mm"], limits["min_clearance_mm"])
+                if rings[ref]:
+                    out.append({"name": str(fps[ref].GetFPID().GetLibItemName()) or "no footprint name", "text": rings[ref], "parts": parts})
+            if rings[ref]:
+                continue
+        out.append({"name": "", "text": f"{d['type']}: {d['description']} ({', '.join(items)})", "parts": parts})
+    return sorted(out, key=lambda x: not x["name"])
+
+
+def _spots_text(spots: list[dict]) -> str:
+    """The spots in words, the parts of one footprint with the same fault together."""
+    same: dict[tuple, list[str]] = {}
+    for x in spots:
+        same.setdefault((x["name"], x["text"]), []).extend(x["parts"])
+    told = [f"{', '.join(sorted(parts, key=_natkey))} ({name}): {text}" if name else text for (name, text), parts in same.items()]
+    return "; ".join(told[:8]) + (f"; and {len(told) - 8} more" if len(told) > 8 else "")
+
+
+def _limits_blocker(spots: list[dict], fab: str, held_to: str) -> dict:
+    parts = sorted({p for x in spots for p in x["parts"]}, key=_natkey)
+    one = f", or for single parts waive={[f'fab_limits:{p}' for p in parts[:6]]}" if parts else ""
+    return {"code": "fab_limits", "spots": spots, "held_to": held_to,
+            "why": f"{len(spots)} spot(s) are below {fab}'s published limits for {held_to}. That is what the fab says it can make, not a "
+                   f"finding that the board will fail; the project's DRC doesn't report them as errors: {_spots_text(spots)}",
+            "fix": f"fix the board or the footprint to the fab's limits; to order it as it is{one}, waive=['fab_limits'] for all of it, "
+                   "once the fab confirms it can make it"}
+
+
 def _key(d: dict) -> tuple:
     return d.get("type"), tuple(d.get("items") or ())
 
@@ -551,11 +627,7 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
         hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
         if hidden:
-            spots = "; ".join(f"{d['type']}: {d['description']} ({', '.join(d.get('items') or [])})" for d in hidden[:4])
-            blockers.append({"code": "fab_limits", "why": f"{len(hidden)} spot(s) are below what {fab} can make ({held_to}), and the "
-                             f"project's DRC doesn't report them as errors: {spots}",
-                             "fix": "fix the board or the footprint to the fab's limits, or waive=['fab_limits'] "
-                                    "once the fab confirms it can make it"})
+            blockers.append(_limits_blocker(_limit_spots(b, limits, hidden), fab, held_to))
     try:
         if stale := _outdated_zones(board_path):
             blockers.append({"code": "zones", "why": f"{len(stale)} copper area(s) are not filled as the board is now: {stale[:6]}",
@@ -585,7 +657,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     compare it with),
     'unsourced' (a project footprint naming no datasheet), 'silk_labels' (a reference or value on a pad,
     on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot below what the fab can make
-    with this layer count and copper weight, that the project's DRC doesn't report as an error) or 'all' -- only for problems the user
+    with this layer count and copper weight, that the project's DRC doesn't report as an error; 'fab_limits:Q1' accepts only what lies within part Q1) or 'all' -- only for problems the user
     knowingly accepts ('zones': a copper area whose saved fill is out of date). checks says how each of these ended: passed, failed or not checked; not_checked
     lists the ones not (fully) made and why, accepted the waived problems found, check_board how check_board
     last ended on exactly this board, schematic and intent (not checked: it wasn't run on this version). None of
@@ -599,8 +671,23 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     if "all" in w:
         w = set(CHECKS)
     found, facts, checks = _gate(board_path, fab)
-    blockers = [x for x in found if x["code"] not in w]
-    accepted = [{"code": x["code"], "why": x["why"]} for x in found if x["code"] in w]
+    one = {c.partition(":")[2] for c in w if c.startswith("fab_limits:")}       # accepted for these parts only
+    blockers, accepted = [], []
+    for x in found:
+        spots = x.pop("spots", [])
+        held_to = x.pop("held_to", "")
+        if x["code"] in w:
+            accepted.append({"code": x["code"], "why": x["why"]})
+            continue
+        if taken := [t for t in spots if t["parts"] and one.issuperset(t["parts"])]:
+            parts = sorted({p for t in taken for p in t["parts"]}, key=_natkey)
+            accepted.append({"code": x["code"], "parts": parts, "why": f"accepted by you for {', '.join(parts)} only: {_spots_text(taken)}"})
+            spots = [t for t in spots if t not in taken]
+            if not spots:
+                continue
+            x = _limits_blocker(spots, fab, held_to)
+            del x["spots"], x["held_to"]
+        blockers.append(x)
     from .design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab

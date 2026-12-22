@@ -289,3 +289,47 @@ def test_a_net_classes_wider_gap_is_not_the_fabs(work):
     for i, net in enumerate("AB"):
         _track(b, (20, 20 + 0.35 * i), (30, 20 + 0.35 * i), 0.2, net)       # 0.15 mm apart
     assert _below(pcb, b) == []
+
+
+def test_a_stock_footprint_below_the_limit_is_explained_and_accepted_by_part(work):
+    """KiCad's own TO-92 has 0.15 mm beside its holes. Catches: a refusal that doesn't say which part, what size would do
+    and whether there's room for it, told once per pad; accepting one part's pads letting other faults through."""
+    pcb, b = _bare(work)
+
+    def put(lib, ref, x):
+        fp = load_footprint(lib, work)
+        fp.SetReference(ref)
+        fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_BOARD_ONLY)
+        fp.SetPosition(_at(x, 20))
+        for p in fp.Pads():
+            p.SetNet(_net(b, f"{ref}_{p.GetNumber()}"))
+        b.Add(fp)
+    for i, ref in enumerate(("Q1", "Q2")):
+        put("Package_TO_SOT_THT:TO-92_Inline", ref, 15 + 10 * i)
+    put("Connector_PinHeader_1.27mm:PinHeader_1x04_P1.27mm_Vertical", "J1", 40)
+    _pads(b, "K1", 50, 20, [(PTH, (1.0, 2.0), 0.8, 0, "A"), (PTH, (1.0, 2.0), 0.8, 1.2, "B")])      # no room for wider pads
+    b.Save(pcb)
+    forget(pcb)
+    others = [c for c in F.CHECKS if c != "fab_limits"]
+
+    def order(*parts):
+        res = _call(F.fab_package, pcb, assembly=False, waive=[*others, *(f"fab_limits:{p}" for p in parts)])
+        return res, next((x["why"] for x in res.get("blocked_by", [])), "")
+    res, why = order()
+    assert not res["ok"] and why.count("TO-92_Inline") == 1 and "Q1, Q2 (TO-92_Inline)" in why, why
+    assert "is 0.15 mm, 0.18 is needed" in why and "pads of 1.11 x 1.5 mm for the 0.75 mm hole would do" in why, why
+    assert "keep 0.16 mm between them, enough (0.127 needed)" in why and "is 0.175 mm, 0.18 is needed" in why, why
+    assert "only 0.04 mm apart" in why and "published" in why and "not a finding that the board will fail" in why, why
+    assert "fab_limits:Q1" in res["blocked_by"][0]["fix"], res["blocked_by"]
+    res, why = order("Q1", "J1")
+    assert not res["ok"] and "Q2 (TO-92_Inline)" in why and "Q1" not in why and "J1" not in why and "K1 (no footprint name)" in why, why
+    res, _ = order("Q1", "Q2", "J1", "K1")
+    said = next(x for x in res["accepted"] if x["code"] == "fab_limits")
+    assert res["ok"] and said["parts"] == ["J1", "K1", "Q1", "Q2"], res
+    assert "accepted by you for J1, K1, Q1, Q2 only" in said["why"] and "is 0.15 mm, 0.18 is needed" in said["why"], said
+    b = pcbnew.LoadBoard(pcb)
+    _via(b, 60, 40, 0.45, 0.1, "V")
+    b.Save(pcb)
+    forget(pcb)
+    res, why = order("Q1", "Q2", "J1", "K1")
+    assert not res["ok"] and "drill_out_of_range" in why and "TO-92" not in why, why
