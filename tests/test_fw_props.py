@@ -175,6 +175,66 @@ def test_without_the_timers_address_only_pwm_is_not_checked(monkeypatch):
         assert all(r["passed"] is True for r in _row(rows, name)), _row(rows, name)
 
 
+def _debounce_off(work, i: int, button: int) -> Path:
+    """The firmware with no debounce for one of its buttons."""
+    old = "            if (++d->cnt[i] >= DEBOUNCE_SAMPLES)"
+    return _mutant(Path(work), i, [("logic.c", old, old.replace("DEBOUNCE_SAMPLES", f"(i == {button}u ? 1u : DEBOUNCE_SAMPLES)"))])
+
+
+def test_a_rule_that_cannot_be_read_hides_no_fault(work, monkeypatch):
+    """catches: a tw-rule on an output nobody can read (a PWM pin without a pwm_max, 'max' of a report field) ending
+    the main property at its first case, so that a button without its debounce goes unseen."""
+    _need_cc()
+    monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: F072)
+    good = _spec()
+    start = good["rules"][0]["inputs"][0]
+    for n, (out, value) in enumerate((("PA8", "1"), (good["fields"][0]["name"], "max"))):
+        rule = {"text": f"tw-rule: BTN_START => {out} = {value}", "inputs": [start], "output": out, "value": value}
+        sp = {**good, "rules": [*good["rules"], rule]}
+        res = F.logic_layer(sp, None, seeds=range(10))[0]
+        main, own = _row(res, "reports follow what is held")[0], _row(res, f"contract: {rule['text']}")[0]
+        assert main["passed"] is None and main["missing"].startswith("partly checked: ") and out in main["missing"], main
+        assert own["passed"] is None and own["missing"].startswith("not checked: ") and out in own["missing"], own
+        assert all(r["passed"] is True for r in res if r not in (main, own)), res
+        for button in range(0, 14, 3):
+            d = _debounce_off(work, 100 * n + button, button)
+            row = _row(F.logic_layer({**sp, "dir": d}, None)[0], "reports follow what is held")[0]
+            assert row["passed"] is False and "debounce" in row["failure"], (button, row)
+
+
+def test_a_pin_on_a_port_without_an_address_is_not_called_right(monkeypatch):
+    """catches: a pin of the pin map on a port Renode's file lacks passed over in silence, the row then True."""
+    _need_cc()
+    monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: {k: v for k, v in F072.items() if k != "gpioPortC"})
+    sp = _spec()
+    sp["pins"] = {**sp["pins"], "PC13": {"function": "GPIO_Output", "label": "LED", "dir": "out", "pull": "up"}}
+    res = F.logic_layer(sp, None, seeds=range(3))[0]
+    for name in ("matches the pin map", "running setup again", "nothing after setup touches"):
+        row = _row(res, name)[0]
+        assert row["passed"] is None and row["missing"].startswith("partly checked: ") and "PC13" in row["missing"], row
+
+
+def test_the_chip_is_not_said_to_match_where_its_pwm_was_not_read(monkeypatch):
+    """catches: 'the chip gives what the PC build gives' passed when no duty was read on either side. The chip here is
+    the PC build itself, so everything that is read agrees."""
+    _need_cc()
+    monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: GPIO_ONLY)
+    sp = _spec()
+    lib = F.host_build(sp)
+
+    def chip(sp, hist, snap=()):
+        h = F.Host(sp, lib)
+        boot = {a: lib.tw_mock_get(a) for a in snap}
+        return {"obs": h.run(hist), "reset": dict.fromkeys(snap, 0), "boot": boot,
+                "end": {a: lib.tw_mock_get(a) for a in snap}}
+    monkeypatch.setattr(F, "renode_run", chip)
+    for bases, passed in ((GPIO_ONLY, None), (F072, True)):
+        monkeypatch.setattr(F.FW, "renode_bases", lambda cpu, bases=bases: bases)
+        rows = F.embedded_layer(_spec(), cases=1, logic_lib=lib)[0]
+        row = _row(rows, "the chip gives what the PC build gives")[0]
+        assert row["passed"] is passed and (passed or "PA6" in row["missing"]), row
+
+
 @pytest.mark.skipif(not (shutil.which("arm-none-eabi-gcc") and shutil.which("sh")),
                     reason="needs arm-none-eabi-gcc and sh (build.sh)")
 def test_embedded_layer_catches_a_mistake_only_the_chip_shows(work):

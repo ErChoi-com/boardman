@@ -641,10 +641,30 @@ def _run(results: list, name: str, template: str, layer: str, catches: str, fn, 
     results.append(row)
 
 
-def _readable(sp: dict) -> dict:
-    """The spec with only the tw-rules whose output can be read; the others have a row of their own."""
-    return {**sp, "rules": [r for r in sp["rules"] if r["output"] not in sp["no_pwm"]]}
+def _why_unread(sp: dict, rule: dict) -> str | None:
+    """Why the output a tw-rule names can't be compared with its value, or None when it can."""
+    out, value = rule["output"], str(rule["value"])
+    if out in sp["pwm"]:
+        return None
+    if out in sp["no_pwm"]:
+        return sp["no_pwm"][out]
+    if out not in [f["name"] for f in sp["fields"]]:
+        return f"{rule['text'].strip()}: no output {out!r} (a PWM pin with a pwm_max, or a report field)"
+    return f"{rule['text'].strip()}: 'max' is for a PWM pin, not a report field" if value.lower() == "max" else None
 
+
+def _readable(sp: dict) -> tuple[dict, str | None]:
+    """The spec with only the tw-rules whose output can be read (the others have a row of their own), so that one of
+    them never ends a property before it reaches a real fault; and what a property over all of it leaves out."""
+    why = {id(r): _why_unread(sp, r) for r in sp["rules"]}
+    left = dict.fromkeys([*sp["no_pwm"].values(), *(w for w in why.values() if w)])
+    return {**sp, "rules": [r for r in sp["rules"] if not why[id(r)]]}, "; ".join(left) or None
+
+
+def _portless(sp: dict) -> str | None:
+    """The pins of the pin map that a check of the pins' registers leaves out: their port has no address."""
+    pins = [p for p in sorted(sp["pins"]) if re.fullmatch(r"P[A-K]\d+", p) and p[1] not in sp["ports"]]
+    return f"{', '.join(pins)}: Renode's CPU file has no address for the port" if pins else None
 
 def _pwm_rows(res: list, sp: dict, layer: str, name: str) -> None:
     """A not-checked row for each capped PWM pin whose timer can't be read."""
@@ -665,7 +685,9 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
     cal_hist = calibration(sp)
     cal_obs = None if gap else new().run(cal_hist)
     cal = None
-    no_pwm, seen = "; ".join(sp["no_pwm"].values()) or None, _readable(sp)
+    no_pwm, no_port = "; ".join(sp["no_pwm"].values()) or None, _portless(sp)
+    unset = "; ".join(w for w in (no_port, no_pwm) if w) or None
+    seen, left_out = _readable(sp)
     prop = functools.partial(_run, res, skip=gap)
 
     def found():
@@ -696,7 +718,7 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
     prop("reports follow what is held (debounce, bounce, glitches, sticks, host output)", "stateful", layer,
          "a press lost or invented, a glitch shorter than the debounce getting through, release not clearing, "
          "one input moving another's field, a stick off its curve, PWM over its cap, a tw-rule broken",
-         lambda: P.stateful(new, lambda: held(sp), steps, length=(4, 20), agree=agree, seeds=seeds), partly=no_pwm)
+         lambda: P.stateful(new, lambda: held(sp), steps, length=(4, 20), agree=agree, seeds=seeds), partly=left_out)
     prop("every report fits the HID descriptor", "postcondition", layer,
          "a value outside its field's logical range, a report of the wrong length",
          lambda: P.postcondition(lambda h: new().run(h), lambda r: history(sp, r, output=True),
@@ -770,17 +792,18 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
          "setup that toggles a bit, ORs into a register twice, or depends on what ran before",
          lambda: P.idempotent_in_place(lambda x: L.tw_setup(), lambda r: setup_after(history(sp, r, output=True)),
                                        observe=regs, same_result=False, seeds=seeds),
-         skip=no_regs, partly=no_pwm)
+         skip=no_regs, partly=unset)
     prop("nothing after setup touches a pin, timer or PWM setting", "postcondition", layer,
          "a loop that re-configures a pin, a PWM write that also changes the timer's mode or period",
          lambda: P.postcondition(lambda h: (regs(new()), regs(setup_after(h))), lambda r: history(sp, r, output=True),
                                  lambda h, ab: ab[0] == ab[1] or _cfg_diff(sp, *ab), seeds=seeds),
-         skip=no_regs, partly=no_pwm)
+         skip=no_regs, partly=unset)
     prop("after setup every pin matches the pin map, and pins not in it are untouched", "postcondition",
          layer, "a pin left as input that should be analog or alternate, a missing pull-up, a pin "
          "the map does not use changed by setup",
          lambda: P.postcondition(lambda _: regs(new()), lambda r: 0,
-                                 lambda _, rg: pin_setup(sp, rg, reset) or True, seeds=[0]), skip=no_regs)
+                                 lambda _, rg: pin_setup(sp, rg, reset) or True, seeds=[0]), skip=no_regs,
+         partly=no_port)
     prop("the same inputs give the same reports", "deterministic", layer,
          "state that leaks between runs (an uninitialised counter, a static not reset)",
          lambda: P.deterministic(lambda h: [(o["report"], o["pwm"]) for o in new().run(h)],
@@ -845,13 +868,13 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
             for step in h + [("press", i, 0) for i in r["inputs"]]:
                 ob = x.apply(step)
                 hold(sp, st, step)
-            check_obs(sp, cal, st, ob, f"logic, {r['text'].strip()}")
+            check_obs(seen, cal, st, ob, f"logic, {r['text'].strip()}")
             return True
         prop(f"contract: {r['text'].strip()}", "postcondition", layer,
              "the board behaviour the firmware's own annotation promises, under any other input",
              lambda rule=rule: P.postcondition(lambda h: h, lambda rr: history(sp, rr, output=True),
                                                lambda h, _: rule(h), seeds=range(30)),
-             skip=gap or sp["no_pwm"].get(r["output"]))
+             skip=gap or _why_unread(sp, r))
     res += pin_helper_props(sp, L, new, regs)
     return res, cal
 
@@ -997,7 +1020,9 @@ def embedded_layer(sp: dict, cases: int = EMBEDDED_CASES, shrink_runs: int = SHR
     re-run alone and shrunk (at most `shrink_runs` more runs). Returns (results, the run's reset
     register values, for the logic layer's untouched-pin check)."""
     res, layer = [], "embedded"
-    no_pwm, seen = "; ".join(sp["no_pwm"].values()) or None, _readable(sp)
+    no_pwm, no_port = "; ".join(sp["no_pwm"].values()) or None, _portless(sp)
+    unset = "; ".join(w for w in (no_port, no_pwm) if w) or None
+    seen, left_out = _readable(sp)
     rest = [("all", False, 0)] + [("adc", a["pin"], sp["vref"] / 2) for a in sp["axes"]]
     rng = [random.Random(P._seed_offset() + s) for s in range(cases)]
     hists = [history(sp, r, (6, 14)) for r in rng]
@@ -1056,7 +1081,7 @@ def embedded_layer(sp: dict, cases: int = EMBEDDED_CASES, shrink_runs: int = SHR
     _run(res, "reports on the chip follow what is held (debounce, bounce, glitches, sticks)", "for_all", layer,
          "timing the PC build can't show: a debounce stretched or cut by the UART print, a pin read on the "
          "wrong port, an ADC channel swapped, the rumble timer misconfigured",
-         lambda: P.for_all(lambda r, it=iter(range(cases)): next(it), case, seeds=range(cases)), partly=no_pwm)
+         lambda: P.for_all(lambda r, it=iter(range(cases)): next(it), case, seeds=range(cases)), partly=left_out)
     if logic_lib is not None:
         def logic(_):
             return Host(sp, logic_lib, run["reset"]).run(full)
@@ -1065,17 +1090,18 @@ def embedded_layer(sp: dict, cases: int = EMBEDDED_CASES, shrink_runs: int = SHR
              "an interrupt that changes state, the ADC conversion",
              lambda: P.matches_reference(lambda _: obs, logic, lambda r: 0, seeds=[0],
                                          eq=lambda a, b: _first_mismatch(sp, full, a, b)),
-             skip=sp["no_pins"])
+             skip=sp["no_pins"], partly=no_pwm)
     _run(res, "after boot every pin matches the pin map, and pins not in it are untouched", "postcondition",
          layer, "the real setup missing a pin, the GPIO clock off for a port (writes lost), a pull wrong",
          lambda: P.postcondition(lambda _: run["boot"], lambda r: 0,
-                                 lambda _, rg: pin_setup(sp, rg, run["reset"]) or True, seeds=[0]), skip=sp["no_regs"])
+                                 lambda _, rg: pin_setup(sp, rg, run["reset"]) or True, seeds=[0]), skip=sp["no_regs"],
+         partly=no_port)
     _run(res, "nothing after boot touches a pin, timer or PWM setting", "postcondition", layer,
          "a register snapshot after the run that differs from the one after boot: a pin re-configured, the "
          "timer's mode or period changed while running",
          lambda: P.postcondition(lambda _: (run["boot"], run["end"]), lambda r: 0,
                                  lambda _, ab: ab[0] == ab[1] or _cfg_diff(sp, *ab), seeds=[0]),
-         skip=sp["no_regs"], partly=no_pwm)
+         skip=sp["no_regs"], partly=unset)
     for pin, d in sp["pwm"].items():
         _run(res, f"{pin} PWM on the chip stays under its cap of {d['cap']:.0%}", "bounded", layer,
              "a duty over the cap in the real timer registers (prescaler, period or compare wrong)",
