@@ -80,7 +80,8 @@ NO_MODEL = {"USB_DP", "USB_DN", "DP", "DN", "UART_TX", "UART_RX", "SWDIO", "SWCL
 MATHS = {("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
          ("i2c_rise", "I2C_SCL"), ("i2c_sink", "I2C_SCL"), ("i2c_bus_capacitance", "I2C_SCL"),
          ("i2c_rise", "I2C_SDA"), ("i2c_sink", "I2C_SDA"), ("i2c_bus_capacitance", "I2C_SDA"),
-         ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3")}
+         ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3"),
+         ("usb_data_lines", "J1"), ("usb_data_order", "USB_DP"), ("usb_data_order", "USB_DN")}
 # Passives on nets ngspice can't solve: check_stress names them as unchecked
 UNSIMULATED = {("cap_voltage", "C10"), ("cap_voltage", "C11"),
                *(("resistor_power", f"R{i}") for i in (1, 2, 3, 4, 5, 8, 9, 10))}

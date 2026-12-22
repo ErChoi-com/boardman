@@ -270,3 +270,105 @@ def test_chip_with_an_unknown_supply_is_not_judged_against_its_grounds(work):
     out = M.check_voltages(sch, rails={"VIN": 12})
     assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
     assert not [w for w in out["warnings"] if w.get("part") == "U1"], out["warnings"]
+
+
+def _board(work, parts, nets):
+    import _validation as V
+    _n[0] += 1
+    return V.schematic(work / f"b{_n[0]}", parts, nets)
+
+
+def test_a_net_a_part_with_no_model_could_set_is_unknown_and_an_expect_on_it_is_not_checked(work):
+    """Mistake caught: the divider's voltage reported for a net a zener, a Schottky, a switch or a pot holds
+    elsewhere, and an expect of that wrong voltage passing; the unknown not reaching what hangs off the net."""
+    for ref, p in (("D1", ("Device:D_Zener", "5V1")), ("D1", ("Device:D_Zener", "BZT52C5V1")),
+                   ("D1", ("Device:D_Schottky", "SS34")), ("SW1", ("Switch:SW_SPST", "SW")),
+                   ("SW1", ("Switch:SW_Push_Open", "SW"))):       # push-to-open: closed at rest
+        sch = _board(work, {"R1": "1k", "R2": "10k", "R3": "10k", "C1": "100n", ref: p},
+                     {"+12V": ["R1.1"], "OUT": ["R1.2", "R2.1", "R3.1", f"{ref}.1"], "FAR": ["R3.2", "C1.1"],
+                      "GND": ["R2.2", f"{ref}.2", "C1.2"]})
+        out = M.check_voltages(sch, expect={"OUT": [10, 12]})
+        assert {"OUT", "FAR"} <= set(out["unknown"]) and ref in out["unknown"]["OUT"], (p, out)
+        assert out["passed"] is None and out["status"] == "not checked" and "OUT" in out["why"], (p, out)
+
+
+def test_a_fuse_or_a_bead_is_a_closed_one(work):
+    """Mistake caught: the far side of a fuse left at 0 V or unknown; its drop taken as nothing to say."""
+    sch = _board(work, {"F1": "500mA", "FB1": "600R", "R1": "10k", "R2": "10k"},
+                 {"+5V": ["F1.1"], "A": ["F1.2", "FB1.1"], "B": ["FB1.2", "R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]})
+    out = M.check_voltages(sch, expect={"MID": "2.5±1%", "B": "5±1%"})
+    assert out["passed"] is True and set(out["assumed_models"]) == {"F1", "FB1"}, out
+
+
+def test_a_button_nobody_presses_is_open(work):
+    """Mistake caught: a reset line unknown for its button, so a board with one can never pass; the assumption not said."""
+    sch = _board(work, {"R1": "10k", "SW1": ("Switch:SW_Push", "RESET"), "C1": "100n"},
+                 {"+3V3": ["R1.1"], "NRST": ["R1.2", "SW1.1", "C1.1"], "GND": ["SW1.2", "C1.2"]})
+    out = M.check_voltages(sch, expect={"NRST": "3.3±1%"})
+    assert out["passed"] is True and "not pressed" in out["assumed_models"]["SW1"], out
+
+
+def test_the_simulation_uses_the_values_the_schematic_states(work):
+    """Mistake caught: '1M 5%' (KiCad passes it on as written) taken by SPICE as a milliohm, '4k02' as 4k; a
+    value that is no number guessed; a part marked do-not-populate still in the circuit."""
+    import re
+    from pathlib import Path
+    for top, bottom, mid in (("1M 5%", "1M", 2.5), ("4k02 1%", "1k", 5 / 5.02), ("2,2 MΩ", "1Meg", 5 / 3.2)):
+        out = M.check_voltages(_board(work, {"R1": top, "R2": bottom},
+                                      {"+5V": ["R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]}))
+        assert abs(out["nets"]["MID"] - mid) < 1e-3 * mid, (top, bottom, out["nets"])
+    nets = {"+5V": ["R1.1", "R3.1"], "MID": ["R1.2", "R2.1", "R3.2"], "GND": ["R2.2"]}
+    out = M.check_voltages(_board(work, {"R1": "10k", "R2": "10k", "R3": "TBD"}, nets), expect={"MID": 2.5})
+    assert out["passed"] is None and "TBD" in out["unknown"]["MID"], out
+    sch = _board(work, {"R1": "10k", "R2": "10k", "R3": "10k"}, nets)
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 10 / 3) < 1e-3
+    text = Path(sch).read_text(encoding="utf-8")
+    fitted = re.sub(r'\(dnp no\)((?:(?!\(dnp ).)*?\(property "Reference" "R3")', r'(dnp yes)\1', text, flags=re.S)
+    assert fitted.count("(dnp yes)") == 1
+    Path(sch).write_text(fitted, encoding="utf-8")
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 2.5) < 1e-3
+
+
+def test_values_are_read_as_drawn_not_as_spice_tokens(work):
+    """A '1M' pull-up is a megohm on a schematic (SPICE's own 'M' is milli): its power is V^2 / 1 MΩ, far
+    under any package's rating, and its current is V / 1 MΩ. The resistor ngspice ran has the value drawn.
+    Catches: '1M' read as 1 mΩ, so a 0402 pull-up on +12 V 'dissipates' 144 kW and fails."""
+    for value, ohms in (("1M", 1e6), ("4k7", 4.7e3), ("2.2M", 2.2e6)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=value, footprint="Resistor_SMD:R_0402_1005Metric")
+        SC.connect_power(sch, "R1.1", "+12V")
+        SC.connect_power(sch, "R1.2", "GND")
+        out = M.check_voltages(sch)
+        assert not [x for x in out["violations"] if x["check"] == "resistor_power"], (value, out["violations"])
+        assert abs(abs(out["currents"]["R1"]) - 12.0 / ohms) <= 0.01 * 12.0 / ohms, (value, out["currents"])
+        assert not [x for x in out["violations"] if x["check"] == "sim_value_mismatch"], (value, out["violations"])
+
+
+def test_a_resistor_simulated_at_another_value_is_flagged():
+    """value_mismatches compares each resistor's drawn Value with the token ngspice was given: equal values in
+    other spellings pass, a different value is a violation (why ''), and one the part's own Sim.* fields set is
+    only explained. Catches: voltages reported for a circuit other than the one drawn."""
+    parts = {"R1": {"value": "4k7", "fields": {}}, "R2": {"value": "1M", "fields": {}},
+             "R3": {"value": "10k", "fields": {}}, "R4": {"value": "10k", "fields": {"Sim.Params": "r=22k"}},
+             "R5": {"value": "R", "fields": {}}, "R6": {"value": "R47", "fields": {}},
+             "C1": {"value": "100n", "fields": {}}}
+    sim = {"R1": "4.7k", "R2": "1Meg", "R3": "1k", "R4": "22k", "R5": "1k", "R6": "R47", "C1": "1u"}
+    got = {ref: why for ref, _, why in M.value_mismatches(parts, sim)}
+    assert set(got) == {"R3", "R4", "R6"}, got        # R6: ngspice reads no number in 'R47'
+    assert got["R6"] == "", got
+    assert got["R3"] == "" and "Sim.Params" in got["R4"], got
+    assert [r for r, _, _ in M.value_mismatches(parts, {"R2": "1M"})] == ["R2"]   # SPICE '1M' is 1 mΩ: flagged
+
+
+def test_a_mosfet_line_has_four_nodes_or_three():
+    """'M1 d g s b MODEL' against ngspice's VDMOS 'M1 d g s MODEL'. Mistake caught: the VDMOS's model name taken as
+    a node, which joins every FET of that model in the DC-path graph and leaves the model's name empty."""
+    models = [".model PMOS1 VDMOS(pchan Vto=-1)", ".model NCH nmos level=1"]
+    for line, nodes, model in (("M1 d g s b NCH", ["d", "g", "s", "b"], "NCH"),
+                               ("M1 d g s s NCH W=1u L=1u", ["d", "g", "s", "s"], "NCH"),
+                               ("M1 d g s PMOS1", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s pmos1 m=2", ["d", "g", "s"], "pmos1"),
+                               ("M1 d g s PMOS1 temp = 30 off", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s nowhere", ["d", "g", "s"], "nowhere"),       # no .model line has it
+                               ("M1 d g s b nowhere m=2", ["d", "g", "s", "b"], "nowhere")):
+        assert M._elements([*models, line]) == [("M1", "M", nodes, model)], line
