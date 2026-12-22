@@ -204,6 +204,34 @@ def _spice_value(s: str) -> float:
     return float(m.group(1)) * mult.get((m.group(2) or "").lower(), 1.0)
 
 
+_SI = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3,
+       "M": 1e6, "G": 1e9, "T": 1e12, "R": 1.0, "r": 1.0}
+_KICAD_VALUE = re.compile(
+    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)?\s*"      # 10, 4, 2.2, 1e3 (absent in R47)
+    r"((?i:meg)(?![a-z])|[fpnuµμmkKMGTRr])?"                   # the prefix, or RKM's decimal point
+    r"(\d+)?"                                                 # 4k7's 7
+    r"\s*(?:Ω|(?i:ohms?)|[FHVAW]|Hz)?\s*(?:$|\s|/|,|±|%)")
+
+
+def kicad_value(s) -> float | None:
+    """A part's Value as KiCad writes it on a schematic (SI notation), not a SPICE token: '1M' and '1MΩ' are
+    1 MΩ ('m' is milli, 'meg' any case is mega), '10 k' and '10k' the same, RKM 4k7, 1M5, 0R47, R47, 2u2,
+    units (Ω, ohm, F, H, V, A, W, Hz) and a tolerance or rating after a space ('10k 1%', '100n 16V') ignored.
+    None when it is not a number ('R', 'DNP', '').  SPICE's own rule (M = milli) is _spice_value, for netlist
+    tokens; reading a schematic Value with it makes a 1M pull-up 1 mΩ."""
+    m = _KICAD_VALUE.match(str(s or ""))
+    if not m or not (m.group(1) or (m.group(2) and m.group(3))):
+        return None
+    num, pre, frac = m.group(1), m.group(2) or "", m.group(3)
+    mult = 1e6 if pre.lower() == "meg" else _SI.get(pre, 1.0)
+    if frac and not pre:                     # '10 7': not a value
+        return None
+    if num and ("." in num or "e" in num.lower()) and frac:
+        return None                          # '1.5k7': not RKM
+    whole = float(num) if num else 0.0
+    return (whole + (float("0." + frac) if frac else 0.0)) * mult
+
+
 def _sweep(p: dict, what: str) -> str:
     """'dec 20 1 1meg' from params variation, points, fstart, fstop (ac and noise)."""
     var = str(p.get("variation", "dec")).lower()

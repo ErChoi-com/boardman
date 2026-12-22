@@ -340,11 +340,8 @@ class _Board:
             all(r[:1] == "C" and not r.startswith("#") for r in others)
 
     def value(self, ref) -> float:
-        v = str(self.parts[ref]["value"]).split()
-        try:
-            x = SIM._spice_value(v[0]) if v else float("nan")
-        except AttributeError:
-            x = float("nan")
+        x = SIM.kicad_value(self.parts[ref]["value"])   # the Value as drawn (SI: '1M' is mega)
+        x = float("nan") if x is None else x
         if not math.isfinite(x) or x <= 0:
             raise ValueError(f"{ref} value {self.parts[ref]['value']!r} is not a number")
         return x

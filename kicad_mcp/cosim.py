@@ -33,6 +33,7 @@ from pathlib import Path
 from . import bench as B
 from . import design_check as DC
 from .cosim_spice import SpiceError, Stepper
+from . import simulate as SIM
 
 # ----------------------------------------------------------------------------- stand-in figures
 STANDINS = {
@@ -92,17 +93,9 @@ def _node(net: str) -> str:
 
 
 def _value(text: str) -> float | None:
-    """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg."""
-    m = re.match(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(meg|[fpnuµmMkKgGtT])?(\d*)", str(text))
-    if not m:
-        return None
-    s = m.group(2) or ""
-    mult = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "k": 1e3, "K": 1e3, "M": 1e6,
-            "meg": 1e6, "g": 1e9, "G": 1e9, "t": 1e12, "T": 1e12}.get(s, 1.0)
-    v = float(m.group(1)) * mult
-    if s and m.group(3):            # 4k7, 2u2
-        v += float("0." + m.group(3)) * mult
-    return v
+    """A part value as KiCad writes it: 10k, 4k7, 100n, 2u2, 1M (mega, as on a schematic), 1meg, 0R47.
+    One reader for every check (simulate.kicad_value)."""
+    return SIM.kicad_value(text)
 
 
 def elf_symbols(path: str) -> dict:
