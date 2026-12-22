@@ -1,6 +1,6 @@
 # Two-stick USB gamepad (practice run 1)
 
-A 160 x 66 mm, 2-layer USB-C gamepad built end to end with boardman: STM32F072C8T6, two
+A 160 x 66 mm, 2-layer USB-C gamepad built end to end with tracewright: STM32F072C8T6, two
 analog thumbsticks with press, D-pad, ABXY, L/R, Select, Start, rumble motor, SWD header.
 Symmetric layout: D-pad top left, ABXY top right, both sticks low and toward the middle.
 Placed, routed with the built-in router (`route_board`) and
@@ -17,7 +17,7 @@ RKJXV122400R (C918854, about $0.63), the in-production version of the stick.
   `sh build.sh` with arm-none-eabi-gcc.
 - Property tests (`property_tests` on `board/`), generated from the schematic, pins.json, the
   HID descriptor, the intent and `tw-rule:` lines in `firmware/logic.h`:
-  - logic: the firmware's C on a PC against mocked registers (`hal.c`, `logic.c`, `bm_host.c`);
+  - logic: the firmware's C on a PC against mocked registers (`hal.c`, `logic.c`, `tw_host.c`);
   - embedded: the ELF in Renode, registers read at reset, after setup and at the end;
   - circuit: ngspice over USB 4.4-5.5 V, plug-in, inrush, tolerances, -20 to 70 °C, ESD.
   The firmware is split so both builds share one logic file: flash 4324 bytes (4272 before).
