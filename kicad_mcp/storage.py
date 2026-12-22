@@ -24,7 +24,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import sexpr as S
+from . import sch_labels, sexpr as S
 
 _SEXPR = {".kicad_sch", ".kicad_pcb", ".kicad_sym", ".kicad_mod", ".kicad_wks", ".kicad_dru"}
 _TABLES = {"sym-lib-table", "fp-lib-table", "design-block-lib-table"}
@@ -134,6 +134,8 @@ def write_bytes(path: str | Path, data: bytes, stock_guard: bool = False):
     # a transaction of its own: writing in place can fail half-way
     with transaction(), external(target), _CTRL_C.waits():
         _replace(target, data)
+        if target.suffix == ".kicad_sch":
+            _OPEN[-1].sheets.add(target)
 
 
 def write_text(path: str | Path, text: str, newline: str | None = None, stock_guard: bool = False):
@@ -176,6 +178,7 @@ class _Transaction:
     def __init__(self, outer: "_Transaction | None"):
         self.files: dict[Path, _File] = {}
         self.boards: set[str] = set()
+        self.sheets: set[Path] = set()          # schematics written here: checked at the end
         self.root = outer.root if outer else self
         self.dir: Path | None = None            # of the outermost one: where the originals are
         self.kept = False                       # ... and that they must stay
@@ -207,6 +210,7 @@ class _Transaction:
     def take_over(self, inner: "_Transaction"):
         """The changes of an inner transaction are part of this one now."""
         self.boards |= inner.boards
+        self.sheets |= inner.sheets
         for p, f in inner.files.items():
             g = self.files.get(p)
             if g is None or g.last is _UNWRITTEN and not _same(f.old, g.old):
@@ -385,13 +389,23 @@ def _close(tx: _Transaction, undo: bool, error: BaseException | None):
         raise RollbackError(f"{error}\n{text}" if error is not None else text) from error
 
 
+def _check_labels(tx: _Transaction):
+    for p in sorted(tx.sheets & tx.files.keys()):
+        if p.exists():
+            old = tx.files[p].backup
+            sch_labels.refuse_new_pairs(old.read_text(encoding="utf-8") if old else "",
+                                        p.read_text(encoding="utf-8"), f"this change to {p.name}")
+
+
 @contextmanager
 def transaction(dry_run: bool = False):
     """All the file changes made inside happen, or none: an exception (or dry_run, at the end) puts back
     every file written, created or deleted through this module or inside external(), and drops the boards
     used. A file somebody else changed after us is left alone and named in a RollbackError, with where our
     original is. A transaction inside another is part of it: its failure undoes its own changes, and the
-    outer one's failure undoes them all."""
+    outer one's failure undoes them all.
+    At the end of the outermost one a schematic that now has a point with two label names, where it had
+    none, counts as a failure: a step in between may, and a pair that was there before stays editable."""
     outermost = not _OPEN
     tx = _Transaction(_OPEN[-1] if _OPEN else None)
     try:
@@ -400,6 +414,8 @@ def transaction(dry_run: bool = False):
         _OPEN.append(tx)
         try:
             yield
+            if outermost:
+                _check_labels(tx)
         except BaseException as e:
             with _CTRL_C.waits():
                 _close(tx, True, e)

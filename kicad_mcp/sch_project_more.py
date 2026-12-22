@@ -1508,6 +1508,7 @@ _LABEL_HEAD_RE = re.compile(r'^(\((?:label|global_label|hierarchical_label)\s+)"
 
 
 @mcp.tool()
+@storage.transaction()
 def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> dict:
     """Rename a net by renaming what names it: the local and hierarchical labels with that text on
     this sheet (and the matching pins on the parent's sheet box), and global labels and power
