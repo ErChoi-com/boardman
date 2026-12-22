@@ -20,6 +20,7 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import bench as B
+from kicad_mcp.backend_renode import RenodeBackend
 from kicad_mcp import bench_web as W
 
 DATA = Path(__file__).resolve().parent / "testdata" / "gamepad"
@@ -153,14 +154,14 @@ def test_pull_hook_stays_on_a_port_whose_pins_are_all_held():
     class Fake:
         plan = {"gpio_layout": "v2", "digital": [{"pin": "PA7"}], "analog": [],
                 "pins": {"PA7": {"port": "gpioPortA", "line": 7, "pull_external": None}}}
-        held = {}
-    free = B.Bench._pull_hooks(Fake)["gpioPortA"]
+    held = set()
+    free = RenodeBackend._pull_hooks(Fake, held)["gpioPortA"]
     assert "[7]" in free
-    Fake.held = {"PA7": False}
-    held = B.Bench._pull_hooks(Fake)["gpioPortA"]
-    assert "[7]" not in held and "for n in []" in held
+    held = {"PA7"}
+    hook = RenodeBackend._pull_hooks(Fake, held)["gpioPortA"]
+    assert "[7]" not in hook and "for n in []" in hook
     Fake.plan = dict(Fake.plan, gpio_layout=None)
-    assert B.Bench._pull_hooks(Fake) == {}      # registers it can't read: no hooks at all
+    assert RenodeBackend._pull_hooks(Fake, held) == {}      # registers it can't read: no hooks at all
 
 
 # ---------------------------------------------------------------------------- with Renode
