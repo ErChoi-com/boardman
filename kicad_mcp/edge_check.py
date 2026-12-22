@@ -45,6 +45,8 @@ def _mouth(fp):
     rot = fp.GetOrientationDegrees() % 90
     if min(rot, 90 - rot) > 1e-6:
         return None
+    if "vertical" in str(fp.GetFPID().GetLibItemName()).lower() and not is_marked(fp):
+        return None   # it takes its plug from above, wherever its pads sit (vertical RJ45, USB, BNC)
     x0, y0, x1, y1 = _body(fp)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     marker = next((g for g in fp.GraphicalItems() if g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower()),
@@ -160,8 +162,11 @@ def check_edge_connectors(board_path: str) -> dict:
     makes it flush. A socket whose mouth can't be told (vertical, which takes its plug from above,
     or not square to the board) is listed in notes and doesn't fail. A project copy of a library
     socket (same footprint name) counts as that socket.
-    auto_place seats every such socket with its mouth on the edge, marked or not. A footprint with
-    no "PCB Edge" marker keeps its silk past the mouth, so flush on the edge it leaves DRC
+    auto_place seats a socket whose mouth it can tell on an edge it fits, marked or not (one that
+    fits no edge is in its `unplaced`); a mouth it can't tell (most barrel jacks, many RJ45s) is
+    placed like any connector. With no "PCB Edge" marker the mouth is taken as the body's end, which
+    is flush: most real sockets are meant to overhang by 0.5-1.5 mm, which only the marker tells.
+    Such a footprint also keeps its silk past the mouth, so flush on the edge it leaves DRC
     "silkscreen clipped by board edge" (fab_package's silk_edge): the fit_edge_connector prompt makes
     a project copy with the marker and without that silk.
     Returns {passed, connectors [{ref, footprint, faces, set_back_mm, move_mm}], failures, notes}."""
