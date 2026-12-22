@@ -175,6 +175,43 @@ def test_resistor_power_against_its_package(work):
     P.postcondition(f, gen, holds, seeds=range(5))
 
 
+def test_pins_and_parts_between_rails(work):
+    """An op-amp on 3.3 V with one input at its supply and one at -5 V, a level shifter with a supply that sits at
+    0 V, and capacitors from +5 V to -5 V. Catches: the margin taken off the supply instead of added, a pin
+    below ground or a dead supply not said (or said of a live one), the voltage across a part added up from
+    its two ends instead of their difference."""
+    sch = _new(work)
+    for ref, x, val, a, b in (("R1", 40, "10k", "+3V3", "HIGH"), ("R2", 60, "10k", "-5V", "LOW"), ("R3", 80, "10k", "VSUP", "GND"),
+                              ("R4", 100, "1k", "+5V", "-5V")):
+        SC.add_symbol(sch, "Device:R", x, 60, ref=ref, value=val, footprint="Resistor_SMD:R_0603_1608Metric")
+        _join(sch, ref, a, b)
+    for ref, x, val in (("C1", 120, "1u 6.3V"), ("C2", 140, "1u 16V"), ("C3", 160, "1u 12V")):
+        SC.add_symbol(sch, "Device:C", x, 60, ref=ref, value=val)
+        _join(sch, ref, "+5V", "-5V")
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 60, 120, ref="U1")
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 60, 150, ref="U1", unit=3)
+    for pin, net in (("3", "HIGH"), ("2", "LOW"), ("8", "+3V3"), ("4", "GND")):
+        _to(sch, f"U1.{pin}", net)
+    SC.add_symbol(sch, "Logic_LevelTranslator:TXB0104D", 140, 130, ref="U2")
+    for pin, net in (("1", "+3V3"), ("14", "VSUP"), ("7", "GND")):
+        _to(sch, f"U2.{pin}", net)
+    out = M.check_voltages(sch)
+    got = sorted((v["check"], v.get("pin") or v["part"]) for v in out["violations"])
+    assert got == [("below_ground", "U1.2"), ("cap_voltage", "C1"), ("no_supply", "U2.14")], (got, out["nets"])
+    assert [(w["check"], w["part"]) for w in out["warnings"]] == [("cap_voltage", "C3"), ("resistor_power", "R4")], out["warnings"]
+    assert {v["part"]: v["volts"] for v in out["violations"]}["C1"] == 10, out["violations"]
+    assert out["warnings"][1]["watts"] == 0.1 and abs(out["nets"]["HIGH"] - 3.3) < 1e-3, out
+
+
+def _to(sch, pin, net):
+    (SC.connect_power if net[0] in "+-" or net == "GND" else SC.label_pin)(sch, pin, net)
+
+
+def _join(sch, ref, a, b):
+    _to(sch, f"{ref}.1", a)
+    _to(sch, f"{ref}.2", b)
+
+
 def test_ratings_ranges_and_rail_names_by_hand():
     """What every check above starts from. Catches: one package's rating off (the random cases may miss it), a
     bare number or '3.3' without its 1 %, a percentage taken as volts, a negative rail read as positive or its

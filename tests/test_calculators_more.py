@@ -358,6 +358,23 @@ def test_fusing_current_monotonic():
     P.for_all(gen, check, seeds=range(150))
 
 
+def test_fusing_current_and_wire_materials_by_hand():
+    """Catches: a constant or a metal's row off, which the order tests above can't see; a temperature
+    coefficient taken from another metal or from 0 C."""
+    # 1 mm^2 = 1973.5 circular mils; 25 C: log10(1 + 1059.62 / 259) = 0.7068, / 33 = 0.02142, root 0.14635
+    assert abs(M.onderdonk_current_a(1, 1) - 1973.5 * 0.14635) < 0.1
+    assert abs(M.onderdonk_current_a(1, 4) - 1973.5 * 0.14635 / 2) < 0.1
+    # Preece's constants as published for d in mm
+    for metal, k in (("copper", 80.0), ("aluminium", 59.2), ("platinum", 40.4), ("german_silver", 40.8),
+                     ("platinum_iridium", 40.8), ("iron", 24.6), ("tin", 12.8), ("lead", 10.8)):
+        assert abs(M.preece_current_a(1, metal) - k) <= 0.06, (metal, M.preece_current_a(1, metal))
+        assert abs(M.preece_current_a(4, metal) / M.preece_current_a(1, metal) - 8) < 1e-9
+    # mohm per metre of 1 mm^2 at 20 C, and the rise at 120 C
+    for metal, r, per_100k in (("copper", 17.24, 0.393), ("aluminium", 28.26, 0.403), ("silver", 15.9, 0.38), ("gold", 24.4, 0.34)):
+        cold, hot = (M.wire_resistance_ohm_per_m(1, t, metal) * 1e3 for t in (20, 120))
+        assert abs(cold - r) < 0.005 and abs(hot / cold - 1 - per_100k) < 1e-9, (metal, cold, hot)
+
+
 def test_cable_resistance_and_ampacity_monotonic():
     """Catches resistance growing with gauge size (AWG direction flipped) or ampacity falling."""
     def gen(rng):
