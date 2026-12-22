@@ -35,6 +35,7 @@ from pathlib import Path
 
 from . import properties as P
 from . import simulate as SIM
+from . import verdict as VD
 from . import stress as ST
 
 # What a part on the board brings to the test (sources in the comments; the intent can't loosen them).
@@ -510,6 +511,11 @@ def _prop(results, name, template, catches, area, fn, B):
             row.update(passed=False, failure=str(e))
         except RuntimeError as e:     # the simulation itself didn't finish: not run, not passed
             row.update(passed=None, not_run=str(e))
+    # the shared words (verdict.py): a pass with parts left out of its circuit is 'partly checked', passed
+    # None, because the property was never checked on the board as drawn, only on what was left of it
+    why = row.get("missing") or row.get("not_run") or "; ".join(row.get("unchecked", [])) or None
+    v = VD.verdict(row["passed"] is False, why, partly=row["passed"] is True and bool(row.get("unchecked")))
+    row.update(status=v["status"], passed=v["passed"], **({"why": v["why"]} if "why" in v else {}))
     results.append(row)
 
 

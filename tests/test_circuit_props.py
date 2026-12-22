@@ -69,8 +69,12 @@ def test_the_board_as_drawn():
     rows, info = _run()
     failed = {n for n, r in rows.items() if r["passed"] is False}
     assert not failed, {n: rows[n].get("failure") for n in failed}
-    for n in ("hot_plug_peak", "rails_in_range", "inrush_charge", "esd_on_data_lines", "nothing_lost", "deterministic"):
-        assert rows[n]["passed"] is True, rows[n]
+    for n in ("hot_plug_peak", "rails_in_range", "inrush_charge", "nothing_lost", "deterministic"):
+        assert rows[n]["passed"] is True and rows[n]["status"] == "passed", rows[n]
+    # the clamps hold, but what then reaches U1 is not checked (its datasheet gives only an HBM limit): the
+    # row never checked everything its name claims, so it is partly checked, not passed
+    esd = rows["esd_on_data_lines"]
+    assert esd["status"] == "partly checked" and esd["passed"] is None and "U1" in esd["why"], esd
     # the motor has no datasheet: its properties are listed as missing data, not passed
     assert all(rows[f"M1_{p}"]["passed"] is None and "M1 r" in rows[f"M1_{p}"]["missing"]
                for p in ("start_keeps_rails", "flyback", "on_then_off"))
