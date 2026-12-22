@@ -471,6 +471,31 @@ def test_a_tool_that_fails_leaves_no_project_settings_behind(project):
     assert pro.read_bytes() == before
 
 
+def test_a_rollback_needs_no_temp_folder_and_runs_every_handler(project, work, monkeypatch):
+    """Fails if refused project settings stay in pcbnew when no temporary folder can be used, or if one
+    on_rollback handler that fails keeps the others from running or goes unreported."""
+    b, pro = project["board"], Path(project["project"])
+    BD.add_text(b, "x", 5, 5)
+    before, real = pro.read_bytes(), tempfile.mkdtemp
+
+    def none(*a, **kw):
+        raise FileNotFoundError(2, "No usable temporary directory found")
+    monkeypatch.setattr(tempfile, "mkdtemp", none)
+    _fails(lambda: RL.set_net_class(b, "Default", track_width_mm=0.77), OSError)
+    _fails(lambda: app._ALL["set_net_class"][0](b, "Default", track_width_mm=0.77, clearance_mm=1e9), ValueError)
+    monkeypatch.setattr(tempfile, "mkdtemp", real)
+    BD.add_text(b, "y", 5, 5)
+    assert pro.read_bytes() == before
+    ran = []
+    monkeypatch.setattr(storage, "_ON_ROLLBACK", [lambda _: 1 / 0, ran.append])
+
+    def edit():
+        with storage.transaction():
+            raise ValueError("op")
+    e = _fails(edit, storage.RollbackError)
+    assert len(ran) == 1 and "op" in str(e) and "division by zero" in str(e)
+
+
 def test_a_full_disk_leaves_no_lock_on_the_project(project, work):
     """KiCad locks the project while it loads it, and on a full disk leaves the lock file there empty.
     Fails if that stays (nothing can save a project setting any more, not even after a restart), if a lock

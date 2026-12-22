@@ -297,6 +297,7 @@ def _close(tx: _Transaction, undo: bool, error: BaseException | None):
     """End the innermost transaction. Raises only when undoing it was not complete or was interrupted;
     the operation's own error is then named first."""
     problems, interrupt = _undo(tx) if undo else ([], None)
+    stale = []
     _OPEN.pop()
     tx.root.kept |= bool(problems)
     if _OPEN:
@@ -305,16 +306,21 @@ def _close(tx: _Transaction, undo: bool, error: BaseException | None):
         shutil.rmtree(tx.dir, ignore_errors=True)
     if undo:
         for fn in _ON_ROLLBACK:
-            fn(tx.boards)
-    text = "Not every file could be put back as it was: " + "; ".join(problems)
+            try:
+                fn(tx.boards)
+            except Exception as e:      # the others still have to run
+                stale.append(f"{type(e).__name__}: {e}")
+    text = "\n".join(["Not every file could be put back as it was: " + "; ".join(problems)] * bool(problems)
+                     + ["What KiCad holds in memory could not be undone, restart the server before the next "
+                        "change: " + "; ".join(stale)] * bool(stale))
     stop = interrupt or (error if error is not None and not isinstance(error, Exception) else None)
     if stop is not None:            # Ctrl-C stays Ctrl-C
-        if problems:
+        if text:
             stop.add_note(text)
             print(text, file=sys.stderr)
         if stop is not error:
             raise stop from error
-    elif problems:
+    elif text:
         raise RollbackError(f"{error}\n{text}" if error is not None else text) from error
 
 

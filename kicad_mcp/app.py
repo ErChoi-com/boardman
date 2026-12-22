@@ -9,6 +9,7 @@ import shutil
 import sys
 import subprocess
 import tempfile
+import uuid
 import weakref
 from collections import OrderedDict
 from contextlib import contextmanager, suppress
@@ -500,8 +501,10 @@ def drop_boards(board_paths):
                 b.ClearProject()
             _SAVED_SETTINGS.pop(pro, None)
             _PRO_STAMP.pop(pro, None)
-            with tempfile.TemporaryDirectory(prefix="kicad_mcp_") as td:    # it is written there first
-                sm.SaveProjectAs(str(Path(td) / "dropped.kicad_pro"), project)
+            # below the project file no file can be made, so nothing is written; the rename works all the same
+            quiet = wx.LogNull()
+            sm.SaveProjectAs(f"{pro}/{uuid.uuid4().hex}.kicad_pro", project)
+            del quiet
             if sm.GetProject(pro) is not None:
                 raise RuntimeError(f"KiCad did not let go of the settings of {pro}: restart the server")
             if held:
