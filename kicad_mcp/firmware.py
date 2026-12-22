@@ -87,7 +87,7 @@ RUN_SECONDS = 2.0                     # default virtual time to emulate
 MAX_RUN_SECONDS = 600.0
 RENODE_START_S = 60.0                 # wall-clock allowance for Renode to start and load the board
 WALL_PER_VIRTUAL = 30.0               # wall seconds allowed per virtual second (a fast core runs below real time)
-RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log
+RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log, but for sysbus (NOTHING_THERE)
 RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort|No such command")
 MAX_ERRORS = 20
 # an access to an address with nothing behind it. Renode logs it as a warning, on sysbus; for a real
@@ -97,26 +97,27 @@ NOTHING_THERE = re.compile(r"\[WARNING\] sysbus: (?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-
 NOTHING_BLOCK = 0x400                 # accesses this close are one peripheral: ST lays them out on 1 KB steps
 # where each family has something, in 1 KB steps (address / 0x400, hex): the peripheral blocks of the makers' SVD files
 # (cmsis-svd-data, STMicro and Nordic; one family's files together, so what only another line of it has is not told
-# apart), and what those leave out: USB and backup RAM, H7 RAMECC, F4 CCM RAM, L0 data EEPROM, the external memory areas and
-# the register Nordic's errata read at 0xF0000FE0
+# apart), and what those leave out: USB and backup RAM, H7 RAMECC, F4 CCM RAM, L0 data EEPROM, F7 and H7 memory at its
+# second address, the external memory areas, F1 bit-banding (ST's HAL starts the PLL through it; Renode has it on
+# F4 only), and the unlisted registers Nordic's errata use at 0xF0000FE0 and between its peripherals
 REAL_BLOCKS = [
     (r"^STM32F0", (
-        "100000-100001 100004-100005 100008 10000A-10000C 10000E 100011-100013 100015-100019 10001B-10001E "
+        "100000-100001 100004-100005 100008 10000A-10000C 10000E 100011-100019 10001B-10001E "
         "100040-100041 100045-100047 100049 10004B-10004C 10004E 100050-100052 100056 100080-100081 100084 100088 "
         "10008C 100090 120000-120005")),
     (r"^STM32F10[0-3]", (
-        "100000-100008 10000A-10000C 10000E-10000F 100011-100019 10001B-10001E 100040-100055 100060 100080-100081 "
-        "100084 100088 10008C 180000-280003")),
+        "88000-8FFFF 100000-100008 10000A-10000C 10000E-10000F 100011-100019 10001B-10001E 100040-100055 100060 "
+        "100080-100081 100084 100088 10008C 108000-10FFFF 180000-280003")),
     (r"^STM32F4", (
         "40000-4003F 100000-10001F 100040-100041 100044-100049 10004B-100052 100054-10005C 100080-10008A 10008C "
         "10008E-100093 100098-100099 1000A0-1000A2 1000A4 1000AC-1000AE 100100-100200 140000-140004 140140 "
         "140180-140182 180000-280000 280004 300000-37FFFF")),
     (r"^STM32F7", (
-        "100000-10001F 100040-100041 100044-100045 100047-100049 10004B-100052 100054-100057 10005A-10005E "
+        "0-F 800-FFF 100000-10001F 100040-100041 100044-100045 100047-100049 10004B-100052 100054-100057 10005A-10005E "
         "100080-10008A 10008C 10008E-100093 100098-100099 1000A0-1000A2 1000A4 1000AC-1000AE 100100-1001FF "
         "140000-140004 140140 140144-140147 140180-140182 180000-280007 300000-37FFFF")),
     (r"^STM32H7", (
-        "E2000-E2003 100000-100009 10000E-100017 10001B 10001D-10001F 100021-100022 100024-100025 100028-10002A "
+        "0-3F 40000-4011F E2000-E2003 100000-100009 10000E-100017 10001B 10001D-10001F 100021-100022 100024-100025 100028-10002A "
         "100040-100041 100044-100045 10004C-10004D 100050-100052 100054 100056-100058 10005C-10005D 100080-100082 "
         "100088 1000A0-1000A4 100100-1002FF 120080 120084-120086 120089-12008D 140004-140007 14000C 144000-1443FF "
         "148000-148004 148008-14800C 148010 148014 148018-14801C 148020-148024 160000-160001 160003 160005 160007 "
@@ -127,7 +128,7 @@ REAL_BLOCKS = [
         "100045 100047 100049 10004C 10004E 100056 100080 100084 100088 10008C 100090 100094 100098 140000-140004 "
         "140007")),
     (r"^NRF52840", (
-        "40000-40007 100000-1000A7 1000B4-1000B7 1000BC-1000BF 140000-140004 1400A8-1400AF 3C0003")),
+        "40000-40007 48000-67FFF 100000-1001FF 140000-140004 1400A8-1400AF 3C0003")),
 ]
 ALWAYS_REAL = ((0x1FF00000, 0x20000000), (0xE0000000, 0xE0100000))   # ST boot ROM, unique ID, option bytes; the core's own
 DEBUG_UNIT = (0x5C001000, 0xE00E1000, 0xE0042000)     # DBGMCU: what a debugger may stop; start-up code sets it, and nothing follows
@@ -1050,7 +1051,7 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
     """(errors, not modelled) from a run's accesses to addresses where the simulated chip has nothing: an error where
     the real chip has nothing either. One line per block of NOTHING_BLOCK bytes, in the order first met."""
     blocks: dict[int, dict] = {}
-    with open(log, encoding="utf-8", errors="replace") as fh:      # line by line: a polling loop logs each try
+    with open(log, encoding="utf-8", errors="replace") as fh:      # line by line: the log can be long
         for ln in fh:
             if m := NOTHING_THERE.search(ln):
                 at = int(m["at"], 16)
@@ -1067,24 +1068,35 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
         if _is_real(lo, part):
             unmodelled.append(f"{what}: Renode has nothing there, so writes were lost and reads gave 0")
         else:
-            errors.append(f"{what}: the {part} has nothing there (a wrong address, or firmware for another chip)")
+            errors.append(f"{what}: " + (f"nothing the {part}'s firmware should use (a null pointer?)" if lo < NOTHING_BLOCK else
+                                        f"the {part} has nothing there (a wrong address, or firmware for another chip)"))
     return tuple(found[:MAX_ERRORS] + ([f"and {len(found) - MAX_ERRORS} more such places: see {log}"] if len(found) > MAX_ERRORS else [])
                  for found in (errors, unmodelled))
 
 
-def _chip_line(name) -> str | None:
-    """The part of a chip's name that says which chip it is, without package and memory size: STM32F407, NRF52840,
-    ATMEGA328. None when the text names no chip ('MCU', '')."""
-    m = re.match(r"STM32(?:[A-Z]\d[0-9A-Z]{2}|[A-Z]{2}\d{2}|[A-Z]\d?)|[A-Z]+\d+", str(name or "").strip().upper())
-    return m.group(0) if m else None
+_CHIP_NAMES = re.compile(r"STM32(?:[A-Z]\d[0-9A-Z]{2}|[A-Z]{2}\d{2}|[A-Z]\d?)|NRF\d{5}|RP2\d{3}|ESP32(?:-?[A-Z]\d)?|ATSAM[A-Z]\d+|"
+                         r"(?:LPC|GD32|CH32|MAX32)[A-Z]?\d+")
+_AVR_NAMES = re.compile(r"(?:AT)?(MEGA|TINY)(\d+(?:U\d|HV[AB]|RF[AR]\d|[MC]1)?)[A-Z]*((?:/\d+)*)")
+
+
+def _chip_lines(name) -> set[str]:
+    """Which chips a text names, without package, memory size or order code: STM32F407, NRF52840, ATMEGA328. Several
+    for 'ATtiny25/45/85'. Empty when it names none this knows ('MCU', 'cortexm4', '')."""
+    t = re.sub(r"^([MT])(?=\d+[A-Z]*$)", lambda m: {"M": "MEGA", "T": "TINY"}[m[1]], str(name or "").strip().upper())    # avrdude's m328p
+    return {*_CHIP_NAMES.findall(t), *(f"AT{m[1]}{n}" for m in _AVR_NAMES.finditer(t) for n in (m[2], *m[3].split("/")[1:]))}
+
+
+def _same_line(a: str, b: str) -> bool:
+    """STM32 names may be cut short or have an x for any character ('STM32F4', 'STM32F40x'); others are equal or not."""
+    return a == b or a.startswith("STM32") and b.startswith("STM32") and all(x == y or "X" in (x, y) for x, y in zip(a, b))
 
 
 def _refuse_other_chip(S: _Sch, firmware: str | None):
     """Raise when the firmware's pin file names another chip than the board's. Only the chip's line counts: another
     package or memory size is check_firmware_pins' to report."""
     named = read_firmware(firmware).get("mcu") if firmware else None
-    a, board = _chip_line(named), [b for b in map(_chip_line, S.part_names) if b]
-    if a and board and not any(a in b or all(x == y or "X" in (x, y) for x, y in zip(a, b)) for b in board):
+    fw, board = _chip_lines(named), set().union(*map(_chip_lines, S.part_names))
+    if fw and board and not any(_same_line(a, b) for a in fw for b in board):
         raise ValueError(f"the firmware's pin file {firmware} is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. "
                          f"Build the firmware for {S.part_names[0]}, or correct the chip in the pin file")
 

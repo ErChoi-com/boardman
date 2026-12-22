@@ -84,14 +84,15 @@ def test_a_real_register_renode_leaves_out_is_not_an_error(work):
 # registers the reference manuals give, some of them in no SVD file; and addresses no chip of the family has
 REAL = {
     "STM32F407VGT6": (0x40013800, 0x40012000, 0x40040000, 0x50060800, 0x10000000, 0x40024000, 0x1FFF7A10, 0xA0000000, 0x60000000),
-    "STM32F412CGUx": (0x40013400, 0x40007400, 0xE0001000, 0xE0000000, 0xE0040000), "STM32F103C8T6": (0x40005C00, 0x40006000, 0x40022000, 0x1FFFF7E8),
-    "STM32F072CBTx": (0x40006C00, 0x40006000, 0x40007400, 0x1FFFF7AC, 0x1FFFF800, 0x48000000), "STM32F746VGTx": (0x1FF0F420, 0xA0001000, 0x40015800),
-    "STM32H753ZITx": (0x58000400, 0x52005000, 0x58004800, 0x1FF1E800, 0x38800000, 0x52009000), "STM32L072CBTx": (0x08080000, 0x1FF80050, 0x40005C00, 0x40025000),
-    "nRF52840-QIAA": (0x10000060, 0x1000120C, 0x5002A000, 0x40000EE4, 0xF0000FE0), "stm32f411ce": (0x40013800,), "RP2040": (0x12345678,)}
+    "STM32F412CGUx": (0x40013400, 0x40007400, 0xE0001000, 0xE0000000, 0xE0040000), "STM32F103C8T6": (0x40005C00, 0x40006000, 0x40022000, 0x1FFFF7E8, 0x42420060),
+    "STM32F072CBTx": (0x40006C00, 0x40006000, 0x40007400, 0x1FFFF7AC, 0x1FFFF800, 0x48000000), "STM32F746VGTx": (0x1FF0F420, 0xA0001000, 0x40015800, 0x100, 0x00200000),
+    "STM32H753ZITx": (0x58000400, 0x52005000, 0x58004800, 0x1FF1E800, 0x38800000, 0x52009000, 0x40040000, 0x40080000,
+                      0x10000000), "STM32L072CBTx": (0x08080000, 0x1FF80050, 0x40005C00, 0x40025000),
+    "nRF52840-QIAA": (0x10000060, 0x1000120C, 0x5002A000, 0x40000EE4, 0xF0000FE0, 0x4006EC00, 0x4006ED14, 0x12000000), "stm32f411ce": (0x40013800,), "RP2040": (0x12345678,)}
 NOWHERE = {
     "STM32F407VGT6": (0x48000400, 0x50070000, 0x58024400, 0x00200000, 0xF0000000), "STM32F072CBTx": (0x40023C00, 0x50000000, 0x60000000),
     "STM32F103C8T6": (0x48000400, 0x40023800), "STM32F746VGTx": (0x48000000, 0x58024400), "STM32H753ZITx": (0x48000400, 0x40023800),
-    "STM32L072CBTx": (0x40023800, 0x48000400), "nRF52840-QIAA": (0x4002B000, 0x48000400)}
+    "STM32L072CBTx": (0x40023800, 0x48000400), "nRF52840-QIAA": (0x40080000, 0x48000400)}
 
 
 def test_each_family_knows_its_own_addresses():
@@ -117,12 +118,18 @@ def test_only_another_chip_line_is_refused(work):
         return False
     f407, f072 = ("STM32F407VGT6", "STM32F407VGTx"), ("STM32F072C_8-B_Tx", "STM32F072C_8-B_Tx")
     for named in ("STM32F407VETx", "STM32F407V(E-G)Tx", "STM32F407xx", "stm32f407vg", "STM32F407VGT6TR", "STM32F4", "STM32F4xx",
-                  "STM32F40x", "STM32", "S", "MCU", "F407"):
+                  "STM32F40x", "STM32", "S", "MCU", "F407", "cortexm4", "genericSTM32F407VGT6"):
         assert not refused(named, *f407), named
     for named in ("STM32F072C8Tx", "STM32F072CBT6", "STM32F072C(8-B)Tx"):
         assert not refused(named, *f072), named
     assert not refused("nRF52840_xxAA", "nRF52840-QIAA", "nRF52840") and not refused("STM32F072CBTx", "MCU", "STM32F072C8Tx")
-    assert not refused("ATmega328P", "ATmega328P-AU", "ATmega328P-A") and not refused("STM32G0B1CBT6", "STM32G0B1C_B-C-E_Tx")
+    assert not refused("STM32G0B1CBT6", "STM32G0B1C_B-C-E_Tx")
+    m328, t85 = ("ATmega328P-AU", "ATmega328P-A"), ("ATtiny85-20PU", "ATtiny85-20P")
+    for named, parts in (("ATmega328P", m328), ("atmega328", m328), ("m328p", m328), ("t85", t85), ("ATtiny25/45/85", t85)):
+        assert not refused(named, *parts), named
+    for named, parts in (("ATmega32", m328), ("ATmega32A", m328), ("ATmega32U4", m328), ("ATtiny8", t85), ("m2560", m328)):
+        assert refused(named, *parts), named
+    assert refused("ATmega32", "ATmega32U4-AU", "ATmega32U4-A")
     for named, parts in (("STM32F072C8T6", f407), ("STM32F405RGT6", f407), ("STM32F411CEU6", f407), ("STM32F407VGT6", f072),
                          ("nRF52832", ("nRF52840", "nRF52840")), ("RP2040", f407), ("ATtiny85", ("ATmega328P-AU", "ATmega328P-A"))):
         assert refused(named, *parts), named
@@ -145,6 +152,23 @@ def test_firmware_for_another_chip_is_not_run(work, monkeypatch):
             assert not refused and "Renode was started" in str(e), (mcu, e)
         else:
             raise AssertionError(mcu)
+
+
+def test_firmware_for_another_chip_is_not_run_on_an_avr_board(work):
+    """Catches: the check left to Renode's branch, so the AVR simulator takes the file first."""
+    avr = ("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-A")
+    try:
+        F.run_firmware(_sch(work, avr), _elf(work, 0x20000100), firmware=_pins(work, "ATmega32U4"), seconds=0.01)
+    except ValueError as e:
+        assert "ATmega32U4" in str(e) and "ATmega328P-A" in str(e) and "not run" in str(e), e
+    else:
+        raise AssertionError("ran")
+
+
+def test_the_chip_is_known_by_its_symbol_when_the_value_does_not_say(work):
+    """Catches: the Value alone deciding which addresses are real, so that with 'MCU' nothing is ever an error."""
+    out = F.run_firmware(_sch(work, (F411[0], "MCU")), _elf(work, 0x50070000), seconds=0.01)
+    assert len(out["errors"]) == 1 and "0x50070000" in out["errors"][0], out
 
 
 def test_accesses_are_grouped_and_known_gaps_are_not_errors(work):
