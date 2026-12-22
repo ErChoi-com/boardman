@@ -33,7 +33,7 @@ G = SC.GRID
 DIRS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 BEND, CROSS, SIDEWAYS, STEP, HUG, PAR, FRONT = 4, 3, 2, 1, 1, 3, 4  # HUG: per step beside a body or another net; PAR: alongside another net's wire
 SHORT_HOP = 12.7  # mm: with crossings=False, the longest wire that may still cross a power rail's wire
-SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire (0.8 x SHORT_HOP whatever hop is)
+SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire
 MAX_EXPAND = 250_000
 _NAME_OK = re.compile(r"[^\s()\"{}\\]+")
 
@@ -526,7 +526,7 @@ def _check_nets(nets) -> dict:
 def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", label_kind: str = "local",
                     physical: bool = False, max_detour: float = 3.0,
                     max_length: float | None = None, crossings: bool = True, must_wire=(),
-                    served_by=(), hop: float = SHORT_HOP) -> dict:
+                    served_by=(), hop: float = SHORT_HOP, signal_hop: float = SIGNAL_HOP) -> dict:
     """physical=True: pins joined only by name (same power symbol or label) still get a wire.
     max_detour: a wire longer than max_detour x the straight (Manhattan) distance + 10 mm is not
     drawn; the pins get net labels instead (or are reported unrouted with fallback='none').
@@ -535,7 +535,7 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
     max_length (mm): a wire longer than this becomes a pair of labels too (None: no limit).
     crossings=False: wires keep off other nets' wires. A connection with no other way round crosses
     only as a short hop: the whole wire at most `hop` mm (12.7; 0: never) over a power rail's wire,
-    0.8 x that (10.16) over any other;
+    `signal_hop` mm (10.16) over any other;
     otherwise it gets its labels (or stays unrouted). must_wire / served_by: pins that must end up
     wired, not just named, to one of the served_by pins on their net (a capacitor's live side, and
     the chip, crystal and connector pins it is there for; a must_wire pin on a net with no served_by
@@ -543,7 +543,7 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
     pins have had their turn; then, if the wire would give a must_wire pin its first served_by pin,
     it is drawn across whatever is in the way, max_detour aside (max_length still holds).
     The round that leaves the fewest must_wire pins unserved wins, then the fewest such forced
-    crossings, then the fewest labels, then rail hops.
+    crossings, then the fewest labels, then short hops.
     """
     nets = _check_nets(nets)
     if max_length is not None and (isinstance(max_length, bool) or not isinstance(max_length, (int, float))
@@ -586,7 +586,7 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
             break
         tried.add(tuple(order))
         res = _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length,
-                          crossings, frozenset(must_wire), frozenset(served_by), hop)
+                          crossings, frozenset(must_wire), frozenset(served_by), hop, min(signal_hop, hop))
         out, blocks, failed, cost = res
         score = (out.pop("_floating"), out.pop("_forced"), len(failed), len(out.get("label_compromises", ())), out.pop("_hops"), cost)  # then labels with clear text
         if best is None or score < best[0]:
@@ -628,7 +628,7 @@ def label_room(schematic_path: str, nets: dict, max_length: float | None, label_
 
 
 def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length=None,
-                crossings=True, must_wire=frozenset(), served_by=frozenset(), hop=SHORT_HOP):
+                crossings=True, must_wire=frozenset(), served_by=frozenset(), hop=SHORT_HOP, signal_hop=SIGNAL_HOP):
     """One routing of every net in the given order on a fresh model. Returns (report, blocks,
     nets that needed a label or stayed unrouted, total cost)."""
     sch = SC.Sch(schematic_path)
@@ -711,8 +711,10 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
             def dist(p):
                 c = m.pins[p]["cell"]
                 return min(abs(c[0] - t[0]) + abs(c[1] - t[1]) for t in tree_pins or list(goals))
-            p = min([q for q in left if q not in waited] or left, key=dist)
             last_turn = all(q in waited for q in left)
+            # on the last turn the pins that still need a served_by pin go first: wired across, the
+            # rest of the net can then reach them by a clear way instead of taking labels
+            p = min([q for q in left if q not in waited] or left, key=lambda q: (not (last_turn and needy(q)), dist(q)))
             hopped = None
             src = m.pins[p]
             srcc = m.comp(src["node"])
@@ -732,7 +734,7 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                     # a short hop reads better than a pair of labels (shorter still over a signal than
                     # over a rail); a long run across others does not
                     over = _astar(m, src, {tree, srcc}, tree, goals, box, lim)
-                    if not over or (len(over) - 1) * G > hop * SIGNAL_HOP / SHORT_HOP + 0.01:
+                    if not over or (len(over) - 1) * G > signal_hop + 0.01:
                         over = _astar(m, src, {tree, srcc}, tree, goals, box, lim, "rails")
                     if over and (len(over) - 1) * G <= hop + 0.01:
                         cells, why, long, hopped = over, None, False, "_hops"
@@ -773,18 +775,6 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                 else:
                     out["unrouted"].append(p)
                     break
-        # a must_wire pin still with no served_by pin on its wire (its piece only formed after that pin
-        # was labelled): one wire from it to a served pin's piece, across whatever is in the way
-        for q in sorted(musts):
-            if crossings or not needy(q):
-                continue
-            goals = {c for c, o in owner.items() if group(o) & served_by}
-            if not goals:
-                continue
-            gx, gy = [c[0] for c in goals], [c[1] for c in goals]
-            over = _astar(m, m.pins[q], {tree}, tree, goals, (min(gx), min(gy), max(gx), max(gy)), lim)
-            if over and len(over) > 1 and (max_length is None or (len(over) - 1) * G <= max_length):
-                draw(q, over, "_forced", [x for x in pins if not group(x) & served_by])
         out["_floating"] += sum(1 for q in musts if needy(q))
     # junctions where three or more things meet at a new wire end, or a wire ends mid-wire
     have = {c for c, items in m.occ.items() if any(k == "junc" for k, _, _ in items)}

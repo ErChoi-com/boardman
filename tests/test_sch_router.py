@@ -248,14 +248,19 @@ def test_a_label_stub_never_lands_on_a_neighbours_power_stub(work):
 
 
 # ----------------------------------------------------------------------------- crossings=False
-def _walled(work, parts):
-    """Parts in a row 25.4 mm apart with another net's wire standing between the first and the rest
-    (longer than any way round within max_detour)."""
+WALL = frozenset({"RW1.2", "RW2.1"})   # the net the wall is: a short to it shows in the netlist
+
+
+def _walled(work, parts, pitch=25.4, wall_x=63.5):
+    """Parts in a row `pitch` apart with another net's wire standing between the first and the rest
+    (longer than any way round within max_detour), a resistor on each end of it so it is a net."""
     sch = _fresh(work)
     for i, (lib, ref) in enumerate(parts):
-        SC.add_symbol(sch, lib, 50.8 + 25.4 * i, 101.6, ref=ref)
+        SC.add_symbol(sch, lib, 50.8 + pitch * i, 101.6, ref=ref)
+    SC.add_symbol(sch, "Device:R", wall_x, 36.83, ref="RW1")    # pin 2 at y 40.64
+    SC.add_symbol(sch, "Device:R", wall_x, 166.37, ref="RW2")   # pin 1 at y 162.56
     s = SC.Sch(sch)
-    s.insert(SC._wire([(63.5, 40.64), (63.5, 162.56)]))
+    s.insert(SC._wire([(wall_x, 40.64), (wall_x, 162.56)]))
     s.save()
     return sch
 
@@ -284,7 +289,7 @@ def test_without_crossings_a_blocked_net_is_labelled_not_drawn_across(work):
     """crossings=False: two resistor pins with another net's wire between them get labels and no
     wire crosses, and the reason says which it was: a way round that is too long (a wall), or no way
     but across (a closed box). With crossings allowed (the default) the same nets are one wire across."""
-    for build, why in ((lambda: _walled(work, [("Device:R", "R1"), ("Device:R", "R2")]), "detour 142.2 mm for 25.4 mm"),
+    for build, why in ((lambda: _walled(work, [("Device:R", "R1"), ("Device:R", "R2")]), "detour 162.6 mm for 25.4 mm"),
                        (lambda: _boxed(work), "no path without crossing a wire")):
         sch = build()
         out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, crossings=False)
@@ -297,20 +302,50 @@ def test_without_crossings_a_blocked_net_is_labelled_not_drawn_across(work):
 
 def test_a_capacitor_is_wired_to_the_pin_it_serves_in_any_pin_order(work):
     """crossings=False with must_wire / served_by: the cap's live side ends up on the same piece of
-    wire as the served pin (kicad-cli's netlist is the net asked for and no label was needed for the
-    cap), whichever order the net lists its pins in, with a resistor between them or not."""
+    wire as the served pin, whichever order the net lists its pins in, with a resistor between them
+    or not: no label, one wire per connection, and kicad-cli's netlist is exactly the net asked for
+    and the wall's own net (a forced wire joined to the net it crosses would merge the two)."""
     for parts, pins in (([("Device:R", "R1"), ("Device:C", "C1")], ["R1.1", "C1.1"]),
                         ([("Device:R", "R1"), ("Device:R", "R2"), ("Device:C", "C1")], ["R1.1", "R2.1", "C1.1"])):
         for order in itertools.permutations(pins):
             sch = _walled(work, parts)
             out = R.route_schematic(sch, {"N": list(order)}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"])
-            assert out["labelled"] == 0 and out["wired"] == len(pins) - 1, (order, out)
-            assert frozenset(pins) in _groups(sch), (order, _groups(sch))
+            assert (out["labelled"], out["wired"], out["connections"]) == (0, len(pins) - 1, len(pins) - 1), (order, out)
+            assert _groups(sch) == {frozenset(pins), WALL}, (order, _groups(sch))
+            assert _crossings(sch) == 1, order   # only the one forced wire crosses, once
 
 
-def test_a_capacitor_with_no_pin_to_serve_forces_no_crossing(work):
-    """must_wire on a net with no served_by pin asks for nothing: the blocked net is labelled, as
-    without it, and nothing crosses."""
+def test_a_forced_wire_is_only_drawn_where_it_serves_the_capacitor(work):
+    """must_wire asks for nothing where the net has no served_by pin, and a wire that would not bring
+    the cap its served pin is not forced: each blocked net is labelled, as without must_wire, and
+    nothing crosses. A forced wire still keeps to max_length."""
     sch = _walled(work, [("Device:R", "R1"), ("Device:C", "C1")])
     out = R.route_schematic(sch, {"N": ["R1.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=[])
     assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
+    # the served pin is on the cap's side of the wall already: the resistor across it gets a label
+    sch = _walled(work, [("Device:R", "R1"), ("Device:R", "R2"), ("Device:C", "C1")])
+    out = R.route_schematic(sch, {"N": ["R1.1", "R2.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=["R2.1"])
+    assert (out["wired"], out["labelled"], _crossings(sch)) == (1, 1, 0), out
+    assert _groups(sch) == {frozenset({"R1.1", "R2.1", "C1.1"}), WALL}, _groups(sch)
+    sch = _walled(work, [("Device:R", "R1"), ("Device:C", "C1")])
+    out = R.route_schematic(sch, {"N": ["R1.1", "C1.1"]}, crossings=False, must_wire=["C1.1"], served_by=["R1.1"],
+                            max_length=20.32)
+    assert (out["wired"], out["labelled"], _crossings(sch)) == (0, 1, 0), out
+
+
+def test_a_short_hop_may_cross_and_a_longer_one_may_not(work):
+    """crossings=False: a wire no longer than signal_hop crosses the one wire in its way; one step
+    longer and the net is labelled instead. A power rail's wire may be crossed by a longer hop (hop)."""
+    def run(pitch, wall_x, rail=False, **kw):
+        sch = _walled(work, [("Device:R", "R1"), ("Device:R", "R2")], pitch=pitch, wall_x=wall_x)
+        if rail:
+            SC.connect_power(sch, "RW1.1", "power:+3V3")
+            SC.connect_power(sch, "RW1.2", "power:+3V3")
+        out = R.route_schematic(sch, {"N": ["R1.1", "R2.1"]}, crossings=False, **kw)
+        return out["wired"], out["labelled"], _crossings(sch)
+    assert run(10.16, 55.88) == (1, 0, 1)                    # 10.16 mm: at the signal limit
+    assert run(11.43, 55.88) == (0, 1, 0)                    # 11.43 mm: over it
+    assert run(11.43, 55.88, signal_hop=11.43) == (1, 0, 1)  # the limit is the argument
+    assert run(11.43, 55.88, rail=True) == (1, 0, 1)         # the same wire over a rail: within hop (12.7)
+    assert run(13.97, 55.88, rail=True) == (0, 1, 0)         # 13.97 mm over a rail: over hop
+    assert run(10.16, 55.88, hop=0) == (0, 1, 0)             # no hops at all

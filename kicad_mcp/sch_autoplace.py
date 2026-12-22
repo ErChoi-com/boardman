@@ -1161,7 +1161,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
             _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     symbols = 0
     # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
-    # router's two exceptions are a short hop over a rail and a cap that would else float), and the
+    # router's two exceptions are a short hop and a cap that would else float), and the
     # room in front of the pins that will carry a label is held while the power symbols go down
     with reserve(path, R.label_room(path, nets, sp.label_length or None) if nets else ()):
         for rail in sorted(power):
