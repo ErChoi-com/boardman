@@ -38,12 +38,12 @@ Nothing has been merged since 18 December. What decides the date:
 | | Item | Why, or the condition |
 |---|---|---|
 | 1 | `storage-layer`, alone | A failed save can destroy a design. It touches everything, so it goes in by itself |
-| 2 | PR 20 as pushed: AVR and USB | Finished and asked for. Fixes only |
+| 2 | PR 20: AVR and USB as pushed; then the backend split and RP2040 | All written. The last two go in as commits of their own once audited, so they can't hold up the first. No further chips before that |
+| | GPIO interrupts for generated chips | Moved up by the supervising session: the user asked about new chips |
 | 3 | F10: `run_firmware` refuses the wrong chip and reports missing hardware | A false OK. Same file as PR 20, so after it |
 | 4 | F11: refuse unknown arguments | "Done" when it wasn't |
 | 5 | PR 19 as pushed: interrupt wiring | Finished. First drop its three old copies of `voltage-checks` commits; they conflict |
-| 6 | Fault rules D2, D9, D10, D5; then D4, D11, D12 | Dead boards that pass |
-| 7 | Rest of the voltage and current work the user asked for: `analog_check`, `circuit_props` | On a new, small branch |
+| 6 | Fault rules D2, D9 with "LED without a resistor", D10 with power pins marked no-connect, D5; then D4, D11, D12 | Dead boards that pass |
 | 8 | F12 intent editing; analog inputs count as inputs | Goals can't be fixed today; the gamepad can't pass |
 | 9 | Labels beside the wrong part; late part swap | Wrong hand assembly; 25 edits for one swap |
 | 10 | The three assistant boards (scorecard part B), then the 47-tool default | The runs decide the default |
@@ -54,9 +54,7 @@ Nothing has been merged since 18 December. What decides the date:
 
 | Item | What would bring it back |
 |---|---|
-| Backend split | A third simulator. Nothing changes for a user |
-| RP2040 | PR 20 merged, and a user's board that needs it |
-| GPIO interrupts, the 107 bogus `sec_*` blocks, sources for copied values | A generated chip that users can run. None can today |
+| The 107 bogus `sec_*` blocks, sources for copied values | A generated chip that users can run. None can today |
 | DMA for shipped chips | A real firmware that fails without it. F10 will show which |
 | D3, D6, D13 and the boot pin check | The chip maker's manual; we can't open it from here |
 | Stress at the highest supply | After the gamepad and SenseNode pass. The gap is already told |
@@ -64,7 +62,16 @@ Nothing has been merged since 18 December. What decides the date:
 | Fourth example board | The three assistant boards come first |
 | One door to pcbnew, `kicad-module` merge, import cycles | KiCad 11, or a fault they cause |
 
-**No answer yet:** items E to H of the bugfixing list. We don't have their description. They wait until we do.
+## Asked for by the user, beside the merge
+
+These two take both places for new code. The other sessions only fix what the merge needs.
+
+- **USB with real, existing drivers** instead of our own simulated host, on its own branch. First find out where it runs:
+  as an ordinary user, on Windows, and in the test runs. Keep the simulated host for where it can't. Every result says
+  which one was used.
+- **Voltage and current work**: `analog_check` and `circuit_props`, on a new branch, not on `voltage-checks`.
+
+What the user asks for directly goes ahead of this list. We only advise on order and cost.
 
 ## If this advice is ignored
 
@@ -75,5 +82,3 @@ Nothing has been merged since 18 December. What decides the date:
 | Fix the last crossing first | No clean test run, so no safe merge | Sure for that test. Others may fail too |
 | Stop growing branches | More conflicts and slower test runs | Likely |
 | The "not now" list | Later merges and higher usage; no wrong board | A judgement |
-
-What the user asks for directly goes ahead of this list. We only advise on order and cost.
