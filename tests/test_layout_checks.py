@@ -394,6 +394,12 @@ def test_copper_that_is_not_two_even_pours_is_never_a_silent_pass(work):
     both = L.check_impedance(_pads_free(work, "two", two_sides), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
     none = L.check_impedance(_pads_free(work, "no", pair(0.8, 0.15)), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
     assert both < 0.97 * none, (both, none)
+    def even(b):          # 0.5 mm from both halves
+        pair(0.8, 0.15)(b)
+        for s in (-1, 1):
+            _strip(b, "GND", Y + s * (0.875 + 0.5), Y + s * 7)
+    r = L.check_impedance(_pads_free(work, "even", even), {"USB_*": 90}, 10)
+    assert r["passed"] is False and {round(f["z_ohm"]) for f in r["findings"]} == {80}, r      # 81 is the least that passes
     mid = (both + none) / 2
     edge = 100 * (none / mid - 1) * 0.6          # a tolerance only one of the two is in
     for tag, plant, targets, tol, why in (

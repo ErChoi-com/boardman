@@ -625,6 +625,7 @@ def test_a_capacitors_type_is_read_from_what_states_it():
         for fp in ("", chip, "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm"):
             assert kind(fp=fp, Dielectric=code) == "ceramic", (code, fp)
         assert kind(f"100nF/50V/{code}") == "ceramic", code
+    assert kind(CapacitorType="Ceramic") == "ceramic"
     assert kind(Dielectric="X7R", Manufacturer="Tantalum Electrolytic Co") == "ceramic"
     for maker in ("Samsung Electro-Mechanics", "Tantronics Electronics", "Panasonic Electronic Components"):
         assert kind(fp=chip, Manufacturer=maker, Supplier=maker) == "ceramic", maker
