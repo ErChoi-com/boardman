@@ -1056,6 +1056,12 @@ def _uart_text(b: bytes) -> str:
     return b.decode("utf-8", errors="replace").replace("\r", "")
 
 
+def _clear_results(out: Path) -> None:
+    """Remove what an earlier run wrote to `out`, and nothing else: the folder may be the user's own."""
+    for f in [*out.glob("uart_*.txt"), *(out / n for n in ("leds.txt", "events.txt", "ran.txt", "usb.json"))]:
+        f.unlink(missing_ok=True)
+
+
 @mcp.tool()
 def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
                  out_dir: str | None = None, mcu: str | None = None, inputs: list | None = None,
@@ -1093,8 +1099,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
-    for f in [*out.glob("*.txt"), out / "usb.json"]:
-        f.unlink(missing_ok=True)
+    _clear_results(out)
     d = out.resolve().as_posix()
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
     resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
