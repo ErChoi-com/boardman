@@ -244,9 +244,9 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
                 else (num(v["gain_db"], f"{w}.gain_db") - 0.1, num(v["gain_db"], f"{w}.gain_db") + 0.1)
         if "peak_db" in v:
             a["peak_db"] = pos(v["peak_db"], f"{w}.peak_db", zero=True)
-        a["atten_db"] = {freq(f, f"{w}.atten_db"): pos(x, f"{w}.atten_db[{f!r}]", zero=True)
+        a["atten_db"] = {freq(f, f"{w}.atten_db frequency"): pos(x, f"{w}.atten_db[{f!r}]", zero=True)
                          for f, x in dictv(v.get("atten_db", {}), f"{w}.atten_db").items()}
-        a["phase_deg"] = {freq(f, f"{w}.phase_deg"): _want(x, None, f"{w}.phase_deg[{f!r}]")
+        a["phase_deg"] = {freq(f, f"{w}.phase_deg frequency"): _want(x, None, f"{w}.phase_deg[{f!r}]")
                           for f, x in dictv(v.get("phase_deg", {}), f"{w}.phase_deg").items()}
         if set(a["in"]) & set(a["out"]):
             raise ValueError(f"{w}: in and out share a net")

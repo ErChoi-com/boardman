@@ -149,7 +149,7 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
             elif k == "clamp":
                 if not (isinstance(x, list) and len(x) >= 1 and all(isinstance(p, list) and len(p) == 2 for p in x)):
                     raise ValueError(f"parts[{r!r}].clamp: give [[amps, volts], ...] from the datasheet (one point or more)")
-                d[k] = [[num(a, f"parts[{r!r}].clamp"), num(v, f"parts[{r!r}].clamp")] for a, v in x]
+                d[k] = [[num(a, f"parts[{r!r}].clamp amps"), num(v, f"parts[{r!r}].clamp volts")] for a, v in x]
             elif k == "kind":
                 if x not in _KINDS:
                     raise ValueError(f"parts[{r!r}].kind: one of {list(_KINDS)}, got {x!r}")
@@ -157,7 +157,8 @@ def parse_intent(it: dict, net, ref, num, dictv, only) -> dict:
             else:
                 d[k] = num(x, f"parts[{r!r}].{k}")
                 if (d[k] < 0 and k != "vout_tc") or (k in ("eff", "vbr_i") and not 0 < d[k] <= (1 if k == "eff" else 1e3)):
-                    raise ValueError(f"parts[{r!r}].{k}: out of range: {x!r}")
+                    raise ValueError(f"parts[{r!r}].{k}: out of range: {x!r}"
+                                     + (" (give the size of the rating, without a minus sign)" if d[k] < 0 else ""))
         if d.get("vbr_max", math.inf) < d.get("vbr", 0):
             raise ValueError(f"parts[{r!r}]: vbr_max {d['vbr_max']:g} V is below vbr {d['vbr']:g} V")
         out["parts"][ref(r, "parts")] = d

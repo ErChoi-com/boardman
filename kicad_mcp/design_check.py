@@ -97,9 +97,15 @@ _SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
     (r"^rails\[", "V", 0.01, 1e4), (r"^nets\[|^adc\[|^regulators\[.*(vref|want)$|^leds\[.*(vf|vf_tol|_v)$", "V", 0, 1e4),
     (r"^loads\[", "A", 0, 1e4), (r"^filters\[|f3db$", "Hz", 1e-3, 1e12), (r"freq_mhz$", "Hz", 1e-3, 1e5),
     (r"\.fsw$", "Hz", 1, 1e9), (r"^crystals\[.*(want|_pf)$", "F", 0, 1e6), (r"_ma_v$", "A/V", 0, 1e4), (r"_ma$", "A", 0, 1e6),
+    (r"esd_kv$", "V", 0, 100),                                 # the strongest parts say 30 kV: a bare 2000 is volts
+    (r"^parts\[.*\.clamp amps$", "A", 0, 1e4), (r"^parts\[.*\.clamp volts$", "V", 0, 1e4), (r"^parts\[.*\.vout_tc$", "1/C", 0, 0.1),
+    (r"^analog\.models\[.*\.(is|ibv)$", "A", 0, 1e4), (r"^analog\.models\[.*\.(bv|vbr|volts)$", "V", 0, 1e4),
+    (r"^analog\.models\[.*\.(rs|r_dc|r_out)$", "ohm", 0, 1e12), (r"^analog\.temperature$", "C", 0, 1e3),
+    (r"^analog\..*(\.hold\[|\.(vcm|dc|out_limit|linear|range|to)$)", "V", 0, 1e4),
+    (r"^analog\..*(\.(passband|sweep|band|at)| frequency)$", "Hz", 0, 1e12),
     (r"^parts\[.*\.(i_max|iq|isat|irms|if_avg|ihold|ripple_a|vf_i|vbr_i|i_lim)$", "A", 0, 1e4),
-    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 1e4),
-    (r"^parts\[.*\.p_max$", "W", 0, 1e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.(rds_on|r)$", "ohm", 0, 1e12),
+    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 2e4),
+    (r"^parts\[.*\.p_max$", "W", 0, 5e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.rds_on$", "ohm", 0, 1e4), (r"^parts\[.*\.r$", "ohm", 0, 1e12),
     (r"^parts\[.*\.l$", "H", 0, 1e3), (r"^parts\[.*\.(eff|vout_tol)$|^copper\.drop_max$", "a part of 1", 0, 1),
     (r"^parts\[.*\.tj_max$|_c(_max)?$|^derating\['tj_margin_c'", "C", 0, 1e3), (r"^derating\['cap_reverse_v'", "V", 0, 1e4),
     (r"^derating\[", "a part of 1", 0, 100), (r"^parts\[", None, 0, 1e5))]
@@ -114,12 +120,18 @@ def _num(v, what: str) -> float:
     own = _KEY_UNIT.search(key) or (_KEY_UNIT.search("_pf") if key.startswith("crystals[") and key.endswith("].want") else None)
     sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
-        t, unit, scaled = v.strip().replace("−", "-"), None, True
+        t, unit, scaled = v.strip().replace("−", "-").replace("℃", "°C"), None, True
+        if what.startswith("parts["):
+            t = t.lstrip("±")                  # '±12 V' as a datasheet gives a rating
+        if key.endswith("noise_nv"):
+            t = re.sub(r"\s*/\s*(?:√|rt|sqrt\(?)\s*Hz\)?$", "", t)
         if m := _RKM_VALUE.fullmatch(t):
             x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
             unit = {"V": "V", "A": "A", "R": "ohm", "r": "ohm"}.get(m[2])
         elif t.endswith("%") and sane[1] == "a part of 1":
             x, scaled = _num(t[:-1], "percent") / 100, False
+        elif sane[1] == "1/C" and (m := re.fullmatch(r"(.+?)\s*(ppm|%)(?:\s*/\s*°?\s*[CK])?", t)):
+            x, scaled = _num(m[1], "number") * (1e-6 if m[2] == "ppm" else 1e-2), False
         elif m := _QUANTITY.fullmatch(t):
             pre = m[2] or ""
             x, scaled = float(m[1]) * _PREFIX["meg" if len(pre) == 3 else pre], bool(m[2] or m[3])
