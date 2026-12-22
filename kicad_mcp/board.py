@@ -206,6 +206,8 @@ def distribute_footprints(board_path: str, refs: list[str], axis: str,
                           start_mm: float | None = None, end_mm: float | None = None) -> list[dict]:
     """Space footprints evenly along axis 'x' or 'y' between start_mm and end_mm
     (default: their current extremes), in the order given."""
+    if axis not in ("x", "y"):
+        raise ValueError("axis must be 'x' or 'y'")
     b = load(board_path)
     fps = [movable(find_fp(b, r)) for r in refs]
     if len(fps) < 2:

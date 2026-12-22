@@ -1,5 +1,5 @@
-"""distribute_footprints spaces footprints evenly in the order given and moves them along that axis only, read
-back from the saved board file."""
+"""distribute_footprints spaces footprints evenly in the order given and moves them along that axis only, and a
+refused call to it or arrange_grid moves nothing, read back from the saved board file."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -76,3 +76,19 @@ def test_refused_calls_move_nothing(board):
             assert _places(board) == before, (refs, kw)
         else:
             raise AssertionError(f"distribute_footprints({refs}, {kw}) accepted")
+
+
+def test_an_axis_other_than_x_or_y_is_refused(board):
+    """Catches: any other axis ('X', 'diagonal') taken as y, the footprints silently moved the wrong way."""
+    for i, (x, y) in enumerate(((110, 120), (113, 130), (140, 170))):
+        B.place_footprint(board, FP, f"R{i + 1}", "1k", x, y)
+    before = _places(board)
+    for axis in ("X", "z", "diagonal", "", None):
+        for tool in (B.distribute_footprints, B.align_footprints):
+            try:
+                tool(board, ["R1", "R3", "R2"], axis)
+            except ValueError as e:
+                assert "'x' or 'y'" in str(e), e
+            else:
+                raise AssertionError(f"{tool.__name__} accepted axis {axis!r}")
+            assert _places(board) == before, (tool.__name__, axis)
