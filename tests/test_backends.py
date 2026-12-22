@@ -389,6 +389,7 @@ def test_a_peripheral_the_simulator_lacks_is_reported(chip):
         r.ask("u")
         r.run(0.01)
         assert len(r.notes) == 1 and "isn't simulated" in r.notes[0], r.notes
+        assert {"atmega328p": "SPI", "rp2040": "I2C0", "stm32f072": "peripheral TSC"}[chip] in r.notes[0], r.notes
         r.ask("v")
         r.run(0.01)
         assert len(set(r.notes)) == len(r.notes) == 2 and "isn't simulated" in r.notes[1], r.notes
@@ -533,3 +534,12 @@ def test_run_firmware_goes_on_after_a_reset(chip):
                          inputs=[{"at": 0.02, "uart": CHIPS[chip][3], "text": "r"}, {"at": 0.08, "uart": CHIPS[chip][3], "text": "A"}])
     text = "".join(out["uart"].values())
     assert text.count("boot") == 2 and text.rstrip().endswith("B") and out["errors"] == [], (text, out["errors"])
+
+
+def test_an_error_renode_logs_reaches_the_bench():
+    """Catches: Renode's own errors read and dropped."""
+    with Rig("stm32f072") as r:
+        r.b.renode.cmd("log \"it broke\" 3")
+        r.run(0.001)
+        assert r.errors == ["Renode: Script: it broke"], r.errors
+        assert r.run(0.001).errors == []

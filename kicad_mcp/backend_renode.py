@@ -33,7 +33,8 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 
 EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
-NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?\w+ (?:from|to) non existing peripheral at (0x[0-9A-Fa-f]+)(?:.*\(tag: '([^']+)'\))?")
+NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?(?:\(tag: '([^']+)'\) )?\w+ (?:from|to) non existing "
+                           r"peripheral at (0x[0-9A-Fa-f]+)")
 
 
 class RenodeError(BackendError):
@@ -570,7 +571,7 @@ class RenodeBackend(Backend):
             m = NO_PERIPHERAL.search(line)
             if not m:
                 continue
-            pc, at, tag = m[1], m[2], m[3]
+            pc, tag, at = m[1], m[2], m[3]
             what = tag or f"{int(at, 16) & ~0x3FF:#010x}"
             if pc and int(pc, 16) == int(at, 16):
                 what = f"{pc} as code"

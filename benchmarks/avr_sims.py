@@ -6,6 +6,7 @@ simavr is GPL: this only runs its own `run_avr` program (on PATH, or named by RU
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,9 @@ def on_avr8js(elf: Path) -> dict:
 
 
 def main() -> int:
+    if not shutil.which(os.environ.get("RUN_AVR", "run_avr")):
+        print("simavr's run_avr isn't on PATH and RUN_AVR doesn't name it", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory() as d:
         elf = Path(d) / "avr_sims.elf"
         subprocess.run(["avr-gcc", "-mmcu=atmega328p", "-DF_CPU=16000000UL", "-Os", str(HERE / "avr_sims.c"), "-o", str(elf)],
