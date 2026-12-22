@@ -999,8 +999,9 @@ def _dc_parts(self, tree):
                        Kirchhoff.  Where it does not, the numbers are of another circuit: the other checks
                        and the currents are then 'not checked', never judged on them
       diode_forward    a diode's or LED's forward current ≤ if_max (LED) or if_avg, times semi_current
-      part_power       |V| · |I| of a two-pin simulated part that is not a resistor element ≤ p_max times
-                       semi_current (resistors: resistor_power, at the rail corners)
+      part_power       |V| · |I| of a two-pin simulated part that is not a resistor or capacitor element ≤
+                       p_max times semi_current (resistors: resistor_power, at the rail corners; a capacitor
+                       carries no DC current)
       connector_pin    a budget, not a measured current: a connector that is where a rail's power enters
                        (tree.supply) carries the rail's whole demand from the power budget, shared evenly by
                        its pins on that net, ≤ i_pin times semi_current.  A connector that only taps a rail
@@ -1104,8 +1105,8 @@ def _dc_parts(self, tree):
     items = []
     for ref, info in sorted(b.parts.items()):
         pins = b.pins.get(ref, {})
-        if letter.get(ref) in ("R", "") or ref in self.waived or len(pins) != 2 or ref not in letter:
-            continue
+        if letter.get(ref) in ("R", "C", "") or ref in self.waived or len(pins) != 2 or ref not in letter:
+            continue                             # R: resistor_power; C: no DC current, nothing to dissipate
         i = cur.get(ref)
         d, src = _data(b, ref)
         if not isinstance(i, (int, float)):

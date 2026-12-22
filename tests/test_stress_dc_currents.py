@@ -199,3 +199,11 @@ def test_a_part_with_no_power_rating_leaves_part_power_not_checked(monkeypatch):
     run, out = _run(monkeypatch, LED_CIRCUIT, _led_board(if_max=0.05))
     v = out["checks"]["part_power"]
     assert v["status"] == "not checked" and "D1: no p_max" in v["why"], v
+
+
+def test_a_capacitor_is_not_asked_for_a_power_rating(monkeypatch):
+    """At DC a capacitor carries nothing: part_power must not list it as missing a p_max."""
+    b = _led_board(if_max=0.05)
+    b.parts["C1"], b.pins["C1"] = {"value": "100n", "lib": "Device:C"}, {"1": "a", "2": "0"}
+    run, out = _run(monkeypatch, LED_CIRCUIT + ["C1 a 0 100n"], b)
+    assert "C1" not in out["checks"]["part_power"]["why"], out["checks"]["part_power"]
