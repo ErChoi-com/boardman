@@ -409,7 +409,7 @@ namespace Antmicro.Renode.Peripherals.USB
                 End(u, TimedOut);
                 return;
             }
-            if(u.Packets > 0)                   // isochronous: fails when its time on the bus is over
+            if(u.Packets > 0)                   // isochronous: every packet fails, and the whole ends when its time on the bus is over
             {
                 if(u.Over == 0)
                 {
@@ -417,7 +417,7 @@ namespace Antmicro.Renode.Peripherals.USB
                 }
                 if(tick >= u.Over)
                 {
-                    End(u, Protocol);
+                    End(u, 0);
                 }
                 return;
             }

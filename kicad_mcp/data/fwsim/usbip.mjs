@@ -238,9 +238,9 @@ export class UsbIp {
 
   move(u) {
     if (u.until < this.tick) { this.end(u, TIMEDOUT); return; }
-    if (u.packets) {                            // isochronous: fails when its time on the bus is over
+    if (u.packets) {                            // isochronous: every packet fails, and the whole ends when its time on the bus is over
       if (!u.over) u.over = this.tick + u.packets * FRAME;
-      if (this.tick >= u.over) this.end(u, PROTOCOL);
+      if (this.tick >= u.over) this.end(u, 0);
       return;
     }
     if (this.tick < u.next) return;

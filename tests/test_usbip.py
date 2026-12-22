@@ -107,7 +107,7 @@ def _the_rest_goes_on(c: Client, status):
     for into in (False, True):
         lost = c.submit(bulk[into], into, 192, bytes(0 if into else 192) + b"".join(struct.pack(">4I", 64 * k, 64, 0, 0) for k in range(3)), packets=3)
         head = struct.unpack(">5I5i8x", c.read(48))
-        assert (head[0], head[1], head[5], head[6], head[8]) == (3, lost, -71, 0, 3), head
+        assert (head[0], head[1], head[5], head[6], head[8]) == (3, lost, 0, 0, 3), head
         assert [struct.unpack(">4i", c.read(16)) for _ in range(3)] == [(64 * k, 64, 0, -18) for k in range(3)]
     assert echo(b"FOUR") == b"FOUR" and ";" not in status(), status()
     for _ in range(1100):

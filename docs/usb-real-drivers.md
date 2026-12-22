@@ -68,8 +68,8 @@ TinyUSB's own examples, unmodified, on a simulated RP2040:
 - Cable, connector, signal quality, supply current and hubs: USB/IP carries finished transfers, not the wire.
 - Only the STM32F042, the STM32F072 and the RP2040 have a USB model; only the F072 and the RP2040 were run.
 - The ATmega32U4, and every other chip with USB: not covered.
-- Audio and vendor-specific drivers: not tried. Isochronous transfers fail; the device's other
-  endpoints go on.
+- Audio: Linux's sound driver takes TinyUSB's `cdc_uac2`, but no sound gets through: every isochronous packet fails, while
+  the device's other endpoints go on. This was tried once by hand; no test repeats it. Vendor-specific drivers: not tried.
 - Suspend, resume and remote wakeup: the bus is never suspended over USB/IP, whatever the computer does. For the STM32F0 the
   small simulated host tests them.
 - Windows and macOS judge descriptors by their own rules. A board that Linux takes can still fail there.
