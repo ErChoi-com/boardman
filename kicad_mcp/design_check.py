@@ -1189,6 +1189,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for f in res["findings"]:
             if not f["ok"]:
                 u = f["unit"]
+                if u == "resistors":        # the sentence says it: nothing is there
+                    fails.append(f"{f['check']}: {f['part']}: {f['formula']}")
+                    continue
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {u} "
                              f"(worst case {f['range'][0]}–{f['range'][1]} {u}), want {f['want'][0]}–{f['want'][1]} {u}: "
                              f"{f['formula']}")

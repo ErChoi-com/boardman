@@ -416,6 +416,7 @@ def test_a_part_left_unconnected_still_has_its_checks(work):
         s = _D().check_board(_with(work, name, lib, **nets)["project"], {}, skip=only(sec))["sections"][sec]
         if name == "usb":    # open CC pins are a fault of the board, not a gap in the check
             assert s["status"] == "failed" and len(s["failures"]) == 2, s
+            assert not any("worst case" in f or "0.0" in f for f in s["failures"]), s
             assert all(f.startswith(f"usb_cc_open: J1 CC{i}") for i, f in enumerate(sorted(s["failures"]), 1)), s
         else:
             assert s["status"] in ("not checked", "partly checked") and not s["failures"], (name, s)
