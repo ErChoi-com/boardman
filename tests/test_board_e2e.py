@@ -537,7 +537,7 @@ def test_10b_every_part_has_a_3d_model():
     assert lib.is_dir() and not any((lib / f).exists() for f in NO_KICAD_MODEL.values()), \
         "KiCad's library has this model now (or isn't installed): update NO_KICAD_MODEL"
     assert {m["ref"]: m["why"] for m in r["missing"]}.keys() == NO_KICAD_MODEL.keys(), r["missing"]
-    assert all(NO_KICAD_MODEL[m["ref"]] in m["why"] for m in r["missing"]), r["missing"]
+    assert all(NO_KICAD_MODEL[m["ref"]] in m["why"].replace("\\", "/") for m in r["missing"]), r["missing"]   # Windows paths too
 
 
 def test_10_order_package_is_complete_and_matches_the_board():
