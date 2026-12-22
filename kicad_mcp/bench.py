@@ -575,6 +575,7 @@ class Bench:
 
     What is Renode's own is in the methods from _make_plan to _set_speed; bench_worker.WorkerBench
     replaces those for the chips other simulators run. make_bench picks the class."""
+    uart_keep, led_keep = UART_KEEP, LED_EVENTS_KEEP
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
                  mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None):
@@ -590,6 +591,7 @@ class Bench:
         self.dir.mkdir(parents=True, exist_ok=True)
         try:
             self.plan = self._make_plan()
+            self._planned = len(self.plan["not_simulated"])        # what comes after these was noticed while running
         except BaseException:
             self._remove_dir()
             raise
@@ -786,7 +788,7 @@ class Bench:
         for e in s["ev"]:
             t, ref, on = e.split()
             self.led_events.append({"t": float(t), "led": ref, "on": on == "1"})
-        del self.led_events[:-LED_EVENTS_KEEP]
+        del self.led_events[:-self.led_keep]
         self.usb_total += len(s["usb"])
         self.usb_events += s["usb"]
         del self.usb_events[:-USB_EVENTS_KEEP]
@@ -827,7 +829,7 @@ class Bench:
         with self._ulock:
             if name not in self.uart_text:
                 self.uart_text[name], self.uart_total[name] = "", 0
-            self.uart_text[name] = (self.uart_text[name] + text)[-UART_KEEP:]
+            self.uart_text[name] = (self.uart_text[name] + text)[-self.uart_keep:]
             self.uart_total[name] += len(text)
 
     def uart_since(self, cursors: dict) -> tuple[dict, dict]:
@@ -881,7 +883,8 @@ class Bench:
         buttons = {b["id"]: {"pressed": self.pressed[b["id"]], "pin": b["pin"],
                              "level": pins.get(b["pin"], {}).get("level")} for b in p["buttons"]}
         return {"t": round(self.t, 6), "pins": pins, "leds": leds, "loads": loads, "buttons": buttons,
-                "analog": {a["net"]: self.volts[a["pin"]] for a in p["analog"]}}
+                "analog": {a["net"]: self.volts[a["pin"]] for a in p["analog"]},
+                "noticed": list(p["not_simulated"][self._planned:])}
 
     @contextlib.contextmanager
     def _turn(self, closing: bool = False):
@@ -1197,7 +1200,8 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     (also while it free-runs); pause: true stops the free run (the page's Run), false starts it;
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
     Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb
-    (configured, device, the last report), and the UART output since the last bench call."""
+    (configured, device, the last report), noticed (what the firmware used since the bench opened that isn't
+    simulated), and the UART output since the last bench call."""
     b = _bench(id)
     if restart:
         b.restart()

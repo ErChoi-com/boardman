@@ -32,7 +32,8 @@
   ],
   "reference": [
    "AREF"
-  ]
+  ],
+  "default": 5.0
  },
  "clock": {
   "crystal_pins": [
@@ -88,5 +89,19 @@
    0.012
   ],
   "idd_at": "16 MHz, 5 V, running"
+ },
+ "memory": [
+  [
+   "0x0",
+   "0x900"
+  ],
+  [
+   "0x800000",
+   "0x800900"
+  ]
+ ],
+ "firmware": {
+  "device": "atmega328",
+  "arch": 5
  }
 }

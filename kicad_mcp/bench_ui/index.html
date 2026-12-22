@@ -317,6 +317,7 @@ function buildPanel() {
   const notes = $("notes");
   if (!plan.not_simulated.length) el("div", { class:"note", text:"Everything the bench found on this board is simulated." }, notes);
   for (const n of plan.not_simulated) el("div", { class:"note", text:n }, notes);
+  el("div", { id:"noticed" }, notes);
   el("div", { class:"note", text:"Supply voltage isn't simulated: the board always runs as if its supply were in range." }, notes);
 }
 
@@ -372,6 +373,8 @@ function render() {
   }
   const errs = $("errors"); errs.innerHTML = "";
   for (const e of state.errors || []) el("div", { class:"err", text:e }, errs);
+  const seen = $("noticed"); seen.innerHTML = "";
+  for (const n of state.noticed || []) el("div", { class:"note", text:n }, seen);
   if (lastError && Date.now() - lastErrorAt > 8000 && !pollError) lastError = "";
   if (lastError) el("div", { class:"err", text:lastError }, errs);
   // the side panel follows the board: a pin held or a voltage set by a tool call shows here too

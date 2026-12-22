@@ -111,7 +111,7 @@ SWITCH_PIN_IN_SWITCH_PART = re.compile(r"S\d+$")
 
 # ----------------------------------------------------------------------------- names
 def pin_name(raw) -> str | None:
-    """A vendor's pin name in one form (PA5, P0.29, GPIO8), or None for a power / special pin."""
+    """A vendor's pin name in one form (PA5, P0.29, GPIO8, GPIO26_ADC0 as GPIO26), or None for a power / special pin."""
     if not isinstance(raw, str):
         return None
     for tok in re.split(r"[/\s(),\-]+", raw.replace("~{", "").replace("}", "")):
@@ -122,7 +122,7 @@ def pin_name(raw) -> str | None:
         m = re.fullmatch(r"P(\d)[._](\d{1,2})", t)
         if m:
             return f"P{m.group(1)}.{int(m.group(2))}"
-        m = re.fullmatch(r"(?:GPIO|GP|IO)0*(\d{1,3})", t)
+        m = re.fullmatch(r"(?:GPIO|GP|IO)0*(\d{1,3})(?:_ADC\d)?", t)
         if m:
             return f"GPIO{int(m.group(1))}"
     return None

@@ -8,31 +8,39 @@ What the firmware uses and the simulator hasn't got is added to not_simulated wh
 """
 from __future__ import annotations
 
+import codecs
 import re
 from pathlib import Path
 
 from . import fwsim
-from .bench import LED_EVENTS_KEEP, STEP_MAX_S, Bench, board_plan
+from .bench import STEP_MAX_S, Bench, board_plan
 from .check_voltages import _rail_volts
 from .firmware import MAX_RUN_SECONDS, _head, _leds_buttons, _only_keys, _Sch, pin_name, read_firmware
 
-VCC_DEFAULT = 5.0                       # used, and said, when the board's supply net doesn't give its volts
+PORT = re.compile(r"(P[A-Z]|GPIO)(\d+)")
 FLICKER_HZ = 60                         # an LED toggled faster than this is dimmed, not blinking
 CRYSTAL = re.compile(r"CRYSTAL|RESONATOR|OSCILLATOR", re.I)
-FREQ = re.compile(r"(\d+(?:\.\d+)?)\s*(k|M)?\s*(?:Hz)?", re.I)
+FREQ = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(k|M)(?:Hz)?(?![a-z0-9])", re.I)
+CRYSTAL_HZ = (30e3, 60e6)               # a value outside this isn't a frequency
 
 
-def _crystal_hz(S: _Sch, pins) -> float | None:
-    """The frequency of the crystal or resonator on these MCU pins, from its value (16MHz, 16M, 32.768kHz)."""
+def _frequency(value: str) -> float | None:
+    """The frequency in a crystal's value: 16MHz, 16M, 32.768kHz, ABM3-16.000MHZ-B2-T, 8,000 MHz, or a bare 16 (MHz)."""
+    found = [float(m.group(1).replace(",", ".")) * {"K": 1e3, "M": 1e6}[m.group(2).upper()] for m in FREQ.finditer(value)]
+    if re.fullmatch(r"\d+(\.\d+)?", value.strip()):
+        found = [float(value) * 1e6]
+    return next((hz for hz in found if CRYSTAL_HZ[0] <= hz <= CRYSTAL_HZ[1]), None)
+
+
+def _crystal(S: _Sch, pins) -> tuple[str | None, float | None]:
+    """(ref, frequency) of the crystal or resonator on these MCU pins; the frequency is None if its value has none."""
     for pin in pins:
         for ref, _ in S.nets.get(S.gpio.get(pin, (None, ""))[1], []):
             info = S.parts.get(ref, {})
             if ref == S.mcu or not (_head(ref) in ("Y", "X", "XTAL") or CRYSTAL.search(str(info.get("lib", "")))):
                 continue
-            m = FREQ.match(str(info.get("value", "")).strip())
-            if m:
-                return float(m.group(1)) * {"K": 1e3, "M": 1e6, "": 1.0}[(m.group(2) or "").upper()]
-    return None
+            return ref, _frequency(str(info.get("value", "")))
+    return None, None
 
 
 def _net_volts(S: _Sch, names, rails: dict) -> tuple[str | None, float | None]:
@@ -63,6 +71,21 @@ def _avr_clock(chip: dict, fw: dict, crystal: float | None, fuse: bytes | None) 
     return float(c["internal_hz"]), c["reset_prescaler"] == 8, "a new chip's fuses (nothing on the board or in the ELF says)"
 
 
+def _clock(name: str, chip: dict, fw: dict, crystal: float | None, elf: str, fitted: str | None = None) -> tuple[dict, str]:
+    """(what the worker is told of the clock, the line that says where it comes from)."""
+    if chip["family"] == "avr":
+        fuse = next((s["data"] for s in fwsim.elf_image(elf)["segments"] if s["space"] == "fuse"), None)
+        osc, div8, why = _avr_clock(chip, fw, crystal, fuse)
+        if fitted and crystal is None and not fw.get("sysclk_hz"):
+            why += (f". {fitted} is a crystal, but its value gives no frequency: write it there (16MHz), or sysclk_hz in "
+                    f"the firmware's pin file")
+        return {"osc_hz": osc, "ckdiv8": div8}, f"Clock: {osc / (8 if div8 else 1) / 1e6:g} MHz at reset, from {why}."
+    want = chip["clock"]["crystal_hz"]
+    if crystal and abs(crystal / want - 1) > 1e-3:
+        raise ValueError(f"the board's crystal is {crystal / 1e6:g} MHz: {name} is simulated with {want / 1e6:g} MHz only")
+    return {"osc_hz": want}, f"Clock: a {want / 1e6:g} MHz crystal, and from it what the firmware sets."
+
+
 def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str | None = None) -> dict:
     """The bench's view of a board whose chip fwsim covers (the counterpart of bench.plan_bench)."""
     from .cosim import _intent
@@ -74,21 +97,20 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     rails = {k: v for k, v in rails.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     not_simulated = list(fwsim.LIMITS[chip["family"]])
 
-    crystal = _crystal_hz(S, chip["clock"]["crystal_pins"])
-    fuse = next((s["data"] for s in fwsim.elf_image(elf)["segments"] if s["space"] == "fuse"), None)
-    osc, div8, why = _avr_clock(chip, fw, crystal, fuse)
-    not_simulated.append(f"Clock: {osc / (8 if div8 else 1) / 1e6:g} MHz at reset, from {why}.")
+    fitted, crystal = _crystal(S, chip["clock"]["crystal_pins"])
+    clock, said = _clock(name, chip, fw, crystal, elf, fitted)
+    not_simulated.append(said)
 
     # pins that aren't free I/O on this board: the crystal's, and the reset pin
-    special = {chip["reset_pin"]} | (set(chip["clock"]["crystal_pins"]) if crystal else set())
+    special = {chip["reset_pin"]} | (set(chip["clock"]["crystal_pins"]) if fitted else set())
     analog_only = {str(d.get("name", "")).upper(): (num, d.get("net", "").lstrip("/"))
                    for num, d in S.parts[S.mcu].get("pins", {}).items()
-                   if str(d.get("name", "")).upper() in chip["adc"]["channels"]}
+                   if str(d.get("name", "")).upper() in chip["adc"]["channels"] and not PORT.fullmatch(str(d["name"]).upper())}
     S.gpio = {**{p: v for p, v in S.gpio.items() if p not in special}, **analog_only}
 
     def place(pin):
-        m = re.fullmatch(r"P([A-Z])(\d+)", pin)
-        return (f"port{m.group(1)}", int(m.group(2))) if m else ("adc", chip["adc"]["channels"][pin]) \
+        m = PORT.fullmatch(pin)
+        return (f"port{m.group(1)[1:]}" if m.group(1) != "GPIO" else "gpio", int(m.group(2))) if m else ("adc", chip["adc"]["channels"][pin]) \
             if pin in analog_only else None
     leds, buttons = _leds_buttons(S, place)
     board = board_plan(S, fw, leds, buttons, place, chip["adc"]["channels"].get, True)
@@ -97,17 +119,17 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
 
     vcc_net, vcc = _net_volts(S, chip["supply"]["core"], rails)
     if vcc is None:
-        vcc = VCC_DEFAULT
+        vcc = chip["supply"]["default"]
         not_simulated.append(f"Supply: nothing says what {vcc_net or 'the VCC net'} is: taken as {vcc:g} V "
                              f"(name the net like +5V, or give intent.json its rails).")
     _, avcc = _net_volts(S, chip["supply"]["adc"], rails)
     _, aref = _net_volts(S, chip["supply"]["reference"], rails)
     if board["usb_parts"]:
-        not_simulated.append(f"USB: this chip has none, so what is on {', '.join(board['usb_parts'])} isn't connected.")
+        not_simulated.append(f"USB: {'no host is simulated for this chip' if chip.get('usb') else 'this chip has none'}, so what is on {', '.join(board['usb_parts'])} isn't connected.")
     uarts = list(chip["uarts"])
     return {"schematic": str(schematic), "cpu": name, "mcu": S.mcu, "mcu_part": S.part_names[0], "simulator": chip["package"],
             "repl": None, "includes": [], "usb": None, "gpio_layout": None, "ports": {}, "adc": "adc", "vref": vcc,
-            "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "osc_hz": osc, "ckdiv8": div8,
+            "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "clock": clock, "analog_only": sorted(analog_only),
             "reset_pin": chip["reset_pin"], "io": chip["io"], "timers": {}, "timer_af": {}, "uarts": uarts,
             "firmware_uarts": uarts, "not_simulated": not_simulated,
             "pulls": {p: q["pull_external"] for p, q in board["pins"].items() if q["pull_external"]}, **board}
@@ -124,18 +146,43 @@ class WorkerBench(Bench):
             self._halt()
             p = self.plan
             self._levels: dict = {}         # analog pin -> the logic level its volts make
+            self._decode_text: dict = {}    # UART -> its UTF-8 decoder: a character may come in two steps
             self._led_seen: dict = {}
             self._sent = ({}, {})
             self._supply = {"avcc": p["avcc"], "aref": p["aref"]}
             self._vcc = p["vcc"]
-            self._sim = fwsim.Worker(p["cpu"], self.elf, osc_hz=p["osc_hz"], ckdiv8=p["ckdiv8"], avcc=p["avcc"],
-                                     aref=p["aref"], pins=sorted(p["pins"]), pulls=p["pulls"])
+            self._sim = fwsim.Worker(p["cpu"], self.elf, **p["clock"], avcc=p["avcc"], aref=p["aref"],
+                                     pins=sorted(p["pins"]), pulls=p["pulls"])
             try:
                 self._apply()
                 self._take(self._sim.call({"op": "snap"}))
             except BaseException:
                 self._halt()
                 raise
+
+    @property
+    def _driven(self) -> set:
+        """The analog pins that were given a voltage."""
+        return self.__dict__.setdefault("_driven_pins", set())
+
+    def set(self, name: str, value):
+        """As Bench.set; an analog pin also takes 'high', 'low' and 'auto', since it may be used as a digital one."""
+        kind, d = self._find(name)
+        if kind != "analog":
+            return super().set(name, value)
+        word = str(value).lower()
+        with self._turn():
+            if word in ("auto", "none", "release", "pull"):
+                self.held.pop(d["pin"], None)
+                self._driven.discard(d["pin"])
+                return None
+            if word in ("high", "low"):
+                self.held[d["pin"]] = word == "high"
+                return None
+        super().set(name, value)
+        self.held.pop(d["pin"], None)
+        self._driven.add(d["pin"])
+        return None
 
     def _halt(self):
         sim, self._sim = getattr(self, "_sim", None), None
@@ -158,9 +205,14 @@ class WorkerBench(Bench):
             pins[d["pin"]] = None if held is None else int(held)
         for a in p["analog"]:
             v = self.volts[a["pin"]]
-            volts[a["pin"]] = v
-            if a["pin"][0] == "P":
-                pins[a["pin"]] = self._level(a["pin"], v)
+            held = self.held.get(a["pin"])
+            volts[a["pin"]] = v if held is None else self._vcc * held
+            if a["pin"] in p["analog_only"]:
+                continue
+            if held is not None:
+                pins[a["pin"]] = int(held)
+            else:                               # until someone gives it volts, a digital read sees the pulls
+                pins[a["pin"]] = self._level(a["pin"], v) if a["pin"] in self._driven else None
         was_pins, was_volts = ({}, {}) if force else self._sent
         dp = {k: v for k, v in pins.items() if k not in was_pins or was_pins[k] != v}
         dv = {k: v for k, v in volts.items() if was_volts.get(k) != v}
@@ -182,9 +234,13 @@ class WorkerBench(Bench):
         """A worker's snapshot into the bench's state."""
         self.t = float(s["t"])
         for name, codes in s["uart"].items():
-            self._uart_add(name, bytes(codes).decode("utf-8", errors="replace").replace("\r", ""))
+            dec = self._decode_text.setdefault(name, codecs.getincrementaldecoder("utf-8")(errors="replace"))
+            self._uart_add(name, dec.decode(bytes(codes)).replace("\r", ""))
+        for f in s["faults"]:
+            self._error(f"{f[0].upper()}{f[1:]}")
         for n in s["notes"]:
-            text = f"The firmware used what isn't simulated: {n}." if not n.startswith("the firmware") else f"{n[0].upper()}{n[1:]}."
+            plain = n.startswith(("the firmware", "more pin", "a watchdog")) or n.endswith("reset the chip")
+            text = f"{n[0].upper()}{n[1:]}." if plain else f"The firmware used what isn't simulated: {n}."
             if text not in self.plan["not_simulated"]:
                 self.plan["not_simulated"].append(text)
         self.hz = s["hz"]
@@ -203,7 +259,7 @@ class WorkerBench(Bench):
                 d["timer"] = w["af"]
             if "hz" in w:
                 d["hz"], d["duty"] = w["hz"], round(w["duty"], 5)
-            elif str(w.get("af", "")).startswith("timer") and w["oe"]:
+            elif str(w.get("af", "")).startswith(("timer", "pwm")) and w["oe"]:
                 d["duty"] = float(w["level"])   # a compare output that isn't moving: 0 % or 100 %
             if pin in self.held:
                 d["held"] = "high" if self.held[pin] else "low"
@@ -232,16 +288,18 @@ class WorkerBench(Bench):
                 if pin == led["pin"]:
                     event(t, v == lit)
             event(w.get("since", s["t"]), bool(w["oe"]) and (w.get("hz", 0) >= FLICKER_HZ or w["level"] == lit))
-        del self.led_events[:-LED_EVENTS_KEEP]
+        del self.led_events[:-self.led_keep]
+
+    def _address(self, a: int) -> int:
+        """avr-gcc's RAM symbols are 0x800000 up; elsewhere an address is what it says."""
+        return a & 0x7FFFFF if fwsim.CHIPS[self.plan["cpu"]]["family"] == "avr" and a >= 0x800000 else a
 
     def _poke(self, address: int, data: bytes):
-        a = address & 0x7FFFFF if address >= 0x800000 else address      # avr-gcc's RAM symbols are 0x800000 up
-        self._sim.call({"op": "write", "addr": a, "bytes": list(data)})
+        self._sim.call({"op": "write", "addr": self._address(address), "bytes": list(data)})
 
     def peek(self, address: int, n: int = 1) -> bytes:
         with self._turn():
-            a = address & 0x7FFFFF if address >= 0x800000 else address
-            return bytes(self._sim.call({"op": "read", "addr": a, "n": n})["bytes"])
+            return bytes(self._sim.call({"op": "read", "addr": self._address(address), "n": n})["bytes"])
 
     def _type(self, uart: str, codes: list):
         self._sim.call({"op": "uart", "name": uart, "bytes": codes})
@@ -292,8 +350,10 @@ def _event(b: WorkerBench, i: int, e, seconds: float):
         return t, lambda: b.uart_write(e["uart"], e["text"]), e
     if act == "read":
         a = e["read"]
-        if isinstance(a, bool) or not isinstance(a, int) or not 0 <= a < 0x810000:
-            raise ValueError(f"{w}: read takes a data memory address, got {a!r}")
+        spans = [[int(x, 16) for x in m] for m in fwsim.CHIPS[p["cpu"]]["memory"]]
+        if isinstance(a, bool) or not isinstance(a, int) or not any(lo <= a < hi for lo, hi in spans):
+            raise ValueError(f"{w}: read takes a data memory address "
+                             f"({', '.join(f'{lo:#x} to {hi - 1:#x}' for lo, hi in spans)}), got {a!r}")
         return t, lambda: b.peek(a)[0], e
     pin = pin_name(e[act]) or str(e[act]).upper()
     if pin not in p["pins"]:
@@ -302,15 +362,15 @@ def _event(b: WorkerBench, i: int, e, seconds: float):
         if e.get("level") not in (0, 1) or isinstance(e["level"], bool):
             raise ValueError(f"{w}: level must be 0 or 1, got {e.get('level')!r}")
         d = next((x for x in p["digital"] if x["pin"] == pin), None)
-        if d is None:
-            raise ValueError(f"{w}: {pin} has a button, an LED or an analog input on it: use press or adc")
+        if d is None and not any(x["pin"] == pin and pin not in p["analog_only"] for x in p["analog"]):
+            raise ValueError(f"{w}: {pin} has a button or an LED on it, or is an analog input only: use press or adc")
         return t, lambda: b.held.__setitem__(pin, bool(e["level"])), e
     v = e.get("volts")
     if pin not in {a["pin"] for a in p["analog"]}:
         raise ValueError(f"{w}: {pin} has no analog input on this board ({[a['pin'] for a in p['analog']]})")
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= p["vref"]:
         raise ValueError(f"{w}: volts must be in [0, {p['vref']}] (the supply), got {v!r}")
-    return t, lambda: b.volts.__setitem__(pin, float(v)), e
+    return t, lambda: b.set(pin, float(v)), e
 
 
 def run_board(schematic: str, elf: str, firmware: str | None, seconds: float, out_dir: str, mcu: str | None,
@@ -325,6 +385,7 @@ def run_board(schematic: str, elf: str, firmware: str | None, seconds: float, ou
     try:
         todo = sorted((_event(b, i, e, seconds) for i, e in enumerate(inputs or [])), key=lambda x: x[0])
         b.volts = dict.fromkeys(b.volts, 0.0)
+        b.uart_keep = b.led_keep = 1 << 40      # the whole run's output, as on Renode
         errors, applied, cur, sent = [], [], {}, None
 
         def until(t):

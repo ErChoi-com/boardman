@@ -28,7 +28,8 @@
   ],
   "reference": [
    "PB0"
-  ]
+  ],
+  "default": 5.0
  },
  "clock": {
   "crystal_pins": [
@@ -83,5 +84,19 @@
    0.008
   ],
   "idd_at": "8 MHz, 5 V, running"
+ },
+ "memory": [
+  [
+   "0x0",
+   "0x260"
+  ],
+  [
+   "0x800000",
+   "0x800260"
+  ]
+ ],
+ "firmware": {
+  "device": "attiny85",
+  "arch": 25
  }
 }

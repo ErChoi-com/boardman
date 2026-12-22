@@ -32,6 +32,7 @@ from pathlib import Path
 
 from . import bench as B
 from . import design_check as DC
+from .check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
 
 # ----------------------------------------------------------------------------- stand-in figures
@@ -78,6 +79,10 @@ NOT_MODELLED = [
     "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
     "An analog input holds its voltage for a slice: ripple with a period of only a few slices is read as noise "
     "(give slice_s a tenth of the ripple's period to see it as it is).",
+    "A single pulse from a pin that starts and ends inside one slice never reaches the circuit (a repeating one "
+    "does, by its measured frequency and duty).",
+    "A switching regulator has no model: with no USB connector and no linear regulator on the board the MCU's rail "
+    "is fed directly, otherwise what it feeds has no supply (see each Board's skipped).",
     "A switch's bounce shorter than a slice reaches the firmware only as the level at the slice's end.",
     "Chips other than the MCU and the parts in this module's list (TVS arrays, headers, ESD diodes) "
     "are left out; each Board lists what it skipped and why.",
@@ -168,7 +173,7 @@ class Board:
         self.switches: dict = {}        # ref -> control source
         self.mcu_ref = plan.get("mcu")
         self.vdd = self.vdd_net = None  # the MCU's supply node and its net
-        self.fed = False                # a regulator on the board makes a rail
+        self.ldos: dict = {}            # a modelled regulator's output net -> (its input net, the input's volts)
         self.vdda = None
         self.pins: dict = {}            # MCU pin -> {node, net, ...}
         self.rails = {}                 # net -> volts (from the intent)
@@ -181,15 +186,36 @@ class Board:
                 pass
         for ref in sorted(self.parts, key=_ref_key):
             self._part(ref, self.parts[ref])
-        if self.host is None and self.vdd not in (None, "0") and not self.fed:
-            # no USB connector and no regulator on the board: a bench supply on the MCU's rail
-            volts = plan.get("vcc") or self.rails.get(self.vdd_net) or 3.3
-            self.host = self._src("vsupply", volts)
-            self.lines += [f"Bsupply {self.vdd}_s 0 V=v({self.host[1:]})", f"Rsupply {self.vdd}_s {self.vdd} 0.05"]
-            self.values["supply"] = volts
+        if self.host is None:           # no USB connector: a bench supply where the board's power comes in
+            for net, volts in self._feeds(plan.get("vcc")).items():
+                self._supply(net, volts)
         for net in self.rails:
             if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
                 self.save.add(f"v({_node(net)})")
+
+    def _feeds(self, vcc: float | None) -> dict:
+        """{net: volts} that need a source: where the MCU's rail comes from, back through its regulators, then the
+        inputs of the other regulators. An input several regulators share gets what the most demanding one needs."""
+        needs: dict = {}
+        for i, v in self.ldos.values():
+            needs[i] = max(v, needs.get(i, v))
+        out: dict = {}
+        if self.vdd not in (None, "0"):
+            net, seen = self.vdd_net, set()
+            while net in self.ldos and net not in seen:
+                seen.add(net)
+                net = self.ldos[net][0]
+            out[net] = needs[net] if net != self.vdd_net else vcc or self.rails.get(net) or 3.3
+        out.update({i: v for i, v in needs.items() if i not in self.ldos and i not in out})
+        return {n: v for n, v in out.items() if _node(n) != "0"}
+
+    def _supply(self, net: str, volts: float):
+        """A source of `volts` behind 50 mOhm on a net; the first is the one Cosim.supply() moves."""
+        name = "supply" if self.host is None else f"supply_{_node(net)}"
+        src, n = self._src(f"v{name}", volts), _node(net)
+        self.host = self.host or src
+        self.lines += [f"B{name} {n}_s 0 V=v({src[1:]})", f"R{name} {n}_s {n} 0.05"]
+        self.values[name] = volts
 
     # -- helpers
     def _draw(self, nominal: float, tol: float) -> float:
@@ -302,8 +328,6 @@ class Board:
                            f"C{ref}gs {g} {s} {S['mosfet_ciss'] - S['mosfet_crss']:.6g}",
                            f"C{ref}gd {g} {d} {S['mosfet_crss']:.6g}"]
             return None
-        if lib.startswith("regulator"):
-            self.fed = True
         if lib.startswith("regulator_linear:"):
             return self._ldo(ref, p, value)
         if lib.startswith("switch:sw_push") or lib.startswith("switch:sw_tactile"):
@@ -376,13 +400,16 @@ class Board:
         part = (self.intent.get("parts") or {}).get(ref, {})
         vset = self.rails.get(vo.lstrip("/"))
         if vset is None:
+            point = re.search(r"(\d{1,2}\.\d+)\D*$", value)          # AMS1117-5.0
             m = re.search(r"(\d)(\d)(\d)?(?=\D*$)|P(\d)(\d)", value)
-            vset = float(f"{m.group(1)}.{m.group(2)}") if m and m.group(1) else 3.3
+            vset = (float(point.group(1)) if point else None) or _rail_volts(vo.rsplit("/", 1)[-1]) or (
+                float(f"{m.group(1)}.{m.group(2)}") if m and m.group(1) else 3.3)
         vdo = float(part.get("vdo", 0.25))
         imax = float(part.get("i_max", 0.2))
         S = self.standins
         k = 10 ** (-S["ldo_psrr_db"] / 20)
         vin_nom = self.rails.get(vi.lstrip("/"), vset + 1.7)
+        self.ldos[vo.lstrip("/")] = (vi.lstrip("/"), vin_nom)
         m = ref.lower()
         nvi, nvo = _node(vi), _node(vo)
         self.values[ref] = vset
@@ -708,12 +735,23 @@ class Cosim:
                     self._sent[k] = v
             vec = self.spice.step(until, pulses=pulses, pwl=pwl)
             self.t = self.spice.t
+            if not self.trace:
+                self._check_supply(vec)
             self._inputs_to_renode(vec)
             self.bench.run(dt)
             self.trace.append({"t": self.t, "v": vec})
             self._read_uart()
             self._read_usb()
         return self
+
+    def _check_supply(self, vec: dict):
+        """After the first slice: a rail with no source in the circuit would run the firmware on made-up voltages."""
+        bd = self.board
+        v = (vec.get(f"v({bd.vdd})") or {}).get("last") if bd.vdd else None
+        want = self.plan.get("vcc") or bd.rails.get(bd.vdd_net) or 3.3
+        if v is not None and not 0.5 * want <= v <= 1.5 * want:
+            self.bench._error(f"Co-simulation: the MCU's rail {bd.vdd_net} is at {v:.3g} V, not near {want:g} V: nothing "
+                              f"modelled in the circuit supplies it. Don't trust this run's voltages or readings.")
 
     def _read_usb(self):
         n, self._usb_cursor = self.bench.usb_total - self._usb_cursor, self.bench.usb_total

@@ -1,7 +1,7 @@
 """Firmware simulators other than Renode: which chips they cover, and the worker process that runs one.
 
-Renode has no usable ATmega328P or ATtiny85. Those run on avr8js (MIT), a JavaScript simulator, inside a
-Node.js process started from data/fwsim/worker.mjs and driven by JSON lines. The package isn't part of this
+Renode has no usable ATmega328P or ATtiny85. Those run on avr8js (MIT), a JavaScript simulator,
+inside a Node.js process started from data/fwsim/worker.mjs and driven by JSON lines. The package isn't part of this
 project: `python -m kicad_mcp.fwsim` fetches the pinned release into the tools folder, checked by its hash.
 bench_worker.py puts a board around it, with the same methods as the Renode bench.
 """
@@ -44,6 +44,8 @@ CHIPS = {d["chip"]: d for d in (json.loads(f.read_text(encoding="utf-8"))
 LIMITS = {
     "avr": ["Serial ports pass bytes, not waveforms: a UART pin idles high, and parity and framing errors never happen.",
             "Parts on I2C and SPI don't exist for the firmware: I2C addresses are refused, SPI reads the MISO pin.",
+            "Never set, even if the firmware only polls them: timer 1's input capture flag, the analog comparator's "
+            "output, and an external interrupt's flag while that interrupt is off.",
             "The supply is steady for the firmware: no brown-out reset, and its current doesn't follow what it does."],
 }
 
@@ -134,7 +136,21 @@ def elf_image(path: str) -> dict:
             addr = paddr - base
         if space:
             out.append({"space": space, "addr": addr, "data": b[off:off + filesz]})
-    return {"machine": machine, "segments": out}
+    return {"machine": machine, "segments": out, "device": _avr_device(b) if machine == EM_AVR else None,
+            "arch": struct.unpack_from("<I", b, 0x24)[0] & 0x7F}
+
+
+def _avr_device(b: bytes) -> str | None:
+    """The chip avr-gcc's -mmcu named, from the ELF's .note.gnu.avr.deviceinfo; None without one."""
+    shoff, = struct.unpack_from("<I", b, 0x20)
+    size, num = struct.unpack_from("<HH", b, 0x2E)
+    for i in range(num if shoff else 0):
+        kind, _flags, _addr, off, n = struct.unpack_from("<5I", b, shoff + i * size + 4)
+        note = b[off:off + n]
+        if kind == 7 and note[12:16] == b"AVR\0":
+            m = re.search(rb"(at[a-z]+[0-9][0-9a-z]*)\0", note)
+            return m.group(1).decode() if m else None
+    return None
 
 
 # ----------------------------------------------------------------------------- the worker
@@ -144,13 +160,22 @@ class Worker:
     def __init__(self, chip: str, elf: str, **load):
         spec = CHIPS[chip]
         image = elf_image(elf)
-        if spec["family"] == "avr" and image["machine"] != EM_AVR:
-            raise ValueError(f"{elf} is not AVR firmware, and the board's chip is {chip}")
+        machine, kind = {"avr": (EM_AVR, "AVR")}[spec["family"]]
+        if image["machine"] != machine:
+            raise ValueError(f"{elf} is not {kind} firmware, and the board's chip is {chip}")
+        if spec["family"] == "avr":
+            built = image["device"]
+            if built and not re.match(spec["firmware"]["device"], built):
+                raise ValueError(f"{elf} is built for {built}, and the board's chip is {chip}")
+            if image["arch"] != spec["firmware"]["arch"]:
+                raise ValueError(f"{elf} is built for avr{image['arch']} chips, and {chip} is an "
+                                 f"avr{spec['firmware']['arch']}")
         lib = find_package(spec["package"])
         self._out: queue.Queue = queue.Queue()
         self._err: collections.deque = collections.deque(maxlen=40)
         self._p = subprocess.Popen([node_exe(), str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                                   stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         threading.Thread(target=self._reader, daemon=True).start()
         threading.Thread(target=self._errors, daemon=True).start()
         try:
@@ -182,7 +207,11 @@ class Worker:
             line = None
         if line is None:
             raise SimError("the simulator stopped: " + (" | ".join(self._err)[-800:] or "no message"))
-        ans = json.loads(line)
+        try:
+            ans = json.loads(line)
+        except ValueError:                      # answers and commands would no longer match
+            self.close()
+            raise SimError(f"the simulator printed something that is no answer: {line[:200]!r}: stopped") from None
         if "error" in ans:
             raise SimError(ans["error"])
         return ans

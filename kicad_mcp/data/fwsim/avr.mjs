@@ -32,8 +32,9 @@ const CHIPS = {
       [0x50, v => !(v & 0x80), 'the analog comparator (ACSR): it never triggers'],
       [0x57, v => v & 1, 'writing its own flash (SPMCSR): the program memory does not change'],
       [0x66, () => true, 'OSCCAL: the clock does not change with it'],
+      [0x64, v => v, 'switching peripherals off (PRR): they keep running'],
       [0x6f, v => v & 0x20, 'timer 1 input capture (ICP1): it never triggers'],
-      [0xb6, v => v & 0x20, 'timer 2 on a 32 kHz crystal (AS2): it counts the CPU clock'],
+      [0xb6, v => v & 0x20, 'timer 2 on a 32 kHz crystal (AS2): it counts the CPU clock instead, so its times are wrong'],
       [0xb8 + 4, v => v & 4, 'I2C: no part answers on this simulator, every address is refused (NACK)'],
       [0x4c, v => v & 0x40, 'SPI: bytes take their time but no waveform reaches the pins, and what is read is '
         + 'the MISO pin held still'],
@@ -58,7 +59,7 @@ const CHIPS = {
            mux: { ...single(4), 4: diff(2, 2, 1), 5: diff(2, 2, 20), 6: diff(2, 3, 1), 7: diff(2, 3, 20),
                   8: diff(0, 0, 1), 9: diff(0, 0, 20), 10: diff(0, 1, 1), 11: diff(0, 1, 20),
                   12: { kind: FIXED, v: 1.1 }, 13: { kind: FIXED, v: 0 }, 15: { kind: TEMP } },
-           ref: v => ({ 0: 'avcc', 1: 'aref', 2: 1.1, 3: null, 4: 'avcc', 5: null, 6: 2.56, 7: 2.56 })[
+           ref: v => ({ 0: 'avcc', 1: 'aref', 2: 1.1, 3: null, 4: 'avcc', 5: 'aref', 6: 2.56, 7: 2.56 })[
              (v >> 6) | ((v & 0x10) >> 2)],
            pins: { PB5: 0, PB2: 1, PB4: 2, PB3: 3 },
            config: { ADMUX: 0x27, ADCSRA: 0x26, ADCSRB: 0x23, ADCL: 0x24, ADCH: 0x25, DIDR0: 0x34, adcInterrupt: 8,
@@ -68,6 +69,7 @@ const CHIPS = {
       [0x28, v => !(v & 0x80), 'the analog comparator (ACSR): it never triggers'],
       [0x57, v => v & 1, 'writing its own flash (SPMCSR): the program memory does not change'],
       [0x51, () => true, 'OSCCAL: the clock does not change with it'],
+      [0x40, v => v, 'switching peripherals off (PRR): they keep running'],
       [0x2d, v => v & 0x3f, 'the USI (USICR): it neither shifts nor clocks its pins'],
       [0x23, v => v & 0xa0, 'the ADC bipolar or polarity-reversed inputs (BIN, IPR)'],
       [0x43, v => v & 3, 'timer 1 dead time (DTPS1)'], [0x44, v => v, 'timer 1 dead time (DT1B)'],
@@ -110,6 +112,8 @@ class Avr {
     this.uartOut = {};
     this.uartIn = [];
     this.notes = [];
+    this.faults = [];
+    this.resets = 0;
     this.noted = new Set();
     this.edges = [];                        // [pin, seconds, 1 / 0 driven or null let go]
     this.drives = {};                       // pin -> what it drives now, the same three values
@@ -118,6 +122,10 @@ class Avr {
     this.t0 = 0;                            // seconds at cycle c0, since the last change of clock
     this.c0 = 0;
     this.build(null);
+  }
+
+  fault(text, key = text) {     // what the firmware did wrong, not what this simulator lacks; once for each key
+    if (!this.noted.has(key)) { this.noted.add(key); this.faults.push(text); }
   }
 
   note(text) {
@@ -154,6 +162,7 @@ class Avr {
     this.timers.forEach(t => this.fastPwm(t));
     this.timer1 = spec.timer1 ? new TinyTimer1(this) : null;
     this.eep = new A.AVREEPROM(cpu, this.eeprom, { ...A.eepromConfig, ...spec.eepromConfig });
+    this.eepromTime();
     if (spec.usart) this.buildSerial();
     this.buildAdc();
     this.hooks();
@@ -168,15 +177,34 @@ class Avr {
     }
   }
 
+  eepromTime() {                // 3.4 ms for an erase and write, whatever the clock (avr8js: a count of cycles)
+    if (this.eep) this.eep.config.eraseCycles = this.eep.config.writeCycles = Math.round(0.0017 * this.hz);
+  }
+
   buildSerial() {
     const { A, spec, cpu } = this, u = spec.usart;
     this.usart = new A.AVRUSART(cpu, A.usart0Config, this.clock.frequency);
     this.usart.onByteTransmit = v => {
       if (!this.usart.txEnable) return;
-      (this.uartOut[u.name] ??= []).push(v & 0xff);
+      (this.uartOut[u.name] ??= []).push(v & ((1 << Math.min(this.usart.bitsPerChar, 8)) - 1));
+      if (this.usart.bitsPerChar === 9) this.note('9-bit characters on the USART: the ninth bit is lost');
       this.checkBaud();
     };
     this.usart.onRxComplete = () => this.checkBaud();
+    // avr8js drops every status flag on a write to UCSRA, and a received byte on a write to UCSRB
+    const d = cpu.data, { UCSRA, UCSRB } = A.usart0Config, a = cpu.writeHooks[UCSRA], b = cpu.writeHooks[UCSRB];
+    cpu.writeHooks[UCSRA] = (v, ...rest) => {
+      const keep = d[UCSRA] & (v & 0x40 ? 0xbc : 0xfc);         // RXC, UDRE, FE, DOR, UPE; TXC goes with a 1
+      a(v, ...rest);
+      d[UCSRA] |= keep;
+      return true;
+    };
+    cpu.writeHooks[UCSRB] = (v, ...rest) => {
+      const full = d[UCSRA] & 0x80;
+      b(v, ...rest);
+      if (full && v & 0x10) cpu.setInterruptFlag(this.usart.RXC); else if (full) cpu.clearInterrupt(this.usart.RXC);
+      return true;
+    };
     this.spi = new A.AVRSPI(cpu, A.spiConfig, this.clock.frequency);
     this.spi.onTransfer = () => (cpu.data[this.ports.B.portConfig.PIN] & 0x10 ? 0xff : 0);
     this.twi = new A.AVRTWI(cpu, A.twiConfig, this.clock.frequency);
@@ -296,7 +324,7 @@ class Avr {
     const clkpr = cpu.writeHooks[spec.CLKPR];
     cpu.writeHooks[spec.CLKPR] = (...a) => { const r = clkpr(...a); this.setClock(); return r; };
     this.chain(spec.GTCCR, v => {
-      if (v & 0x80) this.note('the timer prescalers held in reset (GTCCR TSM): the timers keep counting');
+      if (v & (spec.timer1 ? 0x81 : 0x83)) this.note('resetting the timer prescalers (GTCCR): they go on as they were');
     });
     for (const [reg, used, text] of spec.gaps) this.chain(reg, v => { if (used(v)) this.note(text); });
   }
@@ -309,6 +337,7 @@ class Avr {
     if (hz === this.hz) return;
     if (this.hz) { this.t0 = this.now(); this.c0 = this.cpu.cycles; }
     this.hz = hz;
+    this.eepromTime();
     Object.values(this.trace).forEach(tr => tr.restart(tr.level));      // periods were counted in the old clock
   }
 
@@ -381,8 +410,13 @@ class Avr {
   // may this event happen in the sleep mode the chip is in? (the others wait: their clock is stopped)
   awake(cb) {
     if (this.asleep === 0 || cb === this.wdt.checkWatchdog) return true;
-    if (this.asleep !== 1) return false;
-    return cb.adc || cb === this.timers[2]?.count || cb.owner === this.timers[2];
+    if (this.timer2Runs() && (cb === this.timers[2].count || cb.owner === this.timers[2])) return true;
+    return this.asleep === 1 && !!cb.adc;
+  }
+
+  // asleep, timer 2 goes on in ADC noise reduction, and with its own crystal in power-save and extended standby
+  timer2Runs() {
+    return this.timers.length > 2 && (this.asleep === 1 || ((this.asleep === 3 || this.asleep === 7) && !!(this.cpu.data[0xb6] & 0x20)));
   }
 
   sleepUntil(end) {             // asleep: on to the next event or `end`; true when an interrupt woke it
@@ -398,7 +432,7 @@ class Avr {
       list.sort((a, b) => a.cycles - b.cycles);
       list.forEach((e, i) => { e.next = list[i + 1] ?? null; });
       cpu.nextClockEvent = list[0] ?? null;
-      this.timers.forEach((t, i) => { if (!(this.asleep === 1 && i === 2)) t.lastCycle += gap; });
+      this.timers.forEach((t, i) => { if (!(i === 2 && this.timer2Runs())) t.lastCycle += gap; });
       this.timer1?.shift(gap);
     }
     cpu.cycles = to;
@@ -433,7 +467,7 @@ class Avr {
       } else {
         const op = prog[cpu.pc];
         if (op === SLEEP) { this.goToSleep(); this.events(); } else {
-          if (op === 0xffff) this.note(`the firmware ran into empty flash at 0x${(cpu.pc * 2).toString(16)}`);
+          if (op === 0xffff) this.fault(`the firmware ran into empty flash at 0x${(cpu.pc * 2).toString(16)}`, 'empty');
           if (op === 0xcfff && !cpu.interruptsEnabled) this.note('the firmware sits in an endless loop with interrupts off (main returned, or it stopped on purpose)');
           this.A.avrInstruction(cpu);
           this.events();
@@ -442,7 +476,11 @@ class Avr {
         }
         if (cpu.pc >= prog.length) cpu.pc %= prog.length;
       }
-      if (this.resetting) { this.note('the watchdog reset the chip'); this.build(cpu); }
+      if (this.resetting) { 
+        this.note('the watchdog reset the chip');
+        if (++this.resets === 3) this.fault('the watchdog keeps resetting the chip (3 times so far)');
+        this.build(cpu);
+      }
       if (this.uartIn.length) this.type();
     }
   }
@@ -479,12 +517,14 @@ class Avr {
 
   write(addr, bytes) {
     if (addr < 0x20 || addr + bytes.length > this.cpu.data.length) throw new Error(`no data memory at 0x${addr.toString(16)}`);
-    bytes.forEach((b, i) => { this.cpu.data[addr + i] = b; });
+    bytes.forEach((b, i) => this.cpu.writeData(addr + i, b));       // as the CPU would: a register does what it does
+    this.events();
   }
 
   read(addr, n) {
     if (addr < 0 || addr + n > this.cpu.data.length) throw new Error(`no data memory at 0x${addr.toString(16)}`);
-    return Array.from({ length: n }, (_, i) => this.cpu.data[addr + i]);
+    // as the CPU would, but for the UART's data register: looking at it must not take the byte from the firmware
+    return Array.from({ length: n }, (_, i) => (this.usart && addr + i === 0xc6 ? this.usart.rxByte : this.cpu.readData(addr + i)));
   }
 
   snapshot() {
@@ -503,10 +543,10 @@ class Avr {
       const w = q.oe && tr.wave(cpu.cycles);
       if (w) { q.hz = this.hz / w.period; q.duty = w.duty; }
     }
-    if (this.lost) this.note(`${this.lost} pin changes in one step were too many to list`);
-    const out = { t: this.now(), hz: this.hz, pins, edges: this.edges, uart: this.uartOut, notes: this.notes };
+    if (this.lost) this.note('more pin changes in one step than are listed: LED times and decoded data can have gaps');
+    const out = { t: this.now(), hz: this.hz, pins, edges: this.edges, uart: this.uartOut, notes: this.notes, faults: this.faults };
     if (this.asleep !== null) out.asleep = this.asleep;
-    this.edges = []; this.uartOut = {}; this.notes = []; this.lost = 0;
+    this.edges = []; this.uartOut = {}; this.notes = []; this.faults = []; this.lost = 0;
     return out;
   }
 }

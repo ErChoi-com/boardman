@@ -11,12 +11,14 @@ import { createInterface } from 'node:readline';
 import { writeSync } from 'node:fs';
 
 const CHIPS = { atmega328p: './avr.mjs', attiny85: './avr.mjs' };
+// stdout carries the answers: a simulator package's own messages go to stderr
+console.log = console.info = console.debug = console.error;
 let chip = null;
 
 const ops = {
   async load(m) {
     if (!CHIPS[m.chip]) throw new Error(`no simulator for ${m.chip}`);
-    chip = (await import(CHIPS[m.chip])).create(m);
+    chip = await (await import(CHIPS[m.chip])).create(m);
     return chip.snapshot();
   },
   run(m) { chip.run(m.s); return chip.snapshot(); },
