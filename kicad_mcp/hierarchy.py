@@ -123,6 +123,7 @@ def _eff(size=1.27, justify=None, hide=False):
     return f"(effects\n\t\t\t\t(font\n\t\t\t\t\t(size {size} {size})\n\t\t\t\t){j}{h}\n\t\t\t)"
 
 
+@storage.transaction()
 def fix_instances(start) -> list[str]:
     """Give every placed symbol one (path ...) entry per use of its sheet, numbering references so
     each instance of a reused sheet gets its own (R1 in one copy, R5 in the other). Returns files changed."""
