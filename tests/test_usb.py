@@ -9,11 +9,15 @@ Needs Renode (RENODE), kicad-cli and arm-none-eabi-gcc. About a minute.
 """
 from __future__ import annotations
 
+import atexit
+import functools
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
+import unittest
 from pathlib import Path
 
 import pytest
@@ -155,13 +159,19 @@ class Machine:
         return h, bytes(int(x) for x in re.findall(r"\d+", data)), pid == "True"
 
 
-@pytest.fixture(scope="module")
-def bare(tmp_path_factory):
+def _folder(name: str) -> Path:
+    d = Path(tempfile.mkdtemp(prefix=f"usb_{name}_"))
+    atexit.register(shutil.rmtree, d, True)
+    return d
+
+
+@functools.lru_cache(None)              # one Renode for all the tests of a kind: it takes seconds to boot
+def _bare() -> Machine:
     """The peripheral with no firmware: the test is the driver."""
-    m = Machine(tmp_path_factory.mktemp("usb_bare"), None)
+    m = Machine(_folder("bare"), None)
+    atexit.register(m.r.close)
     m.host("Paused true")
-    yield m
-    m.r.close()
+    return m
 
 
 def _epr(n: int) -> int:
@@ -200,10 +210,10 @@ def _powered(m: Machine, rx_blocks: int = 0x8400):
     m.write(ISTR, 0)
 
 
-def test_endpoint_register_bits_toggle_clear_and_keep(bare):
+def test_endpoint_register_bits_toggle_clear_and_keep():
     """EPnR: STAT and DTOG bits flip where 1 is written, CTR bits clear where 0 is written and can't be set,
     SETUP can't be written. Catches a register that just stores what is written, which every driver breaks on."""
-    m = bare
+    m = _bare()
     _powered(m)
     m.write(_epr(3), 0x0203 | 0x3000 | 0x0020)          # from 0: RX 11, TX 10
     assert m.read(_epr(3)) == 0x3223
@@ -217,10 +227,10 @@ def test_endpoint_register_bits_toggle_clear_and_keep(bare):
     assert not m.read(_epr(0)) & 0x8000
 
 
-def test_setup_is_never_refused_but_waits_for_the_last_one(bare):
+def test_setup_is_never_refused_but_waits_for_the_last_one():
     """SETUP is taken in any enabled state (also STALL), leaves both directions NAK and both toggles DATA1, and
     gets no answer while the last packet's CTR_RX is up. Catches SETUP data overwritten before it is read."""
-    m = bare
+    m = _bare()
     _powered(m)
     _toggle(m, 0, {12: STALL, 4: STALL})
     assert m.out(0, b"x", False) == "Stall" and m.in_(0)[0] == "Stall"
@@ -234,27 +244,27 @@ def test_setup_is_never_refused_but_waits_for_the_last_one(bare):
     assert m.setup(bytes(8), address=9) == "None"
 
 
-@pytest.mark.parametrize("count_rx, room", [(0x8000, 32), (0x8400, 64), (0x7C00, 62), (0x0800, 4)])
-def test_receive_buffer_holds_what_its_block_count_says(bare, count_rx, room):
+def test_receive_buffer_holds_what_its_block_count_says():
     """COUNT_RX: BL_SIZE 1 counts (blocks + 1) x 32 bytes, BL_SIZE 0 counts blocks x 2. Exactly that many bytes fit
     and one more is refused, with the memory after the buffer untouched. Catches Renode's own model's 32 bytes short."""
-    m = bare
-    _powered(m, count_rx)
-    m.write(PMA + 0x80 + room, 0xBEEF)
-    data = bytes((i * 7 + 1) & 0xFF for i in range(room))
-    assert m.out(0, data, False) == "Ack"
-    assert m.read(PMA + 6) & 0x3FF == room
-    assert [m.read(PMA + 0x80 + i, "Byte") for i in (0, room - 1)] == [data[0], data[-1]]
-    m.write(_epr(0), m.read(_epr(0)) & 0x070F | 0x0080)
-    _toggle(m, 0, {12: VALID})
-    assert m.out(0, bytes(room + 1), True) == "Stall"
-    assert m.read(PMA + 0x80 + room) == 0xBEEF
+    m = _bare()
+    for count_rx, room in ((0x8000, 32), (0x8400, 64), (0x7C00, 62), (0x0800, 4)):
+        _powered(m, count_rx)
+        m.write(PMA + 0x80 + room, 0xBEEF)
+        data = bytes((i * 7 + 1) & 0xFF for i in range(room))
+        assert m.out(0, data, False) == "Ack"
+        assert m.read(PMA + 6) & 0x3FF == room
+        assert [m.read(PMA + 0x80 + i, "Byte") for i in (0, room - 1)] == [data[0], data[-1]]
+        m.write(_epr(0), m.read(_epr(0)) & 0x070F | 0x0080)
+        _toggle(m, 0, {12: VALID})
+        assert m.out(0, bytes(room + 1), True) == "Stall"
+        assert m.read(PMA + 0x80 + room) == 0xBEEF
 
 
-def test_data_toggles_follow_the_packets(bare):
+def test_data_toggles_follow_the_packets():
     """IN sends DATA0 then DATA1; an OUT with the wrong toggle is acknowledged but not stored (a repeat).
     Catches a lost or doubled packet after a missed handshake."""
-    m = bare
+    m = _bare()
     _powered(m)
     pids = []
     for word in (0x4142, 0x4344):
@@ -272,21 +282,21 @@ def test_data_toggles_follow_the_packets(bare):
     assert not m.read(_epr(0)) & 0x8000 and m.read(PMA + 6) & 0x3FF == 0
 
 
-def test_32_bit_access_works_too(bare):
+def test_32_bit_access_works_too():
     """libopencm3 writes these registers as 32-bit words. Catches the upper half-word's write being lost or an
     access size Renode drops with only a warning."""
-    m = bare
+    m = _bare()
     _powered(m)
     m.write(BTABLE, 0x38, "DoubleWord")
     assert m.read(BTABLE) == 0x38 and m.read(BTABLE, "DoubleWord") == 0x38
     m.write(BTABLE, 0)
 
 
-def test_suspend_resume_and_the_missed_frames(bare):
+def test_suspend_resume_and_the_missed_frames():
     """An idle bus raises SUSP after 3 ms and ESOF each missed frame until FSUSP is set; a resume the firmware
     drives is timed by ESOFs, reaches the host, and ends in WKUP and frames again.
     Catches a remote wakeup that never ends (TinyUSB counts ESOFs to release RESUME)."""
-    m = bare
+    m = _bare()
     _powered(m)
     m.r.cmd('emulation RunFor "0.003"')
     assert m.read(ISTR) & (SOF | ESOF | SUSP) == SOF
@@ -316,22 +326,22 @@ def test_suspend_resume_and_the_missed_frames(bare):
 
 
 # ---------------------------------------------------------------------------- a whole board: HID
-@pytest.fixture(scope="module")
-def gamepad(tmp_path_factory):
+def _gamepad() -> Path:
     if not shutil.which("arm-none-eabi-gcc"):
-        pytest.skip("no arm-none-eabi-gcc")
-    d = tmp_path_factory.mktemp("usb_gamepad")
+        raise unittest.SkipTest("no arm-none-eabi-gcc")
+    d = _folder("gamepad")
     shutil.copytree(GAMEPAD / "board", d / "board")
     shutil.copytree(GAMEPAD / "firmware", d / "firmware", ignore=shutil.ignore_patterns("out"))
     subprocess.run(["sh", str(d / "firmware" / "build.sh")], check=True, capture_output=True, timeout=300)
     return d
 
 
-def test_gamepad_enumerates_and_its_reports_follow_the_board(gamepad):
+def test_gamepad_enumerates_and_its_reports_follow_the_board():
     """The board's own firmware: descriptors as the source has them, a button and an axis in the report as the host
     reads it, and the host's output report turned into the motor's PWM.
     Catches: an enumeration that stops half way, a report whose bits don't match its descriptor, an output report
     acknowledged but never used."""
+    gamepad = _gamepad()
     ccr1 = 0x40000434                   # TIM3_CCR1: the motor's duty of ARR + 1 = 2400
     out = run_firmware(str(next((gamepad / "board").glob("*.kicad_sch"))),
                        str(gamepad / "firmware" / "out" / "gamepad.elf"), str(gamepad / "firmware"), seconds=0.4,
@@ -356,46 +366,48 @@ def test_gamepad_enumerates_and_its_reports_follow_the_board(gamepad):
 
 
 # ---------------------------------------------------------------------------- the second driver: CDC
-@pytest.fixture(scope="module")
-def cdc(tmp_path_factory):
+@functools.lru_cache(None)
+def _cdc() -> Machine:
     lib = Path(os.environ.get("LIBOPENCM3") or "/nonexistent")
     if not (lib / "lib" / "libopencm3_stm32f0.a").is_file():
-        pytest.skip(f"LIBOPENCM3 isn't a built checkout of libopencm3 {LIBOPENCM3_COMMIT[:12]}")
-    d = tmp_path_factory.mktemp("usb_cdc")
+        raise unittest.SkipTest(f"LIBOPENCM3 isn't a built checkout of libopencm3 {LIBOPENCM3_COMMIT[:12]}")
+    d = _folder("cdc")
     elf = d / "cdc.elf"
     subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-DSTM32F0", f"-I{lib / 'include'}",
                     str(HERE / "firmware" / "usb_cdc_echo.c"), "-nostartfiles", "-T",
                     str(HERE / "firmware" / "stm32f072_opencm3.ld"), f"-L{lib / 'lib'}", "-lopencm3_stm32f0",
                     "--specs=nosys.specs", "-o", str(elf)], check=True, capture_output=True, timeout=120)
     m = Machine(d, elf)
-    yield m
-    m.r.close()
+    atexit.register(m.r.close)
+    m.enumeration = m.run(0.2)
+    return m
 
 
-def test_libopencm3_cdc_enumerates_echoes_and_survives_a_suspend(cdc):
+def test_libopencm3_cdc_enumerates_echoes_and_survives_a_suspend():
     """Catches: a driver that waits for HSI48 without a time limit, 32-bit register writes, a reset while a
     status packet is unread, and serial data lost or doubled across a packet boundary or a suspend."""
-    m = cdc
-    m.run(0.2)
-    s = U.summary(m.events)
+    m = _cdc()
+    s = U.summary(m.enumeration)
+    seen, before = len(m.events), m.echoed()
     assert s["configured"] and s["errors"] == [] and s["interfaces"] == ["CDC", "CDC data"], s
     assert s["strings"] == {1: "boardman", 2: "CDC echo", 3: "0001"}
     text = "".join(chr(97 + i % 26) for i in range(150))        # three packets
     m.type(text)
     m.run(0.05)
-    assert m.echoed() == text.upper()
+    assert m.echoed() == before + text.upper()
     m.host("Suspend")
     m.run(0.02)
     m.host("Resume")
     m.run(0.05)
     m.type("ok")
     m.run(0.02)
-    assert m.echoed() == text.upper() + "OK"
-    assert U.summary(m.events)["errors"] == []
+    assert m.echoed() == before + text.upper() + "OK"
+    assert U.summary(m.events[seen:])["errors"] == []
 
 
-def test_a_request_the_device_lacks_ends_in_stall(cdc):
+def test_a_request_the_device_lacks_ends_in_stall():
     """Catches a host that hangs on STALL, and a control endpoint left dead by one."""
+    cdc = _cdc()
     cdc.host('Request 0xC0 0x77 0 0 4 ""')
     cdc.run(0.02)
     cdc.host('Request 0x80 6 0x0100 0 18 ""')
