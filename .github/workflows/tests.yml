@@ -1,5 +1,7 @@
 # Full test suite on Linux and Windows, each with everything README's Setup lists: KiCad 10 with its 3D
-# models, ngspice, Renode and ARM GCC. Keep the two in step.
+# models, ngspice, Renode and ARM GCC. Keep the two in step. The suite is cut into parts that run side by side, by
+# file and measured time (tests/ci_parts.py); the job "all tests" is the one to require: it is green only when every
+# part passed and together they ran each test of a plain run once.
 name: tests
 
 on:
@@ -19,6 +21,7 @@ concurrency:
 env:
   RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
   ARM_GCC_VERSION: "13.2.rel1"   # the version Ubuntu 24.04's gcc-arm-none-eabi is built from
+  PARTS: "5"   # as many as matrix.part lists
   ARM_GCC_WINDOWS_SHA256: 51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f
 
 jobs:
@@ -26,9 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        os: [ubuntu-24.04, windows-2022]     # "all tests" names them too
+        part: [1, 2, 3, 4, 5]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -109,21 +113,48 @@ jobs:
           "$PY" -m pip install --upgrade pip
           "$PY" -m pip install -r requirements-test.txt pytest-timeout
 
-      - name: Tests (tests/test_*.py)
+      - name: This part's tests (tests/test_*.py)
         run: |
-          "$PY" -m pytest tests/test_*.py -p no:cacheprovider -q -rfE --timeout=900 \
-            -W error::ResourceWarning --continue-on-collection-errors
+          code=0
+          "$PY" tests/ci_parts.py collect "$RUNNER_TEMP/record" || code=1
+          "$PY" tests/ci_parts.py tests ${{ matrix.os }} ${{ matrix.part }} $PARTS "$RUNNER_TEMP/record" || code=1
+          exit $code
 
-      - name: Whole-flow scripts (tests/*_test.py)
+      - name: This part's whole-flow scripts (tests/*_test.py)
         if: success() || failure()
-        env:
-          PYTHONHASHSEED: "0"   # as tests/run_tests.py runs them
         run: |
-          fails=0
-          for s in tests/*_test.py; do
-            [ "$s" = tests/TEMPLATE_test.py ] && continue
-            echo "::group::$s"
-            if "$PY" "$s"; then echo "PASS $s"; else echo "FAIL $s"; fails=$((fails + 1)); fi
-            echo "::endgroup::"
-          done
-          [ "$fails" -eq 0 ]
+          "$PY" tests/ci_parts.py scripts ${{ matrix.os }} ${{ matrix.part }} $PARTS "$RUNNER_TEMP/record"
+
+      - name: Keep the record of what ran
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/record
+          retention-days: 14
+          overwrite: true   # a part run again replaces its record
+
+  all:
+    name: all tests
+    needs: test
+    if: always()   # a part that failed, was cancelled or never ran must not leave this one skipped, which reads as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every part passed
+        run: |
+          echo "the parts together: ${{ needs.test.result }}"
+          [ "${{ needs.test.result }}" = success ]
+
+      - uses: actions/checkout@v4
+        if: always()
+
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: "*-*"
+          path: records
+
+      - name: Together they ran every test of a plain run, once
+        if: always()
+        run: python3 tests/ci_parts.py check records $PARTS ubuntu-24.04 windows-2022
