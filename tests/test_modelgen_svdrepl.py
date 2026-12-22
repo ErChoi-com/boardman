@@ -1080,16 +1080,16 @@ def test_ports_go_straight_to_the_exti_when_the_port_select_class_takes_no_port_
     assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]
 
 
-def _exti_svd(work, bank2=False, imr_lines=20):
+def _exti_svd(work, bank2=False, imr_lines=20, emr_at=0x84):
     """A C0/G0-layout EXTI (RM0490, RM0444): RTSR1 0x00 .. FPR1 0x10, EXTICR1-4 0x60, IMR1 0x80, EMR1 0x84."""
     rt = [f"RT{i}" for i in range(16)]
     regs = [C.reg("RTSR1", 0, rt), C.reg("FTSR1", 4, rt), C.reg("SWIER1", 8, rt), C.reg("RPR1", 0xC, rt),
             C.reg("FPR1", 0x10, rt), *[C.reg(f"EXTICR{i + 1}", 0x60 + 4 * i, ["EXTI0"]) for i in range(4)],
-            C.reg("IMR1", 0x80, [f"IM{i}" for i in range(imr_lines)]), C.reg("EMR1", 0x84, ["EM0"])]
+            C.reg("IMR1", 0x80, [f"IM{i}" for i in range(imr_lines)]), C.reg("EMR1", emr_at, ["EM0"])]
     if bank2:
         regs += [C.reg(n, 0x20 + 4 * i, ["X0", "X1"]) for i, n in enumerate(("RTSR2", "FTSR2", "SWIER2", "RPR2", "FPR2"))]
         regs += [C.reg("IMR2", 0x90, ["IM32", "IM33", "IM34"]), C.reg("EMR2", 0x94, ["EM32"])]
-    f = _write(work, f"e{int(bank2)}_{imr_lines}.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40021800, "regs": regs}]))
+    f = _write(work, f"e{int(bank2)}_{imr_lines}_{emr_at}.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40021800, "regs": regs}]))
     return M.read_svd(f)["peripherals"]["EXTI"]
 
 
@@ -1100,6 +1100,7 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     C0 shipped with Renode's STM32WBA_EXTI (a button counted twice), lines invented, an F4 EXTI swapped."""
     sp = _exti_svd(work)
     assert M._g0_exti(sp) == {"configurableLines1": "0xFFFF", "lines1": "0xFFFFF"}
+    assert M._g0_exti(_exti_svd(work, emr_at=0x80)) == M._g0_exti(sp)   # G071's SVD puts EMR1 at IMR1's offset
     assert M._g0_exti(_exti_svd(work, bank2=True)) == {
         "configurableLines1": "0xFFFF", "lines1": "0xFFFFF", "configurableLines2": "0x3", "bank2Offset": "0x20",
         "lines2": "0x7", "mask2Offset": "0x90"}
@@ -1328,3 +1329,34 @@ def test_timer_pin_links_follow_sts_pin_table_as_the_examples_read_it(monkeypatc
              "peripherals": {n: dict(g, irqs={}, props={}, size=0x400, **{"from": "x"}) for n, g in gen.items()}}
     text = M.repl_text(model, core=False)
     assert "gpioPortA:\n    6 -> timer3@0" in text           # output 6 is in [0-15] too: a second entry
+
+
+def test_ports_get_no_exti_link_when_the_port_select_block_names_them_in_a_property(work):
+    """F1's AFIO (STM32F1AFIO) takes the ports as its gpioPorts property and selects the port itself; Renode's
+    F103 file gives the ports no EXTI link. Ours once wired every port straight to the EXTI from another chip's
+    template, so PA1 fired line 1 with EXTICR1 giving it to port B (the firmware check on a generated F103)."""
+    port = [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]
+    f1 = _write(work, "f1.svd", C.svd_text("F1", [
+        {"name": "GPIOA", "base": 0x40010800, "regs": port}, {"name": "GPIOB", "base": 0x40010C00, "derived": "GPIOA"},
+        {"name": "AFIO", "base": 0x40010000, "regs": [C.reg("EVCR", 0, ["A"]), C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    f1_repl = _write(work, "f1.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40010800, +0x400>\n\n"
+                     "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40010C00, +0x400>\n\n"
+                     "afio: Miscellaneous.STM32_SYSCFG @ sysbus 0x40010000\n    gpioPorts: [gpioPortA, gpioPortB]\n"
+                     "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n"
+                     "    numberOfOutputLines: 16\n")
+    f0 = _write(work, "f0.svd", C.svd_text("F0", [
+        {"name": "GPIOA", "base": 0x48000000, "regs": port}, {"name": "GPIOB", "base": 0x48000400, "derived": "GPIOA"},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    f0_repl = _write(work, "f0.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x48000000, +0x400>\n"
+                     "    [0-15] -> exti@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x48000400, +0x400>\n"
+                     "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n"
+                     "    numberOfOutputLines: 16\n")
+    known = M.learn([(f1_repl, f1), (f0_repl, f0)])
+    model, _ = M.generate(f1, [k for k in known if k["chip"] != "f1"] + [k for k in known if k["chip"] == "f1"
+                                                                         and k["stem"] != M.PORT_STEM], C.CATALOGUE)
+    p = model["peripherals"]
+    afio = next(n for n, g in p.items() if g["addr"] == 0x40010000)
+    assert "gpioPortA" in str(p[afio]["props"]), p[afio]
+    assert not [l for n in ("gpioPortA", "gpioPortB") for l in p[n].get("links", []) if l[1].startswith(("exti", afio))]
+    assert any("selects the port itself" in x for x in model["notes"])

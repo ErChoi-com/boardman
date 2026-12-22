@@ -37,10 +37,10 @@ def st_pins(device: str) -> dict:
             d = seen.setdefault(p["address"], {"name": p["name"], "pins": {}})
             for x in p.get("pins") or ():
                 m = PIN.match(x["pin"])
-                if not m or x.get("af") is None:
+                if not m:
                     continue
-                key = (m.group(1), int(m.group(2)), x["signal"])
-                if d["pins"].setdefault(key, x["af"]) != x["af"]:
+                key = (m.group(1), int(m.group(2)), x["signal"])     # F1 remaps through AFIO: no AF number (None)
+                if d["pins"].setdefault(key, x.get("af")) != x.get("af"):
                     bad.add((p["address"], key))
     for a, key in bad:
         seen[a]["pins"].pop(key, None)
@@ -109,7 +109,7 @@ def learn(examples) -> dict:
             sigs = [af for (L, p, _), af in st[ta]["pins"].items() if (L, p) == (letter, pin)]
             v = votes.setdefault(pt, {"af": 0, "instance": 0, "all": 0})
             v["all"] += 1
-            v["af"] += x in sigs
+            v["af"] += x in sigs and x is not None
             v["instance"] += _number(st[ta]["name"]) == x
     by_key = {}
     for (key, chip, ta), listed in lists.items():

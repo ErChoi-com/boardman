@@ -1359,7 +1359,8 @@ def _g0_exti(sp):
         lay.setdefault(n, []).append(o)
     for v in lay.values():
         v.sort()
-    first = {"RTSR#": 0x00, "FTSR#": 0x04, "SWIER#": 0x08, "RPR#": 0x0C, "FPR#": 0x10, "IMR#": 0x80, "EMR#": 0x84}
+    first = {"RTSR#": 0x00, "FTSR#": 0x04, "SWIER#": 0x08, "RPR#": 0x0C, "FPR#": 0x10, "IMR#": 0x80}   # not EMR1:
+    # the event mask has no part in interrupts, and G071's SVD lists it at IMR1's 0x80 (RM0444: 0x84)
     if any(lay.get(n, [None])[0] != o for n, o in first.items()) or lay.get("EXTICR#") != [0x60, 0x64, 0x68, 0x6C]:
         return None
     shape = sp.get("shape", ())
@@ -1736,6 +1737,14 @@ def port_routing(gen, S, known) -> list:
     sel = selectors[0] if len(selectors) == 1 else None
     by_port = sel is not None and gen[sel]["type"] in takes_ports
     ports = sorted(n for n, g in blocks.items() if g.get("stem") == PORT_STEM)
+    named = [n for n in ports if sel and any(re.search(rf"\b{n}\b", str(v)) for v in gen[sel]["props"].values())]
+    if sel and sel != exti and named:            # the port-select block names the ports in a property (F1's
+        for n in ports:                          # STM32F1AFIO gpioPorts): it selects the port itself
+            gone = [l for l in gen[n].get("links", []) if l[1].partition("#")[0] in (exti, sel)]
+            gen[n]["links"] = [l for l in gen[n].get("links", []) if l not in gone]
+        notes.append(f"ports: no links to {exti}: {sel} ({gen[sel]['type']}) takes {', '.join(named)} "
+                     f"as a property and selects the port itself")
+        return notes
     for n, g in blocks.items():
         if n != sel and g["type"] in takes_ports and n != exti and n not in ports:
             gone = [l for l in g.get("links", []) if l[1] == exti]

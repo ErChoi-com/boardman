@@ -108,8 +108,16 @@ def block_at(repl: pathlib.Path, addr: int):
 
 def main(spec, models, out):
     rows = []
+    made = pathlib.Path(models) / "newchip.json"
+    loads = {k: v.get("verdict") for k, v in json.loads(made.read_text()).items()} if made.exists() else {}
     for c in json.loads(pathlib.Path(spec).read_text())["chips"]:
         chip, repl = c["chip"], pathlib.Path(models) / f"{c['chip']}.repl"
+        if loads and loads.get(chip) != "LOADS":
+            rows.append((chip, "not checked", f"the generated model does not load ({loads.get(chip) or 'not generated'})", {}))
+            continue
+        if c.get("not_run"):
+            rows.append((chip, "not checked", c["not_run"], {}))
+            continue
         svd = HERE.parent / c["svd"]
         defs, at = facts(svd)
         if defs is None:
