@@ -7,11 +7,11 @@ If not, it waits.
 
 Nothing has been merged since 18 December. What decides the date:
 
-- **No automatic test run on GitHub has ever finished clean** in the ones we looked at (9 finished, 9 failed). The first
+- **No automatic test run on GitHub has finished clean yet:** 8 finished, 8 failed. The first
   runs with the CI repairs are still going.
 - **One drawing fault keeps it red.** The base branch fails `test_07c` (11 wires cross, limit 0). `kicad-polish` at 4438119
   still fails it with 1 crossing, at J1 (ran). So no branch can be clean until that last crossing is fixed.
-- **Runs are slow and pile up.** One takes 1.5 to 2.5 hours. Every push starts a new one and the old ones go on: 22 jobs were running
+- **Runs are slow and pile up.** One takes 1.5 to 2.5 hours. Every push starts a new one and the old ones go on: 29 jobs were running
   at once, 8 of them for older `voltage-checks` commits.
 
 ## Limits
