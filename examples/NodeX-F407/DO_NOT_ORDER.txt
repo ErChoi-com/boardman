@@ -1,0 +1,8 @@
+Do not order this board, and do not use its fab folder.
+
+The saved schematic, board and order files join 13 pairs of nets that should be separate (two labels on one
+spot): USB D+ with D-, DRV_BIN1 with DRV_BIN2, and many of the EXP_ pins. KiCad's DRC is clean because the board
+agrees with the schematic; its ERC warns with multiple_net_names, and check_board fails.
+
+build.py asks for the right nets, and building the board again with today's tools joins none of them. This file goes
+when the rebuilt board is in.
