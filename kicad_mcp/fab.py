@@ -298,7 +298,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         blockers.append({"code": "parity", "why": f"{len(differ)} difference(s) between the board and its schematic: {spots}",
                          "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "
                                 "or waive=['parity']"})
-    elif "parity" in gaps:   # the one check whose absence blocks: nothing says this board is the drawn circuit
+    # the one check whose absence blocks: nothing says this board is the drawn circuit. A symbol field left
+    # out of the comparison is only told: it changes no part, value, footprint or net
+    elif drc["schematic_parity"] is None or any(k in PARITY_KINDS and k != "footprint_symbol_field_mismatch" for k in off):
         how = "not" if drc["schematic_parity"] is None else "only partly"
         blockers.append({"code": "parity", "why": f"the board could {how} be compared with its schematic: {gaps['parity']}",
                          "fix": "put the schematic beside the board under the same name (and let the project report "
