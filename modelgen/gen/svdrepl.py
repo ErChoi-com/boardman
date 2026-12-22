@@ -489,7 +489,7 @@ def learn(pairs) -> list[dict]:
                         conns.setdefault(sig, conn)        # the vendor's signal on that line: EV, ER
                 elif sigs:                                 # a list is known only for the whole set of signals
                     conns.setdefault(SIGNAL_SET.join(sigs), conn)   # on the line (BRK+COM+TRG+UP)
-            known.append({"chip": Path(repl).stem, "svd_path": str(svd), "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
+            known.append({"chip": Path(repl).stem, "repl_path": str(repl), "svd_path": str(svd), "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
                           "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
@@ -1892,6 +1892,9 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
     notes += line_wires(gen)
     notes += named_exti_lines(gen, read_svd(Path(svd_path))["peripherals"])
     notes += _width_counts(gen, svd_path)
+    if vendor_tables():                          # ST's pin table: timer <-> GPIO alternate-function links
+        import pinlinks
+        notes += pinlinks.links(gen, read_svd(Path(svd_path))["name"] or "", pinlinks.model_for(known))
     notes += event_links(gen, svd_path, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
@@ -2026,6 +2029,7 @@ def repl_text(model: dict, core: bool = True) -> str:
     wires = _combined(model, target) if target else {}
     for name, (lines, inputs) in sorted(wires.get("combiners", {}).items(), key=lambda t: t[1][0]):
         out += [f"{name}: {COMBINER} @ none", f"    numberOfInputs: {inputs}", f"    -> {target}@{lines}", ""]
+    later = {}
     for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
         out += provenance(p)
         at = f"<0x{p['addr']:08X}, +0x{p['size']:X}>" if p.get("size") else f"0x{p['addr']:08X}"
@@ -2045,14 +2049,20 @@ def repl_text(model: dict, core: bool = True) -> str:
         for conn, tgt, idx in p.get("links", []):
             if not (conn.startswith("[") and conn in p["irqs"]):    # a range drives one block
                 targets.setdefault(conn, []).append((tgt, idx))
+        in_range = {x for c in targets if c.startswith("[") for x in (_range_sources(c) or ())}
         for conn, ts in targets.items():
             if conn.startswith("["):
                 tgt, idx = ts[0]
                 line = f"{tgt}@[{', '.join(map(str, idx))}]"
             else:
                 line = " | ".join(f"{tgt}@{n}" for tgt, idx in ts for n in idx)
+            if conn in in_range:                 # an output a range already drives: a second entry, as Renode's
+                later.setdefault(name, []).append(f"    {conn} -> {line}")   # files write pin links
+                continue
             out.append(f"    -> {line}" if conn == "" else f"    {conn} -> {line}")
         out.append("")
+    for name, lines in later.items():
+        out += [f"{name}:"] + lines + [""]
     return "\n".join(out)
 
 

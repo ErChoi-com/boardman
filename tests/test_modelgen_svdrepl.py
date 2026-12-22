@@ -1282,3 +1282,49 @@ def test_ra_gpt_channel_counts_come_from_the_svds_instance_names(tmp_path):
 def test_hex_ranges_are_numbered_outputs():
     assert M._range_sources("[0x00-0x03]") == ["0", "1", "2", "3"]
     assert M._numbered("[0x09-0x0A, 12]") == [9, 10, 12] and M._numbered("[TriggerInterrupt]") is None
+
+
+def test_timer_pin_links_follow_sts_pin_table_as_the_examples_read_it(monkeypatch):
+    """Output k of a timer carries the signals each of whose pins the examples list on output k (CH1 and CH1N),
+    learned with nothing named; @ is the alternate-function number when the examples' links say so. A chip
+    whose links mostly fit no signal of its table (paired with another chip's) teaches nothing."""
+    import pinlinks as PL
+    T, P = "Timers.STM32_Timer", "GPIOPort.STM32_GPIOPort"
+    tables = {
+        "A": {0x4000: {"name": "TIM1", "pins": {("A", 8, "CH1"): 1, ("B", 13, "CH1N"): 1, ("A", 9, "CH2"): 1,
+                                                 ("A", 12, "ETR"): 1}},
+              0x100: {"name": "GPIOA", "pins": {}}, 0x200: {"name": "GPIOB", "pins": {}}},
+        "B": {0x4000: {"name": "TIM3", "pins": {("A", 6, "CH1"): 2, ("C", 6, "CH1"): 2, ("A", 7, "CH2"): 2,
+                                                 ("D", 2, "ETR"): 2}},
+              0x5000: {"name": "TIM1", "pins": {("A", 8, "CH1"): 1, ("C", 9, "CH1N"): 1}},
+              0x100: {"name": "GPIOA", "pins": {}}, 0x300: {"name": "GPIOC", "pins": {}}},
+        "C": {0x4000: {"name": "TIM3", "pins": {("A", 0, "CH1"): 1}}, 0x100: {"name": "GPIOA", "pins": {}}},
+    }
+    monkeypatch.setattr(PL, "st_pins", lambda device: tables[device])
+    def repl(timer_links, ports):
+        R = {"timer": {"type": T, "addr": 0x4000, "links": timer_links}}
+        R.update({n: {"type": P, "addr": a, "links": []} for n, a in ports.items()})
+        return R
+    a = repl([("0", "pa#8", [1]), ("0", "pb#13", [1]), ("0", "pa#12", [1]), ("1", "pa#9", [1])],
+             {"pa": 0x100, "pb": 0x200})
+    b = repl([("0", "pa#6", [2]), ("0", "pc#6", [2]), ("1", "pa#7", [2])], {"pa": 0x100, "pc": 0x300})
+    b["timer1"] = {"type": T, "addr": 0x5000, "links": [("0", "pa#8", [1]), ("0", "pc#9", [1])]}   # CH1N: 2 chips
+    a["pa"]["links"], a["pb"]["links"] = [("8", "timer", [0])], [("13", "timer", [0])]     # pin -> timer input
+    b["pa"]["links"] = [("6", "timer", [0]), ("8", "timer1", [0])]
+    b["pc"]["links"] = [("6", "timer", [0]), ("9", "timer1", [0])]
+    c = repl([("0", "pa#5", [9]), ("0", "pa#4", [9])], {"pa": 0x100})      # fits no signal of its table
+    m = PL.learn([("a", "A", a), ("b", "B", b), ("c", "C", c)])
+    assert m["misfit"] == ["c"]
+    assert m["signals"][(T, P, "out", "0")] == {"CH1", "CH1N"}   # ETR: TIM3's PD2 is listed nowhere
+    assert m["signals"][(T, P, "out", "1")] == {"CH2"} and m["at"] == {P: "af"}
+    gen = {"timer3": {"type": T, "addr": 0x4000, "links": []},
+           "gpioPortA": {"type": P, "addr": 0x100, "links": [("[0-15]", "exti", list(range(16)))]},
+           "gpioPortC": {"type": P, "addr": 0x300, "links": []}}
+    notes = PL.links(gen, "B", m)
+    assert sorted(gen["timer3"]["links"]) == [("0", "gpioPortA#6", [2]), ("0", "gpioPortC#6", [2]),
+                                              ("1", "gpioPortA#7", [2])]
+    assert ("6", "timer3", [0]) in gen["gpioPortA"]["links"] and notes
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": [],
+             "peripherals": {n: dict(g, irqs={}, props={}, size=0x400, **{"from": "x"}) for n, g in gen.items()}}
+    text = M.repl_text(model, core=False)
+    assert "gpioPortA:\n    6 -> timer3@0" in text           # output 6 is in [0-15] too: a second entry
