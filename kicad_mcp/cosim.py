@@ -68,6 +68,7 @@ VDD_PINS = ("VDD", "VDDIO", "VCC", "VDDIO2", "IOVDD", "3V3")
 VDDA_PINS = ("VDDA", "AVCC", "ADC_AVDD", "ADC_VREF")
 MODULE_USB = (5.0, 200.0)       # a Pico's USB socket: volts on VBUS; ohms from 3V3 to ADC_VREF on the module
 RIPPLE_SPAN = 20                # slices over which an analog input's ripple is judged
+RIPPLE_MOVES = 15               # slices of them it has to move in: a level that steps now and then is no ripple
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
@@ -790,6 +791,7 @@ class Cosim:
                 continue
             was = self._ripple.setdefault(an["pin"], [v["last"], 0, []])
             step, (last, way, turns) = RIPPLE_STEP * self.plan["vref"], was
+            moves = max(last, v["max"]) - min(last, v["min"]) > step
             over, under = v["max"] - max(last, v["last"]), min(last, v["last"]) - v["min"]
             path = [last, v["last"]]
             if max(over, under) > step:                         # there and back inside the slice
@@ -799,11 +801,14 @@ class Cosim:
                 if abs(z - a) > step:
                     n += bool(way) and (z > a) != (way > 0)
                     way = z - a
-            was[:] = [v["last"], way, [*turns, n][-RIPPLE_SPAN:]]
-            if len(was[2]) < RIPPLE_SPAN or sum(was[2]) < RIPPLE_TURNS:
+            was[:] = [v["last"], way, [*turns, (n, moves)][-RIPPLE_SPAN:]]
+            turned = sum(n for n, _ in was[2])
+            if len(was[2]) < RIPPLE_SPAN or turned < RIPPLE_TURNS or sum(m for _, m in was[2]) < RIPPLE_MOVES:
                 continue
-            pwms = [w[1] for w in self._want.values() if w[0] == "pwm"]
-            period = 1 / min(pwms) if pwms else 2 * RIPPLE_SPAN * self.slice / sum(was[2])
+            # which PWM it comes from isn't known: of those fast enough to look like this, slices for the fastest show them all
+            pwms = [w[1] for w in self._want.values() if w[0] == "pwm" and w[1] * self.slice > 1 / 10]
+            period = 1 / max(pwms) if pwms else 2 * RIPPLE_SPAN * self.slice / turned
+            period = min(period, 5 * self.slice)
             self.bench.add_note(f"Co-simulation: {an['net']} ripples faster than the {self.slice * 1e3:g} ms slices show the "
                                 f"firmware, so an ADC reading is any point of the ripple: give slice_s about {period / 10:.1g}.")
 

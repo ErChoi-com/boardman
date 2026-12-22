@@ -3,7 +3,7 @@
 bench.Bench holds the plan of the board, its inputs, the session and what a user sees; a backend runs the chip.
 backend_renode.RenodeBackend is one, bench_worker.WorkerBackend the other. A backend owns simulated time: it only
 moves in advance(), by exactly the seconds asked for, and every pin, volt and byte given before it counts from its
-start. What a backend can't do, it declares in `capabilities`; a BackendError means the simulator is gone, and only
+start. What a backend can't do, it declares in `cannot`; a BackendError means the simulator is gone, and only
 start() goes on from there.
 """
 from __future__ import annotations
@@ -45,6 +45,7 @@ class Backend(abc.ABC):
     def stop(self) -> None:
         """End the simulator; harmless when it isn't running."""
 
+    # After a failed start, or stop(), every method below raises BackendError until the next start().
     @property
     @abc.abstractmethod
     def process(self):

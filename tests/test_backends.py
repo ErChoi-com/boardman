@@ -22,6 +22,7 @@ from kicad_mcp import bench as B
 from kicad_mcp import fwsim
 from kicad_mcp import schematic as SC
 from kicad_mcp.backend import BackendError
+from kicad_mcp.cosim import elf_symbols
 from kicad_mcp.project import create_project
 
 SOURCE = Path(__file__).resolve().parent / "firmware" / "contract.c"
@@ -30,24 +31,32 @@ _MADE: dict = {}
 # chip: (symbol, value, {pin name: net}, serial port, ADC steps a volt, a conversion in us, supply)
 CHIPS = {
     "atmega328p": ("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU",
-                   {"PB0": "LED", "PD5": "PWM", "PD2": "IN", "PD3": "OD", "PC0": "AIN", "PD0": "RXD", "PD1": "TXD"},
+                   {"PB0": "LED", "PD5": "PWM", "PD2": "IN", "PD3": "OD", "PC0": "AIN", "PD0": "RXD", "PD1": "TXD", "PC1": "AIN2",
+                    "PD4": "BTN", "PD7": "IN2", "PB1": "LED2"},
                    "usart0", 1024 / 5.0, 104.0, "+5V"),
     "rp2040": ("MCU_RaspberryPi:RP2040", "RP2040",
-               {"GPIO25": "LED", "GPIO16": "PWM", "GPIO3": "IN", "GPIO4": "OD", "GPIO26": "AIN", "GPIO0": "TXD", "GPIO1": "RXD"},
+               {"GPIO25": "LED", "GPIO16": "PWM", "GPIO3": "IN", "GPIO4": "OD", "GPIO26": "AIN", "GPIO0": "TXD", "GPIO1": "RXD",
+                "GPIO27": "AIN2", "GPIO5": "BTN", "GPIO6": "IN2", "GPIO7": "LED2"},
                "uart0", 4096 / 3.3, 2.0, "+3V3"),
     "stm32f072": ("MCU_ST_STM32F0:STM32F072C8Tx", "STM32F072C8T6",
-                  {"PB0": "LED", "PA6": "PWM", "PB4": "IN", "PB5": "OD", "PA0": "AIN", "PA9": "TXD", "PA10": "RXD"},
+                  {"PB0": "LED", "PA6": "PWM", "PA4": "IN", "PB5": "OD", "PA0": "AIN", "PA9": "TXD", "PA10": "RXD", "PA1": "AIN2",
+                   "PB6": "BTN", "PB7": "IN2", "PB1": "LED2"},
                   "usart1", 4095 / 3.3, 18.0, "+3V3"),
 }
+# the register the firmware's `u` writes, in a peripheral the simulator hasn't got
+LACKS = {"atmega328p": 0x4C, "stm32f072": 0x40024000}         # the RP2040's backend reads RAM and flash only
 each = pytest.mark.parametrize("chip", CHIPS)
 
 
 def _elf(chip: str) -> str:
     if ("elf", chip) in _MADE:
         return _MADE["elf", chip]
+    if ("no elf", chip) in _MADE:
+        raise AssertionError("contract.c doesn't build, see the first failure")
+    _MADE["no elf", chip] = True
     out = str(_DIR / f"{chip}.elf")
     if chip == "rp2040":
-        cm = (P.FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "contract.c")
+        cm = (P.FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "contract.c").replace("hardware_pwm", "hardware_pwm hardware_spi")
         out = P._build("contract", {"CMakeLists.txt": cm, "contract.c": SOURCE})
     else:
         cc, flags = {"atmega328p": ("avr-gcc", ["-mmcu=atmega328p", "-Os"]),
@@ -85,13 +94,16 @@ def _board(chip: str) -> tuple[str, str]:
                 SC.label_pin(sch, p["pin"], nets[name])
         assert done == set(nets), (chip, set(nets) - done)
         for ref, lib, value, x, wires in (
-                ("J1", "Connector_Generic:Conn_01x06", "header", 40, ("RXD", "TXD", "IN", "OD", "PWM", "AIN")),
+                ("J1", "Connector_Generic:Conn_01x08", "header", 40, ("RXD", "TXD", "IN", "OD", "PWM", "AIN", "AIN2", "IN2")),
+                ("R2", "Device:R", "1k", 160, ("LED2", "LED2K")), ("D2", "Device:LED", "green LED", 180, ("LED2K", vcc)),
+                ("R3", "Device:R", "10k", 200, ("IN2", vcc)), ("SW1", "Switch:SW_Push", "button", 220, ("BTN", "GND")),
                 ("R1", "Device:R", "1k", 60, ("LED", "LEDA")), ("D1", "Device:LED", "red LED", 80, ("GND", "LEDA"))):
             SC.add_symbol(sch, lib, x, 40 if ref != "J1" else 100, ref=ref, value=value)
             for i, net in enumerate(wires, 1):
-                (SC.connect_power if net == "GND" else SC.label_pin)(sch, f"{ref}.{i}", net)
+                (SC.connect_power if net in ("GND", vcc) else SC.label_pin)(sch, f"{ref}.{i}", net)
         pins = _DIR / f"{chip}.json"
-        fn = {"PA6": "TIM3_CH1", "PA0": "ADC_IN0", "PB0": "GPIO_Output", "PB4": "GPIO_Input", "PB5": "GPIO_Output",
+        fn = {"PA6": "TIM3_CH1", "PA0": "ADC_IN0", "PB0": "GPIO_Output", "PA4": "GPIO_Input", "PB5": "GPIO_Output",
+              "PA1": "ADC_IN1", "PB6": "GPIO_Input", "PB7": "GPIO_Input", "PB1": "GPIO_Output",
               "PA9": "USART1_TX", "PA10": "USART1_RX"} if chip == "stm32f072" else {}
         hz = {"atmega328p": 16_000_000, "rp2040": 125_000_000, "stm32f072": 8_000_000}[chip]
         pins.write_text(json.dumps({"mcu": CHIPS[chip][1], "sysclk_hz": hz, "pins": {
@@ -110,7 +122,7 @@ class Rig:
         sch, pins = _board(chip)
         self.dir = Path(tempfile.mkdtemp(dir=_DIR))
         self.plan, self.b = B.backend_for(sch, elf or _elf(chip), pins, None, self.dir, 48)
-        self.pins = {d["pin"]: None for d in self.plan["digital"] + self.plan["analog"]}
+        self.pins = {d["pin"]: None for d in self.plan["digital"] + self.plan["analog"] + self.plan["buttons"]}
         self.volts = {a["pin"]: 0.0 for a in self.plan["analog"]}
         self.text, self.notes, self.errors, self.events = "", [], [], []
         try:
@@ -126,10 +138,12 @@ class Rig:
     def __exit__(self, *_):
         self.b.stop()
 
-    def inputs(self, volts=None, **pins):
+    def inputs(self, volts=None, volts2=None, **pins):
         self.pins.update({self.net[n]: v for n, v in pins.items()})
         if volts is not None:
             self.volts[self.net["AIN"]] = volts
+        if volts2 is not None:
+            self.volts[self.net["AIN2"]] = volts2
         assert self.b.set_inputs(self.pins, self.volts, frozenset([self.net["AIN"]] if volts is not None else [])) == []
 
     def run(self, seconds: float):
@@ -163,10 +177,14 @@ def test_time_moves_by_exactly_what_was_asked(chip):
         for dt in (0.001, 0.000_037, 0.0123, 0.05, 0.000_5, 0.2):
             t += dt
             assert abs(r.run(dt).t - t) < 2e-6, (dt, t)
-        times = [e["t"] for e in r.events]
+        times = [e["t"] for e in r.events if e["led"] == "D1"]
         gaps = [b - a for a, b in zip(times, times[1:])]
         assert len(gaps) >= 20 and all(abs(g - 0.01) < 2e-5 for g in gaps), gaps
-        assert [e["on"] for e in r.events[:4]] == [True, False, True, False] and {e["led"] for e in r.events} == {"D1"}
+        assert [e["on"] for e in r.events if e["led"] == "D1"][:4] == [True, False, True, False]
+        for _ in range(50):
+            t += 2.4e-6
+            s = r.run(2.4e-6)
+        assert abs(s.t - t) < 2e-6, (s.t, t)
         assert abs(int(r.ask("n")) - r.b.snapshot().t * 1000) <= 3
 
 
@@ -174,21 +192,94 @@ def test_time_moves_by_exactly_what_was_asked(chip):
 def test_pins_pulls_and_open_drain(chip):
     """An input follows its pull until the board drives it; an open-drain pin is low when the chip pulls it down, high
     on its pull, and low when only the board pulls it down.
-    Catches: a pull not simulated or reported, a level that stays after it is let go, wired-AND missing."""
+    Each change is an interrupt, also when the pull makes it. A pin with a pull of the board's own reads as that.
+    Catches: a pull not simulated or reported, a level that stays after it is let go, wired-AND missing, an interrupt
+    that never comes for a held pin, or comes with no change."""
     with Rig(chip) as r:
         r.run(0.005)
-        for drive, level in ((None, 1), (0, 0), (1, 1), (0, 0), (None, 1)):
+        edges = int(r.ask("e"))
+        assert edges in (0, 1), edges                   # at most the pull coming on
+        for drive, level in ((None, 1), (1, 1), (None, 1), (0, 0), (1, 1), (0, 0), (None, 1)):
             r.inputs(IN=drive)
             s = r.run(0.002)
             q, od = s.pins[r.net["IN"]], s.pins[r.net["OD"]]
             assert (q["mode"], q["level"], q["pull"]) == ("in", level, "up"), (drive, q)
             assert od["level"] == level and r.ask("i")[0] == str(level), (drive, od)
+        assert int(r.ask("e")) - edges == 202, "two falling edges, then two rising ones"
+        for drive, level in ((None, 1), (0, 0), (1, 1), (0, 0), (None, 1)):
+            r.inputs(IN2=drive)
+            r.run(0.002)
+            assert r.ask("i")[3] == str(level), drive
         r.inputs(OD=0)
         s = r.run(0.002)
         if "open_drain" in r.b.cannot:
             assert s.pins[r.net["OD"]]["level"] == 1, "open drain works now: take it out of `cannot`"
         else:
-            assert s.pins[r.net["OD"]]["level"] == 0 and r.ask("i") == "10", s.pins[r.net["OD"]]
+            assert s.pins[r.net["OD"]]["level"] == 0 and r.ask("i") == "1011", s.pins[r.net["OD"]]
+
+
+@each
+def test_a_button_and_leds(chip):
+    """A button to ground reads low while pressed. A lit LED is on, whichever level lights it, now and in its last event.
+    Catches: buttons ignored, an LED shown the wrong way round."""
+    with Rig(chip) as r:
+        r.run(0.005)
+        for pressed in (False, True, False):
+            r.inputs(BTN=0 if pressed else None)
+            r.run(0.002)
+            assert r.ask("i")[2] == str(int(not pressed)), pressed
+        seen = set()
+        for _ in range(8):
+            s = r.run(0.005)
+            assert s.leds["D2"]["on"] is True and s.leds["D1"]["on"] == [e["on"] for e in r.events if e["led"] == "D1"][-1], s.leds
+            seen.add(s.leds["D1"]["on"])
+        assert seen == {True, False}
+
+
+@each
+def test_memory_reads_and_writes(chip):
+    """A variable of the firmware's, both ways, and its neighbours left alone; looking at a peripheral the simulator hasn't
+    got isn't the firmware using it. Catches: bytes shifted or dropped, a write that does nothing."""
+    with Rig(chip) as r:
+        r.run(0.01)
+        at = elf_symbols(_elf(chip))["cell"][0]
+        assert r.b.read_memory(at, 1) == b"A" == r.ask("m").encode()
+        around = r.b.read_memory(at - 2, 6)
+        r.b.write_memory(at, b"Z")
+        assert r.b.read_memory(at - 2, 6) == around[:2] + b"Z" + around[3:] and r.ask("m") == "Z"
+        r.b.write_memory(at - 2, around)
+        assert r.b.read_memory(at - 2, 6) == around and r.ask("m") == "A"
+        if chip in LACKS:
+            r.b.read_memory(LACKS[chip], 1)
+        r.run(0.002)
+        assert r.notes == [] and r.errors == [], (r.notes, r.errors)
+
+
+@each
+def test_firmware_that_crashes_is_an_error(chip):
+    """A jump to where there is nothing. Catches: a chip gone quiet without a word."""
+    with Rig(chip) as r:
+        r.run(0.01)
+        r.b.uart_write(r.uart, [ord("x")])
+        try:
+            r.run(0.02)
+        except BackendError as e:
+            r.errors.append(str(e))
+        assert r.errors, r.notes
+
+
+@each
+def test_the_chips_speed(chip):
+    """`mips` where the simulator has it: a fixed loop takes four times as long at a quarter of it. Elsewhere it is refused."""
+    with Rig(chip) as r:
+        r.run(0.01)
+        if chip != "stm32f072":
+            with pytest.raises(ValueError, match="own clock"):
+                r.b.set_speed(12)
+            return
+        fast = int(r.ask("l"))
+        r.b.set_speed(12)
+        assert 3.7 < int(r.ask("l")) / fast < 4.3, fast
 
 
 @each
@@ -218,16 +309,37 @@ def test_adc_readings_and_how_long_one_takes(chip):
         for v in (0.0, 0.5, 1.65, 3.0):
             r.inputs(volts=v)
             assert abs(int(r.ask("a")) - v * per_volt) <= 2, (v, r.text[-20:])
+        r.inputs(volts=0.5, volts2=2.5)
+        assert abs(int(r.ask("a")) - 0.5 * per_volt) <= 2 and abs(int(r.ask("b")) - 2.5 * per_volt) <= 2, r.text[-20:]
         took = int(r.ask("c")) / 10
         if "adc_time" in r.b.cannot:
             assert took < 0.8 * us, f"{took} us: conversions take their time now: take it out of `cannot`"
         else:
             assert abs(took - us) < 0.1 * us + 1.5, took
+        r.inputs(volts=3.0)
+        high = r.ask("d")
+        r.inputs(volts=0.0)
+        if "analog_levels" in r.b.cannot:
+            assert high == r.ask("d"), "a digital read sees the volts now: take it out of `cannot`"
+        else:
+            assert (high, r.ask("d")) == ("1", "0")
+            r.inputs(AIN=1)                             # held at the supply, not at the 0 V it was given
+            assert int(r.ask("a")) >= 1020, r.text[-20:]
+            r.inputs(AIN=None)
+        r.inputs(volts=1.5)
+        if "supply" in r.b.cannot:
+            with pytest.raises(ValueError):
+                r.b.set_supply(3.0)
+        else:
+            vcc = 5.0 if chip == "atmega328p" else 3.3
+            r.b.set_supply(0.9 * vcc)
+            assert abs(int(r.ask("a")) - 1.5 * per_volt / 0.9) <= 2, r.text[-20:]
 
 
 @each
 def test_serial_port_both_ways(chip):
-    """200 bytes in one go, in short steps. Catches: a byte lost at a step's end or when typed faster than the line."""
+    """200 bytes in one go, in short steps; a carriage return is dropped; 100 characters take their time on the line.
+    Catches: a byte lost at a step's end or when typed faster than the line, text sent in no time without a word."""
     with Rig(chip) as r:
         r.run(0.01)
         assert r.text == "boot\n", r.text
@@ -236,17 +348,30 @@ def test_serial_port_both_ways(chip):
         for _ in range(200):
             r.run(0.00037)
         assert r.text == "boot\n" + "".join(chr(ord(c) + 1) for c in sent), r.text
+        r.b.uart_write(r.uart, [12, ord("p"), 0xC2, 0xA8])      # comes back as CR, q, and the two bytes of an e with an accent
+        for _ in range(200):
+            r.run(0.000_01)
+        assert r.text.endswith("9:q\u00e9"[1:]), r.text[-6:]
+        took = int(r.ask("s").strip("."))
+        if "uart_time" in r.b.cannot:
+            assert took <= 1, f"{took} ms: sending takes its time now: take it out of `cannot`"
+        else:
+            assert 5 <= took <= 9, took                 # 8.7 ms, less what fits in a FIFO
 
 
 @each
 def test_a_peripheral_the_simulator_lacks_is_reported(chip):
-    """Nothing before it is used, then one note. Catches: a stub that swallows the firmware's writes without a word."""
+    """Nothing before it is used, then one note, and another for another one. Catches: a stub that swallows the
+    firmware's writes without a word, only the first of them told."""
     with Rig(chip) as r:
         r.run(0.02)
         assert r.notes == [] and r.errors == [], (r.notes, r.errors)
         r.ask("u")
         r.run(0.01)
         assert len(r.notes) == 1 and "isn't simulated" in r.notes[0], r.notes
+        r.ask("v")
+        r.run(0.01)
+        assert len(set(r.notes)) == len(r.notes) == 2 and "isn't simulated" in r.notes[1], r.notes
 
 
 @each
@@ -291,6 +416,16 @@ def test_a_dead_or_hung_simulator_is_an_error_and_a_restart_is_clean(chip):
             r.inputs()
             s = r.run(0.02)
             assert abs(s.t - 0.02) < 2e-6 and r.text == "boot\n" and s.pins[r.net["IN"]]["level"] == 1, (how, s.t, r.text)
+        junk = r.dir / "junk.elf"
+        junk.write_bytes(b"no ELF at all")
+        r.b.elf = str(junk)
+        with pytest.raises(ValueError):
+            r.b.start()
+        assert r.b.process is None
+        for do in (lambda: r.run(0.01), lambda: r.inputs(IN=0), r.b.snapshot, lambda: r.b.read_memory(0x100, 1),
+                   lambda: r.b.write_memory(0x100, b"a"), lambda: r.b.uart_write(r.uart, [65])):
+            with pytest.raises(BackendError):
+                do()
 
 
 @each
@@ -305,5 +440,61 @@ def test_what_a_backend_cannot_do_reaches_the_user(chip):
         b.run(0.02)
         b.uart_write(CHIPS[chip][3], "u")
         assert any("isn't simulated" in n for n in b.run(0.02)["noticed"]), b.state()["noticed"]
+        b.set("AIN2", 2.0)
+        b.uart_write(CHIPS[chip][3], "b")
+        b.run(0.02)
+        got = int(b.uart_since({})[0][CHIPS[chip][3]].rstrip().rsplit("b", 1)[1])
+        assert abs(got - 2.0 * CHIPS[chip][4]) <= 2, got
+        b.uart_write(CHIPS[chip][3], "x")
+        try:
+            b.run(0.02)
+        except BackendError:
+            pass
+        assert b.state()["errors"], b.state()
     finally:
         b.close()
+
+
+def test_an_stm32f1s_pulls_reach_its_interrupts():
+    """The F1's pulls sit in other registers than every later STM32's. Holding and letting go each pin, both ways round.
+    Catches: a held pin that never interrupts, the wrong half of CRL/CRH or BSRR."""
+    if not shutil.which("arm-none-eabi-gcc"):
+        raise unittest.SkipTest("no arm-none-eabi-gcc")
+    elf = _DIR / "f1.elf"
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-O1", "-nostdlib", "-ffreestanding", "-static",
+                    "-Wl,--section-start=.vectors=0x08000000", "-Wl,-Ttext=0x08000100", "-Wl,-Tbss=0x20000000", "-Wl,-evectors",
+                    str(SOURCE.parent / "f1_pull.c"), "-o", str(elf)], check=True, capture_output=True)
+    sch = create_project(str(_DIR / "b_f1"), "b")["schematic"]
+    SC.add_symbol(sch, "MCU_ST_STM32F1:STM32F103C8Tx", 120, 100, ref="U1", value="STM32F103C8T6")
+    for p in SC.get_symbol_pins(sch, "U1"):
+        if p["name"].startswith(("VDD", "VBAT", "VSS")):
+            SC.connect_power(sch, p["pin"], "GND" if p["name"].startswith("VSS") else "+3V3")
+        elif p["name"] in ("PA3", "PA4"):
+            SC.label_pin(sch, p["pin"], {"PA3": "DOWN", "PA4": "UP"}[p["name"]])
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 40, 100, ref="J1", value="header")
+    for i, net in enumerate(("DOWN", "UP"), 1):
+        SC.label_pin(sch, f"J1.{i}", net)
+    pins = _DIR / "f1.json"
+    pins.write_text(json.dumps({"mcu": "STM32F103C8T6", "sysclk_hz": 8_000_000, "pins": {
+        "PA3": {"function": "GPIO_Input", "label": "DOWN"}, "PA4": {"function": "GPIO_Input", "label": "UP"}}}))
+    plan, b = B.backend_for(sch, str(elf), str(pins), None, Path(tempfile.mkdtemp(dir=_DIR)), 48)
+    at = elf_symbols(str(elf))
+
+    def read(name):
+        return int.from_bytes(b.read_memory(at[name][0], 4), "little")
+    try:
+        b.start()
+        held = dict.fromkeys(d["pin"] for d in plan["digital"])
+        assert set(held) == {"PA3", "PA4"}
+        b.set_inputs(held, {})
+        b.advance(0.001)
+        got = [(read("level"), read("falls"), read("rises"))]
+        for pin, level in (("PA4", 1), ("PA4", 0), ("PA4", None), ("PA3", 0), ("PA3", 1), ("PA3", None)):
+            held[pin] = level
+            assert b.set_inputs(held, {}) == []
+            s = b.advance(0.001)
+            assert s.errors == [], s.errors
+            got.append((read("level"), read("falls"), read("rises")))
+        assert got == [(1, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 1), (1, 1, 1), (3, 1, 2), (1, 2, 2)], got
+    finally:
+        b.stop()

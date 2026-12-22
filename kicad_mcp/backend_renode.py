@@ -2,6 +2,8 @@
 its GPIO and timer registers."""
 from __future__ import annotations
 
+import codecs
+import contextlib
 import json
 import re
 import subprocess
@@ -31,7 +33,7 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 
 EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
-NO_PERIPHERAL = re.compile(r"non existing peripheral at (0x[0-9A-Fa-f]+)(?:.*\(tag: '([^']+)'\))?")
+NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?\w+ (?:from|to) non existing peripheral at (0x[0-9A-Fa-f]+)(?:.*\(tag: '([^']+)'\))?")
 
 
 class RenodeError(BackendError):
@@ -193,6 +195,15 @@ def _btn(path, pressed):
         _m[path].Release()
 def _pin(port, n, level):
     _m['sysbus.' + port].OnGPIO(n, level)
+def _free(port, n, ext_up, f1):
+    p = _m['sysbus.' + port]
+    if f1:
+        c = ((int(p.ReadDoubleWord(0)) | (int(p.ReadDoubleWord(4)) << 32)) >> 4 * n) & 15
+        up = (int(p.ReadDoubleWord(12)) >> n) & 1 if c == 8 else c == 4 and ext_up
+    else:
+        q = (int(p.ReadDoubleWord(12)) >> 2 * n) & 3
+        up = q == 1 or q == 0 and ext_up
+    p.OnGPIO(n, bool(up))
 def _uin(name, codes):
     u = _m['sysbus.' + name]
     for c in codes:
@@ -274,6 +285,8 @@ class RenodeBackend(Backend):
     cannot = {
         "open_drain": "An open-drain output reads as the level the firmware gave it, also while something else pulls the line low.",
         "adc_time": "An ADC conversion takes no time: the firmware sees its result at once.",
+        "uart_time": "Sending on a serial port takes no time: firmware that waits for its text to go out, or sends too much, looks fine.",
+        "supply": "The ADC's reference stays at the nominal supply (a co-simulation scales the pins' volts to make up for it).",
         "analog_levels": "An analog input read as a digital one sees its pull-up or pull-down, not the volts on it.",
     }
 
@@ -315,6 +328,8 @@ class RenodeBackend(Backend):
         machine = elf_machine(self.elf)
         if machine != EM_ARM:
             raise ValueError(f"{self.elf} is not ARM firmware (ELF machine {machine}), and the board's chip is {self.plan['mcu_part']}")
+        self._due, self._ran = 0.0, 0           # ns asked for since the start, and run
+        self._text: dict = {}                   # UART -> its UTF-8 decoder: a character may come in two steps
         self._unknown: set | None = set()       # accesses to nothing, told already; None: too many, no longer asked for
         self.renode = Renode(log=self.dir / "renode.log")
         self.renode.wall_s = self.wall_s
@@ -327,6 +342,12 @@ class RenodeBackend(Backend):
     @property
     def process(self):
         return self.renode and self.renode.p
+
+    @property
+    def _r(self) -> Renode:
+        if self.renode is None:
+            raise RenodeError("the board isn't running (its last start failed); restart it")
+        return self.renode
 
     def stop(self):
         if self.renode:
@@ -362,21 +383,24 @@ class RenodeBackend(Backend):
                 self._buttons[b["id"]] = want
         for d in p["digital"]:
             pin = p["pins"][d["pin"]]
-            level = bool(pins.get(d["pin"]))        # let go: low under the pull, which the hook applies
-            if self._levels.get(d["pin"]) != level:
-                py.append(f"_pin('{pin['port']}', {pin['line']}, {level})")
+            level = pins.get(d["pin"])
+            if self._levels.get(d["pin"], "") != level:
+                py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external'] == 'up'}, {p['gpio_layout'] == 'f1'})"
+                          if level is None else f"_pin('{pin['port']}', {pin['line']}, {bool(level)})")
                 self._levels[d["pin"]] = level
-        for port, script in self._pull_hooks({pin for pin, v in pins.items() if v is not None}).items():
-            if self._hooks.get(port) != script:
-                hooks.append(f"sysbus SetHookAfterPeripheralRead sysbus.{port} \"{script}\"")
-                self._hooks[port] = script
+        held = {pin for pin, v in pins.items() if v is not None}
+        for when, scripts in (("AfterPeripheralRead", self._pull_hooks(held)), ("BeforePeripheralWrite", self._pull_edges(held))):
+            for port, script in scripts.items():
+                if self._hooks.get((when, port)) != script:
+                    hooks.append(f"sysbus SetHook{when} sysbus.{port} \"{script}\"")
+                    self._hooks[when, port] = script
         if p["adc"]:
             for a in p["analog"]:
                 v = volts[a["pin"]]
                 if self._volts.get(a["pin"]) != v:
                     hooks.append(f"sysbus.{p['adc']} SetVoltage {int(round(v * 1e6))} {a['channel']}")
                     self._volts[a["pin"]] = v
-        for do, lines in ((self.renode.py, py), (self.renode.cmd, hooks)):
+        for do, lines in ((self._r.py, py), (self._r.cmd, hooks)):
             for c in lines:
                 try:
                     do(c)
@@ -417,23 +441,45 @@ class RenodeBackend(Backend):
                              f"((q >> 2*n) & 3 == 0 and n in {ext_dn}))]); value = (value | up) & ~dn")
         return out
 
+    def _pull_edges(self, held: set) -> dict:
+        """The read hook only changes what the firmware reads. So that a pin's interrupt sees it too, a pin nothing holds is
+        moved when the firmware writes the register its pull is in."""
+        p, by_port = self.plan, {}
+        for d in p["digital"]:
+            q = p["pins"][d["pin"]]
+            by_port.setdefault(q["port"], [])
+            if d["pin"] not in held:
+                by_port[q["port"]].append((q["line"], q["pull_external"] == "up"))
+        if p["gpio_layout"] == "f1":            # CRL, CRH, ODR, BSRR, BRR
+            return {port: ("if offset in (0, 4, 12, 16, 20): v = int(value); c = int(self.ReadDoubleWord(0)) | (int(self.ReadDoubleWord(4)) << 32); "
+                           "o = int(self.ReadDoubleWord(12)); "
+                           "d = ((c >> 32) << 32) | v if offset == 0 else (c & 0xFFFFFFFF) | (v << 32) if offset == 4 else c; "
+                           "w = v if offset == 12 else (o & ~(v >> 16)) | (v & 0xFFFF) if offset == 16 else o & ~v if offset == 20 else o; "
+                           "up = lambda c, o, n, e: bool((o >> n) & 1) if (c >> 4*n) & 15 == 8 else (c >> 4*n) & 15 == 4 and e; "
+                           f"any([self.OnGPIO(n, up(d, w, n, e)) for n, e in {sorted(lines)} if up(d, w, n, e) != up(c, o, n, e)])")
+                    for port, lines in sorted(by_port.items())}
+        return {port: ("if offset == 12: v = int(value); o = int(self.ReadDoubleWord(12)); "
+                       "up = lambda r, n, e: (r >> 2*n) & 3 == 1 or (r >> 2*n) & 3 == 0 and e; "
+                       f"any([self.OnGPIO(n, up(v, n, e)) for n, e in {sorted(lines)} if up(v, n, e) != up(o, n, e)])")
+                for port, lines in sorted(by_port.items())}
+
     # -- time
     def advance(self, seconds):
-        if self.renode is None:
-            raise RenodeError("the board isn't running (its last start failed); restart it")
-        self.renode.wall_s = self.wall_s
-        self.renode.cmd(f'emulation RunFor "{seconds:.6f}"', self.wall_s + 30 * seconds)
+        self._r.wall_s = self.wall_s
+        self._due += seconds * 1e9              # Renode counts whole nanoseconds: what a step leaves over goes to the next
+        ns, self._ran = round(self._due) - self._ran, round(self._due)
+        self._r.cmd(f'emulation RunFor "{ns // 10**9}.{ns % 10**9:09d}5"', self.wall_s + 30 * seconds)    # it cuts off, so half a ns more
         return self.snapshot()
 
     def snapshot(self):
-        out = self.renode.py("_snap()")
+        out = self._r.py("_snap()")
         line = next((ln for ln in out.splitlines() if ln.startswith("SNAP")), None)
         if line is None:
             raise RenodeError(f"no snapshot from Renode: {out[-500:]}")
         s = json.loads(line[4:])
-        errors = [f"Renode: {msg}" for msg in self.renode.logged]
-        self.renode.logged.clear()
-        notes = self._accesses()
+        errors = [f"Renode: {msg}" for msg in self._r.logged]
+        self._r.logged.clear()
+        notes = self._accesses(errors)
         regs: dict = {}
         for (owner, name), v in zip(self._reg_index, s["regs"]):
             regs.setdefault(owner, {})[name] = v
@@ -441,26 +487,39 @@ class RenodeBackend(Backend):
         for e in s["ev"]:
             t, ref, on = e.split()
             events.append({"t": float(t), "led": ref, "on": on == "1"})
+        pins, leds = self._decode(regs), {d["id"]: {"on": bool(on)} for d, on in zip(self.plan["leds"], s["leds"])}
+        for d in self.plan["leds"]:
+            duty = pins.get(d["pin"], {}).get("duty")
+            if duty is not None:
+                leds[d["id"]]["duty"] = duty if d["active"] == "high" else round(1 - duty, 4)
         return Snapshot(
-            t=float(s["t"]), pins=self._decode(regs), leds={d["id"]: {"on": bool(on)} for d, on in zip(self.plan["leds"], s["leds"])},
-            uart={n: bytes(codes).decode("utf-8", errors="replace").replace("\r", "") for n, codes in s["uart"].items()},
+            t=float(s["t"]), pins=pins, leds=leds,
+            uart={n: self._text.setdefault(n, codecs.getincrementaldecoder("utf-8")(errors="replace")).decode(bytes(codes)).replace("\r", "")
+                  for n, codes in s["uart"].items()},
             led_events=events, usb=s["usb"], errors=errors, notes=notes, regs=regs)
 
-    def _accesses(self) -> list:
-        """The firmware's accesses to addresses where Renode has nothing, once for each peripheral (or 1 KB)."""
-        seen, self.renode.warned = self.renode.warned, []
+    def _accesses(self, errors: list) -> list:
+        """The firmware's accesses to addresses where Renode has nothing, once for each peripheral (or 1 KB). Fetching an
+        instruction there goes to `errors`."""
+        seen, self._r.warned = self._r.warned, []
         notes = []
         for line in seen if self._unknown is not None else ():
             m = NO_PERIPHERAL.search(line)
             if not m:
                 continue
-            what = m[2] or f"{int(m[1], 16) & ~0x3FF:#010x}"
-            if what not in self._unknown:
+            pc, at, tag = m[1], m[2], m[3]
+            what = tag or f"{int(at, 16) & ~0x3FF:#010x}"
+            if pc and int(pc, 16) == int(at, 16):
+                what = f"{pc} as code"
+                if what not in self._unknown:
+                    errors.append(f"The firmware jumped to {pc}, where there is no memory: a real chip stops at a HardFault.")
+                    self._unknown.add(what)
+            elif what not in self._unknown:
                 self._unknown.add(what)
-                notes.append(f"The firmware used what isn't simulated: {'the peripheral ' if m[2] else 'the address range at '}{what}"
+                notes.append(f"The firmware used what isn't simulated: {'the peripheral ' if tag else 'the address range at '}{what}"
                              " (reads give 0 or a fixed value, writes do nothing).")
         if self._unknown is not None and len(seen) > UNKNOWN_LINES:     # a loop that polls one: Renode would log each read
-            self.renode.cmd("logLevel 3 sysbus")
+            self._r.cmd("logLevel 3 sysbus")
             self._unknown = None
             notes.append("The firmware keeps using addresses where nothing is simulated: further ones are not listed.")
         return notes
@@ -483,32 +542,46 @@ class RenodeBackend(Backend):
     # -- the rest
     def uart_write(self, uart, codes):
         for i in range(0, len(codes), 64):
-            self.renode.py(f"_uin('{uart}', {codes[i:i + 64]!r})")
+            self._r.py(f"_uin('{uart}', {codes[i:i + 64]!r})")
+
+    @contextlib.contextmanager
+    def _quiet(self):
+        """What the user looks at isn't something the firmware used."""
+        on = self._unknown is not None
+        if on:
+            self._r.cmd("logLevel 3 sysbus")
+        try:
+            yield
+        finally:
+            if on and self.renode:
+                self.renode.cmd("logLevel 2 sysbus")
 
     def read_memory(self, address, n):
-        return bytes(int(re.findall(r"0x[0-9A-Fa-f]+", self.renode.cmd(f"sysbus ReadByte {address + i:#x}"))[-1], 16) for i in range(n))
+        with self._quiet():
+            return bytes(int(re.findall(r"0x[0-9A-Fa-f]+", self._r.cmd(f"sysbus ReadByte {address + i:#x}"))[-1], 16) for i in range(n))
 
     def write_memory(self, address, data):
-        for i, b in enumerate(data):
-            self.renode.cmd(f"sysbus WriteByte {address + i:#x} {b}")
+        with self._quiet():
+            for i, b in enumerate(data):
+                self._r.cmd(f"sysbus WriteByte {address + i:#x} {b}")
 
     def set_speed(self, mips):
-        self.renode.cmd(f"cpu PerformanceInMips {int(mips)}")
+        self._r.cmd(f"cpu PerformanceInMips {int(mips)}")
         self.mips = mips
 
     def systick_load(self):
         try:
-            out = self.renode.cmd("sysbus ReadDoubleWord 0xE000E014")
+            out = self._r.cmd("sysbus ReadDoubleWord 0xE000E014")
             return int(re.findall(r"0x[0-9A-Fa-f]+|\d+", out)[-1], 0) or None
         except (RenodeError, IndexError, ValueError):
             return None
 
     def usb_report(self, report):
-        self.renode.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
+        self._r.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
 
     def usbip(self, port):
-        self.renode.cmd(f"sysbus.{self.plan['usb']} Paused true")
-        return int(self.renode.cmd(f"sysbus.{USBIP} Listen {int(port)}").strip().split()[-1], 0)
+        self._r.cmd(f"sysbus.{self.plan['usb']} Paused true")
+        return int(self._r.cmd(f"sysbus.{USBIP} Listen {int(port)}").strip().split()[-1], 0)
 
     def usbip_status(self):
-        return self.renode.cmd(f"sysbus.{USBIP} Status").strip()
+        return self._r.cmd(f"sysbus.{USBIP} Status").strip()

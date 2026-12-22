@@ -278,7 +278,7 @@ def test_circuits_whose_motor_current_was_lost_in_rounding_start():
     """Three seeds of 400 that ngspice gave up on (1, 353) or crawled through (381) while the motor's ammeter sat on the
     5 V rail's node. At rest the motor carries only its transistor's leakage, and that has to read steadily.
     Catches: an ammeter on a node with microfarads on it."""
-    c = _sim()
+    c = _fresh(0)                                   # the rumble off, whatever ran before
     for seed in (1, 353, 381):
         c.restart_circuit(seed)
         c.run(4 * c.slice)
