@@ -865,10 +865,20 @@ NOT_LOOKED_AT = [
     "a footprint with fewer pads than the symbol has pins, before there is a board",
     "whether a symbol or footprint made for this project matches its datasheet",
     "vias in pads",
-    "resistor power and capacitor voltage on nets driven by a part with no SPICE model (the stress warnings name them)",
+    "resistor power and capacitor voltage on nets driven by a part with no SPICE model, and "
+    "resistor power between two nets the intent gives a range each (the stress warnings name them)",
     "what is plugged into a connector: its voltages, levels and current",
     "how a supply starts, and RC filters the intent does not name",
 ]
+
+
+def _same_kind_of_name(items: list) -> bool:
+    """Whether KiCad's two items are two local, two global or two hierarchical labels, or two power symbols."""
+    kinds = {"power symbol" if re.search(r"#\w", str(i)) else str(i).partition("'")[0].strip() if "'" in str(i) else None
+             for i in items}
+    return len(items) > 1 and len(kinds) == 1 and None not in kinds
+
+
 _NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
 # "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
 # library, the project's own too, could be anything, whatever it is called
@@ -1096,10 +1106,13 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if off := not_reported(rep.get("ignored_by_project", [])):
             gaps.append(off)
         for v in rep["details"]:
-            # KiCad only warns when two names sit on one net, yet that is what a short between two nets looks like
-            joined = v.get("type") == "multiple_net_names" and not v.get("excluded")
+            # KiCad only warns when a net has two names. Two of one kind is what two labels on one spot look like; a net
+            # named once more in another way (a local name for a rail) is common practice and stays a warning
+            twice = v.get("type") == "multiple_net_names"
+            joined = twice and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
             (fails if joined or v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
+                + (" (KiCad names two names per net, there may be more)" if twice else "")
                 + (" - two nets are joined here; if that is meant, exclude this message in KiCad's ERC" if joined else ""))
         for i in lint_schematic(str(sch)).get("issues", []):
             if i.get("severity") == "error":

@@ -549,7 +549,12 @@ def test_two_nets_given_a_range_are_not_held_to_the_full_difference(work):
         assert M.check_voltages(sch, rails={"+3V3": 3.3}, expect=it["nets"])["violations"] == []
         _, st, volts, stress = _three(sch, it)
         assert st["status"] == "partly checked" and f"{part}: " in st["why"] and "both move" in st["why"], st
-        assert not [f for f in st["findings"] if not f["ok"]] and volts["passed"] is not False and stress["passed"] is True, (volts, stress)
+        assert not [f for f in st["findings"] if not f["ok"]] and volts["passed"] is not False, (volts, st)
+        # a filter's own resistor holds its two ends together; a capacitor may see the whole difference
+        assert stress["passed"] is (True if part == "R1" else None), stress
+        if part == "C2":
+            assert "C2: " in stress["why"], stress
+            continue
         assert part in next(n for n in check_board(sch, intent=it, skip=skip)["not_looked_at"] if n.startswith("resistor power"))
     # against ground it is still held to the end of the range, and two plugs that both push one net up do add
     sch = _board(work, {"J1": V.HEADER2, "J2": V.HEADER2, "R1": "1k", "R2": "1k", "C1": "100n 10V"},

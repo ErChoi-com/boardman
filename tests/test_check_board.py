@@ -292,6 +292,24 @@ def test_two_nets_joined_by_two_names_fail_unless_meant(work):
     assert not erc["passed"] and len(erc["failures"]) == 1 and "THIRD" in erc["failures"][0], erc
 
 
+def test_a_net_named_again_in_another_way_is_told_and_two_supplies_joined_fail(work):
+    """A local name for a rail and for a global net is common practice. Catches: such a board refused, or the second
+    name not told; two different power symbols on one net let through as well."""
+    only = [s for s in SECTIONS if s != "erc"]
+    p = _clean(work)
+    SC.label_pin(p["schematic"], "R1.1", "VIN")                      # +5V's local name
+    SC.label_pin(p["schematic"], "R1.2", "ADC_IN", kind="global")    # MID's global one
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    said = [w for w in erc["warnings"] if "multiple_net_names" in w]
+    assert erc["passed"] and any("VIN" in w for w in said) and any("ADC_IN" in w for w in said), erc
+    p = _clean(work)
+    SC.add_symbol(p["schematic"], "Device:R", 56 * G, 24 * G, ref="R4", value="10k", footprint=_RFP)
+    SC.connect_power(p["schematic"], "R4.1", "+3V3")
+    SC.connect_power(p["schematic"], "R4.1", "+1V8")
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert any("multiple_net_names" in f and "+3V3" in f and "+1V8" in f for f in erc["failures"]), erc
+
+
 def test_erc_errors_the_project_ignores_are_listed(work):
     p = _clean(work)
     _pin_open(p["schematic"])

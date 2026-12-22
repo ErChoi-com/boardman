@@ -1002,7 +1002,7 @@ def _passives(self, tree):
             else:
                 f = self.pol[f"cap_voltage_{kind}"]
                 if apart and dv > rating * f:
-                    self.need("cap_voltage", ref, dark, ref in self.power_parts, rated=True)
+                    self.need("cap_voltage", ref, dark, ref in self.power_parts, rated=True, gap=True)
                     continue
                 self.find("cap_voltage", ref, dv, rating * f, "V",
                           f"max |V({n1}) − V({n2})| over rail corners ≤ {rating:g} V · {f:g} ({kind})",
@@ -1011,7 +1011,7 @@ def _passives(self, tree):
                 plus, minus = pins["1"], pins["2"]
                 worst = min(x - y for x, y in vals)          # pin 1 is the plus
                 if apart and worst < -self.pol["cap_reverse_v"]:
-                    self.need("cap_polarity", ref, dark, ref in self.power_parts, rated=rated)
+                    self.need("cap_polarity", ref, dark, ref in self.power_parts, rated=rated, gap=True)
                     continue
                 self.find("cap_polarity", ref, worst, -self.pol["cap_reverse_v"], "V",
                           f"min V(+ {plus}) − V(− {minus}) over rail corners", "netlist", ok_if="ge")
@@ -1029,7 +1029,7 @@ def _passives(self, tree):
                 self.need("resistor_power", ref, f"no power rating for footprint {info.get('footprint')}: give "
                                                  f"parts.{ref}.p_max; dissipates up to {p:.3g} W", False)
                 continue
-            if apart and p > rating * self.pol["resistor_power"]:
+            if apart and p > rating * self.pol["resistor_power"]:   # no gap: a filter's own resistor holds the two together
                 self.need("resistor_power", ref, dark, ref in self.power_parts, rated=True)
                 continue
             self.find("resistor_power", ref, p, rating * self.pol["resistor_power"], "W",
