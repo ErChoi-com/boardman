@@ -11,9 +11,12 @@ Formulas:
   1% of field solvers for 0.05 < w/h < 20. Method 'ipc2141': 87/sqrt(er+1.41) ln(5.98h/(0.8w+t)),
   only meant for 0.1 < w/h < 2.
 - Stripline, 'wadell': Wheeler's (1978) finite-thickness formula (Wadell sec. 3.6), centred strip
-  between planes b apart. 'ipc2141': 60/sqrt(er) ln(4b / (0.67 pi (0.8w + t))).
-- Differential (edge coupled): IPC-2141 coupling factors, Zdiff = 2 Z0 (1 - 0.48 e^(-0.96 s/h))
-  for microstrip and 2 Z0 (1 - 0.347 e^(-2.9 s/b)) for stripline.
+  between planes b apart. 'ipc2141': 60/sqrt(er) ln(4b / (0.67 pi (0.8w + t))). A strip nearer one plane
+  (to_plane_mm): the field solution in line_field.py; no 'ipc2141'.
+- Differential (edge coupled), 'wadell': 2 Z0 times the field solution's Zodd / Z0 (line_field.py). 'ipc2141':
+  the IPC-2141 coupling factors, Zdiff = 2 Z0 (1 - 0.48 e^(-0.96 s/h)) for microstrip and
+  2 Z0 (1 - 0.347 e^(-2.9 s/b)) for stripline. Against a field solution those are up to 15 % off at s/h = 0.5
+  and 2 to 3 times too high below 0.1, so a gap under 0.5 h is refused there.
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ import math
 import re
 from pathlib import Path
 
+from . import line_field
 from .app import load, mcp
 
 OZ_MM = 0.0347  # 1 oz/ft^2 copper = 34.7 um (1.37 mil)
@@ -169,12 +173,30 @@ def microstrip(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm:
     return {"z0_ohm": z, "er_eff": eeff, "delay_ps_per_mm": math.sqrt(eeff) / C0 * 1e3}
 
 
-def stripline(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
-              method: str = "wadell") -> dict:
-    """Symmetric stripline: strip centred between two planes height_mm (b) apart."""
-    w, b, er, t = _check_geom(width_mm, height_mm, er, thickness_mm)
+def _beside(b: float, t: float, to_plane_mm: float | None) -> float | None:
+    """The distance to the nearer plane when the strip is off centre between planes b apart, else None."""
     if t >= b:
         raise ValueError("thickness_mm must be less than the plane spacing height_mm")
+    if to_plane_mm is None:
+        return None
+    a = _pos(to_plane_mm, "to_plane_mm", hi=1000)
+    far = b - t - a
+    if far <= 0:
+        raise ValueError("to_plane_mm + thickness_mm must be less than the plane spacing height_mm")
+    return None if abs(a - far) <= 0.01 * (b - t) else min(a, far)
+
+
+def stripline(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
+              method: str = "wadell", to_plane_mm: float | None = None) -> dict:
+    """Strip between two planes height_mm (b) apart: centred, or with its near face to_plane_mm from the nearer
+    plane."""
+    w, b, er, t = _check_geom(width_mm, height_mm, er, thickness_mm)
+    near = _beside(b, t, to_plane_mm)
+    if near is not None:
+        if method != "wadell":
+            raise ValueError("method 'ipc2141' is for a strip centred between its planes; use method='wadell'")
+        return {"z0_ohm": line_field.impedance(w, near, er, t, b - t - near), "er_eff": er,
+                "delay_ps_per_mm": math.sqrt(er) / C0 * 1e3}
     if method == "ipc2141":
         arg = 4 * b / (0.67 * math.pi * (0.8 * w + t))
         if arg <= 1:
@@ -197,17 +219,29 @@ def stripline(width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: 
 
 
 def differential(kind: str, width_mm: float, height_mm: float, spacing_mm: float, er: float = 4.5,
-                 thickness_mm: float = 0.035, method: str = "wadell") -> dict:
+                 thickness_mm: float = 0.035, method: str = "wadell", to_plane_mm: float | None = None) -> dict:
     """Edge-coupled pair: kind 'microstrip' or 'stripline'; spacing_mm is the edge-to-edge gap."""
     s = _pos(spacing_mm, "spacing_mm", hi=1000)
     if kind == "microstrip":
         se = microstrip(width_mm, height_mm, er, thickness_mm, method)
-        zd = 2 * se["z0_ohm"] * (1 - 0.48 * math.exp(-0.96 * s / height_mm))
+        factor, rate = 0.48, 0.96
     elif kind == "stripline":
-        se = stripline(width_mm, height_mm, er, thickness_mm, method)
-        zd = 2 * se["z0_ohm"] * (1 - 0.347 * math.exp(-2.9 * s / height_mm))
+        se = stripline(width_mm, height_mm, er, thickness_mm, method, to_plane_mm)
+        factor, rate = 0.347, 2.9
     else:
         raise ValueError("kind must be 'microstrip' or 'stripline'")
+    w, h, er, t = _check_geom(width_mm, height_mm, er, thickness_mm)
+    if method == "ipc2141":
+        if s < 0.5 * h:
+            raise ValueError(f"the ipc2141 pair formula reads far too high for a gap under half of height_mm "
+                             f"({s:g} mm here, {0.5 * h:g} needed); use method='wadell'")
+        zd = 2 * se["z0_ohm"] * (1 - factor * math.exp(-rate * s / h))
+    else:
+        shape = (w, h, er, t)
+        if kind == "stripline":
+            near = _beside(h, t, to_plane_mm) or (h - t) / 2
+            shape = (w, near, er, t, h - t - near)
+        zd = 2 * se["z0_ohm"] * round(line_field.impedance(*shape, gap=s) / line_field.impedance(*shape), 12)
     return {**se, "zdiff_ohm": zd, "zodd_ohm": zd / 2}
 
 
@@ -215,22 +249,23 @@ _KINDS = ("microstrip", "stripline", "diff_microstrip", "diff_stripline")
 
 
 def impedance(kind: str, width_mm: float, height_mm: float, er: float = 4.5, thickness_mm: float = 0.035,
-              spacing_mm: float | None = None, method: str = "wadell") -> float:
+              spacing_mm: float | None = None, method: str = "wadell", to_plane_mm: float | None = None) -> float:
     """The impedance that matters for kind: Z0 for single lines, Zdiff for pairs."""
     if kind == "microstrip":
         return microstrip(width_mm, height_mm, er, thickness_mm, method)["z0_ohm"]
     if kind == "stripline":
-        return stripline(width_mm, height_mm, er, thickness_mm, method)["z0_ohm"]
+        return stripline(width_mm, height_mm, er, thickness_mm, method, to_plane_mm)["z0_ohm"]
     if kind in ("diff_microstrip", "diff_stripline"):
         if spacing_mm is None:
             raise ValueError(f"{kind} needs spacing_mm (edge-to-edge gap)")
-        return differential(kind[5:], width_mm, height_mm, spacing_mm, er, thickness_mm, method)["zdiff_ohm"]
+        return differential(kind[5:], width_mm, height_mm, spacing_mm, er, thickness_mm, method, to_plane_mm)["zdiff_ohm"]
     raise ValueError(f"kind must be one of {_KINDS}, got {kind!r}")
 
 
 def width_for_impedance(target_ohm: float, kind: str, height_mm: float, er: float = 4.5,
                         thickness_mm: float = 0.035, spacing_mm: float | None = None, method: str = "wadell",
-                        w_min_mm: float = 0.01, w_max_mm: float | None = None, tol_ohm: float = 1e-4) -> float:
+                        w_min_mm: float = 0.01, w_max_mm: float | None = None, tol_ohm: float = 1e-4,
+                        to_plane_mm: float | None = None) -> float:
     """Width giving target_ohm (bisection: impedance falls as the trace widens)."""
     target = _pos(target_ohm, "target_ohm", hi=10000)
     h = _pos(height_mm, "height_mm", hi=1000)
@@ -238,7 +273,7 @@ def width_for_impedance(target_ohm: float, kind: str, height_mm: float, er: floa
     hi = _pos(w_max_mm if w_max_mm is not None else max(30 * h, 10 * lo), "w_max_mm", hi=1000)
 
     def z(w):
-        return impedance(kind, w, h, er, thickness_mm, spacing_mm, method)
+        return impedance(kind, w, h, er, thickness_mm, spacing_mm, method, to_plane_mm)
 
     try:
         z_lo, z_hi = z(lo), z(hi)
@@ -301,32 +336,45 @@ def board_stackup(board_path: str) -> list[dict]:
     return out
 
 
-def layer_geometry(board_path: str, layer: str) -> dict:
-    """For a copper layer: kind (microstrip outside, stripline inside), height_mm, er, thickness_mm.
-    An inner layer's two dielectrics are treated as a centred stripline of their total thickness."""
+def layer_geometry(board_path: str, layer: str, planes: tuple | None = None) -> dict:
+    """For a copper layer: kind (microstrip outside, stripline inside), height_mm, er, thickness_mm, and for a
+    stripline to_plane_mm, its distance to the nearer plane.
+    planes: the names of the copper layers that are its planes, (above, below), None on a side with none; by
+    default the next copper layer on each side. Copper of a layer in between counts as dielectric.
+    An inner layer's er is the mean of the two sides weighted by 1 / height: that is how the charge a strip
+    between two planes induces divides between them (Green's reciprocity theorem)."""
     stack = board_stackup(board_path)
-    idx = next((i for i, s in enumerate(stack) if s["type"] == "copper" and s["name"].lower() == str(layer).lower()),
-               None)
+    at = {s["name"].lower(): i for i, s in enumerate(stack) if s["type"] == "copper"}
+    idx = at.get(str(layer).lower())
     if idx is None:
         raise ValueError(f"No copper layer {layer!r}; stack: {[s['name'] for s in stack if s['type'] == 'copper']}")
     t = stack[idx]["thickness_mm"]
+    if planes is None:
+        above = max((i for i in at.values() if i < idx), default=None)
+        below = min((i for i in at.values() if i > idx), default=None)
+    else:
+        above, below = (None if p is None else at.get(str(p).lower(), idx) for p in planes)
+        if idx in (above, below) or above is not None and above > idx or below is not None and below < idx:
+            raise ValueError(f"planes {planes!r} are not copper layers above and below {layer}")
 
-    def diel(step):
-        h, ers, j = 0.0, [], idx + step
-        while 0 <= j < len(stack) and stack[j]["type"] == "dielectric":
-            h += stack[j]["thickness_mm"]
-            ers.append((stack[j]["er"], stack[j]["thickness_mm"]))
-            j += step
-        er = sum(e * th for e, th in ers) / h if h else 4.5
-        return h, er, 0 <= j < len(stack)
+    def diel(a, b):
+        between = stack[a + 1:b]
+        h = sum(s["thickness_mm"] for s in between)
+        d = [s for s in between if s["type"] == "dielectric"]
+        th = sum(s["thickness_mm"] for s in d)
+        return h, sum(s["er"] * s["thickness_mm"] for s in d) / th if th else 4.5
 
-    up, down = diel(-1), diel(1)
-    if not up[2] or not down[2]:  # outer layer: the plane is on the side that has copper
-        h, er, _ = down if down[2] else up
+    inner = 0 < idx and any(s["type"] == "copper" for s in stack[:idx]) and any(s["type"] == "copper" for s in stack[idx + 1:])
+    if not inner:                              # outer layer: the plane is on the side that has copper
+        if above is None and below is None:
+            raise ValueError(f"{layer} has no plane")
+        h, er = diel(idx, below) if below is not None else diel(above, idx)
         return {"kind": "microstrip", "height_mm": h, "er": er, "thickness_mm": t}
-    h = up[0] + down[0] + t
-    er = (up[1] * up[0] + down[1] * down[0]) / (up[0] + down[0])
-    return {"kind": "stripline", "height_mm": h, "er": er, "thickness_mm": t}
+    if above is None or below is None:
+        raise ValueError(f"{layer} is an inner layer with a plane on one side only: no formula here")
+    (h1, e1), (h2, e2) = diel(above, idx), diel(idx, below)
+    return {"kind": "stripline", "height_mm": h1 + h2 + t, "er": (e1 / h1 + e2 / h2) / (1 / h1 + 1 / h2),
+            "thickness_mm": t, "to_plane_mm": min(h1, h2)}
 
 
 # ============================================================================= tools
@@ -379,41 +427,48 @@ def calc_via(drill_mm: float = 0.3, length_mm: float = 1.6, plating_mm: float = 
             **({"out_of_range": why} if (why := ipc2221_outside(Imax, temp_rise_c)) else {})}
 
 
-def _geom(board_path, layer, kind, height_mm, er, thickness_mm):
+def _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm=None):
     if board_path:
         g = layer_geometry(board_path, layer or "F.Cu")
         diff = kind is not None and kind.startswith("diff")
         kind = ("diff_" if diff else "") + g["kind"]
-        height_mm = g["height_mm"] if height_mm is None else height_mm
+        if height_mm is None:
+            height_mm = g["height_mm"]
+            to_plane_mm = g.get("to_plane_mm") if to_plane_mm is None else to_plane_mm
         er = g["er"] if er is None else er
         thickness_mm = g["thickness_mm"] if thickness_mm is None else thickness_mm
     if height_mm is None:
         raise ValueError("Give height_mm (dielectric height; plane spacing b for stripline) or board_path + layer")
-    return kind or "microstrip", height_mm, 4.5 if er is None else er, 0.035 if thickness_mm is None else thickness_mm
+    kind = kind or "microstrip"
+    if to_plane_mm is not None and not str(kind).endswith("stripline"):
+        raise ValueError("to_plane_mm is for a stripline; a microstrip's plane is height_mm below it")
+    return kind, height_mm, 4.5 if er is None else er, 0.035 if thickness_mm is None else thickness_mm, to_plane_mm
 
 
 @mcp.tool()
 def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float | None = None, er: float | None = None,
                    thickness_mm: float | None = None, spacing_mm: float | None = None, method: str = "wadell",
-                   board_path: str | None = None, layer: str | None = None) -> dict:
+                   board_path: str | None = None, layer: str | None = None, to_plane_mm: float | None = None) -> dict:
     """Characteristic impedance of a trace. kind: microstrip (outer layer over a plane height_mm
-    below), stripline (inner layer centred between planes height_mm apart), diff_microstrip /
+    below), stripline (inner layer between planes height_mm apart: centred, or to_plane_mm from the nearer),
+    diff_microstrip /
     diff_stripline (edge-coupled pair, spacing_mm gap). method 'wadell' (Hammerstad-Jensen /
     Wheeler, accurate) or 'ipc2141' (the classic rough formulas). With board_path + layer, height,
     er, copper thickness and microstrip-vs-stripline come from the board's stackup ('diff' kept)."""
-    kind, h, e, t = _geom(board_path, layer, kind, height_mm, er, thickness_mm)
+    kind, h, e, t, near = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
     if kind.startswith("diff_"):
         if spacing_mm is None:
             raise ValueError(f"{kind} needs spacing_mm")
-        r = differential(kind[5:], width_mm, h, spacing_mm, e, t, method)
+        r = differential(kind[5:], width_mm, h, spacing_mm, e, t, method, near)
     elif kind == "microstrip":
         r = microstrip(width_mm, h, e, t, method)
     elif kind == "stripline":
-        r = stripline(width_mm, h, e, t, method)
+        r = stripline(width_mm, h, e, t, method, near)
     else:
         raise ValueError(f"kind must be one of {_KINDS}")
     return {"kind": kind, "method": method, "width_mm": width_mm, "height_mm": _r(h), "er": _r(e),
-            "thickness_mm": _r(t), **({"spacing_mm": spacing_mm} if spacing_mm is not None else {}),
+            "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
+            **({"spacing_mm": spacing_mm} if spacing_mm is not None else {}),
             **{k: _r(v) for k, v in r.items()}}
 
 
@@ -421,10 +476,12 @@ def calc_impedance(width_mm: float, kind: str = "microstrip", height_mm: float |
 def calc_width_for_impedance(target_ohm: float, kind: str = "microstrip", height_mm: float | None = None,
                              er: float | None = None, thickness_mm: float | None = None,
                              spacing_mm: float | None = None, method: str = "wadell",
-                             board_path: str | None = None, layer: str | None = None) -> dict:
+                             board_path: str | None = None, layer: str | None = None,
+                             to_plane_mm: float | None = None) -> dict:
     """Trace width for a target impedance (Z0, or Zdiff for diff_* kinds with spacing_mm), found by
     bisection on calc_impedance's formulas. Same geometry arguments as calc_impedance."""
-    kind, h, e, t = _geom(board_path, layer, kind, height_mm, er, thickness_mm)
-    w = width_for_impedance(target_ohm, kind, h, e, t, spacing_mm, method)
+    kind, h, e, t, near = _geom(board_path, layer, kind, height_mm, er, thickness_mm, to_plane_mm)
+    w = width_for_impedance(target_ohm, kind, h, e, t, spacing_mm, method, to_plane_mm=near)
     return {"width_mm": _r(w, 5), "width_mil": _r(w / MIL), "kind": kind, "height_mm": _r(h), "er": _r(e),
-            "thickness_mm": _r(t), "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method))}
+            "thickness_mm": _r(t), **({"to_plane_mm": _r(near)} if near is not None else {}),
+            "impedance_ohm": _r(impedance(kind, w, h, e, t, spacing_mm, method, near))}
