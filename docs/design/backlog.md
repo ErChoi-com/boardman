@@ -20,6 +20,11 @@ supervising session decided to take all of it: its audit is finished, and the Wi
 show any failure that comes from the new abilities, PR 20 comes out and the recipe below is used. Nothing in AVR, RP2040 or USB is
 repaired in front of main.
 
+**Corrected after the method audit, 22 December, 21:10.** The Windows run on a8dd484 did not test PR 20 as a whole. It skipped 56 of 1,277
+tests: 13 of 14 for the RP2040, 9 of 12 for USB with a real Linux driver, 14 of 48 for the shared simulator tests, all 14 of
+`test_circuit_props`. ATmega328P (21 of 22) and the simulated STM32 USB (20 of 22) did run. Linux skipped none. So for the RP2040 say
+"tested on Linux only". The test setup says openly that these are skipped on Windows; we had read that and didn't raise it.
+
 We read its changes to code that people use today and found no harm: it opens a network port only when asked and only for the same
 computer, and fetches its simulators only by a separate command, checked by their hashes. We read `firmware.py`, `cosim.py`, `fwsim.py` and
 `usb_overlay.py`, and ran nothing. **We did not read the rewritten test bench** (`bench.py`, 660 lines changed).
@@ -30,6 +35,10 @@ computer, and fetches its simulators only by a separate command, checked by thei
 tests with a circuit only passed on Linux; the seven with firmware were not run. Not proven on Windows.
 
 PR 24 also holds order-package work beyond this table. It goes in as it is; nothing more is added.
+
+**From the method audit, before main** (wording and test setup, no product code):
+- `all tests` prints the skipped tests per system and fails on any that isn't on an agreed list. Today it goes green if every test is skipped (ran).
+- PR texts say only what the evidence shows: skips, what wasn't audited, which commit a result belongs to.
 
 ## After main
 
@@ -45,6 +54,7 @@ PR 24 also holds order-package work beyond this table. It goes in as it is; noth
 | 5 | A local name can hide that two global nets are joined | A short that only gives a warning |
 | 6 | The outside package checker, with its six planted faults | We wouldn't notice our own wrong package |
 | 7 | F10: `run_firmware` takes firmware for another chip (PR 23, built on PR 20) | "Works" for the wrong chip |
+| | A connector whose opening can't be told (most barrel jacks) sits in the middle of the board: section "passed", only a note. Should be "partly checked". Main has it too | The plug can't be plugged in |
 | 8 | Labels beside the wrong part | Wrong part soldered by hand |
 | 9 | PCBWay's and OSH Park's limits against their own pages; smallest plain holes and slots | A board the fab can't make |
 | 10 | Enable pin held off (D3), I2C pulled up too high (D6), boot pin (D13) | Dead board. Each needs the chip maker's document |
