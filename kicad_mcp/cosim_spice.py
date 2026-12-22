@@ -227,18 +227,18 @@ def _worker() -> int:
 
 # ============================================================================= orchestrator side
 def ngspice_lib() -> str:
-    """libngspice / ngspice.dll: NGSPICE_LIB, else beside KiCad's binaries, else the system's."""
+    """libngspice / ngspice.dll: NGSPICE_LIB, else beside KiCad's binaries (KICAD_BIN, or where KiCad
+    installs them), else the system's."""
+    from .app import KICAD_BIN
     v = os.environ.get(LIB_ENV)
     if v:
         if Path(v).is_file():
             return v
         raise FileNotFoundError(f"{LIB_ENV}={v}: no such file")
-    kb = os.environ.get("KICAD_BIN")
     names = ("ngspice.dll",) if os.name == "nt" else ("libngspice.so", "libngspice.so.0", "libngspice.dylib")
-    if kb:
-        for n in names:
-            if (Path(kb) / n).is_file():
-                return str(Path(kb) / n)
+    for n in names:
+        if (KICAD_BIN / n).is_file():
+            return str(KICAD_BIN / n)
     found = ctypes.util.find_library("ngspice")
     if found:
         return found

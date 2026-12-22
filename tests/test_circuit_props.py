@@ -11,15 +11,28 @@ Needs ngspice and kicad-cli; a missing tool skips the module.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from kicad_mcp import circuit_props as C
 
-BOARD = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick" / "board"
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
+
+
+def _scratch_board() -> Path:
+    """The example's board folder copied out of the repository: kicad-cli writes a .kicad_prl beside any
+    project it reads."""
+    tmp = Path(tempfile.mkdtemp(prefix="circuit_props_"))
+    atexit.register(shutil.rmtree, tmp, True)
+    return Path(shutil.copytree(EXAMPLE / "board", tmp / "board"))
+
+
+BOARD = _scratch_board()
 SEEDS = range(4)
 
 pytestmark = pytest.mark.skipif(not (shutil.which("ngspice") and shutil.which("kicad-cli")),

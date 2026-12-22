@@ -315,7 +315,8 @@ def test_check_3d_models_names_each_part_drawn_without_a_body(board):
     app.save(b, board)
     place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "", 150, 130)
     r = M.check_3d_models(_fresh(board))
-    want = {"R2": f"no 3D model file at {Path(board).parent / 'models' / 'gone.step'}",
+    # resolved, as the tool names it: Windows' temp folder can be a short path (RUNNER~1)
+    want = {"R2": f"no 3D model file at {Path(board).resolve().parent / 'models' / 'gone.step'}",
             "R3": "no 3D model", "R4": "its 3D models are hidden"}
     assert not r["passed"] and r["parts"] == 5, r
     assert {m["ref"]: m["why"] for m in r["missing"]} == want, r
