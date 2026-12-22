@@ -2,3 +2,6 @@
 pytest>=8
 playwright>=1.40
 pdfplumber>=0.11
+# the outside package check (tests/outside)
+gerbonara>=1.5
+shapely>=2.0

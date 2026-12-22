@@ -1,0 +1,250 @@
+"""The outside package check passes good packages and catches every planted fault.
+
+check_package.py and faults.py import nothing from the project. Only this file does, to have fab_package make the
+packages under test. The faults are planted in the gamepad example's package: it is in the repository, already
+routed, and has diodes, ground areas and slots.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+for p in (HERE, HERE.parent, ROOT):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import check_package as cp  # noqa: E402
+import faults  # noqa: E402
+
+GAMEPAD = ROOT / "examples" / "gamepad-two-stick" / "board"
+NODEX = ROOT / "examples" / "NodeX-F407" / "NodeX-F407"
+
+
+def cli() -> str:
+    from kicad_mcp.app import KICAD_CLI
+    found = str(KICAD_CLI) if Path(KICAD_CLI).is_file() else shutil.which("kicad-cli")
+    assert found, "kicad-cli is not installed or not on PATH: see the README's setup section"
+    return found
+
+
+def states(r):
+    return {c["id"]: c["status"] for c in r["checks"]}
+
+
+def problems(r):
+    return [f"{c['id']}: {p}" for c in r["checks"] for p in c["problems"] + c["not_checked"]]
+
+
+def only_turns_open(r, refs):
+    """Nothing failed, and the only thing left to a person is the turns the package adds, for just these parts."""
+    s = states(r)
+    assert {k: v for k, v in s.items() if v != "passed"} == ({"turns": "not checked"} if refs else {}), problems(r)
+    text = " ".join(p for c in r["checks"] for p in c["not_checked"])
+    assert all(ref in text for ref in refs) and text.count("changed by") == len(refs), text
+
+
+@pytest.fixture(scope="module")
+def gamepad(tmp_path_factory):
+    """The gamepad example packaged by fab_package, KiCad's exports of it, and the check's result."""
+    from kicad_mcp.fab import fab_package
+    d = tmp_path_factory.mktemp("gamepad") / "board"
+    shutil.copytree(GAMEPAD, d, ignore=shutil.ignore_patterns("3dmodels"))
+    r = fab_package(str(d / "gamepad.kicad_pcb"), waive=["unsourced"])   # its joystick footprint names no datasheet
+    assert r["ok"], r
+    ref = cp.Reference(d, cli())
+    try:
+        yield {"dir": Path(r["dir"]), "ref": ref, "result": cp.check(r["dir"], ref), "facts": faults.Facts(ref)}
+    finally:
+        ref.close()
+
+
+# ---------------------------------------------------------------- independence
+
+def test_the_checker_uses_nothing_of_the_project():
+    allowed = {"gerbonara", "shapely", "check_package"} | set(sys.stdlib_module_names)
+    for f in ("check_package.py", "faults.py"):
+        tree = ast.parse((HERE / f).read_text(encoding="utf-8"))
+        names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | \
+                {(n.module or ".").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert names <= allowed, f"{f} imports {names - allowed}"
+
+
+# ---------------------------------------------------------------- good packages
+
+def test_gamepad_package_passes(gamepad):
+    only_turns_open(gamepad["result"], ["Q1", "U1", "U2", "U3"])
+
+
+def test_gamepad_passes_once_a_person_accepted_the_turns(gamepad):
+    r = cp.check(gamepad["dir"], gamepad["ref"], turns=gamepad["result"]["turns"])
+    assert r["verdict"] == "passed", problems(r)
+
+
+def test_sensenode_package_passes():
+    import test_board_e2e as e2e   # built once per run, shared with that file's tests
+    e2e._routed()
+    r = e2e._package(e2e._project()["pcb"])
+    assert r["ok"], r
+    got = cp.check(r["dir"], e2e._project()["dir"], cli=cli())
+    only_turns_open(got, [c["ref"] for c in r["rotation_corrections"]])
+
+
+def test_a_4_layer_kicad_demo_exported_by_kicad_alone_passes(tmp_path):
+    """KiCad's 'video' demo: 4 layers, 189 parts on both sides, and nothing of ours in the package."""
+    k = cli()
+    places = [Path("/usr/share/kicad/demos"), *(p / "share/kicad/demos" for p in Path(k).resolve().parents)]
+    demo = next((p / "video" for p in places if (p / "video" / "video.kicad_pcb").is_file()), None)
+    if demo is None:
+        pytest.skip("KiCad's demos are not installed (Ubuntu: kicad-demos)")
+    out = tmp_path / "package"
+    (out / "gerbers").mkdir(parents=True)
+    pcb, sch = str(demo / "video.kicad_pcb"), str(demo / "video.kicad_sch")
+    layers = "F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste,F.SilkS,B.SilkS,Edge.Cuts"
+    for a in (["pcb", "export", "gerbers", "--check-zones", "-l", layers, "-o", f"{out / 'gerbers'}/", pcb],
+              ["pcb", "export", "drill", "--excellon-separate-th", "-o", f"{out / 'gerbers'}/", pcb],
+              ["pcb", "export", "pos", "--format", "csv", "--units", "mm", "--exclude-dnp", "-o", str(out / "pos.csv"), pcb],
+              ["sch", "export", "bom", "--exclude-dnp", "--fields", "Reference,Value,Footprint,LCSC,QUANTITY",
+               "--labels", "Refs,Value,Footprint,LCSC,Qty", "--group-by", "Value,Footprint", "-o", str(out / "bom.csv"), sch]):
+        subprocess.run([k, *a], check=True, capture_output=True)
+    with zipfile.ZipFile(out / "video.zip", "w") as z:
+        for f in (out / "gerbers").iterdir():
+            z.write(f, f.name)
+    r = cp.check(out, demo, cli=k)
+    assert r["verdict"] == "passed", problems(r)
+
+
+def test_nodex_package_fails_only_where_it_is_wrong():
+    """The package in examples/ has two real faults, both named; everything else about it is right. When a new
+    package without them is committed, this becomes a plain pass."""
+    r = cp.check(NODEX / "fab" / "jlcpcb", NODEX, cli=cli())
+    assert {k for k, v in states(r).items() if v != "passed"} == {"positions", "turns"}, problems(r)
+    said = [p for c in r["checks"] for p in c["problems"]]
+    assert len(said) == 3 and any(p.startswith("J2 is at ") for p in said), said
+    assert {p.split()[0] for p in said if "KiCad does not place it" in p} == {"JP1", "JP2"}, said
+
+
+# ---------------------------------------------------------------- planted faults
+
+@pytest.mark.parametrize("name", list(faults.FAULTS))
+def test_planted_fault_is_caught_and_named(gamepad, name, tmp_path):
+    try:
+        r, got = faults.plant(name, gamepad["dir"], gamepad["facts"], tmp_path, cli(), gamepad["result"]["turns"])
+    except faults.NoRoom as e:
+        pytest.fail(f"could not plant it in the gamepad board: {e}")
+    assert r["verdict"] == "failed"
+    for check, words, said in got:
+        assert said, f"{check} says nothing like {words!r}: {problems(r)}"
+
+
+def test_a_lone_diode_turned_round_is_never_a_pass(gamepad, tmp_path):
+    """With no accepted list and no twin to compare with, only a person can tell: named, and not 'passed'."""
+    c = faults.Case(gamepad["dir"], gamepad["ref"].pcb_path.parent, tmp_path, cli())
+    lone = next(f.ref for f in gamepad["ref"].board.footprints if f.name.endswith("D_SOD-123"))
+    faults._turn(c, lone)
+    r = cp.check(c.dir, gamepad["ref"])
+    assert states(r)["turns"] == "not checked" and r["verdict"] != "passed"
+    assert any(p.startswith(f"{lone} ") and "changed by 180 degrees" in p
+               for k in r["checks"] for p in k["not_checked"]), problems(r)
+
+
+# ---------------------------------------------------------------- never a silent skip
+
+def test_what_cannot_be_checked_says_why(gamepad, tmp_path):
+    """Gerbers alone: the parts list, positions and turns are 'not checked' with the reason, never 'passed'."""
+    for f in (gamepad["dir"] / "gerbers").iterdir():
+        shutil.copy(f, tmp_path)
+    r = cp.check(tmp_path, gamepad["ref"])
+    assert r["verdict"] == "not checked"
+    for c in r["checks"]:
+        if c["id"] in ("bom", "positions", "turns"):
+            assert c["status"] == "not checked" and "there is no" in c["not_checked"][0], c
+
+
+def test_a_board_without_a_schematic_is_not_passed(gamepad, tmp_path):
+    shutil.copy(gamepad["ref"].pcb, tmp_path / "gamepad.kicad_pcb")
+    r = cp.check(gamepad["dir"], tmp_path, cli=cli())
+    s = states(r)
+    assert s["bom"] == s["schematic"] == s["positions"] == "not checked" and s["nets"] == "passed", problems(r)
+
+
+def test_the_command_line(gamepad):
+    r = subprocess.run([sys.executable, str(HERE / "check_package.py"), str(gamepad["dir"]),
+                        str(gamepad["ref"].pcb_path), "--kicad-cli", cli(), "--json"], capture_output=True, text=True)
+    assert r.returncode == 2, r.stderr
+    assert json.loads(r.stdout)["verdict"] == "not checked"
+    r = subprocess.run([sys.executable, str(HERE / "check_package.py"), "nowhere", str(gamepad["ref"].pcb_path),
+                        "--kicad-cli", cli()], capture_output=True, text=True)
+    assert r.returncode == 3 and "nowhere" in r.stderr
+
+
+# ---------------------------------------------------------------- the drawing itself
+
+HEAD = "%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\nG75*\n"
+
+
+def draw(body):
+    return cp.read_gerber("t.gbr", (HEAD + body + "M02*\n").encode()).shape
+
+
+@pytest.mark.parametrize("body, area", [
+    ("%ADD10C,2*%\nD10*\nX0Y0D03*\n", 3.14159),
+    ("%ADD10C,2X1*%\nD10*\nX0Y0D03*\n", 3.14159 * 0.75),                                       # a hole in the pen
+    ("%ADD10O,3X1*%\nD10*\nX0Y0D03*\n", 2 + 0.785398),
+    ("%AMTT*21,1,4,1,0,0,45*%\n%ADD10TT*%\nD10*\nX0Y0D03*\n", 4),                                 # a turned pad
+    ("%AMTT*1,1,4,0,0*1,0,2,0,0*%\n%ADD10TT*%\nD10*\nX0Y0D03*\n", 3.14159 * 3),                   # a ring by a clear part
+    ("%ADD10C,1*%\nD10*\nX0Y0D02*\nX3000000Y0D01*\n", 3 + 0.785398),
+    ("%ADD10C,0.2*%\nD10*\nX1000000Y0D02*\nG03*\nX0Y1000000I-1000000J0D01*\n", 0.2 * 1.5708 + 0.0314159),   # an arc
+    ("%ADD10C,0.2*%\nD10*\nX1000000Y0D02*\nG02*\nX0Y1000000I-1000000J0D01*\n", 0.2 * 4.71239 + 0.0314159),  # the long way
+    ("G36*\nX0Y0D02*\nX4000000Y0D01*\nX4000000Y4000000D01*\nX0Y4000000D01*\nX0Y0D01*\nG37*\n"
+     "%LPC*%\n%ADD10C,2*%\nD10*\nX2000000Y2000000D03*\n%LPD*%\n%ADD11C,1*%\nD11*\nX2000000Y2000000D03*\n",
+     16 - 3.14159 + 0.785398),                                                                   # clear, then dark again
+    # a filled area with a hole, cut open along a line as KiCad writes it
+    ("G36*\nX0Y0D02*\nX4000000Y0D01*\nX4000000Y4000000D01*\nX0Y4000000D01*\nX0Y1000000D01*\nX1000000Y1000000D01*\n"
+     "X1000000Y3000000D01*\nX3000000Y3000000D01*\nX3000000Y1000000D01*\nX1000000Y1000000D01*\nX0Y1000000D01*\nX0Y0D01*\nG37*\n", 12),
+])
+def test_shapes_are_drawn_to_the_gerber_specification(body, area):
+    assert draw(body).area == pytest.approx(area, rel=2e-3)
+
+
+def test_a_turned_pad_turns_the_right_way():
+    s = draw("%AMTT*21,1,4,1,0,0,30*%\n%ADD10TT*%\nD10*\nX0Y0D03*\n")   # 30 degrees counter-clockwise
+    assert s.contains(cp.Point(1.5, 0.866)) and not s.contains(cp.Point(1.5, -0.866))
+
+
+@pytest.mark.parametrize("body, why", [
+    ("%SRX2Y1I5J0*%\n%ADD10C,1*%\nD10*\nX0Y0D03*\n%SR*%\n", "repeated block"),
+    ("%ADD10C,1*%\n%LR45*%\nD10*\nX0Y0D03*\n", "rotated"),
+    ("%LMX*%\n%ADD10C,1*%\nD10*\nX0Y0D03*\n", "mirrored"),
+    ("%ABD12*%\n%AB*%\n", "aperture block"),
+    ("%ADD10C,1*%\nD10*\nQ12*\nX0Y0D03*\n", "Unknown statement"),
+])
+def test_a_file_it_cannot_read_whole_is_refused(body, why):
+    with pytest.raises(cp.Unreadable, match=why):
+        draw(body)
+
+
+DRILL = "M48\n; FORMAT={{-:-/ absolute / metric / decimal}}\n{ff}FMAT,2\nMETRIC\n{ta}T1C0.300\n%\nG90\nG05\nT1\nX1.0Y-1.0\nM30\n"
+
+
+@pytest.mark.parametrize("name, ff, ta, plated, faults_", [
+    ("a-PTH.drl", "", "", True, 0),
+    ("a-NPTH.drl", "", "", False, 0),
+    ("a.drl", "", "", None, 0),
+    ("a.drl", "; #@! TF.FileFunction,Plated,1,2,PTH\n", "", True, 0),
+    ("a.drl", "; #@! TF.FileFunction,NonPlated,1,2,NPTH\n", "", False, 0),
+    ("a.drl", "; #@! TF.FileFunction,MixedPlating,1,2\n", "; #@! TA.AperFunction,NonPlated,NPTH,ComponentDrill\n", False, 0),
+    ("a-PTH.drl", "; #@! TF.FileFunction,NonPlated,1,2,NPTH\n", "", False, 1),
+])
+def test_plated_or_not_comes_from_the_name_or_the_header(name, ff, ta, plated, faults_):
+    holes, bad, _ = cp.read_drill(name, DRILL.format(ff=ff, ta=ta).encode(), 2)
+    assert [h.plated for h in holes] == [plated] and len(bad) == faults_

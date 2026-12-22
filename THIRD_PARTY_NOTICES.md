@@ -91,3 +91,15 @@ https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi
 adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
+
+## gerbonara
+https://gitlab.com/gerbolyze/gerbonara (Apache License 2.0, Copyright (c) Jan Sebastian Götte and contributors)
+
+Used as a library by `tests/outside/check_package.py`, which reads Gerber and Excellon files with it. Installed from PyPI
+for the tests only (`requirements-test.txt`); none of its code is copied here, and the server does not use it.
+
+## shapely
+https://github.com/shapely/shapely (BSD 3-Clause License; its wheels include GEOS, LGPL 2.1)
+
+Used as a library by `tests/outside/check_package.py` for the geometry. Installed from PyPI for the tests only; none of its
+code is copied here, and the server does not use it.
