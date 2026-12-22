@@ -9,8 +9,8 @@ Nothing has been merged since 18 December. What decides the date:
 
 - **No automatic test run on GitHub has finished clean yet:** 8 finished, 8 failed. The first
   runs with the CI repairs are still going.
-- **One drawing fault keeps it red.** The base branch fails `test_07c` (11 wires cross, limit 0). `kicad-polish` at 4438119
-  still fails it with 1 crossing, at J1 (ran). So no branch can be clean until that last crossing is fixed.
+- **The drawing fault that kept it red is fixed** in `kicad-polish` at c25e264 (ran: no crossings left). So that branch has
+  to be part of the merge.
 - **Runs are slow and pile up.** One takes 1.5 to 2.5 hours. Every push starts a new one and the old ones go on: 29 jobs were running
   at once, 8 of them for older `voltage-checks` commits.
 
@@ -30,8 +30,8 @@ Nothing has been merged since 18 December. What decides the date:
 | False-OK fixes (PR 21), with the package note | Wrong boards called OK |
 | `number-fixes`, with D1 (open CC pins) and missing I2C pull-ups | Dead boards that pass |
 | `voltage-checks` as it is at 121d975 | Wrong numbers. **Stops growing now**: audit fixes only |
-| `kicad-polish`: the last crossing and the router audit. **Nothing new** | Needed for a clean run |
-| Capital M in the intent | "8M" is read as 0.008 (ran), so a limit is silently wrong. Refuse it and ask for the full number |
+| `kicad-polish`: the router audit. **Nothing new** | Needed for a clean run |
+| Capital M in the intent | Done in PR 21 at 9460274 (ran) |
 
 ## After it, in this order
 
@@ -79,6 +79,6 @@ What the user asks for directly goes ahead of this list. We only advise on order
 |---|---|---|
 | Don't merge PR 21 without the CC and pull-up fix | A board that gets no power, or a dead sensor, is called "passed" | Sure: we ran it |
 | Refuse capital M | A limit is a billion times too small, and nobody is told | Sure: we ran it |
-| Fix the last crossing first | No clean test run, so no safe merge | Sure for that test. Others may fail too |
+| Merge `kicad-polish` with the rest | Without it `test_07c` fails, so no clean test run | Sure for that test. Others may fail too |
 | Stop growing branches | More conflicts and slower test runs | Likely |
 | The "not now" list | Later merges and higher usage; no wrong board | A judgement |
