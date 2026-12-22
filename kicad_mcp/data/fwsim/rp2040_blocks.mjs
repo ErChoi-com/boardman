@@ -85,8 +85,8 @@ function systick(rp) {
   const set = () => { const hz = ppb.systickClkSource ? rp.clkSys : 1e6; if (timer.frequency !== hz) timer.frequency = hz; };
   ppb.writeUint32 = (offset, value) => {
     // at 0 the counter only loads: the first interrupt comes one period later
-    if (offset === 0x18 && timer.enable) { ppb.systickCountFlag = false; timer.set(ppb.systickReload); return; }
-    if (offset === 0x10 && value & 1 && !timer.enable && !timer.counter) timer.set(ppb.systickReload);
+    if (offset === 0x18 && timer.enable && ppb.systickReload) { ppb.systickCountFlag = false; timer.set(ppb.systickReload); return; }
+    if (offset === 0x10 && value & 1 && !timer.enable && !timer.counter && ppb.systickReload) timer.set(ppb.systickReload);
     write(offset, value);
     if (offset === 0x10) set();
   };
