@@ -21,6 +21,20 @@ into this repository or linked with it.
 
 ucsim opens its TCP console on every network interface: drive it through its standard input instead.
 
+## Why AVR runs on avr8js and not simavr
+
+`python benchmarks/avr_sims.py` runs one ATmega328P program on both. With simavr at 13d4ed32 and avr8js 0.21.1:
+
+| | Fast PWM, OCR0A = 63 | Fast PWM, OCR0B = 255 | Phase-correct PWM, OCR2A = 128 | One ADC conversion |
+|---|---|---|---|---|
+| Datasheet's formulas | 976.6 Hz, 0.250 | always high | 490.2 Hz, 0.502 | 1664 cycles |
+| avr8js | 976.6 Hz, 0.250 | always high | 490.2 Hz, 0.502 | 1675 cycles |
+| simavr | 976.6 Hz, 0.250 | low | low, no edges | 266 cycles |
+
+The program times the conversion itself, so its count includes the loop that waits. Arduino's analogWrite uses
+phase-correct PWM on four of an Uno's six PWM pins. The script runs simavr's own `run_avr`, and nothing in boardman links
+with it.
+
 ## Radio
 
 Renode is the only one with radios. It passes whole packets between simulated chips over a simulated medium, IEEE 802.15.4
