@@ -11,7 +11,8 @@ package that does not match the schematic and call it OK. Fix that before adding
 
 ## Journey 1: idea to order files. Works, but the last step can't be trusted
 
-All on the gamepad example, ran:
+All on the gamepad example, ran. Each call had `waive=['unsourced']`, because the example's thumbstick footprint
+has no datasheet and blocks the package otherwise. Nothing else was waived.
 
 | What we did | What `fab_package` said |
 |---|---|
@@ -108,11 +109,12 @@ Clients that ignore a changed tool list need a documented way to load all. Some 
 
 ## Stop, or put off
 
-- **Interrupt score in the chip generator: stop after the current fix.** Count what a user sees instead: firmware that
-  boots and reference tests that pass (196 of 373 at the last count).
+- **Interrupt score in the chip generator: finish the strict version, then stop.** The old score can't see two swapped
+  interrupt lines, and firmware on such a model hangs with no reason given. After that, count what a user sees:
+  firmware that boots and reference tests that pass (196 of 373 at the last count).
 - **Full chip description format:** put off until one chip has gone through, as in (b).
 - **Moving all of pcbnew:** put off.
-- **AVR and RP2040:** finish and merge USB first. Which comes next is the user's choice.
+- **RP2040:** after USB and AVR are merged. The user asked for AVR and it already runs, so it gets finished.
 - **Drawing quality:** go on only with faults that journey 1 or a real board shows. Manufacturability stays.
 - **New tools and new check kinds:** none until 1 to 3 are done.
 
