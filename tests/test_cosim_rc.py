@@ -11,13 +11,15 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import cosim as C
 from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
+
+from needs import lacks
+
 
 HERE = Path(__file__).resolve().parent
 
@@ -72,7 +74,7 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
     capacitor an open jumper and a resistor that isn't fitted. With slices too long for the ripple the result says so, and with short ones it doesn't.
     Catches: one of those left out or taken for the other, a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
     if not shutil.which("arm-none-eabi-gcc"):
-        raise unittest.SkipTest("no arm-none-eabi-gcc")
+        lacks("no arm-none-eabi-gcc")
     d = Path(tempfile.mkdtemp(prefix="tracewright-rc-"))
     try:
         elf = d / "rc.elf"

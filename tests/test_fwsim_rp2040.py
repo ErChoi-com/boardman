@@ -13,10 +13,8 @@ import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 import time
-import unittest
 from fractions import Fraction
 from pathlib import Path
 
@@ -30,17 +28,14 @@ from kicad_mcp import fwsim
 from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
+from needs import lacks
+
+
 FW = Path(__file__).parent / "firmware"
 _DIR = Path(tempfile.mkdtemp(prefix="tracewright-rp2040-test-"))
 _MADE: dict = {}
 CLK = 125_000_000                       # clk_sys as the SDK sets it
 LINE = re.compile(r"pot (\d+) rc (\d+) irqs (\d+) ticks (\d+) loop (\d+) gate (\d+) sw (\d)[\r\n]")
-
-
-def lacks(why: str):
-    """A tool or download that isn't here: a skip. But the Linux CI job installs them all, so there it is a failure."""
-    assert not (os.environ.get("CI") and sys.platform == "linux"), why
-    raise unittest.SkipTest(why)
 
 
 def _once(key, make):
@@ -339,7 +334,7 @@ def test_pwm_through_a_real_rc_filter_and_back():
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
-        raise unittest.SkipTest(f"ngspice: {e}") from None
+        lacks(f"ngspice: {e}")
     with C.Cosim(_board(), _elf(), warm_up_s=0.06, slice_s=1e-4) as c:
         c.stick("POT", 0.7)
         c.run(0.03)
@@ -366,7 +361,7 @@ def test_a_pico_module_is_in_the_circuit_with_its_own_supplies():
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
-        raise unittest.SkipTest(f"ngspice: {e}") from None
+        lacks(f"ngspice: {e}")
     with C.Cosim(_board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"), _elf(), warm_up_s=0.06, slice_s=1e-4) as c:
         c.stick("POT", 0.3)
         c.run(0.03)

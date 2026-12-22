@@ -17,7 +17,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +26,9 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp import usb_overlay as U
 from kicad_mcp.backend_renode import Renode, _mon_path
 from kicad_mcp.firmware import export_renode, run_firmware
+
+from needs import lacks
+
 
 HERE = Path(__file__).resolve().parent
 GAMEPAD = HERE.parent / "examples" / "gamepad-two-stick"
@@ -422,7 +424,7 @@ def test_suspend_resume_and_the_missed_frames():
 # ---------------------------------------------------------------------------- a whole board: HID
 def _gamepad(*subs) -> Path:
     if not shutil.which("arm-none-eabi-gcc"):
-        raise unittest.SkipTest("no arm-none-eabi-gcc")
+        lacks("no arm-none-eabi-gcc")
     d = _folder("game pad")             # a space: paths go through Renode's monitor
     shutil.copytree(GAMEPAD / "board", d / "board")
     shutil.copytree(GAMEPAD / "firmware", d / "firmware", ignore=shutil.ignore_patterns("out"))
@@ -584,7 +586,7 @@ def test_other_peripherals_without_a_model_are_still_named():
 def _cdc() -> Machine:
     lib = Path(os.environ.get("LIBOPENCM3") or "/nonexistent")
     if not (lib / "lib" / "libopencm3_stm32f0.a").is_file():
-        raise unittest.SkipTest(f"LIBOPENCM3 isn't a built checkout of libopencm3 {LIBOPENCM3_COMMIT[:12]}")
+        lacks(f"LIBOPENCM3 isn't a built checkout of libopencm3 {LIBOPENCM3_COMMIT[:12]}")
     d = _folder("cdc")
     elf = d / "cdc.elf"
     subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-DSTM32F0", f"-I{lib / 'include'}",

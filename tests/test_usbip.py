@@ -13,9 +13,7 @@ import shutil
 import socket
 import struct
 import subprocess
-import sys
 import time
-import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
@@ -24,6 +22,9 @@ import test_usb as T
 from kicad_mcp import bench as B
 from kicad_mcp import fwsim
 from kicad_mcp import usb_overlay as U
+
+from needs import lacks
+
 
 HERE = Path(__file__).resolve().parent
 MODULES = ("hid/hid", "hid/hid-generic", "hid/usbhid/usbhid", "usb/usbip/usbip-core", "usb/usbip/vhci-hcd", "usb/class/cdc-acm",
@@ -190,7 +191,8 @@ def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for()
 def test_one_interfaces_requests_leave_the_others_alone():
     """Renode's server, on libopencm3's serial port: see _the_rest_goes_on.
     Catches: SET_INTERFACE that starts every endpoint's toggles over, so that the others lose a packet; an isochronous request
-    whose packet list is taken for the next command, which unplugs the device; requests kept without a limit."""
+    whose packet list is taken for the next command, which unplugs the device; requests kept without a limit, also while the
+    machine is paused."""
     m = T._cdc.__wrapped__()                            # one of its own: the shared one stays as it is
     try:
         port = _listen(m)
@@ -199,6 +201,21 @@ def test_one_interfaces_requests_leave_the_others_alone():
         with c.s:
             assert c.attach()[0] == 0
             _the_rest_goes_on(c, lambda: m.r.cmd(f"sysbus.{U.USBIP} Status"))
+        time.sleep(0.2)
+        m.run(0.3)
+        c = Client(m, port)
+        with c.s:                                       # now the machine stands still, as on a paused bench
+            assert c.attach()[0] == 0
+            c.s.settimeout(20)
+            try:
+                for _ in range(60):
+                    c.submit(1, False, 1 << 20, bytes(1 << 20))
+                raise AssertionError("60 MB are kept for a machine that doesn't run")
+            except ConnectionError:
+                pass
+        assert "over 16 MB waiting" in m.r.cmd(f"sysbus.{U.USBIP} Status")
+        m.run(0.3)
+        assert "ready" in m.r.cmd(f"sysbus.{U.USBIP} Status")       # and the next client can have it
     finally:
         m.r.close()
 
@@ -219,19 +236,13 @@ def test_the_bench_offers_usbip_again_after_a_restart():
 
 
 # ---------------------------------------------------------------------------- a real Linux host
-def _skip(why: str):
-    """Not here; but the Linux CI job installs everything, so there it is a failure."""
-    assert not (os.environ.get("CI") and sys.platform == "linux"), why
-    raise unittest.SkipTest(why)
-
-
 def _linux() -> tuple[Path, Path]:
     """(kernel, initramfs with this test's client)"""
     root = Path(os.environ.get("TRACEWRIGHT_LINUX") or "/nonexistent")
     kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
     missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
     if not kernel or missing:
-        _skip(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+        lacks(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
     d = T._folder("linux")
     for x in ("bin", "mod", "dev", "proc", "sys"):
         (d / "root" / x).mkdir(parents=True, exist_ok=True)
@@ -362,7 +373,7 @@ class Pico:
         sdk = Path(os.environ.get("PICO_SDK_PATH") or "/nonexistent")
         missing = [x for x in ("arm-none-eabi-gcc", "cmake", "ninja") if not shutil.which(x)]
         if missing or not (root / "examples").is_dir() or not (sdk / "pico_sdk_init.cmake").is_file():
-            _skip(f"TinyUSB's examples need TINYUSB_PATH, PICO_SDK_PATH and {missing or 'nothing else'}")
+            lacks(f"TinyUSB's examples need TINYUSB_PATH, PICO_SDK_PATH and {missing or 'nothing else'}")
 
         def build():
             d = T._folder(example)
@@ -395,7 +406,7 @@ def test_the_rp2040s_usb_port_packet_by_packet():
         cmd = [fwsim.node_exe(), str(HERE / "firmware" / "rp2040_usb_port.mjs"), str(fwsim.find_package("rp2040js")),
                str(Path(fwsim.WORKER).parent / "rp2040_usb.mjs")]
     except FileNotFoundError as e:
-        _skip(str(e))
+        lacks(str(e))
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-2000:]
     ack = {"is": "ack"}

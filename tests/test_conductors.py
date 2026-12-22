@@ -99,14 +99,17 @@ def test_the_bench_sees_through_jumpers_and_arrays_and_not_unfitted_parts():
 
 def test_the_supply_goes_in_before_the_regulator_and_not_behind_the_jumper():
     """A regulator, a closed jumper, then the MCU. Catches: a second source on the MCU's side of the jumper, which hides what
-    the regulator does; and a rail whose volts come from the net's name on one side only."""
+    the regulator does; a second one for a regulator whose input is one with the first's; a rail whose volts come from the net's name on one side only."""
     def check(d):
         def board(jumper):
             sch = _board(d / jumper, [
                 ("U2", "Regulator_Linear:XC6206PxxxMR", "XC6206P332MR", {"1": "GND", "2": "REG", "3": "+5V"}),
-                ("JP1", f"Jumper:SolderJumper_2_{jumper}", "J", {"1": "REG", "2": "VMCU"})], vdd="VMCU")
+                ("JP1", f"Jumper:SolderJumper_2_{jumper}", "J", {"1": "REG", "2": "VMCU"}),
+                ("R1", "Device:R", "0R", {"1": "+5V", "2": "VIN2"}), ("R2", "Device:R", "see note", {"1": "AUX", "2": "GND"}),
+                ("U3", "Regulator_Linear:XC6206PxxxMR", "XC6206P182MR", {"1": "GND", "2": "AUX", "3": "VIN2"})], vdd="VMCU")
             return C.Board(sch, B.plan_bench(sch, str(d / jumper / "out")))
         closed, cut = board("Bridged"), board("Open")
         assert [s for s in closed.sources if "supply" in s] == ["vsupply"] and closed.values["supply"] == 5.0, closed.values
+        assert [x for x in closed.skipped if x[0] == "R2" and "not understood" in x[1]], closed.skipped
         assert not [x for x in closed.skipped if x[0] == "JP1"] and [x for x in cut.skipped if x[0] == "JP1"], cut.skipped
     _in_folder(check)

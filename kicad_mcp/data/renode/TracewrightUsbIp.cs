@@ -165,12 +165,23 @@ namespace Antmicro.Renode.Peripherals.USB
                         u.Packets = Math.Max(u.Packets, 0);     // only an isochronous request has any, 16 bytes each after its data
                         u.Data = u.In ? new byte[0] : Read(s, u.Length);
                         u.List = Read(s, 16 * u.Packets);
+                        if(Volatile.Read(ref queued) + u.Data.Length > MostBytes)      // the clock stands still, or lags
+                        {
+                            Error("the USB/IP client has over " + (MostBytes >> 20) + " MB waiting and is disconnected");
+                            return;
+                        }
                     }
                     else if(u.Command != Unlink)
                     {
                         Error("USB/IP command " + u.Command + " is unknown, the client is disconnected");
                         return;
                     }
+                    if(arrived.Count >= MostArrived)
+                    {
+                        Error("the USB/IP client has over " + MostArrived + " requests waiting and is disconnected");
+                        return;
+                    }
+                    Interlocked.Add(ref queued, u.Data.Length);
                     arrived.Enqueue(u);
                 }
             }
@@ -258,6 +269,7 @@ namespace Antmicro.Renode.Peripherals.USB
             tick++;
             while(arrived.TryDequeue(out var u))
             {
+                Interlocked.Add(ref queued, -u.Data.Length);
                 Take(u);
             }
             if(!device.Attached)
@@ -582,7 +594,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const byte Address = 5, FullSpeed = 2;
         private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us, as TracewrightUsbHost
         private const int MaxTransfer = 1 << 20, Patience = 2000;                       // bytes; ms for a client that says or takes nothing
-        private const int MostRequests = 1000, MostBytes = 1 << 24, MostPackets = 1024; // of a client at a time; of an isochronous request
+        private const int MostRequests = 1000, MostBytes = 1 << 24, MostPackets = 1024, MostArrived = 1 << 19; // of a client at a time; of an isochronous request
         private const int Answer = 5000;                                                // ms for a standard request (USB 2.0 9.2.6.1)
         private const int Submit = 1, Unlink = 2, ReturnSubmit = 3, ReturnUnlink = 4, Gone = -1;
         private const int ShortNotOk = 1, ZeroPacket = 0x40;                            // URB_* flags
@@ -603,6 +615,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private State state;
         private ulong tick, wait;
         private int address, packet0, done;
+        private int queued;                             // bytes in `arrived`
 
         private enum State { Detached, Debounce, Running, Failed }
 

@@ -27,6 +27,9 @@ from kicad_mcp import fwsim
 from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
+from needs import lacks
+
+
 FW = Path(__file__).parent / "firmware"
 _DIR = Path(tempfile.mkdtemp(prefix="tracewright-avr-test-"))
 _MADE: dict = {}
@@ -41,12 +44,12 @@ def _once(key, make):
 
 def _ready():
     if not shutil.which("avr-gcc"):
-        raise unittest.SkipTest("avr-gcc is needed to build the test firmware")
+        lacks("avr-gcc is needed to build the test firmware")
     try:
         fwsim.node_exe()
         fwsim.find_package("avr8js")
     except FileNotFoundError as e:
-        raise unittest.SkipTest(str(e)) from None
+        lacks(str(e))
 
 
 def _elf(name: str, mcu: str, hz: int) -> str:
@@ -168,7 +171,7 @@ def _arduino() -> str:
     _ready()
     root = Path(os.environ.get("ARDUINO_AVR") or "/usr/share/arduino/hardware/arduino/avr")
     if not (root / "cores" / "arduino" / "Arduino.h").is_file():
-        raise unittest.SkipTest("no Arduino AVR core: apt install arduino-core-avr, or set ARDUINO_AVR to it")
+        lacks("no Arduino AVR core: apt install arduino-core-avr, or set ARDUINO_AVR to it")
     d = Path(tempfile.mkdtemp(dir=_DIR))
     core, libs = root / "cores" / "arduino", [root / "libraries" / n / "src" for n in ("SoftwareSerial", "EEPROM")]
     flags = ["-mmcu=atmega328p", "-DF_CPU=16000000L", "-DARDUINO=10819", "-DARDUINO_AVR_UNO", "-DARDUINO_ARCH_AVR", "-Os",
@@ -492,7 +495,7 @@ def test_a_board_fed_through_a_regulator_from_a_header():
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
-        raise unittest.SkipTest(f"ngspice: {e}") from None
+        lacks(f"ngspice: {e}")
 
     def build():
         sch = create_project(str(_DIR / "reg"), "reg")["schematic"]
@@ -543,7 +546,7 @@ def test_every_board_gets_its_supply_where_its_power_comes_in():
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
-        raise unittest.SkipTest(f"ngspice: {e}") from None
+        lacks(f"ngspice: {e}")
     elf = _code("idle", "int main(void){ for(;;); }")
     for name, regs, want in (("beside", [("U3", "3.3", "VIN", "+3V3")], {"+5V": 5.0, "VIN": 5.0}),
                              ("shared", [("U2", "5.0", "VIN", "+5V"), ("U3", "3.3", "VIN", "+3V3")], {"+5V": 5.0, "VIN": 6.7}),
@@ -662,7 +665,7 @@ def test_pwm_through_a_real_rc_filter_and_back():
         from kicad_mcp.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
-        raise unittest.SkipTest(f"ngspice: {e}") from None
+        lacks(f"ngspice: {e}")
     with C.Cosim(_board(), _elf("avr_loop", "atmega328p", 16_000_000), warm_up_s=0.01, slice_s=2e-4) as c:
         c.stick("POT", 0.7)
         c.run(0.03)

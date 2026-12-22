@@ -26,6 +26,9 @@ from kicad_mcp.backend import BackendError
 from kicad_mcp.cosim import elf_symbols
 from kicad_mcp.project import create_project
 
+from needs import lacks
+
+
 SOURCE = Path(__file__).resolve().parent / "firmware" / "contract.c"
 _DIR = Path(tempfile.mkdtemp(prefix="tracewright-backends-"))
 _MADE: dict = {}
@@ -76,14 +79,14 @@ def _build(chip: str) -> str:
                                                          "-Wl,--section-start=.vectors=0x08000000", "-Wl,-Ttext=0x08000100",
                                                          "-Wl,-Tbss=0x20000000", "-Wl,-evectors"])}[chip]
         if not shutil.which(cc):
-            P.lacks(f"no {cc}")
+            lacks(f"no {cc}")
         subprocess.run([cc, *flags, str(SOURCE), "-o", out, *(["-lgcc"] if chip == "stm32f072" else [])], check=True, capture_output=True)
     if chip != "stm32f072":
         try:
             fwsim.node_exe()
             fwsim.find_package({"atmega328p": "avr8js", "rp2040": "rp2040js"}[chip])
         except FileNotFoundError as e:
-            P.lacks(str(e))
+            lacks(str(e))
     return out
 
 
@@ -490,7 +493,7 @@ def test_an_stm32f1s_pulls_reach_its_interrupts():
     """The F1's pulls sit in other registers than every later STM32's. Holding and letting go each pin, both ways round.
     Catches: a held pin that never interrupts, the wrong half of BSRR, an output that forgets the level set before it was one."""
     if not shutil.which("arm-none-eabi-gcc"):
-        raise unittest.SkipTest("no arm-none-eabi-gcc")
+        lacks("no arm-none-eabi-gcc")
     elf = _DIR / "f1.elf"
     subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb", "-O1", "-nostdlib", "-ffreestanding", "-static",
                     "-Wl,--section-start=.vectors=0x08000000", "-Wl,-Ttext=0x08000100", "-Wl,-Tbss=0x20000000", "-Wl,-evectors",
@@ -573,7 +576,7 @@ def test_each_renode_keeps_its_own_history():
     try:
         renode_exe()
     except Exception as e:
-        raise unittest.SkipTest(str(e)) from None
+        lacks(str(e))
     a, b = Renode(), Renode()
     try:
         for r, word in ((a, "one"), (b, "two")):
