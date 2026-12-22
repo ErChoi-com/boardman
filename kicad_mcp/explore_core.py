@@ -335,6 +335,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
     """Run each spec in its own Python process, `workers` at a time. A spec names its worker function as
     "module:function" (spec["worker"]); the function gets the spec and returns a JSON-able dict. Separate
     processes because pcbnew and the router keep global state, and so candidates run side by side."""
+    from .kicad import cli
     work.mkdir(parents=True, exist_ok=True)
     root = str(Path(__file__).resolve().parents[1])
 
@@ -346,9 +347,9 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         t0 = time.time()
         try:
-            r = subprocess.run([sys.executable, "-m", "kicad_mcp.explore_core", str(f), str(o)], env=env,
-                               capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                               timeout=int(spec.get("timeout", 3600)))
+            r = cli.python([str(f), str(o)], env=env, module="kicad_mcp.explore_core",
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           timeout=int(spec.get("timeout", 3600)))
             tail = (r.stderr or r.stdout)[-400:]
             ok = r.returncode == 0
         except subprocess.TimeoutExpired:

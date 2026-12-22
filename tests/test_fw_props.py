@@ -14,9 +14,11 @@ tool skips that test.
 """
 from __future__ import annotations
 
+import atexit
 import json
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,6 +30,7 @@ from kicad_mcp import properties as P
 
 EX = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 BOARD = EX / "board"
+_SCH: dict = {}
 
 # (property name contains, file, text, replaced by, the mistake)
 LOGIC_MUTANTS = [
@@ -73,7 +76,13 @@ LOGIC_MUTANTS = [
 
 
 def _spec():
-    return F.spec(str(BOARD / "gamepad.kicad_sch"), json.loads((BOARD / "intent.json").read_text()), BOARD)
+    """The example's spec, its schematic read from a copy: kicad-cli writes a .kicad_prl beside any project
+    it reads."""
+    if "dir" not in _SCH:
+        tmp = Path(tempfile.mkdtemp(prefix="fw_props_"))
+        atexit.register(shutil.rmtree, tmp, True)
+        _SCH["dir"] = shutil.copytree(BOARD, tmp / "board")
+    return F.spec(str(_SCH["dir"] / "gamepad.kicad_sch"), json.loads((BOARD / "intent.json").read_text()), BOARD)
 
 
 def _mutant(work: Path, i: int, edits) -> Path:
