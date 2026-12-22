@@ -57,12 +57,12 @@ def net_lengths(board_path: str, nets: list[str] | None = None, pairs: bool = Tr
             lq = rows.get(q, {}).get("length_mm") or round(sum(math.hypot(s[3] - s[1], s[4] - s[2]) for s in cu[q]["segs"]), 3)
             sp, sq = cu[p]["segs"], cu[q]["segs"]
             w = (sp[0][5] if sp else 0.2)
-            # gap actually used: edge to edge of the nearest parallel run, measured by copper's coupling check
-            stats = None
-            for gap in sorted({round(g / 100, 2) for g in range(8, 101)}):
-                st = coupled_stats([s for s in sp], [s for s in sq], w, gap)
-                if st["coupled_mm"][0] > 0.5 and (stats is None or st["coupled_mm"][0] > stats["coupled_mm"][0]):
-                    stats = {**st, "gap_mm": gap}
+            # the gap most of the pair's side-by-side length runs at, edge to edge (copper's coupling check
+            # measures it; its coupled length is what runs within a tolerance of the gap it is given)
+            gap = coupled_stats(sp, sq, w, 0.2)["gap_seen"]
+            stats = {**coupled_stats(sp, sq, w, gap), "gap_mm": gap} if gap is not None else None
+            if stats and stats["coupled_mm"][0] <= 0.5:
+                stats = None
             prs.append({"p": p, "n": q, "skew_mm": round(abs(lp - lq), 3),
                         "coupled_mm": stats["coupled_mm"] if stats else [0, 0],
                         "gap_mm": stats["gap_mm"] if stats else None,
