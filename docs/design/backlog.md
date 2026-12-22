@@ -1,83 +1,82 @@
-# What we work on, and in what order
+# The one list
 
-22 December 2026. This is a recommendation; the supervising session decides. The test for every item: does it stop a wrong board, a wrong number, or a real obstacle for a user?
-If not, it waits.
+Started again on 22 December 2026, after the user said we were going round in circles. The supervising session decides; this session keeps the
+list and says when something breaks the rule.
 
-## The merge comes first
+**The rule.** A new find holds up main only if it makes the tool worse than main is today. Everything else goes on the list below, sorted by
+how much it would hurt a user. What the user asks for directly goes ahead of the list.
 
-Nothing has been merged since 18 December. What decides the date:
+## Goes into main now, and nothing else
 
-- **No automatic test run on GitHub has finished clean yet:** 8 finished, 8 failed. The first
-  runs with the CI repairs are still going.
-- **The drawing fault that kept it red is fixed** in `kicad-polish` at c25e264 (ran: no crossings left). So that branch has
-  to be part of the merge.
-- **Runs are slow and pile up.** One takes 1.5 to 2.5 hours. Every push starts a new one and the old ones go on: 29 jobs were running
-  at once, 8 of them for older `voltage-checks` commits.
-
-## Limits
-
-1. One branch at a time is being made ready to merge. Everyone's fixes for it come before new work.
-2. At most **two** other branches get new code. Each session has one branch; the rest pause.
-3. A branch stops growing at 1,500 changed lines of our own code or after one day. Then it gets fixes only, until merged.
-4. A new push cancels the older test run of that branch. Push finished pieces, not every step.
-5. One audit per finished piece, not per commit.
-
-## Before the combined merge
-
-| Item | Why |
+| Item | State on 22 December, 15:30 |
 |---|---|
-| CI repairs (PR 18) | Without them nothing can be clean |
-| False-OK fixes (PR 21), with the package note | Wrong boards called OK |
-| `number-fixes`, with D1 (open CC pins) and missing I2C pull-ups | Dead boards that pass |
-| `voltage-checks` as it is at 121d975 | Wrong numbers. **Stops growing now**: audit fixes only |
-| `kicad-polish`: the router audit. **Nothing new** | Needed for a clean run |
-| Capital M in the intent | Done in PR 21 at 9460274 (ran) |
+| Last validation fixes: open supply pin, swapped I2C, LMR16006 voltage, parts placed at an angle | Being fixed. The placement fix is on `bugfix-intent-units` (PR 24) |
+| Input filter that can't reach "passed"; a given connector range behind a divider | Being fixed |
+| JLCPCB's limits for part holes, layer count and copper weight | [Values ready](fab-limits-jlcpcb.md), being built in |
+| Clean test runs on Linux and Windows | Windows needs a repair that is only on `cpu-and-usb`, see below |
 
-## After it, in this order
+**The Windows repair doesn't need PR 20.** PR 20 adds 11,600 lines: AVR, RP2040 and simulated USB. The repair is four commits, about 160
+lines: cf84d8b, 2bbda07, b2c6566, a8bb61b. We put them on 0efddd5 in a trial copy. Only the end of one test file clashed. Leave out the
+test "motor current was lost in rounding" there: it needs 575fd4e, which doesn't come across cleanly. The three tests with a circuit only
+pass on Linux. The seven with firmware need a compiler we don't have here. **No Windows run has shown yet that the repair works.**
 
-| | Item | Why, or the condition |
+PR 24 also holds order-package work beyond this table. It is written; it goes in as it is, or only its placement fix does. Nothing more is added.
+
+## After main
+
+### 1. A wrong board or a lost design, without a warning
+
+| | Item | What happens to the user |
 |---|---|---|
-| 1 | `storage-layer`, alone | A failed save can destroy a design. It touches everything, so it goes in by itself |
-| 2 | PR 20: AVR and USB as pushed; then the backend split and RP2040 | All written. The last two go in as commits of their own once audited, so they can't hold up the first. No further chips before that |
-| | GPIO interrupts for generated chips | Moved up by the supervising session: the user asked about new chips |
-| 3 | F10: `run_firmware` refuses the wrong chip and reports missing hardware | A false OK. Same file as PR 20, so after it |
-| 4 | F11: refuse unknown arguments | "Done" when it wasn't |
-| 5 | PR 19 as pushed: interrupt wiring | Finished. First drop its three old copies of `voltage-checks` commits; they conflict |
-| 6 | Fault rules D2, D9 with "LED without a resistor", D10 with power pins marked no-connect, D5; then D4, D11, D12 | Dead boards that pass |
-| 8 | F12 intent editing; analog inputs count as inputs | Goals can't be fixed today; the gamepad can't pass |
-| 9 | Labels beside the wrong part; late part swap | Wrong hand assembly; 25 edits for one swap |
-| 10 | The three assistant boards (scorecard part B), then the 47-tool default | The runs decide the default |
+| 1 | `storage-layer`, alone | A save that fails half way can destroy the design |
+| 2 | No capacitor on a chip's supply (D5); USB lines swapped (D4); programming lines swapped (D12) | Dead board that passes |
+| 3 | LED the wrong way round (D9); five-pin part on a three-pin footprint (D2) | Part of the board is dead |
+| 4 | V-cut panels: 0.4 mm, and the cut between boards counts as an edge | Copper cut open when the boards are snapped apart |
+| 5 | A local name can hide that two global nets are joined | A short that only gives a warning |
+| 6 | The outside package checker, with its six planted faults | We wouldn't notice our own wrong package |
+| 7 | F10: `run_firmware` takes firmware for another chip (PR 23, on top of PR 20) | "Works" for the wrong chip |
+| 8 | Labels beside the wrong part | Wrong part soldered by hand |
+| 9 | PCBWay's and OSH Park's limits against their own pages; smallest plain holes and slots | A board the fab can't make |
+| 10 | Enable pin held off (D3), I2C pulled up too high (D6), boot pin (D13) | Dead board. Each needs the chip maker's document |
 
-`test-tools` goes in whenever it is ready, if it changes tests only.
+### 2. Says "done" when it wasn't
+
+| | Item | What happens to the user |
+|---|---|---|
+| 11 | F11: refuse unknown arguments | A misspelt option is ignored |
+| 12 | The track-width rule with a condition is ignored or lost by routing and repair | Tracks too thin, unless DRC is read |
+
+### 3. The user is stuck or loses time
+
+| | Item | What happens to the user |
+|---|---|---|
+| 13 | F12: changing goals in the intent; analog inputs count as inputs | The gamepad can't reach "passed" |
+| 14 | Late part swap | About 25 edits for one part |
+| 15 | `route_board` has no time limit | 5 minutes for 44 connections |
+| 16 | The drawing rework (`kicad-polish` after c25e264) | Drawings harder to read |
+| 17 | Messages: "0.0 resistors, want 1.0–1.0 resistors"; no "add pull-ups" in the I2C text | Unclear, not wrong |
+| 18 | Fewer tools by default (47) | Slower, more mistakes by the assistant |
+
+### 4. New abilities
+
+| | Item | Note |
+|---|---|---|
+| 19 | PR 20: AVR, RP2040, simulated USB | Written. The user asked for more processors |
+| 20 | USB with real, existing drivers | Asked for by the user |
+| 21 | Voltage and current work: `analog_check`, `circuit_props` | Asked for by the user |
+| 22 | PR 19: interrupts for generated chips | Written |
+| 23 | Other chip models, `test-tools` | |
+
+**Testing.** The converter and motor driver boards run as soon as the first commit is there. What they find goes on this list by the same rule; they
+don't hold up main. Their final verdict waits for item 6. The rest is in [the test plan](test-phase.md).
 
 ## Not now
 
-| Item | What would bring it back |
-|---|---|
-| The 107 bogus `sec_*` blocks, sources for copied values | A generated chip that users can run. None can today |
-| DMA for shipped chips | A real firmware that fails without it. F10 will show which |
-| D3, D6, D13 and the boot pin check | The chip maker's manual; we can't open it from here |
-| Stress at the highest supply | After the gamepad and SenseNode pass. The gap is already told |
-| Conditional track-width rule, `route_board` time budget | A board where they gave a wrong result or stopped the user |
-| Fourth example board | The three assistant boards come first |
-| One door to pcbnew, `kicad-module` merge, import cycles | KiCad 11, or a fault they cause |
+The 107 bogus `sec_*` blocks, DMA for shipped chips, stress at the highest supply, a fourth example board, one door to pcbnew.
+Each comes back when it gave a user a wrong result.
 
-## Asked for by the user, beside the merge
+## Limits
 
-These two take both places for new code. The other sessions only fix what the merge needs.
-
-- **USB with real, existing drivers** instead of our own simulated host, on its own branch. First find out where it runs:
-  as an ordinary user, on Windows, and in the test runs. Keep the simulated host for where it can't. Every result says
-  which one was used.
-- **Voltage and current work**: `analog_check` and `circuit_props`, on a new branch, not on `voltage-checks`.
-
-What the user asks for directly goes ahead of this list. We only advise on order and cost.
-
-## If this advice is ignored
-
-| Advice | What happens otherwise | How sure |
-|---|---|---|
-| Don't merge PR 21 without the CC and pull-up fix | A board that gets no power, or a dead sensor, is called "passed" | Sure: we ran it |
-| Merge `kicad-polish` with the rest | Without it `test_07c` fails, so no clean test run | Sure for that test. Others may fail too |
-| Stop growing branches | More conflicts and slower test runs | Likely |
-| The "not now" list | Later merges and higher usage; no wrong board | A judgement |
+1. One branch at a time is being made ready. At most two others get new code.
+2. A branch stops growing at 1,500 changed lines of our own code or after one day.
+3. One audit per finished piece, not per commit. A new push cancels the older test run of that branch.
