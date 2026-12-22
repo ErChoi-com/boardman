@@ -52,6 +52,21 @@ def _k(layer: str) -> float:
 
 
 # ============================================================================= IPC-2221 current
+IPC2221_MAX_A = {0.048: 35.0, 0.024: 17.5}     # by k: outer, inner
+IPC2221_MAX_RISE_C, IPC2221_MAX_WIDTH_MIL = 100.0, 400.0
+
+
+def ipc2221_outside(current_a: float, temp_rise_c: float, layer: str = "external",
+                    width_mm: float | None = None) -> str | None:
+    """Why the IPC-2221 formula says nothing about this case, or None: its curves end at 35 A outside, 17.5 A
+    inside, 100 C and 400 mil (the limits KiCad's calculator states too)."""
+    top = IPC2221_MAX_A[_k(layer)]
+    out = [f"{v:.4g} {u} is over its {lim:g} {u}" for v, lim, u in (
+        (current_a, top, "A"), (temp_rise_c, IPC2221_MAX_RISE_C, "C rise"),
+        ((width_mm or 0) / MIL, IPC2221_MAX_WIDTH_MIL, "mil")) if v > lim * (1 + 1e-9)]
+    return ("outside the range of the IPC-2221 curves, so not a safe figure: " + ", ".join(out)) if out else None
+
+
 def ipc2221_area_mil2(current_a: float, temp_rise_c: float = 10, layer: str = "external") -> float:
     I = _pos(current_a, "current_a", hi=1000)
     dT = _pos(temp_rise_c, "temp_rise_c", hi=200)
@@ -324,10 +339,13 @@ def calc_trace_width(current_a: float, temp_rise_c: float = 10, copper_oz: float
                      length_mm: float | None = None, ambient_c: float = 25) -> dict:
     """IPC-2221 trace width for a current: minimum width (mm and mil) so the trace heats at most
     temp_rise_c. layer 'external' (outer) or 'internal' (inner layers carry about half as much).
-    With length_mm also gives resistance, voltage drop and power at the raised temperature."""
+    With length_mm also gives resistance, voltage drop and power at the raised temperature. The formula holds to
+    35 A outside, 17.5 A inside, 100 C and 400 mil: past that, out_of_range says so."""
     w = trace_width_mm(current_a, temp_rise_c, copper_oz, layer)
     out = {"width_mm": _r(w), "width_mil": _r(w / MIL), "area_mil2": _r(ipc2221_area_mil2(current_a, temp_rise_c, layer)),
            "copper_thickness_mm": _r(copper_oz * OZ_MM), "standard": "IPC-2221"}
+    if why := ipc2221_outside(current_a, temp_rise_c, layer, w):
+        out["out_of_range"] = why
     if length_mm is not None:
         R = resistance_ohm(length_mm, w, copper_oz * OZ_MM, _pos(ambient_c, "ambient_c", lo=-100, hi=200,
                                                                    inclusive=True) + temp_rise_c)
@@ -339,11 +357,13 @@ def calc_trace_width(current_a: float, temp_rise_c: float = 10, copper_oz: float
 def calc_trace_resistance(width_mm: float, length_mm: float, copper_oz: float = 1.0, current_a: float = 0.0,
                           temp_c: float = 25, layer: str = "external", temp_rise_c: float = 10) -> dict:
     """Resistance, voltage drop and power of a trace, plus the current it may carry for temp_rise_c
-    (IPC-2221)."""
+    (IPC-2221; out_of_range when that is past the formula's range)."""
     R = resistance_ohm(length_mm, width_mm, _pos(copper_oz, "copper_oz", hi=20) * OZ_MM, temp_c)
     I = _pos(current_a, "current_a", lo=0, hi=1000, inclusive=True)
+    imax = trace_current_a(width_mm, temp_rise_c, copper_oz, layer)
+    why = ipc2221_outside(imax, temp_rise_c, layer, width_mm)
     return {"resistance_ohm": _r(R), "voltage_drop_v": _r(R * I), "power_w": _r(R * I * I),
-            "max_current_a": _r(trace_current_a(width_mm, temp_rise_c, copper_oz, layer))}
+            "max_current_a": _r(imax), **({"out_of_range": why} if why else {})}
 
 
 @mcp.tool()
@@ -355,7 +375,8 @@ def calc_via(drill_mm: float = 0.3, length_mm: float = 1.6, plating_mm: float = 
     Imax = via_current_a(drill_mm, plating_mm, temp_rise_c)
     I = _pos(current_a, "current_a", lo=0, hi=1000, inclusive=True)
     return {"resistance_ohm": _r(R), "max_current_a": _r(Imax), "barrel_area_mm2": _r(via_barrel_area_mm2(drill_mm, plating_mm)),
-            "voltage_drop_v": _r(R * I), "vias_needed": max(1, math.ceil(I / Imax)) if I else 1}
+            "voltage_drop_v": _r(R * I), "vias_needed": max(1, math.ceil(I / Imax)) if I else 1,
+            **({"out_of_range": why} if (why := ipc2221_outside(Imax, temp_rise_c)) else {})}
 
 
 def _geom(board_path, layer, kind, height_mm, er, thickness_mm):
