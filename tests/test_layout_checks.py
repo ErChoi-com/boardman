@@ -291,6 +291,7 @@ def _over_ground(work, tag, w, beside=None, net="GND", tracks=(), h=1.53):
         for side in (-1, 1) if beside else ():
             y = sorted((121.5 + side * (w / 2 + beside), 121.5 + side * 7))
             _plane(b, pcbnew.F_Cu, net, (104.5, y[0], 132.5, y[1]))
+            TB._via(b, net, 105.5, 121.5 + side * 6)
         for z in b.Zones():
             z.SetLocalClearance(10000)
         pcbnew.ZONE_FILLER(b).Fill(b.Zones())
@@ -320,3 +321,91 @@ def test_a_pour_of_the_tracks_own_net_or_a_track_beside_it_is_not_passed_over(wo
     assert r["passed"] is None and "OTHER" in r["why"] and r["findings"][0]["ok"] is None, r
     r = L.check_impedance(_over_ground(work, "far", 2.9, tracks=[("OTHER", 5.5, 0.2, 109.0, 117.0)]), {"SIG": 50}, 10)
     assert r["passed"] is True, r
+
+
+def _pads_free(work, tag, plant, h=1.53):
+    from kicad_mcp.pcb_models_stackup import set_stackup
+    pcb = TB._board(work, tag)
+    set_stackup(pcb, dielectrics=[{"index": 1, "thickness_mm": h, "epsilon_r": 4.5}])
+
+    def all_(b):
+        _plane(b, pcbnew.B_Cu)
+        plant(b)
+        for z in b.Zones():
+            z.SetLocalClearance(10000)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
+        pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    return TB._edit(pcb, all_)
+
+
+def _area(b, net, corners):
+    z = pcbnew.ZONE(b)
+    z.SetLayer(pcbnew.F_Cu)
+    if net:
+        z.SetNet(get_or_create_net(b, net))
+    z.Outline().NewOutline()
+    for q in corners:
+        z.Outline().Append(pt(*q))
+    b.Add(z)
+
+
+def _strip(b, net, y0, y1, x0=104.5, x1=132.5, via=True):
+    if via:
+        TB._via(b, net, x0 + 0.5, (y0 + y1) / 2)
+    _area(b, net, ((x0, min(y0, y1)), (x1, min(y0, y1)), (x1, max(y0, y1)), (x0, max(y0, y1))))
+
+
+def test_copper_that_is_not_two_even_pours_is_never_a_silent_pass(work):
+    """Mistake caught: the pour between the halves of a pair left out (77 ohm said, about 71 right by a finite-difference
+    solution); a pair with a pour on one side judged as if it had two; the longest gap of a tapering pour taken for all
+    of it; a pour with no net, or a loose piece, taken as ground."""
+    Y = 121.5
+
+    def pair(w, gap):
+        def tracks(b):
+            for net, s in (("USB_D+", -1), ("USB_D-", 1)):
+                TB._track(b, net, pcbnew.F_Cu, [(106.0, Y + s * (w + gap) / 2), (131.0, Y + s * (w + gap) / 2)], w)
+        return tracks
+
+    def between(b):
+        pair(2.0, 3.0)(b)
+        _strip(b, "GND", Y - 1.3, Y + 1.3)
+
+    def one_side(b):
+        pair(0.8, 0.15)(b)
+        _strip(b, "GND", Y + 0.95 + 0.2, Y + 7)
+
+    def two_sides(b):
+        one_side(b)
+        _strip(b, "GND", Y - 0.95 - 0.2, Y - 7)
+
+    def taper(b):
+        TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, Y), (131.0, Y)], 2.9)
+        for s in (-1, 1):
+            _area(b, "GND", ((104.5, Y + s * 1.55), (132.5, Y + s * 4.5), (132.5, Y + s * 7), (104.5, Y + s * 7)))
+            TB._via(b, "GND", 105.5, Y + s * 6)
+
+    def loose(net):
+        def plant(b):
+            TB._track(b, "SIG", pcbnew.F_Cu, [(106.0, Y), (131.0, Y)], 2.9)
+            for s in (-1, 1):
+                _strip(b, net, Y + s * 1.65, Y + s * 2.65, via=False)
+        return plant
+    both = L.check_impedance(_pads_free(work, "two", two_sides), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
+    none = L.check_impedance(_pads_free(work, "no", pair(0.8, 0.15)), {"USB_*": 90}, 10)["findings"][0]["z_ohm"]
+    assert both < 0.97 * none, (both, none)
+    mid = (both + none) / 2
+    edge = 100 * (none / mid - 1) * 0.6          # a tolerance only one of the two is in
+    for tag, plant, targets, tol, why in (
+            ("btw", between, {"USB_*": 80}, 10, "between the two halves"), ("one", one_side, {"USB_*": none}, edge, "one half"),
+            ("tap", taper, {"SIG": 50}, 10, "changes along it"), ("nonet", loose(None), {"SIG": 50}, 10, "tied to nothing"),
+            ("loose", loose("GND"), {"SIG": 50}, 10, "tied to nothing")):
+        r = L.check_impedance(_pads_free(work, tag, plant), targets, tol)
+        assert r["passed"] is None and why in r["why"], (tag, r)
+    assert L.check_impedance(_pads_free(work, "far", one_side), {"USB_*": 60}, 10)["passed"] is False     # wrong either way
+
+
+def test_a_target_that_names_no_track_is_said(work):
+    """Mistake caught: a misspelt net in the targets reads as checked."""
+    r = L.check_impedance(_over_ground(work, "sp", 2.9), {"SIG": 50, "SGI": 50}, 10)
+    assert r["status"] == "partly checked" and "SGI" in r["why"], r
