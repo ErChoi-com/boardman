@@ -89,7 +89,9 @@ kicad_mcp/
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
-                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors
+                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
+                       On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
+                       `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
   fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
                        (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
                        rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
@@ -248,6 +250,8 @@ tests/
                        hello_world still runs with an LM75B modelled from its register table on the bus
   test_usb.py          two unmodified USB drivers enumerated by the simulated host (the gamepad's HID, libopencm3's
                        CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
+  test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
+                       input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel)
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and

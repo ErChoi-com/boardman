@@ -1,0 +1,226 @@
+"""The simulated USB device handed to a real computer over USB/IP (data/renode/BoardmanUsbIp.cs).
+
+Two clients: one written here, which sends the protocol's bytes one by one, and a stock Linux kernel in QEMU, whose own
+hid-generic, evdev and cdc-acm drivers take the device. The second needs qemu-system-x86_64, busybox (static), zstd, cpio
+and BOARDMAN_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
+"""
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import time
+import unittest
+from pathlib import Path
+
+import kicad_mcp  # noqa: F401
+import test_usb as T
+from kicad_mcp import bench as B
+from kicad_mcp import usb_overlay as U
+
+HERE = Path(__file__).resolve().parent
+MODULES = ("hid/hid", "hid/hid-generic", "hid/usbhid/usbhid", "usb/usbip/usbip-core", "usb/usbip/vhci-hcd", "usb/class/cdc-acm",
+           "input/joydev")
+
+
+def _listen(m) -> int:
+    m.host("Paused true")
+    return int(m.r.cmd(f"sysbus.{U.USBIP} Listen 0").strip().split()[-1], 0)
+
+
+class Client:
+    """One connection to the server; the machine only moves when this waits for an answer."""
+
+    def __init__(self, m, port: int):
+        self.m, self.seq = m, 0
+        self.s = socket.create_connection(("127.0.0.1", port), 10)
+
+    def read(self, n: int) -> bytes:
+        b = b""
+        for _ in range(200):
+            self.s.settimeout(0.05)
+            try:
+                while len(b) < n:
+                    got = self.s.recv(n - len(b))
+                    if not got:
+                        raise EOFError
+                    b += got
+                return b
+            except TimeoutError:
+                self.m.run(0.005)
+        raise AssertionError(f"{len(b)} of {n} bytes: {b.hex()}")
+
+    def attach(self, bus: bytes = b"1-1") -> tuple[int, bytes]:
+        self.s.sendall(struct.pack(">HHI32s", 0x0111, 0x8003, 0, bus))
+        status = struct.unpack(">HHI", self.read(8))
+        assert status[:2] == (0x0111, 3), status
+        return status[2], self.read(312) if status[2] == 0 else b""
+
+    def submit(self, ep: int, into: bool, length: int, data: bytes = b"", setup: bytes = bytes(8), interval=0, flags=0) -> int:
+        self.seq += 1
+        self.s.sendall(struct.pack(">10I", 1, self.seq, 0x10005, int(into), ep, flags, length, 0, 0, interval) + setup + data)
+        return self.seq
+
+    def answer(self, into: bool) -> tuple[int, int, int, bytes]:
+        """(command, seqnum, status, data)"""
+        h = struct.unpack(">5I5i8x", self.read(48))
+        return h[0], h[1], h[5], self.read(h[6]) if into and h[0] == 3 else b""
+
+    def control(self, *setup, data: bytes = b"") -> tuple[int, bytes]:
+        into = bool(setup[0] & 0x80)
+        n = self.submit(0, into, setup[4], data, struct.pack("<BBHHH", *setup))
+        command, seq, status, got = self.answer(into)
+        assert (command, seq) == (3, n), (command, seq, n)
+        return status, got
+
+
+def test_a_usbip_client_gets_the_device_and_every_answer_the_protocol_asks_for():
+    """Devlist, import, descriptors, a stalled request, reports, an URB taken back, and a second client after the first.
+    Catches: a wrong field in the import reply, a STALL not told as -EPIPE, data toggles kept over a reset, an URB that
+    never comes back, two clients at once."""
+    d = T._gamepad()
+    m = T.Machine(d, d / "firmware" / "out" / "gamepad.elf")
+    open_: list = []
+
+    def client() -> Client:
+        open_.append(Client(m, port))
+        return open_[-1]
+    try:
+        port = _listen(m)
+        early = client()
+        assert early.attach()[0] == 1                   # not enumerated yet
+        m.run(0.3)
+        ls = client()
+        ls.s.sendall(struct.pack(">HHI", 0x0111, 0x8005, 0))
+        assert ls.read(12) == bytes.fromhex("011100050000000000000001")
+        dev, faces = ls.read(312), ls.read(4)
+        assert dev[256:288].rstrip(b"\0") == b"1-1" and faces[0] == 3, (dev[256:], faces)
+        assert client().attach(b"9-9")[0] == 1
+        for turn in range(2):
+            c = client()
+            status, info = c.attach()
+            assert status == 0 and info == dev, (status, info[256:].hex())
+            busnum, devnum, speed, vid, pid = struct.unpack(">IIIHH", info[288:304])
+            assert (busnum, devnum, speed) == (1, 5, 2)
+            status, desc = c.control(0x80, 6, 0x0100, 0, 64)
+            assert status == 0 and len(desc) == 18 and struct.unpack("<HH", desc[8:12]) == (vid, pid), (status, desc.hex())
+            status, conf = c.control(0x80, 6, 0x0200, 0, 255)
+            assert status == 0 and len(conf) == struct.unpack("<H", conf[2:4])[0] and conf[4] == info[311] == 1, (status, conf.hex())
+            assert c.control(0xC0, 0x77, 0, 0, 4) == (-32, b"")              # a request the device lacks
+            assert c.control(0x00, 9, 1, 0, 0) == (0, b"")
+            first = [c.submit(1, True, 64, interval=1) for _ in range(5)]
+            got = [c.answer(True) for _ in first]
+            assert [g[1] for g in got] == first and all(g[2] == 0 and len(g[3]) == len(got[0][3]) > 0 for g in got), got
+            assert c.submit(9, True, 64) and c.answer(True)[2] == -32        # an endpoint it hasn't got
+            slow = c.submit(1, True, 64, interval=1)                         # taken back before the machine runs on
+            c.seq += 1
+            c.s.sendall(struct.pack(">6I24x", 2, c.seq, 0x10005, 0, 0, slow))
+            assert c.answer(False)[:3] == (4, c.seq, -104)
+            c.s.close()
+            time.sleep(0.2)
+            m.run(0.3)                                  # the port is reset for the next one
+        assert "ready" in m.r.cmd(f"sysbus.{U.USBIP} Status") and ";" not in m.r.cmd(f"sysbus.{U.USBIP} Status")
+    finally:
+        for c in open_:
+            c.s.close()
+        m.r.close()
+
+
+# ---------------------------------------------------------------------------- a real Linux host
+def _linux() -> tuple[Path, Path]:
+    """(kernel, initramfs with this test's client)"""
+    root = Path(os.environ.get("BOARDMAN_LINUX") or "/nonexistent")
+    kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
+    missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
+    if not kernel or missing:
+        raise unittest.SkipTest(f"no Linux to run: BOARDMAN_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+    d = T._folder("linux")
+    for x in ("bin", "mod", "dev", "proc", "sys"):
+        (d / "root" / x).mkdir(parents=True, exist_ok=True)
+    subprocess.run(["gcc", "-static", "-O1", "-w", "-o", str(d / "root" / "bin" / "guest"), str(HERE / "firmware" / "usbip_guest.c")],
+                   check=True)
+    shutil.copy(shutil.which("busybox"), d / "root" / "bin" / "busybox")
+    drivers = root / "lib" / "modules" / kernel.name.removeprefix("vmlinuz-") / "kernel" / "drivers"
+    for x in MODULES:
+        subprocess.run(["zstd", "-dqf", str(drivers / f"{x}.ko.zst"), "-o", str(d / "root" / "mod" / (Path(x).name + ".ko"))], check=True)
+    init = d / "root" / "init"
+    init.write_text("""#!/bin/busybox sh
+B=/bin/busybox
+$B mount -t devtmpfs d /dev; $B mount -t proc p /proc; $B mount -t sysfs s /sys
+cd /mod; /bin/guest mod hid.ko hid-generic.ko usbhid.ko usbip-core.ko vhci-hcd.ko cdc-acm.ko joydev.ko
+$B ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+/bin/guest 10.0.2.2 $($B sed 's/.*bport=\\([0-9]*\\).*/\\1/' /proc/cmdline) $($B sed 's/.*bsec=\\([0-9]*\\).*/\\1/' /proc/cmdline)
+$B dmesg | $B grep "usb 1-"
+$B poweroff -f
+""", encoding="utf-8")
+    init.chmod(0o755)
+    subprocess.run("find . | cpio -o -H newc 2>/dev/null | gzip -1 > ../init.gz", shell=True, check=True, cwd=d / "root")
+    return kernel, d / "init.gz"
+
+
+def _boot(port: int, seconds: int):
+    kernel, init = _linux()
+    return subprocess.Popen(["qemu-system-x86_64", "-M", "q35", "-accel", "tcg", "-m", "256", "-nographic", "-no-reboot", "-kernel", str(kernel),
+                             "-initrd", str(init), "-nic", "user,model=virtio-net-pci", "-append",
+                             f"console=ttyS0 quiet bport={port} bsec={seconds}"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def test_linux_takes_the_gamepad_and_its_axes_follow_the_board():
+    """The kernel's HID and input drivers name the device and report the stick's volts x 255 / 3.3; the report Linux sends
+    (200 of 255) sets the motor's PWM, which the firmware scales to 60 % at most.
+    Catches: a report descriptor only this project's own host understands, input reports late or doubled, output reports lost."""
+    _linux()
+    d = T._gamepad()
+    sch = str(next((d / "board").glob("*.kicad_sch")))
+    b = B.make_bench(sch, str(d / "firmware" / "out" / "gamepad.elf"), str(d / "firmware"))
+    q = None
+    try:
+        nets = [a["net"] for a in b.plan["analog"]][:2]
+        b.set(nets[0], 0.3)
+        b.set(nets[1], 3.0)
+        b.run(0.3)
+        q = _boot(b.usbip(), 12)
+        b.speed = 1.0
+        b.resume()
+        end = time.monotonic() + 90
+        while "attached" not in b.usbip_status() and time.monotonic() < end and q.poll() is None:
+            time.sleep(0.2)
+        time.sleep(4)
+        b.set(nets[0], 1.65)
+        time.sleep(6)
+        drive = [x["drive"] for x in b.state()["loads"].values()]
+        out = q.communicate(timeout=60)[0].decode("utf-8", "replace")
+        errors, status = b.errors, b.usbip_status()
+    finally:
+        if q and q.poll() is None:
+            q.kill()
+        b.close()
+    lines = [x for x in out.splitlines() if x.startswith("G ")]
+    assert any(re.search(r"evdev .*Gamepad.* 1209:4701", x) for x in lines), lines or out[-2000:]
+    ax = [re.findall(r"code 0 value (\d+)", x)[0] for x in lines if re.search(r"type 3 code 0 value", x)]
+    assert ax and abs(int(ax[-1]) - round(1.65 / 3.3 * 255)) <= 1, lines
+    assert any("output report written 2" in x for x in lines) and abs(max(drive) - 200 / 255 * 0.6) < 0.01, (drive, lines)
+    assert errors == [] and ";" not in status, (errors, status)
+
+
+def test_linux_opens_the_cdc_port_and_gets_every_byte_back():
+    """libopencm3's unmodified CDC driver under Linux's cdc-acm: three lines of 180 characters, each several packets.
+    Catches: bytes lost or doubled over packets, a zero-length packet missing at the end of a transfer."""
+    _linux()
+    m = T._cdc()
+    q = _boot(_listen(m), 6)
+    try:
+        start, t = time.monotonic(), 0.0
+        while q.poll() is None and time.monotonic() - start < 100:
+            m.run(0.02)
+            t += 0.02
+            time.sleep(max(0.0, start + t - time.monotonic()))
+        out = q.communicate(timeout=10)[0].decode("utf-8", "replace")
+    finally:
+        q.kill()
+        m.host("Paused false")
+    lines = re.findall(r"G tty (\d+) chars '(.*?)'", out)
+    abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert lines == [("180", "".join(abc[(i + k) % 26] for i in range(180))) for k in range(3)], (lines, out[-2500:])

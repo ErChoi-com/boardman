@@ -41,7 +41,7 @@ from pathlib import Path
 
 from .app import mcp
 from .fwsim import chip_for
-from .usb_overlay import Summary, output_report
+from .usb_overlay import USBIP, Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _mon_path, _renode_port, _Sch, export_renode,
                        pin_name, read_firmware, renode_exe)
 
@@ -632,6 +632,7 @@ class Bench:
         self.pressed = {b["id"]: False for b in self.plan["buttons"]}
         self.held = {}                  # pin -> True / False: held by the user (else follows the pulls)
         self.volts = {a["pin"]: round(self.plan["vref"] / 2, 4) for a in self.plan["analog"]}
+        self.usbip_port = None
         self._applied_pin: dict = {}
         self._applied_volts: dict = {}
         self._applied_hooks: dict = {}
@@ -1010,9 +1011,26 @@ class Bench:
         report ID first if the device uses IDs."""
         if not self.plan["usb"]:
             raise KeyError("this board's machine has no simulated USB host")
+        if self.usbip_port:
+            raise ValueError("the USB device is handed to a USB/IP client: its own host sends the reports")
         report = output_report(data)
         with self._turn():
             self._renode.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
+
+    def usbip(self, port: int = 0) -> int:
+        """Hand the USB device to a real Linux PC in place of the simulated host: a USB/IP server on this machine's
+        127.0.0.1 only. Returns its port; there, `usbip attach -r 127.0.0.1 -b 1-1` (standard port 3240) plugs it in."""
+        if not self.plan["usb"]:
+            raise KeyError("this board's machine has no simulated USB")
+        with self._turn():
+            self._renode.cmd(f"sysbus.{self.plan['usb']} Paused true")
+            out = self._renode.cmd(f"sysbus.{USBIP} Listen {int(port)}")
+            self.usbip_port = int(out.strip().split()[-1], 0)
+        return self.usbip_port
+
+    def usbip_status(self) -> str:
+        with self._turn():
+            return self._renode.cmd(f"sysbus.{USBIP} Status").strip()
 
     def uart_write(self, uart: str, text: str):
         if uart not in self.plan["uarts"]:
@@ -1143,11 +1161,14 @@ def controls(b: Bench) -> dict:
 
 @mcp.tool()
 def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None = None, mcu: str | None = None,
-               run: bool = True, open_browser: bool = True, port: int = 0, mips: float = DEFAULT_MIPS) -> dict:
+               run: bool = True, open_browser: bool = True, port: int = 0, mips: float = DEFAULT_MIPS,
+               usbip: int | None = None) -> dict:
     """Start an interactive test bench: the firmware ELF running live in Renode on this board, and a
     page (url) that draws the board with its controls on the parts: press buttons, move a stick or set
     an ADC voltage, hold a pin high or low, type into a UART; watch LEDs, PWM, motors and serial output.
     path: the board folder or its .kicad_sch; firmware: its pin file (default pins.json beside the ELF).
+    usbip: a port (0: a free one, 3240 is the standard) that offers the board's USB device to this Linux PC in
+    place of the simulated host: `usbip attach -r 127.0.0.1 -b 1-1` plugs it in, the PC's own drivers take it.
     Returns id (for bench / bench_close), url, the controls and what the simulator can't show."""
     sch, pcb, firmware = _find_files(path, elf, firmware, pcb)
     b = make_bench(sch, elf, firmware, pcb, mcu, mips)
@@ -1156,6 +1177,8 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     from .bench_web import serve
     try:
         url = serve(b, port=port)
+        if usbip is not None:
+            b.usbip(usbip)
     except Exception:
         b.close()
         _BENCHES.pop(bid, None)
@@ -1168,7 +1191,8 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
             "outputs": {"leds": [d["id"] for d in b.plan["leds"]] + [d["ref"] for d in b.plan["rail_leds"]],
                         "loads": [f"{d['ref']} ({d['kind']}, from {d['pin']} via {d['via']})" for d in b.plan["loads"]],
                         "uarts": b.plan["firmware_uarts"] or b.plan["uarts"]},
-            "not_simulated": b.plan["not_simulated"], "running": run, "dir": str(b.dir)}
+            "not_simulated": b.plan["not_simulated"], "running": run, "dir": str(b.dir),
+            **({"usbip_port": b.usbip_port} if b.usbip_port else {})}
 
 
 def _open_browser(url: str):
@@ -1249,9 +1273,10 @@ def main(argv=None) -> int:
     ap.add_argument("--mcu", help="the MCU's reference, if it can't be told")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--mips", type=float, default=DEFAULT_MIPS)
+    ap.add_argument("--usbip", type=int, metavar="PORT", help="offer the board's USB device to this Linux PC over USB/IP (3240)")
     ap.add_argument("--no-browser", action="store_true")
     a = ap.parse_args(argv)
-    r = bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips)
+    r = bench_open(a.board, a.elf, a.firmware, a.pcb, a.mcu, True, not a.no_browser, a.port, a.mips, a.usbip)
     print(f"Test bench for {r['mcu']} at {r['url']}  (Ctrl+C to stop)")
     for item in r["not_simulated"]:
         print("not simulated:", item)
