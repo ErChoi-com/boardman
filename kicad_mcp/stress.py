@@ -55,7 +55,9 @@ import math
 import re
 
 from . import check_voltages as CV
+from . import dc_currents as DCI
 from . import simulate as SIM
+from . import verdict as VD
 from .app import mcp
 
 # derating: the share of a rating a part may use (fractions), plus margins; the intent overrides any key
@@ -85,7 +87,9 @@ PART_KEYS = ("kind", "i_max", "vdo", "iq", "eff", "fsw", "tj_max", "theta_ja", "
              "vrrm", "vf", "vds_max", "vgs_max", "rds_on", "ihold", "vrwm", "vz", "ripple_a", "p_max", "v_max",
              "waive", "vin_max", "vih", "vgs_drive",
              # circuit_props.py: models for the ngspice property tests
-             "r", "l", "vth", "rds_vgs", "vf_i", "vbr", "vbr_max", "vbr_i", "clamp", "esd_kv", "v_abs", "vout_tol", "vout_tc", "i_lim")
+             "r", "l", "vth", "rds_vgs", "vf_i", "vbr", "vbr_max", "vbr_i", "clamp", "esd_kv", "v_abs", "vout_tol", "vout_tc", "i_lim",
+             # dc_currents: an LED's or signal diode's maximum forward current, a connector's current per pin
+             "if_max", "i_pin")
 _KINDS = ("linear", "buck")
 _IN_PINS = ("VIN", "VI", "IN")
 SIGNAL_PIN_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
@@ -725,6 +729,7 @@ def check_stress_board(b) -> dict:
             run.find("tvs_standoff", ref, v[2], vr, "V", f"{net} max {v[2]:g} V ≤ standoff {vr:g} V", s)
 
     run._passives(tree)
+    dc = run._dc_parts(tree)
 
     # every power-path part shows up somewhere
     seen = {f["part"] for f in run.findings} | {n["part"] for n in run.needs} | set(run.waived)
@@ -734,7 +739,8 @@ def check_stress_board(b) -> dict:
 
     return {"passed": all(f["ok"] for f in run.findings) and not any(n["power_path"] for n in run.needs),
             "findings": run.findings, "needs": run.needs, "waived": run.waived,
-            "power": _power(_Tree(b, nominal=True)), "derating": pol, "ambient_c_max": run.ta, "not_checked": NOT_CHECKED}
+            "power": _power(_Tree(b, nominal=True)), "dc_currents": dc, "derating": pol, "ambient_c_max": run.ta,
+            "not_checked": NOT_CHECKED + dc["not_checked"]}
 
 
 def _switch(self, ref, r, vin, io, ipk, dmax, vf):
@@ -865,6 +871,135 @@ def _passives(self, tree):
 
 
 _Run._passives = _passives
+
+
+def _dc_parts(self, tree):
+    """Currents of every simulated part at the nominal rails (dc_currents: Ohm's law, the sources, then
+    Kirchhoff), each against its rating:
+      kcl              the solved result adds up at every node where every current is known without
+                       Kirchhoff; where it does not, the numbers are of another circuit and nothing built on
+                       them counts (a finding that fails)
+      diode_forward    an LED's or diode's forward current ≤ if_max (LED) or if_avg, times semi_current
+      part_power       |V| · |I| of any two-pin simulated part with a p_max ≤ p_max times semi_current
+                       (resistors: resistor_power, at the rail corners, does this)
+      connector_pin    each power pin of a connector ≤ i_pin times semi_current, its rail's current from
+                       the power budget shared by the connector's pins on that rail
+    A part whose current no rule gives (two LEDs straight in parallel: Kirchhoff gives their sum only) or
+    whose rating is unknown is 'not checked' with the reason, never passed.  Returns {currents {ref: A},
+    checks {name: verdict}}."""
+    b = self.b
+    got = {}
+
+    def then(ctx, work):
+        volts, branch = DCI.from_vectors(ctx["vecs"])
+        got.update(DCI.solve(DCI.elements(ctx["netlist"]), volts, branch), _volts=volts, _sp=ctx.get("sp"))
+
+    try:
+        CV._check_voltages(b.path, rails={n: v[0] for n, v in self.it["rails"].items()}, then=then)
+    except Exception as e:  # noqa: BLE001 - reported as not checked
+        why = f"ngspice DC could not run: {type(e).__name__}: {e}"
+        checks = {k: VD.verdict(False, why) for k in ("kcl", "diode_forward", "part_power", "connector_pin")}
+        return {"currents": {}, "checks": checks, "overall": VD.overall(checks), "not_checked": VD.unchecked(checks)}
+    ref_of = {}
+    for name in list(got.get("currents", {})) + list(got.get("unknown", [])):
+        ref = name if name in b.parts else name[1:] if name[1:] in b.parts else None
+        if ref:
+            ref_of[name] = ref
+    cur = {ref_of[n]: i for n, i in got["currents"].items() if n in ref_of}
+    unknown = {ref_of[n] for n in got["unknown"] if n in ref_of}
+    out = {"currents": {r: (SIM._sig(i) if not isinstance(i, list) else [SIM._sig(x) for x in i])
+                        for r, i in sorted(cur.items())}}
+    checks = {}
+    bad = got["kcl_failed"]
+    for f in bad:
+        self.find("kcl", f["node"], abs(f["residual_a"]), DCI.KCL_ABS_A + DCI.KCL_REL * f["largest_a"], "A",
+                  f"currents into {f['node']} add up to {f['residual_a']:.3g} A, not 0: the solved voltages are "
+                  f"not of the circuit read", "Kirchhoff's current law")
+    checks["kcl"] = VD.verdict(bool(bad), None if got["kcl"] else "no node had every current known without Kirchhoff")
+
+    def judge(name, items, looked_for):
+        """passed, failed, partly checked (some parts judged, some not), not checked, or doesn't apply."""
+        if not items:
+            checks[name] = VD.not_there(looked_for)
+            return
+        failed, skipped = False, []
+        for ref, why_skip, value, limit, unit, formula, src in items:
+            if why_skip:
+                skipped.append(f"{ref}: {why_skip}")
+                continue
+            self.find(name, ref, value, limit, unit, formula, src)
+            failed |= value > limit + 1e-12
+        checks[name] = VD.verdict(failed, "; ".join(skipped) or None, partly=len(skipped) < len(items))
+
+    sc = self.pol["semi_current"]
+    items = []
+    for ref, info in sorted(b.parts.items()):
+        if ref[:1] != "D" or ref in self.waived or _is_tvs(info) or _is_zener(info):
+            continue
+        d, src = _data(b, ref)
+        key = "if_max" if _is_led(ref, info) else "if_avg"
+        if ref in unknown or ref not in cur:
+            items.append((ref, "its current is not known (not simulated, or in parallel with another part "
+                               "Kirchhoff can not separate)", 0, 0, "", "", ""))
+        elif key not in d:
+            items.append((ref, f"no {key} known: give parts.{ref}.{key}", 0, 0, "", "", ""))
+        else:
+            i = cur[ref]
+            items.append((ref, None, max(i, 0.0), d[key] * sc, "A",
+                          f"forward {i:.4g} A ≤ {key} {d[key]:g} A × {sc:g}", src[key]))
+    judge("diode_forward", items, "no diode or LED")
+
+    items = []
+    for ref, info in sorted(b.parts.items()):
+        pins = b.pins.get(ref, {})
+        if ref[:1] == "R" or ref in self.waived or len(pins) != 2 or ref not in cur or isinstance(cur[ref], list):
+            continue
+        d, src = _data(b, ref)
+        if "p_max" not in d:
+            continue
+        (_, n1), (_, n2) = sorted(pins.items())
+        v1 = 0.0 if b.ground(n1) else got_volt(b, n1, got)
+        v2 = 0.0 if b.ground(n2) else got_volt(b, n2, got)
+        if v1 is None or v2 is None:
+            items.append((ref, "a pin's voltage is not known", 0, 0, "", "", ""))
+            continue
+        p = abs(v1 - v2) * abs(cur[ref])
+        items.append((ref, None, p, d["p_max"] * sc, "W", f"|{v1 - v2:.4g} V| · |{cur[ref]:.4g} A|", src["p_max"]))
+    judge("part_power", items, "no simulated part other than a resistor with a p_max")
+
+    items = []
+    rails = _power(_Tree(b, nominal=True)).get("rails", {})
+    for ref, info in sorted(b.parts.items()):
+        if not CV.CONNECTOR_REF.match(ref) or ref in self.waived:
+            continue
+        pins = b.pins.get(ref, {})
+        d, src = _data(b, ref)
+        for net in sorted({n for n in pins.values() if not b.ground(n)}):
+            comp = tree.comp_of.get(net)
+            rail = next((r for r in rails if tree.comp_of.get(r) == comp), None) if comp in tree.power else None
+            if rail is None:
+                continue                         # a signal pin: nothing to budget
+            n_pins = sum(1 for n in pins.values() if n == net)
+            i = abs(rails[rail]["i_a"] or 0.0) / max(n_pins, 1)
+            if "i_pin" not in d:
+                items.append((ref, f"no i_pin known: give parts.{ref}.i_pin (amps per contact)", 0, 0, "", "", ""))
+                break
+            items.append((ref, None, i, d["i_pin"] * sc, "A",
+                          f"{rail} {rails[rail]['i_a']:.4g} A over {n_pins} pin(s) on {net}", src["i_pin"]))
+    judge("connector_pin", items, "no connector on a power rail")
+    out["checks"] = checks
+    out["overall"] = VD.overall(checks)
+    out["not_checked"] = VD.unchecked(checks)
+    return out
+
+
+def got_volt(b, net, got) -> float | None:
+    """A net's solved DC voltage from a dc_currents run (by the node name check_voltages gave it), else None."""
+    sp = got.get("_sp") or SIM._spice_node
+    return got.get("_volts", {}).get(sp(net).lower())
+
+
+_Run._dc_parts = _dc_parts
 
 
 def _r_rating(b, ref) -> tuple:
