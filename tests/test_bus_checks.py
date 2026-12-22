@@ -322,7 +322,12 @@ def test_a_port_that_reaches_no_chip_is_not_checked(work):
             {"rails": {"+5V": 5, "+3V3": 3.3}, "usb": {"pullup": "device"}})
         assert _one(out, "usb_pullup", "DP")["ok"] is ok and _one(out, "usb_pullup_rail", "+3V3")["ok"], out
         assert "no chip" in _need(out, "usb_data_order")["J1"] and out["passed"] is not True, out
-    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")       # joined at a chip: still a fault
+    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
+    out = _D().check_design(V.schematic(work / "two", {"J1": a, "J2": a, "U1": mcu}, {        # it excuses only the charging port
+        "+5V": ["J1.1", "J2.1"], "GND": ["J1.4", "J2.4", "U1.8"], "DP": ["J1.3", "U1.33"], "DN": ["J1.2", "U1.32"],
+        "DCP": ["J2.2", "J2.3"]}), {"rails": {"+5V": 5}, "usb": {"pullup": "charger"}})
+    assert out["status"] == "partly checked" and set(_need(out, "usb_pullup")) == {"J1"}, out
+    # joined at a chip: still a fault
     out = _D().check_design(V.schematic(work / "joined", {"J1": a, "U1": mcu}, {
         "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "D": ["J1.2", "J1.3", "U1.33"]}), {})
     assert ("usb_data_order", "D") in _bad(out), out
