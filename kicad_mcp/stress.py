@@ -231,9 +231,19 @@ CHIP_REF = re.compile(r"^(U|IC|A|M)\d")  # ICs and modules: they draw current no
 
 
 def _chips_on(b, tree, comp) -> list[str]:
-    """ICs and modules with a pin on this rail component, other than its regulators: what draws from it."""
-    regs = set(tree.regs)
-    return sorted({r for n in comp for r, _ in b.nets.get(n.lstrip("/"), []) if CHIP_REF.match(r) and r not in regs})
+    """ICs, modules and motors drawing from this rail component, other than its regulators: those with a
+    power_in pin on it (an ESD array's I/O pins, a pot's ends or a chip's EN input draw nothing worth a
+    budget). A part whose pins carry no type at all counts: nothing says it does not draw."""
+    regs, out = set(tree.regs), set()
+    for n in comp:
+        for r, p in b.nets.get(n.lstrip("/"), []):
+            if not CHIP_REF.match(r) or r in regs:
+                continue
+            pins = (b.parts.get(r, {}) or {}).get("pins", {}) or {}
+            typed = [x.get("type") for x in pins.values() if isinstance(x, dict) and x.get("type")]
+            if not typed or (pins.get(p) or {}).get("type") == "power_in":
+                out.add(r)
+    return sorted(out)
 
 
 def _budgets(run, tree) -> dict:
@@ -272,29 +282,50 @@ def _budgets(run, tree) -> dict:
                 below(r2, seen)
         return seen
     failed, gaps, judged = False, [], 0
+    waived = sorted(ref for ref in tree.regs if ref in run.waived)
     for ref in sorted(tree.regs):
         if ref in run.waived:
             continue
+        r = tree.regs[ref]
         comps = below(ref)
-        f = [x for x in run.findings if x["part"] == ref and x["check"] == "reg_current"]
+        # a discrete switch's current is judged at its peak (switch_current), not as Iout against i_max
+        mine = ("switch_current",) if r.get("switch") else ("reg_current",)
+        f = [x for x in run.findings if x["part"] == ref and x["check"] in mine]
         why = []
         if comps & miss_comps:
             why.append("a load below it is not given")
-        sw = sorted(r2 for r2 in no_eff if tree.comp_of.get(tree.regs[r2]["vin"]) in comps or r2 == ref)
-        if sw and any(r2 != ref for r2 in sw):
-            why.append(f"no efficiency for {', '.join(r2 for r2 in sw if r2 != ref)} below it")
+        sw = sorted(r2 for r2 in no_eff if r2 != ref and tree.comp_of.get(tree.regs[r2]["vin"]) in comps)
+        if sw:
+            why.append(f"no efficiency for {', '.join(sw)} below it")
         if not f:
-            n = needs.get(("reg_current", ref)) or needs.get(("regulator", ref))
+            n = needs.get((mine[0], ref)) or needs.get(("regulator", ref))
             why.append(n["why"] if n else "its output current was not judged")
         failed |= any(not x["ok"] for x in f)
         judged += bool(f) and not why
         if why:
             gaps.append(f"{ref}: {'; '.join(why)}")
+    if waived:
+        gaps.append(f"waived: {', '.join(waived)}")
     checks["regulator_budget"] = VD.verdict(failed, "; ".join(gaps) or None, partly=judged > 0)
-    heat = [x for x in run.findings if x["check"] == "linear_heat"]
-    gaps = [f"{n['part']}: {n['why']}" for n in run.needs if n["check"] == "linear_heat"]
-    gaps += [f"{ref}: a switching regulator's losses are not modelled" for ref in sorted(tree.regs)
-             if tree.regs[ref]["kind"] != "linear" and ref not in run.waived]
+    # heat: every regulator not waived is judged or named
+    heat, gaps = [], []
+    for ref in sorted(tree.regs):
+        if ref in run.waived:
+            continue
+        r = tree.regs[ref]
+        if r["kind"] == "linear":
+            f = [x for x in run.findings if x["part"] == ref and x["check"] == "linear_heat"]
+            heat += f
+            if not f:
+                n = needs.get(("linear_heat", ref)) or needs.get(("regulator", ref))
+                gaps.append(f"{ref}: {n['why'] if n else 'its dissipation was not worked out'}")
+        else:
+            sh = [x for x in run.findings if x["part"] == ref and x["check"] == "switch_heat"]
+            heat += sh
+            gaps.append(f"{ref}: a switching regulator's switching losses and catch-diode heat are not modelled"
+                        + (" (its switch's conduction heat is judged: switch_heat)" if sh else ""))
+    if waived:
+        gaps.append(f"waived: {', '.join(waived)}")
     checks["regulator_heat"] = VD.verdict(any(not x["ok"] for x in heat), "; ".join(gaps) or None,
                                           partly=bool(heat))
     return checks

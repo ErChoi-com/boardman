@@ -67,3 +67,38 @@ def test_no_regulator_is_doesnt_apply_not_passed():
     tree.regs = {}
     got = ST._budgets(run, tree)
     assert got["regulator_budget"]["status"] == "doesn't apply" and got["regulator_budget"]["passed"] is None
+
+
+def test_every_regulator_waived_is_not_a_pass():
+    run, tree = _setup()
+    run.waived = {"U1": "why", "U2": "why"}
+    got = ST._budgets(run, tree)
+    for k in ("regulator_budget", "regulator_heat"):
+        assert got[k]["status"] == "not checked" and "waived: U1, U2" in got[k]["why"], got[k]
+
+
+def test_a_discrete_switch_is_judged_by_its_switch_current():
+    run, tree = _setup([_f("switch_current", "Q1"), _f("reg_current", "U2")])
+    tree.regs["Q1"] = dict(tree.regs.pop("U1"), switch="Q1")
+    tree.regs["U2"]["vin"] = "+5V"
+    run.b.it["parts"] = {"Q1": {"kind": "buck", "eff": 0.85}}
+    run.b.parts["Q1"] = {"value": "AO3401"}
+    assert ST._budgets(run, tree)["regulator_budget"]["status"] == "passed"
+
+
+def test_a_linear_regulator_the_tree_could_not_walk_is_named_in_heat():
+    need = {"check": "regulator", "part": "U2", "power_path": True, "why": "power tree loops back through U2"}
+    run, tree = _setup([_f("reg_current", "U1")], [need])
+    h = ST._budgets(run, tree)["regulator_heat"]
+    assert h["status"] == "not checked" and "U2: power tree loops back through U2" in h["why"], h
+
+
+def test_only_chips_with_a_supply_pin_on_the_rail_draw_from_it():
+    """An ESD array (I/O pins only) and an EN input are not loads; an MCU's VDD is; an untyped part counts."""
+    run, tree = _setup()
+    b = NS(parts={"U3": {"pins": {"1": {"type": "power_in"}}},
+                  "U4": {"pins": {"1": {"type": "passive"}, "5": {"type": "power_in"}}},  # ESD: I/O on +3V3
+                  "U5": {"pins": {"3": {"type": "input"}, "8": {"type": "power_in"}}},    # EN on +3V3
+                  "A1": {}},
+           nets={"+3V3": [("U2", "2"), ("U3", "1"), ("U4", "1"), ("U5", "3"), ("A1", "1")]})
+    assert ST._chips_on(b, tree, frozenset(["+3V3"])) == ["A1", "U3"]
