@@ -1,7 +1,8 @@
 """How wide KiCad draws a text, and where a schematic page's frame and title block are.
 
 The widths are the advance of each character in KiCad's stroke font, in units of the text size,
-measured once with KiCad 10.0.9 (the bounding box of a text with and without the character). The
+measured once with KiCad 10.0.9 (the bounding box of a text with and without the character), and
+the whole width set against the ink of plotted sheets. The
 flat guesses used before (0.72 or 0.8 of the size per character) came out a fifth too narrow:
 'SWDIO' at 1.27 mm is 6.1 mm wide, not 4.6, so a label could reach a wire the check called clear.
 
@@ -25,7 +26,10 @@ _ADVANCE = {" ": 0.76, "!": 0.48, '"': 0.76, "#": 1.0, "$": 0.95, "%": 1.14, "&"
             "q": 0.9, "r": 0.62, "s": 0.81, "t": 0.57, "u": 0.9, "v": 0.76, "w": 1.05, "x": 0.81, "y": 0.76,
             "z": 0.81, "{": 0.67, "|": 0.95, "}": 0.67, "~": 0.71}
 _WIDE = 1.05           # a character not in the table (outside ASCII): as wide as a wide capital
-_END = 0.16            # the last character's own width goes a little past its advance
+_END = -0.02           # the ink ends before the last character's advance does. On plotted sheets the sum of the
+#                        advances is 0.39 to 0.64 of the size wider than the ink, but a left- or right-justified
+#                        text starts a fifth of its size after its anchor, so the box keeps that much at its end
+DESCENDERS = set("gjpqy,;µ_")
 _MARKUP = re.compile(r"[~_^]\{([^{}]*)\}")   # overbar, subscript, superscript: the braces are not drawn
 
 
@@ -36,7 +40,12 @@ def text_width(text: str, size_mm: float = 1.27) -> float:
         text = _MARKUP.sub(r"\1", text)
     if not text:
         return 0.0
-    return (sum(_ADVANCE.get(c, _WIDE) for c in text) + _END) * size_mm
+    return max(0.3, sum(_ADVANCE.get(c, _WIDE) for c in text) + _END) * size_mm
+
+
+def descends(text: str, size_mm: float = 1.27) -> float:
+    """How far below its line this text's ink goes (g, p, y ...): a third of the size, or nothing."""
+    return 0.33 * size_mm if DESCENDERS & set(str(text)) else 0.0
 
 
 PAPER_MM = {"A5": (210, 148), "A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594),

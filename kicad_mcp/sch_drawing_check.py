@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 from pathlib import Path
 
 from . import hierarchy as H
@@ -41,7 +42,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .sch_labels import labels_sharing_a_point, refuse_label_on_label  # noqa: F401  (re-exported)
-from .sch_text import page, text_width
+from .sch_text import descends, page, text_width
 
 GRID = 1.27
 TEXT_ROOM = 0.5       # a text closer than this to a foreign wire, pin or text reads as touching it
@@ -64,46 +65,85 @@ def _hidden(prop) -> bool:
     return bool(h and (len(h) == 1 or str(h[1]) == "yes")) or bool(S.first(prop, "hide"))
 
 
+def _field_box(x, y, w, h, local_angle, just, rot, mirror) -> tuple:
+    """Where KiCad draws a field of a placed symbol. The field's angle and justification are kept in
+    the symbol's own frame and turn and mirror with it, but text is never drawn upside down or
+    mirrored: when the symbol's placement points the text's reading direction left or down, KiCad
+    draws it readable and swaps left and right justification (and top and bottom when its upward
+    side ends below or to the right). Compared with the plotted ink in tests."""
+    d = (1.0, 0.0) if local_angle % 180 == 0 else (0.0, 1.0)        # reading direction, library frame (y up)
+    u = (-d[1], d[0])                                                # the text's upward side
+    dx, dy = SC._xform(d[0], d[1], 0, 0, rot, mirror)
+    ux, uy = SC._xform(u[0], u[1], 0, 0, rot, mirror)
+    horizontal = abs(dx) > abs(dy)
+    flip_h = dx < 0 if horizontal else dy > 0                        # drawn left to right, or bottom to top
+    flip_v = uy > 0 if horizontal else ux > 0
+    hj = "left" if "left" in just else "right" if "right" in just else "center"
+    vj = "top" if "top" in just else "bottom" if "bottom" in just else "center"
+    if flip_h:
+        hj = {"left": "right", "right": "left"}.get(hj, hj)
+    if flip_v:
+        vj = {"top": "bottom", "bottom": "top"}.get(vj, vj)
+    along = {"left": (0.0, w), "right": (-w, 0.0), "center": (-w / 2, w / 2)}[hj]
+    across = {"bottom": (-1.17 * h, 0.0), "top": (0.0, h), "center": (-h / 2, h / 2)}[vj]   # bottom: measured on the plot
+    if horizontal:
+        return (x + along[0], y + across[0], x + along[1], y + across[1])
+    return (x + across[0], y - along[1], x + across[1], y - along[0])   # reads upwards
+
+
 def _text_boxes(tree) -> list[tuple]:
     out = []
+    units: dict = {}
+    for lib in S.find(S.first(tree, "lib_symbols") or [], "symbol"):
+        n = {int(m.group(1)) for sub in S.find(lib, "symbol") for m in [re.search(r"_(\d+)_\d+$", str(sub[1]))] if m}
+        units[str(lib[1])] = len(n - {0})
     for sym in S.find(tree, "symbol"):
         if not S.first(sym, "lib_id"):
             continue
         at = S.first(sym, "at")
         rot = round(float(at[3]) if len(at) > 3 else 0) % 360
+        mir = S.first(sym, "mirror")
+        mirror = str(mir[1]) if mir else None
         ref = next((str(p[2]) for p in S.find(sym, "property") if p[1] == "Reference"), "?")
+        lib_name = S.first(sym, "lib_name")
+        many = units.get(str(lib_name[1]) if lib_name else str(S.first(sym, "lib_id")[1]), 1) > 1
+        unit = S.first(sym, "unit")
         for p in S.find(sym, "property"):
             if p[1] not in ("Reference", "Value") or _hidden(p) or not str(p[2]):
                 continue
             pat = S.first(p, "at")
             x, y = float(pat[1]), float(pat[2])
-            ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
-            if rot in (90, 270):
-                ang = 90 - ang
             size = _font(p)
-            w, h = text_width(str(p[2]), size), size
+            text = str(p[2])
+            if p[1] == "Reference" and many:      # KiCad draws the unit's letter after the reference
+                text += chr(ord("A") + (int(unit[1]) if unit else 1) - 1)
             eff = S.first(p, "effects")
             just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
-            if ang == 0:
-                x0 = x if "left" in just else x - w if "right" in just else x - w / 2
-                y0 = y - h if "bottom" in just else y if "top" in just else y - h / 2
-                box = (x0, y0, x0 + w, y0 + h)
-            else:
-                box = (x - h / 2, y - w / 2, x + h / 2, y + w / 2)
+            box = _field_box(x, y, text_width(text, size), size, round(float(pat[3]) if len(pat) > 3 else 0),
+                             just, rot, mirror)
+            low = descends(text, size)
+            if low:     # the ink below the line: downwards for horizontal text, to the right for upright text
+                box = (box[0], box[1], box[2], box[3] + low) if box[2] - box[0] >= box[3] - box[1] or len(text) == 1                     else (box[0], box[1], box[2] + low, box[3])
             out.append((ref, p[1], box))
     return out
 
 
 def _label_boxes(labels) -> list[tuple]:
+    """Where KiCad draws each label's text (and, for a global or hierarchical label, its flag): a
+    local label's text stands above its line, 0.375 of its size plus the line's width away;
+    compared with the plotted ink in tests."""
     out = []
     for head, text, (x, y), ang in labels:
-        L = text_width(text) + (0.3 if head == "label" else 2.6)
+        size = getattr(text, "size", 1.27)
+        L = text_width(text, size) + (0.3 if head == "label" else 2.6 * size / 1.27)
         dx, dy = {0: (1, 0), 90: (0, -1), 180: (-1, 0), 270: (0, 1)}.get(ang, (1, 0))
         ex, ey = x + dx * L, y + dy * L
         if head == "label":
-            box = (min(x, ex), y - 1.67, max(x, ex), y - 0.15) if dy == 0 else (x - 1.67, min(y, ey), x - 0.15, max(y, ey))
+            far = 0.375 * size + 0.18 + size
+            box = (min(x, ex), y - far, max(x, ex), y - 0.15) if dy == 0 else (x - far, min(y, ey), x - 0.15, max(y, ey))
         else:
-            box = (min(x, ex), y - 0.9, max(x, ex), y + 0.9) if dy == 0 else (x - 0.9, min(y, ey), x + 0.9, max(y, ey))
+            half = 0.9 * size / 1.27
+            box = (min(x, ex), y - half, max(x, ex), y + half) if dy == 0 else (x - half, min(y, ey), x + half, max(y, ey))
         out.append((f"{head} {text}", "label", box))
     return out
 
@@ -579,6 +619,11 @@ def _page(text: str, bodies: dict, segs: list, texts: list, add) -> None:
                              f"({frame[0]:g} mm inside the paper's edge)")
 
 
+class _Sized(str):
+    """A label's text that remembers its font size (1.27 mm unless the label says otherwise)."""
+    size = 1.27
+
+
 def _wires_and_labels(tree) -> tuple[list, list]:
     """The sheet's wire segments ((x, y), (x, y)) and labels (head, text, (x, y), angle)."""
     segs = []
@@ -589,7 +634,9 @@ def _wires_and_labels(tree) -> tuple[list, list]:
     for head in ("label", "global_label", "hierarchical_label"):
         for lb in S.find(tree, head):
             at = S.first(lb, "at")
-            labels.append((head, str(lb[1]), _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
+            text = _Sized(str(lb[1]))
+            text.size = _font(lb)
+            labels.append((head, text, _k(at[1], at[2]), round(float(at[3]) if len(at) > 3 else 0) % 360))
     return segs, labels
 
 

@@ -3,6 +3,7 @@ KiCad draws them (found by eye on the SenseNode sheet, where the check had repor
 from __future__ import annotations
 
 import itertools
+from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import schematic as SC
@@ -77,3 +78,71 @@ def test_a_power_symbols_text_on_another_parts_pin_is_told(work):
     SC.add_symbol(sch, "power:GND", pin["x_mm"] + 0.635, pin["y_mm"] - 3.81, ref="#PWR01")
     told = [t for t in _kinds(sch, "text_overlap") if " on the pin " in t]
     assert len(told) == 1 and pin["pin"] in told[0] and "#PWR01 Value" in told[0], _kinds(sch, "text_overlap")
+
+
+def test_text_boxes_agree_with_the_ink_kicad_plots(work):
+    """The check's boxes against the picture: parts at every turn and mirror, a multi-unit part, a
+    value with descenders, labels of three kinds at four angles and two sizes. KiCad plots each
+    text as strokes under its own name; every stroke must lie inside the box the check uses for
+    that text (0.2 mm for the pen), and the box must not be more than 0.8 mm bigger than the ink."""
+    import html
+    import re
+    from kicad_mcp.app import cli
+    from kicad_mcp.sch_drawing_check import _label_boxes, _text_boxes, _wires_and_labels
+
+    sch = _fresh(work)
+    n = 0
+    for rot in (0, 90, 180, 270):
+        for mirror in (None, "x", "y"):
+            n += 1
+            SC.add_symbol(sch, "Device:C", 30.48 + 20.32 * n, 50.8, ref=f"C{n}", value=f"4u7 {n}pg",
+                          rotation_deg=rot, mirror=mirror)
+            SC.add_symbol(sch, "Device:Q_NPN", 30.48 + 20.32 * n, 81.28, ref=f"Q{n}", value=f"BC8{n}7",
+                          rotation_deg=rot, mirror=mirror)
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 50.8, 111.76, ref="U1", unit=1)
+    SC.add_symbol(sch, "Amplifier_Operational:LM358", 91.44, 111.76, ref="U1", unit=2, rotation_deg=180)
+    k = 0
+    for kind in ("local", "global", "hierarchical"):
+        for ang in (0, 90, 180, 270):
+            k += 1
+            s = SC.Sch(sch)
+            s.insert(SC._label_block(kind, f"NET_{k}y", 30.48 + 20.32 * k, 142.24 if ang in (0, 180) else 160.02, ang))
+            s.save()
+    # fields justified left, and right with their top on the anchor: KiCad swaps these when the part is
+    # turned or mirrored, which centred fields would not show
+    text = Path(sch).read_text(encoding="utf-8")
+    cut = text.index("\t(symbol\n\t\t(lib_id")
+    font = "(font\n\t\t\t\t\t(size 1.27 1.27)\n\t\t\t\t)\n"
+    parts = re.split(r'(\(property "(?:Reference|Value)")', text[cut:])
+    for i in range(1, len(parts), 2):
+        how = "(justify left)" if "Reference" in parts[i] else "(justify right top)"
+        assert font in parts[i + 1], parts[i + 1][:200]
+        parts[i + 1] = parts[i + 1].replace(font, font + f"\t\t\t\t{how}\n", 1)
+    Path(sch).write_text(text[:cut] + "".join(parts), encoding="utf-8")
+
+    out = work / "plot"
+    cli("sch", "export", "svg", "--no-background-color", "-o", str(out), sch)
+    svg = next(out.glob("*.svg")).read_text(encoding="utf-8")
+    ink: dict = {}
+    for name, body in re.findall(r'<g class="stroked-text"><desc>(.*?)</desc>(.*?)</g>', svg, re.S):
+        pts = [(float(a), float(b)) for d in re.findall(r' d="([^"]*)"', body)
+               for a, b in re.findall(r"([-\d.]+)[ ,]([-\d.]+)", d)]
+        if pts:
+            ink.setdefault(html.unescape(name), []).append(
+                (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)))
+
+    s = SC.Sch(sch)
+    value = {str(SC._prop(t, "Reference")): str(SC._prop(t, "Value")) for _, _, t in s.placed()}
+    boxes = [(ref if field == "Reference" else value[ref], f"{ref} {field}", box) for ref, field, box in _text_boxes(s.tree)]
+    boxes += [(name.split(" ", 1)[1], name, box) for name, _, box in _label_boxes(_wires_and_labels(s.tree)[1])]
+    assert len(boxes) >= 2 * 24 + 4 + 12, len(boxes)
+    wrong = []
+    for drawn, name, b in boxes:
+        cand = ink.get(drawn) or [d for t, ds in ink.items() if t.rstrip("AB") == drawn for d in ds]
+        assert cand, f"{name}: no plotted text {drawn!r} (plotted: {sorted(ink)[:8]} ...)"
+        d = min(cand, key=lambda d: abs(d[0] + d[2] - b[0] - b[2]) + abs(d[1] + d[3] - b[1] - b[3]))
+        outside = max(b[0] - d[0], b[1] - d[1], d[2] - b[2], d[3] - b[3])
+        slack = max(d[0] - b[0], d[1] - b[1], b[2] - d[2], b[3] - d[3])
+        if outside > 0.2 or slack > 0.8 + (2.6 if name.startswith(("global", "hier")) else 0):
+            wrong.append((name, [round(v, 2) for v in b], [round(v, 2) for v in d]))
+    assert not wrong, wrong

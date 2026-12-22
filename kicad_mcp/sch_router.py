@@ -143,35 +143,12 @@ def symbol_boxes(schematic_path: str) -> dict:
 
 
 def text_boxes(sch, owners: bool = False) -> list:
-    """(l, t, r, b) of every visible Reference / Value as KiCad draws it (horizontal or vertical,
-    centred unless justified), a little generous. owners=True gives (ref, field, box) instead."""
-    out = []
-    for _, _, sym in sch.placed():
-        at = S.first(sym, "at")
-        rot = round(float(at[3]) if len(at) > 3 else 0) % 360
-        ref = SC._prop(sym, "Reference") or "?"
-        for p in S.find(sym, "property"):
-            if p[1] not in ("Reference", "Value") or not str(p[2]):
-                continue
-            eff = S.first(p, "effects")
-            h = S.first(eff, "hide") if eff else None
-            if (h and (len(h) == 1 or str(h[1]) == "yes")) or S.first(p, "hide"):
-                continue
-            pat = S.first(p, "at")
-            x, y = float(pat[1]), float(pat[2])
-            ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
-            if rot in (90, 270):
-                ang = 90 - ang
-            w, hh = text_width(str(p[2])), 1.27
-            just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
-            if ang == 0:
-                x0 = x if "left" in just else x - w if "right" in just else x - w / 2
-                y0 = y - hh if "bottom" in just else y if "top" in just else y - hh / 2
-                box = (x0, y0, x0 + w, y0 + hh)
-            else:
-                box = (x - hh / 2, y - w / 2, x + hh / 2, y + w / 2)
-            out.append((ref, p[1], box) if owners else box)
-    return out
+    """(l, t, r, b) of every visible Reference / Value as KiCad draws it: the drawing check's own
+    boxes (sch_drawing_check._text_boxes, compared with plotted sheets), so that what the layout
+    keeps clear is what the check measures. owners=True gives (ref, field, box) instead."""
+    from .sch_drawing_check import _text_boxes   # that module imports this one
+    out = _text_boxes(S.parse(sch.text))     # the text, as label_boxes reads it: it may be ahead of the tree
+    return out if owners else [box for _, _, box in out]
 
 
 def label_boxes(sch) -> list:
