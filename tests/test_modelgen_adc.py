@@ -138,3 +138,17 @@ def test_puya_manual_contents_and_figures():
     assert check_recipe.figures(str(txt))["14-1"] == 134
     import re
     assert re.fullmatch(check_recipe.DOC, "PY32F030_RM") and re.fullmatch(check_recipe.DOC, "RM0490")
+
+
+@pytest.mark.parametrize("edit,expect", [
+    (lambda s: s["overrun"].pop("on"), "overrun: on is not given"),
+    (lambda s: s["flags"]["EOC"].pop("when"), "EOC: when it is set"),
+    (lambda s: s["flags"]["OVR"].pop("clear"), "flag OVR: how it clears"),
+    (lambda s: s["data"].pop("align6"), "align6 is not given"),
+    (lambda s: s["data"].pop("resolution"), "resolution is not given"),
+])
+def test_a_behaviour_left_out_is_not_filled_in(edit, expect, tmp_path):
+    r = load("stm32c011")
+    edit(r["sections"])
+    faults, _ = check(r, tmp_path)
+    assert any(expect in f for f in faults)

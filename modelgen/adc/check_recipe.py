@@ -240,6 +240,32 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                     faults.append(f"section overrun when={s.get('when')} needs field {n}")
             if s.get("keep") == "ovrmod" and "OVRMOD" not in rc["fields"]:
                 faults.append("section overrun keep=ovrmod needs field OVRMOD")
+        # Every behaviour the module would otherwise default is required here, so nothing is filled in
+        # silently: write the value, or not_known where the key allows it.
+        if name == "flags":
+            for fl, d in s.items():
+                if fl != "source" and isinstance(d, dict) and "clear" not in d:
+                    faults.append(f"flag {fl}: how it clears (clear) is not given")
+            if isinstance(s.get("EOC"), dict) and "when" not in s["EOC"]:
+                faults.append("flag EOC: when it is set (when) is not given")
+        if name == "overrun":
+            need = ["when"] if s.get("when") == "never" else list(sp["keys"])
+            for k in need:
+                if k not in s:
+                    faults.append(f"section overrun: {k} is not given")
+        if name == "data":
+            res = s.get("resolution")
+            if res is None:
+                faults.append("section data: resolution is not given")
+            elif isinstance(res, dict):
+                if res.get("field") not in rc["fields"]:
+                    faults.append(f"section data: resolution field {res.get('field')} is not a field")
+                w = rc["fields"].get(res.get("field"), [None, 0, 0])[2]
+                vals = res.get("values", {})
+                if w and len(vals) != 2 ** w:
+                    faults.append(f"section data: resolution gives {len(vals)} values for a {w}-bit field")
+                if 6 in vals.values() and "align6" not in s:
+                    faults.append("section data: 6-bit data, but align6 is not given")
         if name == "interrupts":
             for fl, en in s.items():
                 if fl != "source" and (fl not in rc["fields"] or en not in rc["fields"]):
