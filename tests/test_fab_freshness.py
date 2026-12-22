@@ -107,6 +107,9 @@ def test_the_package_says_how_check_board_ended_on_this_design(work):
         assert man["check_board"] == res["check_board"], man
         told = [n for n in res["notes"] if n.startswith("check_board: ")]
         assert bool(told) is (res["check_board"]["passed"] is not True), res["notes"]
+        if faults := res["check_board"].get("failures"):    # the faults first, then what was not checked
+            why = res["check_board"]["why"]
+            assert faults[0] in told[0] and told[0].index(faults[0]) < told[0].index(why), told
         return res["check_board"]
 
     def check():

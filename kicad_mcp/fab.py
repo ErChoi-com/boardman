@@ -462,7 +462,10 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     res = {"ok": True, "dir": str(out), "zip": str(zpath), "gerber_files": [f.name for f in files], "board": facts,
            "checks": checks, "not_checked": unchecked(checks), "accepted": accepted, "waived": sorted(w), "check_board": reviewed, "notes": list(prof["notes"])}
     if reviewed["passed"] is not True:
-        res["notes"].append(f"check_board: {reviewed['status']}. " + (reviewed.get("why") or "; ".join(reviewed.get("failures", [])[:3])))
+        wrong = reviewed.get("failures", [])
+        more = f"; and {len(wrong) - 3} more" if len(wrong) > 3 else ""
+        res["notes"].append(" ".join([f"check_board: {reviewed['status']}.", *([f"{'; '.join(wrong[:3])}{more}."] if wrong else []),
+                                      *([reviewed["why"]] if reviewed.get("why") else [])]))
     missing_layers = [l for l in ("Edge_Cuts", "F_Cu") if not any(l in f.name for f in files)]
     if missing_layers or not any(f.suffix.lower() in (".drl", ".xln") for f in files):
         res["warning"] = f"check the Gerber set: missing {missing_layers or 'drill file'}"
