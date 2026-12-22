@@ -90,6 +90,14 @@ WALL_PER_VIRTUAL = 30.0               # wall seconds allowed per virtual second 
 RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log
 RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort|No such command")
 MAX_ERRORS = 20
+# an access to an address with nothing behind it. Renode logs it as a warning, on sysbus; for a real
+# register its chip file names but doesn't model it adds (tag: '<name>'), and that is no fault of the firmware
+NOTHING_THERE = re.compile(r"\[WARNING\] sysbus: (?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-f]+)[^\]]*\] )?(?P<how>Read|Write)\w+ (?:from|to) "
+                           r"non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)")
+NOTHING_BLOCK = 0x400                 # accesses this close are one peripheral: ST lays them out on 1 KB steps
+# real blocks a Renode chip file leaves out without a tag: {cpu: where they start}. H7: DBGMCU, which
+# Zephyr sets up at start
+UNTAGGED = {"stm32h753": (0x5C001000,)}
 # ADC inputs run_firmware's inputs can drive, per Renode CPU file: (ADC peripheral, its reference volts,
 # pin -> ADC channel). STM32F0: DS9826 (STM32F072x8/xB) Table 13 "pin definitions", additional
 # functions: PA0-PA7 = ADC_IN0-7, PB0-PB1 = ADC_IN8-9, PC0-PC5 = ADC_IN10-15 (the same on F030 / F042);
@@ -996,6 +1004,39 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
     return [(t, cmds, e) for t, _, cmds, e in sorted(out, key=lambda x: (x[0], x[1]))]
 
 
+def _nothing_there(log: Path, cpu: str, part: str) -> list[str]:
+    """Errors from a run's accesses to addresses where the simulated chip has nothing,
+    one line per block of NOTHING_BLOCK bytes, in the order first met."""
+    blocks: dict[int, dict] = {}
+    with open(log, encoding="utf-8", errors="replace") as fh:      # line by line: a polling loop logs each try
+        for ln in fh:
+            if m := NOTHING_THERE.search(ln):
+                at = int(m["at"], 16)
+                b = blocks.setdefault(at // NOTHING_BLOCK, {"at": set(), "how": set(), "pc": m["pc"]})
+                b["at"].add(at)
+                b["how"].add(m["how"].lower())
+    errors = []
+    for n, b in blocks.items():
+        if n * NOTHING_BLOCK in UNTAGGED.get(cpu, ()):
+            continue
+        lo, hi = min(b["at"]), max(b["at"])
+        where = f"0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
+        errors.append(f"{' and '.join(sorted(b['how']))} at {where}" + (f", first from code at {b['pc']}" if b["pc"] else "")
+                      + f": the simulated {part} has nothing there (a wrong address, firmware for another chip, or a "
+                        "peripheral Renode leaves out)")
+    more = len(errors) - MAX_ERRORS
+    return errors[:MAX_ERRORS] + ([f"and {more} more such places: see {log}"] if more > 0 else [])
+
+
+def _refuse_other_chip(S: _Sch, firmware: str | None):
+    """Raise when the firmware's pin file names another chip than the board's."""
+    named = read_firmware(firmware).get("mcu") if firmware else None
+    if named and not _same_chip(named, S.part_names) and not any(
+            p.upper().startswith(named.strip().upper()) for p in S.part_names):     # 'STM32F072' for an STM32F072C8T6
+        raise ValueError(f"the firmware is for {named}, but {S.mcu} on the board is {S.part_names[0]}: not run. Build it for "
+                         f"{S.part_names[0]}, or correct the chip in {firmware}")
+
+
 def _uart_text(b: bytes) -> str:
     return b.decode("utf-8", errors="replace").replace("\r", "")
 
@@ -1009,8 +1050,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     addresses, and the parts with a register table as generated models) for `seconds` of virtual
     time. Returns {uart: {name: text}, leds: [{led, t, on}], inputs: [{at, ...the input, uart:
     {name: text printed from it to the next}}], held, errors, not_modelled, ran_seconds, dir}.
+    errors includes reads and writes at addresses where the chip has nothing.
     Renode: the RENODE environment variable (executable or folder) or PATH. firmware: its pin file,
-    which settles which bus a part is on and the pulls.
+    which settles which bus a part is on and the pulls, and names the chip: another than the board's is refused.
     inputs: what happens to the board at a virtual time `at` (seconds), checked before the run:
     {"at": 0.5, "press": "SW5"}, {"at": 0.7, "release": "SW5"} (a button export_renode found);
     {"at": 0.8, "adc": "PA0", "volts": 1.65} (0..3.3 V on the pin's ADC channel; STM32F0 only);
@@ -1031,6 +1073,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
     S = _Sch(schematic, mcu)
+    _refuse_other_chip(S, firmware)
     if any(chip_for(n) for n in S.part_names):
         from .bench_worker import run_board
         return run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
@@ -1043,7 +1086,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
     resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
-            f"sysbus LoadELF {_mon_path(elf)}", f"logLevel {RENODE_LOG_LEVEL}",
+            f"sysbus LoadELF {_mon_path(elf)}", f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *_hold_lines(ex["held"]), "emulation SetGlobalAdvanceImmediately true"]
     now = 0.0
     for i, (t, cmds, _) in enumerate(timed):
@@ -1095,6 +1138,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
+    errors += _nothing_there(log, ex["cpu"], S.part_names[0])
     host, not_modelled = {}, list(ex["not_modelled"])
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
