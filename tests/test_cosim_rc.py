@@ -40,8 +40,9 @@ def _board(d: Path) -> str:
             SC.connect_power(sch, pin, "GND")
         elif name in ("PA6", "PA0"):
             SC.label_pin(sch, pin, {"PA6": "PWM", "PA0": "RC"}[name])
-    for ref, lib, value, a, b in (("R1", "Device:R", "10k", "PWM", "RC"), ("C1", "Device:C", "100n", "RC", "GND")):
-        SC.add_symbol(sch, lib, 60, 160 if ref == "R1" else 180, ref=ref, value=value)
+    for ref, lib, value, a, b in (("R1", "Device:R", "10k", "PWM", "MID"), ("R2", "Device:R", "0R", "MID", "RC"),
+                                   ("C1", "Device:C", "100n", "RC", "GND")):
+        SC.add_symbol(sch, lib, 60, {"R1": 160, "R2": 200, "C1": 180}[ref], ref=ref, value=value)
         SC.label_pin(sch, f"{ref}.1", a)
         (SC.connect_power if b == "GND" else SC.label_pin)(sch, f"{ref}.2", b)
     return sch
@@ -51,8 +52,8 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
     """1 kHz, 35 %, 3.3 V into 10k / 100n: mean, lowest and highest voltage, and the ADC's mean of them. The ripple
     depends on the period against RC, so it shows time running faster on one side; the mean shows the duty.
     A circuit without a solution is an error in ngspice's words, and leaves no data.
-    With slices too long for the ripple the result says so, and with short ones it doesn't.
-    Catches: a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
+    The filter is behind a 0 ohm jumper. With slices too long for the ripple the result says so, and with short ones it doesn't.
+    Catches: a jumper left out as if its value were unreadable, a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
     d = Path(tempfile.mkdtemp(prefix="tracewright-rc-"))

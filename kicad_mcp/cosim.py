@@ -270,9 +270,9 @@ class Board:
             return self._led(ref, p, value)
         if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
             v = _value(value, "R")
-            if not v:
+            if v is None:
                 return self.skipped.append((ref, f"resistor value {value!r} not understood"))
-            v = self._draw(v, TOLERANCE["R"])
+            v = self._draw(v, TOLERANCE["R"]) or 1e-3        # a 0 ohm jumper: ngspice takes no 0
             self.values[ref] = v
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
@@ -378,7 +378,10 @@ class Board:
         self.lines.append(f"S{ref} {_node(a)} {_node(b)} {src[1:]} 0 SWPB")
 
     def _stick(self, ref: str, p: dict, value: str, by: dict):
-        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value), "R") or 10e3
+        track = _value(re.sub(r"(?i)thumbstick|joystick|pot", "", value), "R")
+        if not track:
+            track = 10e3
+            self.skipped.append((ref, f"the track's value in {value!r} not understood: 10k taken"))
         end = self.standins["pot_end_ohms"]
         for axis, (a, w, b) in {"x": ("X_A", "X_W", "X_B"), "y": ("Y_A", "Y_W", "Y_B"), "": ("A", "W", "B")}.items():
             if not {a, w, b} <= set(by):
