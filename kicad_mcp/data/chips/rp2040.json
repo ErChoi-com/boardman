@@ -1,0 +1,93 @@
+{
+ "chip": "rp2040",
+ "part": "^(RP2040|(RASPBERRYPI)?PICO(W|H|WH)?(DEBUG|EXTENSIVE)?$)",
+ "package": "rp2040js",
+ "family": "rp2040",
+ "source": "Pico SDK 2.1.1 (hardware_regs, hardware_adc: GPIO26 to GPIO29 are ADC inputs 0 to 3; hardware_gpio: pin functions); electrical figures are the RP2040 datasheet's, from memory: the vendor's site could not be reached to check them against the page",
+ "verified": {
+  "pins": true,
+  "adc": true,
+  "electrical": false,
+  "clock": true
+ },
+ "adc": {
+  "channels": {
+   "GPIO26": 0,
+   "GPIO27": 1,
+   "GPIO28": 2,
+   "GPIO29": 3
+  },
+  "bits": 12
+ },
+ "supply": {
+  "core": [
+   "IOVDD",
+   "3V3"
+  ],
+  "adc": [
+   "ADC_AVDD",
+   "ADC_VREF"
+  ],
+  "reference": [],
+  "default": 3.3
+ },
+ "clock": {
+  "crystal_pins": [
+   "XIN",
+   "XOUT"
+  ],
+  "crystal_hz": 12000000
+ },
+ "reset_pin": "RUN",
+ "uarts": {
+  "uart0": {},
+  "uart1": {}
+ },
+ "io": {
+  "vil": [
+   0.0,
+   0.8
+  ],
+  "vih": [
+   0.0,
+   2.0
+  ],
+  "pull_up_ohms": [
+   60000,
+   50000,
+   80000
+  ],
+  "pull_down_ohms": [
+   60000,
+   50000,
+   80000
+  ],
+  "ron_ohms": [
+   40,
+   25,
+   60
+  ],
+  "pin_farad": [
+   5e-12,
+   3e-12,
+   1e-11
+  ],
+  "idd_amp": [
+   0.025,
+   0.018,
+   0.04
+  ],
+  "idd_at": "125 MHz, one core running"
+ },
+ "memory": [
+  [
+   "0x10000000",
+   "0x11000000"
+  ],
+  [
+   "0x20000000",
+   "0x20042000"
+  ]
+ ],
+ "usb": true
+}
