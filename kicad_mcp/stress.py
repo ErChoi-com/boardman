@@ -227,6 +227,79 @@ def _data(b, ref) -> tuple[dict, dict]:
     return d, src
 
 
+CHIP_REF = re.compile(r"^(U|IC|A|M)\d")  # ICs and modules: they draw current no part model on the board gives
+
+
+def _chips_on(b, tree, comp) -> list[str]:
+    """ICs and modules with a pin on this rail component, other than its regulators: what draws from it."""
+    regs = set(tree.regs)
+    return sorted({r for n in comp for r, _ in b.nets.get(n.lstrip("/"), []) if CHIP_REF.match(r) and r not in regs})
+
+
+def _budgets(run, tree) -> dict:
+    """{name: verdict} of the power budget, from the findings and needs check_stress made:
+      rail_loads       every rail with something drawing from it has a load (loads.<rail>); a missing one
+                       is counted as 0 A in every budget above it, so it is 'not checked' and names the chips
+      regulator_budget each regulator's output current (the loads below it) ≤ i_max · semi_current; not
+                       checked where a load below it is missing, or a switcher below it has no sourced
+                       efficiency (its input current is then only its output current, a lower bound)
+      regulator_heat   linear regulators' (Vin − Vout) · Iout + Vin · Iq against tj_max − margin at
+                       ambient_c_max (linear_heat); switchers: not checked (switching losses: NOT_CHECKED)"""
+    b = run.b
+    needs = {(n["check"], n["part"]): n for n in run.needs}
+    missing = [n for n in run.needs if n["check"] == "loads"]
+    checks = {}
+    if not tree.power:
+        checks["rail_loads"] = VD.not_there("no powered rail")
+    else:
+        checks["rail_loads"] = VD.verdict(False, "; ".join(n["why"] for n in missing) or None)
+    if not tree.regs:
+        checks["regulator_budget"] = VD.not_there("no regulator")
+        checks["regulator_heat"] = VD.not_there("no regulator")
+        return checks
+    miss_comps = {tree.comp_of.get(n["part"]) for n in missing}
+    no_eff = {ref for ref, r in tree.regs.items() if r["kind"] != "linear" and "eff" not in _data(b, ref)[0]}
+
+    def below(ref, seen=None):
+        """Rail components fed by this regulator, and by the regulators those feed."""
+        seen = set() if seen is None else seen
+        comp = tree.comp_of.get(tree.regs[ref]["vout"])
+        if comp is None or comp in seen:
+            return seen
+        seen.add(comp)
+        for r2, r in tree.regs.items():
+            if tree.comp_of.get(r["vin"]) == comp:
+                below(r2, seen)
+        return seen
+    failed, gaps, judged = False, [], 0
+    for ref in sorted(tree.regs):
+        if ref in run.waived:
+            continue
+        comps = below(ref)
+        f = [x for x in run.findings if x["part"] == ref and x["check"] == "reg_current"]
+        why = []
+        if comps & miss_comps:
+            why.append("a load below it is not given")
+        sw = sorted(r2 for r2 in no_eff if tree.comp_of.get(tree.regs[r2]["vin"]) in comps or r2 == ref)
+        if sw and any(r2 != ref for r2 in sw):
+            why.append(f"no efficiency for {', '.join(r2 for r2 in sw if r2 != ref)} below it")
+        if not f:
+            n = needs.get(("reg_current", ref)) or needs.get(("regulator", ref))
+            why.append(n["why"] if n else "its output current was not judged")
+        failed |= any(not x["ok"] for x in f)
+        judged += bool(f) and not why
+        if why:
+            gaps.append(f"{ref}: {'; '.join(why)}")
+    checks["regulator_budget"] = VD.verdict(failed, "; ".join(gaps) or None, partly=judged > 0)
+    heat = [x for x in run.findings if x["check"] == "linear_heat"]
+    gaps = [f"{n['part']}: {n['why']}" for n in run.needs if n["check"] == "linear_heat"]
+    gaps += [f"{ref}: a switching regulator's losses are not modelled" for ref in sorted(tree.regs)
+             if tree.regs[ref]["kind"] != "linear" and ref not in run.waived]
+    checks["regulator_heat"] = VD.verdict(any(not x["ok"] for x in heat), "; ".join(gaps) or None,
+                                          partly=bool(heat))
+    return checks
+
+
 def _is_zener(info) -> bool:
     return "ZENER" in str(info.get("lib", "")).upper() or bool(re.match(r"(BZT52|BZX|MMSZ)", str(info.get("value", "")), re.I))
 
@@ -572,11 +645,18 @@ def check_stress_board(b) -> dict:
         sup = tree.supply(comp)
         if not sup:
             continue
-        if not any(n in tree.loads for n in comp) and not any(r["vin"] in comp for r in tree.regs.values()):
-            names = sorted(n for n in comp if b.rail(n) is not None) or sorted(comp)
-            run.needs.append({"check": "loads", "part": names[0], "power_path": True,
-                              "why": f"rail {names[0]} has no load given: give loads.{names[0]} (amps; 0 if nothing "
-                                     f"draws from it)"})
+        if any(n in tree.loads for n in comp):
+            continue
+        feeds_reg = any(r["vin"] in comp for r in tree.regs.values())
+        chips = _chips_on(b, tree, comp)
+        if feeds_reg and not chips:
+            continue                             # all it carries is the regulators' input current
+        names = sorted(n for n in comp if b.rail(n) is not None) or sorted(comp)
+        on = f" ({', '.join(chips)} draw from it, with no circuit model for their current)" if chips else ""
+        run.needs.append({"check": "loads", "part": names[0], "power_path": True, "chips": chips,
+                          "why": f"rail {names[0]} has no load given{on}: give loads.{names[0]} (amps; 0 if "
+                                 f"nothing draws from it). Until then its budget counts them as 0 A and is not "
+                                 f"checked"})
 
     # regulators
     cin: dict = {}   # input net -> [(ref, Irms)]
@@ -735,12 +815,13 @@ def check_stress_board(b) -> dict:
     for ref in sorted(run.power_parts - seen):
         run.need("coverage", ref, "power-path part with no check that applies: give its ratings in parts or waive it",
                  True)
+    budgets = _budgets(run, tree)
     dc = run._dc_parts(tree)
 
     return {"passed": all(f["ok"] for f in run.findings) and not any(n["power_path"] for n in run.needs),
             "findings": run.findings, "needs": run.needs, "waived": run.waived,
-            "power": _power(_Tree(b, nominal=True)), "dc_currents": dc, "derating": pol, "ambient_c_max": run.ta,
-            "not_checked": NOT_CHECKED + dc["not_checked"]}
+            "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
+            "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
 
 
 def _switch(self, ref, r, vin, io, ipk, dmax, vf):
