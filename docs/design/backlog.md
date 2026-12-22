@@ -1,6 +1,6 @@
 # What we work on, and in what order
 
-22 December 2026. The test for every item: does it stop a wrong board, a wrong number, or a real obstacle for a user?
+22 December 2026. This is a recommendation; the supervising session decides. The test for every item: does it stop a wrong board, a wrong number, or a real obstacle for a user?
 If not, it waits.
 
 ## The merge comes first
@@ -65,5 +65,15 @@ Nothing has been merged since 18 December. What decides the date:
 | One door to pcbnew, `kicad-module` merge, import cycles | KiCad 11, or a fault they cause |
 
 **No answer yet:** items E to H of the bugfixing list. We don't have their description. They wait until we do.
+
+## If this advice is ignored
+
+| Advice | What happens otherwise | How sure |
+|---|---|---|
+| Don't merge PR 21 without the CC and pull-up fix | A board that gets no power, or a dead sensor, is called "passed" | Sure: we ran it |
+| Refuse capital M | A limit is a billion times too small, and nobody is told | Sure: we ran it |
+| Fix the last crossing first | No clean test run, so no safe merge | Sure for that test. Others may fail too |
+| Stop growing branches | More conflicts and slower test runs | Likely |
+| The "not now" list | Later merges and higher usage; no wrong board | A judgement |
 
 What the user asks for directly goes ahead of this list. We only advise on order and cost.
