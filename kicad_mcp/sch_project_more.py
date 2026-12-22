@@ -878,8 +878,8 @@ def get_schematic_symbol(schematic_path: str, ref: str) -> dict:
     for _, _, u in units:
         try:
             pins += SC._pin_positions(sch, u)
-        except KeyError:  # library symbol missing from the file's cache
-            pass
+        except KeyError:
+            out["not_looked_at"] = [f"{ref}: its symbol is not in the sheet's library, so its pins are not known"]
     out["pins"] = pins
     return out
 
@@ -1079,7 +1079,9 @@ class _Conn:
     things connect where their connection points coincide (pin ends, wire ends, labels, junctions,
     no-connects, sheet pins, bus-entry ends). Along a wire's middle only a junction or a label joins
     it: a pin end or another wire's end resting on a wire's middle does not connect. Labels of the
-    same text join (local / hierarchical on this sheet, global everywhere), power symbols by value."""
+    same text join, whatever their kind, and so do power symbols by value (not a PWR_FLAG: only a power input
+    names its net) and a part's hidden power inputs by pin name. A bus entry's end on a bus joins nothing.
+    unread: the symbols whose drawing is not in the sheet, so whose pins are not here."""
 
     MEMBERS = ("pin", "label", "nc", "spin", "entry")  # what makes a pin 'connected' for ERC
 
@@ -1090,6 +1092,8 @@ class _Conn:
         self.labels: list = []  # (head, text, key, node)
         self.wires: list = []   # (node, a, b)
         self.at: dict = {}      # key -> [node]
+        self.unread: list = []
+        self.by_pin_name: set = set()       # hidden power inputs: on the net of their own name with no wire
         tree = sch.tree
         n = 0
 
@@ -1116,16 +1120,20 @@ class _Conn:
                 node = add("label", float(at[1]), float(at[2]))
                 self.labels.append((head, str(lb[1]), _key(at[1], at[2]), node))
                 if by_name:
-                    self.union(node, ("NAME", "global" if head == "global_label" else "sheet", str(lb[1])))
+                    self.union(node, ("NAME", "global", str(lb[1])))
         for head, kind in (("junction", "junction"), ("no_connect", "nc")):
             for j in S.find(tree, head):
                 at = S.first(j, "at")
                 add(kind, float(at[1]), float(at[2]))
+        buses = [seg for bus in S.find(tree, "bus") for pts in [_wire_pts(bus)] for seg in zip(pts, pts[1:])]
         for be in S.find(tree, "bus_entry"):
             at, size = S.first(be, "at"), S.first(be, "size")
-            a = add("entry", float(at[1]), float(at[2]))
-            b = add("entry", float(at[1]) + float(size[1]), float(at[2]) + float(size[2]))
-            self.union(a, b)
+            x0, y0 = float(at[1]), float(at[2])
+            ends = [(x, y) for x, y in ((x0, y0), (x0 + float(size[1]), y0 + float(size[2])))
+                    if not any(_on_segment(x, y, a, b, 1e-3) for a, b in buses)]
+            nodes = [add("entry", x, y) for x, y in ends]
+            if len(nodes) == 2:
+                self.union(*nodes)
         for b in H.sheet_blocks(sch.text):
             for sp in b["pins"]:
                 add("spin", sp["x_mm"], sp["y_mm"], f"{b['name']}.{sp['name']}")
@@ -1133,13 +1141,21 @@ class _Conn:
             try:
                 pins = SC._pin_positions(sch, sym)
             except KeyError:
+                self.unread.append(SC._prop(sym, "Reference") or "?")
                 continue
             power = _is_power(sch, sym)
+            hidden = {p["number"] for p in SC._lib_pins(sch.lib_symbol_tree(SC._lib_key(sym)), SC._sym_summary(sym)["unit"]) if p["hidden"]}
             for pin in pins:
                 node = add("pin", pin["x_mm"], pin["y_mm"], pin["pin"])
                 self.pins.append((pin, node, power))
+                if pin["type"] != "power_in":
+                    continue
                 if power and by_name:
                     self.union(node, ("NAME", "global", SC._prop(sym, "Value") or ""))
+                elif not power and pin["pin"].rpartition(".")[2] in hidden:
+                    self.by_pin_name.add(node)
+                    if by_name:
+                        self.union(node, ("NAME", "global", pin["name"]))
         for k, nodes in self.at.items():
             for node in nodes:
                 self.union(node, ("PT", k))
@@ -1185,7 +1201,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     here += [node for node, a, b in c.wires if node not in here and _on_segment(x, y, a, b, 1e-3)]
     if not here:
         return {"x_mm": x, "y_mm": y, "net": None, "pins": [], "net_pins": [], "labels": [],
-                "not_connected_here": []}
+                "not_connected_here": [], **_not_read(c)}
     rank = {"pin": 0, "label": 1, "spin": 2, "junction": 3, "entry": 4, "nc": 5, "wire": 6}
     best = min(here, key=lambda nd: rank.get(c.kinds[nd], 9))
     comp = c.find(best)
@@ -1207,7 +1223,13 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
         net = _net_of(nets, label=name)
     return {"x_mm": x, "y_mm": y, "net": net["name"] if net else None, "pins": pins,
             "net_pins": sorted(f"{r}.{p}" for r, p in net["nodes"]) if net else [], "labels": labels,
-            "not_connected_here": others}
+            "not_connected_here": others, **_not_read(c)}
+
+
+def _not_read(c: _Conn) -> dict:
+    """What the answer leaves out, by name."""
+    return {"not_looked_at": [f"{r}: its symbol is not in the sheet's library, so its pins are not known" for r in sorted(set(c.unread))]} \
+        if c.unread else {}
 
 
 def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
@@ -1217,7 +1239,7 @@ def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
     for _, _, t in sch.placed():
         info = SC._sym_summary(t)
         try:
-            boxes = R._placed_shapes(sch, t, sch.lib_symbol_tree(info["lib_id"]))
+            boxes = R._placed_shapes(sch, t, sch.lib_symbol_tree(SC._lib_key(t)))
         except KeyError:
             continue
         if boxes:
@@ -1421,7 +1443,7 @@ def replace_symbol(schematic_path: str, refs: str | list[str], lib_id: str, keep
         old_ids.add(info["lib_id"])
         try:
             old_pins = {p["pin"]: (p["x_mm"], p["y_mm"]) for p in SC._pin_positions(sch, t0)}
-            old_lib = sch.lib_symbol_tree(info["lib_id"])
+            old_lib = sch.lib_symbol_tree(SC._lib_key(t0))
             old_default = SC._prop(old_lib, "Value") or info["lib_id"].split(":")[1]
         except KeyError:
             old_pins, old_default = {}, info["lib_id"].split(":")[-1]
@@ -1492,7 +1514,7 @@ def _project_files(sch: SC.Sch) -> list[Path]:
 
 def _is_power(sch: SC.Sch, t) -> bool:
     try:
-        return S.first(sch.lib_symbol_tree(S.first(t, "lib_id")[1]), "power") is not None
+        return S.first(sch.lib_symbol_tree(SC._lib_key(t)), "power") is not None
     except (KeyError, TypeError):
         return (SC._prop(t, "Reference") or "").startswith("#")
 
@@ -1580,11 +1602,11 @@ def list_unconnected_pins(schematic_path: str) -> dict:
     members = c.members()
     out = []
     for p, node, power in c.pins:
-        if power or p["type"] == "no_connect":
+        if power or p["type"] == "no_connect" or node in c.by_pin_name:
             continue
         if len(members.get(c.find(node), ())) <= 1:
             out.append({k: p[k] for k in ("pin", "name", "type", "x_mm", "y_mm")})
-    return {"pins": out, "count": len(out)}
+    return {"pins": out, "count": len(out), **_not_read(c)}
 
 
 @mcp.tool()
@@ -1831,7 +1853,7 @@ def autoplace_fields(schematic_path: str, refs: str | list[str] | None = None) -
         if (want is not None and info["ref"] not in want) or _is_power(sch, t):
             continue
         try:
-            lib = sch.lib_symbol_tree(info["lib_id"])
+            lib = sch.lib_symbol_tree(SC._lib_key(t))
         except KeyError:
             continue
         spots = SC._field_spots(lib, info["unit"], info["x_mm"], info["y_mm"], info["rotation_deg"],
