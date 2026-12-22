@@ -1,8 +1,8 @@
 """Firmware simulators other than Renode: which chips they cover, and the worker process that runs one.
 
-Renode has no usable ATmega328P or ATtiny85. Those run on avr8js (MIT), a JavaScript simulator,
-inside a Node.js process started from data/fwsim/worker.mjs and driven by JSON lines. The package isn't part of this
-project: `python -m kicad_mcp.fwsim` fetches the pinned release into the tools folder, checked by its hash.
+Renode has no usable ATmega328P, ATtiny85 or RP2040. Those run on avr8js and rp2040js (MIT), JavaScript simulators,
+inside a Node.js process started from data/fwsim/worker.mjs and driven by JSON lines. The packages aren't part of this
+project: `python -m kicad_mcp.fwsim` fetches the pinned releases into the tools folder, checked by their hashes.
 bench_worker.py puts a board around it, with the same methods as the Renode bench.
 """
 import base64
@@ -33,6 +33,7 @@ WALL_PER_VIRTUAL = 60.0
 # npm packages: (version, the registry's sha512 of the tarball, base64, as `npm view <name> dist.integrity` gives it)
 PACKAGES = {
     "avr8js": ("0.21.1", "lS1vPaB0gB2GXoPrHFQOUG/5CRORjvnmjbs8SiPZdJpt4HkV0+v6HnNeXxo/X9lPqumqphls2Qyql8zsw9rBaw=="),
+    "rp2040js": ("1.4.4", "wObfqq4bQdneh26HORkdjNmUt8VwoN2JeZBv5Ru79/fQQ7X7y9fuTggliCTF/FGHPra5RzxfnePa5kNwmHdRzw=="),
 }
 
 # What the board side needs to know of each chip is in data/chips/<chip>.json, one file per chip: its pins'
@@ -42,6 +43,11 @@ CHIPS = {d["chip"]: d for d in (json.loads(f.read_text(encoding="utf-8"))
                                 for f in sorted((Path(__file__).parent / "data" / "chips").glob("*.json")))}
 # always true of these simulators, whatever the firmware does; what it uses and misses is reported as it runs
 LIMITS = {
+    "rp2040": ["Serial ports pass bytes, not waveforms: a UART pin idles high, and parity and framing errors never happen.",
+               "Parts on I2C and SPI don't exist for the firmware: I2C addresses are refused, SPI reads 0.",
+               "The boot ROM is a stand-in: its functions give the documented results, in roughly the time they take.",
+               "The second core never starts, and there is no USB host.",
+               "The supply is steady for the firmware: no brown-out reset, and its current doesn't follow what it does."],
     "avr": ["Serial ports pass bytes, not waveforms: a UART pin idles high, and parity and framing errors never happen.",
             "Parts on I2C and SPI don't exist for the firmware: I2C addresses are refused, SPI reads the MISO pin.",
             "Never set, even if the firmware only polls them: timer 1's input capture flag, the analog comparator's "
@@ -112,7 +118,7 @@ def node_exe() -> str:
 
 
 # ----------------------------------------------------------------------------- the firmware file
-EM_AVR = 83
+EM_AVR, EM_ARM = 83, 40
 _AVR_SPACES = ((0x850000, None), (0x840000, None), (0x830000, None), (0x820000, "fuse"), (0x810000, "eeprom"),
                (0x800000, None), (0, "flash"))      # avr-gcc puts each memory at its own offset in the ELF
 
@@ -160,7 +166,7 @@ class Worker:
     def __init__(self, chip: str, elf: str, **load):
         spec = CHIPS[chip]
         image = elf_image(elf)
-        machine, kind = {"avr": (EM_AVR, "AVR")}[spec["family"]]
+        machine, kind = {"avr": (EM_AVR, "AVR"), "rp2040": (EM_ARM, "ARM")}[spec["family"]]
         if image["machine"] != machine:
             raise ValueError(f"{elf} is not {kind} firmware, and the board's chip is {chip}")
         if spec["family"] == "avr":

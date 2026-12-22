@@ -6,11 +6,11 @@
 //   {"op":"supply", "avcc":V, "aref":V|null}       the ADC's supply and reference pins
 //   {"op":"uart", "name":..., "bytes":[...]}     typed into a serial port, as fast as it can take them
 //   {"op":"write", "addr":n, "bytes":[...]}  {"op":"read", "addr":n, "n":n}     data memory
-// The simulators are separate MIT-licensed npm packages (avr8js); none of their code is here.
+// The simulators are separate MIT-licensed npm packages (avr8js, rp2040js); none of their code is here.
 import { createInterface } from 'node:readline';
 import { writeSync } from 'node:fs';
 
-const CHIPS = { atmega328p: './avr.mjs', attiny85: './avr.mjs' };
+const CHIPS = { atmega328p: './avr.mjs', attiny85: './avr.mjs', rp2040: './rp2040.mjs' };
 // stdout carries the answers: a simulator package's own messages go to stderr
 console.log = console.info = console.debug = console.error;
 let chip = null;

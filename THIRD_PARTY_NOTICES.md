@@ -106,6 +106,12 @@ https://github.com/arduino/ArduinoCore-avr (LGPL-2.1-or-later)
 `tests/test_fwsim_avr.py` builds `tests/firmware/arduino_uno.cpp` with the core installed on the machine
 (Debian's `arduino-core-avr`, or `ARDUINO_AVR`). None of its code is in this repository.
 
+## Raspberry Pi Pico SDK and pico-examples
+https://github.com/raspberrypi/pico-sdk and https://github.com/raspberrypi/pico-examples (BSD 3-Clause License,
+Copyright (c) 2020 Raspberry Pi (Trading) Ltd.)
+
+`tests/test_fwsim_rp2040.py` builds its RP2040 test programs with an unmodified checkout, when one is given.
+
 # Fetched at setup, not included
 
 ## avr8js
@@ -113,3 +119,13 @@ https://github.com/wokwi/avr8js (MIT License, Copyright (c) 2019-2025 Uri Shaked
 
 `python -m kicad_mcp.fwsim` downloads the npm package `avr8js` 0.21.1, checks its SHA-512 and unpacks it with its
 licence into `~/.boardman/tools` (or `BOARDMAN_TOOLS`). `kicad_mcp/data/fwsim/avr.mjs` runs AVR firmware on it.
+
+## rp2040js
+https://github.com/wokwi/rp2040js (MIT License, Copyright (c) 2021 Uri Shaked)
+
+The same command downloads the npm package `rp2040js` 1.4.4, checks its SHA-512 and unpacks it with its licence.
+`kicad_mcp/data/fwsim/rp2040.mjs` runs RP2040 firmware on it.
+
+The RP2040's own boot ROM is neither included, downloaded nor run: part of it (the mufplib floating-point code) is
+licensed for use on an RP2040 device only. `kicad_mcp/data/fwsim/rp2040_rom.mjs` is boardman's own stand-in, written
+from the function list in the Pico SDK's headers.

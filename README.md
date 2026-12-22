@@ -91,8 +91,8 @@ kicad_mcp/
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors
   fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
-                       (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, which
-                       `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
+                       (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
+                       rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
                        run_firmware, the bench and the co-simulation
   bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
                        Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
@@ -250,6 +250,8 @@ tests/
                        CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
+  test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
+                       flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
@@ -288,7 +290,9 @@ missing fails and names it.
 | `run_firmware`, the end-to-end test | Renode | 1.17.0 |
 | the end-to-end test (builds its firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
+| RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
 | the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
+| the RP2040 tests (skipped without) | ARM GCC, CMake, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both | 2.1.1 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |

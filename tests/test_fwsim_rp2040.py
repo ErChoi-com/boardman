@@ -1,0 +1,343 @@
+"""RP2040 firmware on a board: run_firmware, the bench and the co-simulation with the chip running in rp2040js
+(kicad_mcp/data/fwsim/rp2040.mjs). The firmware is built on the unmodified Pico SDK, and one of the SDK's own
+example programs runs as it is. Expected values are worked out here from the clock, the volts and the registers.
+
+Needs arm-none-eabi-gcc, CMake, Ninja, Node.js, PICO_SDK_PATH, and the packages of `python -m kicad_mcp.fwsim`;
+skipped, saying so, without them. The example needs PICO_EXAMPLES_PATH, the co-simulation ngspice.
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import bench as B
+from kicad_mcp import cosim as C
+from kicad_mcp import firmware as F
+from kicad_mcp import fwsim
+from kicad_mcp import schematic as SC
+from kicad_mcp.project import create_project
+
+FW = Path(__file__).parent / "firmware"
+_DIR = Path(tempfile.mkdtemp(prefix="boardman-rp2040-test-"))
+_MADE: dict = {}
+CLK = 125_000_000                       # clk_sys as the SDK sets it
+LINE = re.compile(r"pot (\d+) rc (\d+) irqs (\d+) ticks (\d+) loop (\d+) gate (\d+) sw (\d)[\r\n]")
+
+
+def _once(key, make):
+    if key not in _MADE:
+        _MADE[key] = make()
+    return _MADE[key]
+
+
+def _build(name: str, files: dict) -> str:
+    """The ELF of a CMake project made of these files, built on the Pico SDK."""
+    def build():
+        for tool in ("arm-none-eabi-gcc", "cmake", "ninja"):
+            if not shutil.which(tool):
+                raise unittest.SkipTest(f"{tool} is needed to build the test firmware")
+        if not (Path(os.environ.get("PICO_SDK_PATH") or "/nowhere") / "pico_sdk_init.cmake").is_file():
+            raise unittest.SkipTest("PICO_SDK_PATH doesn't name a Pico SDK")
+        try:
+            fwsim.node_exe()
+            fwsim.find_package("rp2040js")
+        except FileNotFoundError as e:
+            raise unittest.SkipTest(str(e)) from None
+        d = _DIR / name
+        d.mkdir()
+        for to, src in files.items():
+            (d / to).write_bytes(src.read_bytes() if isinstance(src, Path) else src.encode())
+        for cmd in (["cmake", "-S", d, "-B", d / "b", "-G", "Ninja", "-DPICO_BOARD=pico", "-DPICO_NO_PICOTOOL=1"],
+                    ["ninja", "-C", d / "b"]):
+            r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=300)
+            assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
+        return str(d / "b" / "board.elf")
+    return _once(name, build)
+
+
+def _elf() -> str:
+    return _build("board", {"CMakeLists.txt": FW / "rp2040_board.cmake", "rp2040_board.c": FW / "rp2040_board.c"})
+
+
+def _place(sch, lib, x, y, ref, value, nets: dict):
+    SC.add_symbol(sch, lib, x, y, ref=ref, value=value)
+    for pin, net in nets.items():
+        (SC.connect_power if net in ("GND", "+3V3") else SC.label_pin)(sch, f"{ref}.{pin}", net)
+
+
+def _board(lib: str = "MCU_RaspberryPi:RP2040", value: str = "RP2040") -> str:
+    """An RP2040, or a Pico, at 3.3 V: a pot on GPIO26, GPIO16 through 10k / 100n to GPIO27, an LED on GPIO25 (the
+    bare chip only), SW1 from GPIO15 to ground with no resistor."""
+    def build():
+        name = re.sub(r"\W", "", value).lower()
+        sch = create_project(str(_DIR / f"sch_{name}"), name)["schematic"]
+        SC.add_symbol(sch, lib, 120, 100, ref="U1", value=value)
+        nets = {"GPIO0": "TXD", "GPIO1": "RXD", "GPIO5": "GATE", "GPIO15": "BTN", "GPIO16": "PWM", "GPIO18": "PWMPC",
+                "GPIO25": "LED", "GPIO26": "POT", "GPIO27": "RC", "XIN": "XIN", "XOUT": "XOUT"}
+        for p in SC.get_symbol_pins(sch, "U1"):
+            base = re.split(r"[/_]", p["name"])[0]
+            if p["name"] in ("IOVDD", "ADC_AVDD", "USB_VDD", "VREG_VIN", "3V3"):
+                SC.connect_power(sch, p["pin"], "+3V3")
+            elif p["name"] in ("GND", "AGND", "TESTEN"):
+                SC.connect_power(sch, p["pin"], "GND")
+            elif p["name"] in ("DVDD", "VREG_VOUT"):
+                SC.label_pin(sch, p["pin"], "DVDD")
+            elif base in nets:
+                SC.label_pin(sch, p["pin"], nets[base])
+        if value == "RP2040":
+            _place(sch, "Device:Crystal", 40, 40, "Y1", "12MHz", {"1": "XIN", "2": "XOUT"})
+            _place(sch, "Device:R", 60, 40, "R1", "330", {"1": "LED", "2": "LEDA"})
+            _place(sch, "Device:LED", 80, 40, "D1", "red LED", {"2": "LEDA", "1": "GND"})
+        _place(sch, "Switch:SW_Push", 220, 40, "SW1", "A", {"1": "BTN", "2": "GND"})
+        _place(sch, "Device:R_Potentiometer", 220, 110, "RV1", "10k", {"1": "+3V3", "2": "POT", "3": "GND"})
+        _place(sch, "Device:R", 60, 200, "R3", "10k", {"1": "PWM", "2": "RC"})
+        _place(sch, "Device:C", 80, 200, "C1", "100n", {"1": "RC", "2": "GND"})
+        _place(sch, "Connector_Generic:Conn_01x05", 40, 100, "J1", "header", {
+            "1": "RXD", "2": "TXD", "3": "GND", "4": "GATE", "5": "PWMPC"})
+        return sch
+    return _once(value, build)
+
+
+# ----------------------------------------------------------------------------- the chip alone
+def test_the_chips_peripherals_as_the_sdk_drives_them():
+    """Clock, pulls, an output read back, the ADC's codes, its 96-clock conversions at 48 MHz and its round robin,
+    PWM both ways, PIO with a divider, a gated counter, edge interrupts, a 1 ms timer, the flash erased and
+    programmed, a watchdog reset that keeps RAM and flash, and I2C with nobody there.
+    Catches: anything of that left to rp2040js, which has the phase-correct PWM low for ever, PIO on wall time, no
+    pulls, no flash writes, no counter gate and no watchdog reset; a fast pin's edges pushing the LED's out."""
+    w = fwsim.Worker("rp2040", _elf(), avcc=3.3, aref=None, pulls={},
+                     pins=[f"GPIO{i}" for i in (0, 5, 14, 15, 16, 18, 20, 25)])
+    text, edges, notes = b"", [], []
+
+    def go(seconds):
+        nonlocal text
+        s = w.run(seconds)
+        text += bytes(s["uart"].get("uart0", []))
+        edges.extend(s["edges"])
+        notes.extend(s["notes"])
+        return s
+    try:
+        w.call({"op": "set", "volts": {"GPIO26": 1.0, "GPIO27": 2.5}})
+        while b"ready" not in text:
+            assert go(0.005)["t"] < 0.5, text
+        s = go(0.05)["pins"]
+        for v in (0, 1, 0, 1):
+            w.call({"op": "set", "pins": {"GPIO15": v}})
+            go(0.001)
+        w.call({"op": "set", "pins": {"GPIO5": 1}})
+        go(0.004)
+        w.call({"op": "set", "pins": {"GPIO5": 0}})
+        go(0.03)
+        w.call({"op": "uart", "name": "uart0", "bytes": [ord("q")]})
+        go(0.03)
+        w.call({"op": "uart", "name": "uart0", "bytes": [ord("W")]})
+        go(0.06)
+    finally:
+        w.close()
+    got = text.decode()
+    a, b = int(1.0 / 3.3 * 4096), int(2.5 / 3.3 * 4096)
+    for line in (f"boot 1 clk {CLK}", "flash 1 1 ff", "pull 1 0 out 1", f"rr {a} {b} {a} {b}", "i2c -1", "got q",
+                 f"boot 2 clk {CLK}", "kept a5 0a"):
+        assert line in got.split("\r\n"), (line, got)
+    m = re.search(r"adc (\d+) (\d+) us (\d+)", got)
+    assert (int(m[1]), int(m[2])) == (a, b) and 100 * 96 / 48 <= int(m[3]) < 100 * 96 / 48 * 1.15, m[0]
+    rows = [[int(x) for x in r] for r in LINE.findall(got.split("boot 2")[0])]
+    assert rows[-1][2] == 2 and abs(rows[-1][5] - 4000) <= 1, rows           # 4 ms of 1 MHz
+    for pin, hz, duty in (("GPIO16", CLK / 5000, (a * 5000 // 4096) / 5000), ("GPIO18", CLK / 2.5 / 2000, 0.3),
+                          ("GPIO20", CLK / 25 / 4, 0.5)):
+        assert abs(s[pin]["hz"] / hz - 1) < 1e-6 and abs(s[pin]["duty"] - duty) < 1e-6, (pin, s[pin], hz, duty)
+    led = [(t, v) for p, t, v in edges if p == "GPIO25" and v is not None][1:]
+    ons = [b[0] - a[0] for a, b in zip(led, led[1:]) if a[1] == 1]
+    assert len(ons) > 5 and all(abs(x - 0.005) < 2e-5 for x in ons), ons          # sleep_ms(5)
+    start = [t for t, v in led if v == 1][:len(rows)]                             # each line's loop starts with the LED
+    assert abs((rows[-1][3] - rows[0][3]) - (start[-1] - start[0]) * 1000) <= 1, (rows, start)      # the 1 ms timer
+    assert any("I2C0" in n for n in notes) and any("watchdog" in n for n in notes) and len(notes) == 2, notes
+
+
+def test_the_boot_rom_stand_in_gives_the_right_numbers():
+    """The SDK's float and double functions, which run in the boot ROM, bit for bit against Python's IEEE arithmetic
+    (rounded once to a float by struct); sine and the like within 2 units in the last place; then bit and memory
+    functions, the flash's ID and a software reset.
+    Catches: a table entry at the wrong place, a result rounded twice, a conversion rounding the wrong way."""
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "rom.c").replace(
+        "hardware_flash)", "hardware_flash pico_unique_id)")
+    w = fwsim.Worker("rp2040", _build("rom", {"CMakeLists.txt": cm, "rom.c": FW / "rp2040_rom.c"}), avcc=3.3, aref=None,
+                     pulls={}, pins=["GPIO0"])
+    text, faults = b"", []
+    try:
+        for _ in range(200):
+            s = w.run(0.02)
+            text += bytes(s["uart"].get("uart0", []))
+            faults += s["faults"]
+            if b"again" in text:
+                break
+    finally:
+        w.close()
+    lines = [x.split(" ") for x in text.decode().split("\r\n")]
+    got = {}
+    for x in lines:
+        got.setdefault(x[0], []).append(x[1:])
+    assert faults == [] and "again" in got, (faults, text[-300:])
+
+    def flt(x):                                 # to the nearest float; what is too large is infinite, a denormal 0
+        try:
+            u = struct.pack(">f", x)
+        except OverflowError:
+            u = struct.pack(">f", math.copysign(math.inf, x))
+        return (u if u[0] & 0x7F or u[1] & 0x80 else bytes([u[0] & 0x80, 0, 0, 0])).hex()
+
+    def dbl(x):
+        return struct.pack(">d", x).hex()
+
+    def exact(q, bits):                         # a fraction to `bits` of mantissa, ties to even
+        if q == 0:
+            return 0.0
+        e = 0
+        while abs(q) >= 2 ** bits:
+            q, e = q / 2, e + 1
+        while abs(q) < 2 ** (bits - 1):
+            q, e = q * 2, e - 1
+        return math.ldexp(round(q), e)
+    fs = [struct.unpack(">f", struct.pack(">f", x))[0] for x in (1, 3, -2.75, 0.1, 1e10, -7.3e-12, 16777217, 123.456)]
+    ds = [1.0, 3.0, -2.75, 0.1, 1e100, -7.3e-120, 9007199254740993.0, 123.456]
+    for vals, k, bits, enc in ((fs, "f", 24, flt), (ds, "d", 53, dbl)):
+        for i, a in enumerate(vals):
+            for j, b in enumerate(vals):
+                A, B_ = Fraction(a), Fraction(b)
+                for op, q in (("add", A + B_), ("sub", A - B_), ("mul", A * B_), ("div", A / B_)):
+                    assert got[f"{i}{j}{k}{op}"] == [[enc(exact(q, bits))]], (k, a, op, b, got[f"{i}{j}{k}{op}"], enc(exact(q, bits)))
+                assert int(got[f"{i}{j}cmp"][0]["fd".index(k)]) == (a < b) | (a <= b) << 1 | (a == b) << 2, (a, b)
+    for name, v in (("i", -1234567891), ("u", 4000000001), ("l", -1234567890123456789), ("q", 0xFEDCBA9876543211)):
+        assert got[f"{name}2f"] == [[flt(exact(Fraction(v), 24))]] and got[f"{name}2d"] == [[dbl(exact(Fraction(v), 53))]], name
+    assert got["f2i"] == [["-1234", "1234", "-1234", "1234"]] and got["floor"] == [["-1235", "-98766"]], (got["f2i"], got["floor"])
+    assert got["d2i"] == [["-98765", "98765", "-98765432100", "98765432100"]], got["d2i"]
+    assert got["fix"] == [[str(-1234.75 * 16)[:-2], str(math.floor(-98765.4321 * 256)), str(2 ** 31 - 1)]], got["fix"]
+    y, z = struct.unpack(">f", struct.pack(">f", 0.7))[0], 0.7
+    assert got["fix2f"] == [[flt(-12345 / 64)]] and got["fix2d"] == [[dbl(-12345 / 64)]] and got["f2d"] == [[dbl(y)]]
+    assert got["d2f"] == [[flt(z)]]
+    for name, f in (("sqrt", math.sqrt), ("sin", math.sin), ("cos", math.cos), ("tan", math.tan), ("exp", math.exp),
+                    ("ln", math.log), ("atan2", lambda x: math.atan2(x, -1.0))):
+        for k, x, enc in (("f", y, flt), ("d", z, dbl)):
+            for (h,) in got[f"~{k}{name}"]:
+                assert abs(int(h, 16) - int(enc(f(x)), 16)) <= 2, (k, name, h, enc(f(x)))
+        assert len(got[f"~f{name}"]) == len(got[f"~d{name}"]) == (2 if name in ("sin", "cos") else 1)
+    b = 0x00F01200
+    assert got["bits"] == [["8", "9", str(bin(b).count("1")), f"{int(f'{b:032b}'[::-1], 2):08x}"]], got["bits"]
+    m, total = bytearray(b"\xa5" * 33 + bytes(31)), 0
+    m[3:24] = bytes(range(1, 22))
+    for v in m:
+        total = (total * 31 + v) & 0xFFFFFFFF
+    assert got["mem"] == [[f"{total:08x}"]] and got["id"] == [["B0B1B2B3B4B5B6B7", "rom", "3"]], (got["mem"], got["id"])
+
+
+def test_an_sdk_example_sends_serial_from_pio():
+    """pio_uart_tx from pico-examples, unchanged: its characters decoded from the pin's edges at 115200 baud.
+    Catches: PIO time not following the state machine's divider and delays, bits lost between steps."""
+    ex = Path(os.environ.get("PICO_EXAMPLES_PATH") or "/nowhere") / "pio" / "uart_tx"
+    if not ex.is_dir():
+        raise unittest.SkipTest("PICO_EXAMPLES_PATH doesn't name pico-examples")
+    # pioasm would have to be built for the host: this is uart_tx.pio assembled (pull side 1 [7]; set x, 7 side 0
+    # [7]; out pins, 1; jmp x-- [6]) with the init function's c-sdk part taken from the file
+    pio = (ex / "uart_tx.pio").read_text(encoding="utf-8")
+    sdk = pio.split("% c-sdk {", 1)[1].rsplit("%}", 1)[0]
+    head = ('#pragma once\n#include "hardware/pio.h"\nstatic const uint16_t uart_tx_program_instructions[] = '
+            "{0x9fa0, 0xf727, 0x6001, 0x0642};\nstatic const struct pio_program uart_tx_program = {.instructions = "
+            "uart_tx_program_instructions, .length = 4, .origin = -1};\n"
+            "static inline pio_sm_config uart_tx_program_get_default_config(uint offset) {\n"
+            "  pio_sm_config c = pio_get_default_sm_config();\n  sm_config_set_wrap(&c, offset, offset + 3);\n"
+            "  sm_config_set_sideset(&c, 2, true, false);\n  return c;\n}\n")
+    cm = (FW / "rp2040_board.cmake").read_text(encoding="utf-8").replace("rp2040_board.c", "uart_tx.c")
+    elf = _build("uart_tx", {"CMakeLists.txt": cm, "uart_tx.c": ex / "uart_tx.c", "uart_tx.pio.h": head + sdk})
+    w = fwsim.Worker("rp2040", elf, avcc=3.3, aref=None, pulls={}, pins=["GPIO0"])
+    edges = []
+    try:
+        for _ in range(25):
+            edges += w.run(0.001)["edges"]
+    finally:
+        w.close()
+    line = [(t, v) for _, t, v in edges if v is not None]
+
+    def level(t):
+        return next((v for at, v in reversed(line) if at <= t), 1)
+    heard, free = "", 0.0
+    for t, v in line:
+        if v == 0 and t >= free and t < 0.024:
+            heard += chr(sum(level(t + (1.5 + k) / 115200) << k for k in range(8)))
+            free = t + 9.5 / 115200
+    assert heard == "Hello, world! (from PIO!)\r\n", repr(heard)
+
+
+# ----------------------------------------------------------------------------- the board
+def test_run_firmware_on_rp2040_boards():
+    """The bare chip and the Pico module, with the same call and result keys as on Renode: SW1 has only the pull-up
+    the firmware switches on; volts are read against 3.3 V.
+    Catches: the Pico's GPIO26_ADC0 taken for no pin, a 5 V default supply, the pull lost."""
+    for lib, value in (("MCU_RaspberryPi:RP2040", "RP2040"), ("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico")):
+        out = F.run_firmware(_board(lib, value), _elf(), seconds=0.22, out_dir=str(_DIR / "run"),
+                             inputs=[{"at": 0.08, "adc": "GPIO26", "volts": 1.65}, {"at": 0.12, "press": "SW1"},
+                                     {"at": 0.16, "release": "SW1"}, {"at": 0.19, "uart": "uart0", "text": "k"}])
+        assert out["errors"] == [], out
+        last = [LINE.findall(e["uart"].get("uart0", ""))[-1] for e in out["inputs"]]
+        assert [x[6] for x in last] == ["0", "1", "0", "0"], (value, last)
+        assert [x[0] for x in last] == ["2048"] * 4, (value, last)
+        assert "got k" in out["inputs"][-1]["uart"]["uart0"], out["inputs"][-1]
+        assert [e["on"] for e in out["leds"][:4]] == ([True, False, True, False] if value == "RP2040" else []), out["leds"]
+        assert any("I2C0" in n for n in out["not_modelled"]), out["not_modelled"]
+
+
+def test_only_the_rp2040_is_taken_for_one():
+    """Catches: a Pico 2 (RP2350, another chip) run as an RP2040."""
+    for part, chip in (("RP2040", "rp2040"), ("RaspberryPi_Pico", "rp2040"), ("RaspberryPi_Pico_W", "rp2040"),
+                       ("RaspberryPi_Pico_Extensive", "rp2040"), ("RaspberryPi_Pico_2", None), ("RP2350A", None),
+                       ("RaspberryPi_Pico2_W", None), ("PicoBlade", None)):
+        assert fwsim.chip_for(part) == chip, (part, fwsim.chip_for(part))
+
+
+def test_bench_restart_and_memory():
+    """A variable written by its symbol sets the PWM, a restart starts from the flash as programmed at first.
+    Catches: RAM addresses mangled as an AVR's are, a restart that keeps the last run's state."""
+    b = B.make_bench(_board(), _elf())
+    try:
+        b.run(0.06)                     # past the flash test's 45 ms erase
+        b.write_memory(C.elf_symbols(_elf())["remote"][0], (4000).to_bytes(4, "little"))
+        s = b.run(0.05)
+        assert abs(s["pins"]["GPIO16"]["duty"] - 0.8) < 1e-6, s["pins"]["GPIO16"]
+        b.restart()
+        assert b.run(0.02)["t"] < 0.021 and b.uart_text["uart0"].startswith("boot 1"), b.uart_text
+    finally:
+        b.close()
+
+
+def test_pwm_through_a_real_rc_filter_and_back():
+    """GPIO16's 25 kHz PWM, set from the pot, drives 10k / 100n in ngspice and the firmware averages the filter with its
+    ADC: mean and ripple against the exact solution, and the firmware's reading against the mean.
+    Catches: time running at different speeds on the two sides, a waveform started afresh at each slice."""
+    try:
+        from kicad_mcp.cosim_spice import ngspice_lib
+        ngspice_lib()
+    except (FileNotFoundError, OSError) as e:
+        raise unittest.SkipTest(f"ngspice: {e}") from None
+    with C.Cosim(_board(), _elf(), warm_up_s=0.06, slice_s=1e-4) as c:
+        c.stick("POT", 0.7)
+        c.run(0.03)
+        t0 = c.t
+        c.run(0.03)
+        got = c.rail("RC", since=t0)
+        pot, rc = (int(x) for x in LINE.findall(c.bench.uart_text["uart0"])[-1][:2])
+        assert abs(c.t - (c.bench.t - c.t_renode0)) < 1e-6 and not c.bench.errors, (c.t, c.bench.t, c.bench.errors)
+        vdd = c.board.values["supply"]
+    duty, tau, period = (pot * 5000 // 4096) / 5000, (10e3 + 40) * 100e-9, 5000 / CLK
+    a, b = math.exp(-duty * period / tau), math.exp(-(1 - duty) * period / tau)
+    hi = vdd * (1 - a) / (1 - a * b)
+    assert vdd == 3.3 and abs(got["mean"] - duty * vdd) < 0.01, (got, duty * vdd, pot)
+    assert abs((got["max"] - got["min"]) - hi * (1 - b)) < 0.004, (got, hi * b, hi)
+    assert abs(rc / 4096 * vdd - duty * vdd) < 0.02, (rc, duty * vdd)
