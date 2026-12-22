@@ -195,14 +195,64 @@ def _btn(path, pressed):
         _m[path].Release()
 def _pin(port, n, level):
     _m['sysbus.' + port].OnGPIO(n, level)
-def _free(port, n, ext_up, f1):
+# Renode's STM32F1 port has no output register of its own: it ignores what is written there for an input, which is where that
+# input's pull is chosen, and reads back the pin instead. So the register is kept here, for the port's two hooks. Hooks and
+# monitor share one Python, and `sys` is where they meet.
+import sys
+_odr = {}
+_m.MachineReset += lambda m: _odr.clear()
+def _f1_cfg(p):
+    return int(p.ReadDoubleWord(0)) | (int(p.ReadDoubleWord(4)) << 32)
+def _f1_inputs(c):
+    return sum([1 << n for n in range(16) if (c >> 4 * n) & 3 == 0])
+def _f1_pull(c, o, n, ext):
+    k = (c >> 4 * n) & 15
+    return 'up' if k == 8 and (o >> n) & 1 else 'down' if k == 8 else ext if k == 4 else None
+def _f1_write(p, name, offset, value, auto):
+    if offset not in (0, 4, 12, 16, 20):
+        return value
+    v, o, c = int(value), _odr.get(name, 0), _f1_cfg(p)
+    was = _f1_inputs(c)
+    if offset < 8:
+        p.WriteDoubleWord(offset, v)            # first, so that the pins below are inputs or outputs already
+        c = _f1_cfg(p)
+        for n in range(16):                     # an output starts with the level its register was given before
+            if (was >> n) & 1 and (c >> 4 * n) & 3 and not (c >> 4 * n) & 8:
+                p.WriteDoubleWord(16, 1 << n if (o >> n) & 1 else 1 << (n + 16))
+    elif offset == 12:
+        o = v & 0xFFFF
+    elif offset == 16:
+        o = (o & ~(v >> 16)) | (v & 0xFFFF)
+    else:
+        o &= ~v
+    _odr[name] = o
+    now, idr = _f1_inputs(c), int(p.ReadDoubleWord(8))
+    for n, ext in auto:
+        up = _f1_pull(c, o, n, ext) == 'up'
+        if (now >> n) & 1 and ((idr >> n) & 1) != up:
+            p.OnGPIO(n, up)
+    return (v & ~now) | (int(p.ReadDoubleWord(12)) & now) if offset == 12 else value
+def _f1_read(p, name, offset, value, auto):
+    o, c = _odr.get(name, 0), _f1_cfg(p)
+    if offset == 12:
+        now = _f1_inputs(c)
+        return (int(value) & ~now) | (o & now)
+    if offset == 8:
+        v = int(value)
+        for n, ext in auto:
+            pull = _f1_pull(c, o, n, ext)
+            if pull:
+                v = v | 1 << n if pull == 'up' else v & ~(1 << n)
+        return v
+    return value
+sys.tw_f1_write, sys.tw_f1_read = _f1_write, _f1_read
+def _free(port, n, ext, f1):
     p = _m['sysbus.' + port]
     if f1:
-        c = ((int(p.ReadDoubleWord(0)) | (int(p.ReadDoubleWord(4)) << 32)) >> 4 * n) & 15
-        up = (int(p.ReadDoubleWord(12)) >> n) & 1 if c == 8 else c == 4 and ext_up
+        up = _f1_pull(_f1_cfg(p), _odr.get(port, 0), n, ext) == 'up'
     else:
         q = (int(p.ReadDoubleWord(12)) >> 2 * n) & 3
-        up = q == 1 or q == 0 and ext_up
+        up = q == 1 or q == 0 and ext == 'up'
     p.OnGPIO(n, bool(up))
 def _uin(name, codes):
     u = _m['sysbus.' + name]
@@ -385,7 +435,7 @@ class RenodeBackend(Backend):
             pin = p["pins"][d["pin"]]
             level = pins.get(d["pin"])
             if self._levels.get(d["pin"], "") != level:
-                py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external'] == 'up'}, {p['gpio_layout'] == 'f1'})"
+                py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external']!r}, {p['gpio_layout'] == 'f1'})"
                           if level is None else f"_pin('{pin['port']}', {pin['line']}, {bool(level)})")
                 self._levels[d["pin"]] = level
         held = {pin for pin, v in pins.items() if v is not None}
@@ -415,6 +465,8 @@ class RenodeBackend(Backend):
         p = self.plan
         if p["gpio_layout"] not in ("v2", "f1"):
             return {}
+        if p["gpio_layout"] == "f1":
+            return self._f1_hooks("read", held, p["digital"] + p["analog"])
         by_port: dict = {}
         for d in p["digital"] + p["analog"]:    # an analog input the firmware reads as a plain input gets them too
             q = p["pins"][d["pin"]]
@@ -426,42 +478,39 @@ class RenodeBackend(Backend):
             auto = sorted(n for n, _ in lines)
             ext_up = sorted(n for n, e in lines if e == "up")
             ext_dn = sorted(n for n, e in lines if e == "down")
-            if p["gpio_layout"] == "f1":    # CNF/MODE 0b1000 = pulled input (ODR picks up / down), 0b0100 floating
-                out[port] = (f"if offset == 8: c = self.ReadDoubleWord(0) | (self.ReadDoubleWord(4) << 32); "
-                             f"o = self.ReadDoubleWord(12); "
-                             f"up = sum([1 << n for n in {auto} if ((c >> 4*n) & 15 == 8 and (o >> n) & 1) or "
-                             f"((c >> 4*n) & 15 == 4 and n in {ext_up})]); "
-                             f"dn = sum([1 << n for n in {auto} if ((c >> 4*n) & 15 == 8 and not (o >> n) & 1) or "
-                             f"((c >> 4*n) & 15 == 4 and n in {ext_dn})]); value = (value | up) & ~dn")
-            else:                           # MODER 00 = input; PUPDR 01 up, 10 down, 00 none
-                out[port] = (f"if offset == 16: m = self.ReadDoubleWord(0); q = self.ReadDoubleWord(12); "
-                             f"up = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 1 or "
-                             f"((q >> 2*n) & 3 == 0 and n in {ext_up}))]); "
-                             f"dn = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 2 or "
-                             f"((q >> 2*n) & 3 == 0 and n in {ext_dn}))]); value = (value | up) & ~dn")
+            # MODER 00 = input; PUPDR 01 up, 10 down, 00 none
+            out[port] = (f"if offset == 16: m = self.ReadDoubleWord(0); q = self.ReadDoubleWord(12); "
+                         f"up = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 1 or "
+                         f"((q >> 2*n) & 3 == 0 and n in {ext_up}))]); "
+                         f"dn = sum([1 << n for n in {auto} if (m >> 2*n) & 3 == 0 and ((q >> 2*n) & 3 == 2 or "
+                         f"((q >> 2*n) & 3 == 0 and n in {ext_dn}))]); value = (value | up) & ~dn")
         return out
 
     def _pull_edges(self, held: set) -> dict:
         """The read hook only changes what the firmware reads. So that a pin's interrupt sees it too, a pin nothing holds is
         moved when the firmware writes the register its pull is in."""
         p, by_port = self.plan, {}
+        if p["gpio_layout"] == "f1":
+            return self._f1_hooks("write", held, p["digital"])
         for d in p["digital"]:
             q = p["pins"][d["pin"]]
             by_port.setdefault(q["port"], [])
             if d["pin"] not in held:
                 by_port[q["port"]].append((q["line"], q["pull_external"] == "up"))
-        if p["gpio_layout"] == "f1":            # CRL, CRH, ODR, BSRR, BRR
-            return {port: ("if offset in (0, 4, 12, 16, 20): v = int(value); c = int(self.ReadDoubleWord(0)) | (int(self.ReadDoubleWord(4)) << 32); "
-                           "o = int(self.ReadDoubleWord(12)); "
-                           "d = ((c >> 32) << 32) | v if offset == 0 else (c & 0xFFFFFFFF) | (v << 32) if offset == 4 else c; "
-                           "w = v if offset == 12 else (o & ~(v >> 16)) | (v & 0xFFFF) if offset == 16 else o & ~v if offset == 20 else o; "
-                           "up = lambda c, o, n, e: bool((o >> n) & 1) if (c >> 4*n) & 15 == 8 else (c >> 4*n) & 15 == 4 and e; "
-                           f"any([self.OnGPIO(n, up(d, w, n, e)) for n, e in {sorted(lines)} if up(d, w, n, e) != up(c, o, n, e)])")
-                    for port, lines in sorted(by_port.items())}
         return {port: ("if offset == 12: v = int(value); o = int(self.ReadDoubleWord(12)); "
                        "up = lambda r, n, e: (r >> 2*n) & 3 == 1 or (r >> 2*n) & 3 == 0 and e; "
                        f"any([self.OnGPIO(n, up(v, n, e)) for n, e in {sorted(lines)} if up(v, n, e) != up(o, n, e)])")
                 for port, lines in sorted(by_port.items())}
+
+    def _f1_hooks(self, what: str, held: set, inputs: list) -> dict:
+        """Every port in use has them, for its output register; the pins listed are those only a pull acts on."""
+        pins = self.plan["pins"]
+        free = {port: [] for port in sorted({q["port"] for q in pins.values()})}
+        for d in inputs:
+            if d["pin"] not in held:
+                free[pins[d["pin"]]["port"]].append((pins[d["pin"]]["line"], pins[d["pin"]]["pull_external"]))
+        return {port: f"import sys; value = sys.tw_f1_{what}(self, '{port}', offset, value, {sorted(lines)})"
+                for port, lines in free.items()}
 
     # -- time
     def advance(self, seconds):
