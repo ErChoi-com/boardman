@@ -6,12 +6,10 @@ The batch-of-ops design, checked after every op, follows claynicholson/copper-ki
 from __future__ import annotations
 
 import re
-import shutil
-import tempfile
 from pathlib import Path
 
 from . import schematic as sc
-from . import sexpr as S
+from . import storage
 from .app import check_not_open, mcp
 
 _OPS = {
@@ -100,7 +98,7 @@ def _run_op(path: str, op: dict, aliases: dict):
 
 @mcp.tool()
 def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verify: bool = True) -> dict:
-    """Apply a list of schematic edits in one go. All-or-nothing: if any op fails, the file is
+    """Apply a list of schematic edits in one go. All-or-nothing: if any op fails, the files are
     restored and the error names the op and an example of the right shape.
     Ops (each a dict with "op"):
       place {lib_id, at:[x,y], value?, footprint?, rotation_deg?, mirror?, ref?, as?}
@@ -115,16 +113,14 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
     touch the parts the batch changed, plus the ERC violation count."""
     path = str(schematic_path)
     check_not_open(path)
-    original = Path(path).read_text(encoding="utf-8")
-    backup = Path(tempfile.mkdtemp(prefix="sch_apply_")) / Path(path).name
-    shutil.copy(path, backup)
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"No schematic at {path}")
     aliases: dict[str, str] = {}
     results = []
-    try:
+    with storage.transaction(dry_run=dry_run):
         for i, op in enumerate(ops):
             try:
                 results.append(_run_op(path, op, aliases))
-                S.parse(Path(path).read_text(encoding="utf-8"))  # file still well-formed
             except Exception as e:
                 hint = _EXAMPLES.get(op.get("op", ""), "")
                 raise RuntimeError(f"op #{i} {op} failed: {e}" + (f"\n  expected shape: {hint}" if hint else "")) from e
@@ -145,13 +141,9 @@ def sch_apply(schematic_path: str, ops: list[dict], dry_run: bool = False, verif
             erc = run_erc(path, max_items=10)
             report["erc_violations"] = erc["violations"]
             report["erc_details"] = erc["details"]
-        if dry_run:
-            Path(path).write_text(original, encoding="utf-8")
-            report["dry_run"] = "changes discarded"
-        return report
-    except Exception:
-        Path(path).write_text(original, encoding="utf-8")
-        raise
+    if dry_run:
+        report["dry_run"] = "changes discarded"
+    return report
 
 
 # ============================================================================= board batch
@@ -184,22 +176,11 @@ _PCB_ALIASES = {"move": "move_footprint", "rotate": "rotate_footprint", "place":
                 "replace": "replace_footprint", "group": "group_footprints"}
 
 
-@mcp.tool()
-def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = False) -> dict:
-    """Apply many board edits with one load and one save. All-or-nothing: if any op fails nothing
-    is written. Each op is {"op": <tool name or alias>, ...that tool's arguments without board_path},
-    e.g. {"op":"move","ref":"R1","x_mm":10,"y_mm":5}, {"op":"route","from_pad":"R1.2","to_pad":"D1.1"},
-    {"op":"via","x_mm":20,"y_mm":8,"net":"GND"}, {"op":"zone","net":"GND","layer":"B.Cu"}.
-    Aliases: move rotate place delete route track via zone text outline net_class rules align grid
-    auto (auto_place) near (place_near) fit (fit_board_outline) keepout array duplicate replace group.
-    Read tools (get_pads, list_nets, ...) work mid-batch and see earlier edits.
-    fill refills zones after saving (add_zone ops imply it); drc runs run_drc at the end."""
-    path = str(board_path)
-    _app.check_not_open(path)
-    k = _app._ckey(Path(path))
+def _pcb_ops(path: str, ops: list[dict]) -> tuple:
+    """Run the ops on the board in memory: (the board, results, board changed, zones need filling)."""
     board = _app.load(path)
-    _app._BATCH.update(key=k, board=board, dirty=False)
-    results, need_fill = [], fill
+    _app._BATCH.update(key=_app._ckey(Path(path)), board=board, dirty=False)
+    results, need_fill = [], False
     try:
         for i, op in enumerate(ops):
             op = dict(op)
@@ -216,17 +197,30 @@ def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = 
                 results.append(fn(board_path=path, **op))
             except Exception as e:
                 raise RuntimeError(f"op #{i} {name} {op} failed: {e}. Nothing was saved.") from e
-        dirty = _app._BATCH["dirty"]
-    except BaseException:
-        _app.forget(path)
-        raise
+        return board, results, _app._BATCH["dirty"], need_fill
     finally:
         _app._BATCH.update(key=None, board=None, dirty=False)
-    if dirty:
-        _app.save(board, path)
-    out = {"applied": len(ops), "saved": dirty, "results": results}
-    if need_fill:
-        out["fill"] = _rt._fill(path)
+
+
+@mcp.tool()
+def pcb_apply(board_path: str, ops: list[dict], fill: bool = False, drc: bool = False) -> dict:
+    """Apply many board edits with one load and one save. All-or-nothing: if any op fails nothing
+    is written. Each op is {"op": <tool name or alias>, ...that tool's arguments without board_path},
+    e.g. {"op":"move","ref":"R1","x_mm":10,"y_mm":5}, {"op":"route","from_pad":"R1.2","to_pad":"D1.1"},
+    {"op":"via","x_mm":20,"y_mm":8,"net":"GND"}, {"op":"zone","net":"GND","layer":"B.Cu"}.
+    Aliases: move rotate place delete route track via zone text outline net_class rules align grid
+    auto (auto_place) near (place_near) fit (fit_board_outline) keepout array duplicate replace group.
+    Read tools (get_pads, list_nets, ...) work mid-batch and see earlier edits.
+    fill refills zones after saving (add_zone ops imply it); drc runs run_drc at the end."""
+    path = str(board_path)
+    _app.check_not_open(path)
+    with storage.transaction():
+        board, results, dirty, need_fill = _pcb_ops(path, ops)
+        if dirty:
+            _app.save(board, path)
+        out = {"applied": len(ops), "saved": dirty, "results": results}
+        if fill or need_fill:
+            out["fill"] = _rt._fill(path)
     if drc:
         from .cli_tools import run_drc
         out["drc"] = run_drc(path, max_items=10)
