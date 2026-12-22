@@ -994,3 +994,26 @@ def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_w
         assert at not in ends, (gap, at)                # never parked on the end of R2.1's own run
         uf, _ = _physical(d)
         assert uf.find(lb[2]) == uf.find(d["pins"]["R1.2"]) != uf.find(d["pins"]["R2.1"]), gap
+
+
+def test_pull_downs_on_neighbouring_pins_do_not_cross(work):
+    """A header with a pull-down to ground on each of three neighbouring pins: every resistor is wired
+    to its pin and no wire crosses another. Catches: the top pin's resistor placed first, taking the
+    near spot and standing across the rows of the pins below, so their wires cross it (3 crossings
+    here before the lowest pin's resistor went first; SenseNode's CC1 / CC2)."""
+    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.style import set_schematic_style
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x08", 100, 100, ref="J1")
+    nets, gnd = {}, ["J1.8"]
+    for i, pin in enumerate((3, 4, 5)):
+        SC.add_symbol(sch, "Device:R", 60 + 10 * i, 60, ref=f"R{i + 1}")
+        nets[f"S{pin}"] = [f"J1.{pin}", f"R{i + 1}.1"]
+        gnd.append(f"R{i + 1}.2")
+    out = _layout(sch, nets, power={"GND": gnd}, no_connect=[f"J1.{n}" for n in (1, 2, 6, 7)])
+    assert out["wired"] == 3 and out["labelled"] == 0, out
+    set_schematic_style(sch, {"max_crossings": 0})
+    bad = [i["what"] for i in check_drawing(sch)["issues"] if i["kind"] == "wires_cross"]
+    assert not bad, bad
+    assert {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1} >= \
+        {frozenset(v) for v in nets.values()}
