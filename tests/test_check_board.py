@@ -362,3 +362,13 @@ def test_the_whole_is_passed_only_when_all_that_applies_passed():
         out = overall({f"c{i}": c for i, c in enumerate(checks)})
         assert out["status"] == want and out["passed"] is {"passed": True, "failed": False}.get(want), (checks, out)
         assert ("why" in out) is (want in ("partly checked", "not checked") or gap in checks or half in checks), out
+
+
+def test_a_filter_of_plain_parts_is_an_analog_circuit(work):
+    """J1 - R1 - OUT with a capacitor to ground. Catches: 'doesn't apply: no amplifier' said of an RC filter."""
+    p = _header_and_two_resistors(work)
+    SC.add_symbol(p["schematic"], "Device:C", 56 * G, 40 * G, ref="C1", value="10n")
+    SC.label_pin(p["schematic"], "C1.1", "B")
+    SC.connect_power(p["schematic"], "C1.2", "GND")
+    s = _D().check_board(p["project"], {}, skip=[x for x in SECTIONS if x != "analog"])["sections"]["analog"]
+    assert s["status"] == "not checked", s

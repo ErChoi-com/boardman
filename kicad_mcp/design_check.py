@@ -845,10 +845,15 @@ def _no_analog(b: _Board) -> dict | None:
         if (re.match(r"(Q|RV|RT|TH|D(?!S))\d", ref.upper()) and "LED" not in lib or _ANALOG_LIB.search(lib)
                 or any(_AMP_PIN.fullmatch(n) for n in names)):
             return None
+    for n in b.nets:    # a filter of plain parts: a capacitor behind an inductor, a series resistor or a divider
+        if b.rail(n) is None and b.on(n, "C"):
+            rs = b.on(n, "R")
+            if b.on(n, "L") or len(rs) > 1 or any(b.rail(o) is None for _, o in rs):
+                return None
     if b.it["filters"] or b.it["adc"] or not b.parts:
         return None
     return not_there("looked at every part and its pins: no amplifier, comparator, reference, transistor, diode other than "
-                     "an LED, potentiometer or thermistor, and the intent names no filter or adc net")
+                     "an LED, potentiometer, thermistor or RC or LC filter, and the intent names no filter or adc net")
 
 
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
