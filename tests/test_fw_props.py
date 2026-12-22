@@ -34,7 +34,6 @@ from kicad_mcp import properties as P
 EX = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 BOARD = EX / "board"
 _SCH: dict = {}
-NO_CC = not (shutil.which("cc") or shutil.which("gcc") or shutil.which("clang"))
 # the STM32F072's register addresses (RM0091, memory map), for a PC without Renode's CPU files
 GPIO_ONLY = {f"gpioPort{p}": ("GPIOPort.STM32_GPIOPort", 0x48000000 + 0x400 * i) for i, p in enumerate("ABCDEF")}
 F072 = {**GPIO_ONLY, "timer3": ("Timers.STM32_Timer", 0x40000400), "adc": ("Analog.STM32F0_ADC", 0x40012400)}
@@ -92,6 +91,11 @@ def _spec():
     return F.spec(str(_SCH["dir"] / "gamepad.kicad_sch"), json.loads((BOARD / "intent.json").read_text()), BOARD)
 
 
+def _need_cc():
+    if not (shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")):
+        raise unittest.SkipTest("no C compiler")
+
+
 def _mutant(work: Path, i: int, edits) -> Path:
     d = work / f"m{i}"
     shutil.copytree(EX / "firmware", d, ignore=shutil.ignore_patterns("out", "tests"))
@@ -108,10 +112,10 @@ def _row(res, name):
     return rows
 
 
-@pytest.mark.skipif(NO_CC, reason="no C compiler")
 def test_logic_layer_catches_each_planted_mistake(work, monkeypatch):
     """catches: every mistake in LOGIC_MUTANTS, each failing the property written for it (and the
     clean firmware passing every property)."""
+    _need_cc()
     try:
         F.FW.renode_exe()
     except FileNotFoundError:
@@ -135,6 +139,7 @@ def _logic_with(monkeypatch, bases: dict):
     addresses ({}: no Renode at all), and the spec."""
     def absent():
         raise FileNotFoundError("Renode not found: set RENODE")
+    _need_cc()
     if not bases:
         monkeypatch.setattr(F.FW, "renode_exe", absent)
     monkeypatch.setattr(F.FW, "renode_bases", lambda cpu: bases)
@@ -142,7 +147,6 @@ def _logic_with(monkeypatch, bases: dict):
     return F.logic_layer(sp, None, seeds=range(10))[0], sp
 
 
-@pytest.mark.skipif(NO_CC, reason="no C compiler")
 def test_without_renode_nothing_is_blamed_on_the_firmware(monkeypatch):
     """catches: buttons that can't be driven, as their port's address isn't known, reported as buttons the
     firmware ignores; a check of the registers passing though it read none; a property left out unsaid."""
@@ -156,7 +160,6 @@ def test_without_renode_nothing_is_blamed_on_the_firmware(monkeypatch):
         assert any(named in n for n in names), (named, sorted(names))
 
 
-@pytest.mark.skipif(NO_CC, reason="no C compiler")
 def test_without_the_timers_address_only_pwm_is_not_checked(monkeypatch):
     """catches: a tw-rule on a PWM pin reported as broken when the pin's duty can't be read, the PWM cap left
     out unsaid, and 'changes no pin, timer or PWM setting' passed when the timer was not looked at."""
