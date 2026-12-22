@@ -45,7 +45,7 @@ import zipfile
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.app import load
+from kicad_mcp.app import KICAD_CLI, load
 from kicad_mcp.design_check import _SECTIONS
 from kicad_mcp.netlist_design import check, parse
 
@@ -101,10 +101,17 @@ _DONE: dict[str, object] = {}
 
 
 def need(tool: str) -> str:
-    """The path of an external program, or a failure that names it."""
-    p = shutil.which(tool)
+    """The path of an external program, found the way the tools find it (Renode by RENODE, kicad-cli in
+    KICAD_BIN or KiCad's own folder, else on PATH), or a failure that names it."""
+    if tool == "renode":
+        from kicad_mcp.firmware import renode_exe
+        try:
+            return str(renode_exe())
+        except FileNotFoundError as e:
+            raise AssertionError(f"{e}: see the README's setup section") from None
+    p = KICAD_CLI if tool == "kicad-cli" and KICAD_CLI.is_file() else shutil.which(tool)
     assert p, f"{tool} is not installed or not on PATH: see the README's setup section"
-    return p
+    return str(p)
 
 
 def _stage(name: str, build):
