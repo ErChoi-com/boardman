@@ -318,3 +318,34 @@ def test_the_simulation_uses_the_values_the_schematic_states(work):
     assert fitted.count("(dnp yes)") == 1
     Path(sch).write_text(fitted, encoding="utf-8")
     assert abs(M.check_voltages(sch)["nets"]["MID"] - 2.5) < 1e-3
+
+
+def test_values_are_read_as_drawn_not_as_spice_tokens(work):
+    """A '1M' pull-up is a megohm on a schematic (SPICE's own 'M' is milli): its power is V^2 / 1 MΩ, far
+    under any package's rating, and its current is V / 1 MΩ. The resistor ngspice ran has the value drawn.
+    Catches: '1M' read as 1 mΩ, so a 0402 pull-up on +12 V 'dissipates' 144 kW and fails."""
+    for value, ohms in (("1M", 1e6), ("4k7", 4.7e3), ("2.2M", 2.2e6)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=value, footprint="Resistor_SMD:R_0402_1005Metric")
+        SC.connect_power(sch, "R1.1", "+12V")
+        SC.connect_power(sch, "R1.2", "GND")
+        out = M.check_voltages(sch)
+        assert not [x for x in out["violations"] if x["check"] == "resistor_power"], (value, out["violations"])
+        assert abs(abs(out["currents"]["R1"]) - 12.0 / ohms) <= 0.01 * 12.0 / ohms, (value, out["currents"])
+        assert not [x for x in out["violations"] if x["check"] == "sim_value_mismatch"], (value, out["violations"])
+
+
+def test_a_resistor_simulated_at_another_value_is_flagged():
+    """value_mismatches compares each resistor's drawn Value with the token ngspice was given: equal values in
+    other spellings pass, a different value is a violation (why ''), and one the part's own Sim.* fields set is
+    only explained. Catches: voltages reported for a circuit other than the one drawn."""
+    parts = {"R1": {"value": "4k7", "fields": {}}, "R2": {"value": "1M", "fields": {}},
+             "R3": {"value": "10k", "fields": {}}, "R4": {"value": "10k", "fields": {"Sim.Params": "r=22k"}},
+             "R5": {"value": "R", "fields": {}}, "R6": {"value": "R47", "fields": {}},
+             "C1": {"value": "100n", "fields": {}}}
+    sim = {"R1": "4.7k", "R2": "1Meg", "R3": "1k", "R4": "22k", "R5": "1k", "R6": "R47", "C1": "1u"}
+    got = {ref: why for ref, _, why in M.value_mismatches(parts, sim)}
+    assert set(got) == {"R3", "R4", "R6"}, got        # R6: ngspice reads no number in 'R47'
+    assert got["R6"] == "", got
+    assert got["R3"] == "" and "Sim.Params" in got["R4"], got
+    assert [r for r, _, _ in M.value_mismatches(parts, {"R2": "1M"})] == ["R2"]   # SPICE '1M' is 1 mΩ: flagged
