@@ -1,0 +1,69 @@
+# What we work on, and in what order
+
+22 December 2026. The test for every item: does it stop a wrong board, a wrong number, or a real obstacle for a user?
+If not, it waits.
+
+## The merge comes first
+
+Nothing has been merged since 18 December. What decides the date:
+
+- **No automatic test run on GitHub has ever finished clean** in the ones we looked at (9 finished, 9 failed). The first
+  runs with the CI repairs are still going.
+- **One drawing fault keeps it red.** The base branch fails `test_07c` (11 wires cross, limit 0). `kicad-polish` at 4438119
+  still fails it with 1 crossing, at J1 (ran). So no branch can be clean until that last crossing is fixed.
+- **Runs are slow and pile up.** One takes 1.5 to 2.5 hours. Every push starts a new one and the old ones go on: 22 jobs were running
+  at once, 8 of them for older `voltage-checks` commits.
+
+## Limits
+
+1. One branch at a time is being made ready to merge. Everyone's fixes for it come before new work.
+2. At most **two** other branches get new code. Each session has one branch; the rest pause.
+3. A branch stops growing at 1,500 changed lines of our own code or after one day. Then it gets fixes only, until merged.
+4. A new push cancels the older test run of that branch. Push finished pieces, not every step.
+5. One audit per finished piece, not per commit.
+
+## Before the combined merge
+
+| Item | Why |
+|---|---|
+| CI repairs (PR 18) | Without them nothing can be clean |
+| False-OK fixes (PR 21), with the package note | Wrong boards called OK |
+| `number-fixes`, with D1 (open CC pins) and missing I2C pull-ups | Dead boards that pass |
+| `voltage-checks` as it is at 121d975 | Wrong numbers. **Stops growing now**: audit fixes only |
+| `kicad-polish`: the last crossing and the router audit. **Nothing new** | Needed for a clean run |
+| Capital M in the intent | "8M" is read as 0.008 (ran), so a limit is silently wrong. Refuse it and ask for the full number |
+
+## After it, in this order
+
+| | Item | Why, or the condition |
+|---|---|---|
+| 1 | `storage-layer`, alone | A failed save can destroy a design. It touches everything, so it goes in by itself |
+| 2 | PR 20 as pushed: AVR and USB | Finished and asked for. Fixes only |
+| 3 | F10: `run_firmware` refuses the wrong chip and reports missing hardware | A false OK. Same file as PR 20, so after it |
+| 4 | F11: refuse unknown arguments | "Done" when it wasn't |
+| 5 | PR 19 as pushed: interrupt wiring | Finished. First drop its three old copies of `voltage-checks` commits; they conflict |
+| 6 | Fault rules D2, D9, D10, D5; then D4, D11, D12 | Dead boards that pass |
+| 7 | Rest of the voltage and current work the user asked for: `analog_check`, `circuit_props` | On a new, small branch |
+| 8 | F12 intent editing; analog inputs count as inputs | Goals can't be fixed today; the gamepad can't pass |
+| 9 | Labels beside the wrong part; late part swap | Wrong hand assembly; 25 edits for one swap |
+| 10 | The three assistant boards (scorecard part B), then the 47-tool default | The runs decide the default |
+
+`test-tools` goes in whenever it is ready, if it changes tests only.
+
+## Not now
+
+| Item | What would bring it back |
+|---|---|
+| Backend split | A third simulator. Nothing changes for a user |
+| RP2040 | PR 20 merged, and a user's board that needs it |
+| GPIO interrupts, the 107 bogus `sec_*` blocks, sources for copied values | A generated chip that users can run. None can today |
+| DMA for shipped chips | A real firmware that fails without it. F10 will show which |
+| D3, D6, D13 and the boot pin check | The chip maker's manual; we can't open it from here |
+| Stress at the highest supply | After the gamepad and SenseNode pass. The gap is already told |
+| Conditional track-width rule, `route_board` time budget | A board where they gave a wrong result or stopped the user |
+| Fourth example board | The three assistant boards come first |
+| One door to pcbnew, `kicad-module` merge, import cycles | KiCad 11, or a fault they cause |
+
+**No answer yet:** items E to H of the bugfixing list. We don't have their description. They wait until we do.
+
+What the user asks for directly goes ahead of this list. We only advise on order and cost.
