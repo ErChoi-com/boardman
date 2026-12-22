@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 import kicad_mcp  # noqa: F401
 from kicad_mcp import bench as B
 from kicad_mcp import bench_web as W
@@ -166,7 +168,7 @@ def test_plan_finds_the_gamepads_inputs_and_outputs(work):
     """The bench reads from the schematic what a user can drive and watch.
     Catches: a button missed, the thumbstick's axes not paired (or its push missed), the rumble
     motor behind its MOSFET not found, the flyback diode taken for a load, the power LED missed,
-    USB not reported as unsimulated."""
+    what the simulated USB leaves out not said."""
     board, elf = _copy(work)
     sch = str(Path(board) / "gamepad.kicad_sch")
     p = B.plan_bench(sch, str(work), str(Path(elf).with_name("pins.json")), None)
@@ -187,17 +189,21 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
     """The firmware running on the bench sees what the user does and drives what it should.
     Catches: the stick's push read as held at boot (Renode applies no pull-ups: the bench must),
     a press not reaching the pin, ADC voltages on the wrong channel, the motor's PWM duty not read
-    back from TIM3 through PA6's alternate function, inputs lost on a restart."""
+    back from TIM3 through PA6's alternate function, inputs lost on a restart, a USB host that never
+    configures the board (its LED then blinks)."""
     board, elf = _copy(work)
     b = B.Bench(str(Path(board) / "gamepad.kicad_sch"), elf, None, str(Path(board) / "gamepad.kicad_pcb"),
                 None, B.DEFAULT_MIPS, str(Path(work) / "bench"))
     try:
-        b.run(1.7)                     # the LED blinks: on from 1.5 to 2 s while USB is not configured
+        b.run(1.7)                     # not configured, the LED would blink: on from 1.5 to 2 s
         x, y, hat, rumble, btn = _last_report(b)
         assert "GAMEPAD fw" in b.uart_text["usart1"]
         assert btn == "-" and rumble == 0, (x, y, hat, rumble, btn)      # nothing pressed at boot
         assert abs(x - 2048) <= 8 and abs(y - 2048) <= 8                 # stick in the middle
-        assert b.state()["leds"]["D2"]["on"] is True
+        usb = b.state()["usb"]
+        assert usb["configured"] and usb["interfaces"] == ["HID"] and usb["errors"] == [], usb
+        assert usb["report"]["fields"]["X"] == x >> 4 and b.errors == [], (usb["report"], b.errors)
+        assert b.state()["leds"]["D2"]["on"] is False
         assert b.state()["leds"]["D1"] == {"on": True, "colour": "green", "pin": None, "rail": True}
 
         b.press("A")
@@ -206,6 +212,7 @@ def test_gamepad_answers_buttons_stick_and_drives_the_motor(work):
         b.run(0.6)
         x, y, _, _, btn = _last_report(b)
         assert btn == "A" and x == 4095 and abs(y - 1024) <= 8, (x, y, btn)
+        assert b.state()["leds"]["D2"]["on"] is True                     # lit while a button is held
         b.press("A", False)
 
         b.press("STICK_SW")
@@ -273,3 +280,21 @@ def test_bench_page_shows_the_board_and_takes_presses(work):
         assert _reports(out["uart"]["usart1"])[-1][4] == "-"
     finally:
         B.bench_close(r["id"])
+
+
+def test_a_log_line_does_not_hide_the_prompt():
+    """Renode logs from another thread, also into the middle of its prompt. Catches: a logged error leaving the
+    bench waiting out its time limit, the error itself being lost, and a look-alike ending a command early."""
+    import threading
+    from kicad_mcp.bench import Renode, RenodeError
+    log = b"[04:27:34.0956] [ERROR] usb: not simulated\r\n"
+
+    def read(raw):
+        r = object.__new__(Renode)
+        r._buf, r._eof, r._got, r.logged = raw, False, threading.Condition(), []
+        return r._read_prompt(0.05), r.logged
+    for raw in (b"0x10\r\n(usb) ", log + b"0x10\r\n(usb) ", b"0x10\r\n(usb) " + log, b"0x10\r\n(" + log + b"usb) "):
+        out, logged = read(raw)
+        assert out.strip() == "0x10" and logged == ["usb: not simulated"] * raw.count(b"ERROR"), raw
+    with pytest.raises(RenodeError):
+        read(b"\n(usb) sysbus Read\r\n0x10\r\n")

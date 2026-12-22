@@ -91,3 +91,11 @@ https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi
 adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
+
+# Used by tests, not included
+
+## libopencm3
+https://github.com/libopencm3/libopencm3 (LGPL-3.0-or-later)
+
+`tests/firmware/usb_cdc_echo.c` is written for its USB stack, and `tests/test_usb.py` links the two when
+`LIBOPENCM3` names a built checkout. No libopencm3 code is in this repository.

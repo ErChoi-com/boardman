@@ -13,12 +13,13 @@ Inputs (what you can change):
   applies no pulls, so a pulled-up input would otherwise read low);
 - analog: the voltage on any ADC pin (0..the ADC's reference); two ADC pins wired to one part (a
   thumbstick) are grouped as one stick, and a third pin from that part (its push switch) rides along;
-- serial: text typed into a UART.
+- serial: text typed into a UART;
+- USB, on a chip usb_overlay.py covers: a HID output report from the simulated host.
 Outputs (what you can watch): every MCU pin's mode, pull and level, read from the GPIO registers
 (STM32 GPIO and STM32F1 GPIO layouts); PWM duty of timer channels, from the timer registers; LEDs on
 GPIOs (lit / dark, with their colour) and LEDs wired straight to a rail; loads switched by a
-transistor from an MCU pin (a motor, buzzer or relay: driven 0..100 %); each UART's output. USB and
-other peripherals Renode only stubs are listed in not_simulated.
+transistor from an MCU pin (a motor, buzzer or relay: driven 0..100 %); each UART's output; what
+the simulated USB host read. Peripherals Renode only stubs are listed in not_simulated.
 
 bench_open starts a bench and a page on http://127.0.0.1:<port>/ that draws the board from its PCB
 with the controls on the parts (click a button, drag the stick, watch the LEDs and the motor);
@@ -39,6 +40,7 @@ import time
 from pathlib import Path
 
 from .app import mcp
+from .usb_overlay import output_report, summary
 from .firmware import (CONNECTOR_PREFIXES, RENODE_ARGS, _head, _ident, _renode_port, _Sch, export_renode,
                        pin_name, read_firmware, renode_exe)
 
@@ -51,8 +53,11 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 MAX_STEP_S = 600.0              # longest single run(seconds) call
 UART_KEEP = 64 * 1024           # characters of each UART's output kept
 LED_EVENTS_KEEP = 2000
+USB_EVENTS_KEEP = 2000
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
 PROMPT = re.compile(rb"(?:^|\n)\r?\([\w.\-]+\) (?=[^\n]*$)")
+# Renode logs from another thread: a line can land after the prompt, or in the middle of it
+LOG_LINE = re.compile(rb"\[\d\d:\d\d:\d\d\.\d+\] \[([A-Z]+)\] ([^\n]*?)\r?\n")
 MONITOR_ERROR = re.compile(r"There was an error executing command|Could not find|not provide a field|Error:|"
                            r"Could not tokenize")
 # ADC1 input channel of each pin on the STM32 families Renode models (F0, F1, F4, F7, L0): PA0-7 = 0-7,
@@ -321,15 +326,15 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
                         and "USB" in f"{i.get('lib', '')} {i.get('value', '')}".upper()})
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
     not_simulated = list(ex["not_modelled"])
-    if usb_parts and not has_usb_model:
+    if usb_parts and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(usb_parts)})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
     return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
-            "repl": ex["repl"], "gpio_layout": gpio_layout, "ports": ports, "adc": adc, "vref": vref,
+            "repl": ex["repl"], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout, "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
             "pins": pins, "buttons": buttons, "leds": leds, "rail_leds": rail_leds, "loads": loads,
-            "analog": analog, "sticks": sticks, "digital": digital, "uarts": uarts, "firmware_uarts": ex["uarts"],
+            "analog": analog, "sticks": sticks, "digital": digital, "uarts": uarts + ([ex["usb"]] if ex["usb"] else []), "firmware_uarts": ex["uarts"],
             "usb_parts": usb_parts, "not_simulated": not_simulated}
 
 
@@ -354,6 +359,7 @@ class Renode:
         self.p = subprocess.Popen([str(exe), *RENODE_ARGS], cwd=exe.parent, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
+        self.logged: list = []          # the errors Renode logged
         self._eof = False
         self._got = threading.Condition()
         self._lock = threading.RLock()
@@ -390,6 +396,8 @@ class Renode:
         end = time.monotonic() + limit
         with self._got:
             while True:
+                self.logged += [m[2].decode("utf-8", errors="replace") for m in LOG_LINE.finditer(self._buf) if m[1] == b"ERROR"]
+                self._buf = LOG_LINE.sub(b"", self._buf)
                 m = PROMPT.search(self._buf)
                 if m:
                     out, self._buf = self._buf[:m.start()], self._buf[m.end():]
@@ -504,7 +512,8 @@ def _snap():
             del v[:]
     ev = ','.join(['"%s"' % e for e in _led_ev])
     del _led_ev[:]
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s]}' % (t, regs, leds, ','.join(uarts), ev))
+    usb = _m['sysbus.' + USB].Drain() if USB else '[]'
+    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s}' % (t, regs, leds, ','.join(uarts), ev, usb))
 '''
 
 
@@ -612,6 +621,8 @@ class Bench:
         self._applied_volts: dict = {}
         self._applied_hooks: dict = {}
         self.led_events: list = []
+        self.usb_total = 0
+        self.usb_events: list = []      # what the simulated USB host saw since the board started
         self.last: dict = {"t": 0.0}
         self.regs: dict = {}
         self.t = 0.0
@@ -653,6 +664,8 @@ class Bench:
             r = self._renode
             r.cmd("logLevel 3")
             name = re.sub(r"\W", "_", Path(self.schematic).stem) or "board"
+            for c in self.plan["includes"]:
+                r.cmd(f"include {_mon_path(c)}", RENODE_START_S)
             r.cmd(f'mach create "{name}"', RENODE_START_S)
             r.cmd(f"machine LoadPlatformDescription {_mon_path(self.plan['repl'])}", RENODE_START_S)
             r.cmd(f"sysbus LoadELF {_mon_path(self.elf)}", RENODE_START_S)
@@ -660,7 +673,7 @@ class Bench:
             r.cmd("emulation SetGlobalAdvanceImmediately true")
             setup = self.dir / "bench_setup.py"
             leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-            setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\n" + _SETUP_PY, encoding="utf-8")
+            setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n" + _SETUP_PY, encoding="utf-8")
             codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
             r.py(f"execfile(''.join(map(unichr, {codes})))")
             self._apply(force=True)
@@ -743,6 +756,9 @@ class Bench:
         if line is None:
             raise RenodeError(f"no snapshot from Renode: {out[-500:]}")
         s = json.loads(line[4:])
+        for msg in self._renode.logged:
+            self._error(f"Renode: {msg}")
+        self._renode.logged.clear()
         self.t = float(s["t"])
         regs: dict = {}
         for (owner, name), v in zip(self._reg_index, s["regs"]):
@@ -753,6 +769,12 @@ class Bench:
             t, ref, on = e.split()
             self.led_events.append({"t": float(t), "led": ref, "on": on == "1"})
         del self.led_events[:-LED_EVENTS_KEEP]
+        self.usb_total += len(s["usb"])
+        self.usb_events += s["usb"]
+        if len(self.usb_events) > USB_EVENTS_KEEP:      # the enumeration stays, old reports go
+            old = self.usb_events[:-USB_EVENTS_KEEP // 2]
+            self.usb_events = ([e for e in old if e["event"] not in ("report", "out")]
+                               + self.usb_events[-USB_EVENTS_KEEP // 2:])
         self.regs = regs                # the raw registers read this step (timers, ports), for co-simulation
         self.last = self._decode(regs, s["leds"])
 
@@ -862,6 +884,10 @@ class Bench:
         s = dict(self.last)
         with self._ulock:
             totals = dict(self.uart_total)
+        if self.plan["usb"]:
+            u = summary(list(self.usb_events))
+            s["usb"] = {**{k: u[k] for k in ("configured", "device", "interfaces", "errors")},
+                        "report": u["reports"][-1] if u["reports"] else None}
         s.update(running=self._running.is_set(), speed=self.speed, mips=self.mips, errors=list(self.errors),
                  uart_total=totals, closed=self._closed)
         return s
@@ -924,12 +950,20 @@ class Bench:
 
     def write_memory(self, address: int, data: bytes):
         """Write bytes into the machine's memory (what a host would have sent, for example: the
-        co-simulation sets the firmware's USB output-report variables this way, as USB isn't modelled)."""
+        co-simulation sets output-report variables this way on a chip whose USB isn't simulated)."""
         if not 0 <= int(address) < 1 << 32 or not 0 < len(data) <= 64:
             raise ValueError("address must be 32-bit and data 1..64 bytes")
         with self._turn():
             for i, b in enumerate(bytes(data)):
                 self._renode.cmd(f"sysbus WriteByte {int(address) + i:#x} {b}")
+
+    def usb_report(self, data):
+        """A HID output report from the simulated USB host: bytes, byte values or a hex string."""
+        if not self.plan["usb"]:
+            raise KeyError("this board's machine has no simulated USB host")
+        report = output_report(data)
+        with self._turn():
+            self._renode.cmd(f"sysbus.{self.plan['usb']} SendReport \"{report}\"")
 
     def uart_write(self, uart: str, text: str):
         if uart not in self.plan["uarts"]:
@@ -1102,15 +1136,16 @@ def _bench(bid: str) -> Bench:
 
 @mcp.tool()
 def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
-          uart: dict | None = None, run_s: float | None = None, pause: bool | None = None,
+          uart: dict | None = None, usb: str | None = None, run_s: float | None = None, pause: bool | None = None,
           restart: bool = False) -> dict:
     """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
     switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a
-    button to true / false; uart: {name: text} typed into a UART; run_s: virtual seconds to run first
+    button to true / false; uart: {name: text} typed into a UART; usb: a HID output report from
+    the simulated USB host, as hex bytes ('80'), on a chip that has one; run_s: virtual seconds to run first
     (also while it free-runs); pause: true stops the free run (the page's Run), false starts it;
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
-    Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, and
-    the UART output since the last bench call."""
+    Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb
+    (configured, device, the last report), and the UART output since the last bench call."""
     b = _bench(id)
     if restart:
         b.restart()
@@ -1122,6 +1157,8 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         b.set(k, v)
     for u, text in (uart or {}).items():
         b.uart_write(u, str(text))
+    if usb is not None:
+        b.usb_report(usb)
     if pause is True:
         b.pause()
     elif pause is False:

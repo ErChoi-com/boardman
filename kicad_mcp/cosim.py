@@ -65,9 +65,10 @@ SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
 NOT_MODELLED = [
-    "USB: enumeration, the host's polling and the reports' trip over the wire. Renode has no USB device "
-    "for the chip, so the report is read where the firmware prints it on its debug UART, and a host's "
-    "output report (rumble) is written into the firmware's variables in RAM.",
+    "USB on a chip usb_overlay.py doesn't cover: no enumeration, polling or trip over the wire. The report "
+    "is read where the firmware prints it on its debug UART, and a host's output report (rumble) is written "
+    "into the firmware's variables in RAM. On a covered chip (STM32F042, STM32F072) both go over the "
+    "simulated USB; its supply and cable are in the circuit, but D+ and D- are not.",
     "Renode's ADC reference is fixed at the platform's VDDA: the pin voltage is scaled by the simulated "
     "VDDA before it is handed over, which is what a ratiometric ADC sees.",
     "Each side sees the other one slice late (the slice is half the firmware's tick by default).",
@@ -439,9 +440,9 @@ class Cosim:
         c = Cosim(schematic, elf)
         c.stick("STICK_X", 0.3)         # wiper at 30 % of its track
         c.press("SW5")                  # through the switch, the pin's pull and the Schmitt input
-        c.rumble(128)                   # the host's output report, written into the firmware's RAM
+        c.rumble(128)                   # the host's output report
         c.run(0.05)
-        c.reports                       # [(t, [bytes])] as the firmware printed them
+        c.reports                       # [(t, [bytes])] as the USB host read them, else as the firmware printed them
         c.rail("+5V", since=0.01)       # min / max / mean of a rail's voltage
 
     The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
@@ -460,6 +461,8 @@ class Cosim:
             self.report_uart = report_uart
             self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
             self.tick = self._warm_up(warm_up_s)
+            # reports come from the USB host when it has the board configured, unless a UART is asked for
+            self.over_usb = report_uart is None and self._enumerated(warm_up_s + 0.3)
             self.slice = float(slice_s) if slice_s else (self.tick / 2 if self.tick else 0.5e-3)
             self.spice: Stepper | None = None
             self.board: Board | None = None
@@ -479,6 +482,20 @@ class Cosim:
         if tick:
             self.bench.run(min(4 * tick, 0.01))   # a few passes of its main loop: pins and pulls are set
         return tick
+
+    def _enumerated(self, limit: float) -> bool:
+        """Run the firmware alone until the USB host has configured it; False if it hasn't by `limit`."""
+        if not self.plan["usb"]:
+            return False
+        while self.bench.t < limit and not self._configured():
+            self.bench.run(0.005)
+        if not self._configured():
+            return False
+        self.bench.run(0.005)           # the class requests after it, and the first report
+        return True
+
+    def _configured(self) -> bool:
+        return bool(self.bench.state().get("usb", {}).get("configured"))
 
     def _firmware_tick(self) -> float | None:
         """The firmware's SysTick period, if it set one up (its main loop's pace)."""
@@ -504,6 +521,10 @@ class Cosim:
         self.lines_seen: list = []      # (t, uart line)
         self._partial = ""
         _, self._cursor = self.bench.uart_since({})
+        self._usb_cursor = self.bench.usb_total
+        if self.over_usb:               # the report the host holds now stands until the next one
+            held = [e for e in self.bench.usb_events if e["event"] == "report"][-1:]
+            self.reports = [(0.0, list(bytes.fromhex(e["data"]))) for e in held]
         # what each input source should be (a PULSE shape, or for a switch a PWL list), and what
         # ngspice was last told; only the differences go over at each slice
         self._want: dict = {k: self._level_shape(v) for k, v in self.board.sources.items()
@@ -566,7 +587,11 @@ class Cosim:
         self._want[self.board.host] = self._level_shape(volts)
 
     def rumble(self, level: int, level_symbol: str = "usb_rumble_level", flag_symbol: str = "usb_rumble_new"):
-        """What a host's output report would do: set the firmware's rumble level variables in RAM."""
+        """The host's output report, one byte: over USB when the board is configured, else by setting the
+        firmware's rumble level variables in RAM."""
+        if self.over_usb:
+            self.bench.usb_report([int(level) & 0xFF])
+            return
         for s in (level_symbol, flag_symbol):
             if s not in self.symbols:
                 raise KeyError(f"the firmware has no symbol {s!r}")
@@ -659,7 +684,14 @@ class Cosim:
             self.bench.run(dt)
             self.trace.append({"t": self.t, "v": vec})
             self._read_uart()
+            self._read_usb()
         return self
+
+    def _read_usb(self):
+        n, self._usb_cursor = self.bench.usb_total - self._usb_cursor, self.bench.usb_total
+        for e in self.bench.usb_events[-n:] if n else []:
+            if self.over_usb and e["event"] == "report":
+                self.reports.append((e["t"] - self.t_renode0, list(bytes.fromhex(e["data"]))))
 
     def _read_uart(self):
         new, self._cursor = self.bench.uart_since(self._cursor)
@@ -673,13 +705,13 @@ class Cosim:
             if not ln:
                 continue
             self.lines_seen.append((self.t, ln))
-            m = self.report_re.search(ln)
+            m = None if self.over_usb else self.report_re.search(ln)
             if m:
                 self.reports.append((self.t, [int(x, 16) for x in m.group(1).split()]))
 
     # -- reading the results
     def report_after(self, t: float):
-        """The last report printed by circuit time `t` or, if none was, None."""
+        """The last report by circuit time `t` or, if none was, None."""
         last = None
         for ts, rep in self.reports:
             if ts > t + 1e-12:

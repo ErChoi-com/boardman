@@ -204,6 +204,9 @@ def _worker() -> int:
         n = tv.vlength                      # ngGet_Vec_Info answers in one static struct: copy before the next call
         ts = [tv.vrealdata[i] for i in range(max(last_i - 1, 0), n)]
         t_end = ts[-1]
+        if t_end < float(req.get("stop", until)) * (1 - 1e-9):     # aborted: the points so far are no slice
+            fail(f"the transient stopped at {t_end:g} s, before {until:g} s (convergence?)")
+            return 5
         res = {}
         for s in save:
             v = vec(s)

@@ -43,6 +43,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import usb_overlay
 from .app import mcp
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
@@ -100,7 +101,7 @@ RENODE_ADC = {cpu: ("adc", 3.3, _F0_ADC) for cpu in ("stm32f0", "stm32f042", "st
 # 72 MHz (an F1 value), but an STM32F0 core runs at 48 MHz at most (DS9826 STM32F072x8/xB section 3.5), so 1 ms
 # of firmware time passed in 0.67 ms. A firmware's own clock (pins.json "sysclk_hz", .ioc RCC.SYSCLKFreq_VALUE) wins.
 RENODE_SYSTICK = {cpu: 48_000_000 for cpu in ("stm32f0", "stm32f042", "stm32f072")}
-EVENT_ACTIONS = ("press", "release", "adc", "pin", "read", "uart", "part")   # run_firmware inputs
+EVENT_ACTIONS = ("press", "release", "adc", "pin", "read", "uart", "part", "usb")   # run_firmware inputs
 EVENT_EXTRA = {"adc": ("volts",), "pin": ("level",), "uart": ("text",), "part": ("set",)}   # their other keys
 # a switch inside another part (a thumbstick's push, an encoder's push): its pins' names
 SWITCH_PIN = re.compile(r"SW(?:[_\d]|$)")
@@ -594,7 +595,8 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     Chips: STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439),
     STM32F746, STM32F777, STM32H753, STM32L072, nRF52840; others fail. Modelled on these: GPIO
     (LEDs, buttons), UART, I2C/SPI with the parts Renode has models for, timers; ADC inputs only
-    on STM32F0; USB, DAC and the like (a CPU file's Tags) are not, and land in not_modelled.
+    on STM32F0; USB on STM32F042 / F072 with a simulated host (usb: its name). DAC and the like (a
+    CPU file's Tags) are not, and land in not_modelled.
     An I2C/SPI part Renode has no class for is still simulated when a register table (JSON written
     from its datasheet; format in kicad_mcp/renode_stub.py) matches its part number: its model is
     generated into out_dir/<Part>Stub.cs and attached at its I2C address (I2C_ADDR field, else the
@@ -722,6 +724,10 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     includes = _table_models(rp["attached"], out)
+    usb = usb_overlay.overlay(cpu, fw["pins"], [p for p, (num, net) in S.gpio.items() if S.wired(net, num)])
+    if usb:
+        lines += usb["lines"]
+        includes += usb["includes"]
     lines += rp["lines"]
     for port, conns in rp["gpio"].items():
         ports.setdefault(port, []).extend(conns)
@@ -748,7 +754,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
             item = f"{r} ({S.parts[r].get('value', '')}) on {d['role'][0]}: no Renode model; the firmware will get no answer from it"
             if item not in not_modelled:
                 not_modelled.append(item)
-    not_modelled += _tagged(fw, cpu)
+    not_modelled += [usb_overlay.LIMITS] if usb else _tagged(fw, cpu)
     driven = {(m.group(1), int(m.group(2))) for m in re.finditer(r"->\s*(gpio\w*)@(\d+)", "\n".join(lines))}
     held = _held(S, fw, driven)
     repl = out / "board.repl"
@@ -764,6 +770,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu, "systick_hz": systick,
             "leds": leds, "buttons": buttons, "held": held, "uarts": uarts, "uart_connectors": uart_pins,
             "attached": rp["attached"], "not_modelled": not_modelled, "includes": includes,
+            "usb": usb_overlay.HOST if usb else None,
             "run": f"renode {(out / 'board.resc').resolve().as_posix()}"}
 
 
@@ -876,6 +883,12 @@ for _name, _path in %(leds)r:
     _m[_path].StateChanged += _led_tap(_name)
 """
 '''
+_USB_DONE = '''python """
+_f = open(%(path)r, 'w')
+_f.write(_m[%(host)r].Drain())
+_f.close()
+"""
+'''
 _DONE = '''python """
 _f = open(%(dir)r + '/ran.txt', 'w')
 _f.write(repr(_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds))
@@ -919,12 +932,19 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
                 raise ValueError(f"{w}: {ref!r} is not a button on this board (buttons: {sorted(ex['buttons'])})")
             cmds = [f"sysbus.{ex['buttons'][ref]['port']}.{_ident(ref)} {act.capitalize()}"]
         elif act == "uart":
-            known = sorted(set(ex["uarts"]) | set(ex.get("uart_connectors", {})))
+            known = sorted(set(ex["uarts"]) | set(ex.get("uart_connectors", {})) | ({ex["usb"]} if ex.get("usb") else set()))
             if not isinstance(e["uart"], str) or e["uart"] not in known:
                 raise ValueError(f"{w}.uart: {e['uart']!r} is not a UART of this board's MCU ({known})")
             if not isinstance(e.get("text"), str) or not e["text"]:
                 raise ValueError(f"{w}.text: the characters to type")
             cmds = [f"sysbus.{e['uart']} WriteChar {b}" for b in e["text"].encode("utf-8")]
+        elif act == "usb":
+            if not ex.get("usb"):
+                raise ValueError(f"{w}: this board's machine has no simulated USB host")
+            try:
+                cmds = [f"sysbus.{ex['usb']} SendReport \"{usb_overlay.output_report(e['usb'])}\""]
+            except (TypeError, ValueError) as err:
+                raise ValueError(f"{w}.usb: an output report as hex bytes ('80'): {err}") from None
         elif act == "part":
             paths = parts.get(e["part"])
             if not paths:
@@ -988,7 +1008,11 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     bus, returned as the applied input's value: a register the firmware set); {"at": 0.3, "uart":
     "usart1", "text": "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
     uart_connectors); {"at": 0.1, "part": "U3", "set": {"Temperature": 23.5}} for a property of a
-    bus part Renode models (the BME280's Temperature, Pressure, Humidity, ...).
+    bus part Renode models (the BME280's Temperature, Pressure, Humidity, ...); {"at": 0.5, "usb":
+    "80"}: a HID output report from the USB host, as hex bytes.
+    STM32F042 / F072 with USB in use: a simulated host enumerates the board and polls it, and the
+    result has usb: {configured, device, interfaces, strings, reports: [{t, ep, data, fields}], out,
+    errors}; a CDC device's serial data is the UART "usbHost", to read and to type into.
     Chips and what is modelled: see export_renode. out_dir: default <project>/renode.
     register_tables: the user's own register tables, as export_renode."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
@@ -1000,8 +1024,8 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
-    for f in out.glob("*.txt"):
-        f.unlink()
+    for f in [*out.glob("*.txt"), out / "usb.json"]:
+        f.unlink(missing_ok=True)
     d = out.resolve().as_posix()
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
     resc = [*[f"include @{c}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
@@ -1016,6 +1040,8 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         resc += [*cmds, f'python "_mark({i})"']
     if seconds > now:
         resc.append(f'emulation RunFor "{seconds - now:.6f}"')
+    if ex["usb"]:
+        resc.append(_USB_DONE % {"path": d + "/usb.json", "host": f"sysbus.{ex['usb']}"})
     resc += [_DONE % {"dir": d}, "quit"]
     run = out / "run.resc"
     run.write_text("\n".join(resc) + "\n", encoding="utf-8")
@@ -1056,6 +1082,9 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     ran = out / "ran.txt"
     if not ran.is_file():
         errors.append(f"Renode stopped before the run ended: see {log}")
-    return {"uart": uart, "leds": transitions, "inputs": applied, "held": ex["held"], "errors": errors,
+    host = {}
+    if ex["usb"] and (out / "usb.json").is_file():
+        host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
+    return {"uart": uart, **host, "leds": transitions, "inputs": applied, "held": ex["held"], "errors": errors,
             "not_modelled": ex["not_modelled"], "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
             "dir": str(out)}

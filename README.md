@@ -88,6 +88,8 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
+  usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
+                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors
   bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
                        Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
                        type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
@@ -240,6 +242,8 @@ tests/
   test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
                        tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found;
                        hello_world still runs with an LM75B modelled from its register table on the bus
+  test_usb.py          two unmodified USB drivers enumerated by the simulated host (the gamepad's HID, libopencm3's
+                       CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
@@ -318,8 +322,9 @@ Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmwar
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
 itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
 Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
-and voltages in the side panel, type into the serial console. Not simulated: USB (Renode has only a stub,
-so watch the firmware's UART debug output instead) and the supply voltage.
+and voltages in the side panel, type into the serial console. On an STM32F042 or F072 a simulated
+PC enumerates the board over USB, reads its HID reports and carries a CDC device's serial data; on the other
+chips USB isn't simulated. The supply voltage isn't either.
 
 Install every dependency before running the tests, and before reading a failure as a bug: most failures on
 a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the

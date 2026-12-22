@@ -209,7 +209,7 @@ function buildBoard() {
     }
   }
   for (const ref of plan.usb_parts.slice(0, 1)) {
-    const p = partOf(ref); if (!p || !plan.not_simulated.some(n => n.startsWith("USB"))) continue;
+    const p = partOf(ref); if (!p || plan.usb || !plan.not_simulated.some(n => n.startsWith("USB"))) continue;
     const left = p.cx - p.w / 2 - 1 > 20;
     const t = el("svg:text", { class:"tag small", x: left ? p.cx - p.w / 2 - 1 : p.cx + p.w / 2 + 1, y:p.cy, "text-anchor": left ? "end" : "start", text:"USB not simulated" }, svg);
     t.style.fill = "#ffcf7a";

@@ -96,6 +96,9 @@ namespace Antmicro.Renode.Peripherals.USB
 
         public bool Configured => configured;
 
+        // the host does nothing: a test plays its part
+        public bool Paused { get; set; }
+
         // every interrupt IN packet, also those that repeat the last one (Drain has the changes)
         public int ReportCount { get; private set; }
 
@@ -117,6 +120,10 @@ namespace Antmicro.Renode.Peripherals.USB
         // ------------------------------------------------------------------ the bus
         private void Tick()
         {
+            if(Paused)
+            {
+                return;
+            }
             tick++;
             if(!device.Attached)
             {
