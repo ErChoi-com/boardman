@@ -18,6 +18,7 @@ import stdata
 import svdrepl as G
 from common import read_pairs
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())  # noqa: E402
+G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
 
 _read_svd = functools.lru_cache(maxsize=None)(G.read_svd)   # each SVD is read once per process, not once per chip
 
@@ -76,15 +77,17 @@ def wiring(typ, irqs):
 
 
 def _expand_links(typ, links, addr_of):
-    """{(output, target address, input)} for links to blocks other than combiners (dma2@1)."""
+    """{(output, target address, input)} for links to blocks other than combiners (dma2@1). A link to one of
+    the target's numbered inputs (syscfg#1@3) has input (1, 3)."""
     out = set()
     for conn, tgt, idx in links or ():
-        a = addr_of(tgt)
+        base, _, port = tgt.partition("#")
+        a = addr_of(base)
         if a is None:
             continue
         srcs = G._range_sources(conn) or [conn]
         pairs = zip(srcs, idx) if len(srcs) == len(idx) else ((conn, i) for i in idx)
-        out |= {(_out(typ, s), a, i) for s, i in pairs}
+        out |= {(_out(typ, s), a, (int(port), i) if port else i) for s, i in pairs}
     return out
 
 
@@ -134,6 +137,8 @@ def score(chip_repl, model):
                      "irq_ok": set(si) == set(gi), "irqs": si, "gen_irqs": gi,
                      "irq_exact": sw == gw, "wires_missing": sorted(sw - gw), "wires_extra": sorted(gw - sw),
                      "links_judged": bool(sl or gl), "links_ok": sl == gl,
+                     "links_missing": sorted((o, hex(a), i) for o, a, i in sl - gl),
+                     "links_extra": sorted((o, hex(a), i) for o, a, i in gl - sl),
                      "props": props, "from": gp["from"]})
     return rows
 

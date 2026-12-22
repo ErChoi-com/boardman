@@ -198,3 +198,28 @@ def test_a_generated_chip_loads_in_renode(work):
     f.write_text(text.replace('filename: "scripts/pydev/flipflop.py"', f'filename: "{root.as_posix()}/scripts/pydev/flipflop.py"'))
     verdict = L.load(root, f, work / "renode.log")
     assert verdict == "LOADS", (verdict, (work / "renode.log").read_text()[-2000:])
+
+
+def test_classprobe_finds_the_registers_a_class_leaves_unhandled(work):
+    """classprobe reads each block at every register offset of its SVD twin in headless Renode and keeps the
+    ones the block logs as unhandled: Renode's STM32F4_EXTI models IMR..PR (0x00-0x14) but not a G0's EXTICR1
+    (0x60) or IMR1 (0x80); STM32WBA_EXTI models all four offsets probed here. A Python peripheral is not
+    probed (it logs nothing). Catches: a probe that reads nothing (every class "models everything"), offsets
+    taken from the wrong block, another block's warning charged to this one."""
+    import classprobe as CP
+    R = CM.renode_root()
+    svd = C.svd_text("PROBE", [
+        {"name": "EXTI", "base": 0x40021800, "regs": [C.reg("RTSR1", 0), C.reg("IMR", 0x14), C.reg("EXTICR1", 0x60),
+                                                      C.reg("IMR1", 0x80)]},
+        {"name": "EXTI2", "base": 0x40022000, "regs": [C.reg("RTSR1", 0), C.reg("RPR1", 0x0C), C.reg("EXTICR1", 0x60),
+                                                       C.reg("IMR1", 0x80)]}])
+    (work / "p.svd").write_text(svd, encoding="utf-8")
+    (work / "p.repl").write_text(
+        "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n\n"
+        "exti: IRQControllers.STM32F4_EXTI @ sysbus <0x40021800, +0x400>\n    numberOfOutputLines: 24\n\n"
+        "exti2: IRQControllers.STM32WBA_EXTI @ sysbus <0x40022000, +0x400>\n    numberOfOutputLines: 16\n",
+        encoding="utf-8")
+    got = CP.probe_chip(R, work / "p.repl", work / "p.svd", work)
+    assert got["exti"] == {"type": "IRQControllers.STM32F4_EXTI", "probed": [0, 0x14, 0x60, 0x80],
+                           "unhandled": [0x60, 0x80]}, got
+    assert got["exti2"]["unhandled"] == [] and got["exti2"]["probed"] == [0, 0x0C, 0x60, 0x80], got

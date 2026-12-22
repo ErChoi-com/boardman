@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
+G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
 from common import local_path, read_pairs
 from loadcheck import load
 

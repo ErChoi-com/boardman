@@ -150,14 +150,14 @@ def _read_repl(path: Path, seen=None) -> dict:
             conn = m.group(1) or ""                     # "" = the block's default (single) interrupt
             nv = []
             for t in m.group(2).split("|"):
-                mm = re.match(rf"(\w+)@(?:({NUM})|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
+                mm = re.match(rf"(\w+(?:#\d+)?)@(?:({NUM})|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
                 if not mm:
                     continue
                 idx = [_num(mm.group(2))] if mm.group(2) else _expand(mm.group(3))
                 if mm.group(1) == "nvic":
                     nv += idx
-                else:                                   # wired to another block: gpioPortA [0-15] -> exti@[0-15]
-                    cur.setdefault("links", []).append((conn, mm.group(1), idx))
+                else:                                   # wired to another block: gpioPortA [0-15] -> exti@[0-15],
+                    cur.setdefault("links", []).append((conn, mm.group(1), idx))   # or to one of its inputs: syscfg#0
             if nv:
                 cur["irqs"].setdefault(conn, []).extend(nv)
             continue
@@ -306,6 +306,16 @@ def read_svd(path: Path) -> dict:
         return {re.sub(r"\[%s\]|%s", "", _t(r, "name")).upper(): _int(_t(r, "dim"))
                 for r in own(p).iter() if r.tag in ("register", "cluster") and _t(r, "dim") and _t(r, "name")}
 
+    def select_values(p):
+        """The values the SVD lists for the first port-select field (EXTICR1's EXTI0), or None."""
+        for r in own(p).iter("register"):
+            if re.sub(r"\d+", "#", (_t(r, "name") or "").upper()).endswith("EXTICR#"):
+                f = r.find("fields/field")
+                vals = [_int(_t(e, "value")) for e in (f.iter("enumeratedValue") if f is not None else ())
+                        if _t(e, "value") is not None]
+                return sorted(vals) or None
+        return None
+
     out = {}
     for name, p in raw.items():
         base = _t(p, "baseAddress")
@@ -315,7 +325,7 @@ def read_svd(path: Path) -> dict:
         out[name] = {"base": _int(base), "size": size_of(p), "group": field(p, "groupName"), "desc": field(p, "description"),
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
-                     "layout": layout(p), "shape": shape(p)}
+                     "layout": layout(p), "shape": shape(p), "select_values": select_values(p)}
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
 
@@ -479,6 +489,7 @@ def learn(pairs) -> list[dict]:
                                        for a in (x.get("addrs") or [x.get("addr")])
                                        if a is not None and e["addr"] < a < e["addr"] + (sp["size"] or 0)},
                           "receives": any(tn == rn for x in R.values() for _, tn, _ in x.get("links", [])),
+                          "port_inputs": any(tn.startswith(rn + "#") for x in R.values() for _, tn, _ in x.get("links", [])),
                           "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
                                     for c, tn, idx in e.get("links", [])
                                     if tn in R and R[tn].get("addr") in by_addr],
@@ -527,18 +538,41 @@ def _jaccard(a, b) -> float:
     return len(a & b) / len(a | b) if a or b else 0.0
 
 
-def nearest(known, stem, regs, name=None):
-    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring)."""
-    best, key = None, (0.0, False)
+PROBE: dict = {}   # class_probe.json's "chips" (classprobe.py: what Renode logs as unhandled), set by the caller
+_UNMODELLED: dict = {}
+
+
+def unmodelled(known) -> dict:
+    """{class: register offsets} a class is shown not to model: read as unhandled in an example chip's block
+    and handled in none. Only the chips in known count, so a leave-one-out run does not see its left-out chip."""
+    chips = frozenset(k["chip"] for k in known)
+    key = (id(PROBE), chips)
+    if key not in _UNMODELLED:
+        bad, good = {}, {}
+        for c in chips:
+            for b in PROBE.get(c, {}).values() if isinstance(PROBE.get(c), dict) and "error" not in PROBE[c] else ():
+                u = set(b["unhandled"])
+                bad.setdefault(b["type"], set()).update(u)
+                good.setdefault(b["type"], set()).update(set(b["probed"]) - u)
+        _UNMODELLED[key] = {t: frozenset(v - good.get(t, set())) for t, v in bad.items()}
+    return _UNMODELLED[key]
+
+
+def nearest(known, stem, regs, name=None, offsets=frozenset()):
+    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring). Of the
+    examples similar enough, one whose class is shown (PROBE) to leave fewer of this block's register offsets
+    unmodelled comes first: Renode's G0 file gives its EXTI a class without the G0's EXTICR and IMR."""
+    gaps = unmodelled(known) if offsets else {}
+    best, key, top = None, (False, 0, 0.0, False), 0.0
     for k in known:
         if k["type"].startswith("Memory."):      # a shipped file's placeholder memory models no registers
             continue
         s = _jaccard(regs, k["regs"]) + (0.01 if k["stem"] == stem else 0.0)
-        kk = (s, k["svd_name"] == name)
+        top = max(top, s)
+        kk = (s >= MIN_SIMILARITY, -len(gaps.get(k["type"], frozenset()) & offsets), s, k["svd_name"] == name)
         if kk > key:
             best, key = k, kk
-    score = key[0]
-    return (best, score) if best is not None and score >= MIN_SIMILARITY else (None, score)
+    return (best, key[2]) if best is not None and key[0] else (None, top)
 
 
 MIN_SHAPE_SIMILARITY = 0.7   # (offset, bit, width) Jaccard at which a block with other register names is the same IP
@@ -1250,6 +1284,85 @@ def _drop_dangling(gen, known, reserved, notes, tz=False):
     return changed
 
 
+PORT_SELECT = "EXTICR#"      # the register choosing which GPIO port drives each EXTI line (ST: SYSCFG, AFIO or EXTI)
+PORT_STEM, LINE_STEM = "GPIO", "EXTI"
+
+
+def _port_number(sn):
+    """GPIO port sn's place in the port-select field: its letter's (PA 0, PF 5); None for an unlettered port."""
+    idx = _stem(sn)[1]
+    return ord(idx.upper()) - ord("A") if len(idx) == 1 and idx.isalpha() else None
+
+
+def port_routing(gen, S, known) -> list:
+    """GPIO pin -> EXTI line wiring, from where the chip's SVD puts the port-select register (PORT_SELECT).
+    The class-level GPIO -> EXTI links (_links_for) are the starting point; then
+    - the port select is in a block whose Renode class takes one input per port in Renode's own files
+      (STM32_SYSCFG on F4, F7, H7; STM32WBA_EXTI): port k goes to that block's input k
+      (gpioPortB [0-15] -> syscfg#1@[0-15]), and that block to the EXTI as its examples are;
+    - otherwise every port goes to the EXTI lines directly, all ports on one line per pin, said so;
+    - a block of a per-port class whose SVD has no port-select register here (a C0's SYSCFG) is no
+      route to the EXTI: its links to it go.
+    k is the letter's place; it counts as the SVD's when the field's listed values are exactly those places."""
+    notes = []
+    blocks = {n: g for n, g in gen.items() if g.get("svd")}
+    exti = [n for n, g in blocks.items() if g.get("stem") == LINE_STEM]
+    if len(exti) != 1:
+        return notes
+    exti = exti[0]
+    takes_ports = {k["type"] for k in known if k.get("port_inputs")}
+    takes_wire = {k["type"] for k in known if k.get("receives")}
+    selectors = [n for n, g in blocks.items() if PORT_SELECT in g["svd"][1]["regs"]]
+    if exti in selectors:                        # the EXTI's own (C0, G0, L5, U5: and SEC_EXTI is its twin)
+        selectors = [exti]
+    elif len(selectors) > 1:                     # a TrustZone chip's SYSCFG and SEC_SYSCFG: the EXTI's side
+        selectors = [n for n in selectors if _same_side(gen[n], gen[exti])]
+    sel = selectors[0] if len(selectors) == 1 else None
+    by_port = sel is not None and gen[sel]["type"] in takes_ports
+    ports = sorted(n for n, g in blocks.items() if g.get("stem") == PORT_STEM)
+    for n, g in blocks.items():
+        if n != sel and g["type"] in takes_ports and n != exti and n not in ports:
+            gone = [l for l in g.get("links", []) if l[1] == exti]
+            if gone:
+                g["links"] = [l for l in g["links"] if l not in gone]
+                notes.append(f"{n}: link to {exti} dropped: its SVD block has no {PORT_SELECT} register "
+                             f"(the port select is in {sel or 'no single block'})")
+    numbers = {n: _port_number(gen[n]["svd"][0]) for n in ports}
+    listed = gen[sel]["svd"][1].get("select_values") if sel else None
+    sourced = listed is not None and set(listed) == {v for v in numbers.values() if v is not None}
+    routed = []
+    for n in ports:
+        g = gen[n]
+        old = [l for l in g.get("links", []) if l[1].partition("#")[0] in (exti, sel)]
+        if not old:
+            continue
+        conn, _, ix = old[0]
+        g["links"] = [l for l in g["links"] if l not in old]
+        if by_port and numbers[n] is not None:
+            g["links"].append((conn, f"{sel}#{numbers[n]}", ix))
+            routed.append(f"{n} {numbers[n]}")
+        else:
+            why = (f"{gen[sel]['type']} ({sel}, which holds {PORT_SELECT}) takes no per-port input in Renode's "
+                   f"files" if sel else f"the SVD has no single block with {PORT_SELECT}")
+            if gen[exti]["type"] in takes_wire:
+                g["links"].append((conn, exti, ix))
+                notes.append(f"{n}: pins -> {exti} lines directly, every port on the same lines: {why}")
+            else:
+                notes.append(f"{n}: pins not wired to {exti}: {why}, and {gen[exti]['type']} takes no plain wire")
+    if routed:
+        notes.append(f"port select in {sel}: " + ", ".join(routed) + " (port number: "
+                     + ("the SVD's values for the field" if sourced else "the letter's place; no table states it")
+                     + ")")
+    if routed and sel != exti and not any(l[1] == exti for l in gen[sel].get("links", [])):
+        ex = next((k for k in known if k["type"] == gen[sel]["type"] and k.get("port_inputs")
+                   and any(s == LINE_STEM for _, s, _ in k.get("links", []))), None)
+        if ex:
+            conn, _, ix = next(l for l in ex["links"] if l[1] == LINE_STEM)
+            gen[sel].setdefault("links", []).append((conn, exti, list(ix)))
+            notes.append(f"{sel}: {conn} -> {exti}, as {ex['chip']}'s {ex['renode_name']}")
+    return notes
+
+
 def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dict, list[str]]:
     """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "base": its SVD base address,
     "registers": (first, end) address of its registers}}, and the SVD
@@ -1266,7 +1379,7 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         if sp["base"] >= CORE_PRIVATE:
             continue
         stem, idx = _stem(sn)
-        k, score, word = *nearest(known, stem, sp["regs"], sn), None
+        k, score, word = *nearest(known, stem, sp["regs"], sn, frozenset(o for o, _, _ in sp.get("shape", ()))), None
         by_shape = False
         if k is None:
             k, s = nearest_by_shape(known, sp.get("shape", frozenset()), stem)
@@ -1315,13 +1428,15 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
     for n, g in gen.items():
         by_stem.setdefault(g.get("stem"), []).append(n)
     shown = {k["type"] for k in known}           # a class whose examples never take a wire from another block
-    takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no GPIO inputs) gets none here
+    takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no plain wire) gets none here
+    port_takers = {k["type"] for k in known if k.get("port_inputs")}   # ... but one input per GPIO port
     for n, g in gen.items():                     # wiring to another block, when this chip has exactly one such block
         outs = catalogue.get(g["type"], {}).get("outputs") if isinstance(catalogue, dict) else None
         wired = []
         for c, stem, idx in g.pop("links", []):
             tgt = by_stem.get(stem, [])
-            if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes:
+            if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes \
+                    and not (g.get("stem") == PORT_STEM and gen[tgt[0]]["type"] in port_takers):   # port_routing's
                 notes.append(f"{n}: {c or 'IRQ'} -> {tgt[0]} dropped: no example of {gen[tgt[0]]['type']} takes a wire")
                 continue
             if len(tgt) == 1 and (outs is None or c in outs or c.startswith("[") or (c == "" and len(outs) == 1)):
@@ -1342,11 +1457,12 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         dangling = _drop_dangling(gen, known, reserved, notes, tz)
         if not (gone or alts or dangling):
             break
+    notes += port_routing(gen, S, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
-            if t not in gen:
+            if t.partition("#")[0] not in gen:
                 notes.append(f"{n}: {c or 'IRQ'} -> {t} left out, link dropped")
-        g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t in gen]
+        g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t.partition("#")[0] in gen]
     _windows(gen, S["peripherals"])
     for g in gen.values():
         if g.get("svd"):
@@ -1601,7 +1717,7 @@ def prune_dangling(text: str, outside: set = frozenset()) -> tuple[str, list[str
                 prop = re.match(r"^(\w+)\s*:\s*([A-Za-z_]\w*)\s*$", s)
                 if arrow:
                     targets = [t.strip() for t in arrow.group(2).split("|")]
-                    good = [t for t in targets if t.split("@")[0].strip() in known]
+                    good = [t for t in targets if t.split("@")[0].strip().partition("#")[0] in known]
                     if len(good) != len(targets):
                         notes.append(f"{b[0].split(':')[0]}: {arrow.group(1) or 'IRQ'} -> "
                                      f"{', '.join(t for t in targets if t not in good)} missing")
@@ -1646,4 +1762,5 @@ def rename(model: dict, mapping: dict) -> None:
     model["peripherals"] = gen = {mapping.get(n, n): g for n, g in gen.items()}
     for g in gen.values():
         g["props"] = {k: mapping.get(v, v) if isinstance(v, str) else v for k, v in g["props"].items()}
-        g["links"] = [(c, mapping.get(t, t), ix) for c, t, ix in g.get("links", [])]
+        g["links"] = [(c, mapping.get(t.partition("#")[0], t.partition("#")[0]) + t.partition("#")[1]
+                       + t.partition("#")[2], ix) for c, t, ix in g.get("links", [])]

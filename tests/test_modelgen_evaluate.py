@@ -146,3 +146,27 @@ def test_losses_name_each_count_that_got_worse():
     old = {"c": {"wrong": [{"ship": "x", "found": True, "type_ok": False, "irq_ok": True}]}}
     assert EV.losses(old, now) == []
     assert EV.losses(copy.deepcopy(now), now) == []
+
+
+def test_a_port_routed_to_the_wrong_input_lowers_the_links(work):
+    """'[0-15] -> syscfg#1@[0-15]' is judged with its input number: port B on input 1 matches the shipped file,
+    on input 0 (or straight to the EXTI) it does not. Catches: per-port links read as nothing, so a model
+    wiring every port onto one line scores like the chip's file."""
+    shipped = ("exti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n\n"
+               "syscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n    [0-15] -> exti@[0-15]\n\n"
+               "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n    [0-15] -> syscfg#1@[0-15]\n")
+    f = work / "f7.repl"
+    f.write_text(shipped)
+
+    def model(link):
+        return {"peripherals": {
+            "exti": {"type": "IRQControllers.STM32F4_EXTI", "addr": 0x40013C00, "props": {}, "irqs": {}, "links": [],
+                     "from": "t"},
+            "syscfg": {"type": "Miscellaneous.STM32_SYSCFG", "addr": 0x40013800, "props": {}, "irqs": {},
+                       "links": [("[0-15]", "exti", list(range(16)))], "from": "t"},
+            "gpioPortB": {"type": "GPIOPort.STM32_GPIOPort", "addr": 0x40020400, "props": {}, "irqs": {},
+                          "links": [link], "from": "t"}}}
+    ok = lambda link: {r["ship"]: r for r in EV.score(f, model(link))}["gpioPortB"]["links_ok"]
+    assert ok(("[0-15]", "syscfg#1", list(range(16))))
+    assert not ok(("[0-15]", "syscfg#0", list(range(16))))
+    assert not ok(("[0-15]", "exti", list(range(16))))

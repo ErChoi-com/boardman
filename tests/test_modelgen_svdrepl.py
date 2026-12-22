@@ -973,3 +973,96 @@ def test_every_output_a_vendor_signal_on_the_line_names_is_wired():
     assert M._line_outputs(k, "BRK", ["BRK"], [lst, ex], cat) == ["BreakInterrupt"]
     assert M._line_outputs(k, "XYZ", ["BRK", "CC"], [{"type": "T", "conns": {}}],
                            {"T": {"outputs": ["BreakInterrupt"]}}) == ["BreakInterrupt"]   # BRK names it; no "BRK+CC" fit
+
+
+# ---------------------------------------------------------------------------- GPIO -> EXTI and measured classes
+def test_read_repl_keeps_a_link_to_one_of_a_blocks_inputs(work):
+    """'[0-15] -> syscfg#1@[0-15]' (port B into the SYSCFG's port select) is a link to input 1 of syscfg, not
+    nothing; a timer's output to a GPIO pin's alternate-function input (gpioPortA#08@01) likewise. Catches:
+    the reader dropping every per-port link, so neither the generator nor the score can see them."""
+    f = _write(work, "c.repl", "syscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n    [0-15] -> exti@[0-15]\n\n"
+               "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n    [0-15] -> syscfg#1@[0-15]\n\n"
+               "timer1: Timers.STM32_Timer @ sysbus 0x40010000\n    0 -> gpioPortA#08@01 | nvic@27\n")
+    r = M.read_repl(f)
+    assert r["gpioPortB"]["links"] == [("[0-15]", "syscfg#1", list(range(16)))], r["gpioPortB"]
+    assert r["timer1"]["links"] == [("0", "gpioPortA#08", [1])] and r["timer1"]["irqs"] == {"0": [27]}, r["timer1"]
+
+
+def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
+    """Renode's G0 file gives its EXTI STM32F4_EXTI, which logs the G0's EXTICR and IMR offsets as unhandled
+    (classprobe.py); STM32WBA_EXTI models them. An EXTI with those registers takes the class that models them
+    even when another example's register names are closer; with no measurement, or offsets no class is shown
+    to miss, the names decide as before; a measurement from a chip not among the examples (the left-out one)
+    does not count. Catches: the copied class that silently ignores the port select and the mask."""
+    g0 = K(chip="g0", type="I.STM32F4_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}))
+    wba = K(chip="wba", type="I.STM32WBA_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "SECCFGR#"}))
+    regs, offs = frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}), frozenset({0x0C, 0x60, 0x80})
+    probe = {"g0": {"exti": {"type": "I.STM32F4_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": [0x60, 0x80]}},
+             "wba": {"exti": {"type": "I.STM32WBA_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": []}}}
+    with C.patched(M, PROBE=probe):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is wba
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", frozenset({0x0C}))[0] is g0
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI")[0] is g0
+        g0_only = {"other": probe["g0"], "wba": probe["wba"]}
+    with C.patched(M, PROBE=g0_only):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+    with C.patched(M, PROBE={}):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+
+
+def _routing_chip(select_in, sel_type, exti_type="I.STM32F4_EXTI", values=None):
+    """gen as generate() has it before port_routing: two ports (A, C) with the class-level link to the EXTI,
+    a SYSCFG, an EXTI; the port select register (EXTICR#) in select_in."""
+    def blk(sn, stem, typ, regs=(), links=()):
+        sp = {"regs": frozenset(regs), "select_values": values if "EXTICR#" in regs else None}
+        return {"type": typ, "stem": stem, "svd": (sn, sp), "links": list(links), "props": {}, "irqs": {}}
+    sel_regs = ("EXTICR#",)
+    gen = {"gpioPortA": blk("GPIOA", "GPIO", "G.STM32_GPIOPort", links=[("[0-15]", "exti", list(range(16)))]),
+           "gpioPortC": blk("GPIOC", "GPIO", "G.STM32_GPIOPort", links=[("[0-15]", "exti", list(range(16)))]),
+           "syscfg": blk("SYSCFG", "SYSCFG", sel_type, sel_regs if select_in == "syscfg" else (),
+                         links=[("[0-15]", "exti", list(range(16)))]),
+           "exti": blk("EXTI", "EXTI", exti_type, sel_regs if select_in == "exti" else ())}
+    known = [K(chip="f7", type="M.STM32_SYSCFG", renode_name="syscfg", port_inputs=True,
+               links=[("[0-15]", "EXTI", list(range(16)))]),
+             K(chip="wba", type="I.STM32WBA_EXTI", renode_name="exti", port_inputs=True),
+             K(chip="g0", type="I.STM32F4_EXTI", renode_name="exti", receives=True)]
+    return gen, known
+
+
+def test_ports_go_to_the_block_holding_the_port_select_when_its_class_takes_one_input_per_port():
+    """F4/G4: EXTICR in SYSCFG, whose class takes per-port inputs in Renode's files: port A -> syscfg#0, port C
+    -> syscfg#2 (the letter's place, said to be unsourced when the SVD lists no values), SYSCFG -> EXTI kept.
+    C0/WBA: EXTICR in the EXTI (STM32WBA_EXTI): ports -> exti#k, the SVD's own values (0 and 2 for ports A and
+    C; C011's list 0..3, 5 for A..D, F) confirming the numbers, and the SYSCFG, which here has no port select, loses its link to the EXTI. Catches: every
+    port wired onto the same EXTI lines (PA1 and PB1 both firing line 1), a SYSCFG route to an EXTI class
+    that takes no plain wire (Renode refuses the file)."""
+    gen, known = _routing_chip("syscfg", "M.STM32_SYSCFG")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortA"]["links"] == [("[0-15]", "syscfg#0", list(range(16)))], gen["gpioPortA"]["links"]
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "syscfg#2", list(range(16)))], gen["gpioPortC"]["links"]
+    assert gen["syscfg"]["links"] == [("[0-15]", "exti", list(range(16)))], gen["syscfg"]["links"]
+    assert any("no table states it" in n for n in notes), notes
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32WBA_EXTI", values=[0, 2])
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]
+    assert gen["syscfg"]["links"] == [], gen["syscfg"]["links"]
+    assert any("the SVD's values" in n for n in notes) and any("syscfg: link to exti dropped" in n for n in notes)
+
+
+def test_ports_go_straight_to_the_exti_when_the_port_select_class_takes_no_port_input():
+    """EXTICR in an EXTI whose class has no per-port input (STM32F4_EXTI on a G0): every port onto the EXTI
+    lines, as before, and said so: the class models no port selection. An EXTI class that takes neither
+    per-port inputs nor a plain wire gets no link at all (Renode refuses a file that gives it one), said so.
+    On a TrustZone chip the EXTI's own EXTICR is the port select, not its secure twin's. Catches: the
+    fallback wiring a class Renode cannot connect, two EXTICR blocks leaving the ports unrouted."""
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32F4_EXTI")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti", list(range(16)))], gen["gpioPortC"]["links"]
+    assert sum("every port on the same lines" in n for n in notes) == 2, notes
+    gen, known = _routing_chip("syscfg", "M.Plain_SYSCFG", "I.Other_EXTI")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [] and sum("takes no plain wire" in n for n in notes) == 2, notes
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32WBA_EXTI", values=[0, 2])
+    gen["sec_exti"] = dict(gen["exti"], stem="SEC_EXTI", svd=("SEC_EXTI", gen["exti"]["svd"][1]))
+    M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]

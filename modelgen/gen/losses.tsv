@@ -25,3 +25,16 @@ stm32l071	timer22	SVD only: the L0x3 SVD declares each line on the next peripher
 stm32l071	usart4	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
 stm32l071	usart5	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
 stm32l552	timer4	SVD only: the SVD declares TIM5's line 48 on TIM4; ST's tables restore it
+# Against the run that reads per-port links (syscfg#1@[0-15]) but generates as before: GPIO -> EXTI routing.
+# fw/irq_run.py on Renode 1.17.1: the shipped stm32f4.repl lets PA1 fire the line EXTICR gives PB1; the same file with
+# the ports on syscfg#k (what the generator now writes) passes, as Renode's own stm32f746.repl does.
+stm32f4	gpioPortG	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f4	gpioPortJ	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f4	gpioPortK	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortG	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortJ	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortK	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32l552	gpioPortD	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32l552	gpioPortG	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32l552	gpioPortH	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32g0	exti	class_probe.json: Renode's STM32F4_EXTI logs 13 of the G0 EXTI's 18 offsets unhandled (EXTICR, IMR); STM32WBA_EXTI none
