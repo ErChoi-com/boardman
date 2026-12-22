@@ -26,14 +26,16 @@ from __future__ import annotations
 import atexit
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
+import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import cosim as CS
-from kicad_mcp.cosim_spice import Stepper
+from kicad_mcp.cosim_spice import SpiceError, Stepper
 
 from quality.properties import catches, for_all
 
@@ -107,9 +109,11 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
     Catches: ngspice stepping over the edges of a source changed mid-run (it asks a PULSE source for
     its next corner only once the last corner it was given has passed, so a flat shape with far
     corners, or a PWM whose edges don't start on a breakpoint, leaves the wave sampled once per tmax
-    and its mean anywhere), and slices that drift off the grid."""
-    # flat at first, with its corners on the slice grid (a corner at 500 s would hide the change until then)
-    net = ["* pwm into an RC", "Vp a 0 pulse(0 0 0 1n 1n 250u 500u)", "R1 a b 1k", "C1 b 0 1n"]
+    and its mean anywhere), slices that drift off the grid, and every node of the circuit kept in memory at
+    every time point (`delete all` takes the .save lines along with an old stop)."""
+    net = ["* pwm into an RC", "Vp a 0 pulse(0 0 0 1n 1n 250u 500u)", "R1 a b 1k", "C1 b 0 1n",
+           *[f"Rm{i} b m{i} 1meg\nRn{i} m{i} 0 1meg" for i in range(20)]]
+    net = [x for ln in net for x in ln.split("\n")]
 
     def case(rng):
         return {"freq": rng.choice([1e3, 20e3, 48e3, 100e3]) * rng.uniform(0.9, 1.1),
@@ -119,16 +123,19 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
         g = 5e-4
         with Stepper(net, ["v(a)"], tstop=1e4, tmax=g / 10, grid=g) as s:
             for k in range(1, c["start"] + 1):
-                s.step(k * g)
-            s.step((c["start"] + 1) * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)})
-            for k in range(c["start"] + 2, c["start"] + 5):
-                r = s.step(k * g)
-                assert abs(s.t - k * g) < 1e-9, f"slice ended at {s.t}, not on the grid at {k * g}"
-                mean = r["v(a)"]["mean"]
-                # whole periods in a slice, plus at most one part period
-                err = 3.3 * (1 / c["freq"]) / g + 0.01
-                assert abs(mean - 3.3 * c["duty"]) <= err, (f"slice {k}: mean {mean:.3f} V, the duty says "
-                                                           f"{3.3 * c['duty']:.3f} V (+-{err:.3f})")
+                s.step(k * g, pulses={"vp": (0.0, 0.0, 1e3, 1.0, 1e-9)} if k == 1 else None)
+            t0 = c["start"] * g + s.gap
+
+            def high(t):                        # seconds the wave has been high by t
+                n, part = divmod(max(t - t0, 0.0) * c["freq"], 1.0)
+                return (n * c["duty"] + min(part, c["duty"])) / c["freq"]
+            assert s.kept == 3, s.kept          # the time, the clock and what was asked for
+            for k in range(c["start"] + 1, c["start"] + 5):
+                r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)} if k == c["start"] + 1 else None)
+                # an edge of the wave less than tmax * 5e-5 before the slice's end takes the end's place in ngspice 47
+                assert abs(s.t - k * g) <= g / 10 * 5e-5, f"slice ended at {s.t}, not on the grid at {k * g}"
+                mean, want = r["v(a)"]["mean"], 3.3 * (high(k * g) - high((k - 1) * g)) / g
+                assert abs(mean - want) <= 0.005, f"slice {k}: mean {mean:.4f} V, the wave's is {want:.4f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})
             r = s.step((c["start"] + 6) * g)
             assert abs(r["v(a)"]["min"] - 1.2) < 1e-6 and abs(r["v(a)"]["max"] - 1.2) < 1e-6, r
@@ -272,3 +279,48 @@ def test_rumble_check_catches_a_gate_that_never_turns_on():
     catches(check, lambda rng: {"seed": rng.randrange(1 << 30), "level": 200, "host": 5.0},
             break_it=lambda case: {**case, "override": {"R6": "1M"}},
             named=lambda _: ["not reaching"], seeds=CASES[:1])
+
+
+def test_circuits_whose_motor_current_was_lost_in_rounding_start():
+    """Three seeds of 400 that ngspice gave up on (1, 353) or crawled through (381) while the motor's ammeter sat on the
+    5 V rail's node. At rest the motor carries only its transistor's leakage, and that has to read steadily.
+    Catches: an ammeter on a node with microfarads on it."""
+    c = _fresh(0)                                   # the rumble off, whatever ran before
+    for seed in (1, 353, 381):
+        c.restart_circuit(seed)
+        c.run(4 * c.slice)
+        i = [x["v"]["i(vi_m1)"] for x in c.trace[1:]]
+        assert all(0 < v["min"] and v["max"] - v["min"] < 1e-11 for v in i), (seed, i)
+
+
+def test_a_run_stops_before_its_memory_runs_out():
+    """Kept values may take 40 kB here: the run ends with an error that names the time it reached, and the slices before it stand.
+    Catches: a long run that takes all of the machine's memory; a limit that never applies."""
+    g, bytes_ = 5e-4, 40_000
+    with Stepper(["V1 a 0 dc 1", "R1 a 0 1k"], ["v(a)"], tstop=1e4, tmax=g / 100, grid=g) as s:
+        assert s.memory > 1e8, s.memory
+        s.memory, k = bytes_, 0
+        try:
+            while k < 100:
+                assert abs(s.step((k + 1) * g)["v(a)"]["mean"] - 1) < 1e-9
+                k += 1
+        except SpiceError as e:
+            assert f"stopped at {k * g:g} s" in str(e) and "make the run shorter" in str(e), e
+        assert 1 < k < 100 and bytes_ / 2 < s.points * s.kept * 8 <= bytes_, (k, s.points)
+
+
+def test_ngspice_reserves_no_more_memory_than_a_run_needs():
+    """ngspice reserves room for every step up to tstop before the first one. Linux hands that out unseen, Windows refuses it:
+    the reserved memory (VmSize) stays small, with the shortest slices too, and the run's end is an error that says so.
+    Catches: a tstop chosen as if it cost nothing, 47 GB here with 1e4 s."""
+    if not Path("/proc/self/status").exists():
+        raise unittest.SkipTest("reads the worker's memory from /proc")
+    with Stepper(["V1 a 0 dc 1", "R1 a 0 1k"], ["v(a)"], tstop=1e4, tmax=1e-6, grid=1e-5) as s:
+        s.step(1e-5)
+        size = int(re.search(r"VmSize:\s+(\d+) kB", Path(f"/proc/{s.p.pid}/status").read_text())[1]) / 1e3
+        assert size < 400, f"{size:.0f} MB reserved"
+        try:
+            s.step(2.0)
+            raise AssertionError("ran past its end")
+        except SpiceError as e:
+            assert "a run ends at 1 s at the latest" in str(e), e

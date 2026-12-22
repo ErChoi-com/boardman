@@ -840,7 +840,14 @@ def test_intent_text_is_read_as_people_write_it(work):
             ("crystals['Y1'].gm_ma_v", "25 mS", 25),
             ("analog.models['U1'].noise_nv", "120nV", 120), ("analog.models['U1'].noise_nv", "0.12uV", 120),
             ("derating['theta_ja_scale']", "120%", 1.2), ("derating['cap_ripple']", "80%", 0.8), ("derating['tj_margin_c']", "25 °C", 25),
-            ("nets['A']", "-3V3", -3.3), ("parts['U1'].i_max", "1A5", 1.5), ("environment.temp_c", "−20", -20), ("rails['+5V']", "5 VDC", 5),
+            ("nets['A']", "-3V3", -3.3), ("parts['U1'].i_max", "1A5", 1.5), ("parts['D1'].esd_kv", "2000V", 2), ("parts['D1'].esd_kv", "±8kV", 8),
+            ("parts['D1'].esd_kv", 30, 30), ("parts['U1'].vout_tc", "100ppm/°C", 1e-4), ("parts['U1'].vout_tc", "-50 ppm", -5e-5),
+            ("parts['U1'].vout_tc", "0.01%", 1e-4), ("parts['Q1'].vgs_max", "±12V", 12), ("parts['U1'].tj_max", "150 ℃", 150),
+            ("parts['Q1'].vgs_max", "+/-20V", 20), ("parts['Q1'].vgs_max", "+-20V", 20), ("parts['U1'].vout_tc", "100 PPM/°C", 1e-4),
+            ("parts['U1'].vout_tc", "100 ppm/degC", 1e-4), ("analog.models['U1'].noise_nv", "5nV/rt(Hz)", 5),
+            ("analog.models['U1'].noise_nv", "4.5nV/√(Hz)", 4.5), ("parts['D1'].vrrm", "15kV", 15e3), ("parts['Q1'].rds_on", "85m", 0.085), ("analog.models['U1'].noise_nv", "120 nV/√Hz", 120),
+            ("analog.models['U1'].r_out", "10 mohm", 0.01), ("analog.models['D1'].is", "5nA", 5e-9), ("analog.noise['N'].band", "10kHz", 1e4),
+            ("analog.ac['C'].atten_db frequency", "1MHz", 1e6), ("analog.ac['C'].hold['IN']", "1V8", 1.8), ("analog.temperature", "-40°C", -40), ("environment.temp_c", "−20", -20), ("rails['+5V']", "5 VDC", 5),
             ("crystals['Y1'].freq_mhz", "32.768kHz", 0.032768), ("crystals['Y1'].want", "18pF", 18), ("nets['A']", "-50 mV", -0.05)):
         near(_D()._num(text, key), want)
     near(_D()._num("1meg", "x"), 1e6)
@@ -872,10 +879,50 @@ def test_an_intent_that_cannot_be_meant_is_refused_with_its_text(work):
                       ("derating['tj_margin_c']", "25%"), ("derating['cap_reverse_v']", "10%"), ("derating['tj_margin_c']", "25V"),
                       ("parts['U1'].tj_max", "150K"), ("ambient_c_max", "323K"), ("environment.temp_c", "70K"), ("parts['U1'].i_max", "5W"),
                       ("parts['U1'].v_max", "30A"), ("parts['U1'].vout_tol", "50mV"), ("parts['U1'].i_max", "0.1MA"),
-                      ("parts['U1'].i_max", "0.5M"), ("parts['U1'].p_max", "0.1MW"), ("rails['+5V']", "V5"), ("ambient_c_max", "122F")):
+                      ("parts['U1'].i_max", "0.5M"), ("parts['U1'].p_max", "0.1MW"), ("rails['+5V']", "V5"), ("ambient_c_max", "122F"), ("parts['D1'].esd_kv", 2000), ("environment.esd_kv", 8000),
+                      ("parts['D1'].clamp amps", "12V"), ("parts['D1'].clamp volts", "1A"), ("parts['U1'].vout_tc", "5V"),
+                      ("parts['U1'].vout_tc", "0.3mV"), ("parts['Q1'].rds_on", "85M"), ("analog.models['D1'].is", "5W"),
+                      ("analog.models['D1'].rs", "5V"), ("analog.models['D1'].bv", "75A"), ("analog.models['D1'].ibv", "5uV"),
+                      ("analog.models['L1'].r_dc", "150mV"), ("analog.models['U1'].volts", "2A5"), ("analog.temperature", "85V"),
+                      ("analog.noise['N'].band", "10V"), ("analog.ac['C'].passband", "10V")):
         try:
             _D()._num(text, key)
         except ValueError as e:
             assert repr(text) in str(e)
         else:
             raise AssertionError(f"accepted {key} {text}")
+
+
+def test_a_clamp_curve_with_its_units_swapped_is_refused(work):
+    """[[amps, volts]]: catches '12V' read as 12 A, and a frequency key refused for being no dB."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    it = _D().load_intent({"parts": {"R1": {"clamp": [["1A", "12V"], [16, "18 V"]]}},
+                           "analog": {"ac": {"C": {"in": "+5V", "out": "MID", "atten_db": {"1MHz": "20dB"}, "phase_deg": {"10k": [-90, 0]}}}}}, sch)
+    assert it["parts"]["R1"]["clamp"] == [[1, 12], [16, 18]] and list(it["analog"]["ac"]["C"]["atten_db"].items()) == [(1e6, 20)]
+    for clamp in ([["12V", "1A"]], [[1, "12W"]]):
+        try:
+            _D().load_intent({"parts": {"R1": {"clamp": clamp}}}, sch)
+        except ValueError as e:
+            assert "clamp" in str(e)
+        else:
+            raise AssertionError(clamp)
+
+
+def test_vref_is_the_parts_own_or_none():
+    """Mistake caught: the table matched anywhere in the Value, so a neighbour's or a fixed version's part got its Vref
+    (LMR16006 0.8 V for 0.765, TPS563200 0.768 for 0.765, TPS62133 'adjustable'). Typical values of each part's datasheet."""
+    v = lambda value, lib="": (_D()._table_vref({"value": value, "lib": lib}) or (None,))[0]  # noqa: E731
+    for want, names in ((0.765, "LMR16006 LMR16006Y LMR16006YQ LMR16006XDDCR TPS563200 TPS562200DDCR"), (0.75, "LMR16010 LMR16030SDDAR LMR14020 lmr14030"),
+                        (0.8, "TPS62130 TPS62130ARGTR MP1584 MP1584EN MP1584EN-LF-Z"), (1.23, "LM2596 LM2596S-ADJ LM2596S-ADJ/NOPB LM2576HVT-ADJ LM2576T-ADJ"),
+                        (1.221, "TPS5430 TPS5430DDAR TPS5431DDA TPS5450-Q1"), (1.225, "LM5017MR/NOPB LM5018"), (0.596, "TPS54302DDCR TPS54202"),
+                        (1.25, "LM317 LM317T LM317_TO-220 AMS1117 AMS1117-ADJ LM1117MP-ADJ LD1117V TLV1117-ADJ XL4015E1 XL4016")):
+        for n in names.split():
+            assert v(n) == want, (n, v(n))
+    assert v("LM317 SOT-223") == 1.25 and v("AMS1117 (SOT-223)") == 1.25
+    for n in ("LMR16006YQ3", "LMR16006YQ5", "LMR16020", "LMR160061", "TPS62131", "TPS62133", "TPS62140", "TPS563201", "TPS563208", "TPS54308",
+              "TPS54331", "LM2596S-5.0", "LM2596S-3.3", "LM2576T-12", "AMS1117-3.3", "LD1117V33", "LD1117S33TR", "TLV1117-33", "LM1117MP-3.3",
+              "XLM317", "LM3170", "LM337", "MP1584X", "not an LM317", "LM2596 5V", "XYZ9000", ""):
+        assert v(n) is None, (n, v(n))
+    assert v("LM2596", "Regulator_Switching:LM2596S-5") is None and v("LM2596", "Regulator_Switching:LM2596S-ADJ") == 1.23
+    assert v("LM317", "Regulator_Linear:LM317_SOT-89") == 1.25

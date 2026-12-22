@@ -92,6 +92,15 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
+  usb_overlay.py       USB on the STM32F042 / F072 in Renode: tracewright's own model of the peripheral and of a host
+                       (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
+                       On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
+                       `sudo usbip attach -r 127.0.0.1 -b 1-1`, and it is a gamepad or serial port there
+                       (docs/usb-real-drivers.md: which systems' own drivers have taken it)
+  fwsim.py             firmware for chips Renode has no core for, in a simulator run as a separate Node.js process
+                       (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
+                       rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
+                       run_firmware, the bench and the co-simulation
   bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
                        Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
                        type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
@@ -156,8 +165,9 @@ kicad_mcp/
                        per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                        bulk field edits
   hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
-  fab.py               fab_package: DRC/ERC gate, Gerbers + drill zip, BOM and CPL with LCSC numbers and
-                       JLCPCB rotation corrections (data/jlc_rotations.json from copper-kicad-mcp)
+  fab.py               fab_package: DRC/ERC gate, old copper fills refused, Gerbers + drill zip, BOM and CPL with
+                       LCSC numbers and JLCPCB rotation corrections (data/jlc_rotations.json from
+                       copper-kicad-mcp), PLACEMENT.txt saying how each part was turned and what to check
   cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
                        ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
                        BOM at a quantity, naming every part with no number, no or stale price, too little stock)
@@ -249,6 +259,16 @@ tests/
   test_run_firmware.py real ELFs on boards drawn with these tools print / blink / read as Renode's own robot
                        tests expect (hello_world, blinky, INA228); a wrong strap level and the sensor is not found;
                        hello_world still runs with an LM75B modelled from its register table on the bus
+  test_usb.py          two unmodified USB drivers enumerated by the simulated host (the gamepad's HID, libopencm3's
+                       CDC when LIBOPENCM3 is a built checkout), and the peripheral's register rules one by one
+  test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
+                       input and cdc-acm drivers take them (with TRACEWRIGHT_LINUX, an unpacked Ubuntu kernel);
+                       TinyUSB's serial port, disk and composite HID on an RP2040, the same way
+  test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
+                       Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
+  test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
+                       flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
+  test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
@@ -285,6 +305,10 @@ missing fails and names it.
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
 | `run_firmware`, the end-to-end test | Renode | 1.17.1 |
 | the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
+| RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
+| the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
+| the RP2040 tests (skipped without) | ARM GCC, CMake, Ninja, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both; for its USB `TINYUSB_PATH`, a TinyUSB checkout | 2.1.1, 7b6a802 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
@@ -329,8 +353,9 @@ Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmwar
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
 itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
 Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
-and voltages in the side panel, type into the serial console. Not simulated: USB (Renode has only a stub,
-so watch the firmware's UART debug output instead) and the supply voltage.
+and voltages in the side panel, type into the serial console. On an STM32F042 or F072 a simulated
+PC enumerates the board over USB, reads its HID reports and carries a CDC device's serial data; on the other
+chips USB isn't simulated. The supply voltage isn't either.
 
 Install every dependency before running the tests, and before reading a failure as a bug: most failures on
 a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
@@ -389,6 +414,8 @@ Renode run, one stage per test (about 15 minutes).
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
+- KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
+  time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
 - V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
