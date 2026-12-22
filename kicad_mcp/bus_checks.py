@@ -18,14 +18,15 @@ corner of its parts' tolerances, into the same findings / needs lists.
       draw, ±10 % for one that does (intent usb.rd_tol). A CC pull-up (a source's Rp) is listed in needs.
   usb_data_lines       the D+ and D− pins of the connector that are wired      want: all, or none (power only)
   usb_data_order       D+ goes to a chip's D+ and D− to its D− (1 = yes)       want: 1
-      Followed through series resistors. The chip pin's side is its name or, in KiCad's symbol, one of its other
+      Followed through series resistors and protection parts the line runs through. The chip pin's side is its name or, in KiCad's symbol, one of its other
       functions. A line that can't be followed, or a pin that doesn't say, is listed in needs.
   usb_pullup           the resistor from D+ (full speed) or D− (low speed) to a rail, also behind
                        a series resistor                                want: 1.5 kΩ ± 5 %
   usb_pullup_rail      that rail                                        want: 3.0 to 3.6 V
       USB 2.0 §7.1.5, table 7-7. No pull-up on either line is listed in needs, unless the intent says why:
-      usb.pullup "internal" (the chip has its own) or "host" (a host has none). A pull-up that is there is checked
-      all the same.
+      usb.pullup "internal" (the chip has its own), "host" (a host has none) or "charger" (a charging port: no
+      pull-up, and data lines that go to no chip). A pull-up that is there is checked all the same; "device" (it is on
+      this board) has it checked even where the lines reach no chip.
 A line of signals.pulled_internally needs no I2C pull-up on the board either. What the intent settles this way is a
 finding with stated: true, whose formula says it was not checked.
 Nothing is passed over in silence: what can't be worked out is in needs, with the reason.
@@ -48,7 +49,9 @@ USB_RD = 5.1e3              # Type-C sink Rd
 USB_RD_TOL = 0.20           # a sink that does not read CC (ST AN5225 table 6, from the Type-C spec)
 USB_PULLUP = (1425.0, 1575.0)   # 1.5 kΩ ± 5 %, USB 2.0 table 7-7
 USB_PULLUP_RAIL = (3.0, 3.6)
-USB_NO_PULLUP = {"internal": "the chip has the pull-up inside", "host": "this port is a host, which has no pull-up"}
+USB_NO_PULLUP = {"internal": "the chip has the pull-up inside", "host": "this port is a host, which has no pull-up",
+                 "charger": "this port only charges: it has no pull-up and its data lines go to no chip"}
+USB_PULLUP_WORDS = (*USB_NO_PULLUP, "device")     # device: the pull-up is on this board, and is checked
 I2C_LINE = re.compile(r"(I2C\d*)?(SCL|SDA)\d*")      # SCL, SDA1, I2C2SCL
 CC_PINS = ("CC", "CC1", "CC2")
 
@@ -71,8 +74,8 @@ def parse_intent(it: dict, net, ref, num, dictv, only, tol) -> dict:
     u = dictv(it.get("usb", {}), "usb")
     only(u, ("rd_tol", "pullup"), "usb")
     if "pullup" in u:
-        if u["pullup"] not in USB_NO_PULLUP:
-            raise ValueError(f"usb.pullup: one of {list(USB_NO_PULLUP)}, got {u['pullup']!r}")
+        if u["pullup"] not in USB_PULLUP_WORDS:
+            raise ValueError(f"usb.pullup: one of {list(USB_PULLUP_WORDS)}, got {u['pullup']!r}")
         out["usb"]["pullup"] = u["pullup"]
     if "rd_tol" in u:
         out["usb"]["rd_tol"] = tol(u["rd_tol"], "usb.rd_tol")
@@ -283,8 +286,19 @@ def _cc(b, conn, pins, findings, needs, finding):
                                 b.value(downs[0]), "Ω", (lo, hi), (USB_RD * (1 - tol), USB_RD * (1 + tol))))
 
 
-def _follow(b, net, conn) -> tuple[list, list]:
-    """What a data line reaches from net through series resistors: ([(chip, pin, path)], [parts it stops at])."""
+def _through(b, ref, pin) -> list:
+    """The other nets of a protection part's line: pins that share one numbered or D+/D− name (USBLC6: I/O1 on 1 and 6)
+    are joined inside. Two pins that are both only 'A' or 'K' are two diodes, not one line."""
+    pins = b.parts[ref].get("pins", {})
+    name = pins.get(pin, {}).get("name", "")
+    if not (re.search(r"\d", name) or usb_side(name)):
+        return []
+    return [d["net"] for p, d in pins.items() if p != pin and d.get("name") == name and d.get("net")]
+
+
+def _follow(b, net, conn) -> tuple[list, list, set]:
+    """What a data line reaches from net through series resistors and protection parts it runs through:
+    ([(chip, pin, path)], [parts it stops at], {nets of the line})."""
     ends, stops, seen, todo = [], set(), {net}, [(net, [])]
     while todo:
         n, path = todo.pop(0)
@@ -296,11 +310,15 @@ def _follow(b, net, conn) -> tuple[list, list]:
                 if o and o not in seen and not b.ground(o) and b.rail(o) is None and not _supply(b, o):
                     seen.add(o)
                     todo.append((o, path + [r]))
+            elif _is_protection(b.parts[r]) and (on := [o for o in _through(b, r, p) if o not in seen and not b.ground(o)
+                                                        and b.rail(o) is None and not _supply(b, o)]):
+                seen.update(on)
+                todo.extend((o, path + [r]) for o in on)
             elif re.match(r"(R|L|FB|D|RV|F)\d", r) or _is_protection(b.parts[r]) or CONNECTOR_REF.match(r):
                 stops.add(r)
             else:
                 ends.append((r, p, path))
-    return ends, sorted(stops)
+    return ends, sorted(stops), seen
 
 
 def _supply(b, net) -> bool:
@@ -313,7 +331,7 @@ def _data_order(b, conn, lines, findings, needs, finding):
     from .renode_parts import _alternates
     functions: dict = {}
     for net, side in sorted(lines.items(), key=lambda kv: kv[1]):
-        ends, stops = _follow(b, net, conn)
+        ends, stops, _ = _follow(b, net, conn)
         told, silent = [], []
         for r, p, path in ends:
             info = b.parts[r]
@@ -364,11 +382,18 @@ def usb(b, findings, needs, corners, finding):
         chip = any(_follow(b, net, conn)[0] for net in lines)
         lines = {net: next(iter(sides)) for net, sides in lines.items() if len(sides) == 1}
         if not chip:          # a charging port joins D+ and D−, or holds them at a level with resistors
+            said = b.it["usb"].get("pullup")
+            if said == "device":
+                _pullup(b, conn, lines, findings, needs, finding)
+            if said == "charger":
+                findings.append(_stated("usb_data_order", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
+                continue
             on = sorted({r for net in [*lines, *both] for r in _reaches(b, net, conn)})
             needs.append({"check": "usb_data_order", "part": conn, "why": f"{conn} "
                           + (f"D+ and D− are both on {', '.join(both)} and reach" if both else "D+ and D− reach")
                           + f" no chip{', only ' + ', '.join(on) if on else ''}: a charging port, or lines that go on past "
-                            "those parts? (order and pull-up not checked)"})
+                            "those parts? For a charging port give usb.pullup \"charger\" in the intent; \"device\" has a "
+                            "pull-up on the lines checked (order not checked)"})
             continue
         for net in both:
             findings.append(finding("usb_data_order", net, [conn], f"{conn} D+ and D− are both on {net}", 0, "", (0, 0), (1, 1)))
@@ -380,8 +405,7 @@ def usb(b, findings, needs, corners, finding):
 def _pullup(b, conn, lines, findings, needs, finding):
     found = False
     for net, line in sorted(lines.items()):
-        reach = [net] + [o for _, o in b.on(net, "R") if not b.ground(o) and b.rail(o) is None]
-        for n in reach:
+        for n in sorted(_follow(b, net, conn)[2]):
             for r, o in _supply_unknown(b, n):
                 found = True
                 needs.append({"check": "usb_pullup", "part": n,
@@ -397,9 +421,11 @@ def _pullup(b, conn, lines, findings, needs, finding):
                                         b.value(r), "Ω", (lo, hi), USB_PULLUP))
                 findings.append(finding("usb_pullup_rail", rail, [r], f"{rail}, the rail {r} pulls {line} to",
                                         v[0], "V", (v[1], v[2]), USB_PULLUP_RAIL))
-    if not found and (said := b.it["usb"].get("pullup")):
+    said = b.it["usb"].get("pullup")
+    if not found and said in USB_NO_PULLUP:
         findings.append(_stated("usb_pullup", conn, [conn], f"{USB_NO_PULLUP[said]} (usb.pullup)"))
     elif not found:
         needs.append({"check": "usb_pullup", "part": conn,
-                      "why": "no pull-up on D+ or D−: a host, or the chip's own pull-up? Say which in the intent, "
+                      "why": ("usb.pullup says \"device\", but no pull-up is on D+ or D−" if said else
+                              "no pull-up on D+ or D−") + ": a host, or the chip's own pull-up? Say which in the intent, "
                              "usb.pullup \"host\" or \"internal\" (not checked)"})

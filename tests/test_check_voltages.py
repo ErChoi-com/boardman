@@ -425,6 +425,8 @@ def test_a_capacitor_on_a_connectors_net_is_not_passed(work):
             assert got["passed"] is not False if ok else got["passed"] is not True, (volts, got)
     got = M.check_voltages(sch, expect={"SENSE": [0, 5]})
     assert got["passed"] is False and got["violations"][0]["part"] == "C1", got    # the range given, not 0 V unplugged
+    _, st, volts, stress = _three(sch, {**it, "nets": {"SENSE": [0, 5]}})
+    assert st["passed"] is False and False in (volts["passed"], stress["passed"]), (st, volts, stress)
 
 
 def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work):

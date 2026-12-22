@@ -233,6 +233,20 @@ def test_usb_data_lines_are_followed_to_the_chip(work):
     assert not _bad(power) and "power-only" in _find(power, "usb_data_lines")[0]["formula"], power
 
 
+def test_a_data_line_is_followed_through_a_protection_part(work):
+    """Mistake caught: D+ and D− swapped behind a USBLC6 that the lines run through (in on 1 and 3, out on 6 and 4) not
+    seen, as the line stopped there; a wrong pull-up behind it excused by usb.pullup."""
+    def port(dp, dn, **parts):
+        return _port(work, {"GND": [*_PORT["GND"], "U2.2"], "+5V": ["J1.A4", "U2.5"], "+3V3": ["R5.1"] if parts else None,
+                            "DP": ["J1.A6", "J1.B6", "U2.1"], "DN": ["J1.A7", "J1.B7", "U2.3"], "MDP": ["U2.6", *dp],
+                            "MDN": ["U2.4", *dn]}, {"U2": ("Power_Protection:USBLC6-2SC6", "USBLC6-2SC6"), **parts},
+                     {"usb": {"pullup": "internal"}})
+    good = port(["U1.33"], ["U1.32"])
+    assert good["passed"] is True and {f["part"] for f in _find(good, "usb_data_order")} == {"DP", "DN"}, good
+    assert _bad(port(["U1.32"], ["U1.33"])) == {("usb_data_order", "DP"), ("usb_data_order", "DN")}
+    assert ("usb_pullup", "MDP") in _bad(port(["U1.33", "R5.2"], ["U1.32"], R5="15k"))
+
+
 def test_pull_ups_that_can_not_be_judged_are_said(work):
     """Mistake caught: an I2C line with no pull-up on the board, or a USB pull-up to a power net of unknown
     voltage, left out of the answer. Neither fails: the pull-up may be in a chip or on another board."""
@@ -299,6 +313,15 @@ def test_a_port_that_reaches_no_chip_is_not_checked(work):
     for i, (parts, nets) in enumerate(ports):
         out = _D().check_design(V.schematic(work / f"dcp{i}", parts, nets), {"rails": {"+5V": 5}})
         assert not _bad(out) and out["passed"] is None and "no chip" in _need(out, "usb_data_order")["J1"], out
+        assert ("both on DCP" in out["why"]) is (i < 2) and '"charger"' in out["why"], out
+        said = _D().check_design(V.schematic(work / f"said{i}", parts, nets), {"rails": {"+5V": 5}, "usb": {"pullup": "charger"}})
+        assert said["passed"] is True and [f["stated"] for f in _find(said, "usb_data_order")] == [True], said
+    for value, ok in (("1.5k", True), ("15k", False)):      # a pull-up on the line, the chip not on this sheet
+        out = _D().check_design(V.schematic(work / f"dev{value}", {"J1": a, "R1": value, "R2": "22", "R3": "22"}, {
+            "+5V": ["J1.1"], "GND": ["J1.4"], "+3V3": ["R1.1"], "DP": ["J1.3", "R1.2", "R2.1"], "DN": ["J1.2", "R3.1"]}),
+            {"rails": {"+5V": 5, "+3V3": 3.3}, "usb": {"pullup": "device"}})
+        assert _one(out, "usb_pullup", "DP")["ok"] is ok and _one(out, "usb_pullup_rail", "+3V3")["ok"], out
+        assert "no chip" in _need(out, "usb_data_order")["J1"] and out["passed"] is not True, out
     mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")       # joined at a chip: still a fault
     out = _D().check_design(V.schematic(work / "joined", {"J1": a, "U1": mcu}, {
         "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "D": ["J1.2", "J1.3", "U1.33"]}), {})
