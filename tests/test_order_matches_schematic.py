@@ -21,7 +21,7 @@ import pcbnew
 import kicad_mcp  # noqa: F401
 from conftest import ROOT
 from kicad_mcp import fab as F
-from kicad_mcp.app import KICAD_CLI, forget, load_footprint
+from kicad_mcp.app import KICAD_CLI, forget, load, load_footprint
 from kicad_mcp.board import delete_footprint
 from kicad_mcp.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, run_drc, run_erc
 from kicad_mcp.project import create_project
@@ -104,6 +104,15 @@ def _edit_part(pcb, sch: Path, ref: str, new_ref: str | None = None):
     b.Save(pcb)
     forget(pcb)
     sch.write_text(text, encoding="utf-8")
+
+
+def _set_field(b, ref, name, text):
+    """A hidden field, as KiCad's sync leaves it: a visible one would be silk on the parts around."""
+    fp = b.FindFootprintByReference(ref)
+    fp.SetField(name, text)
+    for f in fp.GetFields():
+        if f.GetName() == name:
+            f.SetVisible(False)
 
 
 def _ignore(pcb, *kinds):
@@ -277,14 +286,37 @@ def test_a_difference_the_project_ignores_refuses_the_order(work):
 
 
 def test_an_ignored_field_difference_is_told_but_does_not_refuse(work):
-    """A field changes no part, value, footprint or net. Catches: every ignored kind refusing the order,
+    """A note in a field changes nothing that is made. Catches: every ignored kind refusing the order,
     or this one passing as compared."""
     pcb, _ = _gamepad(work)
+    b = pcbnew.LoadBoard(pcb)
+    _set_field(b, "R1", "Note", "on the board only")
+    b.Save(pcb)
+    forget(pcb)
     _ignore(pcb, "footprint_symbol_field_mismatch")
     res = _order(pcb)
     assert res["ok"] is True and res["checks"]["parity"]["status"] == "not checked", res
     for said in (res["not_checked"], _manifest(res)["not_checked"]):
         assert any(n.startswith("parity:") and "footprint_symbol_field_mismatch" in n for n in said), said
+
+
+def test_another_part_number_refuses_whatever_the_project_ignores(work):
+    """The board says one LCSC number and the schematic another, or only one of them has it. Catches: the
+    wrong part ordered because KiCad was told to ignore field differences."""
+    pcb, _ = _gamepad(work)
+    _ignore(pcb, "footprint_symbol_field_mismatch")
+    was = F._field(load(pcb).FindFootprintByReference("R1"), F._PART_FIELDS)
+    for ref, name, text in (("R1", "LCSC", "C999999"), ("R1", "LCSC", ""), ("R1", "JLC Rotation Offset", "90")):
+        b = pcbnew.LoadBoard(pcb)
+        _set_field(b, ref, "LCSC", was)
+        _set_field(b, ref, name, text)
+        b.Save(pcb)
+        forget(pcb)
+        assert _judge(pcb) == [], "KiCad was told to ignore this"
+        res = _order(pcb)
+        assert res["ok"] is False and _codes(res) == ["parity"], (name, text, res)
+        assert ref in res["blocked_by"][0]["why"] and (text or "none") in res["blocked_by"][0]["why"], res["blocked_by"]
+        assert res["checks"]["parity"]["status"] == "failed", res["checks"]
 
 
 def test_every_ignored_kind_that_changes_the_product_refuses(work):

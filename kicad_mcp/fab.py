@@ -133,12 +133,35 @@ def _rules(project_dir: Path) -> list[dict]:
 
 
 def _field(fp, names) -> str:
-    fields = {f.GetName().lower(): f.GetText() for f in fp.GetFields()}
+    return _pick({f.GetName(): f.GetText() for f in fp.GetFields()}, names)
+
+
+def _pick(fields: dict, names) -> str:
+    """The first of names with something in it, upper or lower case alike."""
+    fields = {k.lower(): str(v) for k, v in fields.items()}
     for n in names:
         v = fields.get(n.lower(), "").strip()
         if v and v != "~":
             return v
     return ""
+
+
+def _order_fields_differ(b, sch: Path) -> list[str]:
+    """Parts whose part number, or rotation or position correction, is not the same in the schematic and on
+    the board. These fields go into the order files, so they are compared whatever severity the project gives
+    KiCad's own field comparison. A text variable is left to KiCad."""
+    from .design_check import _netlist
+    parts, _ = _netlist(str(sch))
+    out = []
+    for fp in b.GetFootprints():
+        drawn = parts.get(fp.GetReference())
+        if drawn is None:       # a part on one side alone is another difference
+            continue
+        for what, names in (("part number", _PART_FIELDS), ("rotation offset", _ROT_FIELDS), ("position offset", _POS_FIELDS)):
+            want, got = _pick(drawn["fields"], names), _field(fp, names)
+            if want != got and "${" not in want + got:
+                out.append(f"{fp.GetReference()} {what}: {want or 'none'} in the schematic, {got or 'none'} on the board")
+    return sorted(out, key=_natkey)
 
 
 def _num(s):
@@ -328,13 +351,17 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         gaps["parity"] = drc["schematic_parity_not_checked"]
     # KiCad calls each of these a warning; the order would be for another circuit than the one drawn
     differ = [d for d in drc.get("parity_details", ()) if d["type"] in PARITY_KINDS]
-    if differ:
-        spots = [d["description"] + (f" [{d['items'][0]}]" if d["items"] else "") for d in differ[:6]]
-        blockers.append({"code": "parity", "why": f"{len(differ)} difference(s) between the board and its schematic: {spots}",
+    said = [d["description"] + (f" [{d['items'][0]}]" if d["items"] else "") for d in differ]
+    # KiCad's own report of the fields, when the project lets it speak, already has these
+    if drc["schematic_parity"] is not None and not any(d["type"] == "footprint_symbol_field_mismatch" for d in differ):
+        said += _order_fields_differ(b, sch)
+    if said:
+        spots = said[:6]
+        blockers.append({"code": "parity", "why": f"{len(said)} difference(s) between the board and its schematic: {spots}",
                          "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "
                                 "or waive=['parity']"})
     # the one check whose absence blocks: nothing says this board is the drawn circuit. A symbol field left
-    # out of the comparison is only told: it changes no part, value, footprint or net
+    # out of the comparison is only told: those that go into the order were compared above
     elif drc["schematic_parity"] is None or any(k in PARITY_KINDS and k != "footprint_symbol_field_mismatch" for k in off):
         how = "not" if drc["schematic_parity"] is None else "only partly"
         blockers.append({"code": "parity", "why": f"the board could {how} be compared with its schematic: {gaps['parity']}",
@@ -365,7 +392,7 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                              f"project rule, severity or exclusion is below what {fab} can make: {spots}",
                              "fix": "fix the board or the footprint to the fab's limits, or waive=['fab_limits'] "
                                     "once the fab confirms it can make it"})
-    failed = {x["code"] for x in blockers if x["code"] != "parity" or differ}
+    failed = {x["code"] for x in blockers if x["code"] != "parity" or said}
     return blockers, facts, {c: verdict(c in failed, gaps.get(c)) for c in CHECKS}
 
 
