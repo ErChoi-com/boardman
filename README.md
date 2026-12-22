@@ -151,8 +151,9 @@ kicad_mcp/
                        per-variant DNP and field overrides, variant BOM), pin types, update symbols from library,
                        bulk field edits
   hierarchy.py         add_sheet, add_sheet_pin, list_sheets, remove_sheet; per-instance references for reused sheets
-  fab.py               fab_package: DRC/ERC gate, Gerbers + drill zip, BOM and CPL with LCSC numbers and
-                       JLCPCB rotation corrections (data/jlc_rotations.json from copper-kicad-mcp)
+  fab.py               fab_package: DRC/ERC gate, old copper fills refused, Gerbers + drill zip, BOM and CPL with
+                       LCSC numbers and JLCPCB rotation corrections (data/jlc_rotations.json from
+                       copper-kicad-mcp), PLACEMENT.txt saying how each part was turned and what to check
   cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
                        ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
                        BOM at a quantity, naming every part with no number, no or stale price, too little stock)

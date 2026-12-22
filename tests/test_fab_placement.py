@@ -111,6 +111,28 @@ def test_every_part_is_at_the_middle_of_its_pads(work, lib_id):
         assert (float(row["Rotation"]) - base - turned[ref]) % 360 in (pytest.approx(0, abs=0.01), pytest.approx(360, abs=0.01)), ref
 
 
+def test_the_middle_is_that_of_the_copper_not_of_the_pads_centres(work):
+    """A SOT-89's wide middle pad reaches far to one side of its own centre. The judge is the box of the copper KiCad
+    plots with the part turned straight. Catches: the part placed 1.6 mm off; a paste-only pad counted."""
+    pcb = _board(work)
+    b = load(pcb)
+    libs = ("Package_TO_SOT_SMD:SOT-89-3", "Diode_SMD:D_PowerDI-5", "Package_TO_SOT_SMD:TO-252-2")
+    for i, lib_id in enumerate(libs):
+        for j, (a, bottom) in enumerate(((0, False), (45, False), (90, True), (200, True))):
+            _put(b, lib_id, f"Q{i}{j}", 15 + 22 * j, 15 + 25 * i, a, bottom)
+    save(b, pcb)
+    rows, origins = _rows(_call(F.fab_package, pcb, waive=WAIVE)["cpl"]), _origins(pcb, work)
+    for i, lib_id in enumerate(libs):
+        poly = pcbnew.SHAPE_POLY_SET()
+        load_footprint(lib_id).TransformPadsToPolySet(poly, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE)
+        c = poly.BBox()
+        drawn = ((c.GetLeft() + c.GetRight()) / 2e6, (c.GetTop() + c.GetBottom()) / 2e6)
+        for j in range(4):
+            row = rows[f"Q{i}{j}"]
+            want = _expected(origins[f"Q{i}{j}"], drawn)
+            assert math.dist(want, (float(row["Mid X"]), float(row["Mid Y"]))) < 0.01, (lib_id, j, row, want)
+
+
 def test_a_project_rule_offset_is_measured_from_the_pads(work):
     pcb = _board(work)
     (work / "b" / "jlc_rotations.json").write_text('{"rules": [{"pattern": "^SOT-23$", "rotation": 0, "offset": [1, 0]}]}', encoding="utf-8")
@@ -193,6 +215,24 @@ def test_the_sheet_says_where_a_socket_opens(work):
     assert said == want and len(set(want.values())) >= 6, (said, want)
 
 
+def test_a_field_answers_only_what_it_is_about(work):
+    """Catches: a position field silencing the doubt about the angle and the reverse, 'rotation 0' read as no field,
+    and a field that can't be read ignored without a word."""
+    pcb = _board(work)
+    b = load(pcb)
+    hro, xkb = "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "Connector_USB:USB_C_Receptacle_XKB_U262-16XN-4BVC11"
+    pos, rot = "JLC Position Offset", "JLC Rotation Offset"
+    for i, (lib_id, fields) in enumerate(((hro, [(pos, "0, 0")]), (xkb, [(rot, "0")]), (hro, [(rot, "0")]), (xkb, [(pos, "0, 1.44mm")]),
+                                          (LOPSIDED, [(pos, "1.5 left")]), (LOPSIDED, [(rot, "quarter")]), (LOPSIDED, [(rot, "90deg")]))):
+        _put(b, lib_id, f"J{i}", 15 + 20 * (i % 4), 20 + 30 * (i // 4), fields=fields)
+    save(b, pcb)
+    res = _call(F.fab_package, pcb, waive=WAIVE)
+    said = {n.split(":")[0]: n for n in res["notes"] if "to be checked" in n}
+    assert set(said) == {"J0", "J1", "J4", "J5"}, said
+    assert ": angle: " in said["J0"] and ": position: " in said["J1"] and "1.5 left" in said["J4"] and "quarter" in said["J5"], said
+    assert {x["ref"]: x["by"] for x in res["rotation_corrections"]}["J6"] == 90
+
+
 def _poured(work):
     """A ground area over the board with a resistor in it, filled and saved."""
     from kicad_mcp.routing import fill_zones
@@ -232,3 +272,24 @@ def test_an_old_copper_fill_is_not_ordered(work):
     b.Save(pcb)
     res = _call(F.fab_package, pcb, waive=WAIVE)
     assert [x["code"] for x in res["blocked_by"]] == ["zones"], res
+
+
+def test_teardrops_and_zones_of_one_uuid_are_compared_too(work):
+    """Catches: the order stopped by a crash on a board with teardrops (their UUIDs are not in the file), and an old
+    fill missed because another zone has the same UUID, as on boards from older versions of KiCad."""
+    pcb = _poured(work)
+    text = Path(pcb).read_text(encoding="utf-8")
+    start = text.index("(zone")
+    depth, end = 0, start
+    while not end or depth or end == start:
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        end += 1
+    zone = text[start:end]
+    assert zone.count("(uuid") == 1
+    no_uuid = re.sub(r'\s*\(uuid "[^"]*"\)', "", zone)
+    Path(pcb).write_text(text[:start] + no_uuid + text[end:], encoding="utf-8")     # as KiCad writes a teardrop
+    assert F._outdated_zones(pcb) == []
+    empty = re.sub(r"\(filled_polygon.*", ")", zone.replace('"F.Cu"', '"B.Cu"'), flags=re.S)
+    for first, second in ((zone, empty), (empty, zone)):        # one UUID, and only the area on F.Cu is filled
+        Path(pcb).write_text(text[:start] + first + "\n\t" + second + text[end:], encoding="utf-8")
+        assert [x.split(" (")[0] for x in F._outdated_zones(pcb)] == ["GND on B.Cu"]

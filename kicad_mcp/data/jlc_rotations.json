@@ -44,7 +44,8 @@
   },
   {
    "pattern": "^SOP-4_",
-   "rotation": 0
+   "rotation": 0,
+   "check": "angle: the tables have two rows for this part, 0 and 270 degrees, and the tools differ in which one they use"
   },
   {
    "pattern": "^SOP-(?!18_)",

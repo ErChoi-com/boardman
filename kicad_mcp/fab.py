@@ -201,16 +201,24 @@ def _faces(fp, dx: float, dy: float) -> str:
 
 
 def _pads_center(fp):
-    """The middle of the pads in the footprint's own frame, so that it is the same point of the part at any angle."""
+    """The middle of the box around the part's copper pads, taken with the part turned straight, so that it is the
+    same point of the part at any angle. Not the middle of the pads' centres: on a SOT-89 that is 1.6 mm away."""
     pos = fp.GetPosition()
-    pads = [p.GetPosition() for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
-    if not pads:
+    flat = pcbnew.FOOTPRINT(fp)
+    flat.SetOrientationDegrees(0)
+    boxes = [p.GetBoundingBox() for p in flat.Pads() if p.IsOnCopperLayer() and p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    if not boxes:
         return mm(pos.x), mm(pos.y)
+    x = (min(b.GetLeft() for b in boxes) + max(b.GetRight() for b in boxes)) / 2 - pos.x
+    y = (min(b.GetTop() for b in boxes) + max(b.GetBottom() for b in boxes)) / 2 - pos.y
     a = math.radians(fp.GetOrientationDegrees())
-    xs, ys = zip(*((dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a))
-                   for dx, dy in ((p.x - pos.x, p.y - pos.y) for p in pads)))
-    x, y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
     return mm(pos.x + x * math.cos(a) + y * math.sin(a)), mm(pos.y + y * math.cos(a) - x * math.sin(a))
+
+
+def _numbers(text: str, unit: str) -> list[float] | None:
+    """The numbers of a placement field, their unit written or not; None when something else is in it."""
+    nums = [_num(v) for v in re.split(r"[,;\s]+", re.sub(rf"(?<=[\d.])\s*(?:{unit})(?![A-Za-z])", "", text).strip())]
+    return None if None in nums else nums
 
 
 def _placement(fp, rules, profile) -> dict:
@@ -220,29 +228,29 @@ def _placement(fp, rules, profile) -> dict:
     bottom = fp.IsFlipped()
     rot = fp.GetOrientationDegrees()
     base = (180.0 - rot) % 360 if bottom else rot % 360
-    corr, off, source, check = 0.0, (0.0, 0.0), None, None
-    ov = _num(_field(fp, _ROT_FIELDS))
-    if ov is not None:
-        corr, source = ov, "field"
-    elif profile["rotations"] and not _NATIVE_LIB.match(lib):
-        for r in rules:
-            if r["_re"].search(name):
-                corr, source = float(r.get("rotation", 0)), f"rule {r['pattern']}"
-                o = r.get("offset") or [0, 0]
-                off, check = (float(o[0]), float(o[1])), r.get("check")
-                if check and r.get("opening"):
-                    check += f". Its opening must face the {_faces(fp, *r['opening'])} of the board, seen from the top"
-                break
-    pov = _field(fp, _POS_FIELDS)
+    corr, off, source, check = 0.0, (0.0, 0.0), None, []
+    turn, moved = _field(fp, _ROT_FIELDS), _field(fp, _POS_FIELDS)
+    ov, pov = _numbers(turn, "°|deg") if turn else None, _numbers(moved, "mm") if moved else None
+    if turn and (ov is None or len(ov) != 1):
+        check, ov = [f"angle: its field says {turn!r}, which is not one number of degrees: not used"], None
+    if moved and (pov is None or len(pov) != 2):
+        check, pov = [*check, f"position: its field says {moved!r}, which is not two numbers in mm: not used"], None
+    rule = next((r for r in rules if r["_re"].search(name)), None) if profile["rotations"] and not _NATIVE_LIB.match(lib) else None
+    if rule and rule.get("check") and not (ov if rule["check"].startswith("angle") else pov):
+        opens = f". Its opening must face the {_faces(fp, *rule['opening'])} of the board, seen from the top" if rule.get("opening") else ""
+        check.append(rule["check"] + opens)
+    if ov:
+        corr, source = ov[0], "field"
+    elif rule:
+        corr, source = float(rule.get("rotation", 0)), f"rule {rule['pattern']}"
+        off = tuple(float(v) for v in rule.get("offset") or (0, 0))
     if pov:
-        nums = [x for x in (_num(v) for v in re.split(r"[,;\s]+", pov)) if x is not None]
-        if len(nums) >= 2:
-            off, check = (nums[0], nums[1]), None
+        off = (pov[0], pov[1])
     x, y = _pads_center(fp)
     ox, oy = _on_board(fp, *off)
     return {"ref": fp.GetReference(), "x": round(x + ox, 4), "y": round(-y - oy, 4), "rotation": round((base + corr) % 360, 2),
             "layer": profile["layers"]["bottom" if bottom else "top"], "correction": corr, "source": source,
-            "kicad_rotation": round(rot % 360, 2), "footprint": name, "offset": off, "check": check}
+            "kicad_rotation": round(rot % 360, 2), "footprint": name, "offset": off, "check": "; ".join(check) or None}
 
 
 def _placement_sheet(rows: list[dict], left_out: list[dict], fab: str) -> str:
@@ -317,12 +325,24 @@ def _left_out(b) -> list[dict]:
     return [{"why": why, "refs": sorted(refs, key=_natkey)} for why, refs in sorted(by.items())]
 
 
+def _filled(board) -> dict:
+    """{(net, layer name): what the zones fill there, joined}. By net and layer, not by zone: old boards give every zone
+    the same UUID, and a teardrop gets a new one each time the board is loaded."""
+    out: dict = {}
+    for z in board.Zones():
+        if not z.GetIsRuleArea():
+            for layer in z.GetLayerSet().Seq():
+                out.setdefault((z.GetNetname(), board.GetLayerName(layer)), pcbnew.SHAPE_POLY_SET()).Append(z.GetFilledPolysList(layer))
+    for area in out.values():
+        area.Simplify()
+    return out
+
+
 def _outdated_zones(board_path: str) -> list[str]:
-    """Copper areas whose saved fill is not what filling them now gives. The Gerbers hold the saved fill."""
+    """Filled areas whose saved fill is not what filling them now gives. The Gerbers hold the saved fill."""
     from .routing import _fill
-    b = load(board_path)
-    zones = {z.m_Uuid.AsString(): z for z in b.Zones() if not z.GetIsRuleArea()}
-    if not zones:
+    saved = _filled(load(board_path))
+    if not saved:
         return []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         copy = Path(td) / Path(board_path).name
@@ -330,18 +350,17 @@ def _outdated_zones(board_path: str) -> list[str]:
             if (src := Path(board_path).with_suffix(ext)).exists():
                 shutil.copy2(src, copy.with_suffix(ext))
         _fill(str(copy))
-        now = {z.m_Uuid.AsString(): z for z in load(str(copy)).Zones()}
-        out = []
-        for key, z in zones.items():
-            for layer in z.GetLayerSet().CuStack():
-                a, c = (pcbnew.SHAPE_POLY_SET(x.GetFilledPolysList(layer)) for x in (z, now[key]))
-                a.BooleanXor(c)
-                a.Deflate(iu(FILL_NOISE_MM), pcbnew.CORNER_STRATEGY_CHAMFER_ALL_CORNERS, iu(0.005))
-                if a.OutlineCount():
-                    at = a.Outline(0).BBox().Centre()
-                    out.append(f"{z.GetNetname() or 'no net'} on {b.GetLayerName(layer)} (near {mm(at.x):g}, {mm(at.y):g})")
+        now = _filled(load(str(copy)))
         forget(str(copy))
-    return sorted(out)
+    out = []
+    for net, layer in sorted({*saved, *now}):
+        a, c = (pcbnew.SHAPE_POLY_SET(x.get((net, layer)) or pcbnew.SHAPE_POLY_SET()) for x in (saved, now))
+        a.BooleanXor(c)
+        a.Deflate(iu(FILL_NOISE_MM), pcbnew.CORNER_STRATEGY_CHAMFER_ALL_CORNERS, iu(0.005))
+        if a.OutlineCount():
+            at = a.Outline(0).BBox().Centre()
+            out.append(f"{net or 'no net'} on {layer} (near {mm(at.x):g}, {mm(at.y):g})")
+    return out
 
 
 # KiCad DRC checks that test what a fab can make (spacing, widths, holes, edge); a custom rule on
