@@ -70,12 +70,25 @@ _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND", "VSENSE")  # VSENSE: TI TPS5430 / TPS5450
 # Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
 # (an ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one)
-_IADJ = [(re.compile(p, re.I), i) for p, i in ((r"LM317", 50e-6), (r"LM1117|AMS1117|LD1117|TLV1117", 60e-6))]
-_VREF = [(re.compile(p, re.I), v) for p, v in (
-    (r"LM317", 1.25), (r"LM1117|AMS1117|LD1117|TLV1117", 1.25), (r"LM2596|LM2576", 1.23),
-    (r"LM5017|LM5018", 1.225), (r"LMR16006|LMR16010|LMR16020", 0.8), (r"TPS6213[0-3]", 0.8),
-    (r"MP1584", 0.8), (r"TPS5430|TPS5450", 1.221), (r"LMR14020|LMR14030", 0.75),
-    (r"TPS563200|TPS562200", 0.768), (r"TPS54302|TPS54202", 0.596), (r"XL4015|XL4016", 1.25))]
+# A whole part number each, with the order codes of its adjustable version: one of a fixed version (LM2596S-5.0,
+# LMR16006YQ5, TPS62133) or of a part that isn't here gives no Vref, never a neighbour's
+_VREF = [(re.compile(rf"(?:{p})(?:/NOPB)?(?:-?Q1)?", re.I), v, i, doc) for p, v, i, doc in (
+    (r"LM317(?:[AMLTKD]|HV|EMP|DCY|KCS|KTT|BT|BD2T|LZ|LD|MDT|D2T)?R?", 1.25, 50e-6, "TI SLVS044"),
+    (r"LM1117(?:(?:DTX?|MPX?|LDX?|SX?|T|IDTX?|IMPX?|ILDX?)?-ADJ)?", 1.25, 60e-6, "TI SNOS412"),
+    (r"AMS1117(?:C[DS])?(?:-ADJ)?", 1.25, 55e-6, "AMS1117"), (r"LD1117(?:V|S(?:TR)?|DT(?:TR)?)?", 1.25, 60e-6, "ST LD1117"),
+    (r"TLV1117(?:-ADJ|C(?:DCY|DRJ|KCS|KTT|KVU)R?|I(?:DCY|DRJ|KCS|KTT|KVU)R?)?", 1.25, 80e-6, "TI SLVS561"),
+    (r"LM2596(?:(?:[ST]X?)?-ADJ|D?SADJR?4?G?|TV?ADJG)?", 1.23, 0, "TI SNVS124"),
+    (r"LM2576(?:HV)?(?:(?:[ST]X?)?-ADJ|D2T-ADJR?4?G?)?", 1.23, 0, "TI SNVS107"),
+    (r"LM5017(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS783"), (r"LM5018(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS787"),
+    (r"LMR16006(?:[XY]Q?(?:DDC[RT]?)?)?", 0.765, 0, "TI SNVSA24"), (r"LMR16010(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH7"),
+    (r"LMR16030(?:[SP]?DDAR?|[SP])?", 0.75, 0, "TI SNVSAH9"), (r"LMR14020(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSAA5"),
+    (r"LMR14030(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSA81"), (r"TPS62130A?(?:RGT[RT]?)?", 0.8, 0, "TI SLVSAG7"),
+    (r"MP1584(?:EN)?(?:-LF)?(?:-Z)?", 0.8, 0, "MPS MP1584"), (r"TPS543[01](?:DDAR?)?", 1.221, 0, "TI SLVS632"),
+    (r"TPS5450(?:DDAR?)?", 1.221, 0, "TI SLVS757"), (r"TPS56[23]200(?:DDC[RT]?)?", 0.765, 0, "TI SLVSCB0"),
+    (r"TPS54302(?:DDC[RT]?)?", 0.596, 0, "TI SLVSDG6"), (r"TPS54202(?:DDC[RT]?)?", 0.596, 0, "TI SLVSD26"),
+    (r"XL4015(?:E1)?", 1.25, 0, "XLSEMI XL4015"), (r"XL4016(?:E1)?", 1.25, 0, "XLSEMI XL4016"))]
+_PACKAGE = re.compile(r"[\s_,(]+(?:\w+[-_])?(?:SOT|TO|SO|SOIC|HSOP|WSON|VQFN|QFN|[DT]?D2?PAK)[-_]?\d*[\w.-]*\)?$", re.I)
+_FIXED = re.compile(r"[-A-Z]\d{1,2}(\.\d+)?(TR)?$", re.I)      # AMS1117-3.3, LD1117S33TR, LMR16006YQ5
 _LED_VF = (("blue", 3.0), ("white", 3.0), ("uv", 3.2), ("green", 2.2), ("yellow", 2.1), ("orange", 2.1),
            ("amber", 2.1), ("red", 2.0))
 _PCT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
@@ -477,6 +490,18 @@ def _finding(check, part, parts, formula, value, unit, rng, want):
             "ok": bool(want[0] - 1e-12 <= lo and hi <= want[1] + 1e-12)}
 
 
+def _table_vref(info: dict) -> tuple | None:
+    """(Vref, ADJ pin current, datasheet) of the adjustable regulator the Value names, as a whole part number and maybe
+    its package. None for any other, and for a bare 'LM2596' drawn with the symbol of a fixed version."""
+    value = _PACKAGE.sub("", str(info.get("value", "")).strip())
+    for p, v, i, doc in _VREF:
+        if p.fullmatch(value):
+            own = re.sub(r"_.*", "", str(info.get("lib", "")).split(":")[-1])
+            stem = re.match(r"[A-Z]+\d+", value, re.I)[0].upper()
+            return None if own.upper().startswith(stem) and _FIXED.search(own[len(stem):]) else (v, i, doc)
+    return None
+
+
 def _regulators(b: _Board, findings, needs):
     for ref, info in sorted(b.parts.items()):
         fn = info.get("pinfn", {})
@@ -501,11 +526,11 @@ def _regulators(b: _Board, findings, needs):
         vref = it.get("vref")
         src = "intent"
         if vref is None:  # by the part's Value: an LM317 symbol valued 'XYZ9000' is not an LM317
-            vref = next((v for p, v in _VREF if p.search(str(info.get("value", "")))), None)
-            src = "table"
+            if known := _table_vref(info):
+                vref, src = known[0], f"table, {known[2]}"
         if vref is None:
             needs.append({"check": "regulator_output", "part": ref,
-                          "why": f"no Vref known for {info.get('value')}: give regulators.{ref}.vref"})
+                          "why": f"no Vref known for {info.get('value')} (a fixed version, or not in the table): give regulators.{ref}.vref"})
             continue
         vt = it.get("vref_tol", 0.01)
         rail = b.rail(out)
@@ -526,7 +551,7 @@ def _regulators(b: _Board, findings, needs):
             continue
         tt, tb = b.tol(rt), b.tol(rb)
         if pin.startswith("ADJ"):  # LM317 style: Vref between OUT and ADJ
-            iadj = next((i for p, i in _IADJ if p.search(str(info.get("value", "")))), 0.0)
+            iadj = (_table_vref(info) or (0, 0.0))[1]
             f = lambda v, a, c: v * (1 + c / a) + iadj * c  # noqa: E731
             formula = f"{vref:g} V ({src}) · (1 + {rb} {Rb:g} / {rt} {Rt:g})" + \
                 (f" + {iadj * 1e6:g} µA · {rb}" if iadj else "") + f" on {fb}, out {out}"
@@ -685,7 +710,7 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     from . import bus_checks
     for step in (_regulators, _leds, _crystals, _filters):
         step(b, findings, needs)
-    for step in (bus_checks.i2c, bus_checks.usb):
+    for step in (bus_checks.i2c, bus_checks.i2c_order, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
     judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
     if needs:
@@ -872,7 +897,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 NOT_LOOKED_AT = [
     "whether each chip has the capacitors its datasheet asks for",
     "supply, enable and boot pins left open or held the wrong way",
-    "I2C or SWD lines swapped, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
+    "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
     "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
     "an LED drawn the wrong way round",
     "a footprint with fewer pads than the symbol has pins, before there is a board",
