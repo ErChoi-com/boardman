@@ -453,6 +453,29 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     def keys(sk):
         a = att[sk]
         return a[0] == "decap", a[2]
+    # A pull-down hanging below its sideways pin stands across the rows under that pin. Among such
+    # resistors on one side of the anchor the lowest pin's goes down first and takes the near spot, so
+    # the wire of the pin above runs over it instead of through it: they keep the places they had in
+    # each order, only swapped among themselves, lowest pin first. Capacitors are left in their order:
+    # which of them stands nearest its pin matters more (the drawing check's decap_max) than a crossing.
+    apins, _, _, _ = anchor.geom(anchor.rot, anchor.mirror)
+
+    def hangs(sk):
+        a = att[sk]
+        pin = apins.get(a[2]) if a[1] == anchor.key else None
+        return bool(pin) and a[0] == "decap" and pin[2][1] == 0 and ref_prefix(by_key[sk].ref) != "C"
+
+    def lowest_first(order):
+        slots = [i for i, sk in enumerate(order) if hangs(sk)]
+        by_side: dict = {}
+        for i in slots:
+            by_side.setdefault(apins[att[order[i]][2]][2], []).append(i)
+        out = list(order)
+        for side in by_side.values():
+            ranked = sorted((order[i] for i in side), key=lambda sk: -apins[att[sk][2]][1])
+            for i, sk in zip(side, ranked):
+                out[i] = sk
+        return out
     orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
               lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
               lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
@@ -460,6 +483,8 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     seen = set()
     for key in orders:
         so = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
+        if anchor.key in so:
+            so[anchor.key] = lowest_first(so[anchor.key])
         sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
         if sig in seen:
             continue
