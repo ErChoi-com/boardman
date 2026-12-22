@@ -49,7 +49,6 @@ bench.repl_info
 bench_web.board_picture
 cosim.elf_symbols
 cosim_spice.codemodels
-cosim_spice.ngspice_lib
 firmware.check_pins
 firmware.renode_bases
 fw_props.calibration

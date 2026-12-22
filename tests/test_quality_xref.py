@@ -14,7 +14,7 @@ from pathlib import Path
 from quality import xref as X
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_GAPS = 92      # the length of quality/untested.txt: lower it with the list, never raise it
+MAX_GAPS = 91      # the length of quality/untested.txt: lower it with the list, never raise it
 README_OTHER = {"hello_world"}      # Zephyr's sample program
 
 
@@ -86,11 +86,12 @@ BOARD = """
 def _plant(work, test: str, readme: str = "", **files) -> X.Report:
     """A small repo with two tools (add_via, add_zone), a family `add`, sch_apply and the given test."""
     base = {
-        "kicad_mcp/__init__.py": "from . import board, families", "kicad_mcp/app.py": "mcp = _ALL = family = call_family = None",
+        "kicad_mcp/__init__.py": "from . import board", "kicad_mcp/app.py": "mcp = _ALL = family = call_family = None",
         "kicad_mcp/board.py": BOARD,
         "kicad_mcp/families.py": """
             from .app import _ALL, family
-            family("add", "doc", {n[4:]: n for n in _ALL if n.startswith("add_")})""",
+            def collect():
+                family("add", "doc", {n[4:]: n for n in _ALL if n.startswith("add_")})""",
         "kicad_mcp/batch.py": """
             from . import board as bd
             from .app import mcp
@@ -180,7 +181,3 @@ def test_names_that_do_not_exist_are_reported(work):
                "add_vias, add.vias, add(track={...})\n")
     assert X.readme_unknown(r.repo, r.repo.root / "README.md") == ["README.md:2 add_vias", "README.md:2 add.vias",
                                                                              "README.md:2 add.track"]
-    late = {"kicad_mcp/__init__.py": "from . import families, board"}     # families.py sees no board tool yet
-    r = _plant(work / "late", "", readme="add(zone={...})", **late)
-    assert "add_zone" in r.repo.tools and r.repo.families == {"add": {}}, r.repo.families
-    assert X.readme_unknown(r.repo, r.repo.root / "README.md") == ["README.md:1 add.zone"]

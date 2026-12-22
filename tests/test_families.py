@@ -159,6 +159,41 @@ def test_family_examples_are_real_calls():
         assert not wrong, f"{fam}({kind}=...): no arguments {wrong}; it takes {sorted(props)}"
 
 
+def test_no_tool_is_left_out_of_its_family():
+    """A tool named for a family's verb is one of its kinds. Catches: a module whose tools register after the
+    families were made, so that check(analog=...) is refused although check_analog exists."""
+    verbs = {**{f: f for f in app.FAMILIES}, "remove": "delete"}
+    odd = {"edit_check": "check"}                  # an edit's check, not an edit
+    out = {n: fam for n in app._ALL if n not in app.FAMILIES
+           and (fam := odd.get(n) or verbs.get(n.split("_")[0])) and n not in app.FAMILIES[fam].values()}
+    assert not out, f"tools in no family: {out}"
+    assert {"analog", "register_table", "impedance"} <= set(app.FAMILIES["check"]), sorted(app.FAMILIES["check"])
+
+
+def test_a_module_added_last_joins_its_families(work):
+    """A copy of the server with one more module at the end of its import, as the next one will be added.
+    Catches: families made at a point in the import order, which only the modules before it reach."""
+    import re
+    import subprocess
+    import sys
+    pkg = shutil.copytree(Path(app.__file__).parent, work / "kicad_mcp", ignore=shutil.ignore_patterns("__pycache__"))
+    (pkg / "zz_late.py").write_text("from .app import mcp\n\n\n@mcp.tool()\ndef check_late(n: int) -> int:\n"
+                                    "    \"\"\"Last in.\"\"\"\n    return n + 1\n", encoding="utf-8")
+    init = pkg / "__init__.py"
+    text, n = re.subn(r"(?m)^(from \. import .*?)(\s*#.*)?$", r"\1, zz_late", init.read_text(encoding="utf-8"))
+    assert n == 1, "kicad_mcp/__init__.py no longer imports its modules in one line: say here how it does"
+    init.write_text(text, encoding="utf-8")
+    code = (f"import sys; sys.path.insert(0, {str(work)!r})\n"
+            "import asyncio, json, kicad_mcp\n"
+            "out = asyncio.run(kicad_mcp.mcp.call_tool('check', {'late': {'n': 41}}))\n"
+            "names = {t.name for t in asyncio.run(kicad_mcp.mcp.list_tools())}\n"
+            "print(json.dumps([kicad_mcp.__file__, 'check_late' in names, (out[0] if isinstance(out, tuple) else out)[0].text]))\n")
+    r = subprocess.run([sys.executable, "-c", code], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300,
+                       env={k: v for k, v in os.environ.items() if k != "KICAD_MCP_TOOLS"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == [str(init), False, "42"], r.stdout
+
+
 def test_profile_naming_a_kind_advertises_only_that_kind():
     """Catches: a profile asking for add.zone getting all 38 add kinds (the design profile's budget
     tripled this way), or enable_tools('add.symbol') not adding the kind to the live schema."""

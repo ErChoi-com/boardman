@@ -363,6 +363,9 @@ mcp._tool_manager.get_tool = _get_tool
 
 def activate(spec: str | None = None) -> int:
     """Register the profile's tools (KICAD_MCP_TOOLS when spec is None). Returns how many are active."""
+    if not FAMILIES:            # only now: every module has registered its tools
+        from .families import collect
+        collect()
     _register(select(os.environ.get("KICAD_MCP_TOOLS", "all") if spec is None else spec))
     _ACTIVATED[0] = True
     return len(_ACTIVE)

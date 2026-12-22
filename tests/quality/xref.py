@@ -186,36 +186,16 @@ class Repo:
 
     # ---------------------------------------------------------------- tables the server builds
 
-    def _load_order(self, name: str, seen: list[str]) -> list[str]:
-        """The modules importing `name` loads, in order (a module comes after those it imports)."""
-        if name in seen or name not in self.modules:
-            return seen
-        at = len(seen)
-        seen.append(name)
-        todo = list(self.modules[name].tree.body)
-        while todo:
-            n = todo.pop(0)
-            if isinstance(n, (ast.Import, ast.ImportFrom)):
-                for a in n.names:
-                    for ref in self.imports([type(n)(**{**vars(n), "names": [a]})], self.modules[name]).values():
-                        self._load_order(ref[0], seen)
-            elif not isinstance(n, (*DEFS, ast.ClassDef)):
-                todo = [*ast.iter_child_nodes(n), *todo]
-        seen.append(seen.pop(at))
-        return seen
-
     def _families(self) -> dict[str, dict[str, str]]:
-        """families.py run as it stands, with the registry it needs replaced by the names of the tools
-        registered by then: a module kicad_mcp/__init__.py imports after families.py is in no family."""
+        """families.py run as it stands, with the registry it needs replaced by the names of the tools."""
         m = self.modules.get("kicad_mcp.families")
         if m is None:
             return {}
         out: dict = {}
         body = [n for n in m.tree.body if not isinstance(n, ast.ImportFrom)]
-        order = self._load_order("kicad_mcp", [])
-        before = set(order[:order.index(m.name)]) if m.name in order else set()
-        env = {"_ALL": {t for t, (mod, _) in self.tools.items() if mod in before}, "family": lambda name, doc, kinds: out.__setitem__(name, dict(kinds))}
+        env = {"_ALL": set(self.tools), "family": lambda name, doc, kinds: out.__setitem__(name, dict(kinds))}
         exec(compile(ast.Module(body, []), str(m.path), "exec"), env)
+        env["collect"]()
         return out
 
     def _ops(self) -> dict[str, dict[str, tuple]]:

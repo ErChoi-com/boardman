@@ -2,19 +2,33 @@
 
 A verb becomes a family when its tools do the same job on different things: list(nets={...}) instead
 of list_nets(...). Kinds keep the member's own name minus the verb, and their exact arguments. Verbs
-whose tools do different jobs (route_*, run_*) and one-off tools stay as they are."""
+whose tools do different jobs (route_*, run_*) and one-off tools stay as they are.
+
+This module only says which tools a family takes; activate() calls collect() once every module has
+registered its tools, so where a module stands in kicad_mcp/__init__.py's import doesn't matter."""
 from .app import _ALL, family
 
 
-def _kinds(*prefixes: str, extra: dict | None = None) -> dict:
-    """Every tool named <prefix><kind> for the prefixes, keyed by kind; extra adds odd-named members."""
-    out = {n[len(p):]: n for p in prefixes for n in sorted(_ALL) if n.startswith(p)}
-    out.update(extra or {})
-    return out
+_FAMILIES: list = []        # (name, instructions, function giving {kind: member}), in the order declared
 
 
-def _family(name: str, doc: str, kinds: dict) -> None:
-    family(name, " ".join(doc.split()) + f" Details of one kind: tool_help('{name}.<kind>').", kinds)
+def _kinds(*prefixes: str, extra: dict | None = None, but: tuple = ()):
+    """A function giving every tool named <prefix><kind> for the prefixes, keyed by kind; extra adds
+    odd-named members, `but` names tools that fit a prefix and belong elsewhere."""
+    def kinds() -> dict:
+        return {**{n[len(p):]: n for p in prefixes for n in sorted(_ALL) if n.startswith(p) and n not in but},
+                **(extra or {})}
+    return kinds
+
+
+def _family(name: str, doc: str, kinds) -> None:
+    _FAMILIES.append((name, " ".join(doc.split()) + f" Details of one kind: tool_help('{name}.<kind>').", kinds))
+
+
+def collect() -> None:
+    """Make the families out of the tools registered so far."""
+    for name, doc, kinds in [(name, doc, kinds()) for name, doc, kinds in _FAMILIES]:
+        family(name, doc, kinds)
 
 
 _family("calc", """Engineering calculators; nothing is read or written. trace_width / trace_resistance / via:
@@ -30,7 +44,7 @@ _family("list", """List what something holds, without changing it. Board kinds (
     I2C / SPI parts a Renode simulation of a board can hold (or, given a part, whether it can). Example:
     list(nets={'board_path': 'b.kicad_pcb'}).""", _kinds("list_"))
 _family("get", """Read the details of one thing. Board kinds (pads, net_at_point, ratsnest, design_rules,
-    stackup, stackup_layers, board_origins, net_colors) take board_path, pads also a footprint ref;
+    stackup, stackup_layers, layout_constraints, board_origins, net_colors) take board_path, pads also a footprint ref;
     schematic kinds (schematic_symbol, netlist, schematic_style, symbol_pins, unit_pins) take
     schematic_path and usually a ref; symbol_info, library_symbol and library_footprint read a library part
     by 'Library:Name'. Example: get(pads={'board_path': ..., 'ref': 'U1'}).""", _kinds("get_"))
@@ -56,9 +70,9 @@ _family("delete", """Delete or remove items; the file is saved, so take a checkp
 _family("edit", """Change an existing item in place, keeping its identity: pad, tracks, zone, text and graphic on
     a board (board_path; graphics and text by uuid), library_pad in a footprint library, drawing_sheet_item
     in a drawing sheet. Example: edit(pad={'board_path': ..., 'pads': ['U1.1'], 'size_mm': [1, 1.5]}).""",
-        {k: v for k, v in _kinds("edit_").items() if k != "check"})
+        _kinds("edit_", but=("edit_check",)))
 _family("check", """Check a design and report problems without changing it. board / copper / courtyard_overlaps /
-    diff_pairs / signals / stress: the board; design / voltages / analog / schematic_layout: the schematic and its
+    diff_pairs / edge_connectors / impedance / part_heat / signals / stress: the board; design / voltages / analog / schematic_layout: the schematic and its
     circuit; firmware_pins: the firmware's pin setup against the schematic; register_table: a register
     table written from a datasheet (format, cited pages, link, against a reference); edit: re-run ERC or
     DRC and compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
