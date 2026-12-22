@@ -177,12 +177,14 @@
   {
    "pattern": "^USB_C_Receptacle_HRO_TYPE-C-31-M-(12|17)",
    "rotation": 0,
-   "check": "angle: matthewlai/JLCKicadTools turns this connector 180 degrees, the tables made from it do not, so it is left as drawn"
+   "check": "angle: matthewlai/JLCKicadTools turns this connector 180 degrees, the tables made from it do not, so it is left as drawn",
+   "opening": [0, 1]
   },
   {
    "pattern": "^USB_C_Receptacle_XKB_U262-16XN-4BVC11",
    "rotation": 0,
-   "check": "position: the community table moves this connector 1.44 mm; which point JLC places it by is not known here, so it is at the middle of its pads"
+   "check": "position: the community table moves this connector 1.44 mm; which point JLC places it by is not known here, so it is at the middle of its pads",
+   "opening": [0, 1]
   },
   {
    "pattern": "^Relay_DPDT_Omron_G6K-2F-Y",

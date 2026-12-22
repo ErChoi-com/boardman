@@ -171,6 +171,28 @@ def test_the_package_says_how_each_part_was_turned(work):
     assert any(n.startswith("J1: to be checked") for n in res["notes"]) and any(F.PLACEMENT_NOTE in n for n in res["notes"]), res["notes"]
 
 
+def test_the_sheet_says_where_a_socket_opens(work):
+    """The judge is the footprint's own pads: the opening is on the side away from the row of signal pads."""
+    pcb = _board(work)
+    b = load(pcb)
+    want = {}
+    for i, (part, a, bottom) in enumerate((part, a, bottom) for part in ("HRO_TYPE-C-31-M-12", "XKB_U262-16XN-4BVC11")
+                                          for a in (0, 90, 135, 180, 270) for bottom in (False, True)):
+        fp = _put(b, f"Connector_USB:USB_C_Receptacle_{part}", f"J{i}", 12 + 18 * (i % 5), 12 + 22 * (i // 5), a, bottom)
+        at = {p.GetNumber(): p.GetPosition() for p in fp.Pads()}
+        sh = [p.GetPosition() for p in fp.Pads() if p.GetNumber() in ("SH", "S1")]
+        x = sum(p.x for p in sh) / len(sh) - (at["A5"].x + at["B5"].x) / 2
+        y = sum(p.y for p in sh) / len(sh) - (at["A5"].y + at["B5"].y) / 2
+        far = max(abs(x), abs(y)) / 2
+        want[f"J{i}"] = " ".join(w for w in ("bottom" if y > far else "top" if y < -far else "",
+                                             "right" if x > far else "left" if x < -far else "") if w)
+    save(b, pcb)
+    _call(F.fab_package, pcb, waive=WAIVE)
+    lines = {ln.split()[0]: ln for ln in (work / "b" / "fab" / "jlcpcb" / F.PLACEMENT_NOTE).read_text(encoding="utf-8").splitlines() if ln}
+    said = {ref: re.search(r"opening must face the ([a-z ]+) of the board", lines[ref])[1] for ref in want}
+    assert said == want and len(set(want.values())) >= 6, (said, want)
+
+
 def _poured(work):
     """A ground area over the board with a resistor in it, filled and saved."""
     from kicad_mcp.routing import fill_zones

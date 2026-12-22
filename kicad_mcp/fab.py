@@ -193,6 +193,13 @@ def _on_board(fp, dx: float, dy: float) -> tuple[float, float]:
     return dx * math.cos(a) + dy * math.sin(a), dy * math.cos(a) - dx * math.sin(a)
 
 
+def _faces(fp, dx: float, dy: float) -> str:
+    """Which edge of the board a direction of the part points to, as KiCad shows the board (seen from the top)."""
+    x, y = _on_board(fp, dx, dy)
+    names = ("right", "top right", "top", "top left", "left", "bottom left", "bottom", "bottom right")
+    return names[round(math.degrees(math.atan2(-y, x)) / 45) % 8]
+
+
 def _pads_center(fp):
     """The middle of the pads in the footprint's own frame, so that it is the same point of the part at any angle."""
     pos = fp.GetPosition()
@@ -223,6 +230,8 @@ def _placement(fp, rules, profile) -> dict:
                 corr, source = float(r.get("rotation", 0)), f"rule {r['pattern']}"
                 o = r.get("offset") or [0, 0]
                 off, check = (float(o[0]), float(o[1])), r.get("check")
+                if check and r.get("opening"):
+                    check += f". Its opening must face the {_faces(fp, *r['opening'])} of the board, seen from the top"
                 break
     pov = _field(fp, _POS_FIELDS)
     if pov:
