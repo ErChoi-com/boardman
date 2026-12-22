@@ -41,7 +41,7 @@ def _run(monkeypatch, netlist, board, rail_amps=0.0, power_nets=("vcc",)):
         return {}
     monkeypatch.setattr(CV, "_check_voltages", fake_check)
     comp = frozenset(power_nets)
-    tree = NS(comp_of={n: comp for n in power_nets}, power={comp})
+    tree = NS(comp_of={n: comp for n in power_nets}, power={comp}, supply=lambda c: list(power_nets))
     monkeypatch.setattr(ST, "_Tree", lambda b, nominal=False: tree)
     monkeypatch.setattr(ST, "_power", lambda t: {"rails": {"vcc": {"v": 5.0, "i_a": rail_amps}}})
     run = ST._Run(board)
@@ -98,7 +98,7 @@ def test_currents_that_do_not_add_up_fail(monkeypatch):
             then({"netlist": read, "vecs": vecs}, Path(d))
     monkeypatch.setattr(CV, "_check_voltages", fake_check)
     comp = frozenset(["vcc"])
-    tree = NS(comp_of={"vcc": comp}, power={comp})
+    tree = NS(comp_of={"vcc": comp}, power={comp}, supply=lambda c: ["vcc"])
     monkeypatch.setattr(ST, "_Tree", lambda b, nominal=False: tree)
     monkeypatch.setattr(ST, "_power", lambda t: {"rails": {}})
     b = _led_board(if_max=0.05)
@@ -135,3 +135,67 @@ def test_part_power_over_p_max_fails_and_resistors_are_left_to_resistor_power(mo
         run, out = _run(monkeypatch, LED_CIRCUIT, b)
         assert out["checks"]["part_power"]["status"] == want, out["checks"]
         assert {f["part"] for f in run.findings if f["check"] == "part_power"} == {"D1"}
+
+
+def test_a_dual_diode_subcircuit_is_not_checked_not_a_crash(monkeypatch):
+    """A three-pin diode part (BAV99 as a subcircuit) has no one forward current."""
+    net = ["VRAIL1 vcc 0 DC 5", "R1 vcc a 1k", "R2 vcc c 1k", "XD1 a c 0 dual",
+           ".subckt dual a1 a2 k", "Da a1 k dm", "Db a2 k dm", ".ends", ".model dm D"]
+    parts = {"R1": {"value": "1k", "lib": "Device:R"}, "R2": {"value": "1k", "lib": "Device:R"},
+             "D1": {"value": "BAV99", "lib": "Diode:BAV99"}}
+    pins = {"R1": {"1": "vcc", "2": "a"}, "R2": {"1": "vcc", "2": "c"}, "D1": {"1": "a", "2": "c", "3": "0"}}
+    run, out = _run(monkeypatch, net, _Board(parts, pins, {"D1": {"if_avg": 0.2}}))
+    v = out["checks"]["diode_forward"]
+    assert v["status"] == "not checked" and "more than two terminals" in v["why"], v
+
+
+def test_an_led_whose_ref_is_not_d_numbered_is_judged(monkeypatch):
+    """LED1 is simulated as element DLED1; 10 Ω from 5 V drives it far past 20 mA."""
+    net = ["VRAIL1 vcc 0 DC 5", "R1 vcc a 10", "DLED1 a 0 led", ".model led D(IS=1e-19 N=2 RS=5)"]
+    parts = {"R1": {"value": "10", "lib": "Device:R"}, "LED1": {"value": "Red", "lib": "Device:LED"}}
+    pins = {"R1": {"1": "vcc", "2": "a"}, "LED1": {"1": "0", "2": "a"}}
+    run, out = _run(monkeypatch, net, _Board(parts, pins, {"LED1": {"if_max": 0.02}}))
+    assert out["checks"]["diode_forward"]["status"] == "failed", out["checks"]
+    assert [f["part"] for f in run.findings if f["check"] == "diode_forward"] == ["LED1"]
+
+
+def test_when_the_currents_do_not_add_up_nothing_is_judged_on_them(monkeypatch):
+    """R1 read at 150 Ω where 100 Ω ran: kcl fails, and diode_forward is not checked rather than passed."""
+    ran = ["VRAIL1 vcc 0 DC 5", "R1 vcc a 100", "D1 a 0 led", "R9 a 0 1k", ".model led D(IS=1e-19 N=2 RS=5)"]
+    read = [ln.replace("R1 vcc a 100", "R1 vcc a 150") for ln in ran]
+
+    def fake_check(path, rails=None, then=None, **k):
+        with tempfile.TemporaryDirectory() as d:
+            vecs = SIM._run_worker([".title t"] + ran + [".end"], "op", Path(d), 60)["vectors"]
+            then({"netlist": read, "vecs": vecs}, Path(d))
+    monkeypatch.setattr(CV, "_check_voltages", fake_check)
+    comp = frozenset(["vcc"])
+    tree = NS(comp_of={"vcc": comp}, power={comp}, supply=lambda c: ["vcc"])
+    monkeypatch.setattr(ST, "_Tree", lambda b, nominal=False: tree)
+    monkeypatch.setattr(ST, "_power", lambda t: {"rails": {}})
+    b = _led_board(if_max=1.0)
+    b.parts["R9"], b.pins["R9"] = {"value": "1k", "lib": "Device:R"}, {"1": "a", "2": "0"}
+    out = ST._Run(b)._dc_parts(tree)
+    assert out["checks"]["kcl"]["status"] == "failed"
+    assert out["checks"]["diode_forward"]["status"] == "not checked", out["checks"]
+    assert out["currents"] == {}
+
+
+def test_a_connector_that_only_taps_a_rail_is_not_judged_on_the_rails_budget(monkeypatch):
+    """J2 sits on vcc, but power enters at J1: what J2 carries is not known, so it is not judged."""
+    parts = {"J1": {"value": "Conn", "lib": "Connector:Conn_01x02"}, "J2": {"value": "Hdr", "lib": "Connector:Conn_01x02"},
+             "R1": {"value": "10", "lib": "Device:R"}}
+    pins = {"J1": {"1": "vin", "2": "GND"}, "J2": {"1": "vcc", "2": "GND"}, "R1": {"1": "vcc", "2": "GND"}}
+    _run(monkeypatch, ["VRAIL1 vcc 0 DC 5", "R1 vcc 0 10"], _Board(parts, pins), rail_amps=0.5)  # stubs in place
+    comp = frozenset(["vcc"])
+    tree = NS(comp_of={"vcc": comp}, power={comp}, supply=lambda c: ["vin"])     # vcc's power enters at vin
+    run = ST._Run(_Board(parts, pins, {"J2": {"i_pin": 0.01}}))
+    out = run._dc_parts(tree)
+    assert out["checks"]["connector_pin"]["status"] == "doesn't apply", out["checks"]
+    assert not [f for f in run.findings if f["check"] == "connector_pin"]
+
+
+def test_a_part_with_no_power_rating_leaves_part_power_not_checked(monkeypatch):
+    run, out = _run(monkeypatch, LED_CIRCUIT, _led_board(if_max=0.05))
+    v = out["checks"]["part_power"]
+    assert v["status"] == "not checked" and "D1: no p_max" in v["why"], v

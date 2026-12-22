@@ -24,12 +24,15 @@ import re
 GROUND = "0"
 KCL_ABS_A = 1e-9        # A: ngspice's rshunt (1e12 Ω) and gmin leak this much per node at most
 KCL_REL = 1e-6          # of the largest current at the node: the solver's relative tolerance
+RSHUNT = 1e12           # Ω: check_voltages' .options rshunt, from every node to ground: |V|/RSHUNT leaks there
 _SCALE = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6, "g": 1e9,
           "t": 1e12, "mil": 25.4e-6}
 _TOKEN = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(meg|mil|[fpnumkgt])?[a-z]*$", re.I)
-# terminals per element letter (SPICE); X: every token but the last (the subcircuit name)
+# terminals per element letter (SPICE); X: every token before the subcircuit name.  M: 4 (drain gate
+# source bulk), or 3 for ngspice's VDMOS (drain gate source model), told apart by the 5th token naming a model
 _PINS = {"R": 2, "C": 2, "L": 2, "V": 2, "I": 2, "D": 2, "B": 2, "F": 2, "H": 2, "Q": 3, "J": 3,
          "M": 4, "E": 2, "G": 2, "S": 2, "W": 2}
+_BRANCH = "VLEFH"       # elements ngspice reports a branch current for (positive into the first terminal)
 
 
 def token_value(tok) -> float | None:
@@ -43,19 +46,32 @@ def token_value(tok) -> float | None:
 
 
 def elements(lines: list[str]) -> list[tuple[str, str, list[str], str]]:
-    """(name, letter, terminal nodes, rest) per element line of a netlist; E and G count only their output
-    pair (their control pair draws no current), F and H likewise."""
-    out = []
+    """(name, letter, terminal nodes, rest) per top-level element line of a netlist (a .subckt body is
+    skipped: its elements are not the circuit's own); E and G count only their output pair (their control
+    pair draws no current), F and H likewise.  X: the nodes are the tokens before the subcircuit's name,
+    which is the last token that is not a 'name=value' parameter."""
+    vdmos = {ln.split()[1].lower() for ln in lines if len(ln.split()) > 2 and ln.split()[0].lower() == ".model"
+             and ln.split()[2].lower().startswith("vdmos")}
+    out, depth = [], 0
     for ln in lines:
         t = ln.split()
-        if not t or ln.lstrip().startswith(("*", ".", "+")):
+        if not t:
+            continue
+        head = t[0].lower()
+        if head == ".subckt":
+            depth += 1
+            continue
+        if head == ".ends":
+            depth = max(depth - 1, 0)
+            continue
+        if depth or ln.lstrip().startswith(("*", ".", "+")):
             continue
         k = t[0][0].upper()
         if k == "X":
-            nodes = [x for x in t[1:-1] if "=" not in x]
-            out.append((t[0], k, nodes, t[-1]))
+            pos = [x for x in t[1:] if "=" not in x]
+            out.append((t[0], k, pos[:-1], pos[-1] if pos else ""))
         elif k in _PINS:
-            n = _PINS[k]
+            n = 3 if k == "M" and len(t) > 4 and t[4].lower() in vdmos else _PINS[k]
             out.append((t[0], k, t[1:1 + n], " ".join(t[1 + n:])))
     return out
 
@@ -69,79 +85,94 @@ def _dc_source(rest: str) -> float | None:
 
 
 def solve(elems, volts: dict, branch: dict) -> dict:
-    """{currents {element: A from its first terminal to its second (2-terminal) or [A into each terminal]},
+    """{currents {element: A from its first terminal to its second (2-terminal), [A into each terminal], or
+    {node: A into the part} when terminals share a node},
     how {element: 'ohm' | 'source' | 'kcl' | 'none'}, kcl {node: residual A} where every current was known
-    without the law, kcl_failed [{node, residual_a, largest_a}], unknown [elements whose current no rule
-    gives]}.  volts: {node: V} (node names lower case, ground '0'); branch: {source name lower: A} as
-    ngspice names them (v1#branch -> 'v1'), positive into the source's first terminal."""
+    without the law, kcl_failed [{node, residual_a, largest_a, limit_a}], unknown [elements whose current no
+    rule gives]}.  volts: {node: V} (node names lower case, ground '0'); branch: {element name lower: A} as
+    ngspice names them (v1#branch -> 'v1'), positive into the element's first terminal.
+
+    Kirchhoff is used two ways: at a node with one unknown current, and inside a part with one unknown
+    terminal (no charge builds up in it), but not inside a subcircuit (X), which may tie to ground inside
+    (an op-amp macro-model's output stage does).  A part's terminals on one node count as one current there
+    (a MOSFET's source tied to its bulk); a part with several terminals on one node gets a current per
+    terminal only where each is known."""
     v = {str(k).lower(): x for k, x in volts.items()}
     v[GROUND] = 0.0
-    # into[e] = [current INTO the element at each terminal]; None where not yet known
-    into, how = {}, {}
+    # part -> {node: current INTO the part from that node, or None}; terminals on one node merged
+    into, order, how = {}, {}, {}
     for name, k, nodes, rest in elems:
         nd = [n.lower() for n in nodes]
-        cur = [None] * len(nd)
-        if k == "R" and len(nd) == 2 and nd[0] in v and nd[1] in v:
+        order[name] = nd
+        cur = dict.fromkeys(nd)
+        if len(set(nd)) == 1:                    # both ends on one node: no current anywhere outside it
+            cur, how[name] = {nd[0]: 0.0}, "source"
+        elif k == "R" and len(nd) == 2 and nd[0] in v and nd[1] in v:
             r = token_value(rest.split()[0]) if rest else None
             if r:
                 i = (v[nd[0]] - v[nd[1]]) / r
-                cur, how[name] = [i, -i], "ohm"
+                cur, how[name] = {nd[0]: i, nd[1]: -i}, "ohm"
         elif k == "C":
-            cur, how[name] = [0.0] * len(nd), "source"
-        elif k == "V" and name.lower() in branch:
+            cur, how[name] = dict.fromkeys(nd, 0.0), "source"
+        elif k in _BRANCH and len(nd) == 2 and name.lower() in branch:
             i = branch[name.lower()]
-            cur, how[name] = [i, -i], "source"
-        elif k == "I":
+            cur, how[name] = {nd[0]: i, nd[1]: -i}, "source"
+        elif k == "I" and len(nd) == 2:
             i = _dc_source(rest)
             if i is not None:                    # SPICE: positive current flows n+ -> through the source -> n-
-                cur, how[name] = [i, -i], "source"
-        into[name] = (nd, cur)
-    measured = {name for name in how}            # known without Kirchhoff: these test the result
-    # Kirchhoff: a node with one unknown terminal current gives it; an element with one unknown terminal
-    # gets minus the sum of its others (charge does not build up inside a part)
+                cur, how[name] = {nd[0]: i, nd[1]: -i}, "source"
+        into[name] = (k, cur)
+    measured = set(how)                          # known without Kirchhoff: these test the result
+
+    def terms():
+        at: dict = {}
+        for name, (_, cur) in into.items():
+            for n in cur:
+                at.setdefault(n, []).append(name)
+        return at
+    at = terms()
     changed = True
     while changed:
         changed = False
-        at: dict = {}
-        for name, (nd, cur) in into.items():
-            for j, n in enumerate(nd):
-                at.setdefault(n, []).append((name, j))
-        for n, terms in at.items():
+        for n, parts in at.items():
             if n == GROUND:
                 continue
-            gaps = [(e, j) for e, j in terms if into[e][1][j] is None]
+            gaps = [e for e in parts if into[e][1][n] is None]
             if len(gaps) == 1:
-                e, j = gaps[0]
-                into[e][1][j] = -sum(into[x][1][y] for x, y in terms if (x, y) != (e, j))
+                e = gaps[0]
+                into[e][1][n] = -sum(into[x][1][n] for x in parts if x != e)
                 how.setdefault(e, "kcl")
                 changed = True
-        for name, (nd, cur) in into.items():
-            gaps = [j for j, c in enumerate(cur) if c is None]
-            if len(gaps) == 1 and len(cur) > 1:
-                cur[gaps[0]] = -sum(c for c in cur if c is not None)
+        for name, (k, cur) in into.items():
+            gaps = [n for n, c in cur.items() if c is None]
+            if k != "X" and len(gaps) == 1 and len(cur) > 1:
+                cur[gaps[0]] = -sum(c for c in cur.values() if c is not None)
                 how.setdefault(name, "kcl")
                 changed = True
-    at = {}
-    for name, (nd, cur) in into.items():
-        for j, n in enumerate(nd):
-            at.setdefault(n, []).append((name, j))
     kcl, failed = {}, []
-    for n, terms in sorted(at.items()):
-        if n == GROUND or not all(e in measured for e, _ in terms):
+    for n, parts in sorted(at.items()):
+        if n == GROUND or not all(e in measured for e in parts):
             continue
-        cs = [into[e][1][j] for e, j in terms]
+        cs = [into[e][1][n] for e in parts]
         res = sum(cs)
         big = max((abs(c) for c in cs), default=0.0)
+        limit = KCL_ABS_A + KCL_REL * big + abs(v.get(n, 0.0)) / RSHUNT
         kcl[n] = res
-        if abs(res) > KCL_ABS_A + KCL_REL * big:
-            failed.append({"node": n, "residual_a": res, "largest_a": big})
+        if abs(res) > limit:
+            failed.append({"node": n, "residual_a": res, "largest_a": big, "limit_a": limit})
     currents, unknown = {}, []
-    for name, (nd, cur) in into.items():
-        if any(c is None for c in cur):
+    for name, (k, cur) in into.items():
+        nd = order[name]
+        if any(c is None for c in cur.values()):
             unknown.append(name)
             how[name] = "none"
             continue
-        currents[name] = cur[0] if len(cur) == 2 else list(cur)
+        if len(set(nd)) < len(nd):              # terminals sharing a node: one current per node, not per pin
+            currents[name] = {n: cur[n] for n in dict.fromkeys(nd)}
+        elif len(nd) == 2:
+            currents[name] = cur[nd[0]]
+        else:
+            currents[name] = [cur[n] for n in nd]
     return {"currents": currents, "how": how, "kcl": kcl, "kcl_failed": failed, "unknown": sorted(unknown)}
 
 

@@ -130,3 +130,53 @@ def test_a_current_source_counts_as_measured():
 def test_token_values_are_read_as_ngspice_reads_them():
     assert DC.token_value("1Meg") == 1e6 and DC.token_value("1M") == 1e-3 and DC.token_value("4.7k") == 4700
     assert DC.token_value("4k7") is None and DC.token_value("R47") is None
+
+
+SUB_GND = [".subckt drv in out", "E1 out 0 in 0 1", "Rin in 0 10k", ".ends"]
+
+
+def test_a_subcircuit_grounded_inside_gets_no_current_by_its_own_balance():
+    """drv's output stage returns to ground inside, so X1's pin currents need not sum to zero: dc_currents
+    must not take X1.out = -X1.in. Here D2 and D3 then have no current from any rule: unknown, not wrong."""
+    lines = ["V1 a 0 DC 2", "X1 a o drv", "D1 o x dm", "RL x 0 1k", "D2 o y dm", "R2 y 0 2k", "D3 y 0 dm",
+             ".model dm D"] + SUB_GND
+    got = _solve(lines)
+    ref = _ammeters(lines, {"D1", "D2", "D3", "RL", "R2"})
+    for p, i in got["currents"].items():
+        if p in ref:
+            assert _close(i, ref[p]), (p, i, ref[p])
+    assert "D2" in got["unknown"] and "D3" in got["unknown"] and "X1" in got["unknown"], got
+    assert "Rin" not in got["how"] and "E1" not in got["how"], "a .subckt body is not part of the circuit"
+
+
+def test_subcircuit_parameters_are_not_nodes():
+    lines = ["V1 a 0 DC 2", "X1 a b rr r=2k", "R9 b 0 1k", ".subckt rr a b params: r=1k", "R1 a b {r}", ".ends"]
+    els = {e[0]: e for e in DC.elements(lines)}
+    assert els["X1"][2] == ["a", "b"] and els["X1"][3] == "rr" and "R1" not in els, els
+    got = _solve(lines)
+    assert _close(got["currents"]["X1"], _ammeters(lines, {"R9"})["R9"]), got   # a 2-pin X: a to b, as a resistor
+
+
+def test_a_mosfet_with_source_tied_to_bulk_gets_its_currents():
+    """M1 d g s s: source and bulk on one node count as one current there; a diode on the source then follows."""
+    lines = ["VDD vdd 0 DC 5", "VG g 0 DC 4", "RD vdd d 1k", "M1 d g s s nm", "D1 s 0 dm", ".model dm D",
+             ".model nm NMOS(VTO=1 KP=1e-3)"]
+    got = _solve(lines)
+    ref = _ammeters(lines, {"D1", "RD"})
+    assert _close(got["currents"]["D1"], ref["D1"]) and _close(got["currents"]["D1"], ref["RD"]), (got, ref)
+    m = got["currents"]["M1"]
+    assert set(m) == {"d", "g", "s"} and _close(m["d"], ref["RD"]) and _close(-m["s"], ref["RD"]), m
+
+
+def test_a_vdmos_has_three_terminals():
+    lines = ["VDD vdd 0 DC 12", "VG g 0 DC 10", "RD vdd d 10", "M1 d g 0 pw", ".model pw VDMOS(Vto=2 Kp=5)"]
+    els = {e[0]: e for e in DC.elements(lines)}
+    assert els["M1"][2] == ["d", "g", "0"], els
+    got = _solve(lines)
+    assert _close(got["currents"]["M1"][0], _ammeters(lines, {"RD"})["RD"]), got
+
+
+def test_a_high_voltage_node_is_not_failed_for_rshunts_leak():
+    """5 kV across 1 GΩ: rshunt (1e12 Ω to ground at every node) leaks nA, more than the fixed floor."""
+    got = _solve(["V1 a 0 DC 5000", "R1 a b 1e9", "R2 b 0 1e9"])
+    assert not got["kcl_failed"] and got["kcl"], got
