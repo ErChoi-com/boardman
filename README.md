@@ -194,6 +194,12 @@ tests/
   quality/structures.py  DiscordBot's structure templates: behaves_like_set / _map / _queue / _counter run random
                        histories against Python's own set, dict, deque, heapq and Counter, with an optional
                        save-and-reopen step; test_quality_structures.py checks the templates themselves
+  quality/xref.py      which test calls which tool or public firmware / modelgen function, read from the source
+                       (no KiCad); quality/untested.txt lists the ones with no test, and only gets shorter
+  quality/weak.py      tests that can't fail: no check, a constant, a swallowed assert, a verdict nobody reads
+  quality/mutation.py  changes one thing at a time in a module and names the changes its tests don't notice:
+                       `mutation.py kicad_mcp/bus_checks.py bus_checks`; --changed main --lines-only lists just
+                       the changed lines no test runs
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written

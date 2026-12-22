@@ -87,6 +87,7 @@ https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi
 `kicad_mcp/properties.py` is its `scripts/quality/properties.py` (property templates), with `catches`,
 `shrink` and stricter comparisons added. `tests/quality/structures.py` is its
 `scripts/quality/structures.py` (data-structure templates), copied unchanged.
+`tests/quality/mutation.py` is written after its `scripts/quality/mutation.py` and `changed_coverage.py`.
 `tests/test_quality_properties.py` and `tests/test_quality_structures.py` are its tests of the two,
 adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
