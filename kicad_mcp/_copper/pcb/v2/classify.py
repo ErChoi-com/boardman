@@ -362,8 +362,8 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
         own = (getattr(board, "rule_width", None) or {}).get(n)
         if own:
             # a custom rule's minimum for this net (.kicad_dru track_width with a condition): no segment
-            # falls below it, at a narrow pad either. A track laid narrower would be rejected by DRC and
-            # taken out again without a word; this way a pad the ruled width can't leave fails with its reason
+            # is planned below it, at a narrow pad either (DRC rejects a narrower one and it is taken
+            # out again). plan.py's neck_widths keeps to the same floor
             w, neck = max(w, own), max(neck, own)
         out[n] = (q(w), q(neck))
     return out

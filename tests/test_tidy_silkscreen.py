@@ -156,10 +156,19 @@ def test_tidy_shows_labels_clear_and_close(work):
         named = {(u["label"], u["could_be_read_as"]) for u in t["unclear"]}
         for ref, r in shown_box.items():
             for who, cb in cys:
-                if who == ref or who in shown_box:
+                if who == ref:
                     continue
-                if _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_BARE_MM - 1e-6:
+                if who not in shown_box and _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_BARE_MM - 1e-6:
                     assert (ref, who) in named, f"{ref} could be read as unlabelled {who}: not in unclear"
+                # ... and one whose own label lies further from it than this label does, within the wider reach
+                if who in shown_box and _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_MM - 1e-6 \
+                        and _gap(shown_box[who], cb) > _gap(r, cb) + 1e-6:
+                    assert (ref, who) in named, f"{ref} is nearer {who} than {who}'s own label: not in unclear"
+        for u in t["unclear"]:
+            r = shown_box[u["label"]]
+            assert u["own_mm"] == round(_gap(r, cy[u["label"]]), 2), u
+            assert u["other_mm"] == round(_gap(r, cy[u["could_be_read_as"]]), 2), u
+            assert ("no label" in u["why"]) == (u["could_be_read_as"] not in shown_box), u
         for a_, b_ in named:
             assert a_ in shown_box, (a_, b_)
             assert b_ not in shown_box or _gap(shown_box[b_], cy[b_]) > _gap(shown_box[a_], cy[b_]), (a_, b_)

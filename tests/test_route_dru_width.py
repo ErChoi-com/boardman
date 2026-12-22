@@ -164,9 +164,11 @@ def test_a_net_with_a_width_rule_is_never_necked_below_it():
 
     class _Board:
         rules = {"track_width": 0.15, "default": {"width": 0.2}}
-        nets = {"RULED": _Net(0.3), "PLAIN": _Net(0.2), "WIDE_CLASS": _Net(0.5)}
-        rule_width = {"RULED": 0.3}
-    w = classify.widths(_Board(), None, {}, {"RULED": "signal", "PLAIN": "signal", "WIDE_CLASS": "signal"})
+        nets = {"RULED": _Net(0.3), "PLAIN": _Net(0.2), "WIDE_CLASS": _Net(0.5), "PWR": _Net(0.3)}
+        rule_width = {"RULED": 0.3, "PWR": 0.3}
+    w = classify.widths(_Board(), None, {}, {"RULED": "signal", "PLAIN": "signal", "WIDE_CLASS": "signal",
+                                                "PWR": "power"})
+    assert w["PWR"][0] >= 0.3 and w["PWR"][1] == 0.3, w   # a power net keeps its wider width, the neck its rule
     assert w["RULED"] == (0.3, 0.3), w
     assert w["PLAIN"] == (0.2, 0.2), w
     assert w["WIDE_CLASS"] == (0.5, 0.2), w   # a class width may still neck to the Default at a tight pad

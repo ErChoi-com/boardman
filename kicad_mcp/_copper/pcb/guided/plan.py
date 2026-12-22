@@ -548,8 +548,9 @@ def resolve(board, plan: dict | None) -> Config:
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
         nc.neck_widths = []
-        if d.get("neck", True) and df_w < nc.width - 1e-9:
-            nc.neck_widths = [df_w]
+        ruled = getattr(board, "rule_width", {}).get(n) or 0.0   # no neck below a custom rule's width
+        if d.get("neck", True) and max(df_w, ruled) < nc.width - 1e-9:
+            nc.neck_widths = [max(df_w, ruled)]
         nc.layers_ok = _layers(board, d["layers"], f"{where}.layers") if d.get("layers") else glayers
         nc.layer_cost = dict(gcost)
         if d.get("prefer"):

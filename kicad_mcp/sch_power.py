@@ -448,7 +448,11 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                             out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
         return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
 
+    # then with the stub allowed through held label room, the symbol still out of it and out of the
+    # other pins' ways; only last with nothing kept
     return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes, block=held)
+            or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
+            or _stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
             or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts)
             or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
 
