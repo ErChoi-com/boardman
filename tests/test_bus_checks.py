@@ -69,14 +69,14 @@ def test_i2c_rise_sink_and_capacitance_match_um10204(work):
 
 def test_i2c_line_without_its_capacitance_or_pullup_is_a_need(work):
     """A pulled-up SDA with no intent, and an intent naming SCL that has no pull-up: each is in
-    needs, with no i2c finding and the design still passing. Catches: a default Cb invented, an
+    needs, with no i2c finding, and the design is not checked rather than passed. Catches: a default Cb invented, an
     intent line with nothing on it dropped silently."""
     sch = _new(work)
     _r(sch, "R1", "+3V3", "I2C_SDA", "4.7k", 40)
     _r(sch, "R2", "I2C_SCL", "GND", "100k", 80)
     out = _D().check_design(sch, {"i2c": {"I2C_SCL": {"mode": "fast", "cb_pf": 50}}})
     assert {(n["check"], n["part"]) for n in out["needs"]} == {("i2c_rise", "I2C_SDA"), ("i2c_rise", "I2C_SCL")}, out
-    assert not [f for f in out["findings"] if f["check"].startswith("i2c")] and out["passed"], out
+    assert not out["findings"] and out["passed"] is None and out["why"], out   # nothing computed: not a pass
 
 
 def test_i2c_pullup_rail_voltage_and_its_tolerance(work):
