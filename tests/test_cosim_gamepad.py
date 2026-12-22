@@ -122,15 +122,18 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
         with Stepper(net, ["v(a)"], tstop=1e4, tmax=g / 10, grid=g) as s:
             for k in range(1, c["start"] + 1):
                 s.step(k * g, pulses={"vp": (0.0, 0.0, 1e3, 1.0, 1e-9)} if k == 1 else None)
+            t0 = c["start"] * g + s.gap
+
+            def high(t):                        # seconds the wave has been high by t
+                n, part = divmod(max(t - t0, 0.0) * c["freq"], 1.0)
+                return (n * c["duty"] + min(part, c["duty"])) / c["freq"]
             assert s.kept == 3, s.kept          # the time, the clock and what was asked for
             for k in range(c["start"] + 1, c["start"] + 5):
                 r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)} if k == c["start"] + 1 else None)
-                assert abs(s.t - k * g) < 1e-9, f"slice ended at {s.t}, not on the grid at {k * g}"
-                mean = r["v(a)"]["mean"]
-                # whole periods in a slice, plus at most one part period
-                err = 3.3 * (1 / c["freq"]) / g + 0.01
-                assert abs(mean - 3.3 * c["duty"]) <= err, (f"slice {k}: mean {mean:.3f} V, the duty says "
-                                                           f"{3.3 * c['duty']:.3f} V (+-{err:.3f})")
+                # an edge of the wave less than tmax * 5e-5 before the slice's end takes the end's place in ngspice 47
+                assert abs(s.t - k * g) <= g / 10 * 5e-5, f"slice ended at {s.t}, not on the grid at {k * g}"
+                mean, want = r["v(a)"]["mean"], 3.3 * (high(k * g) - high((k - 1) * g)) / g
+                assert abs(mean - want) <= 0.005, f"slice {k}: mean {mean:.4f} V, the wave's is {want:.4f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})
             r = s.step((c["start"] + 6) * g)
             assert abs(r["v(a)"]["min"] - 1.2) < 1e-6 and abs(r["v(a)"]["max"] - 1.2) < 1e-6, r

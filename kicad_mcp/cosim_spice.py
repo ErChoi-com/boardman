@@ -288,7 +288,7 @@ class Stepper:
         lib = lib or ngspice_lib()
         body = [ln for ln in netlist if ln.strip().lower() != ".end"]
         self.grid = float(grid) if grid else None
-        # ngspice skips a breakpoint closer than tmax * 5e-5 to the one before
+        # ngspice skips a breakpoint closer than tmax * 5e-5 to the one before (after the first resume)
         self.gap = max(1e-9, tmax * 2e-4)
         body += [f"Vgrid_time grid_time 0 pwl(0 0 {tstop!r} {tstop!r})", "Rgrid_time grid_time 0 1meg"]
         if self.grid:
@@ -296,6 +296,10 @@ class Stepper:
             # after it: a slice stops exactly on the grid, and a changed source whose first edge is at
             # that second breakpoint gets ngspice's chain of breakpoints over all its later edges
             body += [f"Vgrid_mark grid_mark 0 pulse({' '.join(map(repr, self.flat(0.0)))})", "Rgrid_mark grid_mark 0 1meg"]
+            # and one for each PULSE source's own edges, see step()
+            self.marked = {m[1].lower() for ln in body if (m := re.match(r"(v\w+)\s+\S+\s+\S+\s+pulse\(", ln, re.I))} - {"vgrid_mark"}
+            for n in sorted(self.marked):
+                body += [f"Vedge_{n} edge_{n} 0 pulse({' '.join(map(repr, self.flat(0.0)))})", f"Redge_{n} edge_{n} 0 1meg"]
         if not body or not body[0].startswith("*"):
             body.insert(0, "* tracewright co-simulation")
         body += [f".save v(grid_time) {' '.join(save)}", ".end"]
@@ -398,6 +402,13 @@ class Stepper:
                 # then steps straight over the edges until the step collapses
                 shape = [lo, hi, self.edge_start, edge, edge, max(duty * period - edge, edge / 2), period]
             alter.append(f"alter @{name.lower()}[pulse] = [ {' '.join(repr(x) for x in shape)} ]")
+            if self.grid and name.lower() in self.marked:
+                # a PWM's rise starts where its period wraps: ngspice 47 steps over the rise when a time step lands there
+                # a rounding error early. A flat source with corners at both ends of the rise, neither at its own wrap,
+                # keeps them
+                mark = (self.flat(0.0) if duty <= 0 or duty >= 1 else
+                        [0.0, 0.0, self.edge_start - period / 2, period / 2, period / 8, edge, period])
+                alter.append(f"alter @vedge_{name.lower()}[pulse] = [ {' '.join(repr(x) for x in mark)} ]")
         for name, points in (pwl or {}).items():
             if not re.fullmatch(r"[a-z0-9_]+", name.lower()):
                 raise ValueError(f"bad source name {name!r}")
