@@ -141,3 +141,95 @@ def test_add_label_and_the_bus_label_tool_refuse_a_second_name(work):
             assert "'A'" in str(e) and ("'B'" in str(e) or "D[0..7]" in str(e)), e
         else:
             raise AssertionError(f"a second name on the point was accepted: {_pairs(sch)}")
+
+
+def _refused(call, *names):
+    try:
+        call()
+    except ValueError as e:
+        assert all(repr(n) in str(e) for n in names) and "Nothing was written" in str(e), e
+        return
+    raise AssertionError("two names on one point were accepted")
+
+
+def test_moving_snapping_renaming_and_fanning_out_refuse_a_new_pair(work):
+    """The tools that change labels without drawing one: each refuses the edit that would make a
+    point carry two names, names both, and leaves the file as it was."""
+    from kicad_mcp import sch_project_more as PM
+
+    sch = _fresh(work)
+    SC.add_label(sch, "A", 60.96, 50.8)
+    SC.add_label(sch, "B", 60.96, 55.88)
+    before = Path(sch).read_text(encoding="utf-8")
+    _refused(lambda: PM.move_label(sch, "B", 60.96, 50.8), "A", "B")
+    assert Path(sch).read_text(encoding="utf-8") == before
+
+    # two labels a hair apart, off the grid: snapping would put both on 60.96, 50.8
+    sch = _fresh(work)
+    s = SC.Sch(sch)
+    s.insert(SC._label_block("local", "A", 60.9, 50.8, 0))
+    s.insert(SC._label_block("local", "B", 61.0, 50.9, 0))
+    s.save()
+    before = Path(sch).read_text(encoding="utf-8")
+    _refused(lambda: PM.snap_schematic_to_grid(sch), "A", "B")
+    assert Path(sch).read_text(encoding="utf-8") == before
+
+    # a fan-out whose member labels land on a label that is already there
+    sch = _fresh(work)
+    out = SB.add_bus_fanout(sch, "D[0..3]", 101.6, 50.8)
+    assert _pairs(sch) == []
+    text = Path(sch).read_text(encoding="utf-8")
+    from kicad_mcp.sch_labels import _LABEL_AT
+    name, x, y = next((m.group(2), float(m.group(3)), float(m.group(4))) for m in _LABEL_AT.finditer(text)
+                      if m.group(2).startswith("D") and "[" not in m.group(2))
+    sch2 = _fresh(work)
+    SC.add_label(sch2, "OTHER", x, y)
+    before = Path(sch2).read_text(encoding="utf-8")
+    _refused(lambda: SB.add_bus_fanout(sch2, "D[0..3]", 101.6, 50.8), "OTHER", name)
+    assert Path(sch2).read_text(encoding="utf-8") == before, out
+
+
+def test_a_pair_already_on_the_sheet_can_still_be_taken_apart(work):
+    """A sheet saved with two names on one point (the old NodeX sheets) stays editable: moving one
+    of the two away is the repair, and it is not refused because of the pair it removes."""
+    from kicad_mcp import sch_project_more as PM
+
+    sch = _fresh(work)
+    s = SC.Sch(sch)
+    s.insert(SC._label_block("local", "A", 60.96, 50.8, 0))
+    s.insert(SC._label_block("local", "B", 60.96, 50.8, 0))
+    s.save()
+    assert len(_pairs(sch)) == 1
+    PM.move_label(sch, "B", 60.96, 55.88)
+    assert _pairs(sch) == []
+
+
+def test_label_pin_refuses_a_second_name_on_the_same_pin(work):
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8, ref="R1")
+    SC.label_pin(sch, "R1.1", "A")
+    before = Path(sch).read_text(encoding="utf-8")
+    try:
+        SC.label_pin(sch, "R1.1", "B")
+    except ValueError as e:
+        assert "'A'" in str(e) and "'B'" in str(e), e
+    else:
+        assert _pairs(sch) == [], "label_pin put a second name on the first one's point"
+        return                                   # it found another point: also fine
+    assert Path(sch).read_text(encoding="utf-8") == before
+
+
+def test_renaming_on_a_sheet_that_has_a_pair_is_not_refused_for_it(work):
+    """rename_net cannot make a new point with two names, so a pair that is already there must not
+    stop it; a third name moved onto that point is still refused."""
+    from kicad_mcp import sch_project_more as PM
+
+    sch = _fresh(work)
+    s = SC.Sch(sch)
+    for n in ("A", "B"):
+        s.insert(SC._label_block("local", n, 60.96, 50.8, 0))
+    s.insert(SC._label_block("local", "C", 60.96, 55.88, 0))
+    s.save()
+    PM.rename_net(sch, "A", "A2")
+    assert _pairs(sch) == [((60.96, 50.8), ["A2", "B"])]
+    _refused(lambda: PM.move_label(sch, "C", 60.96, 50.8), "C")

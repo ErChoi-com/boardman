@@ -33,6 +33,7 @@ import uuid as _uuidlib
 from pathlib import Path
 
 from . import hierarchy as H
+from .sch_labels import refuse_new_pairs
 from . import schematic as SC
 from . import sexpr as S
 from .app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
@@ -1056,6 +1057,7 @@ def move_label(schematic_path: str, name: str, x_mm: float, y_mm: float, relativ
         block = SC._shift_block(text[s:e], dx, dy, rot)
         text = text[:s] + block + text[e:]
         moved.append({"kind": h, "from": [ox, oy], "to": [round(ox + dx, 4), round(oy + dy, 4)]})
+    refuse_new_pairs(sch.text, text, f"moving the label {name!r}")
     sch.text = text
     sch.save()
     return {"name": name, "moved": moved[::-1]}
@@ -1366,6 +1368,7 @@ def snap_schematic_to_grid(schematic_path: str, grid_mm: float = 1.27) -> dict:
     for s, e, new in sorted(edits, reverse=True):
         text = text[:s] + new + text[e:]
     if edits:
+        refuse_new_pairs(sch.text, text, f"snapping to the {g} mm grid")
         sch.text = text
         sch.save()
     return {"grid_mm": g, "snapped": counts, "items": len(edits)}
@@ -1562,6 +1565,7 @@ def rename_net(schematic_path: str, old: str, new: str, merge: bool = False) -> 
         raise KeyError(f"Nothing on this sheet (or a global label / power symbol elsewhere) names {old!r}")
     for f, (s, text, _) in changed.items():
         check_not_open(f)
+        refuse_new_pairs(s.text, text, f"renaming {old!r} to {new!r} in {Path(f).name}")   # before any file is written
     for f, (s, text, _) in changed.items():
         s.text = text
         s.save()

@@ -195,14 +195,17 @@ def _gen_sheet(rng):
                 parts.append({"op": "place", "lib_id": "Amplifier_Operational:LM358", "ref": ref, "unit": u,
                               "at": at()})
                 pins += [f"{ref}.{p}" for p in LM358_UNITS[u]]
-    used = set()
+    used, named = set(), {}
     for _ in range(rng.randint(0, 12)):
         kind = rng.choice(["label", "label", "power", "wire", "wire", "global", "flag", "nc"])
         p = rng.choice(pins)
         if kind == "label":
-            ops.append({"op": "label", "pin": p, "net": rng.choice(["A", "B", "SDA", "OUT"])})
+            # a pin labelled twice keeps its first name: a second name on the same point joins two
+            # nets, and label_pin refuses that (tests/test_labels_one_point.py)
+            ops.append({"op": "label", "pin": p, "net": named.setdefault(p, rng.choice(["A", "B", "SDA", "OUT"]))})
         elif kind == "global":
-            ops.append({"op": "label", "pin": p, "net": rng.choice(["A", "VIN_SENSE"]), "kind": "global"})
+            ops.append({"op": "label", "pin": p, "net": named.setdefault(p, rng.choice(["A", "VIN_SENSE"])),
+                        "kind": "global"})
         elif kind == "power":
             ops.append({"op": "connect", "pin": p, "net": rng.choice(["GND", "GND", "+5V", "+3V3"])})
         elif kind == "wire":
@@ -308,7 +311,8 @@ def test_tidy_puts_passives_next_to_their_ic(work):
                 ops.append({"op": "label", "pin": op.pop("to"), "net": net})
                 op.update(pin=op.pop("from"), net=net)
         ops.append({"op": "label", "pin": "J1.1", "net": "IN"})
-        ops.append({"op": "label", "pin": "U1.2", "net": "IN"})
+        if not any(o.get("pin") == "U1.2" for o in ops):   # a second name on a labelled pin is refused
+            ops.append({"op": "label", "pin": "U1.2", "net": "IN"})
         return {"parts": parts, "ops": ops, "owner": owner}
 
     def f(case):

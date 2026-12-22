@@ -17,7 +17,7 @@ import re
 
 from . import sexpr as S
 from .app import mcp
-from .sch_labels import refuse_label_on_label
+from .sch_labels import refuse_label_on_label, refuse_new_pairs
 from .schematic import (GRID, Sch, _label_block, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
                         _sym_summary, _uuid, _wire, add_symbol)
 
@@ -394,6 +394,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
         for v in (t[0] + entry[0] + sx * wire, t[1] + entry[1] + sy * wire):
             _mm(v, "fan-out extent")
     sch = Sch(schematic_path)
+    was = sch.text
     pin_pts = [_any_pin_xy(sch, p) for p in pins] if pins is not None else None
     sch.insert(_bus_block(start, end))
     if label_bus:
@@ -410,6 +411,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
     if pin_pts is not None:
         for m, p in zip(members, pin_pts):
             _stub_label(sch, p, m, "local", 2.54)
+    refuse_new_pairs(was, sch.text, f"the fan-out of {bus.strip()!r}")
     sch.save()
     return {"bus": bus.strip(), "members": list(members), "spine": [list(start), list(end)],
             "bus_label_at": list(start) if label_bus else None, "wire_ends": ends,

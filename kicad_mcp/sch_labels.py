@@ -2,8 +2,10 @@
 
 KiCad joins nets by label name, so labels of two different names on the same point join both nets: a
 short that ERC only warns about (multiple_net_names) and that looks like one label on the drawing.
-Every tool that draws a label asks refuse_label_on_label first; the drawing check uses
-labels_sharing_a_point. Standard library only, so schematic.py and everything above it can import it.
+Tools that draw a label ask refuse_label_on_label first; tools that move, snap or rename labels
+compare the sheet before and after with refuse_new_pairs; the drawing check uses
+labels_sharing_a_point. (Not covered here: move_schematic_symbol dragging a stub's label, and
+hierarchy's sheet pins; one comparison in the schematic write would cover every path.) Standard library only, so schematic.py and everything above it can import it.
 """
 from __future__ import annotations
 
@@ -40,3 +42,16 @@ def refuse_label_on_label(sheet_text: str, name: str, x: float, y: float) -> Non
         raise ValueError(f"a label {name!r} at {pt} would sit on the label {others[0]!r} already there: two names on "
                          f"one point join the two nets ({name} and {', '.join(others)}). Put it on another point of "
                          f"its own net (a longer or shorter stub), or move the other label first")
+
+
+def refuse_new_pairs(before: str, after: str, what: str = "this edit") -> None:
+    """Raise ValueError when `after` (a sheet's text about to be written) has a point with two label
+    names that `before` did not have: for tools that move, snap or rename labels rather than draw
+    one. Pairs already on the sheet stay editable, so a sheet that has them can be put right."""
+    had = {pt: len(names) for pt, names in labels_sharing_a_point(before)}
+    new = [(pt, names) for pt, names in labels_sharing_a_point(after) if len(names) > had.get(pt, 1)]
+    if new:
+        pt, names = new[0]
+        raise ValueError(f"{what} would put the labels {', '.join(repr(n) for n in names)} on one point {pt}: two "
+                         "names on one point join the two nets. Nothing was written; move one of them elsewhere "
+                         "on its own net first")
