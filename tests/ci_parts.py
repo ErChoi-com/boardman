@@ -4,7 +4,8 @@
     ci_parts.py collect RECORD                write what a plain `pytest` collects, and the whole-flow scripts
     ci_parts.py tests OS PART PARTS RECORD    run this part's tests/test_*.py, as `python -m pytest` would
     ci_parts.py scripts OS PART PARTS RECORD  run this part's whole-flow scripts (tests/*_test.py)
-    ci_parts.py check RECORDS OS:PARTS...     fail unless the parts of each OS ran every test of the plain run once
+    ci_parts.py check RECORDS OS:PARTS...     fail unless the parts of each OS ran every test of the plain run once,
+                                              and skipped no more than ci_skips.json allows; name what was skipped
     ci_parts.py times RECORDS                 write ci_times.json anew from the jobs' records
 
 A file is never cut in two: tests in one file may share a board (test_board_e2e runs in stages). Files are dealt
@@ -12,6 +13,7 @@ out by the seconds in ci_times.json, the longest first, each to the part with th
 in there still runs, taken as a middling one; a stale time only makes the parts uneven.
 RECORD is a folder: plain.txt has a test per line, ran.txt an outcome, the seconds and the test per line, written
 as each test ends, so a crashed run shows what is missing. `check` needs nothing but Python.
+ci_skips.json has, per OS, how many tests of a file may be skipped and why. A skipped test has shown nothing.
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TIMES = HERE / "ci_times.json"
+SKIPS = HERE / "ci_skips.json"
 PYTEST = ["-p", "no:cacheprovider", "-q", "-rfE", "--timeout=900", "-W", "error::ResourceWarning",
           "--continue-on-collection-errors"]
 
@@ -129,9 +132,20 @@ def _read(record: Path) -> tuple[list[str], list[tuple[str, float, str]]]:
             [(o, float(s), t) for o, s, t in (ln.split(" ", 2) for ln in lines)])
 
 
-def check(records: Path, systems: dict[str, int]) -> list[str]:
+def skipped(records: Path, system: str, parts: int) -> dict[str, list[str]]:
+    """{file: its tests that were skipped} on one OS."""
+    out = {}
+    for part in range(1, parts + 1):
+        for outcome, _, t in _read(records / f"{system}-{part}")[1]:
+            if outcome == "skipped":
+                out.setdefault(t.split("::")[0], []).append(t)
+    return dict(sorted(out.items()))
+
+
+def check(records: Path, systems: dict[str, int], may_skip: dict | None = None) -> list[str]:
     """What is wrong with the records RECORDS/<os>-<part>, systems giving each OS's number of parts: [] when each
-    OS ran the plain run's tests once each."""
+    OS ran the plain run's tests once each and skipped only what may_skip (ci_skips.json) allows."""
+    may_skip = json.loads(SKIPS.read_text(encoding="utf-8")) if may_skip is None else may_skip
     bad = []
     for system, parts in systems.items():
         plain, by = None, {}
@@ -153,6 +167,10 @@ def check(records: Path, systems: dict[str, int]) -> list[str]:
                             ("ran more than once", {t for t, p in by.items() if len(p) > 1})):
             if tests:
                 bad.append(f"{system}: {len(tests)} {what}: {_some(tests)}")
+        for f, tests in skipped(records, system, parts).items():
+            most = may_skip.get(system, {}).get(f, [0])[0]
+            if len(tests) > most:
+                bad.append(f"{system}: {len(tests)} skipped in {f}, {most} allowed: {_some(set(tests))}")
     return bad
 
 
@@ -191,7 +209,12 @@ def main(argv: list[str]) -> int:
         case ["check", records, *systems] if systems:
             systems = {name: int(n) for name, n in (s.split(":") for s in systems)}
             bad = check(Path(records), systems)
-            print("\n".join(bad) or f"every test of a plain run ran once on {' and '.join(systems)}")
+            for system, parts in systems.items():
+                gone = skipped(Path(records), system, parts)
+                print(f"{system}: {sum(map(len, gone.values()))} skipped, so not tested there")
+                for t in (t for tests in gone.values() for t in tests):
+                    print(f"    {t}")
+            print("\n".join(bad) or f"every test of a plain run ran or was skipped as agreed on {' and '.join(systems)}")
             return 1 if bad else 0
         case ["times", records]:
             TIMES.write_text(json.dumps(times(Path(records)), indent=1) + "\n", encoding="utf-8")
