@@ -45,10 +45,27 @@ EDGE = {
     "J10": (X0 + 42, Y0 + H - 10, X0 + 76, Y0 + H),  # expansion (6.2 x 26.5), bottom edge
     "J11": (X0 + 76, Y0 + H - 10, X0 + W - 9, Y0 + H),
 }
-POWER = ["+12V", "+5V", "+9V", "VBUS", "Net-(J1-Pin_1)", "Net-(J8-Pin_1)", "Net-(J8-Pin_2)",
-         "/motor/MOT_B_N", "/motor/MOT_B_P", "Net-(D2-K)", "Net-(D3-K)"]
+# Nets without a label get their name from KiCad (Net-(J8-Pin_4)), and which nets the schematic
+# layout labels can change from one build to the next: such nets are given by one of their pads.
+POWER = ["+12V", "+5V", "+9V", "VBUS"]
+POWER_PADS = ["J1.1", "J8.1", "J8.2", "J8.3", "J8.4", "D2.1", "D3.1"]   # input, motor outputs, switch nodes
 RAILS_3V3 = ["+3V3", "+3.3VA"]
-USB = ["/usb_can/USB_DP_CONN", "/usb_can/USB_DM_CONN", "USB_DM_MCU"]
+USB_PADS = ["J4.A6", "J4.A7", "R18.2", "R17.2"]                        # D+ and D- at the socket and at the MCU
+CRYSTAL_PADS = ["Y1.1", "Y1.3"]
+
+
+def nets_at(pcb: Path, pads: list[str]) -> list[str]:
+    """The net on each of these pads, in their order."""
+    brd = load(str(pcb))
+    out = []
+    for pad in pads:
+        ref, num = pad.split(".")
+        names = {p.GetNetname() for fp in brd.GetFootprints() if fp.GetReference() == ref
+                 for p in fp.Pads() if p.GetNumber() == num}
+        if len(names) != 1 or not next(iter(names)):
+            raise ValueError(f"{pad}: expected one net on this pad, found {sorted(names)}")
+        out += [n for n in names if n not in out]
+    return out
 
 
 def files(folder: Path):
@@ -78,10 +95,10 @@ def setup(folder: Path) -> dict:
                         via_diameter_mm=0.6, via_drill_mm=0.3)
     # 0.2 mm: the USB-C VBUS/GND pads and the DRV8833's 0.65 mm-pitch outputs are no further apart
     rules.set_net_class(str(pcb), "Power", track_width_mm=0.8, clearance_mm=0.2,
-                        via_diameter_mm=0.8, via_drill_mm=0.4, nets=POWER)
+                        via_diameter_mm=0.8, via_drill_mm=0.4, nets=POWER + nets_at(pcb, POWER_PADS))
     rules.set_net_class(str(pcb), "Rail3V3", track_width_mm=0.4, clearance_mm=0.2,
                         via_diameter_mm=0.6, via_drill_mm=0.3, nets=RAILS_3V3)
-    rules.set_net_class(str(pcb), "USB", track_width_mm=0.25, clearance_mm=0.2, nets=USB)
+    rules.set_net_class(str(pcb), "USB", track_width_mm=0.25, clearance_mm=0.2, nets=nets_at(pcb, USB_PADS))
     return {"footprints": len(sync["added"]) + len(sync.get("value_updated", [])), "nets": sync["nets"],
             "missing_footprint": sync["symbols_without_footprint"], "holes": holes,
             "layers": stack.get("copper_layers", stack) if isinstance(stack, dict) else stack}
@@ -118,8 +135,8 @@ def route(folder: Path) -> dict:
     t = time.time()
     # what needs room goes first: the crystal (short and direct), then the wide power and motor
     # copper and the driver's control lines, then USB; everything else fills in after
-    first = (["Net-(U1-PH0)", "Net-(U1-PH1)"] + POWER + RAILS_3V3 +
-             ["DRV_nSLEEP", "DRV_AIN1", "DRV_AIN2", "DRV_BIN1"] + USB)
+    first = (nets_at(pcb, CRYSTAL_PADS) + POWER + nets_at(pcb, POWER_PADS) + RAILS_3V3 +
+             ["DRV_nSLEEP", "DRV_AIN1", "DRV_AIN2", "DRV_BIN1", "DRV_BIN2"] + nets_at(pcb, USB_PADS))
     r = guided_route.route_board(str(pcb), ripup="all", plan={"order": first, "global": {"time_budget_s": 600}})
     out = {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool)) or k == "drc"}
     out["seconds"] = round(time.time() - t)
