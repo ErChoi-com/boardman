@@ -433,7 +433,7 @@ def test_two_nets_joined_under_two_names_stop_the_order(work):
         res = _call(F.fab_package, p["board"], waive=[c for c in F.CHECKS if c != "erc"])
         return [x for x in res.get("blocked_by", []) if x["code"] == "erc"]
     assert erc() == []
-    label_pin(sch, "R1.1", "OTHER")
+    label_pin(sch, "R1.1", "OTHER", stub_mm=7.62)  # further out on the wire: label_pin refuses two names on one point
     said, = erc()
     assert "1 ERC error" in said["why"] and "OTHER" in said["why"] and "exclude" in said["fix"], said
 
