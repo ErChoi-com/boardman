@@ -1,0 +1,43 @@
+# Chips boardman can't run firmware for yet
+
+What simulators exist for them, what each lacks, and what is recommended. This is from reading their source, not from
+running them, except where it says so. Written December 2026.
+
+What boardman runs today: STM32 and the other chips Renode has a platform for, ATmega328P and ATtiny85 (avr8js), RP2040
+(rp2040js). A new backend has to load firmware, run for an exact time, give and take pin levels, take ADC volts, pass
+UART bytes, and say what it doesn't simulate (`kicad_mcp/fwsim.py`).
+
+Every simulator below except Renode is under the GPL. It would run as a separate program, fetched at setup, never copied
+into this repository or linked with it.
+
+| Chip | Best candidate | Would work | Missing | Recommendation |
+|---|---|---|---|---|
+| 8051 | ucsim | CPU, pins, timers, UART | SPI, I2C, ADC; its PCA's PWM output has a bug (`pca.cc:283-290`) | worth building when a board needs one |
+| STM8 | ucsim | CPU, some timers and UART | too many of the peripherals ordinary firmware sets up | not now |
+| ESP32 family | Espressif's QEMU 9.2 | CPU, flash, UART: ESP-IDF programs boot (its own claim, not tried) | pins stop at a stub (`hw/gpio/esp32_gpio.c`), no ADC, no radio | not now: without pins there is no board |
+| ESP32, second choice | lcgamboa's QEMU fork (used by PICSimLab) | also brings pins out | one maintainer's fork, no radio | the one to try first if ESP32 is wanted |
+| PIC, 8 bit | picsim | CPU, pins, ADC, UART behind a C interface | 16- and 32-bit PICs | worth building when a board needs one |
+| PIC, 8 bit, others | gpsim, SimulIDE | wider set of chips | no plain programming interface | second choice |
+
+ucsim opens its TCP console on every network interface: drive it through its standard input instead.
+
+## Radio
+
+Renode is the only one with radios. It passes whole packets between simulated chips over a simulated medium, IEEE 802.15.4
+or Bluetooth LE, with an optional range. It has models for the nRF52840, CC2538, CC2520, CC1200, AT86RF233 and Silicon Labs
+xG22, xG24 and xG301.
+
+- What it could test: two nRF52840 boards exchanging Bluetooth LE or 802.15.4 packets, and what the firmware does when
+  packets are lost.
+- What it can't: anything about the antenna, matching network, output power, interference or range on a real board. A
+  packet either arrives or doesn't.
+- No Wi-Fi: neither Espressif's QEMU nor Renode simulates the ESP32's radio.
+
+Recommendation: run Renode's own nRF52840 model from boardman when a board with that chip comes up. It needs a second
+machine in the same emulation, which boardman doesn't start today. Don't write a radio model.
+
+## USB on other chips
+
+boardman's USB device model is the STM32F0's full-speed peripheral and covers the STM32F042 and F072. The RP2040's USB is
+reported as not simulated. The host side (`BoardmanUsbHost.cs`, `BoardmanUsbIp.cs`) only needs a device that answers
+SETUP, IN and OUT packets, so another chip needs a new device model and nothing else.
