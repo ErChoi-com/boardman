@@ -209,7 +209,7 @@ function buildBoard() {
     }
   }
   for (const ref of plan.usb_parts.slice(0, 1)) {
-    const p = partOf(ref); if (!p || !plan.not_simulated.some(n => n.startsWith("USB"))) continue;
+    const p = partOf(ref); if (!p || plan.usb || !plan.not_simulated.some(n => n.startsWith("USB"))) continue;
     const left = p.cx - p.w / 2 - 1 > 20;
     const t = el("svg:text", { class:"tag small", x: left ? p.cx - p.w / 2 - 1 : p.cx + p.w / 2 + 1, y:p.cy, "text-anchor": left ? "end" : "start", text:"USB not simulated" }, svg);
     t.style.fill = "#ffcf7a";
@@ -317,6 +317,7 @@ function buildPanel() {
   const notes = $("notes");
   if (!plan.not_simulated.length) el("div", { class:"note", text:"Everything the bench found on this board is simulated." }, notes);
   for (const n of plan.not_simulated) el("div", { class:"note", text:n }, notes);
+  el("div", { id:"noticed" }, notes);
   el("div", { class:"note", text:"Supply voltage isn't simulated: the board always runs as if its supply were in range." }, notes);
 }
 
@@ -348,7 +349,7 @@ function render() {
   }
   for (const [pin, q] of Object.entries(state.pins || {})) {
     if (q.duty == null) continue;
-    el("div", { text:`PWM ${pin} (${q.net}) ${q.timer}` }, outs);
+    el("div", { text:`PWM ${pin} (${q.net}) ${q.timer || ""}` }, outs);
     el("div", { text:(q.duty * 100).toFixed(1) + "%" }, outs);
   }
   for (const w of widgets.sticks) {
@@ -362,7 +363,7 @@ function render() {
     el("td", { text:(q.mode || "?") + (q.af != null ? ` AF${q.af}` : "") }, tr);
     el("td", { text:q.pull || "" }, tr);
     el("td", { text: q.level == null ? "" : String(q.level), class: q.level ? "hi" : "" }, tr);
-    el("td", { text: q.duty != null ? `${(q.duty * 100).toFixed(1)}% ${q.timer}` : q.volts != null ? `${q.volts.toFixed(3)} V in` : q.held ? `held ${q.held}` : "" }, tr);
+    el("td", { text: q.duty != null ? `${(q.duty * 100).toFixed(1)}% ${q.timer || ""}` : q.volts != null ? `${q.volts.toFixed(3)} V in` : q.held ? `held ${q.held}` : "" }, tr);
   }
   for (const [u, text] of Object.entries(state.uart || {})) {
     const pre = $(`uart-${u}`); if (!pre) continue;
@@ -372,6 +373,8 @@ function render() {
   }
   const errs = $("errors"); errs.innerHTML = "";
   for (const e of state.errors || []) el("div", { class:"err", text:e }, errs);
+  const seen = $("noticed"); seen.innerHTML = "";
+  for (const n of state.noticed || []) el("div", { class:"note", text:n }, seen);
   if (lastError && Date.now() - lastErrorAt > 8000 && !pollError) lastError = "";
   if (lastError) el("div", { class:"err", text:lastError }, errs);
   // the side panel follows the board: a pin held or a voltage set by a tool call shows here too

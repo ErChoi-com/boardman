@@ -25,6 +25,7 @@ from kicad_mcp.app import KICAD_CLI, forget, load, load_footprint
 from kicad_mcp.board import delete_footprint
 from kicad_mcp.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, run_drc, run_erc
 from kicad_mcp.project import create_project
+from kicad_mcp.routing import fill_zones
 from kicad_mcp.schematic import add_symbol, label_pin
 from kicad_mcp.verdict import unchecked, verdict
 
@@ -122,6 +123,12 @@ def _ignore(pcb, *kinds):
     pro.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _without_c11(pcb):
+    """C11 off the board, and the copper areas filled again, as an edit on the board leaves them."""
+    delete_footprint(pcb, "C11")
+    _call(fill_zones, pcb)
+
+
 def _blocked_naming(pcb, *names):
     assert _judge(pcb), "KiCad sees no difference: the fault was not made"
     res = _order(pcb)
@@ -148,7 +155,7 @@ def test_the_untouched_example_still_ships_with_every_check_made(work):
 
 def test_a_part_missing_from_the_board_stops_the_order(work):
     pcb, _ = _gamepad(work)
-    delete_footprint(pcb, "C11")
+    _without_c11(pcb)
     _blocked_naming(pcb, "C11")
     res = _order(pcb, "parity")     # the user's own call: it ships, and it and its record keep saying so
     assert res["ok"] is True and res["checks"]["parity"]["status"] == "failed", res
@@ -192,6 +199,7 @@ def test_another_size_only_on_the_board_stops_the_order(work):
     b.Delete(old)
     b.Save(pcb)
     forget(pcb)
+    _call(fill_zones, pcb)
     res = _order(pcb, "drc", "unrouted", "silk_labels", "silk_edge")
     assert res["ok"] is False and _codes(res) == ["parity"], res
     assert "R1" in res["blocked_by"][0]["why"] and "R_1206_3216Metric" in res["blocked_by"][0]["why"], res
@@ -223,7 +231,7 @@ def test_a_part_only_on_the_board_stops_the_order(work):
 def test_waiving_everything_keeps_every_accepted_fault_on_record(work):
     """Catches: a waived check left out, so nobody hears what was accepted."""
     pcb, sch = _gamepad(work)
-    delete_footprint(pcb, "C11")
+    _without_c11(pcb)
     text = sch.read_text(encoding="utf-8")
     sch.write_text(text[:text.rindex(")")] + '\t(label "NOWHERE" (at 20.32 20.32 0) (effects (font (size 1.27 1.27))) '
                    '(uuid "0b6f4a43-6a4c-4d5e-9c39-2f3a1e5b7c12"))\n)\n', encoding="utf-8")
@@ -278,7 +286,7 @@ def test_a_schematic_kicad_cannot_read_is_not_zero_differences(work):
 def test_a_difference_the_project_ignores_refuses_the_order(work):
     """Severity 'ignore' takes a kind out of KiCad's report altogether."""
     pcb, _ = _gamepad(work)
-    delete_footprint(pcb, "C11")
+    _without_c11(pcb)
     _ignore(pcb, "missing_footprint")
     res = _order(pcb)
     assert res["ok"] is False and _codes(res) == ["parity"], res
@@ -404,11 +412,30 @@ def test_an_ignored_output_conflict_is_said(work):
 
 def test_a_fault_found_does_not_hide_what_was_not_looked_for(work):
     pcb, _ = _gamepad(work)
-    delete_footprint(pcb, "C11")
+    _without_c11(pcb)
     _ignore(pcb, "extra_footprint")
     res = _order(pcb, "parity")
     assert res["ok"] is True and any("C11" in a["why"] for a in res["accepted"]), res
     assert any(n.startswith("parity:") and "extra_footprint" in n for n in _manifest(res)["not_checked"]), _manifest(res)
+
+
+def test_two_nets_joined_under_two_names_stop_the_order(work):
+    """Two labels on one spot: KiCad only warns, and the board follows the schematic, so parity sees nothing. Catches:
+    the shorted board ordered, as the saved NodeX could be; and a net with one name refused."""
+    p = create_project(str(work / "j"), "j")
+    sch = p["schematic"]
+    for i, ref in enumerate(("R1", "R2")):
+        add_symbol(sch, "Device:R", 50.8 + 25.4 * i, 50.8, ref=ref, value="10k")
+        for pin, net in (("1", "A"), ("2", "B")):
+            label_pin(sch, f"{ref}.{pin}", net)
+
+    def erc():
+        res = _call(F.fab_package, p["board"], waive=[c for c in F.CHECKS if c != "erc"])
+        return [x for x in res.get("blocked_by", []) if x["code"] == "erc"]
+    assert erc() == []
+    label_pin(sch, "R1.1", "OTHER")
+    said, = erc()
+    assert "1 ERC error" in said["why"] and "OTHER" in said["why"] and "exclude" in said["fix"], said
 
 
 # ---------------------------------------------------------------- what counts as a part
