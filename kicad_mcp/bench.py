@@ -657,7 +657,7 @@ class Bench:
     def usbip(self, port: int = 0) -> int:
         """Hand the USB device to a real Linux PC in place of the simulated host: a USB/IP server on this machine's
         127.0.0.1 only. Returns its port; there, `usbip attach -r 127.0.0.1 -b 1-1` (standard port 3240) plugs it in."""
-        if not self.plan["usb"]:
+        if not (self.plan["usb"] or self.plan.get("usbip")):
             raise KeyError("this board's machine has no simulated USB")
         with self._turn():
             self.usbip_port = self.backend.usbip(port)

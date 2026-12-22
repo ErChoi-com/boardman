@@ -1,4 +1,4 @@
-/* USB/IP client + what the kernel made of the device: evdev events, hidraw descriptor, ttyACM echo */
+/* USB/IP client + what the kernel made of the device: evdev events, hidraw descriptor, ttyACM echo, a disk's files */
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -10,7 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <termios.h>
 #include <time.h>
@@ -32,11 +34,23 @@ static int attach(const char*ip,int port){
     close(s);sleep(1);
   }
   return -1;}
+/* the disk's README, and a file written, unmounted and read back */
+static int disk(void){
+  if(access("/dev/sda",F_OK))return 0;
+  mkdir("/disk",0700);
+  if(mount("/dev/sda","/disk","vfat",0,"iocharset=cp437")){perror("G disk");return 1;}
+  char b[4096]={0};int f=open("/disk/readme.txt",O_RDONLY),n=read(f,b,sizeof b-1);close(f);
+  for(char*p=b;*p;p++)if(*p=='\r'||*p=='\n')*p='~';
+  printf("G disk readme %d '%s'\n",n,b);
+  f=open("/disk/linux.txt",O_WRONLY|O_CREAT,0600);n=write(f,"written by Linux",16);close(f);
+  if(umount("/disk")||mount("/dev/sda","/disk","vfat",MS_RDONLY,"iocharset=cp437"))perror("G disk again");
+  memset(b,0,sizeof b);f=open("/disk/linux.txt",O_RDONLY);n=read(f,b,sizeof b-1);close(f);printf("G disk file %d '%s'\n",n,b);umount("/disk");
+  return 1;}
 int main(int c,char**v){
   setvbuf(stdout,0,_IOLBF,0);
   if(!strcmp(v[1],"mod")){for(int i=2;i<c;i++){int f=open(v[i],O_RDONLY);if(syscall(SYS_finit_module,f,"",0))printf("G mod %s failed\n",v[i]),perror("");close(f);}return 0;}
   if(attach(v[1],atoi(v[2])))return printf("G attach failed\n"),1;
-  double end=now()+atoi(v[3]),t0=now();int ev=-1,hr=-1,tty=-1,sent=0;char line[4096];int ln=0;
+  double end=now()+atoi(v[3]),t0=now();int ev=-1,hr=-1,tty=-1,sent=0,dsk=0;char line[4096];int ln=0;
   while(now()<end){
     if(ev<0){char n[64];for(int i=0;i<8;i++){sprintf(n,"/dev/input/event%d",i);int f=open(n,O_RDONLY|O_NONBLOCK);char nm[128]="";if(f<0)continue;struct input_id id;
         ioctl(f,EVIOCGNAME(128),nm);ioctl(f,EVIOCGID,&id);if(id.bustype==BUS_USB){ev=f;printf("G evdev %s '%s' %04x:%04x\n",n,nm,id.vendor,id.product);
@@ -48,6 +62,7 @@ int main(int c,char**v){
     if(hr>=0&&!sent&&now()-t0>8){uint8_t o[2]={0,200};int w=write(hr,o,2);printf("G output report written %d\n",w);sent=1;}
     struct input_event e;while(ev>=0&&read(ev,&e,sizeof e)==sizeof e)if(e.type==EV_KEY||e.type==EV_ABS)printf("G event %.3f type %d code %d value %d\n",now()-t0,e.type,e.code,e.value);
     char b[256];int n;while(tty>=0&&(n=read(tty,b,sizeof b))>0)for(int i=0;i<n;i++){if(b[i]=='\n'){line[ln]=0;printf("G tty %d chars '%s'\n",ln,line);ln=0;}else if(ln<4000)line[ln++]=b[i];}
+    if(!dsk)dsk=disk();
     usleep(2000);
   }
   printf("G done\n");return 0;}

@@ -6,7 +6,7 @@ const EDGES = 0xc, PAD_RESET = 0x56, DORMANT = 0x636f6d61, ADC_CLOCKS = 96;
 const NAMES = ['ADC', 'BUSCTRL', 'DMA', 'I2C0', 'I2C1', 'IO_BANK0', 'IO_QSPI', 'JTAG', 'PADS_BANK0', 'PADS_QSPI', 'PIO0', 'PIO1',
   'PLL_SYS', 'PLL_USB', 'PWM', 'RTC', 'SPI0', 'SPI1', 'SYSCFG', 'SYSINFO', 'TBMAN', 'TIMER', 'UART0', 'UART1', 'USBCTRL'];
 // blocks whose registers this doesn't put back: said if the firmware had set them before
-const KEPT = { DMA: 0x50000, I2C0: 0x40044, I2C1: 0x40048, RTC: 0x4005c, SPI0: 0x4003c, SPI1: 0x40040, TIMER: 0x40054, USBCTRL: 0x50110 };
+const KEPT = { DMA: 0x50000, I2C0: 0x40044, I2C1: 0x40048, RTC: 0x4005c, SPI0: 0x4003c, SPI1: 0x40040, TIMER: 0x40054 };
 
 export function completeBlocks(rp, clock, note) {
   resets(rp, note);
@@ -39,6 +39,7 @@ function resets(rp, note) {
       rp.updateIOInterrupt();
     },
     PADS_BANK0: () => { for (const g of rp.gpio) { g.padValue = PAD_RESET; g.checkForUpdates(); g.refreshInput(); } },
+    USBCTRL: () => rp.usbCtrl.drop?.(),
     PWM: () => { rp.pwm.writeUint32(0xa8, 0); for (const s of rp.pwm.channels) s.reset(); all(rp.pwm, [[0xa4, 0xff], [0xac, 0]]); },
   };
   for (const i of [0, 1]) {

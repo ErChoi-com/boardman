@@ -1,7 +1,8 @@
 """The simulated USB device handed to a real computer over USB/IP (data/renode/TracewrightUsbIp.cs).
 
 Two clients: one written here, which sends the protocol's bytes one by one, and a stock Linux kernel in QEMU, whose own
-hid-generic, evdev and cdc-acm drivers take the device. The second needs qemu-system-x86_64, busybox (static), zstd, cpio
+hid-generic, evdev and cdc-acm drivers take the device. Two devices: the STM32F072 in Renode, and
+the RP2040 in rp2040js with TinyUSB's own examples, unmodified (TINYUSB_PATH: a checkout). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
 and TRACEWRIGHT_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
 import os
@@ -16,12 +17,15 @@ import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
+import test_fwsim_rp2040 as R
 import test_usb as T
 from kicad_mcp import bench as B
+from kicad_mcp import fwsim
 from kicad_mcp import usb_overlay as U
 
 HERE = Path(__file__).resolve().parent
 MODULES = ("hid/hid", "hid/hid-generic", "hid/usbhid/usbhid", "usb/usbip/usbip-core", "usb/usbip/vhci-hcd", "usb/class/cdc-acm",
+           "usb/storage/usb-storage",
            "input/joydev")
 
 
@@ -159,15 +163,19 @@ def test_the_bench_offers_usbip_again_after_a_restart():
 
 
 # ---------------------------------------------------------------------------- a real Linux host
+def _skip(why: str):
+    """Not here; but the Linux CI job installs everything, so there it is a failure."""
+    assert not (os.environ.get("CI") and sys.platform == "linux"), why
+    raise unittest.SkipTest(why)
+
+
 def _linux() -> tuple[Path, Path]:
     """(kernel, initramfs with this test's client)"""
     root = Path(os.environ.get("TRACEWRIGHT_LINUX") or "/nonexistent")
     kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
     missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
     if not kernel or missing:
-        why = (f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
-        assert not (os.environ.get("CI") and sys.platform == "linux"), why + "; the Linux CI job installs it"
-        raise unittest.SkipTest(why)
+        _skip(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
     d = T._folder("linux")
     for x in ("bin", "mod", "dev", "proc", "sys"):
         (d / "root" / x).mkdir(parents=True, exist_ok=True)
@@ -181,10 +189,10 @@ def _linux() -> tuple[Path, Path]:
     init.write_text("""#!/bin/busybox sh
 B=/bin/busybox
 $B mount -t devtmpfs d /dev; $B mount -t proc p /proc; $B mount -t sysfs s /sys
-cd /mod; /bin/guest mod hid.ko hid-generic.ko usbhid.ko usbip-core.ko vhci-hcd.ko cdc-acm.ko joydev.ko
+cd /mod; /bin/guest mod hid.ko hid-generic.ko usbhid.ko usbip-core.ko vhci-hcd.ko cdc-acm.ko usb-storage.ko joydev.ko
 $B ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
 /bin/guest 10.0.2.2 $($B sed 's/.*bport=\\([0-9]*\\).*/\\1/' /proc/cmdline) $($B sed 's/.*bsec=\\([0-9]*\\).*/\\1/' /proc/cmdline)
-$B dmesg | $B grep -E "usb 1-|hid|input:|cdc_acm"
+$B dmesg | $B grep -E "usb 1-|hid|input:|cdc_acm|usb-storage|sda|FAT"
 $B poweroff -f
 """, encoding="utf-8")
     init.chmod(0o755)
@@ -287,3 +295,140 @@ def test_linux_opens_the_cdc_port_and_gets_every_byte_back():
     lines = re.findall(r"G tty (\d+) chars '(.*?)'", out)
     abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     assert lines == [("180", "".join(abc[(i + k) % 26] for i in range(180))) for k in range(3)], (lines, out[-2500:])
+
+
+# ----------------------------------------------------------------------------- the RP2040, with TinyUSB's firmware
+class Pico:
+    """TinyUSB's example on an RP2040 alone, with the few things Client and _until_done use of a machine."""
+
+    def __init__(self, example: str):
+        root = Path(os.environ.get("TINYUSB_PATH") or "/nonexistent")
+        sdk = Path(os.environ.get("PICO_SDK_PATH") or "/nonexistent")
+        missing = [x for x in ("arm-none-eabi-gcc", "cmake", "ninja") if not shutil.which(x)]
+        if missing or not (root / "examples").is_dir() or not (sdk / "pico_sdk_init.cmake").is_file():
+            _skip(f"TinyUSB's examples need TINYUSB_PATH, PICO_SDK_PATH and {missing or 'nothing else'}")
+
+        def build():
+            d = T._folder(example)
+            for cmd in (["cmake", "-S", root / "examples" / "device" / example, "-B", d, "-G", "Ninja", "-DBOARD=raspberry_pi_pico",
+                         "-DFAMILY=rp2040", f"-DPICO_SDK_PATH={sdk}", f"-DPICO_TINYUSB_PATH={root}", "-DPICO_NO_PICOTOOL=1"], ["ninja", "-C", d]):
+                r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=600)
+                assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
+            return str(d / f"{example}.elf")
+        self.said: list = []
+        self.w = fwsim.Worker("rp2040", R._once(f"tinyusb {example}", build), avcc=3.3, aref=None, pins=["GPIO25"], pulls={})
+        self.port = self.w.call({"op": "usbip", "port": 0})["port"]
+
+    def run(self, seconds: float):
+        s = self.w.run(seconds)
+        self.said += s["notes"] + s["faults"]
+
+    def host(self, _command: str):
+        pass
+
+    def status(self) -> str:
+        return self.w.call({"op": "usbip_status"})["status"]
+
+
+def test_the_rp2040_answers_a_usbip_client_as_the_protocol_asks():
+    """TinyUSB's serial port and disk: the descriptors, a request it lacks, bulk data of every awkward length both ways, a
+    transfer taken back, one client at a time, a client that says nothing, and the chip's own reset, after which it enumerates anew.
+    Catches: lost or doubled packets (the data toggles, the second buffer), a buffer finished before the host asks, a reset
+    that leaves the client attached to nothing."""
+    m, open_ = Pico("cdc_msc"), []
+
+    def client() -> Client:
+        open_.append(Client(m, m.port))
+        return open_[-1]
+    try:
+        m.run(0.3)
+        c = client()
+        c.s.sendall(struct.pack(">HHI", 0x0111, 0x8005, 0))
+        assert c.read(12)[8:] == bytes([0, 0, 0, 1])
+        dev, faces = c.read(312), c.read(12)
+        assert struct.unpack(">HH", dev[300:304]) == (0xCAFE, 0x4007) and [faces[i] for i in (0, 4, 8)] == [2, 10, 8], faces.hex()
+        c = client()
+        assert c.attach() == (0, dev) and client().attach()[0] == 1
+        status, conf = c.control(0x80, 6, 0x0200, 0, 255)
+        assert status == 0 and len(conf) == struct.unpack("<H", conf[2:4])[0] == 98, (status, conf.hex())
+        assert c.control(0xC0, 0x77, 0, 0, 4) == (-32, b"") and c.control(0x00, 9, 1, 0, 0) == (0, b"")
+        assert c.control(0x21, 0x22, 3, 0, 0) == (0, b"")                      # DTR and RTS: a program has opened the port
+        # sixteen reads waiting, as Linux's cdc-acm has: this firmware's echo drops what nobody reads
+        reads = [c.submit(2, True, 512) for _ in range(16)]
+        for n in (1, 63, 64, 65, 127, 128, 200, 256, 448):
+            data, back, turn = bytes((7 * n + i) % 251 for i in range(n)), b"", 0
+            c.submit(2, False, n, data)
+            while len(back) < n and turn < 200:
+                turn += 1
+                head = struct.unpack(">5I5i8x", c.read(48))
+                assert head[0] == 3 and head[5] == 0, head
+                if head[1] in reads:
+                    assert head[1] == reads.pop(0), "reads answered out of order"
+                    back += c.read(head[6])
+                    reads.append(c.submit(2, True, 512))
+            assert back == data, (n, len(back), turn)
+        slow = reads[-1]
+        c.seq += 1
+        c.s.sendall(struct.pack(">6I24x", 2, c.seq, 0x10005, 0, 0, slow))
+        assert c.answer(False)[:3] == (4, c.seq, -104)
+        quiet = client()
+        quiet.s.settimeout(10)
+        assert quiet.s.recv(1) == b"", "a client that says nothing keeps its connection"
+        assert ";" not in m.status() and "attached" in m.status(), m.status()
+        c.s.close()
+        time.sleep(0.2)
+        m.run(0.3)
+        c = client()
+        assert "ready" in m.status() and c.attach() == (0, dev), m.status()
+        assert m.said == [], m.said
+    finally:
+        for c in open_:
+            c.s.close()
+        m.w.close()
+
+
+def test_linux_takes_tinyusbs_serial_port_and_disk():
+    """The kernel's cdc-acm driver echoes text through the port, and its usb-storage and file system drivers read the disk's
+    file and write one. Catches: a composite device or a bulk endpoint only this project's own client understands."""
+    _linux()
+    m = Pico("cdc_msc")
+    try:
+        out = _until_done(m, _boot(m.port, 8))
+    finally:
+        m.w.close()
+    abc = "abcdefghijklmnopqrstuvwxyz"
+    lines = re.findall(r"G tty (\d+) chars '(.*?)'", out)
+    assert lines == [("180", "".join(abc[(i + k) % 26] for i in range(180))) for k in range(3)], (lines, out[-2500:])
+    assert "ttyACM0: USB ACM device" in out and "usb-storage 1-1:1.2: USB Mass Storage device detected" in out, out[-2500:]
+    assert re.search(r"G disk readme \d+ 'This is tinyusb's MassStorage Class demo\.", out), out[-2500:]
+    assert "G disk file 16 'written by Linux'" in out and "I/O error" not in out, out[-2500:]
+
+
+def test_linux_takes_tinyusbs_composite_hid():
+    """One interface with a keyboard, a mouse, a stylus and a gamepad behind report IDs: four input devices of the kernel's, and the
+    serial number the firmware reads from its flash chip. Catches: a long report descriptor cut or repeated in its packets."""
+    _linux()
+    m = Pico("hid_composite")
+    try:
+        out = _until_done(m, _boot(m.port, 4))
+    finally:
+        m.w.close()
+    names = re.findall(r"input: TinyUSB TinyUSB Device ?(.*?) as /devices/platform/vhci_hcd", out)
+    assert names == ["Keyboard", "Mouse", "Stylus", ""], (names, out[-2500:])
+    assert "SerialNumber: B0B1B2B3B4B5B6B7" in out and "hid-generic 0003:CAFE:400F.0001: input,hidraw0" in out, out[-2500:]
+
+
+def test_the_bench_offers_an_rp2040_boards_usb():
+    """Catches: a Pico board whose USB the bench refuses, or forgets at a restart."""
+    m = Pico("hid_composite")
+    m.w.close()
+    b = B.make_bench(R._board("MCU_Module:RaspberryPi_Pico", "RaspberryPi_Pico"), R._once("tinyusb hid_composite", lambda: None))
+    try:
+        port = b.usbip()
+        b.run(0.3)
+        b.restart()
+        b.run(0.3)
+        assert b.usbip_port == port and "ready" in b.usbip_status() and b.errors == [], (b.usbip_status(), b.errors)
+        assert not [n for n in b.state().get("notes", []) + b.plan["not_simulated"] if "USB: no" in n], b.plan["not_simulated"]
+    finally:
+        b.close()

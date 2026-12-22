@@ -10,6 +10,7 @@ import { PinTrace } from './pins.mjs';
 import { completeBlocks } from './rp2040_blocks.mjs';
 import { paceDma } from './rp2040_dma.mjs';
 import { Slice } from './rp2040_pwm.mjs';
+import { UsbPort } from './rp2040_usb.mjs';
 import { BootRom, bootable } from './rp2040_rom.mjs';
 
 const FLICKER_HZ = 60;      // a PWM output faster than this is a waveform, not separate events
@@ -316,7 +317,7 @@ class Rp2040 {
         this.clock.createAlarm(() => s.completeTransmit(0)).schedule(s.dataBits * 1e9 / (s.clockFrequency || rp.clkPeri / 2));
       };
     });
-    const { sio } = rp, write = sio.writeUint32.bind(sio), read = sio.readUint32.bind(sio);
+    const { clock } = this, { sio } = rp, write = sio.writeUint32.bind(sio), read = sio.readUint32.bind(sio);
     const core1 = () => this.note('the second core: it never starts, and firmware that starts it waits for its answer for ever');
     sio.writeUint32 = (offset, value) => { if (offset === 0x54 || offset === 0x50) core1(); else write(offset, value); };
     // FIFO_ST: room to write, nothing to read
@@ -328,7 +329,11 @@ class Rp2040 {
       if (offset & 4 && (value & 31) === 8 && [21, 23, 24, 25].includes(pin)) this.note(`a clock put out on GPIO${pin}: the pin shows no waveform`);
     };
     this.buildFlash();
-    rp.usbCtrl.onUSBEnabled = () => this.note('USB: no host is connected, so a USB serial port or device never enumerates');
+    this.port = new UsbPort(rp, text => this.note(text));
+    rp.usbCtrl.drop = () => this.port.drop();
+    rp.usbCtrl.onUSBEnabled = () => this.host || this.note('USB: no host is connected, so a USB serial port or device never enumerates '
+      + '(bench_open with usbip offers it to a Linux computer)');
+    if (this.host) this.host.plugInto(this.port, clock);
   }
 
   // The flash chip on the QSPI bus, for the commands the SDK sends by hand (its unique ID): the chip select is
@@ -425,6 +430,9 @@ class Rp2040 {
          this.build(rp); }
     }
   }
+
+  // a USB/IP server takes the host's place (usbip.mjs)
+  usb(host) { this.host = host; host.plugInto(this.port, this.clock); }
 
   supply(m) { this.vref = m.aref ?? m.avcc; }
 

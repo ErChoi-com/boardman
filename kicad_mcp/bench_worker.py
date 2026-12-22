@@ -155,10 +155,12 @@ def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str 
     _, avcc = _net_volts(S, chip["supply"]["adc"], rails)
     _, aref = _net_volts(S, chip["supply"]["reference"], rails)
     if board["usb_parts"]:
-        not_simulated.append(f"USB: {'no host is simulated for this chip' if chip.get('usb') else 'this chip has none'}, so what is on {', '.join(board['usb_parts'])} isn't connected.")
+        on = ", ".join(board["usb_parts"])
+        not_simulated.append(f"USB: this chip has none, so what is on {on} isn't connected." if not chip.get("usb") else
+                             f"USB: nothing is plugged into {on} until the device is offered to a Linux computer (bench_open's usbip).")
     uarts = list(chip["uarts"])
     return {"schematic": str(schematic), "cpu": name, "mcu": S.mcu, "mcu_part": S.part_names[0], "simulator": chip["package"],
-            "repl": None, "includes": [], "usb": None, "gpio_layout": None, "ports": {}, "adc": "adc", "vref": vcc,
+            "repl": None, "includes": [], "usb": None, "usbip": bool(chip.get("usb")), "gpio_layout": None, "ports": {}, "adc": "adc", "vref": vcc,
             "vcc": vcc, "avcc": avcc if avcc is not None else vcc, "aref": aref, "clock": clock, "analog_only": sorted(analog_only),
             "reset_pin": chip["reset_pin"], "io": chip["io"], "timers": {}, "timer_af": {}, "uarts": uarts,
             "firmware_uarts": uarts, "not_simulated": not_simulated,
@@ -305,6 +307,12 @@ class WorkerBackend(Backend):
 
     def uart_write(self, uart, codes):
         self._call({"op": "uart", "name": uart, "bytes": codes})
+
+    def usbip(self, port):
+        return int(self._call({"op": "usbip", "port": int(port)})["port"])
+
+    def usbip_status(self):
+        return self._call({"op": "usbip_status"})["status"]
 
     def set_speed(self, mips):
         raise ValueError(f"{self.plan['cpu']} runs at its own clock ({self.hz / 1e6:g} MHz); mips is a Renode setting")
