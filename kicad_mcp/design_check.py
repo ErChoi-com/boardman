@@ -52,6 +52,7 @@ from pathlib import Path
 from . import check_voltages as CV
 from . import simulate as SIM
 from .app import mcp
+from .verdict import NOT_CHECKED, unchecked, verdict
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
          "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals", "firmware", "environment",
@@ -609,8 +610,8 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     pull-ups (rise time and sink current for the bus mode), USB-C Rd and the USB D+/D− pull-up, and
     RC filters named in intent filters, each over the worst-case corners of
     its parts' tolerances (R 1 %, C 10 % unless the Value, a Tolerance field or the intent says).
-    Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}:
-    'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
+    Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}
+    (passed None, with why, when there was nothing to compute): 'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
     it = load_intent(intent, schematic_path)
     b = _Board(schematic_path, it)
     findings, needs = [], []
@@ -619,7 +620,9 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
         step(b, findings, needs)
     for step in (bus_checks.i2c, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
-    return {"passed": all(f["ok"] for f in findings), "findings": findings, "needs": needs}
+    why = None if findings else ("nothing it found could be computed: see needs" if needs else
+                                 "no regulator divider, LED, crystal, filter or bus found to compute")
+    return {**verdict(not all(f["ok"] for f in findings), why), "findings": findings, "needs": needs}
 
 
 # ----------------------------------------------------------------------------- worst case (ngspice)
@@ -782,8 +785,9 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                           "ok": bool(e.get("max") is not None and e["max"] <= a["full_scale"] + 1e-9
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
-    return {"passed": all(e.get("ok") is not False for e in list(nets.values()) + list(out_adc.values())),
-            "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
+    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()]]
+    why = None if any(ok is not None for ok in ends) else "no net with a wanted range or full scale could be computed"
+    return {**verdict(False in ends, why), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
 
@@ -841,9 +845,12 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, edge connectors set back from the edge,
     project footprints with no datasheet, order packages made from an older board)
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
-    stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
+    stale fills); those two are not checked when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
-    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}.
+    Returns {passed, sections {name: {status, passed, failures, warnings}}, failures ['section: ...'],
+    not_checked ['section: why']}. A section's status is passed, failed or not checked (passed None: skipped,
+    no board, nothing in the intent to check it against); not_checked never fails the board, but tell the user
+    about it. passed is None when no section was checked at all.
 
     intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
       rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
@@ -878,21 +885,33 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def section(name, fn):
         if name in skip:
-            secs[name] = {"passed": True, "failures": [], "warnings": [], "skipped": True}
+            secs[name] = {**verdict([], "left out by skip"), "failures": [], "warnings": [], "skipped": True}
             return
         fails = [msg for what, _, msg in gone if owner.get(re.split(r"[.\[]", what)[0], "design") == name]
         warns = []
-        try:
-            extra = fn(fails, warns) or {}
+        none = no_parts() if name not in ("pcb", "copper") else None
+        try:   # ERC and the drawing check still look at a sheet with no parts: it can hold stray wires
+            extra = (fn(fails, warns) or {}) if none is None or name in ("erc", "drawing") else {}
         except Exception as e:  # one broken section must not hide the others' results
             fails.append(f"could not run: {type(e).__name__}: {e}")
             extra = {}
-        secs[name] = {"passed": not fails, "failures": fails, "warnings": warns, **extra}
+        why = extra.pop("why", None) or none
+        secs[name] = {**verdict(fails, why), "failures": fails, "warnings": warns, **extra}
+
+    def no_parts() -> str | None:
+        """Why a schematic section says nothing: a sheet with no parts has nothing to be wrong."""
+        try:
+            parts, _ = _netlist(str(sch))
+        except Exception:  # noqa: BLE001 - the sections that need the netlist report this themselves
+            return None
+        return None if any(not r.startswith("#") for r in parts) else "the schematic has no parts"
 
     def erc(fails, warns):
-        from .cli_tools import run_erc
+        from .cli_tools import not_reported, run_erc
         from .schematic_extra import lint_schematic
         rep = run_erc(str(sch), max_items=500)
+        if off := not_reported(rep.get("ignored_by_project", [])):
+            partly.append(f"erc: {off}")
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
@@ -918,11 +937,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                              f"(worst case {f['range'][0]}–{f['range'][1]} {u}), want {f['want'][0]}–{f['want'][1]} {u}: "
                              f"{f['formula']}")
         warns += [f"{n['check']}: {n['part']}: {n['why']}" for n in res["needs"]]
+        return {"why": res.get("why")}
 
     def worst(fails, warns):
         if not it["nets"] and not it["adc"]:
-            warns.append("nothing to check: list nets or adc in the intent")
-            return
+            return {"why": "nothing to check: list nets or adc in the intent"}
         res = worst_case(str(sch), it_raw)
         for n, e in res["nets"].items():
             if e.get("ok") is False:
@@ -934,6 +953,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
+        return {"why": res.get("why")}
 
     def stress_(fails, warns):
         from .stress import check_stress
@@ -946,7 +966,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
-        return {"power": res["power"]}
+        return {"power": res["power"], **({} if res["findings"] else {"why": "no part with a rating to compare found"})}
 
     def signals_(fails, warns):
         from .signals import check_signals_board
@@ -960,8 +980,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     def analog(fails, warns):
         from . import analog_check
         if not analog_check.wanted(it):
-            warns.append("nothing to check: give analog ac, noise, clamp or startup in the intent")
-            return
+            return {"why": "nothing to check: give analog ac, noise, clamp or startup in the intent"}
         res = analog_check.run(str(sch), it)
         for f in res["findings"]:
             if not f["ok"]:
@@ -980,8 +999,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def board(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
-            return {"skipped": True}
-        from .cli_tools import run_drc
+            return {"skipped": True, "why": no_board}
+        from .cli_tools import PARITY_KINDS, not_reported, run_drc
         from .edge_check import check_edge_connectors
         edge = check_edge_connectors(str(pcb))
         fails += edge["failures"]
@@ -994,6 +1013,10 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
         if rep["schematic_parity"]:
             fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+        if off := not_reported([k for k in rep.get("ignored_by_project", []) if k not in PARITY_KINDS]):
+            partly.append(f"pcb: {off}")
+        if rep.get("schematic_parity_not_checked"):
+            partly.append(f"pcb: schematic against PCB: {rep['schematic_parity_not_checked']}")
         from .app import load
         from .fab import stale_packages, unsourced_footprints
         fails += stale_packages(pcb)
@@ -1003,7 +1026,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def copper(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
-            return {"skipped": True}
+            return {"skipped": True, "why": no_board}
         from .copper_check import check_copper_board
         res = check_copper_board(sch, pcb, it)
         for f in res["findings"]:
@@ -1013,11 +1036,15 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['net']}: {n['why']}")
         warns += res["warnings"]
-        return {"drops": res["drops"]}
+        return {"drops": res["drops"], **({} if res["findings"] else {"why": "no net with a known current: only stale fills were looked for"})}
 
     it_raw = raw_intent(it)
+    no_board = f"no board with parts on it ({pcb.name})"
+    partly: list[str] = []   # parts of a section that could not be checked
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
-    return {"passed": not failures, "sections": secs, "failures": failures}
+    nothing = all(s["status"] == NOT_CHECKED for s in secs.values())
+    return {**verdict(failures, "no section was checked" if nothing else None), "sections": secs, "failures": failures,
+            "not_checked": unchecked({n: secs[n] for n in _SECTIONS}) + partly}

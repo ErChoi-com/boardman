@@ -399,8 +399,9 @@ def test_07_board_checks_pass():
     r = check_board(_project()["sch"], skip=["drawing"])
     ran = {n for n, s in r["sections"].items() if not s.get("skipped")}
     assert ran == set(_SECTIONS) - {"drawing"}, sorted(ran)   # pcb and copper too: the board has parts
-    bad = {n: s["failures"] for n, s in r["sections"].items() if not s["passed"]}
+    bad = {n: s["failures"] for n, s in r["sections"].items() if s["passed"] is False}
     assert r["passed"] and not bad, bad
+    assert not [n for n in r["not_checked"] if not n.startswith(("drawing:", "analog:"))], r["not_checked"]
 
 
 def test_07c_schematic_drawing_is_clean():
