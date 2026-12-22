@@ -69,7 +69,7 @@ def property_tests(path: str, layers: list[str] | None = None, intent: dict | No
     path: project folder, .kicad_pro or .kicad_sch. layers: any of logic, embedded, circuit (all by
     default). seeds: cases per sampled property (PROPERTY_SEED_OFFSET shifts them).
     Returns {passed (True: all ran and passed; False: one failed; None: none failed, some couldn't
-    run), rows: [{layer, name, template, catches, passed (None = not run), failure |
+    run), rows: [{layer, name, template, catches, passed (None = not or only partly checked), failure |
     missing | not_run}], by_layer, missing_data, not_generated, not_simulated, after_manufacturing}."""
     from . import circuit_props as C
     from .design_check import _project, load_intent
