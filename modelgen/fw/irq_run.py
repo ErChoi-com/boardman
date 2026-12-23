@@ -3,7 +3,8 @@ through EXTI line 0, and the port select: with EXTICR giving line 1 to port B, P
 must, once. Then the EXTI's own rules: a rising edge is filed as rising (G0/C0 style), releasing PA0 (a
 falling edge, no falling trigger) adds nothing, and line 2 (PA2), triggered but masked, never interrupts.
 A repl's `// needs: <file>.cs` lines are compiled first (`include @`), relative to the repl.
-usage: RENODE=<renode binary> python -I irq_run.py <out dir> <name>=<repl> ...
+usage: RENODE=<renode binary> [PLANT=1] python -I irq_run.py <out dir> <name>=<repl> ...
+PLANT=1 also runs each model with a planted fault (plant()), which must fail.
 A name is a CHIPS key; its repl is a generated model (newchip.py) or a shipped one (the control: the same
 firmware on a model Renode ships for a chip of the same register layout must pass, or the firmware is
 wrong, not the model). Prints per model: timer, usart (and the byte), exti counts, and a verdict per item.
@@ -38,6 +39,15 @@ CHIPS = {
     "stm32f746": ("cortex-m7", 0x08000000, 0x100000, 0x20010000, 0x40000, "timer2", "usart1",
                   "-DGPIOA=0x40020000u -DTIM=0x40000000u -DTIM_IRQ=28 -DUSART=0x40011000u -DUSART_IRQ=37 -DEXTI=0x40013C00u "
                   "-DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI2_IRQ=8 -DEXTI_F4 -DSYSCFG=0x40013800u"),
+    # STM32H7 (RM0433, H743): TIM2 0x40000000 IRQ 28, USART1 0x40011000 IRQ 37, EXTI 0x58000000 with EXTI0-2 IRQ
+    # 6-8 (Table 147); GPIOA 0x58020000, GPIOB 0x58020400, SYSCFG 0x58000400 (Table 8); RCC 0x58024400:
+    # AHB4ENR 0x0E0 GPIOAEN/GPIOBEN bits 0-1, APB1LENR 0x0E8 TIM2EN bit 0, APB2ENR 0x0F0 USART1EN bit 4, APB4ENR
+    # 0x0F4 SYSCFGEN bit 1 (8.7.43-48). Its F7-style USART (CR1 0x00, RDR 0x24).
+    "stm32h7": ("cortex-m7", 0x08000000, 0x100000, 0x24000000, 0x80000, "timer2", "usart1",
+                "-DGPIOA=0x58020000u -DTIM=0x40000000u -DTIM_IRQ=28 -DUSART=0x40011000u -DUSART_IRQ=37 "
+                "-DEXTI=0x58000000u -DEXTI_IRQ=6 -DEXTI1_IRQ=7 -DEXTI2_IRQ=8 -DEXTI_H7 -DSYSCFG=0x58000400u "
+                "-DRCC_GPIOA=0x580244E0u -DRCC_GPIOA_BIT=3u -DRCC_TIM=0x580244E8u -DRCC_TIM_BIT=1u "
+                "-DRCC_USART=0x580244F0u -DRCC_USART_BIT=0x10u -DRCC_SYSCFG=0x580244F4u -DRCC_SYSCFG_BIT=2u"),
     # control: Renode's shipped STM32F4 (RM0090, STM32F407): F4 USART, the EXTICR in SYSCFG.
     # TIM2 IRQ 28, USART1 IRQ 37, EXTI0 IRQ 6, EXTI1 IRQ 7, EXTI2 IRQ 8 (STM32F407.svd)
     "stm32f4": ("cortex-m4", 0x08000000, 0x100000, 0x20000000, 0x20000, "timer2", "usart1",
@@ -123,9 +133,40 @@ def run(name, repl, outdir, ports=("gpioPortA", "gpioPortB")):
     return got, verdict, errs
 
 
+def plant(name, repl, outdir):
+    """The model with a planted fault: each EXTI output wired straight to an NVIC line moved to a line no
+    handler of the firmware serves (above every line it enables). Moving output 0 alone shows nothing: line 1's
+    handler (the same one) also counts a pending line 0, as on the chip. The button items must then fail.
+    None if the EXTI wires no output straight to the NVIC (nothing to move)."""
+    defs = CHIPS[name][7]
+    used = [int(v) for v in re.findall(r"-D\w+_IRQ=(\d+)", defs)]
+    text = pathlib.Path(repl).read_text()
+    m = re.search(r"^exti\b[^\n]*\n((?:[ \t]+[^\n]*\n)*)", text, re.M)
+    if not m:
+        return None
+    body = m.group(1)
+    free = iter(range(max(used) + 1, 1000))      # a handler of line 1 also counts a pending line 0, so every
+    new = re.sub(r"^(\s*\d+ -> )nvic@\d+", lambda x: f"{x.group(1)}nvic@{next(free)}", body, flags=re.M)   # one moves
+    if new == body:
+        return None
+    out = pathlib.Path(outdir) / f"{name}.planted.repl"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text[:m.start(1)] + new + text[m.end(1):])
+    return out
+
+
 if __name__ == "__main__":
     outdir = sys.argv[1]
     for arg in sys.argv[2:]:
         name, repl = arg.split("=", 1)
         got, verdict, errs = run(name, repl, outdir)
         print(name, repl, got, {k: "n/a" if v is None else "passed" if v else "FAILED" for k, v in verdict.items()}, errs)
+        if os.environ.get("PLANT"):
+            bad = plant(name, repl, outdir)
+            if bad is None:
+                print("  planted: n/a (no `n -> nvic@` on the EXTI)")
+                continue
+            got, verdict, _ = run(name, str(bad), pathlib.Path(outdir) / "planted")
+            caught = got["booted"] and not verdict["exti button PA0 on line 0"]
+            print(f"  planted (EXTI outputs -> NVIC lines with no handler): {'caught' if caught else 'MISSED'}",
+                  {k: "n/a" if v is None else "passed" if v else "FAILED" for k, v in verdict.items()})

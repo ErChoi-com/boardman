@@ -363,11 +363,11 @@ The 28 that remain are ours:
 - L552 rtc: Renode's file wires `-> exti@17` for its STM32L_RTC class. Ours, an STM32F4_RTC, has no role for
   RM0438's bare "RTC" row.
 
-**What these links do today (from the audit).** Every generated EXTI routes only lines 0-15 to the NVIC.
-A link into line 17 or 25 therefore raises no interrupt yet. On F4/F7/L151 the RTC alarm also goes straight
-to nvic@41, so if the EXTI's line 17 is wired to the NVIC later, that NVIC line will have two drivers. Routing
-EXTI lines above 15 to the NVIC (RM0038: line 20 -> RTC_WKUP), and removing the direct link where the line goes
-through the EXTI, is the next part of this cause. It is not done.
+**What these links did at this step (corrected in the next step).** Every generated EXTI routed only lines
+0-15 to the NVIC. That sentence first said a link into line 17 or 25 "raises no interrupt"; that was imprecise.
+Almost every such peripheral also had its own direct NVIC link (F4/F7/L151 RTC alarm -> nvic@41), so the
+interrupt did arrive, but around the EXTI: its mask and pending bit had no effect. The next section routes
+these lines through the EXTI.
 
 Other limits:
 - The parser cuts "EXTI line N is connected to ..." at "(", which drops RM0091's "available only on
@@ -431,4 +431,176 @@ and run `pdftotext -layout <id>.pdf dl/manuals/<id>.txt`. The DMA firmware check
 RENODE=<renode>/renode python3 -I fw/dma_run.py <out> stm32f4=<lc>/stm32f4.hybrid.repl \
   stm32l071=<lc>/stm32l071.hybrid.repl stm32f103=<lc>/stm32f103.hybrid.repl \
   stm32g431=<famall>/stm32g431.repl stm32c011=<famall>/stm32c011.repl
+```
+
+## Faults that stop ordinary firmware (the step after wiring step 2)
+
+Five faults, each with a firmware check written to the reference manual that fails on the models before the
+fix, and a planted fault the check must catch. "Before" is commit 98ccc97's code (w11); "after" is this
+commit's.
+
+| fault | fix | check | before | after | planted |
+|---|---|---|---|---|---|
+| 1. H7: a GPIO interrupt never reaches the CPU | STM32H7_EXTI's outputs from the SVD's line names (`svdrepl._build`, Renode's INumberedGPIOOutput classes in `classes.json`) | fw/irq_run.py stm32h7 | fail | pass | caught |
+| 2. EXTI lines above 15 go around the EXTI | `extilines.route` | fw/rtc_run.py (RTC alarm through EXTI 17) | F4, H7 fail | pass | caught |
+| 3. SysTick at Renode's default 419 MHz | reset clock from the manual (`gen/resetclock.py`, `reset_clocks.json`); RCC classes linked to the NVIC | fw/tick_run.py | 6 of 8 families fail | 8 of 8 pass | caught |
+| 4. L151 (and 6 more families) have no RCC | our `TracewrightReadyRcc`, arguments from the SVD's fields (`gen/readyrcc.py`) | fw/rcc_run.py | fail | pass | caught |
+| 5. Generated F103's USART has no DMA link | DMA outputs no example shows: signals from the output's name (`dmalinks.by_name`) | fw/dma_run.py stm32f103 | fail | pass | caught |
+
+**1. H7 GPIO interrupt.** The leave-one-out H7 had no example of STM32H7_EXTI, so its outputs were left
+unwired. The catalogue now records which classes have numbered outputs (Renode's INumberedGPIOOutput, 108 of
+837). For such a class from the library, the SVD's interrupt names give the outputs (EXTI0..EXTI4, EXTI9_5,
+EXTI15_10) when they form a whole set 0..n on a block with no instance number. The audit (below) found the
+rule also wired i.MX RT1064's PWM1-4 (PWM1_0..3), whose Renode outputs are not its submodules; the "no instance
+number" condition was added for that. fw/irq.c's H7 variant uses RM0433's EXTI registers (CPUIMR1 0x80,
+RTSR1 0x00, CPUPR1 0x88) and lines EXTI0-2 on NVIC 6-8 (Table 147). Renode's own H7 file passes too.
+
+**2. EXTI lines above 15.** The wiring-step text said these links "raise no interrupt"; that was imprecise
+(corrected above). Almost every peripheral with such a link also had its own NVIC link, so the interrupt
+arrived, but around the EXTI: masking the line or reading its pending bit did nothing. `extilines.route` now
+takes a link from output c into one configurable EXTI line L (one with a pending bit in the SVD), where c also
+drives exactly one NVIC line N and the EXTI has no output L yet. It moves the NVIC link to the EXTI's output L
+only when the manual's vector table row for N names the EXTI (the row ending in N's vector address 0x40 + 4N,
+with its wrapped description: "PVD through EXTI line detection"; H7's signal exti_rtc_al). Otherwise it leaves
+the link and says so in the model's notes. The audit found the first version moving L0's pwr onto NVIC 21,
+I2C3's line, where an older fault had wired it (RM0367 Table 55 gives PVD position 1); that is now refused.
+G431's RTC alarm also stays direct: RM0440's row 41 says only "RTC alarms interrupts", though its EXTI table
+gives line 17.
+Examples: F4/F7/L151/H7 RTC AlarmIRQ -> exti@17 -> nvic@41 (RM0090 Table 62/63, "RTC Alarms (A and B)
+through EXTI line"), and F103/F4 PVD -> exti@16 -> nvic@1 ("PVD through EXTI line detection").
+fw/rtc.c is HAL's alarm setup. In phase A, line 17 is masked: two alarms are polled and no interrupt may
+come. In phase B the line is unmasked: an interrupt comes, with PR bit 17 set.
+
+| model | alarm polled | no interrupt while masked | interrupt with PR17 | planted (rtc -> exti@18) |
+|---|---|---|---|---|
+| Renode's H7 file | pass | pass | pass | caught |
+| Renode's F4 file | fail | fail | fail | n/a (no EXTI link) |
+| generated F4, H7 before | fail (6 interrupts while masked) | fail | fail | already failing |
+| generated F4, H7 after | pass | pass | pass | caught |
+
+Renode's own F4 file has the fault, so the F4/F7 rows in losses.tsv move away from Renode's file on purpose.
+Only F4 and H7 are checked by firmware. Among the 27 family models the rule moves: RTC alarm on F205, F407, F745, H743, L151 (line 17 -> NVIC 41), L476 (line 18 -> 41) and F091 (line 17 -> NVIC 2); PVD on F205, F103, L151 (line 16 -> NVIC 1). It refuses F303 and G431's RTC alarm (rows naming no EXTI) and L0x3's PVD (on NVIC 21). The moved links on chips other than F4 and H7 are not verified.
+
+**3. SysTick.** Renode's NVIC counts SysTick at its systickFrequency, or 419,430,400 Hz when none is given
+(`nvic Frequency` on a bare NVIC). Generated models gave none, so HAL_Delay(1000) on a 16 MHz F4 lasted 38 ms.
+Renode's own F4 file sets 72 MHz, which is not RM0090's reset clock either.
+- The reset core clock comes from the chip's reference manual. `reset_clocks.json` holds, per manual, the
+  value and the manual's own sentences. `resetclock.py` uses a value only if every quoted sentence is found
+  in that manual's text, and writes the quotes as a comment above the NVIC.
+- 21 manuals are covered, giving 18 of the 27 family chips. C011 has its manual named in familychips.json,
+  since ST's data names none for C0.
+- The other 9 (U073, C531, H562, H7R, N657, U375, WB05, WBA52, WL33: ST's data names no manual for them)
+  get a comment that the frequency is not set.
+- Three RCC classes take the NVIC and set its frequency as the firmware changes clocks: STM32L0_RCC
+  `systick`, STM32H7_RCC and STM32WBA_RCC `nvic`. The catalogue now records constructor parameters whose type
+  the NVIC implements and whose name is `nvic` or `systick`; the generator links them to the core's NVIC.
+  Leave-one-out models had lost the link, because only the chip's own file showed it.
+- The same rule marks 4 other classes: CortexM (already given `nvic`), RenesasRA_ICU, MAX32650_GCR and
+  RenesasDA_Watchdog. Their link to the NVIC is not verified by any check here.
+- What the check proves: the firmware's clock and the model's systickFrequency come from the same manual
+  value, so the check shows the value reaches the model and SysTick counts it. That the value is right rests
+  on the quote check against the manual's text (the audit re-read six of them in context).
+
+fw/tick.c sets SysTick as HAL_InitTick does (LOAD = SystemCoreClock / 1000 - 1, processor clock) and counts
+interrupts over 50 ms and 300 ms of emulated time. On L0 and H7 it also changes the clock half-way, as the
+manual describes (L0 MSIRANGE to range 6, 4.194 MHz; H7 D1CPRE /2, 32 MHz), reloads, and counts again.
+
+| family model | before | after | planted |
+|---|---|---|---|
+| F407, F745, F103, G431, C011, L151 | fail (26x to 200x too many ticks) | pass | systickFrequency doubled: caught |
+| L0x3, H743 | pass (the full-library build copies the RCC's NVIC link) | pass | RCC's NVIC link removed: caught |
+| L071, H7 leave-one-out hybrids | fail | pass | RCC's NVIC link removed: caught |
+| Renode's L071 and H7 files | pass | | RCC link removed: caught |
+| Renode's F4 file | fail (72 MHz) | | |
+
+Not verified: on chips whose RCC class does not take the NVIC (F0/F4/G4/L5 classes, our RCC), SysTick stays at
+the reset clock after the firmware changes clocks. A program that runs SystemClock_Config then sees wrong
+HAL_Delay times on those models.
+
+**4. RCC where no class fits.** No Renode RCC class fits the L1 layout (best: STM32F0_RCC, register-name
+similarity 0.32), and Renode's own L151 file has only two Python stubs and a Tag. A left-out RCC meant every HAL clock
+wait ran to its timeout, and loops without a timeout hung.
+- `TracewrightReadyRcc` (kicad_mcp/data/renode) holds what firmware writes, from the SVD's reset values,
+  with two behaviours read off the SVD's field names. A ready flag follows its enable bit in one register
+  (X..ON -> X..RDY), and the switch status follows the switch (SW -> SWS, same width). Those bits are
+  read-only to firmware.
+- It is used only for a left-out block whose fields show at least one ON/RDY pair. Among the family models it
+  gives an RCC to L151, C531, H562, U375, WB05, WB55 and WL33.
+- N657 keeps its ready flags in a separate RCC_SR and still has no RCC.
+- In leave-one-out runs G0 gets it too (its RCC class is learned only from G0's own file).
+- In the L151 leave-one-out hybrid the block is cut to CR (`+0x4`), because Renode's file keeps its Python
+  stubs at ICSCR and CSR. Only the full generated model (famall) has the whole RCC, and that is what
+  rcc_run tests.
+- On H562 and U375, `sec_rcc` is a second, separate copy of the registers, not an alias of `rcc`.
+
+fw/rcc.c is an L1 clock setup to RM0038 6.3 (HSI on and ready, SW to HSI and SWS following, LSI, PLL on and
+off, HSERDY not writable).
+
+| model | result |
+|---|---|
+| L151 before (no RCC) | 5 of 7 steps fail (steps 6-7 pass on unmapped memory, vacuously) |
+| L151 after | 7 of 7 pass |
+| L151 after, planted (HSIRDY no longer follows HSION) | caught |
+| Renode's own L151 file (Python stubs at ICSCR/CSR and a Tag at RCC_CR) | SWS, PLLRDY clear and HSERDY fail |
+
+Not verified: clocks are not modelled, so nothing else changes with them. The firmware check covers L1 only.
+
+**5. F103's USART DMA link.** STM32_UART's DMARequest was learned only from F103's own file, so the
+leave-one-out F103 had no USART DMA link. `dmalinks.by_name` handles (class, output) pairs that no example
+shows wiring and no example shows driving anything else. The catalogue lists the class's outputs; a DMA output
+whose name says receive carries RX, one that says send or transmit carries TX, and a class's only DMA output
+with neither carries every signal ST's table gives the block. The channels then come from ST's table, as for
+learned outputs.
+- On F103 this reproduces all 8 request links of Renode's non-timer blocks (USART, I2C, ADC1). Renode's
+  file also wires about 14 timer DMA links that the generated F103 still lacks; that is unchanged by this
+  step. It adds ADC3 (DMA2 channel 5) and SPI1-3, which ST's table gives (RM0008 Tables 78-79) and Renode's
+  file does not wire.
+- dma_run: before fails (no link); after passes; the planted move to channels 6/7 is caught.
+
+Not verified by firmware: every by_name link except F103 USART1 RX. That includes F0 ADC and USART4/6/7, F777
+ADC1-3, F746 SDMMC1 (listed in losses.tsv), F103 ADC3, H7 SPI `DMARecieve`, I2C `DmaReceive`, USART
+`ReceiveDmaRequest`, and ADC common blocks. The model notes list them per chip ("DMA request outputs no example
+shows"). Renode's ADC classes' DMA requests are not exercised by any check here. The audit also found that a
+lone output with no direction word (H7 CRYP's `OutDMA`) would have carried every signal. It now takes the
+block's signal its name holds (OUT), and every signal only when its name holds none.
+
+**Totals after this step** (leave-one-out, Renode 1.17.1, against 98ccc97):
+
+| check | result |
+|---|---|
+| links right | 168/418 (was 160/410) |
+| wrong links that are ours | 53 blocks, 191 links (was 63 / 203) |
+| unexplained losses | 0 (evaluate and linksplit) |
+| chips load | 21/21 |
+| family models load | 27/27 |
+| GPIO→EXTI family run | same as before |
+| firmware checks on final models | irq, rtc, tick, rcc, dma all pass; every plant caught |
+| ADC tests | G431 48/48, C011 55/55 |
+| module tests | 22 pass |
+
+**Leave for later (not done in this step).**
+- rtc WakeupIRQ is learned only from H7's file (L151's line 20 -> RTC_WKUP).
+- H7 hsem drives both cores' lines.
+- Secure lines: L552's secure-alias sec_usart* keep a copied `exti@29`, and line 29 is unowned because ST
+  names it UART4. The secure `sec_rcc` is a separate copy.
+- Other makers' blocks (the 29 above).
+- GPDMA (U5, H5, ...) request numbers.
+- SysTick after clock changes on chips without an RCC-NVIC link; N657's RCC.
+
+**Reproduce (this step).** Manuals as in wiring step 2. For RM0490 (C0), save the text of
+https://www.st.com/resource/en/reference_manual/rm0490-stm32c0x1-advanced-armbased-32bit-mcus-stmicroelectronics.pdf
+as dl/manuals/RM0490.txt.
+```
+python3 -I gen/catalogue.py <renode> --extend           # classes.json: numbered, nvic_params
+python3 -I gen/newchip.py <renode> gen/pairs.tsv gen/familychips.json <famall>
+python3 -I gen/loadcheck.py <renode> gen/pairs.tsv <lc>
+PLANT=1 RENODE=<renode>/renode python3 -I fw/irq_run.py <out> stm32h7=<lc>/stm32h7.hybrid.repl
+PLANT=1 RENODE=<renode>/renode python3 -I fw/rtc_run.py <out> stm32f4=<lc>/stm32f4.hybrid.repl stm32h7=<lc>/stm32h7.hybrid.repl
+FAMILY_MEMORY=1 PLANT=1 RENODE=<renode>/renode python3 -I fw/tick_run.py <out> stm32f4=<famall>/stm32f407.repl \
+  stm32f746=<famall>/stm32f745.repl stm32f103=<famall>/stm32f103.repl stm32g431=<famall>/stm32g431.repl \
+  stm32c011=<famall>/stm32c011.repl stm32l151=<famall>/stm32l151.repl stm32l071=<famall>/stm32l0x3.repl \
+  stm32h7=<famall>/stm32h743.repl
+PLANT=1 RENODE=<renode>/renode python3 -I fw/tick_run.py <out> stm32l071=<lc>/stm32l071.hybrid.repl stm32h7=<lc>/stm32h7.hybrid.repl
+FAMILY_MEMORY=1 PLANT=1 RENODE=<renode>/renode python3 -I fw/rcc_run.py <out> stm32l151=<famall>/stm32l151.repl
+RENODE=<renode>/renode python3 -I fw/dma_run.py <out> stm32f103=<lc>/stm32f103.hybrid.repl
 ```

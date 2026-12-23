@@ -1,5 +1,5 @@
 {
- "_about": "One part per STM32 family (27; ten of them are families Renode 1.17.1 ships a file for), for the GPIO->EXTI firmware check (fw/family_run.py). Unlike newchips.json, memory is not the part's: it is what fw/irq.c needs (16 KB flash at 0x08000000, 8 KB SRAM at 0x20000000), put into the generated model at those addresses, so a model built from this file is for that check only. core: the SVD's <cpu>, or the reference manual's where the SVD names none. family: the STM32 family the part stands for. Whether the check runs is decided by family_run.facts() from the SVD, not written here.",
+ "_about": "One part per STM32 family (27; ten of them are families Renode 1.17.1 ships a file for), for the GPIO->EXTI firmware check (fw/family_run.py). Unlike newchips.json, memory is not the part's: it is what fw/irq.c needs (16 KB flash at 0x08000000, 8 KB SRAM at 0x20000000), put into the generated model at those addresses, so a model built from this file is for that check only. core: the SVD's <cpu>, or the reference manual's where the SVD names none. family: the STM32 family the part stands for. Whether the check runs is decided by family_run.facts() from the SVD, not written here. reference_manual (with its source): the chip's reference manual where ST's stm32-data names none, for the reset clock (resetclock.py).",
  "chips": [
   {
    "chip": "stm32f205",
@@ -153,7 +153,9 @@
      "size": "0x2000"
     }
    ],
-   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet"
+   "memory_source": "assumed: what fw/irq.c needs, not this part's datasheet",
+   "reference_manual": "RM0490",
+   "reference_manual_source": "https://www.st.com/resource/en/reference_manual/rm0490-stm32c0x1-advanced-armbased-32bit-mcus-stmicroelectronics.pdf (ST's stm32-data lists no manual for the C0 parts); its text under dl/manuals/RM0490.txt"
   },
   {
    "chip": "stm32c531",

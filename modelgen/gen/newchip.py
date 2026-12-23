@@ -43,7 +43,8 @@ def model_for(spec: dict, known, catalogue, svd: Path | None = None) -> tuple[di
     """(model, SVD peripherals left out, repl text) for one chip spec."""
     svd = Path(svd) if svd else local_path(spec["svd"])
     reserved = {m["name"]: "Memory.MappedMemory" for m in spec["memory"]}
-    model, missing = G.generate(svd, known, catalogue, reserved=reserved, core=spec.get("core"))
+    model, missing = G.generate(svd, known, catalogue, reserved=reserved, core=spec.get("core"),
+                                manual=spec.get("reference_manual"))
     riscv = bool(G.RISCV_NAME.match((spec.get("core") or "").strip()))
     mem, model["memory_notes"] = memory_text(spec["memory"], RISCV_PAGE if riscv else 1)
     text = mem + "\n" + G.repl_text(model)

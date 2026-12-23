@@ -286,3 +286,26 @@ stm32h7	* links	the EXTI line links above, from the reference manual's EXTI tabl
 stm32l071	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
 stm32l151	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
 stm32l552	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+# Against 98ccc97 (w11), the step "faults that stop ordinary firmware": EXTI lines above 15 routed through the EXTI
+# (extilines.route), DMA outputs no example shows taken from their names (dmalinks.by_name):
+stm32f103	exti	16 -> nvic@1: RM0008 Table 63, position 1 "PVD through EXTI Line detection"; the PVD's direct nvic@1 link moved behind EXTI line 16, so its mask and pending bit act (extilines.route). Renode's file has no line above 15 wired
+stm32f746	exti	17 -> nvic@41: RM0385 Table 44, position 41 RTC_Alarm "RTC Alarms (A and B) through EXTI line interrupt"; the alarm now reaches the NVIC through EXTI line 17 (extilines.route; fw/rtc.c checks it on F4 and H7). Renode's file sends AlarmIRQ straight to nvic@41
+stm32f777	exti	17 -> nvic@41: RM0410 Table 46, position 41 RTC_Alarm "through EXTI line interrupt", as stm32f746 exti
+stm32f429	rtc	AlarmIRQ -> exti@17 only: RM0090 Table 63, position 41 "RTC Alarms (A and B) through EXTI line"; the direct nvic@41 link is replaced by EXTI line 17 -> nvic@41 (extilines.route; fw/rtc.c). Renode's file wires AlarmIRQ -> nvic@41
+stm32f429	rtc links	as stm32f429 rtc
+stm32f0	adc links	DMARequest -> dma@1 | dma@2: ST's DMA table (ADC on DMA1 channel 1 or 2, RM0091 Table 31); STM32_ADC's DMARequest is in no example, so its signals come from its name (dmalinks.by_name). Renode's file uses STM32F0_ADC with dmaChannel 1, no output (linksplit: not comparable)
+stm32f0	usart4 links	ReceiveDmaRequest -> dma@1|3|5|6: the RX channels ST's DMA table lists for USART4 (remappable, RM0091 Tables 31 and 32); the output's signal from its name (dmalinks.by_name). Renode's file wires no DMA for it (linksplit: not comparable)
+stm32f0	usart6 links	as stm32f0 usart4 links (USART6)
+stm32f0	usart7 links	as stm32f0 usart4 links (USART7)
+stm32f777	adc1 links	DMARequest -> dma2@0 | dma2@4: RM0410 Table 28, ADC1 on DMA2 stream 0 and 4 (channel 0), as ST's DMA table; the output's signal from its name (dmalinks.by_name). Renode's file wires no ADC DMA (linksplit: not comparable)
+stm32f777	adc2 links	DMARequest -> dma2@2 | dma2@3: RM0410 Table 28, ADC2 on DMA2 stream 2 and 3, as stm32f777 adc1 links
+stm32f777	adc3 links	DMARequest -> dma2@0 | dma2@1: RM0410 Table 28, ADC3 on DMA2 stream 0 and 1, as stm32f777 adc1 links
+stm32f0	adc	as stm32f0 adc links
+stm32f0	usart4	as stm32f0 usart4 links
+stm32f0	usart6	as stm32f0 usart4 links (USART6)
+stm32f0	usart7	as stm32f0 usart4 links (USART7)
+stm32f777	adc1	as stm32f777 adc1 links
+stm32f777	adc2	as stm32f777 adc2 links
+stm32f777	adc3	as stm32f777 adc3 links
+stm32f746	sdmmc links	DMAReceive -> dma2@3 | dma2@6: RM0385 Table 26, SDMMC1 on DMA2 stream 3 and stream 6 (channel 4), as ST's DMA table; the output's signal from its name (dmalinks.by_name). Renode's file wires stream 3 only, one of the two (linksplit: not comparable)
+stm32f746	sdmmc	as stm32f746 sdmmc links

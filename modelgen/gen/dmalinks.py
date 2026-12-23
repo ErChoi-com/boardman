@@ -211,7 +211,32 @@ def learn(chips) -> dict:
         sig = out.get(key, set())
         for _, listed, bs in cs:
             unexplained += len(listed - set().union(*(bs[s] for s in sig if s in bs)))
-    return {"signals": out, "offset": offset, "unexplained": unexplained, "keys": len(cases)}
+    return {"signals": out, "offset": offset, "unexplained": unexplained, "keys": len(cases),
+            "seen": set(cases) | shared}
+
+
+RX_WORDS, TX_WORDS = ("RECEIVE", "RECIEVE", "RX"), ("SEND", "TX", "TRANSMIT")   # RECIEVE: Renode's spelling (STM32WBA_SPI)
+
+
+def by_name(cls: str, outputs, seen) -> dict:
+    """For a class no example shows wiring a DMA output: {output: signals or None (every signal of the block)},
+    from Renode's output names. An output named for DMA carries RX if its name says receive, TX if it says send
+    or transmit; the class's only DMA output with neither carries the block's signals its name holds (OutDMA:
+    OUT; links() decides, from ST's table), or else every signal the block has (STM32_UART's DMARequest: one
+    request line for RX and TX, as Renode's F103 file wires it). Outputs an example shows (wired,
+    or seen also driving an interrupt or a pin) are left to learn()."""
+    dma = [o for o in outputs or () if "DMA" in o.upper() and (cls, o) not in seen]
+    if any((cls, o) in seen for o in outputs or () if "DMA" in o.upper()):
+        return {}
+    out = {}
+    for o in dma:
+        u = o.upper().replace("DMA", "")
+        rx, tx = any(w in u for w in RX_WORDS), any(w in u for w in TX_WORDS)
+        if rx != tx:
+            out[o] = {"RX"} if rx else {"TX"}
+        elif not rx and len(dma) == 1:
+            out[o] = None
+    return out
 
 
 _MODELS = {}
@@ -230,15 +255,17 @@ def model_for(known) -> dict:
     return _MODELS[id(known)][1]
 
 
-def links(gen: dict, device: str, model: dict) -> list:
+def links(gen: dict, device: str, model: dict, catalogue=None) -> list:
     """Peripheral -> DMA/DMAMUX links for a generated chip from its ST DMA table, as the model learned them. On each
-    block ST's table covers, the copied links into a DMA or DMAMUX block give way. Notes say what was done."""
+    block ST's table covers, the copied links into a DMA or DMAMUX block give way. A class no example shows wiring
+    a DMA output gets its outputs' signals from their names (by_name; catalogue: Renode's classes and their
+    outputs). Notes say what was done."""
     st = st_dma(device)
     if not st:
         return []
     at = {g.get("addr"): n for n, g in gen.items() if g.get("addr") is not None}
     targets = {at[t] for t in _targets(st) if t in at}
-    made, dropped, skipped, disputed = 0, 0, set(), set()
+    made, dropped, skipped, disputed, by_names = 0, 0, set(), set(), set()
     for n, g in gen.items():
         a = g.get("addr")
         if a not in st or n in targets:
@@ -249,7 +276,16 @@ def links(gen: dict, device: str, model: dict) -> list:
         new = []
         if st[a] is None:                         # ST's parts give this block different channels: no copy stays
             disputed.add(n)                       # and none is written
-        for (bt, c), sig in model["signals"].items():
+        named = {}
+        if st[a] is not None and catalogue:
+            for c, sig in by_name(g["type"], (catalogue.get(g["type"]) or {}).get("outputs"),
+                                  model.get("seen", set())).items():
+                have = {s for s, _, _ in st[a]}
+                if sig is None:                   # no RX/TX word: a signal of the block its name holds (OutDMA:
+                    sig = {s for s in have if s and s.upper() in c.upper()} or have   # OUT), else every signal
+                named[(g["type"], c)] = sig
+                by_names.add(f"{n} {c}")
+        for (bt, c), sig in list(model["signals"].items()) + list(named.items()):
             if bt != g["type"] or st[a] is None:
                 continue
             nums = {}                             # target base -> numbers, per signal
@@ -307,6 +343,9 @@ def links(gen: dict, device: str, model: dict) -> list:
     if made or dropped:
         notes.append(f"DMA request links: {made} from ST's DMA table (signals per output learned from the examples); "
                      f"{dropped} copied links into DMA/DMAMUX blocks gave way")
+    if by_names:
+        notes.append("DMA request outputs no example shows, their signals from the output's name (not verified "
+                      "unless a firmware check covers them): " + ", ".join(sorted(by_names)))
     if skipped:
         notes.append("DMA request links not written: " + ", ".join(sorted(skipped)))
     return notes

@@ -10,6 +10,8 @@
      GPIOA                 port A (MODER 0x00), for buttons on PA0 and PA1; port B at GPIOA + 0x400 (PB1)
      EXTI_F4 + SYSCFG      EXTI with IMR1 0x00, RTSR1 0x08, PR1 0x14; port select in SYSCFG_EXTICR1 (0x08)
      EXTI_G0               EXTI with RTSR1 0x00, RPR1 0x0C, EXTICR1 0x60, IMR1 0x80 (C0, G0, L5, U5, WBA)
+     EXTI_H7 + SYSCFG      EXTI with RTSR1 0x00, CPUIMR1 0x80, CPUPR1 0x88 (RM0433 20.6); port select in
+                           SYSCFG_EXTICR1 (0x08)
      RCC_* (optional)      clock enables, written as the chip needs them
    Results at RAM_BASE + 0x100: [0] done, [1] timer count, [2] usart count, [3] last byte, [4] EXTI line 0
    count, [5] EXTI line 1 count, [6] lines a rising edge left in FPR1 (G0/C0 style only; 0 on the chip),
@@ -20,6 +22,15 @@
 #define R32(a) (*(volatile uint32_t *)(a))
 #define OUT ((volatile uint32_t *)(RAM_BASE + 0x100u))
 #define NVIC_ISER 0xE000E100u
+#if defined(EXTI_H7)                          /* the F4-style registers' places on this chip */
+#define EXTI_IMR 0x80u
+#define EXTI_RTSR 0x00u
+#define EXTI_PR 0x88u
+#else
+#define EXTI_IMR 0x00u
+#define EXTI_RTSR 0x08u
+#define EXTI_PR 0x14u
+#endif
 
 extern uint32_t __stack_top;
 void reset(void);
@@ -46,8 +57,8 @@ static void usart_isr(void)
         R32(EXTI + 0x0C) = 4u;                /* RPR1: write 1 to clear */
         R32(EXTI + 0x80) |= 4u;               /* IMR1 */
 #else
-        R32(EXTI + 0x14) = 4u;                /* PR: write 1 to clear */
-        R32(EXTI + 0x00) |= 4u;               /* IMR */
+        R32(EXTI + EXTI_PR) = 4u;             /* PR: write 1 to clear */
+        R32(EXTI + EXTI_IMR) |= 4u;           /* IMR */
 #endif
     }
 }
@@ -63,8 +74,8 @@ static void exti_isr(void)
     OUT[6] |= f;
     uint32_t p = r | f;
 #else
-    uint32_t p = R32(EXTI + 0x14) & 3u;                              /* PR1 */
-    R32(EXTI + 0x14) = p;
+    uint32_t p = R32(EXTI + EXTI_PR) & 3u;                           /* PR1 */
+    R32(EXTI + EXTI_PR) = p;
 #endif
     if (p & 1u) OUT[4]++;
     if (p & 2u) OUT[5]++;
@@ -80,7 +91,7 @@ static void exti2_isr(void)
     R32(EXTI + 0x0C) = 4u;
     R32(EXTI + 0x10) = 4u;
 #else
-    R32(EXTI + 0x14) = 4u;
+    R32(EXTI + EXTI_PR) = 4u;
 #endif
     OUT[7]++;
 }
@@ -133,8 +144,8 @@ void reset(void)
     R32(EXTI + 0x80) |= 3;                    /* IMR1: lines 0, 1 only */
 #else
     R32(SYSCFG + 0x08) = (R32(SYSCFG + 0x08) & ~0xFFu) | (1u << 4); /* SYSCFG_EXTICR1: EXTI0 = PA, EXTI1 = PB */
-    R32(EXTI + 0x08) |= 7;                    /* RTSR1: lines 0-2 */
-    R32(EXTI + 0x00) |= 3;                    /* IMR1: lines 0, 1 only */
+    R32(EXTI + EXTI_RTSR) |= 7;               /* RTSR1: lines 0-2 */
+    R32(EXTI + EXTI_IMR) |= 3;                /* IMR1: lines 0, 1 only */
 #endif
     enable(TIM_IRQ);
     enable(USART_IRQ);

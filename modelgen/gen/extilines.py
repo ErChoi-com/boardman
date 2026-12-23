@@ -72,18 +72,49 @@ def parse(text: str) -> dict:
 
 
 @lru_cache(maxsize=None)
-def manual_table(device: str) -> dict:
-    """{line: source text} from the reference manual of the ST parts an SVD's device name stands for: the one
-    every part that lists one names; {} without one, or without its text under dl/manuals."""
+def manual_text(device: str) -> str:
+    """The text of the reference manual of the ST parts an SVD's device name stands for: the one every part
+    that lists one names; "" without one, or without its text under dl/manuals."""
     names = set()
     for f in stdata.chips(device):                # a part that lists no manual says nothing against the others
         rm = tuple(sorted(d["name"] for d in stdata._chip(f).get("docs", []) if d.get("type") == "reference_manual"))
         if rm:
             names.add(rm)
     if len(names) != 1 or len(next(iter(names))) != 1:
-        return {}
+        return ""
     path = MANUALS / (next(iter(names))[0] + ".txt")
-    return parse(path.read_text(errors="replace")) if path.exists() else {}
+    return path.read_text(errors="replace") if path.exists() else ""
+
+
+def manual_table(device: str) -> dict:
+    """{line: source text} from the chip's reference manual's EXTI table (manual_text); {} without one."""
+    text = manual_text(device)
+    return parse(text) if text else {}
+
+
+VECTOR_ROW = re.compile(r"0x0000[ _]?([0-9A-Fa-f]{4})\s*$")
+
+
+def vector_says_exti(text: str, n: int):
+    """Whether the manual's vector table row for NVIC line n names the EXTI ("PVD through EXTI line detection",
+    H7's signal exti_rtc_al): the row is the line ending in its vector address 0x40 + 4n, with the description
+    lines wrapped around it up to the next rows. None if the manual has no such row."""
+    lines = text.splitlines()
+    want = f"{0x40 + 4 * n:04X}"
+    rows = [i for i, ln in enumerate(lines) if (m := VECTOR_ROW.search(ln)) and m.group(1).upper() == want]
+    if not rows:
+        return None
+    is_row = lambda ln: bool(VECTOR_ROW.search(ln))
+    for i in rows:
+        part = [lines[i]]
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < len(lines) and abs(j - i) <= 2 and lines[j].strip() and not is_row(lines[j]):
+                part.append(lines[j])
+                j += step
+        if "EXTI" in " ".join(part).upper():
+            return True
+    return False
 
 
 def _names(device: str) -> dict:
@@ -220,3 +251,88 @@ def links(gen: dict, device: str, model: dict) -> list:
         made += len(new)
     return notes + [f"EXTI line links: {made} from the reference manual's EXTI table (roles per output learned from the "
             f"examples); {gave} copied links into the EXTI gave way"] * bool(made or gave)
+
+
+PENDING = re.compile(r"(?:CPU|C\d)?R?PR1?")   # the EXTI's pending register for lines 0-31: PR, PR1, RPR1, CPUPR1
+
+
+def pending_lines(svd_path, base: int) -> set:
+    """The EXTI lines 0-31 with a pending bit, from the SVD's pending register at the block at `base`: each
+    field's bits (PR17, PIF17, RPIF17, or one PR field over bits 0-23). A line with one latches in the EXTI
+    ("configurable": the RTC alarm on F/L/G parts); a line without one does not ("direct": a USART's wakeup,
+    whose interrupt reaches the NVIC by itself). The manuals' type columns agree wherever they have one
+    (RM0444, RM0438, RM0367, RM0433)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(svd_path).getroot()
+    periph = {p.findtext("name"): p for p in root.iter("peripheral")}
+    for p in periph.values():
+        try:
+            if int(p.findtext("baseAddress") or "x", 0) != base:
+                continue
+        except ValueError:
+            continue
+        src = periph.get(p.get("derivedFrom")) if p.get("derivedFrom") else p
+        for r in (src.iter("register") if src is not None else ()):
+            if not PENDING.fullmatch((r.findtext("name") or "").upper()):
+                continue
+            out = set()
+            for f in r.iter("field"):
+                off, width = f.findtext("bitOffset"), f.findtext("bitWidth")
+                if off is None and f.findtext("bitRange"):
+                    hi, lo = re.findall(r"\d+", f.findtext("bitRange"))[:2]
+                    off, width = lo, int(hi) - int(lo) + 1
+                if off is not None:
+                    out |= set(range(int(off, 0) if isinstance(off, str) else off,
+                                     (int(off, 0) if isinstance(off, str) else off) + int(width or 1)))
+            return out
+    return set()
+
+
+def route(gen: dict, device: str, svd_path) -> list:
+    """An output linked into a line that latches in the EXTI (pending_lines) reaches the NVIC through it, as on
+    the chip: its NVIC line moves to the EXTI's output for that line (RTC AlarmIRQ -> exti@17, and exti 17 ->
+    nvic@41, not AlarmIRQ -> nvic@41 beside it), when the manual's vector table row for that NVIC line names the
+    EXTI (vector_says_exti); a line the table does not tie to the EXTI is left as it was, and said so. Then the EXTI's mask and pending bit act on it, and no NVIC line
+    has two drivers. Direct lines keep the block's own NVIC link (the EXTI line only wakes the chip)."""
+    names = _names(device)
+    ex = next((n for n, g in gen.items() if (names.get(g.get("addr")) or "").startswith("EXTI")), None)
+    if ex is None:
+        return []
+    latch = pending_lines(svd_path, gen[ex]["addr"])
+    have = {i for c in gen[ex].get("irqs", {}) for i in (_numbers_of(c) or [])}
+    moved, kept = [], []
+    text = manual_text(device)
+    for n, g in gen.items():
+        if n == ex:
+            continue
+        for c, t, idx in g.get("links", []):
+            if t != ex or len(idx) != 1 or idx[0] not in latch or idx[0] in have:
+                continue
+            nv = g.get("irqs", {}).get(c)
+            if not nv or len(nv) != 1:            # no NVIC line of its own, or several: nothing sure to move
+                continue
+            says = vector_says_exti(text, nv[0]) if text else None
+            if not says:                          # the vector table must name the EXTI on that line (L0's pwr,
+                kept.append(f"{n}.{c} (nvic@{nv[0]}: " + (  # wired to I2C3's 21, is not moved there)
+                    "no manual text" if says is None and not text else
+                    "no vector table row" if says is None else "its vector table row names no EXTI") + ")")
+                continue
+            gen[ex].setdefault("irqs", {})[str(idx[0])] = list(nv)
+            del g["irqs"][c]
+            have.add(idx[0])
+            moved.append(f"{n}.{c} -> exti@{idx[0]} -> nvic@{nv[0]}")
+    return ([f"through the EXTI (lines with a pending bit in the SVD, the vector table naming the EXTI): "
+             f"{', '.join(moved)}"] if moved else []) + \
+           ([f"not moved behind the EXTI: {', '.join(kept)}"] if kept else [])
+
+
+def _numbers_of(conn: str):
+    """'[0-15]' -> 0..15, '17' -> [17]; None for a named output."""
+    body = conn[1:-1] if conn.startswith("[") else conn
+    out = []
+    for part in body.split(","):
+        a, _, b = part.strip().partition("-")
+        if not a.strip().isdigit() or (b and not b.strip().isdigit()):
+            return None
+        out += range(int(a), int(b or a) + 1)
+    return out

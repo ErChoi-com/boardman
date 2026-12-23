@@ -720,8 +720,12 @@ def core_lines(cpu: dict, override: str | None = None) -> tuple[list[str], str |
                  f"    privilegedArchitecture: {RISCV_PRIV}", "    timeProvider: empty", ""], None)
     ctype = core_of(name)
     ctype = DEFAULT_CORE if ctype in (None, UNKNOWN_CORE) else ctype
-    return (["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
-             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}", "    IRQ -> cpu@0", "",
+    tick = ([f"// systickFrequency: {cpu['systick_note']}"] if cpu.get("systick") else
+            [f"// systickFrequency not set ({cpu['systick_note']}): Renode's default is not this chip's clock, so "
+             f"SysTick timing (HAL_Delay) is wrong"] if cpu.get("systick_note") else [])
+    return (tick + ["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
+             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}"] +
+            ([f"    systickFrequency: {cpu['systick']}"] if cpu.get("systick") else []) + ["    IRQ -> cpu@0", "",
              "cpu: CPU.CortexM @ sysbus", f'    cpuType: "{ctype}"', "    nvic: nvic", ""], "nvic")
 
 
@@ -1148,17 +1152,20 @@ def _build(sn, sp, k, score, known, catalogue, device):
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
     stem, idx = _stem(sn)
     irqs, taken = {}, set()
-    peers = [x for x in known if x["type"] == k["type"]] if k["chip"] == "library" else []
-    numeric_ranges = any(c.startswith("[") and _numbered(c) for x in [k] + peers
-                         for c in (x.get("ranges") or {}))   # the class's numbered outputs: the example's, or for a
-                                                             # class taken from the library another example's (L151's
-                                                             # EXTI: F103's file shows them)
     own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
+    library = k["chip"] == "library"
+    peers = [x for x in known if x["type"] == k["type"]] if library else []
+    numbered_cls = library and ((catalogue or {}).get(k["type"]) or {}).get("numbered")   # Renode's INumberedGPIOOutput
+    numeric_ranges = numbered_cls or any(c.startswith("[") and _numbered(c) for x in [k] + peers
+                                         for c in (x.get("ranges") or {}))
     named = _line_groups(own_lines, stem) if numeric_ranges else {}
-    if peers and not any(c.startswith("[") and _numbered(c) for c in (k.get("ranges") or {})) \
-            and not any(set(named) == _numbered_sources(x) for x in peers):
-        named = {}                               # only a whole set of outputs an example of the class shows: not
-                                                 # SAM E70's TC1 (TC3-5), nor its TC0 (1-2, the block's own TC0 out)
+    if library and named:                        # a class taken from the library: the SVD's names give its outputs
+        whole = set(named) == set(range(max(named) + 1)) and not idx   # only as a whole set: an example's (L151's
+        if not (any(set(named) == _numbered_sources(x) for x in peers) if peers else whole):  # EXTI: F103's file),
+            named = {}                           # or with none, 0..n with no gap on a block with no instance number
+                                                 # (H7's EXTI0-15: the numbers can only be lines). Not SAM E70's TC1
+                                                 # (3-5) or TC0 (1-2), nor i.MX RT's PWM1_0-3 (IMXRT_PWM's outputs
+                                                 # are not its submodules: Renode's file wires 2 to submodule 0's reload)
     sources = _numbered_sources(k)
     if sources and not named and sp.get("signals"):   # the vendor's per-signal table: CH1..CH7, EXTI0..EXTI15
         named = _indexed_lines(sp["signals"], "", min(sources))
@@ -1217,12 +1224,15 @@ def _build(sn, sp, k, score, known, catalogue, device):
             copied.append(prop)                  # SVD gives every instance its IP's largest (nRF52840 TIMER0-2: 6
                                                  # EVENTS_COMPARE, Renode's 4); generate() uses it only when no
                                                  # example sets the argument
+    core_refs = [p for p in ((catalogue or {}).get(k["type"]) or {}).get("nvic_params", ()) if p not in props]
+    for p in core_refs:                          # the class's constructor takes the core's NVIC (STM32L0_RCC systick):
+        props[p] = "nvic"                        # it sets the SysTick's frequency as the firmware changes clocks
     wired = {n for nv in irqs.values() for n in nv}
-    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": props,
+    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": props, "core_refs": core_refs,
             "irqs": irqs, "unwired": unwired, "copied": copied, "sourced": sourced,
             "guessed": sorted([(i, v) for i, v in (sp.get("irq_guess") or {}).items() if v in wired] + guessed), "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
             "example": (k["chip"], k["renode_name"]),
-            "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
+            "refprops": k.get("refprops", []) + core_refs, "deps": k.get("deps", {}), "links": _links_for(k, known),
             "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
 
 
@@ -1824,14 +1834,15 @@ def port_routing(gen, S, known) -> list:
     return notes
 
 
-def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dict, list[str]]:
+def generate(svd_path, known, catalogue=(), reserved=(), core=None, manual=None) -> tuple[dict, list[str]]:
     """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "base": its SVD base address,
     "registers": (first, end) address of its registers}}, and the SVD
     peripherals with no known block (left out: Renode treats their addresses as unimplemented).
     A block no example matches may still get the chip's own class from Renode's library (catalogue).
     reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
     their names, and a reference or required constructor argument of that name is linked to them.
-    core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"])."""
+    core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"]).
+    manual: the chip's reference manual (document id) when ST's data names none: for the reset clock."""
     S = chip_svd(svd_path)
     vocab = vocabulary(known)
     device = S["name"] or Path(svd_path).name
@@ -1857,6 +1868,18 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             c, word = from_library(S["name"] or Path(svd_path).name.split(".")[0], stem, sp["group"], vocab,
                                    catalogue, sp.get("desc"), sp["regs"], known, idx, sp["layout"])
             if c is None:
+                import readyrcc                  # no class: an RCC's ready flags, from the SVD's fields (ours)
+                ra = readyrcc.args(svd_path, sn) if OWN else None
+                name = sn.lower() if ra else None
+                if ra and name not in used and name not in reserved:
+                    used.add(name)
+                    gen[name] = {"type": readyrcc.CLASS, "addr": sp["base"], "size": sp["size"], "props": ra,
+                                 "irqs": {}, "own": readyrcc.FILE, "links": [], "copied": [], "assumed": [],
+                                 "from": "own model, arguments from the SVD's fields (no Renode class fits)",
+                                 "svd": (sn, sp), "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"],
+                                 "window": sp["window"],
+                                 "unwired": sorted(sp["irqs"].items())}
+                    continue
                 missing.append(sn)
                 continue
             k, score = {"type": c, "prefix": None, "props": {}, "conns": {}, "chip": "library", "renode_name": c}, 0.0
@@ -1936,9 +1959,11 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         import pinlinks
         notes += pinlinks.links(gen, read_svd(Path(svd_path))["name"] or "", pinlinks.model_for(known))
         import dmalinks                          # ST's DMA table: peripheral -> DMA/DMAMUX, DMAMUX -> DMA links
-        notes += dmalinks.links(gen, read_svd(Path(svd_path))["name"] or "", dmalinks.model_for(known))
+        notes += dmalinks.links(gen, read_svd(Path(svd_path))["name"] or "", dmalinks.model_for(known),
+                                catalogue if isinstance(catalogue, dict) else None)
         import extilines                         # the reference manual's EXTI table: peripheral -> EXTI line links
         notes += extilines.links(gen, read_svd(Path(svd_path))["name"] or "", extilines.model_for(known))
+        notes += extilines.route(gen, read_svd(Path(svd_path))["name"] or "", svd_path)
     notes += event_links(gen, svd_path, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
@@ -1953,7 +1978,10 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes, "reserved": sorted(reserved)}, missing
+    import resetclock                            # the NVIC's SysTick counts the core clock: the reset one, from the manual
+    hz, why = resetclock.reset_clock(device, manual)
+    cpu = dict(S["cpu"], systick=hz, systick_note=why)
+    return {"cpu": cpu, "core": core, "peripherals": gen, "notes": notes, "reserved": sorted(reserved)}, missing
 
 
 def models(g, addr, known):
@@ -2048,6 +2076,8 @@ def provenance(p: dict) -> list[str]:
            f"// {i} (line {v}): wired from the interrupt's name alone; no table states it" for i, v in p.get("guessed", ())]
     out += [f"// {i} (line {v}): not wired; no output of {p['type']} is known to drive it" for i, v in p.get("unwired", ())]
     out += [f"// {c}: the example's value; this chip's sources do not state it" for c in p.get("copied", ())]
+    out += [f"// {c}: nvic, the parameter's type is one the NVIC implements (from {p['type']}'s constructor)"
+            for c in p.get("core_refs", ())]
     out += [f"// {w}: the example's EXTI line, from {p.get('from', 'the example')}; no table states it for this chip"
             for w in p.get("copied_lines", ())]
     out += [f"// {c}: from this chip's event table (FSP bsp_elc.h)" for c in p.get("tabled", ())]
