@@ -1,9 +1,9 @@
-# Chips tracewright can't run firmware for yet
+# Chips boardman can't run firmware for yet
 
 What simulators exist for them, what each lacks, and what is recommended. This is from reading their source, not from
 running them, except where it says so. Written December 2026.
 
-What tracewright runs today: STM32 and the other chips Renode has a platform for, ATmega328P and ATtiny85 (avr8js), RP2040
+What boardman runs today: STM32 and the other chips Renode has a platform for, ATmega328P and ATtiny85 (avr8js), RP2040
 (rp2040js). A new backend has to load firmware, run for an exact time, give and take pin levels, take ADC volts, pass
 UART bytes, and say what it doesn't simulate (`kicad_mcp/fwsim.py`).
 
@@ -32,7 +32,7 @@ ucsim opens its TCP console on every network interface: drive it through its sta
 | simavr | 976.6 Hz, 0.250 | low | low, no edges | 266 cycles |
 
 The program times the conversion itself, so its count includes the loop that waits. Arduino's analogWrite uses
-phase-correct PWM on four of an Uno's six PWM pins. The script runs simavr's own `run_avr`, and nothing in tracewright links
+phase-correct PWM on four of an Uno's six PWM pins. The script runs simavr's own `run_avr`, and nothing in boardman links
 with it.
 
 ## Radio
@@ -47,12 +47,12 @@ xG22, xG24 and xG301.
   packet either arrives or doesn't.
 - No Wi-Fi: neither Espressif's QEMU nor Renode simulates the ESP32's radio.
 
-Recommendation: run Renode's own nRF52840 model from tracewright when a board with that chip comes up. It needs a second
-machine in the same emulation, which tracewright doesn't start today. Don't write a radio model.
+Recommendation: run Renode's own nRF52840 model from boardman when a board with that chip comes up. It needs a second
+machine in the same emulation, which boardman doesn't start today. Don't write a radio model.
 
 ## USB on other chips
 
-tracewright models two USB devices: the STM32F0's full-speed peripheral (STM32F042 and F072) and the RP2040's
+boardman models two USB devices: the STM32F0's full-speed peripheral (STM32F042 and F072) and the RP2040's
 (`rp2040_usb.mjs`, on rp2040js). The RP2040's has no quick host of its own: it is offered to a Linux over USB/IP, see
 [usb-real-drivers.md](usb-real-drivers.md). The host side only needs a device that answers SETUP, IN and OUT packets, so
 another chip needs a new device model and nothing else.

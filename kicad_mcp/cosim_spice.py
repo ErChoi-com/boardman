@@ -326,7 +326,7 @@ class Stepper:
             for n in sorted(self.marked):
                 body += [f"Vedge_{n} edge_{n} 0 pulse({' '.join(map(repr, self.flat(0.0)))})", f"Redge_{n} edge_{n} 0 1meg"]
         if not body or not body[0].startswith("*"):
-            body.insert(0, "* tracewright co-simulation")
+            body.insert(0, "* boardman co-simulation")
         body += [f".save v(grid_time) {' '.join(save)}", ".end"]
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.save = [s.lower() for s in save]

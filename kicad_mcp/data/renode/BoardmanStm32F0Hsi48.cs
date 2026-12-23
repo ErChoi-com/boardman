@@ -10,9 +10,9 @@ using Antmicro.Renode.Peripherals.Bus;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
-    public class TracewrightStm32F0Hsi48 : IPeripheral
+    public class BoardmanStm32F0Hsi48 : IPeripheral
     {
-        public TracewrightStm32F0Hsi48(IMachine machine, IBusPeripheral rcc)
+        public BoardmanStm32F0Hsi48(IMachine machine, IBusPeripheral rcc)
         {
             // the RCC is on the bus only once the whole platform file is loaded: wait for the first start
             machine.StateChanged += (_, state) =>

@@ -31,7 +31,7 @@ from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
 FW = Path(__file__).parent / "firmware"
-_DIR = Path(tempfile.mkdtemp(prefix="tracewright-rp2040-test-"))
+_DIR = Path(tempfile.mkdtemp(prefix="boardman-rp2040-test-"))
 _MADE: dict = {}
 CLK = 125_000_000                       # clk_sys as the SDK sets it
 LINE = re.compile(r"pot (\d+) rc (\d+) irqs (\d+) ticks (\d+) loop (\d+) gate (\d+) sw (\d)[\r\n]")

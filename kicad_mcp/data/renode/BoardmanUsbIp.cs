@@ -1,5 +1,5 @@
-// The simulated USB device, offered to a real computer: a USB/IP server in front of TracewrightStm32Usb, in the place of
-// TracewrightUsbHost. A Linux PC (`usbip attach -r 127.0.0.1 -b 1-1`, or any other USB/IP client) then enumerates the
+// The simulated USB device, offered to a real computer: a USB/IP server in front of BoardmanStm32Usb, in the place of
+// BoardmanUsbHost. A Linux PC (`usbip attach -r 127.0.0.1 -b 1-1`, or any other USB/IP client) then enumerates the
 // firmware with its own drivers. The protocol is the Linux kernel's Documentation/usb/usbip_protocol.rst, version 1.1.1.
 //
 // The client only sends whole transfers (URBs): this cuts them into packets, keeps the data toggles, and does what the
@@ -19,9 +19,9 @@ using Antmicro.Renode.Peripherals.Timers;
 
 namespace Antmicro.Renode.Peripherals.USB
 {
-    public class TracewrightUsbIp : IPeripheral
+    public class BoardmanUsbIp : IPeripheral
     {
-        public TracewrightUsbIp(IMachine machine, TracewrightStm32Usb device)
+        public BoardmanUsbIp(IMachine machine, BoardmanStm32Usb device)
         {
             this.device = device;
             timer = new LimitTimer(machine.ClockSource, TicksPerSecond, this, "usbip", 1, eventEnabled: true, enabled: false);
@@ -180,7 +180,7 @@ namespace Antmicro.Renode.Peripherals.USB
         {
             var d = descriptor;
             var o = new List<byte>();
-            o.AddRange(Encoding.ASCII.GetBytes("/sys/devices/tracewright/usb1/" + BusId).Concat(new byte[256]).Take(256));
+            o.AddRange(Encoding.ASCII.GetBytes("/sys/devices/boardman/usb1/" + BusId).Concat(new byte[256]).Take(256));
             o.AddRange(Encoding.ASCII.GetBytes(BusId).Concat(new byte[32]).Take(32));
             o.AddRange(new byte[] { 0, 0, 0, 1, 0, 0, 0, Address, 0, 0, 0, FullSpeed });
             o.AddRange(new[] { d[9], d[8], d[11], d[10], d[13], d[12], d[4], d[5], d[6], (byte)0, d[17], (byte)(interfaces.Length / 4) });
@@ -430,11 +430,11 @@ namespace Antmicro.Renode.Peripherals.USB
             var status = control && u.Stage == Stage.Status;
             var max = control ? packet0 : sizes[u.Ep | (u.In ? 0x80 : 0)];
             var key = u.Ep | (u.In ? 0x80 : 0);
-            TracewrightHandshake r;
+            BoardmanHandshake r;
             if(control && u.Stage == Stage.Setup)
             {
                 r = device.Setup(address, 0, u.Setup);
-                if(r == TracewrightHandshake.Ack)
+                if(r == BoardmanHandshake.Ack)
                 {
                     u.Toggle = true;
                     u.Stage = u.Length == 0 ? Stage.Status : Stage.Data;
@@ -443,7 +443,7 @@ namespace Antmicro.Renode.Peripherals.USB
             else if(status ? !u.In || u.Length == 0 : u.In)
             {
                 r = device.In(address, u.Ep, out var got, out var pid1);
-                if(r == TracewrightHandshake.Ack)
+                if(r == BoardmanHandshake.Ack)
                 {
                     var expected = control ? u.Toggle || status : data1.Contains(key);
                     if(status)
@@ -482,7 +482,7 @@ namespace Antmicro.Renode.Peripherals.USB
             {
                 var chunk = status ? new byte[0] : u.Data.Skip(u.Sent).Take(max).ToArray();
                 r = device.Out(address, u.Ep, chunk, control ? u.Toggle || status : data1.Contains(key));
-                if(r == TracewrightHandshake.Ack)
+                if(r == BoardmanHandshake.Ack)
                 {
                     if(status)
                     {
@@ -502,8 +502,8 @@ namespace Antmicro.Renode.Peripherals.USB
                     }
                 }
             }
-            u.Silent = r == TracewrightHandshake.None ? u.Silent + 1 : 0;
-            if(r == TracewrightHandshake.Stall)
+            u.Silent = r == BoardmanHandshake.None ? u.Silent + 1 : 0;
+            if(r == BoardmanHandshake.Stall)
             {
                 End(u, Pipe);
             }
@@ -580,7 +580,7 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private const string BusId = "1-1";
         private const byte Address = 5, FullSpeed = 2;
-        private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us, as TracewrightUsbHost
+        private const ulong TicksPerSecond = 8000;      // one try per endpoint every 125 us, as BoardmanUsbHost
         private const int MaxTransfer = 1 << 20, Patience = 2000;                       // bytes; ms for a client that says or takes nothing
         private const int MostRequests = 1000, MostBytes = 1 << 24, MostPackets = 1024; // of a client at a time; of an isochronous request
         private const int Answer = 5000;                                                // ms for a standard request (USB 2.0 9.2.6.1)
@@ -588,7 +588,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const int ShortNotOk = 1, ZeroPacket = 0x40;                            // URB_* flags
         private const int Pipe = -32, Protocol = -71, Overflow = -75, ConnReset = -104, RemoteIo = -121, TimedOut = -110, ExDev = -18;    // Linux errno
 
-        private readonly TracewrightStm32Usb device;
+        private readonly BoardmanStm32Usb device;
         private readonly LimitTimer timer;
         private readonly ConcurrentQueue<Urb> arrived = new ConcurrentQueue<Urb>();
         private readonly List<Urb> urbs = new List<Urb>();

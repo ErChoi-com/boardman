@@ -47,7 +47,7 @@ static const struct usb_config_descriptor config = {
 	.bLength = USB_DT_CONFIGURATION_SIZE, .bDescriptorType = USB_DT_CONFIGURATION, .bNumInterfaces = 2,
 	.bConfigurationValue = 1, .bmAttributes = 0x80, .bMaxPower = 50, .interface = interfaces,
 };
-static const char *const strings[] = {"tracewright", "CDC echo", "0001"};
+static const char *const strings[] = {"boardman", "CDC echo", "0001"};
 
 volatile uint32_t usb_events[3];
 static usbd_device *usb;

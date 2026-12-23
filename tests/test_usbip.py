@@ -1,9 +1,9 @@
-"""The simulated USB device handed to a real computer over USB/IP (data/renode/TracewrightUsbIp.cs).
+"""The simulated USB device handed to a real computer over USB/IP (data/renode/BoardmanUsbIp.cs).
 
 Two clients: one written here, which sends the protocol's bytes one by one, and a stock Linux kernel in QEMU, whose own
 hid-generic, evdev and cdc-acm drivers take the device. Two devices: the STM32F072 in Renode, and
 the RP2040 in rp2040js with TinyUSB's own examples, unmodified (TINYUSB_PATH: a checkout). The kernel needs qemu-system-x86_64, busybox (static), zstd, cpio
-and TRACEWRIGHT_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
+and BOARDMAN_LINUX: a folder with an Ubuntu kernel's packages unpacked (linux-image, linux-modules, linux-modules-extra).
 """
 import base64
 import json
@@ -227,11 +227,11 @@ def _skip(why: str):
 
 def _linux() -> tuple[Path, Path]:
     """(kernel, initramfs with this test's client)"""
-    root = Path(os.environ.get("TRACEWRIGHT_LINUX") or "/nonexistent")
+    root = Path(os.environ.get("BOARDMAN_LINUX") or "/nonexistent")
     kernel = next(iter(sorted((root / "boot").glob("vmlinuz-*"))), None)
     missing = [x for x in ("qemu-system-x86_64", "busybox", "zstd", "cpio", "gcc") if not shutil.which(x)]
     if not kernel or missing:
-        _skip(f"no Linux to run: TRACEWRIGHT_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
+        _skip(f"no Linux to run: BOARDMAN_LINUX has {'a' if kernel else 'no'} kernel, missing {missing}")
     d = T._folder("linux")
     for x in ("bin", "mod", "dev", "proc", "sys"):
         (d / "root" / x).mkdir(parents=True, exist_ok=True)

@@ -140,7 +140,7 @@ export class BootRom {
         next = a + 8 + 4 * list.length;
       }) + 8;
     }
-    const text = place(a => { rom.set(Buffer.from('tracewright stand-in\0'), a); next = a + 20; });
+    const text = place(a => { rom.set(Buffer.from('boardman stand-in\0'), a); next = a + 20; });
     const list = rows => place(a => {
       rows.forEach(([c, p], i) => { at.setUint16(a + 4 * i, c, true); at.setUint16(a + 4 * i + 2, p, true); });
       at.setUint32(a + 4 * rows.length, 0, true);

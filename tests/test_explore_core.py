@@ -1,5 +1,5 @@
 """The candidate-search engine scores, ranks and writes exactly as its rules say: the constraints layer in
-the documented order (defaults, intent.json, tracewright_constraints.json, the call's argument) and refuse
+the documented order (defaults, intent.json, boardman_constraints.json, the call's argument) and refuse
 anything they don't know; a hard term over its limit rejects a candidate, and one that makes a hard term
 worse than the design as it is can never be written; the penalty is the weighted sum and grows with every
 count; a candidate is written only when it makes no hard term worse and beats the design, after a checkpoint; workers run in their own process and their

@@ -1,4 +1,4 @@
-// A chip's USB device offered to a real computer over USB/IP: what data/renode/TracewrightUsbIp.cs is for Renode, for the
+// A chip's USB device offered to a real computer over USB/IP: what data/renode/BoardmanUsbIp.cs is for Renode, for the
 // simulators here. A Linux PC (`usbip attach -r 127.0.0.1 -b 1-1`, or any other USB/IP client) then enumerates the firmware
 // with its own drivers. The protocol is the Linux kernel's Documentation/usb/usbip_protocol.rst, version 1.1.1. The client only sends whole transfers (URBs):
 // this cuts them into packets, keeps the data toggles, and does the bus reset and SET_ADDRESS, which the client's kernel
@@ -119,7 +119,7 @@ export class UsbIp {
 
   describe() {                                  // struct usbip_usb_device
     const o = Buffer.alloc(312), d = this.descriptor;
-    o.write(`/sys/devices/tracewright/usb1/${BUS}`, 0, 'latin1');
+    o.write(`/sys/devices/boardman/usb1/${BUS}`, 0, 'latin1');
     o.write(BUS, 256, 'latin1');
     o.writeUInt32BE(1, 288);
     o.writeUInt32BE(ADDRESS, 292);

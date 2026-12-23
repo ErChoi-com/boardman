@@ -1,4 +1,4 @@
-// A USB host inside the emulation, for TracewrightStm32Usb: waits for the device's pull-up, resets and
+// A USB host inside the emulation, for BoardmanStm32Usb: waits for the device's pull-up, resets and
 // enumerates it the way a PC does, then polls its interrupt IN endpoints at their interval, moves bulk
 // data, and sends what the test gives it. One transaction at a time on the machine's own virtual clock,
 // so the firmware runs between them; NAK is retried, STALL ends the request.
@@ -17,9 +17,9 @@ using Antmicro.Renode.Peripherals.UART;
 
 namespace Antmicro.Renode.Peripherals.USB
 {
-    public class TracewrightUsbHost : IUART
+    public class BoardmanUsbHost : IUART
     {
-        public TracewrightUsbHost(IMachine machine, TracewrightStm32Usb device)
+        public BoardmanUsbHost(IMachine machine, BoardmanStm32Usb device)
         {
             this.machine = machine;
             this.device = device;
@@ -276,8 +276,8 @@ namespace Antmicro.Renode.Peripherals.USB
         private void PollIn(Pipe p)
         {
             var r = device.In(address, p.Number, out var data, out var data1);
-            p.Silent = r == TracewrightHandshake.None ? p.Silent : 0;
-            if(r == TracewrightHandshake.Ack)
+            p.Silent = r == BoardmanHandshake.None ? p.Silent : 0;
+            if(r == BoardmanHandshake.Ack)
             {
                 if(data1 != p.Data1)
                 {
@@ -314,7 +314,7 @@ namespace Antmicro.Renode.Peripherals.USB
                     }
                 }
             }
-            else if(r != TracewrightHandshake.Nak)
+            else if(r != BoardmanHandshake.Nak)
             {
                 Halt(p, "IN", r);
             }
@@ -323,25 +323,25 @@ namespace Antmicro.Renode.Peripherals.USB
         private void PollOut(Pipe p)
         {
             var r = device.Out(address, p.Number, p.Queue.Peek(), p.Data1);
-            p.Silent = r == TracewrightHandshake.None ? p.Silent : 0;
-            if(r == TracewrightHandshake.Ack)
+            p.Silent = r == BoardmanHandshake.None ? p.Silent : 0;
+            if(r == BoardmanHandshake.Ack)
             {
                 p.Data1 = !p.Data1;
                 Log("out", Field("ep", p.Number) + "," + Field("data", Hex(p.Queue.Dequeue())));
             }
-            else if(r != TracewrightHandshake.Nak)
+            else if(r != BoardmanHandshake.Nak)
             {
                 Halt(p, "OUT", r);
             }
         }
 
-        private void Halt(Pipe p, string what, TracewrightHandshake r)
+        private void Halt(Pipe p, string what, BoardmanHandshake r)
         {
-            if(r == TracewrightHandshake.None && ++p.Silent < 3)
+            if(r == BoardmanHandshake.None && ++p.Silent < 3)
             {
                 return;
             }
-            Log("error", Field("why", "endpoint " + p.Number + " " + what + (r == TracewrightHandshake.Stall
+            Log("error", Field("why", "endpoint " + p.Number + " " + what + (r == BoardmanHandshake.Stall
                                ? " stalled" : " did not answer") + ": no longer used"));
             ins.Remove(p);
             outs.Remove(p);
@@ -360,12 +360,12 @@ namespace Antmicro.Renode.Peripherals.USB
 
         private void Advance(Transfer t)
         {
-            TracewrightHandshake r;
+            BoardmanHandshake r;
             switch(t.Stage)
             {
             case Stage.Setup:
                 r = device.Setup(address, 0, t.Setup);
-                if(r == TracewrightHandshake.Ack)
+                if(r == BoardmanHandshake.Ack)
                 {
                     t.Stage = t.Data.Length == 0 ? Stage.Status : Stage.Data;
                     t.Data1 = true;
@@ -375,7 +375,7 @@ namespace Antmicro.Renode.Peripherals.USB
                 if(t.In)
                 {
                     r = device.In(address, 0, out var got, out var data1);
-                    if(r == TracewrightHandshake.Ack)
+                    if(r == BoardmanHandshake.Ack)
                     {
                         if(data1 != t.Data1)
                         {
@@ -404,7 +404,7 @@ namespace Antmicro.Renode.Peripherals.USB
                 {
                     var chunk = t.Data.Skip(t.Sent).Take(packet0).ToArray();
                     r = device.Out(address, 0, chunk, t.Data1);
-                    if(r == TracewrightHandshake.Ack)
+                    if(r == BoardmanHandshake.Ack)
                     {
                         t.Data1 = !t.Data1;
                         t.Sent += chunk.Length;
@@ -423,21 +423,21 @@ namespace Antmicro.Renode.Peripherals.USB
                 else
                 {
                     r = device.In(address, 0, out var status, out var pid1);
-                    if(r == TracewrightHandshake.Ack && (status.Length != 0 || !pid1))
+                    if(r == BoardmanHandshake.Ack && (status.Length != 0 || !pid1))
                     {
                         Finish(t, "the status stage was not an empty DATA1 packet");
                         return;
                     }
                 }
-                if(r == TracewrightHandshake.Ack)
+                if(r == BoardmanHandshake.Ack)
                 {
                     Finish(t, null);
                     return;
                 }
                 break;
             }
-            t.Silent = r == TracewrightHandshake.None ? t.Silent + 1 : 0;
-            if(r == TracewrightHandshake.Stall)
+            t.Silent = r == BoardmanHandshake.None ? t.Silent + 1 : 0;
+            if(r == BoardmanHandshake.Stall)
             {
                 Finish(t, "stall");
             }
@@ -704,7 +704,7 @@ namespace Antmicro.Renode.Peripherals.USB
         private const int ClassCdc = 2, ClassHid = 3, ClassCdcData = 10;
 
         private readonly IMachine machine;
-        private readonly TracewrightStm32Usb device;
+        private readonly BoardmanStm32Usb device;
         private readonly LimitTimer timer;
         private readonly List<string> events = new List<string>();
         private readonly Queue<Transfer> requests = new Queue<Transfer>();

@@ -28,7 +28,7 @@ from kicad_mcp import schematic as SC
 from kicad_mcp.project import create_project
 
 FW = Path(__file__).parent / "firmware"
-_DIR = Path(tempfile.mkdtemp(prefix="tracewright-avr-test-"))
+_DIR = Path(tempfile.mkdtemp(prefix="boardman-avr-test-"))
 _MADE: dict = {}
 LINE = re.compile(r"pot (\d+) rc (\d+) sw (\d)(\d)")
 

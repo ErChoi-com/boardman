@@ -1,4 +1,4 @@
-/* What tracewright's AVR simulator adds to avr8js, seen from firmware. ATmega328P at 16 MHz; one line per check,
+/* What boardman's AVR simulator adds to avr8js, seen from firmware. ATmega328P at 16 MHz; one line per check,
    the expected values are in tests/test_fwsim_avr.py. PD2 (INT0) and PB0 (pin change) are driven from outside. */
 #include <avr/io.h>
 #include <avr/eeprom.h>

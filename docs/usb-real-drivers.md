@@ -1,6 +1,6 @@
 # Which operating systems' USB drivers can test a simulated board
 
-tracewright's own USB host (`TracewrightUsbHost.cs`) is a quick check that this project wrote itself. Only a run against an
+boardman's own USB host (`BoardmanUsbHost.cs`) is a quick check that this project wrote itself. Only a run against an
 operating system's own driver shows that a computer recognises the board. Written December 2026.
 
 | Host | Its own drivers take the board | Where it runs | Rights | In CI |
@@ -12,8 +12,8 @@ operating system's own driver shows that a computer recognises the board. Writte
 
 ## How it works
 
-1. The firmware runs in Renode, or an RP2040's in rp2040js. On the STM32F0, the model of the STM32F0's USB peripheral (`TracewrightStm32Usb.cs`) hands each packet to a
-   USB/IP server (`TracewrightUsbIp.cs`), which listens on 127.0.0.1 only. The RP2040 has the same two in `rp2040_usb.mjs` and `usbip.mjs`.
+1. The firmware runs in Renode, or an RP2040's in rp2040js. On the STM32F0, the model of the STM32F0's USB peripheral (`BoardmanStm32Usb.cs`) hands each packet to a
+   USB/IP server (`BoardmanUsbIp.cs`), which listens on 127.0.0.1 only. The RP2040 has the same two in `rp2040_usb.mjs` and `usbip.mjs`.
 2. QEMU starts an unmodified Ubuntu kernel with a small start-up disk: busybox, the kernel's modules and a test client.
    QEMU emulates the processor, so neither KVM nor administrator rights are needed.
 3. The client connects to the server and passes the connection to the kernel's `vhci-hcd` driver. From then on the kernel

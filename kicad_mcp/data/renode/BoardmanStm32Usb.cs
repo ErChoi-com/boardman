@@ -3,7 +3,7 @@
 //
 // Renode's own USB.STM32_USB takes 32 bytes too few for a BL_SIZE=1 buffer, can't tell a host STALL from
 // NAK, and has no SOF, suspend, resume or wakeup; its members are private, so it can't be extended.
-// This one answers a host (TracewrightUsbHost) packet by packet: Setup / In / Out, each with its handshake.
+// This one answers a host (BoardmanUsbHost) packet by packet: Setup / In / Out, each with its handshake.
 //
 // Not simulated: isochronous and double-buffered endpoints (an error is logged when firmware sets one
 // up), LPM, battery-charger detection, bit errors.
@@ -16,11 +16,11 @@ using Antmicro.Renode.Peripherals.Timers;
 
 namespace Antmicro.Renode.Peripherals.USB
 {
-    public enum TracewrightHandshake { Ack, Nak, Stall, None }
+    public enum BoardmanHandshake { Ack, Nak, Stall, None }
 
-    public class TracewrightStm32Usb : IDoubleWordPeripheral, IWordPeripheral, IKnownSize
+    public class BoardmanStm32Usb : IDoubleWordPeripheral, IWordPeripheral, IKnownSize
     {
-        public TracewrightStm32Usb(IMachine machine, ArrayMemory packetMemory)
+        public BoardmanStm32Usb(IMachine machine, ArrayMemory packetMemory)
         {
             pma = packetMemory;
             IRQ = new GPIO();
@@ -161,72 +161,72 @@ namespace Antmicro.Renode.Peripherals.USB
             Enter(Bus.Resume);
         }
 
-        public TracewrightHandshake Setup(int address, int endpoint, byte[] packet)
+        public BoardmanHandshake Setup(int address, int endpoint, byte[] packet)
         {
             var n = Find(address, endpoint, e => ((epr[e] >> 12) & 3) != Disabled && ((epr[e] >> 9) & 3) == TypeControl);
             if(n < 0 || (epr[n] & CTR_RX) != 0)
             {
-                return TracewrightHandshake.None;      // the last packet is still unread: no answer, the host tries again
+                return BoardmanHandshake.None;      // the last packet is still unread: no answer, the host tries again
             }
             if(!Store(n, packet))
             {
-                return TracewrightHandshake.None;
+                return BoardmanHandshake.None;
             }
             // the next data packet is DATA1 both ways, and both directions wait for the firmware
             epr[n] = (ushort)((epr[n] & (TYPE | KIND | EA | CTR_TX)) | CTR_RX | SETUP | DTOG_RX | DTOG_TX
                               | (Nak << 12) | (Nak << 4));
             UpdateInterrupt();
-            return TracewrightHandshake.Ack;
+            return BoardmanHandshake.Ack;
         }
 
         // `data1`: the PID the device sent (true = DATA1)
-        public TracewrightHandshake In(int address, int endpoint, out byte[] data, out bool data1)
+        public BoardmanHandshake In(int address, int endpoint, out byte[] data, out bool data1)
         {
             data = null;
             data1 = false;
             var n = Find(address, endpoint, e => ((epr[e] >> 4) & 3) != Disabled);
             if(n < 0 || Unsupported(n))
             {
-                return TracewrightHandshake.None;
+                return BoardmanHandshake.None;
             }
             var stat = (epr[n] >> 4) & 3;
             if(stat != Valid)
             {
-                return stat == Stall ? TracewrightHandshake.Stall : TracewrightHandshake.Nak;
+                return stat == Stall ? BoardmanHandshake.Stall : BoardmanHandshake.Nak;
             }
             data1 = (epr[n] & DTOG_TX) != 0;
             data = Read(Table(n, 0), Table(n, 2) & 0x3FF);
             epr[n] = (ushort)((epr[n] & ~(3 << 4)) | (Nak << 4) | CTR_TX);
             epr[n] ^= DTOG_TX;
             UpdateInterrupt();
-            return TracewrightHandshake.Ack;
+            return BoardmanHandshake.Ack;
         }
 
-        public TracewrightHandshake Out(int address, int endpoint, byte[] data, bool data1)
+        public BoardmanHandshake Out(int address, int endpoint, byte[] data, bool data1)
         {
             var n = Find(address, endpoint, e => ((epr[e] >> 12) & 3) != Disabled);
             if(n < 0 || Unsupported(n))
             {
-                return TracewrightHandshake.None;
+                return BoardmanHandshake.None;
             }
             var stat = (epr[n] >> 12) & 3;
             if(stat != Valid)
             {
-                return stat == Stall ? TracewrightHandshake.Stall : TracewrightHandshake.Nak;
+                return stat == Stall ? BoardmanHandshake.Stall : BoardmanHandshake.Nak;
             }
             if(((epr[n] & DTOG_RX) != 0) != data1)
             {
-                return TracewrightHandshake.Ack;       // a repeat of the last packet: acknowledged and dropped
+                return BoardmanHandshake.Ack;       // a repeat of the last packet: acknowledged and dropped
             }
             var statusOut = ((epr[n] >> 9) & 3) == TypeControl && (epr[n] & KIND) != 0;
             if((statusOut && data.Length != 0) || !Store(n, data))
             {
-                return TracewrightHandshake.Stall;
+                return BoardmanHandshake.Stall;
             }
             epr[n] = (ushort)((epr[n] & ~((3 << 12) | SETUP)) | (Nak << 12) | CTR_RX);
             epr[n] ^= DTOG_RX;
             UpdateInterrupt();
-            return TracewrightHandshake.Ack;
+            return BoardmanHandshake.Ack;
         }
 
         public long Size => 0x400;

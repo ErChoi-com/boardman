@@ -1,5 +1,5 @@
-/* tracewright's host hook: the same setup and 1 ms step the chip runs, against mocked registers.
-   Built only for the PC (-DTW_HOST); see property_tests in tracewright. */
+/* boardman's host hook: the same setup and 1 ms step the chip runs, against mocked registers.
+   Built only for the PC (-DTW_HOST); see property_tests in boardman. */
 #include "regs.h"
 #include "board.h"
 #include "hal.h"

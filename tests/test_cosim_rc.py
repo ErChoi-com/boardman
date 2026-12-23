@@ -55,7 +55,7 @@ def test_a_known_pwm_through_an_rc_filter_has_the_calculated_voltages():
     Catches: a waveform restarted at each slice, the timer's clock wrong, Renode's time drifting from ngspice's."""
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
-    d = Path(tempfile.mkdtemp(prefix="tracewright-rc-"))
+    d = Path(tempfile.mkdtemp(prefix="boardman-rc-"))
     try:
         elf = d / "rc.elf"
         subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-nostdlib", "-nostartfiles",

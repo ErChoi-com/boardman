@@ -1244,7 +1244,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     limit = RENODE_START_S + WALL_PER_VIRTUAL * seconds
     errors = []
     # not in `out`: Renode cuts the history's path at a ; or a quote, which a user's folder may have
-    with open(log, "wb") as fh, tempfile.TemporaryDirectory(prefix="tracewright-renode-", ignore_cleanup_errors=True) as home:
+    with open(log, "wb") as fh, tempfile.TemporaryDirectory(prefix="boardman-renode-", ignore_cleanup_errors=True) as home:
         try:
             subprocess.run([str(exe), *renode_args(Path(home)), "-e", f"include {_mon_path(run)}"], cwd=exe.parent, stdin=subprocess.DEVNULL,
                            stdout=fh, stderr=subprocess.STDOUT, timeout=limit, check=False)

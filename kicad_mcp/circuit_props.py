@@ -359,7 +359,7 @@ _MODELS = [".model DGEN D(IS=1e-14 N=1 RS=0.1)", ".model DLED D(IS=1e-19 N=2 RS=
 
 def simulate(B: Board, copies: list, analysis: str) -> dict:
     """Run copies [(case, vbus_src, extra)] in one ngspice call; {vector: values} with time."""
-    lines = ["* tracewright circuit properties"] + _MODELS
+    lines = ["* boardman circuit properties"] + _MODELS
     for i, (c, src, extra) in enumerate(copies):
         lines += netlist(B, c, i, src, extra)
     with tempfile.TemporaryDirectory(prefix="tw_circ_") as tmp:
