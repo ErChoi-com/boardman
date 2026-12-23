@@ -187,6 +187,12 @@ def _pick(fields: dict, names) -> str:
     return ""
 
 
+def _is_panel(b) -> bool:
+    """Whether a loaded board is a panel, made by panelize or KiKit: every net is one of a copy's, Board_<n>-<net>."""
+    nets = [n for n in map(str, b.GetNetsByName()) if n]
+    return bool(nets) and all(re.match(r"Board_\d+-", n) for n in nets)
+
+
 def _order_fields_differ(b, sch: Path) -> list[str]:
     """Parts whose part number, or rotation or position correction, is not the same in the schematic and on
     the board. These fields go into the order files, so they are compared whatever severity the project gives
@@ -590,7 +596,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                                 "overwrite=True) and update it on the board, or waive=['unsourced']"})
     sch = Path(board_path).with_suffix(".kicad_sch")
     erc = None
-    if not sch.exists():
+    if panel := not sch.exists() and _is_panel(b):
+        gaps["erc"] = "a panel has no schematic of its own: check the single board with check_board"
+    elif not sch.exists():
         gaps["erc"] = f"no schematic beside the board ({sch.name})"
     else:
         try:
@@ -620,7 +628,7 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         kinds = sorted({d["type"] for d in errs})
         blockers.append({"code": "drc", "why": f"DRC errors: {kinds}", "fix": "fix them, or waive=['drc']"})
     if drc.get("schematic_parity_not_checked"):
-        gaps["parity"] = drc["schematic_parity_not_checked"]
+        gaps["parity"] = gaps["erc"] if panel else drc["schematic_parity_not_checked"]
     # KiCad calls each of these a warning; the order would be for another circuit than the one drawn
     differ = [d for d in drc.get("parity_details", ()) if d["type"] in PARITY_KINDS]
     said = [d["description"] + (f" [{d['items'][0]}]" if d["items"] else "") for d in differ]
@@ -634,11 +642,11 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                                 "or waive=['parity']"})
     # the one check whose absence blocks: nothing says this board is the drawn circuit. A symbol field left
     # out of the comparison is only told: those that go into the order were compared above
-    elif drc["schematic_parity"] is None or any(k in PARITY_KINDS and k != "footprint_symbol_field_mismatch" for k in off):
+    elif not panel and (drc["schematic_parity"] is None or any(k in PARITY_KINDS and k != "footprint_symbol_field_mismatch" for k in off)):
         how = "not" if drc["schematic_parity"] is None else "only partly"
         blockers.append({"code": "parity", "why": f"the board could {how} be compared with its schematic: {gaps['parity']}",
                          "fix": "put the schematic beside the board under the same name (and let the project report "
-                                "every difference), or waive=['parity']"})
+                                "every difference), or waive=['parity'], as for a board that never had one"})
     labels = sorted({_label_of(i) for d in drc["details"] if d["type"] in SILK_KINDS
                      for i in d.get("items") or ()} - {None})
     if labels:   # the fab cuts silk off pads and the edge: a clipped label is unreadable
@@ -689,7 +697,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     footprint is drawn: x right, y down; it turns with the part) fields, or a
     jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty',
     'parity' (a part, value, footprint or net on the board that is not the schematic's, or no schematic to
-    compare it with),
+    compare it with; a panel has none and is only told as not checked),
     'unsourced' (a project footprint naming no datasheet), 'silk_labels' (a reference or value on a pad,
     on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot below what the fab can make
     with this layer count and copper weight, that the project's DRC doesn't report as an error; 'fab_limits:Q1' accepts only what lies within part Q1) or 'all' -- only for problems the user

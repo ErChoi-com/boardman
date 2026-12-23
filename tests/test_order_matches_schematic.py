@@ -499,3 +499,15 @@ def test_a_part_whose_number_was_removed_is_named(work):
     res = _order(pcb)
     assert res["ok"] is True and res["parts_without_part_number"] == ["R1"], res
     assert _files(res)[0]["R1"] == ""
+
+
+def test_a_panel_has_no_schematic_and_is_not_refused_for_it(work):
+    """Catches: every panel refused, and told to put a schematic beside it. A plain board without one still is."""
+    from kicad_mcp.panelize import panelize
+    pcb, _ = _gamepad(work)
+    panel = str(work / "panel" / "panel.kicad_pcb")
+    _call(panelize, pcb, panel, rows=1, cols=2)
+    res = _order(panel)
+    assert "parity" not in (_codes(res) if not res["ok"] else []), res["blocked_by"]
+    for c in ("erc", "parity"):
+        assert res["checks"][c]["status"] == "not checked" and "single board" in res["checks"][c]["why"], res["checks"]
