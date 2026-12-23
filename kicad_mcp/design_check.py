@@ -392,9 +392,14 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
 class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
-        self.it = it
         parts, knets = _netlist(schematic_path)
         self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
+        self.not_fitted = set(parts) - set(self.parts)
+        fitted = {n: {r: a for r, a in per.items() if r in self.parts} for n, per in it.get("load_parts", {}).items()}
+        self.not_drawn = [f"loads.{n}: {r} is not fitted (do not populate): its {a:g} A are left out"
+                          for n, per in it.get("load_parts", {}).items() for r, a in per.items() if r not in self.parts]
+        self.it = {**it, "load_parts": fitted, "loads": {**it.get("loads", {}), **{n: sum(per.values()) for n, per in fitted.items()}}} \
+            if self.not_drawn else it
         self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if r in self.parts] for n, pins in knets.items()}
         self.pins: dict = {}
         for n, pins in self.nets.items():
@@ -1303,7 +1308,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                              f"{f['formula']} [{f['src']}]")
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
-        warns += res["dc_currents"]["not_checked"]
+        warns += res["dc_currents"]["not_checked"] + res["not_drawn"]
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
         gaps = [f"{n['part']}: {n['why']}" for n in res["needs"] if n.get("gap")]

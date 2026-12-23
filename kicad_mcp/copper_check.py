@@ -851,8 +851,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
     ta = it["ambient_c_max"] if it.get("ambient_c_max") is not None else ST.AMBIENT_C_MAX
     T = ta + dT
     feeds = dict(cu.get("feeds", {}))
-    load_parts = it.get("load_parts", {})
-    findings, needs, warnings = [], [], []
+    load_parts = b.it.get("load_parts", {})
+    findings, needs, warnings = [], [], [{"check": "load", "why": w} for w in b.not_drawn]
 
     try:
         stale = _stale_zones(pcb)
@@ -1030,8 +1030,9 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             continue
         ref_nodes = [nd for p in src_pins for nd in C.pads.get((ref_part, p), [])]
         if not ref_nodes:
+            why = "is not fitted (do not populate)" if ref_part in b.not_fitted else f"has no pad on {net} on the board"
             findings.append({"check": "copper_open", "net": net, "item": f"{ref_part} (feed)", "value": 0, "limit": 0,
-                             "unit": "", "ok": False, "formula": f"the feed {ref_part} has no pad on {net} on the board"})
+                             "unit": "", "ok": False, "formula": f"the feed {ref_part} {why}"})
             continue
         cols = [{}]
         colmap = {"fixed": 0}

@@ -45,6 +45,7 @@ PROFILES = {
 MANIFEST = "fab-manifest.json"  # which board a package was made from
 PLACEMENT_NOTE = "PLACEMENT.txt"  # how each part was turned, to compare with the fab's preview
 FILL_NOISE_MM = 0.01              # copper areas closer than this to a fresh fill are the same: rounding
+_OS_FILE = re.compile(r"\.DS_Store|\._.*|Thumbs\.db|desktop\.ini|\.directory", re.I)     # what a file manager leaves in a folder it showed
 OLD_NOTE = "OUT-OF-DATE.txt"     # put into a package that a refused fab_package left behind
 
 
@@ -68,17 +69,30 @@ def stale_packages(pcb: Path) -> list[str]:
     return out
 
 
-def _ours(out: Path) -> bool:
-    """Whether out may be replaced: it isn't there, is empty, or holds a package made here and nothing else. One from before
-    the manifest is known by its gerbers folder."""
+def _foreign(out: Path) -> list[str]:
+    """What stands in out that no fab_package put there, so out may only be replaced when this is empty. A package names
+    its files in its manifest. One from before that is known by its names: <board>-<FAB>.zip, its two csv files, and in
+    gerbers only <board>-*.<a Gerber, drill or job file>."""
+    if out.is_symlink() or out.exists() and not out.is_dir():
+        return [out.name]
     if not out.exists():
-        return True
-    if not out.is_dir() or out.is_symlink():
-        return False
-    there = list(out.iterdir())
-    known = {MANIFEST, OLD_NOTE, PLACEMENT_NOTE, "gerbers"}
-    made = not there or (out / MANIFEST).is_file() or (out / "gerbers").is_dir()
-    return made and all(p.name in known or re.search(r"-(?:BOM-|CPL-)?[A-Z]+\.(?:zip|csv)$", p.name) for p in there)
+        return []
+    there = {p.relative_to(out).as_posix(): p for p in sorted(out.rglob("*")) if not _OS_FILE.fullmatch(p.name)}
+    try:
+        made = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
+        made = made if isinstance(made, dict) else {}
+    except (OSError, ValueError):
+        made = {}
+    fabs = "|".join(re.escape(f.upper()) for f in PROFILES)
+    if isinstance(made.get("files"), list):
+        ours = {*made["files"], MANIFEST, OLD_NOTE}.__contains__
+    else:
+        zips = [m.group(1) for n in there if (m := re.fullmatch(rf"([^/]+)-(?:{fabs})\.zip", n))]
+        stem = re.escape(Path(str(made["board"])).stem if made.get("board") else zips[0] if zips else "")
+        ours = re.compile(rf"{re.escape(MANIFEST)}|{re.escape(OLD_NOTE)}|{re.escape(PLACEMENT_NOTE)}|{stem}-(?:{fabs})\.zip|"
+                          rf"{stem}-(?:BOM|CPL)-(?:{fabs})\.csv|gerbers/{stem}-[^/]+\.(?:g[a-z0-9]{{1,3}}|gbrjob|drl)", re.I).fullmatch if stem else \
+            {}.get
+    return [n for n, p in there.items() if p.is_symlink() or not (n == "gerbers" if p.is_dir() else ours(n))]
 
 
 def _left_behind(pcb: Path, out: Path) -> list[dict]:
@@ -712,9 +726,6 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     from .design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
-    if not _ours(out):
-        raise ValueError(f"{out} holds files that are not an order package this tool made, and a new package replaces the whole folder: "
-                         "give out_dir a new or empty folder, or empty this one yourself")
     reviewed = last_check(board_path)
     if blockers:
         old = _left_behind(pcb, out)
@@ -724,11 +735,15 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
                         + "".join(f" {o['dir']} still holds an earlier package ({', '.join(o['files'])}), {o['why']}"
                                   + ("." if o["outdated"] is False else ": do not order it.") for o in old)}
 
+    if alien := _foreign(out):
+        raise ValueError(f"{out} holds files that fab_package did not put there ({', '.join(alien[:5])}{', ...' if len(alien) > 5 else ''}), "
+                         "and a new package replaces the whole folder: move them, or give out_dir a new or empty folder")
     made_from = design_files(pcb.with_suffix(".kicad_sch"), pcb) if pcb.with_suffix(".kicad_sch").exists() else {pcb.name: _sha(pcb)}
     if out.exists():
         shutil.rmtree(out)
     gdir = out / "gerbers"
     gdir.mkdir(parents=True)
+    (out / MANIFEST).write_text(json.dumps({"board": pcb.name}), encoding="utf-8")      # an export that breaks off is still known as ours
     b = load(board_path)
     copper = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
     layers = copper + ["F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"]
@@ -794,7 +809,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
                                             "waived": sorted(w), "accepted": accepted,
                                             "not_checked": unchecked(checks), "check_board": reviewed,
-                                            "made_from": made_from}, indent=1), encoding="utf-8")
+                                            "made_from": made_from,
+                                            "files": sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())}, indent=1), encoding="utf-8")
     if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
         res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
     return res

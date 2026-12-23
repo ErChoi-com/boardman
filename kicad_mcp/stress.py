@@ -879,7 +879,7 @@ def check_stress_board(b) -> dict:
     dark = [f"{n['part']}: {n['why']}" for n in run.needs if n.get("rated")]
     return {**VD.verdict(any(not f["ok"] for f in run.findings) or any(n["power_path"] for n in run.needs),
                          "; ".join(dark) or None, partly=bool(run.findings)),
-            "findings": run.findings, "needs": run.needs, "waived": run.waived,
+            "findings": run.findings, "needs": run.needs, "waived": run.waived, "not_drawn": b.not_drawn,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
 
