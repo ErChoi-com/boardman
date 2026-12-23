@@ -112,3 +112,24 @@ def test_pins_joined_inside_a_part_are_known_for_its_own_drawing_too(project):
     SC.add_symbol(sch, "Device:R", 50.8, 50.8)
     _own_drawing(sch, "R1", "R_1", lambda t: t.replace("(in_bom yes)", '(in_bom yes)\n\t\t\t(jumper_pin_groups ("1" "2"))', 1))
     assert CV._joined_inside(sch)["Device:R"] == [{"1", "2"}]
+
+
+def test_a_part_whose_drawing_is_missing_is_named(project):
+    """Catches: the part passed over in silence, so its open pins and its body are missing from a list that looks whole."""
+    sch = project["schematic"]
+    pins = _wired(sch, "Device:R", "Device:C")
+    tools = {"open pins": lambda: M.list_unconnected_pins(sch), "region": lambda: M.schematic_items_in_region(sch, 0, 0, 200, 200),
+             "at a point": lambda: M.schematic_connections_at(sch, pins[1]["x_mm"], pins[1]["y_mm"]),
+             "at nothing": lambda: M.schematic_connections_at(sch, 5.08, 5.08), "layout": lambda: M.check_schematic_layout(sch),
+             "the part": lambda: M.get_schematic_symbol(sch, "C1"), "fields": lambda: M.autoplace_fields(sch),
+             "replace": lambda: M.replace_symbol(sch, "C1", "Device:C_Small")}
+    whole = Path(sch).read_text(encoding="utf-8")
+    assert not [n for n, f in tools.items() if "not_looked_at" in f()]
+    Path(sch).write_text(whole, encoding="utf-8")
+    s = SC.Sch(sch)
+    a, b = G._embedded_span(s.text, "Device:C")
+    Path(sch).write_text(s.text[:a] + s.text[b:], encoding="utf-8")
+    for n, f in tools.items():
+        said = f().get("not_looked_at", [])
+        assert len(said) == 1 and said[0].startswith("C1:"), (n, said)
+    assert "not_looked_at" not in M.get_schematic_symbol(sch, "R1")

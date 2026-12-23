@@ -878,10 +878,10 @@ def get_schematic_symbol(schematic_path: str, ref: str) -> dict:
     for _, _, u in units:
         try:
             pins += SC._pin_positions(sch, u)
-        except KeyError:  # library symbol missing from the file's cache
-            pass
+        except KeyError:
+            continue
     out["pins"] = pins
-    return out
+    return out | _not_read(sch, {ref})
 
 
 @mcp.tool()
@@ -1185,7 +1185,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     here += [node for node, a, b in c.wires if node not in here and _on_segment(x, y, a, b, 1e-3)]
     if not here:
         return {"x_mm": x, "y_mm": y, "net": None, "pins": [], "net_pins": [], "labels": [],
-                "not_connected_here": []}
+                "not_connected_here": [], **_not_read(sch)}
     rank = {"pin": 0, "label": 1, "spin": 2, "junction": 3, "entry": 4, "nc": 5, "wire": 6}
     best = min(here, key=lambda nd: rank.get(c.kinds[nd], 9))
     comp = c.find(best)
@@ -1207,7 +1207,19 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
         net = _net_of(nets, label=name)
     return {"x_mm": x, "y_mm": y, "net": net["name"] if net else None, "pins": pins,
             "net_pins": sorted(f"{r}.{p}" for r, p in net["nodes"]) if net else [], "labels": labels,
-            "not_connected_here": others}
+            "not_connected_here": others, **_not_read(sch)}
+
+
+def _not_read(sch: SC.Sch, refs=None) -> dict:
+    """The parts (all, or of refs) whose drawing is not in the sheet, for a tool's answer: what it says is without them."""
+    gone = set()
+    for _, _, t in sch.placed():
+        try:
+            sch.lib_symbol_tree(SC._lib_key(t))
+        except KeyError:
+            gone.add(SC._prop(t, "Reference") or "?")
+    gone = sorted(gone if refs is None else gone & set(refs))
+    return {"not_looked_at": [f"{r}: its symbol's drawing is not in the sheet, so its pins and body are not known" for r in gone]} if gone else {}
 
 
 def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
@@ -1295,7 +1307,7 @@ def schematic_items_in_region(schematic_path: str, x0_mm: float, y0_mm: float, x
         else:
             (junctions if h == "junction" else ncs).append([x, y])
     return {"region": list(region), "symbols": symbols, "wires": wires, "labels": labels,
-            "junctions": junctions, "no_connects": ncs}
+            "junctions": junctions, "no_connects": ncs, **_not_read(sch)}
 
 
 @mcp.tool()
@@ -1329,7 +1341,7 @@ def check_schematic_layout(schematic_path: str) -> dict:
     for ref, field, box in R.text_boxes(sch, owners=True):
         if any(_box_overlap(box, b) for b in by_ref.get(ref, [])):
             fields.append({"ref": ref, "field": field, "box": [round(v, 3) for v in box]})
-    return {"overlapping_symbols": overlaps, "wires_through_symbols": through, "fields_over_own_body": fields}
+    return {"overlapping_symbols": overlaps, "wires_through_symbols": through, "fields_over_own_body": fields, **_not_read(sch)}
 
 
 def _snapv(v: float, g: float) -> float:
@@ -1411,7 +1423,7 @@ def replace_symbol(schematic_path: str, refs: str | list[str], lib_id: str, keep
     n_units = max([int(m.group(1)) for sub in S.find(new_lib, "symbol")
                    if (m := re.search(r"_(\d+)_(\d+)$", sub[1]))] + [1])
     new_default = SC._prop(new_lib, "Value") or lib_id.split(":")[1]
-    old_ids, moved, dropped = set(), [], []
+    old_ids, moved, dropped, unread = set(), [], [], _not_read(sch, refs)
     # positions are worked out on the file as it is before any edit (spans shift once we splice)
     plan = []
     for ref, (s0, e0, t0) in units:
@@ -1463,7 +1475,7 @@ def replace_symbol(schematic_path: str, refs: str | list[str], lib_id: str, keep
     sch.text = text
     sch.save()
     return {"replaced": refs, "lib_id": lib_id, "pins_moved": sorted(set(moved)),
-            "pins_dropped": sorted(set(dropped))}
+            "pins_dropped": sorted(set(dropped)), **unread}
 
 
 def _find_same(text: str, t0):
@@ -1584,7 +1596,7 @@ def list_unconnected_pins(schematic_path: str) -> dict:
             continue
         if len(members.get(c.find(node), ())) <= 1:
             out.append({k: p[k] for k in ("pin", "name", "type", "x_mm", "y_mm")})
-    return {"pins": out, "count": len(out)}
+    return {"pins": out, "count": len(out), **_not_read(sch)}
 
 
 @mcp.tool()
@@ -1849,4 +1861,4 @@ def autoplace_fields(schematic_path: str, refs: str | list[str] | None = None) -
     if edits:
         sch.text = text
         sch.save()
-    return {"symbols_placed": n}
+    return {"symbols_placed": n, **_not_read(sch, want)}
