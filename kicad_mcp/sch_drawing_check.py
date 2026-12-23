@@ -51,6 +51,8 @@ from .drawing_rules import BY_NAME, notes, switched_off
 from .sch_text import descends, page, text_width
 
 GRID = 1.27
+EDGE = 0.05           # two boxes that only share an edge do not overlap: flags on neighbouring 2.54 mm pins are
+#                       2.54 mm high and touch, which is how KiCad draws a row of ports
 TEXT_ROOM = 0.5       # a text closer than this to a foreign wire, pin or text reads as touching it
 
 
@@ -620,9 +622,9 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
     near = lambda box: _reading_room(box, text_room)  # noqa: E731
     for ta, tb in itertools.combinations(texts, 2):
         (ra, fa, ba), (rb, fb, bb) = ta, tb
-        if _overlap(ba, bb):
+        if _overlap(ba, bb, EDGE):
             add("text_overlap", f"{ra} {fa} on {rb} {fb}")
-        elif _overlap(near(ba), bb) and ra != rb:
+        elif _overlap(near(ba), bb, EDGE) and ra != rb:
             add("text_too_close", f"{ra} {fa} less than {text_room} mm from {rb} {fb}: they read as one text")
     for t in texts:
         ref, field, box = t
@@ -741,7 +743,7 @@ def label_claimer(s: SC.Sch, room: float | None = None):
     def claim(head: str, text: str, at: tuple, ang: int) -> bool:
         box = _label_boxes([(head, text, at, ang)])[0][2]
         wide = _reading_room(box, room)
-        if any(_overlap(wide, b) for b in taken) or any(_overlap(box, b) for b in bodies):
+        if any(_overlap(wide, b, EDGE) for b in taken) or any(_overlap(box, b) for b in bodies):
             return False
         if any(_seg_in_box(sg, wide) and not _on_seg(at, sg, 0.02) for sg in segs + pins):
             return False
