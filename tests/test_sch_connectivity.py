@@ -145,3 +145,16 @@ def test_two_rails_with_a_flag_each_are_two_nets(project):
         SC.add_symbol(sch, rail, at["x_mm"], at["y_mm"])
         SC.add_symbol(sch, "power:PWR_FLAG", at["x_mm"], at["y_mm"])
     _as_kicad(sch, pins)
+
+
+def test_names_join_whatever_kind_they_are(project):
+    """A local label, a global label and a power symbol of one name are one net on a sheet."""
+    sch, pins = project["schematic"], []
+    for i, kind in enumerate(("local", "global", "hierarchical", "power")):
+        r = SC.add_symbol(sch, "Device:R", 50.8 + 25.4 * i, 50.8)
+        pins += r["pins"]
+        if kind == "power":
+            SC.add_symbol(sch, "power:+5V", r["pins"][0]["x_mm"], r["pins"][0]["y_mm"])
+        else:
+            SC.label_pin(sch, r["pins"][0]["pin"], "+5V", kind=kind)
+    _as_kicad(sch, pins)

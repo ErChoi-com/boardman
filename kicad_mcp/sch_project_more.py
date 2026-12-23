@@ -1079,7 +1079,7 @@ class _Conn:
     things connect where their connection points coincide (pin ends, wire ends, labels, junctions,
     no-connects, sheet pins, bus-entry ends). Along a wire's middle only a junction or a label joins
     it: a pin end or another wire's end resting on a wire's middle does not connect. Labels of the
-    same text join (local / hierarchical on this sheet, global everywhere), power symbols by value."""
+    same text join, whatever their kind, and so do power symbols by value."""
 
     MEMBERS = ("pin", "label", "nc", "spin", "entry")  # what makes a pin 'connected' for ERC
 
@@ -1116,7 +1116,7 @@ class _Conn:
                 node = add("label", float(at[1]), float(at[2]))
                 self.labels.append((head, str(lb[1]), _key(at[1], at[2]), node))
                 if by_name:
-                    self.union(node, ("NAME", "global" if head == "global_label" else "sheet", str(lb[1])))
+                    self.union(node, ("NAME", str(lb[1])))
         for head, kind in (("junction", "junction"), ("no_connect", "nc")):
             for j in S.find(tree, head):
                 at = S.first(j, "at")
@@ -1139,7 +1139,7 @@ class _Conn:
                 node = add("pin", pin["x_mm"], pin["y_mm"], pin["pin"])
                 self.pins.append((pin, node, power))
                 if power and by_name and pin["type"] == "power_in":   # a PWR_FLAG names no net
-                    self.union(node, ("NAME", "global", SC._prop(sym, "Value") or ""))
+                    self.union(node, ("NAME", SC._prop(sym, "Value") or ""))
         for k, nodes in self.at.items():
             for node in nodes:
                 self.union(node, ("PT", k))
@@ -1191,7 +1191,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     comp = c.find(best)
     pins = sorted(p["pin"] for p, node, power in c.pins if not power and c.find(node) == comp)
     labels = sorted({text for _, text, _, node in c.labels if c.find(node) == comp})
-    power = sorted({str(nm[2]) for nm in list(c.p) if isinstance(nm, tuple) and nm[:2] == ("NAME", "global")
+    power = sorted({str(nm[1]) for nm in list(c.p) if isinstance(nm, tuple) and nm[0] == "NAME"
                     and c.find(nm) == comp})
     others = sorted({p["pin"] for p, node, pw in c.pins
                      if not pw and c.find(node) != comp and any(c.find(h) == c.find(node) for h in here)})
