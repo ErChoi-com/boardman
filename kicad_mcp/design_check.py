@@ -81,6 +81,7 @@ _VREF = [(re.compile(rf"(?:{p})(?:/NOPB)?(?:-?Q1)?", re.I), v, i, doc) for p, v,
     (r"LM2576(?:HV)?(?:(?:[ST]X?)?-ADJ|D2T-ADJR?4?G?)?", 1.23, 0, "TI SNVS107"),
     (r"LM5017(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS783"), (r"LM5018(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS787"),
     (r"LMR16006(?:[XY]Q?(?:DDC[RT]?)?)?", 0.765, 0, "TI SNVSA24"), (r"LMR16010(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH7"),
+    (r"LMR16020(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH8"),
     (r"LMR16030(?:[SP]?DDAR?|[SP])?", 0.75, 0, "TI SNVSAH9"), (r"LMR14020(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSAA5"),
     (r"LMR14030(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSA81"), (r"TPS62130A?(?:RGT[RT]?)?", 0.8, 0, "TI SLVSAG7"),
     (r"MP1584(?:EN)?(?:-LF)?(?:-Z)?", 0.8, 0, "MPS MP1584"), (r"TPS543[01](?:DDAR?)?", 1.221, 0, "TI SLVS632"),
@@ -780,7 +781,8 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
     min / max. Checks the nets in intent nets against their ranges and the nets in intent adc against
     full_scale. Returns {passed, nets {net: {nominal, min, max, want, ok}}, adc {net: {max,
     full_scale, ok}}, tolerances {ref: fraction}, rails {net: [min, max]}}. A net the simulation can
-    not compute is reported with 'unknown' and ok None (not a failure)."""
+    not compute is reported with 'unknown' and ok None (not a failure). One that only a connector feeds is given, not
+    computed: its range is what comes in (given true, ok None), and an adc on it is held to that range."""
     it = load_intent(intent, schematic_path)
     timeout = CV._finite(timeout_s, "timeout_s")
     b = _Board(schematic_path, it)
@@ -791,6 +793,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
         sp, unknown = ctx["sp"], {k.lstrip("/"): v for k, v in ctx["unknown"].items()}
         once, elems = _split(ctx["netlist"])
         full = {n.lstrip("/"): n for n in ctx["knets"]}
+        names = {sp(f): n for n, f in full.items()}
         vars_ = []  # (element name, low value, high value, nominal)
         for e in elems:
             t = e[0].split()
@@ -805,13 +808,15 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                 if tl > 0 and r > 0:
                     vars_.append((name, r * (1 - tl), r * (1 + tl), r))
             elif name.upper().startswith("VRAIL") and len(t) >= 5:
-                net = t[1].lstrip("/")
-                if net in it["rails"]:
-                    nom, lo, hi = it["rails"][net]
+                net = names.get(t[1], t[1].lstrip("/"))
+                if net in it["rails"] or net in ctx["inputs"]:
+                    nom, lo, hi = it["rails"].get(net) or (ctx["inputs"][net][1], *ctx["inputs"][net])
                     rails_used[net] = [lo, hi]
                     if hi > lo:
                         vars_.append((name, lo, hi, nom))
-        live = [n for n in targets if n not in unknown and n in full and sp(full[n]) != "0"]
+        for n, (lo, hi) in ctx["inputs"].items():
+            out_nets[n] = {"given": True, "min": lo, "max": hi, "ok": None}
+        live = [n for n in targets if n not in unknown and n not in ctx["inputs"] and n in full and sp(full[n]) != "0"]
         for n in targets:
             if n in unknown:
                 out_nets.setdefault(n, {"unknown": unknown[n], "ok": None})
@@ -865,9 +870,9 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 
     # expect: a net the intent gives a range keeps its value when it is also on a connector pin
     CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
-                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
+                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout, closed=True, sensed=it["adc"])
     for n, e in out_nets.items():
-        if "unknown" in e:
+        if "unknown" in e or "given" in e:
             continue
         lo, hi = min(e["min"], e["max"]), max(e["min"], e["max"])
         e["min"], e["max"] = lo, hi
@@ -884,10 +889,11 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                           "ok": bool(e.get("max") is not None and e["max"] <= a["full_scale"] + 1e-9
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
-    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()]]
-    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None]
+    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()] if "given" not in e]
+    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None and "given" not in e]
     some = any(ok is not None for ok in ends)
-    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed"
+    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed" \
+        if dark or not nets else "the intent's nets only say what is plugged in: nothing to compute"
     return {**verdict(False in ends, why, partly=some), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
@@ -896,7 +902,8 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 # what no section looks at, told with every result. A line leaves only when a test plants its fault and it is caught
 NOT_LOOKED_AT = [
     "whether each chip has the capacitors its datasheet asks for",
-    "supply, enable and boot pins left open or held the wrong way",
+    "enable and boot pins left open or held the wrong way, a chip's supply unit not placed, and optional supply pins "
+    "(VBAT, VREF) marked no-connect",
     "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
     "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
     "an LED drawn the wrong way round",
@@ -1230,11 +1237,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             return None
 
     def voltages(fails, warns):
-        res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
-                                rails={n: v[0] for n, v in it["rails"].items()})
+        res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
+                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
-        warns += [_fmt(v) if "check" in v else str(v) for v in res["warnings"] if mine(v)]
+        warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
         gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
@@ -1245,7 +1252,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
                  or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
-        judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x)]
+        judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x) or res["given"]]
         return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
             "no chip with a known supply and no net with a wanted range: give intent rails and nets")}
 
@@ -1254,6 +1261,9 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for f in res["findings"]:
             if not f["ok"]:
                 u = f["unit"]
+                if u == "resistors":        # the sentence says it: nothing is there
+                    fails.append(f"{f['check']}: {f['part']}: {f['formula']}")
+                    continue
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {u} "
                              f"(worst case {f['range'][0]}–{f['range'][1]} {u}), want {f['want'][0]}–{f['want'][1]} {u}: "
                              f"{f['formula']}")
@@ -1271,14 +1281,16 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for n, e in res["nets"].items():
             if e.get("ok") is False:
                 fails.append(f"{n}: {e['min']}–{e['max']} V over tolerances, want {e['want'][0]}–{e['want'][1]} V")
-            elif e.get("ok") is None:
+            elif e.get("ok") is None and not e.get("given"):
                 warns.append(f"{n}: {e.get('unknown')}")
         for n, e in res["adc"].items():
             if e.get("ok") is False:
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
-        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items()]
+        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items() if not e.get("given")]
+        if not ends:
+            return {"absent": not_there(res["why"])}
         gaps = [f"{n}: {e.get('unknown')}" for n, e in ends if e.get("ok") is None]
         return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 

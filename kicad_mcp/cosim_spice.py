@@ -423,7 +423,8 @@ class Stepper:
             if not all(math.isfinite(x) for x in nums) or freq <= 0:
                 raise ValueError(f"{name}: bad pulse {nums}")
             period = 1.0 / freq
-            edge = min(edge, period / 20)
+            # ngspice drops one of two corners closer than tmax * 5e-5, so an edge is at least `gap` long; the mean stays
+            edge = min(max(edge, self.gap), period / 20)
             if duty <= 0 or duty >= 1:      # a steady level: no edges for ngspice to place steps at
                 level = hi if duty >= 1 else lo
                 # flat, with its corners on the grid's own breakpoints when there is a grid: ngspice asks a
@@ -438,11 +439,16 @@ class Stepper:
                 shape = [lo, hi, self.edge_start, edge, edge, max(duty * period - edge, edge / 2), period]
             alter.append(f"alter @{name.lower()}[pulse] = [ {' '.join(repr(x) for x in shape)} ]")
             if self.grid and name.lower() in self.marked:
-                # a PWM's rise starts where its period wraps: ngspice 47 steps over the rise when a time step lands there
-                # a rounding error early. A flat source with corners at both ends of the rise, neither at its own wrap,
-                # keeps them
-                mark = (self.flat(0.0) if duty <= 0 or duty >= 1 else
-                        [0.0, 0.0, self.edge_start - period / 2, period / 2, period / 8, edge, period])
+                # ngspice asks a PULSE source for its next corner only once the last one has passed: a time step that
+                # lands on an edge's start a rounding error early loses the edge's end, and the edge is drawn out over
+                # the next step. So a flat source has corners at both edges' ends, its others halfway between the
+                # edges: it asks for each end long before the edge starts
+                if duty <= 0 or duty >= 1:
+                    mark = self.flat(0.0)
+                else:
+                    high = shape[5]
+                    low = period - high - 2 * edge
+                    mark = [0.0, 0.0, self.edge_start - low / 2, low / 2 + edge, high / 2 + edge, high / 2, period]
                 alter.append(f"alter @vedge_{name.lower()}[pulse] = [ {' '.join(repr(x) for x in mark)} ]")
         for name, points in (pwl or {}).items():
             if not re.fullmatch(r"[a-z0-9_]+", name.lower()):

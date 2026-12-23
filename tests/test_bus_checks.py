@@ -376,6 +376,26 @@ def test_swapped_i2c_lines_fail(work):
     assert got == {("BUS_A", "U2"): False, ("BUS_B", "U2"): False}, got
 
 
+def test_swapped_i2c_lines_fail_behind_links_and_under_other_names(work):
+    """Mistake caught: the line lost behind a 0 ohm link (0 is not 'no value') or a jumper drawn bridged; nets called I2C_CLK
+    and I2C_DAT, or SENSOR_SCLK and SENSOR_SDATA, not taken for a bus; and KiCad's own Jetson demo: an EEPROM's SDA on
+    the net where the other chips have their SCL."""
+    jp = ("Jumper:SolderJumper_2_Bridged", "JP")
+    for link in ("0", "0R", "0R0", jp):
+        a, z = ("JP1", "JP2") if link is jp else ("R3", "R4")
+        got, need = _order(work, {"U1": _EE, **_PULL, a: link, z: link}, {
+            **_BUS, "SENS_SCL": ["R1.2", a + ".1"], "SENS_SDA": ["R2.2", z + ".1"], "N3": [a + ".2", "U1.5"], "N4": [z + ".2", "U1.6"]})
+        assert got == {("SENS_SCL", "U1"): False, ("SENS_SDA", "U1"): False} and not need, (link, got)
+    for clock, data in (("I2C_CLK", "I2C_DAT"), ("SENSOR_SCLK", "SENSOR_SDATA"), ("SMB_CLK", "SMB_DATA")):
+        for c, d, ok in (("U1.5", "U1.6", False), ("U1.6", "U1.5", True)):
+            got, _ = _order(work, {"U1": _EE, **_PULL}, {**_BUS, clock: ["R1.2", c], data: ["R2.2", d]})
+            assert (False in got.values()) is not ok and (ok or got == {(clock, "U1"): False, (data, "U1"): False}), (clock, ok, got)
+    ina = ("Sensor_Energy:INA219AxDCN", "INA219")                 # 5 SCL, 6 SDA
+    got, _ = _order(work, {"U1": _EE, "U2": ina, "U3": ina, **_PULL}, {**_BUS, "I2C_{SYS}.SCL": ["R1.2", "U1.5", "U2.5", "U3.5"],
+                                                                      "I2C_{SYS}.SDA": ["R2.2", "U1.6", "U2.6", "U3.6"]})
+    assert {k for k, ok in got.items() if not ok} == {("I2C_{SYS}.SCL", "U1"), ("I2C_{SYS}.SDA", "U1")} and len(got) == 6, got
+
+
 def test_i2c_lines_that_are_right_do_not_fail(work):
     """The boards the check above must leave alone."""
     good = {**_BUS, "I2C_SCL": ["R1.2", "U1.6"], "I2C_SDA": ["R2.2", "U1.5"]}
@@ -395,7 +415,7 @@ def test_i2c_lines_that_are_right_do_not_fail(work):
     got, need = _order(work, {"U1": _EE, "U2": mux, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U2.22"], "I2C_SDA": ["R2.2", "U2.23"],
                                                               "CH0_SDA": ["U2.4", "U1.5"], "CH0_SCL": ["U2.5", "U1.6"]})
     assert len(got) == 4 and all(got.values()) and not need, got
-    for a, z in (("SPI_MOSI", "SPI_SCK"), ("N1", "N2")):
+    for a, z in (("SPI_MOSI", "SPI_SCK"), ("N1", "N2"), ("SPI_SDATA", "SPI_SCLK"), ("SPI_SCLK", "SPI_DATA")):
         got, need = _order(work, {"U1": _EE, "U2": _BME, **_PULL}, {**good, a: ["U2.3"], z: ["U2.4"]})
         assert set(got) == {("I2C_SCL", "U1"), ("I2C_SDA", "U1")} and all(got.values()) and not need, got
     got, need = _order(work, {"U1": _EE, "U2": _BME, **_PULL}, {**good, "I2C_SCL": ["R1.2", "U1.6", "U2.4"], "I2C_SDA": ["R2.2", "U1.5", "U2.3"]})

@@ -1,7 +1,8 @@
 # Full test suite on Linux and Windows, each with everything README's Setup lists: KiCad 10 with its 3D
 # models, ngspice, Renode, ARM GCC and AVR GCC. Keep the two in step. The suite is cut into parts that run side by
 # side, by file and measured time (tests/ci_parts.py); the job "all tests" is the one to require: it is green only
-# when every part passed and together they ran each test of a plain run once.
+# when every part passed, together they ran each test of a plain run once, and none was skipped that
+# tests/ci_skips.json does not allow.
 name: tests
 
 on:

@@ -360,14 +360,19 @@ def test_a_fault_the_project_ignores_is_not_a_pass(work):
     assert "unconnected_items" in named["unrouted"] and "shorting_items" in named["drc"], named
 
 
-def test_a_four_layer_board_says_its_fab_limits_were_not_checked(work):
+def test_a_four_layer_board_is_checked_and_a_copper_weight_without_limits_is_said(work):
+    from kicad_mcp.pcb_models_stackup import set_stackup
     pcb, _ = _gamepad(work)
     b = pcbnew.LoadBoard(pcb)
     b.SetCopperLayerCount(4)
     b.Save(pcb)
     forget(pcb)
     res = _order(pcb)
-    assert any(n.startswith("fab_limits:") and "4" in n for n in res["not_checked"]), res
+    assert res["checks"]["fab_limits"]["passed"] is True and "4 copper" in res["board"]["fab_limits"]["held_to"], res
+    _call(set_stackup, pcb, copper_thickness_mm=0.105)
+    forget(pcb)
+    res = _order(pcb)
+    assert any(n.startswith("fab_limits:") and "3 oz" in n for n in res["not_checked"]), res
 
 
 def test_a_fab_with_no_limits_on_record_is_said(work):

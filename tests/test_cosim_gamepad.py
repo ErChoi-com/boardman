@@ -109,7 +109,8 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
     Catches: ngspice stepping over the edges of a source changed mid-run (it asks a PULSE source for
     its next corner only once the last corner it was given has passed, so a flat shape with far
     corners, or a PWM whose edges don't start on a breakpoint, leaves the wave sampled once per tmax
-    and its mean anywhere), slices that drift off the grid, and every node of the circuit kept in memory at
+    and its mean anywhere), an edge's end lost when a step lands on its start a rounding error early (up to 66 mV of
+    3.3 V on ngspice 42), an edge too short for the time steps of a long slice losing one of its ends, slices that drift off the grid, and every node of the circuit kept in memory at
     every time point (`delete all` takes the .save lines along with an old stop)."""
     net = ["* pwm into an RC", "Vp a 0 pulse(0 0 0 1n 1n 250u 500u)", "R1 a b 1k", "C1 b 0 1n",
            *[f"Rm{i} b m{i} 1meg\nRn{i} m{i} 0 1meg" for i in range(20)]]
@@ -119,8 +120,7 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
         return {"freq": rng.choice([1e3, 20e3, 48e3, 100e3]) * rng.uniform(0.9, 1.1),
                 "duty": round(rng.uniform(0.05, 0.95), 3), "start": rng.randrange(1, 4)}
 
-    def check(c):
-        g = 5e-4
+    def check(c, g=5e-4, edge=10e-9, off=0.0005, settled=1):
         with Stepper(net, ["v(a)"], tstop=1e4, tmax=g / 10, grid=g) as s:
             for k in range(1, c["start"] + 1):
                 s.step(k * g, pulses={"vp": (0.0, 0.0, 1e3, 1.0, 1e-9)} if k == 1 else None)
@@ -131,15 +131,17 @@ def test_a_pwm_started_mid_run_is_simulated_edge_for_edge():
                 return (n * c["duty"] + min(part, c["duty"])) / c["freq"]
             assert s.kept == 3, s.kept          # the time, the clock and what was asked for
             for k in range(c["start"] + 1, c["start"] + 5):
-                r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], 10e-9)} if k == c["start"] + 1 else None)
+                r = s.step(k * g, pulses={"vp": (0.0, 3.3, c["freq"], c["duty"], edge)} if k == c["start"] + 1 else None)
                 # an edge of the wave less than tmax * 5e-5 before the slice's end takes the end's place in ngspice 47
                 assert abs(s.t - k * g) <= g / 10 * 5e-5, f"slice ended at {s.t}, not on the grid at {k * g}"
                 mean, want = r["v(a)"]["mean"], 3.3 * (high(k * g) - high((k - 1) * g)) / g
-                assert abs(mean - want) <= 0.005, f"slice {k}: mean {mean:.4f} V, the wave's is {want:.4f} V"
+                assert abs(mean - want) <= off or k < c["start"] + settled, f"slice {k}: mean {mean:.5f} V, the wave's is {want:.5f} V"
             r = s.step((c["start"] + 5) * g, pulses={"vp": (1.2, 1.2, 1e3, 1.0, 1e-9)})
             r = s.step((c["start"] + 6) * g)
             assert abs(r["v(a)"]["min"] - 1.2) < 1e-6 and abs(r["v(a)"]["max"] - 1.2) < 1e-6, r
-    for_all(case, check, seeds=range(12), template="pwm_mid_run")
+    for_all(case, check, seeds=range(30), template="pwm_mid_run")
+    # half of a 100 Hz tick; the slice the PWM starts in may be off by more
+    for_all(case, lambda c: check(c, 5e-3, 20e-9, 0.005, 2), seeds=range(12), template="pwm_mid_run_long_slices")
 
 
 # ---------------------------------------------------------------------------- the stick

@@ -13,7 +13,8 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
   Value can't be read is left out like one with no model. Parts marked do-not-populate are not there.
 - Checks: 'expected' (a net outside the range given in expect), 'above_supply' / 'below_ground' (an
   IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum),
-  'no_supply' (a chip whose supply pin sits at 0 V), 'cap_voltage' (over the cap's rating from its
+  'no_supply' (a chip whose supply pin sits at 0 V), 'open_supply' (a fitted chip's supply or ground pin wired to
+  nothing; one marked no-connect fails too when it is a VDD, VCC, VSS or GND, else it is a warning), 'cap_voltage' (over the cap's rating from its
   Value like '100n 16V' or a Voltage field: a violation; above 80 %: a warning), 'resistor_power'
   (V^2/R over the rating of its footprint size: a violation; above 50 %: a warning),
   'sim_value_mismatch' (a resistor ngspice was given a value other than its drawn Value: the numbers are
@@ -35,7 +36,8 @@ from .verdict import verdict
 
 _DRIVES = {"output", "power_out", "tri_state", "bidirectional", "open_collector", "open_emitter"}
 _NO_EFFECT = {"input", "power_in", "no_connect"}   # pins that don't set their net's DC voltage
-PLUGGED_MAX = 4                                    # connector nets given a range that are solved at every end
+_DIODE = re.compile(r"Device:D(_|$)|Diode:")
+_TWO_WAY = re.compile(r"zener|tvs", re.I)          # a diode that also conducts backwards, past its voltage
 SHORT_OHM = 0.01                                   # a closed fuse, a ferrite bead's winding
 _DC_OPEN = re.compile(r"Device:(C(_|P|$)|Crystal|Resonator)")
 # push-to-make buttons, nobody pressing. Not SW_Push_Dual: two of its four pins are one contact, always joined
@@ -190,6 +192,64 @@ _USB_PIN = re.compile(r"CC[12]?|D\d?[+\-PMN]\d?|SBU[12]?|USB_?D\w*")
 _NO_PART = re.compile(r":\w*(TestPoint|MountingHole|Fiducial|Logo)", re.I)      # a symbol nothing comes in by
 
 
+# a whole pin name, with a number or a voltage behind it: GND_1, AVDD_3V3. Not 'VDD/NC' or 'VDD_USB', which some parts
+# may leave open (TI DRV2605L pin 6, VDD/NC: "tied to VDD or left floating")
+_MAIN_SUPPLY = re.compile(r"[ADP]?(V(DD|CC|SS|EE)(IO|A|D)?|GND[AD]?)\d*(_\d+(V\d*)?)?")
+
+
+def _joined_inside(schematic_path: str) -> dict:
+    """{lib id: [sets of pin numbers]} that a symbol says are joined inside the part (KiCad's jumper pin groups)."""
+    from .hierarchy import project_root
+    out: dict = {}
+    for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if "(jumper_pin_groups" not in text:
+            continue
+        for sym in S.find(S.first(S.parse(text), "lib_symbols") or [], "symbol"):
+            if groups := S.first(sym, "jumper_pin_groups"):
+                out[str(sym[1])] = [{str(p) for p in g} for g in groups[1:] if isinstance(g, list)]
+    return out
+
+
+def open_supplies(schematic_path: str, parts: dict, knets: dict) -> tuple[list, list]:
+    """(violations, warnings): supply and ground pins of fitted chips that are wired to nothing. A net with no other pin
+    than supply pins of the same chip is nothing too, unless it is a power net or the pin's own name (a hidden pin)."""
+    power, where, inside = _power_names(schematic_path), {}, _joined_inside(schematic_path)
+    for full, pins in knets.items():
+        for ref, pin, typ in pins:
+            where.setdefault(ref, {}).setdefault(str(pin), []).append((full, typ))
+    bad, marked = [], []
+    for ref, pins in sorted(where.items()):
+        info = parts.get(ref)
+        if not info or ref.startswith("#") or info.get("dnp") or CONNECTOR_REF.match(ref) or info["lib"].startswith("Connector"):
+            continue
+
+        def loose(pin):
+            for full, typ in pins[pin]:
+                short, name = full.lstrip("/"), str(info["pins"].get(pin, {}).get("name", ""))
+                alone = all(r == ref and t.split("+")[0] == "power_in" for r, _, t in knets[full])
+                if not short.startswith("unconnected-") and (not alone or full in power or short in power or short == name
+                                                             or _rail_volts(full) is not None):
+                    return False
+            return True
+        for pin in sorted(pins):
+            if pins[pin][0][1].split("+")[0] != "power_in" or not loose(pin):
+                continue
+            if any(pin in g and any(q in pins and not loose(q) for q in g - {pin}) for g in inside.get(info["lib"], ())):
+                continue
+            name = str(info["pins"].get(pin, {}).get("name", "")).strip("~{}")
+            said = any("no_connect" in t for _, t in pins[pin])
+            twin = any(q != pin and d.get("name", "").strip("~{}") == name and q in pins and not loose(q) for q, d in info["pins"].items())
+            item = {"check": "open_supply", "part": ref, "pin": f"{ref}.{pin}", "why": f"{ref}'s supply pin {pin} ({name}) is wired to nothing"
+                    + (", and marked no-connect" if said else "")}
+            # a module's spare ground pins, and supplies a chip may do without, are left open on purpose
+            if said and (not _MAIN_SUPPLY.fullmatch(name.upper()) or twin and "Module" in info["lib"].split(":")[0]):
+                marked.append(item)
+            else:
+                bad.append(item)
+    return bad, marked
+
+
 def _is_coil(ref: str, info: dict) -> bool:
     return info["lib"].startswith("Device:L") and not info["lib"].startswith("Device:LED") or bool(re.match(r"L\d", ref))
 
@@ -243,6 +303,58 @@ def move_apart(ends: list, rows: list, corners: list, ranged: set) -> str | None
     a, z = (follows(n) for n in ends)
     return f"{ends[0]} and {ends[1]} both move ({', '.join(sorted(a | z))} given a range), so the drop between them isn't known" \
         if a and z and len(a | z) > 1 else None
+
+
+def _fed_by_board(parts, knets, names, elems, absent, sp, live: set, sensed: set, plug: set):
+    """fed(net): can something on the board feed this connector net: a rail, an output, a chip's pin that may drive? Followed
+    along what conducts: a resistor, coil, fuse or switch both ways, a diode from anode to cathode only (so one to ground or
+    up to a rail feeds nothing, and one from a rail or another plug does), a transistor between its two power pins.
+    sensed: nets the intent says are read (adc), where a microcontroller's pin drives nothing."""
+    feeds, strong = {}, set()
+    def link(x, y, both=True):
+        if x != y:
+            feeds.setdefault(x, set()).add(y)
+            if both:
+                feeds.setdefault(y, set()).add(x)
+    for name, k, ns, _ in elems:
+        if k == "D":
+            link(ns[1], ns[0], bool(_TWO_WAY.search(parts.get(_ref(name, parts), {}).get("lib", ""))))
+        elif k != "C":
+            ns = [n for i, n in enumerate(ns) if k not in "MJ" or i != 1]        # not a gate
+            for x, y in itertools.combinations(ns, 2):
+                link(x, y)
+    for ref in absent:
+        info = parts[ref]
+        lib, pins = info["lib"], [(str(d["name"]).upper(), d["type"], sp(names[d["net"]])) for d in info.get("pins", {}).values() if d["net"] in names]
+        if CONNECTOR_REF.match(ref) or lib.startswith("Connector") or _NO_PART.search(lib):
+            continue
+        if _DIODE.match(lib):
+            for (a, _, x), (b, _, y) in itertools.permutations(pins, 2):
+                if _TWO_WAY.search(lib) or b.startswith("A") and not a.startswith("A") or a.startswith("K") and not b.startswith("K"):
+                    link(x, y, False)
+        elif re.match(r"Transistor_|Device:Q_", lib):
+            for (_, _, x), (_, _, y) in itertools.combinations([p for p in pins if p[0] not in ("G", "B")], 2):
+                link(x, y)
+        elif all(typ == "passive" for _, typ, _ in pins) and not lib.startswith("Power_Protection:"):
+            for (_, _, x), (_, _, y) in itertools.combinations(pins, 2):
+                link(x, y)
+        else:
+            strong |= {x for _, typ, x in pins if typ not in _NO_EFFECT and not (typ == "bidirectional" and x in sensed)
+                       and not (lib.startswith("Power_Protection:") and typ not in _DRIVES - {"bidirectional"})}
+
+    def fed(net):
+        start = sp(names[net])
+        seen, todo = set(), [(start, False)]
+        while todo:
+            x, one_way = todo.pop()
+            if x == "0" or (x, one_way) in seen:
+                continue
+            seen.add((x, one_way))
+            if x in live or x in strong or one_way and x in plug and x != start:
+                return True
+            todo += [(y, one_way or x not in feeds.get(y, ())) for y in feeds.get(x, ())]
+        return False
+    return fed
 
 
 def _not_its_dc(parts, names, unknown, held, adj, sp, kn) -> dict:
@@ -383,18 +495,20 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
     A fuse or ferrite counts as closed, a push button as not pressed (assumed_models names them). Other parts without a SPICE model (ICs, transistors, zeners) are left
     out; every net they could set, or with no DC path, is 'unknown', and an expect on one is not checked.
     A net on a connector pin is driven from off the board, so unknown too, unless expect names it:
-    then it is worked out with nothing plugged in (give an input fed from the connector as a rail).
+    then it is worked out with nothing plugged in. Where only the connector feeds it, its range is taken as what comes in
+    (listed in given): the parts on it and behind it are held to its worst end.
     Each resistor's simulated value is checked against its drawn Value (sim_value_mismatch: the voltages would
     be for another circuit), and its DC current is given (currents {ref: A}, pin 1 to pin 2).
-    Returns {status, passed (None: partly or not checked, with why), judged [nets and parts], nets {name: V}, currents, unknown {name: why}, violations,
+    Returns {status, passed (None: partly or not checked, with why), judged [nets and parts], given [nets], nets {name: V}, currents, unknown {name: why}, violations,
     warnings, rails, rails_unknown}."""
     return _check_voltages(schematic_path, expect, rails, margin_v, timeout_s)
 
 
 def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict | None = None,
-                    margin_v: float = 0.3, timeout_s: float = 120, then=None, closed: bool = False) -> dict:
+                    margin_v: float = 0.3, timeout_s: float = 120, then=None, closed: bool = False, sensed=()) -> dict:
     """check_voltages, plus then(ctx, work): more ngspice runs on the same solved netlist, inside the
-    same scratch folder (worst_case uses it). Its answer comes back under '_then'. closed: fuses and ferrites are closed for then too."""
+    same scratch folder (worst_case uses it). Its answer comes back under '_then'. closed: fuses and ferrites are closed for then too.
+    sensed: nets that a microcontroller's pin only reads (the intent's adc)."""
     if expect is not None and not isinstance(expect, dict):
         raise TypeError("expect must be a dict {net: range}, e.g. {'VREF': '2.5±2%'}")
     if rails is not None and not isinstance(rails, dict):
@@ -520,13 +634,6 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                     if a != b:
                         adj.setdefault(a, set()).add(b)
         fixed = {"0"} | {sp(n) for n in rail_v} | driven
-        seen, todo = set(), ["0"] + sorted(fixed - {"0"})
-        while todo:
-            a = todo.pop()
-            if a in seen:
-                continue
-            seen.add(a)
-            todo += [b for b in adj.get(a, ()) if b not in seen]
         unknown = {}
         drivers = {}
         # every fitted part the simulation has no element for (no model, or excluded from it)
@@ -535,10 +642,31 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         there = {_ref(n_, parts) for n_, *_ in elems} | set(shorts) | buttons
         absent = {ref for ref, info in parts.items() if ref not in there and not ref.startswith("#")
                   and not info.get("dnp") and not _DC_OPEN.match(info.get("lib", ""))}
+        plug = {n for n in want if names[n] not in rail_v and sp(names[n]) not in driven | {"0"} and any(
+            CONNECTOR_REF.match(ref) or parts[ref]["lib"].startswith("Connector") for ref, *_ in knets[names[n]])}
+        # a net that only a plug feeds is a source like a rail, at both ends of the range the intent gives it; one the
+        # board feeds too keeps its value with nothing plugged in, and only ratings look at the range's ends as well
+        fed, but_for_pins = (_fed_by_board(
+            parts, knets, names, elems, absent, sp, {sp(names[n]) for n in rails_unknown if n not in plug} | {sp(n) for n, v in rail_v.items() if v} | driven,
+            read_, {sp(names[n]) for n in plug}) for read_ in ({sp(names[n]) for n in sensed if n in names}, {sp(n) for n in knets}))
+        inputs = {n: want[n] for n in sorted(plug) if not fed(n)}
+        only_pins = {n for n in plug if n not in inputs and not but_for_pins(n)}     # nothing but a chip's two-way pin could
+        rails_unknown = [n for n in rails_unknown if n not in inputs]
+        lines_ = [f"VRAILIN{i} {sp(names[n])} 0 DC {SIM._num(hi, n)}" for i, (n, (_, hi)) in enumerate(inputs.items()) if sp(names[n]) in spice_nodes]
+        rail_v.update({names[n]: hi for n, (_, hi) in inputs.items()})
+        fixed |= {sp(names[n]) for n in inputs}
+        netlist = netlist[:-1] + lines_ + [".end"]
+        seen, todo = set(), ["0"] + sorted(fixed - {"0"})
+        while todo:
+            a = todo.pop()
+            if a in seen:
+                continue
+            seen.add(a)
+            todo += [b for b in adj.get(a, ()) if b not in seen]
         for full, pins in knets.items():
             for ref, pin, typ in pins:
                 typ = typ.split("+")[0]
-                if ref not in absent or typ in _NO_EFFECT:
+                if ref not in absent or typ in _NO_EFFECT or typ == "bidirectional" and full.lstrip("/") in sensed:
                     continue
                 said = f"{ref}.{pin} ({parts[ref].get('value', '')}), which has no SPICE model"
                 if typ in _DRIVES:
@@ -573,77 +701,72 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             elif sp(full) not in seen:
                 unknown[full] = "no DC path to ground or a rail (only capacitors or nothing)"
         moved = _not_its_dc(parts, {n.lstrip("/"): n for n in knets}, unknown, lambda n: sp(n) in fixed or n in rail_v, adj, sp, kn)
-        # a net on a connector has whatever is plugged in: the range given for it, at both ends, in place of what it is
-        # alone, and what lies behind it solved at those ends. A net nothing here can solve has its range too
-        loose = {f for f, why in unknown.items() if why.startswith("no DC path")}      # until something is plugged in
-        plugged = {n: r for n, r in want.items() if names[n] not in rail_v and sp(names[n]) not in fixed
-                   and (names[n] not in unknown or names[n] in loose)
-                   and any(CONNECTOR_REF.match(ref) or parts[ref]["lib"].startswith("Connector") for ref, *_ in knets[names[n]])}
-        said = {n: r for n, r in want.items() if names[n] in unknown and n not in plugged}
-        solved, plugs = [], [{}]
-        if plugged and not then and len(plugged) <= PLUGGED_MAX:
-            inside = [n for n in plugged if sp(names[n]) in spice_nodes]
-            plugs = [dict(zip(inside, c)) for c in itertools.product(*(plugged[n] for n in inside))]
-            for c in plugs:
-                extra_ = [f"VPLUGGED{i} {sp(names[n])} 0 DC {SIM._num(v, n)}" for i, (n, v) in enumerate(c.items())]
-                solved.append(SIM._run_worker(netlist[:-1] + extra_ + [".end"], "op", work, timeout)["vectors"])
-        behind, todo = {}, [(n, n) for n in plugged]       # what the plugged nets reach, without a solution at their ends
-        while todo and not solved:
-            n, src = todo.pop()
-            for x in adj.get(sp(names[n]), ()):
-                o = kn.get(x, "").lstrip("/")
-                if o and o not in behind and o not in plugged and x not in fixed:
-                    behind[o] = f"{o} is behind {src}, which is given at more than one voltage"
-                    todo.append((o, src))
-        moved = {**behind, **moved}
-        fed, todo = set(), [names[n] for n in plugs[0]]         # loose nets that the plugged ones hold
-        while todo:
-            f = todo.pop()
-            if f not in fed:
-                fed.add(f)
-                todo += [o for x in adj.get(sp(f), ()) if (o := kn.get(x)) in loose]
-        fed = {f.lstrip("/") for f in fed & loose}
-        then_out = then({"moved": moved, "netlist": netlist, "sp": sp, "rail_v": dict(rail_v), "unknown": dict(unknown),
+        plugged = {n: want[n] for n in sorted(plug) if n not in inputs and names[n] not in unknown}
+        said = {n: r for n, r in want.items() if names[n] in unknown}
+        plug_lines = [f"VRAILPL{i} {sp(names[n])} 0 DC {SIM._num(hi, n)}" for i, (n, (_, hi)) in enumerate(plugged.items()) if sp(names[n]) in spice_nodes]
+
+        def solve(net_lines, swept):
+            """[({net: V} of the swept nets, its solution)], one per corner of their ranges."""
+            from .stress import _corners
+            at_ = {ln.split()[1]: ln.split()[0] for ln in net_lines if ln.startswith("VRAIL")}
+            out = []
+            for c in _corners([(n, lo, hi) for n, (lo, hi) in swept.items()]):
+                over = {at_[sp(names[n])]: v for n, v in c.items() if sp(names[n]) in at_}
+                out.append((c, SIM._run_worker([" ".join([*ln.split()[:4], SIM._num(over[ln.split()[0]], "a plug")]) if ln.split()[0] in over else ln
+                                                for ln in net_lines], "op", work, timeout)["vectors"]))
+            return out
+        # wanted ranges and chips' pins: every corner of what comes in. Ratings: also the ends of what else can be plugged in
+        corners = [({}, vecs)] if then or not inputs else solve(netlist, inputs)
+        rated_at = corners if then or not plugged else solve(netlist[:-1] + plug_lines + [".end"], {**inputs, **plugged})
+        then_out = then({"inputs": inputs, "plugged": plugged, "plug_lines": plug_lines, "moved": moved, "netlist": netlist, "sp": sp, "rail_v": dict(rail_v), "unknown": dict(unknown),
                          "parts": parts, "knets": knets, "timeout": timeout, "vecs": vecs}, work) if then else None
 
 
-    low = {SIM._pretty(k).lower(): v["re"][0] for k, v in vecs.items() if v.get("re") and "#branch" not in k}
-    volts = {}
-    for full in knets:
-        short = full.lstrip("/")
-        if full in unknown:
-            continue
-        if sp(full) == "0":
-            volts[short] = 0.0
-        elif full in rail_v:  # set from its name or rails=, whatever it touches
-            volts[short] = rail_v[full]
-        elif sp(full).lstrip("/").lower() in low:
-            volts[short] = SIM._sig(low[sp(full).lstrip("/").lower()])
+    def read(corner, vecs_):
+        """{net: volts} at one corner."""
+        low = {SIM._pretty(k).lower(): v["re"][0] for k, v in vecs_.items() if v.get("re") and "#branch" not in k}
+        out = {}
+        for full in knets:
+            short = full.lstrip("/")
+            if full in unknown:
+                continue
+            if sp(full) == "0":
+                out[short] = 0.0
+            elif full in rail_v:  # set from its name or rails=, whatever it touches
+                out[short] = corner.get(short, rail_v[full])
+            elif sp(full).lstrip("/").lower() in low:
+                out[short] = corner.get(short, SIM._sig(low[sp(full).lstrip("/").lower()]))
+        return out
+    at_corner = [read(c, v) for c, v in corners]
+    volts = max(at_corner, key=lambda row: sum(row.get(n, 0.0) for n in inputs))      # what comes in at its highest
     unknown_out = {k.lstrip("/"): why for k, why in unknown.items()}
-    rated_rows = []           # {net: (lowest, highest)} a rating is held against, one row per end of the plugged nets
-    for vec in solved or [None]:
-        now = {SIM._pretty(k).lower(): v["re"][0] for k, v in (vec or {}).items() if v.get("re") and "#branch" not in k}
-        row = {}
-        for n in volts:
-            if n not in moved:
-                v = volts[n] if sp(names[n]) == "0" or names[n] in rail_v else now.get(sp(names[n]).lstrip("/").lower(), volts[n])
-                row[n] = (v, v)
-        row.update({n: (v, v) for n in fed - set(moved) if (v := now.get(sp(names[n]).lstrip("/").lower())) is not None})
-        rated_rows.append({**row, **said, **{n: r for n, r in plugged.items() if vec is None or n not in row}})
+    # {net: (lowest, highest)} a rating is held against, one row per corner
+    plugs = [c for c, _ in rated_at]
+    rated_rows = [{**{n: (v, v) for n, v in read(c, vec).items() if n not in moved}, **said} for c, vec in rated_at]
 
-    ranged = {n for n, (lo, hi) in {**said, **plugged}.items() if hi > lo}
+    ranged = {n for n, (lo, hi) in {**said, **plugged, **inputs}.items() if hi > lo}
 
     def rated_known(n):
         return next((row[n] for row in rated_rows if n in row), None)
     violations, warnings, cant = [], [], []
-    judged = [n for n in want if n not in unknown_out]     # what a value was held against
+    judged = [n for n in want if n not in unknown_out and n not in inputs]     # what a value was held against
 
     for net, (lo, hi) in sorted(want.items()):
-        if net in unknown_out:
-            warnings.append({"check": "expected", "net": net, "why": f"can not check: {unknown_out[net]}"})
-            cant.append(f"{net}: {unknown_out[net]}")
-        elif not (lo - 1e-9 <= volts.get(net, float("nan")) <= hi + 1e-9):
-            violations.append({"check": "expected", "net": net, "volts": volts.get(net), "want": [lo, hi]})
+        if net in inputs:
+            warnings.append({"check": "given", "net": net, "why": "range taken as what the plug brings, not checked"})
+        elif net in unknown_out:
+            hint = "; if the chip's pin only reads it, name that pin's net in the intent's adc" if net in only_pins else ""
+            warnings.append({"check": "expected", "net": net, "why": f"can not check: {unknown_out[net]}{hint}"})
+            cant.append(f"{net}: {unknown_out[net]}{hint}")
+        else:
+            got = [row.get(net, float("nan")) for row in at_corner]
+            off = [v for v in got if not lo - 1e-9 <= v <= hi + 1e-9]
+            if off:
+                violations.append({"check": "expected", "net": net, "volts": max(off, key=lambda v: max(lo - v, v - hi)), "want": [lo, hi]})
+
+    opened, marked = open_supplies(schematic_path, parts, knets)
+    violations += opened
+    warnings += marked
 
     # IC pins against the chip's own supply and ground
     pin_net = {}
@@ -667,6 +790,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             cant.append(f"{ref}'s pins: no voltage known for its supply {', '.join(blind)}")
             continue
         top, bot = max(sup), min(sup)
+        alike = [row for row in at_corner if all(abs(row.get(n, 0.0) - volts[n]) < 0.01 * max(top - bot, 0.01) for _, n, t in pins if t == "power_in")]
         judged.append(ref)
         for pin, net, t in pins:
             if t == "power_in" and net in volts and abs(volts[net]) < 1e-6 and top > 0 and \
@@ -674,7 +798,8 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
                 violations.append({"check": "no_supply", "part": ref, "pin": f"{ref}.{pin}", "net": net, "volts": 0.0})
             if t in ("power_in", "power_out", "no_connect") or net not in volts:
                 continue
-            v = volts[net]
+            now = [row[net] for row in alike if net in row]      # at every corner that leaves the chip its supply
+            v = max(now) if max(now) > top + margin else min(now)
             if v > top + margin:
                 violations.append({"check": "above_supply", "part": ref, "pin": f"{ref}.{pin}", "net": net,
                                    "volts": v, "supply": top, "why": f"{v:.3g} V on a chip powered at {top:.3g} V"})
@@ -750,7 +875,7 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
     if not judged and not cant:
         cant.append("nothing to hold a voltage against: no chip with a known supply, no rated part between known "
                     "nets, no net with a wanted range")
-    return {**verdict(violations, "; ".join(cant) or None, partly=bool(judged)), "judged": sorted(judged), "nets": volts, "currents": currents,
+    return {**verdict(violations, "; ".join(cant) or None, partly=bool(judged)), "judged": sorted(judged), "given": sorted(inputs), "nets": volts, "currents": currents,
             "unknown": unknown_out, "violations": violations,
             "warnings": warnings, "rails": {k.lstrip("/"): v for k, v in rail_v.items()},
             "rails_unknown": sorted(rails_unknown), "skipped": sorted(set(skipped) | set(dropped)),

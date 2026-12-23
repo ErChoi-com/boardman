@@ -18,6 +18,7 @@ import ci_parts as C
 from quality import properties as P
 
 SYSTEMS = {"ubuntu-24.04": 3, "windows-2022": 3}
+PLANTED_SKIPS = {"here": {"tests/test_b.py": [1, "planted"]}}
 
 
 def test_every_file_is_in_one_part_and_no_part_is_far_behind():
@@ -88,6 +89,8 @@ def test_the_check_sees_each_way_a_test_can_be_missed(work):
         "again": (ran("windows-2022-1", lambda s: s + again), ["windows-2022: 1 ran more than once", first]),
         "extra": (ran("ubuntu-24.04-3", lambda s: s + "passed 1.00 tests/test_z.py::test_new\n"),
                   ["1 not in a plain run", "test_z.py::test_new"]),
+        "skipped": (ran("ubuntu-24.04-1", lambda s: s.replace("passed", "skipped", 1)),
+                    ["ubuntu-24.04: 1 skipped in tests/test_a.py, 0 allowed", first]),
         "other": (lambda r, t: edit(r / "ubuntu-24.04-3" / "plain.txt", lambda s: s.replace(first, first + "9")),
                   ["ubuntu-24.04-3: a plain run collects other tests here", first + "9"]),
     }
@@ -95,6 +98,24 @@ def test_the_check_sees_each_way_a_test_can_be_missed(work):
         said = spoil(name, change)
         assert said and all(w in said for w in words), (name, said)
     assert C.check(_records(work / "more", 3)[0], {**SYSTEMS, "ubuntu-24.04": 4}), "a fourth part that never ran"
+
+
+def test_only_the_agreed_skips_pass_the_check(work):
+    """Catches: a run where everything was skipped called complete, one skip more than agreed, an agreement for one
+    system used on the other, an agreed skip without a reason or for a renamed file."""
+    records, _ = _records(work, 3)
+    for ran in records.glob("windows-2022-*/ran.txt"):
+        ran.write_text(ran.read_text().replace("passed", "skipped"))
+    allowed = {f"tests/test_{f}.py": [3, "why"] for f in "abcd"} | {"tests/e2e_test.py": [1, "why"]}
+    assert C.check(records, SYSTEMS, {"windows-2022": allowed}) == []
+    assert len(C.check(records, SYSTEMS, {})) == len(C.check(records, SYSTEMS, {"ubuntu-24.04": allowed})) == 5
+    said = C.check(records, SYSTEMS, {"windows-2022": {**allowed, "tests/test_b.py": [2, "why"]}})
+    assert len(said) == 1 and "3 skipped in tests/test_b.py, 2 allowed" in said[0], said
+
+    files = set(C.test_files() + C.scripts())
+    for system, agreed in json.loads(C.SKIPS.read_text(encoding="utf-8")).items():
+        assert system in SYSTEMS and set(agreed) <= files, (system, set(agreed) - files)
+        assert all(n > 0 and why.strip() for n, why in agreed.values()), agreed
 
 
 def _plant(work: Path) -> Path:
@@ -114,6 +135,7 @@ def _plant(work: Path) -> Path:
         (tests / f"{name}.py").write_text(text, encoding="utf-8")
     times = {"tests/test_a.py": 5, "tests/test_b.py": 3, "tests/gone.py": 9}
     (tests / "ci_times.json").write_text(json.dumps({"here": times}))
+    (tests / "ci_skips.json").write_text(json.dumps(PLANTED_SKIPS))
     return tests
 
 
@@ -135,7 +157,7 @@ def test_the_parts_of_a_small_suite_run_all_of_it(work):
             rec = records / f"here-{i}"
             assert _go(tests, "collect", rec) == 0
             codes += [_go(tests, what, "here", i, parts, rec) for what in ("tests", "scripts")]
-        assert C.check(records, {"here": parts}) == [] and _go(tests, "check", records, f"here:{parts}") == 0
+        assert C.check(records, {"here": parts}, PLANTED_SKIPS) == [] and _go(tests, "check", records, f"here:{parts}") == 0
         assert len([c for c in codes if c]) == (2 if parts == 1 else 3), codes      # test_b, test_c and bad_test
         ran = dict(ln.split(" ", 2)[::2][::-1] for d in records.iterdir() if (d / "ran.txt").is_file()
                    for ln in (d / "ran.txt").read_text(encoding="utf-8").splitlines())

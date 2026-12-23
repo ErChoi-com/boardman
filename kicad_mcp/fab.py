@@ -368,27 +368,45 @@ FAB_LIMIT_CHECKS = frozenset({"clearance", "hole_clearance", "hole_to_hole", "co
                               "annular_width", "via_diameter", "drill_out_of_range"})
 
 
-def _limits_not_checked(board, fab: str) -> str | None:
-    """Why below_fab_limits has nothing to say about this loaded board, or None when it checks it."""
-    from .rules import FAB_LIMITS
-    if not FAB_LIMITS.get(fab):
-        return f"no limits on record for fab {fab!r}"
-    if board.GetCopperLayerCount() > 2:
-        return f"the limits on record are for 2 copper layers, this board has {board.GetCopperLayerCount()}"
-    return None
+# a plated hole a part's lead goes through; a thermal via drawn as a pad is marked so (below_fab_limits)
+_PART_HOLE = "{0}.Type == 'Pad' && {0}.Pad_Type == 'Through-hole' && {0}.Fabrication_Property != 'Heatsink pad'"
+_LIMIT_RULES = {    # rules.FAB_LIMITS key -> (KiCad constraint, condition, layers): the last that fits counts
+    "min_clearance_mm": ("clearance", "", ""),      # besides the board minimum: in place of the net classes' own, often wider
+    "part_ring_mm": ("annular_width", _PART_HOLE.format("A"), ""),
+    "part_hole_to_hole_mm": ("hole_to_hole", f"{_PART_HOLE.format('A')} && {_PART_HOLE.format('B')}", ""),
+    "part_hole_to_track_mm": ("hole_clearance", f"{_PART_HOLE.format('A')} && (B.Type == 'Track' || B.Type == 'Arc')", ""),
+    "part_hole_to_inner_mm": ("hole_clearance", _PART_HOLE.format("A"), "(layer inner)"),
+    "smd_pad_gap_mm": ("clearance", " && ".join(f"{x}.Type == 'Pad' && ({x}.Pad_Type == 'SMD' || {x}.Pad_Type == 'Edge connector')" for x in "AB"), ""),
+}
+
+
+def _slack(key: str, limit: float) -> float:
+    """The limit a rule gets: 0.0005 mm under a ring's, the tolerance KiCad gives gaps but not rings. Rounding makes
+    0.179999 or 0.179988 of a ring of 0.18."""
+    return round(limit - 0.0005, 6) if key == "part_ring_mm" else limit
+
+
+def _is_via(pad) -> bool:
+    """Whether a plated pad is a via drawn as a pad: its hole is 0.3 mm at most (the thinnest lead in KiCad's own library
+    has 0.35), or 0.5 at most and marked as a thermal one or inside a surface-mount pad of the same number."""
+    hole = max(pad.GetDrillSizeX(), pad.GetDrillSizeY())
+    if hole <= iu(0.3) or hole > iu(0.5):
+        return hole <= iu(0.3)
+    return pad.GetProperty() == pcbnew.PAD_PROP_HEATSINK or any(
+        p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and p.GetNumber() == pad.GetNumber() and p.HitTest(pad.GetPosition())
+        for p in pad.GetParentFootprint().Pads())
 
 
 def below_fab_limits(board_path: str, fab: str) -> list[dict]:
     """DRC errors on a copy of the board held to the fab's own limits (rules.FAB_LIMITS), without the
     project's custom rules file and with KiCad's default severities: the spacing, width and hole
-    errors (FAB_LIMIT_CHECKS) the project's DRC passes only because a rule or a severity was
-    lowered. [] for a fab with no limits on record, and for boards of more than 2 copper layers
-    (FAB_LIMITS holds 2-layer values; finer 4+ layer limits would read as false blocks)."""
+    errors (FAB_LIMIT_CHECKS) the project's DRC doesn't report, because a rule or a severity was
+    lowered or because KiCad has no setting for them. [] for a board there are no limits on record for."""
     from .cli_tools import run_drc
-    from .rules import _RULE_FIELDS, FAB_LIMITS
-    if _limits_not_checked(load(board_path), fab):
+    from .rules import _RULE_FIELDS, fab_limits
+    limits, _ = fab_limits(board_path, fab)
+    if limits is None:
         return []
-    limits = FAB_LIMITS[fab]
     src = Path(board_path)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         copy = Path(td) / src.name
@@ -398,10 +416,23 @@ def below_fab_limits(board_path: str, fab: str) -> list[dict]:
             shutil.copy2(pro, copy.with_suffix(".kicad_pro"))
         b = load(str(copy))
         ds = b.GetDesignSettings()
-        for k, v in limits.items():
-            setattr(ds, _RULE_FIELDS[k], iu(v))
+        for k, field in _RULE_FIELDS.items():
+            if k in limits:
+                setattr(ds, field, iu(limits[k]))
+        for fp in b.GetFootprints():
+            fp.SetLocalClearance(None)      # what the designer keeps free around a part is no limit of the fab's
+        for pad in b.GetPads():
+            pad.SetLocalClearance(None)
+            if pad.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and pad.GetProperty() in (pcbnew.PAD_PROP_NONE, pcbnew.PAD_PROP_HEATSINK):
+                pad.SetProperty(pcbnew.PAD_PROP_HEATSINK if _is_via(pad) else pcbnew.PAD_PROP_NONE)
         save(b, str(copy))
         forget(str(copy))
+        rules = ["(version 1)"]
+        for k, (what, when, layers) in _LIMIT_RULES.items():
+            if k in limits:
+                only = f'(condition "{when}")' if when else ""
+                rules.append(f'(rule "{fab} {k[:-3]}" {layers} {only} (constraint {what} (min {_slack(k, limits[k])}mm)))')
+        copy.with_suffix(".kicad_dru").write_text("\n".join(rules) + "\n", encoding="utf-8")
         cpro = copy.with_suffix(".kicad_pro")
         data = json.loads(cpro.read_text(encoding="utf-8"))
         ds_json = data.get("board", {}).get("design_settings", {})
@@ -409,7 +440,91 @@ def below_fab_limits(board_path: str, fab: str) -> list[dict]:
             ds_json.pop(k, None)
         cpro.write_text(json.dumps(data, indent=2), encoding="utf-8")
         rep = run_drc(str(copy), max_items=None, refill_zones=False)
-    return [d for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+    ring = limits.get("part_ring_mm", 0)
+    return [{**d, "description": str(d["description"]).replace(f"{_slack('part_ring_mm', ring)} mm", f"{ring} mm")}
+            for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+
+
+def _gap(p, q, upto: float) -> float:
+    """The copper gap between two pads in mm, looked for up to `upto`."""
+    a, c = p.GetEffectiveShape(pcbnew.F_Cu), q.GetEffectiveShape(pcbnew.F_Cu)
+    lo, hi = 0.0, upto
+    while hi - lo > 0.001:
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if a.Collide(c, iu(mid)) else (mid, hi)
+    return hi if hi == upto else lo
+
+
+def _ring_advice(fp, need: float, gap: float, found: list[float]) -> str | None:
+    """What is wrong with the rings of a part's holes and what would do, or None when no hole of it is under `need` mm.
+    gap: what the fab needs between two pads. found: the rings the DRC measured on this part. None too when these are not
+    all told by pad size less hole size, as with a hole off the middle of its pad: then the DRC's own words count."""
+    thin, sizes, now = {}, [], []
+    for p in fp.Pads():
+        if p.GetAttribute() != pcbnew.PAD_ATTRIB_PTH or _is_via(p):
+            continue
+        size, hole = (p.GetSizeX(), p.GetSizeY()), (p.GetDrillSizeX(), p.GetDrillSizeY())
+        ring = mm(min(s - h for s, h in zip(size, hole))) / 2
+        if ring < need - 0.0005:
+            wide = [max(mm(s), math.ceil(round((mm(h) + 2 * need) * 100, 3)) / 100) for s, h in zip(size, hole)]
+            big = pcbnew.PAD(p)
+            big.SetSize(pcbnew.VECTOR2I(*map(iu, wide)))
+            thin[p.m_Uuid.AsString()] = big
+            now.append(ring)
+            sizes.append(f"{wide[0]:g} x {wide[1]:g} mm for the {' x '.join(f'{mm(h):g}' for h in dict.fromkeys(hole))} mm hole")
+    if not thin or len(now) != len(found) or any(abs(a - c) > 0.0006 for a, c in zip(sorted(now), sorted(found))):
+        return None
+    pads = [thin.get(p.m_Uuid.AsString(), p) for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    gaps = [_gap(p, q, 1.0) for p in thin.values() for q in pads if p.GetNumber() != q.GetNumber()]
+    room = ("" if not gaps or min(gaps) >= 1 else f"; the pads then keep {min(gaps):.2f} mm between them, enough ({gap:g} needed)"
+            if min(gaps) >= gap else f"; but the pads would then be only {min(gaps):.2f} mm apart ({gap:g} needed): take a part with a wider pitch or thinner leads")
+    return (f"the ring around {len(thin)} plated hole(s) is {min(now):.3g} mm, {need:g} is needed; "
+            f"pads of {', '.join(dict.fromkeys(sizes))} would do{room}")
+
+
+def _limit_spots(b, limits: dict, found: list[dict]) -> list[dict]:
+    """The DRC's findings below the fab's limits as [{name, text, parts}]: a part's thin rings once, under its footprint's
+    name. parts: those a spot lies wholly within, so it can be accepted for them; none when a track or an area is in it."""
+    fps: dict[str, list] = {}
+    for fp in b.GetFootprints():
+        fps.setdefault(fp.GetReference(), []).append(fp)
+    rings, seen = {}, []
+    for d in found:
+        items = [str(i) for i in d.get("items") or []]
+        refs = [m[1] if (m := re.search(r"\bpad\b.* of (\S+)(?: on \S+)?$", i, re.I)) else None for i in items]
+        # a reference two parts share names neither
+        parts = sorted(set(refs)) if refs and all(len(fps.get(x, ())) == 1 for x in refs) else []
+        seen.append((d, items, parts))
+        if d["type"] == "annular_width" and parts:
+            m = re.search(r"actual ([\d.e+-]+) mm", str(d["description"]))
+            rings.setdefault(parts[0], []).append(float(m[1]) if m else -1.0)
+    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits["min_clearance_mm"], got) for ref, got in rings.items()}
+    out = [{"name": str(fps[ref][0].GetFPID().GetLibItemName()) or "no footprint name", "text": text, "parts": [ref]}
+           for ref, text in advice.items() if text]
+    for d, items, parts in seen:
+        if d["type"] == "annular_width" and parts and advice[parts[0]]:
+            continue
+        out.append({"name": "", "text": f"{d['type']}: {d['description']} ({', '.join(items)})", "parts": parts})
+    return sorted(out, key=lambda x: not x["name"])
+
+
+def _spots_text(spots: list[dict]) -> str:
+    """The spots in words, the parts of one footprint with the same fault together."""
+    same: dict[tuple, list[str]] = {}
+    for x in spots:
+        same.setdefault((x["name"], x["text"]), []).extend(x["parts"])
+    told = [f"{', '.join(sorted(parts, key=_natkey))} ({name}): {text}" if name else text for (name, text), parts in same.items()]
+    return "; ".join(told[:8]) + (f"; and {len(told) - 8} more" if len(told) > 8 else "")
+
+
+def _limits_blocker(spots: list[dict], fab: str, held_to: str) -> dict:
+    parts = sorted({p for x in spots for p in x["parts"]}, key=_natkey)
+    one = f", or for single parts waive={[f'fab_limits:{p}' for p in parts[:6]]}" if parts else ""
+    return {"code": "fab_limits", "spots": spots, "held_to": held_to,
+            "why": f"{len(spots)} spot(s) are below {fab}'s published limits for {held_to}. That is what the fab says it can make, not a "
+                   f"finding that the board will fail; the project's DRC doesn't report them as errors: {_spots_text(spots)}",
+            "fix": f"fix the board or the footprint to the fab's limits; to order it as it is{one}, waive=['fab_limits'] for all of it, "
+                   "once the fab confirms it can make it"}
 
 
 def _key(d: dict) -> tuple:
@@ -511,17 +626,16 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if drc["unconnected"]:
         blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                          "fix": "route_board, or waive=['unrouted']"})
-    if gap := _limits_not_checked(b, fab):
-        gaps["fab_limits"] = gap
+    from .rules import FAB_SOURCES, fab_limits
+    limits, held_to = fab_limits(board_path, fab)
+    if limits is None:
+        gaps["fab_limits"] = held_to
     else:
+        facts["fab_limits"] = {"held_to": held_to, "source": FAB_SOURCES[fab]}
         seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
         hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
         if hidden:
-            spots = "; ".join(f"{d['type']}: {d['description']} ({', '.join(d.get('items') or [])})" for d in hidden[:4])
-            blockers.append({"code": "fab_limits", "why": f"{len(hidden)} spot(s) pass the project's DRC only because a "
-                             f"project rule, severity or exclusion is below what {fab} can make: {spots}",
-                             "fix": "fix the board or the footprint to the fab's limits, or waive=['fab_limits'] "
-                                    "once the fab confirms it can make it"})
+            blockers.append(_limits_blocker(_limit_spots(b, limits, hidden), fab, held_to))
     try:
         if stale := _outdated_zones(board_path):
             blockers.append({"code": "zones", "why": f"{len(stale)} copper area(s) are not filled as the board is now: {stale[:6]}",
@@ -550,8 +664,8 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     'parity' (a part, value, footprint or net on the board that is not the schematic's, or no schematic to
     compare it with),
     'unsourced' (a project footprint naming no datasheet), 'silk_labels' (a reference or value on a pad,
-    on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot that passes DRC only
-    because a custom rule or severity is below what the fab can make) or 'all' -- only for problems the user
+    on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot below what the fab can make
+    with this layer count and copper weight, that the project's DRC doesn't report as an error; 'fab_limits:Q1' accepts only what lies within part Q1) or 'all' -- only for problems the user
     knowingly accepts ('zones': a copper area whose saved fill is out of date). checks says how each of these ended: passed, failed or not checked; not_checked
     lists the ones not (fully) made and why, accepted the waived problems found, check_board how check_board
     last ended on exactly this board, schematic and intent (not checked: it wasn't run on this version). None of
@@ -565,8 +679,23 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     if "all" in w:
         w = set(CHECKS)
     found, facts, checks = _gate(board_path, fab)
-    blockers = [x for x in found if x["code"] not in w]
-    accepted = [{"code": x["code"], "why": x["why"]} for x in found if x["code"] in w]
+    one = {c.partition(":")[2] for c in w if c.startswith("fab_limits:")}       # accepted for these parts only
+    blockers, accepted = [], []
+    for x in found:
+        spots = x.pop("spots", [])
+        held_to = x.pop("held_to", "")
+        if x["code"] in w:
+            accepted.append({"code": x["code"], "why": x["why"]})
+            continue
+        if taken := [t for t in spots if t["parts"] and one.issuperset(t["parts"])]:
+            parts = sorted({p for t in taken for p in t["parts"]}, key=_natkey)
+            accepted.append({"code": x["code"], "parts": parts, "why": f"accepted by you for {', '.join(parts)} only: {_spots_text(taken)}"})
+            spots = [t for t in spots if t not in taken]
+            if not spots:
+                continue
+            x = _limits_blocker(spots, fab, held_to)
+            del x["spots"], x["held_to"]
+        blockers.append(x)
     from .design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
