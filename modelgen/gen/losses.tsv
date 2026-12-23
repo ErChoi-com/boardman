@@ -65,3 +65,5 @@ stm32wba52	gpioPortC	the pair's SVD is a U5's (STM32U5Gx), so ST's U5 pin table 
 stm32wba52	gpioPortH	the pair's SVD is a U5's (STM32U5Gx), so ST's U5 pin table gives these links; Renode's WBA52 file has none on this port (linksplit: not comparable)
 stm32wba52	pwr	paired with its own SVD (STM32WBA52, modm-io/cmsis-svd-stm32), ST's interrupt table gives PWR line 67; Renode's file leaves it unwired
 stm32f103	timer12	links: ST's pin table puts TIM12_CH1/CH2 on PB14/PB15 (F103 XL-density, with the TIM12 remap of RM0008 p.196); Renode's file gives timer12 no links. From ST's table, not checked further
+stm32l552	dmamux links	our dma1/dma2 are STM32G0DMA (a class difference counted already), which numbers its channels from 1 (STM32G0DMA.cs OnGPIO); the DMAMUX outputs go to dma1@[1-8] and dma2@[1-8]. Renode's file uses STM32LDMA, numbered from 0 (STM32LDMA.cs), at @[0-7]
+stm32l552	* links	the dmamux links above

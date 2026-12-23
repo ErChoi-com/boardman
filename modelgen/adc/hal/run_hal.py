@@ -3,9 +3,8 @@
     python3 -I run_hal.py <HAL dir> <generated stm32g431.repl> <work dir> [today]
 
 'today' runs it on the generated model's own ADC class instead (today's generator, the comparison).
-The harness changes two things in the generated model that are not the ADC, each a generator fault the
-report lists: the DMAMUX -> DMA wiring (run_tests.DMAMUX_WIRING) and the NVIC's SysTick frequency, which the
-generated model leaves unset (the HAL's millisecond tick then runs far too fast). It is set to 16 MHz: HSI16
+The harness changes one thing in the generated model that is not the ADC, a generator fault the report
+lists: the NVIC's SysTick frequency, which the generated model leaves unset (the HAL's millisecond tick then runs far too fast). It is set to 16 MHz: HSI16
 is the system clock after reset (RM0440 §7.2 p.272), which main.c does not change.
 Memory: flash 128 KB, SRAM 22 KB (SRAM1 16 KB + SRAM2 6 KB, contiguous) for the STM32G431KB.
 """
@@ -44,9 +43,6 @@ def main(argv):
                        os.environ.get("SVD_ROOT", os.path.join(ADC, "..", "dl")),
                        os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
     text = B.set_memory(text, ["flash=0x08000000:0x20000", "sram=0x20000000:0x5800"])
-    b = B.block(text, "dmamux")
-    kept = [ln for ln in b.splitlines() if not re.match(r"\s*\[[\d-]+\]\s*->", ln)]
-    text = text.replace(b, "\n".join(kept + ["    " + w for w in T.DMAMUX_WIRING["g431"][0]]))
     nv = B.block(text, "nvic")
     text = text.replace(nv, nv.rstrip() + "\n    systickFrequency: 16000000")
     repl = os.path.join(work, f"g431_hal.{'today' if today else 'recipe'}.repl")

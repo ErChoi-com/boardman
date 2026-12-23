@@ -480,6 +480,11 @@ def learn(pairs) -> list[dict]:
         by_addr = {}
         for n, p in S["peripherals"].items():
             by_addr.setdefault(p["base"], []).append((n, p))
+        insts = {}                                         # stem -> the example chip's instances of it
+        for b_, x in R.items():
+            if x.get("addr") in by_addr:
+                st_, i_ = _stem(_svd_twin(by_addr[x["addr"]], b_)[0])
+                insts.setdefault(st_, set()).add(i_)
         for rn, e in R.items():
             if e.get("addr") is None or e.get("type") is None or e["addr"] not in by_addr:
                 continue
@@ -522,12 +527,76 @@ def learn(pairs) -> list[dict]:
                           "links": [(c, _stem(_svd_twin(by_addr[R[tb]["addr"]], tb)[0])[0], idx)   # syscfg#0: syscfg's
                                     for c, tn, idx in e.get("links", []) for tb in [tn.partition("#")[0]]
                                     if tb in R and R[tb].get("addr") in by_addr],
+                          "link_meta": {(c, ts, tuple(idx)): (ti, R[tb].get("type"), _first_instance(ti, insts.get(ts, set())))
+                                        for c, tn, idx in e.get("links", []) for tb in [tn.partition("#")[0]]
+                                        if tb in R and R[tb].get("addr") in by_addr
+                                        for ts, ti in [_stem(_svd_twin(by_addr[R[tb]["addr"]], tb)[0])]},
                           "deps": {v: {"rel": R[v]["addr"] - e["addr"], "type": R[v]["type"], "size": R[v]["size"],
                                        "props": R[v]["props"]}
                                    for v in e["props"].values() if v in R and (R[v].get("type") or "").startswith("Memory.")
                                    and R[v].get("addr") is not None},
                           "lines": [l for l in e["lines"] if "->" not in l and ":" in l]})
     return known
+
+
+def _inputs(g):
+    """A block's number of numbered inputs, when one property counts them: the one property generate() sourced
+    from the SVD that equals its numbered outputs' count (STM32G0DMA numberOfChannels: 6, one interrupt each)."""
+    cand = [p for p in g.get("sourced", []) if _number(g["props"].get(p)) is not None]
+    if len(cand) == 1:
+        return _number(g["props"][cand[0]])
+    return None
+
+
+def fill_in_order(gen, bases) -> list:
+    """A block whose numbered outputs go, in order, to several blocks of one kind (an STM32 DMAMUX: [0-7] ->
+    dma1@[0-7], [8-15] -> dma2@[0-7], as the examples write it) fills them in that order, each taking as many
+    as it has inputs: G431's DMA1 and DMA2 have 6 channels each (RM0440 §13.3.2 p.420: DMAMUX channels 0-5
+    to DMA1, 6-11 to DMA2). The example's split (8 and 8) is another chip's. Outputs past the last input are
+    not wired, and said so."""
+    notes = []
+    for n, g in gen.items():
+        runs = [(c, t, ix) for c, t, ix in g.get("links", []) if c.startswith("[") and _numbered(c)
+                and t in gen and gen[t].get("stem") in g.get("fan_out", ())]
+        tg = sorted({t for _, t, _ in runs})
+        if len(runs) < 1 or len({gen[t].get("stem") for t in tg if t in gen}) != 1 or not all(t in gen for t in tg):
+            continue
+        outs = sorted(o for c, _, _ in runs for o in _numbered(c))
+        sizes = [(t, _inputs(gen[t]), bases.get(gen[t]["type"])) for t in
+                 sorted(tg, key=lambda t: _stem((gen[t].get("svd") or (t,))[0])[1].zfill(4))]
+        if any(sz is None or b is None for _, sz, b in sizes) or len(outs) != len(set(outs)):
+            continue
+        new, i = [], 0
+        for t, sz, b in sizes:
+            take = outs[i:i + sz]
+            if take:
+                new.append((f"[{take[0]}-{take[-1]}]" if take == list(range(take[0], take[-1] + 1))
+                            else "[" + ", ".join(map(str, take)) + "]", t, list(range(b, b + len(take)))))
+            i += sz
+        old = sorted((c, t, list(ix)) for c, t, ix in runs)
+        if sorted(new) != old:
+            g["links"] = [l for l in g["links"] if l not in runs] + new
+            notes.append(f"{n}: outputs fill " + ", ".join(f"{t} ({sz} inputs)" for t, sz, _ in sizes) +
+                         " in order" + (f"; outputs {outs[i]}.. not wired" if i < len(outs) else ""))
+    return notes
+
+
+def _first_instance(inst, insts) -> bool:
+    """Whether instance inst is the first of its kind on its chip (DMA1 of DMA1/DMA2; the only one)."""
+    nums = sorted(int(i) for i in insts if i.isdigit())
+    return len(insts) == 1 or (inst.isdigit() and bool(nums) and int(inst) == nums[0])
+
+
+def input_bases(known) -> dict:
+    """{class: the lowest input number any example's link into a block of that class uses}: Renode's STM32G0DMA
+    numbers its channels from 1, STM32DMA and STM32LDMA from 0. A link copied to a block of another class is
+    shifted by the difference, where both are known."""
+    out = {}
+    for k in known:
+        for key, (ti, tt, _) in (k.get("link_meta") or {}).items():
+            if tt and key[1] and all(isinstance(i, int) for i in key[2]) and key[2]:
+                out[tt] = min(out.get(tt, 1 << 30), min(key[2]))
+    return {t: b for t, b in out.items() if b in (0, 1)}
 
 
 def _svd_twin(cands, renode_name):
@@ -959,6 +1028,15 @@ def _enum_for(value, device, accepted=None):
 LINK_MAJORITY = 0.5   # wiring most examples of a class share (GPIO -> EXTI) is part of the class, not the chip
 
 
+def _link_meta_for(k, known):
+    """The link_meta of the links _links_for gives: the example's own, then the other examples' of the class."""
+    out = {}
+    for x in [k] + [x for x in known if x["type"] == k["type"]]:
+        for key, v in (x.get("link_meta") or {}).items():
+            out.setdefault(key, v)
+    return out
+
+
 def _links_for(k, known):
     same = [x for x in known if x["type"] == k["type"]]
     have = {(c, s) for c, s, _ in k.get("links", [])}
@@ -1214,7 +1292,7 @@ def _build(sn, sp, k, score, known, catalogue, device):
             "irqs": irqs, "unwired": unwired, "copied": copied, "sourced": sourced,
             "guessed": sorted([(i, v) for i, v in (sp.get("irq_guess") or {}).items() if v in wired] + guessed), "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
             "example": (k["chip"], k["renode_name"]),
-            "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
+            "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known), "link_meta": _link_meta_for(k, known),
             "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
 
 
@@ -1893,11 +1971,31 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
     shown = {k["type"] for k in known}           # a class whose examples never take a wire from another block
     takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no plain wire) gets none here
     port_takers = {k["type"] for k in known if k.get("port_inputs")}   # ... but one input per GPIO port
+    bases = input_bases(known)
     for n, g in gen.items():                     # wiring to another block, when this chip has exactly one such block
         outs = catalogue.get(g["type"], {}).get("outputs") if isinstance(catalogue, dict) else None
         wired = []
+        meta = g.get("link_meta") or {}
+        fan = {}                                 # stem -> the instances the example's ranges go to
+        mine = {(x, y, tuple(z)) for x, y, z in g.get("links", [])}
+        for key, (ti_, _, _) in meta.items():
+            if key[0].startswith("[") and key in mine:
+                fan.setdefault(key[1], set()).add(ti_)
         for c, stem, idx in g.pop("links", []):
             tgt = by_stem.get(stem, [])
+            m = meta.get((c, stem, tuple(idx)))
+            if m and len(tgt) > 1 and c.startswith("[") and len(fan.get(stem, ())) > 1:   # ranges into several
+                ti, ttype, first = m                        # blocks of one kind, as the example has them too
+                                                            # (DMAMUX -> DMA1, DMA2): by the example's instance;
+                tgt = [t for t in tgt if _stem((gen[t].get("svd") or ("",))[0])[1] == ti]   # fill_in_order sizes it
+            if m and len(tgt) == 1:
+                ti, ttype, first = m
+                b0, b1 = bases.get(ttype), bases.get(gen[tgt[0]]["type"])
+                if ttype != gen[tgt[0]]["type"] and b0 is not None and b1 is not None and b0 != b1 \
+                        and all(isinstance(i, int) for i in idx):
+                    idx = [i - b0 + b1 for i in idx]
+                    notes.append(f"{n}: {c or 'IRQ'} -> {tgt[0]}: numbers shifted by {b1 - b0}, "
+                                 f"{gen[tgt[0]]['type']} numbering its inputs from {b1}")
             if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes \
                     and not (g.get("stem") == PORT_STEM and gen[tgt[0]]["type"] in port_takers):   # port_routing's
                 notes.append(f"{n}: {c or 'IRQ'} -> {tgt[0]} dropped: no example of {gen[tgt[0]]['type']} takes a wire")
@@ -1905,10 +2003,12 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             if len(tgt) == 1 and (outs is None or c in outs or c.startswith("[") or (c == "" and len(outs) == 1)):
                 wired.append((c, tgt[0], idx))
         g["links"] = wired
+        g["fan_out"] = {st_ for st_, tis in fan.items() if len(tis) > 1}
         if outs and len(outs) == 1:              # the default output is the only one: one name for it
             if "" in g["irqs"]:
                 g["irqs"].setdefault(outs[0], []).extend(g["irqs"].pop(""))
             g["links"] = [(outs[0] if c == "" else c, tg, ix) for c, tg, ix in g["links"]]
+    notes += fill_in_order(gen, bases)
     while True:                                  # leaving a block out can strand a reference to it: repeat
         gone = [n for n, g in gen.items() if not _constructible(g, catalogue)]
         for name in gone:

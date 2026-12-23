@@ -30,13 +30,7 @@ BLOCK = {"f103": "adc1", "f407": "adc1", "g431": "adc1", "c011": "adc",
 def recipe_file(chip):
     return os.path.join(HERE, "recipes", f"{chip if chip.startswith('py32') else 'stm32' + chip}.json")
 # today's model: how its Renode class takes a voltage (run_fw.run's feed)
-# The generated models' DMAMUX -> DMA wiring is wrong (G431: not wired; C011: to dma@0.., but Renode's
-# STM32G0DMA numbers channels from 1). That is outside the ADC, so it is not fixed in the generator here: the
-# harness rewires it for both runs, from the manual, and the report lists it as a generator fault.
-DMAMUX_WIRING = {
-    "g431": (["[0-5] -> dma1@[1-6]", "[6-11] -> dma2@[1-6]"], "RM0440 p.420 (category 2: STM32G431)"),
-    "c011": (["[0-2] -> dma@[1-3]"], "not stated in RM0490 (Table 49 p.245 lists requests only); taken one-to-one"),
-}
+# DMAMUX -> DMA wiring: the generator writes it since svdrepl.fill_in_order (it used not to; see adc_proof.md).
 # Blocks the generated model leaves out that the tests' clock set-up needs (a generator fault, listed in the
 # report). Added to both runs. L151: no RCC; RCC_CR's ready bits sit one above their on bits (HSION 0 / HSIRDY 1,
 # MSION 8 / MSIRDY 9, HSEON 16 / HSERDY 17, PLLON 24 / PLLRDY 25; RM0038 §6.3.1 p.139-140).
@@ -94,10 +88,6 @@ def main(argv):
         py = os.path.abspath(os.path.join(work, f"{chip}.{name}.py"))
         open(py, "w").write(script)
         text += f'\n{name}: Python.PythonPeripheral @ sysbus {base}\n    size: {size}\n    initable: true\n    filename: "{py}"\n'
-    if chip in DMAMUX_WIRING:
-        b = B.block(text, "dmamux")
-        kept = [ln for ln in b.splitlines() if not re.match(r"\s*\[[\d-]+\]\s*->", ln)]
-        text = text.replace(b, "\n".join(kept + ["    " + w for w in DMAMUX_WIRING[chip][0]]))
     repl = os.path.join(work, f"{chip}.{mode}{'.' + fault if fault else ''}.repl")
     open(repl, "w").write(text)
     elf = firmware(chip, work)
