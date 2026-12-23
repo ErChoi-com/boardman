@@ -413,7 +413,7 @@ passes nor fails the board. Two rules have no switch.
 | `signal_flow` | yes | signals run the style's `flow`; power enters where the flow starts | `flow`, `flow_share` |
 | `long_wires_become_labels` | yes | a connection longer than `label_length` is a pair of labels | `label_length` |
 
-`auto_layout_schematic` draws a sheet in up to four fixed ways and keeps the one the check finds least wrong
+`auto_layout_schematic` draws a sheet in two fixed ways and keeps the one the check finds least wrong
 with. It reads two of the switches so far (`few_crossings`, `long_wires_become_labels`); the others only stop
 the check from judging.
 

@@ -1233,9 +1233,8 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     reference/value text (1.27), pin_lane kept free in front of IC/connector pins (5.08), sat_lane in
     front of small-part pins (2.54), block_gap between blocks (12.7), margin to the page edge (25.4),
     label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire).
-    The sheet is drawn in a few fixed ways (a small part hung on the part it shares a signal with or
-    on its supply pin; with the style's room or a grid step more) and the one the drawing check
-    finds least wrong with is kept; the result says which ("variant") and how many were tried."""
+    The sheet is drawn in two fixed ways (a small part hung on the part it shares a signal with, or
+    on its supply pin) and the one the drawing check finds least wrong with is kept; the result says which ("variant") and how many were tried."""
     args = dict(nets=nets, power=power, no_connect=no_connect, anchors=anchors, seed=seed, clearance=clearance,
                 text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane, block_gap=block_gap,
                 margin=margin, label_length=label_length, ground_symbol=ground_symbol)
@@ -1263,12 +1262,11 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
 
 
 # The ways a sheet is drawn, in the order they are tried; the first with nothing for the drawing
-# check to find is kept, else the cheapest. Each is a whole layout, so the list is short.
+# check to find is kept, else the cheaper. Each is a whole layout, so the list is short. (A third
+# pair with a grid step more room was tried on the test boards and never came out ahead.)
 VARIANTS = (
     {"name": "with_its_signal", "chain_first": True, "roomy": 0},
     {"name": "on_its_supply_pin", "chain_first": False, "roomy": 0},
-    {"name": "with_its_signal_roomy", "chain_first": True, "roomy": 1},
-    {"name": "on_its_supply_pin_roomy", "chain_first": False, "roomy": 1},
 )
 _WEIGHT = {"no_overlap": 100, "connections_shown_true": 100, "decoupling_at_its_pin": 30, "parts_with_their_circuit": 20,
            "spacing": 5, "few_crossings": 3}
