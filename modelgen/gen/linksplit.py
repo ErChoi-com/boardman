@@ -12,8 +12,13 @@
 "ours" is split by what the link is: pins (GPIO <-> timer alternate functions), DMA requests, an EXTI line of a
 peripheral, the port select, an interrupt controller's inputs, or a link to a block the generator did not make.
 A block is ours when any of its wrong links is; else renode wrong when any is; else not comparable.
-usage: python -I linksplit.py <eval.json> <renode dir> <svd dir> <pairs.tsv> [out.json]"""
+usage: python -I linksplit.py <eval.json> <renode dir> <svd dir> <pairs.tsv> [out.json]
+LINKS_AGAINST=<an earlier out.json>: also list every block whose wrong links that are ours rose against it, and every
+chip whose wrong links that are ours rose (evaluate's loss check sees a block only when it turns from right to wrong,
+not more wrong links inside a block that was already wrong). Each must be in losses.tsv with the block column
+"<block> links" (or "* links" for the chip), else the exit code is 1."""
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -122,6 +127,31 @@ def classify(ev: dict, renode: Path, svds: dict) -> dict:
     return out
 
 
+def ours_count(rows) -> Counter:
+    """{(chip, block): wrong links that are ours} and {(chip, "*"): the chip's total}."""
+    c = Counter()
+    for r in rows:
+        if r["kind"] == "ours":
+            c[(r["chip"], r["block"])] += 1
+            c[(r["chip"], "*")] += 1
+    return c
+
+
+def report_link_losses(prev: dict, now: dict) -> int:
+    """Print each block and chip whose wrong links that are ours rose, with its losses.tsv reason; the number
+    not explained."""
+    a, b = ours_count(prev["rows"]), ours_count(now["rows"])
+    chips = {r["chip"] for r in prev["rows"]} | {r["chip"] for r in now["rows"]}
+    why, bad = E.explained(), 0
+    for k in sorted(b):
+        if k[0] in chips and b[k] > a.get(k, 0):
+            w = why.get((k[0], f"{k[1]} links"))
+            bad += w is None
+            print(f"WORSE LINKS {k[0]:16s} {k[1]:16s} {a.get(k, 0)} -> {b[k]}  {w or 'UNEXPLAINED'}")
+    print(f"link losses against LINKS_AGAINST: unexplained {bad}")
+    return bad
+
+
 if __name__ == "__main__":
     ev = json.loads(Path(sys.argv[1]).read_text())
     res = classify(ev, Path(sys.argv[2]), {r.stem: s for r, s in E.pairs(Path(sys.argv[2]), Path(sys.argv[3]),
@@ -134,6 +164,10 @@ if __name__ == "__main__":
     for (k, w), n in sorted(by.items()):
         print(f"  {k:15} {w:30} {n:5}  chips: " + ", ".join(sorted({r['chip'] for r in res['rows']
                                                                    if r['kind'] == k and (r['what'] or '') == w})))
+    bad = 0
+    if os.environ.get("LINKS_AGAINST"):
+        bad = report_link_losses(json.loads(Path(os.environ["LINKS_AGAINST"]).read_text()), res)
     if len(sys.argv) > 5:
         Path(sys.argv[5]).write_text(json.dumps({k: (dict(v) if isinstance(v, Counter) else v)
                                                  for k, v in res.items()}, indent=0))
+    sys.exit(1 if bad else 0)
