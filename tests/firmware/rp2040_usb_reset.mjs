@@ -1,0 +1,33 @@
+// A USB/IP client attached to a chip that resets its USB block, then itself. Arguments: the folder of rp2040.mjs and usbip.mjs;
+// on stdin what Worker sends to load the firmware. Prints what the client and the server saw.
+import { connect } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
+const load = f => import(pathToFileURL(join(process.argv[2], f)).href);
+const { create } = await load('rp2040.mjs'), { UsbIp } = await load('usbip.mjs');
+let text = '';
+for await (const d of process.stdin) text += d;
+const chip = await create(JSON.parse(text)), server = new UsbIp(), seen = {}, RESETS = 0x4000c000, USBCTRL = 1 << 24;
+await server.listen(0);
+chip.usb(server);
+const word = () => server.status().split(',')[0];
+const attach = async () => {
+  const s = connect(server.port, '127.0.0.1'), b = Buffer.alloc(40), c = { bytes: 0, closed: false };
+  s.on('data', d => { c.bytes += d.length; }).on('close', () => { c.closed = true; }).on('error', () => {});
+  b.set([1, 0x11, 0x80, 3]); b.write('1-1', 8);
+  s.write(b);
+  await pause(200);
+  return c;
+};
+chip.run(0.3); seen.start = word();
+let c = await attach(); seen.attached = [word(), c.bytes, c.closed];
+chip.rp.writeUint32(RESETS + 0x2000, USBCTRL); chip.run(0.002); await pause(200);
+seen.block = [word(), c.closed];
+chip.resetting = true; chip.why = 'the test'; chip.run(0.4); seen.chip = word();
+c = await attach();
+chip.resetting = true; chip.run(0.002); await pause(200); seen.whileAttached = [word(), c.closed];
+chip.run(0.4); seen.again = word();
+seen.errors = server.errors;
+console.log(JSON.stringify(seen));
+process.exit(0);

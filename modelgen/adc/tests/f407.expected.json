@@ -1,0 +1,298 @@
+{
+ "chip": "STM32F407",
+ "vref_volts": 3.3,
+ "inputs": {
+  "1": 0.5,
+  "3": 1.5,
+  "5": 2.5
+ },
+ "resolution_bits": 12,
+ "result_base": "RAM_BASE + 0x100",
+ "results": [
+  {
+   "word": 0,
+   "name": "DONE",
+   "expect": 2915094736,
+   "source": "firmware: written last; absent if the run did not reach the end"
+  },
+  {
+   "word": 1,
+   "name": "ERR_FIRST",
+   "expect": 0,
+   "source": "firmware: first timeout code (README.md); every wait here ends per the manual sections cited in the .c"
+  },
+  {
+   "word": 2,
+   "name": "ERR_COUNT",
+   "expect": 0,
+   "source": "firmware: number of timeouts"
+  },
+  {
+   "word": 3,
+   "name": "ERR_LAST",
+   "expect": 0,
+   "source": "firmware: last timeout code"
+  },
+  {
+   "word": 4,
+   "name": "A_CR2_RESET",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.3 p.420 (reset value 0x0000 0000)"
+  },
+  {
+   "word": 5,
+   "name": "A_CR2_ON",
+   "expect": 1,
+   "source": "RM0090 \u00a713.3.1 p.392, \u00a713.13.3 p.421 (only ADON written)"
+  },
+  {
+   "word": 6,
+   "name": "B_NO_CALIBRATION",
+   "expect": "not known",
+   "source": "RM0090 \u00a713 has no calibration; ADC_CR2 bits 7:2 are reserved (\u00a713.13.3 p.420) and their read value is not stated"
+  },
+  {
+   "word": 7,
+   "name": "C_ADON",
+   "expect": 1,
+   "source": "RM0090 \u00a713.3.1 p.392, \u00a713.3.6 p.394 (ready = fixed tSTAB; no ready flag)"
+  },
+  {
+   "word": 8,
+   "name": "D_EOC",
+   "expect": 1,
+   "source": "RM0090 \u00a713.3.4 p.393"
+  },
+  {
+   "word": 9,
+   "name": "D_STRT",
+   "expect": 1,
+   "source": "RM0090 \u00a713.13.1 p.417 (STRT set at start, cleared by software)"
+  },
+  {
+   "word": 10,
+   "name": "D_SWSTART_AFTER",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.3 p.420 (cleared by hardware as soon as conversion starts)"
+  },
+  {
+   "word": 11,
+   "name": "D_DATA_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0090 \u00a713.3.4 p.393, \u00a713.4 Fig.48 p.398"
+  },
+  {
+   "word": 12,
+   "name": "D_EOC_AFTER_READ",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417 (EOC cleared by reading ADC_DR)"
+  },
+  {
+   "word": 13,
+   "name": "E_DATA0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0090 \u00a713.3.8 p.395, \u00a713.8.2 p.402 (scan, EOCS = 1: EOC after each conversion)"
+  },
+  {
+   "word": 14,
+   "name": "E_EOC0_AFTER_READ",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417"
+  },
+  {
+   "word": 15,
+   "name": "E_DATA1_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0090 \u00a713.3.8 p.395, \u00a713.8.2 p.402"
+  },
+  {
+   "word": 16,
+   "name": "E_EOC1_AFTER_READ",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417"
+  },
+  {
+   "word": 17,
+   "name": "E_DATA2_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0090 \u00a713.3.8 p.395, \u00a713.8.2 p.402"
+  },
+  {
+   "word": 18,
+   "name": "E_EOC2_AFTER_READ",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417"
+  },
+  {
+   "word": 19,
+   "name": "E_OVR",
+   "expect": 0,
+   "source": "RM0090 \u00a713.8.2 p.402, \u00a713.13.1 p.417 (each result read before the next completes: no data lost)"
+  },
+  {
+   "word": 20,
+   "name": "E_EOC_AFTER_WRITE0",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417 (EOC rc_w0)"
+  },
+  {
+   "word": 21,
+   "name": "E_DATA_AFTER_WRITE0_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0090 \u00a713.13.1 p.417, \u00a713.13.14 p.427"
+  },
+  {
+   "word": 22,
+   "name": "F_TCIF0",
+   "expect": 1,
+   "source": "RM0090 \u00a710.3.17 p.325, Table 44 p.310 (ADC1 = DMA2 stream 0 channel 0)"
+  },
+  {
+   "word": 23,
+   "name": "F_NDTR",
+   "expect": 0,
+   "source": "RM0090 \u00a710.3.17 p.324 step 4, \u00a710.5.6 p.333"
+  },
+  {
+   "word": 24,
+   "name": "F_BUF0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0090 \u00a713.8.1 p.402 (a DMA request after each regular conversion)"
+  },
+  {
+   "word": 25,
+   "name": "F_BUF1_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0090 \u00a713.8.1 p.402"
+  },
+  {
+   "word": 26,
+   "name": "F_BUF2_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0090 \u00a713.8.1 p.402"
+  },
+  {
+   "word": 27,
+   "name": "F_OVR",
+   "expect": 0,
+   "source": "RM0090 \u00a713.8.1 p.402 (DDS = 0: no request after the last transfer, which avoids an overrun)"
+  },
+  {
+   "word": 28,
+   "name": "F_CR2_DMA_AFTER",
+   "expect": 1,
+   "source": "RM0090 \u00a713.8.1 p.402 (the DMA bit is not cleared by hardware)"
+  },
+  {
+   "word": 29,
+   "name": "G_OVR",
+   "expect": 1,
+   "source": "RM0090 \u00a713.13.1 p.417 (data lost; detection enabled by EOCS = 1), \u00a713.8.2 p.402"
+  },
+  {
+   "word": 30,
+   "name": "G_EOC",
+   "expect": 1,
+   "source": "RM0090 \u00a713.13.1 p.417 (DR not read)"
+  },
+  {
+   "word": 31,
+   "name": "G_DR",
+   "expect": "not known",
+   "source": "RM0090 \u00a713.13.1 p.417, \u00a713.8.1 p.402 (data are 'lost' but the manual does not say whether DR keeps channel 1 or holds channel 3)"
+  },
+  {
+   "word": 32,
+   "name": "G_EOC_AFTER_READ",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417"
+  },
+  {
+   "word": 33,
+   "name": "G_EOC_SWSTART_WHILE_OVR",
+   "expect": 0,
+   "source": "RM0090 \u00a713.8.1 p.402 (after overrun further regular triggers are ignored), \u00a713.8.2 p.402 (same management without DMA; recovery = clear OVR, then trigger)"
+  },
+  {
+   "word": 34,
+   "name": "G_OVR_AFTER_CLEAR",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.1 p.417 (rc_w0)"
+  },
+  {
+   "word": 35,
+   "name": "G_CONVERTED_WITHOUT_NEW_START",
+   "expect": "not known",
+   "source": "RM0090 \u00a713.13.3 p.420 (whether an ignored SWSTART stays pending is not stated)"
+  },
+  {
+   "word": 36,
+   "name": "G_DATA_AFTER_RECOVERY_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0090 \u00a713.8.2 p.402 (clear OVR, trigger: conversion resumes)"
+  },
+  {
+   "word": 37,
+   "name": "H_ADON_AFTER",
+   "expect": 0,
+   "source": "RM0090 \u00a713.3.1 p.392"
+  },
+  {
+   "word": 38,
+   "name": "H_SWSTART_READBACK",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.3 p.420 note (SWSTART can be set only when ADON = 1)"
+  },
+  {
+   "word": 39,
+   "name": "H_EOC_SWSTART_WHILE_OFF",
+   "expect": 0,
+   "source": "RM0090 \u00a713.13.3 p.420 note (otherwise no conversion is launched)"
+  },
+  {
+   "word": 40,
+   "name": "I_RES8_CH3",
+   "expect": {
+    "min": 114,
+    "max": 118
+   },
+   "source": "RM0090 \u00a713.13.2 p.418 (RES = 10: 8-bit), \u00a713.7 p.401"
+  },
+  {
+   "word": 41,
+   "name": "I_RES6_LEFT_CH5",
+   "expect": {
+    "min": 184,
+    "max": 200
+   },
+   "source": "RM0090 \u00a713.4 p.398 Fig.50 (6-bit left alignment is on a byte basis: D5..D0 at bits 7:2)"
+  }
+ ]
+}

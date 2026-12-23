@@ -1,0 +1,498 @@
+{
+ "chip": "STM32L151",
+ "family": "L1",
+ "manual": "RM0038 Rev 18",
+ "svd_file": "cmsis-svd-data/data/STMicro/STM32L15xC.svd",
+ "svd_peripheral": "ADC",
+ "size": "0x400",
+ "size_source": "RM0038 memory map p.47 (ADC 0x4001 2400 - 0x4001 27FF)",
+ "registers": {
+  "SR": {
+   "offset": "0x00",
+   "reset": "0x0"
+  },
+  "CR1": {
+   "offset": "0x04",
+   "reset": "0x0"
+  },
+  "CR2": {
+   "offset": "0x08",
+   "reset": "0x0"
+  },
+  "SMPR1": {
+   "offset": "0x0C",
+   "reset": "0x0"
+  },
+  "SMPR2": {
+   "offset": "0x10",
+   "reset": "0x0"
+  },
+  "SMPR3": {
+   "offset": "0x14",
+   "reset": "0x0"
+  },
+  "JOFR1": {
+   "offset": "0x18",
+   "reset": "0x0"
+  },
+  "JOFR2": {
+   "offset": "0x1C",
+   "reset": "0x0"
+  },
+  "JOFR3": {
+   "offset": "0x20",
+   "reset": "0x0"
+  },
+  "JOFR4": {
+   "offset": "0x24",
+   "reset": "0x0"
+  },
+  "HTR": {
+   "offset": "0x28",
+   "reset": "0xFFF"
+  },
+  "LTR": {
+   "offset": "0x2C",
+   "reset": "0x0"
+  },
+  "SQR1": {
+   "offset": "0x30",
+   "reset": "0x0"
+  },
+  "SQR2": {
+   "offset": "0x34",
+   "reset": "0x0"
+  },
+  "SQR3": {
+   "offset": "0x38",
+   "reset": "0x0"
+  },
+  "SQR4": {
+   "offset": "0x3C",
+   "reset": "0x0"
+  },
+  "SQR5": {
+   "offset": "0x40",
+   "reset": "0x0"
+  },
+  "JSQR": {
+   "offset": "0x44",
+   "reset": "0x0"
+  },
+  "JDR1": {
+   "offset": "0x48",
+   "reset": "0x0"
+  },
+  "JDR2": {
+   "offset": "0x4C",
+   "reset": "0x0"
+  },
+  "JDR3": {
+   "offset": "0x50",
+   "reset": "0x0"
+  },
+  "JDR4": {
+   "offset": "0x54",
+   "reset": "0x0"
+  },
+  "DR": {
+   "offset": "0x58",
+   "reset": "0x0"
+  },
+  "SMPR0": {
+   "offset": "0x5C",
+   "reset": "0x0"
+  }
+ },
+ "fields": {
+  "AWD": [
+   "SR",
+   0
+  ],
+  "EOC": [
+   "SR",
+   1
+  ],
+  "JEOC": [
+   "SR",
+   2
+  ],
+  "JSTRT": [
+   "SR",
+   3
+  ],
+  "STRT": [
+   "SR",
+   4
+  ],
+  "OVR": [
+   "SR",
+   5
+  ],
+  "ADONS": [
+   "SR",
+   6
+  ],
+  "RCNR": [
+   "SR",
+   8
+  ],
+  "JCNR": [
+   "SR",
+   9
+  ],
+  "EOCIE": [
+   "CR1",
+   5
+  ],
+  "AWDIE": [
+   "CR1",
+   6
+  ],
+  "JEOCIE": [
+   "CR1",
+   7
+  ],
+  "SCAN": [
+   "CR1",
+   8
+  ],
+  "DISCEN": [
+   "CR1",
+   11
+  ],
+  "OVRIE": [
+   "CR1",
+   26
+  ],
+  "RES": [
+   "CR1",
+   24,
+   2
+  ],
+  "ADON": [
+   "CR2",
+   0
+  ],
+  "CONT": [
+   "CR2",
+   1
+  ],
+  "DMA_EN": [
+   "CR2",
+   8
+  ],
+  "DDS": [
+   "CR2",
+   9
+  ],
+  "EOCS": [
+   "CR2",
+   10
+  ],
+  "ALIGN": [
+   "CR2",
+   11
+  ],
+  "EXTSEL": [
+   "CR2",
+   24,
+   4
+  ],
+  "EXTEN": [
+   "CR2",
+   28,
+   2
+  ],
+  "SWSTART": [
+   "CR2",
+   30
+  ],
+  "L": [
+   "SQR1",
+   20,
+   5
+  ],
+  "SQ1": [
+   "SQR5",
+   0,
+   5
+  ],
+  "SQ2": [
+   "SQR5",
+   5,
+   5
+  ],
+  "SQ3": [
+   "SQR5",
+   10,
+   5
+  ],
+  "SQ4": [
+   "SQR5",
+   15,
+   5
+  ],
+  "SQ5": [
+   "SQR5",
+   20,
+   5
+  ],
+  "SQ6": [
+   "SQR5",
+   25,
+   5
+  ],
+  "SQ7": [
+   "SQR4",
+   0,
+   5
+  ],
+  "SQ8": [
+   "SQR4",
+   5,
+   5
+  ],
+  "SQ9": [
+   "SQR4",
+   10,
+   5
+  ],
+  "SQ10": [
+   "SQR4",
+   15,
+   5
+  ],
+  "SQ11": [
+   "SQR4",
+   20,
+   5
+  ],
+  "SQ12": [
+   "SQR4",
+   25,
+   5
+  ],
+  "SQ13": [
+   "SQR3",
+   0,
+   5
+  ],
+  "SQ14": [
+   "SQR3",
+   5,
+   5
+  ],
+  "SQ15": [
+   "SQR3",
+   10,
+   5
+  ],
+  "SQ16": [
+   "SQR3",
+   15,
+   5
+  ],
+  "SQ17": [
+   "SQR3",
+   20,
+   5
+  ],
+  "SQ18": [
+   "SQR3",
+   25,
+   5
+  ],
+  "SQ19": [
+   "SQR2",
+   0,
+   5
+  ],
+  "SQ20": [
+   "SQR2",
+   5,
+   5
+  ],
+  "SQ21": [
+   "SQR2",
+   10,
+   5
+  ],
+  "SQ22": [
+   "SQR2",
+   15,
+   5
+  ],
+  "SQ23": [
+   "SQR2",
+   20,
+   5
+  ],
+  "SQ24": [
+   "SQR2",
+   25,
+   5
+  ],
+  "SQ25": [
+   "SQR1",
+   0,
+   5
+  ],
+  "SQ26": [
+   "SQR1",
+   5,
+   5
+  ],
+  "SQ27": [
+   "SQR1",
+   10,
+   5
+  ],
+  "SQ28": [
+   "SQR1",
+   15,
+   5
+  ],
+  "DR_DATA": [
+   "DR",
+   0,
+   16
+  ]
+ },
+ "sections": {
+  "power": {
+   "version": "none",
+   "source": "RM0038 \u00a712.3.1 p.269; ADC_CR2 ADON p.296 (no regulator or step before ADON; the power-up wait belongs to ADON itself, see enable)"
+  },
+  "calibration": {
+   "version": "none",
+   "source": "RM0038 \u00a712.15.3 ADC_CR2 p.296 (no calibration bit; the ADC chapter mentions calibration only for factory temperature/VREFINT values, \u00a712.12 p.285)"
+  },
+  "enable": {
+   "version": "none_fits",
+   "why": "ADON switches the ADC on and off (version adon), but software must wait for the read-only ready flag ADONS (SR bit 6) before setting SWSTART or enabling triggers, and ADON may be cleared only when ADONS=1. Version adon has no ready flag; aden_adrdy needs ADEN/ADDIS, which this ADC does not have.",
+   "source": "RM0038 \u00a712.3.1 p.269; ADC_SR ADONS p.289; ADC_CR2 ADON p.296"
+  },
+  "start": {
+   "version": "swstart",
+   "requires": {},
+   "source": "RM0038 ADC_CR2 SWSTART p.294 (cleared by hardware as soon as the conversion starts; needs only ADONS=1 and RCNR=0, no trigger-select value)"
+  },
+  "channels": {
+   "version": "sqr",
+   "slots": [
+    "SQ1",
+    "SQ2",
+    "SQ3",
+    "SQ4",
+    "SQ5",
+    "SQ6",
+    "SQ7",
+    "SQ8",
+    "SQ9",
+    "SQ10",
+    "SQ11",
+    "SQ12",
+    "SQ13",
+    "SQ14",
+    "SQ15",
+    "SQ16",
+    "SQ17",
+    "SQ18",
+    "SQ19",
+    "SQ20",
+    "SQ21",
+    "SQ22",
+    "SQ23",
+    "SQ24",
+    "SQ25",
+    "SQ26",
+    "SQ27",
+    "SQ28"
+   ],
+   "source": "RM0038 \u00a712.3.3 p.270; ADC_SQR1 L[4:0] p.301; ADC_CR1 SCAN p.292"
+  },
+  "flags": {
+   "EOC": {
+    "clear": [
+     "write0",
+     "read_dr"
+    ],
+    "when": "eocs",
+    "source": "RM0038 ADC_SR EOC p.290; ADC_CR2 EOCS p.295"
+   },
+   "OVR": {
+    "clear": "write0",
+    "source": "RM0038 ADC_SR OVR p.290"
+   },
+   "STRT": {
+    "clear": "write0",
+    "source": "RM0038 ADC_SR STRT p.290"
+   },
+   "JSTRT": {
+    "clear": "write0",
+    "source": "RM0038 ADC_SR JSTRT p.290"
+   },
+   "JEOC": {
+    "clear": "write0",
+    "source": "RM0038 ADC_SR JEOC p.290"
+   },
+   "AWD": {
+    "clear": "write0",
+    "source": "RM0038 ADC_SR AWD p.290"
+   },
+   "ADONS": {
+    "clear": "hardware",
+    "source": "RM0038 ADC_SR ADONS p.289"
+   },
+   "RCNR": {
+    "clear": "hardware",
+    "source": "RM0038 ADC_SR RCNR p.289"
+   },
+   "JCNR": {
+    "clear": "hardware",
+    "source": "RM0038 ADC_SR JCNR p.289"
+   }
+  },
+  "overrun": {
+   "when": "dma_or_eocs",
+   "on": "eoc_set",
+   "keep": "old",
+   "stops": "yes",
+   "blocks": "dma_and_starts",
+   "source": "RM0038 \u00a712.11.1 p.284 (conversion in progress aborted, further regular triggers ignored, DMA requests blocked); \u00a712.11.2 p.285 (EOCS=1 enables detection); \u00a712.11.4 p.285 (DR keeps the last valid data; DR emptied by reading it or clearing EOC); ADC_SR OVR p.290"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "align6": "byte",
+   "source": "RM0038 ADC_CR1 RES p.291; \u00a712.4 Fig.46 p.276 (6-bit left-aligned on a byte basis)"
+  },
+  "dma": {
+   "source": "RM0038 \u00a712.11.1 p.284; ADC_CR2 DMA p.295"
+  },
+  "interrupts": {
+   "EOC": "EOCIE",
+   "JEOC": "JEOCIE",
+   "AWD": "AWDIE",
+   "OVR": "OVRIE",
+   "source": "RM0038 \u00a712.14 Table 63 p.289"
+  },
+  "stop": {
+   "version": "adon_off",
+   "source": "RM0038 \u00a712.3.1 p.269 (resetting ADON stops the conversions)"
+  }
+ },
+ "dma_request": {
+  "to": "dma1",
+  "number": 1,
+  "source": "RM0038 \u00a711.3.7 Table 55 p.255 (ADC1 on DMA1 channel 1)"
+ }
+}

@@ -96,15 +96,65 @@ def classes(R: Path):
                 and not t.Flags.tdInterface and not t.Flags.tdAbstract):
             up = ancestry(name)
             if any(i.endswith("Peripheral") for x in up for i in impl.get(x, ())):
-                out[(ns[len(PREFIX):] + "." + name) if ns != PREFIX[:-1] else name] = bool(up & ACCESS_INTERFACES)
+                out[(ns[len(PREFIX):] + "." + name) if ns != PREFIX[:-1] else name] = \
+                    (bool(up & ACCESS_INTERFACES), NUMBERED in up)
+    classes.core_types = ancestry(CORE_CONTROLLER)   # the NVIC and what it implements (IHasDivisibleFrequency, ...)
     return dict(sorted(out.items()))
 
 
+CORE_CONTROLLER = "NVIC"          # a constructor argument of its type, or of one it implements, can take the core's
+CORE_NAMES = ("nvic", "systick")  # NVIC; one so named does (STM32L0_RCC systick, STM32WBA_RCC nvic: Renode's NVIC
+                                  # holds the SysTick, whose frequency these RCCs set as the firmware changes clocks)
+NUMBERED = "INumberedGPIOOutput"   # outputs a .repl writes by number (0 -> nvic@6), not by name
 INJECTED = ("machine",)          # constructor arguments Renode supplies itself
 
 
-def constructors(R: Path):
-    """class -> list of constructors, each [(parameter, required)] without the injected ones."""
+def _sig_type(T, b, i):
+    """One type in a signature blob at b[i] -> (class name or None, next index); raises on a form not read."""
+    e = b[i]
+    if e <= 0x0E or e in (0x16, 0x18, 0x19, 0x1C):            # void, primitives, string, typedref, I, U, object
+        return None, i + 1
+    if e in (0x0F, 0x10, 0x1D, 0x45):                         # pointer, byref, array, pinned: the element
+        return _sig_type(T, b, i + 1)
+    if e in (0x11, 0x12):                                     # value type, class: its token
+        tok, j = _cint(b, i + 1)
+        table = {0: T.TypeDef, 1: T.TypeRef}.get(tok & 3)
+        row = tok >> 2
+        return (str(table[row - 1].TypeName) if table is not None and 0 < row <= len(table) else None), j
+    if e in (0x13, 0x1E):                                     # generic parameter
+        return None, _cint(b, i + 1)[1]
+    if e in (0x1F, 0x20):                                     # custom modifier, then the type
+        return _sig_type(T, b, _cint(b, i + 1)[1])
+    if e == 0x15:                                             # generic instance: its type, then its arguments
+        name, j = _sig_type(T, b, i + 1)
+        n, j = _cint(b, j)
+        for _ in range(n):
+            _, j = _sig_type(T, b, j)
+        return name, j
+    raise ValueError(f"signature element 0x{e:02X}")
+
+
+def _param_types(T, blob):
+    """The parameter types of a method signature, class names (None for others); [] if not read."""
+    b = bytes(blob)
+    try:
+        i = 1
+        if b[0] & 0x10:                                       # generic method: its count
+            _, i = _cint(b, i)
+        n, i = _cint(b, i)
+        _, i = _sig_type(T, b, i)                             # return type
+        out = []
+        for _ in range(n):
+            name, i = _sig_type(T, b, i)
+            out.append(name)
+        return out
+    except (ValueError, IndexError):
+        return []
+
+
+def constructors(R: Path, types=False):
+    """class -> list of constructors, each [(parameter, required)] without the injected ones; types: each
+    [(parameter, required, its class name or None)], read from the constructor's signature."""
     out = {}
     for T in assemblies(R):
         for t in T.TypeDef or []:
@@ -112,26 +162,34 @@ def constructors(R: Path):
                 m = ix.row
                 if str(m.Name) != ".ctor":
                     continue
+                params = [p for p in (m.ParamList or []) if p.row.Sequence > 0]
+                sig = getattr(m, "Signature", None) if types else None   # read only when types are asked for
+                kinds = _param_types(T, getattr(sig, "value", sig)) if sig is not None else []
+                kinds = {p.row.Sequence: kinds[p.row.Sequence - 1] for p in params if p.row.Sequence <= len(kinds)}
                 ps = [(str(p.row.Name), not (p.row.Flags.pdHasDefault or p.row.Flags.pdOptional))
-                      for p in (m.ParamList or []) if p.row.Sequence > 0 and str(p.row.Name) not in INJECTED]
+                      + ((kinds.get(p.row.Sequence),) if types else ())
+                      for p in params if str(p.row.Name) not in INJECTED]
                 out.setdefault(str(t.TypeName), []).append(ps)
     return out
 
 
 def catalogue(R: Path):
     """{class: {"outputs": [GPIO outputs, inherited included], "ctors": [[(param, required)]],
-    "bus": takes '@ sysbus <address>'}}."""
-    gpio, base, ctors = gpio_outputs(R), {}, constructors(R)
+    "bus": takes '@ sysbus <address>', "numbered": has outputs by number (INumberedGPIOOutput)}}."""
+    gpio, base, ctors, typed = gpio_outputs(R), {}, constructors(R), constructors(R, types=True)
     for T in assemblies(R):
         for t in T.TypeDef or []:
             base[str(t.TypeName)] = _name(t.Extends)
     out = {}
-    for c, bus in classes(R).items():
+    for c, (bus, numbered) in classes(R).items():
         n, outs, depth = c.rpartition(".")[2], [], 0
         while n and depth < 12:
             outs += [g for g in gpio.get(n, []) if g not in outs]
             n, depth = base.get(n), depth + 1
-        out[c] = {"outputs": outs, "ctors": ctors.get(c.rpartition(".")[2], []), "bus": bus}
+        refs = sorted({p for ctor in typed.get(c.rpartition(".")[2], []) for p, _, k in ctor
+                       if k in classes.core_types and p in CORE_NAMES})
+        out[c] = {"outputs": outs, "ctors": ctors.get(c.rpartition(".")[2], []), "bus": bus, "numbered": numbered,
+                  "nvic_params": refs}
     return out
 
 

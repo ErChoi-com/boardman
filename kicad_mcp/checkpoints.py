@@ -80,11 +80,21 @@ def _find(pd: Path, cid: str) -> Path:
     return cp
 
 
+def _taken(cp: Path) -> float:
+    try:
+        return float(_manifest(cp)["time"])
+    except (ValueError, KeyError, TypeError):
+        return 0.0  # an unreadable manifest: listed as the oldest, never taken for the newest
+
+
 def _ids(pd: Path) -> list[str]:
+    """Oldest first, by the time in the manifest: an id is local time, which runs backwards for an
+    hour when summer time ends."""
     root = _cp_root(pd)
     if not root.is_dir():
         return []
-    return sorted(d.name for d in root.iterdir() if d.is_dir() and _ID.match(d.name) and (d / "manifest.json").exists())
+    cps = [d for d in root.iterdir() if d.is_dir() and _ID.match(d.name) and (d / "manifest.json").exists()]
+    return [d.name for d in sorted(cps, key=lambda d: (_taken(d), d.name))]
 
 
 @mcp.tool()
@@ -102,8 +112,12 @@ def checkpoint(project: str, label: str | None = None) -> dict:
     if not files:
         raise FileNotFoundError(f"No design files in {pd}")
     root = _cp_root(pd)
-    while True:  # ids are unique even for two checkpoints in the same microsecond
-        t = time.time()
+    ids = _ids(pd)
+    newest = _taken(root / ids[-1]) if ids else 0.0
+    while True:
+        # each one is later than all before it, also when the clock stands still (Windows' moves in
+        # steps of 16 ms) or was set back: 'last' has to be the one taken last
+        t = newest = max(time.time(), newest + 2e-6)
         cid = time.strftime("%Y%m%d-%H%M%S", time.localtime(t)) + f"-{int(t * 1e6) % 1000000:06d}"
         cid += f"-{label}" if label else ""
         if not (root / cid).exists():

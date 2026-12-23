@@ -1,0 +1,144 @@
+{
+ "chip": "STM32L053",
+ "family": "L0",
+ "manual": "RM0367 Rev 8",
+ "svd_file": "cmsis-svd-data/data/STMicro/STM32L0x3.svd",
+ "svd_peripheral": "ADC",
+ "size": "0x400",
+ "size_source": "RM0367 memory map p.61 (ADC1 0x4001 2400 - 0x4001 27FF, 1K)",
+ "registers": {
+  "ISR": {"offset": "0x00", "reset": "0x0"},
+  "IER": {"offset": "0x04", "reset": "0x0"},
+  "CR": {"offset": "0x08", "reset": "0x0"},
+  "CFGR1": {"offset": "0x0C", "reset": "0x0"},
+  "CFGR2": {"offset": "0x10", "reset": "0x0"},
+  "SMPR": {"offset": "0x14", "reset": "0x0"},
+  "TR": {"offset": "0x20", "reset": "0x0FFF0000"},
+  "CHSELR": {"offset": "0x28", "reset": "0x0"},
+  "DR": {"offset": "0x40", "reset": "0x0"},
+  "CALFACT": {"offset": "0xB4", "reset": "0x0"},
+  "CCR": {"offset": "0x308", "reset": "0x0"}
+ },
+ "fields": {
+  "ADRDY": ["ISR", 0],
+  "EOSMP": ["ISR", 1],
+  "EOC": ["ISR", 2],
+  "EOS": ["ISR", 3],
+  "OVR": ["ISR", 4],
+  "AWD": ["ISR", 7],
+  "EOCAL": ["ISR", 11],
+  "ADRDYIE": ["IER", 0],
+  "EOSMPIE": ["IER", 1],
+  "EOCIE": ["IER", 2],
+  "EOSIE": ["IER", 3],
+  "OVRIE": ["IER", 4],
+  "AWDIE": ["IER", 7],
+  "EOCALIE": ["IER", 11],
+  "ADEN": ["CR", 0],
+  "ADDIS": ["CR", 1],
+  "ADSTART": ["CR", 2],
+  "ADSTP": ["CR", 4],
+  "ADVREGEN": ["CR", 28],
+  "ADCAL": ["CR", 31],
+  "DMA_EN": ["CFGR1", 0],
+  "SCANDIR": ["CFGR1", 2],
+  "RES": ["CFGR1", 3, 2],
+  "ALIGN": ["CFGR1", 5],
+  "OVRMOD": ["CFGR1", 12],
+  "AUTOFF": ["CFGR1", 15],
+  "CHSELR": ["CHSELR", 0, 19],
+  "DR_DATA": ["DR", 0, 16],
+  "CALFACT": ["CALFACT", 0, 7]
+ },
+ "sections": {
+  "power": {
+   "version": "none_fits",
+   "why": "The chip has an ADVREGEN bit, but software need not set it: hardware sets ADVREGEN itself when ADCAL=1 or ADEN=1 is written, and the regulator start-up is folded into calibration time / tSTAB. 'none' says there is no regulator bit (and would leave ADVREGEN at 0 after ADEN); 'regulator' requires ADVREGEN set before ADCAL/ADEN. Neither describes auto-set.",
+   "source": "RM0367 §14.3.2 p.304-305 (ADVREG enable sequence: ADVREGEN=1, or ADCAL=1, or ADEN=1); §14.3.3 p.306; §14.3.4 p.307; ADC_CR ADVREGEN p.339"
+  },
+  "calibration": {
+   "version": "adcal",
+   "factor_writable": "enabled_only",
+   "factor_in_dr": "yes",
+   "source": "RM0367 §14.3.3 p.305-306 (procedure, EOCAL, factor in ADC_DR[6:0]); ADC_CR ADCAL p.339; ADC_CALFACT p.349 (write only when ADEN=1 and ADSTART=0); ADC_DR p.348; AUTOFF p.342. aden_ignored_after_clocks left out: the manual gives no ADC clock count, only that ADCAL may stay set after EOCAL and software must wait for ADCAL=0 (p.306)"
+  },
+  "enable": {
+   "version": "aden_adrdy",
+   "source": "RM0367 §14.3.4 p.307; ADC_CR ADDIS, ADEN p.340; ADC_ISR ADRDY p.337"
+  },
+  "start": {
+   "version": "adstart",
+   "source": "RM0367 §14.3.12 p.313; ADC_CR ADSTART p.340"
+  },
+  "channels": {
+   "version": "chselr_mask",
+   "source": "RM0367 §14.3.8 p.311 (one CHSELx bit per channel, SCANDIR forward/backward); ADC_CHSELR p.347-348; ADC_CFGR1 SCANDIR p.344"
+  },
+  "flags": {
+   "EOC": {
+    "clear": ["write1", "read_dr"],
+    "when": "each",
+    "source": "RM0367 ADC_ISR EOC p.337 (end of each conversion of a channel; cleared by writing 1 or reading ADC_DR)"
+   },
+   "EOS": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR EOS p.336"
+   },
+   "OVR": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR OVR p.336; §14.5.2 p.320"
+   },
+   "AWD": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR AWD p.336"
+   },
+   "EOCAL": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR EOCAL p.336"
+   },
+   "EOSMP": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR EOSMP p.337"
+   },
+   "ADRDY": {
+    "clear": "write1",
+    "source": "RM0367 ADC_ISR ADRDY p.337"
+   }
+  },
+  "overrun": {
+   "when": "always",
+   "on": "eoc_set",
+   "keep": "ovrmod",
+   "stops": "no",
+   "blocks": "dma",
+   "source": "RM0367 §14.5.2 p.320 (OVR set if EOC still 1 when a new conversion completes; ADC keeps converting; OVRMOD 0 keeps old, 1 overwrites); §14.5.5 p.322 (DMA requests blocked until OVR cleared)"
+  },
+  "data": {
+   "resolution": {"field": "RES", "values": {"0": 12, "1": 10, "2": 8, "3": 6}},
+   "align6": "byte",
+   "source": "RM0367 ADC_CFGR1 RES p.343; §14.5.1 Fig.44 p.320 (ALIGN=1, RES=3: DR[5:0] in bits 7:2)"
+  },
+  "dma": {
+   "source": "RM0367 ADC_CFGR1 DMAEN p.344; §14.5.5 p.322 (a DMA request after each channel conversion)"
+  },
+  "interrupts": {
+   "EOCAL": "EOCALIE",
+   "ADRDY": "ADRDYIE",
+   "EOC": "EOCIE",
+   "EOS": "EOSIE",
+   "AWD": "AWDIE",
+   "EOSMP": "EOSMPIE",
+   "OVR": "OVRIE",
+   "source": "RM0367 §14.11 Table 67 p.335"
+  },
+  "stop": {
+   "version": "adstp",
+   "source": "RM0367 §14.3.14 p.315; ADC_CR ADSTP p.339"
+  }
+ },
+ "dma_request": {
+  "to": "dma1",
+  "number": 1,
+  "source": "RM0367 Table 51 p.266 (ADC on DMA channel 1, C1S=0000; also selectable on channels 2 and 3)"
+ }
+}

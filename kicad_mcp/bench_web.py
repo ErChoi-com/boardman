@@ -123,7 +123,7 @@ def _page_plan(bench) -> dict:
     return {"mcu": p["mcu"], "mcu_part": p["mcu_part"], "cpu": p["cpu"], "board": Path(bench.schematic).stem,
             "vref": p["vref"], "buttons": p["buttons"], "leds": p["leds"], "rail_leds": p["rail_leds"],
             "loads": p["loads"], "analog": p["analog"], "sticks": p["sticks"], "digital": p["digital"],
-            "uarts": p["firmware_uarts"] or p["uarts"], "all_uarts": p["uarts"], "usb_parts": p["usb_parts"],
+            "uarts": p["firmware_uarts"] or p["uarts"], "all_uarts": p["uarts"], "usb_parts": p["usb_parts"], "usb": bool(p["usb"]),
             "not_simulated": p["not_simulated"], "pins": {k: {"net": v["net"], "function": v.get("function"), "usb": bool(v.get("usb"))}
                      for k, v in p["pins"].items()},
             "picture": {k: v for k, v in pic.items() if k != "svg"} if pic else None,

@@ -5,6 +5,7 @@ type, name pattern, constructor properties and interrupt wiring."""
 from __future__ import annotations
 
 import gzip
+import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -18,6 +19,8 @@ MIN_CLASS_SIMILARITY = 0.1    # a library class whose examples share this much w
 MIN_LAYOUT_SIMILARITY = 0.5   # (register, offset) Jaccard at which another family's class is taken as the same IP
 MIN_ABBREVIATION_GAP = 2      # an abbreviation drops at least this many letters (WDT ~ WATCHDOG, not RTC ~ RSTC)
 CATCH_ALL = ("Miscellaneous",)  # Renode namespaces of every kind of block: being in one says nothing of a kind
+BY_ORDER = " by order"         # marks a line carried over by position, not by any name or table
+SIGNAL_SET = "+"              # key of the vendor signals sharing a line, for an output list learned from them
 
 
 # ----------------------------------------------------------------------------- .repl
@@ -61,9 +64,27 @@ def _expand(spec: str) -> list[int]:
     return out
 
 
+COMBINER = "Miscellaneous.CombinedInput"   # ORs several sources onto one input: the NVIC line behind it is theirs
+
+
 def read_repl(path: Path, seen=None) -> dict:
     """{name: {"type", "addr", "size", "props": {k: v}, "irqs": {conn: [nvic lines]}, "lines": [...]}}
-    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones)."""
+    for peripherals on sysbus; 'using' files are followed (later entries update earlier ones).
+    A source wired to a CombinedInput that drives an NVIC line counts that line among its irqs (and keeps
+    the link)."""
+    top = seen is None
+    out = _read_repl(path, seen)
+    if top:
+        for e in out.values():
+            for conn, tgt, idx in e.get("links", []):
+                c = out.get(tgt)
+                lines = c and c.get("type") == COMBINER and [v for vs in c["irqs"].values() for v in vs]
+                if lines and len(lines) == 1:
+                    e["irqs"].setdefault(conn, []).extend(lines * len(idx))
+    return out
+
+
+def _read_repl(path: Path, seen=None) -> dict:
     seen = seen or set()
     path = Path(path)
     if path in seen or not path.exists():
@@ -101,7 +122,7 @@ def read_repl(path: Path, seen=None) -> dict:
         m = re.match(r'^using\s+"([^"]+)"', line)
         if m:
             inc = resolve_using(m.group(1), path, root.parent)
-            for k, v in read_repl(inc, seen).items():
+            for k, v in _read_repl(inc, seen).items():
                 out[k] = v
             continue
         if not line[0].isspace():
@@ -129,14 +150,14 @@ def read_repl(path: Path, seen=None) -> dict:
             conn = m.group(1) or ""                     # "" = the block's default (single) interrupt
             nv = []
             for t in m.group(2).split("|"):
-                mm = re.match(rf"(\w+)@(?:({NUM})|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
+                mm = re.match(rf"(\w+(?:#\d+)?)@(?:({NUM})|\[([\dA-Fa-fx_\-, ]+)\])$", t.strip())
                 if not mm:
                     continue
                 idx = [_num(mm.group(2))] if mm.group(2) else _expand(mm.group(3))
                 if mm.group(1) == "nvic":
                     nv += idx
-                else:                                   # wired to another block: gpioPortA [0-15] -> exti@[0-15]
-                    cur.setdefault("links", []).append((conn, mm.group(1), idx))
+                else:                                   # wired to another block: gpioPortA [0-15] -> exti@[0-15],
+                    cur.setdefault("links", []).append((conn, mm.group(1), idx))   # or to one of its inputs: syscfg#0
             if nv:
                 cur["irqs"].setdefault(conn, []).extend(nv)
             continue
@@ -253,6 +274,35 @@ def read_svd(path: Path) -> dict:
                 out.add((n, _int(_t(r, "addressOffset"))))
         return frozenset(out)
 
+    def bits_of(r):
+        """(first bit, width) of a register's fields."""
+        for f in r.iter("field"):
+            lo = w = None
+            if _t(f, "bitOffset") is not None:
+                lo, w = _int(_t(f, "bitOffset")), _int(_t(f, "bitWidth", "1") or "1")
+            elif _t(f, "lsb") is not None:
+                lo = _int(_t(f, "lsb"))
+                w = _int(_t(f, "msb", str(lo)) or str(lo)) - lo + 1
+            elif _t(f, "bitRange"):
+                m = re.match(r"\[(\d+):(\d+)\]", _t(f, "bitRange"))
+                if m:
+                    lo, w = int(m.group(2)), int(m.group(1)) - int(m.group(2)) + 1
+            if lo is not None:
+                yield lo, w
+
+    def named(p):
+        """{register name: {"offset", "reset", "bits"}}: what offsets alone lose where an SVD puts two registers
+        at one offset (G071's EMR1 at IMR1's 0x80)."""
+        dflt = _t(p, "resetValue")
+        out = {}
+        for r in own(p).iter("register"):
+            if _t(r, "name") and _t(r, "addressOffset") is not None:
+                v = _t(r, "resetValue") or dflt
+                out[_t(r, "name").upper()] = {"offset": _int(_t(r, "addressOffset")),
+                                              "reset": None if v is None else _int(v),
+                                              "bits": sum(((1 << w) - 1) << lo for lo, w in bits_of(r))}
+        return out
+
     def shape(p):
         """(offset, first bit, width) of every field, and (offset, 0, size) of a register with none: the
         layout with the names taken away. A block whose vendor renamed another's registers (WCH's CTLR1 for
@@ -262,20 +312,9 @@ def read_svd(path: Path) -> dict:
             if _t(r, "addressOffset") is None:
                 continue
             o, fs = _int(_t(r, "addressOffset")), 0
-            for f in r.iter("field"):
-                lo = w = None
-                if _t(f, "bitOffset") is not None:
-                    lo, w = _int(_t(f, "bitOffset")), _int(_t(f, "bitWidth", "1") or "1")
-                elif _t(f, "lsb") is not None:
-                    lo = _int(_t(f, "lsb"))
-                    w = _int(_t(f, "msb", str(lo)) or str(lo)) - lo + 1
-                elif _t(f, "bitRange"):
-                    m = re.match(r"\[(\d+):(\d+)\]", _t(f, "bitRange"))
-                    if m:
-                        lo, w = int(m.group(2)), int(m.group(1)) - int(m.group(2)) + 1
-                if lo is not None:
-                    out.add((o, lo, w))
-                    fs += 1
+            for lo, w in bits_of(r):
+                out.add((o, lo, w))
+                fs += 1
             if not fs:
                 out.add((o, 0, _int(_t(r, "size", "32") or "32")))
         return frozenset(out)
@@ -284,6 +323,26 @@ def read_svd(path: Path) -> dict:
         """Register array name -> element count: TIMER EVENTS_COMPARE[%s] -> 6."""
         return {re.sub(r"\[%s\]|%s", "", _t(r, "name")).upper(): _int(_t(r, "dim"))
                 for r in own(p).iter() if r.tag in ("register", "cluster") and _t(r, "dim") and _t(r, "name")}
+
+    def reset_at(p):
+        """{register offset: reset value} where the SVD states one (the register's, else the block's)."""
+        dflt = _t(p, "resetValue")
+        out = {}
+        for r in own(p).iter("register"):
+            v = _t(r, "resetValue") or dflt
+            if _t(r, "addressOffset") is not None and v is not None:
+                out[_int(_t(r, "addressOffset"))] = _int(v)
+        return out
+
+    def select_values(p):
+        """The values the SVD lists for the first port-select field (EXTICR1's EXTI0), or None."""
+        for r in own(p).iter("register"):
+            if re.sub(r"\d+", "#", (_t(r, "name") or "").upper()).endswith("EXTICR#"):
+                f = r.find("fields/field")
+                vals = [_int(_t(e, "value")) for e in (f.iter("enumeratedValue") if f is not None else ())
+                        if _t(e, "value") is not None]
+                return sorted(vals) or None
+        return None
 
     out = {}
     for name, p in raw.items():
@@ -294,9 +353,86 @@ def read_svd(path: Path) -> dict:
         out[name] = {"base": _int(base), "size": size_of(p), "group": field(p, "groupName"), "desc": field(p, "description"),
                      "regs": frozenset(regs), "irqs": {_t(i, "name"): _int(_t(i, "value")) for i in p.iter("interrupt")},
                      "alt": _t(p, "alternatePeripheral"), "window": window(p), "arrays": arrays(p),
-                     "layout": layout(p), "shape": shape(p)}
+                     "layout": layout(p), "shape": shape(p), "select_values": select_values(p),
+                     "reset_at": reset_at(p), "named": named(p)}
     return {"name": _t(root, "name"), "vendor": [v for v in (_t(root, "vendor"), _t(root, "vendorID")) if v],
             "cpu": cpu_d, "peripherals": out}
+
+
+def _numbers(parts) -> list[int]:
+    """Numbers a name lists: two are a range either way (EXTI9_5 -> 5..9, Channel2_3 -> 2, 3), more a list
+    (Channel4_5_6_7)."""
+    nums = [int(x) for x in parts]
+    if len(nums) == 2:
+        return list(range(min(nums), max(nums) + 1))
+    return nums
+
+
+def irq_owners(iname: str, names, busy=frozenset()) -> list[tuple[str, str]]:
+    """The peripherals an interrupt's name says it serves, each with the part of the name about it:
+    TIM1_BRK_TIM9 -> (TIM1, TIM1_BRK), (TIM9, TIM9); USART3_4 -> USART3 and USART4; USART3_8 -> USART3..8;
+    DMA1_Channel4_7_DMAMUX_DMA2_Channel1_5 -> DMA1, DMAMUX and DMA2, each with its channels;
+    EXTI4_15 -> (EXTI, EXTI4_15).  A token is a peripheral when the SVD has a peripheral of that name
+    (names: upper-case); a token that is a peripheral's name plus a number (EXTI4) is that peripheral's.
+    Numbers right after a peripheral's own token are other instances when the SVD has them and they are not
+    busy (busy: peripherals with lines of their own, so PWM1_2 is PWM1's submodule 2, not PWM2).
+    [] when no token names a peripheral."""
+    toks = iname.split("_")
+    segs, i = [], 0
+    while i < len(toks):
+        t, u = toks[i], toks[i].upper()
+        if u in names:
+            segs.append([u, [t]])
+            st, ix = _stem(u)
+            j = i + 1
+            while j < len(toks) and toks[j].isdigit():
+                j += 1
+            run = toks[i + 1:j]
+            if ix.isdigit() and run:
+                sib = [x for x in (st + str(n) for n in _numbers([ix] + run)) if x != u]
+                if sib and all(x in names and x not in busy for x in sib):
+                    segs += [[x, [x]] for x in sib if x != u]
+                    i = j
+                    continue
+            i += 1
+            continue
+        m = re.fullmatch(r"([A-Z][A-Z0-9]*?[A-Z])(\d+)", u)
+        if m and m.group(1) in names and not segs:
+            segs.append([m.group(1), [t]])
+        elif segs:
+            segs[-1][1].append(t)
+        i += 1
+    out = []
+    for owner, parts in segs:
+        if all(o != owner for o, _ in out):
+            out.append((owner, "_".join(parts)))
+    return out
+
+
+def _own_interrupts(peripherals: dict) -> None:
+    """Where an interrupt's name names peripherals that declare no lines at all, give them the line: the SVD
+    declares a shared line under one peripheral (TIM1_BRK_TIM9 under TIM1; TIM9 declares none).  Only the
+    name says so, so each such line is recorded in the peripheral's "irq_guess".  A line stays on the
+    peripheral the SVD declares it under; a holder the name names keeps it under its own part of the name
+    (TIM1_BRK).  A peripheral with lines of its own gets none from a name: the SVD has stated its lines
+    (SAM's TC1 declares TC3-TC5, so TC1 among TC0's channels is a channel; i.MX RT's PWM2 declares PWM2_0..,
+    so PWM1_2 is PWM1's submodule)."""
+    names = {n.upper(): n for n in peripherals}
+    declares = {n.upper() for n, p in peripherals.items() if p["irqs"]}
+    adds = []
+    for pn, p in peripherals.items():
+        for iname, v in list(p["irqs"].items()):
+            for o, part in irq_owners(iname, names, declares):
+                if names[o] == pn:
+                    if part != iname and part not in p["irqs"]:
+                        p["irqs"][part] = p["irqs"].pop(iname)
+                elif o not in declares:
+                    adds.append((names[o], part, v))
+    for n, part, v in adds:
+        p = peripherals[n]
+        if v not in p["irqs"].values():
+            p["irqs"].setdefault(part, v)
+            p.setdefault("irq_guess", {})[part] = v
 
 
 # ----------------------------------------------------------------------------- learning
@@ -311,11 +447,36 @@ def _stem(name: str) -> tuple[str, str]:
     return name.upper(), ""
 
 
+VENDOR_TABLES = "MODELGEN_VENDOR_TABLES"   # =0: generate from the SVD alone (to score against the tables)
+
+
+def vendor_tables() -> bool:
+    """The generator reads the vendors' own interrupt tables (stdata: ST's) when they are there and not
+    switched off."""
+    if os.environ.get(VENDOR_TABLES, "1") == "0":
+        return False
+    import stdata
+    return stdata.ROOT.is_dir()
+
+
+def chip_svd(path) -> dict:
+    """read_svd, then the chip's interrupts from data that states who owns each line: its vendor's own
+    tables where there are any (stdata: ST's, per peripheral and signal), else the SVD's declarations;
+    then, for peripherals nothing gives a line, the lines their names are in (_own_interrupts, marked as
+    guesses).  read_svd stays the SVD as written (validate.py grades files by it)."""
+    S = read_svd(path)
+    if vendor_tables():
+        import stdata
+        stdata.apply(S)
+    _own_interrupts(S["peripherals"])
+    return S
+
+
 def learn(pairs) -> list[dict]:
     """Known peripherals from (repl path, svd path) pairs, matched by base address."""
     known = []
     for repl, svd in pairs:
-        R, S = read_repl(repl), read_svd(svd)
+        R, S = read_repl(repl), chip_svd(svd)
         by_addr = {}
         for n, p in S["peripherals"].items():
             by_addr.setdefault(p["base"], []).append((n, p))
@@ -330,11 +491,23 @@ def learn(pairs) -> list[dict]:
                 if conn.startswith("["):                   # [0-3] -> nvic@[5, 5, 6, 6]: one target per source
                     ranges[conn] = [(v, next((k for k, x in sp["irqs"].items() if x == v), None)) for v in nv]
                     continue
-                for v in nv:
-                    iname = next((k for k, x in sp["irqs"].items() if x == v), None)
-                    if iname:
-                        conns[_irq_role(iname, sn)] = conn
-            known.append({"chip": Path(repl).stem, "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
+            on = {}                                        # line -> the plain outputs driving it
+            for conn, nv in e["irqs"].items():
+                if not conn.startswith("["):
+                    for v in nv:
+                        on.setdefault(v, []).append(conn)
+            for v, outs in on.items():                     # several on one line (F103 TIM8 Trigger and Commutation
+                conn = outs[0] if len(outs) == 1 else f"[{', '.join(outs)}]"   # on 45): the role wires them all
+                iname = next((k for k, x in sp["irqs"].items() if x == v), None)
+                if iname:
+                    conns[_irq_role(iname, sn)] = conn
+                sigs = sorted(x for x, sv in (sp.get("signals") or {}).items() if sv == v)
+                if len(outs) == 1 and conn not in ("", "IRQ"):   # a class's default output names no signal
+                    for sig in sigs:
+                        conns.setdefault(sig, conn)        # the vendor's signal on that line: EV, ER
+                elif sigs:                                 # a list is known only for the whole set of signals
+                    conns.setdefault(SIGNAL_SET.join(sigs), conn)   # on the line (BRK+COM+TRG+UP)
+            known.append({"chip": Path(repl).stem, "repl_path": str(repl), "svd_path": str(svd), "svd_name": sn, "stem": stem, "regs": sp["regs"], "type": e["type"],
                           "layout": sp["layout"], "shape": sp.get("shape", frozenset()),
                           "prefix": prefix, "renode_name": rn, "props": e["props"], "conns": conns, "ranges": ranges,
                           "refprops": sorted(k for k, v in e["props"].items() if v in R),
@@ -345,9 +518,10 @@ def learn(pairs) -> list[dict]:
                                        for a in (x.get("addrs") or [x.get("addr")])
                                        if a is not None and e["addr"] < a < e["addr"] + (sp["size"] or 0)},
                           "receives": any(tn == rn for x in R.values() for _, tn, _ in x.get("links", [])),
-                          "links": [(c, _stem(_svd_twin(by_addr[R[tn]["addr"]], tn)[0])[0], idx)
-                                    for c, tn, idx in e.get("links", [])
-                                    if tn in R and R[tn].get("addr") in by_addr],
+                          "port_inputs": any(tn.startswith(rn + "#") for x in R.values() for _, tn, _ in x.get("links", [])),
+                          "links": [(c, _stem(_svd_twin(by_addr[R[tb]["addr"]], tb)[0])[0], idx)   # syscfg#0: syscfg's
+                                    for c, tn, idx in e.get("links", []) for tb in [tn.partition("#")[0]]
+                                    if tb in R and R[tb].get("addr") in by_addr],
                           "deps": {v: {"rel": R[v]["addr"] - e["addr"], "type": R[v]["type"], "size": R[v]["size"],
                                        "props": R[v]["props"]}
                                    for v in e["props"].values() if v in R and (R[v].get("type") or "").startswith("Memory.")
@@ -372,22 +546,86 @@ def _irq_role(iname: str, pname: str) -> str:
     return s or "IRQ"
 
 
+def _owner(iname: str, pname: str) -> str:
+    """The peripheral an example's interrupt name was learned under (DMA1 of DMA1_Stream3): its leading
+    word and number, so DMA1_Stream3 learned on DMA1 is keyed like DMA2_Stream3 on DMA2."""
+    m = re.match(r"[A-Za-z]+\d*", iname)
+    return m.group(0) if m else pname
+
+
+def _irq_key(iname: str, pname: str) -> str:
+    """The interrupt's name without the block's own name, numbers kept: DMA1_Stream3 on DMA1 -> STREAM3."""
+    s = iname.upper()
+    for k in (pname.upper(), _stem(pname)[0] + _stem(pname)[1]):
+        if s.startswith(k):
+            s = s[len(k):]
+            break
+    return s.strip("_") or "IRQ"
+
+
 def _jaccard(a, b) -> float:
     return len(a & b) / len(a | b) if a or b else 0.0
 
 
-def nearest(known, stem, regs, name=None):
-    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring)."""
+PROBE: dict = {}   # class_probe.json's "chips" (classprobe.py: what Renode logs as unhandled), set by the caller
+_MEASURED: dict = {}
+
+
+def measured(known) -> tuple[dict, dict]:
+    """({class: offsets shown unmodelled}, {class: offsets shown read}): an offset is unmodelled when an example
+    chip's block logged it unhandled and none read it cleanly. Only the chips in known count, so a leave-one-out
+    run does not see its left-out chip. 'Read cleanly' is all a read probe shows: a register that drops writes
+    (STM32WBA_EXTI's IMR1) still counts as read."""
+    chips = frozenset(k["chip"] for k in known)
+    key = (id(PROBE), chips)
+    if key not in _MEASURED:
+        bad, good = {}, {}
+        for c in chips:
+            for b in PROBE.get(c, {}).values() if isinstance(PROBE.get(c), dict) and "error" not in PROBE[c] else ():
+                u = set(b["unhandled"])
+                bad.setdefault(b["type"], set()).update(u)
+                good.setdefault(b["type"], set()).update(set(b["probed"]) - u)
+        _MEASURED[key] = ({t: frozenset(v - good.get(t, set())) for t, v in bad.items()},
+                          {t: frozenset(v) for t, v in good.items()})
+    return _MEASURED[key]
+
+
+def unmodelled(known) -> dict:
+    return measured(known)[0]
+
+
+def nearest(known, stem, regs, name=None, offsets=frozenset()):
+    """Most similar known block; among equals the same instance (AGT1 for AGT1: its own wiring). When that
+    block's class is shown (PROBE) to leave some of this block's register offsets unhandled, an example
+    similar enough whose class has fewer shown gaps there and more offsets shown read than shown missing
+    (net) than the match takes its place, the highest net first: Renode's G0 file gives its EXTI a class
+    without the G0's EXTICR and IMR. Unmeasured offsets count for no class, so a class probed nowhere near
+    this block (net 0) cannot look cleaner than one shown to read most of it and miss one."""
     best, key = None, (0.0, False)
+    scored = []
     for k in known:
         if k["type"].startswith("Memory."):      # a shipped file's placeholder memory models no registers
             continue
         s = _jaccard(regs, k["regs"]) + (0.01 if k["stem"] == stem else 0.0)
+        scored.append((s, k))
         kk = (s, k["svd_name"] == name)
         if kk > key:
             best, key = k, kk
     score = key[0]
-    return (best, score) if best is not None and score >= MIN_SIMILARITY else (None, score)
+    if best is None or score < MIN_SIMILARITY:
+        return None, score
+    if offsets:
+        gaps, good = measured(known)
+        miss = lambda t: len(gaps.get(t, frozenset()) & offsets)
+        net = lambda t: len(good.get(t, frozenset()) & offsets) - miss(t)
+        if miss(best["type"]):
+            alt = [(net(k["type"]), s, k["svd_name"] == name, k) for s, k in scored
+                   if s >= MIN_SIMILARITY and miss(k["type"]) < miss(best["type"])
+                   and net(k["type"]) > net(best["type"])]
+            if alt:
+                _, s, _, k = max(alt, key=lambda t: t[:3])
+                return k, s
+    return best, score
 
 
 MIN_SHAPE_SIMILARITY = 0.7   # (offset, bit, width) Jaccard at which a block with other register names is the same IP
@@ -482,8 +720,12 @@ def core_lines(cpu: dict, override: str | None = None) -> tuple[list[str], str |
                  f"    privilegedArchitecture: {RISCV_PRIV}", "    timeProvider: empty", ""], None)
     ctype = core_of(name)
     ctype = DEFAULT_CORE if ctype in (None, UNKNOWN_CORE) else ctype
-    return (["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
-             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}", "    IRQ -> cpu@0", "",
+    tick = ([f"// systickFrequency: {cpu['systick_note']}"] if cpu.get("systick") else
+            [f"// systickFrequency not set ({cpu['systick_note']}): Renode's default is not this chip's clock, so "
+             f"SysTick timing (HAL_Delay) is wrong"] if cpu.get("systick_note") else [])
+    return (tick + ["nvic: IRQControllers.NVIC @ sysbus 0xE000E000",
+             f"    priorityMask: 0x{(0xFF << (8 - (cpu.get('prio') or 3))) & 0xFF:X}"] +
+            ([f"    systickFrequency: {cpu['systick']}"] if cpu.get("systick") else []) + ["    IRQ -> cpu@0", "",
              "cpu: CPU.CortexM @ sysbus", f'    cpuType: "{ctype}"', "    nvic: nvic", ""], "nvic")
 
 
@@ -666,25 +908,27 @@ def _name(k, stem, idx, sn, word=None):
     return stem.lower() + idx if idx.isalpha() else sn.lower()
 
 
-def _conn(k, role, known, catalogue):
+def _conn(k, role, known, catalogue, fallback=True):
     """Which output of the Renode class drives this interrupt: the matched example's choice, then any example
-    of the class, then the output named like the role (EV -> EventInterrupt), then IRQ or the only output.
+    of the class, then the output named like the role (EV -> EventInterrupt), then IRQ; else None (the line is
+    left unwired and reported).
     Never an output the class does not have (Renode rejects the file)."""
     outs = catalogue[k["type"]]["outputs"] if isinstance(catalogue, dict) and k["type"] in catalogue else None
-    ok = (lambda c: True) if outs is None else (lambda c: c in outs or (c == "" and len(outs) == 1))
+    ok = (lambda c: True) if outs is None else \
+        (lambda c: all(x in outs for x in (_range_sources(c) or [c])) or (c == "" and len(outs) == 1))
     for src in [k] + [x for x in known if x["type"] == k["type"] and x is not k]:
         c = src["conns"].get(role)
         if c is not None and ok(c):
             return c
     if outs is None:
-        return "IRQ"
+        return "IRQ" if fallback else None
     r = _alnum(role)
     fit = sorted((o for o in outs if len(r) >= 2 and _prefix(r, _alnum(o)) >= 2), key=lambda o: -_prefix(r, _alnum(o)))
     if fit:
         return fit[0]
-    if "IRQ" in outs:
-        return "IRQ"
-    return outs[0] if len(outs) == 1 else None
+    if not fallback:                             # a signal name (ST's EV, ER): only an output it names
+        return None
+    return "IRQ" if "IRQ" in outs else None      # a class's only output may be anything (Timer9Reset): unwired
 
 
 def _on_bus(cls, catalogue):
@@ -784,12 +1028,48 @@ def _line_groups(irqs, stem):
     EXTI9_5 -> 5..9; EXTI3 -> 3."""
     out = {}
     for name, v in irqs.items():
-        m = re.fullmatch(re.escape(stem) + r"(\d+)(?:_(\d+))?", name.upper())
+        m = re.fullmatch(re.escape(stem) + r"(\d+(?:_\d+)*)", name.upper())
         if m:
-            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
-            for i in range(min(a, b), max(a, b) + 1):
+            for i in _numbers(m.group(1).split("_")):
                 out[i] = v
     return out
+
+
+def _numbered(conn: str):
+    """The numbered outputs a connection names: '3' -> [3], '[0-2, 5]' -> [0, 1, 2, 5], '[0x00-0x07]' (as RA's
+    files write them) -> [0..7]; None for named ones."""
+    body = conn[1:-1] if conn.startswith("[") else conn
+    n = r"\s*(?:0[xX][0-9A-Fa-f]+|\d+)\s*"
+    return _expand(body) if re.fullmatch(rf"{n}(?:-{n})?(?:,{n}(?:-{n})?)*", body or "x") else None
+
+
+def _numbered_sources(k) -> set:
+    """The numbered outputs the example wires (0 -> nvic@9, [1, 2] -> combiner@[0, 1]): {0, 1, 2}."""
+    return {i for conn in list((k.get("ranges") or {})) + list((k.get("conns") or {}).values())
+            for i in (_numbered(conn) or [])}
+
+
+def _indexed_lines(irqs, pname, first):
+    """Output number -> interrupt, from names that number what they serve after one common word:
+    DMA1_Channel1, DMA1_Channel2_3, DMA1_Channel4_7 -> channels 1..7, channel 1 (or 0, if named) being output `first`.
+    Numbers are read as _numbers reads them; a name of one channel wins over a shared
+    one (DMA2_Channel5 over DMA2_Channel4_5).  {} unless every name is so numbered after the same word
+    (CAN1_TX, CAN1_RX0, CAN1_RX1 are not) and at least two outputs are found."""
+    found, words, parsed = {}, set(), []
+    for name, v in irqs.items():
+        m = re.fullmatch(r"([A-Za-z]+?)_?(\d+(?:_\d+)*)", _irq_key(name, pname))
+        if not m:
+            return {}
+        nums = _numbers(m.group(2).split("_"))
+        words.add(m.group(1).upper())
+        parsed.append((nums, v))
+    for nums, v in sorted(parsed, key=lambda t: -len(t[0])):
+        for i in nums:
+            found[i] = v
+    if len(words) != 1 or len(found) < 2:
+        return {}
+    low = 0 if 0 in found else 1                # vendors number channels from 0 or from 1
+    return {i - low + first: v for i, v in found.items()}
 
 
 def _chunks(lines):
@@ -805,21 +1085,31 @@ def _chunks(lines):
     return out
 
 
-def _range_targets(pattern, irqs, pname):
+def _range_targets(pattern, irqs, pname, taken=frozenset(), order=True):
     """Carry a learned source->line pattern over to this chip: by interrupt role, or else by order
-    (the k-th distinct line there is the k-th lowest interrupt here).  None when neither fits."""
-    by_role = {_irq_role(n, pname): v for n, v in irqs.items()}
+    (the k-th distinct line there is the k-th lowest interrupt here not yet wired).  By role, a source whose
+    role this chip has no interrupt for gets None (F429's EXTI 16-18, 22: PVD, RTC_Alarm, OTG_FS_WKUP,
+    RTC_WKUP; an L0 has a PVD).  None when nothing fits."""
     roles = [r for _, r in pattern]
-    if all(r is not None for r in roles):
-        got = [by_role.get(_irq_role(r, pname)) for r in roles]
-        if all(g is not None for g in got):
-            return got
+    best = None
+    if any(r is not None for r in roles):           # a source the example's SVD names no interrupt for: None
+        for key in (_irq_key, _irq_role):           # DMA1_Stream3 is Stream3 here, then any Stream
+            by_role = {}
+            for n, v in irqs.items():
+                by_role.setdefault(key(n, pname), set()).add(v)
+            got = [by_role.get(key(r, _owner(r, pname))) if r is not None else None for r in roles]
+            got = [next(iter(g)) if g is not None and len(g) == 1 else None for g in got]
+            if all(g is not None for g in got):
+                return got
+            if any(g is not None for g in got) and (best is None or sum(g is not None for g in got) >
+                                                     sum(g is not None for g in best)):
+                best = got
     distinct = sorted({v for v, _ in pattern})
-    mine = sorted(set(irqs.values()))
-    if len(distinct) == len(mine):
+    mine = sorted(set(irqs.values()) - set(taken))
+    if order and len(distinct) == len(mine) and mine:
         m = dict(zip(distinct, mine))
         return [m[v] for v, _ in pattern]
-    return None
+    return best
 
 
 def outside_svd(repl: dict, svd: dict) -> dict:
@@ -835,36 +1125,114 @@ def _cls(t):
     return (t or "").rpartition(".")[2]
 
 
+def _line_outputs(k, role, sigs, known, catalogue) -> list:
+    """The outputs of k's class to wire to one line: an output list an example learned for exactly these
+    vendor signals (BRK+COM+TRG+UP), the output for the interrupt's role, and the output each vendor signal on
+    the line names (F091 TIM1: BRK, UP, TRG and COM all on 13), each output once.  When the role's output is the
+    class's default (STM32_Timer IRQ on TIM2's one line), it stands for the whole block: no per-signal outputs."""
+    key = SIGNAL_SET.join(sigs)
+    whole = next((x["conns"][key] for x in [k] + known if x["type"] == k["type"] and key in x["conns"]),
+                 None) if len(sigs) > 1 else None            # learned only: never a name match on a joined key
+    conn = _conn(k, role, known, catalogue)
+    each = [c for sig in sigs for c in [_conn(k, sig, known, catalogue, fallback=False)] if c is not None] \
+        if conn not in ("", "IRQ") else []
+    conns, have = [], set()
+    for c in ([whole] if whole else []) + ([conn] if conn is not None else []) + each:
+        new = [x for x in (_range_sources(c) or [c]) if x not in have]
+        if new and len(new) == len(_range_sources(c) or [c]):
+            conns.append(c)
+        else:                                    # a list part of which is already wired: its other outputs
+            conns += new
+        have |= set(new)
+    return conns
+
+
 def _build(sn, sp, k, score, known, catalogue, device):
     """The block for SVD peripheral sn as an instance of example k: its class, constructor properties,
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
     stem, idx = _stem(sn)
     irqs, taken = {}, set()
-    numeric_ranges = any(re.fullmatch(r"[\d\-, ]+", c[1:-1]) for c in (k.get("ranges") or {}))
     own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
+    library = k["chip"] == "library"
+    peers = [x for x in known if x["type"] == k["type"]] if library else []
+    numbered_cls = library and ((catalogue or {}).get(k["type"]) or {}).get("numbered")   # Renode's INumberedGPIOOutput
+    numeric_ranges = numbered_cls or any(c.startswith("[") and _numbered(c) for x in [k] + peers
+                                         for c in (x.get("ranges") or {}))
     named = _line_groups(own_lines, stem) if numeric_ranges else {}
+    if library and named:                        # a class taken from the library: the SVD's names give its outputs
+        whole = set(named) == set(range(max(named) + 1)) and not idx   # only as a whole set: an example's (L151's
+        if not (any(set(named) == _numbered_sources(x) for x in peers) if peers else whole):  # EXTI: F103's file),
+            named = {}                           # or with none, 0..n with no gap on a block with no instance number
+                                                 # (H7's EXTI0-15: the numbers can only be lines). Not SAM E70's TC1
+                                                 # (3-5) or TC0 (1-2), nor i.MX RT's PWM1_0-3 (IMXRT_PWM's outputs
+                                                 # are not its submodules: Renode's file wires 2 to submodule 0's reload)
+    sources = _numbered_sources(k)
+    if sources and not named and sp.get("signals"):   # the vendor's per-signal table: CH1..CH7, EXTI0..EXTI15
+        named = _indexed_lines(sp["signals"], "", min(sources))
+    guessed = []
+    if sources and not named:                    # DMA1_Channel2_3: channels 2 and 3 of the example's sources,
+        named = _indexed_lines(own_lines, sn, min(sources))   # read from the interrupt's name: a guess, said so
+        guessed += [(f"{sn} output {i}", v) for i, v in sorted(named.items())]
     for conn, src in _chunks(sorted(named)):
         irqs[conn] = [named[i] for i in src]
         taken |= set(irqs[conn])
     for conn, pattern in (k.get("ranges") or {}).items():
-        numeric = re.fullmatch(r"[\d\-, ]+", conn[1:-1])
-        if numeric and any(i in named for i in _expand(conn[1:-1])):
+        if any(i in named for i in (_numbered(conn) or [])):
             continue                                 # the SVD names say where these lines go
-        tg = _range_targets(pattern, sp["irqs"], sn)
-        if tg:
+        tg = _range_targets(pattern, sp["irqs"], sn, taken, order=False)
+        if not tg or None in tg:                 # by order: the k-th line there is the k-th here, a guess
+            by_order = _range_targets(pattern, sp["irqs"], sn, taken)
+            if by_order != tg and by_order and None not in by_order:
+                tg = by_order
+                guessed += [(f"{sn} {conn}{BY_ORDER}", v) for v in sorted(set(tg))]
+        srcs = _range_sources(conn)
+        if tg and None in tg and srcs and len(srcs) == len(tg):    # only the sources whose role is here
+            kept = [(x, t) for x, t in zip(srcs, tg) if t is not None]
+            conn, tg = (kept[0][0] if len(kept) == 1 else f"[{', '.join(x for x, _ in kept)}]"), [t for _, t in kept]
+        if tg and None not in tg:
             irqs[conn] = tg
             taken |= set(tg)
+    signals = sp.get("signals") or {}
+    unwired = []
     for iname, v in sorted(sp["irqs"].items(), key=lambda t: t[1]):
         if v in taken:
             continue
-        conn = _conn(k, _irq_role(iname, sn), known, catalogue)
-        if conn is None:
-            continue                                 # no output of this class fits: leave the line unwired
-        irqs.setdefault(conn, []).append(v)
-    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": _props_for(k, known, device, idx),
-            "irqs": irqs, "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
+        conns = _line_outputs(k, _irq_role(iname, sn), sorted(x for x, sv in signals.items() if sv == v),
+                              known, catalogue)
+        if not conns:                                # no output of this class fits: unwired, and said so
+            unwired.append((iname, v))
+        for c in conns:
+            srcs = _range_sources(c)
+            if srcs is None:
+                irqs.setdefault(c, []).append(v)
+            elif c not in irqs:                      # [TriggerInterrupt, CommutationInterrupt] -> nvic@[45, 45]
+                irqs[c] = [v] * len(srcs)
+            elif v not in irqs[c]:                   # a list takes one line per output: a second line is unwired
+                unwired.append((iname, v))
+    props = _props_for(k, known, device, idx)
+    mine = [int(x) for c in irqs for x in (_range_sources(c) or [c]) if x.isdigit()]
+    same = [x for x in known if x["type"] == k["type"]]
+    copied, sourced = [], []
+    for prop in props:                           # numberOfChannels: in every example, the count of its numbered outputs
+        if not prop.startswith(COUNT_PARAM):
+            continue
+        counts = [(_number(x["props"][prop]), len(_numbered_sources(x))) for x in same if prop in x["props"]]
+        if mine and counts and all(a == b and b for a, b in counts):
+            props[prop] = str(max(mine) + 1)
+            sourced.append(prop)
+        else:                                    # the example's, and said so.  Not the SVD's register array: an
+            copied.append(prop)                  # SVD gives every instance its IP's largest (nRF52840 TIMER0-2: 6
+                                                 # EVENTS_COMPARE, Renode's 4); generate() uses it only when no
+                                                 # example sets the argument
+    core_refs = [p for p in ((catalogue or {}).get(k["type"]) or {}).get("nvic_params", ()) if p not in props]
+    for p in core_refs:                          # the class's constructor takes the core's NVIC (STM32L0_RCC systick):
+        props[p] = "nvic"                        # it sets the SysTick's frequency as the firmware changes clocks
+    wired = {n for nv in irqs.values() for n in nv}
+    return {"type": k["type"], "addr": sp["base"], "size": sp["size"], "props": props, "core_refs": core_refs,
+            "irqs": irqs, "unwired": unwired, "copied": copied, "sourced": sourced,
+            "guessed": sorted([(i, v) for i, v in (sp.get("irq_guess") or {}).items() if v in wired] + guessed), "from": f"{k['chip']}:{k['renode_name']} ({score:.2f})",
             "example": (k["chip"], k["renode_name"]),
-            "refprops": k.get("refprops", []), "deps": k.get("deps", {}), "links": _links_for(k, known),
+            "refprops": k.get("refprops", []) + core_refs, "deps": k.get("deps", {}), "links": _links_for(k, known),
             "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"], "window": sp["window"], "svd": (sn, sp)}
 
 
@@ -989,15 +1357,493 @@ def _drop_dangling(gen, known, reserved, notes, tz=False):
     return changed
 
 
-def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dict, list[str]]:
+PORT_SELECT = "EXTICR#"      # the register choosing which GPIO port drives each EXTI line (ST: SYSCFG, AFIO or EXTI)
+PORT_STEM, LINE_STEM = "GPIO", "EXTI"
+
+
+def _selects(regs) -> bool:
+    """The block has the port-select register, under its own name or a group's (F3: SYSCFG_EXTICR1 in
+    SYSCFG_COMP_OPAMP)."""
+    return any(r == PORT_SELECT or r.endswith("_" + PORT_SELECT) for r in regs)
+
+
+def _port_number(sn):
+    """GPIO port sn's place in the port-select field: its letter's (PA 0, PF 5); None for an unlettered port."""
+    idx = _stem(sn)[1]
+    return ord(idx.upper()) - ord("A") if len(idx) == 1 and idx.isalpha() else None
+
+
+# ----------------------------------------------------------------------------- our own models
+OWN = os.environ.get("MODELGEN_OWN_MODELS", "1") != "0"   # =0: Renode's classes only (to compare)
+REPO = Path(__file__).resolve().parents[2]
+MODELS = REPO / "kicad_mcp" / "data" / "renode"   # our C# peripherals (Tracewright<Name>.cs), compiled by Renode
+NEEDS = "// needs: "             # a repl's line naming a C# file to compile (`include @`) before loading it
+
+
+def _bits(shape, offset) -> int:
+    """The bits the SVD's fields cover in the register at offset."""
+    return sum(((1 << w) - 1) << lo for o, lo, w in shape if o == offset) if shape else 0
+
+
+def _g0_exti(sp):
+    """Constructor arguments of TracewrightExtiG0 for an SVD block of its layout, or None. The layout is
+    RM0444's (G0), RM0490's (C0), RM0438's (L5), RM0456's (U5), RM0493's (WBA): RTSR1 0x00, FTSR1, SWIER1,
+    RPR1, FPR1 at 4-byte steps, EXTICR1-4 0x60-0x6C, IMR1 0x80, EMR1 0x84; a second bank of lines where the
+    SVD lists RTSR2 (and its four companions after it) and IMR2/EMR2. The lines are the fields the SVD gives."""
+    lay = {}
+    for n, o in sp.get("layout", ()):
+        lay.setdefault(n, []).append(o)
+    for v in lay.values():
+        v.sort()
+    first = {"RTSR#": 0x00, "FTSR#": 0x04, "SWIER#": 0x08, "RPR#": 0x0C, "FPR#": 0x10, "IMR#": 0x80}   # not EMR1:
+    # the event mask has no part in interrupts, and G071's SVD lists it at IMR1's 0x80 (RM0444: 0x84)
+    if any(lay.get(n, [None])[0] != o for n, o in first.items()) or lay.get("EXTICR#") != [0x60, 0x64, 0x68, 0x6C]:
+        return None
+    shape = sp.get("shape", ())
+    imr1 = sp.get("named", {}).get("IMR1") or {}     # by name: G071's SVD lists EMR1 at IMR1's offset too
+    resets = sp.get("reset_at", {})
+    props = {"configurableLines1": f"0x{_bits(shape, 0x00):X}",
+             "lines1": f"0x{imr1['bits'] if imr1.get('bits') else _bits(shape, 0x80):X}"}
+    mask = imr1["reset"] if imr1.get("reset") is not None else resets.get(0x80)
+    if mask:                                     # C0/G0/U0: the direct lines unmasked at reset (0xFFF80000)
+        props["mask1Reset"] = f"0x{mask:X}"
+    rt2 = lay["RTSR#"][1:]
+    if rt2:
+        x = rt2[0]
+        if [lay.get(n, [None, None])[1:2] for n in ("FTSR#", "SWIER#", "RPR#", "FPR#")] != \
+                [[x + 4], [x + 8], [x + 0x0C], [x + 0x10]]:
+            return None                          # a second bank laid out otherwise: not this layout
+        props.update(configurableLines2=f"0x{_bits(shape, x):X}", bank2Offset=f"0x{x:X}")
+    im2 = lay["IMR#"][1:]
+    if im2:
+        if lay["EMR#"][1:2] != [im2[0] + 4]:
+            return None
+        props.update(lines2=f"0x{_bits(shape, im2[0]):X}", mask2Offset=f"0x{im2[0]:X}")
+        imr2 = sp.get("named", {}).get("IMR2") or {}     # by name, as IMR1
+        mask2 = imr2["reset"] if imr2.get("reset") is not None else resets.get(im2[0])
+        if mask2:
+            props["mask2Reset"] = f"0x{mask2:X}"
+    return props
+
+
+# class: (C# file in MODELS, {"takes_ports", "takes_wire"}, constructor arguments for an SVD block or None)
+OWN_MODELS = {
+    "IRQControllers.TracewrightExtiG0": ("TracewrightExtiG0.cs", {"takes_ports", "takes_wire"}, _g0_exti),
+}
+
+
+def own_models(gen, S) -> list:
+    """Blocks Renode has no right class for, given ours: an EXTI of the C0/G0 layout (Renode's STM32F4_EXTI has
+    no EXTICR or IMR1 there; STM32WBA_EXTI files rising edges as falling, keeps RPR1/FPR1 on a write of 1 and
+    drops IMR1: reports/gpio_exti.md). Lines the class does not have lose their interrupt wiring."""
+    notes = []
+    for n, g in gen.items():
+        if not g.get("svd"):
+            continue
+        for cls, (_, _, fit) in OWN_MODELS.items():
+            props = fit(g["svd"][1])
+            if props is None:
+                continue
+            notes.append(f"{n}: {cls} (kicad_mcp/data/renode), not {g['type']} from {g.get('from')}: Renode has no class "
+                         f"with this register layout's behaviour")
+            g.update(type=cls, props=props, own=OWN_MODELS[cls][0], links=g.get("links", []), copied=[], assumed=[])
+            g["from"] = f"own model, arguments from the SVD (was {g.get('from')})"
+            mask = lambda b: int(props.get(f"lines{b}", "0"), 16) | int(props.get(f"configurableLines{b}", "0"), 16)
+            have = {i + 32 * (b - 1) for b in (1, 2) for i in range(32) if mask(b) >> i & 1}
+            dropped = sorted(int(c) for c in g["irqs"] if c.isdigit() and int(c) not in have)
+            for c in dropped:
+                g["irqs"].pop(str(c))
+            if dropped:
+                notes.append(f"{n}: lines {dropped} not in the SVD's IMR fields: their interrupt wiring dropped")
+            break
+    return notes
+
+
+def line_wires(gen) -> list:
+    """A peripheral's wire into the EXTI (USART wake-up -> exti@26) carries the line number of the example's
+    chip, whose EXTI table may differ: it is kept only on a line the SVD's IMR fields show (for our own EXTI,
+    whose lines are known), and said to be copied."""
+    notes = []
+    for n, g in gen.items():
+        if g.get("stem") == PORT_STEM:
+            continue
+        keep = []
+        for c, t, ix in g.get("links", []):
+            tg = gen.get(t.partition("#")[0])
+            if not tg or tg.get("stem") != LINE_STEM or "#" in t:
+                keep.append((c, t, ix))
+                continue
+            p = tg["props"] if tg.get("own") else None
+            have = None if p is None else {i + 32 * (b - 1) for b in (1, 2) for i in range(32)
+                                           if (int(p.get(f"lines{b}", "0"), 16) |
+                                               int(p.get(f"configurableLines{b}", "0"), 16)) >> i & 1}
+            ok = [i for i in ix if have is None or i in have]
+            if len(ok) < len(ix):
+                notes.append(f"{n}: {c or 'IRQ'} -> {t}@{sorted(set(ix) - set(ok))} dropped: no such line in the "
+                             f"SVD's IMR fields")
+            if ok:
+                keep.append((c, t, ok))
+                g.setdefault("copied_lines", []).append(f"{c or 'IRQ'} -> {t}@{', '.join(map(str, ok))}")
+        g["links"] = keep
+    return notes
+
+
+EXTI_LINE_NAME = re.compile(r"EXTI(\d+)(?:_(\d+))?(?:_[A-Z]\w*)?$")   # EXTI2, EXTI9_5, EXTI0_1, EXTI2_TSC
+
+
+def named_exti_lines(gen, raw) -> list:
+    """An interrupt whose name says which EXTI lines raise it (EXTI2_TSC: line 2, on F3 listed under TSC) is
+    the EXTI's, even when the SVD lists it under a block left out of the model: such a line was not wired at
+    all (F3's line 2). Wired to the EXTI's numbered outputs, with the name as its only source: on Renode's
+    class only a gap below its highest wired output (how many outputs it has is otherwise unknown: L151's
+    STM32F4_EXTI with no wired outputs has no output 14); on ours only a line the SVD shows. raw: read_svd's
+    peripherals, whose interrupt names chip_svd has not yet split among owners (EXTI2_TSC became TSC's)."""
+    notes = []
+    exti = [n for n, g in gen.items() if g.get("stem") == LINE_STEM and g.get("svd")]
+    if len(exti) != 1:
+        return notes
+    g = gen[exti[0]]
+    wired = {int(x) for c in g["irqs"] for x in (_range_sources(c) or [c]) if str(x).isdigit()}
+    if len(wired) < sum(len(v) for v in g["irqs"].values()):     # named outputs: not a numbered-line class
+        return notes
+    if not g.get("own") and not wired:            # how many outputs the class has is unknown: add none
+        return notes
+    top = max(wired, default=-1)
+    for owner, sp in raw.items():
+        for iname, v in sp.get("irqs", {}).items():
+            m = EXTI_LINE_NAME.match(iname)
+            if not m:
+                continue
+            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+            for line in range(min(a, b), max(a, b) + 1):
+                if line in wired or (not g.get("own") and line > top) or (g.get("own") and not _has_line(g["props"], line)):
+                    continue
+                wired.add(line)
+                g["irqs"][str(line)] = [v]
+                g.setdefault("guessed", []).append((iname, v))
+                notes.append(f"{exti[0]}: output {line} -> line {v}, from the interrupt's name {iname} "
+                             f"(the SVD lists it under {owner})")
+    return notes
+
+
+def _has_line(props, line) -> bool:
+    b = line // 32 + 1
+    return ((int(props.get(f"lines{b}", "0"), 16) | int(props.get(f"configurableLines{b}", "0"), 16))
+            >> (line % 32)) & 1 == 1
+
+
+# ----------------------------------------------------------------------------- event numbers (Renesas RA)
+# An RA peripheral's interrupt reaches the ICU as an ELC event whose number differs per chip and is in no SVD.
+# Renesas's FSP states it per MCU group (ra/fsp/src/bsp/mcu/<group>/bsp_elc.h: ELC_EVENT_SCI0_RXI = (0x098)),
+# kept in EVENT_TABLES/<group>.h (modelgen/dl/fsp-elc, the FSP commit in its COMMIT file; not committed here).
+EVENT_TABLES = Path(os.environ.get("MODELGEN_EVENTS", Path(__file__).resolve().parent.parent / "dl" / "fsp-elc"))
+EVENT_PART = re.compile(r"^R7FA(\d[A-Z]\d)")          # R7FA4M1AB: group RA4M1 (Renesas part numbering)
+
+
+def _event_file(svd_path):
+    m = EVENT_PART.match(Path(str(svd_path).replace("\\", "/")).stem.upper())
+    f = EVENT_TABLES / f"ra{m.group(1).lower()}.h" if m else None
+    return f if f and f.exists() else None
+
+
+def event_table(svd_path):
+    """{event name: number} for the chip's MCU group, or None when no table is at hand."""
+    f = _event_file(svd_path)
+    if not f:
+        return None
+    return {n: int(v, 16) for n, v in re.findall(r"ELC_EVENT_(\w+)\s*=\s*\((0x[0-9A-Fa-f]+)\)", f.read_text())}
+
+
+def event_groups(svd_path) -> bool:
+    """The table lists events per IELSR group (ICU_EVENT_SCI0_RXI_GROUP0): the RA2 way of linking events."""
+    f = _event_file(svd_path)
+    return bool(f and re.search(r"ICU_EVENT_\w+_GROUP\d", f.read_text()))
+
+
+def _sources(conn, n):
+    return [str(x) for x in _expand(conn[1:-1])] if conn.startswith("[") else [conn] * n
+
+
+def _event_name(name, num):
+    """SCI0_RXI on block sci0 -> SCI{n}_RXI: the block's own instance number made a slot."""
+    if num is not None and re.match(rf"^[A-Z]+{num}_", name):
+        return re.sub(rf"^([A-Z]+){num}_", r"\1{n}_", name)
+    return name
+
+
+_EVENT_NAMES = {}
+EVENT_EXAMPLES = 2   # chips that must show a class's event naming: with one, nothing could contradict it (an RA
+                     # port pin's ICU_IRQn is the chip's own pin assignment, not the class's)
+
+
+def event_names(known) -> dict:
+    """{(class, target stem, output): event name template}, learned from the examples whose chip has an event
+    table: the event names carrying each shipped link's number. A class's names are kept when EVENT_EXAMPLES
+    chips show them and no output's names disagree between examples (an output may be shown by one chip only:
+    RA2E1's GPT1-3 are not connected in its file, RA6M5's are)."""
+    if id(known) in _EVENT_NAMES:
+        return _EVENT_NAMES[id(known)][1]
+    seen, chips, tables = {}, {}, {}
+    for k in known:
+        if k.get("svd_path") not in tables:
+            tables[k.get("svd_path")] = event_table(k["svd_path"]) if k.get("svd_path") else None
+        T = tables[k.get("svd_path")]
+        if not T:
+            continue
+        inv = {}
+        for nm, v in T.items():
+            inv.setdefault(v, set()).add(nm)
+        num = re.search(r"(\d+)$", k["renode_name"])
+        num = num.group(1) if num else None
+        for c, stem, idx in k.get("links", []):
+            for src, v in zip(_sources(c, len(idx)), idx):
+                key = (k["type"], stem, src)
+                if v not in inv:                  # a number this chip's table lacks: no evidence either way
+                    continue
+                names = {_event_name(x, num) for x in inv[v]}
+                seen[key] = seen[key] & names if key in seen else names
+                chips.setdefault(key, set()).add(k["chip"])
+    by_class = {}
+    for key in seen:
+        by_class.setdefault(key[:2], []).append(key)
+    out = {}
+    for keys in by_class.values():               # a class's naming: shown by EVENT_EXAMPLES chips, never contradicted
+        if len(set().union(*(chips[k] for k in keys))) >= EVENT_EXAMPLES and all(seen[k] for k in keys):
+            out.update({k: next(iter(seen[k])) for k in keys if len(seen[k]) == 1})
+    _EVENT_NAMES[id(known)] = (known, out)
+    return out
+
+
+def event_links(gen, svd_path, known) -> list:
+    """Links into the interrupt controller carry this chip's event numbers, looked up by the name the examples
+    show for each output (iic0 ReceiveIRQ: IIC{n}_RXI, RA4M1's 0x35), instead of the example chip's numbers.
+    An output whose event this chip lacks is not wired; one with no learned name keeps the example's number
+    and says so. Where the example sets them, the controller's highestEventNumber becomes the table's highest
+    event, numberOfExternalInterrupts its highest ICU_IRQn + 1, and a per-group eventToInterruptLink is dropped
+    on a chip whose table has no groups."""
+    T = event_table(svd_path)
+    if not T:
+        return []
+    names = event_names(known)
+    irqs = [int(m.group(1)) for x in T for m in [re.fullmatch(r"ICU_IRQ(\d+)", x)] if m]
+    notes = []
+    for n, g in gen.items():
+        pr = g.get("props", {})
+        fixed = []
+        if "highestEventNumber" in pr:
+            pr["highestEventNumber"] = f"0x{max(T.values()):X}"
+            fixed.append("highestEventNumber")
+        if "numberOfExternalInterrupts" in pr and irqs:
+            pr["numberOfExternalInterrupts"] = str(max(irqs) + 1)     # ICU_IRQ0..15 (RA4M1 lacks 13): 16
+            fixed.append("numberOfExternalInterrupts")
+        if "eventToInterruptLink" in pr and not event_groups(svd_path):
+            pr.pop("eventToInterruptLink")      # the example's per-group linking (RA2); this chip's table has no
+            g.setdefault("defaulted", []).append("eventToInterruptLink")   # groups: the class's default
+        if fixed or g.get("defaulted"):
+            g.setdefault("tabled", []).extend(fixed)
+            g["copied"] = [c for c in g.get("copied", []) if c not in fixed + g.get("defaulted", [])]
+        if not g.get("links"):
+            continue
+        num = re.search(r"(\d+)$", n)
+        num = num.group(1) if num else ""
+        out = []
+        for c, t, idx in g["links"]:
+            stem = gen.get(t.partition("#")[0], {}).get("stem")
+            pairs, kept = [], 0
+            for src, v in zip(_sources(c, len(idx)), idx):
+                tpl = names.get((g["type"], stem, src))
+                if tpl is None:
+                    pairs.append((src, v))
+                    kept += 1
+                elif tpl.replace("{n}", num) in T:
+                    pairs.append((src, T[tpl.replace("{n}", num)]))
+                else:
+                    notes.append(f"{n}: {src} -> {t} not wired: this chip has no event {tpl.replace('{n}', num)}")
+            if kept:
+                g.setdefault("copied_events", []).append(c)
+            if not c.startswith("["):
+                out += [(c, t, [v]) for _, v in pairs[:1]]
+                continue
+            run = []
+            for src, v in pairs + [(None, None)]:   # consecutive outputs stay one range
+                if run and (src is None or int(src, 0) != int(run[-1][0], 0) + 1):
+                    a, b = run[0][0], run[-1][0]
+                    out.append((f"[{a}-{b}]" if a != b else f"[{a}]", t, [x for _, x in run]))
+                    run = []
+                if src is not None:
+                    run.append((src, v))
+        for t in {t for _, t, _ in out}:          # outputs the example left unlinked whose event this chip has
+            stem = gen.get(t.partition("#")[0], {}).get("stem")
+            have = {src for c, tt, idx in out if tt == t for src in _sources(c, len(idx))}
+            for (ty, st, src), tpl in sorted(names.items()):
+                ev = tpl.replace("{n}", num)
+                if ty == g["type"] and st == stem and src not in have and ev in T and src.isdigit():
+                    out.append((f"[{src}]", t, [T[ev]]))
+                    notes.append(f"{n}: output {src} -> {t}@{T[ev]}: event {ev}, which the example did not link")
+                elif ty == g["type"] and st == stem and src not in have and ev in T:
+                    out.append((src, t, [T[ev]]))
+                    notes.append(f"{n}: {src} -> {t}@{T[ev]}: event {ev}, which the example did not link")
+        g["links"] = _merge_ranges(out)
+    return notes
+
+
+WIDTH_COUNT = re.compile(r"numberOf(\d+)BitChannels$")
+
+
+def _width_counts(gen, svd_path) -> list:
+    """numberOf32BitChannels/numberOf16BitChannels on a block whose SVD instances are named by width and channel
+    (RA's GPT320, GPT164: 32-bit channel 0, 16-bit channel 4). The class numbers channels in one row, widest
+    first, so a width's count is the channels from its first to the next width's first (RA2E1: GPT320 and
+    GPT164-169 give 4 and 6, channels 1-3 empty), and the last width's runs to its highest channel."""
+    names = set(read_svd(Path(svd_path))["peripherals"])
+    notes = []
+    for n, g in gen.items():
+        m = re.match(r"^([A-Z]+)\d", g["svd"][0]) if g.get("svd") else None
+        prms = {int(w.group(1)): prm for prm in g.get("props", {}) for w in [WIDTH_COUNT.match(prm)] if w}
+        if not (m and prms):
+            continue
+        chans = {w: sorted(int(x[len(m.group(1)) + len(str(w)):]) for x in names
+                           if re.fullmatch(rf"{m.group(1)}{w}\d", x)) for w in prms}
+        if not all(chans.values()):
+            continue
+        order = sorted(prms, key=lambda w: chans[w][0])
+        for i, w in enumerate(order):
+            count = (chans[order[i + 1]][0] if i + 1 < len(order) else chans[w][-1] + 1) - chans[w][0]
+            prm = prms[w]
+            if str(count) != str(g["props"][prm]):
+                notes.append(f"{n}: {prm} {g['props'][prm]} -> {count}, from the SVD's {m.group(1)}{w}n channels")
+            g["props"][prm] = str(count)
+            g.setdefault("tabled_svd", []).append(prm)
+            g["copied"] = [c for c in g.get("copied", []) if c != prm]
+    return notes
+
+
+def _merge_ranges(links):
+    """[0-3] and [4] to one target become [0-4]: consecutive numbered outputs to one block, as Renode's files write them."""
+    named = [l for l in links if not l[0].startswith("[")]
+    by_t = {}
+    for c, t, idx in links:
+        if c.startswith("["):
+            by_t.setdefault(t, []).extend(zip((int(x, 0) for x in _sources(c, len(idx))), idx))
+    out = list(named)
+    for t, pairs in by_t.items():
+        run = []
+        for src, v in sorted(pairs) + [(None, None)]:
+            if run and (src is None or src != run[-1][0] + 1):
+                a, b = run[0][0], run[-1][0]
+                out.append((f"[{a}-{b}]" if a != b else f"[{a}]", t, [x for _, x in run]))
+                run = []
+            if src is not None:
+                run.append((src, v))
+    return out
+
+
+def needs(repl) -> list:
+    """The C# files a repl's NEEDS lines name, as paths: relative to the repl, else to the repository. A caller
+    includes each once per Renode process (compiling a class twice fails)."""
+    out = []
+    for line in Path(repl).read_text(encoding="utf-8").splitlines():
+        if line.startswith(NEEDS):
+            f = line[len(NEEDS):].strip()
+            here = Path(repl).resolve().parent / f
+            out.append(here if here.exists() else REPO / f)
+    return out
+
+
+def port_routing(gen, S, known) -> list:
+    """GPIO pin -> EXTI line wiring, from where the chip's SVD puts the port-select register (PORT_SELECT).
+    The class-level GPIO -> EXTI links (_links_for) are the starting point; then
+    - the port select is in a block whose Renode class takes one input per port in Renode's own files
+      (STM32_SYSCFG on F4, F7, H7; STM32WBA_EXTI): port k goes to that block's input k
+      (gpioPortB [0-15] -> syscfg#1@[0-15]), and that block to the EXTI as its examples are;
+    - otherwise every port goes to the EXTI lines directly, all ports on one line per pin, said so;
+    - a block of a per-port class whose SVD has no port-select register here (a C0's SYSCFG) is no
+      route to the EXTI: its links to it go.
+    k is the letter's place; it counts as the SVD's when the field's listed values are exactly those places."""
+    notes = []
+    blocks = {n: g for n, g in gen.items() if g.get("svd")}
+    exti = [n for n, g in blocks.items() if g.get("stem") == LINE_STEM]
+    if len(exti) != 1:
+        return notes
+    exti = exti[0]
+    takes_ports = {k["type"] for k in known if k.get("port_inputs")} | \
+        {c for c, (_, how, _) in OWN_MODELS.items() if "takes_ports" in how}
+    takes_wire = {k["type"] for k in known if k.get("receives")} | \
+        {c for c, (_, how, _) in OWN_MODELS.items() if "takes_wire" in how}
+    selectors = [n for n, g in blocks.items() if _selects(g["svd"][1]["regs"])]
+    if exti in selectors:                        # the EXTI's own (C0, G0, L5, U5: and SEC_EXTI is its twin)
+        selectors = [exti]
+    elif len(selectors) > 1:                     # a TrustZone chip's SYSCFG and SEC_SYSCFG: the EXTI's side
+        selectors = [n for n in selectors if _same_side(gen[n], gen[exti])]
+    sel = selectors[0] if len(selectors) == 1 else None
+    by_port = sel is not None and gen[sel]["type"] in takes_ports
+    ports = sorted(n for n, g in blocks.items() if g.get("stem") == PORT_STEM)
+    named = [n for n in ports if sel and any(re.search(rf"\b{n}\b", str(v)) for v in gen[sel]["props"].values())]
+    if sel and sel != exti and named:            # the port-select block names the ports in a property (F1's
+        for n in ports:                          # STM32F1AFIO gpioPorts): it selects the port itself
+            gone = [l for l in gen[n].get("links", []) if l[1].partition("#")[0] in (exti, sel)]
+            gen[n]["links"] = [l for l in gen[n].get("links", []) if l not in gone]
+        notes.append(f"ports: no links to {exti}: {sel} ({gen[sel]['type']}) takes {', '.join(named)} "
+                     f"as a property and selects the port itself")
+        return notes
+    for n, g in blocks.items():
+        if n != sel and g["type"] in takes_ports and n != exti and n not in ports:
+            gone = [l for l in g.get("links", []) if l[1] == exti]
+            if gone:
+                g["links"] = [l for l in g["links"] if l not in gone]
+                notes.append(f"{n}: link to {exti} dropped: its SVD block has no {PORT_SELECT} register "
+                             f"(the port select is in {sel or 'no single block'})")
+    numbers = {n: _port_number(gen[n]["svd"][0]) for n in ports}
+    listed = gen[sel]["svd"][1].get("select_values") if sel else None
+    sourced = listed is not None and set(listed) == {v for v in numbers.values() if v is not None}
+    routed = []
+    olds = {n: [l for l in gen[n].get("links", []) if l[1].partition("#")[0] in (exti, sel)] for n in ports}
+    holders = {x["stem"] for x in known if _selects(x["regs"])} | {LINE_STEM}
+    tmpl = next((o[0] for o in olds.values() if o), None) or next(
+        ((c, None, ix) for x in known if x["stem"] == PORT_STEM for c, st, ix in x.get("links", []) if st in holders),
+        None)                                    # a port whose example linked a block kind this chip names
+    for n in ports:                              # otherwise (SYSCFG vs SYSCFG_COMP_OPAMP) is still a port
+        g = gen[n]
+        old = olds[n]
+        if not old and not tmpl:
+            continue
+        conn, _, ix = old[0] if old else tmpl
+        g["links"] = [l for l in g["links"] if l not in old]
+        if by_port and numbers[n] is not None:
+            g["links"].append((conn, f"{sel}#{numbers[n]}", ix))
+            routed.append(f"{n} {numbers[n]}")
+        else:
+            why = (f"{gen[sel]['type']} ({sel}, which holds {PORT_SELECT}) takes no per-port input in Renode's "
+                   f"files" if sel else f"the SVD has no single block with {PORT_SELECT}")
+            if gen[exti]["type"] in takes_wire:
+                g["links"].append((conn, exti, ix))
+                notes.append(f"{n}: pins -> {exti} lines directly, every port on the same lines: {why}")
+            else:
+                notes.append(f"{n}: pins not wired to {exti}: {why}, and {gen[exti]['type']} takes no plain wire")
+    if routed:
+        notes.append(f"port select in {sel}: " + ", ".join(routed) + " (port number: "
+                     + ("the SVD's values for the field" if sourced else "the letter's place; no table states it")
+                     + ")")
+    if routed and sel != exti and not any(l[1] == exti for l in gen[sel].get("links", [])):
+        ex = next((k for k in known if k["type"] == gen[sel]["type"] and k.get("port_inputs")
+                   and any(s == LINE_STEM for _, s, _ in k.get("links", []))), None)
+        if ex:
+            conn, _, ix = next(l for l in ex["links"] if l[1] == LINE_STEM)
+            gen[sel].setdefault("links", []).append((conn, exti, list(ix)))
+            notes.append(f"{sel}: {conn} -> {exti}, as {ex['chip']}'s {ex['renode_name']}")
+    return notes
+
+
+def generate(svd_path, known, catalogue=(), reserved=(), core=None, manual=None) -> tuple[dict, list[str]]:
     """{renode name: {"type", "addr", "size", "props", "irqs": {conn: [n]}, "from", "base": its SVD base address,
     "registers": (first, end) address of its registers}}, and the SVD
     peripherals with no known block (left out: Renode treats their addresses as unimplemented).
     A block no example matches may still get the chip's own class from Renode's library (catalogue).
     reserved: blocks the rest of the platform declares (memories; name -> class): peripherals do not take
     their names, and a reference or required constructor argument of that name is linked to them.
-    core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"])."""
-    S = read_svd(svd_path)
+    core: the chip's core as its datasheet names it, when the SVD's <cpu> is missing or wrong (kept as model["core"]).
+    manual: the chip's reference manual (document id) when ST's data names none: for the reset clock."""
+    S = chip_svd(svd_path)
     vocab = vocabulary(known)
     device = S["name"] or Path(svd_path).name
     gen, missing, used = {}, [], set()
@@ -1005,8 +1851,15 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         if sp["base"] >= CORE_PRIVATE:
             continue
         stem, idx = _stem(sn)
-        k, score, word = *nearest(known, stem, sp["regs"], sn), None
-        by_shape = False
+        k, score, word = *nearest(known, stem, sp["regs"], sn, frozenset(o for o, _, _ in sp.get("shape", ()))), None
+        by_shape = by_role = False
+        if _selects(sp["regs"]) and stem != LINE_STEM and (k is None or not _selects(k["regs"])):
+            holders = [x for x in known if _selects(x["regs"]) and x["stem"] != LINE_STEM
+                       and not x["type"].startswith(("Memory.", "Python."))]   # a placeholder models nothing
+            if holders:                          # the block the port select is in: its role decides (F3's
+                k = max(holders, key=lambda x: (bool(x.get("port_inputs")), _jaccard(sp["regs"], x["regs"]),
+                                                x["svd_name"] == sn))
+                score, by_role = _jaccard(sp["regs"], k["regs"]), True   # SYSCFG_COMP_OPAMP, H7's SYSCFG)
         if k is None:
             k, s = nearest_by_shape(known, sp.get("shape", frozenset()), stem)
             if k is not None:
@@ -1015,6 +1868,18 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             c, word = from_library(S["name"] or Path(svd_path).name.split(".")[0], stem, sp["group"], vocab,
                                    catalogue, sp.get("desc"), sp["regs"], known, idx, sp["layout"])
             if c is None:
+                import readyrcc                  # no class: an RCC's ready flags, from the SVD's fields (ours)
+                ra = readyrcc.args(svd_path, sn) if OWN else None
+                name = sn.lower() if ra else None
+                if ra and name not in used and name not in reserved:
+                    used.add(name)
+                    gen[name] = {"type": readyrcc.CLASS, "addr": sp["base"], "size": sp["size"], "props": ra,
+                                 "irqs": {}, "own": readyrcc.FILE, "links": [], "copied": [], "assumed": [],
+                                 "from": "own model, arguments from the SVD's fields (no Renode class fits)",
+                                 "svd": (sn, sp), "stem": stem, "arrays": sp["arrays"], "alt": sp["alt"],
+                                 "window": sp["window"],
+                                 "unwired": sorted(sp["irqs"].items())}
+                    continue
                 missing.append(sn)
                 continue
             k, score = {"type": c, "prefix": None, "props": {}, "conns": {}, "chip": "library", "renode_name": c}, 0.0
@@ -1030,6 +1895,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         gen[name] = _build(sn, sp, k, score, known, catalogue, device)
         if by_shape:
             gen[name]["from"] += " by layout"
+        if by_role:
+            gen[name]["from"] += f" by its {PORT_SELECT} register"
     spans = [(g["addr"], g["addr"] + (g["size"] or 1)) for g in gen.values()]
     for g in list(gen.values()):                 # a memory a block needs is placed where the example had it,
         for dep, d in g.pop("deps", {}).items():  # unless the platform has its own of that name (flash)
@@ -1040,7 +1907,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
                             "from": f"dependency of {g['type']}"}
                 spans.append((a, a + (d["size"] or 1)))
     tz = core_of(core or S["cpu"]["name"]) in TRUSTZONE_CORES
-    notes = _resolve_refs(gen, known, catalogue, device, reserved, tz)
+    own = own_models(gen, S) if OWN else []
+    notes = own + _resolve_refs(gen, known, catalogue, device, reserved, tz)
     for n, g in gen.items():                     # a required argument naming another block: link it when it exists
         for ctor in (catalogue.get(g["type"], {}).get("ctors", []) if isinstance(catalogue, dict) else []):
             for prm, req in ctor:
@@ -1048,18 +1916,21 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
                     g["props"][prm] = prm
                     g.setdefault("refs", set()).add(prm)
                 elif req and prm not in g["props"] and _count(prm, g.get("arrays", {})):
-                    g["props"][prm] = _count(prm, g["arrays"])
+                    g["props"][prm] = _count(prm, g["arrays"])   # the SVD's array, sized for the IP's largest
+                    g.setdefault("assumed", []).append(prm)       # instance: needed to construct, not stated
     by_stem = {}
     for n, g in gen.items():
         by_stem.setdefault(g.get("stem"), []).append(n)
     shown = {k["type"] for k in known}           # a class whose examples never take a wire from another block
-    takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no GPIO inputs) gets none here
+    takes = {k["type"] for k in known if k.get("receives")}   # (STM32WBA_EXTI: no plain wire) gets none here
+    port_takers = {k["type"] for k in known if k.get("port_inputs")}   # ... but one input per GPIO port
     for n, g in gen.items():                     # wiring to another block, when this chip has exactly one such block
         outs = catalogue.get(g["type"], {}).get("outputs") if isinstance(catalogue, dict) else None
         wired = []
         for c, stem, idx in g.pop("links", []):
             tgt = by_stem.get(stem, [])
-            if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes:
+            if len(tgt) == 1 and gen[tgt[0]]["type"] in shown and gen[tgt[0]]["type"] not in takes \
+                    and not (g.get("stem") == PORT_STEM and gen[tgt[0]]["type"] in port_takers):   # port_routing's
                 notes.append(f"{n}: {c or 'IRQ'} -> {tgt[0]} dropped: no example of {gen[tgt[0]]['type']} takes a wire")
                 continue
             if len(tgt) == 1 and (outs is None or c in outs or c.startswith("[") or (c == "" and len(outs) == 1)):
@@ -1080,11 +1951,25 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         dangling = _drop_dangling(gen, known, reserved, notes, tz)
         if not (gone or alts or dangling):
             break
+    notes += port_routing(gen, S, known)
+    notes += line_wires(gen)
+    notes += named_exti_lines(gen, read_svd(Path(svd_path))["peripherals"])
+    notes += _width_counts(gen, svd_path)
+    if vendor_tables():                          # ST's pin table: timer <-> GPIO alternate-function links
+        import pinlinks
+        notes += pinlinks.links(gen, read_svd(Path(svd_path))["name"] or "", pinlinks.model_for(known))
+        import dmalinks                          # ST's DMA table: peripheral -> DMA/DMAMUX, DMAMUX -> DMA links
+        notes += dmalinks.links(gen, read_svd(Path(svd_path))["name"] or "", dmalinks.model_for(known),
+                                catalogue if isinstance(catalogue, dict) else None)
+        import extilines                         # the reference manual's EXTI table: peripheral -> EXTI line links
+        notes += extilines.links(gen, read_svd(Path(svd_path))["name"] or "", extilines.model_for(known))
+        notes += extilines.route(gen, read_svd(Path(svd_path))["name"] or "", svd_path)
+    notes += event_links(gen, svd_path, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
-            if t not in gen:
+            if t.partition("#")[0] not in gen:
                 notes.append(f"{n}: {c or 'IRQ'} -> {t} left out, link dropped")
-        g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t in gen]
+        g["links"] = [(c, t, ix) for c, t, ix in g.get("links", []) if t.partition("#")[0] in gen]
     _windows(gen, S["peripherals"])
     for g in gen.values():
         if g.get("svd"):
@@ -1093,7 +1978,10 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
             g["registers"] = (g["base"] + g["window"][0], g["base"] + g["window"][1])
         for key in ("arrays", "alt", "window", "svd", "refs"):
             g.pop(key, None)
-    return {"cpu": S["cpu"], "core": core, "peripherals": gen, "notes": notes}, missing
+    import resetclock                            # the NVIC's SysTick counts the core clock: the reset one, from the manual
+    hz, why = resetclock.reset_clock(device, manual)
+    cpu = dict(S["cpu"], systick=hz, systick_note=why)
+    return {"cpu": cpu, "core": core, "peripherals": gen, "notes": notes, "reserved": sorted(reserved)}, missing
 
 
 def models(g, addr, known):
@@ -1180,16 +2068,44 @@ def write_repl(model: dict, path: Path) -> str:
     return text
 
 
+def provenance(p: dict) -> list[str]:
+    """Comment lines saying what in a block no source states: lines wired only because an interrupt's name names
+    the block, lines left unwired because no output of the class fits, counts copied from the example."""
+    out = [f"// {i.removesuffix(BY_ORDER)} (line {v}): wired by order (the example's k-th line is this chip's k-th); "
+           f"no table states it" if i.endswith(BY_ORDER) else
+           f"// {i} (line {v}): wired from the interrupt's name alone; no table states it" for i, v in p.get("guessed", ())]
+    out += [f"// {i} (line {v}): not wired; no output of {p['type']} is known to drive it" for i, v in p.get("unwired", ())]
+    out += [f"// {c}: the example's value; this chip's sources do not state it" for c in p.get("copied", ())]
+    out += [f"// {c}: nvic, the parameter's type is one the NVIC implements (from {p['type']}'s constructor)"
+            for c in p.get("core_refs", ())]
+    out += [f"// {w}: the example's EXTI line, from {p.get('from', 'the example')}; no table states it for this chip"
+            for w in p.get("copied_lines", ())]
+    out += [f"// {c}: from this chip's event table (FSP bsp_elc.h)" for c in p.get("tabled", ())]
+    out += [f"// {c}: from the channel numbers of the SVD's instances of that width" for c in p.get("tabled_svd", ())]
+    out += [f"// {c}: left at the class's default; the example's value is for events linked by group, and this "
+            f"chip's event table (FSP bsp_elc.h) has no groups" for c in p.get("defaulted", ())]
+    out += [f"// {c} -> event: the example's number; no event name is learned for this output, so this chip's "
+            f"table could not be read for it" for c in p.get("copied_events", ())]
+    out += [f"// {c}: the size of the SVD's register array, which is the IP's largest; assumed so the block can be "
+            f"built, not stated for this instance" for c in p.get("assumed", ())]
+    return out
+
+
 def repl_text(model: dict, core: bool = True) -> str:
     """The model as a .repl. model["core"] (a datasheet's core name) overrides the SVD's <cpu>; with a core
     that has no modelled interrupt controller (RISC-V here), interrupt lines to it are left out and counted
     in model["irqs_dropped"]."""
-    out = []
+    out = [f"{NEEDS}{MODELS.relative_to(REPO).as_posix()}/{f}" for f in sorted({p["own"] for p in model["peripherals"].values() if p.get("own")})]
     lines, target = core_lines(model["cpu"], model.get("core"))
     out += lines if core else []
     target = target if core else "nvic"          # a hybrid keeps the shipped core and its nvic
     model["irqs_dropped"] = 0
+    wires = _combined(model, target) if target else {}
+    for name, (lines, inputs) in sorted(wires.get("combiners", {}).items(), key=lambda t: t[1][0]):
+        out += [f"{name}: {COMBINER} @ none", f"    numberOfInputs: {inputs}", f"    -> {target}@{lines}", ""]
+    later = {}
     for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
+        out += provenance(p)
         at = f"<0x{p['addr']:08X}, +0x{p['size']:X}>" if p.get("size") else f"0x{p['addr']:08X}"
         out.append(f"{name}: {p['type']} @ sysbus {at}")
         out += [f"    {k}: {v}" for k, v in p["props"].items()]
@@ -1198,19 +2114,79 @@ def repl_text(model: dict, core: bool = True) -> str:
             if target is None:
                 model["irqs_dropped"] += len(nv)
                 continue
+            via = wires.get("via", {}).get((name, conn))
+            if via:                                  # some outputs share their line with another source
+                for src, tgt, n in via:
+                    targets.setdefault(src, []).append((tgt, [n]))
+                continue
             targets.setdefault(conn, []).append((target, nv))
         for conn, tgt, idx in p.get("links", []):
             if not (conn.startswith("[") and conn in p["irqs"]):    # a range drives one block
                 targets.setdefault(conn, []).append((tgt, idx))
+        in_range = {x for c in targets if c.startswith("[") for x in (_range_sources(c) or ())}
         for conn, ts in targets.items():
             if conn.startswith("["):
                 tgt, idx = ts[0]
                 line = f"{tgt}@[{', '.join(map(str, idx))}]"
             else:
                 line = " | ".join(f"{tgt}@{n}" for tgt, idx in ts for n in idx)
+            if conn in in_range:                 # an output a range already drives: a second entry, as Renode's
+                later.setdefault(name, []).append(f"    {conn} -> {line}")   # files write pin links
+                continue
             out.append(f"    -> {line}" if conn == "" else f"    {conn} -> {line}")
         out.append("")
+    for name, lines in later.items():
+        out += [f"{name}:"] + lines + [""]
     return "\n".join(out)
+
+
+def _range_sources(conn: str):
+    """The outputs a range connection names, one per target: [0-2] -> 0, 1, 2; [TriggerInterrupt,
+    CommutationInterrupt] -> both names.  None for a plain connection."""
+    if not conn.startswith("["):
+        return None
+    return [x for part in (p.strip() for p in conn[1:-1].split(","))
+            for x in ([str(i) for i in _numbered(part)] if _numbered(part) else [part])]
+
+
+def _wires(conn: str, nv: list):
+    """(output, line) for each wire of a connection: a range's k-th output to its k-th line; a plain output
+    to each of its lines (IRQ -> nvic@5 | nvic@6 is one output on two lines)."""
+    srcs = _range_sources(conn)
+    if srcs and len(srcs) == len(nv):
+        return list(zip(srcs, nv))
+    return [(conn, n) for n in nv]
+
+
+def _combined(model: dict, target: str) -> dict:
+    """NVIC lines that more than one output drives go through a CombinedInput (an OR), as Renode's own files
+    do (stm32g0 nvicInput11: DMA1 channels 4-7 and DMA2): two outputs wired straight to one line would let
+    either one lower it while the other is still high.  Each output gets its own input.  {"combiners":
+    {name: (line, inputs)}, "via": {(block, conn): [(output, target, n)]}} for the connections that change."""
+    drivers = {}                                 # line -> [(block, conn, output)]
+    for name, p in sorted(model["peripherals"].items(), key=lambda t: t[1]["addr"]):
+        for conn, nv in p["irqs"].items():
+            for src, n in _wires(conn, nv):
+                drivers.setdefault(n, []).append((name, conn, src))
+    taken = set(model["peripherals"]) | set(model.get("reserved", ()))
+    combiners, slot, shared = {}, {}, set()
+    for n, ds in sorted(drivers.items()):
+        uniq = list(dict.fromkeys(ds))
+        if len(uniq) < 2:
+            continue
+        cname = f"nvicInput{n}"
+        while cname in taken:
+            cname += "_gen"
+        taken.add(cname)
+        combiners[cname] = (n, len(uniq))
+        for i, d in enumerate(uniq):
+            slot[(*d, n)] = (cname, i)
+            shared.add(d[:2])
+    via = {}
+    for name, conn in shared:
+        nv = model["peripherals"][name]["irqs"][conn]
+        via[(name, conn)] = [(src, *slot.get((name, conn, src, n), (target, n))) for src, n in _wires(conn, nv)]
+    return {"combiners": combiners, "via": via}
 
 
 # ----------------------------------------------------------------------------- consistency
@@ -1268,7 +2244,7 @@ def prune_dangling(text: str, outside: set = frozenset()) -> tuple[str, list[str
                 prop = re.match(r"^(\w+)\s*:\s*([A-Za-z_]\w*)\s*$", s)
                 if arrow:
                     targets = [t.strip() for t in arrow.group(2).split("|")]
-                    good = [t for t in targets if t.split("@")[0].strip() in known]
+                    good = [t for t in targets if t.split("@")[0].strip().partition("#")[0] in known]
                     if len(good) != len(targets):
                         notes.append(f"{b[0].split(':')[0]}: {arrow.group(1) or 'IRQ'} -> "
                                      f"{', '.join(t for t in targets if t not in good)} missing")
@@ -1313,4 +2289,5 @@ def rename(model: dict, mapping: dict) -> None:
     model["peripherals"] = gen = {mapping.get(n, n): g for n, g in gen.items()}
     for g in gen.values():
         g["props"] = {k: mapping.get(v, v) if isinstance(v, str) else v for k, v in g["props"].items()}
-        g["links"] = [(c, mapping.get(t, t), ix) for c, t, ix in g.get("links", [])]
+        g["links"] = [(c, mapping.get(t.partition("#")[0], t.partition("#")[0]) + t.partition("#")[1]
+                       + t.partition("#")[2], ix) for c, t, ix in g.get("links", [])]
