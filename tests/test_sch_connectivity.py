@@ -33,8 +33,8 @@ def _netlist(sch: str) -> dict:
 def _open_pins(sch: str) -> set:
     from kicad_mcp.cli_tools import run_erc
     rep = json.loads(Path(run_erc(sch, max_items=0)["report"]).read_text(encoding="utf-8"))
-    return {".".join(re.match(r"Symbol (\S+) (?:\[\S+\] )?(?:Hidden pin|Pin) (\S+)", v["items"][0]["description"]).groups())
-            for s in rep["sheets"] for v in s["violations"] if v["type"] == "pin_not_connected"}
+    return {f"{m[1]}.{m[2]}" for s in rep["sheets"] for v in s["violations"] if v["type"] == "pin_not_connected"
+            if (m := re.match(r"Symbol (\S+) (?:Hidden pin|Pin) (\S+)", v["items"][0]["description"]))}
 
 
 def _as_kicad(sch: str, pins: list[dict]):
@@ -133,3 +133,15 @@ def test_a_part_whose_drawing_is_missing_is_named(project):
         said = f().get("not_looked_at", [])
         assert len(said) == 1 and said[0].startswith("C1:"), (n, said)
     assert "not_looked_at" not in M.get_schematic_symbol(sch, "R1")
+
+
+def test_two_rails_with_a_flag_each_are_two_nets(project):
+    """Catches: PWR_FLAG taken for a net name, which joins every flagged rail and ground into one."""
+    sch, pins = project["schematic"], []
+    for y, rail in ((50.8, "power:+5V"), (101.6, "power:GND")):
+        r = SC.add_symbol(sch, "Device:R", 50.8, y)
+        pins += r["pins"]
+        at = r["pins"][0]
+        SC.add_symbol(sch, rail, at["x_mm"], at["y_mm"])
+        SC.add_symbol(sch, "power:PWR_FLAG", at["x_mm"], at["y_mm"])
+    _as_kicad(sch, pins)

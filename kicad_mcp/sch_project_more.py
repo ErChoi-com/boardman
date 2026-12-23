@@ -1138,7 +1138,7 @@ class _Conn:
             for pin in pins:
                 node = add("pin", pin["x_mm"], pin["y_mm"], pin["pin"])
                 self.pins.append((pin, node, power))
-                if power and by_name:
+                if power and by_name and pin["type"] == "power_in":   # a PWR_FLAG names no net
                     self.union(node, ("NAME", "global", SC._prop(sym, "Value") or ""))
         for k, nodes in self.at.items():
             for node in nodes:
