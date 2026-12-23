@@ -1,24 +1,249 @@
 {
-"_about": "The core clock after reset, per reference manual (key: the document id ST's stm32-data gives the chip). Each entry is used only if every quote is found in that manual's text (dl/manuals/<id>.txt, whitespace joined): the quotes state the reset clock source and its frequency. The prescalers between it and the core are 1 at reset unless a quote says otherwise.",
-"CD00171190": {"manual": "RM0008", "hz": 8000000, "quotes": ["After a system reset, the HSI oscillator is selected as system clock", "The HSI clock signal is generated from an internal 8 MHz RC Oscillator"]},
-"DM00031936": {"manual": "RM0091", "hz": 8000000, "quotes": ["After a system reset, the HSI oscillator is selected as system clock", "The HSI clock signal is generated from an internal 8 MHz RC oscillator"]},
-"DM00031020": {"manual": "RM0090", "hz": 16000000, "quotes": ["After a system reset, the HSI oscillator is selected as the system clock", "The HSI clock signal is generated from an internal 16 MHz RC oscillator"]},
-"DM00127514": {"manual": "RM0386", "hz": 16000000, "quotes": ["After a system reset, the HSI oscillator is selected as the system clock", "The HSI clock signal is generated from an internal 16 MHz RC oscillator"]},
-"DM00124865": {"manual": "RM0385", "hz": 16000000, "quotes": ["After a system reset, the HSI oscillator is selected as the system clock", "The HSI clock signal is generated from an internal 16 MHz RC oscillator"]},
-"DM00224583": {"manual": "RM0410", "hz": 16000000, "quotes": ["After a system reset, the HSI oscillator is selected as the system clock", "The HSI clock signal is generated from an internal 16 MHz RC oscillator"]},
-"DM00314099": {"manual": "RM0433", "hz": 64000000, "quotes": ["After a system reset, the HSI is selected as system clock and all PLLs are switched OFF", "hsi(_ker)_ck = 64 MHz (default after reset)"]},
-"DM00176879": {"manual": "RM0399", "hz": 64000000, "quotes": ["After a system reset, the HSI is selected as system clock and all PLLs are switched OFF", "hsi(_ker)_ck = 64 MHz (default after reset)"]},
-"DM00346336": {"manual": "RM0438", "hz": 4000000, "quotes": ["After a system reset, the MSI oscillator, at 4 MHz, is selected as system clock"]},
-"DM00371828": {"manual": "RM0444", "hz": 16000000, "quotes": ["Upon system reset, the HSISYS clock derived from HSI16 oscillator is selected as system clock", "The HSI16 clock signal is generated from an internal 16 MHz RC oscillator", "Power-on reset value: 0x0000 0500", "000: 1 001: 2 010: 4"]},
-"CD00240193": {"manual": "RM0038", "hz": 2097000, "quotes": ["MSI is used as system clock source after startup from Reset", "range 5 around 2.097 MHz (reset value)"]},
-"DM00095744": {"manual": "RM0367", "hz": 2097000, "quotes": ["MSI oscillator clock (default after reset)", "range 5 around 2.097 MHz (reset value)"]},
-"DM00355726": {"manual": "RM0440", "hz": 16000000, "quotes": ["After a system reset, the HSI16 oscillator is selected as system clock", "The HSI16 clock signal is generated from an internal 16 MHz RC Oscillator"]},
-"CD00225773": {"manual": "RM0033", "hz": 16000000, "quotes": ["After a system reset, the HSI oscillator is selected as the system clock", "The HSI clock signal is generated from an internal 16 MHz RC oscillator"]},
-"DM00043574": {"manual": "RM0316", "hz": 8000000, "quotes": ["After a system reset, the HSI oscillator is selected as system clock", "The HSI clock signal is generated from an internal 8 MHz RC Oscillator"]},
-"DM00083560": {"manual": "RM0351", "hz": 4000000, "quotes": ["After a system reset, the MSI oscillator, at 4 MHz, is selected as system clock"]},
-"DM00310109": {"manual": "RM0432", "hz": 4000000, "quotes": ["After a system reset, the MSI oscillator, at 4 MHz, is selected as system clock"]},
-"DM00318631": {"manual": "RM0434", "hz": 4000000, "quotes": ["After a system reset, the MSI oscillator, at 4 MHz, is selected as system clock"]},
-"DM00530369": {"manual": "RM0461", "hz": 4000000, "quotes": ["After a system reset, the MSI oscillator, at 4 MHz, is selected as system clock"]},
-"DM00477635": {"manual": "RM0456", "hz": 4000000, "quotes": ["After a system reset, the MSIS oscillator, at 4 MHz, is selected as system clock"]},
-"RM0490": {"manual": "RM0490", "hz": 12000000, "quotes": ["Upon system reset, the HSISYS clock derived from HSI48 oscillator is selected as system clock", "The HSI48 clock signal is generated from an internal 48 MHz RC oscillator", "000: 1 001: 2 010: 4 (reset value)"]}
+ "_about": "The core clock after reset, per reference manual (key: the document id ST's stm32-data gives the chip). Each entry is used only if every quote is found in that manual's text (dl/manuals/<id>.txt, whitespace joined): short fragments naming the reset clock source and its frequency, with the page each is on (the manual's own page number). The prescalers between it and the core are 1 at reset unless a quote says otherwise.",
+ "CD00171190": {
+  "manual": "RM0008",
+  "hz": 8000000,
+  "quotes": [
+   "HSI oscillator is selected as system clock",
+   "HSI clock signal is generated from an internal 8 MHz"
+  ],
+  "pages": [
+   97,
+   95
+  ]
+ },
+ "DM00031936": {
+  "manual": "RM0091",
+  "hz": 8000000,
+  "quotes": [
+   "HSI oscillator is selected as system clock",
+   "HSI clock signal is generated from an internal 8 MHz"
+  ],
+  "pages": [
+   89,
+   102
+  ]
+ },
+ "DM00031020": {
+  "manual": "RM0090",
+  "hz": 16000000,
+  "quotes": [
+   "HSI oscillator is selected as the system clock",
+   "HSI clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   157,
+   156
+  ]
+ },
+ "DM00127514": {
+  "manual": "RM0386",
+  "hz": 16000000,
+  "quotes": [
+   "HSI oscillator is selected as the system clock",
+   "HSI clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   144,
+   142
+  ]
+ },
+ "DM00124865": {
+  "manual": "RM0385",
+  "hz": 16000000,
+  "quotes": [
+   "HSI oscillator is selected as the system clock",
+   "HSI clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   141,
+   139
+  ]
+ },
+ "DM00224583": {
+  "manual": "RM0410",
+  "hz": 16000000,
+  "quotes": [
+   "HSI oscillator is selected as the system clock",
+   "HSI clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   159,
+   158
+  ]
+ },
+ "DM00314099": {
+  "manual": "RM0433",
+  "hz": 64000000,
+  "quotes": [
+   "HSI is selected as system clock",
+   "hsi(_ker)_ck = 64 MHz (default after reset)"
+  ],
+  "pages": [
+   350,
+   385
+  ]
+ },
+ "DM00176879": {
+  "manual": "RM0399",
+  "hz": 64000000,
+  "quotes": [
+   "HSI is selected as system clock",
+   "hsi(_ker)_ck = 64 MHz (default after reset)"
+  ],
+  "pages": [
+   381,
+   421
+  ]
+ },
+ "DM00346336": {
+  "manual": "RM0438",
+  "hz": 4000000,
+  "quotes": [
+   "MSI oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   334
+  ]
+ },
+ "DM00371828": {
+  "manual": "RM0444",
+  "hz": 16000000,
+  "quotes": [
+   "HSISYS clock derived from HSI16 oscillator is selected as system clock",
+   "HSI16 clock signal is generated from an internal 16 MHz",
+   "Power-on reset value: 0x0000 0500",
+   "000: 1 001: 2 010: 4"
+  ],
+  "pages": [
+   166,
+   163,
+   174,
+   175
+  ]
+ },
+ "CD00240193": {
+  "manual": "RM0038",
+  "hz": 2097000,
+  "quotes": [
+   "MSI is used as system clock source after startup from Reset",
+   "range 5 around 2.097 MHz (reset value)"
+  ],
+  "pages": [
+   128,
+   141
+  ]
+ },
+ "DM00095744": {
+  "manual": "RM0367",
+  "hz": 2097000,
+  "quotes": [
+   "MSI oscillator clock (default after reset)",
+   "range 5 around 2.097 MHz (reset value)"
+  ],
+  "pages": [
+   183,
+   190
+  ]
+ },
+ "DM00355726": {
+  "manual": "RM0440",
+  "hz": 16000000,
+  "quotes": [
+   "HSI16 oscillator is selected as system clock",
+   "HSI16 clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   246,
+   277
+  ]
+ },
+ "CD00225773": {
+  "manual": "RM0033",
+  "hz": 16000000,
+  "quotes": [
+   "HSI oscillator is selected as the system clock",
+   "HSI clock signal is generated from an internal 16 MHz"
+  ],
+  "pages": [
+   91,
+   89
+  ]
+ },
+ "DM00043574": {
+  "manual": "RM0316",
+  "hz": 8000000,
+  "quotes": [
+   "HSI oscillator is selected as system clock",
+   "HSI clock signal is generated from an internal 8 MHz"
+  ],
+  "pages": [
+   134,
+   132
+  ]
+ },
+ "DM00083560": {
+  "manual": "RM0351",
+  "hz": 4000000,
+  "quotes": [
+   "MSI oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   217
+  ]
+ },
+ "DM00310109": {
+  "manual": "RM0432",
+  "hz": 4000000,
+  "quotes": [
+   "MSI oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   252
+  ]
+ },
+ "DM00318631": {
+  "manual": "RM0434",
+  "hz": 4000000,
+  "quotes": [
+   "MSI oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   200
+  ]
+ },
+ "DM00530369": {
+  "manual": "RM0461",
+  "hz": 4000000,
+  "quotes": [
+   "MSI oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   237
+  ]
+ },
+ "DM00477635": {
+  "manual": "RM0456",
+  "hz": 4000000,
+  "quotes": [
+   "MSIS oscillator, at 4 MHz, is selected as system clock"
+  ],
+  "pages": [
+   498
+  ]
+ },
+ "RM0490": {
+  "manual": "RM0490",
+  "hz": 12000000,
+  "quotes": [
+   "HSISYS clock derived from HSI48 oscillator is selected as system clock",
+   "HSI48 clock signal is generated from an internal 48 MHz",
+   "000: 1 001: 2 010: 4 (reset value)"
+  ],
+  "pages": [
+   127,
+   125,
+   134
+  ]
+ }
 }

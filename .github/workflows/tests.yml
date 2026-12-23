@@ -181,6 +181,9 @@ jobs:
             echo "TINYUSB_PATH=$RUNNER_TEMP/tinyusb"
             echo "TRACEWRIGHT_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
 
+      - name: SVDs for the ADC recipe tests (pinned commit, hashes checked)
+        run: '"$PY" tests/fetch_modelgen_svds.py'
+
       - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
         run: '"$PY" -m kicad_mcp.fwsim'
 

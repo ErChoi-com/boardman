@@ -92,6 +92,13 @@ adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures),
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
 
+## STMicroelectronics SVDs (modm-io/cmsis-svd-stm32)
+https://github.com/modm-io/cmsis-svd-stm32 (Apache License 2.0, Copyright (c) 2025 STMicroelectronics)
+
+`tests/data/modelgen_adc/svd/cmsis-svd-stm32/stm32c0/STM32C011.svd` and `.../stm32g4/STM32G431.svd` are ST's SVDs
+from commit e79021a, cut to the ADC block the recipe tests read (modelgen/adc/make_test_svds.py); each keeps
+its licence header unchanged.
+
 # Used by tests, not included
 
 ## libopencm3
@@ -118,6 +125,19 @@ https://github.com/hathach/tinyusb (MIT License, Copyright (c) 2012-2026 Ha Thac
 `tests/test_usbip.py` builds two of its examples, unmodified, from a checkout of commit 7b6a802, when one is given.
 
 # Fetched at setup, not included
+
+## STMicroelectronics SVDs (cmsis-svd/cmsis-svd-data)
+https://github.com/cmsis-svd/cmsis-svd-data (STMicro files: ST's End User License Agreement, data/STMicro/License.html)
+
+`tests/fetch_modelgen_svds.py` downloads the STM32F103xx, F407, L0x3 and L15xC SVDs from commit c65f855, checks
+each one's SHA-256 (tests/data/modelgen_adc/svd/fetch.json) and puts them beside the cut ones, for the ADC recipe
+tests. They are not in this repository.
+
+## Reference manuals
+No text of ST's or Puya's reference manuals is in this repository. `tests/data/modelgen_adc/manuals` holds
+stand-ins written by modelgen/adc/make_test_manuals.py: section and figure numbers with placeholder titles, page
+markers, and the register and field names a cited page prints. Elsewhere, sources cite document, page and value,
+with at most a short quote.
 
 ## avr8js
 https://github.com/wokwi/avr8js (MIT License, Copyright (c) 2019-2025 Uri Shaked)

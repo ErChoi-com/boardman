@@ -1,5 +1,9 @@
-"""The ADC recipe checker and build script (modelgen/adc). Needs the downloaded SVDs and the manuals' text;
-skipped without them."""
+"""The ADC recipe checker and build script (modelgen/adc).
+
+They read the chips' SVDs and the manuals' text. By default those are the stand-ins in tests/data/modelgen_adc:
+ADC blocks cut from the SVDs that may be shared, the others fetched by tests/fetch_modelgen_svds.py, and manual
+stand-ins holding only contents, figure numbers and the names on cited pages (modelgen/adc/make_test_manuals.py),
+since the manuals may not be copied. SVD_ROOT and MANUALS point them at the full downloads instead."""
 import copy
 import json
 import os
@@ -9,12 +13,15 @@ from pathlib import Path
 import pytest
 
 ADC = Path(__file__).resolve().parent.parent / "modelgen" / "adc"
-SVD = ADC.parent / "dl"
-MANUALS = Path(os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
+DATA = Path(__file__).resolve().parent / "data" / "modelgen_adc"
+SVD = Path(os.environ.get("SVD_ROOT", DATA / "svd"))
+MANUALS = Path(os.environ.get("MANUALS", DATA / "manuals"))
 sys.path.insert(0, str(ADC))
 sys.path.insert(0, str(ADC.parent / "gen"))
 
-pytestmark = pytest.mark.skipif(not (SVD.exists() and MANUALS.exists()), reason="SVDs or manual text not here")
+pytestmark = pytest.mark.skipif(
+    not (SVD / "cmsis-svd-data" / "data" / "STMicro" / "STM32F103xx.svd").exists(),
+    reason="SVDs not fetched: run tests/fetch_modelgen_svds.py")
 
 CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011"]
 
@@ -131,8 +138,6 @@ def test_every_version_is_in_the_module():
 def test_puya_manual_contents_and_figures():
     import check_recipe
     txt = MANUALS / "py32f030_rm.txt"
-    if not txt.exists():
-        pytest.skip("PY32F030 manual text not here")
     toc = check_recipe.contents(str(txt))
     assert toc["14.10.8"] == (155, 155) and toc["14.3"][0] == 134
     assert check_recipe.figures(str(txt))["14-1"] == 134

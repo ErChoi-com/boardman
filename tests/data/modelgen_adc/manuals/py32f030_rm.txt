@@ -1,0 +1,14 @@
+Stand-in for the manual's contents and the pages the ADC recipes cite; not the manual's text (modelgen/adc/make_test_manuals.py).
+14.3     Section 14.3...... 134
+14.3.1     Section 14.3.1...... 134
+14.3.2     Section 14.3.2...... 135
+14.10.8     Section 14.10.8...... 155
+14.10.9     Section 14.10.9...... 155
+14.10.10     Section 14.10.10...... 156
+图 14-1 Figure 14-1
+ADC ADCAL ADEN ADSTART ADSTP ALIGN AWD AWDCH
+AWDEN AWDSGL CONT DATA DISCEN DMA DMACFG DMAEN
+EOC EOSMP EXTEN EXTSEL OVR OVRMOD SCANDIR VREFINT
+WAIT
+
+134/412
