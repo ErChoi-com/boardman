@@ -285,6 +285,17 @@ def test_a_different_chip_fails(work):
         assert (not _bad(res, "mcu")) == ok, (mcu, res["findings"])
 
 
+def test_a_pin_file_with_no_pins_is_not_a_pass(work):
+    """Nothing in the file to compare: passed is None and says why, in each format; a chip that is
+    named and wrong still fails. Catches: an empty pin map read as 'every pin matches'."""
+    sch = _mcu(work)
+    for fmt in ("ioc", "dts", "json"):
+        res = _F().check_firmware_pins(sch, _write(work, dict(GOOD, pins={}), fmt))
+        assert res["passed"] is None and res["status"] == "not checked" and "no pins" in res["why"], (fmt, res)
+    res = _F().check_firmware_pins(sch, _write(work, {"mcu": "STM32F103C8Tx", "pins": {}}, "json"))
+    assert res["passed"] is False and _bad(res, "mcu"), res
+
+
 def test_uart_lines_must_cross(work):
     """The MCU's TX goes to the bridge's RXD. Wired TX to TXD fails on both lines; a header (pins
     with no role) says nothing. Catches: UART roles compared like I2C's (same name = right)."""

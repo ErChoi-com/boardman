@@ -30,7 +30,7 @@ from pathlib import Path
 from . import hierarchy as H
 from . import sexpr as S
 from .app import check_not_open, cli, mcp
-from .schematic import Sch, _lib_file, _lib_pins, _prop, _resolve_symbol, _uuid
+from .schematic import Sch, _lib_file, _lib_key, _lib_pins, _prop, _resolve_symbol, _uuid
 
 KINDS = ("rectangle", "circle", "arc", "polyline")
 LIST_KINDS = KINDS + ("bezier",)
@@ -593,12 +593,11 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
     pin = str(pin)
     _text(symbol, "symbol")
     sch = Sch(schematic_path)
-    if _embedded_span(sch.text, symbol):
-        lib_id = symbol
-    else:
+    lib_id = drawing = symbol
+    if not _embedded_span(sch.text, symbol):
         _, _, t = sch.find_symbol(symbol)
-        lib_id = S.first(t, "lib_id")[1]
-    span = _embedded_span(sch.text, lib_id)
+        lib_id, drawing = S.first(t, "lib_id")[1], _lib_key(t)
+    span = _embedded_span(sch.text, drawing)
     if not span:
         raise KeyError(f"{lib_id} is not embedded in {sch.path.name}")
     text, n = _set_pin_type_in(sch.text, span[0], pin, electrical_type)
@@ -626,7 +625,7 @@ def set_symbol_pin_type(schematic_path: str, symbol: str, pin: str, electrical_t
         lib_done = str(lf)
     sch.text = text
     sch.save()
-    users = sorted({_prop(t, "Reference") for _, _, t in sch.placed() if S.first(t, "lib_id")[1] == lib_id},
+    users = sorted({_prop(t, "Reference") for _, _, t in sch.placed() if _lib_key(t) == drawing},
                    key=_natkey)
     return {"lib_id": lib_id, "pin": pin, "type": electrical_type, "pins_changed": n,
             "symbols_affected": users, "library_file": lib_done}
@@ -636,7 +635,7 @@ def _sync_pins(text: str, lib_id: str, lib_tree) -> str:
     """Give every placed symbol of lib_id exactly one (pin "N" (uuid)) per pin of its unit."""
     for ss, se in reversed(list(S.top_level_blocks(text, "symbol"))):
         t = S.parse(text[ss:se])
-        if not S.first(t, "lib_id") or S.first(t, "lib_id")[1] != lib_id:
+        if not S.first(t, "lib_id") or _lib_key(t) != lib_id:
             continue
         unit = int(S.first(t, "unit")[1]) if S.first(t, "unit") else 1
         want = []

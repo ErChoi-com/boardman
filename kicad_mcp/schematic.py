@@ -54,11 +54,21 @@ def _lib_text(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def _lib_block(lib_text: str, name: str) -> str:
+@lru_cache(maxsize=32)
+def _lib_index(lib_text: str) -> dict[str, tuple[int, int]]:
+    """Where each symbol of a library stands: {its name as written, quotes included: (start, end)}."""
+    out: dict[str, tuple[int, int]] = {}
     for s, e in S.top_level_blocks(lib_text, "symbol"):
-        if lib_text.startswith(f"(symbol {S.q(name)}", s):
-            return lib_text[s:e]
-    raise KeyError(name)
+        if m := re.compile(r'\(symbol ("(?:[^"\\]|\\.)*")').match(lib_text, s):
+            out.setdefault(m.group(1), (s, e))
+    return out
+
+
+def _lib_block(lib_text: str, name: str) -> str:
+    at = _lib_index(lib_text).get(S.q(name))
+    if at is None:
+        raise KeyError(name)
+    return lib_text[at[0]:at[1]]
 
 
 def _prop_name(prop: str) -> str:
@@ -121,6 +131,7 @@ def _lib_pins(block_tree, unit: int) -> list[dict]:
             pins.append({"number": num[1] if num else "", "name": nm[1] if nm else "",
                          "type": str(p[1]), "x": float(at[1]), "y": float(at[2]),
                          "angle": float(at[3]) if len(at) > 3 else 0.0,
+                         "hidden": any(c == "hide" or isinstance(c, list) and c[:2] == ["hide", "yes"] for c in p[3:]),
                          "length": float(S.first(p, "length")[1]) if S.first(p, "length") else 0.0})
     return pins
 
@@ -221,6 +232,12 @@ def _prop(tree, name: str):
     return None
 
 
+def _lib_key(t) -> str:
+    """The name a placed symbol's drawing has in the sheet's own lib_symbols: its lib_name, which KiCad writes when the
+    drawing is not the library's (the pins of a simulation model, an older version), else its lib_id."""
+    return str((S.first(t, "lib_name") or S.first(t, "lib_id"))[1])
+
+
 def _sym_summary(t) -> dict:
     at = S.first(t, "at")
     mir = S.first(t, "mirror")
@@ -233,7 +250,7 @@ def _sym_summary(t) -> dict:
 
 def _pin_positions(sch: Sch, t) -> list[dict]:
     info = _sym_summary(t)
-    lib = sch.lib_symbol_tree(info["lib_id"])
+    lib = sch.lib_symbol_tree(_lib_key(t))
     out = []
     for p in _lib_pins(lib, info["unit"]):
         x, y = _xform(p["x"], p["y"], info["x_mm"], info["y_mm"], info["rotation_deg"], info["mirror"])

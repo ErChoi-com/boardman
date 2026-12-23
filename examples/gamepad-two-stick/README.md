@@ -1,6 +1,6 @@
 # Two-stick USB gamepad (practice run 1)
 
-A 160 x 66 mm, 2-layer USB-C gamepad built end to end with tracewright: STM32F072C8T6, two
+A 160 x 66 mm, 2-layer USB-C gamepad built end to end with boardman: STM32F072C8T6, two
 analog thumbsticks with press, D-pad, ABXY, L/R, Select, Start, rumble motor, SWD header.
 Symmetric layout: D-pad top left, ABXY top right, both sticks low and toward the middle.
 Placed, routed with the built-in router (`route_board`) and

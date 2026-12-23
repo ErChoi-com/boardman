@@ -3,7 +3,7 @@
 #ifndef REGS_H
 #define REGS_H
 #include <stdint.h>
-#ifdef TW_HOST                           /* host build: registers are tracewright's mock */
+#ifdef TW_HOST                           /* host build: registers are boardman's mock */
 volatile uint32_t *tw_reg(uint32_t addr);
 #define REG32(a) (*tw_reg((uint32_t)(a)))
 #else
