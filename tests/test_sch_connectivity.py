@@ -158,3 +158,14 @@ def test_names_join_whatever_kind_they_are(project):
         else:
             SC.label_pin(sch, r["pins"][0]["pin"], "+5V", kind=kind)
     _as_kicad(sch, pins)
+
+
+def test_a_hidden_supply_pin_is_on_the_net_of_its_name(project):
+    """Old logic symbols hide their supply pins, and KiCad joins those by name with no wire."""
+    sch, pins = project["schematic"], []
+    for i in range(2):
+        pins += SC.add_symbol(sch, "Regulator_Linear:AMS1117-3.3", 50.8 + 50.8 * i, 50.8)["pins"]
+    r = SC.add_symbol(sch, "Device:R", 50.8, 101.6)
+    SC.add_symbol(sch, "power:GND", r["pins"][1]["x_mm"], r["pins"][1]["y_mm"])
+    _edit(sch, lambda t: re.sub(r'(\(pin power_in line)((?:(?!\(pin )[\s\S])*?\(name "GND")', r"\1 (hide yes)\2", t, count=1))
+    _as_kicad(sch, pins + r["pins"])

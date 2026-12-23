@@ -121,6 +121,7 @@ def _lib_pins(block_tree, unit: int) -> list[dict]:
             pins.append({"number": num[1] if num else "", "name": nm[1] if nm else "",
                          "type": str(p[1]), "x": float(at[1]), "y": float(at[2]),
                          "angle": float(at[3]) if len(at) > 3 else 0.0,
+                         "hidden": any(c == "hide" or isinstance(c, list) and c[:2] == ["hide", "yes"] for c in p[3:]),
                          "length": float(S.first(p, "length")[1]) if S.first(p, "length") else 0.0})
     return pins
 

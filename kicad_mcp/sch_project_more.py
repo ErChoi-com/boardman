@@ -1079,7 +1079,8 @@ class _Conn:
     things connect where their connection points coincide (pin ends, wire ends, labels, junctions,
     no-connects, sheet pins, bus-entry ends). Along a wire's middle only a junction or a label joins
     it: a pin end or another wire's end resting on a wire's middle does not connect. Labels of the
-    same text join, whatever their kind, and so do power symbols by value."""
+    same text join, whatever their kind, and so do power symbols by value
+    and a part's hidden power inputs by pin name."""
 
     MEMBERS = ("pin", "label", "nc", "spin", "entry")  # what makes a pin 'connected' for ERC
 
@@ -1090,6 +1091,7 @@ class _Conn:
         self.labels: list = []  # (head, text, key, node)
         self.wires: list = []   # (node, a, b)
         self.at: dict = {}      # key -> [node]
+        self.by_pin_name: set = set()   # hidden power inputs: on the net of their own name with no wire
         tree = sch.tree
         n = 0
 
@@ -1135,11 +1137,16 @@ class _Conn:
             except KeyError:
                 continue
             power = _is_power(sch, sym)
+            hidden = {p["number"] for p in SC._lib_pins(sch.lib_symbol_tree(SC._lib_key(sym)), SC._sym_summary(sym)["unit"]) if p["hidden"]}
             for pin in pins:
                 node = add("pin", pin["x_mm"], pin["y_mm"], pin["pin"])
                 self.pins.append((pin, node, power))
                 if power and by_name and pin["type"] == "power_in":   # a PWR_FLAG names no net
                     self.union(node, ("NAME", SC._prop(sym, "Value") or ""))
+                elif not power and pin["type"] == "power_in" and pin["pin"].rpartition(".")[2] in hidden:
+                    self.by_pin_name.add(node)
+                    if by_name:
+                        self.union(node, ("NAME", pin["name"]))
         for k, nodes in self.at.items():
             for node in nodes:
                 self.union(node, ("PT", k))
@@ -1592,7 +1599,7 @@ def list_unconnected_pins(schematic_path: str) -> dict:
     members = c.members()
     out = []
     for p, node, power in c.pins:
-        if power or p["type"] == "no_connect":
+        if power or p["type"] == "no_connect" or node in c.by_pin_name:
             continue
         if len(members.get(c.find(node), ())) <= 1:
             out.append({k: p[k] for k in ("pin", "name", "type", "x_mm", "y_mm")})
