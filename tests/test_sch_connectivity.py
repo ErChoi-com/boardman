@@ -184,3 +184,22 @@ def test_two_bus_entries_at_one_point_of_the_bus_are_two_nets(project):
         SC.add_wire(sch, [[104.14, 76.2 + dy], [104.14, end["y_mm"]], [end["x_mm"], end["y_mm"]]])
         SC.add_label(sch, f"D{i}", 104.14, end["y_mm"])
     _as_kicad(sch, pins)
+
+
+def test_parts_are_named_as_in_this_project_not_the_one_they_came_from(project):
+    """A sheet copied from another project keeps that one's references in the fields; KiCad goes by the instances.
+    Catches: two parts called R1, and the net of one told for the other."""
+    sch = project["schematic"]
+    pins = _wired(sch)
+    s = SC.Sch(sch)
+    a, b, _ = s.find_symbol("R2")
+    block = s.text[a:b].replace('(property "Reference" "R2"', '(property "Reference" "R1"')
+    block = block.replace("(instances", """(instances
+			(project "elsewhere"
+				(path "/00000000-0000-4000-8000-000000000001"
+					(reference "R1")
+					(unit 1)
+				)
+			)""")
+    Path(sch).write_text(s.text[:a] + block + s.text[b:], encoding="utf-8")
+    _as_kicad(sch, pins)

@@ -1084,7 +1084,7 @@ class _Conn:
 
     MEMBERS = ("pin", "label", "nc", "spin", "entry")  # what makes a pin 'connected' for ERC
 
-    def __init__(self, sch: SC.Sch, by_name: bool = True):
+    def __init__(self, sch: SC.Sch, by_name: bool = True, refs: dict | None = None):
         self.p: dict = {}
         self.kinds: dict = {}   # node -> kind
         self.pins: list = []    # (pin dict, node, is_power)
@@ -1140,6 +1140,8 @@ class _Conn:
                 pins = SC._pin_positions(sch, sym)
             except KeyError:
                 continue
+            if ref := (refs or {}).get(str((S.first(sym, "uuid") or [None, None])[1])):
+                pins = [p | {"pin": f"{ref}.{p['pin'].rpartition('.')[2]}"} for p in pins]
             power = _is_power(sch, sym)
             hidden = {p["number"] for p in SC._lib_pins(sch.lib_symbol_tree(SC._lib_key(sym)), SC._sym_summary(sym)["unit"]) if p["hidden"]}
             for pin in pins:
@@ -1179,6 +1181,18 @@ class _Conn:
         return out
 
 
+def _kicad_refs(sch: SC.Sch) -> dict:
+    """{symbol uuid: the reference KiCad gives it} for a sheet used once. KiCad reads it from the symbol's instances; the
+    Reference field may hold another project's, as after a sheet is copied."""
+    refs = {str(S.first(t, "uuid")[1]): {str(q[1]): str(S.first(q, "reference")[1]) for p in S.find(S.first(t, "instances"), "project")
+                                         for q in S.find(p, "path")} for _, _, t in sch.placed()
+            if S.first(t, "instances") and S.first(t, "uuid")}
+    if all(len(set(r.values())) < 2 for r in refs.values()):
+        return {}
+    _, paths = H.instance_paths(sch.path)
+    return {u: r[paths[0]] for u, r in refs.items() if len(paths) == 1 and paths[0] in r}
+
+
 @mcp.tool()
 def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> dict:
     """What is connected at a point (a pin end, a wire anywhere along it, a junction or a label):
@@ -1190,7 +1204,7 @@ def schematic_connections_at(schematic_path: str, x_mm: float, y_mm: float) -> d
     from .sync import _read_netlist
     x, y = _num(x_mm, "x_mm"), _num(y_mm, "y_mm")
     sch = _sch(schematic_path)
-    c = _Conn(sch, by_name=True)
+    c = _Conn(sch, by_name=True, refs=_kicad_refs(sch))
     k = _key(x, y)
     here = list(c.at.get(k, []))
     here += [node for node, a, b in c.wires if node not in here and _on_segment(x, y, a, b, 1e-3)]
@@ -1599,7 +1613,7 @@ def list_unconnected_pins(schematic_path: str) -> dict:
     only a dangling wire still counts). No-connect type pins are left out, as ERC does. Fix each by
     wiring it, labelling it (label_pin) or marking it with add_no_connect."""
     sch = _sch(schematic_path)
-    c = _Conn(sch, by_name=False)
+    c = _Conn(sch, by_name=False, refs=_kicad_refs(sch))
     members = c.members()
     out = []
     for p, node, power in c.pins:
