@@ -394,6 +394,29 @@ Renode run, one stage per test (about 15 minutes).
 - File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live_*` tools on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
 - Live tools need **Preferences > Plugins > Enable KiCad API** (already switched on here) and the board open in the PCB editor. They time out after 5 s if KiCad doesn't answer.
 
+## Drawing rules
+
+How a schematic is drawn is a short list of rules (`kicad_mcp/drawing_rules.py`). Each has a switch in the
+project's `kicad_mcp_style.json` (`set_schematic_style(path, {"few_crossings": false})`), on by default. A rule
+that is off is not judged: `check_drawing` lists it under `off` with the findings it left alone, and it neither
+passes nor fails the board. Two rules have no switch.
+
+| Rule | Switch | What it asks | Its numbers |
+|---|---|---|---|
+| `no_overlap` | none | nothing drawn lies on anything else: bodies, pins, texts, labels, flags, wires through a body or text, the frame and the title block | |
+| `connections_shown_true` | none | no two names on one point, no part without a connection, wires straight, pins on the grid | |
+| `spacing` | yes | bodies at least `min_clearance` apart; a text at least `text_room` from a foreign wire, pin or text | `min_clearance`, `text_room`, `clearance`, `text_clearance`, `block_gap` |
+| `parts_with_their_circuit` | yes | a small part is wired to the part it shares a signal with, not parked on labels | |
+| `decoupling_at_its_pin` | yes | a capacitor to ground is wired to the pin it serves and stands near it | `decap_max` |
+| `few_crossings` | yes | at most `max_crossings` wire crossings per sheet | `max_crossings` |
+| `ground_points_down` | yes | ground symbols down, supplies up | |
+| `signal_flow` | yes | signals run the style's `flow`; power enters where the flow starts | `flow`, `flow_share` |
+| `long_wires_become_labels` | yes | a connection longer than `label_length` is a pair of labels | `label_length` |
+
+`auto_layout_schematic` draws a sheet in up to four fixed ways and keeps the one the check finds least wrong
+with. It reads two of the switches so far (`few_crossings`, `long_wires_become_labels`); the others only stop
+the check from judging.
+
 ## Speed
 
 - Boards stay loaded between calls (up to 4). A cached board is reused only while the board file and its .kicad_pro are unchanged on disk, so edits by KiCad, kicad-cli or another process force a reload; a tool that fails drops the cache. On KiCad's `video` demo (189 footprints, 8740 tracks) this saves a 0.63 s load per call.
