@@ -10,7 +10,7 @@ Nothing here names a signal, a class or a chip. From the examples (Renode's file
 learns:
 - which signals an output carries: for (peripheral class, output), the signals at least one of whose channels
   the example lists on that output, in every example that has the signal (ST lists every channel a remappable
-  request can take; Renode's files wire one remap setting), shown by EXAMPLES blocks (an I2C's
+  request can take; Renode's files wire one remap setting), shown by EXAMPLES different observations (an I2C's
   RxDMARequest: RX; a UART class's single DMARequest: RX and TX);
 - only outputs that every example wires to DMA or DMAMUX blocks alone (an output that also drives an interrupt
   line or a pin is not a DMA request, whatever a file does with it);
@@ -25,8 +25,8 @@ from functools import lru_cache
 
 import stdata
 
-EXAMPLES = 2          # example blocks (on any chips) whose channels must show a (class, output) signal before it is
-                      # used: each instance sits on other channels, so each is a separate test of the signal
+EXAMPLES = 2          # different observations (a signal's channels, the numbers wired) that must show a (class,
+                      # output) signal before it is used; two chips with one table and one wiring are one
 AGREE = 0.9           # share of a target class's example links that must fit one numbering to use it
 CH = re.compile(r"^(.+)_CH(\d+)$")
 
@@ -34,7 +34,7 @@ CH = re.compile(r"^(.+)_CH(\d+)$")
 @lru_cache(maxsize=None)
 def st_dma(device: str) -> dict:
     """{peripheral base: {(signal, target base, number)}} over the ST parts an SVD's device name stands for, where
-    every part that has the peripheral agrees. number: the channel's 0-based index in its DMA (ST's `channel`
+    every part that has the peripheral agrees (None where they differ). number: the channel's 0-based index in its DMA (ST's `channel`
     field, DMA1_CH4 -> 3 as the core's dma_channels list numbers it), or the request number when the request goes
     to a DMAMUX or to a DMA that selects by request (`dmamux`/`dma` with `request`). A remapped request lists every
     channel it can take (F1/F0: `remap`), as Renode's files do ("depends on SYSCFG_CFGR1")."""
@@ -63,18 +63,22 @@ def st_dma(device: str) -> dict:
                     out.add((x["signal"], t, n))
             per[p["address"]] = frozenset(out)
         seen.append(per)
+    return _agreed(seen)
+
+
+def _agreed(seen) -> dict:
+    """{base: entries} where every part that has the block agrees; {base: None} where they differ (DISPUTED)."""
     res = {}
     for a in {a for s in seen for a in s}:        # a part without the peripheral says nothing against it
         vals = [s[a] for s in seen if a in s]
-        if all(v == vals[0] for v in vals):
-            res[a] = set(vals[0])
+        res[a] = set(vals[0]) if all(v == vals[0] for v in vals) else None
     return res
 
 
 @lru_cache(maxsize=None)
 def st_mux(device: str) -> dict:
     """{DMAMUX base: {(output, DMA base, channel)}}: which DMA channel each DMAMUX output drives, from the core's
-    dma_channels list (DMA1_CH1: dmamux DMAMUX1, dmamux_channel 0), where every part agrees. H7: DMAMUX1's
+    dma_channels list (DMA1_CH1: dmamux DMAMUX1, dmamux_channel 0), where every part agrees (None where not). H7: DMAMUX1's
     outputs to DMA1 and DMA2, DMAMUX2's to the BDMA."""
     seen = []
     _, core = stdata.device_pattern(device)
@@ -87,16 +91,11 @@ def st_mux(device: str) -> dict:
             if m is not None and d is not None and x.get("dmamux_channel") is not None:
                 per.setdefault(m, set()).add((x["dmamux_channel"], d, x["channel"]))
         seen.append({k: frozenset(v) for k, v in per.items()})
-    res = {}
-    for a in {a for s in seen for a in s}:
-        vals = [s[a] for s in seen if a in s]
-        if all(v == vals[0] for v in vals):
-            res[a] = set(vals[0])
-    return res
+    return _agreed(seen)
 
 
 def _targets(st: dict) -> set:
-    return {t for v in st.values() for _, t, _ in v}
+    return {t for v in st.values() if v for _, t, _ in v}
 
 
 def _examples(chips):
@@ -108,7 +107,7 @@ def _examples(chips):
             continue
         targets = _targets(st)
         for bn, e in R.items():
-            if e.get("addr") not in st or e["addr"] in targets:
+            if not st.get(e.get("addr")) or e["addr"] in targets:
                 continue
             by = {}
             for c, tn, idx in e.get("links", []):
@@ -148,7 +147,7 @@ def learn(chips) -> dict:
     for chip, device, R in chips:                # the DMAMUX examples' outputs vote too
         mux = st_mux(device)
         for e in R.values():
-            if e.get("addr") not in mux:
+            if not mux.get(e.get("addr")):
                 continue
             for c, tn, idx in e.get("links", []):
                 t = R.get(tn.partition("#")[0]) or {}
@@ -176,43 +175,42 @@ def learn(chips) -> dict:
             cases.setdefault((bt, c), []).append(((chip, ba), listed, by_sig))
     shared = set()                               # (class, output) an example also wires to something not a DMA:
     for chip, device, R in chips:                # an interrupt line or a pin. Renode's F0 file sends USART IRQ and
-        targets = _targets(st_dma(device)) | set(st_mux(device))   # timer interrupts to the DMA as well; written
-        for e in R.values():                     # elsewhere they would start a transfer on every interrupt,
-            if e.get("type") is None:            # DMA enabled or not
+        st = st_dma(device)                      # timer interrupts to the DMA as well; written elsewhere they would
+        if not st:                               # start a transfer on every interrupt, DMA enabled or not. Only a
+            continue                             # chip with ST's table can say which of its blocks are DMAs
+        targets = _targets(st) | set(st_mux(device))
+        for e in R.values():
+            if e.get("type") is None:
                 continue
             for c in e.get("irqs", {}):
                 shared.add((e["type"], c))
             for c, tn, _ in e.get("links", []):
                 if (R.get(tn.partition("#")[0]) or {}).get("addr") not in targets or "#" in tn:
                     shared.add((e["type"], c))
-    cand = {}
+    # A signal is on an output when every example that has the signal lists one of its channels there, and it is
+    # shown there when some example lists a number only that signal's channels have (USART1 TX on 4, RX on 5: both
+    # shown). It must be shown by EXAMPLES different observations, a channel set with the numbers wired to it: F4
+    # and F429, one table and one file, are one; F0's USARTs, one channel set wired three ways, are three.
+    # A signal never shown apart from another (TIM1's COM and TRIG, always on one channel) is not written.
+    out = {}
     for key, cs in cases.items():
         if key[1].startswith("[") or key in shared:   # a range of outputs, or one that is not only a DMA request
             continue
         every = set().union(*(set(bs) for _, _, bs in cs))
-        c_ = {s for s in every
-              if all(bs[s] & listed for _, listed, bs in cs if s in bs)
-              and len({ex_ for ex_, _, bs in cs if s in bs}) >= EXAMPLES}
-        if c_:
-            cand[key] = c_
-    # A signal is shown on an output when some example lists there a number only that signal's channels have
-    # (USART1 TX on 4, RX on 5: both shown). Signals that always share their channels with another candidate
-    # (TIM1's COM and TRIG, both on DMA1 channel 4) are tied: the examples cannot tell them apart.
-    shown = {}
-    for key, c_ in cand.items():
-        shown[key] = {s for s in c_ for _, listed, bs in cases[key] if s in bs
-                      for x in bs[s] & listed if not any(x in bs.get(t, ()) for t in c_ - {s})}
-    out = {}
-    for key, c_ in cand.items():                 # a tied signal shown on another output of the class is that one's
-        other = {s for k2, sh in shown.items() if k2[0] == key[0] and k2 != key for s in sh}
-        tied = c_ - shown[key] - other
-        if shown[key] or tied:
-            out[key] = {"shown": shown[key], "tied": tied}
+        c_ = {s for s in every if all(bs[s] & listed for _, listed, bs in cs if s in bs)}
+        shown = set()
+        for s in c_:
+            proofs = {(frozenset(bs[s]), frozenset(listed)) for _, listed, bs in cs if s in bs
+                      if any(not any(x in bs.get(t, ()) for t in c_ - {s}) for x in bs[s] & listed)}
+            if len(proofs) >= EXAMPLES:
+                shown.add(s)
+        if shown:
+            out[key] = shown
     unexplained = 0
     for key, cs in cases.items():
-        sig = out.get(key, {"shown": set(), "tied": set()})
+        sig = out.get(key, set())
         for _, listed, bs in cs:
-            unexplained += len(listed - set().union(*(bs[s] for s in sig["shown"] | sig["tied"] if s in bs)))
+            unexplained += len(listed - set().union(*(bs[s] for s in sig if s in bs)))
     return {"signals": out, "offset": offset, "unexplained": unexplained, "keys": len(cases)}
 
 
@@ -240,7 +238,7 @@ def links(gen: dict, device: str, model: dict) -> list:
         return []
     at = {g.get("addr"): n for n, g in gen.items() if g.get("addr") is not None}
     targets = {at[t] for t in _targets(st) if t in at}
-    made, dropped, skipped = 0, 0, set()
+    made, dropped, skipped, disputed = 0, 0, set(), set()
     for n, g in gen.items():
         a = g.get("addr")
         if a not in st or n in targets:
@@ -249,24 +247,18 @@ def links(gen: dict, device: str, model: dict) -> list:
         keep = [l for l in old if l[1].partition("#")[0] not in targets]
         dropped += len(old) - len(keep)
         new = []
+        if st[a] is None:                         # ST's parts give this block different channels: no copy stays
+            disputed.add(n)                       # and none is written
         for (bt, c), sig in model["signals"].items():
-            if bt != g["type"]:
+            if bt != g["type"] or st[a] is None:
                 continue
             nums = {}                             # target base -> numbers, per signal
             for s, ta, num in st[a]:
                 nums.setdefault(s, {}).setdefault(ta, set()).add(num)
             want = {}                             # target base -> ST numbers this output takes
-            for s in sig["shown"] & set(nums):
+            for s in sig & set(nums):
                 for ta, ns in nums[s].items():
                     want.setdefault(ta, set()).update(ns)
-            tied = [nums[s] for s in sig["tied"] if s in nums]
-            if tied:                              # only the channels every tied signal has: where they part,
-                for ta in set(tied[0]):           # which is which the examples do not say
-                    common = set.intersection(*(t.get(ta, set()) for t in tied))
-                    want.setdefault(ta, set()).update(common)
-                    if any(t.get(ta, set()) != common for t in tied):
-                        skipped.add(f"{n} {c}: {'/'.join(sorted(s for s in sig['tied'] if s in nums))} on "
-                                    "different channels, which the examples never tell apart")
             for ta, ns in sorted(want.items()):
                 t = at.get(ta)
                 if t is None:
@@ -284,11 +276,15 @@ def links(gen: dict, device: str, model: dict) -> list:
         g["links"] = keep + new
     mux = st_mux(device)
     muxed, mux_skip = 0, set()
-    for ma, outs in sorted(mux.items()):         # DMAMUX output k -> the DMA channel ST says it drives
-        n = at.get(ma)
+    for ma, outs in sorted(mux.items(), key=lambda t: t[0]):   # DMAMUX output k -> the DMA channel ST says
+        n = at.get(ma)                                          # it drives
         if n is None:
             continue
         g = gen[n]
+        if outs is None:                          # ST's parts differ: the copied links give way, none written
+            disputed.add(n)
+            g["links"] = [l for l in g.get("links", []) if l[1].partition("#")[0] not in targets]
+            continue
         dmas = {at[d] for _, d, _ in outs if d in at}
         new = []
         for o, d, ch in sorted(outs):
@@ -302,6 +298,8 @@ def links(gen: dict, device: str, model: dict) -> list:
         g["links"] = [l for l in g.get("links", []) if l[1].partition("#")[0] not in dmas | targets] + new
         muxed += len(new)
     notes = []
+    if disputed:
+        notes.append("DMA links not written, ST's parts of this line disagree on them: " + ", ".join(sorted(disputed)))
     if muxed:
         notes.append(f"DMAMUX -> DMA links: {muxed}, from ST's DMA channel table (each channel's DMAMUX output)")
     if mux_skip:

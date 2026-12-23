@@ -1,5 +1,9 @@
 # STM32 families: what a generated model can be used for (2026-12-22, Renode 1.17.1)
 
+> Written before a3fe4a1. Since then WBA52 is paired with its own SVD (STM32WBA52, ST's cmsis-svd-stm32), so
+> the table's "paired with a U5 SVD" notes describe the run below, not today's pairing; see link_causes.md,
+> "Wiring step 2". The table has not been rerun.
+
 One part per STM32 family, 27 families (`gen/familychips.json`). Ten of them are families Renode ships a file
 for (F0, F1, F4, F7, G0, H7, L0, L1, L5, WBA); here every family's model is generated from its SVD, the
 shipped file is not used. Results are from one common run of all 27 (`gen/newchip.py`, then

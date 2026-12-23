@@ -211,7 +211,7 @@ listed in samples.json, then keep only the WBA52 row of its output.
 **Correction to 2245d40.** It claimed that G431 `[6-11] -> dma2@[1-6]` matched RM0440 p.420. The audit and
 the sources show three faults:
 - It numbered the DMAMUX's outputs by channel. Renode's STM32_DMAMUX numbers them by register slot: CxCR at
-  4·x, STM32_DMAMUX.cs. On G431 (category 2), DMAMUX channels 6–11 sit in slots 8–13. RM0440 p.424 note a
+  4·x, STM32_DMAMUX.cs. On G431 (category 2), DMAMUX channels 6–11 sit in slots 8–13. RM0440 p.429 note a
   says so, and G431's CMSIS header puts `DMAMUX1_Channel6_BASE` at +0x20. So DMA2 channel 1 is output 8.
   Firmware writing DMAMUX1_Channel6 configures Renode's channel 8, which 2245d40 left unwired. The ADC tests
   did not see this: the ADC uses DMA1.
@@ -243,12 +243,171 @@ Spot checks against the manuals:
 - L0 USART1 RX on channels 3 and 5.
 - H7 USART1 RX on DMAMUX request 41.
 
-Renode's STM32DMA ignores the stream's channel-select field (STM32DMA.cs: any request on a stream starts it).
-So on F4/F7, every request ST lists for a stream reaches it, as on the hardware, where each peripheral's own
-DMA-enable bit gates its request. That holds only where Renode's peripheral classes do the same.
+Renode's STM32DMA has no channel-select field (STM32DMA.cs: any request on a stream starts it). On F4/F7 the
+generator writes every stream ST lists for a request, so firmware may pick either one. The hardware differs
+there: a stream takes only the request its CHSEL selects. In Renode, one peripheral's request also starts
+another stream that firmware has set up for a different peripheral, when both have DMA enabled at once. One
+example: I2C1 RX on stream 0 while USART2 RX uses stream 5, which also serves I2C1 RX. Renode's own F4 file
+avoids this by wiring one stream (spi2 -> dma1@3), at the cost of the other. The same goes for STM32_UART's
+DMARequest: the examples show it carrying RX and TX, so it goes to the TX channel too. Renode's class raises it
+only on reception (DMAT is a tagged flag), so a received byte also starts the TX channel when that channel is
+enabled. Neither case is checked.
 
-**Not verified:** no firmware test runs a peripheral's DMA transfer on a generated model. The ADC tests run
-DMAMUX -> DMA1 on G431 and C011 only.
+**Firmware check (fw/dma.c, fw/dma_run.py).** USART1 receives "DMA!" by DMA into RAM, with the DMA's
+transfer-complete interrupt. Every number in the firmware comes from the reference manual, cited per chip in
+dma_run.py, and none from ST's stm32-data table that the generator reads. A pass needs the buffer to hold
+"DMA!", exactly one TC interrupt, and the count register at 0. Each model also runs with a planted fault: USART1's
+receive request moves off every input it was wired to, onto the next free DMA input or DMAMUX request. That
+planted run must boot and fail.
+
+| model | kind | result | planted fault |
+|---|---|---|---|
+| F4 (generated, leave-one-out) | fixed streams, DMA2 stream 2 | pass | caught |
+| L071 (generated, leave-one-out) | fixed channels + CSELR, channel 3 | pass | caught |
+| G431 (family model) | DMAMUX with the slot gap: DMA2 ch1 = slot 8 | pass | caught |
+| C011 (family model) | DMAMUX, DMA1 ch1 | pass | caught |
+| F103 (generated, leave-one-out) | fixed channels, channel 5 | **fail**: no link | n/a |
+| F103, Renode's own file (control) | | pass | caught |
+| G431 with 2245d40's numbering (`[6-11] -> dma2`) | | **fail** (empty buffer) | |
+
+F103 fails because its USART class's DMA output (STM32_UART DMARequest) is learned only from F103's own file,
+which leave-one-out removes. H7 is not run: its generated EXTI and DMA need more than this step gives
+(below). Transmit by DMA cannot be checked: Renode's USART classes raise a DMA request only on reception.
+
+The first planted fault moved each request up by one. On Renode's F103 file, which wires the RX request to two
+channels (`@4|@5`), the shifted set (`@5|@6`) still held channel 5, so the plant passed. The plant now moves
+off the whole set.
+
+**What the check does not show** (from the audit):
+- Renode checks neither CHSEL (STM32DMA) nor CSELR (a placeholder register in STM32G0DMA). So the L071 row
+  tests the channel, not the request select.
+- The planted fault moves the request off every right input. It cannot catch an extra wrong link: F4 USART1 is
+  also wired to stream 7, the TX stream (the STM32_UART hazard above).
+- The leave-one-out models are hybrids: Renode's core with generated peripherals. The audit regenerated F4 and
+  L071 with the final code, and USART1's DMA links are unchanged.
+- The F4 model is an F469. dma_run.py cites RM0090 (F407), whose numbers are the same.
+
+**ST's parts disagree.** Where the parts an SVD stands for give a block different DMA channels, no DMA links
+are written for it, and a note says so. Before, such a block kept its copied links, with no note. On this data
+the only such block is the L0x3 DAC, and its output is unchanged. Counting the evidence by (channels, listed)
+observations, and dropping the "tied" logic, changes no learned signal in any leave-one-out run.
+
+## Wiring step 2: EXTI lines of peripherals (`gen/extilines.py`)
+
+Renode's STM32 files wire some peripherals into the EXTI as well as the NVIC: the line each chip's wakeup or
+event signal takes. For example, H7 `usart1: IRQ -> exti@26` ("26 USART1 wakeup", RM0433 Table 150) and
+`rtc: AlarmIRQ -> exti@17`. On the F/L/G parts, the RTC alarm reaches the NVIC only through its EXTI line.
+Neither the SVD nor ST's stm32-data has these lines. Each reference manual does, as a table ("EXTI line
+connections", "EXTI Event input mapping") or as a list ("EXTI line 17 is connected to the RTC Alarm event").
+
+extilines.py reads the manual that ST's stm32-data names for the chip. It uses the text of the st.com PDF,
+`pdftotext -layout`, under dl/manuals/<document id>.txt, which is not committed (Reproduce, below). It names
+no chip or peripheral. From the examples it learns, for each class and output, the role words of the line it
+goes to: "wakeup", "alarm", "wakeup timer". A role counts when two different rows show it and no row of that
+role goes to another output of the class. All 43 example links into an EXTI agree with their manual's table.
+
+Learned: USART IRQ = wakeup, I2C EventInterrupt = wakeup, RTC AlarmIRQ = alarm, RTC WakeupIRQ = wakeup timer,
+LPTIM = wakeup. On a generated chip, each table row that names one of its blocks (by ST's name for the block's
+address) with a learned role gets that link. A row that names the block alone ("LPTIM1"), as its only row,
+gets the class's single learned output when the class has one. "USART 1" (RM0367) is read as USART1. Copied
+links into the EXTI give way where the table gives the line to another block: G0's `rtc -> exti@19`, copied
+onto L552, whose RM0438 gives line 19 to TAMP.
+
+Manuals: RM0008 (F103), RM0038 (L151), RM0091 (F0), RM0367 (L0x3), RM0385 (F745), RM0386 (F469), RM0399
+(H745), RM0410 (F765), RM0433 (H7, read for the table only), RM0438 (L552), RM0444 (G0). WBA52 lists none.
+
+**The L151 and H7 EXTI drove no NVIC line.** Both were built from Renode's class catalogue, with no file
+example. The rule that reads "EXTI9_5 -> outputs 5-9" from the SVD's interrupt names ran only when the
+example showed numbered outputs. It now also runs when another example of the same class shows them. L151's
+EXTI now drives lines 6-10, 23 and 40, as in Renode's file. Line 20 -> NVIC 3 (the RTC wakeup) is not yet
+produced. H7's STM32H7_EXTI has no example of its class anywhere, and the catalogue records only named
+outputs, so it stays unwired. A GPIO interrupt never reaches the CPU on a generated H7, and that is reported
+in the model's notes.
+
+**Checks on the final code:** 21 chips load (17 did on a first try: SAM E70's TC and G0/L552's LPTIM, fixed
+below), the 27 family models load and their firmware output is identical to checkpoint 12's, the DMA firmware
+gives the table above, the ADC tests pass (G431 48/48, C011 55/55), and the 22 module tests pass.
+
+Two load failures found on the way, both fixed: borrowing numbered outputs from other examples turned SAM E70's
+TC1 (SVD names TC3-TC5) into outputs 3-5, which the class lacks, so borrowed numbers must fall within the
+outputs the class's examples show. And Renode's unnamed output (`-> exti@29` on an LPTIM) is the IRQ output, so
+a link learned for it joins the block's IRQ entry.
+
+L151's catalogue-built EXTI also needs a line count. It takes the manual's highest EXTI line + 1, which equals
+Renode's numberOfOutputLines on 6 of the 9 examples (F103 is one more, G0 three more, F4 one fewer). The rule
+applies where the block has no count, or has one copied from another chip that is too small for the chip's own
+lines. The audit found F0's EXTI with F103's 19 while the new links go to 23-28; it now has 32, as in Renode's
+file.
+
+The audit also found that the borrowed numbered outputs half-wired SAM E70's TC0, a block Renode's file lacks:
+it got `[1-2] -> nvic@[24, 25]`, with its own channel 0 missing. Borrowed outputs must now be the whole set an
+example of the class shows, and SAM E70's TC blocks are back to HEAD's (unwired).
+
+**Results** against e5e5c0d plus the DMA revision: links right 159/407 -> 160/410; wrong links that are ours,
+blocks 79 -> 63 and links 220 -> 203. The EXTI cause went from 45 to 28 wrong links of ours. 0 unexplained
+losses. The new not-comparable links are recorded in losses.tsv with their manual line, for example F4/F7
+`rtc AlarmIRQ -> exti@17`, which Renode's F4/F7 files leave out (they wire the alarm straight to NVIC 41).
+
+The 28 that remain are ours:
+- H7 (18): BDMA lines 66-73, ADC3 75, LPTIM1-5, LPUART1 64, I2C4 62/63, and RTC WakeupIRQ 19. Their rows
+  name no role learned from other chips ("BDMA CH0 interrupt"), the generated block has another class than
+  the examples that teach the role (H7's LPTIMs), or the output is shown only in H7's file (WakeupIRQ).
+- G0 and L071 i2c1 (EventInterrupt -> 23): the generator picks Renode's F1 I2C class there, while Renode uses
+  STM32F7_I2C. That is a class choice, cause 3 below.
+- G0 rtc (19), L071 rtc WakeupIRQ (20), L071 pwr (16): the role is learned only from the chip left out, or
+  the row names the block without a role and the class has more than one output.
+- L071 lptim1 (29): the role is learned in that run, but the generated L071 lptim is a Python peripheral
+  copied from F746, not STM32L0_LpTimer.
+- L151 rtc: Renode's file sends the RTC's one IRQ to line 20 (wakeup). Ours sends AlarmIRQ to 17, the line
+  RM0038 gives the alarm.
+- L552 rtc: Renode's file wires `-> exti@17` for its STM32L_RTC class. Ours, an STM32F4_RTC, has no role for
+  RM0438's bare "RTC" row.
+
+**What these links do today (from the audit).** Every generated EXTI routes only lines 0-15 to the NVIC.
+A link into line 17 or 25 therefore raises no interrupt yet. On F4/F7/L151 the RTC alarm also goes straight
+to nvic@41, so if the EXTI's line 17 is wired to the NVIC later, that NVIC line will have two drivers. Routing
+EXTI lines above 15 to the NVIC (RM0038: line 20 -> RTC_WKUP), and removing the direct link where the line goes
+through the EXTI, is the next part of this cause. It is not done.
+
+Other limits:
+- The parser cuts "EXTI line N is connected to ..." at "(", which drops RM0091's "available only on
+  F07x/F09x" and RM0008's connectivity-line-only line 19. That is right for the F091 example, but a line may
+  be written for a part that lacks it. RM0444's table has no per-part column at all.
+- The table scan can read rows of the next table ("0 No"). These are harmless today, since no block is named,
+  but they can raise the highest line used for the line count.
+- The EXTI block is found by ST's name prefix "EXTI".
+
+**Not verified:** no firmware test runs an interrupt through a generated peripheral -> EXTI link.
+
+## Wiring step 2: interrupt-line blocks matching neither ST nor Renode
+
+| block | ours | ST | Renode | cause |
+|---|---|---|---|---|
+| L552 fdcan1 | none | 39, 40 | 39, 40 | class: the generator picks CAN.STMCAN (bxCAN), not STM32_FDCAN, so no output fits |
+| L552 rtc | 2 | 3 | none | RM0438: NVIC 2 is RTC and 3 is RTC_S (secure); ST's data maps the block to the secure line |
+| H7 exti | none | 6-10, 23, 40 | many | no example of STM32H7_EXTI (above) |
+| H7 rtc | 41 | 2, 3, 41 | none (via the EXTI) | TAMP_STAMP and RTC_WKUP: WakeupIRQ is learned only from H7's file |
+| H7 hsem | 125, 126 | 126 | none | ST lists both lines in each core's NVIC and gives the CM4's HSEM signal to 126 (HSEM2); Renode's class has one output, so ours drives both |
+| L151 exti | 6-10, 23, 40 | same | also 3 | fixed above except line 20 -> 3 |
+| L151 rtc | 41 | 2, 3, 41 | none (via EXTI 20) | as H7 rtc |
+
+**F777 and WBA52 now.** F777 has no wrong link of ours left: its 129 are not comparable (85 GPIO pin links and
+43 DMA links Renode's file does not wire, and 1 EXTI line). WBA52 has 2, a pin link between PB7 and TIM1 CH3
+that Renode's file wires and ST's pin table does not give.
+
+**Other makers' 29 interrupt-line blocks.** None is changed in this step (SAM E70's TC blocks, which Renode's
+file lacks, were changed by mistake and are restored). Four kinds:
+- Ours wires the line the SVD gives and Renode's file wires none (19): FE310 uart0/uart1, i.MX RT1064 trng,
+  gpio1-9, flex_spi/flex_spi2, lpspi1-4; SAM4S spi. Ours follows the maker's data here.
+- Renode wires a line and ours none (5): RT1064 gpTimer1 (different class) and pwm2; SAM4S tc0_1_2 and
+  tc3_4_5 (one block for three timer channels, each with its own line) and rstc.
+- Different line sets on a block with several lines (5): RT1064 enet/enet2 (Renode 114 x4 + 115, ours 115),
+  K6xF uart0 (Renode 31, ours 30-32: status, error, LON) and eth, SAM E70 gem (Renode 39, ours 39 plus the
+  queue lines).
+- These are judged against Renode's file only: no maker's table here is read independently of the SVD.
+
+Only L151's EXTI is fixed here. The others need a class choice (fdcan1), an output only one chip's file
+shows (rtc WakeupIRQ), or a per-core rule (hsem).
 
 **Loss check.** linksplit's LINKS_AGAINST now flags any wrong link, ours or not comparable, that the earlier
 run lacked. That covers swaps at the same count and moves out of "renode wrong". With EVAL_BEFORE, it also
@@ -263,4 +422,13 @@ Reproduce:
 EVAL_AGAINST=<previous eval.json> EVAL_JOBS=8 python3 -I gen/evaluate.py <renode> dl/svd gen/pairs.tsv out.json
 EVAL_BEFORE=<previous eval.json> LINKS_AGAINST=<previous split.json> \
   python3 -I gen/linksplit.py out.json <renode> dl/svd gen/pairs.tsv split.json
+```
+
+**Reproduce (wiring step 2).** The manuals are not committed. For each document id that ST's stm32-data
+names (`docs`, type reference_manual), download `https://www.st.com/resource/en/reference_manual/<id>.pdf`
+and run `pdftotext -layout <id>.pdf dl/manuals/<id>.txt`. The DMA firmware check:
+```
+RENODE=<renode>/renode python3 -I fw/dma_run.py <out> stm32f4=<lc>/stm32f4.hybrid.repl \
+  stm32l071=<lc>/stm32l071.hybrid.repl stm32f103=<lc>/stm32f103.hybrid.repl \
+  stm32g431=<famall>/stm32g431.repl stm32c011=<famall>/stm32c011.repl
 ```

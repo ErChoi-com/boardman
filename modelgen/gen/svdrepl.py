@@ -1148,9 +1148,17 @@ def _build(sn, sp, k, score, known, catalogue, device):
     interrupts (by the example's wiring, carried over by role or by order) and links to other blocks."""
     stem, idx = _stem(sn)
     irqs, taken = {}, set()
-    numeric_ranges = any(c.startswith("[") and _numbered(c) for c in (k.get("ranges") or {}))
+    peers = [x for x in known if x["type"] == k["type"]] if k["chip"] == "library" else []
+    numeric_ranges = any(c.startswith("[") and _numbered(c) for x in [k] + peers
+                         for c in (x.get("ranges") or {}))   # the class's numbered outputs: the example's, or for a
+                                                             # class taken from the library another example's (L151's
+                                                             # EXTI: F103's file shows them)
     own_lines = {n: v for n, v in sp["irqs"].items() if n.upper() != sn.upper()}   # TIM16's own interrupt is no line 16
     named = _line_groups(own_lines, stem) if numeric_ranges else {}
+    if peers and not any(c.startswith("[") and _numbered(c) for c in (k.get("ranges") or {})) \
+            and not any(set(named) == _numbered_sources(x) for x in peers):
+        named = {}                               # only a whole set of outputs an example of the class shows: not
+                                                 # SAM E70's TC1 (TC3-5), nor its TC0 (1-2, the block's own TC0 out)
     sources = _numbered_sources(k)
     if sources and not named and sp.get("signals"):   # the vendor's per-signal table: CH1..CH7, EXTI0..EXTI15
         named = _indexed_lines(sp["signals"], "", min(sources))
@@ -1929,6 +1937,8 @@ def generate(svd_path, known, catalogue=(), reserved=(), core=None) -> tuple[dic
         notes += pinlinks.links(gen, read_svd(Path(svd_path))["name"] or "", pinlinks.model_for(known))
         import dmalinks                          # ST's DMA table: peripheral -> DMA/DMAMUX, DMAMUX -> DMA links
         notes += dmalinks.links(gen, read_svd(Path(svd_path))["name"] or "", dmalinks.model_for(known))
+        import extilines                         # the reference manual's EXTI table: peripheral -> EXTI line links
+        notes += extilines.links(gen, read_svd(Path(svd_path))["name"] or "", extilines.model_for(known))
     notes += event_links(gen, svd_path, known)
     for n, g in gen.items():                     # a link to a block left out goes with it
         for c, t, ix in g.get("links", []):
