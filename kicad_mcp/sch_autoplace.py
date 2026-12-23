@@ -1292,6 +1292,41 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     sch.save()
 
 
+_MOVES = ("symbol", "wire", "bus", "bus_entry", "junction", "no_connect", "label", "global_label",
+          "hierarchical_label", "text", "text_box", "sheet", "polyline", "rectangle", "circle", "arc", "image",
+          "netclass_flag", "directive_label", "rule_area")
+
+
+def shift_sheet(schematic_path: str, dx_mm: float, dy_mm: float) -> dict:
+    """Move everything drawn on one sheet by the same whole number of grid steps: for a saved drawing
+    that is fine as it is but stands in the title block or off centre. Nothing moves relative to
+    anything else, so the connections are the same. Refused when anything would leave the frame."""
+    from .sch_text import page
+    dx, dy = _snap(float(dx_mm)), _snap(float(dy_mm))
+    sch = SC.Sch(schematic_path)
+    text = sch.text
+    pat = re.compile(r"\((at|xy|start|end|mid|center)\s+(-?[\d.]+)\s+(-?[\d.]+)")
+    frame = page(text)["frame"]
+    out_of = []
+
+    def move(m):
+        x, y = float(m.group(2)) + dx, float(m.group(3)) + dy
+        if not (frame[0] <= x <= frame[2] and frame[1] <= y <= frame[3]):
+            out_of.append((round(x, 2), round(y, 2)))
+        return f"({m.group(1)} {S.fmt(x)} {S.fmt(y)}"
+    n = 0
+    for head in _MOVES:
+        for s_, e_ in reversed(list(S.top_level_blocks(text, head))):
+            text = text[:s_] + pat.sub(move, text[s_:e_]) + text[e_:]
+            n += 1
+    if out_of:
+        raise ValueError(f"moving the sheet by ({dx}, {dy}) mm would put {len(out_of)} points outside the frame, "
+                         f"e.g. {out_of[0]}; nothing was written")
+    sch.text = text
+    sch.save()
+    return {"moved_items": n, "dx_mm": dx, "dy_mm": dy}
+
+
 def _ports_on_something(path, ports) -> list[str]:
     """The port labels whose flag, on the finished sheet, lies on something (no clear spot was found):
     named in the layout's result, and reported by the drawing check."""

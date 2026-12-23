@@ -107,3 +107,16 @@ def test_a_port_that_cannot_be_put_back_stays_where_it_was(work, monkeypatch):
     moved = A._replace_port_if_bad(sch, "global", "OUT", "bidirectional", "R1.2")
     assert moved is True
     assert Path(sch).read_text(encoding="utf-8").count('(global_label "OUT"') == 1 and _groups(sch) == nets
+
+
+def test_shifting_a_sheet_keeps_every_connection_and_stays_in_the_frame(work):
+    sch = _sheet(work)
+    A.auto_layout_schematic(sch, NETS, POWER, ["J1.4"])
+    nets = sorted((n["name"], tuple(sorted(n["pins"]))) for n in get_netlist(sch)["nets"])
+    out = A.shift_sheet(sch, 10.0, -5.0)                        # snapped to whole grid steps
+    assert (out["dx_mm"], out["dy_mm"]) == (10.16, -5.08) and out["moved_items"] > 5
+    assert sorted((n["name"], tuple(sorted(n["pins"]))) for n in get_netlist(sch)["nets"]) == nets
+    before = Path(sch).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="outside the frame"):
+        A.shift_sheet(sch, 0, -500)
+    assert Path(sch).read_text(encoding="utf-8") == before
