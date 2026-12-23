@@ -84,7 +84,53 @@ SOFTWARE.
 ## ErChoi-com/DiscordBot
 https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi-com)
 
-`tests/quality/properties.py` is its `scripts/quality/properties.py` (property templates), copied
-unchanged. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
+`kicad_mcp/properties.py` is its `scripts/quality/properties.py` (property templates), with `catches`,
+`shrink` and stricter comparisons added. `tests/quality/structures.py` is its
+`scripts/quality/structures.py` (data-structure templates), copied unchanged.
+`tests/test_quality_properties.py` and `tests/test_quality_structures.py` are its tests of the two,
+adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
+
+# Used by tests, not included
+
+## libopencm3
+https://github.com/libopencm3/libopencm3 (LGPL-3.0-or-later)
+
+`tests/firmware/usb_cdc_echo.c` is written for its USB stack, and `tests/test_usb.py` links the two when
+`LIBOPENCM3` names a built checkout. No libopencm3 code is in this repository.
+
+## Arduino AVR core
+https://github.com/arduino/ArduinoCore-avr (LGPL-2.1-or-later)
+
+`tests/test_fwsim_avr.py` builds `tests/firmware/arduino_uno.cpp` with the core installed on the machine
+(Debian's `arduino-core-avr`, or `ARDUINO_AVR`). None of its code is in this repository.
+
+## Raspberry Pi Pico SDK and pico-examples
+https://github.com/raspberrypi/pico-sdk and https://github.com/raspberrypi/pico-examples (BSD 3-Clause License,
+Copyright (c) 2020 Raspberry Pi (Trading) Ltd.)
+
+`tests/test_fwsim_rp2040.py` builds its RP2040 test programs with an unmodified checkout, when one is given.
+
+## TinyUSB
+https://github.com/hathach/tinyusb (MIT License, Copyright (c) 2012-2026 Ha Thach)
+
+`tests/test_usbip.py` builds two of its examples, unmodified, from a checkout of commit 7b6a802, when one is given.
+
+# Fetched at setup, not included
+
+## avr8js
+https://github.com/wokwi/avr8js (MIT License, Copyright (c) 2019-2025 Uri Shaked)
+
+`python -m kicad_mcp.fwsim` downloads the npm package `avr8js` 0.21.1, checks its SHA-512 and unpacks it with its
+licence into `~/.tracewright/tools` (or `TRACEWRIGHT_TOOLS`). `kicad_mcp/data/fwsim/avr.mjs` runs AVR firmware on it.
+
+## rp2040js
+https://github.com/wokwi/rp2040js (MIT License, Copyright (c) 2021 Uri Shaked)
+
+The same command downloads the npm package `rp2040js` 1.4.4, checks its SHA-512 and unpacks it with its licence.
+`kicad_mcp/data/fwsim/rp2040.mjs` runs RP2040 firmware on it.
+
+The RP2040's own boot ROM is neither included, downloaded nor run: part of it (the mufplib floating-point code) is
+licensed for use on an RP2040 device only. `kicad_mcp/data/fwsim/rp2040_rom.mjs` is tracewright's own stand-in, written
+from the function list in the Pico SDK's headers.

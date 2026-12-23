@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import sexpr as S
 from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from .sch_labels import refuse_label_on_label
 
 GRID = 1.27
 
@@ -121,6 +122,7 @@ def _lib_pins(block_tree, unit: int) -> list[dict]:
             pins.append({"number": num[1] if num else "", "name": nm[1] if nm else "",
                          "type": str(p[1]), "x": float(at[1]), "y": float(at[2]),
                          "angle": float(at[3]) if len(at) > 3 else 0.0,
+                         "hidden": any(c == "hide" or isinstance(c, list) and c[:2] == ["hide", "yes"] for c in p[3:]),
                          "length": float(S.first(p, "length")[1]) if S.first(p, "length") else 0.0})
     return pins
 
@@ -221,6 +223,12 @@ def _prop(tree, name: str):
     return None
 
 
+def _lib_key(t) -> str:
+    """The name a placed symbol's drawing has in the sheet's own lib_symbols: its lib_name, which KiCad writes when the
+    drawing is not the library's (the pins of a simulation model, an older version), else its lib_id."""
+    return str((S.first(t, "lib_name") or S.first(t, "lib_id"))[1])
+
+
 def _sym_summary(t) -> dict:
     at = S.first(t, "at")
     mir = S.first(t, "mirror")
@@ -233,7 +241,7 @@ def _sym_summary(t) -> dict:
 
 def _pin_positions(sch: Sch, t) -> list[dict]:
     info = _sym_summary(t)
-    lib = sch.lib_symbol_tree(info["lib_id"])
+    lib = sch.lib_symbol_tree(_lib_key(t))
     out = []
     for p in _lib_pins(lib, info["unit"]):
         x, y = _xform(p["x"], p["y"], info["x_mm"], info["y_mm"], info["rotation_deg"], info["mirror"])
@@ -248,7 +256,7 @@ def _pin_positions(sch: Sch, t) -> list[dict]:
 _CH = 1.27 * 0.8  # width of one character of 1.27 mm text, a little generous
 
 
-def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: str, value: str) -> dict:
+def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: str, value: str, width=None) -> dict:
     """Where Reference and Value go so they sit clear of the body and the pins, like Eeschema's
     autoplace: a side with no pins (above/below, else right, else left), else outside the pins."""
     from .sch_router import _shape_boxes
@@ -274,7 +282,9 @@ def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: st
         elif abs(dy) > 1e-6:
             sides.add("bottom" if dy > 0 else "top")
     h, gap = 1.27, 0.762
-    wr, wv = len(ref) * _CH, len(value) * _CH
+    if width is None:                         # as wide as KiCad draws them, unless the caller has its own estimate
+        from .sch_text import text_width as width
+    wr, wv = width(ref), width(value)
     cx, cy = (l + r) / 2, (t + b) / 2
     if not {"top", "bottom"} & sides:
         out = {"Reference": (cx, t - gap - h / 2), "Value": (cx, b + gap + h / 2)}
@@ -533,6 +543,7 @@ def add_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rotation
     if kind not in ("local", "global", "hierarchical"):
         raise ValueError("kind must be local, global or hierarchical")
     sch = Sch(schematic_path)
+    refuse_label_on_label(sch.text, text, _snap(x_mm), _snap(y_mm))
     sch.insert(_label_block(kind, text, _snap(x_mm), _snap(y_mm), rotation_deg))
     sch.save()
     return f"Added {kind} label {text!r}"
@@ -581,6 +592,7 @@ def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub
     p = _pin_xy(sch, pin)
     ox, oy = p["outward"]
     end = _clear_stub_end(sch, pin, p, net, stub_mm)
+    refuse_label_on_label(sch.text, net, end[0], end[1])   # never two names on one point (they join the nets)
     if end != (p["x_mm"], p["y_mm"]):
         sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], _DIR_ANGLE.get((ox, oy), 0)))

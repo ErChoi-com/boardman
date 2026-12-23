@@ -20,10 +20,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
-from kicad_mcp import project, hierarchy, schematic as SC, sch_autoplace  # noqa: E402
+from kicad_mcp import project, hierarchy, schematic as SC, sch_autoplace, schematic_extra  # noqa: E402
 from kicad_mcp import sexpr as S  # noqa: E402
 
 NAME = "NodeX-F407"
+REV, DATE = "A", "2026-12-22"     # the title block of every sheet; change both with the design
+TITLES = {"power": "power input and rails", "mcu": "STM32F407 and its support", "usb_can": "USB and CAN",
+          "analog": "analog inputs", "motor": "motor driver and encoder", "io": "expansion headers"}
 OUT = HERE / NAME
 
 # ----------------------------------------------------------------------------- footprints
@@ -256,6 +259,20 @@ net("LED_5V", "R4.2", "D7.2")
 net("GND", "D7.1")
 net("LED_3V3", "R5.2", "D8.2")
 net("GND", "D8.1")
+
+# Rails ERC can't see a source for, each checked: where the supply really comes in, and why no
+# power-output pin is on the net. One PWR_FLAG at that point (applied after layout, in build()).
+PWR_FLAGS = [
+    ("C3.2", "GND: comes in on the input jack J1.2, a passive pin; the flag stands at C3, the first ground\n"
+             "point with room for it. With it ERC warns that U11's AISEN / BISEN (typed bidirectional) sit on a\n"
+             "driven net: they are grounded on purpose, the DRV8833 datasheet's wiring for no current limit"),
+    ("F1.2", "+12V: the input jack through Q1 and fuse F1, all passive pins"),
+    ("L1.2", "+5V: U2's buck output after inductor L1 (U2.OUT drives SW5, not this net)"),
+    ("F2.2", "+9V: U3's buck output after L2 and fuse F2"),
+    ("FB1.2", "+3.3VA: +3V3 (U4.VO) through ferrite FB1"),
+    ("J4.A4", "VBUS: from the USB host, on the connector's passive pins"),
+    ("C50.1", "DRV_VINT: the DRV8833's internal 3.3 V regulator; KiCad's symbol types VINT as a power input"),
+]
 
 # mcu
 net("+3V3", "U1.VDD", "U1.VBAT")
@@ -518,6 +535,12 @@ def build():
             elif len(sheets_of[name]) == 1:
                 raise ValueError(f"net {name} has one pin: {pins}")
         report[s] = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(d["power"]), d["nc"])
+    for pin, _why in PWR_FLAGS:
+        SC.add_power_flag(str(files[P[pin.split(".")[0]][3]]), resolve(pin)[0])
+    for s in SHEETS:      # a flag's name is long: it may have landed beside a wire or on a reference
+        sch_autoplace.tidy_fields(str(files[s]))
+    for path, title in [(root, "NodeX-F407")] + [(files[s], f"NodeX-F407: {TITLES.get(s, s)}") for s in SHEETS]:
+        schematic_extra.set_title_block(str(path), title=title, date=DATE, rev=REV, company="tracewright example")
     (OUT / "intent.json").write_text(json.dumps(INTENT, indent=2), encoding="utf-8")
     return {s: {k: v for k, v in r.items() if k in ("placed", "blocks", "paper", "wires", "labels")}
             for s, r in report.items()}

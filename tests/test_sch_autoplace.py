@@ -994,3 +994,54 @@ def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_w
         assert at not in ends, (gap, at)                # never parked on the end of R2.1's own run
         uf, _ = _physical(d)
         assert uf.find(lb[2]) == uf.find(d["pins"]["R1.2"]) != uf.find(d["pins"]["R2.1"]), gap
+
+
+def test_pull_downs_on_neighbouring_pins_do_not_cross(work):
+    """A header with a pull-down to ground on each of three neighbouring pins: every resistor is wired
+    to its pin and no wire crosses another. Catches: the top pin's resistor placed first, taking the
+    near spot and standing across the rows of the pins below, so their wires cross it (3 crossings
+    here before the lowest pin's resistor went first; SenseNode's CC1 / CC2)."""
+    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.style import set_schematic_style
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x08", 100, 100, ref="J1")
+    nets, gnd = {}, ["J1.8"]
+    for i, pin in enumerate((3, 4, 5)):
+        SC.add_symbol(sch, "Device:R", 60 + 10 * i, 60, ref=f"R{i + 1}")
+        nets[f"S{pin}"] = [f"J1.{pin}", f"R{i + 1}.1"]
+        gnd.append(f"R{i + 1}.2")
+    out = _layout(sch, nets, power={"GND": gnd}, no_connect=[f"J1.{n}" for n in (1, 2, 6, 7)])
+    assert out["wired"] == 3 and out["labelled"] == 0, out
+    set_schematic_style(sch, {"max_crossings": 0})
+    bad = [i["what"] for i in check_drawing(sch)["issues"] if i["kind"] == "wires_cross"]
+    assert not bad, bad
+    assert {frozenset(n["pins"]) for n in get_netlist(sch)["nets"] if len(n["pins"]) > 1} >= \
+        {frozenset(v) for v in nets.values()}
+
+
+def test_a_capacitor_on_the_lowest_pin_keeps_the_near_spot(work):
+    """A header with pull-downs on two neighbouring pins and a capacitor to ground on the pin below
+    them: nothing crosses, and the capacitor is wired to its pin from no further than the resistors
+    are from theirs. Catches: the resistors swapped among themselves only, taking the near spots and
+    sending the capacitor to the back (0 -> 2 crossings, cap 20 -> 33 mm from its pin)."""
+    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.style import set_schematic_style
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x08", 100, 100, ref="J1")
+    nets, gnd = {}, ["J1.8"]
+    for ref, lib, pin, x in (("R1", "Device:R", 3, 60), ("R2", "Device:R", 4, 70), ("C1", "Device:C", 5, 80)):
+        SC.add_symbol(sch, lib, x, 60, ref=ref)
+        nets[f"S{pin}"] = [f"J1.{pin}", f"{ref}.1"]
+        gnd.append(f"{ref}.2")
+    out = _layout(sch, nets, power={"GND": gnd}, no_connect=[f"J1.{n}" for n in (1, 2, 6, 7)])
+    assert out["wired"] == 3 and out["labelled"] == 0, out
+    set_schematic_style(sch, {"max_crossings": 0})
+    bad = [i["what"] for i in check_drawing(sch)["issues"] if i["kind"] in ("wires_cross", "floating_cap", "cap_far_from_pin")]
+    assert not bad, bad
+    d = _drawing(sch)
+
+    def gap(a, b):
+        (ax, ay), (bx, by) = d["pins"][a], d["pins"][b]
+        return abs(ax - bx) + abs(ay - by)
+    assert gap("C1.1", "J1.5") <= max(gap("R1.1", "J1.3"), gap("R2.1", "J1.4")) + 0.01, \
+        (gap("C1.1", "J1.5"), gap("R1.1", "J1.3"), gap("R2.1", "J1.4"))

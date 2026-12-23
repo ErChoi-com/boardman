@@ -5,6 +5,9 @@ How it works:
   unwanted connection (another net's pin ends, wire ends, labels, junctions, no-connects) are blocked.
   Another net's wire may be crossed at right angles (no connection without a junction) but never
   followed or bent on.
+  With crossings=False (auto_layout_schematic) a wire is a wall too: a net with no other way round is
+  a pair of labels, except a short hop (over a rail, or shorter over a signal) and a capacitor that would be left with no
+  wire to the pin it serves.
 - Each connection is an A* search over (cell, direction) with costs for length, bends, crossings and
   leaving or entering a pin sideways, so routes come out short with few corners.
 - A net with several pins is grown as a tree (Prim): the nearest unconnected pin joins the tree,
@@ -24,11 +27,16 @@ from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
+from .sch_text import text_width
+
+WIRE_ROOM = 0.4   # the drawing check's: a wire this close along a body's outline reads as part of the symbol
 from .app import mcp
 
 G = SC.GRID
 DIRS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 BEND, CROSS, SIDEWAYS, STEP, HUG, PAR, FRONT = 4, 3, 2, 1, 1, 3, 4  # HUG: per step beside a body or another net; PAR: alongside another net's wire
+SHORT_HOP = 12.7  # mm: with crossings=False, the longest wire that may still cross a power rail's wire
+SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire
 MAX_EXPAND = 250_000
 _NAME_OK = re.compile(r"[^\s()\"{}\\]+")
 
@@ -120,7 +128,7 @@ def body_boxes(schematic_path: str) -> dict:
     for _, _, t in sch.placed():
         info = SC._sym_summary(t)
         try:
-            out.setdefault(info["ref"], []).extend(_placed_shapes(sch, t, sch.lib_symbol_tree(info["lib_id"])))
+            out.setdefault(info["ref"], []).extend(_placed_shapes(sch, t, sch.lib_symbol_tree(SC._lib_key(t))))
         except KeyError:
             continue
     return out
@@ -137,35 +145,12 @@ def symbol_boxes(schematic_path: str) -> dict:
 
 
 def text_boxes(sch, owners: bool = False) -> list:
-    """(l, t, r, b) of every visible Reference / Value as KiCad draws it (horizontal or vertical,
-    centred unless justified), a little generous. owners=True gives (ref, field, box) instead."""
-    out = []
-    for _, _, sym in sch.placed():
-        at = S.first(sym, "at")
-        rot = round(float(at[3]) if len(at) > 3 else 0) % 360
-        ref = SC._prop(sym, "Reference") or "?"
-        for p in S.find(sym, "property"):
-            if p[1] not in ("Reference", "Value") or not str(p[2]):
-                continue
-            eff = S.first(p, "effects")
-            h = S.first(eff, "hide") if eff else None
-            if (h and (len(h) == 1 or str(h[1]) == "yes")) or S.first(p, "hide"):
-                continue
-            pat = S.first(p, "at")
-            x, y = float(pat[1]), float(pat[2])
-            ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
-            if rot in (90, 270):
-                ang = 90 - ang
-            w, hh = len(str(p[2])) * 1.27 * 0.8, 1.27
-            just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
-            if ang == 0:
-                x0 = x if "left" in just else x - w if "right" in just else x - w / 2
-                y0 = y - hh if "bottom" in just else y if "top" in just else y - hh / 2
-                box = (x0, y0, x0 + w, y0 + hh)
-            else:
-                box = (x - hh / 2, y - w / 2, x + hh / 2, y + w / 2)
-            out.append((ref, p[1], box) if owners else box)
-    return out
+    """(l, t, r, b) of every visible Reference / Value as KiCad draws it: the drawing check's own
+    boxes (sch_drawing_check._text_boxes, compared with plotted sheets), so that what the layout
+    keeps clear is what the check measures. owners=True gives (ref, field, box) instead."""
+    from .sch_drawing_check import _text_boxes   # that module imports this one
+    out = _text_boxes(S.parse(sch.text))     # the text, as label_boxes reads it: it may be ahead of the tree
+    return out if owners else [box for _, _, box in out]
 
 
 def label_boxes(sch) -> list:
@@ -185,7 +170,7 @@ def label_boxes(sch) -> list:
 
 def _label_box(head, text, x, y, ang):
     extra = {"label": 0.0, "global_label": 2.54, "hierarchical_label": 1.27}.get(head, 0.0)
-    n = len(text) * 1.27 * 0.8 + extra
+    n = text_width(text) + extra
     half = 1.0 if head != "label" else 0.3
     lo = 1.4 if head == "label" else 1.0  # local text sits above its line
     if ang == 0:
@@ -259,10 +244,15 @@ class _Model:
         for _, _, t in sch.placed():
             info = SC._sym_summary(t)
             try:
-                lib = sch.lib_symbol_tree(info["lib_id"])
+                lib = sch.lib_symbol_tree(SC._lib_key(t))
             except KeyError:
                 continue
             for box in _placed_shapes(sch, t, lib):
+                # a wire keeps WIRE_ROOM from a part's outline: one that runs along it closer reads as
+                # part of the symbol (the drawing check's wire_through_part). Thin strokes (a capacitor's
+                # plates) and power symbols are blocked as drawn.
+                if not (info["ref"] or "").startswith("#") and box[2] - box[0] > 0.3 and box[3] - box[1] > 0.3:
+                    box = (box[0] - WIRE_ROOM, box[1] - WIRE_ROOM, box[2] + WIRE_ROOM, box[3] + WIRE_ROOM)
                 self._block_box(box)
             libpins = {p["number"]: p for p in SC._lib_pins(lib, info["unit"])}
             for p in SC._pin_positions(sch, t):
@@ -384,8 +374,10 @@ class _Model:
 
 
 # ----------------------------------------------------------------------------- search
-def _astar(m: _Model, src: dict, ok_comps: set, tree_comp, goals: set, goal_bbox, lim):
-    """Cheapest path of cells from the source pin to any goal cell, or None."""
+def _astar(m: _Model, src: dict, ok_comps: set, tree_comp, goals: set, goal_bbox, lim, crossings=True):
+    """Cheapest path of cells from the source pin to any goal cell, or None. crossings=False: another
+    net's wire is a wall, not a cost; 'rails': only a power rail's wire may be crossed."""
+    rails = {m.comp(k) for k in m.uf.p if isinstance(k, tuple) and k and k[0] == "PWR"} if crossings == "rails" else ()
     sx, sy = src["cell"]
     gl, gt, gr, gb = goal_bbox
     x0, y0, x1, y1 = lim
@@ -454,6 +446,9 @@ def _astar(m: _Model, src: dict, ok_comps: set, tree_comp, goals: set, goal_bbox
             if cell in m.geo or tree_comp in comps:
                 continue
             if fr:
+                if not crossings or (crossings == "rails" and any(
+                        m.comp(n) not in ok_comps and m.comp(n) not in rails for _, n, _ in m.occ.get(cell, []))):
+                    continue
                 orient = "H" if dy == 0 else "V"
                 if any(k not in ("wint", "bint") or o == orient for k, o in fr):
                     continue
@@ -515,13 +510,26 @@ def _check_nets(nets) -> dict:
 # ----------------------------------------------------------------------------- routing
 def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", label_kind: str = "local",
                     physical: bool = False, max_detour: float = 3.0,
-                    max_length: float | None = None) -> dict:
+                    max_length: float | None = None, crossings: bool = True, must_wire=(),
+                    served_by=(), hop: float = SHORT_HOP, signal_hop: float = SIGNAL_HOP) -> dict:
     """physical=True: pins joined only by name (same power symbol or label) still get a wire.
     max_detour: a wire longer than max_detour x the straight (Manhattan) distance + 10 mm is not
     drawn; the pins get net labels instead (or are reported unrouted with fallback='none').
     Rip-up and reroute: when some connection can't be wired, the whole job is routed again with
-    the failed nets first (a few rounds) and the result with the fewest labels wins.
-    max_length (mm): a wire longer than this becomes a pair of labels too (None: no limit)."""
+    the failed nets first (a few rounds) and the result with the fewest labels wins (see crossings).
+    max_length (mm): a wire longer than this becomes a pair of labels too (None: no limit).
+    crossings=False: wires keep off other nets' wires. A connection with no other way round crosses
+    only as a short hop: the whole wire at most `hop` mm (12.7; 0: never) over a power rail's wire,
+    `signal_hop` mm (10.16) over any other;
+    otherwise it gets its labels (or stays unrouted). must_wire / served_by: pins that must end up
+    wired, not just named, to one of the served_by pins on their net (a capacitor's live side, and
+    the chip, crystal and connector pins it is there for; a must_wire pin on a net with no served_by
+    pin asks for nothing). On such a net a connection with no clear way waits until the net's other
+    pins have had their turn; then, if the wire would give a must_wire pin its first served_by pin,
+    it is drawn across whatever is in the way, max_detour aside (max_length still holds).
+    The round that leaves the fewest must_wire pins unserved wins, then the fewest such forced
+    crossings, then the fewest labels, then short hops.
+    """
     nets = _check_nets(nets)
     if max_length is not None and (isinstance(max_length, bool) or not isinstance(max_length, (int, float))
                                    or not math.isfinite(max_length) or max_length <= 0):
@@ -562,9 +570,10 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         if tuple(order) in tried:
             break
         tried.add(tuple(order))
-        res = _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length)
+        res = _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length,
+                          crossings, frozenset(must_wire), frozenset(served_by), hop, min(signal_hop, hop))
         out, blocks, failed, cost = res
-        score = (len(failed), len(out.get("label_compromises", ())), cost)  # then labels with clear text
+        score = (out.pop("_floating"), out.pop("_forced"), len(failed), len(out.get("label_compromises", ())), out.pop("_hops"), cost)  # then labels with clear text
         if best is None or score < best[0]:
             best = (score, out, blocks)
         if not failed:
@@ -572,14 +581,45 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         order = failed + [n for n in order if n not in failed]  # rip up: the losers route first
     _, out, blocks = best
     if blocks:
+        from .sch_labels import labels_sharing_a_point
         sch = SC.Sch(schematic_path)
+        had = set(map(str, labels_sharing_a_point(sch.text)))
         for blk in blocks:
             sch.insert(blk)
+        new = [c for c in labels_sharing_a_point(sch.text) if str(c) not in had]
+        if new:   # labels go on free cells only, so this is a bug if it ever happens: never written
+            raise ValueError(f"routing would put two label names on one point {new[0][0]}: {', '.join(new[0][1])} "
+                             "(their nets would be joined by name); nothing was written")
         sch.save()
     return out
 
 
-def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length=None):
+def label_room(schematic_path: str, nets: dict, max_length: float | None, label_kind: str = "local") -> set:
+    """Grid cells in front of the pins route_schematic will surely label (their nearest pin on the net
+    is further than max_length away): a two-cell stub straight out and the label's text. Whoever draws
+    before the router (power symbols) can leave them free."""
+    if not max_length:
+        return set()
+    sch = SC.Sch(schematic_path)
+    m = _Model(sch)
+    head = {"local": "label", "global": "global_label"}.get(label_kind, "hierarchical_label")
+    cells: set = set()
+    for name, pins in nets.items():
+        at = [m.pins[p] for p in pins if p in m.pins]
+        for q in at:
+            near = min((abs(q["cell"][0] - o["cell"][0]) + abs(q["cell"][1] - o["cell"][1]) for o in at if o is not q),
+                       default=0)
+            if near * G <= max_length:
+                continue
+            (x, y), (ox, oy) = q["cell"], q["out"]
+            end = (x + 2 * ox, y + 2 * oy)
+            cells |= {(x + ox, y + oy), end}
+            cells |= set(_label_cells(_label_box(head, name, _mm(end[0]), _mm(end[1]), SC._DIR_ANGLE.get((ox, oy), 0))))
+    return cells
+
+
+def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length=None,
+                crossings=True, must_wire=frozenset(), served_by=frozenset(), hop=SHORT_HOP, signal_hop=SIGNAL_HOP):
     """One routing of every net in the given order on a fresh model. Returns (report, blocks,
     nets that needed a label or stayed unrouted, total cost)."""
     sch = SC.Sch(schematic_path)
@@ -589,7 +629,7 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
     lim = (max(b[0] - 12, 1), max(b[1] - 12, 1), b[2] + 12, b[3] + 12)
     slack = 10 / G
     out = {"nets": len(nets), "connections": 0, "wired": 0, "labelled": 0, "unrouted": [],
-           "skipped_already_connected": [], "segments": [], "junctions": [], "why_labelled": {}}
+           "skipped_already_connected": [], "segments": [], "junctions": [], "why_labelled": {}, "_hops": 0, "_forced": 0, "_floating": 0}
     new_ends: set = set()
     blocks: list = []
     failed: list = []
@@ -603,6 +643,55 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
         cy = sum(m.pins[p]["cell"][1] for p in pins) / len(pins)
         first = min(pins, key=lambda p: abs(m.pins[p]["cell"][0] - cx) + abs(m.pins[p]["cell"][1] - cy))
         tree = m.comp(m.pins[first]["node"])
+        # which of the net's pins are joined by wire (a label joins by name only): piece id per pin,
+        # and per cell of the wires drawn here
+        piece = {p: m.comp(m.pins[p]["node"]) for p in pins}
+        owner = {m.pins[p]["cell"]: p for p in pins}
+        waited: set = set()
+
+        # only where the net has a pin to serve it: a cap with none is nobody's decap
+        musts = must_wire & set(pins) if served_by & set(pins) else frozenset()
+
+        def group(pp):
+            return {q for q in pins if piece[q] == piece[pp]}
+
+        def needy(pp):  # a piece with a pin that must be wired and no pin it would be wired to yet
+            return bool(group(pp) & musts) and not group(pp) & served_by
+
+        def serves(a, b):  # joining a's piece to b's gives a must_wire pin the served_by pin it lacks
+            return (needy(a) and bool(group(b) & served_by)) or (needy(b) and bool(group(a) & served_by))
+        def draw(p, cells, hopped, left=()):
+            nonlocal tree, cost, new_ends
+            src = m.pins[p]
+            pts = _compress(cells)
+            cost += len(cells) - 1 + BEND * (len(pts) - 2)
+            for a, c in zip(pts, pts[1:]):
+                node = m._add_wire(a, c)
+                m.uf.union(node, ("C", a))
+                m.uf.union(node, ("C", c))
+                m.uf.union(node, src["node"])
+                blocks.append(SC._wire([(_mm(a[0]), _mm(a[1])), (_mm(c[0]), _mm(c[1]))]))
+                out["segments"].append([[_mm(a[0]), _mm(a[1])], [_mm(c[0]), _mm(c[1])]])
+                new_ends |= {a, c}
+            for cell in (pts[0], pts[-1]):  # the ends join whatever is there
+                for _, n, _ in m.occ.get(cell, []):
+                    m.uf.union(n, ("C", cell))
+            m.uf.union(src["node"], tree)
+            tree = m.comp(tree)
+            out["wired"] += 1
+            if hopped:
+                out[hopped] += 1
+            far = owner.get(cells[-1])
+            if far is None:
+                far = min((q for q in pins if q not in left), key=lambda q: abs(
+                    m.pins[q]["cell"][0] - cells[-1][0]) + abs(m.pins[q]["cell"][1] - cells[-1][1]))
+            old, new = piece[p], piece[far]
+            for q in pins:
+                if piece[q] == old:
+                    piece[q] = new
+            for cell in cells:
+                owner.setdefault(cell, far)
+
         while True:
             left = [p for p in pins if m.comp(m.pins[p]["node"]) != tree]
             if not left:
@@ -613,7 +702,16 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
             def dist(p):
                 c = m.pins[p]["cell"]
                 return min(abs(c[0] - t[0]) + abs(c[1] - t[1]) for t in tree_pins or list(goals))
-            p = min(left, key=dist)
+            last_turn = all(q in waited for q in left)
+            # on the last turn the pins whose wire would serve go first, whichever side the needy piece
+            # is on (the pin's own, or one already in the tree): wired across, the rest of the net can
+            # then reach them by a clear way instead of taking labels
+            joined = [q for q in pins if q not in left]
+
+            def helps(q):
+                return needy(q) or (bool(group(q) & served_by) and any(needy(t) for t in joined))
+            p = min([q for q in left if q not in waited] or left, key=lambda q: (not (last_turn and helps(q)), dist(q)))
+            hopped = None
             src = m.pins[p]
             srcc = m.comp(src["node"])
             out["connections"] += 1
@@ -623,32 +721,45 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
             if max_length is not None and d0 * G > max_length:
                 cells, why = None, f"{d0 * G:.1f} mm apart, over max_length"
             else:
-                cells = _astar(m, src, {tree, srcc}, tree, goals, (min(gx), min(gy), max(gx), max(gy)), lim)
-                why = "no clear path" if not cells else None
+                cells = _astar(m, src, {tree, srcc}, tree, goals, (min(gx), min(gy), max(gx), max(gy)), lim, crossings)
+                why = ("no clear path" if crossings else "no path without crossing a wire") if not cells else None
+                long = cells and (len(cells) - 1 > max_detour * d0 + slack or
+                                  (max_length is not None and (len(cells) - 1) * G > max_length))
+                box = (min(gx), min(gy), max(gx), max(gy))
+                if (not cells or long) and not crossings and hop > 0:
+                    # a short hop reads better than a pair of labels (shorter still over a signal than
+                    # over a rail); a long run across others does not
+                    over = _astar(m, src, {tree, srcc}, tree, goals, box, lim)
+                    if not over or (len(over) - 1) * G > signal_hop + 0.01:
+                        over = _astar(m, src, {tree, srcc}, tree, goals, box, lim, "rails")
+                    if over and (len(over) - 1) * G <= hop + 0.01:
+                        cells, why, long, hopped = over, None, False, "_hops"
+                if (not cells or long) and not crossings and musts:
+                    if not last_turn:
+                        # the net's other pins first: one of them may reach the cap by a clear way, or
+                        # the cap's piece may only form once they are wired
+                        waited.add(p)
+                        out["connections"] -= 1
+                        continue
+                    # aim at the piece that makes the wire serve: a needy pin goes for a served_by
+                    # piece, a served_by pin for a needy one (the nearest cell of the tree may be neither)
+                    aim = {c for c in goals if c in owner and serves(p, owner[c])}
+                    over = _astar(m, src, {tree, srcc}, tree, aim, (min(c[0] for c in aim), min(c[1] for c in aim),
+                                  max(c[0] for c in aim), max(c[1] for c in aim)), lim) if aim else None
+                    if over:
+                        cells, why, hopped = over, None, "_forced"
             if cells and len(cells) > 1:
                 d = min(abs(src["cell"][0] - g[0]) + abs(src["cell"][1] - g[1]) for g in goals)
-                why = (f"detour {(len(cells) - 1) * G:.1f} mm for {d * G:.1f} mm" if len(cells) - 1 > max_detour * d + slack
-                       else f"{(len(cells) - 1) * G:.1f} mm, over max_length" if max_length is not None
-                       and (len(cells) - 1) * G > max_length else None)
-                if len(cells) - 1 > max_detour * d + slack or                         (max_length is not None and (len(cells) - 1) * G > max_length):
-                    cells = None  # a long way round reads worse than a pair of labels
+                # a long way round reads worse than a pair of labels; a cap's forced wire has no such
+                # choice, so only max_length holds it
+                detour = len(cells) - 1 > max_detour * d + slack and hopped != "_forced"
+                too_long = max_length is not None and (len(cells) - 1) * G > max_length
+                why = (f"detour {(len(cells) - 1) * G:.1f} mm for {d * G:.1f} mm" if detour
+                       else f"{(len(cells) - 1) * G:.1f} mm, over max_length" if too_long else None)
+                if detour or too_long:
+                    cells = None
             if cells and len(cells) > 1:
-                pts = _compress(cells)
-                cost += len(cells) - 1 + BEND * (len(pts) - 2)
-                for a, c in zip(pts, pts[1:]):
-                    node = m._add_wire(a, c)
-                    m.uf.union(node, ("C", a))
-                    m.uf.union(node, ("C", c))
-                    m.uf.union(node, src["node"])
-                    blocks.append(SC._wire([(_mm(a[0]), _mm(a[1])), (_mm(c[0]), _mm(c[1]))]))
-                    out["segments"].append([[_mm(a[0]), _mm(a[1])], [_mm(c[0]), _mm(c[1])]])
-                    new_ends |= {a, c}
-                for cell in (pts[0], pts[-1]):  # the ends join whatever is there
-                    for _, n, _ in m.occ.get(cell, []):
-                        m.uf.union(n, ("C", cell))
-                m.uf.union(src["node"], tree)
-                tree = m.comp(tree)
-                out["wired"] += 1
+                draw(p, cells, hopped, left)
             else:
                 if name not in failed:
                     failed.append(name)
@@ -660,6 +771,7 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                 else:
                     out["unrouted"].append(p)
                     break
+        out["_floating"] += sum(1 for q in musts if needy(q))
     # junctions where three or more things meet at a new wire end, or a wire ends mid-wire
     have = {c for c, items in m.occ.items() if any(k == "junc" for k, _, _ in items)}
     for cell in sorted(new_ends - have):
@@ -788,39 +900,48 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
         if least is None or least[0] > 0:  # tap the net's own wire with a short branch instead
             wires = sorted((abs(c[0] - p["cell"][0]) + abs(c[1] - p["cell"][1]), c) for c, items in m.occ.items()
                            if any(k in ("wint", "wend") and m.comp(n) == comp for k, n, _ in items))
-            for _, w in wires[:40]:
-                hit = None
-                for d in DIRS:
-                    for j in (2, 3):
-                        stub = [(w[0] + d[0] * i, w[1] + d[1] * i) for i in range(1, j + 1)]
-                        if not all(ok(c) for c in stub):
-                            continue
-                        a_ = SC._DIR_ANGLE.get(d, 0)
-                        text = _label_cells(_label_box(head, lname, _mm(stub[-1][0]), _mm(stub[-1][1]), a_))
-                        if all(ok(c) for c in text):
-                            hit = (stub[-1], a_)
+            # the rows other nets' pins leave by (no-connects leave nothing): a branch across one
+            # walls that pin in, so a spot clear of them is taken first
+            lanes = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
+                     for q in m.pins.values() if m.comp(q["node"]) != comp
+                     and not any(kk == "nc" for kk, _, _ in m.occ.get(q["cell"], ())) for i in range(1, 9)}
+            hit = None
+            for clear in (True, False):
+                for _, w in wires[:40]:
+                    for d in DIRS:
+                        for j in (2, 3):
+                            stub = [(w[0] + d[0] * i, w[1] + d[1] * i) for i in range(1, j + 1)]
+                            if not all(ok(c) for c in stub):
+                                continue
+                            a_ = SC._DIR_ANGLE.get(d, 0)
+                            text = _label_cells(_label_box(head, lname, _mm(stub[-1][0]), _mm(stub[-1][1]), a_))
+                            if all(ok(c) for c in text) and not (clear and lanes & (set(stub) | set(text))):
+                                hit = (stub[-1], a_)
+                                break
+                        if hit:
                             break
                     if hit:
                         break
                 if hit:
-                    at, ang = hit
-                    node = m._add_wire(w, at)
-                    m.uf.union(node, ("C", w))
-                    for _, n, _ in m.occ.get(w, []):
-                        m.uf.union(node, n)
-                    blocks.append(SC._wire([(_mm(w[0]), _mm(w[1])), (_mm(at[0]), _mm(at[1]))]))
-                    here = m.occ.get(w, [])
-                    if any(kk == "wint" for kk, _, _ in here) or sum(1 for kk, _, _ in here if kk in ("wend", "pin")) >= 3:
-                        blocks.append(SC._junction_block((_mm(w[0]), _mm(w[1]))))
-                    lnode = m._node("LB")
-                    m._put(at, "label", lnode)
-                    m._labels.append((k, lname, at))
-                    m.uf.union(lnode, ("C", at))
-                    m.uf.union(lnode, node)
-                    m.uf.union(lnode, (k, lname))
-                    blocks.append(SC._label_block(kind, lname, _mm(at[0]), _mm(at[1]), ang))
-                    m.geo.update(_label_cells(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang)))
                     break
+            if hit:
+                at, ang = hit
+                node = m._add_wire(w, at)
+                m.uf.union(node, ("C", w))
+                for _, n, _ in m.occ.get(w, []):
+                    m.uf.union(node, n)
+                blocks.append(SC._wire([(_mm(w[0]), _mm(w[1])), (_mm(at[0]), _mm(at[1]))]))
+                here = m.occ.get(w, [])
+                if any(kk == "wint" for kk, _, _ in here) or sum(1 for kk, _, _ in here if kk in ("wend", "pin")) >= 3:
+                    blocks.append(SC._junction_block((_mm(w[0]), _mm(w[1]))))
+                lnode = m._node("LB")
+                m._put(at, "label", lnode)
+                m._labels.append((k, lname, at))
+                m.uf.union(lnode, ("C", at))
+                m.uf.union(lnode, node)
+                m.uf.union(lnode, (k, lname))
+                blocks.append(SC._label_block(kind, lname, _mm(at[0]), _mm(at[1]), ang))
+                m.geo.update(_label_cells(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang)))
             if at is not None:
                 continue
         if least is not None and least[0] > 0 or least is None:

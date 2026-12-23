@@ -5,7 +5,7 @@ from __future__ import annotations
 from . import schematic as SC
 from . import sexpr as S
 from .app import mcp
-from .sch_drawing_check import label_claimer
+from .sch_drawing_check import label_claimer, refuse_label_on_label
 from .sch_project_more import _Conn, _blocks, _cut_line, _is_power, _key, _on_segment, _sch, _text, _wire_pts
 
 
@@ -41,6 +41,18 @@ def _label_spot(c: _Conn, root, fits=lambda at, ang: True):
             ends += [(_key(*a), ang), (_key(*b), ang)]
     spots = [e for e in sorted(ends, key=lambda e: (e[0] in pin_pts, e[0])) if safe(e[0])]
     spots += [(k, 0) for k in (_key(p["x_mm"], p["y_mm"]) for p, nd, _ in c.pins if c.find(nd) == root) if safe(k)]
+    # then any grid point along the net's wires: a label joins a wire anywhere along it
+    seen = {k for k, _ in spots}
+    for nd, a, b in c.wires:
+        if c.find(nd) != root:
+            continue
+        ang = 0 if abs(a[1] - b[1]) < 1e-6 else 90
+        n = int(round((abs(a[0] - b[0]) + abs(a[1] - b[1])) / SC.GRID))
+        for i in range(1, n):
+            k = _key(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
+            if k not in seen and safe(k):
+                seen.add(k)
+                spots.append((k, ang))
     for k, ang in spots:
         for a in (ang, ang + 180, (ang + 90) % 360, (ang + 270) % 360):
             if fits(k, a):
@@ -95,6 +107,7 @@ def name_nets(schematic_path: str, names: dict, join: bool = False) -> list:
         if spot is None:
             raise ValueError(f"No free point on the net of {pin} to put a label on")
         (x, y), ang, clear = spot
+        refuse_label_on_label(sch.text, name, x, y)
         sch.insert(SC._label_block("local", name, x, y, ang))
         taken[name.casefold()] = root
         added[root] = name

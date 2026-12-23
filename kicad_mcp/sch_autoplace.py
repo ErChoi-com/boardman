@@ -30,7 +30,8 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
-from .sch_drawing_check import _DRIVES, ANCHOR_PREFIXES, ref_prefix
+from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, refuse_label_on_label, _label_boxes, _wires_and_labels, ref_prefix
+from .sch_text import frame_and_title, text_width
 
 G = SC.GRID
 
@@ -95,7 +96,7 @@ class _Part:
         self.value = info["value"] or ""
         self.rot, self.mirror = info["rotation_deg"], info["mirror"]
         self.uuid = (S.first(t, "uuid") or [None, None])[1]
-        self.lib = sch.lib_symbol_tree(self.lib_id)
+        self.lib = sch.lib_symbol_tree(SC._lib_key(t))
         self.libpins = SC._lib_pins(self.lib, self.unit)
         self.numbers = [p["number"] for p in self.libpins]
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
@@ -116,11 +117,16 @@ class _Part:
         pts = [SC._xform(px, py, 0, 0, rot, mirror) for box in R._shape_boxes(self.lib, self.unit) for px, py in box]
         pts += [(x, y) for x, y, _ in pins.values()] or [(0.0, 0.0)]
         outline = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
-        spots = SC._field_spots(self.lib, self.unit, 0, 0, rot, mirror, self.ref, self.value)
+        # Placing uses the flat per-character estimate the spacing numbers were tuned with: KiCad's own
+        # widths are a little larger, and a row of decoupling capacitors laid out with them reaches past
+        # the style's decap_max. The fields are set right against their true boxes after routing
+        # (_tidy_fields), and the drawing check measures the true boxes.
+        est = lambda t: len(t) * SC._CH   # noqa: E731
+        spots = SC._field_spots(self.lib, self.unit, 0, 0, rot, mirror, self.ref, self.value, width=est)
         texts = []
         for name, (sx, sy) in spots.items():
             txt = self.ref if name == "Reference" else self.value
-            w = len(txt) * SC._CH
+            w = est(txt)
             texts.append((sx - w / 2, sy - 0.75, sx + w / 2, sy + 0.75))
         return pins, outline, texts, spots
 
@@ -140,8 +146,12 @@ class _Item:
         self.body = _shift(outline, x, y)
         self.lane_gap = min(sp.clear, 1.27)  # a pin run only needs room for a wire
         self.lanes = {}
-        run = sp.pin_lane if lanes else sp.sat_lane
+        lane = sp.pin_lane if lanes else sp.sat_lane
+        # a pin of a chip or connector that carries a port flag keeps the flag's length free (not a small
+        # part's pin: a capacitor with a long free run in front of it cannot stand at the pin it serves)
+        room = getattr(part, "port_room", {}) if lanes else {}
         for n, (px, py, (ox, oy)) in self.pins.items():
+            run = max(lane, room.get(n, 0.0))
             ex, ey = px + ox * run, py + oy * run
             self.lanes[n] = (min(px, ex) - 0.6, min(py, ey) - 0.6, max(px, ex) + 0.6, max(py, ey) + 0.6)
 
@@ -170,7 +180,7 @@ class _Item:
         cx, g, h = (l + r) / 2, sp.text_clearance + 0.75, 1.905  # stacked fields: 3 half-steps, a clear gap after snapping
         names = [n for n in ("Reference", "Value") if n in self.spots]
         txt = {"Reference": self.part.ref, "Value": self.part.value}
-        w = {n: len(txt[n]) * SC._CH for n in names}
+        w = {n: len(txt[n]) * SC._CH for n in names}     # the placing estimate (see geom)
         R_, V_ = "Reference", "Value"
         layouts = [
             {R_: (cx, t - g), V_: (cx, b + g)},                                   # above / below, centred
@@ -301,7 +311,7 @@ def _facing(part, want):
     return None
 
 
-def _attach(parts, nets, power):
+def _attach(parts, nets, power, chain_first=True):
     """Who serves whom: satellite key -> (mode, parent key, parent pin number, own pin number)."""
     pin_net = {}
     for name, pins in nets.items():
@@ -347,6 +357,38 @@ def _attach(parts, nets, power):
                             others = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != n]
                             shunt = len(s.numbers) == 2 and others and others[0] and others[0][1]                                 and _GROUND.search(others[0][0])
                             best = (c, ("decap" if shunt else "series", k, an, n))
+        if best:
+            att[s.key] = best[1]
+            served[(best[1][1], best[1][2])] = served.get((best[1][1], best[1][2]), 0) + 1
+
+    def chains():   # a satellite tied to other satellites by a signal net follows them
+        changed = True
+        while changed:
+            changed = False
+            for s in sats:
+                if s.key in att:
+                    continue
+                for n in s.numbers:
+                    hit = pin_net.get(f"{s.ref}.{n}")
+                    if not hit or hit[1]:
+                        continue
+                    for k, an in on_net[hit]:
+                        if k != s.key and k in att and not by_key[k].anchor:
+                            att[s.key] = ("series", k, an, n)
+                            changed = True
+                            break
+                    if s.key in att:
+                        break
+
+    # The part a small part belongs to is the one it shares a signal net with, before any supply pin:
+    # an LED's resistor goes in the LED's chain, not to the nearest chip's supply pin with a label
+    # across the sheet (the drawing check's stands_alone).
+    if chain_first:
+        chains()
+    for s in sats:
+        if s.key in att:
+            continue
+        best = None
         if best is None:
             rails = [(pin_net[f"{s.ref}.{n}"][0], n) for n in s.numbers if pin_net.get(f"{s.ref}.{n}", (0, False))[1]]
             supply = [(r, n) for r, n in rails if not _GROUND.search(r)]
@@ -362,23 +404,7 @@ def _attach(parts, nets, power):
         if best:
             att[s.key] = best[1]
             served[(best[1][1], best[1][2])] = served.get((best[1][1], best[1][2]), 0) + 1
-    changed = True
-    while changed:  # chains: a satellite tied only to other satellites follows them
-        changed = False
-        for s in sats:
-            if s.key in att:
-                continue
-            for n in s.numbers:
-                hit = pin_net.get(f"{s.ref}.{n}")
-                if not hit or hit[1]:
-                    continue
-                for k, an in on_net[hit]:
-                    if k != s.key and k in att and not by_key[k].anchor:
-                        att[s.key] = ("series", k, an, n)
-                        changed = True
-                        break
-                if s.key in att:
-                    break
+    chains()
     return att, pin_net
 
 
@@ -453,20 +479,38 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     def keys(sk):
         a = att[sk]
         return a[0] == "decap", a[2]
-    orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
-              lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
-              lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
-    best = None
-    seen = set()
-    for key in orders:
-        so = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
-        sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
-        if sig in seen:
-            continue
-        seen.add(sig)
+    # A part hanging below its sideways pin (a pull-down, a cap to ground) stands across the rows
+    # under that pin. Among such parts on one side of the anchor the lowest pin's goes down first and
+    # takes the near spot, so the wire of the pin above runs over it instead of through it: they keep
+    # the places they had in each order, only swapped among themselves, lowest pin first. Each order
+    # is tried with every hanging part swapped so, and with the capacitors left where they were (a cap
+    # sent to the back of the queue can end far from its pin, which matters more than a crossing): the
+    # one that keeps as many parts within reach wins, then the one with fewer parts standing in
+    # another pin's way.
+    apins, _, _, _ = anchor.geom(anchor.rot, anchor.mirror)
+
+    def hangs(sk, caps):
+        a = att[sk]
+        pin = apins.get(a[2]) if a[1] == anchor.key else None
+        return bool(pin) and a[0] == "decap" and pin[2][1] == 0 and (caps or ref_prefix(by_key[sk].ref) != "C")
+
+    def lowest_first(order, caps):
+        slots = [i for i, sk in enumerate(order) if hangs(sk, caps)]
+        by_side: dict = {}
+        for i in slots:
+            by_side.setdefault(apins[att[order[i]][2]][2], []).append(i)
+        out = list(order)
+        for side in by_side.values():
+            ranked = sorted((order[i] for i in side), key=lambda sk: -apins[att[sk][2]][1])
+            for i, sk in zip(side, ranked):
+                out[i] = sk
+        return out
+
+    def placed(so):
+        """(far, parts in another pin's way, summed distance), the items and attachments of one order."""
         a2 = dict(att)
         items = _place_block_once(anchor, so, a2, by_key, pin_net, sp)
-        score, far = 0.0, 0
+        score, far, blocked = 0.0, 0, 0
         stack, mine = [anchor.key], []
         while stack:
             for c in so.get(stack.pop(), []):
@@ -478,14 +522,41 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
                 score += 1000.0
                 far += 1
                 continue
-            ppx, ppy, _ = items[a[1]].pins[a[2]]
+            ppx, ppy, po = items[a[1]].pins[a[2]]
             sx, sy, _ = items[sk].pins[a[3]]
             dist = math.hypot(sx - ppx, sy - ppy)
             far += dist > 12.7 + 0.01  # past a hand's reach of its pin it reads as unrelated
             score += dist
-        score = (far, score)
-        if best is None or score < best[0]:
-            best = (score, items, a2)
+            reach = (sx - ppx) * po[0] + (sy - ppy) * po[1]   # the straight run out of the pin to its part
+            if reach > 0:
+                ex, ey = ppx + po[0] * reach, ppy + po[1] * reach
+                run = (min(ppx, ex) - 0.1, min(ppy, ey) - 0.1, max(ppx, ex) + 0.1, max(ppy, ey) + 0.1)
+                blocked += sum(1 for ok, other in items.items() if ok not in (sk, a[1]) and _ov(run, other.body))
+        return (far, blocked, score), items, a2
+    orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
+              lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
+              lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
+    best = None
+    seen = set()
+    for key in orders:
+        base = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
+        tried = None
+        for caps in (False, True):
+            so = dict(base)
+            if anchor.key in so:
+                so[anchor.key] = lowest_first(base[anchor.key], caps)
+            sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            got = placed(so)
+            if tried is None or got[0] < tried[0]:
+                tried = got
+        if tried is None:
+            continue
+        (far, _, score), items, a2 = tried
+        if best is None or (far, score) < best[0]:
+            best = ((far, score), items, a2)
     return best[1]
 
 
@@ -542,18 +613,23 @@ def _bbox(items):
     return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
 
 
-def _layout(parts, nets, power, anchors, sp=None):
+def _layout(parts, nets, power, anchors, sp=None, chain_first=True):
     sp = sp or DEFAULT
     for p in parts:  # a part pinned in place heads its own block, so nothing else can move it
         if p.ref in anchors:
             p.anchor = True
         elif p.anchor:  # chips stand upright as drawn in the library (connectors are faced below)
             p.rot, p.mirror = 0, None
-    att, pin_net = _attach(parts, nets, power)
+    att, pin_net = _attach(parts, nets, power, chain_first)
     by_key = {p.key: p for p in parts}
     sats_of: dict = {}
     for sk, a in att.items():
         sats_of.setdefault(a[1], []).append(sk)
+        # only a part with nothing hung on it (a connector with a row of flags) keeps its flags' length
+        # free: round a chip the small parts belong right at their pins, and a long free run in front of
+        # a neighbouring pin pushes a capacitor too far from its own (the flags find their place after)
+        if getattr(by_key.get(a[1]), "port_room", None):
+            by_key[a[1]].port_room = {}
     for k in sats_of:
         # in-line parts first (they have one good spot), then caps (anywhere along their rail)
         sats_of[k].sort(key=lambda sk: (att[sk][0] == "decap", att[sk][2], parts.index(by_key[sk])))
@@ -731,6 +807,39 @@ def _layout(parts, nets, power, anchors, sp=None):
                         moved |= best is not None
                     if not moved:
                         break
+            if fits:
+                # the title block's corner stays free: a block that came to lie in it moves to the free
+                # place on this page where its nets come out shortest; the others stay where they are
+                tb = _grow(frame_and_title(pw, ph)["title_block"], G)
+                for i in [k for k in order if k not in placed and _ov(boxes[k], tb)]:
+                    keep = (res.pop(i), boxes.pop(i))
+                    bb = _bbox(blocks[i])
+                    bw, bh = bb[2] - bb[0], bb[3] - bb[1]
+                    best = None
+                    spots = [(x, y) for x, y, _ in ((dx + bb[0], dy + bb[1], 0) for dx, dy, _ in spots_for(i, boxes, pw, ph))]
+                    spots += [(sp.margin + a * 2 * G, sp.margin + b * 2 * G)
+                              for b in range(int((ph - 2 * sp.margin - bh) / (2 * G)) + 1)
+                              for a in range(int((pw - 2 * sp.margin - bw) / (2 * G)) + 1)]
+                    for room in (g, g / 2):       # the full gap between blocks first; half of it before a bigger paper
+                        for x, y in spots:
+                            dx, dy = round(_snap(x - bb[0]), 4), round(_snap(y - bb[1]), 4)
+                            cand = _shift(bb, dx, dy)
+                            if cand[0] < sp.margin - 0.01 or cand[1] < sp.margin - 0.01 or cand[2] > pw - sp.margin                                     or cand[3] > ph - sp.margin or _ov(cand, tb):
+                                continue
+                            if any(_ov(_grow(cand, room / 2 - 0.01), _grow(f, room / 2 - 0.01)) for f in boxes.values()):
+                                continue
+                            res[i], boxes[i] = (dx, dy), cand
+                            sc = wire_len(res, i) + 0.25 * spread(boxes)
+                            if best is None or sc < best[0]:
+                                best = (sc, (dx, dy), cand)
+                            res.pop(i), boxes.pop(i)
+                        if best is not None:
+                            break
+                    if best is None:
+                        res[i], boxes[i] = keep
+                        fits = False          # no room beside the title block on this paper: the next size
+                        break
+                    res[i], boxes[i] = best[1], best[2]
             if fits or name == "A0":
                 if not fits:  # even A0 is full: stack the rest below everything
                     y = max((b[3] for b in boxes.values()), default=sp.margin) + sp.block_gap
@@ -739,6 +848,22 @@ def _layout(parts, nets, power, anchors, sp=None):
                             bb = _bbox(blocks[i])
                             res[i] = (_snap(sp.margin - bb[0]), _snap(y - bb[1]))
                             y += bb[3] - bb[1] + sp.block_gap
+                if fits and not placed and boxes:
+                    # use the sheet: the drawing stands in the middle of the page's free area, not in its top
+                    # left corner beside an empty half (every block moves by the same grid step)
+                    tb = _grow(frame_and_title(pw, ph)["title_block"], G)
+                    u = (min(b[0] for b in boxes.values()), min(b[1] for b in boxes.values()),
+                         max(b[2] for b in boxes.values()), max(b[3] for b in boxes.values()))
+                    cx = _snap((pw - (u[2] - u[0])) / 2 - u[0])
+                    cy = _snap((ph - (u[3] - u[1])) / 2 - u[1])
+                    low = _snap(tb[1] - G - u[3])            # as far down as the title block allows
+                    for dx, dy in ((cx, cy), (cx, min(cy, low)), (0.0, cy), (0.0, 0.0)):
+                        moved = {i: _shift(b, dx, dy) for i, b in boxes.items()}
+                        if all(m[0] >= sp.margin - 0.01 and m[1] >= sp.margin - 0.01 and m[2] <= pw - sp.margin + 0.01
+                               and m[3] <= ph - sp.margin + 0.01 and not _ov(m, tb) for m in moved.values()):
+                            res = {i: (round(res[i][0] + dx, 4), round(res[i][1] + dy, 4)) for i in res}
+                            boxes = moved
+                            break
                 pack.score = (not fits, PAPERS.index((name, pw, ph)), wire_len(res) + 0.25 * spread(boxes))
                 return res, name
         raise AssertionError("unreachable")
@@ -931,7 +1056,7 @@ def _tidy_fields(path: str, sp) -> int:
         segs += list(zip(pts, pts[1:]))
     for _, _, t in sch.placed():  # pin lines too: no text on a part's own leads
         try:
-            lib = sch.lib_symbol_tree(SC._sym_summary(t)["lib_id"])
+            lib = sch.lib_symbol_tree(SC._lib_key(t))
         except KeyError:
             continue
         lens = {q["number"]: q.get("length", 0) for q in SC._lib_pins(lib, SC._sym_summary(t)["unit"])}
@@ -941,7 +1066,9 @@ def _tidy_fields(path: str, sp) -> int:
             if ln > 0:
                 segs.append(((q["x_mm"], q["y_mm"]), (q["x_mm"] - ox * ln, q["y_mm"] - oy * ln)))
     texts = R.text_boxes(sch, owners=True)
-    labels = R.label_boxes(sch)
+    # the router's label boxes and the drawing check's (a little longer for long names): a field
+    # clear of both passes the check's text_overlap
+    labels = R.label_boxes(sch) + [b for _, _, b in _label_boxes(_wires_and_labels(tree)[1])]
     bodies = R.body_boxes(path)
     gap = sp.text_clearance / 2
 
@@ -1002,6 +1129,15 @@ def _tidy_fields(path: str, sp) -> int:
     return len(moves)
 
 
+def tidy_fields(schematic_path: str) -> int:
+    """_tidy_fields at the sheet's own style spacing, for whoever adds labels after a layout (naming
+    the nets puts a label on each wired net, and a short net has room for it only over a field).
+    Returns how many fields moved."""
+    from .style import load as _style
+    st = _style(schematic_path)
+    return _tidy_fields(schematic_path, Spacing(**{name: st[name] for name, *_ in Spacing.FIELDS}))
+
+
 def _port_labels(sch):
     """Global / hierarchical labels touching a pin: (kind, text, shape, pin)."""
     m = R._Model(sch, by_name=False)
@@ -1043,6 +1179,7 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
     a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
     top of a part in line with the pin, never onto a cell another net connects at)."""
+    from .sch_drawing_check import label_claimer
     from .sch_power import label_spot
     spot = label_spot(path, pin, kind, name, 1, peers=peers)
     sch = SC.Sch(path)
@@ -1050,10 +1187,83 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     ox, oy = pi["outward"]
     ang = SC._DIR_ANGLE.get((ox, oy), 0)
     run = None
+    head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+    claim = label_claimer(sch)
+    if spot and not claim(head, name, (R._mm(spot[0][-1][0]), R._mm(spot[0][-1][1])), spot[1]):
+        spot = None            # the cells were free, but the flag as KiCad draws it lies on something
     if not spot:
+        # a straight stub out of this pin to the first end where the flag as KiCad draws it clears every
+        # body, text, pin and the page's frame: the drawing check's own measure
+        m = R._Model(sch, by_name=False)
+        fronts = {}
+        for n_, q in m.pins.items():
+            for i in (1, 2):
+                fronts.setdefault((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i), set()).add(n_)
+        for k in range(1, 13):
+            for q_ in [pin]:      # its own pin only: a port label stays on the pin it was put on
+                if q_ not in m.pins:
+                    continue
+                c0, (qx, qy) = m.pins[q_]["cell"], m.pins[q_]["out"]
+                cells = [(c0[0] + qx * i, c0[1] + qy * i) for i in range(1, k + 1)]
+                if any(c in m.occ or c in m.geo or fronts.get(c, {q_}) - {q_} for c in cells):
+                    continue
+                end = (R._mm(cells[-1][0]), R._mm(cells[-1][1]))
+                if claim(head, name, end, SC._DIR_ANGLE.get((qx, qy), 0)):
+                    pin, pi = q_, SC._pin_xy(sch, q_)
+                    ox, oy = qx, qy
+                    ang = SC._DIR_ANGLE.get((qx, qy), 0)
+                    run = cells
+                    break
+            if run:
+                break
+        if run is None and pin in m.pins:
+            # no stub fits: a point on the net's own wire (a label joins a wire anywhere along it)
+            comp = m.comp(m.pins[pin]["node"])
+            own = sorted(c for c, items in m.occ.items()
+                         if items and all(it[0] in ("wint", "wend") and m.comp(it[1]) == comp for it in items))
+            for c in own:
+                for a_ in (0, 180, 90, 270):
+                    if claim(head, name, (R._mm(c[0]), R._mm(c[1])), a_):
+                        on_wire = ((R._mm(c[0]), R._mm(c[1])), a_)
+                        break
+                else:
+                    continue
+                break
+            else:
+                on_wire = None
+            tap = None
+            if not on_wire:   # then a short stub off that wire, out to the first clear end
+                for k in range(1, 9):
+                    for c in own + [m.pins[pin]["cell"]]:
+                        for d in ((1, 0), (-1, 0), (0, -1), (0, 1)):
+                            cells = [(c[0] + d[0] * i, c[1] + d[1] * i) for i in range(1, k + 1)]
+                            if any(q in m.occ or q in m.geo or fronts.get(q, {pin}) - {pin} for q in cells):
+                                continue
+                            a_ = SC._DIR_ANGLE.get(d, 0)
+                            if claim(head, name, (R._mm(cells[-1][0]), R._mm(cells[-1][1])), a_):
+                                tap = (c, cells[-1], a_)
+                                break
+                        if tap:
+                            break
+                    if tap:
+                        break
+            if tap:
+                c, end, a_ = tap
+                u, v = (R._mm(c[0]), R._mm(c[1])), (R._mm(end[0]), R._mm(end[1]))
+                refuse_label_on_label(sch.text, name, *v)
+                sch.insert(SC._wire([u, v]))
+                if c != m.pins[pin]["cell"]:
+                    sch.insert(SC._junction_block(u))
+                on_wire = (v, a_)
+            if on_wire:
+                refuse_label_on_label(sch.text, name, *on_wire[0])
+                sch.insert(SC._label_block(kind, name, on_wire[0][0], on_wire[0][1], on_wire[1]).replace(
+                    "(shape bidirectional)", f"(shape {shape})"))
+                sch.save()
+                return
+    if not spot and run is None:
         m = R._Model(sch, by_name=False)
         c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
-        head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
         fronts = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                   for n, q in m.pins.items() if n != pin for i in (1, 2)}
 
@@ -1068,21 +1278,142 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
         if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
             run = next((r for r in runs if not any(c in m.occ or c in m.geo for c in r)), None)
             if run is None:
-                raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
-                                 f"give the layout more room (block_gap, pin_lane) or move the label")
+                # nowhere at all: the flag goes on the pin's own end, pointing out. The connection is
+                # right and the drawing check names what the flag lies on; raising here would leave a
+                # finished sheet without its port
+                refuse_label_on_label(sch.text, name, pi["x_mm"], pi["y_mm"])
+                sch.insert(SC._label_block(kind, name, pi["x_mm"], pi["y_mm"], ang).replace(
+                    "(shape bidirectional)", f"(shape {shape})"))
+                sch.save()
+                return "no_room"
     if spot:
         cells, ang, junction = spot
         pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
-        pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
+        if not junction and cells[0] == (R._c(pi["x_mm"]), R._c(pi["y_mm"])):
+            pts[0] = (pi["x_mm"], pi["y_mm"])     # (a spot found from another pin of the net starts at that pin)
         if junction:
             sch.insert(SC._junction_block(pts[0]))
     else:
         pts = [(pi["x_mm"], pi["y_mm"]), (R._mm(run[-1][0]), R._mm(run[-1][1]))]
+    refuse_label_on_label(sch.text, name, pts[-1][0], pts[-1][1])   # never two names on one point
     for u, v in zip(pts, pts[1:]):
         sch.insert(SC._wire([u, v]))
     sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
                                                                               f"(shape {shape})"))
     sch.save()
+
+
+_MOVES = ("symbol", "wire", "bus", "bus_entry", "junction", "no_connect", "label", "global_label",
+          "hierarchical_label", "text", "text_box", "sheet", "polyline", "rectangle", "circle", "arc", "image",
+          "netclass_flag", "directive_label", "rule_area", "bezier", "table")
+
+
+def shift_sheet(schematic_path: str, dx_mm: float, dy_mm: float) -> dict:
+    """Move everything drawn on one sheet by the same whole number of grid steps: for a saved drawing
+    that is fine as it is but stands in the title block or off centre. Nothing moves relative to
+    anything else, so the connections are the same. Refused when anything would leave the frame."""
+    from .sch_text import page
+    dx, dy = _snap(float(dx_mm)), _snap(float(dy_mm))
+    sch = SC.Sch(schematic_path)
+    text = sch.text
+    # a quoted string is matched first and left as it is: a note that reads "(start 41 42)" is text
+    pat = re.compile(r'"(?:\\.|[^"\\])*"|\((at|xy|start|end|mid|center)\s+(-?[\d.]+)\s+(-?[\d.]+)')
+    frame = page(text)["frame"]
+    out_of = []
+
+    def move(m):
+        if m.group(1) is None:
+            return m.group(0)
+        x, y = float(m.group(2)) + dx, float(m.group(3)) + dy
+        if not (frame[0] <= x <= frame[2] and frame[1] <= y <= frame[3]):
+            out_of.append((round(x, 2), round(y, 2)))
+        return f"({m.group(1)} {S.fmt(x)} {S.fmt(y)}"
+    n = 0
+    for head in _MOVES:
+        for s_, e_ in reversed(list(S.top_level_blocks(text, head))):
+            text = text[:s_] + pat.sub(move, text[s_:e_]) + text[e_:]
+            n += 1
+    if out_of:
+        raise ValueError(f"moving the sheet by ({dx}, {dy}) mm would put {len(out_of)} points outside the frame, "
+                         f"e.g. {out_of[0]}; nothing was written")
+    sch.text = text
+    sch.save()
+    return {"moved_items": n, "dx_mm": dx, "dy_mm": dy}
+
+
+def _ports_on_something(path, ports) -> list[str]:
+    """The port labels whose flag, on the finished sheet, lies on something (no clear spot was found):
+    named in the layout's result, and reported by the drawing check."""
+    from .sch_drawing_check import _sheet
+    names = {name for _, name, _, _ in ports}
+    out = set()
+    for i in _sheet(Path(path)):
+        if i["kind"] in ("text_overlap", "text_too_close"):
+            out |= {n for n in names if f"_label {n} label" in i["what"]}
+    return sorted(out)
+
+
+def _replace_port_if_bad(path, kind, name, shape, pin, peers=(), at=None) -> bool:
+    """Take the port label `name` off and attach it again when, on the sheet as it now is, its flag
+    lies on a body, another text, a foreign wire or pin, or within the style's text_room of one. Its
+    old stub stays (it is on the net; the new spot may be a point on it). Returns whether it moved."""
+    from .sch_drawing_check import label_claimer
+    head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+    sch = SC.Sch(path)
+    text = sch.text
+    hits = [(s_, e_, S.parse(text[s_:e_])) for s_, e_ in S.top_level_blocks(text, head)]
+    hits = [h for h in hits if str(h[2][1]) == name]
+    if at is not None:    # the label at this point, whatever other labels carry its name
+        hits = [h for h in hits if abs(float(S.first(h[2], "at")[1]) - at[0]) < 0.01
+                and abs(float(S.first(h[2], "at")[2]) - at[1]) < 0.01][:1]
+    if len(hits) != 1:
+        return False      # the name is on several pins of this sheet: which flag is this pin's is not told by
+        #                   the name, and moving the wrong one would take a pin off its net
+    s_, e_, t = hits[0]
+    at = S.first(t, "at")
+    ls = text.rfind("\n", 0, s_) + 1
+    sch.text = (text[:ls] + text[e_:].lstrip("\n")) if text[ls:s_].strip() == "" else text[:s_] + text[e_:]
+    sch.save()
+    ok = label_claimer(SC.Sch(path))(head, name, (float(at[1]), float(at[2])), round(float(at[3]) if len(at) > 3 else 0) % 360)
+    if ok:
+        sch = SC.Sch(path)
+        sch.text = text
+        sch.save()
+        return False
+    try:
+        _reattach_port(path, kind, name, shape, pin, peers)
+    except Exception:
+        sch = SC.Sch(path)       # whatever went wrong, the port is not lost: back where it was
+        sch.text = text
+        sch.save()
+        return False
+    return True
+
+
+def _replace_net_labels_if_bad(path) -> int:
+    """The same for every local net label on the finished sheet (the router's label pairs for nets it
+    could not wire, and the names put on wired nets): one the drawing check would fault is taken off
+    and attached again to a pin it is wired to, or on its own wire, where the check passes it.
+    Each label is told by its place, so a pair of one name is handled one at a time. Returns how
+    many moved."""
+    sch = SC.Sch(path)
+    m = R._Model(sch, by_name=False)
+    todo = []
+    for lb in S.find(sch.tree, "label"):
+        at = S.first(lb, "at")
+        x, y = float(at[1]), float(at[2])
+        cell = (R._c(x), R._c(y))
+        if ("C", cell) not in m.uf.p:
+            continue
+        comp = m.comp(("C", cell))
+        pins = sorted((abs(q["cell"][0] - cell[0]) + abs(q["cell"][1] - cell[1]), n)
+                      for n, q in m.pins.items() if m.comp(q["node"]) == comp)
+        if pins:
+            todo.append((str(lb[1]), (x, y), pins[0][1], [n for _, n in pins]))
+    moved = 0
+    for name, at, pin, peers in todo:
+        moved += bool(_replace_port_if_bad(path, "local", name, "", pin, peers, at=at))
+    return moved
 
 
 @mcp.tool()
@@ -1098,7 +1429,10 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     Every small part goes beside the IC pin it serves (series parts in line, decoupling caps hanging
     off their supply pin, chains continuing), blocks are packed left to right by how much they
     connect, then power is wired (one symbol per group of nearby pins), nets are routed and
-    port labels re-attached. Wires, local labels, no-connects and power symbols already on the sheet
+    port labels re-attached. No wire is drawn across another net's wire, whatever the style's
+    max_crossings allows (that is the drawing check's limit for sheets drawn by hand): a net with no
+    clear way is a pair of labels, except a short hop (over a rail, or shorter over a signal) and a capacitor to ground that
+    would be left with no wire to the pin it serves. Wires, local labels, no-connects and power symbols already on the sheet
     are replaced; global/hierarchical labels stay on their pins. Same input, same sheet.
     ground_symbol: how GND is drawn: 'earth' (stem and three bars), 'gnd', 'gndref', 'chassis' or a
     power lib_id; the net stays GND. Every spacing and the ground symbol default to the project's
@@ -1106,18 +1440,110 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     Spacing (mm, all adjustable): clearance between part outlines (5.08), text_clearance round
     reference/value text (1.27), pin_lane kept free in front of IC/connector pins (5.08), sat_lane in
     front of small-part pins (2.54), block_gap between blocks (12.7), margin to the page edge (25.4),
-    label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire)."""
+    label_length: wires longer than this become net-label pairs (63.5; 0 = always draw the wire).
+    The sheet is drawn in two fixed ways (a small part hung on the part it shares a signal with, or
+    on its supply pin) and the one the drawing check finds least wrong with is kept; the result says which ("variant") and how many were tried."""
+    args = dict(nets=nets, power=power, no_connect=no_connect, anchors=anchors, seed=seed, clearance=clearance,
+                text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane, block_gap=block_gap,
+                margin=margin, label_length=label_length, ground_symbol=ground_symbol)
+    original = Path(schematic_path).read_text(encoding="utf-8") if isinstance(schematic_path, str) and         Path(schematic_path).exists() else None
+    best = None
+    tried = []
+    for v in VARIANTS:
+        if best is not None:
+            _put_back(schematic_path, original)
+        try:
+            out = _auto_layout_once(schematic_path, **args, _variant=v)
+            cost, counts = _drawing_cost(schematic_path)
+        except Exception as e:
+            if best is None:          # the first way failed (wrong input says so here): the sheet as it was
+                if original is not None and Path(schematic_path).read_text(encoding="utf-8") != original:
+                    _put_back(schematic_path, original)
+                raise
+            tried.append({"variant": v["name"], "failed": f"{type(e).__name__}: {e}"[:200]})
+            continue                  # a later way failing costs nothing: the best so far is written below
+        tried.append({"variant": v["name"], "cost": cost, "findings": counts})
+        if best is None or cost < best[0]:
+            best = (cost, Path(schematic_path).read_text(encoding="utf-8"), out, v["name"])
+        if cost == 0:
+            break
+    if Path(schematic_path).read_text(encoding="utf-8") != best[1]:
+        _put_back(schematic_path, best[1])
+    return {**best[2], "variant": best[3], "tried": tried}
+
+
+# The ways a sheet is drawn, in the order they are tried; the first with nothing for the drawing
+# check to find is kept, else the cheaper. Each is a whole layout, so the list is short. (A third
+# pair with a grid step more room was tried on the test boards and never came out ahead.)
+VARIANTS = (
+    {"name": "with_its_signal", "chain_first": True, "roomy": 0},
+    {"name": "on_its_supply_pin", "chain_first": False, "roomy": 0},
+)
+_WEIGHT = {"no_overlap": 100, "connections_shown_true": 100, "decoupling_at_its_pin": 30, "parts_with_their_circuit": 20,
+           "spacing": 5, "few_crossings": 3}
+
+
+def _put_back(path: str, text: str) -> None:
+    sch = SC.Sch(path)
+    sch.text = text
+    sch.save()
+
+
+def _drawing_cost(path: str) -> tuple[int, dict]:
+    """What the drawing check finds on this sheet, weighted by rule (overlaps and wrong connections
+    heaviest), leaving out the rules the project switched off: (cost, {finding: count})."""
+    from .drawing_rules import RULE_OF, switched_off
+    from .sch_drawing_check import _sheet
+    from .style import load as _style
+    st = _style(path)
+    off = set(switched_off(st))
+    counts: dict = {}
+    cost = 0
+    for i in _sheet(Path(path), st["min_clearance"], st["flow"], st["flow_share"], 0, st["decap_max"], st["text_room"]):
+        rule = RULE_OF[i["kind"]].name
+        if rule in off:
+            continue
+        counts[i["kind"]] = counts.get(i["kind"], 0) + 1
+        cost += _WEIGHT.get(rule, 2)
+    return cost, counts
+
+
+def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None,
+                          no_connect: list | None = None, anchors: dict | None = None, seed: int = 0,
+                          clearance: float | None = None, text_clearance: float | None = None,
+                          pin_lane: float | None = None, sat_lane: float | None = None,
+                          block_gap: float | None = None, margin: float | None = None,
+                          label_length: float | None = None, ground_symbol: str | None = None,
+                      _variant: dict | None = None) -> dict:
+    """One layout of the sheet, drawn the way `_variant` says (see auto_layout_schematic)."""
+    _variant = _variant or VARIANTS[0]
     from .style import load as _style
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
     given = dict(clearance=clearance, text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane,
                  block_gap=block_gap, margin=margin, label_length=label_length)
+    if label_length is None and not st["long_wires_become_labels"]:
+        given["label_length"] = 0.0               # the rule is off: every connection is drawn as a wire
+    cross = not st["few_crossings"]               # the rule is off: wires may cross
     sp = Spacing(**{k: (st[k] if v is None else v) for k, v in given.items()})
+    if _variant.get("roomy"):      # a grid step more in front of small parts' pins and between outlines
+        sp = Spacing(**{**{name: getattr(sp, name) for name, *_ in Spacing.FIELDS},
+                        "sat_lane": sp.sat_lane + 2.54 * _variant["roomy"],
+                        "clearance": sp.clearance + 2.54 * _variant["roomy"]})
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]
     sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
-    from .sch_power import wire_power
+    from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
-    plan, paper = _layout(parts, nets, power, anchors, sp)
+    for kind, name, shape, pin in ports:   # stub, flag and its text, straight out of the pin
+        ref, _, num = pin.rpartition(".")
+        for p in parts:
+            if p.ref == ref and num in p.numbers:
+                p.port_room = {**getattr(p, "port_room", {}), num: 2.54 + text_width(name) + 2.6 + 1.27}
+    for p in parts:   # only a part that is mostly flags (an expansion header): one flag on a connector that also
+        #               carries wires does not move its neighbours apart
+        if 2 * len(getattr(p, "port_room", {})) < len(p.numbers):
+            p.port_room = {}
+    plan, paper = _layout(parts, nets, power, anchors, sp, _variant.get("chain_first", True))
     text = sch.text
     text, _ = _strip(text, ("wire", "junction", "label", "no_connect", "global_label", "hierarchical_label"))
     # power symbols out, every part to its spot
@@ -1146,14 +1572,35 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
         for kind, name, shape, pin in ports:
             _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     symbols = 0
-    for rail in sorted(power):
-        r = wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol=ground_symbol)
-        symbols += sum(1 for s in r["symbols"] if s)
-    routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None) if nets else {"wired": 0, "labelled": 0, "connections": 0}
+    # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
+    # router's two exceptions are a short hop and a cap that would else float), and the
+    # room in front of the pins that will carry a label is held while the power symbols go down
+    with reserve(path, R.label_room(path, nets, sp.label_length or None) if nets else ()):
+        for rail in sorted(power):
+            r = _wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol, crossings=cross)
+            symbols += sum(1 for s in r["symbols"] if s)
+    # what the drawing check's floating_cap asks for: the live side of every capacitor to ground ends
+    # up wired (not just named) to a pin of a part it is there for
+    grounded = {q for rail, ps in power.items() if any(g in rail.upper() for g in _CHECK_GROUND) for q in ps}
+    live = [q for p in parts if len(p.numbers) == 2 and ref_prefix(p.ref) == "C"
+            for q, other in zip(p.pins(), reversed(p.pins())) if other in grounded and q not in grounded]
+    whole: dict = {}  # the check counts a part's pins over all its units
+    for p in parts:
+        whole.setdefault(p.ref, {"pins": []})["pins"] += p.pins()
+    serve = [q for p in parts if _serves(whole, p.ref) for q in p.pins()]
+    routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None,
+                                crossings=cross, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
     moved = _tidy_fields(path, sp)
+    # the port flags went on first, into room the later steps may have filled: on the finished sheet,
+    # each flag the drawing check would fault is taken off and put where the check passes it
+    for kind, name, shape, pin in ports:
+        _replace_port_if_bad(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
+    _replace_net_labels_if_bad(path)
+    cramped = _ports_on_something(path, ports)
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),
             "connections": routed.get("connections", 0), "wired": routed["wired"], "labelled": routed["labelled"],
             "why_labelled": routed.get("why_labelled", {}),
             **({"label_compromises": routed["label_compromises"]} if routed.get("label_compromises") else {}),
-            "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved}
+            "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved,
+            **({"ports_without_room": cramped} if cramped else {})}

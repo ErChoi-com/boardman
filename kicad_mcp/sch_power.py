@@ -9,11 +9,14 @@
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import re
+from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
+from .sch_text import text_width
 from .app import mcp
 from . import sch_router as R
 
@@ -117,20 +120,47 @@ def _clusters(cells: dict, reach: int) -> list:
 _CAP = re.compile(r"C\d+\.\d+")
 
 
+_SMALL = re.compile(r"(?:C|R|L|D|FB|F|TH|RV|LED|RN)\d+\..*")   # pins of two-pin passives, by reference
+
+
 def _merge_caps(groups: list, cells: dict) -> list:
-    """A group of nothing but capacitor pins (a decoupling bank) is never left on its own: it joins
-    the nearest group with a real load, so every decap is wired in parallel with what it decouples."""
+    """A group with capacitor pins and nothing they decouple (a bank, with or without a pull-up on the
+    same rail) is never left on its own: it joins the nearest group with a chip, connector or module
+    pin, so every decap is wired in parallel with what it decouples."""
     def gap(a, b):
         return min(abs(cells[p][0] - cells[q][0]) + abs(cells[p][1] - cells[q][1]) for p in a for q in b)
+    def served(p):   # what a capacitor decouples: a chip, connector or module, not another small part
+        return not _SMALL.fullmatch(p)
     groups = [list(g) for g in groups]
     while True:
-        loads = [g for g in groups if not all(_CAP.fullmatch(p) for p in g)]
-        lone = next((g for g in groups if all(_CAP.fullmatch(p) for p in g)), None)
+        loads = [g for g in groups if any(served(p) for p in g)]
+        # a bank with only small parts beside it (a pull-up on the same rail) is still on its own
+        lone = next((g for g in groups if any(_CAP.fullmatch(p) for p in g) and not any(served(p) for p in g)), None)
         if lone is None or not loads:
             return groups
         target = min(loads, key=lambda g: gap(lone, g))
         target.extend(lone)
         groups.remove(lone)
+
+
+_RESERVED: dict = {}  # schematic path -> cells power symbols keep off while they can (see reserve)
+
+
+@contextlib.contextmanager
+def reserve(schematic_path: str, cells):
+    """While open, power_spot keeps symbols off these grid cells of that schematic (a stub may still
+    run through them; a pin with no other spot at all takes one, as it does another pin's lane). auto_layout_schematic holds the room in front of pins that will carry a
+    net label, so a ground symbol stepping aside from the pin above doesn't take it."""
+    key = str(Path(schematic_path).resolve())
+    old = _RESERVED.get(key)
+    _RESERVED[key] = frozenset(cells) | (old or frozenset())
+    try:
+        yield
+    finally:
+        if old is None:
+            _RESERVED.pop(key, None)
+        else:
+            _RESERVED[key] = old
 
 
 @mcp.tool()
@@ -140,6 +170,12 @@ def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float 
     wired together, and each such group gets one power symbol (power:GND, power:+3V3, ... by name).
     Pins already wired to the rail are left alone. ground_symbol: how GND is drawn ('earth' default,
     'gnd', 'gndref', 'chassis' or a lib_id); the net is GND either way."""
+    return _wire_power(schematic_path, rail, pins, reach_mm, ground_symbol)
+
+
+def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, crossings=True) -> dict:
+    """wire_power. crossings=False: a rail wire is never drawn across another net's wire; the pins it
+    would have joined get their own symbols."""
     if not isinstance(pins, list) or not pins or not all(isinstance(p, str) and "." in p for p in pins):
         raise ValueError("pins must be a list like ['U1.1', 'C3.1']")
     if len(set(pins)) != len(pins):
@@ -159,7 +195,8 @@ def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float 
     for i, g in enumerate(groups):
         if len(g) > 1:
             R.route_schematic(schematic_path, {f"{value}_w{i}".replace("+", "P"): g}, fallback="none",
-                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4))
+                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4),
+                              crossings=crossings, hop=0)
         out["groups"].append(sorted(g))
         # one symbol per piece of wire that is not on the rail yet: what actually got joined decides,
         # not the router's report (it stops listing a net's pins at the first one it can not reach)
@@ -362,7 +399,9 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     val = SC._prop(lib, "Value") or ""
     vat = next((S.first(p, "at") for p in S.find(lib, "property") if p[1] == "Value"), None)
     bodies = [b for bs in R.body_boxes(schematic_path).values() for b in bs]
-    texts = R.text_boxes(sch)
+    # labels as drawn too (a global label's flag is wider than the grid cells its text keeps): no
+    # arrow or ground symbol inside a neighbouring pin's flag
+    texts = R.text_boxes(sch) + R.label_boxes(sch)
     nat = _natural(lib_id)
 
     def shapes_for(d):
@@ -387,21 +426,27 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
         boxes = [(min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))] if pts else []
         if vat is not None and val:
             vx, vy = SC._xform(float(vat[1]), float(vat[2]), x, y, rot, None)
-            w = len(val) * SC._CH
+            w = text_width(val)
             boxes.append((vx - w / 2, vy - 0.7, vx + w / 2, vy + 0.7))
         return rot, boxes
 
     # the way out of every other pin stays free, so its own wire or symbol still has room
     lanes = frozenset((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                       for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
-    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
+    # room held for a label that is still to come: neither the symbol nor its stub goes through it
+    # (the stub may run along another pin's lane, but a wire down through a label's text cuts it)
+    held = _RESERVED.get(str(Path(schematic_path).resolve()), frozenset()) - {
+        (m.pins[pin]["cell"][0] + m.pins[pin]["out"][0] * i, m.pins[pin]["cell"][1] + m.pins[pin]["out"][1] * i)
+        for i in range(1, 4)}
+    lanes |= held
+    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes, block=held)
     if found:
         return found
 
     def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
         perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
         out = [(k, [d] * k) for k in range(1, 11) if d == nat]
-        for k1 in range(1, 9):
+        for k1 in range(1, 15):  # far enough to step past a neighbouring pin's label or flag
             for p in perp:
                 for j in range(1, 9):
                     if p == nat:  # out, then straight on the symbol's way
@@ -411,7 +456,11 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                             out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
         return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
 
-    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
+    # then with the stub allowed through held label room, the symbol still out of it and out of the
+    # other pins' ways; only last with nothing kept
+    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes, block=held)
+            or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
+            or _stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
             or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts)
             or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
 

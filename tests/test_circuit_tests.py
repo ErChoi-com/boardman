@@ -82,8 +82,9 @@ def test_exported_file_passes_on_its_board_and_names_the_section_that_breaks(wor
 
     def holds(c, res):
         out, (code1, log1), (code2, log2) = res
-        assert out["passed_now"], out["failures_now"]
+        assert out["passed_now"] is None and not out["failures_now"], out     # no board yet, drawing skipped
         assert code1 == 0, f"the exported file fails on its own good board:\n{log1[-2500:]}"
+        assert log1.strip().splitlines()[-1] == out["why_now"] and "Not checked: " in out["why_now"], log1[-1500:]
         assert code2 != 0, f"R2 changed to 330 and the file still passes:\n{log2[-1500:]}"
         assert "FAIL voltages" in log2 and "SENSE" in log2, log2[-1500:]
 
@@ -114,7 +115,7 @@ def test_rewired_feed_fails_the_voltage_rule(work):
     sch = _board(work, c)
     out = M.export_board_checks(sch, intent=_intent(c), skip=["drawing"])
     assert _run(out["path"])[0] == 0
-    SC.label_pin(sch, "R3.2", "SENSE")
+    SC.label_pin(sch, "R3.2", "SENSE", stub_mm=7.62)  # R3.2 is LED_A already; the second name goes further out
     code, log = _run(out["path"])
     assert code != 0 and "FAIL voltages" in log, log[-1500:]
 

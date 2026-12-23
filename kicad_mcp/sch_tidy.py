@@ -195,7 +195,7 @@ def _scan_text(sch) -> Scan:
         if not lid or not at or len(at) < 3:
             raise ValueError(f"a placed symbol at offset {s} has no lib_id or position")
         info = SC._sym_summary(t)
-        lib = libs.get(info["lib_id"])
+        lib = libs.get(SC._lib_key(t))
         if lib is None:
             raise ValueError(f"{info['ref']}: library symbol {info['lib_id']!r} is not embedded in the sheet")
         ref = info["ref"] or "?"
@@ -1160,6 +1160,11 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
     if not changed or dry_run:
         return changed
     check_not_open(sch.path)
+    from .sch_labels import new_pairs
+    clash = new_pairs(original, new)   # a pair the sheet came with may move with its part
+    if clash:   # two label names moved onto one point would join their nets by name
+        raise ValueError(f"the tidy would put the labels {', '.join(clash[0][1])} on one point {clash[0][0]}; "
+                         "nothing was written")
     before = _netlist_partition(sch.path) if verify else None
     sch.text = new
     sch.save()

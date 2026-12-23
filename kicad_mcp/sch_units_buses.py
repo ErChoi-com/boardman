@@ -17,7 +17,8 @@ import re
 
 from . import sexpr as S
 from .app import mcp
-from .schematic import (GRID, Sch, _label_block, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
+from .sch_labels import refuse_label_on_label, refuse_new_pairs
+from .schematic import (GRID, Sch, _label_block, _lib_key, _lib_pins, _pin_positions, _prop, _resolve_symbol, _snap,
                         _sym_summary, _uuid, _wire, add_symbol)
 
 MAX_MEMBERS = 256
@@ -80,10 +81,10 @@ def _placed_units(sch: Sch, ref: str) -> list[tuple[int, int, list]]:
     return [(s, e, t) for s, e, t in sch.placed() if _prop(t, "Reference") == ref]
 
 
-def _lib_tree_for(lib_id: str, sch: Sch | None):
+def _lib_tree_for(lib_id: str, sch: Sch | None, drawing: str | None = None):
     if sch is not None:
         try:
-            return sch.lib_symbol_tree(lib_id)
+            return sch.lib_symbol_tree(drawing or lib_id)
         except KeyError:
             pass
     return S.parse(_resolve_symbol(lib_id, sch.path.parent if sch else None))
@@ -95,7 +96,7 @@ def list_symbol_units(lib_id: str | None = None, schematic_path: str | None = No
     placed one (schematic_path + ref='U1'). Each unit has its number, letter (A, B, ...), pins and
     whether it is a power-only unit; for a placed part also where each unit sits and which units
     are still missing (place them with add_symbol_units or add_symbol(ref=..., unit=N))."""
-    sch = None
+    sch = drawing = None
     placed: dict[int, dict] = {}
     if ref is not None:
         if schematic_path is None:
@@ -107,7 +108,7 @@ def list_symbol_units(lib_id: str | None = None, schematic_path: str | None = No
         ids = {S.first(t, "lib_id")[1] for _, _, t in found}
         if lib_id is not None and lib_id not in ids:
             raise ValueError(f"{ref} is {sorted(ids)}, not {lib_id}")
-        lib_id = sorted(ids)[0]
+        lib_id, drawing = sorted(ids)[0], _lib_key(found[0][2])
         for _, _, t in found:
             i = _sym_summary(t)
             placed[i["unit"]] = {"x_mm": i["x_mm"], "y_mm": i["y_mm"], "rotation_deg": i["rotation_deg"]}
@@ -115,7 +116,7 @@ def list_symbol_units(lib_id: str | None = None, schematic_path: str | None = No
         sch = Sch(schematic_path)
     if not isinstance(lib_id, str) or ":" not in lib_id:
         raise ValueError(f"lib_id must be 'Library:Name', got {lib_id!r}")
-    table = _unit_table(_lib_tree_for(lib_id, sch))
+    table = _unit_table(_lib_tree_for(lib_id, sch, drawing))
     units = []
     for u, info in table.items():
         row = {"unit": u, "letter": _letter(u), "name": info["name"], "pins": info["pins"],
@@ -238,6 +239,7 @@ def _stub_label(sch: Sch, p: dict, net: str, kind: str, stub: float):
     end = (_snap(p["x_mm"] + ox * stub), _snap(p["y_mm"] + oy * stub))
     if end == (p["x_mm"], p["y_mm"]):
         end = (_snap(p["x_mm"] + ox * GRID), _snap(p["y_mm"] + oy * GRID))
+    refuse_label_on_label(sch.text, net, end[0], end[1])
     sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], {(1, 0): 0, (0, -1): 90, (-1, 0): 180, (0, 1): 270}.get((ox, oy), 0)))
 
@@ -338,6 +340,7 @@ def add_bus_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rota
     if rot not in (0, 90, 180, 270):
         raise ValueError("rotation_deg must be 0, 90, 180 or 270")
     sch = Sch(schematic_path)
+    refuse_label_on_label(sch.text, text.strip(), _snap(_mm(x_mm, "x_mm")), _snap(_mm(y_mm, "y_mm")))
     sch.insert(_label_block(kind, text.strip(), _snap(_mm(x_mm, "x_mm")), _snap(_mm(y_mm, "y_mm")), rot))
     sch.save()
     return {"label": text.strip(), "kind": kind, "members": members}
@@ -391,6 +394,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
         for v in (t[0] + entry[0] + sx * wire, t[1] + entry[1] + sy * wire):
             _mm(v, "fan-out extent")
     sch = Sch(schematic_path)
+    was = sch.text
     pin_pts = [_any_pin_xy(sch, p) for p in pins] if pins is not None else None
     sch.insert(_bus_block(start, end))
     if label_bus:
@@ -407,6 +411,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
     if pin_pts is not None:
         for m, p in zip(members, pin_pts):
             _stub_label(sch, p, m, "local", 2.54)
+    refuse_new_pairs(was, sch.text, f"the fan-out of {bus.strip()!r}")
     sch.save()
     return {"bus": bus.strip(), "members": list(members), "spine": [list(start), list(end)],
             "bus_label_at": list(start) if label_bus else None, "wire_ends": ends,

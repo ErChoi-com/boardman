@@ -80,6 +80,15 @@ def _is_design(p: Path, protect: list[Path]) -> bool:
     return any(part.lower().endswith(".pretty") for part in rp.parts)
 
 
+def _ply_supported() -> None:
+    """Refuse PLY on a KiCad that can't write it. The PLY writer is OpenCASCADE's, from 7.7 on, and what
+    counts is the version KiCad was built with (Ubuntu 24.04's KiCad: 7.6.3), which kicad-cli reports."""
+    m = re.search(r"^\s*OCC:\s*((\d+)\.(\d+)\S*)", cli("version", "--format=about"), re.M)
+    if m and (int(m.group(2)), int(m.group(3))) < (7, 7):
+        raise ValueError(f"this KiCad can't export PLY: it is built with OpenCASCADE {m.group(1)}, and PLY needs "
+                         "7.7 or later. Use format 'stl' or 'glb' for a mesh, or a KiCad built with a newer OpenCASCADE")
+
+
 def _out(src: Path, output, sub: str, default_name: str | None, *, protect: list[Path] | None = None) -> Path:
     """Resolve an output file (default_name given) or folder (default_name None), refusing design files."""
     protect = list(protect or []) + [src]
@@ -312,7 +321,8 @@ def export_3d(board_path: str, format: str = "step", output: str | None = None, 
               vrml_models_relative: bool = False, variant: str | None = None, define_vars: dict | None = None,
               options: dict | None = None) -> dict:
     """3D model of the board. format: step, stpz (gzipped STEP), brep, xao, glb (binary glTF), ply, stl,
-    u3d, 3dpdf (PDF with an embedded U3D model), vrml (.wrl).
+    u3d, 3dpdf (PDF with an embedded U3D model), vrml (.wrl). ply needs a KiCad built with OpenCASCADE
+    7.7 or later (Ubuntu 24.04's is not) and is refused on others.
     board_only: just the board (no parts); components=False / board_body=False drop parts / the
     board body. include_tracks/pads/zones/inner_copper/silkscreen/soldermask add copper and
     graphics. component_filter 'R*,U1' keeps matching parts; net_filter 'GND' keeps that net's copper.
@@ -338,6 +348,8 @@ def export_3d(board_path: str, format: str = "step", output: str | None = None, 
                 raise ValueError(f"unknown option {k!r}; options: {sorted(allowed)}")
             loc[k] = v
     src = _input(board_path, ".kicad_pcb")
+    if fmt == "ply":
+        _ply_supported()
     out = _out(src, output, fmt, f"{src.stem}{FORMATS_3D[fmt]}")
     args = ["pcb", "export", fmt, "-f"]
     used = []
