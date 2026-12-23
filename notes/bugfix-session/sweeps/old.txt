@@ -1,0 +1,26 @@
+## NodeX-F407 | old | {} 0
+## gamepad | old | {} 4
+## gamepad | old | {'hole_clearance': 16} 4
+## CM5_MINIMA_3 | old | {} 0
+## complex_hierarchy | old | {'copper_edge_clearance': 1} 5
+## ecc83-pp | old | {} 4
+## ecc83-pp_v2 | old | {} 4
+## interf_u | old | {'copper_edge_clearance': 1} 4
+BIG /usr/share/kicad/demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb
+## kit-dev-coldfire-xilinx_5213 | old | {} 0
+## microwave | old | {'clearance': 2} 4
+## multichannel_mixer-unrouted | old | {} 5
+## multichannel_mixer | old | {} 5
+## One-Air-Max | old | {} 0
+## pic_programmer | old | {'hole_clearance': 4} 5
+15:09:47: Font 'Ubuntu Sans' not found; substituting 'DejaVu Sans Bold'.
+## RoyalBlue54L-Feather | old | {} 1
+## RoyalBlue54L-NFC-Antenna | old | {'copper_edge_clearance': 2} 4
+## sonde xilinx | old | {'copper_edge_clearance': 2} 4
+## StickHub | old | {'hole_clearance': 2, 'copper_edge_clearance': 14} 5
+15:10:01: Font 'Liberation Mono' not found; substituting 'Nimbus Mono PS Regular'.
+15:10:01: Font 'FreeMono' not found; substituting 'DejaVu Sans Mono Bold'.
+## tinytapeout-demo | old | {} 1
+## video | old | {} 1
+BIG /usr/share/kicad/demos/vme-wren/vme-wren.kicad_pcb
+done

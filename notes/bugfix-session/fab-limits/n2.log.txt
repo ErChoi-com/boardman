@@ -1,0 +1,54 @@
+dbg project drc [('annular_width', 'error', ['PTH pad 1 [A] of Q1'], 'nular width 0.0300 mm; actual 0.0058 mm)')] 
+ fab [('annular_width', ['PTH pad 1 [A] of Q1'], 'annular width 0.18 mm; actual 0.0058 mm)')]
+### same ref twice, .15 and .02 waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do"] 
+  after ok= True [] 
+  accepted ['accepted by you for Q1 only: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do'] files 2
+### one part: ring .15 and an offset hole with .02 waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do"] 
+  after ok= True [] 
+  accepted ['accepted by you for Q1 only: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do'] files 2
+### offset hole + thin pad: is the advice enough waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do"] 
+  after ok= True [] 
+  accepted ['accepted by you for Q1 only: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do'] files 2
+### pad Q1 to pad Q2 waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: clearance: Clearance violation (rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on F.Cu, Pad 1 [B] of Q2 on F.Cu)"] 
+  after ok= False ["clearance: Clearance violation (rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on F.Cu, Pad 1 [B] of Q2 on F.Cu)"] 
+  accepted None files 2
+### pad Q1 to track waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: clearance: Clearance violation (rule 'jlcpcb min_clearance' clearance 0.1270 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on F.Cu, Track [T] on F.Cu, length 10.0000 mm)"] 
+  after ok= False ["clearance: Clearance violation (rule 'jlcpcb min_clearance' clearance 0.1270 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on F.Cu, Track [T] on F.Cu, length 10.0000 mm)"] 
+  accepted None files 2
+### track net named pad of Q1 waive ['Q1'] 
+  before: ["per layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: drill_out_of_range: Hole size out of range (board setup constraints min hole 0.2000 mm; actual 0.1500 mm) (Via [x pad 1 of Q1] on F.Cu - B.Cu); track_width: Track width (board setup constraints min width 0.1270 mm; actual 0.1000 mm) (Track [pad of Q1] on F.Cu, length 10.0000 mm); via_diameter: Via diameter (board setup constraints min diameter 0.4500 mm; actual 0.4000 mm) (Via [x pad 1 of Q1] on F.Cu - B.Cu)"] 
+  after ok= False ['drill_out_of_range: Hole size out of range (board setup constraints min hole 0.2000 mm; actual 0.1500 mm) (Via [x pad 1 of Q1] on F.Cu - B.Cu); track_width: Track width (board setup constraints min width 0.1270 mm; actual 0.1000 mm) (Track [pad of Q1] on F.Cu, length 10.0000 mm); via_diameter: Via diameter (board setup constraints min diameter 0.4500 mm; actual 0.4000 mm) (Via [x pad 1 of Q1] on F.Cu - B.Cu)'] 
+  accepted None files 2
+### texts in copper waive ['Q1', "Q1'"] 
+  before: [] 
+  after ok= True [] 
+  accepted [] files 16
+### ref "X of Q1" and "Q1 on Z" waive ['Q1'] 
+  before: ["2 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: annular_width: Annular width (rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1500 mm) (PTH pad 1 [X of Q1n] of X of Q1); clearance: Clearance violation (rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on Z on F.Cu, Pad 2 [B] of Q1 on Z on F.Cu)"] 
+  after ok= False ["clearance: Clearance violation (rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1000 mm) (Pad 1 [A] of Q1 on Z on F.Cu, Pad 2 [B] of Q1 on Z on F.Cu)"] 
+  accepted None files 2
+### refs with space, empty, REF** waive ['J', '1', 'J 1', '', 'REF**'] 
+  before: ["s published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: REF** (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do; annular_width: Annular width (rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1500 mm) (PTH pad 1 [n] of ); annular_width: Annular width (rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1500 mm) (PTH pad 1 [J 1n] of J 1)"] 
+  after ok= False ["annular_width: Annular width (rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1500 mm) (PTH pad 1 [n] of ); annular_width: Annular width (rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1500 mm) (PTH pad 1 [J 1n] of J 1)"] 
+  accepted None files 2
+### edge waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: copper_edge_clearance: Board edge clearance violation (board setup constraints edge clearance 0.3000 mm; actual 0.1500 mm) (Rectangle on Edge.Cuts, Pad 1 [A] of Q1 on F.Cu)"] 
+  after ok= False ['copper_edge_clearance: Board edge clearance violation (board setup constraints edge clearance 0.3000 mm; actual 0.1500 mm) (Rectangle on Edge.Cuts, Pad 1 [A] of Q1 on F.Cu)'] 
+  accepted None files 2
+### Q1 in 4L: hole to inner track waive ['Q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 4 copper layers, 1 oz copper. That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: clearance: Clearance violation (rule 'jlcpcb min_clearance' clearance 0.0900 mm; actual 0.0800 mm) (Track [T] on In1.Cu, length 10.0000 mm, PTH pad 1 [Q1n] of Q1)"] 
+  after ok= False ["clearance: Clearance violation (rule 'jlcpcb min_clearance' clearance 0.0900 mm; actual 0.0800 mm) (Track [T] on In1.Cu, length 10.0000 mm, PTH pad 1 [Q1n] of Q1)"] 
+  accepted None files 2
+### area round Q1 waive ['Q1'] 
+  before: [] 
+  after ok= True [] 
+  accepted [] files 16
+### unknown ref waive ['Q9', 'q1'] 
+  before: ["1 spot(s) are below jlcpcb's published limits for 2 copper layers, 1 oz copper (assumed: the board has no stackup). That is what the fab says it can make, not a finding that the board will fail; the project's DRC doesn't report them as errors: Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do"] 
+  after ok= False ['Q1 (no footprint name): the ring around 1 plated hole(s) is 0.15 mm, 0.18 is needed; pads of 1.36 x 1.36 mm for the 1 mm hole would do'] 
+  accepted None files 2

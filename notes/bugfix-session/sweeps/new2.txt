@@ -1,0 +1,86 @@
+## NodeX-F407 | 4 copper layers, 1 oz copper | {} 5
+    notes: ['10 part hole(s) have a ring under the 0.2 mm JLCPCB recommends: J2.1 0.175 mm, J2.2 0.175 mm, J2.3 0.175 mm, J2.4 0.175 mm, J2.5 0.175 mm, J2.6 0.175 mm ...']
+## gamepad | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {} 5
+    notes: ['4 part hole(s) have a ring under the 0.25 mm JLCPCB recommends: J1.SH 0.2 mm, J1.SH 0.2 mm, J1.SH 0.2 mm, J1.SH 0.2 mm']
+## gamepad | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {'hole_clearance': 16} 5
+     8 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.0905 mm | NPTH pad of SW11 / Zone [GND] on F.Cu, priority 0
+     4 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.0993 mm | Pad 1 [/BTN_R] of SW12 on F.Cu / NPTH pad of SW12
+     4 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1500 mm | Pad MP [<no net>] of SW11 on F.Cu / NPTH pad of SW11
+    notes: ['4 part hole(s) have a ring under the 0.25 mm JLCPCB recommends: J1.SH 0.2 mm, J1.SH 0.2 mm, J1.SH 0.2 mm, J1.SH 0.2 mm']
+## CM5_MINIMA_3 | 6 copper layers, 1 oz copper | {'hole_clearance': 35, 'clearance': 6, 'copper_edge_clearance': 1} 8
+     24 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.0000 mm | NPTH pad of Module302 / Zone [GND] on F.Cu, B.Cu and 3 more, priority 0
+     8 hole_clearance rule 'jlcpcb part_hole_to_inner' clearance 0.3000 mm; actual 0.2512 mm | PTH pad 1 [GND] of J101 / Via [+5V] on F.Cu - B.Cu
+     6 clearance rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1250 mm | Pad 7 [/CM5/PCIE_PI.PWR_EN] of U702 on F.Cu / Pad 9 [GND] of U702 on F.Cu
+     2 hole_clearance rule 'jlcpcb part_hole_to_inner' clearance 0.3000 mm; actual 0.2805 mm | Pad 4 [GND] of SW501 on F.Cu / Zone [+5V] on In3.Cu, priority 0
+     1 hole_clearance rule 'jlcpcb part_hole_to_inner' clearance 0.3000 mm; actual 0.2810 mm | Track [/CM5/nRPIBOOT] on In2.Cu, length 2.1980 mm / Pad 4 [GND] of SW501 on F.Cu
+     1 copper_edge_clearance board setup constraints edge clearance 0.2000 mm; actual 0.1914 mm | Segment on Edge.Cuts / Pad 16 [Net-(J1-MP1)] of J1 on F.Cu
+    notes: ['10 part hole(s) have a ring under the 0.2 mm JLCPCB recommends: J101.1 0.18 mm, J101.1 0.18 mm, J101.1 0.18 mm, J101.1 0.18 mm, USB701.1 0.18 mm, USB701.1 0.18 mm ...']
+## complex_hierarchy | 2 copper layers, 1 oz copper | {'annular_width': 27, 'copper_edge_clearance': 1} 5
+     27 annular_width rule 'jlcpcb part_ring' min annular width 0.18 mm; actual 0.1250 mm | PTH pad 1 [Net-(Q201-E)] of Q201
+     1 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2540 mm | Segment on Edge.Cuts / Zone [GND] on bottom_copper, priority 0
+    notes: []
+## ecc83-pp | 2 copper layers, 1 oz copper | {} 5
+    notes: []
+## ecc83-pp_v2 | 2 copper layers, 1 oz copper | {} 5
+    notes: []
+## interf_u | 2 copper layers, 1 oz copper | {'copper_edge_clearance': 1} 5
+     1 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.0000 mm | Segment on Edge.Cuts / Zone [GND] on bottom_copper, priority 0
+    notes: []
+BIG /usr/share/kicad/demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb
+## kit-dev-coldfire-xilinx_5213 | 4 copper layers, 1 oz copper | {} 6
+    notes: []
+## microwave | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {'clearance': 2} 5
+     2 clearance rule 'jlcpcb min_clearance' clearance 0.1270 mm; actual 0.0000 mm | Pad 2 [<no net>] of POLY on F.Cu / Polygon [<no net>] of POLY on F.Cu
+    notes: []
+## multichannel_mixer-unrouted | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {} 5
+    notes: []
+## multichannel_mixer | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {} 5
+    notes: []
+## One-Air-Max | 4 copper layers, 1 oz copper | {'annular_width': 5, 'clearance': 12, 'hole_clearance': 2} 8
+     8 clearance rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.0000 mm | Pad 6 [Net-(Q1-D)] of Q2 on B.Cu / Pad 9 [<no net>] of Q2 on B.Cu
+     5 annular_width rule 'jlcpcb part_ring' min annular width 0.15 mm; actual 0.0000 mm | PTH pad [<no net>] of BAT1
+     3 clearance rule 'jlcpcb min_clearance' clearance 0.0900 mm; actual 0.0000 mm | Pad 6 [unconnected-(I2C3-Pad6)] of I2C3 on B.Cu / Zone [GND] on F.Cu, B.Cu and GND, priority 2
+     1 clearance rule 'jlcpcb smd_pad_gap' clearance 0.1500 mm; actual 0.1400 mm | Pad 17 [/Solar_module/ILIM_HIZ] of U5 on B.Cu / Pad 16 [Net-(U5-TS)] of U5 on B.Cu
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1750 mm | Pad A1B12 [GND] of USB1 on F.Cu / PTH pad [<no net>] of USB1
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1751 mm | Pad B1A12 [GND] of USB1 on F.Cu / PTH pad [<no net>] of USB1
+    notes: []
+## pic_programmer | 2 copper layers, 1 oz copper | {'hole_clearance': 4} 5
+15:32:44: Font 'Ubuntu Sans' not found; substituting 'DejaVu Sans Bold'.
+     4 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.0005 mm | NPTH pad of P105 / Zone [GND] on bottom_layer, priority 0
+    notes: []
+## RoyalBlue54L-Feather | 8 copper layers, 1 oz copper | {'annular_width': 2, 'hole_clearance': 60, 'copper_edge_clearance': 31, 'drill_out_of_range': 183} 6
+     183 drill_out_of_range board setup constraints min hole 0.1500 mm; actual 1.000e-05 mm | Blind via [GND] on F.Cu - B.Cu
+     56 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1275 mm | NPTH pad of J8 / Zone [GND] on F.Cu, B.Cu and 4 more, priority 1
+     28 copper_edge_clearance board setup constraints edge clearance 0.2000 mm; actual 0.0000 mm | Segment on Edge.Cuts / PTH pad 1 [+BATT] of J2
+     2 annular_width rule 'jlcpcb part_ring' min annular width 0.15 mm; actual 0.0000 mm | PTH pad 1 [+BATT] of J2
+     2 copper_edge_clearance board setup constraints edge clearance 0.2000 mm; actual 0.1275 mm | Arc on Edge.Cuts / Zone [GND] on F.Cu, B.Cu and 4 more, priority 1
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1850 mm | Track [/Debugger/USB.VBUS] on B.Cu, length 1.5150 mm / NPTH pad of J3
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1968 mm | Track [/Debugger/USB.VBUS] on B.Cu, length 1.9375 mm / NPTH pad of J3
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1544 mm | Track [/Debugger/USB.VBUS] on F.Cu, length 0.9950 mm / NPTH pad of J3
+     1 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.1543 mm | Track [/Debugger/USB.VBUS] on F.Cu, length 0.8839 mm / NPTH pad of J3
+    notes: []
+## RoyalBlue54L-NFC-Antenna | 2 copper layers, 1 oz copper (assumed: the board has no stackup) | {'copper_edge_clearance': 2} 5
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.0000 mm | Segment of J1 on Edge.Cuts / Pad 1 [/ANT] of J1 on F.Cu
+    notes: []
+## sonde xilinx | 2 copper layers, 1 oz copper | {'copper_edge_clearance': 2} 4
+     1 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2828 mm | Segment on Edge.Cuts / PCB text 'Copper layer' on bottom_copper
+     1 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.0105 mm | Segment on Edge.Cuts / Zone [GND] on bottom_copper, priority 0
+    notes: []
+## StickHub | 2 copper layers, 1 oz copper | {'hole_clearance': 2, 'copper_edge_clearance': 14} 5
+15:33:05: Font 'Liberation Mono' not found; substituting 'Nimbus Mono PS Regular'.
+15:33:05: Font 'FreeMono' not found; substituting 'DejaVu Sans Mono Bold'.
+     4 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2000 mm | NPTH pad of H1 / Track [+5V] on F.Cu, length 0.7778 mm
+     2 hole_clearance board setup constraints hole clearance 0.2000 mm; actual 0.0005 mm | NPTH pad of H1 / Zone [GND] on F.Cu, priority 0
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2884 mm | Arc on Edge.Cuts / Track [GND] on F.Cu, length 0.7778 mm
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2500 mm | Segment on Edge.Cuts / Via [GND] on F.Cu - B.Cu
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2900 mm | Segment on Edge.Cuts / Via [GND] on F.Cu - B.Cu
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.2816 mm | NPTH pad of H1 / Track [+5V] on F.Cu, length 0.1629 mm
+     2 copper_edge_clearance board setup constraints edge clearance 0.3000 mm; actual 0.0007 mm | Arc on Edge.Cuts / Zone [GND] on F.Cu, priority 0
+    notes: []
+## tinytapeout-demo | 4 copper layers, 1 oz copper | {'clearance': 1} 10
+     1 clearance rule 'jlcpcb min_clearance' clearance 0.0900 mm; actual 0.0010 mm | Pad 1 [unconnected-(J18-Pad1)] of J18 on F.Cu / Zone [GND] on F.Cu and B.Cu, priority 1
+    notes: ['20 part hole(s) have a ring under the 0.2 mm JLCPCB recommends: JP7.1 0.15 mm, JP7.2 0.15 mm, JP1.1 0.15 mm, JP1.2 0.15 mm, J15.S1 0.15 mm, J15.S2 0.15 mm ...']
+## video | 4 copper layers, 1 oz copper | {'copper_edge_clearance': 1} 8
+     1 copper_edge_clearance board setup constraints edge clearance 0.2000 mm; actual 0.0105 mm | Segment on Edge.Cuts / Zone [+5V] on In2.Cu, priority 0
+    notes: []
+BIG /usr/share/kicad/demos/vme-wren/vme-wren.kicad_pcb

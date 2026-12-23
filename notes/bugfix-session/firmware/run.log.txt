@@ -1,0 +1,85 @@
+## STM32F103C8T6 f1pull 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F103C8T6 bbok 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F103C8T6 bbbad 
+  errors ['read and write at 0x40070000, first from code at 0x8000104: the STM32F103C8T6 has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F103C8T6 bbsram 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F103C8T6 rst 
+  errors ['write at 0x50070000, first from code at 0x8000124: the STM32F103C8T6 has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F103C8T6 sweep 
+  errors [] 
+  nm ['read and write at 0x40006000, first from code at 0x800010A: Renode has nothing there, so writes were lost and reads gave 0', 'read and write at 0xE0001000, first from code at 0x800010A: Renode has nothing there, so writes were lost and reads gave 0'] 
+  uart {} ran 0.05
+## STM32F072CBTx contract 
+  errors [] 
+  nm [] 
+  uart {'usart1': 'boot\n'} ran 0.05
+## STM32F072CBTx m0rst 
+  errors ['write at 0x50070000, first from code at 0x800011C: the STM32F072CBTx has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F072CBTx pma 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F072CBTx pmaend 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F072CBTx usbr 
+  errors [] 
+  nm [] 
+  uart {} ran 0.05
+## STM32F411CEUx rst 
+  errors ['write at 0x50070000, first from code at 0x8000124: the STM32F411CEUx has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {} ran 0.05
+## read input 40000434 
+  errors [] 
+  nm [] 
+  uart {'usart1': 'boot\n'} ran 0.05
+## read input 40023c00 
+  errors ['read at 0x40023C00: the STM32F072CBTx has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {'usart1': 'boot\n'} ran 0.05
+## gp 
+  errors [] 
+  nm [] 
+  uart {'usart1': '\nGAMEPAD fw 0.1 STM32F072 boot\nHID 00 00 08 00 FF 00 FF x=0 y=0 rx=0 ry=0 hat=8 '} ran 0.3
+  all nm ['USB: a full-speed device on a simulated host. Not simulated: isochronous and double-buffered endpoints, alternate settings, classes other than HID and one CDC serial port, link power management, charger detection, bit errors and the cable; the host starts when the firmware turns the D+ pull-up on, whatever VBUS is.'] True []
+## gpbad 
+  errors ['write at 0x40023C00, first from code at 0x800075C: the STM32F072C8T6 has nothing there (a wrong address, or firmware for another chip)'] 
+  nm [] 
+  uart {'usart1': '\nGAMEPAD fw 0.1 STM32F072 boot\nHID 00 00 08 00 FF 00 FF x=0 y=0 rx=0 ry=0 hat=8 '} ran 0.3
+  all nm ['USB: a full-speed device on a simulated host. Not simulated: isochronous and double-buffered endpoints, alternate settings, classes other than HID and one CDC serial port, link power management, charger detection, bit errors and the cable; the host starts when the firmware turns the D+ pull-up on, whatever VBUS is.'] True []
+RP2040 <- RP2040 (['limit'], ['E'])
+RP2040 <- rp2040 (['limit'], ['E'])
+RP2040 <- Raspberry Pi Pico (['limit', "the pin file's chip 'Raspberry Pi Pico' was not compared with the board's RP2040: name not recognised"], ['E'])
+RP2040 <- pico (['limit', "the pin file's chip 'pico' was not compared with the board's RP2040: name not recognised"], ['E'])
+RP2040 <- RP2350A ('ValueError', "the firmware's pin file /tmp/q/pins.json is for RP2350A, but U1 on the board is RP2040: not run. Build the firmware for RP2040, or correct the chip in the pin file")
+RP2040 <- STM32F072CB ('ValueError', "the firmware's pin file /tmp/q/pins.json is for STM32F072CB, but U1 on the board is RP2040: not run. Build the firmware for RP2040, or correct the chip in the pin file")
+RP2040 <- ATmega328P ('ValueError', "the firmware's pin file /tmp/q/pins.json is for ATmega328P, but U1 on the board is RP2040: not run. Build the firmware for RP2040, or correct the chip in the pin file")
+RaspberryPi_Pico <- RP2040 (['limit', "the pin file's chip 'RP2040' was not compared with the board's RaspberryPi_Pico: name not recognised"], ['E'])
+RaspberryPi_Pico <- pico (['limit', "the pin file's chip 'pico' was not compared with the board's RaspberryPi_Pico: name not recognised"], ['E'])
+RaspberryPi_Pico <- STM32F072CB (['limit', "the pin file's chip 'STM32F072CB' was not compared with the board's RaspberryPi_Pico: name not recognised"], ['E'])
+RaspberryPi_Pico <- ATmega328P (['limit', "the pin file's chip 'ATmega328P' was not compared with the board's RaspberryPi_Pico: name not recognised"], ['E'])
+ATmega328P-AU <- ATmega328P (['limit'], ['E'])
+ATmega328P-AU <- ATmega328PB ('ValueError', "the firmware's pin file /tmp/q/pins.json is for ATmega328PB, but U1 on the board is ATmega328P-AU: not run. Build the firmware for ATmega328P-AU, or correct the chip in the pin file")
+ATmega328P-AU <- ATmega328 16MHz (['limit'], ['E'])
+ATmega328P-AU <- ATmega328/P (['limit'], ['E'])
+ATmega328PB-AU <- ATmega328P ('ValueError', 'Renode has no CPU file for U1 (ATmega328PB-AU); supported here: STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439), STM32F746, STM32F777, STM32H753, STM32L072, nRF52840')
+ATmega328PB-AU <- ATmega328PB ('ValueError', 'Renode has no CPU file for U1 (ATmega328PB-AU); supported here: STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439), STM32F746, STM32F777, STM32H753, STM32L072, nRF52840')
+ATtiny85-20PU <- ATtiny85 8MHz (['limit'], ['E'])
+ATtiny85-20PU <- ATtiny85V (['limit'], ['E'])
