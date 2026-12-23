@@ -1,0 +1,34 @@
+# To do: firmware simulation
+
+Rule: reuse what exists first. Only model what is really different on each chip.
+Faults already found are in [known-faults.md](known-faults.md); where everything stands is in [status.md](status.md).
+
+## First
+
+- [ ] Finish the audit of the simulation code, then merge PR 18.
+- [ ] Test PR 19 (chip models) on top of it, then merge that.
+
+## Then, in this order
+
+1. [ ] **I2C and SPI parts on Arduino chips and the Pico.** Today no sensor or screen answers there. Try the register
+   tables already used for STM32 before writing anything new.
+2. [ ] **USB on more chips, without a USB model for each.** Build the firmware with our own chip layer for a shared USB
+   library (TinyUSB), connected to Linux's own drivers over USB/IP.
+   - Not tried yet: start with a small test on one chip.
+   - Needs the firmware's source, and does not test the chip's own USB code.
+   - Keep the two USB models there are (STM32F042/F072 and RP2040). They run the unchanged firmware file. Don't build a third.
+3. [ ] **Arduino Mega, Leonardo and Micro.** Same family as the Uno's chip.
+4. [ ] **Newer STM32s** (G0, G4, L4, H5, U5), with the model generator.
+5. [ ] **ESP32.** Hardest. Code and serial look realistic; pins are doubtful, and no simulator we looked at has its Wi-Fi.
+   Test on a real board until then. See [firmware-simulators.md](firmware-simulators.md).
+6. [ ] **Pico 2** (RP2350).
+
+## On real hardware
+
+- [ ] Make one small, cheap board with boardman and check it against what the simulation said.
+- [ ] Do the final USB check of any design on a real board.
+
+## Not planned
+
+- Wi-Fi and Bluetooth simulation.
+- USB certification: that takes a test lab.
