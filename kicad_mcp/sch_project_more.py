@@ -1080,7 +1080,7 @@ class _Conn:
     no-connects, sheet pins, bus-entry ends). Along a wire's middle only a junction or a label joins
     it: a pin end or another wire's end resting on a wire's middle does not connect. Labels of the
     same text join, whatever their kind, and so do power symbols by value
-    and a part's hidden power inputs by pin name."""
+    and a part's hidden power inputs by pin name. A bus entry's end on a bus joins nothing."""
 
     MEMBERS = ("pin", "label", "nc", "spin", "entry")  # what makes a pin 'connected' for ERC
 
@@ -1123,11 +1123,15 @@ class _Conn:
             for j in S.find(tree, head):
                 at = S.first(j, "at")
                 add(kind, float(at[1]), float(at[2]))
+        buses = [seg for bus in S.find(tree, "bus") for pts in [_wire_pts(bus)] for seg in zip(pts, pts[1:])]
         for be in S.find(tree, "bus_entry"):
             at, size = S.first(be, "at"), S.first(be, "size")
-            a = add("entry", float(at[1]), float(at[2]))
-            b = add("entry", float(at[1]) + float(size[1]), float(at[2]) + float(size[2]))
-            self.union(a, b)
+            x0, y0 = float(at[1]), float(at[2])
+            ends = [(x, y) for x, y in ((x0, y0), (x0 + float(size[1]), y0 + float(size[2])))
+                    if not any(_on_segment(x, y, a, b, 1e-3) for a, b in buses)]
+            nodes = [add("entry", x, y) for x, y in ends]
+            if len(nodes) == 2:
+                self.union(*nodes)
         for b in H.sheet_blocks(sch.text):
             for sp in b["pins"]:
                 add("spin", sp["x_mm"], sp["y_mm"], f"{b['name']}.{sp['name']}")

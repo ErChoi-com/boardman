@@ -169,3 +169,18 @@ def test_a_hidden_supply_pin_is_on_the_net_of_its_name(project):
     SC.add_symbol(sch, "power:GND", r["pins"][1]["x_mm"], r["pins"][1]["y_mm"])
     _edit(sch, lambda t: re.sub(r'(\(pin power_in line)((?:(?!\(pin )[\s\S])*?\(name "GND")', r"\1 (hide yes)\2", t, count=1))
     _as_kicad(sch, pins + r["pins"])
+
+
+def test_two_bus_entries_at_one_point_of_the_bus_are_two_nets(project):
+    """Catches: the entries' ends on the bus taken for wire ends that meet, which joins the two members."""
+    sch, pins = project["schematic"], []
+    U.add_bus(sch, [[101.6, 50.8], [101.6, 101.6]])
+    U.add_bus_label(sch, "D[0..1]", 101.6, 50.8)
+    for i, dy in enumerate((2.54, -2.54)):
+        e = U.add_bus_entry(sch, 101.6, 76.2, 2.54, dy)
+        r = SC.add_symbol(sch, "Device:R", 127, 76.2 + dy * 10, rotation_deg=90)
+        pins += r["pins"]
+        end = min(r["pins"], key=lambda p: p["x_mm"])
+        SC.add_wire(sch, [[104.14, 76.2 + dy], [104.14, end["y_mm"]], [end["x_mm"], end["y_mm"]]])
+        SC.add_label(sch, f"D{i}", 104.14, end["y_mm"])
+    _as_kicad(sch, pins)
