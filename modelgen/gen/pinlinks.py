@@ -81,6 +81,11 @@ def _examples(pairs_links):
 FIT = 0.5            # an example most of whose pins carry none of the timer's signals in its ST table is paired
                      # with another chip's table (Renode's stm32wba52 file with a U5 SVD): it is not used
 AT_AGREE = 0.9       # share of a GPIO class's links whose @ must read one way (AF or timer number) to use it
+# What the number after @ means for a GPIO class no example teaches (only one chip has it, and leave-one-out leaves
+# that one out), from the class's own source: STM32F1GPIOPort routes a pin to the alternate function whose number
+# is the timer's (its GPIOAlternateFunction passes a signal only when `number == activeFunction`, the AFIO remap
+# setting a timer number; renode-infrastructure src/Emulator/Peripherals/Peripherals/GPIOPort/STM32F1GPIOPort.cs).
+CLASS_AT = {"GPIOPort.STM32F1GPIOPort": "instance"}
 
 
 def learn(examples) -> dict:
@@ -127,7 +132,14 @@ def learn(examples) -> dict:
         for chip, ta, listed, ps in pins_of:
             unexplained += len(listed - set().union(*(ps[s] for s in cand if s in ps)))
     at = {pt: w for pt, v in votes.items() for w in ("af", "instance") if v[w] >= AT_AGREE * v["all"]}
-    return {"signals": out, "at": at, "unexplained": unexplained, "keys": len(by_key), "misfit": sorted(misfit)}
+    # A timer output's signals do not depend on the GPIO class it drives: where every GPIO class learned for the
+    # same (timer class, direction, output) agrees, that set is used for a GPIO class no example shows.
+    by_port = {}
+    for (tt, pt, d, o), sigs in out.items():
+        by_port.setdefault((tt, d, o), []).append(frozenset(sigs))
+    any_port = {k: set(v[0]) for k, v in by_port.items() if len(set(v)) == 1}
+    return {"signals": out, "any_port": any_port, "at": at, "unexplained": unexplained, "keys": len(by_key),
+            "misfit": sorted(misfit)}
 
 
 def _pins_by_signal(table_entry) -> dict:
@@ -170,8 +182,14 @@ def links(gen: dict, device: str, model: dict) -> list:
         if not e or n in ports.values():
             continue
         by_sig = _pins_by_signal(e)
-        for (tt, pt, d, o), sigs in model["signals"].items():
-            if tt != g["type"] or pt not in model["at"]:
+        port_types = {gen[pn]["type"] for pn in ports.values()}
+        keys = dict(model["signals"])
+        for (tt, d, o), sigs in model.get("any_port", {}).items():
+            for pt in port_types:
+                keys.setdefault((tt, pt, d, o), sigs)
+        at = {pt: model["at"].get(pt) or CLASS_AT.get(pt) for pt in port_types}
+        for (tt, pt, d, o), sigs in keys.items():
+            if tt != g["type"] or not at.get(pt):
                 continue
             for s in sorted(sigs & set(by_sig)):
                 for L, p in sorted(by_sig[s]):
@@ -179,7 +197,7 @@ def links(gen: dict, device: str, model: dict) -> list:
                     if not port or gen[port]["type"] != pt:
                         continue
                     if d == "out":
-                        x = e["pins"][(L, p, s)] if model["at"][pt] == "af" else _number(e["name"])
+                        x = e["pins"][(L, p, s)] if at[pt] == "af" else _number(e["name"])
                         if x is None:            # ST's table gives this pin no AF number: no link to write
                             no_af.add(f"P{L}{p} {s}")
                             continue

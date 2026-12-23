@@ -64,3 +64,4 @@ stm32l552	timer8	Renode's file wires none of this block's alternate-function pin
 stm32wba52	gpioPortC	the pair's SVD is a U5's (STM32U5Gx), so ST's U5 pin table gives these links; Renode's WBA52 file has none on this port (linksplit: not comparable)
 stm32wba52	gpioPortH	the pair's SVD is a U5's (STM32U5Gx), so ST's U5 pin table gives these links; Renode's WBA52 file has none on this port (linksplit: not comparable)
 stm32wba52	pwr	paired with its own SVD (STM32WBA52, modm-io/cmsis-svd-stm32), ST's interrupt table gives PWR line 67; Renode's file leaves it unwired
+stm32f103	timer12	links: ST's pin table puts TIM12_CH1/CH2 on PB14/PB15 (F103 XL-density, with the TIM12 remap of RM0008 p.196); Renode's file gives timer12 no links. From ST's table, not checked further
