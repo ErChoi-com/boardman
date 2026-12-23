@@ -117,11 +117,16 @@ class _Part:
         pts = [SC._xform(px, py, 0, 0, rot, mirror) for box in R._shape_boxes(self.lib, self.unit) for px, py in box]
         pts += [(x, y) for x, y, _ in pins.values()] or [(0.0, 0.0)]
         outline = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
-        spots = SC._field_spots(self.lib, self.unit, 0, 0, rot, mirror, self.ref, self.value)
+        # Placing uses the flat per-character estimate the spacing numbers were tuned with: KiCad's own
+        # widths are a little larger, and a row of decoupling capacitors laid out with them reaches past
+        # the style's decap_max. The fields are set right against their true boxes after routing
+        # (_tidy_fields), and the drawing check measures the true boxes.
+        est = lambda t: len(t) * SC._CH   # noqa: E731
+        spots = SC._field_spots(self.lib, self.unit, 0, 0, rot, mirror, self.ref, self.value, width=est)
         texts = []
         for name, (sx, sy) in spots.items():
             txt = self.ref if name == "Reference" else self.value
-            w = text_width(txt)
+            w = est(txt)
             texts.append((sx - w / 2, sy - 0.75, sx + w / 2, sy + 0.75))
         return pins, outline, texts, spots
 
@@ -142,7 +147,9 @@ class _Item:
         self.lane_gap = min(sp.clear, 1.27)  # a pin run only needs room for a wire
         self.lanes = {}
         lane = sp.pin_lane if lanes else sp.sat_lane
-        room = getattr(part, "port_room", {})    # a pin that carries a port flag keeps the flag's length free
+        # a pin of a chip or connector that carries a port flag keeps the flag's length free (not a small
+        # part's pin: a capacitor with a long free run in front of it cannot stand at the pin it serves)
+        room = getattr(part, "port_room", {}) if lanes else {}
         for n, (px, py, (ox, oy)) in self.pins.items():
             run = max(lane, room.get(n, 0.0))
             ex, ey = px + ox * run, py + oy * run
@@ -173,7 +180,7 @@ class _Item:
         cx, g, h = (l + r) / 2, sp.text_clearance + 0.75, 1.905  # stacked fields: 3 half-steps, a clear gap after snapping
         names = [n for n in ("Reference", "Value") if n in self.spots]
         txt = {"Reference": self.part.ref, "Value": self.part.value}
-        w = {n: text_width(txt[n]) for n in names}
+        w = {n: len(txt[n]) * SC._CH for n in names}     # the placing estimate (see geom)
         R_, V_ = "Reference", "Value"
         layouts = [
             {R_: (cx, t - g), V_: (cx, b + g)},                                   # above / below, centred
@@ -618,6 +625,11 @@ def _layout(parts, nets, power, anchors, sp=None, chain_first=True):
     sats_of: dict = {}
     for sk, a in att.items():
         sats_of.setdefault(a[1], []).append(sk)
+        # only a part with nothing hung on it (a connector with a row of flags) keeps its flags' length
+        # free: round a chip the small parts belong right at their pins, and a long free run in front of
+        # a neighbouring pin pushes a capacitor too far from its own (the flags find their place after)
+        if getattr(by_key.get(a[1]), "port_room", None):
+            by_key[a[1]].port_room = {}
     for k in sats_of:
         # in-line parts first (they have one good spot), then caps (anywhere along their rail)
         sats_of[k].sort(key=lambda sk: (att[sk][0] == "decap", att[sk][2], parts.index(by_key[sk])))
@@ -1180,16 +1192,15 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     if spot and not claim(head, name, (R._mm(spot[0][-1][0]), R._mm(spot[0][-1][1])), spot[1]):
         spot = None            # the cells were free, but the flag as KiCad draws it lies on something
     if not spot:
-        # a straight stub out of this pin, or out of another pin of the same net on this sheet (they
-        # are one net, wired or labelled together), to the first end where the flag as KiCad draws
-        # it clears every body, text, pin and the page's frame: the drawing check's own measure
+        # a straight stub out of this pin to the first end where the flag as KiCad draws it clears every
+        # body, text, pin and the page's frame: the drawing check's own measure
         m = R._Model(sch, by_name=False)
         fronts = {}
         for n_, q in m.pins.items():
             for i in (1, 2):
                 fronts.setdefault((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i), set()).add(n_)
         for k in range(1, 13):
-            for q_ in [pin] + [p_ for p_ in peers if p_ != pin and p_ in m.pins]:
+            for q_ in [pin]:      # its own pin only: a port label stays on the pin it was put on
                 if q_ not in m.pins:
                     continue
                 c0, (qx, qy) = m.pins[q_]["cell"], m.pins[q_]["out"]
@@ -1528,6 +1539,10 @@ def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None
         for p in parts:
             if p.ref == ref and num in p.numbers:
                 p.port_room = {**getattr(p, "port_room", {}), num: 2.54 + text_width(name) + 2.6 + 1.27}
+    for p in parts:   # only a part that is mostly flags (an expansion header): one flag on a connector that also
+        #               carries wires does not move its neighbours apart
+        if 2 * len(getattr(p, "port_room", {})) < len(p.numbers):
+            p.port_room = {}
     plan, paper = _layout(parts, nets, power, anchors, sp, _variant.get("chain_first", True))
     text = sch.text
     text, _ = _strip(text, ("wire", "junction", "label", "no_connect", "global_label", "hierarchical_label"))

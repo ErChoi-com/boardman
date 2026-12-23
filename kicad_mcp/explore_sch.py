@@ -55,7 +55,7 @@ CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_throug
                # the check's newer findings count under the term they are a case of
                "text_too_close": "too_close", "wire_on_pin": "wire_through_part", "wires_overlap": "wire_through_part",
                "in_title_block": "parts_overlap", "outside_frame": "parts_overlap",
-               "labels_on_one_point": "text_overlap", "stands_alone": "floating_cap"}
+               "labels_on_one_point": "text_overlap"}     # (stands_alone is a hint: not scored)
 
 # auto_layout_schematic spacings (mm); every other spacing stays the project style's
 for _n, _s in (("style", {}), ("roomy", {"clearance": 7.62, "pin_lane": 7.62, "block_gap": 17.78}),
