@@ -460,6 +460,7 @@ class Board:
         self.called = {r[3]: r[1] for r in rows if len(r) > 3 and isinstance(r[3], str)}   # names the user gave layers
         aux = _kid(_kid(root, "setup") or [], "aux_axis_origin")
         self.aux = (float(aux[1]), -float(aux[2])) if aux else (0.0, 0.0)
+        self.numbered = {n[1]: n[2] for n in _kids(root, "net") if len(n) > 2}   # older files give a via's net by number
         self.footprints, self.pads = [], []
         for i, f in enumerate(_kids(root, "footprint")):
             props = {p[1]: p[2] for p in _kids(f, "property") if len(p) > 2 and isinstance(p[2], str)}
@@ -483,10 +484,9 @@ class Board:
                                           -(hy - ox * math.sin(pa) + oy * math.cos(pa)), self._net(p)))
         self.vias = [(float(v[1]), -float(v[2]), self._net(n)) for n in _kids(root, "via") for v in (_kid(n, "at"),)]
 
-    @staticmethod
-    def _net(node):
-        net = _kid(node, "net") or [""]
-        return net[-1] if len(net) > 1 else ""
+    def _net(self, node):
+        net = _kid(node, "net") or []
+        return net[2] if len(net) > 2 else self.numbered.get(net[1], net[1]) if len(net) > 1 else ""
 
 
 @dataclass
@@ -1412,9 +1412,8 @@ class Checker:
     def board_nets(self, c):
         _, want = self.ref.schematic
         have = {}
-        for p in self.ref.board.pads:
-            if p.kind != "np_thru_hole":
-                have.setdefault((p.ref, p.pin), p.net)
+        for p in sorted(self.ref.board.pads, key=lambda p: p.kind == "np_thru_hole"):   # copper pads first
+            have.setdefault((p.ref, p.pin), p.net)
         parts, _ = self.ref.schematic
         off = {r for r, p in parts.items() if p.no_board}
         refs = {r for r, _ in have} | {f.ref for f in self.ref.board.footprints}
@@ -1483,10 +1482,10 @@ class Checker:
         return {k: v.strip() for k, v in both.items() if v.strip() and order_kind(k)}
 
     def _only_copper(self, ref):
-        """Nothing to solder on: at most one pin (mounting hole, test point), or no pad with a plated hole or paste
+        """Nothing to solder on: at most one pin (mounting hole, test point, logo), or no pad with a plated hole or paste
         (solder jumper, net tie, fiducial). One with an order number is a part all the same."""
         pads = [p for p in self.ref.board.pads if p.ref == ref]
-        if not pads or self._numbers(ref):
+        if self._numbers(ref) or not any(f.ref == ref for f in self.ref.board.footprints):
             return False
         return len({p.pin for p in pads} - {""}) < 2 or not any(
             p.kind == "thru_hole" or p.on("F.Paste") or p.on("B.Paste") for p in pads)
