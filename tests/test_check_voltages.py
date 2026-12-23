@@ -517,8 +517,8 @@ def test_a_part_only_chips_reach_is_named_and_does_not_block_the_board(work):
             ({"U1": ("Interface_UART:MAX3232", "MAX3232"), **good, **{f"C{k}": "100n 6.3V" for k in range(1, 5)}},
              {"+3V3": ["U1.16", "C9.1"], "GND": ["U1.15", "C3.2", "C4.2", "C9.2"], "A": ["U1.1", "C1.1"], "B": ["U1.3", "C1.2"], "C": ["U1.4", "C2.1"],
               "D": ["U1.5", "C2.2"], "VP": ["U1.2", "C3.1"], "VN": ["U1.6", "C4.1"]}, ("C1", "C2", "C3", "C4"), _3V3),
-            ({"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), **good, "C1": "10n 6.3V"},
-             {"+3V3": ["U1.12", "C1.2", "C9.1"], "GND": ["U1.13", "C9.2"], "PUMP": ["U1.11", "C1.1"]}, ("C1",), _3V3),
+            ({"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), **good, "C1": "10n 6.3V", "C3": "2.2u 6.3V"},
+             {"+3V3": ["U1.12", "C1.2", "C9.1"], "GND": ["U1.13", "C9.2", "C3.2"], "VINT": ["U1.14", "C3.1"], "PUMP": ["U1.11", "C1.1"]}, ("C1",), _3V3),
             ({"U1": _MCU, **good, "R1": r, "Q1": ("Transistor_FET:2N7002", "2N7002"), "M1": ("Motor:Motor_DC", "3V"), "R2": r, "BZ1": ("Device:Buzzer", "BZ")},
              _mcu(P3V3=["C9.1", "M1.1"], G=["U1.10", "R1.1"], GG=["R1.2", "Q1.1"], DR=["Q1.3", "M1.2"], B=["U1.11", "R2.1"], BA=["R2.2", "BZ1.1"],
                   GND=["Q1.2", "BZ1.2", "C9.2"]), ("R1", "R2"), _3V3))):
@@ -586,3 +586,132 @@ def test_a_switching_regulators_output_is_the_net_behind_its_inductor(work):
                  {"+12V": ["U1.1"], "GND": ["U1.3", "U1.5", "C1.2", "D1.2"], "SW": ["U1.2", "L1.1", "D1.1"], "VO": ["L1.2", "C1.1", "U1.4"]})
     why = M.check_voltages(sch)["why"]
     assert "rails.VO, its output voltage" in why and "rails.SW" not in why, why
+
+
+def _opened(work, nets, nc=(), part=("Sensor:BME280", "BME280"), edit=None, ref="U1"):
+    from pathlib import Path
+    import _validation as V
+    sch = V.schematic(work / f"os{len(list(work.iterdir()))}", {ref: part}, nets, nc=list(nc))
+    if edit:
+        Path(sch).write_text(edit(Path(sch).read_text(encoding="utf-8")), encoding="utf-8")
+    out = M.check_voltages(sch)
+    return [[x["pin"] for x in out[k] if x["check"] == "open_supply"] for k in ("violations", "warnings")]
+
+
+def test_a_supply_or_ground_pin_wired_to_nothing_fails(work):
+    """Mistake caught: a chip's VDD or second GND left open, or on a label nothing else has, said by nobody (ERC is quiet about
+    one marked no-connect)."""
+    rest = {"SDA": ["U1.3"], "SCL": ["U1.4"], "CS": ["U1.2"], "AD": ["U1.5"]}
+    ok = {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1", "U1.7"], **rest}
+    assert _opened(work, ok) == [[], []]
+    for nc in ((), ("U1.8", "U1.7")):
+        assert _opened(work, {"+3V3": ["U1.6"], "GND": ["U1.1"], **rest}, nc) == [["U1.7", "U1.8"], []], nc
+    assert _opened(work, {**ok, "+3V3": ["U1.6"], "SENS_PWR": ["U1.8"]}) == [["U1.8"], []]
+
+
+def test_supply_pins_left_open_on_purpose_do_not_fail(work):
+    """The boards the check above must leave alone: a part not fitted, a no-connect pin, a spare supply marked no-connect,
+    a unit that is not used, pins the symbol joins, a module's spare grounds."""
+    half = {"+3V3": ["U1.6"], "GND": ["U1.1"]}
+    assert _opened(work, half, ("U1.8", "U1.7"), edit=lambda t: t.replace("(dnp no)", "(dnp yes)")) == [[], []]
+    join = lambda t: t.replace('(symbol "Sensor:BME280"', '(symbol "Sensor:BME280" (jumper_pin_groups ("1" "7") ("6" "8"))', 1)  # noqa: E731
+    assert _opened(work, half, ("U1.8", "U1.7"), edit=join) == [[], []]
+    vbat = lambda t: t.replace('(name "VDD"', '(name "VBAT"')  # noqa: E731
+    assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, ("U1.8",), edit=vbat) == [[], ["U1.8"]]
+    assert _opened(work, {**half, "GND": ["U1.1", "U1.7"]}, edit=vbat) == [["U1.8"], []]          # not marked: forgotten
+    for name in ("VDD/NC", "VDD_USB", "VDD-COIN-3V", "VDD_TCXO", "VDD_FLASH", "VDD_Unused", "GND_SHIELD"):       # DRV2605L pin 6 may float
+        assert not M._MAIN_SUPPLY.fullmatch(name.upper()), name
+    for name in ("VDD", "GND_1", "AVDD_3V3", "VSS2", "VCC_1V8", "AGND", "VDDIO", "GNDA", "VDDA_2"):
+        assert M._MAIN_SUPPLY.fullmatch(name), name
+    drv = ("Driver:DRV2605LDGS", "DRV2605L")
+    drive = {"+3V3": ["U1.10"], "GND": ["U1.8"], "REG": ["U1.1"]}
+    assert _opened(work, drive, ("U1.6",), part=drv) == [[], ["U1.6"]]
+    assert _opened(work, {**drive, "GND": []}, ("U1.6", "U1.8"), part=drv)[0] == ["U1.8"]
+    module = lambda t: t.replace("Sensor:BME280", "MCU_Module:BME280")  # noqa: E731
+    assert _opened(work, {"+3V3": ["U1.6", "U1.8"], "GND": ["U1.1"]}, ("U1.7",), edit=module) == [[], ["U1.7"]]
+    amp = ("Amplifier_Operational:LM358", "LM358")
+    assert _opened(work, {"A": ["U1.1", "U1.2"], "B": ["U1.3"]}, part=amp) == [[], []]
+
+
+def test_a_range_given_for_what_a_plug_brings_settles_the_board(work):
+    """Mistake caught: connector, 1k, 50 V capacitor to ground could never pass: with nets.SENSE given, as asked, voltages and
+    worst_case still said SENSE has no DC path. The same with a microcontroller's pin behind the resistor. A net the board
+    itself makes is not settled by saying what is wanted there."""
+    from kicad_mcp.design_check import check_board, worst_case
+    import _validation as V
+    skip = ["erc", "design", "signals", "analog", "drawing", "pcb", "copper"]
+    base = {"J1": V.HEADER2, "R1": ("Device:R", "1k", _R06), "C1": "100n 50V"}
+    nets = {"SENSE": ["J1.1", "R1.1"], "M": ["R1.2", "C1.1"], "GND": ["J1.2", "C1.2"]}
+    clamp = {**base, "U1": _MCU, "C9": "100n 16V", "D1": ("Device:D_TVS", "SMAJ15A")}
+    more = _mcu(P3V3=["C9.1"], SENSE=["J1.1", "R1.1", "D1.1"], M=["R1.2", "C1.1", "U1.10"], GND=["J1.2", "C1.2", "C9.2", "D1.2"])
+    for sch, it in ((_board(work, base, nets), {}), (_board(work, clamp, more), {**_3V3, "adc": {"M": {"full_scale": 3.3}}})):
+        for want, passed in (([0, 3.3], True), (None, None)):
+            out = check_board(sch, intent={**it, **({"nets": {"SENSE": want}} if want else {})}, skip=skip)
+            got = {k: out["sections"][k]["status"] for k in ("voltages", "worst_case", "stress")}
+            if passed:
+                assert got["voltages"] == got["stress"] == "passed" and got["worst_case"] == ("passed" if it else "doesn't apply"), (got, out["sections"])
+                assert sum("range taken as what the plug brings" in w for s in out["sections"].values() for w in s["warnings"]) == 1, out
+            else:
+                assert "partly checked" in got.values() or "not checked" in got.values(), got
+    out = check_board(_board(work, base, nets), intent={"nets": {"SENSE": [0, 40]}}, skip=skip)
+    assert out["passed"] is False and any("C1" in f for f in out["failures"]), out
+    sch = _board(work, base, nets)
+    r = worst_case(sch, {"nets": {"SENSE": [0, 5]}, "adc": {"SENSE": {"full_scale": 3.3}}})
+    assert r["passed"] is False and r["adc"]["SENSE"]["max"] == 5, r
+    assert worst_case(sch, {"nets": {"SENSE": [0, 5]}})["passed"] is None
+    # what the board makes and sends out: a regulator, a divider from a rail
+    sch = _board(work, {"U1": ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3"), "J1": V.HEADER2},
+                 {"+5V": ["U1.3"], "GND": ["U1.1", "J1.2"], "VREG": ["U1.2", "J1.1"]})
+    assert M.check_voltages(sch, expect={"VREG": [3.2, 3.4]})["given"] == []
+    sch = _board(work, {"R1": "10k", "R2": "10k", "J1": V.HEADER2}, {"+5V": ["R1.1"], "MID": ["R1.2", "R2.1", "J1.1"], "GND": ["R2.2", "J1.2"]})
+    assert M.check_voltages(sch, expect={"MID": [1, 2]})["passed"] is False
+
+
+def test_what_comes_in_is_solved_at_both_ends_for_all_behind_it(work):
+    """Mistake caught: VIN given as [0, 12] with 10k / 10k to an ADC of 3.3 V full scale passed at the 0 V it has with nothing
+    plugged in (6 V really); a wanted range behind a plug judged the same way; a fuse in the way leaving worst_case unchecked."""
+    from kicad_mcp.design_check import check_board, worst_case
+    import _validation as V
+    skip = ["erc", "design", "signals", "analog", "drawing", "pcb", "copper"]
+    parts = {"J1": V.HEADER2, "R1": "10k", "R2": "10k", "F1": ("Device:Fuse", "1A")}
+    sch = _board(work, parts, {"VIN": ["J1.1", "F1.1"], "VF": ["F1.2", "R1.1"], "VSENSE": ["R1.2", "R2.1"], "GND": ["J1.2", "R2.2"]})
+    for hi, ok in ((12, False), (6, True)):
+        wc = worst_case(sch, {"nets": {"VIN": [0, hi]}, "adc": {"VSENSE": {"full_scale": 3.3}}})
+        assert wc["passed"] is ok and abs(wc["adc"]["VSENSE"]["max"] - hi / 2) < 0.04 * hi and abs(wc["adc"]["VSENSE"]["min"]) < 1e-3, wc
+        cv = M.check_voltages(sch, expect={"VIN": [0, hi], "VSENSE": [0, 3.3]})
+        assert cv["passed"] is ok and cv["given"] == ["VIN"] and [v["net"] for v in cv["violations"]] == ([] if ok else ["VSENSE"]), cv
+        out = check_board(sch, intent={"nets": {"VIN": [0, hi], "VSENSE": [0, 3.3]}}, skip=skip)
+        assert (out["passed"] is not False) is ok and out["sections"]["worst_case"]["status"] == ("passed" if ok else "failed"), out["sections"]
+    assert M.check_voltages(sch, expect={"VIN": [4, 6], "VSENSE": [2.5, 3.3]})["violations"][0]["volts"] < 2.1         # the low end too
+    # VBUS through a fuse into a regulator
+    ldo = _board(work, {"J1": V.HEADER2, "F1": ("Device:Fuse", "1A"), "C1": "1u 25V", "U1": ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3"), "C2": "1u 16V"},
+                 {"VBUS": ["J1.1", "F1.1"], "V5": ["F1.2", "C1.1", "U1.3"], "GND": ["J1.2", "C1.2", "U1.1", "C2.2"], "+3V3": ["U1.2", "C2.1"]})
+    out = check_board(ldo, intent={**_3V3, "nets": {"VBUS": [4.75, 5.25], "V5": [4.7, 5.3]}}, skip=skip)
+    assert {k: out["sections"][k]["status"] for k in ("voltages", "worst_case")} == {"voltages": "passed", "worst_case": "passed"}, out["sections"]
+
+
+def test_a_range_is_not_taken_from_the_plug_where_the_board_feeds_the_net(work):
+    """Mistake caught: +5V through a Schottky to a connector net wanted at [3.0, 3.4] passed (about 4.6 V), the diode taken for a
+    clamp, and behind a regulator too; a chip's pin through 1k to a net wanted at [4.5, 5.5]. A diode to ground, or up to a
+    rail, feeds nothing."""
+    import _validation as V
+    sk = ("Device:D_Schottky", "SS34")
+    j = {"J1": V.HEADER2}
+    r = ("Device:R", "1k", _R06)
+    ams = ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3")
+    fed = (({**j, "D1": sk}, {"+5V": ["D1.2"], "VOUT": ["D1.1", "J1.1"], "GND": ["J1.2"]}),
+           ({**j, "D1": sk, "U1": ams}, {"+5V": ["U1.3"], "VREG": ["U1.2", "D1.2"], "VOUT": ["D1.1", "J1.1"], "GND": ["J1.2", "U1.1"]}),
+           ({**j, "D1": ("Diode:BAT54S", "BAT54S")}, {"+5V": ["D1.1"], "VOUT": ["D1.3", "J1.1"], "GND": ["J1.2"]}),
+           ({**j, "U1": _MCU, "R1": r}, _mcu(PIN=["U1.10", "R1.1"], VOUT=["R1.2", "J1.1"], GND=["J1.2"])),
+           ({**j, "Q1": ("Transistor_FET:2N7002", "2N7002")}, {"+5V": ["Q1.3"], "G": ["Q1.1"], "VOUT": ["Q1.2", "J1.1"], "GND": ["J1.2"]}))
+    for i, (parts, nets) in enumerate(fed):
+        out = M.check_voltages(_board(work, parts, nets), expect={"VOUT": [3.0, 3.4]})
+        assert out["given"] == [] and out["passed"] is None and "VOUT" in out["why"], (i, out)
+        assert ("intent's adc" in out["why"]) is (i == 3), (i, out)
+    free = (({"D1": sk}, {"GND": ["J1.2", "D1.2", "C1.2"], "VOUT": ["D1.1", "J1.1", "C1.1"]}),
+            ({"D1": sk}, {"+5V": ["D1.1"], "VOUT": ["D1.2", "J1.1", "C1.1"], "GND": ["J1.2", "C1.2"]}),
+            ({"D1": ("Device:D_Zener", "5V6")}, {"VOUT": ["D1.1", "J1.1", "C1.1"], "GND": ["J1.2", "D1.2", "C1.2"]}),
+            ({"Q1": ("Transistor_FET:2N7002", "2N7002")}, {"VOUT": ["Q1.3", "J1.1", "C1.1"], "G": ["Q1.1"], "GND": ["J1.2", "Q1.2", "C1.2"]}))
+    for i, (parts, nets) in enumerate(free):
+        out = M.check_voltages(_board(work, {**j, **parts, "C1": "100n 16V"}, nets), expect={"VOUT": [3.0, 3.4]})
+        assert out["given"] == ["VOUT"] and out["passed"] is True, (i, out)

@@ -879,7 +879,7 @@ def check_stress_board(b) -> dict:
     dark = [f"{n['part']}: {n['why']}" for n in run.needs if n.get("rated")]
     return {**VD.verdict(any(not f["ok"] for f in run.findings) or any(n["power_path"] for n in run.needs),
                          "; ".join(dark) or None, partly=bool(run.findings)),
-            "findings": run.findings, "needs": run.needs, "waived": run.waived,
+            "findings": run.findings, "needs": run.needs, "waived": run.waived, "not_drawn": b.not_drawn,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
 
@@ -1073,6 +1073,7 @@ def _dc_parts(self, tree):
             volts, branch = DCI.from_vectors(ctx["vecs"])
             els = DCI.elements(ctx["netlist"])
             got.update(DCI.solve(els, volts, branch), _volts=volts, _sp=ctx.get("sp"),
+                       _dark={n.lstrip("/"): why for n, why in ctx.get("unknown", {}).items()},
                        _letter={e[0]: e[1] for e in els})
         except Exception as e:  # noqa: BLE001 - re-raised past the 'could not run' handler below
             raise _DcSolveError(f"{type(e).__name__}: {e}") from e
@@ -1082,7 +1083,7 @@ def _dc_parts(self, tree):
         return {"currents": {}, "kcl_nodes": 0, "checks": checks, "overall": VD.overall(checks),
                 "not_checked": VD.unchecked(checks)}
     try:
-        CV._check_voltages(b.path, rails={n: v[0] for n, v in self.it["rails"].items()}, then=then)
+        CV._check_voltages(b.path, rails={n: v[0] for n, v in self.it["rails"].items()}, then=then, closed=True)
     except _DcSolveError:
         raise
     except Exception as e:  # noqa: BLE001 - ngspice or the netlist: reported as not checked
@@ -1097,6 +1098,10 @@ def _dc_parts(self, tree):
     letter = {ref_of[n]: got["_letter"].get(n, "") for n in ref_of}
     cur = {ref_of[n]: i for n, i in got["currents"].items() if n in ref_of}
     unknown = {ref_of[n] for n in got["unknown"] if n in ref_of}
+    # on a net whose voltage is not known (driven by a chip without a model) the solved 0 A is of a circuit with that left out
+    for ref in {r for r in cur if any(n in got["_dark"] for n in b.pins.get(r, {}).values())}:
+        unknown.add(ref)
+        del cur[ref]
     checks = {}
     bad = got["kcl_failed"]
     for f in bad:
@@ -1149,7 +1154,7 @@ def _dc_parts(self, tree):
             items.append(skip(ref, "more than two terminals (a dual diode or bridge): no one forward current"))
         elif ref in unknown or ref not in cur:
             items.append(skip(ref, "its current is not known (not simulated, or in parallel with another part "
-                                   "Kirchhoff can not separate)"))
+                                   "Kirchhoff can not separate, or driven by a part with no SPICE model)"))
         elif key not in d:
             items.append(skip(ref, f"no {key} known: give parts.{ref}.{key}"))
         else:
@@ -1249,19 +1254,16 @@ def _corner_volts(b, tree):
     model drives (the far side of a fuse, a bead, a buck's inductor)."""
     from .design_check import _copy, _split
     it = b.it
-    # a range given for a net on a connector is what can be plugged in: solved at its ends, as a rail is
-    plugged = {n: r for n, r in it["nets"].items() if b.rail(n) is None
-               and any(CV.CONNECTOR_REF.match(r_) or str(b.parts[r_].get("lib", "")).startswith("Connector") for r_, _ in b.nets.get(n, ()) if r_ in b.parts)}
-    vary = [(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo] + \
-        [(n, lo, hi) for n, (lo, hi) in sorted(plugged.items())]
-    corners = _corners(vary)
     rows_out: list = []
     moved: dict = {}
 
     def then(ctx, work):
         moved.update(ctx["moved"])
+        # a range given for a net on a connector is what can be plugged in: solved at its ends, as a rail is
+        plugged = {**ctx["inputs"], **ctx["plugged"]}
+        corners = _corners([(n, lo, hi) for n, (nom, lo, hi) in sorted(it["rails"].items()) if hi > lo] + [(n, *r) for n, r in sorted(plugged.items())])
         sp, unknown = ctx["sp"], {k.lstrip("/") for k in ctx["unknown"]}
-        once, elems = _split(ctx["netlist"])
+        once, elems = _split(ctx["netlist"][:-1] + ctx["plug_lines"] + [".end"])
         rail_elem = {e[0].split()[1]: e[0].split()[0] for e in elems if e[0].split()[0].upper().startswith("VRAIL")}
         full = {n.lstrip("/"): n for n in ctx["knets"]}
         copies = []
@@ -1297,8 +1299,8 @@ def _corner_volts(b, tree):
             rows_out.append((c, row))
 
     try:
-        CV._check_voltages(b.path, rails={**{n: v[1] for n, v in plugged.items()}, **{n: v[0] for n, v in it["rails"].items()}}, then=then,
-                           closed=True)
+        CV._check_voltages(b.path, expect={n: list(r) for n, r in it["nets"].items()}, rails={n: v[0] for n, v in it["rails"].items()},
+                           then=then, closed=True, sensed=it["adc"])
     except Exception as e:  # noqa: BLE001 - reported, the formula checks still stand
         return None, f"{type(e).__name__}: {e}", [], set()
     rows = []

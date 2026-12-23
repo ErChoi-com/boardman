@@ -907,3 +907,22 @@ def test_a_clamp_curve_with_its_units_swapped_is_refused(work):
             assert "clamp" in str(e)
         else:
             raise AssertionError(clamp)
+
+
+def test_vref_is_the_parts_own_or_none():
+    """Mistake caught: the table matched anywhere in the Value, so a neighbour's or a fixed version's part got its Vref
+    (LMR16006 0.8 V for 0.765, TPS563200 0.768 for 0.765, TPS62133 'adjustable'). Typical values of each part's datasheet."""
+    v = lambda value, lib="": (_D()._table_vref({"value": value, "lib": lib}) or (None,))[0]  # noqa: E731
+    for want, names in ((0.765, "LMR16006 LMR16006Y LMR16006YQ LMR16006XDDCR TPS563200 TPS562200DDCR"), (0.75, "LMR16010 LMR16020 LMR16030SDDAR LMR14020 lmr14030"),
+                        (0.8, "TPS62130 TPS62130ARGTR MP1584 MP1584EN MP1584EN-LF-Z"), (1.23, "LM2596 LM2596S-ADJ LM2596S-ADJ/NOPB LM2576HVT-ADJ LM2576T-ADJ"),
+                        (1.221, "TPS5430 TPS5430DDAR TPS5431DDA TPS5450-Q1"), (1.225, "LM5017MR/NOPB LM5018"), (0.596, "TPS54302DDCR TPS54202"),
+                        (1.25, "LM317 LM317T LM317_TO-220 AMS1117 AMS1117-ADJ LM1117MP-ADJ LD1117V TLV1117-ADJ XL4015E1 XL4016")):
+        for n in names.split():
+            assert v(n) == want, (n, v(n))
+    assert v("LM317 SOT-223") == 1.25 and v("AMS1117 (SOT-223)") == 1.25
+    for n in ("LMR16006YQ3", "LMR16006YQ5", "LMR16050", "LMR160061", "TPS62131", "TPS62133", "TPS62140", "TPS563201", "TPS563208", "TPS54308",
+              "TPS54331", "LM2596S-5.0", "LM2596S-3.3", "LM2576T-12", "AMS1117-3.3", "LD1117V33", "LD1117S33TR", "TLV1117-33", "LM1117MP-3.3",
+              "XLM317", "LM3170", "LM337", "MP1584X", "not an LM317", "LM2596 5V", "XYZ9000", ""):
+        assert v(n) is None, (n, v(n))
+    assert v("LM2596", "Regulator_Switching:LM2596S-5") is None and v("LM2596", "Regulator_Switching:LM2596S-ADJ") == 1.23
+    assert v("LM317", "Regulator_Linear:LM317_SOT-89") == 1.25

@@ -417,6 +417,7 @@ def test_a_part_left_unconnected_still_has_its_checks(work):
         s = _D().check_board(_with(work, name, lib, **nets)["project"], {}, skip=only(sec))["sections"][sec]
         if name == "usb":    # open CC pins are a fault of the board, not a gap in the check
             assert s["status"] == "failed" and len(s["failures"]) == 2, s
+            assert not any("worst case" in f or "0.0" in f for f in s["failures"]), s
             assert all(f.startswith(f"usb_cc_open: J1 CC{i}") for i, f in enumerate(sorted(s["failures"]), 1)), s
         else:
             assert s["status"] in ("not checked", "partly checked") and not s["failures"], (name, s)
@@ -586,3 +587,25 @@ def test_signals_with_nothing_compared_is_not_a_pass(work):
         SC.connect_power(sch, f"R{i + 1}.2", "GND")
     res = check_signals(sch, {})
     assert res["passed"] is None and res["why"] and not res["unknown"], res
+
+
+def test_a_socket_whose_mouth_cant_be_told_is_not_checked(work):
+    """A barrel jack in the middle of the board. Catches: check_board, and what fab_package reads of it, passing the board
+    with only a warning, when nobody looked whether a plug can reach the jack."""
+    from kicad_mcp.board import move_footprint, set_board_outline
+    from kicad_mcp.design_check import last_check
+    from kicad_mcp.sync import sync_pcb_from_schematic
+    p = create_project(str(work / "jack"), "b")
+    r = SC.add_symbol(p["schematic"], "Connector:Barrel_Jack", 24 * G, 24 * G, ref="J1", value="DC",
+                      footprint="Connector_BarrelJack:BarrelJack_Horizontal")
+    for pin in r["pins"]:
+        SC.add_no_connect(p["schematic"], pin["pin"])
+    set_board_outline(p["board"], 100, 100, 60, 50)
+    sync_pcb_from_schematic(p["schematic"], p["board"])
+    move_footprint(p["board"], "J1", 130, 125)
+    out = _D().check_board(p["project"], {}, skip=[s for s in SECTIONS if s != "pcb"])
+    assert any(g.startswith("pcb: ") and "edge connector J1" in g for g in out["not_checked"]), out["not_checked"]
+    assert "edge connector J1" in out["sections"]["pcb"]["why"], out["sections"]["pcb"]
+    said = last_check(p["board"])
+    assert said["passed"] is None and "Only partly checked: pcb" in said["why"], said
+    assert any("edge connector J1" in g for g in said["not_checked"]), said

@@ -96,7 +96,7 @@ class _Part:
         self.value = info["value"] or ""
         self.rot, self.mirror = info["rotation_deg"], info["mirror"]
         self.uuid = (S.first(t, "uuid") or [None, None])[1]
-        self.lib = sch.lib_symbol_tree(self.lib_id)
+        self.lib = sch.lib_symbol_tree(SC._lib_key(t))
         self.libpins = SC._lib_pins(self.lib, self.unit)
         self.numbers = [p["number"] for p in self.libpins]
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
@@ -977,7 +977,7 @@ def _tidy_fields(path: str, sp) -> int:
         segs += list(zip(pts, pts[1:]))
     for _, _, t in sch.placed():  # pin lines too: no text on a part's own leads
         try:
-            lib = sch.lib_symbol_tree(SC._sym_summary(t)["lib_id"])
+            lib = sch.lib_symbol_tree(SC._lib_key(t))
         except KeyError:
             continue
         lens = {q["number"]: q.get("length", 0) for q in SC._lib_pins(lib, SC._sym_summary(t)["unit"])}
