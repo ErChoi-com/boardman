@@ -125,7 +125,7 @@ def body_boxes(schematic_path: str) -> dict:
     for _, _, t in sch.placed():
         info = SC._sym_summary(t)
         try:
-            out.setdefault(info["ref"], []).extend(_placed_shapes(sch, t, sch.lib_symbol_tree(info["lib_id"])))
+            out.setdefault(info["ref"], []).extend(_placed_shapes(sch, t, sch.lib_symbol_tree(SC._lib_key(t))))
         except KeyError:
             continue
     return out
@@ -264,7 +264,7 @@ class _Model:
         for _, _, t in sch.placed():
             info = SC._sym_summary(t)
             try:
-                lib = sch.lib_symbol_tree(info["lib_id"])
+                lib = sch.lib_symbol_tree(SC._lib_key(t))
             except KeyError:
                 continue
             for box in _placed_shapes(sch, t, lib):

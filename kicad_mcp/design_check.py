@@ -1086,13 +1086,13 @@ def _state(sch: Path, pcb: Path, it: dict) -> dict:
 
 def last_check(board_path: str) -> dict:
     """How check_board ended on exactly this board, its schematic sheets and the project's intent, for
-    fab_package: {status, passed, why?, failures?}. Not checked when it never ran, or ran on another version."""
+    fab_package: {status, passed, why?, failures?, not_checked?}. Not checked when it never ran, or ran on another version."""
     pcb = Path(board_path)
     sch = pcb.with_suffix(".kicad_sch")
     try:
         was = json.loads((pcb.parent / _RECORD).read_text(encoding="utf-8"))
         made_of = dict(was["checked"])
-        ended = {k: was[k] for k in ("status", "passed", "why", "failures") if k in was}
+        ended = {k: was[k] for k in ("status", "passed", "why", "failures", "not_checked") if k in was}
         said = f"it said: {ended['status']}"
     except (OSError, ValueError, KeyError, TypeError):
         return verdict([], "check_board has not been run on this board")
@@ -1362,7 +1362,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         edge = check_edge_connectors(str(pcb))
         fails += edge["failures"]
         warns += edge["notes"]
-        gaps = []
+        gaps = [f"edge connector {x}" for x in edge["not_checked"]]
         rep = run_drc(str(pcb), max_items=None)
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(

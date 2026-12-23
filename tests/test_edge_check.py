@@ -61,13 +61,28 @@ def test_a_bottom_side_socket_is_judged_on_its_own_body(board):
     assert e["faces"] == "bottom" and e["set_back_mm"] == pytest.approx(1, abs=1e-3), e
 
 
-def test_an_unknown_mouth_is_a_note_that_does_not_fail_and_other_parts_are_not_listed(board):
-    place_footprint(board, "Connector_USB:USB_A_Molex_105057_Vertical", "J1", "USB_A", 125, 120)
-    place_footprint(board, USB_C, "J2", "USB_C", 115, 120, rotation_deg=45)
+def test_a_mouth_that_cant_be_told_is_not_checked_and_other_parts_are_not_listed(board):
+    """A barrel jack in the middle of the board, whose footprint doesn't tell its mouth, and a socket at 45 degrees: neither
+    passes nor fails. Catches: a board nobody can plug into passing with only a note."""
+    place_footprint(board, "Connector_BarrelJack:BarrelJack_Horizontal", "J1", "DC", 125, 120)
+    place_footprint(board, USB_C, "J2", "USB_C", 115, 130, rotation_deg=45)
     place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical", "J3", "HDR", 140, 120)
     r = check_edge_connectors(board)
     assert sorted(e["ref"] for e in r["connectors"]) == ["J1", "J2"], r
-    assert r["passed"] and len(r["notes"]) == 2 and all("can't be told" in n for n in r["notes"]), r
+    assert r["passed"] is None and not r["failures"] and not r["notes"], r
+    assert sorted(n.split()[0] for n in r["not_checked"]) == ["J1", "J2"] and all("not checked" in n for n in r["not_checked"]), r
+    place_footprint(board, USB_C, "J4", "USB_C", 140, 130, rotation_deg=0)      # a mouth that is wrong fails all the same
+    r = check_edge_connectors(board)
+    assert r["passed"] is False and len(r["failures"]) == 1 and len(r["not_checked"]) == 2, r
+
+
+def test_a_socket_plugged_from_above_needs_no_edge(board):
+    """By the footprint's name, or by the library's description where the name doesn't say. Catches: good boards told
+    that something was not checked."""
+    place_footprint(board, "Connector_USB:USB_A_Molex_105057_Vertical", "J1", "USB_A", 125, 120)
+    place_footprint(board, "Connector_USB:USB_C_Receptacle_GCT_USB4115-03-C", "J2", "USB_C", 110, 120, rotation_deg=30)
+    r = check_edge_connectors(board)
+    assert r["passed"] is True and not r.get("not_checked") and len(r["notes"]) == 2, r
 
 
 def test_a_board_with_no_outline_fails_a_socket_that_faces_no_edge(project):
@@ -134,7 +149,7 @@ def test_a_socket_too_long_for_its_first_edge_is_seated_on_another(project):
 
 
 def test_a_vertical_socket_is_not_seated_on_an_edge(board):
-    """A vertical RJ45 takes its plug from above: its mouth can't be told (a note, not a failure),
+    """A vertical RJ45 takes its plug from above: it needs no edge (a note, not a failure),
     and auto_place keeps it inside the edge clearance like any part. Catches: its pads sitting at one
     end of the body being read as a side-entry socket."""
     from kicad_mcp.app import forget, load

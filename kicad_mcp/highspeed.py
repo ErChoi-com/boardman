@@ -13,7 +13,7 @@ import pcbnew
 from ._copper.pcb.v2.constraints import coupled_stats
 from ._copper.pcb.v2.oracle import dp_complement
 from .app import load, mcp, mm
-from .rules import set_custom_rules
+from .rules import nets_not_on_board, set_custom_rules
 
 
 def _copper_of(b) -> dict:
@@ -90,7 +90,8 @@ def add_length_rule(board_path: str, name: str, nets: list[str], min_mm: float |
                     diff_pair_gap_mm: float | None = None, max_uncoupled_mm: float | None = None) -> dict:
     """Add a KiCad custom rule for a set of nets: total length window (min/max), skew between them,
     and for pairs the gap and allowed uncoupled length. DRC reports violations, and route_board reads
-    the same rules to couple pairs and tune lengths with serpentines (no plan needed)."""
+    the same rules to couple pairs and tune lengths with serpentines (no plan needed). not_on_board lists the
+    nets the board doesn't have: the rule does nothing for them."""
     if not name or not name.replace("_", "").replace("-", "").isalnum():
         raise ValueError("name: letters, digits, - and _ only")
     if not nets:
@@ -112,4 +113,4 @@ def add_length_rule(board_path: str, name: str, nets: list[str], min_mm: float |
             raise ValueError("lengths must be between 0 and 100000 mm")
     rule = f'(rule "{name}"\n\t(condition "{_cond(nets)}")\n\t' + "\n\t".join(cons) + ")"
     path = set_custom_rules(board_path, rule, append=True)
-    return {"rule": name, "file": path, "constraints": cons}
+    return {"rule": name, "file": path, "constraints": cons} | nets_not_on_board(load(board_path), nets)

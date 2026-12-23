@@ -205,9 +205,13 @@ def _joined_inside(schematic_path: str) -> dict:
         text = f.read_text(encoding="utf-8", errors="replace")
         if "(jumper_pin_groups" not in text:
             continue
-        for sym in S.find(S.first(S.parse(text), "lib_symbols") or [], "symbol"):
+        tree = S.parse(text)
+        for sym in S.find(S.first(tree, "lib_symbols") or [], "symbol"):
             if groups := S.first(sym, "jumper_pin_groups"):
                 out[str(sym[1])] = [{str(p) for p in g} for g in groups[1:] if isinstance(g, list)]
+        for t in S.find(tree, "symbol"):        # KiCad's netlist names the library's symbol, not the sheet's drawing of it
+            if S.first(t, "lib_name") and (g := out.get(str(S.first(t, "lib_name")[1]))):
+                out.setdefault(str(S.first(t, "lib_id")[1]), g)
     return out
 
 

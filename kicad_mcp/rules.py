@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import iu, load, mcp, mm, save
+from .app import find_net, iu, load, mcp, mm, save
 
 # How each regex character of a net name is written so KiCad's matcher reads it literally.
 _NETCLASS_LITERAL = {c: "\\" + c for c in "\\.^|?*+()[]"}
@@ -117,6 +117,17 @@ def list_net_classes(board_path: str) -> dict:
     return {"classes": classes, "patterns": patterns}
 
 
+def nets_not_on_board(board, nets) -> dict:
+    """{'not_on_board': [...]} for the net names given to a rule or class that the board doesn't have, so it does nothing for
+    them; {} when it has them all."""
+    out = []
+    for n in nets or []:
+        if not n or board.FindNet(n) is None:
+            near = find_net(board, n)
+            out.append(f"{n}: the board has no net of this name" + (f"; it has {near.GetNetname()}" if near else ""))
+    return {"not_on_board": out} if out else {}
+
+
 @mcp.tool()
 def set_net_class(board_path: str, name: str, track_width_mm: float | None = None,
                   clearance_mm: float | None = None, via_diameter_mm: float | None = None,
@@ -125,7 +136,8 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
                   patterns: list[str] | None = None) -> dict:
     """Create or update a net class (name 'Default' edits the default class), and optionally
     assign nets to it. nets are exact net names (e.g. ['VCC', '+5V']); patterns are KiCad
-    wildcard/regex patterns (e.g. ['/PWR_*']). Saved in the .kicad_pro; DRC, route_pads, add_track,
+    wildcard/regex patterns (e.g. ['/PWR_*']). not_on_board lists the nets the board doesn't have (a local
+    label VCC is the net '/VCC'): the class holds for them only once it does. Saved in the .kicad_pro; DRC, route_pads, add_track,
     add_via and route_board use these widths."""
     _require_project(board_path)
     b = load(board_path)
@@ -154,7 +166,7 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
         ns.ClearAllCaches()
     b.SynchronizeNetsAndNetClasses(True)
     save(b, board_path)
-    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []}
+    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []} | nets_not_on_board(b, nets)
 
 
 @mcp.tool()
