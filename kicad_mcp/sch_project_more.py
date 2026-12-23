@@ -1217,7 +1217,7 @@ def _symbol_boxes(sch: SC.Sch) -> list[tuple[str, int, list]]:
     for _, _, t in sch.placed():
         info = SC._sym_summary(t)
         try:
-            boxes = R._placed_shapes(sch, t, sch.lib_symbol_tree(info["lib_id"]))
+            boxes = R._placed_shapes(sch, t, sch.lib_symbol_tree(SC._lib_key(t)))
         except KeyError:
             continue
         if boxes:
@@ -1421,7 +1421,7 @@ def replace_symbol(schematic_path: str, refs: str | list[str], lib_id: str, keep
         old_ids.add(info["lib_id"])
         try:
             old_pins = {p["pin"]: (p["x_mm"], p["y_mm"]) for p in SC._pin_positions(sch, t0)}
-            old_lib = sch.lib_symbol_tree(info["lib_id"])
+            old_lib = sch.lib_symbol_tree(SC._lib_key(t0))
             old_default = SC._prop(old_lib, "Value") or info["lib_id"].split(":")[1]
         except KeyError:
             old_pins, old_default = {}, info["lib_id"].split(":")[-1]
@@ -1492,7 +1492,7 @@ def _project_files(sch: SC.Sch) -> list[Path]:
 
 def _is_power(sch: SC.Sch, t) -> bool:
     try:
-        return S.first(sch.lib_symbol_tree(S.first(t, "lib_id")[1]), "power") is not None
+        return S.first(sch.lib_symbol_tree(SC._lib_key(t)), "power") is not None
     except (KeyError, TypeError):
         return (SC._prop(t, "Reference") or "").startswith("#")
 
@@ -1831,7 +1831,7 @@ def autoplace_fields(schematic_path: str, refs: str | list[str] | None = None) -
         if (want is not None and info["ref"] not in want) or _is_power(sch, t):
             continue
         try:
-            lib = sch.lib_symbol_tree(info["lib_id"])
+            lib = sch.lib_symbol_tree(SC._lib_key(t))
         except KeyError:
             continue
         spots = SC._field_spots(lib, info["unit"], info["x_mm"], info["y_mm"], info["rotation_deg"],

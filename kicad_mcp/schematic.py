@@ -221,6 +221,12 @@ def _prop(tree, name: str):
     return None
 
 
+def _lib_key(t) -> str:
+    """The name a placed symbol's drawing has in the sheet's own lib_symbols: its lib_name, which KiCad writes when the
+    drawing is not the library's (the pins of a simulation model, an older version), else its lib_id."""
+    return str((S.first(t, "lib_name") or S.first(t, "lib_id"))[1])
+
+
 def _sym_summary(t) -> dict:
     at = S.first(t, "at")
     mir = S.first(t, "mirror")
@@ -233,7 +239,7 @@ def _sym_summary(t) -> dict:
 
 def _pin_positions(sch: Sch, t) -> list[dict]:
     info = _sym_summary(t)
-    lib = sch.lib_symbol_tree(info["lib_id"])
+    lib = sch.lib_symbol_tree(_lib_key(t))
     out = []
     for p in _lib_pins(lib, info["unit"]):
         x, y = _xform(p["x"], p["y"], info["x_mm"], info["y_mm"], info["rotation_deg"], info["mirror"])

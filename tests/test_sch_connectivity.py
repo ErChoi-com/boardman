@@ -1,0 +1,114 @@
+"""What a sheet's points and open pins are told to be connected to is what KiCad's own netlist and ERC say, for each way
+KiCad joins things that is easy to get wrong.
+
+Why: a pin missing from the answer, or a rail told to be ground, is read as a fact about the board.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from kicad_mcp import check_voltages as CV
+from kicad_mcp import sch_graphics_variants as G
+from kicad_mcp import sch_project_more as M
+from kicad_mcp import sch_units_buses as U
+from kicad_mcp import schematic as SC
+from kicad_mcp import sexpr as S
+from kicad_mcp.app import KICAD_CLI
+
+
+def _netlist(sch: str) -> dict:
+    """{pin: the pins on its net} as kicad-cli reads the sheet."""
+    out = Path(sch).with_suffix(".check.net")
+    r = subprocess.run([str(KICAD_CLI), "sch", "export", "netlist", "-o", str(out), sch], capture_output=True, text=True,
+                       timeout=120, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    nets = [{f"{S.first(d, 'ref')[1]}.{S.first(d, 'pin')[1]}" for d in S.find(n, "node")}
+            for n in S.walk(S.first(S.parse(out.read_text(encoding="utf-8")), "nets"), "net")]
+    return {p: n for n in nets for p in n}
+
+
+def _open_pins(sch: str) -> set:
+    from kicad_mcp.cli_tools import run_erc
+    rep = json.loads(Path(run_erc(sch, max_items=0)["report"]).read_text(encoding="utf-8"))
+    return {".".join(re.match(r"Symbol (\S+) (?:\[\S+\] )?(?:Hidden pin|Pin) (\S+)", v["items"][0]["description"]).groups())
+            for s in rep["sheets"] for v in s["violations"] if v["type"] == "pin_not_connected"}
+
+
+def _as_kicad(sch: str, pins: list[dict]):
+    """Every pin's net, asked for at the pin's end, has the pins KiCad puts on it; the open pins are ERC's."""
+    want = _netlist(sch)
+    assert {p["pin"] for p in pins} <= set(want), (pins, want)
+    for p in pins:
+        got = M.schematic_connections_at(sch, p["x_mm"], p["y_mm"])
+        assert set(got["pins"]) == want[p["pin"]] == set(got["net_pins"]), (p["pin"], got, want[p["pin"]])
+    assert {p["pin"] for p in M.list_unconnected_pins(sch)["pins"]} == _open_pins(sch)
+
+
+def _edit(sch: str, change):
+    p = Path(sch)
+    old = p.read_text(encoding="utf-8")
+    new = change(old)
+    assert new != old
+    p.write_text(new, encoding="utf-8")
+
+
+def _own_drawing(sch: str, ref: str, name: str, change=lambda t: t):
+    """Give one placed part a drawing of its own in the sheet, as KiCad saves one that is not the library's: a changed
+    copy named `name` among the sheet's drawings, and lib_name on the part."""
+    s = SC.Sch(sch)
+    _, _, t = s.find_symbol(ref)
+    lib_id = S.first(t, "lib_id")[1]
+    a, b = G._embedded_span(s.text, lib_id)
+    short = lib_id.split(":")[1]
+    copy = s.text[a:b].replace(f'(symbol "{short}_', f'(symbol "{name}_').replace(f'(symbol "{lib_id}"', f'(symbol "{name}"', 1)
+    text = s.text[:b] + "\n\t\t" + change(copy) + s.text[b:]
+    s.text = text
+    x, y, _ = s.find_symbol(ref)
+    block = text[x:y].replace("(lib_id ", f'(lib_name "{name}")\n\t\t(lib_id ', 1)
+    Path(sch).write_text(text[:x] + block + text[y:], encoding="utf-8")
+
+
+def _wired(sch: str, lib_a="Device:R", lib_b="Device:R") -> list[dict]:
+    """Two parts, the first one's pin 2 wired to the second one's pin 1; the other ends open."""
+    a, b = SC.add_symbol(sch, lib_a, 50.8, 50.8), SC.add_symbol(sch, lib_b, 76.2, 50.8)
+    SC.connect_pins(sch, a["pins"][1]["pin"], b["pins"][0]["pin"])
+    return a["pins"] + b["pins"]
+
+
+def test_a_part_with_its_own_drawing_in_the_sheet_is_read(project):
+    """KiCad saves a drawing that differs from the library's under a name of its own and gives the part a lib_name.
+    Catches: the drawing looked up by lib_id alone, so the part's pins are missing, or another drawing's are given."""
+    sch = project["schematic"]
+    pins = _wired(sch)
+    _own_drawing(sch, "R2", "R_1", lambda t: t.replace('(name ""', '(name "own"'))
+    _as_kicad(sch, pins)
+    SC.set_symbol_field(sch, "R2", "Value", "10k")
+    assert {p["name"] for p in SC.get_symbol_pins(sch, "R2")} == {"own"}
+    units = U.list_symbol_units(schematic_path=sch, ref="R2")["units"]
+    assert {p["name"] for p in units[0]["pins"]} == {"own"}, units
+
+    r = G.set_symbol_pin_type(sch, "R2", "1", "input")
+    assert r["symbols_affected"] == ["R2"], r
+    assert [SC.get_symbol_pins(sch, ref)[0]["type"] for ref in ("R1", "R2")] == ["passive", "input"]
+
+
+def test_the_only_drawing_in_the_sheet_may_be_the_parts_own(project):
+    """The same with the library's drawing gone from the sheet, as KiCad leaves it when no part uses it."""
+    sch = project["schematic"]
+    pins = _wired(sch, "Device:R", "Device:C")
+    _own_drawing(sch, "C1", "C_1")
+    s = SC.Sch(sch)
+    a, b = G._embedded_span(s.text, "Device:C")
+    Path(sch).write_text(s.text[:a] + s.text[b:], encoding="utf-8")
+    _as_kicad(sch, pins)
+    assert {r for r, _, _ in M._symbol_boxes(SC.Sch(sch))} == {"R1", "C1"}
+
+
+def test_pins_joined_inside_a_part_are_known_for_its_own_drawing_too(project):
+    sch = project["schematic"]
+    SC.add_symbol(sch, "Device:R", 50.8, 50.8)
+    _own_drawing(sch, "R1", "R_1", lambda t: t.replace("(in_bom yes)", '(in_bom yes)\n\t\t\t(jumper_pin_groups ("1" "2"))', 1))
+    assert CV._joined_inside(sch)["Device:R"] == [{"1", "2"}]
