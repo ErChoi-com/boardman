@@ -537,6 +537,8 @@ def build():
         report[s] = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(d["power"]), d["nc"])
     for pin, _why in PWR_FLAGS:
         SC.add_power_flag(str(files[P[pin.split(".")[0]][3]]), resolve(pin)[0])
+    for s in SHEETS:      # a flag's name is long: it may have landed beside a wire or on a reference
+        sch_autoplace.tidy_fields(str(files[s]))
     for path, title in [(root, "NodeX-F407")] + [(files[s], f"NodeX-F407: {TITLES.get(s, s)}") for s in SHEETS]:
         schematic_extra.set_title_block(str(path), title=title, date=DATE, rev=REV, company="tracewright example")
     (OUT / "intent.json").write_text(json.dumps(INTENT, indent=2), encoding="utf-8")

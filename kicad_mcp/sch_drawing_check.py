@@ -14,7 +14,7 @@ sheet can be put through (check_board's 'drawing' section):
   (text_overlap also covers pin numbers and names, no-connect marks, notes and sheet boxes, and a
   part's text on its own body; parts_overlap a body on another part's pin or on a sheet box;
   wire_through_part a wire through a sheet box or along a body's outline)
-- stands_alone      a small part wired to no other part, joined to its circuit only by labels or
+- stands_alone      (a hint, never a failure) a small part wired to no other part, joined to its circuit only by labels or
                     power symbols, when the part it shares a non-supply net with is on the sheet
 - in_title_block    a part, wire, label or text inside the page's title block (bottom right corner)
 - outside_frame     a part, wire, label or text on or outside the page's frame
@@ -55,6 +55,7 @@ from .drawing_rules import BY_NAME, notes, switched_off
 from .sch_text import descends, page, text_width
 
 GRID = 1.27
+HINTS = frozenset({"stands_alone"})   # findings that are told but never fail a sheet
 EDGE = 0.05           # two boxes that only share an edge do not overlap: flags on neighbouring 2.54 mm pins are
 #                       2.54 mm high and touch, which is how KiCad draws a row of ports
 WIRE_ROOM = R.WIRE_ROOM   # a wire running along a body's outline closer than this reads as part of the symbol
@@ -443,8 +444,8 @@ def _alone(conn) -> list[tuple[str, str]]:
         mates = sorted({o for pk in d["pins"] if full.find(("P", pk)) not in supply
                         for o in on_full.get(full.find(("P", pk)), set()) - {ref}})
         if mates:
-            out.append((ref, f"{ref} stands alone: it shares a net with {', '.join(mates[:4])} on this sheet but is "
-                             "joined only by labels or power symbols; draw it beside that part and wire it"))
+            out.append((ref, f"hint: {ref} stands alone: it shares a net with {', '.join(mates[:4])} on this sheet but "
+                             "is joined only by labels or power symbols; it reads better beside that part, wired to it"))
     return out
 
 
@@ -953,6 +954,10 @@ def label_claimer(s: SC.Sch, room: float | None = None):
     tree = s.tree
     segs, labels = _wires_and_labels(tree)
     taken = [b for _, _, b in _text_boxes(tree) + _label_boxes(labels)]
+    taken += [b for _, _, b in _pin_texts(s)]                  # pin numbers and names are texts too
+    for nc in S.find(tree, "no_connect"):
+        at_ = S.first(nc, "at")
+        taken.append((float(at_[1]) - 0.64, float(at_[2]) - 0.64, float(at_[1]) + 0.64, float(at_[2]) + 0.64))
     bodies = [b for _, b in _shapes(R.body_boxes(str(s.path)))]
     pins = [sg for _, sg in _pin_lines(s)]
     pg = page(s.text)
@@ -996,8 +1001,10 @@ def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dic
                                                   st["decap_max"], st["text_room"])]
     off = switched_off(st)
     kinds_off = {k for name in off for k in BY_NAME[name].kinds}
-    issues = [i for i in found if i["kind"] not in kinds_off]
+    issues = [i for i in found if i["kind"] not in kinds_off and i["kind"] not in HINTS]
     return {"passed": not issues, "issues": issues,
+            # hints: worth a look, never a failure (a pull-up drawn on a label by hand is ordinary)
+            "hints": [i for i in found if i["kind"] in HINTS and i["kind"] not in kinds_off],
             # rules the project turned off: not judged, so neither passed nor failed
             "off": [{"rule": name, "why": "off by your settings (kicad_mcp_style.json)",
                      "findings_not_judged": sum(1 for i in found if i["kind"] in BY_NAME[name].kinds)} for name in off],

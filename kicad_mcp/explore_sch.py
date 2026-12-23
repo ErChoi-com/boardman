@@ -51,7 +51,11 @@ CHECK_KINDS = {"text_overlap": "text_overlap", "wire_through_part": "wire_throug
                "parts_overlap": "parts_overlap", "diagonal_wire": "diagonal_wire", "off_grid": "off_grid",
                "wires_cross": "wire_crossings", "too_close": "too_close", "power_upside_down": "power_upside_down",
                "power_sideways": "power_sideways", "flow_backwards": "flow_backwards", "floating_cap": "floating_cap",
-               "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part"}
+               "cap_far_from_pin": "cap_far_from_pin", "unwired_part": "unwired_part",
+               # the check's newer findings count under the term they are a case of
+               "text_too_close": "too_close", "wire_on_pin": "wire_through_part", "wires_overlap": "wire_through_part",
+               "in_title_block": "parts_overlap", "outside_frame": "parts_overlap",
+               "labels_on_one_point": "text_overlap", "stands_alone": "floating_cap"}
 
 # auto_layout_schematic spacings (mm); every other spacing stays the project style's
 for _n, _s in (("style", {}), ("roomy", {"clearance": 7.62, "pin_lane": 7.62, "block_gap": 17.78}),
@@ -73,7 +77,8 @@ def m_drawing(path: str, P: dict) -> dict:
     out = dict.fromkeys(CHECK_KINDS.values(), 0)
     for i in _sheet(Path(path), float(st["min_clearance"]), st["flow"], st["flow_share"], 0,
                     float(P["decap_max_mm"]) or st["decap_max"]):
-        out[CHECK_KINDS[i["kind"]]] += 1
+        if i["kind"] in CHECK_KINDS:      # (a finding with no term here, like power_entry_late, is not scored)
+            out[CHECK_KINDS[i["kind"]]] += 1
     return out
 
 

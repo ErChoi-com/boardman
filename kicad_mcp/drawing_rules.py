@@ -41,7 +41,7 @@ RULES = (
          kinds=("too_close", "text_too_close"), numbers=("min_clearance", "text_room", "clearance", "text_clearance",
                                                          "block_gap"),
          drawn_by="auto_layout_schematic"),
-    Rule("parts_with_their_circuit", "a small part stands with the circuit it belongs to and is wired to it: not off "
+    Rule("parts_with_their_circuit", "a hint, never a failure: a small part stands with the circuit it belongs to and is wired to it: not off "
                                      "by itself with only labels or power symbols (which circuit: the part it shares "
                                      "a net with that is not a supply; reference numbers play no part)",
          kinds=("stands_alone",), drawn_by="auto_layout_schematic"),

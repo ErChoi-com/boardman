@@ -1342,7 +1342,7 @@ def _ports_on_something(path, ports) -> list[str]:
     return sorted(out)
 
 
-def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
+def _replace_port_if_bad(path, kind, name, shape, pin, peers=(), at=None) -> bool:
     """Take the port label `name` off and attach it again when, on the sheet as it now is, its flag
     lies on a body, another text, a foreign wire or pin, or within the style's text_room of one. Its
     old stub stays (it is on the net; the new spot may be a point on it). Returns whether it moved."""
@@ -1352,6 +1352,9 @@ def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
     text = sch.text
     hits = [(s_, e_, S.parse(text[s_:e_])) for s_, e_ in S.top_level_blocks(text, head)]
     hits = [h for h in hits if str(h[2][1]) == name]
+    if at is not None:    # the label at this point, whatever other labels carry its name
+        hits = [h for h in hits if abs(float(S.first(h[2], "at")[1]) - at[0]) < 0.01
+                and abs(float(S.first(h[2], "at")[2]) - at[1]) < 0.01][:1]
     if len(hits) != 1:
         return False      # the name is on several pins of this sheet: which flag is this pin's is not told by
         #                   the name, and moving the wrong one would take a pin off its net
@@ -1374,6 +1377,32 @@ def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
         sch.save()
         return False
     return True
+
+
+def _replace_net_labels_if_bad(path) -> int:
+    """The same for every local net label on the finished sheet (the router's label pairs for nets it
+    could not wire, and the names put on wired nets): one the drawing check would fault is taken off
+    and attached again to a pin it is wired to, or on its own wire, where the check passes it.
+    Each label is told by its place, so a pair of one name is handled one at a time. Returns how
+    many moved."""
+    sch = SC.Sch(path)
+    m = R._Model(sch, by_name=False)
+    todo = []
+    for lb in S.find(sch.tree, "label"):
+        at = S.first(lb, "at")
+        x, y = float(at[1]), float(at[2])
+        cell = (R._c(x), R._c(y))
+        if ("C", cell) not in m.uf.p:
+            continue
+        comp = m.comp(("C", cell))
+        pins = sorted((abs(q["cell"][0] - cell[0]) + abs(q["cell"][1] - cell[1]), n)
+                      for n, q in m.pins.items() if m.comp(q["node"]) == comp)
+        if pins:
+            todo.append((str(lb[1]), (x, y), pins[0][1], [n for _, n in pins]))
+    moved = 0
+    for name, at, pin, peers in todo:
+        moved += bool(_replace_port_if_bad(path, "local", name, "", pin, peers, at=at))
+    return moved
 
 
 @mcp.tool()
@@ -1551,6 +1580,7 @@ def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None
     # each flag the drawing check would fault is taken off and put where the check passes it
     for kind, name, shape, pin in ports:
         _replace_port_if_bad(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
+    _replace_net_labels_if_bad(path)
     cramped = _ports_on_something(path, ports)
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),

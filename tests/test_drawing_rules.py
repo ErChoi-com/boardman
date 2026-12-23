@@ -60,19 +60,22 @@ def test_each_switch_takes_its_findings_out_of_the_verdict_and_says_so(work, mon
     kinds = [k for r in DR.RULES for k in r.kinds]
     monkeypatch.setattr(D, "_sheet", lambda path, *a, **k: [{"kind": kd, "sheet": path.name, "what": "x"} for kd in kinds])
 
+    told = lambda out: {i["kind"] for i in out["issues"] + out["hints"]}      # noqa: E731
     out = D.check_drawing(sch)
-    assert sorted(i["kind"] for i in out["issues"]) == sorted(kinds) and out["off"] == [] and not out["passed"]
+    assert told(out) == set(kinds) and out["off"] == [] and not out["passed"]
+    # a hint is told but is no failure: it is never among the issues
+    assert {i["kind"] for i in out["hints"]} == set(D.HINTS) and not {i["kind"] for i in out["issues"]} & D.HINTS
     for name in DR.SWITCHES:
         style.set_schematic_style(sch, {n: None for n in DR.SWITCHES})
         style.set_schematic_style(sch, {name: False})
         out = D.check_drawing(sch)
         mine = set(DR.BY_NAME[name].kinds)
-        assert {i["kind"] for i in out["issues"]} == set(kinds) - mine, name
+        assert told(out) == set(kinds) - mine, name
         assert [(o["rule"], o["findings_not_judged"]) for o in out["off"]] == [(name, len(mine))], out["off"]
         assert "off by your settings" in out["off"][0]["why"] and not out["passed"]
     style.set_schematic_style(sch, {n: False for n in DR.SWITCHES})
     out = D.check_drawing(sch)
-    assert {i["kind"] for i in out["issues"]} == {k for n in ALWAYS for k in DR.BY_NAME[n].kinds}
+    assert told(out) == {k for n in ALWAYS for k in DR.BY_NAME[n].kinds} and out["hints"] == []
     assert [o["rule"] for o in out["off"]] == list(DR.SWITCHES) and not out["passed"]
     got = style.get_schematic_style(sch)
     assert got["off"] == list(DR.SWITCHES) and [r["rule"] for r in got["rules"]] == [r.name for r in DR.RULES]
@@ -100,7 +103,7 @@ def test_real_findings_follow_their_switches_and_the_nets_never_change(work):
     sch = _bad_sheet(work)
     nets = lambda: sorted(sorted(n["pins"]) for n in get_netlist(sch)["nets"])   # noqa: E731
     before = nets()
-    kinds = lambda: {i["kind"] for i in D.check_drawing(sch)["issues"]}          # noqa: E731
+    kinds = lambda: {i["kind"] for k in ("issues", "hints") for i in D.check_drawing(sch)[k]}   # noqa: E731
     assert {"stands_alone", "too_close", "power_sideways"} <= kinds(), kinds()
     for rule, kind in (("parts_with_their_circuit", "stands_alone"), ("spacing", "too_close"),
                        ("ground_points_down", "power_sideways")):
@@ -119,4 +122,18 @@ def test_a_part_wired_to_its_circuit_does_not_stand_alone(work):
     r = {p["pin"]: p for p in SC.get_symbol_pins(sch, "R1")}
     lo = max(d.values(), key=lambda p: p["y_mm"] if abs(p["x_mm"] - 101.6) < 0.01 else p["x_mm"])
     SC.add_wire(sch, [[lo["x_mm"], lo["y_mm"]], [lo["x_mm"], r["R1.1"]["y_mm"]], [r["R1.1"]["x_mm"], r["R1.1"]["y_mm"]]])
-    assert [i for i in D.check_drawing(sch)["issues"] if i["kind"] == "stands_alone"] == []
+    assert D.check_drawing(sch)["hints"] == []
+
+
+def test_a_part_standing_alone_is_a_hint_and_fails_nothing(work):
+    """An LED's resistor parked on a label: told as a hint that names the part it belongs to, and
+    the sheet does not fail for it."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Device:LED", 101.6, 76.2, ref="D1")
+    SC.add_symbol(sch, "Device:R", 152.4, 101.6, ref="R1")
+    SC.label_pin(sch, "D1.1", "LED_K")
+    SC.label_pin(sch, "R1.1", "LED_K")
+    out = D.check_drawing(sch)
+    alone = [i for i in out["hints"] if i["kind"] == "stands_alone"]
+    assert len(alone) == 2 and all(i["what"].startswith("hint:") for i in alone), out["hints"]
+    assert "D1" in alone[1]["what"] and not [i for i in out["issues"] if i["kind"] == "stands_alone"]
