@@ -137,3 +137,23 @@ def test_a_part_standing_alone_is_a_hint_and_fails_nothing(work):
     alone = [i for i in out["hints"] if i["kind"] == "stands_alone"]
     assert len(alone) == 2 and all(i["what"].startswith("hint:") for i in alone), out["hints"]
     assert "D1" in alone[1]["what"] and not [i for i in out["issues"] if i["kind"] == "stands_alone"]
+
+
+def test_check_board_says_which_drawing_rules_were_off(work):
+    """A rule switched off is not judged, and check_board's drawing section says which: it is then
+    partly checked, not a clean pass, and the finding the rule would have made is not a failure."""
+    from kicad_mcp.design_check import _SECTIONS, check_board
+    sch = _bad_sheet(work)
+    others = [n for n in _SECTIONS if n != "drawing"]
+    on = check_board(sch, skip=others)["sections"]["drawing"]
+    assert any(f.startswith("power_sideways") for f in on["failures"]), on
+    assert any(w.startswith("stands_alone: hint") for w in on["warnings"]), on["warnings"]
+    style.set_schematic_style(sch, {"ground_points_down": False})
+    off = check_board(sch, skip=others)["sections"]["drawing"]
+    assert not any(f.startswith("power_sideways") for f in off["failures"]), off
+    assert "ground_points_down" in str(off) and "off by your settings" in str(off), off
+    style.set_schematic_style(sch, {"spacing": False, "parts_with_their_circuit": False})
+    rest = check_board(sch, skip=others)["sections"]["drawing"]
+    # what is left fails for what always holds (parts on each other, a part with nothing wired), never for the off rules
+    assert not [f for f in rest["failures"] if f.split(":")[0] in ("too_close", "text_too_close", "power_sideways")], rest
+    assert rest["status"] != "passed" and str(rest).count("not judged") >= 2 and rest["warnings"] == [], rest
