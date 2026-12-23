@@ -52,8 +52,8 @@ FAMILY = re.compile(r"^STM32([A-Z]+\d)")   # STM32WBA52 -> WBA5, STM32U5GX -> U5
 
 
 def same_family(chip: str, dev: str) -> bool:
-    """A pair whose SVD is another family's (pairs.tsv: stm32wba52 with STM32U5Gx) is not judged by that
-    family's tables: they would be about a different chip."""
+    """A pair whose SVD is another family's (as pairs.tsv once paired stm32wba52 with STM32U5Gx) is not judged
+    by that family's tables: they would be about a different chip."""
     a, b = FAMILY.match(chip.upper()), FAMILY.match(dev.upper())
     return not (a and b) or a.group(1) == b.group(1)
 
@@ -216,7 +216,11 @@ def losses(prev: dict, now: dict) -> list:
 def explained(path=LOSSES) -> dict:
     rows = [l.split("\t") for l in Path(path).read_text().splitlines() if l.strip() and not l.startswith("#")] \
         if Path(path).exists() else []
-    return {(r[0], r[1]): r[2] for r in rows if len(r) >= 3}
+    out = {}
+    for r in rows:                     # a block listed twice (two losses, at different steps): both reasons
+        if len(r) >= 3:
+            out[(r[0], r[1])] = out[(r[0], r[1])] + " | " + r[2] if (r[0], r[1]) in out else r[2]
+    return out
 
 
 def report_losses(prev_path, summary) -> int:

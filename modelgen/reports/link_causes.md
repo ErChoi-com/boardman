@@ -183,3 +183,84 @@ EVAL_AGAINST=<previous eval.json> EVAL_JOBS=8 python3 -I gen/evaluate.py <renode
 python3 -I gen/linksplit.py out.json <renode> dl/svd gen/pairs.tsv split.json
 python3 -I gen/loadcheck.py <renode> gen/pairs.tsv <dir>
 ```
+
+## Wiring step 2 (after the ADC proof)
+
+The parent session asked for this step: the wrong-link blocks, the interrupt-line blocks that match neither ST
+nor Renode, WBA52 and F777, and a loss check that sees link-level losses. Each commit was measured the same way:
+Renode 1.17.1, leave-one-out over the 21 chips.
+
+| commit | what | links right | wrong links that are ours (blocks / links) |
+|---|---|---|---|
+| checkpoint 12 | | 144/337 | 101 / 470 |
+| a3fe4a1 | WBA52 paired with its own SVD; link-level loss check | 151/336 | 96 / 350 |
+| 600e9bf | F103 timer pin links | 156/337 | 85 / 238 |
+| 2245d40 | DMAMUX -> DMA from the example's order (replaced, below) | 157/337 | 84 / 238 |
+| this commit | DMA requests and DMAMUX -> DMA from ST's DMA table | 159/407 | 79 / 220 |
+
+The judged count rises from 337 to 407 in the last row: 70 blocks get DMA links from ST's table where Renode's
+file wires none. Neither file judges the other's on those blocks (linksplit: not comparable).
+
+**WBA52's pairing.** pairs.tsv is normally written by `gen/pair.py <renode> <samples.json>`. a3fe4a1 changed
+one row by hand: stm32wba52 -> `dl\cmsis-svd-stm32\stm32wba5\STM32WBA52.svd` (ST's own SVDs, modm-io's
+copy, added to gen/sources.json as a vendor mirror). Before, the row used a U5 SVD. A full rerun of pair.py
+would also add 7 pairs and move H7 to STM32H753x. That would change the leave-one-out set and every other
+number, so it is left as a separate step. To get the same file, rerun pair.py with the cmsis-svd-stm32 files
+listed in samples.json, then keep only the WBA52 row of its output.
+
+**Correction to 2245d40.** It claimed that G431 `[6-11] -> dma2@[1-6]` matched RM0440 p.420. The audit and
+the sources show three faults:
+- It numbered the DMAMUX's outputs by channel. Renode's STM32_DMAMUX numbers them by register slot: CxCR at
+  4·x, STM32_DMAMUX.cs. On G431 (category 2), DMAMUX channels 6–11 sit in slots 8–13. RM0440 p.424 note a
+  says so, and G431's CMSIS header puts `DMAMUX1_Channel6_BASE` at +0x20. So DMA2 channel 1 is output 8.
+  Firmware writing DMAMUX1_Channel6 configures Renode's channel 8, which 2245d40 left unwired. The ADC tests
+  did not see this: the ADC uses DMA1.
+- H7's DMAMUX2 copied DMAMUX1's links to DMA1 and DMA2. It drives the BDMA (RM0433). Renode's file has no
+  dmamux2, so no check saw it.
+- The channel counts it filled by came from a property that counts interrupt outputs.
+
+All three are replaced by ST's data. The core's `dma_channels` list gives each DMA channel's DMAMUX and mux
+output (dmalinks.st_mux). Results: G431 `0-5 -> dma1@1-6`, `8-13 -> dma2@1-6`; C011 `0-2 -> dma@1-3`; H7
+DMAMUX1 -> DMA1 and DMA2 `@0-7`, DMAMUX2 -> BDMA. The order-filling code is gone (svdrepl.py is back to
+600e9bf's, plus the call to dmalinks).
+
+**DMA requests (dmalinks.py).** ST's table gives each peripheral signal's DMA channel, or its DMAMUX request
+number. The examples teach which signals each output carries, and how each DMA class numbers its inputs:
+STM32G0DMA from 1; STM32DMA, STM32LDMA and STM32_DMAMUX from 0. Each number matches the class's OnGPIO.
+
+Only outputs that every example wires to DMA blocks alone are used. Renode's F0 file also sends the USART's IRQ
+and the timers' interrupt outputs to the DMA. Spread to other chips, that would start a transfer on every
+interrupt, DMA enabled or not. So timers get no DMA links. F0's copied timer-interrupt links give way, which is
+a loss (F0 timer6 and timer7) recorded in losses.tsv.
+
+Learned outputs: UART DMARequest (RX, TX), USART ReceiveDmaRequest (RX), SPI DMAReceive/DMASend, I2C
+RxDMARequest/TxDMARequest and DmaReceive. A USART's TX request has no output of its own in Renode's USART
+class, so it is not wired.
+
+Spot checks against the manuals:
+- F4 USART1 on DMA2 streams 2 and 5 (RX) and 7 (TX); SPI1 on streams 0 and 2 (RX), 3 and 5 (TX). RM0090
+  Table 43.
+- L0 USART1 RX on channels 3 and 5.
+- H7 USART1 RX on DMAMUX request 41.
+
+Renode's STM32DMA ignores the stream's channel-select field (STM32DMA.cs: any request on a stream starts it).
+So on F4/F7, every request ST lists for a stream reaches it, as on the hardware, where each peripheral's own
+DMA-enable bit gates its request. That holds only where Renode's peripheral classes do the same.
+
+**Not verified:** no firmware test runs a peripheral's DMA transfer on a generated model. The ADC tests run
+DMAMUX -> DMA1 on G431 and C011 only.
+
+**Loss check.** linksplit's LINKS_AGAINST now flags any wrong link, ours or not comparable, that the earlier
+run lacked. That covers swaps at the same count and moves out of "renode wrong". With EVAL_BEFORE, it also
+flags a chip whose links right fell, or a chip that is gone.
+
+Run against 600e9bf, the new check found F103's 24 new not-comparable pin links (TIM5, TIM8, TIM12). Renode's
+file wires none of those timers' pins. The old check had missed them, and they are now in losses.tsv. A block
+listed twice in losses.tsv now keeps both reasons.
+
+Reproduce:
+```
+EVAL_AGAINST=<previous eval.json> EVAL_JOBS=8 python3 -I gen/evaluate.py <renode> dl/svd gen/pairs.tsv out.json
+EVAL_BEFORE=<previous eval.json> LINKS_AGAINST=<previous split.json> \
+  python3 -I gen/linksplit.py out.json <renode> dl/svd gen/pairs.tsv split.json
+```

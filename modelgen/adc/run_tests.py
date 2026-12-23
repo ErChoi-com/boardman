@@ -30,7 +30,7 @@ BLOCK = {"f103": "adc1", "f407": "adc1", "g431": "adc1", "c011": "adc",
 def recipe_file(chip):
     return os.path.join(HERE, "recipes", f"{chip if chip.startswith('py32') else 'stm32' + chip}.json")
 # today's model: how its Renode class takes a voltage (run_fw.run's feed)
-# DMAMUX -> DMA wiring: the generator writes it since svdrepl.fill_in_order (it used not to; see adc_proof.md).
+# DMAMUX -> DMA wiring: the generator writes it from ST's DMA table (gen/dmalinks.py; it used not to, see adc_proof.md).
 # Blocks the generated model leaves out that the tests' clock set-up needs (a generator fault, listed in the
 # report). Added to both runs. L151: no RCC; RCC_CR's ready bits sit one above their on bits (HSION 0 / HSIRDY 1,
 # MSION 8 / MSIRDY 9, HSEON 16 / HSERDY 17, PLLON 24 / PLLRDY 25; RM0038 §6.3.1 p.139-140).

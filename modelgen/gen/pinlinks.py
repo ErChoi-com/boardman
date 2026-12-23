@@ -79,7 +79,7 @@ def _examples(pairs_links):
 
 
 FIT = 0.5            # an example most of whose pins carry none of the timer's signals in its ST table is paired
-                     # with another chip's table (Renode's stm32wba52 file with a U5 SVD): it is not used
+                     # with another chip's table (as Renode's stm32wba52 file once was, with a U5 SVD): it is not used
 AT_AGREE = 0.9       # share of a GPIO class's links whose @ must read one way (AF or timer number) to use it
 # What the number after @ means for a GPIO class no example teaches (only one chip has it, and leave-one-out leaves
 # that one out), from the class's own source: STM32F1GPIOPort routes a pin to the alternate function whose number

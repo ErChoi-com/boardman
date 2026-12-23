@@ -13,10 +13,11 @@
 peripheral, the port select, an interrupt controller's inputs, or a link to a block the generator did not make.
 A block is ours when any of its wrong links is; else renode wrong when any is; else not comparable.
 usage: python -I linksplit.py <eval.json> <renode dir> <svd dir> <pairs.tsv> [out.json]
-LINKS_AGAINST=<an earlier out.json>: also list every block whose wrong links that are ours rose against it, and every
-chip whose wrong links that are ours rose (evaluate's loss check sees a block only when it turns from right to wrong,
-not more wrong links inside a block that was already wrong). Each must be in losses.tsv with the block column
-"<block> links" (or "* links" for the chip), else the exit code is 1."""
+LINKS_AGAINST=<an earlier out.json>: also list every block, and every chip, with a wrong link that is ours or not
+comparable which the earlier run did not have (a link that rose, swapped for another at the same count, or moved
+there from renode wrong); with EVAL_BEFORE=<the eval.json that earlier split came from>, also every chip whose links
+right went down or which is gone. (evaluate's loss check sees a block only when it turns from right to wrong.) Each
+must be in losses.tsv with the block column "<block> links" (or "* links" for the chip), else the exit code is 1."""
 import json
 import os
 import sys
@@ -137,17 +138,43 @@ def ours_count(rows) -> Counter:
     return c
 
 
-def report_link_losses(prev: dict, now: dict) -> int:
-    """Print each block and chip whose wrong links that are ours rose, with its losses.tsv reason; the number
-    not explained."""
+CHECKED = ("ours", "not comparable")   # wrong links a change must explain when new: ours, and ours Renode cannot judge
+
+
+def new_rows(prev_rows, now_rows) -> Counter:
+    """{(chip, block): wrong links of a CHECKED kind that the earlier run did not have}, and {(chip, "*"): the
+    chip's}. A link that moved from 'renode wrong' to one of them, or swapped for another at the same count, is
+    new."""
+    key = lambda r: (r["chip"], r["block"], r["side"], json.dumps(r["link"]), r["kind"])
+    seen = {key(r) for r in prev_rows}
+    c = Counter()
+    for r in now_rows:
+        if r["kind"] in CHECKED and key(r) not in seen:
+            c[(r["chip"], r["block"])] += 1
+            c[(r["chip"], "*")] += 1
+    return c
+
+
+def report_link_losses(prev: dict, now: dict, judged=None) -> int:
+    """Print each block and chip with wrong links (ours, or not comparable) the earlier run did not have, and each
+    chip whose judged links went down or vanished, with its losses.tsv reason; the number not explained.
+    judged: {chip: (links judged, links right)} now and before, when the eval files are at hand."""
     a, b = ours_count(prev["rows"]), ours_count(now["rows"])
-    chips = {r["chip"] for r in prev["rows"]} | {r["chip"] for r in now["rows"]}
+    new = new_rows(prev["rows"], now["rows"])
     why, bad = E.explained(), 0
-    for k in sorted(b):
-        if k[0] in chips and b[k] > a.get(k, 0):
-            w = why.get((k[0], f"{k[1]} links"))
+    for k in sorted(new):
+        w = why.get((k[0], f"{k[1]} links"))
+        bad += w is None
+        nc = lambda rows: sum(1 for r in rows if (r["chip"], r["block"]) == k or (k[1] == "*" and r["chip"] == k[0])
+                              if r["kind"] == "not comparable")
+        print(f"WORSE LINKS {k[0]:16s} {k[1]:16s} new {new[k]} (ours {a.get(k, 0)} -> {b.get(k, 0)}, not comparable "
+              f"{nc(prev['rows'])} -> {nc(now['rows'])})  {w or 'UNEXPLAINED'}")
+    for chip, (before, after) in sorted((judged or {}).items()):
+        if after is None or after[1] < before[1]:
+            w = why.get((chip, "* links"))
             bad += w is None
-            print(f"WORSE LINKS {k[0]:16s} {k[1]:16s} {a.get(k, 0)} -> {b[k]}  {w or 'UNEXPLAINED'}")
+            print(f"WORSE LINKS {chip:16s} {'*':16s} right {before[1]}/{before[0]} -> "
+                  f"{'none' if after is None else f'{after[1]}/{after[0]}'}  {w or 'UNEXPLAINED'}")
     print(f"link losses against LINKS_AGAINST: unexplained {bad}")
     return bad
 
@@ -166,7 +193,13 @@ if __name__ == "__main__":
                                                                    if r['kind'] == k and (r['what'] or '') == w})))
     bad = 0
     if os.environ.get("LINKS_AGAINST"):
-        bad = report_link_losses(json.loads(Path(os.environ["LINKS_AGAINST"]).read_text()), res)
+        judged_by = None
+        if os.environ.get("EVAL_BEFORE"):       # the eval.json the earlier split came from: per-chip links right
+            pe = json.loads(Path(os.environ["EVAL_BEFORE"]).read_text())
+            judged_by = {c: ((v.get("links_judged", 0), v.get("links_ok", 0)),
+                             (ev[c].get("links_judged", 0), ev[c].get("links_ok", 0)) if c in ev else None)
+                         for c, v in pe.items() if isinstance(v, dict) and v.get("links_judged")}
+        bad = report_link_losses(json.loads(Path(os.environ["LINKS_AGAINST"]).read_text()), res, judged_by)
     if len(sys.argv) > 5:
         Path(sys.argv[5]).write_text(json.dumps({k: (dict(v) if isinstance(v, Counter) else v)
                                                  for k, v in res.items()}, indent=0))
