@@ -1274,7 +1274,7 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
                 sch.insert(SC._label_block(kind, name, pi["x_mm"], pi["y_mm"], ang).replace(
                     "(shape bidirectional)", f"(shape {shape})"))
                 sch.save()
-                return
+                return "no_room"
     if spot:
         cells, ang, junction = spot
         pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
@@ -1292,6 +1292,18 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     sch.save()
 
 
+def _ports_on_something(path, ports) -> list[str]:
+    """The port labels whose flag, on the finished sheet, lies on something (no clear spot was found):
+    named in the layout's result, and reported by the drawing check."""
+    from .sch_drawing_check import _sheet
+    names = {name for _, name, _, _ in ports}
+    out = set()
+    for i in _sheet(Path(path)):
+        if i["kind"] in ("text_overlap", "text_too_close"):
+            out |= {n for n in names if f"_label {n} label" in i["what"]}
+    return sorted(out)
+
+
 def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
     """Take the port label `name` off and attach it again when, on the sheet as it now is, its flag
     lies on a body, another text, a foreign wire or pin, or within the style's text_room of one. Its
@@ -1300,15 +1312,12 @@ def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
     head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
     sch = SC.Sch(path)
     text = sch.text
-    hit = None
-    for s_, e_ in S.top_level_blocks(text, head):
-        t = S.parse(text[s_:e_])
-        if str(t[1]) == name:
-            hit = (s_, e_, t)
-            break
-    if hit is None:
-        return False
-    s_, e_, t = hit
+    hits = [(s_, e_, S.parse(text[s_:e_])) for s_, e_ in S.top_level_blocks(text, head)]
+    hits = [h for h in hits if str(h[2][1]) == name]
+    if len(hits) != 1:
+        return False      # the name is on several pins of this sheet: which flag is this pin's is not told by
+        #                   the name, and moving the wrong one would take a pin off its net
+    s_, e_, t = hits[0]
     at = S.first(t, "at")
     ls = text.rfind("\n", 0, s_) + 1
     sch.text = (text[:ls] + text[e_:].lstrip("\n")) if text[ls:s_].strip() == "" else text[:s_] + text[e_:]
@@ -1319,7 +1328,13 @@ def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
         sch.text = text
         sch.save()
         return False
-    _reattach_port(path, kind, name, shape, pin, peers)
+    try:
+        _reattach_port(path, kind, name, shape, pin, peers)
+    except Exception:
+        sch = SC.Sch(path)       # whatever went wrong, the port is not lost: back where it was
+        sch.text = text
+        sch.save()
+        return False
     return True
 
 
@@ -1361,11 +1376,14 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
             _put_back(schematic_path, original)
         try:
             out = _auto_layout_once(schematic_path, **args, _variant=v)
-        except (ValueError, KeyError):
-            if best is None:
-                raise                 # wrong input: the first variant says so
-            continue
-        cost, counts = _drawing_cost(schematic_path)
+            cost, counts = _drawing_cost(schematic_path)
+        except Exception as e:
+            if best is None:          # the first way failed (wrong input says so here): the sheet as it was
+                if original is not None and Path(schematic_path).read_text(encoding="utf-8") != original:
+                    _put_back(schematic_path, original)
+                raise
+            tried.append({"variant": v["name"], "failed": f"{type(e).__name__}: {e}"[:200]})
+            continue                  # a later way failing costs nothing: the best so far is written below
         tried.append({"variant": v["name"], "cost": cost, "findings": counts})
         if best is None or cost < best[0]:
             best = (cost, Path(schematic_path).read_text(encoding="utf-8"), out, v["name"])
@@ -1495,9 +1513,11 @@ def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None
     # each flag the drawing check would fault is taken off and put where the check passes it
     for kind, name, shape, pin in ports:
         _replace_port_if_bad(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
+    cramped = _ports_on_something(path, ports)
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),
             "connections": routed.get("connections", 0), "wired": routed["wired"], "labelled": routed["labelled"],
             "why_labelled": routed.get("why_labelled", {}),
             **({"label_compromises": routed["label_compromises"]} if routed.get("label_compromises") else {}),
-            "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved}
+            "power_symbols": symbols, "port_labels": len(ports), "fields_moved": moved,
+            **({"ports_without_room": cramped} if cramped else {})}

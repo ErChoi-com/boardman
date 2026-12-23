@@ -141,14 +141,14 @@ def _label_boxes(labels) -> list[tuple]:
     out = []
     for head, text, (x, y), ang in labels:
         size = getattr(text, "size", 1.27)
-        L = text_width(text, size) + (0.3 if head == "label" else 2.6 * size / 1.27)
+        L = text_width(text, size) + (0.3 if head == "label" else 3.6 * size / 1.27)   # the flag's point and end
         dx, dy = {0: (1, 0), 90: (0, -1), 180: (-1, 0), 270: (0, 1)}.get(ang, (1, 0))
         ex, ey = x + dx * L, y + dy * L
         if head == "label":
             far = 0.375 * size + 0.18 + size
             box = (min(x, ex), y - far, max(x, ex), y - 0.15) if dy == 0 else (x - far, min(y, ey), x - 0.15, max(y, ey))
         else:
-            half = 0.9 * size / 1.27
+            half = 1.27 * size / 1.27     # KiCad draws the flag twice the text's size high
             box = (min(x, ex), y - half, max(x, ex), y + half) if dy == 0 else (x - half, min(y, ey), x + half, max(y, ey))
         out.append((f"{head} {text}", "label", box))
     return out
@@ -578,6 +578,11 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
             g = min(_gap(x, y) for x in bodies[a] for y in bodies[b])
             if g < min_clearance - 0.01:
                 add("too_close", f"{a} and {b} are {g:.2f} mm apart (min_clearance {min_clearance} mm)")
+    marks_ = sorted(r for r in bodies if r.startswith("#"))
+    for a in marks_:       # a power symbol or flag drawn on a part, or on another power symbol
+        for b in refs + [m for m in marks_ if m > a]:
+            if bodies[a] and bodies[b] and any(_overlap(x, y, 0.05) for x in bodies[a] for y in bodies[b]):
+                add("parts_overlap", f"the power symbol {a} and {b}")
     conn = _connectivity(s, segs, labels)
     for ref, why in _floating_caps(conn, labels):
         add("floating_cap", why)
