@@ -393,8 +393,9 @@ class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
         self.it = it
-        self.parts, knets = _netlist(schematic_path)
-        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        parts, knets = _netlist(schematic_path)
+        self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
+        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if r in self.parts] for n, pins in knets.items()}
         self.pins: dict = {}
         for n, pins in self.nets.items():
             for r, p in pins:
@@ -1302,6 +1303,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
                              f"{f['formula']} [{f['src']}]")
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
+        warns += res["dc_currents"]["not_checked"]
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
         gaps = [f"{n['part']}: {n['why']}" for n in res["needs"] if n.get("gap")]

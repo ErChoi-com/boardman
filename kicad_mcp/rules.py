@@ -244,7 +244,10 @@ def fab_limits(board_path: str, fab: str) -> tuple[dict | None, str]:
     if not (table := FAB_LIMITS.get(fab)):
         return None, f"no limits on record for fab {fab!r}"
     st = get_stackup_layers(board_path)
-    n, oz = st["copper_layers"], max(x["thickness_mm"] for x in st["layers"] if x["type"] == "copper") / OZ_MM
+    n, thick = st["copper_layers"], [x.get("thickness_mm") for x in st["layers"] if x["type"] == "copper"]
+    if None in thick:
+        return None, "the board's stackup gives no thickness for a copper layer: set it with set_stackup(copper_thickness_mm=...)"
+    oz = max(thick) / OZ_MM
     weight = next((w for w in (1, 2) if abs(oz - w) <= 0.2 * w), 1 if oz < 1 else None)
     what = f"{n} copper layers, {oz:.2g} oz copper" + ("" if st["has_stackup"] else " (assumed: the board has no stackup)")
     limits = table.get((min(n, 4), weight))

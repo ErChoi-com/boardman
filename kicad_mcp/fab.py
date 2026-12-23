@@ -68,6 +68,19 @@ def stale_packages(pcb: Path) -> list[str]:
     return out
 
 
+def _ours(out: Path) -> bool:
+    """Whether out may be replaced: it isn't there, is empty, or holds a package made here and nothing else. One from before
+    the manifest is known by its gerbers folder."""
+    if not out.exists():
+        return True
+    if not out.is_dir() or out.is_symlink():
+        return False
+    there = list(out.iterdir())
+    known = {MANIFEST, OLD_NOTE, PLACEMENT_NOTE, "gerbers"}
+    made = not there or (out / MANIFEST).is_file() or (out / "gerbers").is_dir()
+    return made and all(p.name in known or re.search(r"-(?:BOM-|CPL-)?[A-Z]+\.(?:zip|csv)$", p.name) for p in there)
+
+
 def _left_behind(pcb: Path, out: Path) -> list[dict]:
     """The packages already on disk when an order is refused: {dir, files, outdated, why}. Nothing is deleted;
     one made from another version of the design gets a note beside its files."""
@@ -699,6 +712,9 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
     from .design_check import design_files, last_check
     pcb = Path(board_path)
     out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
+    if not _ours(out):
+        raise ValueError(f"{out} holds files that are not an order package this tool made, and a new package replaces the whole folder: "
+                         "give out_dir a new or empty folder, or empty this one yourself")
     reviewed = last_check(board_path)
     if blockers:
         old = _left_behind(pcb, out)

@@ -1073,6 +1073,7 @@ def _dc_parts(self, tree):
             volts, branch = DCI.from_vectors(ctx["vecs"])
             els = DCI.elements(ctx["netlist"])
             got.update(DCI.solve(els, volts, branch), _volts=volts, _sp=ctx.get("sp"),
+                       _dark={n.lstrip("/"): why for n, why in ctx.get("unknown", {}).items()},
                        _letter={e[0]: e[1] for e in els})
         except Exception as e:  # noqa: BLE001 - re-raised past the 'could not run' handler below
             raise _DcSolveError(f"{type(e).__name__}: {e}") from e
@@ -1082,7 +1083,7 @@ def _dc_parts(self, tree):
         return {"currents": {}, "kcl_nodes": 0, "checks": checks, "overall": VD.overall(checks),
                 "not_checked": VD.unchecked(checks)}
     try:
-        CV._check_voltages(b.path, rails={n: v[0] for n, v in self.it["rails"].items()}, then=then)
+        CV._check_voltages(b.path, rails={n: v[0] for n, v in self.it["rails"].items()}, then=then, closed=True)
     except _DcSolveError:
         raise
     except Exception as e:  # noqa: BLE001 - ngspice or the netlist: reported as not checked
@@ -1097,6 +1098,10 @@ def _dc_parts(self, tree):
     letter = {ref_of[n]: got["_letter"].get(n, "") for n in ref_of}
     cur = {ref_of[n]: i for n, i in got["currents"].items() if n in ref_of}
     unknown = {ref_of[n] for n in got["unknown"] if n in ref_of}
+    # on a net whose voltage is not known (driven by a chip without a model) the solved 0 A is of a circuit with that left out
+    for ref in {r for r in cur if any(n in got["_dark"] for n in b.pins.get(r, {}).values())}:
+        unknown.add(ref)
+        del cur[ref]
     checks = {}
     bad = got["kcl_failed"]
     for f in bad:
@@ -1149,7 +1154,7 @@ def _dc_parts(self, tree):
             items.append(skip(ref, "more than two terminals (a dual diode or bridge): no one forward current"))
         elif ref in unknown or ref not in cur:
             items.append(skip(ref, "its current is not known (not simulated, or in parallel with another part "
-                                   "Kirchhoff can not separate)"))
+                                   "Kirchhoff can not separate, or driven by a part with no SPICE model)"))
         elif key not in d:
             items.append(skip(ref, f"no {key} known: give parts.{ref}.{key}"))
         else:
