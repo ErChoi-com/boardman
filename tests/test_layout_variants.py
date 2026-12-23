@@ -113,7 +113,13 @@ def test_shifting_a_sheet_keeps_every_connection_and_stays_in_the_frame(work):
     sch = _sheet(work)
     A.auto_layout_schematic(sch, NETS, POWER, ["J1.4"])
     nets = sorted((n["name"], tuple(sorted(n["pins"]))) for n in get_netlist(sch)["nets"])
+    s = SC.Sch(sch)                                             # a note whose words look like a coordinate
+    s.insert('(text "see (start 41 42) and (at 50 60)"\n\t\t(exclude_from_sim no)\n\t\t(at 60.96 40.64 0)\n'
+             '\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1.27 1.27)\n\t\t\t)\n\t\t)\n\t\t(uuid "0b6c5b06-2f4d-4c0b-9d59-3d1c1e1b0001")\n\t)')
+    s.save()
     out = A.shift_sheet(sch, 10.0, -5.0)                        # snapped to whole grid steps
+    moved = Path(sch).read_text(encoding="utf-8")
+    assert '"see (start 41 42) and (at 50 60)"' in moved and "(at 71.12 35.56 0)" in moved
     assert (out["dx_mm"], out["dy_mm"]) == (10.16, -5.08) and out["moved_items"] > 5
     assert sorted((n["name"], tuple(sorted(n["pins"]))) for n in get_netlist(sch)["nets"]) == nets
     before = Path(sch).read_text(encoding="utf-8")

@@ -1294,7 +1294,7 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
 
 _MOVES = ("symbol", "wire", "bus", "bus_entry", "junction", "no_connect", "label", "global_label",
           "hierarchical_label", "text", "text_box", "sheet", "polyline", "rectangle", "circle", "arc", "image",
-          "netclass_flag", "directive_label", "rule_area")
+          "netclass_flag", "directive_label", "rule_area", "bezier", "table")
 
 
 def shift_sheet(schematic_path: str, dx_mm: float, dy_mm: float) -> dict:
@@ -1305,11 +1305,14 @@ def shift_sheet(schematic_path: str, dx_mm: float, dy_mm: float) -> dict:
     dx, dy = _snap(float(dx_mm)), _snap(float(dy_mm))
     sch = SC.Sch(schematic_path)
     text = sch.text
-    pat = re.compile(r"\((at|xy|start|end|mid|center)\s+(-?[\d.]+)\s+(-?[\d.]+)")
+    # a quoted string is matched first and left as it is: a note that reads "(start 41 42)" is text
+    pat = re.compile(r'"(?:\\.|[^"\\])*"|\((at|xy|start|end|mid|center)\s+(-?[\d.]+)\s+(-?[\d.]+)')
     frame = page(text)["frame"]
     out_of = []
 
     def move(m):
+        if m.group(1) is None:
+            return m.group(0)
         x, y = float(m.group(2)) + dx, float(m.group(3)) + dy
         if not (frame[0] <= x <= frame[2] and frame[1] <= y <= frame[3]):
             out_of.append((round(x, 2), round(y, 2)))
