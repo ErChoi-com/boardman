@@ -1,0 +1,477 @@
+"""check_voltages computes every net's DC voltage with KiCad's ngspice and flags the ones that can
+not be right: a net outside the range the designer expects, an IC pin pulled above its own supply
+or below its ground, a capacitor past its voltage rating, a resistor past its package's power, a
+chip whose supply pin sits at 0 V. A net it can not compute (driven only by a part with no SPICE
+model, or with no DC path at all) is reported unknown, never as 0 V and never as a violation.
+
+Rails come from the power symbols' names (+3V3, +5V, +12V, -5V, +1V8, +3.3V) or rails={...}, so a
+plain schematic with no simulation sources can be checked. ngspice runs in a child process per
+check plus a kicad-cli export: few seeds.
+"""
+from __future__ import annotations
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import schematic as SC
+from kicad_mcp import check_voltages as M
+from kicad_mcp.project import create_project
+
+ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
+_R = ["1k", "2.2k", "4.7k", "10k", "22k", "47k", "100k"]
+_RAILS = {"+3V3": 3.3, "+5V": 5.0, "+12V": 12.0, "+1V8": 1.8, "+3.3V": 3.3, "+24V": 24.0}
+_n = [0]
+
+
+def _val(s):
+    from kicad_mcp.simulate import _spice_value
+    return _spice_value(s)
+
+
+def _new(work):
+    _n[0] += 1
+    return create_project(str(work / f"v{_n[0]}"), "v")["schematic"]
+
+
+def _divider(sch, rail, r1, r2, net="MID", fp="Resistor_SMD:R_0805_2012Metric"):
+    """rail -> R1 -> net -> R2 -> GND, drawn only with power symbols (no simulation source)."""
+    SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=r1, footprint=fp)
+    SC.add_symbol(sch, "Device:R", 60, 100, ref="R2", value=r2, footprint=fp)
+    SC.connect_power(sch, "R1.1", rail)
+    SC.label_pin(sch, "R1.2", net)
+    SC.label_pin(sch, "R2.1", net)
+    SC.connect_power(sch, "R2.2", "GND")
+
+
+def _gen_divider(rng):
+    return {"rail": rng.choice(list(_RAILS)), "r1": rng.choice(_R), "r2": rng.choice(_R)}
+
+
+def test_divider_on_power_symbols_matches_theory(work):
+    """No source drawn: the rail's own name gives its voltage."""
+    def f(c):
+        sch = _new(work)
+        _divider(sch, c["rail"], c["r1"], c["r2"])
+        return M.check_voltages(sch)
+
+    def ref(c):
+        return _RAILS[c["rail"]] * _val(c["r2"]) / (_val(c["r1"]) + _val(c["r2"]))
+
+    def close(got, want):
+        return abs(got["nets"]["MID"] - want) <= 0.01 * want and got["passed"]
+
+    P.matches_reference(f, ref, _gen_divider, eq=close, seeds=range(4))
+
+
+def test_expectations_pass_when_met_and_fail_when_not(work):
+    def gen(rng):
+        c = _gen_divider(rng)
+        v = _RAILS[c["rail"]] * _val(c["r2"]) / (_val(c["r1"]) + _val(c["r2"]))
+        c["right"] = rng.random() < 0.5
+        c["expect"] = (f"{v:.4g}±2%" if rng.random() < 0.5 else [v * 0.98, v * 1.02]) if c["right"] \
+            else [v * 1.2 + 0.1, v * 1.5 + 0.2]
+        return c
+
+    def f(c):
+        sch = _new(work)
+        _divider(sch, c["rail"], c["r1"], c["r2"])
+        return M.check_voltages(sch, expect={"MID": c["expect"]})
+
+    def holds(c, out):
+        bad = [v for v in out["violations"] if v["net"] == "MID"]
+        if c["right"]:
+            assert out["passed"] and not bad, out["violations"]
+        else:
+            assert not out["passed"] and bad and bad[0]["check"] == "expected", out["violations"]
+
+    P.postcondition(f, gen, holds, seeds=range(4))
+
+
+def test_ic_input_above_its_supply_is_flagged(work):
+    """An LM358 on +3V3 with its + input on a divider from a higher rail: flagged exactly when the
+    divider puts the pin more than 0.3 V above the chip's supply."""
+    def gen(rng):
+        return {"rail": rng.choice(["+5V", "+12V", "+24V"]), "r1": rng.choice(_R), "r2": rng.choice(_R)}
+
+    def f(c):
+        sch = _new(work)
+        _divider(sch, c["rail"], c["r1"], c["r2"])
+        SC.add_symbol(sch, "Amplifier_Operational:LM358", 120, 60, ref="U1")
+        SC.add_symbol(sch, "Amplifier_Operational:LM358", 120, 110, ref="U1", unit=3)
+        SC.label_pin(sch, "U1.3", "MID")
+        SC.connect_power(sch, "U1.8", "+3V3")
+        SC.connect_power(sch, "U1.4", "GND")
+        SC.label_pin(sch, "U1.2", "FB")
+        SC.label_pin(sch, "U1.1", "FB")
+        return M.check_voltages(sch)
+
+    def holds(c, out):
+        v = _RAILS[c["rail"]] * _val(c["r2"]) / (_val(c["r1"]) + _val(c["r2"]))
+        hit = [x for x in out["violations"] if x["check"] == "above_supply" and x.get("pin") == "U1.3"]
+        if v > 3.3 + 0.3 + 0.05:
+            assert hit, f"MID = {v:.2f} V on a 3.3 V chip, not flagged: {out['violations']}"
+        elif v < 3.3 + 0.3 - 0.05:
+            assert not hit, f"MID = {v:.2f} V is fine on a 3.3 V chip: {hit}"
+        # the op-amp's output drives FB and has no model: FB is unknown, not 0 V, not a violation
+        assert "FB" in out["unknown"] and "FB" not in out["nets"], (out["unknown"], out["nets"])
+        assert not [x for x in out["violations"] if x.get("net") == "FB"]
+
+    P.postcondition(f, gen, holds, seeds=range(4))
+
+
+def test_capacitor_rating(work):
+    """A cap across a rail: over its rating is a violation, above 80 % a warning, else nothing."""
+    def gen(rng):
+        return {"rail": rng.choice(["+5V", "+12V", "+24V"]), "rating": rng.choice(["6.3V", "10V", "16V", "25V", "50V"]),
+                "where": rng.choice(["value", "field"])}
+
+    def f(c):
+        sch = _new(work)
+        val = f"100n {c['rating']}" if c["where"] == "value" else "100n"
+        SC.add_symbol(sch, "Device:C", 60, 60, ref="C1", value=val)
+        if c["where"] == "field":
+            SC.set_symbol_field(sch, "C1", "Voltage", c["rating"])
+        SC.connect_power(sch, "C1.1", c["rail"])
+        SC.connect_power(sch, "C1.2", "GND")
+        SC.add_symbol(sch, "Device:R", 90, 60, ref="R1", value="10k")
+        SC.connect_power(sch, "R1.1", c["rail"])
+        SC.connect_power(sch, "R1.2", "GND")
+        return M.check_voltages(sch)
+
+    def holds(c, out):
+        v, r = _RAILS[c["rail"]], _val(c["rating"][:-1])
+        bad = [x for x in out["violations"] if x["check"] == "cap_voltage" and x["part"] == "C1"]
+        warn = [x for x in out["warnings"] if x["check"] == "cap_voltage" and x["part"] == "C1"]
+        if v > r:
+            assert bad, (c, out["violations"])
+        elif v > 0.8 * r:
+            assert warn and not bad, (c, out["warnings"], out["violations"])
+        else:
+            assert not bad and not warn, (c, bad, warn)
+
+    P.postcondition(f, gen, holds, seeds=range(5))
+
+
+def test_resistor_power_against_its_package(work):
+    """P = V^2 / R against the footprint's rating (0402 1/16 W ... 2512 1 W)."""
+    def gen(rng):
+        return {"rail": rng.choice(["+3V3", "+5V", "+12V"]), "r": rng.choice(["10", "100", "1k", "10k"]),
+                "fp": rng.choice(["R_0402_1005Metric", "R_0603_1608Metric", "R_0805_2012Metric", "R_1206_3216Metric",
+                                  "R_2512_6332Metric"])}
+
+    def f(c):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=c["r"], footprint=f"Resistor_SMD:{c['fp']}")
+        SC.connect_power(sch, "R1.1", c["rail"])
+        SC.connect_power(sch, "R1.2", "GND")
+        return M.check_voltages(sch)
+
+    def holds(c, out):
+        p = _RAILS[c["rail"]] ** 2 / _val(c["r"])
+        rating = {"0402": 1 / 16, "0603": 0.1, "0805": 0.125, "1206": 0.25, "2512": 1.0}[c["fp"][2:6]]
+        bad = [x for x in out["violations"] if x["check"] == "resistor_power" and x["part"] == "R1"]
+        assert bool(bad) == (p > rating), (c, p, rating, bad)
+
+    P.postcondition(f, gen, holds, seeds=range(5))
+
+
+def test_nets_without_a_dc_path_are_unknown(work):
+    """Between two caps nothing sets the DC voltage: unknown, not 0 V."""
+    sch = _new(work)
+    SC.add_symbol(sch, "Device:C", 60, 60, ref="C1", value="100n")
+    SC.add_symbol(sch, "Device:C", 60, 100, ref="C2", value="100n")
+    SC.connect_power(sch, "C1.1", "+5V")
+    SC.label_pin(sch, "C1.2", "MIDCAP")
+    SC.label_pin(sch, "C2.1", "MIDCAP")
+    SC.connect_power(sch, "C2.2", "GND")
+    out = M.check_voltages(sch)
+    assert "MIDCAP" in out["unknown"] and "MIDCAP" not in out["nets"], out
+    assert out["nets"]["+5V"] == 5.0
+
+
+def test_a_net_on_a_connector_pin_is_driven_from_off_the_board(work):
+    """A net that reaches a connector pin is set by whatever is plugged in: unknown, with the pin
+    named, and so is what it reaches through parts (an LED's cathode on a header pin would
+    otherwise take a meaningless leakage voltage). A rail on the connector stays the rail. A net
+    named in expect keeps its value with nothing plugged in and is checked against its range.
+    Catches: the divider's no-load value reported for a net something else can drive, an expected
+    range on a header net turned into a warning that can't fail."""
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 100, 60, ref="J1", value="IN",
+                  footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    SC.label_pin(sch, "J1.1", "MID")
+    SC.connect_power(sch, "J1.2", "+5V")
+    out = M.check_voltages(sch)
+    assert "J1.1" in out["unknown"].get("MID", "") and "MID" not in out["nets"], out
+    assert out["nets"]["+5V"] == 5.0 and "+5V" not in out["unknown"], out
+    for rng, ok in (([2.4, 2.6], True), ([3.0, 4.0], False)):   # named in expect: checked with nothing plugged in
+        out = M.check_voltages(sch, expect={"MID": rng})
+        assert abs(out["nets"]["MID"] - 2.5) < 0.01 and out["passed"] is ok, out
+        assert [v["net"] for v in out["violations"] if v["check"] == "expected"] == ([] if ok else ["MID"]), out
+
+
+def test_unnamed_rail_needs_rails_argument(work):
+    sch = _new(work)
+    _divider(sch, "VBUS", "10k", "10k")
+    out = M.check_voltages(sch)
+    assert "VBUS" in out["rails_unknown"] and "MID" in out["unknown"], out
+    out = M.check_voltages(sch, rails={"VBUS": 48})
+    assert abs(out["nets"]["MID"] - 24.0) < 0.01, out["nets"]
+
+
+def test_hostile_arguments_are_refused(work):
+    sch = _new(work)
+    _divider(sch, "+5V", "10k", "10k")
+
+    def gen(rng):
+        return rng.choice([
+            {"expect": {"MID": "abc"}}, {"expect": {"MID": [3, 1]}}, {"expect": {"NOPE": 1.0}},
+            {"expect": "MID=1"}, {"rails": {"+5V": "5; .control"}}, {"rails": {"+5V": float("nan")}},
+            {"expect": {"MID": [1, 2, 3]}}, {"rails": ["+5V"]}, {"margin_v": -1}, {"expect": {"MID": "2.5±"}},
+        ])
+
+    P.never_crashes(lambda c: M.check_voltages(sch, **c), gen, allowed=ALLOWED, seeds=range(12))
+
+
+def test_led_with_a_label_for_a_value_gets_a_stated_generic_model(work):
+    """Device:LED valued 'PWR' (a label, not a model): simulated as a generic LED, and said so."""
+    sch = _new(work)
+    SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value="1k")
+    SC.add_symbol(sch, "Device:LED", 60, 100, ref="D1", value="PWR")
+    SC.connect_power(sch, "R1.1", "+5V")
+    SC.label_pin(sch, "R1.2", "LED_A")
+    SC.label_pin(sch, "D1.2", "LED_A")
+    SC.connect_power(sch, "D1.1", "GND")
+    out = M.check_voltages(sch)
+    assert "D1" in out.get("assumed_models", {}), out
+    assert 1.6 < out["nets"]["LED_A"] < 2.4, out["nets"]
+
+
+def test_chip_with_an_unknown_supply_is_not_judged_against_its_grounds(work):
+    """Catches: a TPS5430 whose VIN is a plain labelled net with no known voltage (its two ground pins
+    are known, 0 V): its 1.23 V feedback pin was flagged 'above_supply ... a chip powered at 0 V',
+    because the highest *known* supply pin was taken as the chip's supply. Its VIN is unknown, so the
+    pins can't be judged: a warning says so (and names rails=), not a violation. Given the rail, the
+    same pin is judged and passes."""
+    sch = _new(work)
+    _divider(sch, "+5V", "12k", "3.9k", net="VSENSE")
+    SC.add_symbol(sch, "Regulator_Switching:TPS5430DDA", 120, 60, ref="U1")
+    SC.add_symbol(sch, "Device:C", 150, 60, ref="C1", value="10u 50V")
+    SC.label_pin(sch, "U1.4", "VSENSE")
+    SC.label_pin(sch, "U1.7", "VIN")
+    SC.label_pin(sch, "C1.1", "VIN")
+    for p in ("U1.6", "U1.9", "C1.2"):
+        SC.connect_power(sch, p, "GND")
+    out = M.check_voltages(sch)
+    assert abs(out["nets"]["VSENSE"] - 5 * 3.9 / 15.9) < 0.01, out["nets"]
+    assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
+    assert [w for w in out["warnings"] if w.get("part") == "U1" and "VIN" in w.get("why", "")], out["warnings"]
+    out = M.check_voltages(sch, rails={"VIN": 12})
+    assert not [x for x in out["violations"] if x.get("part") == "U1"], out["violations"]
+    assert not [w for w in out["warnings"] if w.get("part") == "U1"], out["warnings"]
+
+
+def _board(work, parts, nets):
+    import _validation as V
+    _n[0] += 1
+    return V.schematic(work / f"b{_n[0]}", parts, nets)
+
+
+def test_a_net_a_part_with_no_model_could_set_is_unknown_and_an_expect_on_it_is_not_checked(work):
+    """Mistake caught: the divider's voltage reported for a net a zener, a Schottky, a switch or a pot holds
+    elsewhere, and an expect of that wrong voltage passing; the unknown not reaching what hangs off the net."""
+    for ref, p in (("D1", ("Device:D_Zener", "5V1")), ("D1", ("Device:D_Zener", "BZT52C5V1")),
+                   ("D1", ("Device:D_Schottky", "SS34")), ("SW1", ("Switch:SW_SPST", "SW")),
+                   ("SW1", ("Switch:SW_Push_Open", "SW"))):       # push-to-open: closed at rest
+        sch = _board(work, {"R1": "1k", "R2": "10k", "R3": "10k", "C1": "100n", ref: p},
+                     {"+12V": ["R1.1"], "OUT": ["R1.2", "R2.1", "R3.1", f"{ref}.1"], "FAR": ["R3.2", "C1.1"],
+                      "GND": ["R2.2", f"{ref}.2", "C1.2"]})
+        out = M.check_voltages(sch, expect={"OUT": [10, 12]})
+        assert {"OUT", "FAR"} <= set(out["unknown"]) and ref in out["unknown"]["OUT"], (p, out)
+        assert out["passed"] is None and out["status"] == "not checked" and "OUT" in out["why"], (p, out)
+
+
+def test_a_fuse_or_a_bead_is_a_closed_one(work):
+    """Mistake caught: the far side of a fuse left at 0 V or unknown; its drop taken as nothing to say."""
+    sch = _board(work, {"F1": "500mA", "FB1": "600R", "R1": "10k", "R2": "10k"},
+                 {"+5V": ["F1.1"], "A": ["F1.2", "FB1.1"], "B": ["FB1.2", "R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]})
+    out = M.check_voltages(sch, expect={"MID": "2.5±1%", "B": "5±1%"})
+    assert out["passed"] is True and set(out["assumed_models"]) == {"F1", "FB1"}, out
+
+
+def test_a_button_nobody_presses_is_open(work):
+    """Mistake caught: a reset line unknown for its button, so a board with one can never pass; the assumption not said."""
+    sch = _board(work, {"R1": "10k", "SW1": ("Switch:SW_Push", "RESET"), "C1": "100n"},
+                 {"+3V3": ["R1.1"], "NRST": ["R1.2", "SW1.1", "C1.1"], "GND": ["SW1.2", "C1.2"]})
+    out = M.check_voltages(sch, expect={"NRST": "3.3±1%"})
+    assert out["passed"] is True and "not pressed" in out["assumed_models"]["SW1"], out
+
+
+def test_the_simulation_uses_the_values_the_schematic_states(work):
+    """Mistake caught: '1M 5%' (KiCad passes it on as written) taken by SPICE as a milliohm, '4k02' as 4k; a
+    value that is no number guessed; a part marked do-not-populate still in the circuit."""
+    import re
+    from pathlib import Path
+    for top, bottom, mid in (("1M 5%", "1M", 2.5), ("4k02 1%", "1k", 5 / 5.02), ("2,2 MΩ", "1Meg", 5 / 3.2)):
+        out = M.check_voltages(_board(work, {"R1": top, "R2": bottom},
+                                      {"+5V": ["R1.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2"]}))
+        assert abs(out["nets"]["MID"] - mid) < 1e-3 * mid, (top, bottom, out["nets"])
+    nets = {"+5V": ["R1.1", "R3.1"], "MID": ["R1.2", "R2.1", "R3.2"], "GND": ["R2.2"]}
+    out = M.check_voltages(_board(work, {"R1": "10k", "R2": "10k", "R3": "TBD"}, nets), expect={"MID": 2.5})
+    assert out["passed"] is None and "TBD" in out["unknown"]["MID"], out
+    sch = _board(work, {"R1": "10k", "R2": "10k", "R3": "10k"}, nets)
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 10 / 3) < 1e-3
+    text = Path(sch).read_text(encoding="utf-8")
+    fitted = re.sub(r'\(dnp no\)((?:(?!\(dnp ).)*?\(property "Reference" "R3")', r'(dnp yes)\1', text, flags=re.S)
+    assert fitted.count("(dnp yes)") == 1
+    Path(sch).write_text(fitted, encoding="utf-8")
+    assert abs(M.check_voltages(sch)["nets"]["MID"] - 2.5) < 1e-3
+
+
+def test_values_are_read_as_drawn_not_as_spice_tokens(work):
+    """A '1M' pull-up is a megohm on a schematic (SPICE's own 'M' is milli): its power is V^2 / 1 MΩ, far
+    under any package's rating, and its current is V / 1 MΩ. The resistor ngspice ran has the value drawn.
+    Catches: '1M' read as 1 mΩ, so a 0402 pull-up on +12 V 'dissipates' 144 kW and fails."""
+    for value, ohms in (("1M", 1e6), ("4k7", 4.7e3), ("2.2M", 2.2e6)):
+        sch = _new(work)
+        SC.add_symbol(sch, "Device:R", 60, 60, ref="R1", value=value, footprint="Resistor_SMD:R_0402_1005Metric")
+        SC.connect_power(sch, "R1.1", "+12V")
+        SC.connect_power(sch, "R1.2", "GND")
+        out = M.check_voltages(sch)
+        assert not [x for x in out["violations"] if x["check"] == "resistor_power"], (value, out["violations"])
+        assert abs(abs(out["currents"]["R1"]) - 12.0 / ohms) <= 0.01 * 12.0 / ohms, (value, out["currents"])
+        assert not [x for x in out["violations"] if x["check"] == "sim_value_mismatch"], (value, out["violations"])
+
+
+def test_a_resistor_simulated_at_another_value_is_flagged():
+    """value_mismatches compares each resistor's drawn Value with the token ngspice was given: equal values in
+    other spellings pass, a different value is a violation (why ''), and one the part's own Sim.* fields set is
+    only explained. Catches: voltages reported for a circuit other than the one drawn."""
+    parts = {"R1": {"value": "4k7", "fields": {}}, "R2": {"value": "1M", "fields": {}},
+             "R3": {"value": "10k", "fields": {}}, "R4": {"value": "10k", "fields": {"Sim.Params": "r=22k"}},
+             "R5": {"value": "R", "fields": {}}, "R6": {"value": "R47", "fields": {}},
+             "C1": {"value": "100n", "fields": {}}}
+    sim = {"R1": "4.7k", "R2": "1Meg", "R3": "1k", "R4": "22k", "R5": "1k", "R6": "R47", "C1": "1u"}
+    got = {ref: why for ref, _, why in M.value_mismatches(parts, sim)}
+    assert set(got) == {"R3", "R4", "R6"}, got        # R6: ngspice reads no number in 'R47'
+    assert got["R6"] == "", got
+    assert got["R3"] == "" and "Sim.Params" in got["R4"], got
+    assert [r for r, _, _ in M.value_mismatches(parts, {"R2": "1M"})] == ["R2"]   # SPICE '1M' is 1 mΩ: flagged
+
+
+def test_a_mosfet_line_has_four_nodes_or_three():
+    """'M1 d g s b MODEL' against ngspice's VDMOS 'M1 d g s MODEL'. Mistake caught: the VDMOS's model name taken as
+    a node, which joins every FET of that model in the DC-path graph and leaves the model's name empty."""
+    models = [".model PMOS1 VDMOS(pchan Vto=-1)", ".model NCH nmos level=1"]
+    for line, nodes, model in (("M1 d g s b NCH", ["d", "g", "s", "b"], "NCH"),
+                               ("M1 d g s s NCH W=1u L=1u", ["d", "g", "s", "s"], "NCH"),
+                               ("M1 d g s PMOS1", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s pmos1 m=2", ["d", "g", "s"], "pmos1"),
+                               ("M1 d g s PMOS1 temp = 30 off", ["d", "g", "s"], "PMOS1"),
+                               ("M1 d g s nowhere", ["d", "g", "s"], "nowhere"),       # no .model line has it
+                               ("M1 d g s b nowhere m=2", ["d", "g", "s", "b"], "nowhere")):
+        assert M._elements([*models, line]) == [("M1", "M", nodes, model)], line
+
+
+def _mark(sch, ref, old, new):
+    """Set a flag of one symbol in the schematic's file."""
+    from pathlib import Path
+    text = Path(sch).read_text(encoding="utf-8")
+    i = text.rindex(old, 0, text.index(f'(property "Reference" "{ref}"'))
+    Path(sch).write_text(text[:i] + new + text[i + len(old):], encoding="utf-8")
+
+
+def _three(sch, intent=None):
+    """check_voltages, check_stress and check_board's two sections on one schematic."""
+    from kicad_mcp.design_check import check_board
+    from kicad_mcp.stress import check_stress
+    b = check_board(sch, intent=intent, skip=["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"])
+    return M.check_voltages(sch, rails=(intent or {}).get("rails")), check_stress(sch, intent), b["sections"]["voltages"], b["sections"]["stress"]
+
+
+def test_a_rated_part_on_a_net_it_could_not_work_out_is_named(work):
+    """Mistake caught: a 2 V capacitor on a 3.3 V regulator's output (no model, so no voltage) passed in silence; one
+    that is not fitted failed for its rating; the user not told which intent key settles it."""
+    parts = {"U1": ("Regulator_Linear:AMS1117-3.3", "AMS1117-3.3"), "C1": "100n 2V", "C2": "100n 16V"}
+    nets = {"+5V": ["U1.3", "C2.1"], "GND": ["U1.1", "C1.2", "C2.2"], "VREG": ["U1.2", "C1.1"]}
+    sch = _board(work, parts, nets)
+    out, *others = _three(sch, {"rails": {"+5V": 5}, "loads": {"VREG": 0.1, "+5V": 0}})
+    for got in (out, *others):
+        assert got["passed"] is not True and "C1" in got["why"] and "rails.VREG: 3.3" in got["why"], got
+    assert out["status"] == "partly checked" and "C2" in out["judged"] and "C2" not in out["why"], out
+    assert M.check_voltages(sch, rails={"VREG": 3.3})["passed"] is False      # settled: 3.3 V on a 2 V part
+    assert M.check_voltages(_board(work, {**parts, "C1": "100n"}, nets))["passed"] is True     # no rating to hold it to
+    sch = _board(work, {"C2": "100n 4V", "R1": "1k"}, {"+5V": ["C2.1", "R1.1"], "GND": ["C2.2", "R1.2"]})
+    assert M.check_voltages(sch)["passed"] is False
+    _mark(sch, "C2", "(dnp no)", "(dnp yes)")
+    assert not M.check_voltages(sch)["violations"]
+
+
+def test_a_capacitor_on_a_connectors_net_is_not_passed(work):
+    """Mistake caught: a 4 V capacitor on a net that only comes from a connector passed in all three checks; 'exclude from
+    simulation' on that connector making its net known."""
+    import _validation as V
+    sch = _board(work, {"J1": V.HEADER2, "C1": "100n 4V", "R1": "10k", "C2": "100n 16V"},
+                 {"SENSE": ["J1.1", "C1.1", "R1.1"], "GND": ["J1.2", "C1.2", "R1.2", "C2.2"], "+3V3": ["C2.1"]})
+    it = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0}}
+    for flag in (None, ("J1", "(exclude_from_sim no)", "(exclude_from_sim yes)")):
+        if flag:
+            _mark(sch, *flag)
+        for got in _three(sch, it):
+            assert got["passed"] is None and "C1" in got["why"] and "rails.SENSE" in got["why"], (flag, got)
+    for volts, ok in ((1.5, True), (5, False)):          # what the message asks for settles it
+        for got in _three(sch, {"rails": {**it["rails"], "SENSE": volts}, "loads": {"+3V3": 0, "SENSE": 0}}):
+            assert got["passed"] is not False if ok else got["passed"] is not True, (volts, got)
+    got = M.check_voltages(sch, expect={"SENSE": [0, 5]})
+    assert got["passed"] is False and got["violations"][0]["part"] == "C1", got    # the range given, not 0 V unplugged
+
+
+def test_a_connector_left_out_of_the_simulation_still_makes_its_net_unknown(work):
+    """Mistake caught: the flag deciding whether what is plugged in counts; a four-legged button taken as open between two
+    joined legs."""
+    import _validation as V
+    sch = _board(work, {"R1": "10k", "R2": "10k", "J1": V.HEADER2}, {"+5V": ["R1.1"], "OUT": ["R1.2", "R2.1", "J1.1"], "GND": ["R2.2", "J1.2"]})
+    before = M.check_voltages(sch)
+    _mark(sch, "J1", "(exclude_from_sim no)", "(exclude_from_sim yes)")
+    for out in (before, M.check_voltages(sch)):
+        assert "J1.1" in out["unknown"]["OUT"] and out["passed"] is None, out
+    out = M.check_voltages(_board(work, {"R1": "10k", "R2": "10k", "SW1": ("Switch:SW_Push_Dual", "SW")},
+                                  {"+5V": ["R1.1"], "OUT": ["R1.2", "SW1.1"], "LOW": ["SW1.2", "R2.1"], "GND": ["R2.2"]}),
+                           expect={"OUT": [4.9, 5.1]})
+    assert out["passed"] is None and "OUT" in out["unknown"], out
+
+
+def test_a_chips_own_pins_are_held_to_its_supply_only_where_that_is_sure(work):
+    """A microcontroller's oscillator pin can't pass its supply, so a 2.5 V capacitor there fails and a 10 V one passes.
+    Mistake caught: the same said of a charge pump's pins, which KiCad types bidirectional (DRV8833), passive or power
+    out (MAX3232), of any other pin of such a chip, and of a net that leaves the board through a resistor."""
+    import _validation as V
+    it = {"rails": {"+3V3": 3.3}, "loads": {"+3V3": 0.05}}
+    mcu = ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")
+    power = {"+3V3": ["U1.1", "U1.9", "U1.24", "U1.36", "U1.48"], "GND": ["U1.8", "U1.23", "U1.35", "U1.47", "C1.2", "C2.2", "Y1.2"]}
+    osc = {"OSC_IN": ["U1.5", "C1.1", "Y1.1"], "OSC_OUT": ["U1.6", "C2.1"]}
+    y = ("Device:Crystal", "8MHz")
+    del power["GND"][-1]
+    osc["OSC_OUT"].append("Y1.2")
+    for volts, ok in ((2.5, False), (10, True)):
+        sch = _board(work, {"U1": mcu, "C1": f"20p {volts}V", "C2": f"20p {volts}V", "Y1": y}, {**power, **osc})
+        cv, st, *_ = _three(sch, it)
+        assert cv["passed"] is ok and st["passed"] is ok, (volts, cv, st)
+        f = {x["part"]: x for x in st["findings"] if x["check"] == "cap_voltage"}["C1"]
+        assert "at most 3.3 V, U1's supply" in f["formula"], f
+    # the same net going off the board through a resistor
+    sch = _board(work, {"U1": mcu, "C1": "20p 10V", "C2": "20p 10V", "Y1": y, "R1": "1k", "J1": V.HEADER2},
+                 {**power, **osc, "OSC_IN": [*osc["OSC_IN"], "R1.1"], "OUT": ["R1.2", "J1.1"]})
+    cv, st, *_ = _three(sch, it)
+    for got in (cv, st):
+        assert got["passed"] is None and "C1" in got["why"] and "C2" in got["why"] and "J1.1" in got["why"], got
+    pump = _board(work, {"U1": ("Interface_UART:MAX3232", "MAX3232"), **{f"C{i}": "100n 6.3V" for i in range(1, 5)}},
+                  {"+3V3": ["U1.16"], "GND": ["U1.15", "C3.2", "C4.2"], "A": ["U1.1", "C1.1"], "B": ["U1.3", "C1.2"],
+                   "C": ["U1.4", "C2.1"], "D": ["U1.5", "C2.2"], "VP": ["U1.2", "C3.1"], "VN": ["U1.6", "C4.1"]})
+    drv = _board(work, {"U1": ("Driver_Motor:DRV8833PW", "DRV8833PW"), "C1": "10n 6.3V", "C2": "10n 6.3V"},
+                 {"+3V3": ["U1.12"], "GND": ["U1.13", "C2.2"], "PUMP": ["U1.11", "C1.1"], "+5V": ["C1.2"], "FAULT": ["U1.8", "C2.1"]})
+    for sch, refs in ((pump, ("C1", "C2", "C3", "C4")), (drv, ("C1", "C2"))):
+        cv, st, _, sec = _three(sch, {**it, "rails": {"+3V3": 3.3, "+5V": 5}} if sch == drv else it)
+        for got in (cv, st, sec):
+            assert got["passed"] is not True and all(f"{r}: " in got["why"] for r in refs), got

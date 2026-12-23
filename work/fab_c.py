@@ -1,0 +1,541 @@
+"""One-step order package for a fab (JLCPCB by default): checks, Gerbers + drill zipped, BOM and
+placement (CPL) CSVs in the fab's upload format.
+
+Profile values (Protel-extension Gerbers without X2, BOM/CPL columns, pads-centre positions, the
+EasyEDA-native exemption) and the rotation table data/jlc_rotations.json come from
+claynicholson/copper-kicad-mcp (review/fab.py, data/fabs/jlcpcb.json, data/jlc_rotations.json, MIT);
+the table itself is the community cpl_rotations_db (matthewlai/JLCKicadTools).
+"""
+from __future__ import annotations
+
+import contextlib
+import csv
+import hashlib
+import json
+import math
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+import pcbnew
+
+from .app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
+from .verdict import unchecked, verdict
+
+DATA = Path(__file__).with_name("data")
+_NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc[-_ ]?\w*|lceda)$", re.I)
+_PART_FIELDS = ("LCSC", "LCSC Part", "LCSC Part #", "LCSC#", "JLCPCB Part", "JLC Part")
+_ROT_FIELDS = ("JLC Rotation Offset", "JLCPCB Rotation Offset", "JLC_ROT", "JLC Rotation")
+_POS_FIELDS = ("JLC Position Offset", "JLCPCB Position Offset", "JLC_POS")
+
+PROFILES = {
+    "jlcpcb": {"bom": ["Comment", "Designator", "Footprint", "LCSC Part #"],
+               "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"],
+               "layers": {"top": "Top", "bottom": "Bottom"}, "rotations": True,
+               "notes": ["Upload the zip at jlcpcb.com/quote, enable PCB Assembly, upload the BOM and CPL, and check "
+                         "every part's orientation in JLC's placement preview before paying."]},
+    "generic": {"bom": ["Comment", "Designator", "Footprint", "Part Number"],
+                "cpl": ["Designator", "Mid X", "Mid Y", "Layer", "Rotation"],
+                "layers": {"top": "top", "bottom": "bottom"}, "rotations": False, "notes": []},
+}
+
+
+MANIFEST = "fab-manifest.json"  # which board a package was made from
+OLD_NOTE = "OUT-OF-DATE.txt"     # put into a package that a refused fab_package left behind
+
+
+def _sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def stale_packages(pcb: Path) -> list[str]:
+    """Packages under <project>/fab/ that were not made from the board file as it is now."""
+    out, now = [], None
+    for d in sorted(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()):
+        try:
+            made_from = json.loads((d / MANIFEST).read_text(encoding="utf-8")).get("board_sha256")
+        except (OSError, ValueError, AttributeError):
+            out.append(f"fab/{d.name} has no record of the board it was made from: run fab_package again, "
+                       "or delete the folder if it is not an order package")
+            continue
+        now = now or _sha(pcb)
+        if made_from != now:
+            out.append(f"fab/{d.name} was made from an older version of the board: run fab_package again")
+    return out
+
+
+def _left_behind(pcb: Path, out: Path) -> list[dict]:
+    """The packages already on disk when an order is refused: {dir, files, outdated, why}. Nothing is deleted;
+    one made from another version of the design gets a note beside its files."""
+    from .design_check import design_files
+    try:
+        now = design_files(pcb.with_suffix(".kicad_sch"), pcb)
+    except Exception:  # noqa: BLE001 - a schematic that can't be read is part of what is refused
+        now = {pcb.name: _sha(pcb)}
+    found = []
+    for d in sorted({*(p for p in (pcb.parent / "fab").glob("*") if p.is_dir()), *([out] if out.is_dir() else [])}):
+        try:
+            made = json.loads((d / MANIFEST).read_text(encoding="utf-8"))
+            other = str(made.get("board", pcb.name))
+            if other != pcb.name:       # another board's, or this one's under an old name: never marked as not to be ordered
+                if not (pcb.parent / other).exists():
+                    found.append({"dir": str(d), "files": sorted(p.name for p in d.iterdir() if p.suffix.lower() in (".zip", ".csv")),
+                                  "outdated": None, "why": f"made from {other}, which is not in this board's folder"})
+                continue
+            was = made.get("made_from") or {pcb.name: made["board_sha256"]}
+        except (OSError, ValueError, AttributeError, KeyError):
+            made = was = None
+        files = sorted(p.name for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".zip", ".csv"))
+        if was is None and not files:
+            continue
+        if was is None:
+            why = "no record of the design it was made from"
+        elif changed := sorted(f for f in {*was, *(now if "made_from" in made else ())} if was.get(f) != now.get(f)):
+            why = f"made from an older version of the design; not the same now: {', '.join(changed)}"
+            try:
+                (d / OLD_NOTE).write_text(f"Do not order these files. They were {why}.\nfab_package was then asked again and "
+                                          "refused; its answer says why. A new package replaces this folder.\n", encoding="utf-8")
+            except OSError:
+                pass
+        else:
+            with contextlib.suppress(OSError):          # the design is again the one it was made from
+                (d / OLD_NOTE).unlink(missing_ok=True)
+            why = ("made earlier from this same design" if "made_from" in made else
+                   "made earlier from this same board file; which schematic it was is not on record")
+            if made.get("accepted"):
+                why += f", with these problems accepted: {', '.join(a['code'] for a in made['accepted'])}"
+        outdated = None if was is None or not changed and "made_from" not in made else bool(changed)
+        found.append({"dir": str(d), "files": files, "outdated": outdated, "why": why})
+    return found
+
+
+def datasheet_of(kicad_mod: str) -> str:
+    """The Datasheet a footprint file names, '' for none or '~'."""
+    m = re.search(r'\(property\s+"Datasheet"\s+"([^"]*)"', kicad_mod)
+    return m.group(1).strip() if m and m.group(1).strip() != "~" else ""
+
+
+def unsourced_footprints(board, project_dir: Path) -> dict[str, list[str]]:
+    """Footprints from the project's own libraries whose library file names no datasheet -> refs."""
+    stock = FOOTPRINT_DIR.resolve()
+    libs = {k: v for k, v in _lib_table(project_dir / "fp-lib-table", project_dir).items()
+            if not v.resolve().is_relative_to(stock)}  # a table entry pointing at KiCad's own libraries
+    bad: dict[str, list[str]] = {}
+    for fp in board.GetFootprints():
+        lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
+        if lib not in libs:
+            continue
+        f = libs[lib] / f"{name}.kicad_mod"
+        if not f.exists():
+            bad.setdefault(f"{lib}:{name} (library file missing)", []).append(fp.GetReference())
+        elif not datasheet_of(f.read_text(encoding="utf-8")):
+            bad.setdefault(f"{lib}:{name}", []).append(fp.GetReference())
+    return {k: sorted(v, key=_natkey) for k, v in sorted(bad.items())}
+
+
+def _rules(project_dir: Path) -> list[dict]:
+    rules = []
+    for f in (project_dir / "jlc_rotations.json", DATA / "jlc_rotations.json"):
+        if f.exists():
+            for r in json.loads(f.read_text(encoding="utf-8")).get("rules", []):
+                rules.append({**r, "_re": re.compile(r["pattern"])})
+    return rules
+
+
+def _field(fp, names) -> str:
+    return _pick({f.GetName(): f.GetText() for f in fp.GetFields()}, names)
+
+
+def _pick(fields: dict, names) -> str:
+    """The first of names with something in it, upper or lower case alike."""
+    fields = {k.lower(): str(v) for k, v in fields.items()}
+    for n in names:
+        v = fields.get(n.lower(), "").strip()
+        if v and v != "~":
+            return v
+    return ""
+
+
+def _order_fields_differ(b, sch: Path) -> list[str]:
+    """Parts whose part number, or rotation or position correction, is not the same in the schematic and on
+    the board. These fields go into the order files, so they are compared whatever severity the project gives
+    KiCad's own field comparison. A text variable is left to KiCad."""
+    from .design_check import _netlist
+    parts, _ = _netlist(str(sch))
+    out = []
+    for fp in b.GetFootprints():
+        drawn = parts.get(fp.GetReference())
+        if drawn is None:       # a part on one side alone is another difference
+            continue
+        for what, names in (("part number", _PART_FIELDS), ("rotation offset", _ROT_FIELDS), ("position offset", _POS_FIELDS)):
+            want, got = _pick(drawn["fields"], names), _field(fp, names)
+            if want != got and "${" not in want + got:
+                out.append(f"{fp.GetReference()} {what}: {want or 'none'} in the schematic, {got or 'none'} on the board")
+    return sorted(out, key=_natkey)
+
+
+def _num(s):
+    try:
+        return float(str(s).strip())
+    except ValueError:
+        return None
+
+
+def _pads_center(fp):
+    pads = [p for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    if not pads:
+        pos = fp.GetPosition()
+        return mm(pos.x), mm(pos.y)
+    xs = [p.GetPosition().x for p in pads]
+    ys = [p.GetPosition().y for p in pads]
+    return mm((min(xs) + max(xs)) / 2), mm((min(ys) + max(ys)) / 2)
+
+
+def _placement(fp, rules, profile) -> dict:
+    """KiCad -> CPL row: pads centre, Y up, bottom side mirrored, fab rotation correction."""
+    name = fp.GetFPID().GetLibItemName().wx_str()
+    lib = fp.GetFPID().GetLibNickname().wx_str()
+    bottom = fp.IsFlipped()
+    rot = fp.GetOrientationDegrees()
+    base = (180.0 - rot) % 360 if bottom else rot % 360
+    corr, off, source = 0.0, (0.0, 0.0), None
+    ov = _num(_field(fp, _ROT_FIELDS))
+    if ov is not None:
+        corr, source = ov, "field"
+    elif profile["rotations"] and not _NATIVE_LIB.match(lib):
+        for r in rules:
+            if r["_re"].search(name):
+                corr, source = float(r.get("rotation", 0)), f"rule {r['pattern']}"
+                o = r.get("offset") or [0, 0]
+                off = (float(o[0]), float(o[1]))
+                break
+    pov = _field(fp, _POS_FIELDS)
+    if pov:
+        nums = [x for x in (_num(v) for v in re.split(r"[,;\s]+", pov)) if x is not None]
+        if len(nums) >= 2:
+            off = (nums[0], nums[1])
+    x, y = _pads_center(fp)
+    if off != (0.0, 0.0):
+        a = math.radians(base)
+        ox = off[0] * math.cos(a) + off[1] * math.sin(a)
+        oy = -off[0] * math.sin(a) + off[1] * math.cos(a)
+        x, y = x + (-ox if bottom else ox), y + oy
+    return {"ref": fp.GetReference(), "x": round(x, 4), "y": round(-y, 4), "rotation": round((base + corr) % 360, 2),
+            "layer": profile["layers"]["bottom" if bottom else "top"], "correction": corr, "source": source}
+
+
+# KiCad's names for footprints that are only copper or a hole (a test loop or a Keystone test point is a part)
+_BARE_FOOTPRINT = re.compile(r"MountingHole|Fiducial|TestPoint_(?:(?:THT)?Pad|2Pads|Plated_Hole)", re.I)
+_BARE_PADS = frozenset({pcbnew.PAD_PROP_FIDUCIAL_GLBL, pcbnew.PAD_PROP_FIDUCIAL_LOCAL, pcbnew.PAD_PROP_TESTPOINT})
+
+
+def _bare(fp) -> bool:
+    """A feature of the board itself (mounting hole, fiducial, test pad): nothing to buy or place.
+    Told by the footprint, never by the reference: HL1 is an LED, H2 can be a header."""
+    pads = list(fp.Pads())
+    return bool(_BARE_FOOTPRINT.match(fp.GetFPID().GetLibItemName().wx_str())
+                or pads and all(p.GetProperty() in _BARE_PADS for p in pads))
+
+
+def _assembled(fp) -> bool:
+    attrs = fp.GetAttributes()
+    if attrs & pcbnew.FP_EXCLUDE_FROM_BOM or attrs & pcbnew.FP_BOARD_ONLY or fp.IsDNP():
+        return False
+    return not _bare(fp) or bool(_field(fp, _PART_FIELDS))
+
+
+# KiCad DRC checks that test what a fab can make (spacing, widths, holes, edge); a custom rule on
+# anything else (thermal spokes, zone connection) is a design choice, not a fab limit.
+FAB_LIMIT_CHECKS = frozenset({"clearance", "hole_clearance", "hole_to_hole", "copper_edge_clearance", "track_width",
+                              "annular_width", "via_diameter", "drill_out_of_range"})
+
+
+def _limits_not_checked(board, fab: str) -> str | None:
+    """Why below_fab_limits has nothing to say about this loaded board, or None when it checks it."""
+    from .rules import FAB_LIMITS
+    if not FAB_LIMITS.get(fab):
+        return f"no limits on record for fab {fab!r}"
+    if board.GetCopperLayerCount() > 2:
+        return f"the limits on record are for 2 copper layers, this board has {board.GetCopperLayerCount()}"
+    return None
+
+
+def below_fab_limits(board_path: str, fab: str) -> list[dict]:
+    """DRC errors on a copy of the board held to the fab's own limits (rules.FAB_LIMITS), without the
+    project's custom rules file and with KiCad's default severities: the spacing, width and hole
+    errors (FAB_LIMIT_CHECKS) the project's DRC passes only because a rule or a severity was
+    lowered. [] for a fab with no limits on record, and for boards of more than 2 copper layers
+    (FAB_LIMITS holds 2-layer values; finer 4+ layer limits would read as false blocks)."""
+    from .cli_tools import run_drc
+    from .rules import _RULE_FIELDS, FAB_LIMITS
+    if _limits_not_checked(load(board_path), fab):
+        return []
+    limits = FAB_LIMITS[fab]
+    src = Path(board_path)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        copy = Path(td) / src.name
+        shutil.copy2(src, copy)
+        pro = src.with_suffix(".kicad_pro")
+        if pro.exists():
+            shutil.copy2(pro, copy.with_suffix(".kicad_pro"))
+        b = load(str(copy))
+        ds = b.GetDesignSettings()
+        for k, v in limits.items():
+            setattr(ds, _RULE_FIELDS[k], iu(v))
+        save(b, str(copy))
+        forget(str(copy))
+        cpro = copy.with_suffix(".kicad_pro")
+        data = json.loads(cpro.read_text(encoding="utf-8"))
+        ds_json = data.get("board", {}).get("design_settings", {})
+        for k in ("rule_severities", "drc_exclusions"):  # a lowered severity or a GUI exclusion hides a spot too
+            ds_json.pop(k, None)
+        cpro.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        rep = run_drc(str(copy), max_items=None, refill_zones=False)
+    return [d for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+
+
+def _key(d: dict) -> tuple:
+    return d.get("type"), tuple(d.get("items") or ())
+
+
+def _label_of(item: str) -> str | None:
+    """The part a DRC item's text belongs to ('Reference field of C11' -> 'C11'), or free board text."""
+    m = re.match(r"(?:Reference|Value) field of (\S+)", item)
+    return m.group(1) if m else item if item.startswith("PCB text") else None
+
+
+# every check fab_package makes; each name is also its waive code
+CHECKS = ("outline", "empty", "unsourced", "erc", "parity", "drc", "unrouted", "silk_labels", "silk_edge", "fab_limits")
+
+
+def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]:
+    """(what is wrong, facts about the board, how each of CHECKS ended). Every check is made whatever
+    the user waives, so what they accept is found and stays on record."""
+    from .cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, not_reported, run_drc, run_erc
+    blockers, facts = [], {}
+    gaps: dict[str, str] = {}   # check -> why it could not be made
+    b = load(board_path)
+    bb = b.GetBoardEdgesBoundingBox()
+    facts["size_mm"] = [mm(bb.GetWidth()), mm(bb.GetHeight())]
+    facts["layers"] = b.GetCopperLayerCount()
+    facts["footprints"] = len(b.GetFootprints())
+    if bb.GetWidth() <= 0:
+        blockers.append({"code": "outline", "why": "no Edge.Cuts outline", "fix": "set_board_outline"})
+    if not b.GetFootprints():
+        blockers.append({"code": "empty", "why": "no footprints", "fix": "sync_pcb_from_schematic"})
+    unsourced = unsourced_footprints(b, Path(board_path).parent)
+    if unsourced:
+        blockers.append({"code": "unsourced", "why": f"project footprints with no datasheet: {unsourced}",
+                         "fix": "redraw each from its datasheet with create_footprint(..., datasheet=..., "
+                                "overwrite=True) and update it on the board, or waive=['unsourced']"})
+    sch = Path(board_path).with_suffix(".kicad_sch")
+    erc = None
+    if not sch.exists():
+        gaps["erc"] = f"no schematic beside the board ({sch.name})"
+    else:
+        try:
+            erc = run_erc(str(sch), max_items=None)
+        except RuntimeError as e:   # a schematic KiCad cannot read: parity refuses the order over it
+            gaps["erc"] = f"KiCad could not run it: {e}"
+    if erc is not None:
+        if off := not_reported(erc.get("ignored_by_project", [])):
+            gaps["erc"] = off
+        errs = [d for d in erc["details"] if d["severity"] == "error"]
+        facts["erc"] = {"violations": erc["violations"], "errors": len(errs)}
+        if errs:
+            blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {[d['description'] for d in errs[:3]]}",
+                             "fix": "fix the schematic, or waive=['erc']"})
+    drc = run_drc(board_path, max_items=None, refill_zones=False)
+    errs = [d for d in drc["details"] if d.get("severity") == "error"]
+    facts["drc"] = {"violations": drc["violations"], "errors": len(errs), "unconnected": drc["unconnected"],
+                    "schematic_parity": drc["schematic_parity"]}
+    off = drc.get("ignored_by_project", [])
+    for check, kinds in (("drc", set(DRC_ERROR_KINDS) - {"unconnected_items"}), ("unrouted", ["unconnected_items"]),
+                         ("silk_labels", SILK_KINDS), ("silk_edge", ["silk_edge_clearance"])):
+        if why := not_reported([k for k in off if k in kinds]):
+            gaps[check] = why
+    if errs:
+        kinds = sorted({d["type"] for d in errs})
+        blockers.append({"code": "drc", "why": f"DRC errors: {kinds}", "fix": "fix them, or waive=['drc']"})
+    if drc.get("schematic_parity_not_checked"):
+        gaps["parity"] = drc["schematic_parity_not_checked"]
+    # KiCad calls each of these a warning; the order would be for another circuit than the one drawn
+    differ = [d for d in drc.get("parity_details", ()) if d["type"] in PARITY_KINDS]
+    said = [d["description"] + (f" [{d['items'][0]}]" if d["items"] else "") for d in differ]
+    # KiCad's own report of the fields, when the project lets it speak, already has these
+    if drc["schematic_parity"] is not None and not any(d["type"] == "footprint_symbol_field_mismatch" for d in differ):
+        said += _order_fields_differ(b, sch)
+    if said:
+        spots = said[:6]
+        blockers.append({"code": "parity", "why": f"{len(said)} difference(s) between the board and its schematic: {spots}",
+                         "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "
+                                "or waive=['parity']"})
+    # the one check whose absence blocks: nothing says this board is the drawn circuit. A symbol field left
+    # out of the comparison is only told: those that go into the order were compared above
+    elif drc["schematic_parity"] is None or any(k in PARITY_KINDS and k != "footprint_symbol_field_mismatch" for k in off):
+        how = "not" if drc["schematic_parity"] is None else "only partly"
+        blockers.append({"code": "parity", "why": f"the board could {how} be compared with its schematic: {gaps['parity']}",
+                         "fix": "put the schematic beside the board under the same name (and let the project report "
+                                "every difference), or waive=['parity']"})
+    labels = sorted({_label_of(i) for d in drc["details"] if d["type"] in SILK_KINDS
+                     for i in d.get("items") or ()} - {None})
+    if labels:   # the fab cuts silk off pads and the edge: a clipped label is unreadable
+        blockers.append({"code": "silk_labels", "why": f"labels on pads, on other silk or past the board edge: {labels[:12]}",
+                         "fix": "tidy_silkscreen (after the last placement and routing), or waive=['silk_labels']"})
+    drawn = sorted({m.group(1) for d in drc["details"] if d["type"] == "silk_edge_clearance"
+                    for i in d.get("items") or () if (m := re.match(r"\w+ of (\S+) on \S+Silkscreen", i))})
+    if drawn:   # a part's own outline drawn past the edge, as an edge connector's often is
+        blockers.append({"code": "silk_edge", "why": f"silk of {drawn} runs past the board edge, where the fab cuts it off",
+                         "fix": "copy the footprint into the project library and trim those lines (fp_delete_graphic, "
+                                "fp_add_graphic), or waive=['silk_edge']"})
+    if drc["unconnected"]:
+        blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
+                         "fix": "route_board, or waive=['unrouted']"})
+    if gap := _limits_not_checked(b, fab):
+        gaps["fab_limits"] = gap
+    else:
+        seen = {_key(d) for d in errs}  # a spot lowered to a warning is still hidden
+        hidden = [d for d in below_fab_limits(board_path, fab) if _key(d) not in seen]
+        if hidden:
+            spots = "; ".join(f"{d['type']}: {d['description']} ({', '.join(d.get('items') or [])})" for d in hidden[:4])
+            blockers.append({"code": "fab_limits", "why": f"{len(hidden)} spot(s) pass the project's DRC only because a "
+                             f"project rule, severity or exclusion is below what {fab} can make: {spots}",
+                             "fix": "fix the board or the footprint to the fab's limits, or waive=['fab_limits'] "
+                                    "once the fab confirms it can make it"})
+    failed = {x["code"] for x in blockers if x["code"] != "parity" or said}
+    return blockers, facts, {c: verdict(c in failed, gaps.get(c)) for c in CHECKS}
+
+
+@mcp.tool()
+def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, waive: list[str] | None = None,
+                out_dir: str | None = None) -> dict:
+    """Build the order package for a fab in one call: runs ERC + DRC first and refuses on ERC errors,
+    DRC errors, unrouted connections, a board that differs from its schematic, a missing outline or an
+    empty board (each with the fix), then
+    writes <project>/fab/<fab>/: Gerbers + drill files zipped, and with assembly=True a BOM CSV and a
+    placement (CPL) CSV in the fab's upload format.
+    fab: 'jlcpcb' (Protel Gerbers, 'Comment,Designator,Footprint,LCSC Part #' BOM, JLC CPL with the
+    community rotation-correction table; EasyEDA/LCSC-library footprints are left unrotated) or 'generic'.
+    Part numbers come from an 'LCSC' field on the symbol/footprint (set_symbol_field(ref,'LCSC','C25804')).
+    Per-part fixes: 'JLC Rotation Offset' (degrees) / 'JLC Position Offset' ('x,y' mm) fields, or a
+    jlc_rotations.json in the project folder. waive: 'erc','drc','unrouted','outline','empty',
+    'parity' (a part, value, footprint or net on the board that is not the schematic's, or no schematic to
+    compare it with),
+    'unsourced' (a project footprint naming no datasheet), 'silk_labels' (a reference or value on a pad,
+    on other silk or past the edge: the fab clips it unreadable; tidy_silkscreen fixes it), 'silk_edge' (a part's own silk drawn past the board edge), 'fab_limits' (a spot that passes DRC only
+    because a custom rule or severity is below what the fab can make) or 'all' -- only for problems the user
+    knowingly accepts. checks says how each of these ended: passed, failed or not checked; not_checked
+    lists the ones not (fully) made and why, accepted the waived problems found, check_board how check_board
+    last ended on exactly this board, schematic and intent (not checked: it wasn't run on this version). None of
+    these stops the package: tell the user about all three. Writes fab-manifest.json with the design's hashes and the same
+    lists; check_board flags a package under <project>/fab/ once the board changes. A refusal names the earlier
+    packages still on disk in old_packages and puts a note into each one made from another version."""
+    if fab not in PROFILES:
+        raise ValueError(f"fab must be one of {list(PROFILES)}")
+    prof = PROFILES[fab]
+    w = set(waive or [])
+    if "all" in w:
+        w = set(CHECKS)
+    found, facts, checks = _gate(board_path, fab)
+    blockers = [x for x in found if x["code"] not in w]
+    accepted = [{"code": x["code"], "why": x["why"]} for x in found if x["code"] in w]
+    from .design_check import design_files, last_check
+    pcb = Path(board_path)
+    out = Path(out_dir) if out_dir else pcb.parent / "fab" / fab
+    reviewed = last_check(board_path)
+    if blockers:
+        old = _left_behind(pcb, out)
+        return {"ok": False, "blocked_by": blockers, "board": facts, "checks": checks, "not_checked": unchecked(checks),
+                "check_board": reviewed, **({"old_packages": old} if old else {}),
+                "note": "Nothing was exported. Fix these or pass waive=[codes] for what you accept."
+                        + "".join(f" {o['dir']} still holds an earlier package ({', '.join(o['files'])}), {o['why']}"
+                                  + ("." if o["outdated"] is False else ": do not order it.") for o in old)}
+
+    made_from = design_files(pcb.with_suffix(".kicad_sch"), pcb) if pcb.with_suffix(".kicad_sch").exists() else {pcb.name: _sha(pcb)}
+    if out.exists():
+        shutil.rmtree(out)
+    gdir = out / "gerbers"
+    gdir.mkdir(parents=True)
+    b = load(board_path)
+    copper = [b.GetLayerName(l) for l in b.GetEnabledLayers().CuStack()]
+    layers = copper + ["F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"]
+    cli("pcb", "export", "gerbers", "-o", str(gdir), "-l", ",".join(layers), "--no-x2", "--no-netlist",
+        "--subtract-soldermask", "--precision", "6", str(pcb))
+    cli("pcb", "export", "drill", "-o", str(gdir) + "/", "--format", "excellon", "--excellon-units", "mm",
+        "--excellon-zeros-format", "decimal", "--excellon-oval-format", "alternate", "--drill-origin", "absolute",
+        "--excellon-separate-th", str(pcb))
+    files = sorted(p for p in gdir.iterdir() if p.is_file())
+    zpath = out / f"{pcb.stem}-{fab.upper()}.zip"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.write(f, f.name)
+    res = {"ok": True, "dir": str(out), "zip": str(zpath), "gerber_files": [f.name for f in files], "board": facts,
+           "checks": checks, "not_checked": unchecked(checks), "accepted": accepted, "waived": sorted(w), "check_board": reviewed, "notes": list(prof["notes"])}
+    if reviewed["passed"] is not True:
+        wrong = reviewed.get("failures", [])
+        more = f"; and {len(wrong) - 3} more" if len(wrong) > 3 else ""
+        res["notes"].append(" ".join([f"check_board: {reviewed['status']}.", *([f"{'; '.join(wrong[:3])}{more}."] if wrong else []),
+                                      *([reviewed["why"]] if reviewed.get("why") else [])]))
+    missing_layers = [l for l in ("Edge_Cuts", "F_Cu") if not any(l in f.name for f in files)]
+    if missing_layers or not any(f.suffix.lower() in (".drl", ".xln") for f in files):
+        res["warning"] = f"check the Gerber set: missing {missing_layers or 'drill file'}"
+
+    if assembly:
+        rules = _rules(pcb.parent)
+        groups = bom_lines(b)
+        no_part = sorted((r for (_, _, part), refs in groups.items() if not part for r in refs), key=_natkey)
+        rows, corrected = [], []
+        for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+            if not _assembled(fp):
+                continue
+            row = _placement(fp, rules, prof)
+            rows.append(row)
+            if row["source"]:
+                corrected.append({"ref": row["ref"], "by": row["correction"], "from": row["source"]})
+        bom = out / f"{pcb.stem}-BOM-{fab.upper()}.csv"
+        with bom.open("w", newline="", encoding="utf-8") as f:
+            wr = csv.writer(f)
+            wr.writerow(prof["bom"])
+            for (val, fpname, part), refs in groups.items():
+                wr.writerow([val, ",".join(refs), fpname, part])
+        cpl = out / f"{pcb.stem}-CPL-{fab.upper()}.csv"
+        with cpl.open("w", newline="", encoding="utf-8") as f:
+            wr = csv.writer(f)
+            wr.writerow(prof["cpl"])
+            for r in rows:
+                wr.writerow([r["ref"], f"{r['x']:.4f}", f"{r['y']:.4f}", r["layer"], f"{r['rotation']:g}"])
+        res.update({"bom": str(bom), "cpl": str(cpl), "bom_lines": len(groups), "placed_parts": len(rows),
+                    "rotation_corrections": corrected[:40]})
+        if no_part:
+            res["parts_without_part_number"] = no_part
+            res["notes"].append(f"{len(no_part)} part(s) have no LCSC number; the fab will ask you to pick "
+                                "them. Add one with set_symbol_field(ref, 'LCSC', 'C...') and re-sync.")
+        tht = [fp.GetReference() for fp in b.GetFootprints() if _assembled(fp) and fp.GetAttributes() & pcbnew.FP_THROUGH_HOLE]
+        if tht:
+            res["notes"].append(f"Through-hole parts {tht[:8]} are hand-soldered at extra cost by most assembly services.")
+    (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
+                                            "waived": sorted(w), "accepted": accepted,
+                                            "not_checked": unchecked(checks), "check_board": reviewed,
+                                            "made_from": made_from}, indent=1), encoding="utf-8")
+    if facts["size_mm"][0] > 100 or facts["size_mm"][1] > 100:
+        res["notes"].append("Board is larger than 100x100 mm: outside JLCPCB's cheapest price tier.")
+    return res
+
+
+def bom_lines(b) -> dict[tuple, list[str]]:
+    """The assembled parts of a loaded board grouped into BOM lines: {(value, footprint, part number):
+    [refs]}, refs in natural order, lines ordered by their first ref."""
+    groups: dict[tuple, list] = {}
+    for fp in b.GetFootprints():
+        if _assembled(fp):
+            key = (fp.GetValue(), fp.GetFPID().GetLibItemName().wx_str(), _field(fp, _PART_FIELDS))
+            groups.setdefault(key, []).append(fp.GetReference())
+    for refs in groups.values():
+        refs.sort(key=_natkey)
+    return dict(sorted(groups.items(), key=lambda kv: _natkey(kv[1][0])))
+
+
+def _natkey(ref: str):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", ref)]

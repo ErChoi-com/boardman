@@ -1,0 +1,1 @@
+docker run --rm -u root -v /home/user/tracewright:/repo -v /tmp/claude-0/s/507577342354/scratchpad/py313:/py -e PYTHONPATH=/py -e HOME=/tmp/h -e PYTHONDONTWRITEBYTECODE=1 -w /repo kicad/kicad:10.0 sh -c "mkdir -p /tmp/h; $1"

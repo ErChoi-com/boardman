@@ -1,0 +1,3 @@
+cd /repo; echo "== new code"; python3 -m pytest -p no:cacheprovider tests/outside -q --tb=short -k "agrees" 2>&1 | tail -3
+mkdir /tmp/o; cp -r /repo/kicad_mcp /repo/tests /repo/examples /repo/pytest.ini /repo/server.py /tmp/o/ 2>/dev/null; cp /s/old_checker.py /tmp/o/tests/outside/check_package.py; cd /tmp/o
+echo "== d78fa1a's checker"; python3 -m pytest -p no:cacheprovider tests/outside -q --tb=line -k "may_hold or other_parts or on_the_bottom or one_pin or agrees or beside or second_number or other_footprint or board_only or different_sides" 2>&1 | grep -E "^FAILED|passed|failed|^/tmp" | cut -c1-330

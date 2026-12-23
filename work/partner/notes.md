@@ -1,0 +1,32 @@
+# Partner notes
+- client: bin/daemon.py in container partner-mcp, bin/c.py calls, calls.log = full log. worktree at dbfe52d (already named Boardman).
+- All 125 tools are listed on connect: 147 KB of JSON (~37k tokens); tool_groups shows every group on; listChanged=false in capabilities though enable_tools says client told.
+- design_from_netlist: doc says "see the module doc for the grammar" (not reachable via MCP). Worked first time though. 24 parts 100 s under host load 12/4 cores. Input 60 lines -> 24 parts ERC 0. GOOD.
+- C6 (meant for VDDA) drawn at sensor U3: no way to say which chip a cap serves.
+- lint: single_local_label warns on 5 nets the tool itself named (CC1 etc.) "connects nothing"
+- check board: honest on unknown ratings; ~15 warnings resistor_power/cap could be settled by bounding with max rail.
+- staging grid after sync overlaps parts (shorts in check).
+- no tool to write intent.json after creation (verify)
+- SCOPE CHANGE (coordinator): Part 2 dropped, no longer standing partner. Finish Part 1 only.
+- auto_place put USB-C J1 mouth 1.35 mm inside the edge; answer says hard_ok, layout_report clean. check_edge_connectors knows the exact move. fit_edge_connector prompt = 7 steps of footprint surgery. Moved J1 by hand -1.35.
+- prompts are not callable as tools; error texts tell the model to follow them.
+- Default class 0.2 mm set+saved, but route_board drew 157 segments at 0.25 (only 2 USB nets have a 0.25 rule). Cause: _copper/pcb/guided/model.py:132 takes max track_width min of ANY .kicad_dru rule as board-wide floor, ignoring the condition. My define_diff_pair rule triggered it.
+- route_board: 369 s own time (load ~12 on 4 cores), docs say time_budget default 90. 48/48, but 10 DRC errors incl 4 starved_thermal at J1 GND, pair skew 4.25, CC1 32 mm for a 4.7 mm hop. Its critique+suggest are honest and good. Doc says "what's left is clean".
+- tidy_silkscreen: hid C5, C9; R7's label sits by R3, D2's by R1, C7 by C3, U3's by C6 (nearest-centre test), DRC silent.
+- DRC locations of zone errors = zone corner (99.95,79.95), useless; tool passes through.
+- 2nd route (CC1/VBUS/+3V3 prio from its own suggestions): DRC 0 errors, 48/48, good looking. 563 s.
+- UNKNOWN ARGS SILENTLY IGNORED: add.stitching_vias spacing_mm=6 -> placed at 5; tidy_silkscreen gap=0.1; list.tracks layr=B.Cu returned F.Cu tracks.
+- simulate fails on Device:LED (value read as model) - clear error. check(voltages) copes.
+- fab_package blocks on J1 silk past edge (waived silk_edge). BOM drops MPN: U1,U3 blank though MPN given.
+- indep.py th: sch netlist==pcb nets, ERC 0, DRC 0 err. revA fab saved revA_fab.
+- naming: export.renode wants 'schematic', compare_gerbers 'gerber_dir', others schematic_path.
+- LATE CHANGE SHT31->SHT45 (SHT4x sym): replace_symbol matched by pin NUMBER; every pin off its wire; footprint, MPN=SHT31-DIS-B, Datasheet, Description kept (docs say so, answer doesn't warn). ERC caught 14. ~20 calls to clean by hand: 11 wire deletes (no bulk/region delete, no delete op in sch_apply), 2 labels, 3 junctions.
+- orphan no-connect flag cannot be deleted by any tool (needs a pin). ERC warning stays.
+- delete.label wants 'name' whereas everything reports 'text'.
+- tool_help(check.edit).now = "check(heck={...})" string bug.
+- after sync, repair_routing (648 s, 3 nets, load 22) fixed shorts but left 3 'items_not_allowed' errors: old SHT31 GND track/via in new footprint's keep-out incl. via-in-pad U3.4. Not named as left. Had to delete by uuid/hand route.
+- pcb_apply rejects unknown args with did-you-mean; direct tools ignore them. pcb_apply track of mine shorted (my coords), saved ok; drc=False default. fab_package refused: good.
+- refused fab_package leaves previous rev's zip/BOM (SHT31) in fab/jlcpcb, no mention in its answer. compare_gerbers catches by drill count.
+- PLANTED FAULTS (work/pl_*): check(board) with full ratings intent, skip drawing/pcb/copper/analog -> passed:true, ERC 0 for: U2.EN to GND, LED reversed, I2C SDA/SCL swapped at sensor, USB D+/D- swapped at MCU, BOOT0 pulled high, SWDIO/SWCLK swapped, VDDA no-connect. Caught: CC 51k (fail), sensor on 5V (fail), CC1/CC2 tied (warning only).
+- Timing route_board ripup=all, load ~5.5: 307 s for 44 connections. Docs: default budget 90 s.
+- Final rev B: work/th, fab in work/th/fab/jlcpcb, rev A fab in revA_fab. Container stopped.

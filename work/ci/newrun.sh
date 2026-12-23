@@ -1,0 +1,1 @@
+cd /trees/now; for f in $(cut -d: -f1 /ci/new.txt | uniq); do grep "^$f::" /ci/new.txt > /tmp/ids; timeout 3000 python3 -m pytest @/tmp/ids -p measure -p no:cacheprovider -q -rfEs > /tmp/o.txt 2>&1; echo "$f $(tail -1 /tmp/o.txt)"; grep -E "^(FAILED|ERROR)" /tmp/o.txt | cut -c1-200; done; echo DONE

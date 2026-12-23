@@ -1,0 +1,3 @@
+#!/bin/sh
+# run.sh TIMEOUT 'command': in the KiCad container on this worktree (read only)
+timeout "$1" docker run --init --rm --cpus 2 -u root -v /home/user/tracewright/.claude/worktrees/agent-a1cc2e1541e3fe5ee:/repo:ro -v /tmp/claude-0/s/507577342354/scratchpad/py313:/py:ro -v /tmp/claude-0/s/507577342354/scratchpad/testtools:/out -e HOME=/tmp/h -e PYTHONDONTWRITEBYTECODE=1 -w /tmp kicad/kicad:10.0 sh -c 'mkdir -p /tmp/h/.config/kicad/10.0; cp /usr/share/kicad/template/*-lib-table /tmp/h/.config/kicad/10.0/; P=$(python3 -c "import sysconfig;print(sysconfig.get_path(\"platlib\"))"); mkdir -p $P; echo /py > $P/py.pth; '"$2" 2>&1

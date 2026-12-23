@@ -1,0 +1,21 @@
+exec(open('/a/scripts/e1.py').read().split("# range used")[0])
+U=lambda parts,nets,rng,**k:({**B,**parts},pw(**nets),{**it,"nets":rng})
+flt=lambda r:({"J1":H,"R1":("Device:R",r,F),"C1":"100n 16V"},{"SENS":["J1.1","R1.1"],"ADC":["R1.2","C1.1","U1.10"],"GND":["J1.2","C1.2"]})
+for r in("100","47","1k"): go('1 ADC filter '+r,*U(*flt(r),{"SENS":[0,3.3],"ADC":[0,3.3]}))
+go('1 filter ranges -5..5, 1k (full 10V: 0.1 W; limit .1/.05)',*U(*flt("1k"),{"SENS":[-5,5],"ADC":[-5,5]}))
+go('1 filter ranges -5..5, 10k (0.01 W)',*U(*flt("10k"),{"SENS":[-5,5],"ADC":[-5,5]}))
+cc=lambda v,lib=None:({"J1":H,"J2":H,"C1":v if not lib else (lib,v)},{"A":["J1.1","C1.1"],"B":["J2.1","C1.2"],"GND":["J1.2","J2.2"]})
+go('cap A,B -5..5, 16V: full 10 V > 8 derated',*U(*cc("1u 16V"),{"A":[-5,5],"B":[-5,5]}))
+go('cap A,B -5..5, 25V: 10 <= 12.5',*U(*cc("1u 25V"),{"A":[-5,5],"B":[-5,5]}))
+go('cap A,B -5..5, 9V: 10 > 9',*U(*cc("1u 9V"),{"A":[-5,5],"B":[-5,5]}))
+go('cap -12..-5 vs 0..3 25V (15>12.5)',*U(*cc("1u 25V"),{"A":[-12,-5],"B":[0,3]}))
+go('cap -12..-5 to GND 16V',*U({"J1":H,"C1":"1u 16V"},{"A":["J1.1","C1.1"],"GND":["J1.2","C1.2"]},{"A":[-12,-5]}))
+go('cap range to +3V3 rail, -12..5, 16V (15.3)',*U({"J1":H,"C1":"1u 16V"},{"A":["J1.1","C1.1"],"+3V3":["C1.2"],"GND":["J1.2"]},{"A":[-12,5]}))
+go('polar cap A 0..5 + on A, B 0..5',*U(*cc("10u 25V","Device:C_Polarized"),{"A":[0,5],"B":[0,5]}))
+go('polar cap reversed on -12..-5',*U({"J1":H,"C1":("Device:C_Polarized","1u 50V")},{"A":["J1.1","C1.1"],"GND":["J1.2","C1.2"]},{"A":[-12,-5]}))
+for lib in("Device:Fuse","Device:FerriteBead"):
+  for cv in("4V","16V","25V"): go(f'2 behind {lib} 0..12 {cv}',*U({"J1":H,"F1":(lib,"1A"),"C1":"10u "+cv,"R1":"10k"},{"IN":["J1.1","F1.1"],"S":["F1.2","C1.1","R1.1"],"GND":["J1.2","C1.2","R1.2"]},{"IN":[0,12]}))
+go('2 fuse, no R, only cap',*U({"J1":H,"F1":("Device:Fuse","1A"),"C1":"10u 16V"},{"IN":["J1.1","F1.1"],"S":["F1.2","C1.1"],"GND":["J1.2","C1.2"]},{"IN":[0,12]}))
+rr={"rails":{"+3V3":{"nom":3.3,"min":3.2,"max":3.4},"+3.3VA":{"nom":3.3,"min":3.2,"max":3.4}},"loads":{"+3V3":0.05,"+3.3VA":0.01},"sources":{"+3V3":1},"parts":{"FB1":{"i_max":0.5}}}
+for i,x in enumerate((rr,{**rr,"rails":{"+3V3":rr["rails"]["+3V3"]},"loads":{"+3V3":0.05}})):
+  go(f'3 ferrite between +3V3 and +3.3VA, {i}',{**B,"FB1":("Device:FerriteBead","600R"),"C1":"1u 6.3V","R1":"10k"},pw(**{"+3V3":["FB1.1"],"+3.3VA":["FB1.2","C1.1","R1.1"],"GND":["C1.2","R1.2"]}),x)

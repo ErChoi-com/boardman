@@ -1,0 +1,2 @@
+for h in none unload park; do for w in ns dflt new newdflt map mapval ds; do for i in 1 2 3 4 5; do MALLOC_PERTURB_=165 timeout 60 python3 /st/p2.py $w $h 2>&1 | grep -E "ok$|Segm|abort|free|line .* in" | sort -u | head -2 | tr '\n' ' '; echo; done | sort | uniq -c; done; done
+grep -n "class NETCLASS(\|class NET_SETTINGS(" -A12 /usr/lib/python3/dist-packages/pcbnew.py; grep -n "def GetNetclasses\|def GetDefaultNetclass\|def SetNetclass\b" -A3 /usr/lib/python3/dist-packages/pcbnew.py

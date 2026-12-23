@@ -1,0 +1,1 @@
+for t in quality_ families tool_ registration isolation board_arrange sch_power hierarchy fw_props sch_router explore_core store_structures specctra; do echo "== $t"; python3 -u /repo/tests/run_tests.py $t; done

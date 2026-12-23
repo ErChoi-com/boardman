@@ -1,0 +1,1 @@
+. /w/env.sh; rm -rf /tmp/pb; mkdir /tmp/pb; cd /tmp/pb; cp /w/new/tests/firmware/rp2040_board.c .; cp /w/new/tests/firmware/rp2040_board.cmake CMakeLists.txt; cmake -S . -B b -G Ninja -DPICO_BOARD=pico -DPICO_NO_PICOTOOL=1 2>&1 | tail -15; ninja -j2 -C b 2>&1 | tail -15

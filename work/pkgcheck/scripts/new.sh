@@ -1,0 +1,1 @@
+cd /repo; python3 -m pytest -p no:cacheprovider tests/outside -q --tb=short -k "gamepad_package or once_a_person or may_hold or other_parts or on_the_bottom or one_pin or agrees or complex or beside or second_number or other_footprint or board_only or twin or lone or nodex_package" 2>&1 | grep -v Warning | tail -60

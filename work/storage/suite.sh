@@ -1,0 +1,2 @@
+export PYTHONUNBUFFERED=1; export PYTHONHASHSEED=0; mkdir -p ~/.config/kicad/10.0; cp /usr/share/kicad/template/??*-lib-table ~/.config/kicad/10.0/;
+cd /repo; for t in $TESTS; do case $t in *_test) echo "== $t"; timeout 1200 python3 tests/$t.py > /tmp/o 2>&1; echo "$t exit $?"; grep -E "^(FAIL|RESULT|not ok|ERR)|Traceback" /tmp/o | head -20; tail -2 /tmp/o;; *) timeout 3000 python3 tests/run_tests.py $t 2>&1 | grep --line-buffered -E "^(PASS|FAIL|SKIP|RESULT)|passed in|Error" ;; esac; done
