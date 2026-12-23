@@ -115,3 +115,63 @@ These belong in the wiring step as real generator fixes.
 - The generated models: the family models (`familychips.json`) from this branch's generator, and PY32F030 from
   `modelgen/adc/heldout/py32chips.json` with `gen/newchip.py`.
 - The results above were read from those runs' output. The outputs are not committed.
+
+## After the first stop: rule 1 as agreed
+
+Added after the stop above. The verdict above is left as written.
+
+Rule 3 as committed in PLAN.md (3a2133d) says no held-out chip may need new module code; by that, the proof
+stopped at L151. The limit agreed with the design partner and given to our user is rule 1's: stop when more
+than 1 of the 4 held-out chips needs new module code. Rule 3's half-sentence was added in PLAN.md and
+contradicts rule 1. So, on the parent session's instruction, the remaining held-out chips were run after the
+first stop:
+- the module was still frozen at fa568a4, with no ADONS version and no other module code;
+- each chip got a fresh agent with only PROCEDURE.md;
+- 3191584 (the stricter recipe check) applied to the recipe check only.
+
+**Result: the second chip, L0x3, also needs new module code. By rule 1 the proof ends there.** U575 and
+PY32F030 were not run.
+
+**What L0x3 needs: power.** RM0367 §14.3.2 p.305: "There are three ways to enable the voltage regulator: by
+writing ADVREGEN = 1; by launching the calibration by writing ADCAL = 1 (the ADVREGEN bit is automatically
+set); by enabling the ADC by writing ADEN = 1." The module's power versions don't cover it:
+- `none`: no regulator bit;
+- `regulator`: software must set ADVREGEN first.
+
+The agent reported `none_fits`, and the check refused the recipe.
+
+### Per chip
+
+| | L151 | L0x3 |
+|---|---|---|
+| section that fits no version | enable (ADONS ready flag) | power (ADVREGEN set by hardware) |
+| look-ups | 23 | 17 |
+| agent | about 97k tokens, 20 tool calls, 103 s | about 106k tokens, 18 tool calls, 107 s |
+| recipe lines | 497 | 144 (written more compactly) |
+| registers / fields listed (copied from the SVD) | 24 / 55 | 11 / 29 |
+| behaviour choices (section versions and keys) | 29 | 31 |
+| source entries | 22 | 20 |
+| check faults left | 3 (none_fits, its knock-on, SVD vs manual on SQR1.L) | 1 (none_fits) |
+| wrong picks found by the tests | not run: the check refuses a recipe with faults, so no model was built | same |
+| choices no test exercises | not assessed: no model was built | same |
+
+**Recipe size.** Most of a recipe's lines are formatting: each register takes about 4 lines and each field
+5. The decisions are the behaviour choices, plus picking which SVD fields each version needs. The register
+and field listings are copied from the SVD and could be generated.
+
+**"Clearly less work" (rule 3, as defined).** It cannot be met: two of the four held-out chips need new
+module code, and the definition requires none. The definition also needs the recipe route to pass each chip's
+tests, which was not reached on either chip. For the record, today's route on those two chips:
+- L151: Renode's STM32_ADC stops the emulation at the first conversion, 0/50;
+- L0x3: Renode's STM32G0_ADC, 33/55 judged.
+
+### What this says about the design
+
+On the four build chips, one module with recipes did much better than today's generator: 177/177 against
+85/177. But each new family brought one small behaviour that the section versions didn't have, and every
+time it was in power-up or ready handling:
+- L1: a ready flag on ADON;
+- L0: a regulator that hardware switches on.
+
+Recipes alone didn't carry it to new families. The checker and the procedure did what they should: both
+gaps were reported in plain words, and nothing was filled in.
