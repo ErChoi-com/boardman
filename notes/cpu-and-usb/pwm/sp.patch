@@ -1,0 +1,39 @@
+--- a/kicad_mcp/cosim_spice.py
++++ b/diag/sp.py
+@@ -231,6 +231,7 @@
+             area = sum((ts[i + 1] - ts[i]) * (ys[i + 1] + ys[i]) / 2 for i in range(len(ts) - 1))
+             span = ts[-1] - ts[0]
+             res[s] = [ys[-1], min(body), max(body), area / span if span > 0 else ys[-1]]
++        va=vec('v(a)'); open(first['dump'],'a').write(json.dumps([[x,va.vrealdata[i]] for x,i in zip(ts,range(max(last_i-1,0),n))])+'\n')
+         last_i = n
+         t_now = t_end
+         kept = ng.ngSpice_AllVecs(ng.ngSpice_CurPlot())
+@@ -243,7 +244,7 @@
+ def ngspice_lib() -> str:
+     """libngspice / ngspice.dll: NGSPICE_LIB, else beside KiCad's binaries (KICAD_BIN, or where KiCad
+     installs them), else the system's."""
+-    from .app import KICAD_BIN
++    from kicad_mcp.app import KICAD_BIN
+     v = os.environ.get(LIB_ENV)
+     if v:
+         if Path(v).is_file():
+@@ -340,7 +341,7 @@
+         self.kept = 0
+         self.memory = free_memory() // 2        # bytes the kept values may take
+         self._slice_points = 0      # the most one slice has taken
+-        self._send({"lib": lib, "codemodels": codemodels(lib), "netlist": body, "save": save,
++        self._send({"dump": os.environ["DUMP"], "lib": lib, "codemodels": codemodels(lib), "netlist": body, "save": save,
+                     "tstep": tstep or tmax, "tstop": tstop, "tmax": tmax})
+         self._recv(START_S)
+ 
+@@ -442,7 +443,9 @@
+                 # a rounding error early. A flat source with corners at both ends of the rise, neither at its own wrap,
+                 # keeps them
+                 mark = (self.flat(0.0) if duty <= 0 or duty >= 1 else
+-                        [0.0, 0.0, self.edge_start - period / 2, period / 2, period / 8, edge, period])
++                        {"now": [0.0, 0.0, self.edge_start - period / 2, period / 2, period / 8, edge, period],
++                         "none": self.flat(0.0),
++                         "fall": [0.0, 0.0, self.edge_start - period / 2, period / 4, edge, period / 4, period]}[os.environ["MARK"]])
+                 alter.append(f"alter @vedge_{name.lower()}[pulse] = [ {' '.join(repr(x) for x in mark)} ]")
+         for name, points in (pwl or {}).items():
+             if not re.fullmatch(r"[a-z0-9_]+", name.lower()):
