@@ -147,3 +147,56 @@ def test_text_boxes_agree_with_the_ink_kicad_plots(work):
         if outside > 0.2 or slack > 0.8 + (2.6 if name.startswith(("global", "hier")) else 0):
             wrong.append((name, [round(v, 2) for v in b], [round(v, 2) for v in d]))
     assert not wrong, wrong
+
+
+def test_pin_numbers_and_names_agree_with_the_ink_kicad_plots(work):
+    """A regulator, a 100-pin MCU and a connector, turned and mirrored: every pin number and pin
+    name KiCad plots lies inside the box the check uses for it (0.2 mm), and each box is at most
+    0.8 mm bigger than the ink. Names KiCad does not draw (hidden, "~") have no box."""
+    import html
+    import re
+    from kicad_mcp.app import cli
+    from kicad_mcp.sch_drawing_check import _pin_texts
+
+    sch = _fresh(work)
+    n = 0
+    for rot in (0, 90, 180, 270):
+        for mirror in (None, "x", "y"):
+            n += 1
+            SC.add_symbol(sch, "Regulator_Linear:AP2112K-3.3", 25.4 + 30.48 * ((n - 1) % 6), 50.8 + 40.64 * ((n - 1) // 6),
+                          ref=f"U{n}", rotation_deg=rot, mirror=mirror)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x03", 220.98, 60.96, ref="J1", rotation_deg=90)
+    SC.add_symbol(sch, "Device:R", 241.3, 60.96, ref="R1")
+    SC.add_symbol(sch, "MCU_ST_STM32F1:STM32F103C8Tx", 152.4, 190.5, ref="U20")
+    text = Path(sch).read_text(encoding="utf-8")
+    Path(sch).write_text(text.replace('(paper "A4")', '(paper "A3")'), encoding="utf-8")
+    out = work / "plotpins"
+    cli("sch", "export", "svg", "--no-background-color", "--exclude-drawing-sheet", "-o", str(out), sch)
+    svg = next(out.glob("*.svg")).read_text(encoding="utf-8")
+    ink: dict = {}
+    for name, body in re.findall(r'<g class="stroked-text"><desc>(.*?)</desc>(.*?)</g>', svg, re.S):
+        pts = [(float(a), float(b)) for d in re.findall(r' d="([^"]*)"', body)
+               for a, b in re.findall(r"([-\d.]+)[ ,]([-\d.]+)", d)]
+        if pts:
+            ink.setdefault(html.unescape(name), []).append(
+                (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)))
+    s = SC.Sch(sch)
+    names = {p["pin"]: p["name"] for r in [f"U{i}" for i in range(1, 13)] + ["J1", "R1", "U20"]
+             for p in SC.get_symbol_pins(sch, r)}
+    boxes = _pin_texts(s)
+    kinds = {(pin.split(".")[0], kind) for pin, kind, _ in boxes}
+    assert ("U1", "number") in kinds and ("U1", "name") in kinds and ("U20", "name") in kinds
+    assert ("J1", "name") not in kinds and ("R1", "name") not in kinds and ("R1", "number") not in kinds   # hidden
+    wrong = []
+    for pin, kind, b in boxes:
+        drawn = pin.rsplit(".", 1)[1] if kind == "number" else names[pin]
+        cand = ink.get(drawn)
+        assert cand, f"{pin} {kind}: no plotted text {drawn!r}"
+        d = min(cand, key=lambda d: abs(d[0] + d[2] - b[0] - b[2]) + abs(d[1] + d[3] - b[1] - b[3]))
+        outside = max(b[0] - d[0], b[1] - d[1], d[2] - b[2], d[3] - b[3])
+        slack = max(d[0] - b[0], d[1] - b[1], b[2] - d[2], b[3] - d[3])
+        if outside > 0.2 or slack > 0.8:
+            wrong.append((pin, kind, drawn, [round(v, 2) for v in b], [round(v, 2) for v in d]))
+    assert not wrong, (len(wrong), len(boxes), wrong[:12])
+    # nothing KiCad draws at a pin is without a box: the plotted pin texts and the boxes are as many
+    assert len(boxes) >= 12 * 9 + 3 + 40, len(boxes)

@@ -28,6 +28,8 @@ from pathlib import Path
 from . import schematic as SC
 from . import sexpr as S
 from .sch_text import text_width
+
+WIRE_ROOM = 0.4   # the drawing check's: a wire this close along a body's outline reads as part of the symbol
 from .app import mcp
 
 G = SC.GRID
@@ -246,6 +248,11 @@ class _Model:
             except KeyError:
                 continue
             for box in _placed_shapes(sch, t, lib):
+                # a wire keeps WIRE_ROOM from a part's outline: one that runs along it closer reads as
+                # part of the symbol (the drawing check's wire_through_part). Thin strokes (a capacitor's
+                # plates) and power symbols are blocked as drawn.
+                if not (info["ref"] or "").startswith("#") and box[2] - box[0] > 0.3 and box[3] - box[1] > 0.3:
+                    box = (box[0] - WIRE_ROOM, box[1] - WIRE_ROOM, box[2] + WIRE_ROOM, box[3] + WIRE_ROOM)
                 self._block_box(box)
             libpins = {p["number"]: p for p in SC._lib_pins(lib, info["unit"])}
             for p in SC._pin_positions(sch, t):

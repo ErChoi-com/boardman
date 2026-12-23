@@ -10,6 +10,10 @@ sheet can be put through (check_board's 'drawing' section):
                     or crossed by a wire. Text boxes are what KiCad plots (compared in the tests)
 - text_too_close    a text closer than the style's text_room to a foreign wire, pin or text
 - wires_overlap     two wires lying on one line over a stretch
+- wire_on_pin       a wire across or along a pin of a part (a wire meets a pin at its end only)
+  (text_overlap also covers pin numbers and names, no-connect marks, notes and sheet boxes, and a
+  part's text on its own body; parts_overlap a body on another part's pin or on a sheet box;
+  wire_through_part a wire through a sheet box or along a body's outline)
 - stands_alone      a small part wired to no other part, joined to its circuit only by labels or
                     power symbols, when the part it shares a non-supply net with is on the sheet
 - in_title_block    a part, wire, label or text inside the page's title block (bottom right corner)
@@ -53,6 +57,7 @@ from .sch_text import descends, page, text_width
 GRID = 1.27
 EDGE = 0.05           # two boxes that only share an edge do not overlap: flags on neighbouring 2.54 mm pins are
 #                       2.54 mm high and touch, which is how KiCad draws a row of ports
+WIRE_ROOM = R.WIRE_ROOM   # a wire running along a body's outline closer than this reads as part of the symbol
 TEXT_ROOM = 0.5       # a text closer than this to a foreign wire, pin or text reads as touching it
 
 
@@ -68,9 +73,14 @@ def _font(prop) -> float:
 
 
 def _hidden(prop) -> bool:
-    eff = S.first(prop, "effects")
-    h = S.first(eff, "hide") if eff else None
-    return bool(h and (len(h) == 1 or str(h[1]) == "yes")) or bool(S.first(prop, "hide"))
+    """Is this field not drawn? (hide yes) in the field or its effects, or the bare word hide that
+    older files write inside effects."""
+    def yes(node):
+        if not node:
+            return False
+        h = S.first(node, "hide")
+        return bool(h and (len(h) == 1 or str(h[1]) == "yes")) or any(isinstance(x, str) and x == "hide" for x in node[1:])
+    return yes(S.first(prop, "effects")) or yes(prop)
 
 
 def _field_box(x, y, w, h, local_angle, just, rot, mirror) -> tuple:
@@ -117,11 +127,13 @@ def _text_boxes(tree) -> list[tuple]:
         many = units.get(str(lib_name[1]) if lib_name else str(S.first(sym, "lib_id")[1]), 1) > 1
         unit = S.first(sym, "unit")
         for p in S.find(sym, "property"):
-            if p[1] not in ("Reference", "Value") or _hidden(p) or not str(p[2]):
-                continue
+            if _hidden(p) or not str(p[2]) or str(p[2]) == "~" or not S.first(p, "at"):
+                continue                      # every field KiCad draws, not only the reference and the value
             pat = S.first(p, "at")
             x, y = float(pat[1]), float(pat[2])
             size = _font(p)
+            if size < 0.6 and p[1] not in ("Reference", "Value"):
+                continue          # older files keep the footprint as a 0.25 mm text: drawn, but a speck nobody reads
             text = str(p[2])
             if p[1] == "Reference" and many:      # KiCad draws the unit's letter after the reference
                 text += chr(ord("A") + (int(unit[1]) if unit else 1) - 1)
@@ -178,6 +190,10 @@ def _seg_in_box(seg, box, e=0.1) -> bool:
     if l >= r or t >= b:
         return False
     (x1, y1), (x2, y2) = seg
+    if x1 == x2:      # upright or level (nearly every wire and pin): exact, no sampling
+        return l < x1 < r and min(y1, y2) < b and max(y1, y2) > t
+    if y1 == y2:
+        return t < y1 < b and min(x1, x2) < r and max(x1, x2) > l
     n = max(2, int(math.dist(seg[0], seg[1]) / 0.1))
     return any(l < x1 + (x2 - x1) * i / n < r and t < y1 + (y2 - y1) * i / n < b for i in range(n + 1))
 
@@ -647,8 +663,141 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
             add("text_overlap", f"{ref} {field} on the pin {', '.join(pins)}")
         if beside:
             add("text_too_close", f"{ref} {field} less than {text_room} mm from the pin {', '.join(beside)}")
+    _more_overlaps(s, tree, bodies, shapes, segs, texts, pin_lines, anchor, add)
     _page(s.text, bodies, segs, texts, add)
     return issues
+
+
+def _cross(seg, other, e=0.02) -> bool:
+    """Do two level-or-upright segments share a point that is not an end of BOTH? (a T or an L at
+    shared ends is how wires and pins join; anything else lies across or along)."""
+    (a, b), (c, d) = seg, other
+    lo = lambda p, q, i: min(p[i], q[i])  # noqa: E731
+    hi = lambda p, q, i: max(p[i], q[i])  # noqa: E731
+    if lo(a, b, 0) > hi(c, d, 0) + e or lo(c, d, 0) > hi(a, b, 0) + e or lo(a, b, 1) > hi(c, d, 1) + e \
+            or lo(c, d, 1) > hi(a, b, 1) + e:
+        return False
+    for i in (0, 1):                     # both run along axis i on one line: more than a shared end point?
+        j = 1 - i
+        if abs(a[j] - b[j]) < e and abs(c[j] - d[j]) < e and abs(a[j] - c[j]) < e:
+            return min(hi(a, b, i), hi(c, d, i)) - max(lo(a, b, i), lo(c, d, i)) > 0.1
+    if (abs(a[0] - b[0]) < e) == (abs(c[0] - d[0]) < e):
+        return False                     # parallel on different lines, or a diagonal: not judged here
+    v, h = (seg, other) if abs(a[0] - b[0]) < e else (other, seg)
+    x, y = v[0][0], h[0][1]
+    inside_v = lo(*v, 1) + e < y < hi(*v, 1) - e
+    inside_h = lo(*h, 0) + e < x < hi(*h, 0) - e
+    on_v, on_h = lo(*v, 1) - e <= y <= hi(*v, 1) + e, lo(*h, 0) - e <= x <= hi(*h, 0) + e
+    return on_v and on_h and (inside_v or inside_h) and not (not inside_v and not inside_h)
+
+
+def _more_overlaps(s, tree, bodies, shapes, segs, texts, pin_lines, anchor, add) -> None:
+    """The rest of what is drawn and can lie on something: pin numbers and names, a part's text on
+    its own body, no-connect crosses, sheet boxes, free text, a body on another part's pin, a wire
+    across or along a foreign pin, a wire along a body's outline."""
+    real = {r: [b for b in bs if b[2] - b[0] > 0.05 or b[3] - b[1] > 0.05] for r, bs in bodies.items()}
+    # a part's own text on its own body (the body as drawn, no margin)
+    for ref, field, box in texts:
+        # (only a box-shaped body counts: the box round a capacitor's plates or a diode's triangle is
+        # mostly empty, and a value drawn in that room is not on anything)
+        if field != "label" and any(_overlap(box, b, 0.3) for b in real.get(ref, ())
+                                    if b[2] - b[0] >= 5.08 and b[3] - b[1] >= 5.08):
+            add("text_overlap", f"{ref} {field} on its own body")
+    # pin numbers and names
+    for pin, kind, box in _pin_texts(s):
+        ref = pin.rpartition(".")[0]
+        if kind == "name" and any(b[0] - 0.05 <= box[0] and box[2] <= b[2] + 0.05 and b[1] - 0.05 <= box[1]
+                                  and box[3] <= b[3] + 0.05 for b in real.get(ref, ())):
+            inside = True                # a name inside its own body: only other things can lie on it
+        else:
+            inside = False
+        what = f"the {kind} of pin {pin}"
+        for r2, f2, b2 in texts:
+            if _overlap(box, b2, EDGE) and not (r2 == ref and f2 != "label" and inside and False):
+                add("text_overlap", f"{r2} {f2} on {what}")
+        hit = sorted({o for o, bs in real.items() if o != ref for b in bs if _overlap(box, b, EDGE)})
+        if hit:
+            add("text_overlap", f"the body of {', '.join(hit)} on {what}")
+        if any(_seg_in_box(sg, box) for sg in segs):
+            add("text_overlap", f"a wire runs over {what}")
+    # no-connect crosses
+    for nc in S.find(tree, "no_connect"):
+        at = S.first(nc, "at")
+        x, y = float(at[1]), float(at[2])
+        box = (x - 0.64, y - 0.64, x + 0.64, y + 0.64)
+        for r2, f2, b2 in texts:
+            if _overlap(box, b2, EDGE):
+                add("text_overlap", f"{r2} {f2} on the no-connect mark at {_k(x, y)}")
+        if any(_seg_in_box(sg, box) and not any(abs(p[0] - x) < 0.02 and abs(p[1] - y) < 0.02 for p in sg) for sg in segs):
+            add("text_overlap", f"a wire runs over the no-connect mark at {_k(x, y)}")
+    # free text and sheet boxes
+    blocks = []
+    for t in S.find(tree, "text"):
+        at = S.first(t, "at")
+        if not at or not str(t[1]).strip():
+            continue
+        lines = str(t[1]).replace("\\n", "\n").split("\n")
+        size = _font(t)
+        w, h = max(text_width(ln, size) for ln in lines), size * 1.62 * len(lines) - 0.62 * size
+        x, y = float(at[1]), float(at[2])
+        eff = S.first(t, "effects")
+        just = {str(v) for j in (S.find(eff, "justify") if eff else []) for v in j[1:]}
+        up = round(float(at[3]) if len(at) > 3 else 0) % 180 == 90
+        a0 = 0.0 if "left" in just else -w if "right" in just else -w / 2
+        c0 = -h if "bottom" in just else 0.0 if "top" in just else -h / 2
+        box = (x + c0, y - a0 - w, x + c0 + h, y - a0) if up else (x + a0, y + c0, x + a0 + w, y + c0 + h)
+        blocks.append((f"the note {lines[0][:24]!r}", box))
+    for b in H.sheet_blocks(s.text):
+        x, y, w, h = b["x_mm"], b["y_mm"], b["w_mm"], b["h_mm"]
+        blocks.append((f"the sheet box {b['name']!r}", (x, y, x + w, y + h)))
+    for (na, ba), (nb, bb) in itertools.combinations(blocks, 2):
+        if _overlap(ba, bb, EDGE):
+            add("text_overlap", f"{na} on {nb}")
+    for name, box in blocks:
+        for r2, f2, b2 in texts:
+            if _overlap(box, b2, EDGE):
+                add("text_overlap", f"{r2} {f2} on {name}")
+        hit = sorted({o for o, bs in real.items() for b in bs if _overlap(box, b, EDGE)})
+        if hit:
+            add("parts_overlap" if name.startswith("the sheet") else "text_overlap", f"{', '.join(hit)} on {name}")
+        inner = (box[0] + 0.2, box[1] + 0.2, box[2] - 0.2, box[3] - 0.2)
+        if inner[0] < inner[2] and inner[1] < inner[3] and any(_seg_in_box(sg, inner) for sg in segs):
+            add("wire_through_part" if name.startswith("the sheet") else "text_overlap", f"a wire runs through {name}")
+    # a body on another part's pin; a wire across or along a foreign pin
+    for pin, line in pin_lines:
+        ref = pin.rpartition(".")[0]
+        if abs(line[0][0] - line[1][0]) + abs(line[0][1] - line[1][1]) < 0.1:
+            continue
+        hit = sorted({o for o, bs in real.items() if o != ref and not (o.startswith("#") and ref.startswith("#"))
+                      for b in bs if b[2] - b[0] > 0.3 and b[3] - b[1] > 0.3 and _seg_in_box(line, b, 0.15)})
+        if hit:
+            add("parts_overlap", f"the body of {', '.join(hit)} lies on the pin {pin}")
+        if any(_cross(sg, line) for sg in segs):
+            add("wire_on_pin", f"a wire runs across or along the pin {pin}: a wire meets a pin at its end only")
+    # a wire running along a body's outline, closer than a pen's width apart reads as part of the symbol
+    ends = {}
+    for pin, line in pin_lines:
+        ends.setdefault(pin.rpartition(".")[0], []).append(line[0])
+    for sg in segs:
+        if sg[0][0] != sg[1][0] and sg[0][1] != sg[1][1]:
+            continue
+        along = math.dist(*sg)
+        for ref, bs in real.items():
+            if ref.startswith("#") or any(abs(p[0] - q[0]) < 0.02 and abs(p[1] - q[1]) < 0.02 for p in sg for q in ends.get(ref, ())):
+                continue
+            for b in bs:
+                if b[2] - b[0] < 0.3 or b[3] - b[1] < 0.3:
+                    continue
+                near_ = (b[0] - WIRE_ROOM, b[1] - WIRE_ROOM, b[2] + WIRE_ROOM, b[3] + WIRE_ROOM)
+                inside = (b[0] + 0.2, b[1] + 0.2, b[2] - 0.2, b[3] - 0.2)
+                if _through(sg, near_) and not (inside[0] < inside[2] and inside[1] < inside[3] and _through(sg, inside)):
+                    span = (min(max(sg[0][0], sg[1][0]), near_[2]) - max(min(sg[0][0], sg[1][0]), near_[0])
+                            if sg[0][1] == sg[1][1] else
+                            min(max(sg[0][1], sg[1][1]), near_[3]) - max(min(sg[0][1], sg[1][1]), near_[1]))
+                    if span > 1.0 and along > 1.0:
+                        add("wire_through_part", f"wire {sg[0]}–{sg[1]} runs along the outline of {ref}, less than "
+                                                 f"{WIRE_ROOM} mm from it")
+                        break
 
 
 def _pin_lines(s) -> list[tuple]:
@@ -664,6 +813,74 @@ def _pin_lines(s) -> list[tuple]:
         for lp, p in zip(SC._lib_pins(lib, info["unit"]), ends):
             ox, oy = p["outward"]
             out.append((p["pin"], ((p["x_mm"], p["y_mm"]), (p["x_mm"] - ox * lp["length"], p["y_mm"] - oy * lp["length"]))))
+    return out
+
+
+def _pin_texts(s) -> list[tuple]:
+    """(pin, "number" | "name", box) of every pin number and pin name KiCad draws on the sheet.
+    A number stands at the middle of its pin, above a level pin and to the left of an upright one.
+    A name stands inside the body, starting the symbol's pin-name offset past the pin's inner end and
+    centred on the pin's line; with an offset of 0 it stands on the pin where the number would, and
+    the number goes to the other side. Hidden pins, hidden names or numbers and the name "~" draw
+    nothing. Compared with the plotted ink in tests."""
+    out = []
+    for _, _, t in s.placed():
+        info = SC._sym_summary(t)
+        try:
+            lib = s.lib_symbol_tree(SC._lib_key(t))
+            ends = SC._pin_positions(s, t)
+        except KeyError:
+            continue
+        pn, pnum = S.first(lib, "pin_names"), S.first(lib, "pin_numbers")
+
+        def hidden(node):
+            h = S.first(node, "hide") if node else None
+            return bool(h and (len(h) == 1 or str(h[1]) == "yes")) or bool(node and "hide" in node[1:])
+        off = S.first(pn, "offset") if pn else None
+        offset = float(off[1]) if off else 0.508
+        raw = [p for sub in S.find(lib, "symbol") for p in S.find(sub, "pin")]
+        by_num = {}
+        for p in raw:
+            num = S.first(p, "number")
+            if num:
+                by_num.setdefault(str(num[1]), p)
+        for lp, e in zip(SC._lib_pins(lib, info["unit"]), ends):
+            node = by_num.get(str(lp["number"]))
+            if node is None or hidden(node) or "hide" in [str(x) for x in node[1:4]]:
+                continue
+            x, y = e["x_mm"], e["y_mm"]
+            ox, oy = e["outward"]
+            ln = lp["length"]
+            ix, iy = x - ox * ln, y - oy * ln                      # the pin's inner end, at the body
+            mx, my = (x + ix) / 2, (y + iy) / 2
+            level = oy == 0
+            nsize = _font(S.first(node, "number") or [])
+            asize = _font(S.first(node, "name") or [])
+            name = str(lp["name"])
+            show_name = bool(name) and name != "~" and not hidden(pn) and not _hidden(S.first(node, "name") or [])
+            show_num = bool(str(lp["number"])) and not hidden(pnum) and not _hidden(S.first(node, "number") or [])
+
+            def on_pin(text, size, far):     # centred on the pin, on its upper / left side or the other
+                w = text_width(text, size)
+                lo, hi = (0.52, 0.52 + size) if not far else (-0.52 - size, -0.52)
+                if level:
+                    return (mx - w / 2, y - hi, mx + w / 2, y - lo)
+                return (x - hi, my - w / 2, x - lo, my + w / 2)
+            if show_num and ln > 0:
+                out.append((e["pin"], "number", on_pin(str(lp["number"]), nsize, far=show_name and offset == 0)))
+            if show_name:
+                if offset == 0:
+                    if ln > 0:
+                        out.append((e["pin"], "name", on_pin(name, asize, far=False)))
+                else:
+                    w, g = text_width(name, asize), offset + 0.2
+                    a0, a1 = (g, g + w)                              # along the pin's inward direction
+                    if level:
+                        xs = sorted((ix - ox * a0, ix - ox * a1))
+                        out.append((e["pin"], "name", (xs[0], y - asize / 2, xs[1], y + asize / 2)))
+                    else:
+                        ys = sorted((iy - oy * a0, iy - oy * a1))
+                        out.append((e["pin"], "name", (x - asize / 2, ys[0], x + asize / 2, ys[1])))
     return out
 
 

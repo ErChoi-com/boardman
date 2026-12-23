@@ -30,8 +30,8 @@ RULES = (
     Rule("no_overlap", "nothing drawn lies on anything else: bodies, pins, texts, labels, flags, power symbols, "
                        "wires through a body or a text, two wires of different nets on one line, the frame and the "
                        "title block; only what is meant to touch touches (a wire at its pin, a label at its wire's end)",
-         kinds=("parts_overlap", "wire_through_part", "text_overlap", "wires_overlap", "in_title_block",
-                "outside_frame"), switch=False, drawn_by="auto_layout_schematic, route_schematic, tidy_schematic"),
+         kinds=("parts_overlap", "wire_through_part", "text_overlap", "wires_overlap", "wire_on_pin",
+                "in_title_block", "outside_frame"), switch=False, drawn_by="auto_layout_schematic, route_schematic, tidy_schematic"),
     Rule("connections_shown_true", "what is drawn is what is connected: no two names on one point, no part left "
                                    "without any connection, wires straight and pins on the grid so that ends meet",
          kinds=("labels_on_one_point", "unwired_part", "diagonal_wire", "off_grid"), switch=False,
