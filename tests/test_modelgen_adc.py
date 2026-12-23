@@ -16,8 +16,19 @@ ADC = Path(__file__).resolve().parent.parent / "modelgen" / "adc"
 DATA = Path(__file__).resolve().parent / "data" / "modelgen_adc"
 SVD = Path(os.environ.get("SVD_ROOT", DATA / "svd"))
 MANUALS = Path(os.environ.get("MANUALS", DATA / "manuals"))
-sys.path.insert(0, str(ADC))
 sys.path.insert(0, str(ADC.parent / "gen"))
+
+
+def adc(name):
+    """A module of modelgen/adc, imported with that folder on sys.path only while importing: left there, its
+    run_tests.py would stand in for tests/run_tests.py in the rest of the suite."""
+    import importlib
+    saved = list(sys.path)
+    sys.path.insert(0, str(ADC))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
 
 pytestmark = pytest.mark.skipif(
     not (SVD / "cmsis-svd-data" / "data" / "STMicro" / "STM32F103xx.svd").exists(),
@@ -27,7 +38,7 @@ CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011"]
 
 
 def check(recipe, tmp_path):
-    import check_recipe
+    check_recipe = adc("check_recipe")
     p = tmp_path / "r.json"
     p.write_text(json.dumps(recipe, ensure_ascii=False))
     return check_recipe.check(str(p), str(SVD), str(MANUALS))
@@ -102,7 +113,7 @@ def test_wrong_figure_page_is_caught(tmp_path):
 
 
 def test_build_replaces_the_block_and_names_the_class(tmp_path):
-    import build
+    build = adc("build")
     gen = "flash: Memory.MappedMemory @ sysbus 0x08000000\n    size: 0x4000\n\n" \
           "adc1: Analog.STM32_ADC @ sysbus <0x40012400, +0x400>\n    IRQ -> nvic@18\n\n" \
           "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n"
@@ -116,7 +127,7 @@ def test_build_replaces_the_block_and_names_the_class(tmp_path):
 
 
 def test_build_refuses_a_recipe_with_faults(tmp_path):
-    import build
+    build = adc("build")
     r = load("stm32f103")
     r["fields"]["EOC"] = ["SR", 3]
     p = tmp_path / "r.json"
@@ -136,7 +147,7 @@ def test_every_version_is_in_the_module():
 
 
 def test_puya_manual_contents_and_figures():
-    import check_recipe
+    check_recipe = adc("check_recipe")
     txt = MANUALS / "py32f030_rm.txt"
     toc = check_recipe.contents(str(txt))
     assert toc["14.10.8"] == (155, 155) and toc["14.3"][0] == 134
