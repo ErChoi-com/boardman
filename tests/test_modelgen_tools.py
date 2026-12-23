@@ -69,7 +69,7 @@ def test_catalogue_flags_classes_that_take_a_plain_bus_registration(work):
 
 def test_catalogue_extend_keeps_every_class_and_value_and_adds_missing_fields(work):
     """--extend: a class only the old catalogue has stays as it was, an old field keeps its value even where
-    this Renode differs, a field the old entry lacks (bus) is added; enums.json is not touched; without
+    this Renode differs, a field the old entry lacks (bus, numbered, nvic_params) is added; enums.json is not touched; without
     --extend both files are written anew. Catches: 101 classes of Renode 1.17.1 lost on a 1.17.0 machine, the
     user's constructors overwritten. Assemblies come from the Renode folder or its bin/."""
     old = {"UART.DemoUART": {"outputs": ["IRQ"], "ctors": [[["frequency", True]]]}, "Old.Gone": {"outputs": [], "ctors": []}}
@@ -78,7 +78,8 @@ def test_catalogue_extend_keeps_every_class_and_value_and_adds_missing_fields(wo
     with C.patched(CAT, assemblies=lambda R: _tables()):
         got = CAT.main(work, "--extend", here=work)
         assert got["Old.Gone"] == {"outputs": [], "ctors": []} and json.loads((work / "enums.json").read_text()) == {"keep": []}
-        assert got["UART.DemoUART"] == {"outputs": ["IRQ"], "ctors": [[["frequency", True]]], "bus": True}, got
+        assert got["UART.DemoUART"] == {"outputs": ["IRQ"], "ctors": [[["frequency", True]]], "bus": True,
+                                        "numbered": False, "nvic_params": []}, got
         assert set(got) == set(old)
         CAT.main(work, here=work)
         assert "Old.Gone" not in json.loads((work / "classes.json").read_text())

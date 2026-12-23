@@ -163,7 +163,8 @@ def constructors(R: Path, types=False):
                 if str(m.Name) != ".ctor":
                     continue
                 params = [p for p in (m.ParamList or []) if p.row.Sequence > 0]
-                kinds = _param_types(T, m.Signature.value if hasattr(m.Signature, "value") else m.Signature)
+                sig = getattr(m, "Signature", None) if types else None   # read only when types are asked for
+                kinds = _param_types(T, getattr(sig, "value", sig)) if sig is not None else []
                 kinds = {p.row.Sequence: kinds[p.row.Sequence - 1] for p in params if p.row.Sequence <= len(kinds)}
                 ps = [(str(p.row.Name), not (p.row.Flags.pdHasDefault or p.row.Flags.pdOptional))
                       + ((kinds.get(p.row.Sequence),) if types else ())
