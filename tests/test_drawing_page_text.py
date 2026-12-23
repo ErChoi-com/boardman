@@ -56,17 +56,18 @@ def test_a_label_beside_a_foreign_wire_is_told_and_on_its_own_wire_is_not(work):
     sch = _fresh(work)
     SC.add_wire(sch, [[101.6, 101.6], [127.0, 101.6]])
     SC.add_label(sch, "SWDIO", 104.14, 101.6)
-    assert _kinds(sch, "text_overlap") == []
+    assert _kinds(sch, "text_overlap") + _kinds(sch, "text_too_close") == []
     end = 104.14 + text_width("SWDIO") + 0.3
     SC.add_wire(sch, [[end + TEXT_ROOM / 2, 96.52], [end + TEXT_ROOM / 2, 100.33]])   # stops above the label's wire
-    told = _kinds(sch, "text_overlap")
+    told = _kinds(sch, "text_too_close")
     assert len(told) == 1 and "SWDIO" in told[0] and "wire" in told[0], told
+    assert _kinds(sch, "text_overlap") == []          # beside it, not on it
 
     sch = _fresh(work)
     SC.add_wire(sch, [[101.6, 101.6], [127.0, 101.6]])
     SC.add_label(sch, "SWDIO", 104.14, 101.6)
     SC.add_wire(sch, [[end + 2.54, 96.52], [end + 2.54, 100.33]])                     # a grid step further: clear
-    assert _kinds(sch, "text_overlap") == []
+    assert _kinds(sch, "text_overlap") + _kinds(sch, "text_too_close") == []
 
 
 def test_a_power_symbols_text_on_another_parts_pin_is_told(work):

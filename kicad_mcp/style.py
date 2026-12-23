@@ -4,8 +4,10 @@ much room between parts), kept in <project folder>/kicad_mcp_style.json. Every t
 check (check_board's 'drawing' section) holds sheets to the same numbers. A tool argument given
 explicitly still wins for that call.
 
-The rules themselves (decaps wired to their pin, ground points down, no overlapping text, ...) are
-not style: they always hold. Only the knobs live here.
+The ways to draw (decaps wired to their pin, ground points down, few crossings, ...) each have an
+on/off switch here, default on, listed in drawing_rules.py with the numbers that belong to them. A
+rule that is off is not drawn to and not judged; the check lists it as off. Two rules have no
+switch: nothing drawn may overlap anything else, and nothing that changes or hides a connection.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import math
 from pathlib import Path
 
 from .app import mcp
+from .drawing_rules import RULES, notes, switched_off, table
 
 FILE = "kicad_mcp_style.json"
 
@@ -45,6 +48,11 @@ FIELDS = {
     "max_crossings": (10, "count", 0, 1000,
                       "the drawing check: most places per sheet where wires of different nets may cross"),
 }
+FIELDS["text_room"] = (0.5, "mm", 0.0, 25.4, "the drawing check: a text closer than this to a foreign wire, pin or "
+                                              "text fails (rule 'spacing')")
+for _r in RULES:   # one on/off switch per drawing rule that may be turned off (drawing_rules.py)
+    if _r.switch:
+        FIELDS[_r.name] = (True, "switch", None, None, f"on/off: {_r.means}")
 FLOWS = {"left_to_right": (1, 0), "right_to_left": (-1, 0), "top_to_bottom": (0, 1), "bottom_to_top": (0, -1),
          "none": None}
 
@@ -68,6 +76,10 @@ def _check(name, v):
             return v.lower()
         if not v.startswith("power:"):
             raise ValueError(f"{name}: {v!r} is not one of {sorted(GROUND_SYMBOLS)} and not a power:... lib_id")
+        return v
+    if kind == "switch":
+        if not isinstance(v, bool):
+            raise ValueError(f"{name} is a switch: true or false, got {v!r}")
         return v
     if kind == "choice":
         if v not in FLOWS:
@@ -122,10 +134,12 @@ def get_schematic_style(path: str | None = None, schematic_path: str | None = No
     (schematic_path works too)."""
     path = _path(path, schematic_path)
     cur = load(path)
-    return {"file": str(_folder(path) / FILE), "settings": cur,
+    return {"file": str(_folder(path) / FILE), "settings": cur, "rules": table(), "off": switched_off(cur),
+            "notes": notes(cur),
             "about": {k: {"default": f[0], "means": f[4], **({"range_mm": [f[2], f[3]]} if f[1] == "mm" else {}),
                          **({"range": [f[2], f[3]]} if f[1] == "share" else {}),
-                         **({"choices": sorted(FLOWS)} if f[1] == "choice" else {})}
+                         **({"choices": sorted(FLOWS)} if f[1] == "choice" else {}),
+                         **({"choices": [True, False]} if f[1] == "switch" else {})}
                       for k, f in FIELDS.items()}}
 
 

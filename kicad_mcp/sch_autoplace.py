@@ -1172,6 +1172,9 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
     given = dict(clearance=clearance, text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane,
                  block_gap=block_gap, margin=margin, label_length=label_length)
+    if label_length is None and not st["long_wires_become_labels"]:
+        given["label_length"] = 0.0               # the rule is off: every connection is drawn as a wire
+    cross = not st["few_crossings"]               # the rule is off: wires may cross
     sp = Spacing(**{k: (st[k] if v is None else v) for k, v in given.items()})
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]
@@ -1212,7 +1215,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     # room in front of the pins that will carry a label is held while the power symbols go down
     with reserve(path, R.label_room(path, nets, sp.label_length or None) if nets else ()):
         for rail in sorted(power):
-            r = _wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol, crossings=False)
+            r = _wire_power(path, rail, sorted(power[rail]), 15.24, ground_symbol, crossings=cross)
             symbols += sum(1 for s in r["symbols"] if s)
     # what the drawing check's floating_cap asks for: the live side of every capacitor to ground ends
     # up wired (not just named) to a pin of a part it is there for
@@ -1224,7 +1227,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
         whole.setdefault(p.ref, {"pins": []})["pins"] += p.pins()
     serve = [q for p in parts if _serves(whole, p.ref) for q in p.pins()]
     routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None,
-                                crossings=False, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
+                                crossings=cross, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
     moved = _tidy_fields(path, sp)
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),

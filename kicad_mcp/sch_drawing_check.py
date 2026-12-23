@@ -7,7 +7,11 @@ sheet can be put through (check_board's 'drawing' section):
 - power_sideways    a power symbol not upright: ground must point down and supplies up (rotation 0)
 - off_grid          a pin end off the 1.27 mm grid
 - text_overlap      a Reference / Value / label on another text, on a body, on another part's pin,
-                    or crossed by a wire. Text widths are KiCad's own (sch_text.text_width)
+                    or crossed by a wire. Text boxes are what KiCad plots (compared in the tests)
+- text_too_close    a text closer than the style's text_room to a foreign wire, pin or text
+- wires_overlap     two wires lying on one line over a stretch
+- stands_alone      a small part wired to no other part, joined to its circuit only by labels or
+                    power symbols, when the part it shares a non-supply net with is on the sheet
 - in_title_block    a part, wire, label or text inside the page's title block (bottom right corner)
 - outside_frame     a part, wire, label or text on or outside the page's frame
 - labels_on_one_point  labels of different names on one point: KiCad joins their nets by name
@@ -27,8 +31,9 @@ sheet can be put through (check_board's 'drawing' section):
                     from the nearest chip, crystal or connector pin on its net: wired, but parked away
 - unwired_part      a part none of whose pins is joined to anything or marked not connected
 
-Every kind is a failure: these are how schematics are drawn, not taste. The knobs (clearance,
-ground symbol) come from the project style (style.py).
+Each kind belongs to one rule of drawing_rules.py. A rule with a switch can be turned off in the
+project style (style.py); its findings are then not judged and the rule is listed under "off".
+Overlaps and anything that changes or hides a connection have no switch.
 """
 from __future__ import annotations
 
@@ -42,6 +47,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .sch_labels import labels_sharing_a_point, refuse_label_on_label  # noqa: F401  (re-exported)
+from .drawing_rules import BY_NAME, notes, switched_off
 from .sch_text import descends, page, text_width
 
 GRID = 1.27
@@ -373,6 +379,57 @@ def _power_down(conn) -> list[tuple[str, str]]:
     return out
 
 
+def _wires_on_wires(conn, segs) -> list[str]:
+    """Two wires lying on one line over a stretch without starting at the same point: the drawing
+    shows one line, and whether the two are joined depends on where their ends fall (KiCad joins a
+    wire's end to a wire it rests on only at a junction), so the reader cannot tell. A stub drawn
+    twice from one end is one wire to KiCad and to the eye, and is not reported."""
+    out = []
+    for i, j in itertools.combinations(range(len(segs)), 2):
+        (a, b), (c, d) = segs[i], segs[j]
+        for ax in (0, 1):                       # both level (ax 1 fixed) or both upright (ax 0 fixed)
+            if a[1 - ax] == b[1 - ax] == c[1 - ax] == d[1 - ax] and a[ax] != b[ax] and c[ax] != d[ax]:
+                lo, hi = max(min(a[ax], b[ax]), min(c[ax], d[ax])), min(max(a[ax], b[ax]), max(c[ax], d[ax]))
+                if hi - lo > 0.01 and not {a, b} & {c, d}:   # a stub drawn twice from one end is one wire to KiCad
+                    out.append(f"wire {a}–{b} and wire {c}–{d} lie on top of each other for {hi - lo:.2f} mm")
+    return out
+
+
+SMALL = 2   # a part with at most this many pins is a small part: it belongs to a circuit, it is not one
+
+
+def _alone(conn) -> list[tuple[str, str]]:
+    """(ref, why) for small parts drawn off by themselves: none of their pins is wired to a pin of
+    another part, while the sheet holds a part they share a net with that is not a supply. Such a
+    part is joined to its circuit by labels or power symbols only (an LED's resistor parked beside
+    the chip, a thermistor's divider resistor across the page). Which part it belongs to comes from
+    the nets alone. Parts that are a circuit's centre are left out: more than two pins, or a
+    connector, switch or other anchor by its reference."""
+    pins, parts, phys, full = conn
+    real = lambda r: not r.startswith("#")  # noqa: E731
+    supply = {full.find(("P", pk)) for r, pk, _, pw, _, _ in pins if pw}
+    supply |= {full.find(n) for n in full.p if n[0] == "N" and n[1] == "power"}
+    on_phys: dict = {}
+    on_full: dict = {}
+    for r, pk, _, _, _, _ in pins:
+        if real(r):
+            on_phys.setdefault(phys.find(("P", pk)), set()).add(r)
+            on_full.setdefault(full.find(("P", pk)), set()).add(r)
+    out = []
+    for ref, d in sorted(parts.items()):
+        if not real(ref) or len(d["pins"]) > SMALL or ref_prefix(ref) in ANCHOR_PREFIXES | {"H", "MH", "TP", "FID", "JP",
+                                                                                           "V", "I", "G"}:   # sources
+            continue
+        if any(on_phys.get(phys.find(("P", pk)), set()) - {ref} for pk in d["pins"]):
+            continue                                  # wired to something
+        mates = sorted({o for pk in d["pins"] if full.find(("P", pk)) not in supply
+                        for o in on_full.get(full.find(("P", pk)), set()) - {ref}})
+        if mates:
+            out.append((ref, f"{ref} stands alone: it shares a net with {', '.join(mates[:4])} on this sheet but is "
+                             "joined only by labels or power symbols; draw it beside that part and wire it"))
+    return out
+
+
 def _crossings(conn, segs) -> list[tuple[tuple, list[str]]]:
     """Places where wires of different connected pieces cross at right angles (a crossing joins
     nothing in KiCad, but it reads as a joint and tangles the drawing): (point, [a pin on each side])."""
@@ -477,7 +534,7 @@ def _gap(a, b) -> float:
 
 
 def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right", flow_share: float = 0.75,
-           max_crossings: int = 0, decap_max: float = 0.0) -> list[dict]:
+           max_crossings: int = 0, decap_max: float = 0.0, text_room: float = TEXT_ROOM) -> list[dict]:
     issues = []
     name = path.name
 
@@ -536,6 +593,10 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         add("flow_backwards", why)
     for why in _power_entry(conn, bodies, flow):
         add("power_entry_late", why)
+    for why in _wires_on_wires(conn, segs):
+        add("wires_overlap", why)
+    for ref, why in _alone(conn):
+        add("stands_alone", why)
     cross = _crossings(conn, segs)
     if len(cross) > max_crossings:
         for pt, (a, b) in cross:
@@ -551,13 +612,20 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
     texts = _text_boxes(tree) + _label_boxes(labels)
     anchor = {id(t): pt for t, (_, _, pt, _) in zip(texts[-len(labels):] if labels else [], labels)}
     pin_lines = _pin_lines(s)
-    near = lambda box: (box[0] - TEXT_ROOM, box[1] - TEXT_ROOM, box[2] + TEXT_ROOM, box[3] + TEXT_ROOM)  # noqa: E731
+    def near(box):
+        """The box with text_room added at its two ends, along the way it reads. Across the line a text
+        only has to clear what it actually touches: labels on neighbouring 2.54 mm rows are ordinary,
+        while a text that runs up to another one, or to a wire's end, reads as one with it."""
+        if box[2] - box[0] >= box[3] - box[1]:
+            return (box[0] - text_room, box[1], box[2] + text_room, box[3])
+        return (box[0], box[1] - text_room, box[2], box[3] + text_room)
+
     for ta, tb in itertools.combinations(texts, 2):
         (ra, fa, ba), (rb, fb, bb) = ta, tb
         if _overlap(ba, bb):
             add("text_overlap", f"{ra} {fa} on {rb} {fb}")
         elif _overlap(near(ba), bb) and ra != rb:
-            add("text_overlap", f"{ra} {fa} less than {TEXT_ROOM} mm from {rb} {fb}: they read as one text")
+            add("text_too_close", f"{ra} {fa} less than {text_room} mm from {rb} {fb}: they read as one text")
     for t in texts:
         ref, field, box = t
         hit = sorted({o for o, b in shapes if _overlap(box, b) and o != ref})
@@ -570,11 +638,15 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
         if wires:
             add("text_overlap", f"{ref} {field} crossed by wire {wires[0][0]}–{wires[0][1]}")
         elif close:
-            add("text_overlap", f"{ref} {field} less than {TEXT_ROOM} mm from wire {close[0][0]}–{close[0][1]}")
-        pins = sorted({pin for pin, sg in pin_lines if pin.rpartition(".")[0] != ref and _seg_in_box(sg, near(box))
-                       and not (own and _on_seg(own, sg, 0.02))})
+            add("text_too_close", f"{ref} {field} less than {text_room} mm from wire {close[0][0]}–{close[0][1]}")
+        foreign = [(pin, sg) for pin, sg in pin_lines if pin.rpartition(".")[0] != ref
+                   and not (own and _on_seg(own, sg, 0.02))]
+        pins = sorted({pin for pin, sg in foreign if _seg_in_box(sg, box)})
+        beside = sorted({pin for pin, sg in foreign if _seg_in_box(sg, near(box))} - set(pins))
         if pins:
             add("text_overlap", f"{ref} {field} on the pin {', '.join(pins)}")
+        if beside:
+            add("text_too_close", f"{ref} {field} less than {text_room} mm from the pin {', '.join(beside)}")
     _page(s.text, bodies, segs, texts, add)
     return issues
 
@@ -682,6 +754,13 @@ def check_drawing(schematic_path: str, clearance_mm: float | None = None) -> dic
     else:
         files = [Path(schematic_path)]
     st = load(schematic_path)
-    issues = [i for f in files for i in _sheet(f, float(clearance_mm), st["flow"], st["flow_share"], st["max_crossings"],
-                                                   st["decap_max"])]
-    return {"passed": not issues, "issues": issues}
+    found = [i for f in files for i in _sheet(f, float(clearance_mm), st["flow"], st["flow_share"], st["max_crossings"],
+                                                  st["decap_max"], st["text_room"])]
+    off = switched_off(st)
+    kinds_off = {k for name in off for k in BY_NAME[name].kinds}
+    issues = [i for i in found if i["kind"] not in kinds_off]
+    return {"passed": not issues, "issues": issues,
+            # rules the project turned off: not judged, so neither passed nor failed
+            "off": [{"rule": name, "why": "off by your settings (kicad_mcp_style.json)",
+                     "findings_not_judged": sum(1 for i in found if i["kind"] in BY_NAME[name].kinds)} for name in off],
+            "notes": notes(st)}
