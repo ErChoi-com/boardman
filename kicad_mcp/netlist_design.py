@@ -80,13 +80,15 @@ def _name_nets(path: str, nets: dict) -> int:
     sch = SC.Sch(path)
     m = R._Model(sch, by_name=False)
     named = {t for _, t, _ in m._labels}
+    from .sch_drawing_check import label_claimer
+    claim = label_claimer(sch)
     added = 0
     for name, pins in nets.items():
         here = [q for q in pins if q in m.pins]
         if name in named or not here:
             continue
         comp = m.comp(m.pins[here[0]]["node"])
-        best = None
+        cands = []
         for cell, items in m.occ.items():
             if len(items) != 1 or items[0][0] != "wint" or m.comp(items[0][1]) != comp:
                 continue
@@ -94,16 +96,22 @@ def _name_nets(path: str, nets: dict) -> int:
             dx, dy = (1, 0) if orient == "H" else (0, -1)
             span = [(cell[0] + dx * k, cell[1] + dy * k) for k in range(1, len(name) + 3)]
             clash = sum(1 for c in span if c in m.geo or any(m.comp(n) != comp for _, n, _ in m.occ.get(c, [])))
-            key = (clash, orient != "H", cell[1], cell[0])
-            if best is None or key < best[0]:
-                best = (key, cell, orient)
-        if best is None:  # pins joined end to end with no wire: a stub off the first pin
+            cands.append(((clash, orient != "H", cell[1], cell[0]), cell, orient))
+        cands.sort(key=lambda c: c[0])
+        if not cands:  # pins joined end to end with no wire: a stub off the first pin
             SC.label_pin(path, here[0], name)
         else:
-            _, cell, orient = best
+            # the first cell where the text, as KiCad draws it, clears every body, text, foreign wire and
+            # pin (the drawing check's own measure, either way round); else the least covered cell
+            pick = next(((cell, ang) for _, cell, orient in cands
+                         for ang in ((0, 180) if orient == "H" else (90, 270))
+                         if claim("label", name, (R._mm(cell[0]), R._mm(cell[1])), ang)), None)
+            if pick is None:
+                pick = (cands[0][1], 0 if cands[0][2] == "H" else 90)
+            cell, ang = pick
             sch = SC.Sch(path)
             refuse_label_on_label(sch.text, name, R._mm(cell[0]), R._mm(cell[1]))
-            sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), 0 if orient == "H" else 90))
+            sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), ang))
             sch.save()
         added += 1
     return added
@@ -462,7 +470,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
         sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
         sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
-    flags = []
+    flags, flagged = [], set()
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
         for n, ps in res["nets"].items():
             if (GROUND.match(n) or POWER.match(n)) and not any(
@@ -473,6 +481,9 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                 q = min(ps, key=kind)
                 SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
                 flags.append(n)
+                flagged.add(str(files[sheet_of[q.split(".")[0]]]))
+        for f in sorted(flagged):   # a flag's name is long: it may have landed beside a wire or another text
+            sch_autoplace.tidy_fields(f)
     if d["intent"]:
         (out / "intent.json").write_text(json.dumps(d["intent"], indent=1), encoding="utf-8")
     erc = run_erc(str(root))

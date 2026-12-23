@@ -612,14 +612,7 @@ def _sheet(path: Path, min_clearance: float = 1.27, flow: str = "left_to_right",
     texts = _text_boxes(tree) + _label_boxes(labels)
     anchor = {id(t): pt for t, (_, _, pt, _) in zip(texts[-len(labels):] if labels else [], labels)}
     pin_lines = _pin_lines(s)
-    def near(box):
-        """The box with text_room added at its two ends, along the way it reads. Across the line a text
-        only has to clear what it actually touches: labels on neighbouring 2.54 mm rows are ordinary,
-        while a text that runs up to another one, or to a wire's end, reads as one with it."""
-        if box[2] - box[0] >= box[3] - box[1]:
-            return (box[0] - text_room, box[1], box[2] + text_room, box[3])
-        return (box[0], box[1] - text_room, box[2], box[3] + text_room)
-
+    near = lambda box: _reading_room(box, text_room)  # noqa: E731
     for ta, tb in itertools.combinations(texts, 2):
         (ra, fa, ba), (rb, fb, bb) = ta, tb
         if _overlap(ba, bb):
@@ -716,18 +709,39 @@ def _shapes(bodies: dict) -> list:
     return [(ref, (l - 0.2, t - 0.2, r + 0.2, b + 0.2)) for ref, bs in bodies.items() for l, t, r, b in bs]
 
 
-def label_claimer(s: SC.Sch):
+def _reading_room(box, room):
+    """The box with `room` added at its two ends, along the way it reads. Across the line a text only
+    has to clear what it actually touches: labels on neighbouring 2.54 mm rows are ordinary, while
+    a text that runs up to another one, or to a wire's end, reads as one with it."""
+    if box[2] - box[0] >= box[3] - box[1]:
+        return (box[0] - room, box[1], box[2] + room, box[3])
+    return (box[0], box[1] - room, box[2], box[3] + room)
+
+
+def label_claimer(s: SC.Sch, room: float | None = None):
     """For drawing new labels on sheet `s` (as saved): claim(head, text, (x, y), angle) is True,
-    and keeps that box for later claims, when the label's text would pass text_overlap here (no
-    other text, label, body or wire in its box)."""
+    and keeps that box for later claims, when the label's text would pass the drawing check here:
+    no other text, label, body, foreign wire or foreign pin in its box, none within the style's
+    text_room of its ends, and the page's frame and title block clear."""
+    from .style import load
+    if room is None:
+        room = load(str(s.path))["text_room"]
     tree = s.tree
     segs, labels = _wires_and_labels(tree)
     taken = [b for _, _, b in _text_boxes(tree) + _label_boxes(labels)]
-    taken += [b for _, b in _shapes(R.body_boxes(str(s.path)))]
+    bodies = [b for _, b in _shapes(R.body_boxes(str(s.path)))]
+    pins = [sg for _, sg in _pin_lines(s)]
+    pg = page(s.text)
 
     def claim(head: str, text: str, at: tuple, ang: int) -> bool:
         box = _label_boxes([(head, text, at, ang)])[0][2]
-        if any(_overlap(box, b) for b in taken) or any(_seg_in_box(sg, box) for sg in segs):
+        wide = _reading_room(box, room)
+        if any(_overlap(wide, b) for b in taken) or any(_overlap(box, b) for b in bodies):
+            return False
+        if any(_seg_in_box(sg, wide) and not _on_seg(at, sg, 0.02) for sg in segs + pins):
+            return False
+        f, t = pg["frame"], pg["title_block"]
+        if box[0] < f[0] or box[1] < f[1] or box[2] > f[2] or box[3] > f[3] or _overlap(box, t):
             return False
         taken.append(box)
         return True

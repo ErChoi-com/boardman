@@ -120,15 +120,22 @@ def _clusters(cells: dict, reach: int) -> list:
 _CAP = re.compile(r"C\d+\.\d+")
 
 
+_SMALL = re.compile(r"(?:C|R|L|D|FB|F|TH|RV|LED|RN)\d+\..*")   # pins of two-pin passives, by reference
+
+
 def _merge_caps(groups: list, cells: dict) -> list:
-    """A group of nothing but capacitor pins (a decoupling bank) is never left on its own: it joins
-    the nearest group with a real load, so every decap is wired in parallel with what it decouples."""
+    """A group with capacitor pins and nothing they decouple (a bank, with or without a pull-up on the
+    same rail) is never left on its own: it joins the nearest group with a chip, connector or module
+    pin, so every decap is wired in parallel with what it decouples."""
     def gap(a, b):
         return min(abs(cells[p][0] - cells[q][0]) + abs(cells[p][1] - cells[q][1]) for p in a for q in b)
+    def served(p):   # what a capacitor decouples: a chip, connector or module, not another small part
+        return not _SMALL.fullmatch(p)
     groups = [list(g) for g in groups]
     while True:
-        loads = [g for g in groups if not all(_CAP.fullmatch(p) for p in g)]
-        lone = next((g for g in groups if all(_CAP.fullmatch(p) for p in g)), None)
+        loads = [g for g in groups if any(served(p) for p in g)]
+        # a bank with only small parts beside it (a pull-up on the same rail) is still on its own
+        lone = next((g for g in groups if any(_CAP.fullmatch(p) for p in g) and not any(served(p) for p in g)), None)
         if lone is None or not loads:
             return groups
         target = min(loads, key=lambda g: gap(lone, g))
