@@ -37,6 +37,19 @@ DMAMUX_WIRING = {
     "g431": (["[0-5] -> dma1@[1-6]", "[6-11] -> dma2@[1-6]"], "RM0440 p.420 (category 2: STM32G431)"),
     "c011": (["[0-2] -> dma@[1-3]"], "not stated in RM0490 (Table 49 p.245 lists requests only); taken one-to-one"),
 }
+# Blocks the generated model leaves out that the tests' clock set-up needs (a generator fault, listed in the
+# report). Added to both runs. L151: no RCC; RCC_CR's ready bits sit one above their on bits (HSION 0 / HSIRDY 1,
+# MSION 8 / MSIRDY 9, HSEON 16 / HSERDY 17, PLLON 24 / PLLRDY 25; RM0038 §6.3.1 p.139-140).
+MISSING_BLOCKS = {
+    "l151": ("rcc", "0x40023800", "0x400", """if request.IsInit:
+    regs = {}
+elif request.IsWrite:
+    regs[request.Offset] = request.Value
+else:
+    v = regs.get(request.Offset, 0)
+    request.Value = v | (((v & 0x01010101) << 1) if request.Offset == 0 else 0)
+""", "RM0038 §6.3.1 p.139-140"),
+}
 TODAY_FEED = {"STM32_ADC": "feedsample", "STM32H7_ADC": "channel", "STM32G0_ADC": "channel",
               "STM32L5_ADC": "channel", "STM32F0_ADC": "channel"}
 
@@ -76,6 +89,11 @@ def main(argv):
     else:
         cls = re.search(rf"^{adc}: Analog\.(\w+)", text, re.M).group(1)
         feed = TODAY_FEED.get(cls, "channel")
+    if chip in MISSING_BLOCKS and not re.search(rf"^{MISSING_BLOCKS[chip][0]}:", text, re.M):
+        name, base, size, script, _ = MISSING_BLOCKS[chip]
+        py = os.path.abspath(os.path.join(work, f"{chip}.{name}.py"))
+        open(py, "w").write(script)
+        text += f'\n{name}: Python.PythonPeripheral @ sysbus {base}\n    size: {size}\n    initable: true\n    filename: "{py}"\n'
     if chip in DMAMUX_WIRING:
         b = B.block(text, "dmamux")
         kept = [ln for ln in b.splitlines() if not re.match(r"\s*\[[\d-]+\]\s*->", ln)]
@@ -85,11 +103,18 @@ def main(argv):
     elf = firmware(chip, work)
     volts = {int(k): v for k, v in exp["inputs"].items()}
     words = len(exp["results"])
-    vals, out = run_fw.run(repl, elf, adc, 0x20000100, words, secs, volts, feed=feed)
+    try:
+        vals, out = run_fw.run(repl, elf, adc, 0x20000100, words, secs, volts, feed=feed)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:   # the model crashed or hung: every word counts as read 0
+        out = str(e)
+        crash = re.search(r"\[ERROR\] ([^\n]*)", out)
+        print(f"{chip} {mode}: the run did not finish ({crash.group(1) if crash else 'timeout'}); "
+              "every judged word counts as failed")
+        vals = None
     counts = {"passed": 0, "FAILED": 0, "not judged": 0}
     for r in exp["results"]:
-        got = vals[r["word"]]
-        v = judge(r, got)
+        got = vals[r["word"]] if vals else 0
+        v = judge(r, got) if vals else ("not judged" if r["expect"] == "not known" else "FAILED")
         counts[v] += 1
         e = r["expect"]
         es = e if isinstance(e, str) else f"{e['min']}..{e['max']}" if isinstance(e, dict) else f"0x{e:X}"
