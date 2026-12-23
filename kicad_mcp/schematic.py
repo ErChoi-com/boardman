@@ -54,11 +54,21 @@ def _lib_text(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
-def _lib_block(lib_text: str, name: str) -> str:
+@lru_cache(maxsize=32)
+def _lib_index(lib_text: str) -> dict[str, tuple[int, int]]:
+    """Where each symbol of a library stands: {its name as written, quotes included: (start, end)}."""
+    out: dict[str, tuple[int, int]] = {}
     for s, e in S.top_level_blocks(lib_text, "symbol"):
-        if lib_text.startswith(f"(symbol {S.q(name)}", s):
-            return lib_text[s:e]
-    raise KeyError(name)
+        if m := re.compile(r'\(symbol ("(?:[^"\\]|\\.)*")').match(lib_text, s):
+            out.setdefault(m.group(1), (s, e))
+    return out
+
+
+def _lib_block(lib_text: str, name: str) -> str:
+    at = _lib_index(lib_text).get(S.q(name))
+    if at is None:
+        raise KeyError(name)
+    return lib_text[at[0]:at[1]]
 
 
 def _prop_name(prop: str) -> str:
