@@ -141,8 +141,10 @@ class _Item:
         self.body = _shift(outline, x, y)
         self.lane_gap = min(sp.clear, 1.27)  # a pin run only needs room for a wire
         self.lanes = {}
-        run = sp.pin_lane if lanes else sp.sat_lane
+        lane = sp.pin_lane if lanes else sp.sat_lane
+        room = getattr(part, "port_room", {})    # a pin that carries a port flag keeps the flag's length free
         for n, (px, py, (ox, oy)) in self.pins.items():
+            run = max(lane, room.get(n, 0.0))
             ex, ey = px + ox * run, py + oy * run
             self.lanes[n] = (min(px, ex) - 0.6, min(py, ey) - 0.6, max(px, ex) + 0.6, max(py, ey) + 0.6)
 
@@ -1165,6 +1167,7 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
     a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
     top of a part in line with the pin, never onto a cell another net connects at)."""
+    from .sch_drawing_check import label_claimer
     from .sch_power import label_spot
     spot = label_spot(path, pin, kind, name, 1, peers=peers)
     sch = SC.Sch(path)
@@ -1172,10 +1175,84 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     ox, oy = pi["outward"]
     ang = SC._DIR_ANGLE.get((ox, oy), 0)
     run = None
+    head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+    claim = label_claimer(sch)
+    if spot and not claim(head, name, (R._mm(spot[0][-1][0]), R._mm(spot[0][-1][1])), spot[1]):
+        spot = None            # the cells were free, but the flag as KiCad draws it lies on something
     if not spot:
+        # a straight stub out of this pin, or out of another pin of the same net on this sheet (they
+        # are one net, wired or labelled together), to the first end where the flag as KiCad draws
+        # it clears every body, text, pin and the page's frame: the drawing check's own measure
+        m = R._Model(sch, by_name=False)
+        fronts = {}
+        for n_, q in m.pins.items():
+            for i in (1, 2):
+                fronts.setdefault((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i), set()).add(n_)
+        for k in range(1, 13):
+            for q_ in [pin] + [p_ for p_ in peers if p_ != pin and p_ in m.pins]:
+                if q_ not in m.pins:
+                    continue
+                c0, (qx, qy) = m.pins[q_]["cell"], m.pins[q_]["out"]
+                cells = [(c0[0] + qx * i, c0[1] + qy * i) for i in range(1, k + 1)]
+                if any(c in m.occ or c in m.geo or fronts.get(c, {q_}) - {q_} for c in cells):
+                    continue
+                end = (R._mm(cells[-1][0]), R._mm(cells[-1][1]))
+                if claim(head, name, end, SC._DIR_ANGLE.get((qx, qy), 0)):
+                    pin, pi = q_, SC._pin_xy(sch, q_)
+                    ox, oy = qx, qy
+                    ang = SC._DIR_ANGLE.get((qx, qy), 0)
+                    run = cells
+                    break
+            if run:
+                break
+        if run is None and pin in m.pins:
+            # no stub fits: a point on the net's own wire (a label joins a wire anywhere along it)
+            comp = m.comp(m.pins[pin]["node"])
+            own = sorted(c for c, items in m.occ.items()
+                         if items and all(it[0] in ("wint", "wend") and m.comp(it[1]) == comp for it in items))
+            for c in own:
+                for a_ in (0, 180, 90, 270):
+                    if claim(head, name, (R._mm(c[0]), R._mm(c[1])), a_):
+                        on_wire = ((R._mm(c[0]), R._mm(c[1])), a_)
+                        break
+                else:
+                    continue
+                break
+            else:
+                on_wire = None
+            tap = None
+            if not on_wire:   # then a short stub off that wire, out to the first clear end
+                for k in range(1, 9):
+                    for c in own + [m.pins[pin]["cell"]]:
+                        for d in ((1, 0), (-1, 0), (0, -1), (0, 1)):
+                            cells = [(c[0] + d[0] * i, c[1] + d[1] * i) for i in range(1, k + 1)]
+                            if any(q in m.occ or q in m.geo or fronts.get(q, {pin}) - {pin} for q in cells):
+                                continue
+                            a_ = SC._DIR_ANGLE.get(d, 0)
+                            if claim(head, name, (R._mm(cells[-1][0]), R._mm(cells[-1][1])), a_):
+                                tap = (c, cells[-1], a_)
+                                break
+                        if tap:
+                            break
+                    if tap:
+                        break
+            if tap:
+                c, end, a_ = tap
+                u, v = (R._mm(c[0]), R._mm(c[1])), (R._mm(end[0]), R._mm(end[1]))
+                refuse_label_on_label(sch.text, name, *v)
+                sch.insert(SC._wire([u, v]))
+                if c != m.pins[pin]["cell"]:
+                    sch.insert(SC._junction_block(u))
+                on_wire = (v, a_)
+            if on_wire:
+                refuse_label_on_label(sch.text, name, *on_wire[0])
+                sch.insert(SC._label_block(kind, name, on_wire[0][0], on_wire[0][1], on_wire[1]).replace(
+                    "(shape bidirectional)", f"(shape {shape})"))
+                sch.save()
+                return
+    if not spot and run is None:
         m = R._Model(sch, by_name=False)
         c0 = m.pins[pin]["cell"] if pin in m.pins else (R._c(pi["x_mm"]), R._c(pi["y_mm"]))
-        head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
         fronts = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                   for n, q in m.pins.items() if n != pin for i in (1, 2)}
 
@@ -1190,12 +1267,19 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
         if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
             run = next((r for r in runs if not any(c in m.occ or c in m.geo for c in r)), None)
             if run is None:
-                raise ValueError(f"no free room to re-attach the {kind} label {name!r} on {pin}: "
-                                 f"give the layout more room (block_gap, pin_lane) or move the label")
+                # nowhere at all: the flag goes on the pin's own end, pointing out. The connection is
+                # right and the drawing check names what the flag lies on; raising here would leave a
+                # finished sheet without its port
+                refuse_label_on_label(sch.text, name, pi["x_mm"], pi["y_mm"])
+                sch.insert(SC._label_block(kind, name, pi["x_mm"], pi["y_mm"], ang).replace(
+                    "(shape bidirectional)", f"(shape {shape})"))
+                sch.save()
+                return
     if spot:
         cells, ang, junction = spot
         pts = [(R._mm(c[0]), R._mm(c[1])) for c in cells]
-        pts[0] = (pi["x_mm"], pi["y_mm"]) if not junction else pts[0]
+        if not junction and cells[0] == (R._c(pi["x_mm"]), R._c(pi["y_mm"])):
+            pts[0] = (pi["x_mm"], pi["y_mm"])     # (a spot found from another pin of the net starts at that pin)
         if junction:
             sch.insert(SC._junction_block(pts[0]))
     else:
@@ -1206,6 +1290,37 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
                                                                               f"(shape {shape})"))
     sch.save()
+
+
+def _replace_port_if_bad(path, kind, name, shape, pin, peers=()) -> bool:
+    """Take the port label `name` off and attach it again when, on the sheet as it now is, its flag
+    lies on a body, another text, a foreign wire or pin, or within the style's text_room of one. Its
+    old stub stays (it is on the net; the new spot may be a point on it). Returns whether it moved."""
+    from .sch_drawing_check import label_claimer
+    head = {"local": "label", "global": "global_label"}.get(kind, "hierarchical_label")
+    sch = SC.Sch(path)
+    text = sch.text
+    hit = None
+    for s_, e_ in S.top_level_blocks(text, head):
+        t = S.parse(text[s_:e_])
+        if str(t[1]) == name:
+            hit = (s_, e_, t)
+            break
+    if hit is None:
+        return False
+    s_, e_, t = hit
+    at = S.first(t, "at")
+    ls = text.rfind("\n", 0, s_) + 1
+    sch.text = (text[:ls] + text[e_:].lstrip("\n")) if text[ls:s_].strip() == "" else text[:s_] + text[e_:]
+    sch.save()
+    ok = label_claimer(SC.Sch(path))(head, name, (float(at[1]), float(at[2])), round(float(at[3]) if len(at) > 3 else 0) % 360)
+    if ok:
+        sch = SC.Sch(path)
+        sch.text = text
+        sch.save()
+        return False
+    _reattach_port(path, kind, name, shape, pin, peers)
+    return True
 
 
 @mcp.tool()
@@ -1323,6 +1438,11 @@ def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None
     sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
     from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
+    for kind, name, shape, pin in ports:   # stub, flag and its text, straight out of the pin
+        ref, _, num = pin.rpartition(".")
+        for p in parts:
+            if p.ref == ref and num in p.numbers:
+                p.port_room = {**getattr(p, "port_room", {}), num: 2.54 + text_width(name) + 2.6 + 1.27}
     plan, paper = _layout(parts, nets, power, anchors, sp, _variant.get("chain_first", True))
     text = sch.text
     text, _ = _strip(text, ("wire", "junction", "label", "no_connect", "global_label", "hierarchical_label"))
@@ -1371,6 +1491,10 @@ def _auto_layout_once(schematic_path: str, nets: dict, power: dict | None = None
     routed = R.route_schematic(path, nets, max_detour=3.0, max_length=sp.label_length or None,
                                 crossings=cross, must_wire=live, served_by=serve) if nets else {"wired": 0, "labelled": 0, "connections": 0}
     moved = _tidy_fields(path, sp)
+    # the port flags went on first, into room the later steps may have filled: on the finished sheet,
+    # each flag the drawing check would fault is taken off and put where the check passes it
+    for kind, name, shape, pin in ports:
+        _replace_port_if_bad(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
     return {"placed": len(parts), "blocks": len(plan), "paper": paper,
             "anchors": sorted({p.ref for p in parts if p.anchor}),
             "connections": routed.get("connections", 0), "wired": routed["wired"], "labelled": routed["labelled"],
