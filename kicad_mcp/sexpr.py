@@ -90,7 +90,8 @@ def q(s: str) -> str:
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-_MARK = re.compile(r'"(?:[^"\\]|\\.)*"|[()]', re.S)    # a whole string (its brackets don't count), or one bracket
+# a whole string (its brackets don't count), one bracket, or the quote of a string that never ends
+_MARK = re.compile(r'"(?:[^"\\]|\\.)*"|["()]', re.S)
 
 
 def block_end(text: str, start: int) -> int:
@@ -104,6 +105,8 @@ def block_end(text: str, start: int) -> int:
             depth -= 1
             if depth == 0:
                 return m.end()
+        elif m.end() - m.start() == 1:
+            break
     raise ValueError("Unbalanced s-expression")
 
 
@@ -122,6 +125,8 @@ def _spans(text: str, start: int):
                 yield child, m.end()
             elif depth == 0:
                 return
+        elif m.end() - m.start() == 1:
+            return
 
 
 @lru_cache(maxsize=8)

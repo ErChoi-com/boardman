@@ -1,0 +1,102 @@
+"""design_from_netlist takes pins, parts and footprints as a person writes them, and an error says what was meant.
+
+Why: a first netlist for a flash chip, a regulator or a microcontroller used to come back three times: pins had to be
+spelled as KiCad stores them (~{WP}/IO_{2}), every unused GPIO listed by hand, and a mistyped part gave 'no symbol'
+with nothing near it, followed by an error for each net that part was on. These tests fail if a person's spelling is
+refused, if a spelling that could mean two pins is guessed at, if a wildcard hides an unwired supply pin, or if one
+mistake is reported twice.
+"""
+from __future__ import annotations
+
+from kicad_mcp import netlist_design as N
+
+FLASH = "U1 Memory_Flash:W25Q32JVSS W25Q32JVSS SOIC8\n"
+
+
+def _check(text):
+    return N.check(N.parse(text))
+
+
+def _errors(text) -> list[str]:
+    return _check(text)[1]
+
+
+def test_a_pin_answers_to_every_way_of_writing_it():
+    """KiCad's own text, without the overbar and subscript, either half of a slashed name, any case, the number."""
+    for pin in ("~{WP}/IO_{2}", "WP/IO2", "IO2", "io2", "wp", "3"):
+        res, _ = _check(FLASH + f"R1 R 1k 0603\nX: U1.{pin} R1.1\n")
+        assert res["nets"]["X"] == ["U1.3", "R1.1"], pin
+
+
+def test_a_name_that_fits_two_pins_is_asked_about_not_guessed():
+    """The two halves of a dual driver both have an IN+: neither is picked."""
+    spell = N._spellings(["A/IN", "B/IN", "OUT"])
+    assert sorted(spell["IN"]) == ["A/IN", "B/IN"] and spell["OUT"] == ["OUT"]
+    errs = []
+    pins = N._Pins({"U1": 0}, {"U1": {"1": ["1"], "2": ["2"], "A/IN": ["1"], "B/IN": ["2"]}}, {"U1": {}},
+                   {"U1": {}}, errs)
+    assert pins.find("U1.in", "X") is None
+    assert "A/IN (pin 1) or B/IN (pin 2)" in errs[0] and "number" in errs[0]
+
+
+def test_an_exact_name_wins_over_a_half_of_another():
+    """A pin called just EN is meant by EN, though another is called EN/UVLO."""
+    pins = N._Pins({"U1": 0}, {"U1": {"1": ["1"], "2": ["2"], "EN": ["1"], "EN/UVLO": ["2"]}}, {"U1": {}},
+                   {"U1": {}}, [])
+    assert pins.find("U1.EN", "X") == ["U1.1"]
+
+
+def test_a_wildcard_takes_the_pins_left_over_and_never_a_supply():
+    """NC: U1.* covers the free signal pins only: VCC and GND left open stay an error, a wired pin stays wired."""
+    res, errs = _check(FLASH + "R1 R 1k 0603\nCS: U1.CS R1.1\nNC: U1.* R1.2\n")
+    assert "U1.1" not in res["nc"] and {"U1.2", "U1.3", "U1.5", "U1.6", "U1.7"} <= set(res["nc"])
+    assert len(errs) == 1 and "unconnected 4 GND, 8 VCC (" in errs[0], errs
+
+
+def test_a_wildcard_written_before_a_named_pin_does_not_take_it():
+    """The order of the NC words doesn't matter, nor that of NC and the nets."""
+    a, _ = _check(FLASH + "R1 R 1k 0603\nNC: U1.* U1.CS\nQ: U1.IO0 R1.1\n")
+    assert "U1.1" in a["nc"] and "U1.5" not in a["nc"] and a["nets"]["Q"][0] == "U1.5"
+
+
+def test_pins_the_symbol_calls_no_connect_need_no_word():
+    """A TSSOP regulator's NC pins are marked by themselves; they no longer have to be listed."""
+    lib = "Regulator_Linear:AP2112K-3.3"
+    out, _, types, _ = N._symbol_pins(lib, None)
+    free = [n for n, t in types.items() if t == "no_connect"]
+    assert free, "the symbol has none any more: pick another part"
+    res, errs = _check(f"U1 {lib} x SOT23-5\nC1 C 1u 0603\nVIN: U1.VIN U1.EN C1.1\nGND: U1.GND C1.2\nO: U1.VOUT\n")
+    assert [f"U1.{n}" for n in free] == res["nc"] and not any("unconnected" in e for e in errs), errs
+
+
+def test_a_part_without_a_footprint_takes_its_symbols_own():
+    """- and a line that stops at the value (fields may follow) both do; a symbol that names none says so."""
+    lib = "Regulator_Linear:AMS1117-3.3"
+    for line in (f"U1 {lib} AMS1117-3.3 - LCSC=C6186", f"U1 {lib} AMS1117-3.3 LCSC=C6186", f"U1 {lib} AMS1117-3.3"):
+        d = N.parse(line)
+        assert N.check(d)[0]["parts"]["U1"][2] == "Package_TO_SOT_SMD:SOT-223-3_TabPin2", line
+        assert d["fields"].get("U1", {}).get("LCSC") in ("C6186", None)
+    assert any("Device:R names no footprint" in e for e in _errors("R1 R 10k -"))
+
+
+def test_near_names_are_offered_for_parts_and_footprints():
+    """A symbol, a library or a footprint that isn't there comes with what it was probably meant to be."""
+    say = " | ".join(_errors("U1 LM358 x SOIC8\nU2 Regulator_Linear:AMS1117-33 x SOIC8\n"
+                             "U3 Regulator_Linear:AMS1117-3.3 x Package_TO_SOT_SMD:SOT-223-3\n"))
+    assert "Amplifier_Operational:LM358" in say
+    assert "Regulator_Linear:AMS1117-3.3" in say
+    assert "Package_TO_SOT_SMD:SOT-223-3_TabPin2" in say
+
+
+def test_one_mistake_is_reported_once():
+    """A part that isn't there makes one error, not one more for every net it was on; a net that truly has a single
+    pin is still an error."""
+    errs = _errors("U9 Nope:Missing x SOIC8\nR1 R 1k 0603\nEN: U9.EN R1.1\nOUT: U9.OUT R1.2\n")
+    assert len(errs) == 1 and errs[0].startswith("U9:"), errs
+    assert any(e == "net LONE: 1 pin" for e in _errors("R1 R 1k 0603\nLONE: R1.1\nNC: R1.2\n"))
+
+
+def test_unconnected_pins_are_named():
+    """The pins left open come with their names, in number order, so the next netlist can wire them."""
+    errs = _errors(FLASH + "GND: U1.GND U1.CS\n")
+    assert any("2 DO/IO1, 3 WP/IO2, 5 DI/IO0, 6 CLK, 7 HOLD/RESET/IO3, 8 VCC" in e for e in errs), errs
