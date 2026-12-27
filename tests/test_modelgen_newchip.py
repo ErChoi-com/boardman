@@ -203,6 +203,8 @@ def test_what_a_loading_model_cannot_do_is_in_its_notes(tmp_path):
     """An I2C of the register layout with TIMINGR (every STM32 since the F0: RM0091 26.7) on Renode's F1 class, SysTick without a clock and timers at a
     borrowed one. Catches: STM32U575's model, whose I2C answers nothing, coming out with a verdict LOADS and no word of it; the F1's own I2C, or the
     right class, called wrong."""
+    import evaluate  # noqa: F401 - it puts a cache before read_svd: a file written again must still be read again
+
     def svd(*regs):
         f = tmp_path / "chip.svd"
         one = "".join(f"<register><name>{r}</name><addressOffset>{4 * i:#x}</addressOffset></register>" for i, r in enumerate(regs))
