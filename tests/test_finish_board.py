@@ -9,6 +9,8 @@ is called ok with something left, or if a run that breaks leaves the project cha
 from __future__ import annotations
 
 import json
+import math
+from collections import Counter
 from pathlib import Path
 
 import pcbnew
@@ -132,6 +134,27 @@ def test_rounds_stop_at_a_clean_board_and_a_board_it_sized_grows(work, monkeypat
     assert abs(z - second) < 0.3
 
 
+def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_smaller(work, monkeypatch):
+    """Two sizes side by side, the pour as large as the board in each; the smaller is best unless something is open."""
+    base = str(_new(work))
+    did = F._set_up(base, None, "jlcpcb")
+    asked = _fake(monkeypatch, [{}, {"tracks_mm": 130}, {}, {"open": 1}])
+    rows = F._rounds(base, work / "w", did, True, 6, 999)
+    forget()
+    full, small = (list(F._size_for(load(base), k)) for k in F.SIZES[:2])
+    assert [r["board_mm"] for r in rows] == [full, small] and full == list(did["board_mm"]) and small[0] < full[0]
+    for s in asked[0]:
+        b = load(s["pcb"])
+        assert [round(v / 1e6) for v in (b.Zones()[0].GetBoundingBox().GetWidth(), b.Zones()[0].GetBoundingBox().GetHeight())] \
+            == s["board_mm"]
+    assert min(rows, key=F._rank)["board_mm"] == small
+    rows = F._rounds(base, work / "w2", did, True, 6, 999)
+    assert min(rows, key=F._rank)["board_mm"] == full
+    # parts that stay put are routed on the board as it is
+    _fake(monkeypatch, [{}, {}])
+    assert not any("board_mm" in r for r in F._rounds(base, work / "w3", did, False, 6, 999))
+
+
 def test_an_outline_the_user_drew_never_grows(work, monkeypatch):
     base = str(_new(work))
     set_board_outline(base, 100, 100, 40, 30)
@@ -224,7 +247,8 @@ def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
     asked = _fake(monkeypatch, [{"open": 1}] * 4)
     F._rounds(base, work / "w", did, True, 4, 999)
     forget()
-    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == [10, 45]
+    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == \
+        [10, F._size_for(load(base), F.GROW * F.SIZES[2])[0]]
 
 
 def _drop(b, ref, x, y, rot=0):
@@ -401,3 +425,85 @@ def test_which_pads_are_joined_solidly_and_which_left_out(board, monkeypatch):
     how = {(f.GetReference(), p.GetNumber()): p.GetLocalZoneConnection() for f in load(board).GetFootprints() for p in f.Pads()}
     assert how["J1", "1"] == pcbnew.ZONE_CONNECTION_FULL and how["R1", "2"] == pcbnew.ZONE_CONNECTION_NONE
     assert how["J1", "2"] == how["R1", "1"] == pcbnew.ZONE_CONNECTION_INHERITED
+
+
+def test_four_layers_give_ground_and_the_busiest_supply_a_layer_each(work):
+    """Asked for four layers: ground whole on the first inside, the supply with the most pads on the second, no signal
+    on either, nothing open; a board with pours of its own gets no others; never fewer layers than it has."""
+    pcb = str(_new(work))
+    did = F._set_up(pcb, None, "jlcpcb", None, 4)
+    forget()
+    assert did["copper_layers"] == 4 and load(pcb).GetCopperLayerCount() == 4
+    b = load(pcb)
+    pads = Counter(p.GetNetname() for f in b.GetFootprints() for p in f.Pads())
+    busiest = max(("+3V3", "VBUS"), key=lambda n: pads[n])
+    assert {b.GetLayerName(z.GetFirstLayer()): z.GetNetname() for z in b.Zones()} == {"In1.Cu": "GND", "In2.Cu": busiest}
+    assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 2)
+    forget()
+    assert load(pcb).GetCopperLayerCount() == 4 and len(load(pcb).Zones()) == 2
+    r = F.finish_board(pcb, tries=2)
+    forget()
+    assert r["ok"], r["left"]
+    assert not [t for t in load(pcb).GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetLayerName().startswith("In")]
+
+
+def test_no_size_tried_is_too_short_for_the_longest_part(work, monkeypatch):
+    """A 61 mm header on a board of few parts: a tenth less each way left it off the board. With one try, or one at a
+    time, the picked size itself goes first."""
+    pcb = str(work / "l" / "l.kicad_pcb")
+    design_from_netlist(str(work / "l"), "l", "J1 Connector_Generic:Conn_01x24 LONG Connector_PinHeader_2.54mm:PinHeader_1x24_P2.54mm_Vertical\n"
+                        "R1 R 1k 0603\nA: J1.1 R1.1\nB: J1.2 R1.2\nNC: J1.*\n")
+    did = F._set_up(pcb, None, "jlcpcb")
+    for k in F.SIZES:
+        assert F._size_for(load(pcb), k)[0] >= 61 + 4
+    asked = _fake(monkeypatch, [{}, {}])
+    assert F._rounds(pcb, work / "w", did, True, 1, 99)[0]["board_mm"] == list(did["board_mm"]) and len(asked[0]) == 1
+
+
+def test_four_layers_asked_for_on_a_finished_two_layer_board(work):
+    """The usual way there: two layers didn't hold it. The pours outside stay, ground and the supply come inside."""
+    from kicad_mcp.routing import add_zone
+    pcb = str(_new(work))
+    F._set_up(pcb, None, "jlcpcb")
+    add_zone(pcb, "GND", layer="F.Cu", fill=False)
+    assert "In1.Cu" in F._set_up(pcb, None, "jlcpcb", None, 4)["pour"]
+    forget()
+    b = load(pcb)
+    assert sorted(b.GetLayerName(z.GetFirstLayer()) for z in b.Zones()) == ["B.Cu", "F.Cu", "In1.Cu", "In2.Cu"]
+    assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 4)      # a second time: nothing more
+
+
+def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, monkeypatch):
+    """1.5 A through a 0.2 mm track: clean for DRC, no use as a board. Another round of the same size; the one whose power
+    is wide enough wins although its copper is longer. And the finder names the track, and only with loads to go by."""
+    from kicad_mcp.routing import add_track
+    base = str(_new(work))
+    did = F._set_up(base, None, "jlcpcb")
+    thin = {"done": {"left": [], "power_too_thin": ["VBUS: track 1"]}}
+    asked = _fake(monkeypatch, [thin, thin, {"tracks_mm": 500}, {"open": 1}])
+    rows = F._rounds(base, work / "w", did, True, 6, 999)
+    assert len(asked) == 2 and min(rows, key=F._rank)["name"] == "placement-3"
+    assert asked[1][0]["board_mm"] == list(F._size_for(load(base), F.SIZES[2]))       # not grown
+    # as wide as the pin's own pad: another layout can't do better, so no other round
+    asked = _fake(monkeypatch, [{"done": {"left": [], "power_too_thin": [f"VM: track 1{F.PIN_WIDE} U1.2: ..."]}}] * 2)
+    F._rounds(base, work / "w2", did, True, 6, 999)
+    assert len(asked) == 1
+    monkeypatch.undo()
+    b = load(base)
+    a, z = (next(p.GetPosition() for p in b.FindFootprintByReference(r).Pads() if p.GetNetname() == "VBUS") for r in ("J1", "U1"))
+    add_track(base, [[a.x / 1e6, a.y / 1e6], [z.x / 1e6, z.y / 1e6]], width_mm=0.2, net="VBUS")
+    intent = Path(base).parent / "intent.json"
+    it = {"rails": {"VBUS": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}}
+    intent.write_text(json.dumps(it), encoding="utf-8")
+    assert F._too_thin(base) == []
+    intent.write_text(json.dumps({**it, "loads": {"+3V3": 1.5}}), encoding="utf-8")
+    told = F._too_thin(base)
+    assert told and all(t.startswith("VBUS: track") for t in told) and "allowed" in told[0], told
+
+
+def test_labels_with_no_room_count_before_the_size():
+    row = lambda name, mm, **done: {"name": name, "open": 0, "errors": 0, "tracks_mm": 100.0, "vias": 1, "board_mm": mm,  # noqa: E731
+                                    "done": {"left": [], **done}}
+    rows = [row("small", [20, 20], labels_with_no_room=["R1"]), row("middle", [22, 22]), row("large", [25, 25]),
+            row("silk", [18, 18], left=["Silkscreen overlap"])]
+    assert [r["name"] for r in sorted(rows, key=F._rank)] == ["middle", "large", "small", "silk"]

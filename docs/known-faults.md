@@ -93,8 +93,10 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
-- one stretch per power net can stay thinner than its current asks where the copper round it leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper names it
-- the size finish_board picks is a guess from the parts' area (a third of the board); it grows a board that doesn't route and never shrinks one that does with room to spare
-- finish_board lays out one side: parts on the top, two copper layers poured; four layers get a ground plane on In1 and nothing on In2
+- a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). finish_board names such a stretch under power_too_thin and check_copper fails it; 2 oz copper, or copper.temp_rise_c of 13 or more in the intent, settles it
+- check_copper says of a short thin stretch how warm it may get with the copper at its ends, and fails it all the same: that is a calculation, and no standard or measurement of one was found. A via passes on the same sum, up to twice its IPC-2221 current: that was measured (Brooks and Adam, Signal Integrity Journal, Nov 2019) and the sum puts all four of their vias warmer than they were
+- with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
+- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3. The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
+- finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so

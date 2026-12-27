@@ -426,8 +426,11 @@ A new board in three calls:
    doesn't know. Pins are written as you would say them (`U2.IO2`, any case), `NC: U1.*` covers the pins left over
    (never a supply), a footprint of `-` is the symbol's own.
 2. `finish_board`: the fab's limits, a net class the finest pins can take, a board size if you give none, a ground
-   pour, then several placements placed and routed side by side; the best is kept, ground is poured on the top too,
-   the labels are tidied and DRC is run. `left` lists what still needs you. What you have set or placed stays.
+   pour, then several placements placed and routed side by side; ground is poured on the top too, the labels are
+   tidied, DRC is run and the best is kept: nothing open, power copper wide enough for the loads in `intent`, room
+   for the labels, then the smallest board (when the size is left to it).
+   `layers=4` gives ground and the busiest supply a layer each. `left` lists what still needs you. What you have
+   set or placed stays.
 3. `fab_package` (or `order_files=True` on `finish_board`). `check_board` before it: it judges the design against the
    currents and voltages you put in `intent`.
 
