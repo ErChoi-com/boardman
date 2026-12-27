@@ -44,10 +44,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import stm32_clocks, usb_overlay
+from . import stm32_clocks, stm32_setup, usb_overlay
 from ..app import mcp
+from .elf_info import read_elf
 from .fw_build import Options as BuildOptions
-from .fw_chips import limits_of
+from .fw_chips import chip_of, limits_of, rcc_address
 from .fwsim import chip_for
 from ..checks.verdict import verdict
 
@@ -98,7 +99,7 @@ MAX_ERRORS = 20
 # its chip file names but doesn't model, (tag: '<name>'); and on a chip with an SVD file a register by its name, which reads as
 # after a reset. The last two are real peripherals: no fault of the firmware, which runs as if they were dead
 NOTHING_THERE = re.compile(r"(?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-f]+)[^\]]*\] )?(?:\(tag: '(?P<tag>[^']+)'\) )?(?P<how>Read|Write)\w+ "
-                           r"(?:of value (?P<value>0x[0-9A-Fa-f]+) )?(?:from|to) (?:non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)|"
+                           r"(?:of value (?P<value>0x[0-9A-Fa-f]+) )?(?:from|to) (?:non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)(?:, value (?P<after>0x[0-9A-Fa-f]+))?|"
                            r"an unimplemented register (?P<name>[^:]+):(?P<reg>\S+) \((?P<svd>0x[0-9A-Fa-f]+)\))")
 NOTHING_BLOCK = 0x400                 # accesses this close are one peripheral: ST lays them out on 1 KB steps
 # where each family has something, in 1 KB steps (address / 0x400, hex): the peripheral blocks of the makers' SVD files
@@ -837,6 +838,10 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         lines.append("")
         ports.setdefault(port, []).append((n, f"{_ident(ref)}@0"))
         d.update(port=port, line=n)
+        # an F1's port in Renode takes no signal from a timer, so the LED hangs on the timer itself, where the pin file names the channel
+        if cpu == "stm32f103" and (m := re.fullmatch(r"TIM(\d+)_CH(\d)", (fw["pins"].get(d["pin"]) or {}).get("function", "").upper())):
+            lines += [f"timer{m[1]}:", f"    {int(m[2]) - 1} -> {_ident(ref)}@0", ""]
+            d["timer"] = m[0]
     for ref, d in sorted(buttons.items()):
         port, n = _renode_port(d["pin"])
         lines.append(f"{_ident(ref)}: Miscellaneous.Button @ {port} {n}")
@@ -1092,11 +1097,22 @@ for _name, _path in %(leds)r:
     _m[_path].StateChanged += _led_tap(_name)
 """
 '''
-# which of SysTick and the timers count at the run's end: what isn't known of their clock is only told of a program that uses them
-_CLOCKS_DONE = '''python """
-_f = open(%(dir)r + '/clocks.txt', 'w')
-from Antmicro.Renode.Peripherals.Timers import STM32_Timer
-_f.write(' '.join(['SysTick'][:_m.SystemBus.ReadDoubleWord(0xE000E010) & 1] + [_m.GetLocalName(t) for t in _m.GetPeripheralsOfType[STM32_Timer]() if t.ReadDoubleWord(0) & 1]))
+# every bit that the firmware ever set in the RCC, by offset: some chips' models don't give them back. Hooks and monitor meet in `sys`
+_RCC_TAP = '''python """
+import sys
+_rcc = {}
+def _rcc_tap(offset, value):
+    _rcc[offset] = _rcc.get(offset, 0) | value
+sys.tw_rcc = _rcc_tap
+"""
+'''
+# the chip as the run leaves it, for _after_run
+_CHIP_DONE = '''python """
+import json
+_cpu = _m['sysbus.cpu']
+_f = open(%(path)r, 'w')
+_f.write(json.dumps({'registers': dict([(n, int(_m.SystemBus.ReadDoubleWord(a))) for n, a in %(registers)r]), 'rcc': globals().get('_rcc'),
+                     'pc': int(str(_cpu.PC), 0), 'exception': int(str(_cpu.GetRegister(25)), 0) & 511}))
 _f.close()
 """
 '''
@@ -1201,6 +1217,55 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
                 cmds = [f"sysbus.{adc} SetVoltage {round(v * 1e6)} {chans[pin]}"]
         out.append((float(t), i, cmds, dict(e)))
     return [(t, cmds, e) for t, _, cmds, e in sorted(out, key=lambda x: (x[0], x[1]))]
+
+
+NO_FAULT_REGISTERS = ("stm32f0", "stm32l0")        # Cortex-M0 and M0+: that they stopped in a fault is all they tell
+
+
+def _looked_at(cpu: str, part: str, firmware: str | None, leds: dict) -> dict:
+    """What run_firmware reads of an STM32 when the run ends: {registers: {name: address}, chip, pins, periph}. Empty for other chips."""
+    from .bench import repl_info
+    if not cpu.startswith("stm32"):
+        return {}
+    periph, chip = repl_info(cpu)["periph"], chip_of([part])
+    fw = read_firmware(firmware) if firmware else {"pins": {}}
+    counting = {n: d["addr"] for n, d in periph.items() if d["type"] == "Timers.STM32_Timer"}
+    return {"registers": {"SysTick": 0xE000E010, **{f"{n}.CR1": at for n, at in counting.items()}, **stm32_setup.probe({*fw["pins"], *(d["pin"] for d in leds.values())}, chip, periph)},
+            "chip": chip, "fw": fw, "periph": periph, "part": part, "leds": leds}
+
+
+def _after_run(look: dict, end: dict, log: Path, elf: str) -> tuple[list, list, list, set]:
+    """(errors, pins set up otherwise than the pin file says, what isn't checked, which of SysTick and the timers count) from the chip as it ended."""
+    regs, chip, periph = end["registers"], look["chip"], look["periph"]
+    counting = {n.removesuffix(".CR1") for n, v in regs.items() if (n == "SysTick" or n.startswith("timer")) and v & 1}
+    errors, other, unchecked = [], [], []
+    if (n := end["exception"]) == 3 and renode_cpu(look["part"]).startswith(NO_FAULT_REGISTERS):
+        errors.append("the firmware ended in a HardFault (a null pointer called, an address that isn't there, an undefined instruction): "
+                      "renode(open=...) with run and stack shows where")
+    elif n >= 16 and any(x.name.split("@")[0] == "Default_Handler" and x.address <= end["pc"] < x.address + max(x.size, 8) for x in read_elf(elf).symbols.values()):
+        errors.append(f"the firmware ended in Default_Handler, an endless loop: interrupt {n - 16} is on and has no handler of its own")
+    if chip is None:
+        return errors, other, [f"whether the firmware sets up clocks, pins and baud rates as the chip needs is not checked: no data for {look['part']} here"], counting
+    rcc = end["rcc"]
+    switched_on = {int(at): v for at, v in rcc.items()} if rcc is not None else _rcc_writes(log, rcc_address(chip.facts["series"]))
+    apb = stm32_clocks.apb_clocks(look["fw"], look["part"])
+    of = {n: apb[1 if d["addr"] < stm32_clocks.APB2_FROM else 2] for n, d in periph.items()} if apb else None
+    e, other, unchecked = stm32_setup.judge(look["fw"]["pins"], chip, regs, switched_on, {n for n, d in periph.items() if d["type"] == "UART.STM32_UART"}, of)
+    if chip.facts["series"] == "stm32f1":
+        unchecked += [f"{ref} on {d['pin']}: a peripheral drives the pin, and Renode's STM32F1 ports pass nothing of that on, so the LED shows nothing. For a "
+                      f"timer's channel give the pin's function in the pin file ({d['pin']}: TIM3_CH1, say)"
+                      for ref, d in sorted(look["leds"].items()) if "timer" not in d and stm32_setup.mode("stm32f1", regs, d["pin"])[0] == "af"]
+    return errors + e, other, unchecked, counting
+
+
+def _rcc_writes(log: Path, base: int) -> dict[int, int]:
+    """As _RCC_TAP, for a chip whose file has no RCC: Renode then logs each write to it, with its value."""
+    out: dict = {}
+    with open(log, encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            if "Write" in ln and (m := NOTHING_THERE.search(ln)) and 0 <= (at := int(m["at"] or m["svd"], 16) - base) < NOTHING_BLOCK:
+                out[at] = out.get(at, 0) | int(m["value"] or m["after"] or "0", 16)
+    return out
 
 
 def _is_real(at: int, part: str) -> bool | None:
@@ -1325,8 +1390,9 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     time. Returns {uart: {name: text}, leds: [{led, t, on}], inputs: [{at, ...the input, uart:
     {name: text printed from it to the next}}], held, errors, not_modelled, ran_seconds, dir}.
     errors includes reads and writes at addresses where the chip has nothing (told by its family, so not what only
-    another chip of the family has, nor RAM or flash beyond this one's size); not_modelled, those to a real
-    peripheral that Renode leaves out.
+    another chip of the family has, nor RAM or flash beyond this one's size) and, on an STM32, what works in Renode only: a clock
+    never turned on, a bus pin set up wrong, a fault or stray interrupt at the end; set_up_otherwise, pins that ended unlike the pin
+    file; not_modelled, accesses to a real peripheral that Renode leaves out.
     Renode: the RENODE environment variable (executable or folder) or PATH. firmware: its pin file,
     which settles which bus a part is on and the pulls, and names the chip: another than the board's is refused.
     inputs: what happens to the board at a virtual time `at` (seconds), checked before the run:
@@ -1376,6 +1442,9 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]
+    look = _looked_at(ex["cpu"], next(n for n in S.part_names if renode_cpu(n)), firmware, ex["leds"])
+    if "rcc" in look.get("periph", ()):
+        resc += [_RCC_TAP, 'sysbus SetHookBeforePeripheralWrite sysbus.rcc "import sys; sys.tw_rcc(int(offset), int(value))"']
     chip_paths = {d["path"]: d["ref"] for d in ex["attached"] if "chip" in d}
     resc += [f"logLevel 2 {path}" for path in chip_paths]       # what a chip of the user's own has to say (silicon/)
     now = 0.0
@@ -1386,9 +1455,9 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         resc += [*map(_lasting, cmds), f'python "_mark({i})"']
     if seconds > now:
         resc.append(f'emulation RunFor "{seconds - now:.6f}"')
-    (out / "clocks.txt").unlink(missing_ok=True)
-    if ex["cpu"].startswith("stm32"):
-        resc.append(_CLOCKS_DONE % {"dir": d})
+    (out / "chip.json").unlink(missing_ok=True)
+    if look:
+        resc.append(_CHIP_DONE % {"path": d + "/chip.json", "registers": sorted(look["registers"].items())})
     if ex["usb"]:
         resc.append(_USB_DONE % {"path": d + "/usb.json", "host": f"sysbus.{ex['usb']}"})
     resc += [_DONE % {"dir": d}, "quit"]
@@ -1434,9 +1503,12 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         errors.append(f"Renode stopped before the run ended: see {log}")
     nowhere, unmodelled = _nothing_there(log, next(n for n in S.part_names if renode_cpu(n)))
     errors += nowhere
-    counting = set((out / "clocks.txt").read_text(encoding="utf-8").split()) if (out / "clocks.txt").is_file() else set()
+    set_up, unchecked, counting = [], [], set()
+    if (out / "chip.json").is_file():
+        wrong, set_up, unchecked, counting = _after_run(look, json.loads((out / "chip.json").read_text(encoding="utf-8")), log, elf)
+        errors += wrong
     clock = [n for n in ex["clock"] if counting - ({"SysTick"} if n.startswith("timers:") else set())]
-    host, not_modelled = {}, [*ex["not_modelled"], *clock, *not_compared, *unmodelled]
+    host, not_modelled = {}, [*ex["not_modelled"], *clock, *unchecked, *not_compared, *unmodelled]
     not_modelled += [f"{ref}: {why}" for path, ref in chip_paths.items()
                      for why in dict.fromkeys(re.findall(rf"\[WARNING\] {re.escape(path.removeprefix('sysbus.'))}: (.+)", text))]
     if ex["usb"] and (out / "usb.json").is_file():
@@ -1444,5 +1516,5 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]
         errors += _some(dict.fromkeys("USB: " + e["why"] for e in host["usb"]["errors"]), str(out / "usb.json"))
     return {"uart": uart, **host, "leds": transitions, "inputs": applied, "held": ex["held"], "errors": errors,
-            "not_modelled": not_modelled, "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
+            **({"set_up_otherwise": set_up} if set_up else {}), "not_modelled": not_modelled, "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
             "dir": str(out)}

@@ -49,6 +49,17 @@ def of_timers(fw: dict, part: str, core_hz: float, timers: dict[str, int]) -> tu
     return {t: round(hz[1 if at < APB2_FROM else 2]) for t, at in timers.items()}, said
 
 
+def apb_clocks(fw: dict, part: str) -> dict[int, float] | None:
+    """{1: APB1's Hz, 2: APB2's}, or None where the pin file and the chip's limits leave them open."""
+    row, core = next((r for r in LIMITS if re.match(r[0], part, re.I)), None), fw.get("sysclk_hz")
+    if not row or not core or re.match(CORE_ABOVE_AHB, part, re.I):
+        return None
+    of = {n: fw.get("apb1_prescaler" if re.match(ONE_APB, part, re.I) else f"apb{n}_prescaler") for n in (1, 2)}
+    if any(not of[n] and core > row[1 + n] * 1e6 for n in of):
+        return None
+    return {n: core / (of[n] or 1) for n in of}
+
+
 def over(fw: dict, part: str) -> list[tuple[int, float, float]]:
     """[(APB, its Hz, the most it takes)] for each prescaler of the pin file that leaves its APB too fast."""
     row = next((r for r in LIMITS if re.match(r[0], part, re.I)), None)

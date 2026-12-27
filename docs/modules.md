@@ -193,6 +193,7 @@ kicad_mcp/
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
     stm32_clocks.py      what clock an STM32's timers have, from the pin file's core clock and APB prescalers
+    stm32_setup.py       after a run on an STM32: clock enables, pin modes, alternate functions and baud rates against the pin file
     usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                          (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                          On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -343,6 +344,7 @@ tests/
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
   test_stm32_clocks.py an STM32's PWM and timer interrupts against (PSC+1)(ARR+1)/f, on six families, on the bench and in the co-simulation
+  test_stm32_setup.py  firmware that works in Renode only is told: a clock never on, a wrong pin mode or function, a fault, a stray interrupt
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its

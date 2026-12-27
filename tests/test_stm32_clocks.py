@@ -64,7 +64,10 @@ void Reset_Handler(void)
     R(0x58024400) |= 1 << 16; while (!(R(0x58024400) & 1 << 17)) { } R(0x58024410) = 2;
 #endif
 #endif
-    R(GPIOEN) |= GPIOBITS; R(APB1ENR) |= 3; R(APB2ENR) |= 1u << TIMXBIT;
+#ifndef FORGET
+    R(GPIOEN) |= GPIOBITS; R(APB1ENR) |= 3;
+#endif
+    R(APB2ENR) |= 1u << TIMXBIT;
     out(GPIOB, 1); out(GPIOA, 8);
 #ifdef OLD_GPIO
     R(GPIOB) = (R(GPIOB) & ~15u) | 9;
@@ -86,7 +89,7 @@ _estack = 0x20001800; SECTIONS { .text : { KEEP(*(.isr_vector)) *(.text*) *(.rod
 """
 
 
-def _made(work, chip: str, crystal: str = "") -> tuple[str, str, str]:
+def _made(work, chip: str, crystal: str = "", *flags: str) -> tuple[str, str, str]:
     """(schematic, pin file, ELF): the PWM lights D1, each timer's interrupt toggles an LED."""
     lib, core, clock, *_ = CHIPS[chip]
     sch = board(lib, chip, {"LED_R": "PB0", "PLUS1": "PB1", "PLUS2": "PA8", **({"XI": "PH0", "XO": "PH1"} if crystal else {})},
@@ -105,7 +108,7 @@ def _made(work, chip: str, crystal: str = "") -> tuple[str, str, str]:
     (work / "fw.ld").write_text(LD, encoding="utf-8")
     elf = work / f"{chip}.elf"
     subprocess.run([gcc, f"-mcpu={core}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", *(f"-D{k}={v}" for k, v in has.items()),
-                    *{"F1": ["-DOLD_GPIO"], "H7": ["-DH7"] + ["-DHSE"] * bool(crystal)}.get(family, []), "-T", str(work / "fw.ld"), str(work / "fw.c"), "-o", str(elf)], check=True, capture_output=True)
+                    *{"F1": ["-DOLD_GPIO"], "H7": ["-DH7"] + ["-DHSE"] * bool(crystal)}.get(family, []), *flags, "-T", str(work / "fw.ld"), str(work / "fw.c"), "-o", str(elf)], check=True, capture_output=True)
     return sch, str(pins), str(elf)
 
 
@@ -131,8 +134,6 @@ def test_timers_keep_the_time_the_registers_say(work, chip):
     out = F.run_firmware(sch, elf, pins, seconds=0.12, out_dir=str(work / "r"))
     assert out["errors"] == [] and not [n for n in out["not_modelled"] if n.startswith("timers")], out
     for led, seconds in _expected(chip).items():
-        if led == "D1" and chip[5:7] == "F1":
-            continue
         assert _period(out["leds"], led) == pytest.approx(seconds, rel=0.002), (chip, led)
 
 
