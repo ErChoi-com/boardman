@@ -108,7 +108,8 @@ def test_an_argument_a_tool_has_not_got_is_refused(work):
 def test_texts_name_tools_as_they_are_listed(work):
     """Descriptions and errors, but not a path or a net that happens to hold an old name."""
     assert app.now_names("Use list_nets first") == "Use list(nets=...) first"
-    assert app.now_names("no board at /x/list_nets/b") == "no board at /x/list_nets/b"
+    for where in ("/x/list_nets/b", "/x/7-list_nets/b", "C:\\x\\list_nets", "/x/list_nets-2/b.kicad_pcb"):
+        assert app.now_names(f"no board at {where}") == f"no board at {where}"
     assert app._advice({"net": "add_via", "fix": "add_via there"}) == {"net": "add_via", "fix": "add(via=...) there"}
     listed = {t.name for t in asyncio.run(app.mcp.list_tools())}
     old = set(app._ALL) - listed

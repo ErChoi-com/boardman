@@ -67,9 +67,9 @@ mcp = FastMCP(
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
         "list, get, delete, move, connect, check, export...) take one keyword naming what they act on, with its "
         "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
-        "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} says "
-        "otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
-        "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest. "
+        "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} (column \"...\") "
+        "says otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
+        "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
         "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
         "add(symbol=...) and connect(label=...) in the schematic -> sync_pcb_from_schematic -> auto_place or "
         "place/move footprints -> add(zone=...) -> route(board=...) -> fill_zones -> run_drc -> render(3d={..., "
@@ -297,7 +297,7 @@ def replaced(name: str, now: str) -> None:
 @functools.lru_cache(maxsize=None)
 def _old_names() -> tuple:
     now = {m: f"{f}({k}=...)" for f, ks in FAMILIES.items() for k, m in ks.items() if m != f} | REPLACED
-    return now, re.compile(rf"(?<![\w./'\"])({'|'.join(sorted(now, key=len, reverse=True))})(?![\w(/]|\.\w)")
+    return now, re.compile(rf"(?<![\w./'\"\\-])({'|'.join(sorted(now, key=len, reverse=True))})(?![\w(/\\-]|\.\w)")
 
 
 def now_names(text: str) -> str:

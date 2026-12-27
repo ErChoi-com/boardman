@@ -161,6 +161,9 @@ def test_rows_given_twice_are_sent_once():
     fails = answer.elsewhere(["erc: a", "erc: b"], "sections")
     assert fails == ["erc: a", "erc: b"]
     assert answer.fit({"failures": fails, "sections": {"erc": ["a", "b"]}}) == {"failures": {"count": 2, "in": "sections"}, "sections": {"erc": ["a", "b"]}}
+    many = [f"part {i // 2}: x" for i in range(40)] + ["drawing: y"] * 9
+    sent = answer.fit({"failures": answer.elsewhere(many, "sections")})["failures"]
+    assert sent["count"] == 49 == sum(sent["kind"].values()) and sent["kind"]["drawing"] == 9
     assert answer.fit({"failures": answer.elsewhere([], "sections")}) == {"failures": []}
 
 

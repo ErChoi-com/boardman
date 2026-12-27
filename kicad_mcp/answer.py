@@ -158,7 +158,10 @@ def counts_by(rows: list) -> dict:
     """{field: {value: count}} for the fields that sort these rows into a few groups."""
     if rows and all(isinstance(r, str) for r in rows):          # 'wires_cross: the wire from ...'
         kinds = Counter(m[1] if (m := re.match(r"([\w. -]{1,40}): ", r)) else "other" for r in rows)
-        return {"kind": dict(kinds.most_common(GROUPS))} if 1 < len(kinds) and kinds["other"] < len(rows) / 2 else {}
+        top = dict(kinds.most_common(GROUPS))
+        if rest := len(rows) - sum(top.values()):       # so that the counts add up
+            top["other"] = top.get("other", 0) + rest
+        return {"kind": top} if 1 < len(kinds) and kinds["other"] < len(rows) / 2 else {}
     if not rows or not all(isinstance(r, dict) for r in rows):
         return {}
     out = {}
@@ -245,7 +248,7 @@ class _Cutter:
 def _whole(node):
     """The result with every list that a tool shortened itself whole again, and rows given twice only once."""
     if isinstance(node, Elsewhere) and node:
-        return {"count": len(node), "in": node.where}
+        return {"count": len(node), **counts_by(node), "in": node.where}
     if isinstance(node, First):
         node = node.whole
     if isinstance(node, dict):
@@ -258,7 +261,7 @@ def _whole(node):
 def _once(node):
     """The result with rows given twice only once."""
     if isinstance(node, Elsewhere) and node:
-        return {"count": len(node), "in": node.where}
+        return {"count": len(node), **counts_by(node), "in": node.where}
     if isinstance(node, dict):
         return {k: _once(v) if isinstance(v, (dict, list)) else v for k, v in node.items()}
     if type(node) is list:
