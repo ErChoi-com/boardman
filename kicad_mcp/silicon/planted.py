@@ -239,8 +239,7 @@ def _run_on(desc: Description, planted: Path, numbers: list[int], tests: list[st
 
 def _child(path: str, planted: str, job: str) -> None:
     """One hand: a line for each fault, [its number, the test that noticed it or null]."""
-    from .check import tests_of
-    from .sim import ChipSim
+    from .sim import ChipSim, tests_of
     desc, of = load(path), json.loads(Path(job).read_text(encoding="utf-8"))
     built = build(replace(desc, sources=(Path(planted),)), planted=True)
     tests = [(n, t) for n, t in tests_of(desc) if n in of["tests"]]

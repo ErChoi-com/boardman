@@ -146,7 +146,7 @@ def test_r3_r7_r8_what_comes_during_the_reading_is_told_next(chip):
     chip.read("guard_was_silent")
     for name in CLEARS:
         if name == "guard_was_silent":
-            continue                            # the address was a word, so no silence can begin here
+            continue                            # it takes 500 ms: test_r6_a_silence_is_told_afterwards
         if name == "queue_lost":
             turn(chip, "left", 0, 4 * 17)
         chip.select(True)
@@ -282,7 +282,7 @@ def frame(chip):
 
 
 def test_r5_each_servo_has_its_own_width(chip):
-    for on, widths in ((0xF, [0, 85, 170, 255]), (0b0110, [250, 1, 2, 4]), (0b1001, [8, 0, 0, 16])):
+    for on, widths in ((0xF, [0, 85, 170, 255]), (0b0110, [250, 2, 1, 4]), (0b1001, [9, 0, 0, 16])):
         for i, w in enumerate(widths):
             chip.write("servo_width", w, i)
         chip.write("servo_on", on)
@@ -316,8 +316,11 @@ def test_r6_servos_stop_with_the_microcontroller(chip):
 def test_r6_a_silence_is_told_afterwards(chip):
     """So the firmware knows that the chip woke up anew, or let go of the servos."""
     assert chip.read("guard_was_silent") and not chip.read("guard_was_silent")
+    chip.select(True)                           # the silence comes in the middle of reading it: 0 is sent, so it is told the next time
+    chip.spi_byte(0x80 | chip.registers["guard_was_silent"]["address"])
     chip.ms(501)
-    assert chip.read("servo_on") == 0
+    assert chip.spi_byte(0) == 0
+    chip.select(False)
     assert chip.read("guard_was_silent") and not chip.read("guard_was_silent")
 
 

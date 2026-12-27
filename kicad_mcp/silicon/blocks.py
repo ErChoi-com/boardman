@@ -227,7 +227,8 @@ def verilog(top: str, blocks: list[Block]) -> str:
                 pass                        # a register below
             elif any(r.block == b.name and r.read == port for r in regs):
                 r = next(r for r in regs if r.block == b.name and r.read == port)
-                wires.append(f"wire {to} = taken && taken_address == 7'd{r.address} && {'sent[0]' if r.bits == 1 else f"sent[{min(r.bits, 8) - 1}:0] != 0"};")
+                seen = "sent[0]" if r.bits == 1 else f"sent[{min(r.bits, 8) - 1}:0] != 0"
+                wires.append(f"wire {to} = taken && taken_address == 7'd{r.address} && {seen};")
             elif output:
                 wires.append(f"wire {width + ' ' if width else ''}{to};")
             else:

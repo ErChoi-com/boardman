@@ -6,7 +6,6 @@ In a process of its own (_child), since the chip's Verilog and its tests can han
 from __future__ import annotations
 
 import ast
-import importlib.util
 import json
 import re
 import subprocess
@@ -24,10 +23,9 @@ from .fpga import FOLDER as FPGA, clear as clear_fpga, fit
 from . import blocks, planted
 from .later import whole_chip
 from .layout import FOLDER as LAYOUT, clear, lay_out, whole_folder
-from .sim import ChipSim
+from .sim import TEST_PREFIX, TESTS, ChipSim, tests_of
 
-TESTS, WAVES = "test.py", "waves"
-TEST_PREFIX = "test_"
+WAVES = "waves"
 STAGES = ("test", LAYOUT, "chip", FPGA)
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 WAKES = (1, 2, 3)           # the random states that the registers wake up in, by their seeds: a real chip's are different each time
@@ -47,14 +45,6 @@ def _why(e: BaseException) -> str:
     at = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).name == TESTS]
     line = f"{TESTS}:{at[-1].lineno}: {at[-1].line}: " if at else ""
     return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"
-
-
-def tests_of(desc: Description) -> list[tuple]:
-    """[(name, function)] of the chip's test.py, in the order they stand in it."""
-    spec = importlib.util.spec_from_file_location("chip_test", desc.folder / TESTS)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return [(n, f) for n, f in vars(module).items() if n.startswith(TEST_PREFIX) and callable(f)]
 
 
 def about(must: dict, tests: list[str]) -> dict[str, list[str]]:

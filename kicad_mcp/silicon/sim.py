@@ -12,11 +12,13 @@ ChipSim(..., trace="waves.vcd") writes every pin and register over time, for a w
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 from pathlib import Path
 
 from .build import Built, build
-from .description import load
+from .description import Description, load
 
+TESTS, TEST_PREFIX = "test.py", "test_"
 RESET_CLOCKS = 8        # how long the reset pin is held at the start; model.cs does the same
 
 
@@ -191,3 +193,11 @@ class ChipSim:
             if not late:
                 self._put(s["sck"], idle)
         return got
+
+
+def tests_of(desc: Description) -> list[tuple]:
+    """[(name, function)] of the chip's test.py, in the order they stand in it."""
+    spec = importlib.util.spec_from_file_location("chip_test", desc.folder / TESTS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return [(n, f) for n, f in vars(module).items() if n.startswith(TEST_PREFIX) and callable(f)]
