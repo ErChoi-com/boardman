@@ -266,8 +266,9 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
             # the pins and alternate functions on which a timer's channel comes out complementary (CHxN)
-            "timer_n_af": sorted(f"{port}#{int(pin)}@{int(af)}" for port in ports for pin, af in
-                                 re.findall(r"\[\s*(\d+)\s*,\s*(\d+)\s*[,\]]", periph[port]["props"].get("invertedAFPins", ""))),
+            "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
+                                 (re.findall(r"\d+", x) for x in re.findall(r"\[([\d,\s]+)\]", periph[port]["props"].get("invertedAFPins", "")))
+                                 for af in afs),
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
             "not_simulated": not_simulated, **board}

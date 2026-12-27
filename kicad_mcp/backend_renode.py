@@ -30,7 +30,8 @@ TIMER_REGS = (("CR1", 0x00), ("CCMR1", 0x18), ("CCMR2", 0x1C), ("CCER", 0x20), (
               ("CCR1", 0x34), ("CCR2", 0x38), ("CCR3", 0x3C), ("CCR4", 0x40))
 # STM32's timers whose outputs a break register switches: nothing leaves the chip until BDTR.MOE is set (RM0091 17.4.18)
 MOE_TIMERS = ("timer1", "timer8", "timer15", "timer16", "timer17", "timer20")
-BDTR, MOE = 0x44, 1 << 15
+CCER, BDTR = 0x20, 0x44
+MOE = 1 << 15 | 1 << 14         # set by the firmware, or with AOE by the timer itself at its next update
 MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
 COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
@@ -204,7 +205,7 @@ for _name, _path in LEDS:
 _f1_ports()
 def _was_reset(m):
     _odr.clear()
-    _bdtr.clear()
+    _kept.clear()
     _f1_ports()
     for again in list(_board.values()):
         again()
@@ -253,14 +254,14 @@ def _f1_read(p, name, offset, value, auto):
     now = _f1_inputs(_f1_cfg(p))
     return (int(value) & ~now) | (_odr.get(name, 0) & now)
 sys.tw_f1_write, sys.tw_f1_read = _f1_write, _f1_read
-_bdtr = {}                                      # Renode's timers don't keep BDTR, which holds MOE: kept here, for two hooks each
-def _bdtr_write(name, offset, value):
-    if offset == BDTR:
-        _bdtr[name] = int(value)
+_kept = {}          # Renode's timers don't keep BDTR (MOE) nor CCER's bits for CHxN: both are kept here, for two hooks each
+def _timer_write(name, offset, value):
+    if offset in KEPT:
+        _kept[name, offset] = int(value)
     return value
-def _bdtr_read(name, offset, value):
-    return _bdtr.get(name, 0) if offset == BDTR else value
-sys.tw_bdtr_write, sys.tw_bdtr_read = _bdtr_write, _bdtr_read
+def _timer_read(name, offset, value):
+    return _kept.get((name, offset), 0) if offset in KEPT else value
+sys.tw_timer_write, sys.tw_timer_read = _timer_write, _timer_read
 def _free(port, n, ext, f1):
     _board[port, n] = lambda: _free(port, n, ext, f1)
     p = _m['sysbus.' + port]
@@ -321,6 +322,8 @@ def timer_duty(regs: dict, ch: int, n: bool = False):
     if not regs["CR1"] & 1 or not (on_n if n else on) or not regs.get("BDTR", MOE) & MOE:
         return None
     ccmr = regs["CCMR1"] if ch < 2 else regs["CCMR2"]
+    if _bits(ccmr, 0 if ch % 2 == 0 else 8, 2):
+        return None                     # CCxS: an input, and the bits below are its filter
     ocm = _bits(ccmr, 4 if ch % 2 == 0 else 12, 3)
     arr = regs["ARR"]
     ccr = regs[f"CCR{ch + 1}"]
@@ -440,13 +443,13 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nBDTR = {BDTR}\n"
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
         for t in self._moe:
             for when, what in (("BeforePeripheralWrite", "write"), ("AfterPeripheralRead", "read")):
-                r.cmd(f"sysbus SetHook{when} sysbus.{t} \"import sys; value = sys.tw_bdtr_{what}('{t}', offset, value)\"")
+                r.cmd(f"sysbus SetHook{when} sysbus.{t} \"import sys; value = sys.tw_timer_{what}('{t}', offset, value)\"")
 
     # -- the board's side
     def set_inputs(self, pins, volts, driven=frozenset()):

@@ -64,6 +64,7 @@ STANDINS = {
     "pot_end_ohms": (0.01, 0.005, 0.02, "thumbstick pot end resistance, as a share of the track"),
     "ferrite_ohms": (0.2, 0.05, 0.6, "ferrite bead's DC resistance (what it does at high frequency is left out)"),
 }
+LATER_STANDINS = ("ferrite_ohms",)     # added since: drawn apart, or every seed's part values would move
 TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part classes; pots are +-20 %
 NO_LOAD = "a connector or protection part: carries no load at these levels"
 LINK_OHMS = 1e-3                # a 0 ohm link
@@ -100,7 +101,7 @@ NOT_MODELLED = [
     "are left out; each Board lists what it skipped and why.",
     "Temperature: everything runs at 27 C; a polyfuse never trips.",
     "A pot is an ideal linear track with end resistance; a stick's springs, dead zone and wear are not.",
-    "A Zener breaks down at its nominal voltage with 5 ohm; a TVS and a diode whose voltage can't be read are left out.",
+    "A Zener breaks down at its nominal voltage with 5 ohm; a TVS, or a Zener whose value gives no voltage, only conducts forward.",
     "The MCU's pins are switches and pulls (40 ohm, 40 k) with 5 pF, and its supply current a fixed 22 mA: "
     "no I/O protection diodes, no current that changes with what the firmware does.",
     "A level change on a pin is a step at the start of a slice and a PWM edge takes 20 ns; ringing faster "
@@ -168,7 +169,8 @@ class Board:
                 figures[k] = tuple(plan["io"][name])
         for k, (nom, lo, hi) in figures.items():
             v = (standins or {}).get(k)
-            self.standins[k] = float(v) if v is not None else (nom if self.rng is None else self.rng.uniform(lo, hi))
+            rng = random.Random(f"{k}{seed}") if k in LATER_STANDINS else self.rng     # a seed goes on meaning the same board
+            self.standins[k] = float(v) if v is not None else (nom if self.rng is None else rng.uniform(lo, hi))
         self.values: dict = {}          # ref -> the value used (after tolerance)
         self.skipped: list = []         # (ref, why)
         self.unsure: list = []          # (ref, why): in the circuit, on a guess
@@ -310,20 +312,19 @@ class Board:
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['ferrite_ohms']:.6g}")
         if lib.startswith("device:d") or lib.startswith("diode:"):
             by = self._by_name(p)
-            if "A" not in by or "K" not in by:
-                return self.skipped.append((ref, "diode without A / K pins"))
-            said = f"{lib} {(p.get('fields') or {}).get('Description', '')}"
-            if re.search(r"tvs|transient", said, re.I):
-                return self.skipped.append((ref, "a TVS: it clamps nothing here"))
-            if re.search("zener", said, re.I):
-                m = ZENER_VOLTS.search(value)
-                if not m:
-                    return self.skipped.append((ref, f"no Zener voltage in {value!r}: it clamps nothing here"))
+            if "A" not in by or "K" not in by or len(pins) != 2:
+                return self.skipped.append((ref, "a diode with other than one A and one K pin"))
+            said = f"{lib} {(p.get('fields') or {}).get('Description', '')} {p.get('description', '')}"
+            zener = re.search(r"zener|tvs|transient", said, re.I)
+            m = ZENER_VOLTS.search(value) if zener and zener[0].lower() == "zener" else None
+            if zener and not m:
+                self.unsure.append((ref, f"no breakdown voltage in {value!r}: it only conducts forward and clamps nothing"))
+            if m:
                 vz = float(m[4] or f"{m[1]}{m[3] or '.' + (m[2] or '0')}")
                 self.values[ref] = vz
                 self.models[f"DZ_{ref}"] = f".model DZ_{ref} D(IS=2.5e-9 N=1.75 RS=5 CJO=50p BV={vz:g} IBV=5m)"
                 return self.lines.append(f"D{ref} {_node(by['A'])} {_node(by['K'])} DZ_{ref}")
-            schottky = "schottky" in lib or re.search(r"58\d\d|bat|ss\d|sk\d", value, re.I)
+            schottky = "schottky" in said.lower() or re.search(r"58\d\d|bat|ss\d|sk\d", value, re.I)
             model = "DSCH" if schottky else "DSI"
             self.models[model] = (".model DSCH D(IS=1e-5 N=1.1 RS=0.05 CJO=50p)" if schottky
                                   else ".model DSI D(IS=2.5e-9 N=1.75 RS=0.1 CJO=4p)")
@@ -779,7 +780,7 @@ class Cosim:
                 continue
             # Renode's ADC reads against a fixed reference: hand it what a ratiometric ADC sees
             scaled = min(max(v if io else v * p["vref"] / vdda, 0.0), max(p["vref"], vdd) if io else p["vref"])
-            self.bench.set(an["pin"], round(scaled, 4))
+            self.bench.set(an["pin"], min(round(scaled, 4), max(p["vref"], vdd)))
         for btn in p["buttons"]:
             lvl = self._level(btn["pin"], vec, lo, hi)
             if lvl is not None:

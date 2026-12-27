@@ -43,6 +43,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - bench: two switches with the same Value, pressing by label takes the first; a button set to "high" or "closed" counts as released
 - LED events of one step are listed LED by LED, not in time order (AVR, RP2040)
 - "FC-12M 32.768kHz" is read as a 12 MHz crystal
+- the co-simulation's Python hooks on TIM1, 8, 15, 16, 17 and 20 run at every access to those timers: slow for firmware that polls one
 - a restart loads the new ELF but keeps the clock of the old one's fuses (AVR; read, not run)
 - simulate(): nets /OUT and OUT are given as one
 - hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535

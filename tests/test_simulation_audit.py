@@ -92,6 +92,12 @@ def test_a_fets_channel_is_read_from_its_symbol(monkeypatch, value, said, p):
     assert (" pmos(" in " ".join(b.models.values())) is p and not b.unsure, b.models
 
 
+def test_a_fets_channel_from_its_library_symbol(monkeypatch):
+    """A schematic from an older KiCad: no Description of its own, only the library symbol's."""
+    q = {**fet("AO3401A", "GATE", "OUT", "VIN"), "description": "-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"}
+    assert "QP" in circuit(monkeypatch, {"Q1": q}).models
+
+
 def test_a_fet_of_unknown_channel_is_said(monkeypatch):
     b = circuit(monkeypatch, {"Q1": fet("XYZ123", "GATE", "OUT", "VIN")})
     assert [r for r, _ in b.unsure] == ["Q1"]
@@ -108,7 +114,20 @@ def test_links_beads_zeners_and_unfitted_parts(monkeypatch):
         "R9": two("Device:R", "10k", "A", "GND", dnp=True)})
     assert float(element(b, "RR1")[3]) == C.LINK_OHMS and 0 < float(element(b, "RFB1")[3]) < 1
     assert "BV=3.3 " in b.models["DZ_D1"] and "BV=5.1 " in b.models["DZ_D2"] and element(b, "DD4")[3] == "DSI"
-    assert {r for r, _ in b.skipped} == {"D3", "R9"}, b.skipped
+    assert [r for r, _ in b.skipped] == ["R9"] and [r for r, _ in b.unsure] == ["D3"] and element(b, "DD3")[3] == "DSI"
+    b = circuit(monkeypatch, {"D1": part("Diode:BAT54S", "BAT54S", {"1": ("A", "GND"), "2": ("K", "VDD"), "3": ("COM", "AIN")}),
+                              "D2": two("Diode:B340", "B340", "OUT", "GND", description="40V 3A Schottky Barrier Rectifier Diode", **d)})
+    assert [r for r, _ in b.skipped] == ["D1"] and element(b, "DD2")[3] == "DSCH"
+
+
+def test_a_seed_goes_on_meaning_the_same_board(monkeypatch):
+    """Catches: a stand-in figure added to the list moving every value drawn after it."""
+    import random
+    b = circuit(monkeypatch, {"R1": two("Device:R", "1k", "A", "GND")}) and C.Board("x", plan(), {}, seed=7)
+    rng = random.Random(7)
+    for k, (_, lo, hi, _) in C.STANDINS.items():
+        assert k in C.LATER_STANDINS or b.standins[k] == rng.uniform(lo, hi), k
+    assert b.values["R1"] == 1000 * (1 + rng.uniform(-0.01, 0.01)) and b.standins["ferrite_ohms"] != C.STANDINS["ferrite_ohms"][0]
 
 
 # ------------------------------------------------------------------ the chip's pins
@@ -185,10 +204,9 @@ def test_an_analog_pin_follows_a_supply_above_nominal(monkeypatch):
     c.spice.vec = {f"v({b.vdd})": {"last": 5.25, "min": 5.25, "max": 5.25}, "v(n_ain)": {"last": 5.25, "min": 5.25, "max": 5.25}}
     c.run(1e-9)
     assert c.bench.supply == (5.25, 5.25) and c.bench.sets == {"PA0": 5.25}
-    real = object.__new__(B.Bench)
-    real.plan = plan(vref=5.0)
-    B.Bench._reset_inputs(real)
-    assert real.top == 5.0
+    c.spice.vec = {k: {"last": 5.24867, "min": 5.24867, "max": 5.24867} for k in c.spice.vec}      # rounds up, over the supply
+    c.run(1e-9)
+    assert c.bench.sets["PA0"] <= 5.24867
 
 
 def test_the_two_clocks_do_not_drift(monkeypatch):
@@ -226,7 +244,9 @@ def test_a_load_is_on_when_its_transistor_is(monkeypatch, said, on):
 
 def test_an_unfitted_part_is_not_on_the_simulated_board(monkeypatch):
     use(monkeypatch, {"U1": mcu(PA5="LED", PA0="N1", PA1="N2", PA2="N3"),
-                      "D1": two("Device:LED", "red", "LED", "GND", ("A", "K"), dnp=True), "R1": two("Device:R", "1k", "N1", "GND")})
+                      "D1": two("Device:LED", "red", "LED", "GND", ("A", "K"), dnp=True), "R1": two("Device:R", "1k", "N1", "GND"),
+                      "J1": two("Connector:Conn_01x02", "SWD", "N2", "N3", dnp=True)})
+    assert "J1" in F._Sch("x", None, fitted=True).parts          # its pads are there
     assert "D1" in F._leds_buttons(F._Sch("x", None))[0] and F._leds_buttons(F._Sch("x", None, fitted=True))[0] == {}
 
 
@@ -239,6 +259,8 @@ def test_an_advanced_timer_drives_nothing_without_its_main_output():
     for ccer, moe, n, want in ((only, {}, False, 0.25), (both, on, False, 0.25), (both, on, True, 0.75), (only_n, on, True, 0.25),
                                (only_n, on, False, None), (active_low, on, True, 0.25), (both, off, False, None), (both, off, True, None)):
         assert BR.timer_duty({**r, "CCER": ccer, **moe}, 0, n) == want, (bin(ccer), moe, n)
+    for capture_filter in range(16):            # CC1S = 1: an input, with a filter where an output has its mode
+        assert BR.timer_duty({**r, "CCMR1": 1 | capture_filter << 4, "CCER": only}, 0) is None, capture_filter
 
 
 # ------------------------------------------------------------------ parts, runs, builds

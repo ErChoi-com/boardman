@@ -379,20 +379,21 @@ def _head(ref: str) -> str:
 def p_channel(info: dict) -> bool | None:
     """A part (_netlist's) that is a P-channel FET or a PNP: on while its gate or base is low. Told by the symbol's
     description, which every transistor of KiCad's library has, else by its names; None when neither says."""
-    said = str((info.get("fields") or {}).get("Description", ""))
+    said = f"{(info.get('fields') or {}).get('Description', '')} {info.get('description', '')}"
     kind = re.compile(r"(?<![A-Z])(?:([PN])-?(?:CH(?:AN)?(?:NEL)?|MOS(?:FET)?)|(PNP|NPN))(?![A-Z])", re.I)
     m = kind.search(said) or kind.search(f"{info.get('lib', '')} {info.get('value', '')}".replace("_", " "))
     return (m[1] or m[2])[0].upper() == "P" if m else None
 
 
 class _Sch:
-    """fitted: only what is on the built board, for a simulation of it. Parts marked "do not populate" connect nothing there."""
+    """fitted: only what is on the built board, for a simulation of it. Parts marked "do not populate" connect nothing there,
+    but a connector's or test point's pads are there to be used all the same."""
     def __init__(self, schematic: str, mcu: str | None, fitted: bool = False):
         from .design_check import _netlist
         from .signals import SUPPLY_NAME
         self.parts, knets = _netlist(schematic)
         if fitted:
-            self.parts = {r: info for r, info in self.parts.items() if not info.get("dnp")}
+            self.parts = {r: info for r, info in self.parts.items() if not info.get("dnp") or _head(r) in (*CONNECTOR_PREFIXES, "TP")}
         self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if not fitted or r in self.parts] for n, pins in knets.items()}
         self.supply_name = SUPPLY_NAME
         gp = {r: {pin_name(d.get("name")): (num, d.get("net", "").lstrip("/"))
