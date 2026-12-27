@@ -141,6 +141,7 @@ def test_ram_tables_and_every_shape_of_port_survive(work):
 def test_what_is_simulated_is_the_bitstream(work, monkeypatch):
     """A logic cell emptied before the bitstream is written: the chip's tests see it, and there is nothing to load."""
     chip, step, found = _copy(QDEC16, work / "qdec16"), F._step, 0
+    by_tests = 0
     for nth in range(6):
         def changed(cmd, cwd, log, refuses=False, nth=nth):
             if Path(cmd[0]).stem == "icepack" and cmd[1] != "-u":
@@ -155,10 +156,12 @@ def test_what_is_simulated_is_the_bitstream(work, monkeypatch):
         monkeypatch.setattr(F, "_step", changed)
         r = _fit(chip)
         if r["passed"] is False:
-            assert [c["check"] for c in r["fpga"]["checks_failed"]] == [F.TESTS] and r["fpga"]["checks_failed"][0]["tests_failed"], r
+            failed = r["fpga"]["checks_failed"][0]          # an emptied cell can also leave a wire with nothing on it, or a loop
+            assert failed.get("tests_failed") or "Warning" in failed["why"], r
+            by_tests += "tests_failed" in failed
             assert "bitstream" not in r["fpga"]["files"] and not list((chip / F.FOLDER).glob("*.bin")), r
             found += 1
-    assert found >= 4, f"only {found} of 6 emptied cells were noticed"
+    assert found >= 4 and by_tests >= 2, f"only {found} of 6 emptied cells were noticed"
 
 
 # ----------------------------------------------------------------------------- designs that can't be

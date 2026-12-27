@@ -189,7 +189,10 @@ def _step(cmd: list, cwd: Path, log: Path, refuses: bool = False) -> str:
     with open(log, "a", encoding="utf-8") as f:
         f.write(f"$ {' '.join(map(str, cmd))}\n{r.stdout}{r.stderr}\n")
     if r.returncode:
-        errors = [ln for ln in (r.stdout + r.stderr).splitlines() if "ERROR" in ln]
+        said = (r.stdout + r.stderr).splitlines()
+        errors = [ln for ln in said if "ERROR" in ln]
+        if any("check -assert" in ln for ln in errors):         # what it found is in its warnings
+            errors += [ln for ln in said[max(i for i, ln in enumerate(said) if "Executing CHECK pass" in ln):] if "Warning" in ln]
         text = shortened("\n".join(errors) or r.stderr or r.stdout, f"{cwd.name}-{Path(cmd[0]).stem}")
         raise (Refused if refuses and errors else RuntimeError)(f"{Path(cmd[0]).stem}: {text}")
     return r.stdout + r.stderr
