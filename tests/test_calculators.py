@@ -49,6 +49,15 @@ REFERENCE = [
      60 / math.sqrt(4.2) * math.log(4 * 0.5 / (0.67 * math.pi * (0.8 * 0.2 + 0.035))), 1e-9),
     ("Wide strip tends to the parallel-plate limit 377 h / (w sqrt(er))",
      lambda: C.microstrip(200, 0.1, 1.0, 0)["z0_ohm"], 376.73 * 0.1 / 200, 0.03),
+    # delay: a wave runs at c / sqrt(effective er), and light takes 3.33564 ps for a mm
+    ("Pozar ex. 3.7: a wave on it, half in air, needs 3.33564 sqrt(1.87) ps for a mm",
+     lambda: C.microstrip(1.5405, 0.5, 2.2, 0)["delay_ps_per_mm"], 3.33564 * math.sqrt(1.87), 0.01),
+    ("IPC-2141: the delay of a microstrip is 85 ps/inch * sqrt(0.475 er + 0.67)",
+     lambda: C.microstrip(0.3, 0.2, 4.5, 0.035, "ipc2141")["delay_ps_per_mm"] * 25.4, 85 * math.sqrt(0.475 * 4.5 + 0.67), 0.01),
+    ("IPC-2141: the delay of a stripline, all in the board, is 85 ps/inch * sqrt(er)",
+     lambda: C.stripline(0.2, 0.5, 4.2, 0.035)["delay_ps_per_mm"] * 25.4, 85 * math.sqrt(4.2), 0.01),
+    ("A microstrip in air is as fast as light",
+     lambda: C.microstrip(0.3, 0.2, 1.0, 0.035)["delay_ps_per_mm"], 3.33564, 1e-3),
 ]
 
 
@@ -69,6 +78,42 @@ def test_matches_published_values():
     for name, fn, exp, tol in REFERENCE:
         v = fn()
         assert _rel(v, exp, tol), f"{name}: got {v:.4g}, expected {exp:.4g} (+-{tol:.0%})"
+
+
+def test_copper_resistance_is_the_iec_60028_figure_at_any_temperature():
+    """R = rho L / A with rho 1/58 ohm mm2/m at 20 C and 0.393 % more for each degree over it (IEC 60028), for a track and for
+    a via's barrel, a ring plated inside the hole. By hand: a 0.3 mm hole, 1.6 mm long, 25 um plated: 1.28 mohm at 20 C.
+    Catches: a reference of 25 C, the hole taken for the finished one, a disc for a ring, um for mm."""
+    assert _rel(C.via_resistance_ohm(0.3, 1.6, 0.025), 1.28e-3, 0.005)
+
+    def gen(rng):
+        return rng.choice([0.2, 0.3, 0.8]), rng.uniform(0.2, 3.2), rng.choice([0.018, 0.025, 0.05]), rng.choice([-40, 0, 20, 25, 85, 150])
+
+    def ref(c):
+        d, length, plate, temp = c
+        rho = 1 / 58 * (1 + 0.00393 * (temp - 20))      # ohm mm2/m
+        return rho * length * 1e-3 / (math.pi * (d - plate) * plate), rho * length * 1e-3 / (d * plate)
+
+    P.matches_reference(lambda c: (C.via_resistance_ohm(c[0], c[1], c[2], c[3]), C.resistance_ohm(c[1], c[0], c[2], c[3])), ref, gen,
+                        eq=lambda a, b: all(_rel(x, y, 1e-3) for x, y in zip(a, b)), seeds=range(100))
+
+
+def test_a_case_past_the_ipc2221_curves_is_named():
+    """The curves end at 35 A outside, 17.5 A inside, 100 C and 400 mil (10.16 mm): what is past one of them is named with that
+    one and nothing else, what is just inside is not. Catches: mm held against mil, the inner limit taken for the outer."""
+    def gen(rng):
+        layer = rng.choice(["external", "internal"])
+        return [rng.choice([0.5, 0.999, 1.001, 1.5]) * top for top in ({"external": 35, "internal": 17.5}[layer], 100, 10.16)] + [layer]
+
+    def check(c):
+        amps, rise, width, layer = c
+        said = C.ipc2221_outside(amps, rise, layer, width) or ""
+        over = [amps > (35 if layer == "external" else 17.5), rise > 100, width > 10.16]
+        assert [u in said for u in (" A is over", " C rise is over", " mil is over")] == over, (c, said)
+        assert bool(said) == any(over)
+    P.for_all(gen, check, seeds=range(80))
+    # 25 A at 10 C rise on 1 oz needs over 20 mm
+    assert "mil" in C.calc_trace_width(25, 10)["out_of_range"] and "out_of_range" not in C.calc_trace_width(5, 10)
 
 
 # ----------------------------------------------------------------------------- monotonic
