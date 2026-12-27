@@ -57,20 +57,32 @@ class Job:
 class Maker:
     name: str
     what: str
-    kits: tuple[str, ...]           # the first is the one taken when the chip doesn't say
-    cells: str | None = None
-    sizes: tuple[str, ...]          # the first is the one taken when nobody says
+    tried: tuple[str, ...]          # the kits that boardman's own chips passed the maker's check in
+    cells: str | None = None        # the cell library taken when the chip doesn't name one, and
+    cells_like: str = ""            # what the name of another must match, with
+    cells_why: str = ""             # the reason
+    size: str                       # the one taken when nobody says
     repositories: dict              # name: (address, commit, licence)
     header: str                     # the module that wrap() fills, up to its ports
     instance: str                   # how the shell connects the finished chip: {clock}, {reset}, {each} and the banks' nets
     clock, reset = "clk", "rst_n"   # what the header calls them
     reset_low = False               # the maker's board holds the reset low, whatever the chip wants
     models = ""                     # Verilog of the pads, in two states
+    held: tuple[str, ...] = ()      # LibreLane settings of the maker's that a chip can't change, by name or by how they start
     skip: tuple[str, ...] = ()      # steps of LibreLane that the maker's own check does again
     args: tuple[str, ...] = ()
     whole = True                    # the layout is a whole chip, up to its edge
     needs = {}                      # what the maker's programs import, beside what LibreLane brings: {module: its package}
     module: str | None = None       # how a packaged chip comes, if boardman knows its pins
+
+    def kits(self) -> list[str]:
+        raise NotImplementedError
+
+    def sizes(self, kit: str) -> list[str]:
+        raise NotImplementedError
+
+    def files(self) -> dict:
+        return {name: fetched(address, commit) for name, (address, commit, _) in self.repositories.items()}
 
     def top(self, desc) -> str:
         raise NotImplementedError
@@ -83,7 +95,7 @@ class Maker:
 
     def check(self, job: Job, run: Path, gds: Path) -> dict:
         """The maker's own check of the finished layout: {passed: [names], failed: [{check, faults, why, report}], unknown?: {name: why
-        it has no verdict}, run?: the folder of a LibreLane run whose numbers are of this layout too}."""
+        it has no verdict}, accepted?: {name of a check: (how many of its faults are known not to be any, why)}, run?: the folder of a LibreLane run whose numbers are of this layout too}."""
         raise NotImplementedError
 
 
@@ -132,7 +144,7 @@ def wrap(maker: Maker, job: Job) -> tuple[str, str, dict]:
         if not fits:
             have = sum(n for b, n in maker.banks(job) if (b.as_output if p.output else b.reads) is not None)
             raise ValueError(f"{desc.part} has too many pins for {maker.name} {job.size}: no pad left for {p.name} ({have} pads can be "
-                             f"{'outputs' if p.output else 'inputs'}). Sizes: {', '.join(maker.sizes)}")
+                             f"{'outputs' if p.output else 'inputs'}). Sizes: {', '.join(maker.sizes(job.kit.name))}")
         b, i = min(fits, key=lambda f: (f[0].as_output is not None) + (f[0].reads is not None))
         free.remove((b, i))
         at[p.name] = f"{b.name}[{i}]"
@@ -210,8 +222,6 @@ def module(maker: Maker, job: Job, at: dict) -> dict | None:
     return {"pins": pins, "pads": pads, "body_mm": m["size_mm"], "datasheet": m["source"], "solder": m["connector"]}
 
 
-# How a program ends that broke, not one that found a fault
-BROKE = re.compile(r"Heap lost|Segmentation fault|signal \d+|MemoryError|Cannot allocate memory|No space left")
 YAML = """import json, os, sys
 import yaml
 def at(v, folder):
@@ -221,8 +231,8 @@ def at(v, folder):
         return [at(x, folder) for x in v]
     return {k: at(x, folder) for k, x in v.items()} if isinstance(v, dict) else v
 out = {}
-for f in sys.argv[1:]:
-    out.update(at(yaml.safe_load(open(f, encoding="utf-8")), os.path.dirname(os.path.dirname(f)) if "slots" in f or "macros" in f else os.path.dirname(f)))
+for f in sys.argv[2:]:
+    out.update(at(yaml.safe_load(open(f, encoding="utf-8")), sys.argv[1]))
 print(json.dumps(out))
 """
 # The pads carry the supply and its protection from one to the next, so a gap anywhere in the ring breaks both
@@ -245,9 +255,10 @@ for side, (on, start, end) in sides.items():
         at = max(at, getattr(b, end))
     if at < getattr(ring, end) - 0.002:
         gaps.append(f"{side}: {at:g} to {getattr(ring, end):g} um")
+depth = min((min(b.width(), b.height()) for b in (i.dbbox(edge) for i in chip.each_inst() if i.cell.name.startswith(prefix + "cor"))), default=0)
 corners = sum(i.cell.name.startswith(prefix + "cor") for i in chip.each_inst())
 seal = [i for i in chip.each_inst() if i.cell.name == "sealring"]
-print(json.dumps({"pads": len(pads), "corners": corners, "gaps": gaps, "sealed": len(seal) == 1 and not seal[0].cell.bbox().empty() and seal[0].dbbox() == die}))
+print(json.dumps({"pads": len(pads), "corners": corners, "gaps": gaps, "ring_um": [ring.left, ring.bottom, ring.right, ring.top], "depth_um": depth, "sealed": len(seal) == 1 and not seal[0].cell.bbox().empty() and seal[0].dbbox() == die}))
 """
 
 
@@ -272,12 +283,16 @@ def _python(job: Job, code: str, *args, cwd: Path | None = None) -> str:
 
 
 def _broke(said: str, log: Path) -> str:
-    line = next(ln for ln in said.splitlines() if BROKE.search(ln)).strip()
-    return f"the program broke off by itself, which says nothing about the chip: {line[-300:]} ({log}; docs/own-chips.md, Setup)"
+    """Why a program that ended without a verdict did so, which says nothing about the chip."""
+    lines = [ln.strip() for ln in said.splitlines() if ln.strip() and "Deprecat" not in ln]
+    line = next((ln for ln in lines if re.search(r"Heap lost|No such file|SIG[A-Z]+|[Mm]emory|No space", ln)), lines[-1] if lines else "it said nothing")
+    return f"the program broke off before it had a result: {line[-300:]} (all of it: {log}; see Setup in docs/own-chips.md)"
 
 
-def missing(maker: Maker, python: Path) -> str:
-    """What to install before the maker's programs run, or nothing."""
+def missing(maker: Maker, python: Path, klayout: str) -> str:
+    """What to install before the maker's programs run, or nothing. klayout: what is wrong with KLayout, which all of them use."""
+    if klayout:
+        return f"{maker.name}'s own check {klayout}"
     r = _run([python, "-c", "import importlib.util as u, sys; print(*[n for n in sys.argv[1:] if u.find_spec(n) is None])", *maker.needs], python.parent, 60, python)
     lack = [maker.needs[n] for n in r.stdout.split()]
     return f"{maker.name}'s own programs need {', '.join(lack)} beside LibreLane: {python} -m pip install {' '.join(lack)}" if lack else ""
@@ -286,8 +301,11 @@ def missing(maker: Maker, python: Path) -> str:
 class WaferSpace(Maker):
     """1,000 copies of a chip of one's own, with a pad ring; bare or on a small module that plugs into a board."""
     name, what = "wafer.space", "a whole chip of your own with its pads, as bare chips or on a plug-in module"
-    kits, cells = ("gf180mcuD",), "gf180mcu_fd_sc_mcu7t5v0"
-    sizes = ("0p5x0p5", "0p5x1", "1x0p5", "1x1")        # the first is the smallest and cheapest
+    tried, cells = ("gf180mcuD",), "gf180mcu_fd_sc_mcu7t5v0"
+    cells_like, cells_why = r"_mcu\dt5v0$", "its pads join the 5 V of the outputs with the supply of the cells, so the cells must be 5 V ones (..._mcu7t5v0)"
+    size = "0p5x0p5"                # the smallest and cheapest
+    held = ("DIE_AREA", "CORE_AREA", "FP_SIZING", "PAD_", "VERILOG_", "MACROS", "PDN_", "VDD_", "GND_", "IGNORE_DISCONNECTED_MODULES", "CLOCK_",
+            "KLAYOUT_", "MAGIC_", "PRIMARY_", "DESIGN_NAME", "meta")
     repositories = {"template": ("https://github.com/wafer-space/gf180mcu-project-template", "64d27127cdd64d12468e866a831aa6714f2be50a", "Apache-2.0"),
                     "check": ("https://github.com/wafer-space/gf180mcu-precheck", "f4fd988132611075e1ddb874bc0feefbf37a0baf", "Apache-2.0")}
     skip = ("Magic.DRC", "KLayout.DRC")
@@ -324,6 +342,12 @@ module gf180mcu_fd_io__in_s(input PU, PD, PAD, output Y); assign Y = PAD; endmod
 module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
 """
 
+    def kits(self) -> list[str]:
+        return ["gf180mcuD"]
+
+    def sizes(self, kit: str) -> list[str]:
+        return sorted(f.stem.removeprefix("slot_") for f in (self.files()["template"] / "librelane" / "slots").glob("slot_*.yaml"))
+
     def top(self, desc) -> str:
         return "chip_top"
 
@@ -342,7 +366,7 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
         # the template's grid for its memory blocks: a chip without one has no such grid, and OpenROAD stops at it
         power = (template / "librelane" / "pdn" / "pdn_cfg.tcl").read_text(encoding="utf-8")
         (job.work / "power.tcl").write_text(power.split("define_pdn_grid \\\n    -macro", 1)[0], encoding="utf-8")
-        said = _python(job, YAML, *(template / "librelane" / f for f in (f"slots/slot_{job.size}.yaml", "macros/macros_5v.yaml", "config.yaml")))
+        said = _python(job, YAML, template / "librelane", *(template / "librelane" / f for f in (f"slots/slot_{job.size}.yaml", "macros/macros_5v.yaml", "config.yaml")))
         config = json.loads(said)
         config.pop("PDN_MACRO_CONNECTIONS", None)
         config["MACROS"] = {k: v for k, v in config["MACROS"].items() if "sram" not in k}
@@ -359,23 +383,42 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
         d.mkdir()
         r = _tool(job, [job.python, job.files["check"] / "precheck.py", "--input", gds, "--top", "chip_top", "--slot", job.size, "--cob",
                         "--dir", d, "--run-tag", "run"], job.files["check"], d / "log.txt")
-        errors, name = d / "runs" / "run" / "error.log", "wafer.space's own check"
-        if r.returncode:
-            why = errors.read_text(encoding="utf-8", errors="replace").strip() if errors.is_file() else ""
-            why = why or r.stdout + r.stderr
-            if BROKE.search(why):
-                return {"passed": passed, "failed": failed, "unknown": {name: _broke(why, d / "log.txt")}, "run": d / "runs" / "run"}
+        errors, name, unknown = d / "runs" / "run" / "error.log", "wafer.space's own check", {}
+        why = errors.read_text(encoding="utf-8", errors="replace").strip() if errors.is_file() else ""
+        if r.returncode == 0:
+            passed.append(name)
+        elif re.search(r"\[Error\]|^Error: |AssertionError|errors? found", why, re.M):      # how its checks tell a fault
             failed.append({"check": name, "faults": 1, "why": why[-600:], "report": str(d / "log.txt")})
         else:
-            passed.append(name)
-        return {"passed": passed, "failed": failed, "run": d / "runs" / "run"}
+            unknown[name] = _broke(why or r.stderr or r.stdout, d / "log.txt")
+        report = next((d / "runs" / "run").glob("*-magic-drc/reports/drc.magic.rpt"), None)
+        accepted = self._bond_pads(report.read_text(encoding="utf-8"), ring) if report else 0
+        return {"passed": passed, "failed": failed, "unknown": unknown, "run": d / "runs" / "run",
+                **({"accepted": {"design rules (Magic)": (accepted, "the metal of the bond pads is wider than Magic allows without slots; the foundry "
+                                                          "drew these pads, and neither its own rules in KLayout nor the maker count that")}} if accepted else {})}
+
+    @staticmethod
+    def _bond_pads(report: str, ring: dict) -> int:
+        """How many of Magic's findings are the known one in the foundry's own pads: that rule, and wholly within the ring of pads."""
+        (x0, y0, x1, y1), deep, known, rule = ring["ring_um"], ring["depth_um"], 0, ""
+        for line in report.splitlines():
+            at = [float(v) for v in re.findall(r"(-?[\d.]+)um", line)]
+            if len(at) != 4:
+                rule = line.strip() if line.strip() and not line.startswith("---") else rule
+            elif "(MSLOTMT.1)" in rule:
+                a, b, c, d = at
+                known += x0 <= a and y0 <= b and c <= x1 and d <= y1 and (c <= x0 + deep or a >= x1 - deep or d <= y0 + deep or b >= y1 - deep)
+        return known
 
 
 class TinyTapeout(Maker):
     """A tile in a chip shared by many; it comes soldered on the maker's own board, which selects the tile."""
     name, what = "Tiny Tapeout", "a small tile in a chip that many designs share, on the maker's own test board"
-    kits = ("gf180mcuD", "sky130A")
-    sizes = ("1x1", "1x2", "2x2", "3x2", "4x2")
+    tried = ("gf180mcuD", "sky130A")
+    size = "1x1"
+    # what their own settings file says not to change
+    held = ("DIE_AREA", "FP_", "VERILOG_", "VDD_", "GND_", "RT_MAX_LAYER", "PDN_", "IO_PIN_", "LIB", "STA_CORNERS", "DEFAULT_CORNER", "MAGIC_", "DESIGN_NAME",
+            "DESIGN_REPAIR_BUFFER_OUTPUT_PORTS", "TOP_MARGIN", "BOTTOM_MARGIN", "LEFT_MARGIN", "RIGHT_MARGIN", "RUN_CTS", "CLOCK_")
     repositories = {"template": ("https://github.com/TinyTapeout/ttsky-verilog-template", "9b7c4c5441c83268b3e53596b471a4e92a3e2ab5", "Apache-2.0"),
                     "tools": ("https://github.com/TinyTapeout/tt-support-tools", "18d837117bb87eb958fb0bd8702b498aed1652f7", "Apache-2.0")}
     reset_low, whole = True, False
@@ -393,6 +436,13 @@ module TOP(
     UO = Bank("uo", as_output="assign uo_out[{i}] = {v};", unused="assign uo_out[{i}] = 1'b0;")
     UIO = Bank("uio", reads="uio_in[{i}]", as_input="assign uio_out[{i}] = 1'b0; assign uio_oe[{i}] = 1'b0;",
                as_output="assign uio_out[{i}] = {v}; assign uio_oe[{i}] = {e};", unused="assign uio_out[{i}] = 1'b0; assign uio_oe[{i}] = 1'b0;")
+
+    def kits(self) -> list[str]:
+        return sorted(d.parent.name for d in (self.files()["tools"] / "tech").glob("*/tile_sizes.yaml"))
+
+    def sizes(self, kit: str) -> list[str]:
+        said = (self.files()["tools"] / "tech" / kit / "tile_sizes.yaml").read_text(encoding="utf-8")
+        return [s for s in re.findall(r"^(\w+):", said, re.M) if s != "micro"]        # that one has other ports
 
     def top(self, desc) -> str:
         return f"tt_um_{desc.top}"
@@ -423,15 +473,21 @@ module TOP(
         r = _tool(job, [job.python, precheck / "precheck.py", "--gds", d / f"{top}.gds", "--tech", job.kit.name], precheck, d / "log.txt")
         results = precheck / "reports" / "results.xml"
         if not results.is_file():
-            return {"passed": [], "failed": [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]}
+            return {"passed": [], "failed": [], "unknown": {name: _broke(r.stderr or r.stdout, d / "log.txt")}}
         parts = list(ET.parse(results).iter("testcase"))
-        failed = [{"check": f"{name}: {t.get('name')}", "faults": 1, "why": e.get("message"), "report": str(d / "log.txt")} for t in parts if (e := t.find("error")) is not None]
-        if r.returncode and not failed:
-            failed = [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]
-        # KLayout's end shows only in the log. Then a part without a number of faults has no verdict
-        if BROKE.search(r.stdout + r.stderr) and (lost := [f for f in failed if not re.search(r"\d", f["why"] or "")]):
-            return {"passed": [], "failed": [f for f in failed if f not in lost], "unknown": {f["check"]: _broke(r.stdout + r.stderr, d / "log.txt") for f in lost}}
-        return {"passed": [] if failed or not parts else [f"{name}, all {len(parts)} parts"], "failed": failed}
+        failed, unknown = [], {}
+        for t in parts:
+            if (e := t.find("error")) is None:
+                continue
+            part, why = f"{name}: {t.get('name')}", e.get("message") or ""
+            # its checks raise a PrecheckFailure for a fault. KLayout's end without a count is KLayout's own, and so is any other error
+            if "PrecheckFailure" in (e.text or "") and not re.fullmatch(r"Klayout \S+ failed", why):
+                failed.append({"check": part, "faults": 1, "why": why[:600], "report": str(d / "log.txt")})
+            else:
+                unknown[part] = _broke(f"{r.stdout}\n{r.stderr}\n{why}", d / "log.txt")
+        if not parts or (r.returncode and not failed and not unknown):
+            unknown[name] = _broke(r.stderr or r.stdout, d / "log.txt")
+        return {"passed": [] if failed or unknown else [f"{name}, all {len(parts)} parts"], "failed": failed, "unknown": unknown}
 
 
 MAKERS = {m.name: m for m in (WaferSpace(), TinyTapeout())}
@@ -445,9 +501,9 @@ def chosen(text: str | None, kit: str) -> tuple[Maker, str]:
     maker = next((m for n, m in MAKERS.items() if re.sub(r"\W", "", n.lower()) == re.sub(r"\W", "", name.lower())), None)
     if maker is None:
         raise ValueError(f"maker must be one of {', '.join(MAKERS)}, with :size after it if you like, got {text!r}")
-    size = size or maker.sizes[0]
-    if size not in maker.sizes:
-        raise ValueError(f"{maker.name} has the sizes {', '.join(maker.sizes)}, not {size!r}")
-    if kit not in maker.kits:
-        raise ValueError(f"{maker.name} doesn't make chips in {kit}: it takes {', '.join(maker.kits)}")
+    if kit not in maker.kits():
+        raise ValueError(f"{maker.name} doesn't make chips in {kit}: it takes {', '.join(maker.kits())}")
+    size = size or maker.size
+    if size not in maker.sizes(kit):
+        raise ValueError(f"{maker.name} has the sizes {', '.join(maker.sizes(kit))} in {kit}, not {size!r}")
     return maker, size

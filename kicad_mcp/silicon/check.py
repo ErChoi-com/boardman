@@ -18,7 +18,7 @@ from .build import Built, build
 from .description import Description, load
 from . import makers as M
 from .later import whole_chip
-from .layout import clear, lay_out
+from .layout import clear, lay_out, whole_folder
 from .sim import ChipSim
 
 TESTS, WAVES = "test.py", "waves"
@@ -110,8 +110,8 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
     if maker and stage != "chip":
         raise ValueError("maker is for the stage 'chip'")
     if stage == "chip":
-        M.chosen(maker or desc.maker, desc.kit)
-        return whole_chip(desc, kit, maker)
+        by, size = M.chosen(maker or desc.maker, desc.kit)
+        return whole_chip(desc, by, size)
     built = build(desc)
     if stage == "layout":
         clear(desc)
@@ -131,15 +131,17 @@ def _in(path, kit: str | None) -> Description:
     return replace(desc, kit=kit, cells=None) if kit and kit != desc.kit else desc
 
 
-def whole(path, kit: str | None, maker: str | None, seconds: float = SECONDS) -> dict:
-    """The stage "chip", from start to end."""
+def whole(path, kit: str, maker: str, seconds: float = SECONDS) -> dict:
+    """The stage "chip", from start to end. maker: with its size, "wafer.space:0p5x0p5"."""
     desc = _in(path, kit)
+    by, size = M.chosen(maker, desc.kit)
     built = build(desc)
+    clear(desc, whole_folder(desc, by, size), by.top(desc))
     tests = _tested(desc, seconds)
     out = {"part": desc.part, **tests}
     if tests["passed"] is False:
         return {**out, "chip": verdict([], "not laid out: its own tests fail")}
-    made = lay_out(built, lambda gates: _tested(desc, seconds, gates), maker=maker or desc.maker or M.DEFAULT_MAKER)
+    made = lay_out(built, lambda gates: _tested(desc, seconds, gates), maker=maker)
     out.pop("why", None)
     return {**out, "chip": made, **overall({"its own tests": tests, "the whole chip": made})}
 

@@ -14,6 +14,7 @@ A chip is a folder. `examples/chips/` has three that work:
 |---|---|---|
 | [`btn8`](../examples/chips/btn8/README.md) | eight buttons on three wires, without bounce | the smallest useful chip: SPI, an interrupt, a port of eight pins |
 | [`qdec16`](../examples/chips/qdec16/README.md) | counts a rotary encoder | registers to read and write, a filter, flags; firmware for an STM32F072 |
+| [`servo4`](../examples/chips/servo4/README.md) | pulses for four servos | no SPI, plain wires, a reset that is active high |
 
 - **The Verilog:** one module is the whole chip and its ports are the pins. Inputs and outputs only, no `inout`.
 - **`chip.json`:** what the Verilog doesn't say.
@@ -36,8 +37,6 @@ A chip is a folder. `examples/chips/` has three that work:
       assert chip.spi([0x84, 0])[1] == 1
       assert chip.get("irq_n") == 1
   ```
-
-| [`servo4`](../examples/chips/servo4/README.md) | pulses for four servos | no SPI, plain wires, a reset that is active high |
 
 ## From an idea to firmware
 
@@ -115,20 +114,25 @@ folder.
 `stage: 'chip'` puts the chip between a maker's pads, lays all of it out, checks it as above and then runs the maker's own check on the
 finished file. The chip's `test.py` runs on it from pad to pad.
 
-| Maker | What you get | Kits | Sizes |
+| Maker | What you get | Kits it was tried in | Sizes |
 |---|---|---|---|
-| `wafer.space` | a chip of your own: pads with protection against static, corners, seal ring, filled metal, ID; bare, or on a plug-in module | `gf180mcuD` | `0p5x0p5` (1.94 x 2.53 mm), `0p5x1`, `1x0p5`, `1x1` |
-| `Tiny Tapeout` | a tile in a chip that many designs share, on the maker's own test board | `gf180mcuD`, `sky130A` | `1x1` to `4x2` tiles |
+| `wafer.space` | a chip of your own: pads with protection against static, corners, seal ring, filled metal, ID; bare, or on a plug-in module. 5 V | `gf180mcuD` | `0p5x0p5` (1.94 x 2.53 mm), `0p5x1`, `1x0p5`, `1x1`; tried in the first |
+| `Tiny Tapeout` | a tile in a chip that many designs share, on the maker's own test board. 3.3 V in `gf180mcuD`, 1.8 V in `sky130A` | `gf180mcuD`, `sky130A` | their list, `1x1` and up; `1x1` and `1x2` tried |
 
 - **The maker is a choice:** `maker` in `chip.json` or in the call, with a size after it if you like: `wafer.space:0p5x1`. Left out, it is
   `wafer.space` in its smallest size, because that chip goes on a board of your own. The Verilog stays the same for each. To add a maker, add
-  an entry to `kicad_mcp/silicon/makers.py`.
-- **It takes long** (a whole chip up to hours, a tile about three minutes), so it runs on by itself: the call answers `running` with the step, and the
-  same call later gives the result. A change to the chip stops the old run and starts a new one.
+  an entry to `kicad_mcp/silicon/makers.py`. Sizes and kits come from the maker's own files, so a wrong one is answered with the list.
+- **It takes long** (a whole chip of the smallest size one to two hours, most of it design rules; a tile three to six minutes), so it runs on
+  by itself: the call answers `running` with the step, and the same call later gives the result. A change to the chip, its tests or the
+  tools stops the old run and starts a new one; another maker, size or kit is a run of its own beside it. The files are in
+  `chip/<kit>-<maker>-<size>/` in the chip's folder; delete that folder to have the same chip made again.
+- Settings under `layout` in `chip.json` count here too, but for those the maker holds, such as the size: the result lists them as
+  `settings_the_maker_holds`.
 - `pads` says which pad each pin went to: inputs first to pads that can only be inputs. The pad of an SPI chip's MISO lets go while CS is
   high, so such a chip can share a bus. Pads without a pin are held low inside.
 - **For wafer.space** the result also tells whether the pads and corners make one closed ring (the supply and the protection run through
-  it) and whether the seal ring is there. For **Tiny Tapeout** the chip's module is named `tt_um_` and your `top`; the maker wants that name to be
+  it) and whether the seal ring is there. Magic finds the metal of the foundry's own bond pads too wide, which the maker and KLayout's
+  rules don't count; the result says so under `accepted`, and any other finding of Magic's fails. For **Tiny Tapeout** the chip's module is named `tt_um_` and your `top`; the maker wants that name to be
   yours alone, so choose `top` accordingly.
 - The makers' own files (template, checks) are downloaded once, at a fixed version named in `makers.py`, and run on this computer.
 - **boardman submits and orders nothing.** Makers have runs with closing dates, prices and terms: read them on the maker's site.
@@ -162,10 +166,11 @@ python3.12 -m venv ~/librelane && ~/librelane/bin/pip install 'librelane[tools]=
 export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
 ```
 
-The maker's own check needs a few more packages; the call names those that are missing, with the line that installs them.
+The whole chip also needs KLayout (below), git, and a few Python packages for the maker's own check; the call names what is missing, with the line
+that installs it. A maker's check that breaks off is told as "not checked", never as a fault in the chip.
 
 KLayout's own rule check needs the program from [klayout.org](https://www.klayout.org), 0.30 or newer. Ubuntu 24.04 has 0.28, which stops
-with an error in this kit's rules. Without it that one check is "not checked".
+with an error in this kit's rules. Without it that one check is "not checked", and a whole chip isn't started.
 A KLayout built with Ruby 3.3 can break off in these rules with "Heap lost" (seen with 0.30.14). Then point `KLAYOUT` to a script named
 `klayout` that runs `/path/to/klayout -rm no_gc.rb "$@"`, with the one line `GC.disable` in `no_gc.rb`.
 

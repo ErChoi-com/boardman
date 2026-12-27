@@ -157,6 +157,12 @@ def _measured(metrics: dict, run: Path) -> dict:
     return out
 
 
+def _supply(run: Path) -> dict:
+    """The voltage the chip was made for, from the name of the corner it was timed at (nom_tt_025C_5v00)."""
+    m = re.search(r"_(\d+)v(\d+)$", json.loads((run / "resolved.json").read_text(encoding="utf-8")).get("DEFAULT_CORNER") or "") if (run / "resolved.json").is_file() else None
+    return {"supply_v": float(f"{m[1]}.{m[2]}")} if m else {}
+
+
 def _python(exe: Path) -> Path | None:
     """The Python that LibreLane runs in, which has its libraries."""
     return next((p for n in ("python3", "python") if (p := exe.parent / n).exists()), None)
@@ -196,13 +202,18 @@ def flow(work: Path, desc: Description, *more, seconds: float = SECONDS) -> int:
         return run_all(cmd, work, {**os.environ, "PATH": path}, log, seconds)
 
 
-def _name(desc: Description) -> str:
-    return f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
+def whole_folder(desc: Description, by: M.Maker, size: str) -> str:
+    """Where the whole chip's files go, beside the chip.json: a folder for each kit, maker and size, so that trying one keeps the others."""
+    return f"{WHOLE_FOLDER}/{desc.kit}-{re.sub(r'[^a-z0-9]', '', by.name.lower())}-{size}"
 
 
-def standing(desc: Description) -> str:
-    """The step that the chip's layout is at now, by the program's own name for it."""
-    now = [f for w in (builds_dir() / FOLDER).glob(f"{_name(desc)}-*") if not (w / ENDED).exists()
+def _name(desc: Description, of: str | None = None) -> str:
+    return f"{desc.part.lower()}-{hashlib.sha256(repr((str(desc.path), of)).encode()).hexdigest()[:12]}"
+
+
+def standing(desc: Description, of: str) -> str:
+    """The step that the whole chip `of` (the name of its folder) is at now, by the program's own name for it."""
+    now = [f for w in (builds_dir() / FOLDER).glob(f"{_name(desc, of)}-*") if not (w / ENDED).exists()
            for f in (*w.glob("runs/run/[0-9]*-*"), *w.glob("maker/runs/run/[0-9]*-*"))]
     if not now:
         return "its own tests, or getting the maker's files"
@@ -210,9 +221,9 @@ def standing(desc: Description) -> str:
     return ("the maker's own check, " if "maker" in last.parts else "") + re.sub(r"^\d+-", "", last.name)
 
 
-def _work(desc: Description) -> Path:
+def _work(desc: Description, of: str | None = None) -> Path:
     """A new folder for one run, so that nothing in it is an earlier run's. The chip's finished ones (100 MB each) are deleted."""
-    name = _name(desc)
+    name = _name(desc, of)
     all_runs = builds_dir() / FOLDER
     all_runs.mkdir(parents=True, exist_ok=True)
     for old in all_runs.glob(f"{name}-*"):
@@ -225,7 +236,7 @@ def clear(desc: Description, folder: str = FOLDER, top: str | None = None) -> di
     """Where the files of the chip's layout go: {gds, picture, gates}. Those of an earlier one, of other Verilog, are deleted."""
     out = desc.folder / folder
     made = {k: out / f"{top or desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
-    for f in made.values():
+    for f in (*made.values(), made["gds"].with_suffix(".module.json")):
         f.unlink(missing_ok=True)
     return made
 
@@ -233,7 +244,7 @@ def clear(desc: Description, folder: str = FOLDER, top: str | None = None) -> di
 def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = None) -> dict:
     """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
     {status, passed, why?, kit, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
-    size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}
+    supply_v, size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}
     maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad}
     and, for a maker whose package is known, solder and files' module added."""
     desc = built.description
@@ -243,12 +254,14 @@ def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = N
         by, size = M.chosen(maker, desc.kit)
         if desc.cells is None:
             built = replace(built, description=(desc := replace(desc, cells=by.cells)))
-        if (python := _python(exe)) is None or (lack := M.missing(by, python)):
+        elif by.cells_like and not re.search(by.cells_like, desc.cells):
+            raise ValueError(f"cells {desc.cells} can't be used for {by.name}: {by.cells_why}")
+        if (python := _python(exe)) is None or (lack := M.missing(by, python, _klayout()[1])):
             raise FileNotFoundError(lack if python else f"no Python beside {exe}")
-    made = clear(desc) if by is None else clear(desc, WHOLE_FOLDER, by.top(desc))
-    work = _work(desc)
+    made = clear(desc) if by is None else clear(desc, whole_folder(desc, by, size), by.top(desc))
+    work = _work(desc, by and made["gds"].parent.name)
     try:
-        job = by and M.Job(built, size, kit, work, python, {n: M.fetched(address, commit) for n, (address, commit, _) in by.repositories.items()})
+        job = by and M.Job(built, size, kit, work, python, by.files())
         return _laid(built, tests, seconds, exe, made, work, by, job)
     finally:
         (work / ENDED).touch()
@@ -263,7 +276,8 @@ def _whole(built: Built, by: M.Maker, job: M.Job) -> tuple[dict, str, dict]:
     theirs = by.config(job, around)
     for key in ("VERILOG_FILES", "VERILOG_INCLUDE_DIRS"):
         theirs[key] = [*theirs.get(key, []), *ours[key]]
-    return {**ours, "CLOCK_PORT": by.clock, "DESIGN_NAME": by.top(built.description), **theirs, "CLOCK_PERIOD": ours["CLOCK_PERIOD"]}, shell, pads
+    wanted = {k: v for k, v in built.description.layout.items() if not k.startswith(by.held)}
+    return {**ours, "CLOCK_PORT": by.clock, "DESIGN_NAME": by.top(built.description), **theirs, **wanted, "CLOCK_PERIOD": ours["CLOCK_PERIOD"]}, shell, pads
 
 
 def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path, by: M.Maker | None = None, job: M.Job | None = None) -> dict:
@@ -287,10 +301,22 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     for key, at in (("gds", f"gds/{top}.gds"), ("picture", f"render/{top}.png")):
         if (final / at).is_file():
             files[key] = str(shutil.copy2(final / at, made[key]))
-    theirs = by.check(job, run, final / "gds" / f"{top}.gds") if by else {}
+    try:
+        theirs = by.check(job, run, final / "gds" / f"{top}.gds") if by else {}
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:        # the layout is there: its other results still count
+        theirs = {"unknown": {f"{by.name}'s own check": f"{type(e).__name__}: {str(e)[:500]}"}}
     passed, failed, unknown = faults((metrics, run), *([(_metrics(theirs["run"]), theirs["run"])] if "run" in theirs else []), checks=checks)
     if code and not failed:
         unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
+    accepted = {}
+    for name, (n, why) in theirs.get("accepted", {}).items():
+        f = next((f for f in failed if f["check"] == name), None)
+        if f and n <= f["faults"]:
+            accepted[name] = f"{n} findings don't count: {why}"
+            f["faults"] -= n
+            if not f["faults"]:
+                failed.remove(f)
+                passed.append(name)
     passed += theirs.get("passed", [])
     failed += theirs.get("failed", [])
     unknown.update(theirs.get("unknown", {}))
@@ -314,7 +340,8 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     if KLAYOUT_RULES in unknown:
         unknown[KLAYOUT_RULES] = _klayout()[1] or unknown[KLAYOUT_RULES]
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
-    own = {k: v for k, v in desc.layout.items() if k == "RUN_LINTER" or k not in _config(replace(built, description=replace(desc, layout={})))}
+    own = {k: v for k, v in desc.layout.items() if config.get(k) == v and (k == "RUN_LINTER" or k not in _config(replace(built, description=replace(desc, layout={}))))}
+    kept = [k for k in desc.layout if by and k.startswith(by.held)]
     above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
     whole = {"maker": f"{by.name}, {job.size}", "pads": pads} if by else {}
     if by and (module := M.module(by, job, pads)):
@@ -322,5 +349,6 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
         at.write_text(json.dumps(module, indent=1), encoding="utf-8")
         files["module"], whole["solder"] = str(at), module["solder"]
     return {**verdict(failed, why, partly=bool(passed)), "kit": desc.kit, **whole, "checks_passed": passed, "checks_failed": failed,
-            **({"above_the_kits_advice": above} if above else {}), **({"own_settings": own} if own else {}),
+            **({"accepted": accepted} if accepted else {}), **({"above_the_kits_advice": above} if above else {}), **({"own_settings": own} if own else {}),
+            **({"settings_the_maker_holds": kept} if kept else {}), **_supply(run),
             **_measured(metrics, run), "files": files}

@@ -141,6 +141,8 @@ def load(path) -> Description:
         for key in ("kit", "cells"):
             if (v := getattr(out, key)) is not None and not (isinstance(v, str) and KIT_NAME.fullmatch(v)):
                 raise ValueError(f"{key} must be a name like {DEFAULT_KIT}, got {v!r}")
+        if out.maker is not None and not isinstance(out.maker, str):
+            raise ValueError(f"maker must be a name like \"wafer.space\", with :size after it if you like, got {out.maker!r}")
         if not isinstance(out.layout, dict):
             raise ValueError(f"layout must be an object of LibreLane's settings, got {out.layout!r}")
         roles = [out.clock, *([out.reset] if out.reset else []), *([getattr(out.spi, k) for k in SPI_PINS] if out.spi else [])]

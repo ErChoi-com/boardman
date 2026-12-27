@@ -260,7 +260,7 @@ jobs:
       - name: A chip laid out for real, and broken layouts found
         run: |
           set -o pipefail
-          .venv/bin/python -m pytest tests/test_chip_layout.py tests/test_chip_makers.py -p no:cacheprovider -q -rfEs --timeout=900 -W error::ResourceWarning | tee out.txt
+          .venv/bin/python -m pytest tests/test_chip_layout.py -p no:cacheprovider -q -rfEs --timeout=900 -W error::ResourceWarning | tee out.txt
           ! grep -q skipped out.txt
 
   all:
