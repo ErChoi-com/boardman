@@ -726,10 +726,15 @@ def logic_layer(sp: dict, reset: dict | None, seeds=LOGIC_SEEDS, lib=None) -> tu
              "the map does not use changed by setup",
              lambda: P.postcondition(lambda _: regs(new()), lambda r: 0,
                                      lambda _, rg: pin_setup(sp, rg, reset) or True, seeds=[0]))
+
+    def then_others(case):          # what came between the two runs of h is not the same as h: a leaked count then differs
+        h, others = case
+        out = [(o["report"], o["pwm"]) for o in new().run(h)]
+        new().run(others)
+        return out
     _run(res, "the same inputs give the same reports", "deterministic", layer,
          "state that leaks between runs (an uninitialised counter, a static not reset)",
-         lambda: P.deterministic(lambda h: [(o["report"], o["pwm"]) for o in new().run(h)],
-                                 lambda r: history(sp, r, output=True), seeds=range(20)))
+         lambda: P.deterministic(then_others, lambda r: (history(sp, r, output=True), history(sp, r, output=True)), seeds=seeds))
 
     def end(presses):
         x = new()
