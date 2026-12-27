@@ -343,7 +343,23 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
             name = f"{lib.stem}:{f.stem}".lower()
             if all(w in name for w in words):
                 hits.append(f"{lib.stem}:{f.stem}")
+    if not hits and words:
+        near = near_footprints(query.split(":", 1)[-1], library)
+        raise ValueError(f"no footprint matches {query!r}"
+                         + (f"; nearest names: {', '.join(near)}" if near else
+                            "; try fewer words, or make one with create_footprint"))
     return first(sorted(hits, key=lambda h: _rank(h, words)), limit)
+
+
+def near_footprints(name: str, library: str | None = None, limit: int = 4) -> list[str]:
+    """'Lib:Name' of the installed footprints whose names are most like name, those in library first."""
+    from .schematic import installed_libs, near_names
+    by_name = {}
+    for lib in installed_libs(FOOTPRINT_DIR, "*.pretty", "footprint"):
+        for f in lib.glob("*.kicad_mod"):
+            by_name.setdefault(f.stem, []).append(f"{lib.stem}:{f.stem}")
+    near = [i for n in near_names(name, by_name, 4 * limit) for i in by_name[n]]
+    return sorted(near, key=lambda i: not i.startswith(f"{library}:"))[:limit]
 
 
 @mcp.tool()

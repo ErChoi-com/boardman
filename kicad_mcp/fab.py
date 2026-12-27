@@ -665,8 +665,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
                     for i in d.get("items") or () if (m := re.match(r"\w+ of (\S+) on \S+Silkscreen", i))})
     if drawn:   # a part's own outline drawn past the edge, as an edge connector's often is
         blockers.append({"code": "silk_edge", "why": f"silk of {drawn} runs past the board edge, where the fab cuts it off",
-                         "fix": "copy the footprint into the project library and trim those lines (fp_delete_graphic, "
-                                "fp_add_graphic), or waive=['silk_edge']"})
+                         "fix": "tidy_silkscreen cuts a part's straight lines at the edge; a curve is trimmed in a copy of "
+                                "the footprint (fp_delete_graphic, fp_add_graphic); or waive=['silk_edge']"})
     if drc["unconnected"]:
         blockers.append({"code": "unrouted", "why": f"{drc['unconnected']} unrouted connection(s)",
                          "fix": "route_board, or waive=['unrouted']"})
