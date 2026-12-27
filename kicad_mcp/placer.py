@@ -104,6 +104,7 @@ class Part:
         self.overhang = None                  # board edge this part may overhang (connector mouths)
         self.antenna = d.get("antenna")       # RF module antenna region {'side','rect'} (local mm)
         self.stage = None                     # ref of the switching regulator whose power stage this is
+        self._fine = None
         self.avoid = set()                    # refs this part must not be anchored to (an explicit 'apart')
 
     def prefix(self):
@@ -132,6 +133,14 @@ class Part:
         """Local (front-side, unrotated) offset → board offset. A bottom-side footprint is the
         front geometry mirrored in local y, then rotated (checked against pcbnew pad positions)."""
         return tf(lx, -ly if self.side == "bottom" else ly, rot)
+
+    def fine_pitch(self) -> bool:
+        """A chip (6 pads or more) with pads 0.65 mm apart or closer, middle to middle."""
+        if self._fine is None:
+            pts = sorted({(round(p["lx"], 3), round(p["ly"], 3)) for p in self.pads})
+            self._fine = len(pts) >= 6 and any(
+                math.dist(a, b) <= 0.651 for i, a in enumerate(pts) for b in pts[i + 1:i + 200] if b[0] - a[0] <= 0.651)
+        return self._fine
 
     def area(self):
         return (self.lbox[2] - self.lbox[0]) * (self.lbox[3] - self.lbox[1])
@@ -207,6 +216,8 @@ RULES = {
     "spacing_table": ([[0.2, 1.5], [0.35, 1.0], [0.5, 0.6], [1.01, 0.3]], "table", 0, 50,
                       "default part spacing (mm) by board fill share: first row whose fill_below exceeds the fill"),
     "anchor_gap_mm": (0.25, "mm", 0, 10, "gap between a part and the chip pin it hugs (decap -> IC, Cin -> regulator)"),
+    "fine_gap_mm": (0.8, "mm", 0, 10, "that gap round a fine-pitch chip (pads 0.65 mm apart or closer): room for its "
+                                      "other pins' tracks and vias to get out between it and its caps"),
     "cluster_gap_mm": (0.4, "mm", 0, 10, "gap inside one cluster (a power stage, parts hugging one chip); never more "
                                          "than the default spacing"),
     "track_clearance_mm": (0.2, "mm", 0, 10, "partial placement: a new part's courtyard clear of existing tracks"),
@@ -216,6 +227,9 @@ RULES = {
     "target_weight": (0.02, "weight", 0, 10, "tie-break cost per mm from the part's wiring target"),
     "decap_balance_weight": (30.0, "weight", 0, 1000, "decap sharing: cost of giving an IC pin a second cap while "
                                                       "another supply pin has none"),
+    "reservoir_uf": (22.0, "uF", 0, 1e6, "a cap this big or bigger is the rail's reservoir: it is kept near the pin it "
+                                         "serves (reservoir_max_mm), not against it"),
+    "reservoir_max_mm": (15.0, "mm", 0, 1000, "a reservoir cap's pad at most this far from its pin"),
     "bulk_cap_uf": (1.0, "uF", 0, 1e6, "a cap this big or bigger counts as bulk (one goes to each regulator rail)"),
     "unknown_cap_uf": (0.1, "uF", 0, 1e6, "value assumed for a cap whose value can't be read"),
     "reg_bulk_bonus": (8.0, "weight", 0, 1000, "decap assignment: pull of a regulator's first bulk cap per rail"),
@@ -232,8 +246,13 @@ RULES = {
     "together_weight": (2.0, "weight", 0, 1000, "constraints.together: cost per mm of group spread"),
     "apart_weight": (10.0, "weight", 0, 1000, "constraints.apart: cost per mm short of min_mm"),
     "hot_weight": (10.0, "weight", 0, 1000, "constraints.hot: cost per mm short of hot_spacing_mm, per pair"),
+    "cross_weight": (2.0, "weight", 0, 1000, "cost of two signal nets' wiring crossing (each crossing tends to be a "
+                                             "pair of vias), in mm of wiring; ground is left out"),
     "leash_weight": (5.0, "weight", 0, 1000, "cost per mm a decap / load cap drifts past its greedy distance"),
     "group_move_share": (0.12, "ratio", 0, 1, "share of annealing moves that shift a whole cluster"),
+    "group_turn_share": (0.25, "ratio", 0, 1, "... of those, the ones that turn the cluster by 90 degrees instead"),
+    "edge_hop_share": (0.3, "ratio", 0, 1, "share of a connector's annealing moves that put it on another board edge "
+                                           "(the rest slide it along its own)"),
     "swap_share": (0.15, "ratio", 0, 1, "share of single-part annealing moves that swap two similar parts"),
     "rotate_share": (0.15, "ratio", 0, 1, "... that rotate a part in place"),
     "relocate_share": (0.06, "ratio", 0, 1, "... that drop a part anywhere on the board (the rest are shifts)"),
@@ -242,10 +261,10 @@ RULES = {
     "swap_area_ratio": (0.6, "ratio", 0, 1, "parts swap places only if their areas are within this ratio"),
     "move_radius_ratio": (0.3, "ratio", 0, 1, "largest annealing shift, as a share of the board's larger side"),
     "iterations_base": (2000, "count", 0, 10_000_000, "annealing iterations per chain at effort 1: base"),
-    "iterations_per_part": (300, "count", 0, 1_000_000, "... plus this per movable part"),
+    "iterations_per_part": (1200, "count", 0, 1_000_000, "... plus this per movable part"),
     "iterations_max": (200_000, "count", 1, 100_000_000, "... at most this per chain"),
 }
-LO_OPEN = {"decap_max_mm", "bulk_cap_uf", "unknown_cap_uf", "crystal_max_mm", "xtal_cap_max_mm", "stage_ratio", "sw_ratio", "loop_ratio",
+LO_OPEN = {"decap_max_mm", "reservoir_uf", "reservoir_max_mm", "bulk_cap_uf", "unknown_cap_uf", "crystal_max_mm", "xtal_cap_max_mm", "stage_ratio", "sw_ratio", "loop_ratio",
            "fill_max_ratio", "big_part_ratio", "swap_area_ratio", "temp_start_ratio", "temp_end_ratio"}
 
 
@@ -396,6 +415,12 @@ def power_stages(parts, net_parts) -> list[dict]:
     return out
 
 
+def decap_limit(p, rules) -> float:
+    """How far (mm) a decoupling cap's pad may be from the pin it serves."""
+    big = (cap_farads(p.value) or 0) >= rules["reservoir_uf"] * 1e-6
+    return rules["reservoir_max_mm"] if big else rules["decap_max_mm"]
+
+
 def hard_limits(parts, stages, rules) -> list[tuple]:
     """Every hard layout limit as (name, a, a_pad_index, b, b_pad_index, kind, limit):
     kind "max": pad a to pad b at most `limit` mm; kind "gap": courtyards of a and b at least `limit`
@@ -426,7 +451,7 @@ def hard_limits(parts, stages, rules) -> list[tuple]:
                     out.append(("crystal", p.ref, i, q.ref, pins[0], "max", rules["crystal_max_mm"]))
             continue
         if p.role == "decap":
-            lim, name = rules["decap_max_mm"], "decap"
+            lim, name = decap_limit(p, rules), "decap"
         elif p.role == "xtal_cap":
             lim, name = rules["xtal_cap_max_mm"], "crystal load cap"
         elif p.role == "crystal":
@@ -729,7 +754,8 @@ class Placer:
 
     def _gap(self, a, b):
         if (a.anchor and a.anchor[0] is b) or (b.anchor and b.anchor[0] is a):
-            return self.rules["anchor_gap_mm"]
+            chip = b if a.anchor and a.anchor[0] is b else a
+            return self.rules["fine_gap_mm" if chip.fine_pitch() else "anchor_gap_mm"]
         if a.role in ("decap", "xtal_cap", "attached", "esd") and b.role in ("decap", "xtal_cap", "attached", "esd"):
             return min(self.spacing, self.rules["cluster_gap_mm"])
         if a.stage and (a.stage == b.stage or a.stage == b.ref) or b.stage and b.stage == a.ref:

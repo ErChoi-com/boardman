@@ -589,16 +589,29 @@ def flip(fp):
 
 
 # ----------------------------------------------------------------------------- kicad-cli
+def cli_env(args) -> dict | None:
+    """The environment for a kicad-cli call: for a DRC or ERC, settings that name only the libraries the design
+    uses (same report, a fifth of the time); else None, ours as it is. KICAD_MCP_FULL_LIBS=1 turns it off."""
+    if tuple(args[:2]) not in (("pcb", "drc"), ("sch", "erc")) or os.environ.get("KICAD_MCP_FULL_LIBS") == "1":
+        return None
+    from .kicad.lib_config import slim_config_home
+    home = slim_config_home(Path(args[-1]).resolve(), KICAD_CONFIG,
+                            {"KICAD10_TEMPLATE_DIR": str(KICAD_SHARE / "template"), "KICAD10_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
+                             "KICAD10_SYMBOL_DIR": str(SYMBOL_DIR), **kicad_vars()})
+    return {**os.environ, "KICAD_CONFIG_HOME": str(home)} if home else None
+
+
 def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
     """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
     named, with where to get it."""
+    env = cli_env(args)
     # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
     # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for _ in range(3):
         try:
             r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=flags)
+                               stdin=subprocess.DEVNULL, creationflags=flags, env=env)
         except FileNotFoundError:
             raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
                                     "or set KICAD_BIN to its bin folder") from None
