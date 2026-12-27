@@ -183,7 +183,7 @@ static void stop(uint32_t code)
         cr_cmd(CR_ADSTP);                                /* S: ADSTP; §33.4.18 p.1289-1290, §33.6.3 p.1347 */
         wait_clr(ADC_CR, CR_ADSTART | CR_ADSTP, code);
     }
-    for (int i = 0; i < 16 && (R32(ADC_ISR) & ISR_EOC); i++) (void)R32(ADC_DR);
+    for (int i = 0; i < 8; i++) (void)R32(ADC_DR);       /* empty the eight-stage DR FIFO, whatever EOC says */
     R32(ADC_ISR) = ISR_CONV;                             /* S: clear flags by writing 1; §33.6.1 p.1341-1342 */
 }
 

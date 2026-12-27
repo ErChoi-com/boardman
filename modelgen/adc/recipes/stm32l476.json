@@ -1,0 +1,275 @@
+{
+ "chip": "STM32L476",
+ "family": "L4",
+ "layout": "v3_l4",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
+ "manual": "RM0351 Rev 11",
+ "svd_file": "cmsis-svd-data/data/STMicro/STM32L4x6.svd",
+ "svd_peripheral": "ADC1",
+ "size": "0x100",
+ "size_source": "RM0351 Table 123 p.613 (ADC1 global register map; ADC2 at 0x100)",
+ "registers": {
+  "ISR": {"offset": "0x00", "reset": "0x0"},
+  "IER": {"offset": "0x04", "reset": "0x0"},
+  "CR": {"offset": "0x08", "reset": "0x20000000"},
+  "CFGR": {"offset": "0x0C", "reset": "0x80000000"},
+  "CFGR2": {"offset": "0x10", "reset": "0x0"},
+  "SMPR1": {"offset": "0x14", "reset": "0x0"},
+  "SMPR2": {"offset": "0x18", "reset": "0x0"},
+  "TR1": {"offset": "0x20", "reset": "0xFFF0000"},
+  "TR2": {"offset": "0x24", "reset": "0xFF0000"},
+  "TR3": {"offset": "0x28", "reset": "0xFF0000"},
+  "SQR1": {"offset": "0x30", "reset": "0x0"},
+  "SQR2": {"offset": "0x34", "reset": "0x0"},
+  "SQR3": {"offset": "0x38", "reset": "0x0"},
+  "SQR4": {"offset": "0x3C", "reset": "0x0"},
+  "DR": {"offset": "0x40", "reset": "0x0"},
+  "JSQR": {"offset": "0x4C", "reset": "0x0"},
+  "OFR1": {"offset": "0x60", "reset": "0x0"},
+  "OFR2": {"offset": "0x64", "reset": "0x0"},
+  "OFR3": {"offset": "0x68", "reset": "0x0"},
+  "OFR4": {"offset": "0x6C", "reset": "0x0"},
+  "JDR1": {"offset": "0x80", "reset": "0x0"},
+  "JDR2": {"offset": "0x84", "reset": "0x0"},
+  "JDR3": {"offset": "0x88", "reset": "0x0"},
+  "JDR4": {"offset": "0x8C", "reset": "0x0"},
+  "AWD2CR": {"offset": "0xA0", "reset": "0x0"},
+  "AWD3CR": {"offset": "0xA4", "reset": "0x0"},
+  "DIFSEL": {"offset": "0xB0", "reset": "0x0"},
+  "CALFACT": {"offset": "0xB4", "reset": "0x0"}
+ },
+ "svd_wrong": {
+  "CR.reset": "RM0351 §18.7.3 p.586 (ADC_CR reset value 0x2000 0000: DEEPPWD is set)",
+  "CFGR.reset": "RM0351 §18.7.4 p.589 (ADC_CFGR reset value 0x8000 0000: JQDIS is set)",
+  "TR2.reset": "RM0351 §18.7.9 p.598 (ADC_TR2 reset value 0x00FF 0000)",
+  "TR3.reset": "RM0351 §18.7.10 p.598 (ADC_TR3 reset value 0x00FF 0000)"
+ },
+ "fields": {
+  "ADRDY": ["ISR", 0],
+  "EOSMP": ["ISR", 1],
+  "EOC": ["ISR", 2],
+  "EOS": ["ISR", 3],
+  "OVR": ["ISR", 4],
+  "JEOC": ["ISR", 5],
+  "JEOS": ["ISR", 6],
+  "AWD1": ["ISR", 7],
+  "AWD2": ["ISR", 8],
+  "AWD3": ["ISR", 9],
+  "JQOVF": ["ISR", 10],
+  "ADRDYIE": ["IER", 0],
+  "EOSMPIE": ["IER", 1],
+  "EOCIE": ["IER", 2],
+  "EOSIE": ["IER", 3],
+  "OVRIE": ["IER", 4],
+  "JEOCIE": ["IER", 5],
+  "JEOSIE": ["IER", 6],
+  "AWD1IE": ["IER", 7],
+  "AWD2IE": ["IER", 8],
+  "AWD3IE": ["IER", 9],
+  "JQOVFIE": ["IER", 10],
+  "ADEN": ["CR", 0],
+  "ADDIS": ["CR", 1],
+  "ADSTART": ["CR", 2],
+  "JADSTART": ["CR", 3],
+  "ADSTP": ["CR", 4],
+  "ADVREGEN": ["CR", 28],
+  "DEEPPWD": ["CR", 29],
+  "ADCAL": ["CR", 31],
+  "DMA_EN": ["CFGR", 0],
+  "DMACFG": ["CFGR", 1],
+  "DFSDMCFG": ["CFGR", 2],
+  "RES": ["CFGR", 3, 2],
+  "ALIGN": ["CFGR", 5],
+  "EXTEN": ["CFGR", 10, 2],
+  "OVRMOD": ["CFGR", 12],
+  "CONT": ["CFGR", 13],
+  "AUTDLY": ["CFGR", 14],
+  "DISCEN": ["CFGR", 16],
+  "DISCNUM": ["CFGR", 17, 3],
+  "AWD1EN": ["CFGR", 23],
+  "JAWD1EN": ["CFGR", 24],
+  "JAUTO": ["CFGR", 25],
+  "ROVSE": ["CFGR2", 0],
+  "JOVSE": ["CFGR2", 1],
+  "L": ["SQR1", 0, 4],
+  "SQ1": ["SQR1", 6, 5],
+  "SQ2": ["SQR1", 12, 5],
+  "SQ3": ["SQR1", 18, 5],
+  "SQ4": ["SQR1", 24, 5],
+  "SQ5": ["SQR2", 0, 5],
+  "SQ6": ["SQR2", 6, 5],
+  "SQ7": ["SQR2", 12, 5],
+  "SQ8": ["SQR2", 18, 5],
+  "SQ9": ["SQR2", 24, 5],
+  "SQ10": ["SQR3", 0, 5],
+  "SQ11": ["SQR3", 6, 5],
+  "SQ12": ["SQR3", 12, 5],
+  "SQ13": ["SQR3", 18, 5],
+  "SQ14": ["SQR3", 24, 5],
+  "SQ15": ["SQR4", 0, 5],
+  "SQ16": ["SQR4", 6, 5],
+  "DR_DATA": ["DR", 0, 16],
+  "OFFSET1": ["OFR1", 0, 12],
+  "OFFSET1_CH": ["OFR1", 26, 5],
+  "OFFSET1_EN": ["OFR1", 31],
+  "OFFSET2": ["OFR2", 0, 12],
+  "OFFSET2_CH": ["OFR2", 26, 5],
+  "OFFSET2_EN": ["OFR2", 31],
+  "OFFSET3": ["OFR3", 0, 12],
+  "OFFSET3_CH": ["OFR3", 26, 5],
+  "OFFSET3_EN": ["OFR3", 31],
+  "OFFSET4": ["OFR4", 0, 12],
+  "OFFSET4_CH": ["OFR4", 26, 5],
+  "OFFSET4_EN": ["OFR4", 31],
+  "AWD2CH": ["AWD2CR", 0, 19],
+  "AWD3CH": ["AWD3CR", 0, 19],
+  "DIFSEL": ["DIFSEL", 0, 19],
+  "CALFACT": ["CALFACT", 0, 7]
+ },
+ "sections": {
+  "power": {
+   "version": "deeppwd_regulator",
+   "source": "RM0351 §18.4.6 p.512; ADC_CR DEEPPWD, ADVREGEN p.586"
+  },
+  "calibration": {
+   "version": "adcal",
+   "factor_writable": "enabled_only",
+   "aden_ignored_after_clocks": 4,
+   "source": "RM0351 §18.4.8 p.513-515; ADC_CR ADCAL p.586; ADC_CALFACT CALFACT_S p.608; RM0351 §18.4.9 p.516 caution"
+  },
+  "enable": {
+   "version": "aden_adrdy",
+   "source": "RM0351 §18.4.9 p.516; ADC_CR ADEN, ADDIS p.588; ADC_ISR ADRDY p.583"
+  },
+  "start": {
+   "version": "adstart",
+   "source": "RM0351 §18.4.15 p.521; ADC_CR ADSTART p.588"
+  },
+  "channels": {
+   "version": "sqr",
+   "slots": ["SQ1", "SQ2", "SQ3", "SQ4", "SQ5", "SQ6", "SQ7", "SQ8", "SQ9", "SQ10", "SQ11", "SQ12", "SQ13", "SQ14", "SQ15", "SQ16"],
+   "source": "RM0351 §18.4.11 p.518; ADC_SQR1 L p.600; ADC_CFGR DISCNUM p.591"
+  },
+  "flags": {
+   "ADRDY": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR ADRDY p.583"
+   },
+   "EOSMP": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR EOSMP p.583"
+   },
+   "EOC": {
+    "clear": [
+     "write1",
+     "read_dr"
+    ],
+    "when": "each",
+    "source": "RM0351 ADC_ISR EOC p.583"
+   },
+   "EOS": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR EOS p.583"
+   },
+   "OVR": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR OVR p.583"
+   },
+   "JEOC": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR JEOC p.583"
+   },
+   "JEOS": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR JEOS p.582"
+   },
+   "AWD1": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR AWD1 p.582"
+   },
+   "AWD2": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR AWD2 p.582"
+   },
+   "AWD3": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR AWD3 p.582"
+   },
+   "JQOVF": {
+    "clear": "write1",
+    "source": "RM0351 ADC_ISR JQOVF p.582"
+   }
+  },
+  "overrun": {
+   "when": "always",
+   "on": "eoc_set",
+   "keep": "ovrmod",
+   "stops": "no",
+   "blocks": "dma",
+   "source": "RM0351 ADC_ISR OVR p.583; ADC_CFGR OVRMOD p.592; §18.4.26 p.544-545 (overrun, DMA)"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "align6": "byte",
+   "source": "RM0351 ADC_CFGR RES, ALIGN p.592; RM0351 §18.4.26 p.541, Fig.98 p.543 (6-bit left alignment on a byte basis)"
+  },
+  "offset": {
+   "version": "subtract",
+   "source": "RM0351 §18.4.26 p.541; ADC_OFRy OFFSET_EN, OFFSET_CH, OFFSET p.605; Fig.97 p.543, Fig.99 p.544 (signed)"
+  },
+  "wait": {
+   "version": "until_read",
+   "field": "AUTDLY",
+   "value": 1,
+   "source": "RM0351 §18.4.28 p.547; ADC_CFGR AUTDLY p.591"
+  },
+  "dma": {
+   "version": "request_per_conversion",
+   "source": "RM0351 §18.4.26 p.545-546; ADC_CFGR DMAEN p.593"
+  },
+  "interrupts": {
+   "ADRDY": "ADRDYIE",
+   "EOSMP": "EOSMPIE",
+   "EOC": "EOCIE",
+   "EOS": "EOSIE",
+   "OVR": "OVRIE",
+   "JEOC": "JEOCIE",
+   "JEOS": "JEOSIE",
+   "AWD1": "AWD1IE",
+   "AWD2": "AWD2IE",
+   "AWD3": "AWD3IE",
+   "JQOVF": "JQOVFIE",
+   "source": "RM0351 §18.6 Table 121 p.581; ADC_IER p.584-585"
+  },
+  "stop": {
+   "version": "adstp",
+   "source": "RM0351 §18.4.17 p.522; ADC_CR ADSTP p.587"
+  }
+ },
+ "not_modelled": {
+  "JADSTART": "the injected group",
+  "JAUTO": "the injected group",
+  "EXTEN": "starting on a hardware trigger",
+  "ROVSE": "oversampling",
+  "JOVSE": "oversampling",
+  "AWD1EN": "analog watchdog 1",
+  "JAWD1EN": "analog watchdog 1",
+  "AWD2CH": "analog watchdog 2",
+  "AWD3CH": "analog watchdog 3",
+  "DIFSEL": "differential input",
+  "DFSDMCFG": "the link to the DFSDM"
+ },
+ "dma_request": {
+  "to": "dma1",
+  "number": 1,
+  "source": "RM0351 §11.3.2 Table 46 p.341 (ADC1 on DMA1 channel 1, C1S = 0000; the model does not follow DMA_CSELR)"
+ }
+}

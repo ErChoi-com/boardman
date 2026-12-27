@@ -5,7 +5,8 @@ Each model also runs with a planted fault: USART1's receive request moved to the
 request). The planted run must fail, or the check cannot see a wrong number.
 usage: RENODE=<renode binary> python -I dma_run.py <out dir> <name>=<repl> ...
 Renode's USART classes raise a DMA request only on reception (STM32_UART's DMAT and STM32F7_USART's DMAT are
-flags with no request behind them), so transmit by DMA is not checked."""
+flags with no request behind them), so transmit by DMA is checked only on our GPDMA (H5, U5), which sees for itself
+that a USART is ready: there the firmware sends the bytes back."""
 import os
 import pathlib
 import re
@@ -50,6 +51,16 @@ CHIPS = {
     "stm32c011": ("cortex-m0plus", 0x08000000, 0x8000, 0x20000000, 0x1800,
                   "-DUSART=0x40013800u -DDMA=0x40020000u -DDMA_IRQ=9 -DCHANNEL=1 -DDMAMUX=0x40020800u -DMUX_SLOT=0 "
                   "-DMUX_REQ=50 -DRCC_EN1=0x40021038u -DRCC_EN1_BIT=1u -DRCC_EN2=0x40021040u -DRCC_EN2_BIT=0x4000u"),
+    # GPDMA. STM32H562, RM0481: usart1_rx_dma is request 21, usart1_tx_dma 22 (p.681); GPDMA1_CH0 is IRQ 27
+    # (p.771); GPDMA1EN is RCC_AHB1ENR (0x44020C88) bit 0 (p.552), USART1EN RCC_APB2ENR (0x44020CA4) bit 14 (p.561).
+    "stm32h562": ("cortex-m33", 0x08000000, 0x4000, 0x20000000, 0x2000,
+                  "-DUSART=0x40013800u -DDMA=0x40020000u -DDMA_IRQ=27 -DGPDMA=21 -DSEND=22 "
+                  "-DRCC_EN1=0x44020C88u -DRCC_EN1_BIT=1u -DRCC_EN2=0x44020CA4u -DRCC_EN2_BIT=0x4000u"),
+    # GPDMA. STM32U575, RM0456: requests 24 and 25 (p.688); GPDMA1_CH0 is IRQ 29 (p.914); RCC_AHB1ENR
+    # (0x46020C88) bit 0 (p.555), RCC_APB2ENR (0x46020CA4) bit 14 (p.567).
+    "stm32u575": ("cortex-m33", 0x08000000, 0x4000, 0x20000000, 0x2000,
+                  "-DUSART=0x40013800u -DDMA=0x40020000u -DDMA_IRQ=29 -DGPDMA=24 -DSEND=25 "
+                  "-DRCC_EN1=0x46020C88u -DRCC_EN1_BIT=1u -DRCC_EN2=0x46020CA4u -DRCC_EN2_BIT=0x4000u"),
 }
 
 
@@ -86,13 +97,18 @@ def plant(text: str) -> tuple[str, str]:
 
 
 def run_one(name, repl, out):
-    cpu, cb, cs, rb, rs, _ = CHIPS[name]
+    cpu, cb, cs, rb, rs, defs = CHIPS[name]
     elf = build(name, out)
     feed = "; ".join(f"sysbus.usart1 WriteChar {hex(c)}; emulation RunFor \"0.001\"" for c in TEXT)
+    sent = out / "sent.bin" if "-DSEND" in defs else None      # what USART1 sends
+    if sent:
+        sent.unlink(missing_ok=True)
     reads = "; ".join(f'echo "R{i}"; sysbus ReadDoubleWord {hex(rb + 0x100 + 4 * i)}' for i in range(4))
     script = ("".join(f"include @{n}; " for n in G.needs(repl)) +
               f"mach create; machine LoadPlatformDescription @{repl}; sysbus LoadELF @{elf}; "
-              f"cpu VectorTableOffset {hex(cb)}; logLevel 3; emulation RunFor \"0.01\"; {feed}; "
+              f"cpu VectorTableOffset {hex(cb)}; logLevel 3; "
+              + (f"sysbus.usart1 CreateFileBackend @{sent.resolve()} true; " if sent else "") +
+              f"emulation RunFor \"0.01\"; {feed}; "
               f'emulation RunFor "0.01"; {reads}; echo "B"; sysbus ReadDoubleWord {hex(rb + 0x200)}; quit')
     p = subprocess.run(["timeout", "180", RENODE, "--disable-gui", "--plain", "--console", "-e", script],
                        capture_output=True, text=True)
@@ -110,8 +126,11 @@ def run_one(name, repl, out):
     got = {"booted": vals[0] == 0xD0D0, "tc_interrupts": vals[1], "count_in_isr": vals[2],
            "buffer": None if buf is None else buf.to_bytes(4, "little")}
     verdict = {"bytes received into RAM by DMA, in order": got["booted"] and got["buffer"] == TEXT,
-               "transfer-complete interrupt, once": got["booted"] and got["tc_interrupts"] == 1,
+               "transfer-complete interrupt, once per transfer": got["booted"] and got["tc_interrupts"] == (2 if sent else 1),
                "count register 0 at transfer complete": got["booted"] and got["count_in_isr"] == 0}
+    if sent:
+        got["sent"] = sent.read_bytes() if sent.exists() else b""
+        verdict["bytes sent back by DMA, in order"] = got["booted"] and got["sent"] == TEXT
     errs = sorted(set(re.findall(r"(?:error|Error)[^\n]{0,160}", p.stdout + p.stderr)))[:3]
     return got, verdict, errs
 

@@ -47,12 +47,15 @@ The page numbers are the printed ones ("292/1023" in the footer is p.292); cite 
    from the DMA or DMAMUX request table.
 6. If a section fits no version, write `{"version": "none_fits", "why": "...", "source": "..."}`. The checker
    will report it; that is the right result, not a failure of yours.
-7. Run the checker and read what it says:
+7. List in `not_modelled` each field that switches on something no section covers, and what that is
+   (`{"AWDEN": "the analog watchdog"}`): the model warns when firmware sets it.
+8. Run the checker and read what it says:
 
        python3 -I modelgen/adc/check_recipe.py <recipe> modelgen/dl /home/user/dl/st_rm/txt
 
    - `WRONG: register/field ...`: the recipe disagrees with the SVD. Fix your recipe if you misread; if the
-     SVD is what is wrong, keep what the manual says and say so in your report.
+     SVD is what is wrong, keep what the manual says and name the place in `svd_wrong`, with the page:
+     `{"SQR1.L": "RM0038 §12.15.10 p.301 (...)"}`, or `"CR.reset"` for a reset value.
    - `WRONG: section ... version ... needs field ...` / `goes only with ...`: the combination you picked does
      not exist. Re-read the manual; if it really is what the chip does, report it as not fitting.
    - `WRONG: ... p.N mentions none of ...` / `§x.y is on p.A-B`: a source points at the wrong page or section.
