@@ -395,6 +395,13 @@ def test_a_second_chip_and_one_without_spi(work):
     r = F.run_firmware(sch, _elf(HERE / "firmware" / "btn8.c", work / "pad.elf"), pins, seconds=0.1, inputs=inputs, chips=[str(BTN8), str(plain)])
     assert r["errors"] == [], r["errors"]
     assert r["uart"]["usart1"].split() == ["010", *[hexes for hexes, down in pressed if down]], r["uart"]
+    # a net called like a supply that the firmware drives is a signal all the same
+    sch, pins = _board(work, "named", {"U2": BTN8, "U3": plain}, {**_spi_nets("U2"), "EN_PWR": ["U1.PB0", "U3.IN"], "FROM": ["U1.PB1", "U3.OUT"]})
+    p = json.loads(Path(pins).read_text(encoding="utf-8"))
+    p["pins"]["PB0"] = {"function": "GPIO_Output"}
+    Path(pins).write_text(json.dumps(p), encoding="utf-8")
+    r = F.run_firmware(sch, str(work / "pad.elf"), pins, seconds=0.01, chips=[str(BTN8), str(plain)])
+    assert r["uart"]["usart1"].split()[0] == "010", r["uart"]
 
 
 def test_a_chip_that_is_not_on_the_board_is_an_error(work):

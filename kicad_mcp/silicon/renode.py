@@ -96,10 +96,12 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
             if role is None and not p.output:
                 out["notes"].append(f"input {p.name} is joined to nothing and was simulated as 0")
             continue
-        rail = _ground(net) or S.supply(net)        # a pull-up elsewhere on the rail doesn't bring its MCU pin here
-        gpios = [] if rail else [g for n in _mcu_pins_on(S, net) if (g := pin_name(S.pin(S.mcu, n).get("name"))) and _renode_port(g)]
-        level = None if p.output else _idle_level(S, net)
-        if level is not None and gpios and role != "cs" and not set(gpios) & (outputs or set()):
+        rail = _ground(net) or S.supply(net)        # over a resistor from a rail lie other nets, which don't move it
+        on_net = [n for r, n in S.nets.get(net, []) if r == S.mcu] if rail else _mcu_pins_on(S, net)
+        gpios = [g for n in on_net if (g := pin_name(S.pin(S.mcu, n).get("name"))) and _renode_port(g)]
+        # a net that the firmware drives is no rail, whatever it is called (EN_PWR)
+        level = None if p.output or rail and set(gpios) & (outputs or set()) else _idle_level(S, net)
+        if level is not None and gpios and (role != "cs" or rail) and not set(gpios) & (outputs or set()):
             # Renode would give the pin the 0 of an MCU pin that nobody drives
             out["notes"].append(f"{p.name} is held at {level} by the board: that {', '.join(gpios)} on the same net drives it is not in "
                                 f"the firmware's pin file{'' if outputs is not None else ' (none was given)'}, so it was left out")

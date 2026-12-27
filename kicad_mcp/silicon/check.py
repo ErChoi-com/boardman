@@ -16,7 +16,7 @@ from pathlib import Path
 from ..verdict import overall, verdict
 from .build import Built, build
 from .description import Description, load
-from .layout import lay_out
+from .layout import clear, lay_out
 from .sim import ChipSim
 
 TESTS, WAVES = "test.py", "waves"
@@ -105,6 +105,8 @@ def check(path, stage: str = "test", seconds: float = SECONDS) -> dict:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
     desc = load(path)
     built = build(desc)
+    if stage == "layout":
+        clear(desc)
     tests = _tested(desc, seconds)
     out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
     if stage == "test":

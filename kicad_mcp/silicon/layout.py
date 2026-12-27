@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from ..verdict import verdict
@@ -26,6 +27,7 @@ LIBERTY = f"libs.ref/{CELLS}/lib/{CELLS}__tt_025C_5v00.lib"
 FOLDER = "layout"                   # beside the chip.json
 SECONDS = 7200.0
 ERROR_LINES = 12
+TIMING = "openroad-stapostpnr"
 LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # 0.28 stops with an error in this kit's rules
 HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
@@ -43,8 +45,8 @@ CHECKS = {
     "unconnected pins": ("design__critical_disconnected_pin__count", "odb-reportdisconnectedpins", "*.log"),
     "power wiring": ("design__power_grid_violation__count", "openroad-generatepdn", "*-errors.rpt"),
     "two layout writers agree": ("design__xor_difference__count", "klayout-xor", "xor.xml"),
-    "setup time": ("timing__setup_vio__count", "openroad-stapostpnr", "summary.rpt"),
-    "hold time": ("timing__hold_vio__count", "openroad-stapostpnr", "summary.rpt"),
+    "setup time": ("timing__setup_vio__count", TIMING, "summary.rpt"),
+    "hold time": ("timing__hold_vio__count", TIMING, "summary.rpt"),
 }
 # Above what the kit's settings recommend, which is not a rule of the factory's
 ADVICE = {"wires with a higher load": "design__max_cap_violation__count", "wires to more inputs": "design__max_fanout_violation__count",
@@ -100,8 +102,8 @@ def faults(metrics: dict, run: Path) -> tuple[list, list, dict]:
     return passed, failed, unknown
 
 
-def _measured(metrics: dict) -> dict:
-    """Size, cells, speed and power, as far as they were measured."""
+def _measured(metrics: dict, run: Path) -> dict:
+    """Size, cells, speed and power, as far as they were measured on the finished layout."""
     out = {}
     try:
         x0, y0, x1, y1 = (float(v) for v in str(metrics["design__die__bbox"]).split())
@@ -110,6 +112,8 @@ def _measured(metrics: dict) -> dict:
         pass
     for key, metric, scale, digits in (("cells", "design__instance__count__stdcell", 1, 0), ("fastest_clock_mhz", "timing__clock__fmax", 1, 1),
                                        ("power_mw", "power__total", 1000, 2)):
+        if key != "cells" and not _last(run, TIMING):
+            continue                            # an earlier step's estimate
         if isinstance(v := metrics.get(metric), (int, float)):
             out[key] = round(v * scale, digits) if digits else int(v * scale)
     return out
@@ -170,25 +174,36 @@ def _work(desc: Description) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=all_runs))
 
 
+def clear(desc: Description) -> dict:
+    """Where the files of the chip's layout go: {gds, picture, gates}. Those of an earlier one, of other Verilog, are deleted."""
+    out = desc.folder / FOLDER
+    made = {k: out / f"{desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
+    for f in made.values():
+        f.unlink(missing_ok=True)
+    return made
+
+
 def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
     {status, passed, why?, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
     size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}"""
     desc = built.description
     exe, kit = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit()
-    out = desc.folder / FOLDER
-    out.mkdir(exist_ok=True)
-    made = {k: out / f"{desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
-    for f in made.values():
-        f.unlink(missing_ok=True)       # an earlier layout isn't this Verilog's
+    made = clear(desc)
     work = _work(desc)
+    try:
+        return _laid(built, tests, seconds, exe, kit, made, work)
+    finally:
+        (work / ENDED).touch()
+
+
+def _laid(built: Built, tests, seconds: float, exe: Path, kit: Path, made: dict, work: Path) -> dict:
+    desc = built.description
     (work / "config.json").write_text(json.dumps(_config(built), indent=1), encoding="utf-8")
     try:
         code = flow(work, seconds=seconds)
     except subprocess.TimeoutExpired:
         return {**verdict([], f"no layout: it was still being made after {seconds:g} s and was stopped"), "files": {"log": str(work / LOG)}}
-    finally:
-        (work / ENDED).touch()
     run, files = work / "runs" / "run", {"log": str(work / LOG)}
     final = run / "final"
     said = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in (run / "error.log",) if f.is_file()).strip()
@@ -200,6 +215,7 @@ def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     passed, failed, unknown = faults(metrics, run)
     if code and not failed:
         unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
+    made["gds"].parent.mkdir(exist_ok=True)
     for key, at in (("gds", f"gds/{desc.top}.gds"), ("picture", f"render/{desc.top}.png")):
         if (final / at).is_file():
             files[key] = str(shutil.copy2(final / at, made[key]))
@@ -217,7 +233,8 @@ def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     if KLAYOUT_RULES in unknown:
         unknown[KLAYOUT_RULES] = _klayout()[1] or unknown[KLAYOUT_RULES]
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
+    own = {k: v for k, v in desc.layout.items() if k not in _config(replace(built, description=replace(desc, layout={})))}
     above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
     return {**verdict(failed, why, partly=bool(passed)), "checks_passed": passed, "checks_failed": failed,
-            **({"above_the_kits_advice": above} if above else {}), **({"own_settings": desc.layout} if desc.layout else {}),
-            **_measured(metrics), "files": files}
+            **({"above_the_kits_advice": above} if above else {}), **({"own_settings": own} if own else {}),
+            **_measured(metrics, run), "files": files}

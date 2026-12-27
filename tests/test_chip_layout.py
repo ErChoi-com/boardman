@@ -25,7 +25,7 @@ from kicad_mcp.silicon.description import load
 from kicad_mcp.verdict import verdict
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
-CLEAN = {metric: 0 for metric, _, _ in L.CHECKS.values()}
+CLEAN = {**{metric: 0 for metric, _, _ in L.CHECKS.values()}, "timing__clock__fmax": 124.5}
 STEPS = [step for _, step, _ in L.CHECKS.values()]
 PLANT = """import json, sys
 import klayout.db as db
@@ -91,6 +91,7 @@ def test_a_check_that_gave_no_result_is_not_passed(work, monkeypatch):
             assert r["passed"] is None and name in r["why"] and name not in r["checks_passed"], (name, r)
         # an earlier step's number for it, and the step that has the last word was switched off
         r = _told(monkeypatch, work, CLEAN, steps=[s for s in STEPS if s != step])
+        assert ("fastest_clock_mhz" in r) is (step != L.TIMING), (name, r)
         assert r["passed"] is None and name in r["why"] and name not in r["checks_passed"], (name, r)
     r = _told(monkeypatch, work, {})
     assert r["passed"] is None and len(r["why"].split("; ")) == len(L.CHECKS), r
@@ -109,6 +110,7 @@ def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
     """Catches: LibreLane stops before it starts a run, and the last run's numbers and files are taken for this one's."""
     good = _told(monkeypatch, work, CLEAN)
     assert good["passed"] is True and Path(good["files"]["gds"]).is_file(), good
+    assert (Path(good["files"]["log"]).parent / L.ENDED).is_file()
     r = _told(monkeypatch, work, None, error="\n".join(f"line {i}" for i in range(500)), code=1)
     assert r["passed"] is None and "checks_passed" not in r and not Path(good["files"]["gds"]).exists(), r
     assert "line 499" in r["why"] and r["why"].count("\n") < 30 and Path(r["files"]["log"]).is_file(), r
@@ -116,7 +118,7 @@ def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
 
 
 def test_an_error_that_no_check_counts_is_not_passed(work, monkeypatch):
-    r = _told(monkeypatch, work, CLEAN, error="something else went wrong", code=2, settings={"FP_CORE_UTIL": 40})
+    r = _told(monkeypatch, work, CLEAN, error="something else went wrong", code=2, settings={"FP_CORE_UTIL": 40, "CLOCK_PERIOD": 0.5})
     assert r["passed"] is None and "something else went wrong" in r["why"] and r["own_settings"] == {"FP_CORE_UTIL": 40}, r
 
 
@@ -143,9 +145,13 @@ def test_a_layout_that_takes_too_long_is_stopped_with_all_it_started(work, monke
 def test_a_chip_that_fails_its_tests_is_not_laid_out(work, monkeypatch):
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"))
     (chip / "test.py").write_text("def test_no(chip):\n    assert False\n", encoding="utf-8")
+    old = chip / L.FOLDER / "btn8.gds"
+    old.parent.mkdir()
+    old.write_text("", encoding="utf-8")
     monkeypatch.setattr(C, "lay_out", lambda *_: pytest.fail("it was laid out"))
     r = C.check(chip, "layout")
     assert r["passed"] is False and r["layout"]["passed"] is None and "its own tests fail" in r["layout"]["why"], r
+    assert not old.exists(), "an earlier layout stands beside Verilog that fails its tests"
     with pytest.raises(ValueError, match="stage must be one of test, layout"):
         C.check(chip, "gates")
 
