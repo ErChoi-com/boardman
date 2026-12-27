@@ -34,6 +34,7 @@ def _clean(d):
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
+MOVES = 4               # of going on with all of this run's copper movable, at most, before any is taken up (_give_way)
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
@@ -54,7 +55,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     connection; tracks already on the board are kept. KiCad's DRC checks the result and any copper it
     rejects is removed again, so what's left is clean.
     nets: only these nets (names or globs, e.g. ["SDA","SCL","/USB_D?"]).
-    ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over).
+    ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over) | "move" (go on from a routed board: nothing is taken
+      off, but what is there may move to let the rest through; pairs, crystals, locked and poured copper stay. Kept only if it gains.)
     plan (optional, mm): {"order":[nets], "global":{"grid":0.1,"via_cost":..,"layers":[..],
       "time_budget_s": 5..14400 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
       "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
@@ -88,7 +90,15 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
             if ripup == "none" and not dry_run else {}
         early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
+        if ripup == "move":
+            nets, begun = _movable(board_path, plan, nets, set()), _look(board_path, nets, {})
+            had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks() if t.GetNetname() not in set(nets)}
         out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+        if ripup == "move" and out.get("written"):
+            opens, bad = _look(board_path, nets, out)
+            if len(opens) > len(begun[0]) or bad > begun[1]:
+                Path(board_path).write_bytes(was)
+                out.update(written=False, routed=0, unrouted_after=len(begun[0]), note="nothing gained: the board is as it was")
         out.update(wide)
         for before in filter(None, (early, first, clock)):
             out["checkpoint"], out["written"] = before["checkpoint"], True
@@ -242,6 +252,15 @@ def _spots(b, opens: list[dict], failed: list) -> list:
     return out
 
 
+def _movable(board_path: str, plan: dict | None, nets: list[str] | None, had: set) -> list[str]:
+    """The nets the router may lay again: those chosen, but for a pair's and a crystal's, and those that have copper named in had."""
+    from .diff_pairs import _read_pairs
+    b = load(board_path)
+    still = {*_delicate(b, plan), *(n for d in _read_pairs(board_path) for n in (d["p"], d["n"])),
+             *(t.GetNetname() for t in b.GetTracks() if t.m_Uuid.AsString() in had)}
+    return sorted({n for n in (p.GetNetname() for p in b.GetPads()) if n and n not in still and (nets is None or any(_names(p, n) for p in nets))})
+
+
 def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict], int]:
     """(what is open now of what this run is to route, DRC errors), the pours filled."""
     from .routing import _fill
@@ -254,7 +273,8 @@ def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict
 
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
-    crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
+    crowded board it can take a pad's only way out. So, while something is open, the router first goes on with all that this run laid
+    movable (MOVES). Then: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), and in the first round a crystal's or a
     pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
@@ -265,6 +285,21 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
     opens, errors = _look(board_path, nets, out)
+    for _ in range(MOVES):                  # first all that this run laid may move, with prices begun anew
+        may = _movable(board_path, plan, nets, had)
+        if not opens or not {t.GetNetname() for t in load(board_path).GetTracks()} & set(may):
+            break
+        was = Path(board_path).read_bytes()
+        new = _clean(session.route(_pr(board_path), plan=plan, ripup="move", nets=may))
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        rounds.append({"moved": True, "open_before": len(opens), "open_after": len(now)})
+        if not (new.get("written") and len(now) < len(opens) and bad <= errors):
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+            break
+        opens, errors, failed = now, bad, new.get("failed") or []
+        got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
     for mm in (GIVE_WAY_MM * ROUNDS)[:ROUNDS]:
         if not opens or idle == 2:
             break
@@ -272,7 +307,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
         still = {n for u in opens for n in u["nets"]}
         delicate = _delicate(b, plan)
-        if rounds:
+        if any("taken_up" in r for r in rounds):
             close = int(GIVE_WAY_MM[0] * 1e6)
             still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
         whole = {n for n, mates in delicate.items() if mates & still}

@@ -644,6 +644,11 @@ class _Run:
             built["detail"] = False          # the detail slot is the legacy search; S5 needs S4's windows
             built["repair"] = False
         searched = False
+        kept = getattr(self.x, "kept", None)
+        if kept:                             # on from a routed board: its copper stands, and only the stages that move copper follow
+            self.stage("kept", lambda b: _module("kept").lay(ctx, kept, b), total.sub(STAGE_SHARE["power"]), "legal")
+            built.update(fanout=False, detail=False, **{"global": False})
+            sel, searched = [s for s in sel if s != "detail"], True
         for name in ("power", "fanout", "global"):
             if not built[name]:
                 continue
@@ -716,7 +721,7 @@ class _Run:
         def contest():
             # a floor of its own: what is open now is open because the stages before found no way within theirs
             if "repair" in sel and built["repair"] and searched and \
-                    sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= CONTEST_MIN:
+                    sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= (1 if kept else CONTEST_MIN):
                 self.stage("contest", lambda b: _module("repair").contest(ctx, b),
                            Budget(int(CONTEST_SHARE * total.total), parent=total), "score")
 
@@ -1892,7 +1897,7 @@ def route(pr, cfg, x, ex: dict, *, scratch, baseline_raw, budget_units: int, pro
         # multiple) is returned. A board that is not easy at the first multiple pays for that one trial only
         best = None
         fkeep = pcb.with_name(pcb.name + ".v2frugal") if pre is not None else None
-        ladder = _frugal_ladder()
+        ladder = () if getattr(x, "kept", None) else _frugal_ladder()
         for mult in ladder:
             out_f = _frugal(pr, cfg, x, ex, scratch, baseline_raw, budget_units, progress, pre, regions0, mult)
             if out_f is None:
@@ -1927,7 +1932,7 @@ def route(pr, cfg, x, ex: dict, *, scratch, baseline_raw, budget_units: int, pro
             got = _pairs_opinion(pr, cfg, run_a, out, ex, scratch, baseline_raw, budget_units, pcb, pre, regions0)
             if got is not None:
                 run_a, out = got
-        if pre is None or x_alt is None or not _alt_wanted(run_a, out, budget_units):
+        if pre is None or x_alt is None or getattr(x, "kept", None) or not _alt_wanted(run_a, out, budget_units):
             return out
         kept = pcb.with_name(pcb.name + ".v2alt")
         shutil.copy2(pcb, kept)
