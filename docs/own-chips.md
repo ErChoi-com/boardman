@@ -82,24 +82,32 @@ every change of an output comes back, however short. The microcontroller waits w
 
 ## On an FPGA
 
-An FPGA is a chip that can be loaded with a design, and loaded again with another. `stage: 'fpga'` runs the chip's tests, fits it to a
-Lattice iCE40, and writes the file to load. The examples take a few seconds each.
+An FPGA is a chip that can be loaded with a design, and loaded again with another. `stage: 'fpga'` runs the chip's tests, fits it to the
+FPGA that `chip.json` names, and writes the file to load. The examples take a few seconds each. Another FPGA is another name: the Verilog, its
+tests and the firmware stay as they are.
+
+| `device` | Family | Size | What it is for |
+|---|---|---|---|
+| `ICE40UP5K-SG48` (the default) | Lattice iCE40 | 5280 logic cells, 32 pins | small, a package with pads at the edge, boards for about $40 |
+| `ICE40HX4K-TQ144` | Lattice iCE40 | 3520 logic cells, 101 pins | faster, more pins, a package with legs |
+| `LFE5U-85F-6BG381` | Lattice ECP5 | 83640 logic cells, 192 pins | large designs; a package of 381 balls, boards for about $235 |
 
 | Check | How |
 |---|---|
 | fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
 | clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
-| its own tests on the bitstream | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
+| its own tests on the bitstream (iCE40) | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
+| its own tests on the wired design (ECP5) | no open program can read an ECP5's file back, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
 
-| Example, on the ICE40UP5K | Logic cells | Needs | Reaches |
-|---|---|---|---|
-| `btn8` | 89 of 5280 | 1 MHz | 66 MHz |
-| `qdec16` | 297 of 5280 | 12 MHz | 47 MHz (134 MHz on the ICE40HX4K) |
+| Example | Needs | ICE40UP5K | ICE40HX4K | LFE5U-85F, speed grade 6 |
+|---|---|---|---|---|
+| `btn8` | 1 MHz | 89 cells, 66 MHz | not tried | 141 cells, 196 MHz |
+| `qdec16` | 12 MHz | 297 cells, 47 MHz | 297 cells, 134 MHz | 486 cells, 162 MHz |
 
 (Yosys 0.33 and nextpnr 0.6; other versions give somewhat other numbers.)
 
-- **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs the bitstream in place of the Verilog. The part
-  on the board can be your chip's own symbol, or KiCad's `FPGA_Lattice:ICE40UP5K-SG48ITR` wired at the pins the result gives, every unit of it
+- **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs what was fitted in place of the Verilog. The part
+  on the board can be your chip's own symbol, or KiCad's of the FPGA, such as `FPGA_Lattice:ICE40UP5K-SG48ITR` or `FPGA_Lattice:LFE5U-85F-6BG381x`, wired at the pins the result gives, every unit of it
   placed. If the Verilog or a file it reads has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
   which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
@@ -108,31 +116,35 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
   "fpga": {"device": "ICE40UP5K-SG48", "pins": {"clk": 35, "miso": 6}}
   ```
 
-  `device` is `ICE40UP5K-SG48` (the default) or `ICE40HX4K-TQ144` (faster, more pins). A pin you don't place gets a free one in order of
-  number; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
+  An ECP5's pins have names: `"pins": {"clk": "G2"}`. A pin you don't place gets a free one, always the same one; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
 - **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
-  that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
+  that is too fast (what it needs and what it reaches), a register the FPGA doesn't have, such as one with both an asynchronous set and an
   asynchronous reset, or one of its own tests.
 - **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish`, `assert ... else`, `assert property` or `` `include <file> ``: put what only the simulation needs, but for a plain `assert` or `$display`,
   between `` `ifndef SYNTHESIS `` and `` `endif ``. It finds no `` `include `` in a folder with a space in its name, other than beside the file that asks.
 
 | Covered | Not covered |
 |---|---|
-| What the finished file does, clock by clock, RAM blocks included | Delays in the simulation: speed is a check of its own, from Project IceStorm's timing figures, not Lattice's |
+| What the finished file does, clock by clock, RAM blocks included; for an ECP5 what the wired design does | Delays in the simulation: speed is a check of its own, from the timing figures of Project IceStorm and Project Trellis, not Lattice's |
 | Speed between registers of one clock | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
-| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheets give 140 ms by default, 230 ms for the HX4K, so let the firmware wait. RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
-| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. A design that uses one is refused; a `*` is made of logic cells |
-| The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. by Lattice's figures 140 ms by default, 230 ms for the HX4K and up to 7.7 s for the LFE5U-85F, so let the firmware wait. An iCE40's RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the iCE40's large RAM (SPRAM), its hard SPI and I2C, the ECP5's fast serial links. A design that uses one is refused; a `*` is made of logic cells |
+| The wires from its pins to the microcontroller | Supplies, the flash memory and the pins that load the FPGA: check those against Lattice's hardware checklist |
 
-**Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
+**Loading it is yours to do**; boardman writes files only. For an iCE40 the file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
 or the iCEBreaker, `iceprog fpga/<name>.fitted.bin` writes it into the board's flash memory (on Windows, the UPduino's
 [first steps](https://upduino.readthedocs.io/en/latest/getting_started/first_steps.html) say how to give that chip the driver `iceprog` needs). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
 chip's `hz` to its clock pin. The UPduino 3.1 has 12 MHz, as `qdec16` wants, on pin 20 once its jumper `OSC` is closed:
-`"pins": {"clk": 20}`.
+`"pins": {"clk": 20}`. For an ECP5 it is
+`fpga/<name>.fitted.bit`. The ULX3S has a version with the LFE5U-85F-6BG381, and brings it 25 MHz on pin G2, where boardman puts a chip's clock;
+`openFPGALoader --board=ulx3s fpga/<name>.fitted.bit` loads it until the power goes, and with `--write-flash` for good. An ECP5's pins are set to
+3.3 V levels (LVCMOS33), so its banks need 3.3 V.
 
-**Why the iCE40:** Project IceStorm knows its files well enough to read them back, all tools run on Linux and Windows, KiCad has its symbols and
-footprints in packages with legs or pads at the edge, and small boards with it cost about $40. The larger ECP5 is supported by the same
-tools, but KiCad has it only in ball packages of 381 balls and more.
+**Why the iCE40 is the default:** its finished file can be read back and tested itself, KiCad has its symbols and footprints in packages with legs or pads
+at the edge, and small boards with it cost about $40.
+
+**Another FPGA** is an entry in `kicad_mcp/silicon/fpga_families.py`: a device of these two families is a few lines, its size, its pins and what
+they are for. Another family is one more entry: its programs, the cells that can be simulated, and how its file is written.
 
 ## Layout
 
@@ -170,9 +182,9 @@ Verilator and the GNU C++ compiler, both free.
 
 For the FPGA stage, also free:
 
-- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`.
-- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`. They
-  are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
+- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`; for the ECP5 `yosys nextpnr-ecp5 fpga-trellis`.
+- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`; for the
+  ECP5 `mingw-w64-ucrt-x86_64-prjtrellis` in place of the last. They are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
 - **Newest versions, or macOS (not tried):** unpack [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) and set `FPGA_TOOLS` to
   its `bin`.
 

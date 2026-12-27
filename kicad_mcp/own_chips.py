@@ -51,8 +51,9 @@ def check_own_chip(path: str, stage: str = "test") -> dict:
     the result: design rules, layout against gates, timing, and the same tests on the gates (LibreLane; some minutes).
     Adds layout: {status, passed, checks_passed, checks_failed, size_um, cells, fastest_clock_mhz, power_mw, files}. It
     makes files, and orders nothing.
-    stage 'fpga': after its tests, fit it to a Lattice iCE40 FPGA (chip.json's fpga: {device, pins}; without it an
-    ICE40UP5K-SG48) and check that: it fits, its clock is fast enough, and the same tests pass on the bitstream read back.
+    stage 'fpga': after its tests, fit it to an FPGA (chip.json's fpga: {device, pins}; device is ICE40UP5K-SG48, the
+    default, ICE40HX4K-TQ144 or LFE5U-85F-6BG381) and check that: it fits, its clock is fast enough, and the same tests
+    pass on the bitstream read back. An ECP5's (LFE5U) can't be read back: they run on the wired design, and why says so.
     Adds fpga: {status, passed, checks_passed, checks_failed, clocks, used, pins, files}. files.chip given to
-    run_firmware's chips runs the bitstream with real firmware. It makes files, and loads nothing onto a device."""
+    run_firmware's chips runs what was fitted with real firmware. It makes files, and loads nothing onto a device."""
     return C.check(path, stage)

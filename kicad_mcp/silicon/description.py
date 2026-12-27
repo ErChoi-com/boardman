@@ -9,8 +9,8 @@
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
-  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to, and where its pins go: see fpga.py,
-           which adds made_from to the one it writes
+  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to (see fpga_families.py), and where its
+           pins go. fpga.py adds made_from to the one it writes
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations
@@ -115,8 +115,8 @@ def _spi(v, hz: int) -> Spi:
 def _fpga(v) -> dict:
     _object(v, "fpga", (), ("device", "pins", "made_from"))
     pins = v.get("pins", {})
-    if not isinstance(pins, dict) or any(isinstance(n, bool) or not isinstance(n, int) for n in pins.values()):
-        raise ValueError(f"fpga.pins must be an object of chip pins and package pin numbers, such as {{\"clk\": 35}}, got {pins!r}")
+    if not isinstance(pins, dict) or any(isinstance(n, bool) or not isinstance(n, (int, str)) for n in pins.values()):
+        raise ValueError(f"fpga.pins must be an object of chip pins and package pins, such as {{\"clk\": 35}} or {{\"clk\": \"G2\"}}, got {pins!r}")
     return v
 
 

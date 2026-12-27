@@ -18,7 +18,7 @@ STM32_SPI = "SPI.STM32SPI"  # Renode's model of the SPI with CR1 at its first ad
 NOT_CHECKED = ("SPI clock rate, set-up and hold times are not checked against the firmware's (the chip is simulated at its chip.json's "
                "{hz} Hz)")
 AN_FPGA = ("it is an FPGA, simulated with {what} in it from the start: a real one's pins do nothing until it has loaded itself from its flash "
-           "memory (Lattice gives {ms} ms by default). That memory, its supplies, CRESET and CDONE are not simulated")
+           "memory (about {ms} ms by default, by its maker's figures). That memory, its supplies and the pins that load it are not simulated")
 
 
 def class_name(part: str) -> str:
@@ -79,9 +79,9 @@ def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     from ..firmware import _ground
     from ..renode_parts import _mcu_pins_on
     symbol = S.parts[ref].get("pins", {})
-    if gone := sorted({n for n in at.values() if n not in symbol}, key=int):
+    if gone := sorted({n for n in at.values() if n not in symbol}, key=lambda n: (len(n), n)):
         raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
-    what = "the bitstream" if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
+    what = device(d)[1].family.tested if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
     notes = [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
     nets = {n: p.get("net", "") for n, p in symbol.items()}
     other = [n for n, net in nets.items() if n not in at.values() and net and not _ground(net) and not S.supply(net) and _mcu_pins_on(S, net)]
