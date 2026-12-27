@@ -38,8 +38,9 @@ SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
     "D": "Device:D", "DS": "Device:D_Schottky", "DZ": "Device:D_Zener", "TVS": "Device:D_TVS", "LED": "Device:LED",
     "Y": "Device:Crystal", "Y4": "Device:Crystal_GND24", "F": "Device:Polyfuse", "SW": "Switch:SW_Push",
-    "TP": "Connector:TestPoint", "NMOS": "Device:Q_NMOS", "PMOS": "Device:Q_PMOS", "NPN": "Device:Q_NPN_BEC",
-    "PNP": "Device:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
+    "TP": "Connector:TestPoint", "NMOS": "Transistor_FET:Q_NMOS_GSD", "PMOS": "Transistor_FET:Q_PMOS_GSD",
+    "NPN": "Transistor_BJT:Q_NPN_BEC",
+    "PNP": "Transistor_BJT:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
 }
 FP = {  # footprint aliases
     "SOT23": "Package_TO_SOT_SMD:SOT-23", "SOT23-5": "Package_TO_SOT_SMD:SOT-23-5",
@@ -312,6 +313,21 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     raise ValueError(f"no footprint {full}" + _near_footprints(fname, flib))
 
 
+def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path | None) -> str:
+    """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
+    on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
+    lib, _, full, _ = part
+    flib, fname = full.split(":", 1)
+    text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
+    pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
+    lost = [n for q, net in pins.used.items() if net for r, _, n in [q.rpartition(".")]
+            if r == ref and n not in pads and not pads & set(stack.get(n, ()))]
+    if not lost or not pads:
+        return ""
+    return (f"{ref}: {lib} pin {', '.join(sorted(lost))} has no pad on {full} (pads: {', '.join(sorted(pads)[:8])}"
+            f"{', ...' if len(pads) > 8 else ''}): give the symbol or the footprint whose numbers match")
+
+
 def _near_footprints(name: str, lib: str | None = None) -> str:
     from .board import near_footprints
     near = near_footprints(name, lib)
@@ -486,6 +502,7 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = pins.left(ref)
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
+    errs += filter(None, (_no_pad(ref, part, pins, stack.get(ref, {}), project_dir) for ref, part in parts.items()))
     _resolve_near(d["fields"], pins, errs)
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,

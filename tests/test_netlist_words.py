@@ -8,7 +8,10 @@ mistake is reported twice.
 """
 from __future__ import annotations
 
+import pytest
+
 from kicad_mcp import netlist_design as N
+from kicad_mcp.app import load
 
 FLASH = "U1 Memory_Flash:W25Q32JVSS W25Q32JVSS SOIC8\n"
 
@@ -169,3 +172,17 @@ def test_what_a_supply_can_come_in_through():
 def test_the_active_low_note_reaches_the_answer(work):
     text = FLASH + "R1-R2 R 1k 0603\nVCC: U1.VCC R1.1\nA: U1.CS R1.2\nGND: U1.GND R2.1\nB: U1.CLK R2.2\nNC: U1.*\n"
     assert N.design_from_netlist(str(work / "a"), "a", text, check_only=True)["active_low"] == ["U1.1 (CS)"]
+
+
+def test_a_transistors_pins_reach_its_pads(work):
+    """NMOS on SOT23 gave a symbol whose pins are called G, D and S; the footprint's pads are 1, 2 and 3, and a buzzer's
+    transistor stood on the finished board with nothing joined to it. The word now means the numbered symbol, and a
+    part whose pins a footprint has no pads for is refused by name."""
+    text = "J1 Connector_Generic:Conn_01x03 x Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical\nQ1 {} x SOT23\n" \
+           "A: J1.1 Q1.{}\nB: J1.2 Q1.{}\nGND: J1.3 Q1.{}\n"
+    for word, a, b, c in (("NMOS", "G", "D", "S"), ("PMOS", "G", "D", "S"), ("NPN", "B", "C", "E"), ("PNP", "B", "C", "E")):
+        N.design_from_netlist(str(work / word), "t", text.format(word, a, b, c))
+        q = load(str(work / word / "t.kicad_pcb")).FindFootprintByReference("Q1")
+        assert {p.GetNumber(): p.GetNetname().lstrip("/") for p in q.Pads()} == {"1": "A", "2": "GND", "3": "B"}, word
+    with pytest.raises(ValueError, match=r"Q1: .*pin D, G, S has no pad on Package_TO_SOT_SMD:SOT-23 \(pads: 1, 2, 3\)"):
+        N.design_from_netlist(str(work / "l"), "l", text.format("Device:Q_NMOS", "G", "D", "S"), check_only=True)
