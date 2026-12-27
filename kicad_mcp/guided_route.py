@@ -96,8 +96,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         forget(board_path)
         if out.get("written"):
             out.update(_give_way(board_path, had, plan, nets, out))
-        if whole and (out.get("failed") or out.get("unrouted_after")):
-            out.update(_across_planes(board_path, had, given, nets, out))
+        crossed = _across_planes(board_path, had, given, nets, out) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
+        out.update(crossed)
         if out.get("written"):
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
@@ -111,8 +111,10 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if seated:
                 out["ends_seated"] = seated
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            if n or tails or grown or seated or "pour_vias" in out or "gave_way" in out:
+            if n or tails or grown or seated or crossed or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
+        elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
+            Path(board_path).write_bytes(was)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
             Path(board_path).write_bytes(was)
@@ -449,10 +451,13 @@ def _recount(board_path: str, had: set, out: dict) -> None:
             stats[t.GetNetname()][k] += 1 if k else t.GetLength() / 1e6
     out["nets"] = {n: [round(v[0], 2), v[1]] for n, v in sorted(stats.items())}
     drc = boardmod.drc(_pr(board_path), parity=True, refill=True)
-    out["drc"] = {**(out.get("drc") or {}), **drc}
+    old = out.get("drc") or {}
+    kept = {k: old[k] for k in ("new_errors", "constraint_errors") if k in old}        # its lists were of the board then
+    out["drc"] = {**kept, **drc}
     if drc["unconnected"] < (out.get("unrouted_after") or 0):
         out["routed"] = out["routed"] + out["unrouted_after"] - drc["unconnected"]
         out["unrouted_after"] = drc["unconnected"]
+    out["percent"] = round(100 * out["routed"] / out["total"], 1) if out["total"] else 100.0
 
 
 def _drc_json(board_path: str) -> dict:

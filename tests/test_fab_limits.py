@@ -269,6 +269,19 @@ def test_a_vias_own_hole_beside_a_part_is_held_to_the_vias_limit(work):
     _via(b, 40 + 0.5 + 0.29 + 0.2, 20, 0.4, 0.2, "V")
     got = _below(pcb, b)
     assert len(got) == 1 and got[0][0] == "hole_clearance" and "of J1" in got[0][1], got
+    assert "actual 0.29" in F.below_fab_limits(pcb, "jlcpcb")[0]["description"]
+
+
+def test_two_leads_side_by_side_are_both_measured(work):
+    """J0's hole is 0.28 mm from the big pad of J1 on an inner layer, J1's own hole well clear of J0's: a real one,
+    whichever of the two is asked first."""
+    for k, refs in enumerate((("J0", "J1"), ("J1", "J0"))):
+        pcb, b = _bare(work, 4, name=f"two{k}")
+        for ref in refs:
+            at, size = (20, 1.36) if ref == "J0" else (21.78, 2.0)
+            _pads(b, ref, at, 20, [(PTH, size, 1.0, 0, ref)])
+        _below(pcb, b)
+        assert any(d["type"] == "hole_clearance" and "actual 0.28" in d["description"] for d in F.below_fab_limits(pcb, "jlcpcb")), refs
 
 
 def test_the_smallest_via(work):

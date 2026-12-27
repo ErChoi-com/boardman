@@ -186,6 +186,7 @@ def test_a_plane_is_cut_only_when_nothing_else_is_a_way_and_a_supplys_before_gro
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
     assert not r["failed"] and list(r["crosses_planes"]) == ["In2.Cu"], r
     assert list(r["crosses_planes"]["In2.Cu"]) == ["S"] and r["checkpoint"]
+    assert r["percent"] == 100 and r["added"]["tracks"] >= 3 and r["nets"]["S"][0] > 25 and "[S]" not in str(r["drc"]), r
     with open(board, "wb") as f:
         f.write(was)
     forget(board)
@@ -222,3 +223,21 @@ def test_the_runs_copper_gives_way_again_with_the_supplys_layer_open_before_grou
     out = G._across_planes(board, set(), {"global": {"time_budget_s": 10}}, ["S", "W"], failed)
     assert out["unrouted_after"] == 0 and out["gave_way"][-1]["open_after"] == 0, out
     assert "In1.Cu" not in G._crossings(board, set()) and G._open(board) == 0
+
+
+def test_a_run_that_routes_nothing_writes_nothing(board):
+    """Walled off on every layer: the answer says nothing was written and there is no snapshot, so the file must be the
+    same (looking for what is open fills the pours, which was saved)."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    _shut(board, ["F.Cu", "B.Cu", "In1.Cu", "In2.Cu"])
+    B.place_footprint(board, R0603, "R9", "1k", 110, 135)
+    R.assign_net(board, "GND", ["R9.1"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    with open(board, "rb") as f:
+        was = f.read()
+    r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 5}})
+    with open(board, "rb") as f:
+        assert r["failed"] and not r["written"] and f.read() == was, r
