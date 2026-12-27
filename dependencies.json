@@ -1,0 +1,285 @@
+{
+ "about": "All that boardman uses from elsewhere: `python3 install.py` installs it from here. README's Setup table and requirements*.txt are written from this file by scripts/write_setup.py. What the words mean: docs/setup.md",
+ "folders": {
+  "tools": {"any": ["$BOARDMAN_TOOLS", "~/.boardman/tools"]},
+  "home": {"any": ["~"]},
+  "files": {"windows": ["$ProgramFiles", "${ProgramFiles(x86)}", "$LOCALAPPDATA/Programs"], "macos": ["/Applications"], "any": ["/opt"]},
+  "msys2": {"windows": ["C:/msys64", "C:/tools/msys64"]},
+  "arduino": {"windows": ["$LOCALAPPDATA/Arduino15"], "macos": ["~/Library/Arduino15"], "any": ["~/.arduino15"]},
+  "platformio": {"any": ["$PLATFORMIO_CORE_DIR", "~/.platformio"]},
+  "kicad_settings": {"windows": ["$KICAD_CONFIG_HOME/10.0", "$APPDATA/kicad/10.0"], "macos": ["$KICAD_CONFIG_HOME/10.0", "~/Library/Preferences/kicad/10.0"],
+                     "any": ["$KICAD_CONFIG_HOME/10.0", "$XDG_CONFIG_HOME/kicad/10.0", "~/.config/kicad/10.0"]},
+  "chip_kits": {"any": ["$PDK_ROOT", "~/.ciel"]}
+ },
+ "next": [{"for": "To use boardman in Claude Code", "run": "claude mcp add kicad --scope user -- \"{packages}\" \"{here}/server.py\""}],
+ "groups": {
+  "boards": {"default": true, "for": "drawing, placing, routing, checking and ordering boards"},
+  "simulation": {"default": true, "for": "voltages and stress, firmware running on the board, the test bench"},
+  "firmware": {"default": true, "for": "compiling firmware for STM32, ATmega and ATtiny"},
+  "models3d": {"for": "parts with a body in 3D renders and STEP files"},
+  "projects": {"for": "RP2040 firmware, and folders of PlatformIO, Arduino, CMake and make"},
+  "chips": {"for": "chips of your own in Verilog, simulated on a board"},
+  "fpga": {"for": "such a chip on an FPGA"},
+  "layout": {"for": "the layout of such a chip, as a chip maker takes it"},
+  "tests": {"for": "boardman's own tests"},
+  "freerouting": {"for": "the Freerouting column of `benchmarks/route_bench.py` (archived runner)"}
+ },
+ "items": {
+  "kicad": {
+   "title": "KiCad 10 (`kicad-cli` and the `pcbnew` Python module)", "group": "boards", "for": "everything", "tested": "10.0.9", "min": "10.0", "below": "11",
+   "site": "https://www.kicad.org/download/", "program": "kicad-cli", "env": "KICAD_BIN", "version": ["version"], "set": {"KICAD_BIN": "{kicad:dir}"},
+   "on": {
+    "ubuntu": {"mb": 1380, "get": [{"apt": ["kicad", "kicad-symbols", "kicad-footprints", "kicad-templates"], "repository": {
+      "name": "kicad", "url": "https://ppa.launchpadcontent.net/kicad/kicad-10.0-releases/ubuntu", "suite": "{codename}", "parts": "main",
+      "same_as": ["ppa.launchpadcontent.net/kicad/kicad-10.0-releases", "ppa.launchpad.net/kicad/kicad-10.0-releases"],
+      "key": "xsFNBF8ER7cBEACXkTz5mUfH9JYNDLLPZqpXrkHSIKu8HDJX79CTKsABAyE4Fl3smERIIEQnwvGTuodey9IU5vH/FQowTzkXt6OeAx8R3pVueqsavrn3ddKMPovP9os/hWFEzwVDojRxZBhXHfiGIK30VhbDxuhvnIkIqOaYCtI/qv4pAOYYJfkg5PopyZlAP0u3TKXUI6mVUioWxraZYUuNyx1MPpY7plaqt8ft8RbHja2Rp6xtg89Vtyk/jFfyHvHi0aRd54Zzf+37jg7+diWt1MD76ABka/X1f2xoz5ZZtZ7+Q3GUTfVBRl4PiMYdCauOOnReVuYJs/XoagSFIzJ+m0nn2KPIYoXoY+3VbVLMxup/BPPMrgY8fLKxmtosGTJIPqgeiYjGfOKObhWAv0POtNFdzWx9fAuVhlHi1jp0vi8jy/SWL9Qvg50u9Cqp8nVywWPen5CF3hO6vgta7Y6hG6aqQOLzkf3Xe+xbaAod6Nez+9ZhSAMc9VlhxujY0y3q7zniZjXxoQlUwSkBQLUW6sel2VhUGhb/ceET2ivOiZB/pVOzJDLk0MNA6lvupF9h4klKKvzpxHWkvm2fuLo0aAgfq2ZdWAWzwwui55G/nWJldFN2ruz7X8hFMRFNnQipNNeuR+llhnmLPeG/wyqTV++B6YAltvfdvnDXWb4HaMxGyejNh2oH3QARAQABzRdMYXVuY2hwYWQgUFBBIGZvciBLaUNhZMLBjwQTAQoAOQIbAwYLCQgHAwIGFQgCCQoLBBYCAwECHgECF4AWIQT9qFT2HE0NlXK7leUkXVUC+teoBQUCasef5QAKCRAkXVUC+teoBT9QEACI2phHuGeBZy2DrD4ME4WTHzDQBwuy9oMrv6AKTGeKAyFHxr46u1YPzJmo0pv1hOj8rPV8vhG8QKhnz6SPiQCYJDzK2vhqS7JI3zARZLR5G+dEzGACWOTNCoskEMvA0i5xJT+GvojSqtAPC9l4wTkZra/uvX5W1SoxgvxaF0mrHFEmIRTzaSRLRkWalmNqWQKQ6kDvuFgRVSsklR9RS8SxPr6jTscKKjbrjvjdonDeEZbMDTM/QFf0uLBSewhcZbI8E3zwUFHCkjruQNvYQrAFKqO12o+s1KR1Dt1tt228B7C7S+2gOIor98QWrk59GJdefqaYjaF6iZFA/AClNudBXGNqRdRyOtGc8603ib5ZmN7SDoT7MJO3nB/oQrAPLpWPDq3EAqrzEolBo/WBrmRl/Sszo87i+U+PVrlfGfDuYR58kdzfO5Y4YmV6JiQYCMVMPkmFNIxKbZwoqfheGIY4Ist8IdZi92zBTHv/ywv8BvUOPavpS+vAFgMyclYHZGjJ9TKIJxxArWf4+HpfZz2BEv50/C09ST6/T3L08wJdy/zEZizp8qNVEXED5VFP2PkLy6o+OuU8nABC4/jagPDsBFqJe076Yxrhj+qBc3gcf+lWaUdlTR3euIijZDFcvwMXW8m7QA2EBlDMjarYcGaXJLM3SM0S88FHG1U7yxLLrMLBeAQTAQIAIgUCXwRHtwIbAwYLCQgHAwIGFQgCCQoLBBYCAwECHgECF4AACgkQJF1VAvrXqAVowA//RKk8J5wdwy8Rfa4OqiQc05VJItpIyCtj48o1eCPJmdkCBwwx63tSIC7vg8CPKs7bB1E4hUGs7EHYYbmusLT24BecgHLxPmTC/r40B+pxwpePorTTDvukDFOU889srovEtm2lwfBSeewdheLzIjNDCjsp9t6LMLt5m16pRzCJhTM+crumETA12g1XUvRJ3chCcjjGmHoYdOr5ybQCXq4FAEXW2A6BEEKQFRIaoVHs9AoGtpa5ZFNhLbc7u9JJr0THna7V01Te4LK+JIJIsqo+31f5NpziRWZ5ByK6YmvEmShj/I5dieNEg9OM/Pt6+zzjWefyHtW244BtD9Y5nIntG5nPo+1Vbgwv2ULfyfbHAK0x7drLD4VWnJ/iIEp4GKIEgaEQn4AzBmR29B9dLMjL4YHbyKvlG4gEhK1f4d7AfhvDZmVchAom01lUkJI0hU5Mjzn6diUJ1d6iGOW119mwdmthEMaEPbkDQaymeOnaqk6fumu7S3sOaCC1Vt5fLyeWc5PLTBgFJ7GlldNoi5JhzTjMgolJkSfw0XaJq0fMu8SIKtsAhXL0LkfLWdcGiWpMbwyr5dXnPMvIYd757bMcEhBr3aPEamO8AB5zZ/FfZWV4JXcRXNVyQefpl7SeagkDGu3uPhQFpyKIb/bpkCAxlotbXJ0rAcMNAW9+wgGteRo="}}]},
+    "windows": {"mb": 7000, "in": ["{files}/KiCad/10.0/bin"],
+     "get": [{"winget": "KiCad.KiCad", "version": "10.0.9", "admin": true}, {"choco": ["kicad"], "version": "10.0.9"}]},
+    "macos": {"mb": 7000, "in": ["{files}/KiCad/KiCad.app/Contents/MacOS"], "get": [{"brew": ["--cask", "kicad"], "admin": true}],
+     "set": {"KICAD_BIN": "{kicad:dir}", "KICAD_SHARE": "{kicad:dir}/../SharedSupport"}}
+   }},
+  "venv-module": {
+   "only": ["debian"], "title": "Python's venv module", "group": "boards", "for": "everything",
+   "on": {"debian": {"mb": 3, "file": ["/usr/lib/python3*/ensurepip/__init__.py"], "get": [{"apt": ["python3-venv"]}]}}},
+  "python": {
+   "title": "Python environment in `.venv`, on the Python that KiCad's `pcbnew` is built for", "group": "boards", "for": "everything",
+   "needs": ["kicad", "venv-module"], "path": false, "version": ["--version"], "code": "import pcbnew",
+   "on": {
+    "linux": {"tested": "3.12", "mb": 15, "program": "{here}/.venv/bin/python",
+     "get": [{"venv": "{here}/.venv", "from": ["/usr/bin/python3", "/usr/bin/python3.[0-9][0-9]"], "system_packages": true}]},
+    "windows": {"mb": 15, "program": "{here}/.venv/Scripts/python.exe",
+     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/python.exe"], "system_packages": true}]},
+    "macos": {"mb": 15, "program": "{here}/.venv/bin/python",
+     "get": [{"venv": "{here}/.venv", "from": ["{kicad:dir}/../Frameworks/Python.framework/Versions/Current/bin/python3"], "system_packages": true}]}
+   }},
+  "packages": {
+   "title": "Python packages", "group": "boards", "for": "everything", "needs": ["python"], "requirements": "requirements.txt", "mb": 120,
+   "packages": ["mcp>=1.2,<2", "kicad-python>=0.9", "pillow>=10", "numpy>=1.26", "pdfplumber>=0.11"]},
+  "library-tables": {
+   "title": "KiCad's library tables, which it copies itself when it is first opened", "group": "boards", "for": "everything", "needs": ["kicad"],
+   "file": ["{kicad_settings}/sym-lib-table", "{kicad_settings}/fp-lib-table"], "all": true,
+   "on": {
+    "linux": {"get": [{"copy": "/usr/share/kicad/template/*-lib-table", "to": "{kicad_settings}"}]},
+    "windows": {"get": [{"copy": "{kicad:dir}/../share/kicad/template/*-lib-table", "to": "{kicad_settings}"}]},
+    "macos": {"get": [{"copy": "{kicad:dir}/../SharedSupport/template/*-lib-table", "to": "{kicad_settings}"}]}
+   }},
+  "ngspice": {
+   "title": "ngspice as a shared library (`libngspice`)", "group": "simulation", "for": "voltage, stress and design checks, `cosimulate`", "tested": "42",
+   "on": {
+    "debian": {"mb": 50, "file": ["/usr/lib/*/libngspice.so.0"], "get": [{"apt": ["libngspice0", "ngspice"]}]},
+    "windows": {"needs": ["kicad"], "file": ["{kicad:dir}/ngspice.dll"], "comes_with": "kicad"},
+    "macos": {"mb": 50, "needs": ["kicad"], "file": ["{kicad:dir}/../PlugIns/sim/libngspice*.dylib", "/opt/homebrew/lib/libngspice.dylib"], "env": "NGSPICE_LIB",
+     "get": [{"brew": ["libngspice"]}]}
+   }},
+  "renode": {
+   "title": "Renode", "group": "simulation", "for": "`run_firmware`, `renode`, `cosimulate` and the test bench on STM32", "tested": "1.17.1", "min": "1.17",
+   "site": "https://github.com/renode/renode/releases", "program": "renode", "env": "RENODE", "path": false, "version": ["--version"],
+   "on": {
+    "linux-x86_64": {"mb": 230, "in": ["{tools}/renode-1.17.1"], "get": [{
+     "download": "https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-portable.tar.gz",
+     "hash": "sha256:ac94177678f0ad8f76f0a95bb1b8ad666b448d9a71545b1a06c80b3a847f8d9c", "to": "{tools}/renode-1.17.1"}]},
+    "linux-aarch64": {"mb": 230, "in": ["{tools}/renode-1.17.1"], "get": [{
+     "download": "https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.linux-arm64-portable.tar.gz",
+     "hash": "sha256:b5f3a084a760d9efb27655bf0e6e030b81a1265801ea1104e0fdf0ca43b5100e", "to": "{tools}/renode-1.17.1"}]},
+    "windows": {"mb": 300, "in": ["{tools}/renode-1.17.1", "{files}/Renode"], "get": [{
+     "download": "https://github.com/renode/renode/releases/download/v1.17.1/renode-1.17.1.windows-portable.zip",
+     "hash": "sha256:226e7f984e9532847733ef3befe11063a225991e6ad7e7c1423d1f59edf2e744", "to": "{tools}/renode-1.17.1"}]}
+   }},
+  "node": {
+   "title": "Node.js", "group": "simulation", "for": "ATmega328P, ATtiny85 and RP2040 firmware", "tested": "22", "min": "18",
+   "site": "https://nodejs.org/en/download", "program": "node", "env": "NODE", "version": ["--version"],
+   "on": {
+    "debian": {"mb": 95, "get": [{"apt": ["nodejs"]}]},
+    "windows": {"mb": 100, "in": ["{files}/nodejs"], "get": [{"winget": "OpenJS.NodeJS.LTS", "admin": true}, {"choco": ["nodejs-lts"]}]},
+    "macos": {"mb": 100, "in": ["/opt/homebrew/bin"], "get": [{"brew": ["node"]}]}
+   }},
+  "avr8js": {
+   "title": "avr8js", "group": "simulation", "for": "ATmega328P and ATtiny85 firmware", "tested": "0.21.1", "needs": ["packages", "node"], "mb": 1,
+   "folder": ["{tools}/avr8js-0.21.1"], "has": "package.json", "get": [{"run": [["{python}", "-m", "kicad_mcp.fwsim"]]}]},
+  "rp2040js": {
+   "title": "rp2040js", "group": "simulation", "for": "RP2040 / Raspberry Pi Pico firmware", "tested": "1.4.4", "needs": ["packages", "node"], "mb": 2,
+   "folder": ["{tools}/rp2040js-1.4.4"], "has": "package.json", "get": [{"run": [["{python}", "-m", "kicad_mcp.fwsim"]]}]},
+  "arm-gcc": {
+   "title": "ARM GCC (`arm-none-eabi-gcc`) and newlib", "group": "firmware", "for": "firmware for STM32 and other Arm chips; the end-to-end, co-simulation and firmware tests",
+   "tested": "13.2", "min": "10", "site": "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads", "program": "arm-none-eabi-gcc", "version": ["--version"],
+   "on": {
+    "debian": {"mb": 980, "file": ["/usr/lib/arm-none-eabi/newlib/libc.a", "/usr/arm-none-eabi/lib/libc.a"], "get": [{"apt": ["gcc-arm-none-eabi", "libnewlib-arm-none-eabi"]}]},
+    "windows": {"mb": 1100, "in": ["{tools}/arm-gcc-13.2.rel1/bin", "{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/Arm/GNU Toolchain mingw-w64-i686-arm-none-eabi/bin"], "get": [{
+     "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-mingw-w64-i686-arm-none-eabi.zip",
+     "hash": "sha256:51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f", "to": "{tools}/arm-gcc-13.2.rel1"}]},
+    "macos": {"mb": 1100, "in": ["{files}/ArmGNUToolchain/*/arm-none-eabi/bin", "/opt/homebrew/bin"], "get": [{"brew": ["--cask", "gcc-arm-embedded"], "admin": true}]}
+   }},
+  "avr-gcc": {
+   "title": "AVR GCC and avr-libc", "group": "firmware", "for": "firmware for ATmega and ATtiny; the AVR tests (skipped without)", "tested": "7.3.0", "min": "5",
+   "program": "avr-gcc", "version": ["--version"],
+   "on": {
+    "debian": {"mb": 140, "file": ["/usr/lib/avr/include/avr/io.h"], "get": [{"apt": ["gcc-avr", "avr-libc"]}]},
+    "windows": {"mb": 250, "in": ["{tools}/avr-gcc-7.3.0/bin", "{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{platformio}/packages/toolchain-atmelavr*/bin"], "get": [{
+     "download": "https://downloads.arduino.cc/tools/avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip",
+     "hash": "sha256:a54f64755fff4cb792a1495e5defdd789902a2a3503982e81b898299cf39800e", "to": "{tools}/avr-gcc-7.3.0"}]}
+   }},
+  "gdb": {
+   "title": "the chip's gdb, or `gdb-multiarch`", "group": "firmware", "for": "a call stack with arguments and values in `renode` (guessed frames without)", "tested": "15.0",
+   "on": {
+    "debian": {"mb": 50, "program": "gdb-multiarch|arm-none-eabi-gdb", "version": ["--version"], "get": [{"apt": ["gdb-multiarch"]}]},
+    "windows": {"needs": ["arm-gcc"], "file": ["{arm-gcc:dir}/arm-none-eabi-gdb.exe"], "comes_with": "arm-gcc"},
+    "macos": {"needs": ["arm-gcc"], "file": ["{arm-gcc:dir}/arm-none-eabi-gdb"], "comes_with": "arm-gcc"}
+   }},
+  "st-files": {
+   "title": "ST's start-up code and register names", "group": "firmware", "for": "new STM32 projects (fetched at the first one otherwise)", "needs": ["packages"], "mb": 15,
+   "file": ["{tools}/st/*"], "get": [{"run": [["{python}", "-m", "kicad_mcp.fw_chips"]]}]},
+  "models3d": {
+   "title": "KiCad's 3D model library", "group": "models3d", "for": "3D renders and STEP exports (`check_3d_models` names any part drawn without one)", "tested": "10.0.9", "needs": ["kicad"],
+   "on": {
+    "ubuntu": {"mb": 3370, "folder": ["/usr/share/kicad/3dmodels"], "env": "KICAD10_3DMODEL_DIR", "get": [{"apt": ["kicad-packages3d"]}]},
+    "windows": {"folder": ["{kicad:dir}/../share/kicad/3dmodels"], "comes_with": "kicad"},
+    "macos": {"folder": ["{kicad:dir}/../SharedSupport/3dmodels"], "comes_with": "kicad"}
+   }},
+  "make": {
+   "title": "make", "group": "projects", "for": "folders with a Makefile", "program": "make|gmake|mingw32-make", "version": ["--version"], "site": "https://www.gnu.org/software/make/",
+   "on": {
+    "debian": {"mb": 1, "get": [{"apt": ["make"]}]},
+    "windows": {"mb": 1, "get": [{"winget": "ezwinports.make"}, {"choco": ["make"]}]},
+    "macos": {"mb": 2, "get": [{"brew": ["make"]}]}
+   }},
+  "cmake": {
+   "title": "CMake", "group": "projects", "for": "folders with a CMakeLists.txt, RP2040 projects", "program": "cmake", "version": ["--version"], "min": "3.13", "site": "https://cmake.org/download/",
+   "on": {
+    "debian": {"mb": 90, "get": [{"apt": ["cmake"]}]},
+    "windows": {"mb": 130, "in": ["{files}/CMake/bin"], "get": [{"winget": "Kitware.CMake", "admin": true}, {"choco": ["cmake"]}]},
+    "macos": {"mb": 60, "in": ["/opt/homebrew/bin"], "get": [{"brew": ["cmake"]}]}
+   }},
+  "ninja": {
+   "title": "Ninja", "group": "projects", "for": "does CMake's work", "program": "ninja", "version": ["--version"], "site": "https://ninja-build.org",
+   "on": {
+    "debian": {"mb": 1, "get": [{"apt": ["ninja-build"]}]},
+    "windows": {"mb": 1, "get": [{"winget": "Ninja-build.Ninja"}, {"choco": ["ninja"]}]},
+    "macos": {"mb": 1, "in": ["/opt/homebrew/bin"], "get": [{"brew": ["ninja"]}]}
+   }},
+  "git": {
+   "title": "git", "group": "projects", "for": "fetching the Pico SDK and the chip makers' files", "program": "git", "version": ["--version"], "site": "https://git-scm.com/downloads",
+   "on": {
+    "debian": {"mb": 80, "get": [{"apt": ["git"]}]},
+    "windows": {"mb": 350, "in": ["{files}/Git/cmd"], "get": [{"winget": "Git.Git", "admin": true}, {"choco": ["git"]}]},
+    "macos": {"mb": 50, "get": [{"brew": ["git"]}]}
+   }},
+  "arduino-cli": {
+   "title": "arduino-cli with its AVR core (`arduino:avr`)", "group": "projects", "for": "Arduino sketches", "tested": "1.3.1", "min": "1.0", "program": "arduino-cli", "version": ["version"],
+   "site": "https://arduino.github.io/arduino-cli/latest/installation/", "file": ["{arduino}/packages/arduino/hardware/avr/*/boards.txt"], "in": ["{tools}/arduino-cli-1.3.1"],
+   "then": [["{arduino-cli}", "core", "update-index"], ["{arduino-cli}", "core", "install", "arduino:avr"]],
+   "on": {
+    "linux-x86_64": {"mb": 300, "get": [{"download": "https://github.com/arduino/arduino-cli/releases/download/v1.3.1/arduino-cli_1.3.1_Linux_64bit.tar.gz",
+     "hash": "sha256:376428d7d45be640c00812a71612e1742edc2f5f9ee3742a2d6da7870e079588", "to": "{tools}/arduino-cli-1.3.1", "strip": 0}]},
+    "linux-aarch64": {"mb": 300, "get": [{"download": "https://github.com/arduino/arduino-cli/releases/download/v1.3.1/arduino-cli_1.3.1_Linux_ARM64.tar.gz",
+     "hash": "sha256:cf4f668b1add7a20310d79e83a1f3eb148031f95e5673d9171c65f5e9a126a94", "to": "{tools}/arduino-cli-1.3.1", "strip": 0}]},
+    "windows": {"mb": 350, "get": [{"download": "https://github.com/arduino/arduino-cli/releases/download/v1.3.1/arduino-cli_1.3.1_Windows_64bit.zip",
+     "hash": "sha256:cfece6f356fdc9ca003cc3f0a488470030719c8e0e7bfce5e42ac9410d87441f", "to": "{tools}/arduino-cli-1.3.1", "strip": 0}]}
+   }},
+  "platformio": {
+   "title": "PlatformIO, in a Python environment of its own", "group": "projects", "for": "PlatformIO folders", "tested": "6.2.0", "min": "6.0", "program": "pio", "version": ["--version"],
+   "needs": ["venv-module"], "path": false, "mb": 60,
+   "on": {
+    "linux": {"in": ["{platformio}/penv/bin"], "get": [{"venv": "{platformio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]},
+    "macos": {"in": ["{platformio}/penv/bin"], "get": [{"venv": "{platformio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]},
+    "windows": {"in": ["{platformio}/penv/Scripts"], "get": [{"venv": "{platformio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]}
+   }},
+  "pico-sdk": {
+   "title": "the Pico SDK", "group": "projects", "for": "RP2040 projects", "tested": "2.1.1", "needs": ["git", "arm-gcc", "cmake", "ninja"], "mb": 60, "env": "PICO_SDK_PATH",
+   "folder": ["{tools}/pico-sdk-2.1.1"], "has": "pico_sdk_init.cmake",
+   "get": [{"git": "https://github.com/raspberrypi/pico-sdk", "at": "2.1.1", "to": "{tools}/pico-sdk-2.1.1"}]},
+  "arm-libstdc++": {
+   "title": "the C++ library for ARM GCC", "group": "projects", "for": "RP2040 projects and C++ firmware", "needs": ["arm-gcc"],
+   "on": {
+    "debian": {"mb": 2130, "file": ["/usr/lib/arm-none-eabi/newlib/libstdc++.a", "/usr/lib/arm-none-eabi/lib/libstdc++.a"], "get": [{"apt": ["libstdc++-arm-none-eabi-newlib"]}]},
+    "windows": {"file": ["{arm-gcc:dir}/../arm-none-eabi/lib/libstdc++.a"], "comes_with": "arm-gcc"},
+    "macos": {"file": ["{arm-gcc:dir}/../arm-none-eabi/lib/libstdc++.a"], "comes_with": "arm-gcc"}
+   }},
+  "msys2": {
+   "only": ["windows"], "title": "MSYS2, which has the next ones for Windows", "group": "chips", "for": "chips of your own on Windows", "site": "https://www.msys2.org",
+   "on": {"windows": {"mb": 400, "file": ["{msys2}/usr/bin/bash.exe"], "get": [{"winget": "MSYS2.MSYS2", "admin": true}, {"choco": ["msys2"]}]}}},
+  "verilator": {
+   "title": "Verilator and the GNU C++ compiler", "group": "chips", "for": "`create(own_chip=...)`, `check(own_chip=...)`, `chips=`: docs/own-chips.md", "tested": "5.020", "min": "5.0", "version": ["--version"],
+   "site": "https://verilator.org/guide/latest/install.html",
+   "on": {
+    "debian": {"mb": 340, "program": ["verilator", "g++"], "get": [{"apt": ["verilator", "g++"]}]},
+    "windows": {"mb": 900, "needs": ["msys2"], "program": ["verilator_bin", "g++"], "in": ["{msys2}/ucrt64/bin"], "path": false, "env": "VERILATOR", "set": {"VERILATOR": "{verilator:dir}"},
+     "get": [{"run": [["{msys2}/usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc"]]}]},
+    "macos": {"mb": 60, "in": ["/opt/homebrew/bin"], "program": "verilator", "get": [{"brew": ["verilator"]}]}
+   }},
+  "fpga-ice40": {
+   "title": "FPGA tools for the iCE40: Yosys, nextpnr and IceStorm", "group": "fpga", "for": "`stage='fpga'` for an iCE40: docs/own-chips.md", "tested": "0.33", "min": "0.33", "version": ["-V"], "needs": ["verilator"],
+   "on": {
+    "debian": {"mb": 260, "program": ["yosys", "nextpnr-ice40", "icepack"], "get": [{"apt": ["yosys", "nextpnr-ice40", "fpga-icestorm"]}]},
+    "windows": {"mb": 700, "program": ["yosys", "nextpnr-ice40", "icepack"], "in": ["{msys2}/ucrt64/bin"], "path": false,
+     "get": [{"run": [["{msys2}/usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm"]]}]}
+   }},
+  "fpga-ecp5": {
+   "title": "FPGA tools for the ECP5: Yosys, nextpnr and Project Trellis", "group": "fpga", "for": "`stage='fpga'` for an ECP5: docs/own-chips.md", "tested": "0.33", "min": "0.33", "version": ["-V"], "needs": ["verilator"],
+   "on": {
+    "debian": {"mb": 220, "program": ["yosys", "nextpnr-ecp5", "ecppack"], "get": [{"apt": ["yosys", "nextpnr-ecp5", "fpga-trellis"]}]},
+    "windows": {"mb": 100, "program": ["yosys", "nextpnr-ecp5", "ecppack"], "in": ["{msys2}/ucrt64/bin"], "path": false,
+     "get": [{"run": [["{msys2}/usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-prjtrellis"]]}]}
+   }},
+  "librelane": {
+   "title": "LibreLane", "group": "layout", "for": "`stage='layout'` and `'chip'`: docs/own-chips.md; on Windows only inside WSL 2, not tried yet", "tested": "3.1.1", "min": "3.1",
+   "program": "librelane", "env": "LIBRELANE", "path": false, "version": ["--version"],
+   "on": {"linux-x86_64": {"mb": 1500, "needs": ["venv-module", "verilator"], "in": ["{tools}/librelane-3.1.1/bin"],
+    "get": [{"venv": "{tools}/librelane-3.1.1", "from": ["{this_python}"], "pip": ["librelane[tools]==3.1.1", "pyyaml", "gdstk", "numpy", "GitPython", "yowasp-yosys", "qrcode", "pillow"]}]}}},
+  "chip-kit": {
+   "title": "the GF180MCU chip kit, the version LibreLane is made for", "group": "layout", "for": "`stage='layout'` and `'chip'`", "needs": ["librelane"],
+   "file": ["{chip_kits}/gf180mcuD/libs.tech/librelane/config.tcl"],
+   "on": {"linux-x86_64": {"mb": 2000, "get": [{"run": [["{librelane:dir}/python", "-c",
+     "import os, subprocess, sys; from librelane.common import get_ciel_pdk_hash as made_for; sys.exit(subprocess.call([os.path.join(os.path.dirname(sys.executable), 'ciel'), 'enable', '--pdk-family', 'gf180mcu', made_for('gf180mcuD')]))"]]}]}}},
+  "klayout": {
+   "title": "KLayout 0.30 or newer", "group": "layout", "for": "the chip kit's own rule check", "tested": "0.30.14", "min": "0.30", "site": "https://www.klayout.org/klayout-pypi/", "program": "klayout", "env": "KLAYOUT",
+   "version": ["-b", "-v"],
+   "on": {"ubuntu-24.04-x86_64": {"mb": 250, "get": [{"deb": "https://www.klayout.org/downloads/Ubuntu-24/klayout_0.30.14-1_amd64.deb", "hash": "md5:d9010fdb4000ed32766710160d0886be"}]}}},
+  "test-packages": {
+   "title": "pytest and what the tests read with", "group": "tests", "for": "`tests/run_tests.py`, `pytest`", "needs": ["packages"], "requirements": "requirements-test.txt", "mb": 60,
+   "packages": ["pytest>=8", "pytest-timeout>=2", "playwright>=1.40", "coverage>=7"]},
+  "browser": {
+   "title": "Playwright's Chromium", "group": "tests", "for": "the visual check", "needs": ["test-packages"], "mb": 600, "program": "{python}", "path": false,
+   "code": "import os, sys; from playwright.sync_api import sync_playwright as s; p = s().start(); there = os.path.exists(p.chromium.executable_path); p.stop(); sys.exit(not there)",
+   "on": {
+    "debian": {"get": [{"run": [["{python}", "-m", "playwright", "install", "--with-deps", "chromium"]], "admin": true}]},
+    "windows": {"get": [{"run": [["{python}", "-m", "playwright", "install", "chromium"]]}]},
+    "macos": {"get": [{"run": [["{python}", "-m", "playwright", "install", "chromium"]]}]}
+   }},
+  "kicad-demos": {
+   "only": ["linux"], "title": "KiCad's demo boards", "group": "tests", "for": "one test and `benchmarks/route_bench.py`", "needs": ["kicad"],
+   "on": {"ubuntu": {"mb": 355, "folder": ["/usr/share/kicad/demos"], "get": [{"apt": ["kicad-demos"]}]}}},
+  "arduino-core": {
+   "title": "Arduino's AVR core as source", "group": "tests", "for": "the AVR tests (skipped without)", "tested": "1.8.6", "has": "boards.txt",
+   "on": {
+    "debian": {"mb": 140, "folder": ["/usr/share/arduino/hardware/arduino/avr"], "get": [{"apt": ["arduino-core-avr"]}]},
+    "windows": {"mb": 10, "needs": ["git"], "folder": ["{tools}/ArduinoCore-avr-1.8.6"], "env": "ARDUINO_AVR",
+     "get": [{"git": "https://github.com/arduino/ArduinoCore-avr", "at": "42fa4a1ea1b1b11d1cc0a60298e529d37f9d14bd", "to": "{tools}/ArduinoCore-avr-1.8.6"}]}
+   }},
+  "display": {
+   "only": ["linux"], "title": "`xvfb`, a screen that isn't there", "group": "tests", "for": "the tests of `live` (skipped without; Linux only)", "tested": "21.1",
+   "on": {"debian": {"mb": 20, "program": "Xvfb", "get": [{"apt": ["xvfb"]}]}}},
+  "pico-examples": {
+   "only": ["linux"], "title": "the Pico SDK's examples", "group": "tests", "for": "the RP2040 tests (skipped without; so far run on Linux only)", "tested": "2.1.1", "needs": ["git", "pico-sdk", "arm-libstdc++"], "env": "PICO_EXAMPLES_PATH",
+   "folder": ["{tools}/pico-examples-2.1.1"], "has": "pico_sdk_import.cmake",
+   "on": {"linux": {"mb": 15, "get": [{"git": "https://github.com/raspberrypi/pico-examples", "at": "sdk-2.1.1", "to": "{tools}/pico-examples-2.1.1"}]}}},
+  "tinyusb": {
+   "only": ["linux"], "title": "TinyUSB", "group": "tests", "for": "the RP2040's USB tests", "tested": "7b6a802", "needs": ["git", "pico-sdk"], "env": "TINYUSB_PATH",
+   "folder": ["{tools}/tinyusb-7b6a802"], "has": "src/tusb.h",
+   "on": {"linux": {"mb": 40, "get": [{"git": "https://github.com/hathach/tinyusb", "at": "7b6a8027232c8d606d21a8d839a563cd3f0a3a57", "to": "{tools}/tinyusb-7b6a802"}]}}},
+  "libopencm3": {
+   "only": ["linux"], "title": "libopencm3, built", "group": "tests", "for": "two USB tests with a driver boardman didn't write", "tested": "a3977e1", "needs": ["git", "make", "arm-gcc"], "env": "LIBOPENCM3",
+   "folder": ["{tools}/libopencm3-a3977e1"], "has": "lib/libopencm3_stm32f0.a",
+   "on": {"linux": {"mb": 60, "get": [{"git": "https://github.com/libopencm3/libopencm3", "at": "a3977e14519e4cff8d1feb96445655465797908b", "to": "{tools}/libopencm3-a3977e1",
+    "then": [["make", "-s", "-C", "{to}", "-j4", "TARGETS=stm32/f0", "lib"]]}]}}},
+  "usb-host": {
+   "only": ["linux"], "title": "QEMU, busybox, zstd and cpio", "group": "tests", "for": "a stock Linux as the simulated board's USB host", "needs": ["verilator"],
+   "on": {"debian": {"mb": 105, "program": ["qemu-system-x86_64", "busybox", "zstd", "cpio"], "get": [{"apt": ["qemu-system-x86", "busybox-static", "zstd", "cpio"]}]}}},
+  "java": {
+   "title": "Java 21 or newer", "group": "freerouting", "for": "the Freerouting column of `benchmarks/route_bench.py` (archived runner), with its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker", "tested": "21", "min": "21",
+   "site": "https://adoptium.net", "program": "java", "version": ["-version"], "version_is": "version \"([\\d.]+)",
+   "on": {
+    "debian": {"mb": 210, "get": [{"apt": ["openjdk-21-jre-headless"]}]},
+    "windows": {"mb": 150, "in": ["{files}/Eclipse Adoptium/*/bin"], "get": [{"winget": "EclipseAdoptium.Temurin.21.JRE", "admin": true}, {"choco": ["temurin21jre"]}]}
+   }}
+ }
+}

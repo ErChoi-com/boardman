@@ -11,68 +11,37 @@ Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a
 
 ## Setup
 
-**Install every dependency first, before running the server or the tests.** The tools call
-KiCad, ngspice, Renode and the ARM compiler as programs or libraries; a test that needs one that is
-missing fails and names it.
-
-| Needed for | What | Tested with |
-|---|---|---|
-| everything | KiCad 10: `kicad-cli` and the `pcbnew` Python module | 10.0.9 |
-| everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
-| voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
-| `run_firmware`, the end-to-end test | Renode | 1.17.1 |
-| the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
-| compiling firmware: new projects and your own folders | the compiler for the chip, see [docs/firmware-projects.md](docs/firmware-projects.md) | ARM GCC 13.2, AVR GCC 7.3.0, CMake, make |
-| the tests of other tools' folders (skipped without) | arduino-cli with its `arduino:avr` core, PlatformIO, make, CMake, Ninja | 1.3.1, 6.2.0 |
-| ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
-| RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
-| a call stack with arguments and values in `renode` (guessed frames without) | the chip's gdb, or `gdb-multiarch` | 15.0 |
-| the tests of `live` (skipped without; Linux only) | `xvfb` | 21.1 |
-| the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
-| the RP2040 tests (skipped without; so far run on Linux only) | ARM GCC, CMake, Ninja, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both; for its USB `TINYUSB_PATH`, a TinyUSB checkout | 2.1.1, 7b6a802 |
-| optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
-| 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
-| chips of your own (`create(own_chip=...)`, `check(own_chip=...)`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
-| such a chip on an FPGA (`stage='fpga'`) | Yosys, nextpnr, and IceStorm for an iCE40 or Project Trellis for an ECP5: `docs/own-chips.md` | 0.33, 0.6, 20230218, 1.4 on Linux |
-| the layout of such a chip (`stage='layout'`, `'chip'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU or another kit (about 2 GB), git for the makers' files, and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
-| tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
-
-Ubuntu 24.04:
+One script installs what boardman needs, from the list in [dependencies.json](dependencies.json). Any Python from 3.9 on can start it:
 
 ```bash
-sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
-sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
-  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++ \
-  yosys nextpnr-ice40 fpga-icestorm nextpnr-ecp5 fpga-trellis
-# Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
-sudo apt install ./renode_1.17.1_amd64.deb
-export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
-# optional: sudo apt install openjdk-21-jre
 git clone https://github.com/ErChoi-com/boardman && cd boardman
-python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
-.venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage
-claude mcp add kicad --scope user -- "$PWD/.venv/bin/python" "$PWD/server.py"
+python3 install.py            # on Windows: py install.py
 ```
 
-On first use KiCad needs its library tables: open KiCad once, or copy `sym-lib-table` and
-`fp-lib-table` from `/usr/share/kicad/template/` to `~/.config/kicad/10.0/`.
+It shows what is missing, how large it is and where it goes, and asks before it installs anything. What is there and good enough stays
+as it is, so it can be run again at any time. It ends with the command that adds boardman to Claude Code. On Windows without Python:
+`winget install Python.Python.3.12` first.
 
-Windows (PowerShell):
+- `python3 install.py boards chips`: only these groups. `all`: every group. Without a name: the three usual ones.
+- `python3 install.py --check`: changes nothing, says what is there, too old or missing, and what that blocks.
+- `python3 install.py --dry-run`: changes nothing, says what would be installed.
 
-```powershell
-git clone https://github.com/ErChoi-com/boardman
-cd boardman
-& "C:\Program Files\KiCad\10.0\bin\python.exe" -m venv --system-site-packages .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-test.txt coverage
-claude mcp add kicad --scope user -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
-```
+<!-- from dependencies.json, by scripts/write_setup.py -->
+| Group | Size on Ubuntu | For | Has (tested with) |
+|---|---|---|---|
+| `boards` (usual) | 1.5 GB | drawing, placing, routing, checking and ordering boards | KiCad 10 (10.0.9), Python's venv module, Python environment in .venv, Python packages, KiCad's library tables |
+| `simulation` (usual) | 378 MB | voltages and stress, firmware running on the board, the test bench | ngspice as a shared library (42), Renode (1.17.1), Node.js (22), avr8js (0.21.1), rp2040js (1.4.4) |
+| `firmware` (usual) | 1.2 GB | compiling firmware for STM32, ATmega and ATtiny | ARM GCC (13.2), AVR GCC and avr-libc (7.3.0), the chip's gdb (15.0), ST's start-up code and register names |
+| `models3d` | 3.4 GB | parts with a body in 3D renders and STEP files | KiCad's 3D model library (10.0.9) |
+| `projects` | 2.7 GB | RP2040 firmware, and folders of PlatformIO, Arduino, CMake and make | make, CMake, Ninja, git, arduino-cli with its AVR core (1.3.1), PlatformIO (6.2.0), the Pico SDK (2.1.1), the C++ library for ARM GCC |
+| `chips` | 340 MB | chips of your own in Verilog, simulated on a board | MSYS2, Verilator and the GNU C++ compiler (5.020) |
+| `fpga` | 480 MB | such a chip on an FPGA | FPGA tools for the iCE40 (0.33), FPGA tools for the ECP5 (0.33) |
+| `layout` | 3.8 GB | the layout of such a chip, as a chip maker takes it | LibreLane (3.1.1), the GF180MCU chip kit, KLayout 0.30 or newer (0.30.14) |
+| `tests` | 1.4 GB | boardman's own tests | pytest and what the tests read with, Playwright's Chromium, KiCad's demo boards, Arduino's AVR core as source (1.8.6), xvfb (21.1), the Pico SDK's examples (2.1.1), TinyUSB (7b6a802), libopencm3 (a3977e1), QEMU |
+| `freerouting` | 210 MB | the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Java 21 or newer (21) |
+<!-- end of what is written from dependencies.json -->
 
-KiCad's Windows install includes ngspice. Renode: the portable build from
-https://github.com/renode/renode/releases (tested with 1.17.1), with `RENODE` set to its folder or
-executable, or on PATH. ARM GCC: Arm's GNU toolchain (tested with 13.2.rel1) from
-https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads, its `bin` folder on PATH.
-
-The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2 renamed FastMCP.
+[docs/setup.md](docs/setup.md) lists every program with where it comes from, the systems this was tried on, and how to add one.
 
 Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmware.elf>` (Windows:
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
@@ -82,13 +51,10 @@ and voltages in the side panel, type into the serial console. On an STM32F042 or
 PC enumerates the board over USB, reads its HID reports and carries a CDC device's serial data; on the other
 chips USB isn't simulated. The supply voltage isn't either.
 
-Install every dependency before running the tests, and before reading a failure as a bug: most failures on
-a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the
-simulation, worst-case and stress tests need it; Windows uses the one bundled with KiCad).
+**Install every dependency before running the tests** (`python3 install.py all`), and before reading a failure as a bug: most failures
+on a fresh machine are a missing tool.
 
-Tests: `.venv/bin/python -m playwright install --with-deps chromium` for the visual check (on Windows
-without `--with-deps`), then
-`.venv/bin/python tests/run_tests.py` (or `pytest`). `test_run_firmware` downloads three of
+Tests: `.venv/bin/python tests/run_tests.py` (or `pytest`). `test_run_firmware` downloads three of
 Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF_DIR`) on first
 run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
 Renode run, one stage per test (about 15 minutes).
