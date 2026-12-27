@@ -73,7 +73,8 @@ ADDR_KEYS = ("I2CADDR", "I2CADDRESS", "ADDR", "ADDRESS")     # normalised field 
 MAKER_KEYS = ("MANUFACTURER", "MANUFACTURERNAME", "MFR", "MFRNAME", "MFG", "MAKER", "VENDOR")
 DATASHEET_KEY = "DATASHEET"
 SIZE_KEYS = ("SIZE", "CAPACITY", "DENSITY", "MEMORYSIZE")
-CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN")
+CS_NAMES = ("CS", "CSN", "NCS", "CSB", "SS", "NSS", "SSN", "S")     # S: Micron's and ST's flash chips
+ASYNC_NAMES = {"TX", "RX", "TXD", "RXD"}       # a transceiver's pins: on no I2C or SPI, whatever else the MCU's pins could do
 INT_PIN_PREFIXES = ("INT", "IRQ", "ALERT")
 INT_OUT_WORDS = ("IRQ", "INT", "ALERT", "READY")
 NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
@@ -592,7 +593,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             not_modelled.append({"ref": ref, "why": why})
             continue
         if tok is None:
-            if inst:
+            names = [_pin_tokens(info["pins"][n].get("name", "")) for ns in lines_of.values() for n in ns] if inst else []
+            if inst and not all(ASYNC_NAMES & set(t) for t in names):
                 not_modelled.append({"ref": ref, "why": f"no Renode model or register table for "
                                      f"{info.get('value') or ref} on {inst}"})
             continue
