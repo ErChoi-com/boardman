@@ -6,6 +6,7 @@ side, each in its own process and copy of the project, and the best routed one i
 changes until the whole of it has worked."""
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -23,7 +24,7 @@ from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
-SIZES = (0.9, 1.0, 0.95)  # of the size picked from the parts: tried side by side, the smallest that holds it all is kept
+SIZES = (1.0, 0.9, 1.0)   # of the size picked from the parts, tried side by side: labels need the room more often than parts do
 ASPECT = 4 / 3
 FINE_PITCH_MM = 0.5     # pins this close need the finer class below to be reached
 FINE_CLASS = {"track_width_mm": 0.15, "clearance_mm": 0.15, "via_diameter_mm": 0.5, "via_drill_mm": 0.3}
@@ -259,12 +260,26 @@ def _measure(pcb: str) -> dict:
             "vias": len(vias)}
 
 
+def _too_thin(pcb: str) -> list[str]:
+    """The power tracks and vias that check_copper finds too thin for the currents in the intent; [] when it gives none
+    or the check can't be made: check_board says why."""
+    from .copper_check import check_copper
+    try:
+        if not json.loads((Path(pcb).parent / "intent.json").read_text(encoding="utf-8")).get("loads"):
+            return []
+        found = check_copper(pcb)["findings"]
+    except (OSError, ValueError, KeyError, RuntimeError):
+        return []
+    return [f"{f['net']}: {f['item']} at {f['at']} carries {f['value']:g} A, {f['limit']:g} A allowed" for f in found
+            if f["check"] in ("track_current", "via_current") and not f["ok"]]
+
+
 def _rank(r: dict) -> tuple:
-    """Fewest parts left off, then nets left open, then DRC errors, then labels with no room, then the smallest board
-    where the tries differ in size, then copper."""
+    """Fewest parts left off, then nets left open, then DRC errors, then power copper too thin for its current, then
+    labels with no room, then the smallest board where the tries differ in size, then copper."""
     done = r.get("done") or {}
     return (len(r.get("unplaced") or ()), r["open"], r["errors"], len(done.get("left") or ()),
-            len(done.get("labels_with_no_room") or ()), math.prod(r.get("board_mm") or ()),
+            len(done.get("power_too_thin") or ()), len(done.get("labels_with_no_room") or ()), math.prod(r.get("board_mm") or ()),
             r["tracks_mm"] + VIA_AS_MM * r["vias"], r["name"])
 
 
@@ -333,7 +348,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     tries: how many ways at most (it stops at the first round with a clean one). seconds: start no more rounds after
     this long. fab: 'jlcpcb' | 'pcbway' | 'oshpark'. order_files=True: fab_package too, when the board is clean.
     layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside.
-    Returns ok, what is left to fix (left), and the board's figures. A checkpoint is taken before the board is written."""
+    Returns ok, what is left to fix (left), power copper too thin for the intent's loads (power_too_thin), and the board's
+    figures. A checkpoint is taken before the board is written."""
     from .checkpoints import checkpoint
     from .rules import FAB_PRESETS
     if fab not in FAB_PRESETS:
@@ -415,12 +431,12 @@ def _write(src: Path, dst: Path) -> None:
 
 
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float) -> list[dict]:
-    """The tries, a round of as many as run at once at a time, until one is clean, the tries run out or the time does.
+    """The tries, a round of as many as run at once at a time, until one is clean with its power copper wide enough, the
+    tries run out or the time does.
     A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
     t0, rows, grown = time.time(), [], 1.0
     sizing = did.get("picked") and place
-    sizes = SIZES if at_once > 1 else (1.0,)
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
         specs = []
         for i in range(len(rows), min(tries, len(rows) + at_once)):
@@ -429,13 +445,15 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
             if sizing:
-                specs[-1]["board_mm"] = list(_size_for(load(base), grown * sizes[i % len(sizes)]))
+                specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)]))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
-        if any(_clean(r) for r in rows):
+        clean = [r for r in rows if _clean(r)]
+        if any(not (r.get("done") or {}).get("power_too_thin") for r in clean):
             break
-        grown *= GROW
+        if not clean:
+            grown *= GROW
     return rows
 
 
@@ -465,4 +483,7 @@ def _finishing(pcb: str, unplaced: list[str]) -> dict:
         out["left_more"] = len(left) - 12
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
+    thin = _too_thin(pcb)
+    if thin:
+        out["power_too_thin"] = thin
     return out

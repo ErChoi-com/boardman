@@ -138,11 +138,11 @@ def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_sm
     """Two sizes side by side, the pour as large as the board in each; the smaller is best unless something is open."""
     base = str(_new(work))
     did = F._set_up(base, None, "jlcpcb")
-    asked = _fake(monkeypatch, [{"tracks_mm": 130}, {}, {"open": 1}, {}])
+    asked = _fake(monkeypatch, [{}, {"tracks_mm": 130}, {}, {"open": 1}])
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     forget()
-    small, full = (list(F._size_for(load(base), k)) for k in F.SIZES[:2])
-    assert [r["board_mm"] for r in rows] == [small, full] and full == list(did["board_mm"]) and small[0] < full[0]
+    full, small = (list(F._size_for(load(base), k)) for k in F.SIZES[:2])
+    assert [r["board_mm"] for r in rows] == [full, small] and full == list(did["board_mm"]) and small[0] < full[0]
     for s in asked[0]:
         b = load(s["pcb"])
         assert [round(v / 1e6) for v in (b.Zones()[0].GetBoundingBox().GetWidth(), b.Zones()[0].GetBoundingBox().GetHeight())] \
@@ -471,6 +471,30 @@ def test_four_layers_asked_for_on_a_finished_two_layer_board(work):
     b = load(pcb)
     assert sorted(b.GetLayerName(z.GetFirstLayer()) for z in b.Zones()) == ["B.Cu", "F.Cu", "In1.Cu", "In2.Cu"]
     assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 4)      # a second time: nothing more
+
+
+def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, monkeypatch):
+    """1.5 A through a 0.2 mm track: clean for DRC, no use as a board. Another round of the same size; the one whose power
+    is wide enough wins although its copper is longer. And the finder names the track, and only with loads to go by."""
+    from kicad_mcp.routing import add_track
+    base = str(_new(work))
+    did = F._set_up(base, None, "jlcpcb")
+    thin = {"done": {"left": [], "power_too_thin": ["VBUS: track 1"]}}
+    asked = _fake(monkeypatch, [thin, thin, {"tracks_mm": 500}, {"open": 1}])
+    rows = F._rounds(base, work / "w", did, True, 6, 999)
+    assert len(asked) == 2 and min(rows, key=F._rank)["name"] == "placement-3"
+    assert asked[1][0]["board_mm"] == list(F._size_for(load(base), F.SIZES[2]))       # not grown
+    monkeypatch.undo()
+    b = load(base)
+    a, z = (next(p.GetPosition() for p in b.FindFootprintByReference(r).Pads() if p.GetNetname() == "VBUS") for r in ("J1", "U1"))
+    add_track(base, [[a.x / 1e6, a.y / 1e6], [z.x / 1e6, z.y / 1e6]], width_mm=0.2, net="VBUS")
+    intent = Path(base).parent / "intent.json"
+    it = {"rails": {"VBUS": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}}
+    intent.write_text(json.dumps(it), encoding="utf-8")
+    assert F._too_thin(base) == []
+    intent.write_text(json.dumps({**it, "loads": {"+3V3": 1.5}}), encoding="utf-8")
+    told = F._too_thin(base)
+    assert told and all(t.startswith("VBUS: track") for t in told) and "allowed" in told[0], told
 
 
 def test_labels_with_no_room_count_before_the_size():
