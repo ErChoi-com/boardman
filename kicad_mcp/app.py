@@ -454,7 +454,7 @@ def _advice(node, key: str = ""):
             return answer.elsewhere(out, node.where)
         if isinstance(node, answer.First):
             rows = [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node.whole]
-            return answer.first(rows, len(node))
+            return (answer.first if node.left else answer.last)(rows, len(node))
         return out
     return now_names(node) if key in ADVICE and isinstance(node, str) else node
 
