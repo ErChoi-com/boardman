@@ -86,11 +86,11 @@ def _library_table(project, work, kind):
     def items(pd):
         return _pairs((r["name"], Path(r["path"]).stem) for r in rows(pd))
 
-    ST.behaves_like_map(
-        _copies(Path(project["project"]).parent, work / "cases"), lambda rng: rng.choice(names),
+    ST.behaves_like(_copies(Path(project["project"]).parent, work / "cases"), ST.a_map(
+        lambda rng: rng.choice(names),
         lambda rng: rng.choice(["a", "b", "a b", "x(1)"]), put=put, get=lambda pd, n: dict(items(pd))[n],
         delete=_delete(lambda pd, n: SPM.remove_library_table_entry(str(pd / "t.kicad_pro"), kind, n)),
-        items=items, seeds=range(25))
+        items=items), seeds=range(25))
 
 
 def test_the_symbol_library_table_is_a_map(project, work):
@@ -115,12 +115,12 @@ def test_schematic_fields_are_a_map(project, work):
             out += [((ref, f), v["value"]) for f, v in got.items() if f in FIELDS]
         return _pairs(out)
 
-    ST.behaves_like_map(
-        _copies(Path(project["project"]).parent, work / "cases"), _key, _value,
+    ST.behaves_like(_copies(Path(project["project"]).parent, work / "cases"), ST.a_map(
+        _key, _value,
         put=lambda pd, k, v: SC.set_symbol_field(str(pd / "t.kicad_sch"), k[0], k[1], v),
         get=lambda pd, k: dict(items(pd))[k],
         delete=_delete(lambda pd, k: SPM.remove_symbol_field(str(pd / "t.kicad_sch"), *k)),
-        items=items, seeds=range(25))
+        items=items), seeds=range(25))
 
 
 def test_board_fields_are_a_map_that_survives_a_reload(board, project, work):
@@ -138,12 +138,12 @@ def test_board_fields_are_a_map_that_survives_a_reload(board, project, work):
         app.forget()
         return pd
 
-    ST.behaves_like_map(
-        _copies(Path(project["project"]).parent, work / "cases"), _key, _value,
+    ST.behaves_like(_copies(Path(project["project"]).parent, work / "cases"), ST.a_map(
+        _key, _value,
         put=lambda pd, k, v: PM.set_footprint_field(str(pd / "t.kicad_pcb"), k[0], k[1], v),
         get=lambda pd, k: dict(items(pd))[k],
         delete=_delete(lambda pd, k: PM.set_footprint_field(str(pd / "t.kicad_pcb"), k[0], k[1], remove=True)),
-        items=items, reopen=reopen, seeds=range(12))
+        items=items), reopen=reopen, seeds=range(12))
 
 
 def test_library_symbol_fields_are_a_map(project, work):
@@ -161,11 +161,10 @@ def test_library_symbol_fields_are_a_map(project, work):
     def edit(pd, key, value):
         SPM.set_library_symbol_field(str(pd / "t.kicad_pro"), "mine", key[0], key[1], value)
 
-    ST.behaves_like_map(
-        _copies(Path(project["project"]).parent, work / "cases"),
+    ST.behaves_like(_copies(Path(project["project"]).parent, work / "cases"), ST.a_map(
         lambda rng: (rng.choice(["PART", "PART2"]), rng.choice(FIELDS)), _value,
         put=edit, get=lambda pd, k: dict(items(pd))[k], delete=_delete(lambda pd, k: edit(pd, k, None)),
-        items=items, seeds=range(25))
+        items=items), seeds=range(25))
 
 
 # ------------------------------------------------------------------------------- net colours
@@ -189,13 +188,13 @@ def test_net_colours_are_a_map_that_board_saves_keep(board, project, work):
         app.forget()
         return pd
 
-    ST.behaves_like_map(
-        _copies(Path(project["project"]).parent, work / "cases"), lambda rng: rng.choice(["GND", "/A"]),
+    ST.behaves_like(_copies(Path(project["project"]).parent, work / "cases"), ST.a_map(
+        lambda rng: rng.choice(["GND", "/A"]),
         lambda rng: f"rgb({rng.randint(0, 255)}, {rng.randint(0, 255)}, 7)",
         put=lambda pd, n, c: PM.set_net_color(str(pd / "t.kicad_pcb"), n, c),
         get=lambda pd, n: PM.get_net_colors(str(pd / "t.kicad_pcb"))[n],
         delete=lambda pd, n: PM.set_net_color(str(pd / "t.kicad_pcb"), n, clear=True),
-        items=lambda pd: PM.get_net_colors(str(pd / "t.kicad_pcb")).items(), reopen=reopen, seeds=range(12))
+        items=lambda pd: PM.get_net_colors(str(pd / "t.kicad_pcb")).items()), reopen=reopen, seeds=range(12))
 
 
 # ------------------------------------------------------------------------------- the router's index
@@ -233,7 +232,8 @@ def test_the_shape_index_is_a_set():
                 assert len(hits) == len(set(hits)), f"listed twice on layer {lay}: {hits}"
                 assert all(lay in k[1] for k in hits), f"on the wrong layer {lay}: {hits}"
                 out += hits
-            return out
+            return set(out)                 # a shape on both layers is rightly found once on each
 
-    ST.behaves_like_set(Index, lambda rng: (rng.randrange(len(boxes)), rng.choice([(0,), (1,), (0, 1)])),
-                        add=Index.add, remove=Index.remove, contains=Index.contains, members=Index.members)
+    ST.behaves_like(Index, ST.a_set(lambda rng: (rng.randrange(len(boxes)), rng.choice([(0,), (1,), (0, 1)])),
+                                    add=Index.add, remove=Index.remove, contains=Index.contains,
+                                    members=Index.members))

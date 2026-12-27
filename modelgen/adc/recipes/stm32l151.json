@@ -1,11 +1,13 @@
 {
  "chip": "STM32L151",
  "family": "L1",
+ "layout": "v1_l1",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
  "manual": "RM0038 Rev 18",
  "svd_file": "cmsis-svd-data/data/STMicro/STM32L15xC.svd",
  "svd_peripheral": "ADC",
- "size": "0x400",
- "size_source": "RM0038 memory map p.47 (ADC 0x4001 2400 - 0x4001 27FF)",
+ "size": "0x300",
+ "size_source": "RM0038 \u00a712.15.19 p.306 (the common registers, ADC_CSR and ADC_CCR, start at ADC1 base + 0x300: another block in the SVD)",
  "registers": {
   "SR": {
    "offset": "0x00",
@@ -357,6 +359,41 @@
    "DR",
    0,
    16
+  ],
+  "JAUTO": [
+   "CR1",
+   10
+  ],
+  "DISCNUM": [
+   "CR1",
+   13,
+   3
+  ],
+  "JAWDEN": [
+   "CR1",
+   22
+  ],
+  "AWDEN": [
+   "CR1",
+   23
+  ],
+  "DELS": [
+   "CR2",
+   4,
+   3
+  ],
+  "JEXTEN": [
+   "CR2",
+   20,
+   2
+  ],
+  "JSWSTART": [
+   "CR2",
+   22
+  ],
+  "ADC_CFG": [
+   "CR2",
+   2
   ]
  },
  "sections": {
@@ -369,8 +406,7 @@
    "source": "RM0038 \u00a712.15.3 ADC_CR2 p.296 (no calibration bit; the ADC chapter mentions calibration only for factory temperature/VREFINT values, \u00a712.12 p.285)"
   },
   "enable": {
-   "version": "none_fits",
-   "why": "ADON switches the ADC on and off (version adon), but software must wait for the read-only ready flag ADONS (SR bit 6) before setting SWSTART or enabling triggers, and ADON may be cleared only when ADONS=1. Version adon has no ready flag; aden_adrdy needs ADEN/ADDIS, which this ADC does not have.",
+   "version": "adon_adons",
    "source": "RM0038 \u00a712.3.1 p.269; ADC_SR ADONS p.289; ADC_CR2 ADON p.296"
   },
   "start": {
@@ -410,7 +446,8 @@
     "SQ27",
     "SQ28"
    ],
-   "source": "RM0038 \u00a712.3.3 p.270; ADC_SQR1 L[4:0] p.301; ADC_CR1 SCAN p.292"
+   "source": "RM0038 \u00a712.3.3 p.270 (writing ADC_SQRx resets the conversion); \u00a712.7.2 p.279; ADC_SR RCNR p.289; ADC_SQR1 L[4:0] p.301; ADC_CR1 SCAN p.292, DISCNUM p.292",
+   "write_stops": "yes"
   },
   "flags": {
    "EOC": {
@@ -488,11 +525,33 @@
   "stop": {
    "version": "adon_off",
    "source": "RM0038 \u00a712.3.1 p.269 (resetting ADON stops the conversions)"
+  },
+  "offset": {
+   "version": "none",
+   "source": "RM0038 ADC_CR1 p.291-293, ADC_CR2 p.293-296 (ADC_JOFRx is for the injected group only)"
+  },
+  "wait": {
+   "version": "until_read",
+   "field": "DELS",
+   "value": 1,
+   "source": "RM0038 \u00a712.9 p.279-280; ADC_CR2 DELS p.296 (the other values' fixed delays are not modelled)"
   }
  },
  "dma_request": {
   "to": "dma1",
   "number": 1,
   "source": "RM0038 \u00a711.3.7 Table 55 p.255 (ADC1 on DMA1 channel 1)"
+ },
+ "svd_wrong": {
+  "SQR1.L": "RM0038 \u00a712.15.10 p.301 (L[4:0] is SQR1 bits 24:20, up to 28 conversions; the SVD gives 4 bits)"
+ },
+ "not_modelled": {
+  "JSWSTART": "the injected group",
+  "JEXTEN": "the injected group",
+  "JAUTO": "the injected group",
+  "EXTEN": "starting on a hardware trigger",
+  "AWDEN": "the analog watchdog",
+  "JAWDEN": "the analog watchdog",
+  "ADC_CFG": "the second bank of channels"
  }
 }

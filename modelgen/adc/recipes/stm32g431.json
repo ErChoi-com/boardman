@@ -366,6 +366,159 @@
    "CALFACT",
    0,
    7
+  ],
+  "JADSTART": [
+   "CR",
+   3
+  ],
+  "EXTEN": [
+   "CFGR",
+   10,
+   2
+  ],
+  "AUTDLY": [
+   "CFGR",
+   14
+  ],
+  "DISCNUM": [
+   "CFGR",
+   17,
+   3
+  ],
+  "AWD1EN": [
+   "CFGR",
+   23
+  ],
+  "JAWD1EN": [
+   "CFGR",
+   24
+  ],
+  "JAUTO": [
+   "CFGR",
+   25
+  ],
+  "ROVSE": [
+   "CFGR2",
+   0
+  ],
+  "JOVSE": [
+   "CFGR2",
+   1
+  ],
+  "GCOMP": [
+   "CFGR2",
+   16
+  ],
+  "BULB": [
+   "CFGR2",
+   26
+  ],
+  "SMPTRIG": [
+   "CFGR2",
+   27
+  ],
+  "AWD2CH": [
+   "AWD2CR",
+   0,
+   19
+  ],
+  "AWD3CH": [
+   "AWD3CR",
+   0,
+   19
+  ],
+  "DIFSEL": [
+   "DIFSEL",
+   0,
+   19
+  ],
+  "OFFSET1": [
+   "OFR1",
+   0,
+   12
+  ],
+  "OFFSETPOS1": [
+   "OFR1",
+   24
+  ],
+  "SATEN1": [
+   "OFR1",
+   25
+  ],
+  "OFFSET1_CH": [
+   "OFR1",
+   26,
+   5
+  ],
+  "OFFSET1_EN": [
+   "OFR1",
+   31
+  ],
+  "OFFSET2": [
+   "OFR2",
+   0,
+   12
+  ],
+  "OFFSETPOS2": [
+   "OFR2",
+   24
+  ],
+  "SATEN2": [
+   "OFR2",
+   25
+  ],
+  "OFFSET2_CH": [
+   "OFR2",
+   26,
+   5
+  ],
+  "OFFSET2_EN": [
+   "OFR2",
+   31
+  ],
+  "OFFSET3": [
+   "OFR3",
+   0,
+   12
+  ],
+  "OFFSETPOS3": [
+   "OFR3",
+   24
+  ],
+  "SATEN3": [
+   "OFR3",
+   25
+  ],
+  "OFFSET3_CH": [
+   "OFR3",
+   26,
+   5
+  ],
+  "OFFSET3_EN": [
+   "OFR3",
+   31
+  ],
+  "OFFSET4": [
+   "OFR4",
+   0,
+   12
+  ],
+  "OFFSETPOS4": [
+   "OFR4",
+   24
+  ],
+  "SATEN4": [
+   "OFR4",
+   25
+  ],
+  "OFFSET4_CH": [
+   "OFR4",
+   26,
+   5
+  ],
+  "OFFSET4_EN": [
+   "OFR4",
+   31
   ]
  },
  "sections": {
@@ -407,7 +560,7 @@
     "SQ15",
     "SQ16"
    ],
-   "source": "RM0440 §21.4.11 p.609; ADC_SQR1 L p.695"
+   "source": "RM0440 §21.4.11 p.609; ADC_SQR1 L p.695; ADC_CFGR DISCNUM p.686"
   },
   "flags": {
    "ADRDY": {
@@ -501,7 +654,32 @@
   "stop": {
    "version": "adstp",
    "source": "RM0440 §21.4.17 p.614; ADC_CR ADSTP p.682"
+  },
+  "offset": {
+   "version": "subtract_or_add",
+   "source": "RM0440 §21.4.26 p.636-640; ADC_OFRy OFFSET_EN p.700, OFFSET_CH, SATEN, OFFSETPOS, OFFSET p.701"
+  },
+  "wait": {
+   "version": "until_read",
+   "field": "AUTDLY",
+   "value": 1,
+   "source": "RM0440 §21.4.27 p.642; ADC_CFGR AUTDLY p.686"
   }
+ },
+ "not_modelled": {
+  "JADSTART": "the injected group",
+  "JAUTO": "the injected group",
+  "EXTEN": "starting on a hardware trigger",
+  "ROVSE": "oversampling",
+  "JOVSE": "oversampling",
+  "GCOMP": "gain compensation",
+  "AWD1EN": "analog watchdog 1",
+  "JAWD1EN": "analog watchdog 1",
+  "AWD2CH": "analog watchdog 2",
+  "AWD3CH": "analog watchdog 3",
+  "DIFSEL": "differential input",
+  "BULB": "bulb sampling",
+  "SMPTRIG": "trigger-timed sampling"
  },
  "dma_request": {
   "to": "dmamux",
