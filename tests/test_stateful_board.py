@@ -461,6 +461,13 @@ def m_keepout(m, rect, name):
     return "ok"
 
 
+def known(m, net):
+    """A net nothing on the board carries is refused, not answered with 'none changed'."""
+    if net is not None and net not in {n for f in m.fps.values() for n in f["nets"].values()} | {
+            i["net"] for i in (*m.tracks, *m.vias, *m.zones)}:
+        raise ValueError(f"no net {net}")
+
+
 def g_del_zones(rng):
     return rng.choice([None] + NETS), rng.random() < 0.4, rng.choice([None, None, "ant"])
 
@@ -470,6 +477,7 @@ def r_del_zones(s, net, keepouts, name):
 
 
 def m_del_zones(m, net, keepouts, name):
+    known(m, net)
     m.zones = [z for z in m.zones if not (z["keepout"] == keepouts and (net is None or z["net"] == net)
                                           and (name is None or z["name"] == name))]
     return "ok"
@@ -484,6 +492,7 @@ def r_del_tracks(s, net, layer, vias):
 
 
 def m_del_tracks(m, net, layer, vias):
+    known(m, net)
     m.tracks = [t for t in m.tracks if not ((net is None or t["net"] == net) and (layer is None or t["layer"] == layer))]
     if vias:
         m.vias = [v for v in m.vias if not (net is None or v["net"] == net)]
@@ -499,6 +508,7 @@ def r_modify(s, net, width, new_layer):
 
 
 def m_modify(m, net, width, new_layer):
+    known(m, net)
     for t in m.tracks:
         if net is None or t["net"] == net:
             t["width"] = width
