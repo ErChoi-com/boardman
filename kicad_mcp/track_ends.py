@@ -151,3 +151,38 @@ def trim_tails(board_path: str, had: set) -> int:
         forget(board_path)
         return 0
     return cut
+
+
+def drop_islands(board_path: str, had: set) -> int:
+    """Delete the pieces of this run's copper that reach no pad. Copper taken up leaves such scraps in the middle of an old
+    way; KiCad counts each as an open connection, and the next search has them in its way. Left alone: a piece with
+    copper from before the run in it (had), and nets with a pour, whose vias join the pour and no track. Returns the pieces."""
+    b = load(board_path)
+    b.BuildConnectivity()
+    joined, poured = b.GetConnectivity(), {z.GetNetname() for z in b.Zones()}
+    seen, scrap, n = set(), [], 0
+    for t in b.GetTracks():
+        if t.m_Uuid.AsString() in seen or t.GetNetname() in poured:
+            continue
+        piece, todo, keep = [], [t], False
+        while todo:
+            x = todo.pop()
+            uid = x.m_Uuid.AsString()
+            if uid in seen:
+                continue
+            if x.Type() == pcbnew.PCB_PAD_T:
+                keep = True
+                continue
+            seen.add(uid)
+            keep |= uid in had
+            piece.append(x)
+            todo += joined.GetConnectedItems(x)
+        if not keep:
+            scrap += piece
+            n += 1
+    for t in scrap:
+        b.Delete(t)
+    if scrap:
+        save(b, board_path)
+        forget(board_path)
+    return n

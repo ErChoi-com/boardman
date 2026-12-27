@@ -12,7 +12,7 @@ import pytest
 from kicad_mcp import board as B
 from kicad_mcp import routing as R
 from kicad_mcp.app import forget, load, pt, save
-from kicad_mcp.track_ends import brushing, seat_ends, trim_tails
+from kicad_mcp.track_ends import brushing, drop_islands, seat_ends, trim_tails
 
 
 def _lay(board, items):
@@ -112,3 +112,17 @@ def test_a_tail_past_the_last_thing_a_track_joins_is_cut_off(two):
     assert trim_tails(two, set()) == 1 and trim_tails(two, set()) == 0
     ends = sorted((round(p.x / 1e6, 2), round(p.y / 1e6, 2)) for t in load(two).GetTracks() for p in (t.GetStart(), t.GetEnd()))
     assert ends == [(120.83, 120.0), (120.83, 125.0), (120.83, 125.0), (129.18, 120.0), (129.18, 125.0), (129.18, 125.0)], ends
+
+
+def test_a_piece_that_reaches_no_pad_goes_and_nobody_elses_does(two):
+    """Taking copper up left a via with a bit of track either side in the middle of an old way: one open connection more for
+    KiCad, and the router went on for rounds with 384 of 386 where all were in. The user's own piece stays, and so does a pour's via."""
+    way = _lay(two, [("S", (120.825, 120), (129.175, 120), 0.2)])
+    scrap = _lay(two, [("S", (124, 125)), ("S", (124, 125), (126, 125), 0.2), ("S", (126, 125), (126, 126), 0.2)])
+    mine = _lay(two, [("S", (124, 130), (126, 130), 0.2), ("S", (126, 130), (126, 131), 0.2)])
+    R.add_zone(two, "T", layer="B.Cu", fill=False)
+    ties = _lay(two, [("T", (110, 110))])
+    assert drop_islands(two, {mine[0]}) == 1
+    left = {t.m_Uuid.AsString() for t in load(two).GetTracks()}
+    assert left == {*way, *mine, *ties} and not left & set(scrap)
+    assert drop_islands(two, {mine[0]}) == 0

@@ -16,7 +16,7 @@ import pcbnew
 from .app import check_not_open, forget, load, mcp, save
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
-from .track_ends import seat_ends, trim_tails
+from .track_ends import drop_islands, seat_ends, trim_tails
 
 
 def _clean(d):
@@ -104,7 +104,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
                 out["crosses_planes"] = cut
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
-            tails = trim_tails(board_path, had)
+            tails = drop_islands(board_path, had) + trim_tails(board_path, had)
             n = remove_dangling(board_path, had)
             if n:
                 out["dangling_stubs_removed"] = n
@@ -284,6 +284,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             b.Delete(t)
         save(b, board_path)
         forget(board_path)
+        drop_islands(board_path, had)
         remove_dangling(board_path, had)
         forget(board_path)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
