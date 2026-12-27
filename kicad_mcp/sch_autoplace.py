@@ -30,6 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
+from .placer import NEAR
 from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID
@@ -101,6 +102,7 @@ class _Part:
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
         self.anchor = total >= 5 or ref_prefix(self.ref) in ANCHOR_PREFIXES
         self.key = (self.ref, self.unit)
+        self.near = SC._prop(t, NEAR) or ""     # "REF.number" of the pin it belongs at, where the user said so
         self.room: dict = {}        # {pin number: mm a port label at that pin takes, straight out}
 
     def pins(self):
@@ -303,6 +305,18 @@ def _facing(part, want):
     return None
 
 
+def _near(s, by_ref, pin_net):
+    """Satellite s's attachment to the pin its Near field names, when that is an anchor's and on a net with s."""
+    ref, _, num = s.near.partition(".")
+    q, hit = by_ref.get((ref, num)), pin_net.get(s.near)
+    own = next((n for n in s.numbers if hit and pin_net.get(f"{s.ref}.{n}") == hit), None)
+    if q is None or own is None:
+        return None
+    rest = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != own]
+    shunt = len(rest) == 1 and rest[0] and rest[0][1] and _GROUND.search(rest[0][0])
+    return ("decap" if shunt else "series"), q.key, num, own
+
+
 def _attach(parts, nets, power):
     """Who serves whom: satellite key -> (mode, parent key, parent pin number, own pin number)."""
     pin_net = {}
@@ -328,8 +342,13 @@ def _attach(parts, nets, power):
     att = {}
     served: dict = {}  # (anchor key, pin) -> satellites hung on it
     sats = [p for p in parts if not p.anchor]
+    by_ref = {(p.ref, n): p for p in anchors for n in p.numbers}
     for s in sats:
-        best = None
+        best = _near(s, by_ref, pin_net)
+        if best:
+            att[s.key] = best
+            served[best[1:3]] = served.get(best[1:3], 0) + 1
+            continue
         shared: dict = {}
         for n in s.numbers:
             hit = pin_net.get(f"{s.ref}.{n}")
@@ -804,7 +823,11 @@ def _layout(parts, nets, power, anchors, sp=None):
     if flipped:
         res, name = pack()
     # a chip whose nets leave from the side away from where they go: try it (with its satellites)
-    # mirrored left to right, and keep that if the sheet's wiring comes out shorter
+    # mirrored left to right, and keep that if the sheet's wiring comes out shorter and none of its satellites
+    # lands further from the pin it serves (its texts don't mirror, so there may be less room on the other side)
+    def reach(block):
+        return max((math.dist(it.pins[own][:2], block[parent].pins[num][:2]) for k, it in block.items()
+                    if k in att for _, parent, num, own in (att[k],) if parent in block), default=0.0)
     for i in list(order):
         a = next((k for k in blocks[i] if by_key[k].anchor), None)
         if a is None or a[0] in anchors or _is_conn(by_key[a]) or len(order) < 2:
@@ -813,7 +836,7 @@ def _layout(parts, nets, power, anchors, sp=None):
         old_blk, old_m, old_score = blocks[i], p.mirror, pack.score
         p.mirror = None if p.mirror == "y" else "y"
         new_blk = _place_block(p, sats_of, dict(att), by_key, pin_net, sp)
-        if set(new_blk) == set(old_blk):
+        if set(new_blk) == set(old_blk) and reach(new_blk) <= reach(old_blk) + 0.01:
             blocks[i] = new_blk
             r2, n2 = pack()
             if pack.score < old_score:
@@ -1076,6 +1099,14 @@ def _port_labels(sch):
     return out
 
 
+def _reattach_ports(path, ports, nets):
+    """Every port label back on its pin: first each one that has a clear way, then the others. One that goes round
+    others takes the cells it finds free, and those may be the only way out of a pin whose label is still to come."""
+    left = [(*port, next((ps for ps in nets.values() if port[3] in ps), [])) for port in ports]
+    for port in [p for p in left if not _port_at(path, *p, clear_only=True)]:
+        _reattach_port(path, *port)
+
+
 def _reattach_port(path, kind, name, shape, pin, peers=()):
     """Put a port label back on its pin; where that has no room, on another pin of the net (peers), which the sheet's
     wiring joins to it."""
@@ -1088,12 +1119,13 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     raise why
 
 
-def _port_at(path, kind, name, shape, pin, peers=()):
+def _port_at(path, kind, name, shape, pin, peers=(), clear_only=False) -> bool:
     """Put a port label on this pin after the layout moved the part: straight out when the text clears
     everything, else a dog-leg aside that keeps off the cells straight out of every other pin, else a
     longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
     a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
-    top of a part in line with the pin, never onto a cell another net connects at)."""
+    top of a part in line with the pin, never onto a cell another net connects at). clear_only: only one of the first
+    three, else nothing is drawn and the answer is False."""
     from .sch_power import label_spot
     spot = label_spot(path, pin, kind, name, 1, peers=peers)
     sch = SC.Sch(path)
@@ -1114,6 +1146,8 @@ def _port_at(path, kind, name, shape, pin, peers=()):
                 not any(c in m.occ or c in m.geo for c in text)
         runs = [[(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)] for k in range(2, 21)]
         run = next((r for r in runs if clear(r)), None)
+        if run is None and clear_only:
+            return False
         if run is None:
             spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
         if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
@@ -1134,6 +1168,7 @@ def _port_at(path, kind, name, shape, pin, peers=()):
     sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
                                                                               f"(shape {shape})"))
     sch.save()
+    return True
 
 
 @mcp.tool()
@@ -1205,9 +1240,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     for p in no_connect:
         SC.add_no_connect(path, p)
     if ports:
-        for kind, name, shape, pin in ports:
-            peers = next((ps for ps in nets.values() if pin in ps), [])
-            _reattach_port(path, kind, name, shape, pin, peers)
+        _reattach_ports(path, ports, nets)
     symbols = 0
     # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
     # router's two exceptions are a short hop and a cap that would else float), and the

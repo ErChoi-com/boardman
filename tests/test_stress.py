@@ -422,6 +422,11 @@ def test_a_small_series_resistor_carries_the_rail_and_its_heat_is_checked(work):
     assert g is None or _ap(g["value"], 0.2), g
     hot = _by(S.check_stress(sch, {"sources": ["VRAW"], "loads": {"VSYS_R": 0.8}}))[("link_heat", "R1")]
     assert _ap(hot["value"], 0.8 ** 2 * 0.47) and not hot["ok"], hot
+    # both its ends given as rails with a wide range: they move together, so it is judged by its current alone. Mistake
+    # caught: a battery's 10 milliohm shunt said to burn 14 kW, one end at the battery's lowest voltage, one at its highest
+    wide = {"nom": 16.8, "min": 13.2, "max": 25.2}
+    out = _by(S.check_stress(sch, {"sources": ["VRAW"], "rails": {"VRAW": wide, "VSYS_R": wide}, "loads": {"VSYS_R": 0.2}}))
+    assert out[("link_heat", "R1")]["ok"] and ("resistor_power", "R1") not in out, sorted(out)
 
 
 def test_bad_stress_intent_is_refused(work):

@@ -50,6 +50,7 @@ from .app import mcp
 from .fw_build import Options as BuildOptions
 from .fw_chips import limits_of
 from .fwsim import chip_for
+from .cortex_fault import FAULT_REGISTERS, NO_FAULT_REGISTERS, fault
 from .verdict import verdict
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
@@ -152,7 +153,7 @@ RENODE_ADC = {cpu: ("adc", 3.3, _F0_ADC) for cpu in ("stm32f0", "stm32f042", "st
 # of firmware time passed in 0.67 ms. A firmware's own clock (pins.json "sysclk_hz", .ioc RCC.SYSCLKFreq_VALUE) wins.
 RENODE_SYSTICK = {cpu: 48_000_000 for cpu in ("stm32f0", "stm32f042", "stm32f072")}
 EVENT_ACTIONS = ("press", "release", "adc", "pin", "read", "uart", "part", "usb")   # run_firmware inputs
-EVENT_EXTRA = {"adc": ("volts",), "pin": ("level",), "uart": ("text",), "part": ("set",)}   # their other keys
+EVENT_EXTRA = {"adc": ("volts",), "pin": ("level",), "uart": ("text", "hex"), "part": ("set",)}   # their other keys
 # a switch inside another part (a thumbstick's push, an encoder's push): its pins' names
 SWITCH_PIN = re.compile(r"SW(?:[_\d]|$)")
 SWITCH_PIN_IN_SWITCH_PART = re.compile(r"S\d+$")
@@ -1073,6 +1074,10 @@ _DONE = '''python """
 _f = open(%(dir)r + '/ran.txt', 'w')
 _f.write(repr(_m.ElapsedVirtualTime.TimeElapsed.TotalSeconds))
 _f.close()
+if %(faults)r:
+    _f = open(%(dir)r + '/fault.txt', 'w')
+    _f.write(' '.join(str(_m.SystemBus.ReadDoubleWord(a)) for a in %(faults)r))
+    _f.close()
 for _f in _files:
     _f.close()
 """
@@ -1115,9 +1120,16 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
             known = sorted(set(ex["uarts"]) | set(ex.get("uart_connectors", {})) | ({ex["usb"]} if ex.get("usb") else set()))
             if not isinstance(e["uart"], str) or e["uart"] not in known:
                 raise ValueError(f"{w}.uart: {e['uart']!r} is not a UART of this board's MCU ({known})")
-            if not isinstance(e.get("text"), str) or not e["text"]:
-                raise ValueError(f"{w}.text: the characters to type")
-            cmds = [f"sysbus.{e['uart']} WriteChar {b}" for b in e["text"].encode("utf-8")]
+            if ("text" in e) == ("hex" in e):
+                raise ValueError(f"{w}: give text (the characters to type) or hex (the bytes, '0F A3 00')")
+            try:
+                data = e["text"].encode("utf-8") if "text" in e else bytes.fromhex(e["hex"])
+            except (AttributeError, TypeError, ValueError):
+                data = b""
+            if not data:
+                raise ValueError(f"{w}.{'text' if 'text' in e else 'hex'}: "
+                                 + ("the characters to type" if "text" in e else f"bytes as hex ('0F A3 00'), got {e['hex']!r}"))
+            cmds = [f"sysbus.{e['uart']} WriteChar {b}" for b in data]
         elif act == "usb":
             if not ex.get("usb"):
                 raise ValueError(f"{w}: this board's machine has no simulated USB host")
@@ -1255,7 +1267,7 @@ def _uart_text(b: bytes) -> str:
 
 def _clear_results(out: Path) -> None:
     """Remove what an earlier run wrote to `out`, and nothing else: the folder may be the user's own."""
-    for f in [*out.glob("uart_*.txt"), *(out / n for n in ("leds.txt", "outputs.txt", "events.txt", "ran.txt", "usb.json"))]:
+    for f in [*out.glob("uart_*.txt"), *(out / n for n in ("leds.txt", "outputs.txt", "events.txt", "ran.txt", "usb.json", "fault.txt"))]:
         f.unlink(missing_ok=True)
 
 
@@ -1277,7 +1289,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     the other output pins, low at first; an open-drain pin's 1 is released; the first 1000, all in dir's
     outputs.txt; STM32 and nRF52840 only), inputs: [{at, ...the input, uart:
     {name: text printed from it to the next}}], held, errors, not_modelled, ran_seconds, dir}.
-    errors includes reads and writes at addresses where the chip has nothing (told by its family, so not what only
+    errors includes a fault the firmware ended in, and reads and writes at addresses where the chip has nothing (told by its family, so not what only
     another chip of the family has, nor RAM or flash beyond this one's size); not_modelled, those to a real
     peripheral that Renode leaves out.
     Renode: the RENODE environment variable (executable or folder) or PATH. firmware: its pin file,
@@ -1288,7 +1300,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     {"at": 1, "pin": "PA7", "level": 1}; {"at": 1.2, "read": 0x40000434} (a 32-bit word of the
     bus, returned as the applied input's value: a register the firmware set); {"at": 0.3, "uart":
     "usart1", "text": "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
-    uart_connectors); {"at": 0.1, "part": "U3", "set": {"Temperature": 23.5}} for a property of a
+    uart_connectors), "hex": "0F A3 00" in place of text for bytes that are none; {"at": 0.1, "part": "U3", "set": {"Temperature": 23.5}} for a property of a
     bus part Renode models (the BME280's Temperature, Pressure, Humidity, ...); {"at": 0.5, "usb":
     "80"}: a HID output report from the USB host, as hex bytes (the report ID first, if the device uses IDs).
     STM32F042 / F072 with USB in use: a simulated host enumerates the board and polls it, and the
@@ -1341,7 +1353,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         resc.append(f'emulation RunFor "{seconds - now:.6f}"')
     if ex["usb"]:
         resc.append(_USB_DONE % {"path": d + "/usb.json", "host": f"sysbus.{ex['usb']}"})
-    resc += [_DONE % {"dir": d}, "quit"]
+    resc += [_DONE % {"dir": d, "faults": [] if ex["cpu"].startswith(NO_FAULT_REGISTERS) else list(FAULT_REGISTERS)}, "quit"]
     run = out / "run.resc"
     run.write_text("\n".join(resc) + "\n", encoding="utf-8")
     log = out / "renode.log"
@@ -1355,7 +1367,12 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         except subprocess.TimeoutExpired:
             errors.append(f"Renode still running after {limit:g} s wall time: killed")
     text = log.read_text(encoding="utf-8", errors="replace")
-    errors += _some(dict.fromkeys(ln.strip() for ln in text.splitlines() if RENODE_ERROR.search(ln)), str(log))
+    said = [ln.strip() for ln in text.splitlines()]     # "There was an error executing command '...':", why on the next line
+    errors += _some(dict.fromkeys(" ".join([ln, *said[i + 1:i + 2]] if ln.endswith(":") else [ln])
+                                  for i, ln in enumerate(said) if RENODE_ERROR.search(ln)), str(log))
+    if (out / "fault.txt").is_file() and (why := fault(*map(int, (out / "fault.txt").read_text().split()))):
+        errors.append(f"the firmware ended in a fault: {'; '.join(why['why'])}" + (f" at {why['address']}" if "address" in why else "")
+                      + f" (CFSR {why['CFSR']}): renode(open=...) with run and stack shows where")
     raw = {f.stem[len("uart_"):]: f.read_bytes() for f in sorted(out.glob("uart_*.txt"))}
     uart = {k: _uart_text(b) for k, b in raw.items() if b}
     transitions = []

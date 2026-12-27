@@ -973,6 +973,8 @@ def _passives(self, tree):
         pins = b.pins.get(ref, {})
         if len(pins) != 2 or ref[:1] not in "CR":
             continue
+        if ref[:1] == "R" and ref in tree.links:
+            continue        # a shunt between two rails: link_heat judges it by its current, its ends move together
         (p1, n1), (p2, n2) = sorted(pins.items())
         vals = [(v_at(r, n1), v_at(r, n2)) for r in rows]
         vals = [(x, y) for x, y in vals if x is not None and y is not None]

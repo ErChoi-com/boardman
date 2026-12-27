@@ -47,3 +47,26 @@ def courtyard_bbox_mm(fp) -> tuple[list[float], bool]:
     except Exception:
         pass
     return _bbox_mm(fp.GetBoundingBox(False, False)), False
+
+
+def courtyard_rects_mm(fp) -> list[list[float]]:
+    """The courtyard on the footprint's own side cut into [l, t, r, b] boxes (mm), when it is one shape of horizontal and
+    vertical edges (a chip with its corners cut out, a connector with a step); [] for a plain box or any other shape."""
+    ps = courtyard_poly(fp, pcbnew.B_CrtYd if fp.IsFlipped() else pcbnew.F_CrtYd)
+    if ps.OutlineCount() != 1:
+        return []
+    o = ps.Outline(0)
+    pts = [(round(mm(o.CPoint(i).x), 4), round(mm(o.CPoint(i).y), 4)) for i in range(o.PointCount())]
+    edges = [(a, b) for a, b in zip(pts, pts[1:] + pts[:1]) if a != b]
+    if len(edges) <= 4 or any(a[0] != b[0] and a[1] != b[1] for a, b in edges):
+        return []
+    out, ys = [], sorted({y for _, y in pts})
+    for top, low in zip(ys, ys[1:]):
+        at = sorted(a[0] for a, b in edges if a[0] == b[0] and min(a[1], b[1]) <= top and max(a[1], b[1]) >= low)
+        for left, right in zip(at[::2], at[1::2]):
+            above = next((r for r in out if r[3] == top and r[0] == left and r[2] == right), None)
+            if above:
+                above[3] = low
+            else:
+                out.append([left, top, right, low])
+    return out if len(out) > 1 else []

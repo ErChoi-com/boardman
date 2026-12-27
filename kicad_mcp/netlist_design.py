@@ -13,6 +13,8 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
     +3V3~GND: C10 C11 C12               two-pin parts: pin 1 to the first net, pin 2 to the second
     NC: U1.PA0 U1.GPIO1* U3.*           no connects; * covers the pins left over (never a supply pin)
+    C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin a part belongs at (or NEAR=U1): it is drawn and placed there. Worth saying
+                                        for a capacitor on a rail with several chips; left out, it is worked out
     Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
     one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
     intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
@@ -30,13 +32,15 @@ from collections import defaultdict
 from pathlib import Path
 
 from .app import mcp, resolve_fp_lib
+from .placer import NEAR
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
     "D": "Device:D", "DS": "Device:D_Schottky", "DZ": "Device:D_Zener", "TVS": "Device:D_TVS", "LED": "Device:LED",
     "Y": "Device:Crystal", "Y4": "Device:Crystal_GND24", "F": "Device:Polyfuse", "SW": "Switch:SW_Push",
-    "TP": "Connector:TestPoint", "NMOS": "Device:Q_NMOS", "PMOS": "Device:Q_PMOS", "NPN": "Device:Q_NPN_BEC",
-    "PNP": "Device:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
+    "TP": "Connector:TestPoint", "NMOS": "Transistor_FET:Q_NMOS_GSD", "PMOS": "Transistor_FET:Q_PMOS_GSD",
+    "NPN": "Transistor_BJT:Q_NPN_BEC",      # these four on SOT-23 and its like; on others: _transistor
+    "PNP": "Transistor_BJT:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
 }
 FP = {  # footprint aliases
     "SOT23": "Package_TO_SOT_SMD:SOT-23", "SOT23-5": "Package_TO_SOT_SMD:SOT-23-5",
@@ -311,6 +315,52 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     raise ValueError(f"no footprint {full}" + _near_footprints(fname, flib))
 
 
+SMALL_SOT = re.compile(r"SOT-(?:23|323|346|416|523|723|883)(?![-\d])|SC-(?:59|70|75|89|101)(?![-\d])")
+TAB_IN_THE_MIDDLE = re.compile(r"TO-(?:220|247|251|252|263|3P)-[23](?!\d)|SOT-223(?:-3)?(?![-\d])")
+
+
+def _transistor(word: str, footprint: str) -> str:
+    """The symbol NMOS, PMOS, NPN or PNP means on a footprint: SOT-23 and smaller have the source (emitter) on pin 2, the
+    packages with a tab the drain (collector). ValueError where makers differ: a swapped pair is worse than no answer."""
+    lib, name = SYM[word], footprint.split(":")[-1]
+    if SMALL_SOT.search(name):
+        return lib
+    if TAB_IN_THE_MIDDLE.search(name):
+        if name == "SOT-223" or re.search(r"TabPin[^2]", name):
+            raise ValueError(f"{word} on {name}: the tab, which is the {'drain' if 'MOS' in word else 'collector'}, doesn't have number 2 "
+                             f"there, so it would be joined to nothing or to the wrong net; take the footprint whose name ends in _TabPin2")
+        return lib.replace("_GSD", "_GDS").replace("_BEC", "_BCE")
+    kind = lib.split(":")[1].rsplit("_", 1)[0]
+    raise ValueError(f"{word} on {name}: which pin is which differs from part to part there; give the part's own symbol, "
+                     f"or {lib.split(':')[0]}:{kind}_ and its pins' letters in order")
+
+
+def _one_by_one(number: str) -> list[str]:
+    """The pads behind a pin number: KiCad 10 writes pins that stand in one place as one, [1,15,38-39]."""
+    if not re.fullmatch(r"\[.+\]", number):
+        return [number]
+    out = []
+    for x in number[1:-1].split(","):
+        m = re.fullmatch(r"\s*([A-Za-z]*)(\d+)-\1?(\d+)\s*", x)
+        out += [f"{m[1]}{k}" for k in range(int(m[2]), int(m[3]) + 1)] if m else [x.strip()]
+    return out
+
+
+def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path | None) -> str:
+    """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
+    on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
+    lib, _, full, _ = part
+    flib, fname = full.split(":", 1)
+    text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
+    pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
+    lost = [n for q, net in pins.used.items() if net for r, _, n in [q.partition(".")]
+            if r == ref and not pads & {m for x in (n, *stack.get(n, ())) for m in _one_by_one(x)}]
+    if not lost or not pads:
+        return ""
+    return (f"{ref}: {lib} pin {', '.join(sorted(lost))} has no pad on {full} (pads: {', '.join(sorted(pads)[:8])}"
+            f"{', ...' if len(pads) > 8 else ''}): give the symbol or the footprint whose numbers match")
+
+
 def _near_footprints(name: str, lib: str | None = None) -> str:
     from .board import near_footprints
     near = near_footprints(name, lib)
@@ -409,6 +459,26 @@ class _Pins:
                    for m in self.stack[ref].get(n, [n])) and self.types[ref].get(n) != "no_connect"
 
 
+def _resolve_near(fields: dict, pins: _Pins, errs: list[str]) -> None:
+    """Each part's NEAR field, as "REF" or "REF.pin", becomes "REF.number" of a pin that is on a net with the part."""
+    for ref, fs in fields.items():
+        key = next((k for k in fs if k.lower() == NEAR.lower()), None)
+        if key is None or ref not in pins.name_of:
+            continue
+        said = fs.pop(key)
+        other = said.split(".", 1)[0]
+        if other not in pins.name_of or other == ref:
+            errs.append(f"{ref}: NEAR={said}: no other part {other}")
+            continue
+        mine = {pins.used.get(f"{ref}.{n}") for n in pins._numbers(ref)} - {None}
+        there = pins.find(said, f"{ref} NEAR") if "." in said else [f"{other}.{n}" for n in pins._numbers(other)]
+        joined = [q for q in there or [] if pins.used.get(q) in mine]
+        if joined:
+            fs[NEAR] = min(joined, key=lambda q: bool(GROUND.match(pins.used[q])))
+        elif there:
+            errs.append(f"{ref}: NEAR={said}: no net of {ref} is on it")
+
+
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
     ref, nets as REF.number lists."""
@@ -422,8 +492,10 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
                         + (f" (near: {', '.join(near)})" if near else ""))
             continue
         try:
+            if sym in ("NMOS", "PMOS", "NPN", "PNP"):
+                lib = _transistor(sym, FP.get(fp, fp))
             pins_of[ref], units[ref], types[ref], stack[ref] = _symbol_pins(lib, project_dir)
-        except (KeyError, FileNotFoundError) as e:
+        except (KeyError, FileNotFoundError, ValueError) as e:
             errs.append(f"{ref}: {e.args[0] if e.args else e}")
             continue
         try:
@@ -464,6 +536,8 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = pins.left(ref)
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
+    errs += filter(None, (_no_pad(ref, part, pins, stack.get(ref, {}), project_dir) for ref, part in parts.items()))
+    _resolve_near(d["fields"], pins, errs)
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
             "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
@@ -474,6 +548,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
                         check_only: bool = False, pwr_flags: bool = True) -> dict:
     """Whole design from a compact netlist, text with one statement a line ('#' starts a comment):
       U1 MCU_ST_STM32F1:STM32F103C8Tx STM32F103C8T6 - LCSC=C8734   REF symbol value footprint [NAME=value ...]
+      C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin it belongs at (or NEAR=U1); say it for a cap on a rail of many chips
       R1-R4 R 10k 0603            a range of refs; footprint - (or none) = the symbol's own
       C1 C "100n 50V" 0603        quotes round a value with spaces
       GND: U1.VSS C1.2 J1.4       net: pins by number or name (a name takes every pin of that name)

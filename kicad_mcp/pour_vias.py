@@ -155,22 +155,34 @@ def _pads(b, nets: set):
                 yield p, on[0]
 
 
-def _served(b, pad, lid: int) -> bool:
-    """A via or plated hole of the pad's net stands in the pad, or at the end of a short track out of it."""
+def _own(b, pad, lid: int) -> tuple[int, list]:
+    """(how many ways down to its pour the pad has, the vias and tracks that make them): a via or plated hole of its net
+    in it or at the end of a short track out of it, or a track to its part's exposed pad (that is enough: it has its own)."""
     net, shape = pad.GetNetCode(), pad.GetEffectiveShape(lid)
     mine = [t for t in b.GetTracks() if t.GetNetCode() == net]
-    vias = [t.GetPosition() for t in mine if t.Type() == pcbnew.PCB_VIA_T] + \
-           [q.GetPosition() for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net and q.HasHole()]
-    near = [v for v in vias if shape.Collide(v, _iu(1.0))]
-    if any(shape.Collide(v, 0) for v in near):
-        return True
-    ends = [(t.GetStart(), t.GetEnd()) for t in mine if t.Type() != pcbnew.PCB_VIA_T and t.IsOnLayer(lid)]
+    vias = [(t.GetPosition(), t) for t in mine if t.Type() == pcbnew.PCB_VIA_T] + \
+           [(q.GetPosition(), None) for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net and q.HasHole()]
+    near = [(v, t) for v, t in vias if shape.Collide(v, _iu(1.0))]
+    ends = [(t.GetStart(), t.GetEnd(), t) for t in mine if t.Type() != pcbnew.PCB_VIA_T and t.IsOnLayer(lid)]
     centre = [q.GetEffectiveShape(lid) for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net
               and q.GetPosition() != pad.GetPosition() and q.IsOnLayer(lid) and _centre_pad(q, lid)]
-    if any(c.Collide(x, 0) and shape.Collide(y, 0) for c in centre for a, z in ends for x, y in ((a, z), (z, a))):
-        return True
-    return any((shape.Collide(a, 0) and (c - v).EuclideanNorm() < 2000) or
-               (shape.Collide(c, 0) and (a - v).EuclideanNorm() < 2000) for v in near for a, c in ends)
+    for a, z, t in ends:
+        if any(c.Collide(x, 0) and shape.Collide(y, 0) for c in centre for x, y in ((a, z), (z, a))):
+            return BIG_PADS[-1][1], [t]
+    n, parts = 0, []
+    for v, via in near:
+        stub = [t for a, c, t in ends if shape.Collide(a, 0) and (c - v).EuclideanNorm() < 2000
+                or shape.Collide(c, 0) and (a - v).EuclideanNorm() < 2000]
+        if stub or shape.Collide(v, 0):
+            n += 1
+            parts += [*([via] if via else []), *stub]
+    return n, parts
+
+
+def _want(pad, lid: int) -> int:
+    """How many vias beside it a pad of its size is to have. One is enough under a chip: its grid is laid as a whole."""
+    area = pad.GetEffectivePolygon(lid).Area() / 1e12
+    return 1 if _centre_pad(pad, lid) or _inward(pad, lid) else next(n for a, n in BIG_PADS if area <= a)
 
 
 def _centre_pad(pad, lid: int) -> bool:
@@ -248,7 +260,7 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
     from .rules import net_class_widths
     b = load(board_path)
     out = {"uuids": set(), "pads": 0, "no_room": []}
-    todo = [(p, lid) for p, lid in _pads(b, nets) if not _served(b, p, lid) and not (untouched and _touched(b, p, lid))]
+    todo = [(p, lid) for p, lid in _pads(b, nets) if _own(b, p, lid)[0] < _want(p, lid) and not (untouched and _touched(b, p, lid))]
     spaces: dict = {}
     for pad, lid in todo:
         code = pad.GetNetCode()
@@ -258,7 +270,6 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
         sp = spaces[code]
         size = pad.GetSize(lid)
         width = max(net_class_widths(b, pad.GetNetname())["track"], min(size.x, size.y, via))
-        area = pad.GetEffectivePolygon(lid).Area() / 1e12
         name = f"{pad.GetParentFootprint().GetReference()}.{pad.GetNumber()}"
         new = []
 
@@ -291,7 +302,8 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
                         keep(at)
                         near = sp.near(box)
         else:
-            want = next(n for a, n in BIG_PADS if area <= a)
+            have = _own(b, pad, lid)[0]
+            want = _want(pad, lid) - have
             near = sp.near(box)
             inward = _inward(pad, lid)
             end = _to_centre_pad(sp, pad, lid, min(size.x, size.y), inward, near) if inward else None
@@ -310,7 +322,7 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
         if new:
             out["pads"] += 1
             out["uuids"] |= {x.m_Uuid.AsString() for x in new}
-        else:
+        elif _centre_pad(pad, lid) or not have:
             out["no_room"].append(name)
     if out["uuids"]:
         save(b, board_path)
@@ -326,10 +338,12 @@ def _remove(board_path: str, uuids: set) -> None:
 
 def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     """Take away the tracks and vias in mine (uuids) on nets that no connection needs, the longest first; keep:
-    uuids to leave alone. Returns how many went."""
+    uuids to leave alone, as are the vias a pad is to have. Returns how many went."""
     b = load(board_path)
     base = _opens(b)
     gone = 0
+    keep = keep | {t.m_Uuid.AsString() for p, lid in _pads(b, nets) for n, parts in [_own(b, p, lid)]
+                   if n <= _want(p, lid) for t in parts}       # a big pad's second via carries its current: not needless
     todo = [t for t in b.GetTracks() if t.m_Uuid.AsString() in mine - keep and t.GetNetname() in nets]
     for t in sorted(todo, key=lambda t: -t.GetLength() if t.Type() != pcbnew.PCB_VIA_T else 1):
         b.Remove(t)         # try without it, then put it back at once: the board must stay its owner

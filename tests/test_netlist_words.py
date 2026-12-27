@@ -8,7 +8,10 @@ mistake is reported twice.
 """
 from __future__ import annotations
 
+import pytest
+
 from kicad_mcp import netlist_design as N
+from kicad_mcp.app import load
 
 FLASH = "U1 Memory_Flash:W25Q32JVSS W25Q32JVSS SOIC8\n"
 
@@ -179,3 +182,53 @@ def test_a_source_of_a_simulation_needs_no_footprint(tmp_path):
     assert d["ok"] and not d["erc"]["e"] and "note" not in d, d
     from kicad_mcp.simulate import simulate
     assert abs(simulate(d["sch"], "op")["nodes"]["OUT"] - 2.5) < 1e-6
+
+
+def test_a_transistors_pins_reach_its_pads(work):
+    """NMOS on SOT23 gave a symbol whose pins are called G, D and S; the footprint's pads are 1, 2 and 3, and a buzzer's
+    transistor stood on the finished board with nothing joined to it. The word now means the numbered symbol, and a
+    part whose pins a footprint has no pads for is refused by name."""
+    text = "J1 Connector_Generic:Conn_01x03 x Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical\nQ1 {} x SOT23\n" \
+           "A: J1.1 Q1.{}\nB: J1.2 Q1.{}\nGND: J1.3 Q1.{}\n"
+    for word, a, b, c in (("NMOS", "G", "D", "S"), ("PMOS", "G", "D", "S"), ("NPN", "B", "C", "E"), ("PNP", "B", "C", "E")):
+        N.design_from_netlist(str(work / word), "t", text.format(word, a, b, c))
+        q = load(str(work / word / "t.kicad_pcb")).FindFootprintByReference("Q1")
+        assert {p.GetNumber(): p.GetNetname().lstrip("/") for p in q.Pads()} == {"1": "A", "2": "GND", "3": "B"}, word
+    with pytest.raises(ValueError, match=r"Q1: .*pin D, G, S has no pad on Package_TO_SOT_SMD:SOT-23 \(pads: 1, 2, 3\)"):
+        N.design_from_netlist(str(work / "l"), "l", text.format("Device:Q_NMOS", "G", "D", "S"), check_only=True)
+
+
+@pytest.mark.parametrize("word, fp, want", [
+    ("NMOS", "Package_TO_SOT_SMD:TO-252-2", {"1": "A", "2": "B", "3": "GND"}),      # gate, drain, source: the tab is the drain
+    ("PMOS", "SOT223", {"1": "A", "2": "B", "3": "GND"}),
+    ("NPN", "Package_TO_SOT_THT:TO-220-3_Vertical", {"1": "A", "2": "B", "3": "GND"}),
+    ("NMOS", "Package_TO_SOT_SMD:SOT-323_SC-70", {"1": "A", "2": "GND", "3": "B"})])
+def test_a_transistors_word_goes_by_its_package(work, word, fp, want):
+    a, b, c = "GDS" if word != "NPN" else "BCE"
+    text = f"J1 Connector_Generic:Conn_01x03 x Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical\nQ1 {word} x {fp}\n" \
+           f"A: J1.1 Q1.{a}\nB: J1.2 Q1.{b}\nGND: J1.3 Q1.{c}\n"
+    N.design_from_netlist(str(work / "t"), "t", text)
+    q = load(str(work / "t" / "t.kicad_pcb")).FindFootprintByReference("Q1")
+    assert {p.GetNumber(): p.GetNetname().lstrip("/") for p in q.Pads() if p.GetNumber()} == want
+    with pytest.raises(ValueError, match=f"Q1: {word} on SOIC-8.*differs from part to part"):
+        N.design_from_netlist(str(work / "s"), "s", text.replace(fp, "SOIC8"), check_only=True)
+
+
+def test_pins_that_stand_in_one_place_have_their_pads(work):
+    """KiCad 10 writes the ESP32 module's ground pins as one, [1,15,38,39]: four pads, all joined, none missing."""
+    assert N._one_by_one("[1,15,38-40]") == ["1", "15", "38", "39", "40"] and N._one_by_one("[A1-A3,B2]") == ["A1", "A2", "A3", "B2"]
+    assert N._one_by_one("7") == ["7"]
+    text = "U1 RF_Module:ESP32-WROOM-32E x -\nJ1 Connector_Generic:Conn_01x02 x Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\n" \
+           "GND: U1.GND J1.1\n+3V3: U1.VDD J1.2\nNC: U1.*\n"
+    N.design_from_netlist(str(work / "e"), "e", text)
+    u = load(str(work / "e" / "e.kicad_pcb")).FindFootprintByReference("U1")
+    assert {p.GetNumber() for p in u.Pads() if p.GetNetname() == "GND"} >= {"1", "15", "38", "39"}
+
+
+@pytest.mark.parametrize("fp", ["TO-252-3_TabPin4", "TO-263-3_TabPin4", "SOT-223", "TO-252-2_TabPin1"])
+def test_a_tab_with_another_number_than_two_is_refused(work, fp):
+    """The tab is the drain; numbered 4 it was left joined to nothing, and nobody was told."""
+    text = f"J1 Connector_Generic:Conn_01x03 x Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical\n" \
+           f"Q1 NMOS x Package_TO_SOT_SMD:{fp}\nA: J1.1 Q1.G\nB: J1.2 Q1.D\nGND: J1.3 Q1.S\n"
+    with pytest.raises(ValueError, match="Q1: NMOS on .*the drain.*TabPin2"):
+        N.design_from_netlist(str(work / "t"), "t", text, check_only=True)

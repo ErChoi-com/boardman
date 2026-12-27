@@ -136,3 +136,16 @@ def test_an_inner_plane_stays_whole_between_the_vias_of_a_fine_chip(board):
     assert (made["In1.Cu"]["clearance_mm"], made["B.Cu"]["clearance_mm"]) == (0.12, 0.3), made
     zone = next(z for z in load(board).Zones() if z.IsOnLayer(pcbnew.In1_Cu))
     assert zone.GetFilledPolysList(pcbnew.In1_Cu).Contains(pcbnew.VECTOR2I_MM(120 + 0.8 * 2.5, 110 + 0.8 * 0.5)), "cut to pieces"
+
+
+def test_a_large_pad_keeps_as_many_vias_as_its_size_asks_for(board):
+    """A battery's solder pad takes the whole board's current. One via joins it as far as KiCad is concerned, so the
+    others were taken away again as needless and 1.8 A went through one 0.2 mm hole."""
+    B.place_footprint(board, "TestPoint:TestPoint_Pad_3.0x3.0mm", "TP1", "GND", 110, 115)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 135, 115)
+    R.assign_net(board, "GND", ["TP1.1", "R1.2"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    route_board(board, plan=PLAN)
+    pads, vias = _ground(board)
+    near = {p.GetParentFootprint().GetReference(): sum(_gap(p, v) < NEAR for v in vias) for p in pads}
+    assert near == {"TP1": 3, "R1": 1}

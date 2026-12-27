@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 from .backend_renode import RENODE_START_S, Renode, RenodeError
+from .cortex_fault import FAULT_REGISTERS, fault
 from .elf_info import ARM, Elf, read_elf
 from .firmware import RESET_VECTORS, _mon_path, export_renode
 
@@ -30,13 +31,6 @@ UART_KEEP = 256 * 1024          # characters of each serial port kept for a late
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,30}\Z")
 LINKS = {"uart": "CreateUARTHub", "can": "CreateCANHub", "ethernet": "CreateSwitch", "ble": "CreateBLEMedium",
          "802154": "CreateIEEE802_15_4Medium"}
-# Cortex-M's fault registers (ARMv7-M B3.2.15..17): what each bit of CFSR says
-CFSR, HFSR, MMFAR, BFAR = 0xE000ED28, 0xE000ED2C, 0xE000ED34, 0xE000ED38
-FAULTS = {0: "instruction fetched from a forbidden address", 1: "data access to a forbidden address", 3: "memory fault on leaving an exception",
-          4: "memory fault on entering an exception (stack overflow?)", 8: "bus error on an instruction fetch", 9: "bus error on a data access",
-          10: "bus error on a write, reported late", 11: "bus error on leaving an exception", 12: "bus error on entering an exception (stack overflow?)",
-          16: "undefined instruction", 17: "a jump to an address without the Thumb bit", 18: "a bad return from an exception",
-          19: "a coprocessor or FPU instruction while it is off", 24: "an access that is not aligned", 25: "a division by zero"}
 
 _SESSIONS: dict[str, "Session"] = {}
 _IDS = itertools.count(1)
@@ -338,15 +332,7 @@ class Session:
         """What a Cortex-M's fault registers say, when they say anything."""
         if m.elf.machine != ARM or not m.model.startswith("cortex-m") or m.model in ("cortex-m0", "cortex-m0+"):
             return None
-        cfsr, hfsr = self.read_register(m.name, CFSR), self.read_register(m.name, HFSR)
-        if not cfsr and not hfsr & (1 << 30 | 1 << 1):
-            return None
-        out = {"why": [t for bit, t in FAULTS.items() if cfsr >> bit & 1] or ["see HFSR"], "CFSR": f"{cfsr:#010x}", "HFSR": f"{hfsr:#010x}"}
-        if cfsr >> 7 & 1:
-            out["address"] = f"{self.read_register(m.name, MMFAR):#010x}"
-        elif cfsr >> 15 & 1:
-            out["address"] = f"{self.read_register(m.name, BFAR):#010x}"
-        return out
+        return fault(*(self.read_register(m.name, a) for a in FAULT_REGISTERS))
 
     # -- the log in detail: into a file, for what Renode prints has to stay readable to backend_renode
     def detailed(self) -> tuple[Path, Path]:

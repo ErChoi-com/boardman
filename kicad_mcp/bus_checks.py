@@ -100,8 +100,22 @@ def _tokens(name) -> set:
     return {t for t in re.split(r"[^A-Z0-9+\-]+", str(name).replace("~{", "").replace("}", "").upper()) if t}
 
 
+_SELECT = {"CS", "NCS", "CSN", "CSB", "CS#", "SS", "NSS", "SSN", "SS#"}
+
+
+def talks_spi(b, ref) -> bool:
+    """A sensor with both buses, wired for SPI: its chip select goes to another chip, not to a rail. Its clock and data
+    pins may be called SCL and SDA all the same."""
+    for p, d in (b.parts.get(ref, {}).get("pins") or {}).items():
+        net = b.pins.get(ref, {}).get(p)
+        if net and _tokens(d.get("name", "")) & _SELECT and not (_unwired(net) or b.ground(net) or b.rail(net) is not None):
+            if any(r != ref and len(b.pins.get(r, {})) > 2 and _fitted(b, r) for r, _ in b.nets.get(net, [])):
+                return True
+    return False
+
+
 def _pin_names(b, net) -> set:
-    return {t for r, p in b.nets.get(net, []) for t in _tokens(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", ""))}
+    return {t for r, p in b.nets.get(net, []) if not talks_spi(b, r) for t in _tokens(b.parts.get(r, {}).get("pins", {}).get(p, {}).get("name", ""))}
 
 
 def _rails_on(b, net):

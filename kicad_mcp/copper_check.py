@@ -16,7 +16,7 @@ solved as a resistor network: the feed pad is the reference, every other pad tha
   loads (intent loads; {net: {ref: amps}} places them; a plain number is put, per check, at
   whichever consumer of the rail is worst for it: an even split would pass a board where one
   part draws the whole budget);
-- ground: each load's current comes back at its ground pins, a linear regulator's iq at its GND,
+- ground: each load's current comes back at its ground pins (not what a power switch named in copper.feeds hands on), a linear regulator's iq at its GND,
   a buck's diode takes Iout (1 - D) and its IC Iin - Iout D; the feed's ground pin is the reference.
 Checks: 'track_current', 'via_current', 'spoke_current' (IPC-2221 at temp_rise_c, outer / inner
 constant by layer; a via over it still passes where the tracks it joins keep it within that rise:
@@ -957,19 +957,33 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             return s[2] and next((r for r, x in regs.items() if x.get("sw") == s[2]), None)
         return s[1]
 
+    def above(net, seen=()):
+        """The rails this one's current comes down from, nearest first: through links, regulators and parts that feed it."""
+        s = source.get(net)
+        if s is None or net in seen:
+            return []
+        up = {"feed": [n for n, at in load_parts.items() if s[1] in at and n != net], "link": [s[2]],
+              "reg": [regs.get(s[1], {}).get("vin")], "ind": [x["vin"] for x in regs.values() if x.get("sw") == s[2]]}[s[0]]
+        return [m for u in up if u for m in [u, *above(u, (*seen, net))]]
+
+    # a feed that is itself a load on a rail above, as a power switch is: {part: that rail}. No way in to the board; a
+    # connector that brings one rail in and takes another out is one, as the other comes down from the first
+    onward = {s[1]: n for m, s in source.items() if s[0] == "feed" for n, at in load_parts.items()
+              if n != m and s[1] in at and m not in above(n)}
+
     def root(net, seen=()):
         """The connector this rail's current comes in by, through the links and regulators before it."""
         s = source.get(net)
         if s is None or net in seen:
             return None
-        up = {"feed": None, "link": s[2], "reg": regs.get(s[1], {}).get("vin"),
+        up = {"feed": onward.get(s[1]), "link": s[2], "reg": regs.get(s[1], {}).get("vin"),
               "ind": next((x["vin"] for x in regs.values() if x.get("sw") == s[2]), None)}[s[0]]
-        return s[1] if s[0] == "feed" else up and root(up, seen + (net,))
+        return s[1] if s[0] == "feed" and not up else up and root(up, seen + (net,))
 
     # ---- where ground current leaves the board: gref {ground net: connector}, home {rail: its own supply's}
     named = next((feeds[g] for g in ground if g in feeds), None)
     guessed = {n for n, s in source.items() if s[0] == "feed" and n not in feeds and n not in it.get("sources", [])}
-    roots = sorted({s[1] for n, s in source.items() if s[0] == "feed"})
+    roots = sorted({s[1] for n, s in source.items() if s[0] == "feed"} - set(onward))
     withg = [r for r in roots if any(n in ground for n in pins.get(r, {}).values())]
     unsure = sorted(n for n in guessed if source[n][1] in withg) if named is None and len(withg) > 1 else []
     if unsure:      # a connector that is alone on its net can as well be an output: an unknown is never a pass
@@ -1060,8 +1074,19 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         if up is None:
             continue
         inj(up, ref, -tree.link_current(ref))
+    def kept(r, a):
+        """The part of a load's current that comes back at its own ground pins: not what it hands on to a rail it feeds,
+        whose loads bring that back at theirs."""
+        if r not in onward:
+            return a
+        onto = [n for n, s in source.items() if s[0] == "feed" and s[1] == r]
+        taken = sum(at.get(r, 0.0) for n, at in load_parts.items() if n not in onto)
+        out = sum(-x for n in onto for x in fixed.get(n, {}).values() if x < 0) + sum(groups[n]["amps"] for n in onto if n in groups)
+        return a * (taken - out) / taken if taken else a
+
     for net in power_nets:          # attributed loads come back on ground
         for r, a in (load_parts.get(net) or {}).items():
+            a = kept(r, a)
             gs = [g for g in ground if pins_on(r, g)]
             for g in gs:
                 back(g, r, a / len(gs), None, net)
