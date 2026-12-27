@@ -98,7 +98,7 @@ GROUP_OF_MODULE = {
     "panelize": "pcb", "explore_pcb": "pcb",
     "live": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
-    "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
+    "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
     "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
     "datasheet_tools": "check", "property_tests": "check", "families": "meta", "calculators": "calc",

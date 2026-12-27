@@ -158,9 +158,10 @@ _family("library", """Work on symbol and footprint libraries and the parts that 
         {"register": "register_library", "rename": "rename_library_symbol", "replace": "replace_symbol",
          "update": "update_symbol_from_library", "upgrade_files": "upgrade_files"})
 _family("cost", """What a board costs, from a record of prices that you looked up: estimate (a board's bill of materials at a
-    quantity), lookup (one part), record (store a price with its source).
+    quantity), lookup (one part), record (store a price with its source). rank picks the part to buy from several
+    candidates, by their datasheet figures at worst case and that price (rank={'type': 'inductor'} says what it needs).
     Example: cost(estimate={'board_path': ..., 'quantity': 10}).""",
-        {"estimate": "estimate_cost", "lookup": "lookup_price", "record": "record_price"})
+        {"estimate": "estimate_cost", "lookup": "lookup_price", "record": "record_price", "rank": "rank_parts"})
 _family("live", """Act on the board open in a running KiCad PCB editor (no file edits; changes show at once):
     open_in_kicad opens a file there; status, list_footprints, select / selection, move_footprints, flip_footprint,
     refill_zones, then save or revert. Example: live(move_footprints={'moves': [{'ref': 'U1', 'x_mm': 20, 'y_mm': 15}]}).""",
