@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,8 +21,8 @@ from kicad_mcp.silicon import check as C
 from kicad_mcp.silicon import later
 from kicad_mcp.silicon import layout as L
 from kicad_mcp.silicon import makers as M
-from kicad_mcp.silicon.build import build
-from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.build import _find, build
+from kicad_mcp.silicon.description import DEFAULT_KIT, load
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
 EXAMPLES = sorted(p.parent.name for p in CHIPS.glob("*/chip.json"))
@@ -36,6 +37,16 @@ RING = """module chip_top(input clk_PAD, rst_n_PAD, input [3:0] input_PAD, input
 {assigns}
 endmodule
 """
+
+
+def _installed() -> bool:
+    try:
+        return bool(L._kit(DEFAULT_KIT) and _find("LIBRELANE", ("librelane",)))
+    except FileNotFoundError:
+        return False
+
+
+real = pytest.mark.skipif(not _installed(), reason="LibreLane or its chip kit isn't here: CI's job 'chip layout' has them")
 
 
 def _job(work: Path, chip, maker, size=None) -> M.Job:
@@ -122,6 +133,62 @@ def test_the_packaged_chip_becomes_a_symbol_and_a_footprint(work, project):
     f = create_footprint(project["project"], "SERVO4_module", str(at))
     assert s["pins"] == 70 and f["pads"] == 70, (s, f)
     assert M.module(M.MAKERS["Tiny Tapeout"], job, pads) is None, "a package that boardman doesn't know is not made up"
+
+
+def test_firmware_runs_against_the_packaged_chip_on_a_board(work):
+    """The same encoder firmware as for the bare chip, now with the module's 70 pins between them."""
+    from kicad_mcp import firmware as F
+    from test_own_chips import PHASES, QDEC16, _board, _elf, _spi_nets
+    maker = M.MAKERS["wafer.space"]
+
+    def pins_of(built):
+        job = _job(work, built.description.path, maker)
+        return M.module(maker, job, M.wrap(maker, job)[2])["pins"]
+    sch, pins = _board(work, "wheel", {"U2": QDEC16}, _spi_nets("U2"), pins_of=pins_of)
+    positions = [1, 2, 3, 2]
+    turns = [{"at": 0.02 + 0.002 * i, "part": "U2", "set": dict(zip("AB", PHASES[p % 4]))} for i, p in enumerate(positions)]
+    r = F.run_firmware(sch, _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf"), pins, seconds=0.04, inputs=turns, chips=str(QDEC16))
+    assert r["uart"] == {"usart1": "id 81 ok\n" + "".join(f"position {p}\n" for p in positions)} and r["errors"] == [], r
+
+
+@real
+def test_a_gap_in_the_pads_or_the_seal_is_found(work):
+    """A small ring of made-up pads, whole and then broken in each way that would leave a chip without protection."""
+    make = """import sys
+import klayout.db as db
+out, fault = sys.argv[1:]
+ly = db.Layout(); edge = ly.layer(0, 0); top = ly.create_cell("chip_top")
+def cell(name, w, h):
+    c = ly.create_cell(name); c.shapes(edge).insert(db.DBox(0, 0, w, h)); return c
+pad, corner, seal = cell("gf180mcu_fd_io__bi_24t", 100, 100), cell("gf180mcu_fd_io__cor", 100, 100), cell("sealring", 500, 500)
+at = [(x, y) for x in range(50, 450, 100) for y in range(50, 450, 100) if x in (50, 350) or y in (50, 350)]
+for x, y in at:
+    c = corner if x in (50, 350) and y in (50, 350) else pad
+    if (fault, x, y) not in (("gap", 150, 50), ("corner", 350, 350)):
+        top.insert(db.DCellInstArray(c, db.DTrans(float(x), float(y))))
+if fault != "seal":
+    top.insert(db.DCellInstArray(seal, db.DTrans()))
+ly.write(out)
+"""
+    python = L._python(_find("LIBRELANE", ("librelane",)))
+    said = {}
+    for fault in ("none", "gap", "corner", "seal"):
+        gds = work / f"{fault}.gds"
+        subprocess.run([python, "-c", make, gds, fault], check=True)
+        r = subprocess.run([python, "-c", M.RING, gds, "chip_top", "gf180mcu_fd_io__", "0", "0"], capture_output=True, text=True, check=True)
+        said[fault] = json.loads(r.stdout)
+    assert said["none"] == {"pads": 12, "corners": 4, "gaps": [], "sealed": True}, said
+    assert said["gap"]["gaps"] == ["south: 150 to 250 um"] and said["corner"]["corners"] == 3 and len(said["corner"]["gaps"]) == 2, said
+    assert said["seal"]["sealed"] is False, said
+
+
+@real
+def test_a_tile_is_made_and_passes_the_makers_own_check(work):
+    r = C.whole(_copy(work, "servo4"), None, "Tiny Tapeout")
+    made = r["chip"]
+    assert r["passed"] is True and not made["checks_failed"], r
+    assert L.ON_GATES in made["checks_passed"] and any(c.startswith("Tiny Tapeout's own check, all") for c in made["checks_passed"]), made
+    assert {"gds", "picture", "gates", "log"} == set(made["files"]) and all(Path(f).is_file() for f in made["files"].values()), made
 
 
 def _wait(call, seconds=60):

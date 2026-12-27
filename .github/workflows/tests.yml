@@ -249,13 +249,18 @@ jobs:
           "$d/bin/pip" install -q "librelane[tools]==$LIBRELANE_VERSION"
           kit=$("$d/bin/python" -c "from librelane.common import get_ciel_pdk_hash; print(get_ciel_pdk_hash('gf180mcuD'))")
           "$d/bin/ciel" enable --pdk-family gf180mcu "$kit"
+          "$d/bin/pip" install -q pyyaml gdstk numpy GitPython yowasp-yosys   # what Tiny Tapeout's own check imports
+          # the kit's rules need KLayout 0.30, and Ubuntu has 0.28
+          curl -fsSL --retry 3 -o "$d/klayout.deb" https://www.klayout.org/downloads/Ubuntu-24/klayout_0.30.14-1_amd64.deb
+          echo "d9010fdb4000ed32766710160d0886be  $d/klayout.deb" | md5sum -c
+          sudo apt-get install -y --no-install-recommends "$d/klayout.deb"
           echo "LIBRELANE=$d/bin" >> "$GITHUB_ENV"
           df -h /
 
       - name: A chip laid out for real, and broken layouts found
         run: |
           set -o pipefail
-          .venv/bin/python -m pytest tests/test_chip_layout.py -p no:cacheprovider -q -rfEs --timeout=900 -W error::ResourceWarning | tee out.txt
+          .venv/bin/python -m pytest tests/test_chip_layout.py tests/test_chip_makers.py -p no:cacheprovider -q -rfEs --timeout=900 -W error::ResourceWarning | tee out.txt
           ! grep -q skipped out.txt
 
   all:

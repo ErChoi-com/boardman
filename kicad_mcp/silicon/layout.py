@@ -293,6 +293,7 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
         unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
     passed += theirs.get("passed", [])
     failed += theirs.get("failed", [])
+    unknown.update(theirs.get("unknown", {}))
     models = work / "pads.v" if by and by.models else None
     if models:
         models.write_text(by.models, encoding="utf-8")

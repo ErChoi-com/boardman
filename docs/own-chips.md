@@ -1,14 +1,14 @@
 # Your own chips
 
-Write a chip in Verilog, test it, run real firmware against it on a boardman board, and make a checked layout of it, before anything
-is made.
+Write a chip in Verilog, test it, run real firmware against it on a boardman board, make a checked layout of it, and then the whole
+chip as a chip maker takes it, before anything is made.
 
 What this is for: designs of your own, or blocks written from a public manual. Manufacturers don't publish the Verilog of their
 chips, so an STM32 or a sensor can't be brought in this way; those are models (`run_firmware`'s own, and `register_tables`).
 
 ## The three files
 
-A chip is a folder. `examples/chips/` has two that work:
+A chip is a folder. `examples/chips/` has three that work:
 
 | Chip | What it does | Shows |
 |---|---|---|
@@ -37,6 +37,8 @@ A chip is a folder. `examples/chips/` has two that work:
       assert chip.get("irq_n") == 1
   ```
 
+| [`servo4`](../examples/chips/servo4/README.md) | pulses for four servos | no SPI, plain wires, a reset that is active high |
+
 ## From an idea to firmware
 
 1. `create(own_chip={'directory': 'chips', 'part': 'MYCHIP1'})` copies an example under the new name. Change it.
@@ -48,6 +50,7 @@ A chip is a folder. `examples/chips/` has two that work:
    `{"at": 0.1, "part": "U2", "set": {"A": 1}}`.
 
 5. `check(own_chip={'path': 'chips/mychip1', 'stage': 'layout'})` makes gates and a layout of it: see Layout below.
+6. The same with `'stage': 'chip'` makes the whole chip with its pads, as a maker takes it: see The whole chip below.
 
 **A chip is a program.** Building one runs a compiler on its Verilog, and using it runs the result on your computer; Verilog can
 start other programs. So boardman never builds a chip because it lies in a project's folder, only when `chips` or `path` names
@@ -80,8 +83,8 @@ every change of an output comes back, however short. The microcontroller waits w
 
 ## Layout
 
-`stage: 'layout'` runs the chip's tests and then LibreLane, the open source flow, with the open GF180MCU chip kit (180 nm, 5 V). The two
-examples take about a minute and a half each. The result says which checks passed, which failed with the number of faults and the
+`stage: 'layout'` runs the chip's tests and then LibreLane, the open source flow, with an open chip kit. The
+examples take two to three minutes each. The result says which checks passed, which failed with the number of faults and the
 report that lists them, and which gave no result: those are "not checked", and the layout has then not passed.
 
 | Check | Program |
@@ -96,13 +99,52 @@ It also returns the size, the number of cells, the fastest clock, the power, and
 kit's settings recommend, which is no rule of the factory's. The layout (`.gds`), a picture and the gates are put into `layout/` in the chip's
 folder.
 
+- **The kit is a choice:** `kit` in `chip.json`, or `kit=` in the call to try the same chip in another. It is any kit that LibreLane knows and that
+  is installed; the examples pass every check in `gf180mcuD` (180 nm, 5 V) and `sky130A` (130 nm, 1.8 V). Left out, it is `gf180mcuD`: its 5 V
+  logic joins most boards without a level shifter. Cells, corners and rules come from the kit's own files.
 - The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
 - LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
   repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
 - The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
-  covers it (density) isn't checked. boardman sends nothing to a factory.
+  covers it (density) isn't checked. The next stage has those.
 - The tests on the gates have no delays in them. The timing checks cover those.
+
+## The whole chip
+
+`stage: 'chip'` puts the chip between a maker's pads, lays all of it out, checks it as above and then runs the maker's own check on the
+finished file. The chip's `test.py` runs on it from pad to pad.
+
+| Maker | What you get | Kits | Sizes |
+|---|---|---|---|
+| `wafer.space` | a chip of your own: pads with protection against static, corners, seal ring, filled metal, ID; bare, or on a plug-in module | `gf180mcuD` | `0p5x0p5` (1.94 x 2.53 mm), `0p5x1`, `1x0p5`, `1x1` |
+| `Tiny Tapeout` | a tile in a chip that many designs share, on the maker's own test board | `gf180mcuD`, `sky130A` | `1x1` to `4x2` tiles |
+
+- **The maker is a choice:** `maker` in `chip.json` or in the call, with a size after it if you like: `wafer.space:0p5x1`. Left out, it is
+  `wafer.space` in its smallest size, because that chip goes on a board of your own. The Verilog stays the same for each. To add a maker, add
+  an entry to `kicad_mcp/silicon/makers.py`.
+- **It takes long** (a whole chip up to hours, a tile about three minutes), so it runs on by itself: the call answers `running` with the step, and the
+  same call later gives the result. A change to the chip stops the old run and starts a new one.
+- `pads` says which pad each pin went to: inputs first to pads that can only be inputs. The pad of an SPI chip's MISO lets go while CS is
+  high, so such a chip can share a bus. Pads without a pin are held low inside.
+- **For wafer.space** the result also tells whether the pads and corners make one closed ring (the supply and the protection run through
+  it) and whether the seal ring is there. For **Tiny Tapeout** the chip's module is named `tt_um_` and your `top`; the maker wants that name to be
+  yours alone, so choose `top` accordingly.
+- The makers' own files (template, checks) are downloaded once, at a fixed version named in `makers.py`, and run on this computer.
+- **boardman submits and orders nothing.** Makers have runs with closing dates, prices and terms: read them on the maker's site.
+
+**On a board.** wafer.space's module plugs into a 70-pin connector. `files.module` in the result has its pins and pads:
+
+```
+create(symbol={'project': ..., 'name': 'MYCHIP1', 'pins': files.module})
+create(footprint={'project': ..., 'name': 'MYCHIP1_module', 'pads': files.module})
+```
+
+`run_firmware(..., chips=[...])` then works with it as with the bare chip. What is soldered is the connector that `solder` names; the module fits
+into it both ways round, so mind the mark at pin 1. A Tiny Tapeout tile comes on the maker's board, so there is no part to place.
+
+**What no check here can tell** before real silicon is there: how many of the chips work, how the pads take static and how the outputs
+look under a real load, and whether the bonding holds. The simulation has two levels and no temperature or supply noise.
 
 ## Setup
 
@@ -120,8 +162,12 @@ python3.12 -m venv ~/librelane && ~/librelane/bin/pip install 'librelane[tools]=
 export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
 ```
 
+The maker's own check needs a few more packages; the call names those that are missing, with the line that installs them.
+
 KLayout's own rule check needs the program from [klayout.org](https://www.klayout.org), 0.30 or newer. Ubuntu 24.04 has 0.28, which stops
 with an error in this kit's rules. Without it that one check is "not checked".
+A KLayout built with Ruby 3.3 can break off in these rules with "Heap lost" (seen with 0.30.14). Then point `KLAYOUT` to a script named
+`klayout` that runs `/path/to/klayout -rm no_gc.rb "$@"`, with the one line `GC.disable` in `no_gc.rb`.
 
 **On Windows** there are no Windows builds of Magic, Netgen and OpenROAD in LibreLane's packages, so the layout stage works only inside
 WSL 2, with boardman set up there as on Linux. That wasn't tried. Everything else on this page runs on Windows itself.

@@ -82,8 +82,8 @@ class Maker:
         raise NotImplementedError
 
     def check(self, job: Job, run: Path, gds: Path) -> dict:
-        """The maker's own check of the finished layout: {passed: [names], failed: [{check, faults, why, report}], run?: the folder of
-        a LibreLane run whose numbers are of this layout too}."""
+        """The maker's own check of the finished layout: {passed: [names], failed: [{check, faults, why, report}], unknown?: {name: why
+        it has no verdict}, run?: the folder of a LibreLane run whose numbers are of this layout too}."""
         raise NotImplementedError
 
 
@@ -207,6 +207,8 @@ def module(maker: Maker, job: Job, at: dict) -> dict | None:
     return {"pins": pins, "pads": pads, "body_mm": m["size_mm"], "datasheet": m["source"], "solder": m["connector"]}
 
 
+# How a program ends that broke, not one that found a fault
+BROKE = re.compile(r"Heap lost|Segmentation fault|signal \d+|MemoryError|Cannot allocate memory|No space left")
 YAML = """import json, os, sys
 import yaml
 def at(v, folder):
@@ -264,6 +266,11 @@ def _python(job: Job, code: str, *args, cwd: Path | None = None) -> str:
     if r.returncode:
         raise RuntimeError(f"the maker's files could not be read: {shortened(r.stderr, f'{job.desc.top}-maker')}")
     return r.stdout
+
+
+def _broke(said: str, log: Path) -> str:
+    line = next(ln for ln in said.splitlines() if BROKE.search(ln)).strip()
+    return f"the program broke off by itself, which says nothing about the chip: {line[-300:]} ({log}; docs/own-chips.md, Setup)"
 
 
 def missing(maker: Maker, python: Path) -> str:
@@ -352,15 +359,13 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
         errors, name = d / "runs" / "run" / "error.log", "wafer.space's own check"
         if r.returncode:
             why = errors.read_text(encoding="utf-8", errors="replace").strip() if errors.is_file() else ""
-            failed.append({"check": name, "faults": 1, "why": (why or r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")})
+            why = why or r.stdout + r.stderr
+            if BROKE.search(why):
+                return {"passed": passed, "failed": failed, "unknown": {name: _broke(why, d / "log.txt")}, "run": d / "runs" / "run"}
+            failed.append({"check": name, "faults": 1, "why": why[-600:], "report": str(d / "log.txt")})
         else:
             passed.append(name)
         return {"passed": passed, "failed": failed, "run": d / "runs" / "run"}
-
-
-def _why(message: str) -> str:
-    """A failed part's own message. One without a number of faults can be a program that stopped by itself."""
-    return message if re.search(r"\d", message) else f"{message} (it gives no number of faults: its program may have stopped by itself, see the report)"
 
 
 class TinyTapeout(Maker):
@@ -417,9 +422,12 @@ module TOP(
         if not results.is_file():
             return {"passed": [], "failed": [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]}
         parts = list(ET.parse(results).iter("testcase"))
-        failed = [{"check": f"{name}: {t.get('name')}", "faults": 1, "why": _why(e.get("message") or ""), "report": str(d / "log.txt")} for t in parts if (e := t.find("error")) is not None]
+        failed = [{"check": f"{name}: {t.get('name')}", "faults": 1, "why": e.get("message"), "report": str(d / "log.txt")} for t in parts if (e := t.find("error")) is not None]
         if r.returncode and not failed:
             failed = [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]
+        # KLayout's end shows only in the log. Then a part without a number of faults has no verdict
+        if BROKE.search(r.stdout + r.stderr) and (lost := [f for f in failed if not re.search(r"\d", f["why"] or "")]):
+            return {"passed": [], "failed": [f for f in failed if f not in lost], "unknown": {f["check"]: _broke(r.stdout + r.stderr, d / "log.txt") for f in lost}}
         return {"passed": [] if failed or not parts else [f"{name}, all {len(parts)} parts"], "failed": failed}
 
 
