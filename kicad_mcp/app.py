@@ -105,7 +105,7 @@ GROUP_OF_MODULE = {
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
-    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
+    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "fw_create": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
     "datasheet_tools": "check", "property_tests": "check", "own_chips": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }

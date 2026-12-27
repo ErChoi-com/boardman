@@ -46,6 +46,8 @@ from pathlib import Path
 
 from . import usb_overlay
 from .app import mcp
+from .fw_build import Options as BuildOptions
+from .fw_chips import limits_of
 from .fwsim import chip_for
 from .verdict import verdict
 
@@ -495,7 +497,10 @@ def check_pins(S: _Sch, fw: dict) -> dict:
                 pd = S.pin(r, p)
                 toks = re.split(r"[/\s()]+", str(pd.get("name", "")).replace("~{", "").replace("}", "").upper())
                 lines = {FAR_LINE[t] for t in toks if t in FAR_LINE}
-                if lines & bad:
+                # a transceiver names its TXD from the MCU's side: the pin's type tells
+                agrees = cls == "UART" and pd.get("type") in {"TX": ("input",), "RX": DRIVER_TYPES}.get(d["role"][1], ())
+                against = cls == "UART" and lines and pd.get("type") in {"TX": DRIVER_TYPES, "RX": ("input",)}.get(d["role"][1], ())
+                if lines & bad and not agrees or against:
                     findings.append({"check": "role", "pin": pin, "ok": False, "part": f"{r}.{p}",
                                      "why": f"{pin} is {d['role'][0]}_{d['role'][1]} in firmware and meets "
                                             f"{r}.{p} ({pd.get('name')}) on {net}"})
@@ -781,6 +786,10 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
              f'using "platforms/cpus/{cpu}.repl"', ""]
     if cpu == "stm32f103":                      # PAout(5) = 1 and the like: a Cortex-M3 has them, this platform file not
         lines += ["bitbandPeripherals: Miscellaneous.BitBanding @ sysbus <0x42000000, +0x2000000>", "    peripheralBase: 0x40000000", ""]
+    if cpu == "stm32f0":                        # Renode leaves this file's memories to its boards
+        size = limits_of(part) or {"flash": 256 * 1024, "ram": 32 * 1024}       # else the largest F0's
+        lines += ["flash: Memory.MappedMemory @ sysbus 0x08000000", f"    size: {size['flash']:#x}", "",
+                  "sram: Memory.MappedMemory @ sysbus 0x20000000", f"    size: {size['ram']:#x}", ""]
     ports: dict = {}
     for ref, d in sorted(leds.items()):
         port, n = _renode_port(d["pin"])
@@ -811,7 +820,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         includes += usb["includes"]
     lines += rp["lines"]
     for port, conns in rp["gpio"].items():
-        ports.setdefault(port, []).extend(conns)
+        ports.setdefault(port, []).extend(map(tuple, conns))       # as the LEDs', which they are sorted with
     for port, conns in sorted(ports.items()):
         lines.append(f"{port}:")
         lines += [f"    {n} -> {' | '.join(sorted(t for m, t in conns if m == n))}" for n in sorted({n for n, _ in conns})]
@@ -1172,7 +1181,10 @@ def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
         lo, hi = min(b["at"]), max(b["at"])
         what = (f"{' and '.join(sorted(b['how']))} at 0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
                 + (f", first from code at {b['pc']}" if b["pc"] else ""))
-        if (real := _is_real(lo, part)) is None:
+        if b["at"] == {4} and b["how"] == {"read"} and re.match(r"STM32F0", part, re.I):
+            unmodelled.append(f"{what}: ST's start-up code for some F0 looks there which memory the chip started from; Renode has "
+                              "no second address for the flash there and gives 0, which it takes for a normal start")
+        elif (real := _is_real(lo, part)) is None:
             unmodelled.append(f"{what}: not checked whether that is an error, as the addresses a {part} has are not known here")
         elif n * NOTHING_BLOCK in DEBUG_UNIT:
             continue
@@ -1230,10 +1242,17 @@ def _clear_results(out: Path) -> None:
 
 
 @mcp.tool()
-def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
+def run_firmware(schematic: str | None = None, elf: str | None = None, firmware: str | None = None, seconds: float = RUN_SECONDS,
                  out_dir: str | None = None, mcu: str | None = None, inputs: list | None = None,
-                 register_tables: str | list[str] | None = None, chips: str | list[str] | None = None) -> dict:
-    """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
+                 register_tables: str | list[str] | None = None, chips: str | list[str] | None = None,
+                 build: BuildOptions | None = None) -> dict:
+    """Compile a firmware folder, check its pins and run it on the simulated board, in one call. elf: that folder, or a finished ELF.
+    The folder is create(firmware=...)'s, or your own with a CMakeLists.txt, Makefile, platformio.ini or .ino at its top. It adds
+    `build`: {ok, kind, elf, flash and ram: {used, of, percent}, errors and warnings by file and line, log}, and `pins`, as
+    check_firmware_pins, when it has a pin file. A failed compile ends there. Building runs the project's own scripts on this
+    computer, so only the folder you name is built. build: {"files": {"src/main.c": "whole new text"} written before compiling (program
+    sources only), "target", "args", "command": [...] for any other build system, "compiler", "only": true to compile without running (a schematic then adds the pin check), "timeout_s": 300}.
+    The run is a Renode simulation of this board (as export_renode: the MCU's CPU
     file, LEDs and buttons, inputs held at their pull, the bus parts Renode models at their strap
     addresses, and the parts with a register table as generated models) for `seconds` of virtual
     time. Returns {uart: {name: text}, leds: [{led, t, on}], inputs: [{at, ...the input, uart:
@@ -1259,6 +1278,15 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     register_tables: the user's own register tables, as export_renode. chips: the user's own chips, as there."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
         raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
+    if not elf:
+        raise ValueError("elf: the firmware's folder, or its ELF file")
+    if build is not None and not Path(elf).is_dir():
+        raise ValueError(f"build is for a project's folder, and {elf} is {'a file' if Path(elf).exists() else 'not there'}")
+    if Path(elf).is_dir():
+        from .fw_run import run_project
+        return run_project(schematic, elf, firmware, build, mcu, seconds=seconds, out_dir=out_dir, inputs=inputs, register_tables=register_tables, chips=chips)
+    if not schematic:
+        raise ValueError("schematic: the board to run it on")
     if not Path(elf).is_file():
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
