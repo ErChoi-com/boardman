@@ -26,7 +26,7 @@ from ..app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, sav
 from ..pcb.fabs import fab as fab_entry, fabs, order
 from ..checks.verdict import unchecked, verdict
 
-DATA = Path(__file__).with_name("data")
+DATA = Path(__file__).parents[1] / "data"
 _NATIVE_LIB = re.compile(r"^(?:copper-lcsc|easyeda2kicad|easyeda|lcsc|jlcpcb|jlc[-_ ]?\w*|lceda)$", re.I)
 _PART_FIELDS = ("LCSC", "LCSC Part", "LCSC Part #", "LCSC#", "JLCPCB Part", "JLC Part")
 _ROT_FIELDS = ("JLC Rotation Offset", "JLCPCB Rotation Offset", "JLC_ROT", "JLC Rotation")

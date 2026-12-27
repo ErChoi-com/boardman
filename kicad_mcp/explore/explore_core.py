@@ -337,7 +337,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
     processes because pcbnew and the router keep global state, and so candidates run side by side."""
     from ..kicad import cli
     work.mkdir(parents=True, exist_ok=True)
-    root = str(Path(__file__).resolve().parents[1])
+    root = str(Path(__file__).resolve().parents[2])
 
     def one(spec):
         f = work / f"spec-{spec['name']}.json"
@@ -416,7 +416,7 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
 def _main(spec_file: str, out_file: str) -> None:
     spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
     mod, fn = spec["worker"].split(":")
-    if not mod.startswith("kicad_mcp.explore_") and mod != "kicad_mcp.explore.finish":
+    if not mod.startswith("kicad_mcp.explore."):
         raise ValueError(f"not an explore worker: {spec['worker']}")
     t0 = time.time()
     try:

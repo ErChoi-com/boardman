@@ -853,7 +853,8 @@ def test_bug_huge_rotation_hangs_server(work):
     the MCP server stops answering. They must refuse non-finite / absurd angles (or reduce them with
     math.fmod first)."""
     pre = (f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); import kicad_mcp; "
-           "from kicad_mcp import app, board as bd, project; import tempfile; "
+           "from kicad_mcp import app; from kicad_mcp.pcb import board as bd; "
+           "from kicad_mcp.design import project; import tempfile; "
            "b = project.create_project(tempfile.mkdtemp(), 't')['board']; "
            "bd.place_footprint(b, 'Resistor_SMD:R_0805_2012Metric', 'R1', '1k', 110, 110); ")
     hung = [c for c in ("bd.rotate_footprint(b, 'R1', 1e20)",

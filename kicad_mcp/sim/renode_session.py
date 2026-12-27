@@ -20,7 +20,7 @@ from .backend_renode import RENODE_START_S, Renode, RenodeError
 from .elf_info import ARM, Elf, read_elf
 from .firmware import RESET_VECTORS, _mon_path, export_renode
 
-HELPERS = Path(__file__).with_name("data") / "renode" / "debug.py"
+HELPERS = Path(__file__).parents[1] / "data" / "renode" / "debug.py"
 MOST_OPEN = 4                   # sessions at a time: each is a Renode of a few hundred MB
 MAX_SECONDS = 60.0              # virtual seconds of one run
 WALL_S = 45.0                   # wall seconds one run may take: the server answers nobody else meanwhile

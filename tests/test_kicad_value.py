@@ -8,7 +8,7 @@ import importlib.util
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
-    "simulate_alone", Path(__file__).resolve().parents[1] / "kicad_mcp" / "simulate.py")
+    "simulate_alone", Path(__file__).resolve().parents[1] / "kicad_mcp" / "checks" / "simulate.py")
 SIM = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(SIM)
 

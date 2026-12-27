@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1] / "kicad_mcp"
+_ROOT = Path(__file__).resolve().parents[1] / "kicad_mcp" / "checks"
 
 
 def _load(name):
