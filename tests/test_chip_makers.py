@@ -325,7 +325,7 @@ def test_a_makers_program_that_broke_off_says_nothing_about_the_chip(work, monke
             (tiny, {"code": -9}, 0, 0, 1)):
         r = _precheck(work, maker, said, monkeypatch)
         assert (len(r["passed"]), len(r["failed"]), len(r.get("unknown", {}))) == (passed, failed, unknown), (maker.name, said, r)
-        assert "Deprecat" not in json.dumps(r) and (said.get("stderr") != heap or "Heap lost" in json.dumps(r)), r
+        assert "Deprecat" not in str(r) and (said.get("stderr") != heap or "Heap lost" in str(r)), r
 
 
 def test_only_the_known_finding_in_the_foundrys_pads_is_let_pass(work, monkeypatch):
