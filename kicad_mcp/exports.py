@@ -38,7 +38,7 @@ def cli(*args: str, timeout: int = 300) -> str:
     """app.cli, plus: kicad-cli prints its usage and exits 0 on some argument errors."""
     msg = _app_cli(*args, timeout=timeout)
     if re.search(r"^(Usage: |Unknown argument)", msg, re.M):
-        raise RuntimeError(f"kicad-cli rejected the arguments: {msg[:300]}")
+        raise RuntimeError(f"kicad-cli rejected the arguments: {msg}")
     return msg
 
 # ----------------------------------------------------------------------------- paths
@@ -124,7 +124,7 @@ def _changed(d: Path, before: dict) -> list[str]:
 
 def _expect_file(p: Path, t0: float, msg: str) -> None:
     if not p.exists() or p.stat().st_size == 0 or p.stat().st_mtime < t0 - 2:
-        raise RuntimeError(f"kicad-cli did not write {p}: {msg[-500:]}")
+        raise RuntimeError(f"kicad-cli did not write {p}: {msg}")
 
 
 # ----------------------------------------------------------------------------- options
@@ -584,7 +584,7 @@ def export_fabrication(board_path: str, format: str, output: str | None = None, 
         if fmt == "odb":
             files = [str(out)] if files else []
         if not files:
-            raise RuntimeError(f"kicad-cli wrote nothing to {out}: {msg[-500:]}")
+            raise RuntimeError(f"kicad-cli wrote nothing to {out}: {msg}")
     else:
         _expect_file(out, t0, msg)
         files = [str(out)]
@@ -686,7 +686,7 @@ def export_board_plot(board_path: str, format: str = "pdf", layers: list[str] | 
     if is_dir:
         files = [f for f in _changed(out, before) if f.lower().endswith("." + fmt)]
         if len(files) < len(lay.split(",")):
-            raise RuntimeError(f"expected {len(lay.split(','))} {fmt} files, got {files}: {msg[-400:]}")
+            raise RuntimeError(f"expected {len(lay.split(','))} {fmt} files, got {files}: {msg}")
     else:
         _expect_file(out, t0, msg)
         files = [str(out)]
@@ -767,10 +767,10 @@ def export_schematic(schematic_path: str, format: str = "pdf", output: str | Non
     if is_dir:
         files = [f for f in _changed(out, before) if f.lower().endswith("." + fmt)]
         if not files:
-            raise ValueError(f"nothing was plotted (no such page?): {msg[-300:]}")
+            raise ValueError(f"nothing was plotted (no such page?): {msg}")
     else:
         if not out.exists() or out.stat().st_mtime < t0 - 2:
-            raise ValueError(f"nothing was plotted (no such page?): {msg[-300:]}")
+            raise ValueError(f"nothing was plotted (no such page?): {msg}")
         files = [str(out)]
     res = {"format": fmt, "files": files}
     if fmt == "pdf":
@@ -999,7 +999,7 @@ def export_library_svg(library_path: str, item: str | None = None, output: str |
         msg = cli(*args, "-o", str(out) + os.sep, str(lib if kind == "fp" else src), timeout=900)
         files = [f for f in _changed(out, before) if f.endswith(".svg")]
         if not files:
-            raise RuntimeError(f"kicad-cli wrote no SVG: {msg[-400:]}")
+            raise RuntimeError(f"kicad-cli wrote no SVG: {msg}")
         for f in files:
             if not ET.parse(f).getroot().tag.endswith("svg"):
                 raise RuntimeError(f"{f} is not an SVG")
@@ -1095,7 +1095,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
     msg = cli(*args, str(run_on), timeout=900)
     try:
         if not target.exists():
-            raise RuntimeError(f"kicad-cli did not write {target}: {msg[-300:]}")
+            raise RuntimeError(f"kicad-cli did not write {target}: {msg}")
         _verify_loads(target, kind, expect_fps)
     except Exception:
         if bak is not None and in_place:
@@ -1110,7 +1110,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
     changed = (target.read_bytes() != old_bytes) if old_bytes is not None else True
     return {"kind": kind, "file": str(target), "upgraded": changed, "version_before": before_ver,
             "version_after": _file_version(target) if kind != "fp" else None,
-            "backup": str(bak) if bak else None, "message": msg[-300:]}
+            "backup": str(bak) if bak else None, "message": msg}
 
 
 # ----------------------------------------------------------------------------- jobset
@@ -1226,18 +1226,18 @@ def run_jobset(project_path: str, jobs: list[dict] | None = None, jobset_path: s
     for m in re.finditer(r"Running job (\d+): (.*?)\n(.*?)(Job successful|Job failed)", log, re.S):
         results.append({"job": int(m.group(1)), "description": m.group(2).strip(),
                         "ok": m.group(4) == "Job successful",
-                        "error": None if m.group(4) == "Job successful" else m.group(3).strip()[-300:]})
+                        "error": None if m.group(4) == "Job successful" else m.group(3).strip()})
     m = re.search(r"(\d+) jobs? succeeded, (\d+) jobs? failed", log)
     ok_n, bad_n = (int(m.group(1)), int(m.group(2))) if m else (0, len(js["jobs"]))
     files = sorted({f for d in dirs for f in _changed(d, before[d]) if not f.endswith(".kicad_jobset")})
     if not m and r.returncode == 0:
-        raise RuntimeError(f"kicad-cli ran no jobs: {log[-400:]}")
+        raise RuntimeError(f"kicad-cli ran no jobs: {log}")
     res = {"ok": r.returncode == 0 and bad_n == 0, "succeeded": ok_n, "failed": bad_n, "jobs": results,
            "files": files, "jobset": str(run_file), "returncode": r.returncode}
     if archive and out is not None:
         res["archive"] = str(out / f"{pro.stem}-jobset.zip")
     if not res["ok"]:
-        res["log"] = log[-1500:]
+        res["log"] = log
     return res
 
 

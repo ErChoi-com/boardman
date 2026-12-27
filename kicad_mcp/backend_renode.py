@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe, watch_owner
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -57,7 +58,7 @@ class Renode:
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None
         # its own configuration and history, which Renode rewrites on every command
-        self._home = Path(tempfile.mkdtemp(prefix="boardman-renode-"))
+        self._home = Path(tempfile.mkdtemp(prefix=f"boardman-renode-{os.getpid()}-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
@@ -74,6 +75,7 @@ class Renode:
         self._rthread.start()
         try:
             self._read_prompt(RENODE_START_S)
+            self.cmd(watch_owner())
         except Exception:
             self.close()
             raise

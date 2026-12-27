@@ -12,6 +12,7 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from plain_answer import plain
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _render import side_by_side, svg_to_png  # noqa: E402
@@ -39,7 +40,7 @@ async def main():
                 if not isinstance(val, str):
                     return val
             try:
-                return json.loads(text)
+                return plain(json.loads(text))
             except json.JSONDecodeError:
                 return text
 

@@ -6,7 +6,7 @@ backticks is a real tool (tests/test_recipes.py checks them, so a recipe can't n
 """
 from __future__ import annotations
 
-from .app import mcp
+from .app import mcp, now_names
 
 _CHECKS = ("Check: `run_erc` and `run_drc` gain no error; `check.edit` with since=<checkpoint id> "
            "lists what changed. If it broke something you can't fix, `restore_checkpoint` and try again.")
@@ -59,7 +59,7 @@ RECIPES = {
 
 def _text(name: str) -> str:
     what, steps = RECIPES[name]
-    return what + "\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+    return now_names(what + "\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)))
 
 
 def _register(name: str) -> None:

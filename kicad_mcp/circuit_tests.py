@@ -100,5 +100,5 @@ def export_board_checks(path: str, out_path: str | None = None, intent: dict | N
     res = check_board(str(sch), skip=skip)
     return {"path": str(out), "tests": re.findall(r"^def (test_\w+)", text, re.M),
             "intent_path": str(intent_path) if intent_path.exists() else None,
-            "passed_now": res["passed"], "failures_now": res["failures"], "not_checked_now": res["not_checked"],
+            "passed_now": res["passed"], "failures_now": list(res["failures"]), "not_checked_now": list(res["not_checked"]),
             **({"why_now": res["why"]} if res.get("why") else {})}

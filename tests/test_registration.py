@@ -73,6 +73,7 @@ def test_every_defined_tool_is_registered_once(work):
     assert not dup, f"tool names defined in more than one place: {dup}"
     from kicad_mcp import app
     reachable = registered | {m for kinds in app.FAMILIES.values() for m in kinds.values() if m in app._ALL}
+    reachable |= {m for kinds in app.RETIRED.values() for m in kinds.values()} | set(app.REPLACED)   # they answer, unlisted
     absent = sorted(f"{m[0]}.{t}" for t, m in where.items() if t not in reachable)
     assert not absent, f"defined but not registered: {absent}"
 

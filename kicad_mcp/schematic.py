@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import sexpr as S
+from .answer import first
 from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
 
 GRID = 1.27
@@ -353,7 +354,7 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
         raise ValueError(f"no symbol matches {query!r}"
                          + (f"; nearest names: {', '.join(near)}" if near else
                             "; try fewer words, or make one with create_symbol"))
-    return sorted(hits, key=lambda h: _rank(h["lib_id"], words))[:limit]
+    return first(sorted(hits, key=lambda h: _rank(h["lib_id"], words)), limit)
 
 
 def _rank(lib_id: str, words: list[str]) -> tuple:
@@ -929,8 +930,14 @@ def delete_symbol(schematic_path: str, ref: str) -> str:
 
 
 @mcp.tool()
-def list_schematic_items(schematic_path: str) -> dict:
-    """Wires, labels, junctions and no-connects in the schematic."""
+def list_schematic_items(schematic_path: str, region_mm: list[float] | None = None) -> dict:
+    """Wires, labels, junctions and no-connects in the schematic. region_mm [x0, y0, x1, y1]: only what is in that
+    rectangle or reaches into it, and the symbols there too."""
+    if region_mm is not None:
+        from .sch_project_more import schematic_items_in_region
+        if len(region_mm) != 4:
+            raise ValueError("region_mm must be [x0, y0, x1, y1]")
+        return schematic_items_in_region(schematic_path, *region_mm)
     tree = Sch(schematic_path).tree
     wires = [[[float(xy[1]), float(xy[2])] for xy in S.find(S.first(w, "pts"), "xy")] for w in S.find(tree, "wire")]
     labels = []

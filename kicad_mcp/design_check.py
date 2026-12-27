@@ -51,6 +51,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from .answer import elsewhere, near
 from . import check_voltages as CV
 from . import simulate as SIM
 from .app import mcp
@@ -278,7 +279,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
                 gone.append((what, n.lstrip("/"), f"intent {what} names net {n!r}, which is not in the schematic "
                                                   f"(renamed or removed?)"))
                 return n.lstrip("/")
-            raise KeyError(f"{what}: no net {n!r}; nets: {sorted(nets)[:40]}")
+            raise KeyError(f"{what}: no net {n!r}; nets: {near(nets, n)}")
         return n.lstrip("/")
 
     def ref(r, what):
@@ -286,7 +287,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             if missing is not None and isinstance(r, str):
                 gone.append((what, r, f"intent {what} names part {r!r}, which is not in the schematic"))
                 return r
-            raise KeyError(f"{what}: no part {r!r}; parts: {sorted(parts)[:40]}")
+            raise KeyError(f"{what}: no part {r!r}; parts: {near(parts, r)}")
         return r
 
     out = {k: {} for k in _KEYS}
@@ -1322,14 +1323,14 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         warns += [f"{w['check']}: {w['why']}" for w in res["warnings"]]
         if res["unknown"]:
             warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
-                         f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
+                         f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}; check_signals lists all")
         if res.get("why") and not (fails or warns or res["unknown"]):
             if not (there := _signal_parts(_Board(str(sch), it), sch)) and not any((it.get("signals") or {}).values()):
                 return {"absent": not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, switch or plain "
                                             "connector: no chip, no USB, Ethernet or other signal connector, no net named as one of a pair or a bus, and "
                                             "no length rule")}
             if there:
-                return {"why": f"{res['why']}. Not judged: {', '.join(there[:8])}" + (" ..." if len(there) > 8 else "")}
+                return {"why": f"{res['why']}. Not judged: {', '.join(there)}"}
         # what is plugged into a connector is off the board, and no intent can settle it: told, not a gap
         own = [u for u in res["unknown"] if not any(CV.CONNECTOR_REF.match(u[k].split(".")[0]) for k in ("driver", "receiver"))]
         return {"why": res.get("why"), "gaps": [f"{len(own)} driver/receiver pair(s) with a supply not known, e.g. {own[0]['driver']} -> "
@@ -1411,8 +1412,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
     blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
-    res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": failures,
-           "not_checked": unchecked({n: secs[n] for n in _SECTIONS}),
+    res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": elsewhere(failures, "the failures of each of the sections"),
+           "not_checked": elsewhere(unchecked({n: secs[n] for n in _SECTIONS}), "the why of each of the sections"),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
            "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
     # kept for fab_package, which replaces the old package: that one being old is no fault of the board

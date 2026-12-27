@@ -337,7 +337,7 @@ def reconnect_pin(schematic_path: str, pin: str, net: str) -> dict:
         ok = got == want and (joined == (before[target] if target else frozenset()))
         if not ok:
             raise RuntimeError(f"moving {pin} to {net} changed other nets "
-                               f"(now with {sorted(joined)[:6]}); the schematic is unchanged")
+                               f"(now with {sorted(joined)}); the schematic is unchanged")
     except Exception:
         sch.path.write_text(original, encoding="utf-8")
         raise

@@ -496,7 +496,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     why = _not_fillable(out, name)
     if errs:
         errs += [why] if why else []
-        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
+        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs))
     if why:
         raise FileExistsError(why)
     if check_only:

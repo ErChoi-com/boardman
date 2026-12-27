@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pcbnew
 
+from .answer import first
 from .app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
 from .verdict import unchecked, verdict
 
@@ -550,6 +551,15 @@ def _spots_text(spots: list[dict]) -> str:
     return "; ".join(told[:8]) + (f"; and {len(told) - 8} more" if len(told) > 8 else "")
 
 
+def _told(said: list, n: int) -> str:
+    """The first n of them in words, and how many more the blocker's `all` has."""
+    return "; ".join(map(str, said[:n])) + (f"; and {len(said) - n} more, in `all`" if len(said) > n else "")
+
+
+def _all(said: list, n: int) -> dict:
+    return {"all": said} if len(said) > n else {}
+
+
 def _limits_blocker(spots: list[dict], fab: str, held_to: str) -> dict:
     parts = sorted({p for x in spots for p in x["parts"]}, key=_natkey)
     one = f", or for single parts waive={[f'fab_limits:{p}' for p in parts[:6]]}" if parts else ""
@@ -612,8 +622,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
         errs = [d for d in erc["details"] if d["severity"] == "error" or joins_two_nets(d)]
         facts["erc"] = {"violations": erc["violations"], "errors": len(errs)}
         if errs:
-            blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {[d['description'] for d in errs[:3]]}",
-                             "fix": "fix the schematic, or waive=['erc']" + (
+            blockers.append({"code": "erc", "why": f"{len(errs)} ERC error(s): {_told([d['description'] for d in errs], 3)}",
+                             **_all([d['description'] for d in errs], 3), "fix": "fix the schematic, or waive=['erc']" + (
                                  "; two nets joined on purpose: exclude that message in KiCad's ERC" if any(map(joins_two_nets, errs)) else "")})
     drc = run_drc(board_path, max_items=None, refill_zones=False)
     errs = [d for d in drc["details"] if d.get("severity") == "error"]
@@ -636,9 +646,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     if drc["schematic_parity"] is not None and not any(d["type"] == "footprint_symbol_field_mismatch" for d in differ):
         said += _order_fields_differ(b, sch)
     if said:
-        spots = said[:6]
-        blockers.append({"code": "parity", "why": f"{len(said)} difference(s) between the board and its schematic: {spots}",
-                         "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "
+        blockers.append({"code": "parity", "why": f"{len(said)} difference(s) between the board and its schematic: {_told(said, 6)}",
+                         **_all(said, 6), "fix": "sync_pcb_from_schematic (or correct the schematic), then check the routing; "
                                 "or waive=['parity']"})
     # the one check whose absence blocks: nothing says this board is the drawn circuit. A symbol field left
     # out of the comparison is only told: those that go into the order were compared above
@@ -650,8 +659,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     labels = sorted({_label_of(i) for d in drc["details"] if d["type"] in SILK_KINDS
                      for i in d.get("items") or ()} - {None})
     if labels:   # the fab cuts silk off pads and the edge: a clipped label is unreadable
-        blockers.append({"code": "silk_labels", "why": f"labels on pads, on other silk or past the board edge: {labels[:12]}",
-                         "fix": "tidy_silkscreen (after the last placement and routing), or waive=['silk_labels']"})
+        blockers.append({"code": "silk_labels", "why": f"labels on pads, on other silk or past the board edge: {_told(labels, 12)}",
+                         **_all(labels, 12), "fix": "tidy_silkscreen (after the last placement and routing), or waive=['silk_labels']"})
     drawn = sorted({m.group(1) for d in drc["details"] if d["type"] == "silk_edge_clearance"
                     for i in d.get("items") or () if (m := re.match(r"\w+ of (\S+) on \S+Silkscreen", i))})
     if drawn:   # a part's own outline drawn past the edge, as an edge connector's often is
@@ -673,8 +682,8 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
             blockers.append(_limits_blocker(_limit_spots(b, limits, hidden), fab, held_to))
     try:
         if stale := _outdated_zones(board_path):
-            blockers.append({"code": "zones", "why": f"{len(stale)} copper area(s) are not filled as the board is now: {stale[:6]}",
-                             "fix": "fill_zones, then run this again (the DRC and the Gerbers use the saved fill); or waive=['zones']"})
+            blockers.append({"code": "zones", "why": f"{len(stale)} copper area(s) are not filled as the board is now: {_told(stale, 6)}",
+                             **_all(stale, 6), "fix": "fill_zones, then run this again (the DRC and the Gerbers use the saved fill); or waive=['zones']"})
     except RuntimeError as e:
         gaps["zones"] = f"the copper areas could not be filled again to compare: {e}"
     failed = {x["code"] for x in blockers if x["code"] != "parity" or said}
@@ -801,7 +810,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
             for r in rows:
                 wr.writerow([r["ref"], f"{r['x']:.4f}", f"{r['y']:.4f}", r["layer"], f"{r['rotation']:g}"])
         res.update({"bom": str(bom), "cpl": str(cpl), "bom_lines": len(groups), "placed_parts": len(rows),
-                    "rotation_corrections": corrected[:40], "left_out": (left := _left_out(b))})
+                    "rotation_corrections": first(corrected, 40), "left_out": (left := _left_out(b))})
         (out / PLACEMENT_NOTE).write_text(_placement_sheet(rows, left, fab), encoding="utf-8")
         if corrected or any(r["check"] for r in rows):
             res["notes"].append(f"{PLACEMENT_NOTE} lists how each part is turned for {fab}: compare it with the fab's preview before paying.")
@@ -813,7 +822,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
                                 "them. Add one with set_symbol_field(ref, 'LCSC', 'C...') and re-sync.")
         tht = [fp.GetReference() for fp in b.GetFootprints() if _assembled(fp) and fp.GetAttributes() & pcbnew.FP_THROUGH_HOLE]
         if tht:
-            res["notes"].append(f"Through-hole parts {tht[:8]} are hand-soldered at extra cost by most assembly services.")
+            res["notes"].append(f"Through-hole parts {', '.join(tht)} are hand-soldered at extra cost by most assembly services.")
     (out / MANIFEST).write_text(json.dumps({"board": pcb.name, "board_sha256": _sha(pcb), "fab": fab,
                                             "waived": sorted(w), "accepted": accepted,
                                             "not_checked": unchecked(checks), "check_board": reviewed,

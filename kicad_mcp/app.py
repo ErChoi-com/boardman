@@ -20,6 +20,9 @@ wx.Log.SetActiveTarget(wx.LogStderr())
 import pcbnew  # noqa: E402
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+
+from . import answer
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -62,17 +65,20 @@ mcp = FastMCP(
         "Drive KiCad 10. All coordinates are millimetres; KiCad's Y axis points DOWN. "
         "Pads are addressed as 'REF.PAD' (e.g. 'R1.2'). File tools edit files on disk: close the "
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
-        "list, get, delete, move, check, export...) take one keyword naming what they act on, with its "
+        "list, get, delete, move, connect, check, export...) take one keyword naming what they act on, with its "
         "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
+        "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} (column \"...\") "
+        "says otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
+        "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
         "The live tool acts on the board open in a running PCB editor. A new board in three calls: "
         "design_from_netlist (parts and nets as text; tool_help shows the format, check_only=True tries it) -> "
-        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package; check(board=...) says "
-        "what is wrong with the design itself, render_3d(show=True) shows it. By hand, the same flow is "
-        "create(project=...) -> add(symbol=...)/label_pin -> sync_pcb_from_schematic -> set(board_outline=...) -> "
-        "auto_place -> add(zone=...) -> route_board -> tidy_silkscreen -> run_drc. "
+        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package. By hand: create(project=...) -> "
+        "add(symbol=...) and connect(label=...) in the schematic -> sync_pcb_from_schematic -> auto_place or "
+        "place/move footprints -> add(zone=...) -> route(board=...) -> fill_zones -> run_drc -> render(3d={..., "
+        "'show': true}) to look at the result -> check(board=...) -> fab_package. "
         "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
         "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
-        "same name: checkpoint, smallest change, sync, repair_routing, check."
+        "same name: checkpoint, smallest change, sync, route(repair=...), check."
     ),
 )
 
@@ -94,27 +100,28 @@ GROUP_OF_MODULE = {
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
     "guided_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
     "panelize": "pcb", "explore_pcb": "pcb",
-    "live": "live",
+    "live": "live", "live_edit": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
-    "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
+    "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
-    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "layout_checks": "check",
+    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
     "datasheet_tools": "check", "property_tests": "check", "own_chips": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }
 LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_duplicate_symbols")  # lib tools in sch/pcb modules
 # the tools a netlist-first design agent needs end to end (profile "design" = core + these)
 DESIGN_TOOLS = {
-    "board_info", "set_board_outline", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
+    "board_info", "set_board_shape", "auto_place", "layout_rules", "layout_report", "fit_board_outline",
     "tidy_silkscreen", "route_board", "repair_routing", "reconnect_pin", "name_net", "add_zone", "fill_zones",
     "set_net_class", "set_design_rules",
-    "drc_violations", "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
+    "check_design", "check_board", "render_3d", "fab_package", "export_fabrication",
     "search_symbols", "search_footprints", "get_symbol_info", "define_diff_pair", "add_mounting_holes",
     "check_edge_connectors", "check_3d_models", "estimate_cost", "lookup_price", "record_price",
 }
 DESC_MAX_CHARS = 160        # short docs: whole sentences up to this many characters ...
 DESC_CORE_MAX_CHARS = 900   # ... more for the core group (design_from_netlist's grammar, the flow tools)
                             # and for families, whose one doc stands for all their kinds
+LONG_DOCS = {"simulate", "cosimulate"}      # their texts hold a small language of their own: whole, or it is guessed at
 MORE = " [tool_help]"       # marks a cut description
 _ALL: dict = {}             # name -> (guarded fn, decorator args, kwargs, group)
 _ACTIVE: set = set()
@@ -166,6 +173,12 @@ def short_doc(doc: str, limit: int) -> str:
     return out + MORE
 
 
+def doc_limit(name: str) -> int:
+    if name in LONG_DOCS:
+        return 4000
+    return DESC_CORE_MAX_CHARS if _ALL[name][3] == "core" or name in FAMILIES else DESC_MAX_CHARS
+
+
 def slim_schema(node):
     """JSON schema minus what pydantic adds for humans: titles, Optional's anyOf [X, null], default null."""
     if isinstance(node, list):
@@ -201,13 +214,13 @@ def _register(names):
         if n in _ACTIVE or n not in _ALL:
             continue
         fn, args, kwargs, group = _ALL[n]
-        _orig_tool(*args, **kwargs)(fn)
+        # no output schema: it would send every answer twice, as text and as data
+        _orig_tool(*args, **{"structured_output": False, **kwargs})(fn)
         t = mcp._tool_manager.get_tool(n)
-        t.fn_metadata = _Meta(t.fn_metadata, n if n in FAMILIES else None)
+        t.fn_metadata = _Meta(t.fn_metadata, n)
         t.parameters = slim_schema(t.parameters)
         if docs != "full":
-            lim = DESC_CORE_MAX_CHARS if group == "core" or n in FAMILIES else DESC_MAX_CHARS
-            t.description = short_doc(t.description, lim)
+            t.description = short_doc(t.description, doc_limit(n))
         _ACTIVE.add(n)
     for fam in touched:
         _family_tool(fam)
@@ -244,17 +257,25 @@ def select(spec: str) -> list[str]:
 # move to the "compat" group: still callable from Python, and as tools when a profile names them.
 COMPAT = "compat"
 FAMILIES: dict = {}          # family name -> {kind: member tool name}
+RETIRED: dict = {}           # family name -> {kind: member}: kinds another one covers; they answer but aren't listed
+REPLACED: dict = {}          # tool that another one covers -> what to call now; it answers but isn't listed
+ARGUMENTS_NOW: dict = {}     # member tool -> {argument its kind took before: what it is called now}
+HINTS: dict = {}             # 'family.kind' -> what a caller would otherwise guess at (families.py)
 _KINDS: dict = {}            # family name -> kinds the active profile advertises
 
 
-def family(name: str, doc: str, kinds: dict) -> None:
-    """Register tool `name` dispatching to the member tools in kinds ({kind: member name})."""
-    missing = [m for m in kinds.values() if m not in _ALL]
+def family(name: str, doc: str, kinds: dict, retired: dict | None = None) -> None:
+    """Register tool `name` dispatching to the member tools in kinds ({kind: member name}). retired: kinds that still
+    answer, for a script or a prompt written before another kind took their job, but cost nothing in the tool list."""
+    retired = dict(retired or {})
+    missing = [m for m in (*kinds.values(), *retired.values()) if m not in _ALL]
     if missing:
         raise KeyError(f"family {name}: no tools {missing}")
-    FAMILIES[name] = dict(kinds)
-    group = _ALL[next(iter(kinds.values()))][3]
-    for m in kinds.values():
+    RETIRED[name] = retired
+    group = next((g for m in kinds.values() if (g := _ALL[m][3]) != COMPAT), COMPAT)
+    if kinds:                   # a family with retired kinds alone is retired itself
+        FAMILIES[name] = dict(kinds)
+    for m in (*kinds.values(), *retired.values()):
         fn, a, kw, _ = _ALL[m]
         _ALL[m] = (fn, a, kw, COMPAT)
 
@@ -266,6 +287,25 @@ def family(name: str, doc: str, kinds: dict) -> None:
     _ALL[name] = (placeholder, (), {"name": name}, group)
     if _ACTIVATED[0]:
         _register([name])
+
+
+def replaced(name: str, now: str) -> None:
+    """A tool whose job another one does: it keeps answering, unlisted. now: the call that does its job."""
+    fn, a, kw, _ = _ALL[name]
+    _ALL[name] = (fn, a, kw, COMPAT)
+    REPLACED[name] = now
+
+
+@functools.lru_cache(maxsize=None)
+def _old_names() -> tuple:
+    now = {m: f"{f}({k}=...)" for f, ks in FAMILIES.items() for k, m in ks.items() if m != f} | REPLACED
+    return now, re.compile(rf"(?<![\w./'\"\\-])({'|'.join(sorted(now, key=len, reverse=True))})(?![\w(/\\-]|\.\w)")
+
+
+def now_names(text: str) -> str:
+    """A text for the caller, with the tools it names called what they are listed as: list_nets -> list(nets=...)."""
+    now, pattern = _old_names()
+    return pattern.sub(lambda m: now[m[1]], text)
 
 
 def family_of(member: str) -> str | None:
@@ -287,13 +327,48 @@ def family_schema(name: str, kinds=None) -> dict:
         for k, m in FAMILIES[name].items() if kinds is None or k in kinds}}
 
 
-def call_family(name: str, **kw):
+def _type_word(s: dict) -> str:
+    """A JSON schema's type in a word: 'number', '[[number]]', '{name: string}'."""
+    if "anyOf" in s:
+        return "|".join(dict.fromkeys(_type_word(a) for a in s["anyOf"]))
+    if "enum" in s:
+        return "|".join(json.dumps(e) for e in s["enum"])
+    t = s.get("type")
+    if t == "array":
+        return f"[{_type_word(s['items']) if s.get('items') else 'any'}]"
+    if t == "object":
+        extra = s.get("additionalProperties")
+        return f"{{name: {_type_word(extra)}}}" if isinstance(extra, dict) and extra else "object"
+    return t if isinstance(t, str) else "any"
+
+
+def signature(member: str) -> str:
+    """'board_path: string, layer: string = "F.Cu", net?: string': a kind's arguments the way a program writes them, a third
+    of its JSON schema's length."""
+    s = slim_schema(_member_meta(member).arg_model.model_json_schema())
+    need = set(s.get("required", []))
+    return ", ".join(f"{n}: {_type_word(p)}" if n in need else f"{n}: {_type_word(p)} = {json.dumps(p['default'])}" if "default" in p
+                     else f"{n}?: {_type_word(p)}" for n, p in s.get("properties", {}).items())
+
+
+def family_signatures(name: str, kinds=None) -> dict:
+    """The input schema a family is listed with: each kind an object, its description the arguments and, where their names
+    don't say it all, what goes into them (HINTS). A call is checked against the member's full schema all the same."""
+    out = {}
+    for k, m in FAMILIES[name].items():
+        if kinds is None or k in kinds:
+            text = signature(m) + (f". {HINTS[f'{name}.{k}']}" if f"{name}.{k}" in HINTS else "")
+            out[k] = {"type": "object", **({"description": text} if text else {})}
+    return {"type": "object", "properties": out}
+
+
+def call_family(name: str, /, **kw):       # a kind may be called name, too
     """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
-    kinds = FAMILIES[name]
+    kinds = FAMILIES.get(name, {}) | RETIRED[name]
     unknown = sorted(set(kw) - set(kinds))
     given = [k for k in kinds if kw.get(k) is not None]
     if unknown or len(given) != 1:
-        raise ValueError(f"{name}: give exactly one of {sorted(kinds)}, got {unknown + given or 'none'}")
+        raise ValueError(f"{name}: give exactly one of {sorted(FAMILIES.get(name) or kinds)}, got {unknown + given or 'none'}")
     member = kinds[given[0]]
     return _ALL[member][0](**_member_args(member, kw[given[0]]))
 
@@ -308,21 +383,36 @@ def _member_args(member: str, args) -> dict:
     if not isinstance(args, dict):
         raise ValueError(f"arguments for {member} must be an object, got {type(args).__name__}")
     meta = _member_meta(member)
+    args = _known(member, meta.arg_model, args)
     return meta.arg_model.model_validate(meta.pre_parse_json(args)).model_dump_one_level()
+
+
+def _known(tool: str, model, args: dict) -> dict:
+    """The arguments, under the names they have now. One the tool hasn't got is refused: pydantic would drop it, and a
+    misspelt width would be a default width without a word."""
+    now = ARGUMENTS_NOW.get(tool, {})
+    args = {now.get(k, k): v for k, v in args.items()}
+    has = [f.alias or n for n, f in model.model_fields.items()]
+    if wrong := sorted(set(args) - set(has)):
+        import difflib
+        near = {w: difflib.get_close_matches(w, has, 1) for w in wrong}
+        raise ValueError(f"{kind_name(tool) or tool} takes no " + ", ".join(
+            repr(w) + (f" (did you mean {n[0]!r}?)" if n else "") for w, n in near.items()) + f"; it takes {', '.join(has) or 'nothing'}")
+    return args
 
 
 def _family_tool(name: str):
     """Swap the placeholder schema of a family for the real one (_Meta already dispatches it)."""
-    mcp._tool_manager.get_tool(name).parameters = family_schema(name, _KINDS.get(name))
+    listed = family_schema if os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full" else family_signatures
+    mcp._tool_manager.get_tool(name).parameters = listed(name, _KINDS.get(name))
 
 
 class _Meta:
-    """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and a returned
-    list is one text block holding the JSON list. FastMCP sends one block per item, which a client
-    that joins blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d
-    show=True) keeps its blocks."""
-    def __init__(self, base, family_name=None):
-        self._base, self._name = base, family_name
+    """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and an answer is one text block of
+    compact JSON, no longer than answer.py's limit. FastMCP sends one block per item of a list, which a client that joins
+    blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d show=True) keeps its blocks."""
+    def __init__(self, base, tool: str):
+        self._base, self._tool, self._name = base, tool, tool if tool in RETIRED else None
 
     def __getattr__(self, attr):
         return getattr(self._base, attr)
@@ -331,18 +421,50 @@ class _Meta:
         return a if self._name else self._base.pre_parse_json(a)
 
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
-        if self._name:
-            return call_family(self._name, **arguments)
-        return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+        try:
+            if self._name:
+                return call_family(self._name, **arguments)
+            arguments = _known(self._tool, self._base.arg_model, arguments)
+            return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
+        except Exception as e:
+            said = str(e)
+            if (now := answer.fit_error(now_names(said))) != said:
+                raise ToolError(now) from e
+            raise
 
     def convert_result(self, result):
         from mcp.server.fastmcp.utilities.types import Audio, Image
         from mcp.types import ContentBlock, TextContent
-        out = self._base.convert_result(result)
-        if not isinstance(result, (list, tuple)) or any(isinstance(i, (ContentBlock, Image, Audio)) for i in result):
-            return out
-        block = [TextContent(type="text", text=pydantic_core.to_json(result, fallback=str, indent=2).decode())]
-        return (block, out[1]) if isinstance(out, tuple) else block
+        blocks = (ContentBlock, Image, Audio)
+        if isinstance(result, blocks) or result is None:
+            return self._base.convert_result(result)
+        if isinstance(result, (list, tuple)) and any(isinstance(i, blocks) for i in result):
+            return self._base.convert_result([i if isinstance(i, (*blocks, str)) else _text(i) for i in result])
+        return [TextContent(type="text", text=_text(result))]
+
+
+ADVICE = {"fix", "hint", "next", "note", "why", "warning", "how", "advice", "message", "blocked_by"}
+
+
+def _advice(node, key: str = ""):
+    """The result with now_names in what it tells the caller to do. Everything else in it is the design's own text."""
+    if isinstance(node, dict):
+        return {k: _advice(v, k) if isinstance(v, (str, dict, list)) else v for k, v in node.items()}
+    if isinstance(node, list):
+        out = [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node]
+        if isinstance(node, answer.Elsewhere):
+            return answer.elsewhere(out, node.where)
+        if isinstance(node, answer.First):
+            rows = [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node.whole]
+            return (answer.first if node.left else answer.last)(rows, len(node))
+        return out
+    return now_names(node) if key in ADVICE and isinstance(node, str) else node
+
+
+def _text(result) -> str:
+    """What a client reads of a result: text as it is, anything else as JSON."""
+    out = answer.fit(_advice(result))
+    return out if isinstance(out, str) else pydantic_core.to_json(out, fallback=str, inf_nan_mode="constants").decode()
 
 
 _HIDDEN: dict = {}           # old member name -> its Tool, built on first call, never listed
@@ -355,8 +477,8 @@ def _get_tool(name, _orig=mcp._tool_manager.get_tool):
     if t is None and name in _ALL and _ALL[name][3] == COMPAT:
         if name not in _HIDDEN:
             from mcp.server.fastmcp.tools import Tool
-            _HIDDEN[name] = Tool.from_function(_ALL[name][0], name=name)
-            _HIDDEN[name].fn_metadata = _Meta(_HIDDEN[name].fn_metadata)
+            _HIDDEN[name] = Tool.from_function(_ALL[name][0], name=name, structured_output=False)
+            _HIDDEN[name].fn_metadata = _Meta(_HIDDEN[name].fn_metadata, name)
         t = _HIDDEN[name]
     return t
 

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
+from .answer import first
 from .app import check_not_open, cli, mcp
 
 PARITY_KINDS = ("missing_footprint", "extra_footprint", "duplicate_footprints", "net_conflict",
@@ -34,7 +36,7 @@ def _not_compared(board: Path, said: str, out: Path) -> str | None:
         return f"no schematic beside the board ({board.stem}.kicad_sch)"
     lines = [ln.strip() for ln in said.splitlines() if str(out) not in ln]
     if sum(bool(re.search(r"(?<!\S)\d+(?!\S)", ln)) for ln in lines) < 3:
-        return f"KiCad could not compare the board with {board.stem}.kicad_sch: {' '.join(lines)[:300]}"
+        return f"KiCad could not compare the board with {board.stem}.kicad_sch: {' '.join(lines)}"
     return None
 
 
@@ -55,7 +57,8 @@ def not_reported(kinds: list[str]) -> str | None:
 
 
 @mcp.tool()
-def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) -> dict:
+def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, severity: str = "all",
+            types: list[str] | None = None) -> dict:
     """Design-rule check. Returns counts plus the first violations with their location and items.
     Zones are checked as last filled; refill_zones=True refills and saves them first in the same
     kicad-cli run (cheaper than fill_zones followed by run_drc). When the project has a schematic,
@@ -63,7 +66,11 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     'Update PCB from Schematic' would change; parity_details lists them). schematic_parity is None
     when they could not be compared; schematic_parity_not_checked then says why (also when the project
     turns some of the comparison off). ignored_by_project lists the kinds of fault the project's severities
-    hide: KiCad says nothing about them, found or not."""
+    hide: KiCad says nothing about them, found or not.
+    severity ('error', 'warning' or 'excluded') and types (['clearance', ...]) pick the violations in details, which
+    then also have their index in the report (for exclude_drc_violations) and each item's uuid and position."""
+    chosen = severity != "all" or types is not None
+    picked([], severity, types)
     out = Path(board_path).with_suffix(".drc.json")
     extra = []
     if Path(board_path).with_suffix(".kicad_sch").exists():
@@ -77,10 +84,11 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     def brief(v):
         items = v.get("items", [])
         return {"type": v.get("type"), "severity": v.get("severity"), "description": v.get("description"),
-                "items": [i.get("description") for i in items][:3],
+                **_items(items),
                 "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
 
     viol = rep.get("violations", [])
+    rows = sorted(picked(viol, severity, types), key=lambda iv: iv[1].get("severity") != "error")
     unc = rep.get("unconnected_items", [])
     parity = rep.get("schematic_parity", [])
     blind = _not_compared(Path(board_path), said, out)
@@ -89,10 +97,12 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     return {"violations": len(viol), "unconnected": len(unc),
             "schematic_parity": None if blind else len(parity),
             **({"schematic_parity_not_checked": gap} if gap else {}),
-            "details": [brief(v) for v in viol[:max_items]],
-            "unconnected_details": [brief(v) for v in unc[:max_items]],
+            "by_type": dict(Counter(v.get("type") for v in viol).most_common()),
+            **({"picked": len(rows)} if chosen else {}),
+            "details": first([violation_row(i, v) if chosen else brief(v) for i, v in rows], max_items),
+            "unconnected_details": first([brief(v) for v in unc], max_items),
             **({"ignored_by_project": off} if off else {}),
-            **({} if blind else {"parity_details": [brief(v) for v in parity[:max_items]]}),
+            **({} if blind else {"parity_details": first([brief(v) for v in parity], max_items)}),
             "report": str(out)}
 
 
@@ -105,11 +115,42 @@ def _same_message(a: dict, b: dict) -> bool:
     return ids[0] == ids[1] or (a.get("type") == "multiple_net_names" and bool(ids[0] & ids[1]) and says[0] == says[1])
 
 
+def picked(violations: list, severity: str = "all", types: list[str] | None = None) -> list[tuple]:
+    """(index in the report, violation) of those with this severity and one of these types."""
+    if severity not in ("all", "error", "warning", "excluded"):
+        raise ValueError("severity must be all, error, warning or excluded")
+    if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
+        raise TypeError("types must be a list of violation type names")
+    out = []
+    for i, v in enumerate(violations):
+        excluded = bool(v.get("excluded"))
+        if (not types or v.get("type") in types) and (severity == "all" or severity == "excluded" and excluded
+                                                      or not excluded and v.get("severity") == severity):
+            out.append((i, v))
+    return out
+
+
+def violation_row(i: int, v: dict) -> dict:
+    """One violation in full."""
+    return {"index": i, "type": v.get("type"), "severity": v.get("severity"), "excluded": bool(v.get("excluded")),
+            "comment": v.get("comment"), "description": v.get("description"),
+            "items": [{"description": it.get("description"), "uuid": it.get("uuid"),
+                       "at_mm": [it["pos"]["x"], it["pos"]["y"]] if "pos" in it else None}
+                      for it in v.get("items", [])]}
+
+
+def _items(items: list) -> dict:
+    """What a violation is about."""
+    return {"items": [i.get("description") for i in items]}
+
+
 @mcp.tool()
-def run_erc(schematic_path: str, max_items: int = 25) -> dict:
+def run_erc(schematic_path: str, max_items: int = 25, severity: str = "all") -> dict:
     """Electrical-rule check on the whole project (root sheet and every sub-sheet), whichever sheet
-    you pass. ignored_by_project lists the kinds of error the project's severities hide."""
+    you pass. severity ('error', 'warning' or 'excluded') picks what details shows; by_severity counts them all.
+    ignored_by_project lists the kinds of error the project's severities hide."""
     from .hierarchy import project_root
+    picked([], severity, None)
     schematic_path = str(project_root(schematic_path))
     out = Path(schematic_path).with_suffix(".erc.json")
     cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
@@ -121,9 +162,10 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     viol = [{**v, "excluded": True} if any(_same_message(v, m) for m in meant) else v
             for v in viol if not (v.get("excluded") and any(_same_message(v, x) for x in live))]
     off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
-    return {"violations": len(viol), "report": str(out), **({"ignored_by_project": off} if off else {}),
-            "details": [{"type": v.get("type"), "severity": v.get("severity"),
-                         **({"excluded": True} if v.get("excluded") else {}),
-                         "description": v.get("description"),
-                         "items": [i.get("description") for i in v.get("items", [])][:3]}
-                        for v in viol[:max_items]]}
+    kind = lambda v: "excluded" if v.get("excluded") else v.get("severity")      # noqa: E731
+    shown = [v for v in viol if severity in ("all", kind(v))]
+    return {"violations": len(viol), "by_severity": dict(Counter(map(kind, viol))), "report": str(out), **({"ignored_by_project": off} if off else {}),
+            "details": first([{"type": v.get("type"), "severity": v.get("severity"),
+                               **({"excluded": True} if v.get("excluded") else {}),
+                               "description": v.get("description"), **_items(v.get("items", []))}
+                              for v in sorted(shown, key=lambda v: v.get("severity") != "error")], max_items)}

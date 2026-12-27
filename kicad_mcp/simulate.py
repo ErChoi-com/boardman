@@ -24,6 +24,7 @@ import unicodedata
 from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
+    from .answer import near
     from .app import KICAD_BIN, cli, mcp
     _tool = mcp.tool
 except ImportError:
@@ -126,7 +127,8 @@ def _worker(job_path: str) -> int:
     def cmd(c: str) -> int:
         return ng.ngSpice_Command(c.encode())
 
-    for c in ("set noaskquit", "set nomoremode", "set ngbehavior=ps"):
+    # pz (the one printed) ends the process in ps mode when the circuit has a diode (ngspice 42)
+    for c in ("set noaskquit", "set nomoremode", *(() if job.get("printed") else ("set ngbehavior=ps",))):
         cmd(c)
     for cm in job.get("codemodels", []):
         cmd(f"codemodel {cm}")
@@ -164,6 +166,31 @@ def _worker(job_path: str) -> int:
                             "im": [v.vcompdata[2 * k + 1] for k in range(n)]}
         return vecs
 
+    if job.get("printed"):      # pz: what it finds is called pole(1), which can't be asked for by name
+        said = len(log)
+        cmd("print all")
+        emit({"printed": log[said:]})
+        sys.stdout.flush()
+        os._exit(0)
+    if "runs" in job:           # the same analysis again with some values changed (spice_study.py), each run's own curves
+        keep = set(job["keep"])
+        some = lambda pl: {k: v for k, v in read(pl).items() if k in keep}     # noqa: E731
+        runs = [some(plot)]
+        for changes in job["runs"]:
+            said = len(log)
+            cmd(f"destroy {plot}")
+            for c in (*changes, job["analysis"]):
+                cmd(c)
+            plot = (ng.ngSpice_CurPlot() or b"").decode()
+            if state["exit"] is not None or not plot or plot == "const":
+                runs.append({"error": " | ".join(log[said:]) or "ngspice analysis failed"})
+                if state["exit"] is not None:
+                    break
+                continue
+            runs.append(some(plot))
+        emit({"runs": runs})
+        sys.stdout.flush()
+        os._exit(0)
     # some analyses make more than one plot (noise: the spectrum in noise1, the totals in noise2)
     new = [pl for pl in all_plots() if pl not in plots_before and pl != "const"] or [plot]
     plots = {pl: read(pl) for pl in new}
@@ -174,7 +201,7 @@ def _worker(job_path: str) -> int:
 
 # ============================================================================= server side
 _NUM = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(meg|mil|[fpnumkgt])?[a-z]*$", re.I)
-_ANALYSES = ("op", "tran", "ac", "dc", "noise")
+_ANALYSES = ("op", "tran", "ac", "dc", "noise", "tf", "sens", "pz")
 _NODE = re.compile(r"[^\s(),;=*]{1,80}")
 _UNSAFE = re.compile(r"^\s*\.(control|endc)\b", re.I)
 
@@ -334,6 +361,7 @@ def ngspice_value(tok) -> float | None:
 
 def _sweep(p: dict, what: str) -> str:
     """'dec 20 1 1meg' from params variation, points, fstart, fstop (ac and noise)."""
+    p = {{"start": "fstart", "stop": "fstop"}.get(k, k): v for k, v in p.items()}
     var = str(p.get("variation", "dec")).lower()
     if var not in ("dec", "oct", "lin"):
         raise ValueError(f"{what} variation must be dec, oct or lin")
@@ -358,7 +386,7 @@ def _noise_cmd(p: dict, nodes: dict) -> str:
     for o in outs:
         key = o.strip().lstrip("/").lower()
         if key not in nodes:
-            raise KeyError(f"noise output: no node {o!r}; nodes: {sorted(nodes)[:40]}")
+            raise KeyError(f"noise output: no node {o!r}; nodes: {near(nodes, o)}")
         got.append(nodes[key].lower())  # libngspice matches node names here case-sensitively, in lower
         # case, and gives an all-zero answer (no error) for a node spelt otherwise
     src = str(p.get("source", ""))
@@ -371,6 +399,8 @@ def _analysis_cmd(analysis: str, params: dict) -> str:
     p = dict(params or {})
     if analysis == "op":
         return "op"
+    if analysis in ("tf", "sens", "pz"):        # spice_study.figures() checks its params against the netlist
+        return analysis
     if analysis == "noise":  # its output node is checked against the netlist later (_noise_cmd)
         _sweep(p, "noise")
         return "noise"
@@ -434,13 +464,14 @@ def _netlist(schematic_path: str, work: Path, skipped: list | None = None) -> li
     return body + [".end"]
 
 
-def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float) -> dict:
+def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: float, study: dict | None = None) -> dict:
     job = work / "job.json"
     out = work / "result.json"
     cm_dir = Path(KICAD_BIN).parent / "lib" / "ngspice"
     job.write_text(json.dumps({
         "dll_dir": str(KICAD_BIN), "netlist": netlist, "analysis": analysis_cmd, "out": str(out),
-        "codemodels": [str(p).replace("\\", "/") for p in sorted(cm_dir.glob("*.cm"))]}), encoding="utf-8")
+        "codemodels": [str(p).replace("\\", "/") for p in sorted(cm_dir.glob("*.cm"))],
+        **(study or {})}), encoding="utf-8")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # own console: a stray Ctrl-C event can't stop it
     for _ in range(3):
         out.unlink(missing_ok=True)  # never read an earlier run's answer as this one's
@@ -453,12 +484,12 @@ def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: floa
         if out.exists() or r.returncode != 0xC000013A:  # 0xC000013A: stopped by a console Ctrl-C: run again
             break
     if not out.exists():
-        raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
+        raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {r.stderr or r.stdout}")
     res = json.loads(out.read_text(encoding="utf-8"))
     if "error" in res:
         log = res.get("log", [])
         errs = [ln for ln in log if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
-        raise RuntimeError(f"{res['error']}: " + " | ".join((errs or log)[-12:]) + _blame(netlist, log))
+        raise RuntimeError(f"{res['error']}: " + " | ".join(errs or log) + _blame(netlist, log))
     _whole_run(analysis_cmd, res)
     return res
 
@@ -595,6 +626,10 @@ def node_names(netlist: list[str]) -> dict:
     return out
 
 
+def _points(shown: int, of: int) -> dict:
+    return {"total_points": of, **({"thinned": f"{shown} of {of} points: max_points={min(of, 100_000)} gives {'them all' if of <= 100_000 else 'more'}"} if shown < of else {})}
+
+
 def _noise_result(res: dict, cmd: str, netlist: list[str], skipped: list, max_points: int, plot_path) -> dict:
     """noise1 (spectral densities, V/sqrt(Hz)) and noise2 (totals over the sweep, V rms)."""
     plots = res.get("plots") or {res["plot"]: res["vectors"]}
@@ -609,7 +644,7 @@ def _noise_result(res: dict, cmd: str, netlist: list[str], skipped: list, max_po
         out["x"] = {"name": "frequency", "values": [_sig(xv[i]) for i in idx]}
         out["vectors"] = {k: [_sig(v["re"][i]) for i in idx] for k, v in spec.items()
                           if k != "frequency" and v.get("re")}
-        out["total_points"] = len(xv)
+        out |= _points(len(idx), len(xv))
         if plot_path:
             _plot_png(Path(plot_path), out["x"]["values"], "frequency",
                       {k: [math.log10(y) if y > 0 else -30 for y in v] for k, v in out["vectors"].items()},
@@ -621,20 +656,25 @@ def _noise_result(res: dict, cmd: str, netlist: list[str], skipped: list, max_po
 @_tool()
 def simulate(schematic_path: str, analysis: str = "op", params: dict | None = None,
              probes: list[str] | None = None, max_points: int = 200, plot_path: str | None = None,
-             timeout_s: float = 120) -> dict:
+             timeout_s: float = 120, measure: list[str] | None = None, vary: dict | None = None) -> dict:
     """Run a SPICE simulation of the schematic with KiCad's ngspice.
 
-    analysis: 'op' (DC operating point), 'tran' (params step, stop[, start], e.g. {"step":"1u",
-    "stop":"5m"}), 'ac' (params variation dec|oct|lin, points, fstart, fstop), 'dc' (params source,
-    start, stop, step: sweep a source) or 'noise' (params output: a node or [p, n], source: a V or I
-    source with an AC value, and the ac sweep params: gives each noise spectrum in V/sqrt(Hz) and
-    the totals over the sweep in V rms; resistors, diodes and transistors make noise, sources none). Values are SPICE numbers ('10k', '1u', 2e-3).
-    probes: node names ('OUT', '/OUT', 'V(OUT)') or source currents ('I(V1)'); default all.
-    Parts need SPICE models: Device:R/C/L work from their Value; sources come from the
-    Simulation_SPICE library (VDC, VSIN, VPULSE, ...) or a Sim.* field. The ground net (GND) is
-    node 0. op returns {"nodes": {name: volts}, "currents": {...}}; the others return the sweep
-    variable and each probe sampled down to max_points (ac gives magnitude in dB and phase in
-    degrees). plot_path (.png) also draws the curves."""
+    analysis, with its params (values are SPICE numbers: '10k', '1u', 2e-3):
+    'op' the DC operating point; 'tran' step, stop[, start]; 'ac' variation dec|oct|lin, points, fstart, fstop (dB, degrees);
+    'dc' source, start, stop, step; 'noise' output (a node or [p, n]), source (with an AC value) and ac's sweep (V/sqrt(Hz),
+    V rms); 'tf' output, source: DC gain, input and output resistance; 'sens' output: how much each part moves it; 'pz'
+    input, output: poles and zeros.
+    probes: 'OUT', 'V(OUT)' or a source's current 'I(V1)'; default all. max_points thins the curves; plot_path (.png) draws them.
+    measure: figures instead of curves, on every point: for tran rise(OUT), fall, delay(IN, OUT), freq, duty, overshoot,
+    settle(OUT, 1%), thd(OUT, 1k), avg(OUT, from=1m, to=2m), rms, min, max, pp, final, at(OUT, 1m), cross(OUT, 1.65); for ac
+    gain(OUT, 1k), phase(OUT, 1k), peak, f_peak, bandwidth, low_cut, and of a loop gain unity, phase_margin, gain_margin;
+    'OUTP-OUTN' is a difference.
+    vary: the same with other values, in one go: {'parts': {'R1': ['1k', '2k']}, 'temp': [-20, 25, 85]} runs every
+    combination; {'tolerance': {'R*': '1%', 'C1': '10%'}, 'runs': 200} that many boards with random values within it. Values here and in measure are as on a schematic ('1M' is a million); in params as SPICE has
+    them ('1meg').
+    Returns the spread of each figure and the values at its worst; op varies the probes, the others need measure.
+    Parts need SPICE models: Device:R/C/L work from their Value; sources come from Simulation_SPICE (VDC, VSIN, VPULSE)
+    or Sim.* fields. GND is node 0."""
     analysis = str(analysis).lower().strip()
     cmd = _analysis_cmd(analysis, params or {})
     if isinstance(max_points, bool) or not isinstance(max_points, int) or not 2 <= max_points <= 100000:
@@ -645,6 +685,9 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
         raise ValueError("probes must be a list of node names like ['OUT', 'I(V1)']")
     if plot_path is not None and Path(plot_path).suffix.lower() != ".png":
         raise ValueError("plot_path must end in .png")
+    if vary is not None or measure or analysis in ("tf", "sens", "pz"):
+        from . import spice_study
+        return spice_study.run(schematic_path, analysis, params or {}, cmd, probes, measure, vary, plot_path, float(timeout_s))
     with tempfile.TemporaryDirectory(prefix="kicad_sim_") as tmp:
         work = Path(tmp)
         skipped: list[str] = []
@@ -676,7 +719,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
         have = {(_probe_key(k) if not k.startswith("I(") else k): k for k in signals}
         missing = [p for key, p in want.items() if key not in have]
         if missing:
-            raise KeyError(f"No such node/current {missing}; available: {sorted(signals)[:40]}")
+            raise KeyError(f"No such node/current {missing}; available: {near(signals, missing[0])}")
         signals = {want[key]: signals[have[key]] for key in want}
     out = {"analysis": analysis, "command": cmd, "netlist": netlist, "skipped": skipped}
 
@@ -689,7 +732,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     xv = vecs[scale]["re"] if scale in vecs else list(range(len(next(iter(vecs.values()))["re"])))
     idx = _downsample(len(xv), max_points)
     out["x"] = {"name": scale or "index", "values": [_sig(xv[i]) for i in idx]}
-    out["total_points"] = len(xv)
+    out |= _points(len(idx), len(xv))
     series, phases = {}, {}
     for name, v in signals.items():
         if "im" in v:
