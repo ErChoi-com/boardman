@@ -27,6 +27,7 @@ def _clean(d):
     return d
 
 
+WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
 _ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
 
 
@@ -83,7 +84,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             n = remove_dangling(board_path)
             if n:
                 out["dangling_stubs_removed"] = n
-            if n or "pour_vias" in out:
+            grown = _widened(board_path, had, wide.get("widths_for_current") or {})
+            if n or grown or "pour_vias" in out:
                 _recount(board_path, had, out)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
@@ -108,10 +110,30 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
         return plan, {}
     mine = dict((plan or {}).get("nets") or {})
     given = {n for pat, f in mine.items() if isinstance(f, dict) and "width" in f for n in wide if fnmatch(n, pat)}
-    add = {n: {**mine.get(n, {}), "width": w["width_mm"]} for n, w in wide.items() if n not in given}
+    # the wide ones first, while there is still a straight way for them; a thin signal gets round them
+    add = {n: {"priority": WIDE_FIRST, **mine.get(n, {}), "width": w["width_mm"]} for n, w in wide.items() if n not in given}
     if not add:
         return plan, {}
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
+
+
+def _widened(board_path: str, had: set, wide: dict) -> int:
+    """The router draws a net at one width and gives the whole of a stretch up to a thin one where part of it doesn't
+    fit; here this run's tracks get back what does fit. Undone if DRC then finds an error more. Returns the pieces."""
+    from .power_widths import widen
+    need = {n: w["width_mm"] for n, w in wide.items() if isinstance(w, dict)}
+    if not need:
+        return 0
+    mine = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()} - had
+    before, was = _drc_json(board_path), Path(board_path).read_bytes()
+    n = widen(board_path, need, mine)
+    if n:
+        errs = lambda d: sum(v.get("severity") == "error" for v in d.get("violations", []))  # noqa: E731
+        if errs(_drc_json(board_path)) > errs(before):
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+            return 0
+    return n
 
 
 def _poured(b) -> set:

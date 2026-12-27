@@ -253,6 +253,7 @@ RULES = {
     "group_turn_share": (0.25, "ratio", 0, 1, "... of those, the ones that turn the cluster by 90 degrees instead"),
     "edge_hop_share": (0.3, "ratio", 0, 1, "share of a connector's annealing moves that put it on another board edge "
                                            "(the rest slide it along its own)"),
+    "edge_turn_share": (0.1, "ratio", 0, 1, "share of a pin header's moves along its board edge that turn it end for end"),
     "swap_share": (0.15, "ratio", 0, 1, "share of single-part annealing moves that swap two similar parts"),
     "rotate_share": (0.15, "ratio", 0, 1, "... that rotate a part in place"),
     "relocate_share": (0.06, "ratio", 0, 1, "... that drop a part anywhere on the board (the rest are shifts)"),
@@ -1154,6 +1155,15 @@ class Placer:
             p.overhang = was
         return False
 
+    def either_way(self, p) -> bool:
+        """A connector that shows no mouth: that would be a "PCB Edge" marker, or pads at the back of the body."""
+        lb, n = p.lbox, len(p.pads)
+        if p.edge_hint or not n:
+            return False
+        off = math.hypot(sum(d["lx"] for d in p.pads) / n - (lb[0] + lb[2]) / 2,
+                         sum(d["ly"] for d in p.pads) / n - (lb[1] + lb[3]) / 2)
+        return off <= 0.18 * max(lb[2] - lb[0], lb[3] - lb[1])
+
     def _edge_rot(self, p, edge):
         lb = p.lbox
         cx, cy = (lb[0] + lb[2]) / 2, (lb[1] + lb[3]) / 2
@@ -1171,8 +1181,7 @@ class Placer:
             else:
                 mx = 0
             return max((0, 90, 180, 270), key=lambda r: tf(mx, my, r)[0] * out[0] + tf(mx, my, r)[1] * out[1])
-        # side-entry connector: mouth is opposite the pads (pads sit at the back)
-        if math.hypot(px, py) > 0.18 * max(w, h):
+        if not self.either_way(p):
             mx, my = -px, -py
             best = max((0, 90, 180, 270), key=lambda r: tf(mx, my, r)[0] * out[0] + tf(mx, my, r)[1] * out[1])
             return best

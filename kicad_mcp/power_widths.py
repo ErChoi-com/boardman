@@ -5,11 +5,14 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from .app import load
+import pcbnew
+
+from .app import iu, load, save
 from .calculators import MIL, ipc2221_area_mil2
 from .rules import net_class_widths
 
 MARGIN = 1.05          # over the IPC-2221 width: a width rounded for the grid still passes the check
+PIECE_MM = 1.0         # a long track is widened in pieces this long, each as far as there is room
 MAX_WIDTH_MM = 4.0     # above this a track is the wrong tool: the net wants a copper area
 
 
@@ -100,3 +103,58 @@ def needed_widths(board_path: str) -> dict[str, dict]:
         if w > net_class_widths(board, name)["track"] / 1e6:
             out[name] = {"amps": round(i, 3), "width_mm": round(w, 2)}
     return out
+
+
+def widen(board_path: str, need: dict[str, float], mine: set) -> int:
+    """Make the tracks in mine (uuids) of the nets in need ({net: mm}) that are thinner than that as wide as the copper
+    round them allows, a long one in pieces. The path stays. Returns how many pieces grew."""
+    from .pour_vias import _Space
+    b, grown = load(board_path), 0
+    for net, want in need.items():
+        info = b.FindNet(net)
+        thin = [t for t in b.GetTracks() if t.GetNetname() == net and t.Type() == pcbnew.PCB_TRACE_T
+                and t.m_Uuid.AsString() in mine and t.GetWidth() < iu(want)]
+        if not info or not thin:
+            continue
+        space = _Space(b, info.GetNetCode(), 0, 0)
+        for t in thin:
+            a, z, old, lid = t.GetStart(), t.GetEnd(), t.GetWidth(), t.GetLayer()
+            n = max(1, round(t.GetLength() / iu(PIECE_MM)))
+            at = [pcbnew.VECTOR2I(a.x + (z.x - a.x) * i // n, a.y + (z.y - a.y) * i // n) for i in range(n)] + [z]
+            widths = [_room(space, p, q, lid, old, iu(want)) for p, q in zip(at, at[1:])]
+            if max(widths) <= old:
+                continue
+            runs = [[0, 0, widths[0]]]          # neighbouring pieces of one width are one track
+            for i, w in enumerate(widths[1:], 1):
+                if w == runs[-1][2]:
+                    runs[-1][1] = i
+                else:
+                    runs.append([i, i, w])
+            grown += sum(w > old for *_, w in runs)
+            for i, j, w in runs[1:]:
+                more = pcbnew.PCB_TRACK(b)
+                more.SetStart(at[i])
+                more.SetEnd(at[j + 1])
+                more.SetWidth(w)
+                more.SetLayer(lid)
+                more.SetNet(info)
+                b.Add(more)
+            t.SetEnd(at[runs[0][1] + 1])
+            t.SetWidth(runs[0][2])
+    if grown:
+        save(b, board_path)
+    return grown
+
+
+def _room(space, a, z, lid: int, least: int, most: int) -> int:
+    """The widest a track from a to z can be: least (what it is now) up to most, in steps of 0.05 mm."""
+    box = pcbnew.BOX2I(pcbnew.VECTOR2I(min(a.x, z.x) - most, min(a.y, z.y) - most),
+                       pcbnew.VECTOR2L(abs(a.x - z.x) + 2 * most, abs(a.y - z.y) + 2 * most))
+    near, line = space.near(box), pcbnew.SEG(a, z)
+    edge = min((e.Distance(line) for e in space.edges), default=most * 10) - space.edge
+    w = min(most, 2 * edge)
+    while w > least:
+        if space.track_ok(a, z, w, lid, near):
+            return w
+        w -= iu(0.05)
+    return least

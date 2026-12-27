@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 
 from . import placer as P
 
@@ -400,6 +401,9 @@ class Annealer:
             ap = p.area()
             self.partners[p.ref] = [q for q in free if q is not p and min(ap, q.area()) >= self.rules["swap_area_ratio"] * max(ap, q.area())]
         self.hoppers = [p for p in self.mov if self.edge[p.ref]]
+        # an upright pin header takes its plug from above, so it may stand either way round; a terminal block may not
+        self.turns = {p.ref: self.pl.either_way(p) and re.search(r"Pin(Header|Socket).*Vertical", p.fpid) is not None
+                      for p in self.mov}
         self.hop_rate = self.rules["edge_hop_share"] * len(self.hoppers) / max(len(self.mov), 1)
         bw, bh = self.box[2] - self.box[0], self.box[3] - self.box[1]
         self.rmax = self.rules["move_radius_ratio"] * max(bw, bh)
@@ -544,6 +548,8 @@ class Annealer:
         x, y, rot = self.pl.edge_pose(p, e, self.rng.random())
         self.edge[p.ref] = e
         p.overhang = e if p.edge_hint else None
+        if self.turns[p.ref] and self.rng.random() < 0.5:
+            x, y, rot = self._turned_round(p, x, y, rot)
         ok = self.attempt([(p, x, y, rot)], temp)
         if not ok:
             self.edge[p.ref], p.overhang = was
@@ -554,6 +560,12 @@ class Annealer:
         if self.hoppers and self.rng.random() < self.hop_rate:
             return self.hop(self.rng.choice(self.hoppers), temp)
         return self.attempt(self.propose(frac), temp)
+
+    def _turned_round(self, p, x, y, rot):
+        """(x, y, rotation) of a header standing the other way round in the same place."""
+        r, back = p.rect(x, y, rot), (int(round(rot)) + 180) % 360
+        r0 = p.rect(0, 0, back)
+        return round(r[0] - r0[0], 4), round(r[1] - r0[1], 4), back
 
     def _snap(self, v):
         return P.snap(v, self.g)
@@ -569,6 +581,8 @@ class Annealer:
         radius = max(g, self.rmax * (1.0 - frac) ** 2)
         k = max(1, int(radius / g))
         e = self.edge[p.ref]
+        if e and self.turns[p.ref] and rng.random() < self.rules["edge_turn_share"]:
+            return [(p, *self._turned_round(p, p.x, p.y, p.rot))]
         if e:  # an edge connector slides along its edge
             d = rng.randint(-k, k) * g or g * rng.choice((-1, 1))
             if e in ("left", "right"):

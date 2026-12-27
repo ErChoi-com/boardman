@@ -142,20 +142,25 @@ def _needs_place(pcb: str) -> bool:
     return not r["has_outline"] or bool(r["overlaps"] or r["outside_outline"])
 
 
-def _starved_solid(pcb: str) -> list[str]:
-    """Pads with too little room round them for the spokes of a pour (a socket's shield tabs at the board edge) are
-    joined to it solidly. Returns those pads."""
+def _starved(pcb: str) -> list[str]:
+    """Pads with too little room round them for the spokes of the new pour: one with a hole (a socket's shield tab at
+    the board edge) is joined to it solidly, a surface-mount one, which has its own via, is left out of it. Returns
+    the solid ones."""
     from .app import save
     from .cli_tools import run_drc
     said = [i for v in run_drc(pcb, max_items=None)["details"] if v["type"] == "starved_thermal" for i in v["items"]]
-    pads = {(m.group(2), m.group(1)) for i in said if (m := re.match(r"\w+ pad (\S+) \[.*\] of (\S+)", i))}
-    b = load(pcb)
+    pads = {(m.group(2), m.group(1)) for i in said if (m := re.match(r"(?:\w+ )?[Pp]ad (\S+) \[.*\] of (\S+)", i))}
+    b, solid = load(pcb), set()
     for f in b.GetFootprints():
         for p in f.Pads():
             if (f.GetReference(), p.GetNumber()) in pads:
-                p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
-    save(b, pcb)
-    return sorted(f"{r}.{n}" for r, n in pads)
+                hole = p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH
+                p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL if hole else pcbnew.ZONE_CONNECTION_NONE)
+                if hole:
+                    solid.add(f"{f.GetReference()}.{p.GetNumber()}")
+    if pads:
+        save(b, pcb)
+    return sorted(solid)
 
 
 def _top_pour(pcb: str) -> dict:
@@ -168,7 +173,10 @@ def _top_pour(pcb: str) -> dict:
     before, was = _measure(pcb), Path(pcb).read_bytes()
     add_zone(pcb, zones[0].GetNetname(), layer="F.Cu", fill=False)
     after, solid = _measure(pcb), []
-    if after["errors"] > before["errors"] and (solid := _starved_solid(pcb)):
+    for _ in range(3):              # one left out can take the last spoke of its neighbour's
+        if after["errors"] <= before["errors"]:
+            break
+        solid += _starved(pcb)
         after = _measure(pcb)
     if (after["open"], after["errors"]) <= (before["open"], before["errors"]):
         return {"ground_pour": "both sides", **({"solid_pads": solid} if solid else {})}
