@@ -7,6 +7,7 @@ DS10314, table 9; the mistakes below are written from it, not from what the chec
 from __future__ import annotations
 
 import json
+import struct
 
 import pytest
 
@@ -119,3 +120,26 @@ def test_the_functions_are_the_makers(work):
         there = R.functions(S, _alternates(S.schematic, lib))
         assert {p: f for p, f in right.items() if not any(R._same(R._known(f), k) for k in there[p])} == {}, value
         assert {p: f for p, f in wrong.items() if any(R._same(R._known(f), k) for k in there[p])} == {}, value
+
+
+def test_a_function_that_create_does_not_set_up_is_still_kept(work):
+    """A PWM pin or an ADC input settled by the caller: board.c sets none up, and the pin file has it all the same, so that the check, the bench
+    and the simulator know. Catches: it refused as if the chip hadn't got it; a function that it hasn't got taken; a potentiometer's pin,
+    which create calls GPIO_Analog, without a voltage on the bench."""
+    from kicad_mcp.sim import bench as B
+    from kicad_mcp.sim.bench_worker import plan_worker
+    from kicad_mcp.sim.fw_create import create_firmware
+    elf = work / "empty.elf"                # for the simulators that ask it for fuses
+    elf.write_bytes(b"\x7fELF\x01\x01\x01".ljust(16, b"\0") + struct.pack("<2H5I6H", 2, 83, 1, 0, 0, 0, 0, 52, 32, 0, 40, 0, 0))
+    for lib, value, function, pin, other in (("MCU_ST_STM32F0:STM32F072CBTx", "STM32F072CBT6", "TIM3_CH3", "PB0", "TIM3_CH4"), ("MCU_ST_STM32F0:STM32F072CBTx", "STM32F072CBT6", "ADC_IN1", "PA1", "ADC_IN2"),
+                                              ("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU", "ADC0", "PC0", "ADC1"), ("MCU_RaspberryPi:RP2040", "RP2040", "ADC1", "GPIO27", "ADC0")):
+        sch = board(lib, value, {"AUX": pin})
+        with pytest.raises(ValueError, match=f"has no {other} there"):
+            create_firmware(sch, str(work / "no"), pins={pin: other})
+        for as_, analog in ((function, "ADC" in function), ("GPIO_Analog", True)):
+            made = create_firmware(sch, str(work / f"{pin}{as_}"), pins={pin: as_})
+            file = work / f"{pin}{as_}" / "pins.json"
+            assert json.loads(file.read_text(encoding="utf-8"))["pins"][pin]["function"] == as_, made["pins"]
+            assert not check_firmware_pins(sch, str(file))["findings"]
+            plan = B.plan_bench(sch, str(work / "b"), str(file)) if value.startswith("STM32") else plan_worker(sch, str(elf), str(file))
+            assert (pin in {a["pin"] for a in plan["analog"]}) is analog, (value, as_, plan["analog"])

@@ -166,7 +166,7 @@ def _pins_json(plan: Plan, S: _Sch, chip: Chip, hz: int) -> str:
     """The pin map in the form that check(firmware_pins=...) and run_firmware read."""
     part = next(n for n in S.part_names if chip_of([n]))
     pins = {p: {"function": d["function"], **({"label": d["label"]} if d["label"] else {}), **({"pull": d["pull"]} if d["pull"] else {})}
-            for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))}
+            for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))} | plan.yours
     head = {"mcu": part, **({"sysclk_hz": hz} if chip.family == "stm32" else {})}
     rows = ",\n".join(f"  {json.dumps(p)}: {json.dumps(d, ensure_ascii=False)}" for p, d in pins.items())
     return json.dumps(head, ensure_ascii=False)[:-1] + ',\n "pins": {\n' + rows + "\n }}\n"
@@ -293,7 +293,8 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     settings: {'baud': 115200, 'spi_hz': 1000000}, those being the defaults.
     Chips: STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753, L072 (arm-none-eabi-gcc;
     ST's start-up code and register names are fetched once from ST's GitHub and checked), ATmega328P and ATtiny85 (avr-gcc), RP2040
-    (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up."""
+    (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up; such a pin given in `pins`
+    ('PB0': 'TIM3_CH3', 'PA1': 'ADC_IN1') goes into the pin file, so that the check, the bench and the simulator know it."""
     S = _Sch(schematic, mcu)
     chip = chip_of(S.part_names)
     if chip is None:

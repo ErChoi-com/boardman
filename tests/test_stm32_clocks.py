@@ -160,6 +160,25 @@ def test_the_bench_and_the_cosimulation_have_the_same_clocks(work):
         b.close()
 
 
+def test_an_f1s_pwm_that_the_pin_file_does_not_name(work):
+    """An F1's registers don't say which peripheral has a pin, and Renode's F1 ports pass nothing on. Catches: the PWM of the F1 dead on the bench and
+    in the circuit (0 V in place of 25 %) without a word; in run_firmware, where it can't be shown, the same silence."""
+    sch, pins, elf = _made(work, "STM32F103C8T6")
+    said = json.loads((work / "STM32F103C8T6.json").read_text(encoding="utf-8"))
+    said["pins"]["PB0"] = {"function": "GPIO_Output"}
+    (work / "plain.json").write_text(json.dumps(said), encoding="utf-8")
+    out = F.run_firmware(sch, elf, str(work / "plain.json"), seconds=0.02, out_dir=str(work / "r"))
+    assert not [x for x in out["leds"] if x["led"] == "D1"] and len([n for n in out["not_modelled"] if n.startswith("D1 on PB0")]) == 1, out["not_modelled"]
+    b = B.make_bench(sch, elf, str(work / "plain.json"))
+    try:
+        b.run(0.02)
+        pin = b.last["pins"]["PB0"]
+        assert (pin["duty"], pin["timer"]) == (0.25, "timer3 ch3"), pin
+        assert Cosim._pwm_hz(SimpleNamespace(bench=b, plan=b.plan, timer_clock=None), pin["timer"]) == pytest.approx(72e6 / 100_000)
+    finally:
+        b.close()
+
+
 def test_the_clock_tree(work):
     """Against the manuals' rule written out by brute force over every prescaler. Catches: x2 at a prescaler of 1, an assumed prescaler
     that breaks the bus's limit or isn't told, an F0's second prescaler, and a timer's own clock from the pin file ignored."""

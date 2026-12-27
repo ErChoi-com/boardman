@@ -382,7 +382,7 @@ class RenodeBackend(Backend):
             for name, off in layout:
                 self._reg_index.append((port, name))
                 self._addrs.append(p["ports"][port] + off)
-        timers = {q["timer"][0] for q in p["pins"].values() if q["timer"]}
+        timers = {q["timer"][0] for q in p["pins"].values() if q["timer"]} | {t for could in p.get("timer_could", {}).values() for t, *_ in could}
         for key, (timer, _) in p["timer_af"].items():
             port, rest = key.split("#")
             line = int(rest.split("@")[0])
@@ -615,6 +615,13 @@ class RenodeBackend(Backend):
                 at = f"{q['port']}#{q['line']}@{d['af']}"
                 t = p["timer_af"].get(at)
                 timer, n = tuple(t) if t else None, at in p.get("timer_n_af", ())
+            if timer is None and d.get("mode") == "af" and pin in p.get("timer_could", ()):
+                on = [(t, ch, inverse) for t, ch, inverse in p["timer_could"][pin] if timer_duty(regs[t], ch, inverse) is not None]
+                if len(on) == 1:
+                    timer, n = on[0][:2], on[0][2]
+                elif on:
+                    d["off"] = (f"{' and '.join(f'{t} ch{ch + 1}' + 'n' * inverse for t, ch, inverse in on)} both run, and which of them this pin "
+                                "carries can't be read on an STM32F1: give its function in the pin file")
             if d.get("mode") == "af" and timer and timer[0] in regs:
                 d["timer"] = f"{timer[0]} ch{timer[1] + 1}{'n' if n else ''}"
                 d["duty"] = timer_duty(regs[timer[0]], timer[1], n)

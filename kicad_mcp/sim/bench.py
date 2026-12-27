@@ -280,9 +280,23 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
                                  (re.findall(r"\d+", x) for x in re.findall(r"\[([\d,\s]+)\]", periph[port]["props"].get("invertedAFPins", "")))
                                  for af in afs),
+            "timer_could": _f1_timers(S, board["pins"], set(periph)) if gpio_layout == "f1" else {},
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
             "not_simulated": not_simulated, **board}
+
+
+def _f1_timers(S: _Sch, pins: dict, has: set) -> dict:
+    """{pin: [(timer, channel, complementary)]} that an STM32F1's pin may carry, for those whose function the pin file doesn't say: its
+    registers have no alternate function number to tell it by. By the symbol's alternate functions."""
+    from .renode_parts import _alternates
+    alts = _alternates(S.schematic, str(S.parts[S.mcu].get("lib", "")))
+    out = {}
+    for pin, q in pins.items():
+        got = [m for f in sorted(alts.get(S.gpio[pin][0], ())) if (m := re.fullmatch(r"TIM(\d+)_CH(\d)(N?)", f)) and f"timer{m[1]}" in has]
+        if got and not q["timer"]:
+            out[pin] = [(f"timer{m[1]}", int(m[2]) - 1, bool(m[3])) for m in got]
+    return out
 
 
 def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_channel, has_adc: bool) -> dict:
@@ -323,8 +337,8 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
     for pin, p in pins.items():
         if p["adc_channel"] is None or p["button"] or p["led"] or p["usb"] or p["timer"]:
             continue
-        if fw["pins"] and not re.search(r"ADC", p["function"] or "", re.I):
-            continue                    # a pin file says what each pin is: only its ADC pins get a voltage
+        if fw["pins"] and not re.search(r"ADC|ANALOG", p["function"] or "", re.I):
+            continue                    # a pin file says what each pin is: only its analog ones (ADC1_IN0, GPIO_Analog) get a voltage
         if not fw["pins"] and DIGITAL_NET.search(p["net"]):
             continue                    # no pin file: a net named as a switch, PWM, bus or LED line is digital
         owner = p["parts"][0] if p["parts"] else None
