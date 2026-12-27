@@ -1,5 +1,5 @@
 /* element {"kind":"display","title":"Display","group":"Displays","about":"What a display on the board shows: an SSD1306 OLED's pixels, a character display's text.",
- "size":[8,6],"least":[6,3],
+ "size":[8,6],"least":[6,3],"grows":true,
  "bind":{"screen":{"way":"out","takes":["screen"],"label":"Display"}},
  "props":{"colour":{"type":"colour","default":"#9fe8ff","label":"Colour of what is lit"},"back":{"type":"colour","default":null,"label":"Colour behind"}},
  "fits":{"screen":10}} */

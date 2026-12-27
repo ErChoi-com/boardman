@@ -1,5 +1,5 @@
 /* element {"kind":"history","title":"What happened","group":"Tools","about":"A line for each thing on the page that changed, on one time line. Point at a moment and the whole page shows it.",
- "size":[24,5],"least":[8,3],"dock":true,
+ "size":[24,5],"least":[8,3],"grows":true,"dock":true,
  "bind":{"values":{"way":"out","takes":["number","level","switch"],"many":true,"optional":true,"label":"Only these"}},
  "props":{"seconds":{"type":"number","default":null,"label":"Seconds across"}},
  "fits":{"happened":10}} */

@@ -20,6 +20,7 @@ SERVO_HZ = (30, 400)                    # what servos and motor controllers are 
 PADS = (("UP", "DOWN", "LEFT", "RIGHT"), ("A", "B", "X", "Y"))     # buttons that belong together by their names
 NEAR_MM = 26.0                          # buttons closer than this to one another are one group
 MOST_IN_READOUT, MOST_IN_LAMPS, MOST_SENSOR_VALUES = 8, 16, 6
+MOST_SWITCHES = 3                       # more inputs than this are one element
 MOST_LIGHTS = 6                         # more lights than this are one element
 SAME_HEIGHT = .15                       # of the board's height: controls no further apart than this lie side by side
 BUS = re.compile(r"I2C|SPI|TWI|USART|UART|USB|CAN|SDIO|SAI|I2S|QUADSPI|OCTOSPI|ETH", re.I)
@@ -133,15 +134,30 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
         elif values:
             add("sensor", f"{s.describe(f'part:{ref}/{values[0]}')['title'].removeprefix(ref).strip()} ({d['value'] or ref})" if len(values) == 1 else d["value"] or ref, {"values": [f"part:{ref}/{v}" for v in values[:MOST_SENSOR_VALUES]]}, part=ref, size=[5, 2 + 2 * min(len(values), 4)])
     for a in p["analog"]:
-        if a["net"] in used:
+        if a["net"] in used or pins.get(a["pin"], {}).get("mode") == "out" or s.on_simulated(a["pin"]):
             continue
         role = next((r for r, what in (("thermistor", "THERMISTOR"), ("light", "PHOTO"), ("pot", "POTENTIOMETER")) if what in s.part_kind(a["part"])), "analog")
         add(role, pretty(a["net"]), {"value": f"input:{a['net']}"}, part=a["part"])
+    levels, listed = [], any(q.get("function") for q in p["pins"].values())
     for d in p["digital"]:
         q = p["pins"][d["pin"]]
         if q["usb"] or DEBUG_NET.search(d["net"]) or BUS.search(q["function"] or "") or pins.get(d["pin"], {}).get("mode") != "in" or s.on_simulated(d["pin"]):
             continue
-        add("motion" if re.search(r"PIR|MOTION", d["net"], re.I) else "level", pretty(d["net"]), {"level": f"pin:{d['pin']}"}, part=(d["parts"] or [None])[0])
+        if listed and not q["function"] and pins[d["pin"]].get("pull") != "up":
+            continue                        # an input only because nothing set it up: every pin is one after a reset
+        if re.search(r"PIR|MOTION", d["net"], re.I):
+            add("motion", pretty(d["net"]), {"level": f"pin:{d['pin']}"}, part=(d["parts"] or [None])[0])
+        else:
+            levels.append(d)
+    levels.sort(key=lambda d: [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", d["net"].rsplit("/", 1)[-1])])
+    if len(levels) > MOST_SWITCHES:         # many of them are one row of keys that stay down
+        for k in range(0, len(levels), MOST_IN_LAMPS):
+            some = levels[k:k + MOST_IN_LAMPS]
+            add("inputs", "Input pins", {"keys": [{"to": f"pin:{d['pin']}", "label": pretty(d["net"])[:12], "at": [i % 8, i // 8]} for i, d in enumerate(some)]}, props={"latch": True},
+                size=[min(HALF, max(3, math.ceil(1.5 * min(len(some), 8)))), 1 + math.ceil(len(some) / 8)])
+    else:
+        for d in levels:
+            add("level", pretty(d["net"]), {"level": f"pin:{d['pin']}"}, part=(d["parts"] or [None])[0])
     # what it does
     colours: dict = {}
     lights = []
@@ -180,8 +196,9 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
             add("pwm", pretty(q["net"]), {"value": f"duty:{pin}"})
         elif now.get("mode") == "out":
             lamps.append({"to": f"pin:{pin}", "label": q["net"].rsplit("/", 1)[-1][:12]})
+    lamps.sort(key=lambda w: [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", w["label"])])
     if lamps:
-        add("levels", "Output pins", {"levels": lamps[:MOST_IN_LAMPS]}, size=[5, 2 + math.ceil(min(len(lamps), MOST_IN_LAMPS) / 2)])
+        add("levels", "Output pins", {"levels": lamps[:MOST_IN_LAMPS]}, size=[6, 1 + math.ceil(min(len(lamps), MOST_IN_LAMPS) / 3)])
     numbers = list(s.printed.values)[:MOST_IN_READOUT]
     if numbers:
         add("numbers", "Printed values", {"values": [f"print:{n}" for n in numbers]}, size=printed_size(len(numbers)))
@@ -236,7 +253,7 @@ def suggest(s: Signals, kinds: Kinds, picture: dict | None = None, spare: bool =
         w, h = (max(a, b) for a, b in zip(t.get("size") or k["size"], k["least"]))
         e = {"kind": kind, "title": t["title"][:80], "bind": bind, "props": t.get("props") or {}}
         item = {"e": e, "w": w, "h": h, "least": k["least"][0], "least_h": k["least"][1], "alone": kind == "board", "parts": t.get("parts") or [t.get("part")],
-                "grows": k["whole"] in ("pins", "usb") or any(b["many"] and b["way"] == "out" or set(b["takes"]) & {"text", "screen"} for b in k["bind"].values())}
+                "grows": k["grows"]}
         if k["dock"]:
             strip.append({**e, "dock": True, "size": [w, h]})
             continue

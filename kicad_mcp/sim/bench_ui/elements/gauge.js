@@ -2,7 +2,7 @@
  "size":[5,4],"least":[3,3],
  "bind":{"value":{"way":"out","takes":["number"],"label":"What it shows"}},
  "props":{"min":{"type":"number","default":null,"label":"From"},"max":{"type":"number","default":null,"label":"To"},"unit":{"type":"text","default":null,"label":"Unit"},"warn":{"type":"number","default":null,"label":"Red from"},"colour":{"type":"colour","default":"#d9480f","label":"Needle"}},
- "fits":{"pwm":10}} */
+ "fits":{"pwm":6}} */
 Bench.element("gauge", {
   draw(body, me) {
     const { s, arc, turn, figure, clamp } = Bench, w = me.wire("value"), { min, max, unit } = me.range(), A = 62, C = [100, 104], R = 84;

@@ -8,7 +8,7 @@
    "screen": {"looks": "pixels", "columns": 128, "rows": 64}
   },
   "Miscellaneous.BoardmanHd44780": {
-   "names": ["HD44780", "LCD1602", "RC1602", "WC1602", "HY1602", "LCD016N002", "ST7066"],
+   "names": ["HD44780", "LCD1602", "RC1602", "RC1602x", "WC1602", "WC1602x", "HY1602", "HY1602x", "LCD016N002", "LCD016N002x", "ST7066"],
    "bus": ["gpio"], "outputs": [], "ctors": [[]],
    "code": "BoardmanHd44780.cs",
    "pins": {"0": ["RS", "4"], "1": ["RW", "5"], "2": ["E", "6"], "3": ["D0", "DB0", "7"], "4": ["D1", "DB1", "8"], "5": ["D2", "DB2", "9"], "6": ["D3", "DB3", "10"],
@@ -16,7 +16,7 @@
    "screen": {"looks": "characters", "columns": 16, "rows": 2}
   },
   "Miscellaneous.BoardmanHd44780_20x4": {
-   "names": ["LCD2004", "NHD0420", "RC2004", "WC2004"],
+   "names": ["LCD2004", "NHD0420", "RC2004", "RC2004x", "WC2004", "WC2004x"],
    "bus": ["gpio"], "outputs": [], "ctors": [[]], "like": "Miscellaneous.BoardmanHd44780",
    "screen": {"looks": "characters", "columns": 20, "rows": 4}
   }

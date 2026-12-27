@@ -1,5 +1,5 @@
 /* element {"kind":"readout","title":"Readout","group":"Displays","about":"Several values by name, each with its last few seconds as a small curve.",
- "size":[5,5],"least":[4,2],
+ "size":[5,5],"least":[4,2],"grows":true,
  "bind":{"values":{"way":"out","takes":["number","level","switch"],"many":true,"label":"Values"}},
  "props":{"seconds":{"type":"number","default":5,"label":"Seconds in the curves"}},
  "fits":{"numbers":10}} */

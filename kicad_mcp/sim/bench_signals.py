@@ -85,7 +85,7 @@ class Printed:
 
 def pretty(net: str) -> str:
     """A net's or a part value's name as people read it: STICK2 -> Stick 2, BTN_A -> A, /mcu/LED_STATUS -> LED status."""
-    name = str(net).rsplit("/", 1)[-1].strip("~{}")
+    name = str(net).rsplit("/", 1)[-1].replace("{slash}", "/").replace("~{", "").strip("~{}").replace("}", "")
     if name.startswith("Net-("):
         return name[5:].rstrip(")")
     name = re.sub(r"^(?:BTN|BUTTON|KEY|SW)[_\s-]+(?=\w)", "", name, flags=re.I)

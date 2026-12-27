@@ -79,6 +79,7 @@ svg text { font-family:inherit; }
 input[type=range].fader { width:100%; accent-color:var(--hot); height:26px; margin:0; touch-action:none; }
 
 /* arranging */
+body.arranging #tools { position:sticky; top:0; z-index:9; background:var(--mat); padding-top:6px; }
 body.arranging #desk { background-image:linear-gradient(var(--mat-line) 1px,transparent 1px); background-size:100% calc(var(--row) + var(--gap)); background-position:0 -5px; min-height:70vh; }
 .cover { position:absolute; inset:0; z-index:3; cursor:move; touch-action:none; border:2px solid transparent; border-radius:6px; background:none; padding:0; }
 .cover:hover { border-color:color-mix(in srgb,var(--focus) 50%,transparent); } .el.chosen .cover { border-color:var(--focus); }

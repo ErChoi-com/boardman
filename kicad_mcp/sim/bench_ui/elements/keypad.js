@@ -2,7 +2,7 @@
  "size":[6,5],"least":[3,2],
  "bind":{"keys":{"way":"in","takes":["switch","level"],"many":true,"label":"Buttons"}},
  "props":{"colour":{"type":"colour","default":"#4b5558","label":"Caps"},"latch":{"type":"bool","default":false,"label":"Stay down until pressed again"},"keys":{"type":"text","default":"","label":"Keys on the keyboard, one for each: w a s d"}},
- "fits":{"buttons":10}} */
+ "fits":{"buttons":10,"inputs":10}} */
 Bench.element("keypad", {
   draw(body, me) {
     const { s } = Bench, wires = me.wires("keys"), wide = Math.ceil(Math.sqrt(wires.length));

@@ -1,5 +1,5 @@
 /* element {"kind":"usb","title":"USB host","group":"Tools","about":"What a computer on the other end sees: whether it took the board, the last report field by field; and a report sent to the board.",
- "size":[6,6],"least":[5,4],"whole":"usb","bind":{},"props":{},
+ "size":[6,6],"least":[5,4],"grows":true,"whole":"usb","bind":{},"props":{},
  "fits":{"usb":10}} */
 Bench.element("usb", {
   draw(body, me) {

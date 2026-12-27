@@ -59,11 +59,13 @@ const Bench = (() => {
   }
   // inputs go one after another; of a dragged one only its newest value waits, a press and its release both arrive
   let waiting = [], sending = false;
+  const given = new Map();              // what was just given and no sample tells of yet: a paused board stands still, its knobs don't
   function send(to, value) {
     const i = waiting.findIndex((w) => w.to === to);
     if (i >= 0 && typeof value !== "boolean" && typeof waiting[i].value === "number" && typeof value === "number" && !to.startsWith("turn:")) waiting[i].value = value;
     else waiting.push({ to, value });
     if (!head.follow) latest();
+    if (!to.startsWith("turn:")) { given.set(to, { value, sent: false }); changed = true; }
     pump();
   }
   async function pump() {
@@ -73,7 +75,8 @@ const Bench = (() => {
       const values = {};
       while (waiting.length && !(waiting[0].to in values)) { const w = waiting.shift(); values[w.to] = w.value; }
       const since = performance.now();
-      try { await call("/api/act", { do: "give", values }); } catch (e) { complain(e); }
+      try { await call("/api/act", { do: "give", values }); } catch (e) { complain(e); for (const to of Object.keys(values)) given.delete(to); }
+      for (const to of Object.keys(values)) if (given.get(to)?.value === values[to]) given.get(to).sent = true;
       await new Promise((r) => setTimeout(r, Math.max(0, SEND_MS - (performance.now() - since))));
     }
     sending = false;
@@ -87,7 +90,7 @@ const Bench = (() => {
     q.t.push(t); q.v.push(v);
     if (typeof last(v) !== "object") { q.lo = Math.min(q.lo, Array.isArray(v) ? v[1] : +v); q.hi = Math.max(q.hi, Array.isArray(v) ? v[2] : +v); }
   }
-  function forget() { series.clear(); head.follow = true; head.playing = false; for (const e of shown.values()) e.view?.clear?.(); }
+  function forget() { series.clear(); given.clear(); head.follow = true; head.playing = false; for (const e of shown.values()) e.view?.clear?.(); }
   function index(q, t) {                // of the last change at or before t
     let a = 0, b = q.t.length;
     while (a < b) { const m = (a + b) >> 1; if (q.t[m] <= t + 1e-12) a = m + 1; else b = m; }
@@ -96,6 +99,7 @@ const Bench = (() => {
   const moment = () => head.follow ? lastT : head.t, end = () => head.follow ? lastT : head.end;
   function look(t) { if (head.follow) head.end = lastT; head.follow = head.playing = false; head.t = clamp(t, 0, head.end); changed = true; paintRun(); }
   function read(to) {
+    if (head.follow && typeof given.get(to)?.value !== "object" && given.has(to)) return given.get(to).value;
     const q = series.get(to);
     if (!q || !q.t.length) return undefined;
     const i = head.follow ? q.t.length - 1 : index(q, head.t);
@@ -109,7 +113,7 @@ const Bench = (() => {
       for (const [uart, text] of Object.entries(r.text || {})) if (text) note("text:" + uart, r.samples[0][0], text);
     }
     for (const [t, now] of r.samples) for (const [to, v] of Object.entries(now)) note(to, t, v);
-    if (r.samples.length) changed = true;
+    if (r.samples.length) { changed = true; for (const [to, g] of given) if (g.sent) given.delete(to); }
     lastT = Math.max(r.t, r.samples.length ? r.samples[r.samples.length - 1][0] : 0);
     if (mode === LIVE && lastT > KEEP_LIVE_S) for (const q of series.values()) {
       const old = index(q, lastT - KEEP_LIVE_S);

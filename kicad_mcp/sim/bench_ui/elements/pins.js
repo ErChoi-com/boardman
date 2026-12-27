@@ -1,5 +1,5 @@
 /* element {"kind":"pins","title":"All pins","group":"Tools","about":"Every wired pin of the microcontroller: how the firmware set it up, its level, what drives it.",
- "size":[11,7],"least":[6,4],"dock":true,"whole":"pins","bind":{},"props":{},
+ "size":[11,7],"least":[6,4],"grows":true,"dock":true,"whole":"pins","bind":{},"props":{},
  "fits":{"pins":10}} */
 Bench.element("pins", {
   draw(body, me) {

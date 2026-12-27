@@ -1,5 +1,5 @@
 /* element {"kind":"scope","title":"Scope","group":"Displays","about":"Values over time, several in one picture. In the circuit a line is as thick as the voltage moves within a step.",
- "size":[11,6],"least":[5,4],
+ "size":[11,6],"least":[5,4],"grows":true,
  "bind":{"values":{"way":"out","takes":["number","level","switch"],"many":true,"label":"Values"}},
  "props":{"seconds":{"type":"number","default":null,"label":"Seconds across"},"min":{"type":"number","default":null,"label":"From"},"max":{"type":"number","default":null,"label":"To"},"each":{"type":"bool","default":false,"label":"A lane for each"}},
  "fits":{"curves":10,"rails":10}} */

@@ -2,7 +2,7 @@
  "size":[5,2],"least":[2,2],
  "bind":{"value":{"way":"out","takes":["number"],"label":"What it shows"}},
  "props":{"min":{"type":"number","default":null,"label":"From"},"max":{"type":"number","default":null,"label":"To"},"unit":{"type":"text","default":null,"label":"Unit"},"colour":{"type":"colour","default":"#d9480f","label":"Colour"},"stands":{"type":"bool","default":false,"label":"Upright"}},
- "fits":{"load":5}} */
+ "fits":{"pwm":10,"load":5}} */
 Bench.element("bar", {
   draw(body, me) {
     const { h, figure, clamp } = Bench, w = me.wire("value"), { min, max, unit } = me.range(), up = me.props.stands;

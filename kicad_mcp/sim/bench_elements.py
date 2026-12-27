@@ -8,7 +8,7 @@ The description: kind, title, group, about, size [columns, rows], least [columns
 bind {slot: {way: in|out|both, takes: [signal types], many: true, optional: true}}, the things it can be joined to;
 props {name: {type: number|text|colour|choice|bool, default, label, choices}}, what can be set on it;
 whole: "board", "pins" or "usb", for one that shows all of that and is joined to nothing in particular;
-dock: true for one that is read at length: it starts as a tab in the strip at the bottom of the page;
+grows: true for one that shows more when it is higher; dock: true for one that is read at length: it starts as a tab in the strip at the bottom of the page;
 fits {role: points}, how well it suits a thing of the board: bench_suggest takes the kind with the most points.
 No Renode, no files but these: the rules on what a layout may say are here, so the page and the tools keep the same ones.
 """
@@ -56,7 +56,7 @@ def _check(d: dict) -> dict:
         raise ValueError(f"kind {d['kind']!r}: small letters, digits, - and _ only")
     out = {"kind": d["kind"], "title": str(d.get("title") or d["kind"]), "group": str(d.get("group") or "Other"), "about": str(d.get("about") or ""),
            "size": _pair(d.get("size", [4, 4]), "size"), "least": _pair(d.get("least", [2, 2]), "least"),
-           "bind": {}, "props": {}, "fits": dict(d.get("fits") or {}), "whole": d.get("whole"), "dock": bool(d.get("dock"))}
+           "bind": {}, "props": {}, "fits": dict(d.get("fits") or {}), "whole": d.get("whole"), "dock": bool(d.get("dock")), "grows": bool(d.get("grows"))}
     if out["whole"] not in WHOLES:
         raise ValueError("whole is board, pins or usb")
     for slot, b in (d.get("bind") or {}).items():

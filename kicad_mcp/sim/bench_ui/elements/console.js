@@ -1,5 +1,5 @@
 /* element {"kind":"console","title":"Serial console","group":"Displays","about":"What the firmware prints on a serial port, and a line to type into it.",
- "size":[11,6],"least":[4,3],"dock":true,
+ "size":[11,6],"least":[4,3],"grows":true,"dock":true,
  "bind":{"text":{"way":"both","takes":["text"],"label":"Serial port"}},
  "props":{"ends":{"type":"choice","choices":["\\r\\n","\\n","\\r","nothing"],"default":"\\r\\n","label":"Sent after a line"},"types":{"type":"bool","default":true,"label":"With a line to type in"}},
  "fits":{"serial":10}} */

@@ -23,6 +23,7 @@ LIVE, CIRCUIT = "live", "circuit"
 MOST_SAMPLES = 40_000               # kept of each mode
 SLOW_EVERY = 5                      # variables are read in every so many steps: each read stops the simulator a moment
 MOST_LIVE_HZ = 25.0                 # of a generator in the live run
+DEAD_V = 0.02                       # a supply below this has nothing on it
 FAST_SLICE_S = 0.002                # the shortest step of the live run, while a generator needs it
 WAVES = ("steady", "sine", "square", "triangle", "ramp")
 STEPS_A_PERIOD = 20
@@ -48,6 +49,7 @@ class Desk:
         self.circuit: CircuitRun | None = None
         self.signals = {LIVE: Signals(bench)}
         self.given: dict = {}           # address -> the last value given to it; the generators' too
+        self._told: dict = {LIVE: {}, CIRCUIT: {}}      # what each run was last given of that
         self._samples = {LIVE: deque(maxlen=MOST_SAMPLES), CIRCUIT: deque(maxlen=MOST_SAMPLES)}
         self._last: dict = {LIVE: {}, CIRCUIT: {}}
         self._seq = {LIVE: 0, CIRCUIT: 0}
@@ -59,6 +61,7 @@ class Desk:
         bench.after_step.append(self._after)
         if look and not self.layout.elements:
             self._first_look()
+        self._early = not look and not self.layout.elements     # arranged before the firmware set anything up: again once it has
         if not self.layout.elements:
             self.suggest()
         self.sample(LIVE)
@@ -138,6 +141,10 @@ class Desk:
         new, self._cursors[mode] = s.bench.uart_since(self._cursors[mode])
         for uart, text in new.items():
             s.printed.feed(uart, text)
+        if self._early and mode == LIVE and self.bench.t >= FIRST_LOOK_S:
+            self._early = False
+            if not self.layout.saved:
+                self.suggest()
         if new and mode == LIVE:
             self._grow()
         wanted = self.joined()
@@ -189,6 +196,19 @@ class Desk:
             self.given[a] = v
             if v is None or v is False:
                 self.given.pop(a, None)
+            self._told[self.mode] = dict(self.given)
+
+    def _carry(self, mode: str):
+        """The inputs as they are now, to the run one goes to: what changed while the other one ran."""
+        was, self._told[mode] = self._told[mode], dict(self.given)
+        for a in dict.fromkeys([*was, *self.given]):
+            v = self.given.get(a, False if a.startswith("button:") else None)
+            if v == was.get(a, False if a.startswith("button:") else None) or v is None and not a.startswith("pin:"):
+                continue
+            if mode == CIRCUIT:
+                self._quietly(lambda a=a, v=v: self._give_circuit(a, v))
+            elif not isinstance(v, dict) and a != "supply":
+                self._quietly(lambda a=a, v=v: self.signals[LIVE].write(a, v))
 
     def _generator(self, a: str, w: dict) -> dict:
         d = self.here.describe(a)
@@ -245,6 +265,7 @@ class Desk:
         with self._lock:
             self._last[CIRCUIT] = {}
             self._samples[CIRCUIT].clear()
+        self._told[CIRCUIT] = dict(self.given)
         for a, v in list(self.given.items()):
             net = self._net(a)
             if net and net not in c.board.sticks and net not in c.board.instruments:
@@ -279,14 +300,15 @@ class Desk:
                 self.circuit = CircuitRun(self.bench, self.signals[LIVE].nets(), self._slice_done, self._prepare)
                 nets = {n for a in self._inputs() if (n := self._net(a))}
                 self.mode = CIRCUIT
+                self._told[CIRCUIT] = dict(self.given)
                 threading.Thread(target=self._quietly, args=(lambda: self.circuit.put_sources(nets),), daemon=True).start()
+            elif self.circuit.state != "starting":
+                threading.Thread(target=self._quietly, args=(lambda: self._carry(CIRCUIT),), daemon=True).start()
             self.mode = CIRCUIT
             return
         self.circuit.pause()
         self.mode = LIVE
-        for a, v in list(self.given.items()):       # what was changed meanwhile counts there too
-            if not isinstance(v, dict) and a != "supply":
-                self._quietly(lambda a=a, v=v: self.signals[LIVE].write(a, v))
+        self._carry(LIVE)
 
     def _inputs(self) -> list[str]:
         """The addresses the page's elements put something on."""
@@ -342,6 +364,10 @@ class Desk:
                "errors": list(b.errors), "noticed": list(b.state().get("noticed", []))}
         if self.mode == CIRCUIT:
             c = run.cosim
+            with self._lock:
+                dead = [a[6:] for a, v in self._last[CIRCUIT].items() if a.startswith("volts:") and run.t > .01 and v and max(map(abs, v)) < DEAD_V]
+            if dead:
+                out["noticed"].insert(0, f"{', '.join(dead)}: no voltage. Nothing in this circuit feeds {'it' if len(dead) == 1 else 'them'}: the microcontroller's supply is what the simulation puts in.")
             return {**out, "t": round(run.t, 6), "running": run.state == "running", "state": run.state, "error": run.error, "starts": run.starts,
                     "left": None if run.left == float("inf") else round(max(run.left, 0), 6), "slice_s": c.slice if c else None}
         return {**out, "t": round(b.t, 6), "running": b._running.is_set(), "state": "running" if b._running.is_set() else "paused", "speed": b.speed}
