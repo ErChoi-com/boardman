@@ -435,9 +435,12 @@ def read(key: str, path: str = "", where: dict | None = None, fields: list | Non
         room = limit_chars() or len(node)
         return {"characters": len(node), "offset": offset, "text": node[offset:offset + room - 200],
                 **({"next_offset": offset + room - 200} if offset + room - 200 < len(node) else {})}
-    is_map = isinstance(node, dict) and _is_map(node)
+    room = (limit_chars() or 1 << 62) - 300
+    # a dict is read as rows when it is a map, and when it is too long to be read at once
+    is_map = isinstance(node, dict) and (_is_map(node) or len(dumps(node)) > room and len(dumps(compact(node))) > room)
     if is_map:
-        node = [{"key": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in node.items()]
+        spread = all(isinstance(v, dict) and not v.keys() & {"key", "value"} for v in node.values())
+        node = [{"key": k, **(v if spread else {"value": v})} for k, v in node.items()]
     if not isinstance(node, list):
         if where or count_by:
             raise ValueError(f"path {path!r} is one thing, not a list: where and count_by need a list")
@@ -451,7 +454,6 @@ def read(key: str, path: str = "", where: dict | None = None, fields: list | Non
     page = rows[offset:offset + limit]
     if fields:
         page = [{k: r.get(k) for k in fields} if isinstance(r, dict) else r for r in page]
-    room = (limit_chars() or 1 << 62) - 300
     shown, size = [], 0
     for r in page:                      # as many whole rows as fit: a page is never cut inside
         size += len(dumps(r)) + 1

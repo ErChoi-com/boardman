@@ -130,13 +130,13 @@ def _all_of(key: str, path: str, read):
                     page["items"][0] = _all_of(key, row, read)
                 else:
                     for part in inside:
-                        if name is not None and set(page["items"][0]) == {"value"}:
-                            part = part.removeprefix(".value")          # a map's plain value, which only a page calls so
+                        node = page["items"][0]
+                        if name is not None and "value" in page["items"][0]:
+                            node, part = node["value"], part.removeprefix(".value")     # a map's plain value, which only a page calls so
                             if not part:
                                 page["items"][0]["value"] = _all_of(key, row, read)
                                 continue
                         *up, last = _steps(part)
-                        node = page["items"][0]
                         for step in up:
                             node = node[step]
                         node[last] = _all_of(key, row + part, read)
@@ -145,5 +145,5 @@ def _all_of(key: str, path: str, read):
             got = (got or []) + page["items"]
         at = page.get("next_offset")
     if isinstance(got, list) and page.get("map"):
-        return {r["key"]: r["value"] if set(r) == {"key", "value"} else {k: v for k, v in r.items() if k != "key"} for r in got}
+        return {r["key"]: r["value"] if "value" in r else {k: v for k, v in r.items() if k != "key"} for r in got}
     return got

@@ -78,7 +78,7 @@ def _flat(rows: list) -> list:
     """Rows with the small dicts that all of them have at one key written as fields: at: {x, y} -> at.x, at.y."""
     for k in list(rows[0]):
         first = rows[0][k]
-        if isinstance(first, dict) and 0 < len(first) <= 6 and "." not in k and not any("." in str(f) or isinstance(v, (dict, list)) for f, v in first.items()) \
+        if isinstance(first, dict) and 0 < len(first) <= 6 and not any("." in str(f) or isinstance(v, (dict, list)) for f, v in first.items()) \
                 and all(isinstance(r.get(k), dict) and r[k].keys() == first.keys() for r in rows):
             rows = [{n: v for f, x in r.items() for n, v in ([(f"{k}.{i}", y) for i, y in x.items()] if f == k else [(f, x)])} for r in rows]
     return rows
@@ -109,6 +109,8 @@ def _usual(texts: list, name: str) -> int | None:
 
 def _tables(rows: list, any_order: bool, names: list | None = None) -> list:
     """The rows (of a map: the values of `names`) as one table, and as groups by the columns that would save most."""
+    if any("." in str(k) for r in rows for k in r):         # would read as a field of a field
+        return []
     rows = _flat(rows)
     count, nulls = {}, set()
     for r in rows:
