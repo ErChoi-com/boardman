@@ -42,7 +42,7 @@ from .backend import Backend, Snapshot
 from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decode_pin, timer_duty  # noqa: F401  (used from here too)
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
-from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode,
+from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
                        pin_name, read_firmware, renode_exe)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
@@ -207,7 +207,7 @@ def _rail_leds(S: _Sch, gpio_leds: set) -> list:
 
 def _switched_loads(S: _Sch, pin: str, net: str) -> list:
     """Loads a transistor switches from this pin: pin -> (series R) -> gate/base of Q -> its drain or
-    collector net -> the motor / buzzer / relay on it."""
+    collector net -> the motor / buzzer / relay on it. on: the pin's level that turns it on."""
     out = []
     for n, _ in S.through_r(net):
         for q, p in S.nets.get(n, []):
@@ -230,14 +230,15 @@ def _switched_loads(S: _Sch, pin: str, net: str) -> list:
                         kind = "connector"
                     if kind is None:
                         continue
-                    out.append({"ref": r, "kind": kind, "value": info.get("value", ""), "via": q, "pin": pin})
+                    out.append({"ref": r, "kind": kind, "value": info.get("value", ""), "via": q, "pin": pin,
+                                "on": "low" if p_channel(S.parts[q]) else "high"})
     return out
 
 
 def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: str | None = None) -> dict:
     """The bench's view of a board: its Renode machine (written to out_dir) and every input and
     output the bench offers. No Renode needed."""
-    S = _Sch(schematic, mcu)
+    S = _Sch(schematic, mcu, fitted=True)
     fw = read_firmware(firmware) if firmware else {"mcu": None, "pins": {}}
     ex = export_renode(schematic, out_dir, firmware, None, mcu)
     info = repl_info(ex["cpu"])
@@ -264,6 +265,10 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
+            # the pins and alternate functions on which a timer's channel comes out complementary (CHxN)
+            "timer_n_af": sorted(f"{port}#{pin}@{int(af)}" for port in ports for pin, *afs in
+                                 (re.findall(r"\d+", x) for x in re.findall(r"\[([\d,\s]+)\]", periph[port]["props"].get("invertedAFPins", "")))
+                                 for af in afs),
             "uarts": uarts + ([ex["usb"]] if ex["usb"] else []),
             "firmware_uarts": ex["uarts"] + ([ex["usb"]] if ex["uarts"] and ex["usb"] else []),
             "not_simulated": not_simulated, **board}
@@ -285,12 +290,12 @@ def board_plan(S: _Sch, fw: dict, ex_leds: dict, ex_buttons: dict, place, adc_ch
         function = str(f.get("function") or "")
         m = re.search(r"ADC\d*_IN(\d+)", function, re.I)
         ch = int(m.group(1)) if m else adc_channel(pin)
-        m = re.search(r"TIM(\d+)_CH(\d+)", function, re.I)
+        m = re.search(r"TIM(\d+)_CH(\d+)(N?)", function, re.I)
         timer = (f"timer{m.group(1)}", int(m.group(2)) - 1) if m else None
         far = _far_parts(S, net, num)
         pins[pin] = {"pin": pin, "net": net, "port": port, "line": line, "function": function or None,
                      "label": f.get("label"), "button": button_pins.get(pin), "led": led_pins.get(pin),
-                     "adc_channel": ch if has_adc else None, "timer": timer,
+                     "adc_channel": ch if has_adc else None, "timer": timer, "timer_n": bool(m and m.group(3)),
                      "pull_external": _external_pull(S, net), "parts": [r for r, _ in far],
                      "usb": bool(USB_PIN_FUNCTION.search(function) or USB_PIN_FUNCTION.search(net))}
     buttons = [{"id": ref, "ref": ref, "pin": d["pin"], "net": pins.get(d["pin"], {}).get("net"),
@@ -390,6 +395,7 @@ class Bench:
         self.pressed = {b["id"]: False for b in self.plan["buttons"]}
         self.held = {}                  # pin -> True / False: held by the user (else follows the pulls)
         self.volts = {a["pin"]: round(self.plan["vref"] / 2, 4) for a in self.plan["analog"]}
+        self.top = self.plan["vref"]    # the most volts an analog input takes: the supply, as the circuit has it
         self.usbip_port = None
         self.driven: set = set()        # the analog inputs someone gave volts: a digital read sees those too
         self.led_events: list = []
@@ -489,7 +495,8 @@ class Bench:
             elif q.get("mode") == "out":
                 drive = float(q.get("level", 0))
             else:
-                drive = 0.0
+                drive = None            # nothing drives the gate: off
+            drive = 0.0 if drive is None else 1 - drive if ld["on"] == "low" else drive
             loads[ld["ref"]] = {"kind": ld["kind"], "drive": round(drive, 4), "pin": ld["pin"], "via": ld["via"]}
         buttons = {b["id"]: {"pressed": self.pressed[b["id"]], "pin": b["pin"],
                              "level": pins.get(b["pin"], {}).get("level")} for b in p["buttons"]}
@@ -597,8 +604,8 @@ class Bench:
                 self._analog_level(d, str(value).lower())
             elif kind == "analog":
                 v = float(value)
-                if not 0 <= v <= self.plan["vref"] + 1e-9:
-                    raise ValueError(f"{d['net']}: {v} V is outside 0..{self.plan['vref']} V (the ADC's reference)")
+                if not 0 <= v <= self.top + 1e-9:
+                    raise ValueError(f"{d['net']}: {v} V is outside 0..{self.top:g} V (the ADC's reference)")
                 self.volts[d["pin"]] = round(v, 4)
                 self.held.pop(d["pin"], None)
                 self.driven.add(d["pin"])
@@ -638,6 +645,7 @@ class Bench:
     def set_supply(self, vcc: float, avcc: float | None = None, aref: float | None = None):
         with self._turn():
             self.backend.set_supply(vcc, avcc, aref)
+            self.top = max(self.plan["vref"], vcc)
 
     def systick_load(self) -> int | None:
         with self._turn():

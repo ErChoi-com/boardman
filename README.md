@@ -495,7 +495,7 @@ TI's table, and a part that names no maker is refused, saying so.
 A register table is JSON written from the part's datasheet: its registers with offset, width, reset and
 access (`r`, `w`, `rw`; `w1c` / `w1s` / `w1t` and `w0c` / `w0s` / `w0t` for bits a written 1 or 0 clears,
 sets or toggles; `wclr` / `wset` for any write; `rclr` / `rset` for bits a read clears or sets, after
-SystemRDL as PeakRDL-renode maps it; per register or per field), the I2C base address and what each
+SystemRDL as PeakRDL-renode maps it; per register or per field; `reset_bits` for a bit that resets the whole part), the I2C base address and what each
 address pin adds (`straps`), and a `datasheet` link; the full format is in `kicad_mcp/renode_stub.py`.
 A table that would give broken or unreachable code is refused with the reason: a register name that is
 not letters, digits and `_`, a hook property that is not a C# property name, a width past 64 bits, an
