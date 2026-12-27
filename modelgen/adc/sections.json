@@ -1,5 +1,5 @@
 {
- "_about": "The ADC sections, their versions, the fields each version needs, the versions it goes with, and how to tell the versions apart from the manual. check_recipe.py checks recipes against this file; TracewrightAdc.cs implements each version. A version not listed here does not exist: a chip that fits none is reported, not fitted.",
+ "_about": "The ADC sections, their versions, the fields each version needs, the versions it goes with, and how to tell the versions apart from the manual. check_recipe.py checks recipes against this file; BoardmanAdc.cs implements each version. A version not listed here does not exist: a chip that fits none is reported, not fitted.",
  "sections": {
   "power": {
    "tell": "Find what the manual requires before the ADC may be enabled or calibrated.",

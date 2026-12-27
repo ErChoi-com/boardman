@@ -1376,7 +1376,7 @@ def _port_number(sn):
 # ----------------------------------------------------------------------------- our own models
 OWN = os.environ.get("MODELGEN_OWN_MODELS", "1") != "0"   # =0: Renode's classes only (to compare)
 REPO = Path(__file__).resolve().parents[2]
-MODELS = REPO / "kicad_mcp" / "data" / "renode"   # our C# peripherals (Tracewright<Name>.cs), compiled by Renode
+MODELS = REPO / "kicad_mcp" / "data" / "renode"   # our C# peripherals (Boardman<Name>.cs), compiled by Renode
 NEEDS = "// needs: "             # a repl's line naming a C# file to compile (`include @`) before loading it
 
 
@@ -1386,7 +1386,7 @@ def _bits(shape, offset) -> int:
 
 
 def _g0_exti(sp):
-    """Constructor arguments of TracewrightExtiG0 for an SVD block of its layout, or None. The layout is
+    """Constructor arguments of BoardmanExtiG0 for an SVD block of its layout, or None. The layout is
     RM0444's (G0), RM0490's (C0), RM0438's (L5), RM0456's (U5), RM0493's (WBA): RTSR1 0x00, FTSR1, SWIER1,
     RPR1, FPR1 at 4-byte steps, EXTICR1-4 0x60-0x6C, IMR1 0x80, EMR1 0x84; a second bank of lines where the
     SVD lists RTSR2 (and its four companions after it) and IMR2/EMR2. The lines are the fields the SVD gives."""
@@ -1428,7 +1428,7 @@ def _g0_exti(sp):
 
 # class: (C# file in MODELS, {"takes_ports", "takes_wire"}, constructor arguments for an SVD block or None)
 OWN_MODELS = {
-    "IRQControllers.TracewrightExtiG0": ("TracewrightExtiG0.cs", {"takes_ports", "takes_wire"}, _g0_exti),
+    "IRQControllers.BoardmanExtiG0": ("BoardmanExtiG0.cs", {"takes_ports", "takes_wire"}, _g0_exti),
 }
 
 

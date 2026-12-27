@@ -2,8 +2,8 @@
 
     python3 -I run_fw.py <repl> <elf> <adc block> <results address> <words> <seconds> ch=volts...
 
-Prints one line per word: index and value (hex). Every kicad_mcp/data/renode/Tracewright*.cs is included, as
-the run_firmware tool does. The ADC block must have SetChannelVolts (TracewrightAdc); for a model whose ADC is
+Prints one line per word: index and value (hex). Every kicad_mcp/data/renode/Boardman*.cs is included, as
+the run_firmware tool does. The ADC block must have SetChannelVolts (BoardmanAdc); for a model whose ADC is
 one of Renode's classes, give the channel voltages as 'renode:' + ch=volts and they are fed with Renode's
 own per-channel sources (sysbus.<adc>.<adc>-channelN Volts) where the class has them, else FeedSample.
 """
@@ -15,16 +15,16 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CS = sorted(glob.glob(os.path.join(HERE, "..", "..", "kicad_mcp", "data", "renode", "Tracewright*.cs")))
+CS = sorted(glob.glob(os.path.join(HERE, "..", "..", "kicad_mcp", "data", "renode", "Boardman*.cs")))
 
 
-def run(repl, elf, adc, addr, words, seconds, volts, renode=None, feed="tracewright", extra=""):
+def run(repl, elf, adc, addr, words, seconds, volts, renode=None, feed="boardman", extra=""):
     renode = renode or os.path.join(os.environ.get("RENODE", "/home/user/dl/renode117_1/renode_1.17.1-portable"), "renode")
     lines = [f"include @{os.path.abspath(c)}" for c in CS]
     lines += ["mach create", f"machine LoadPlatformDescription @{os.path.abspath(repl)}",
               f"sysbus LoadELF @{os.path.abspath(elf)}"]
     for ch, v in volts.items():
-        if feed == "tracewright":
+        if feed == "boardman":
             lines.append(f"{adc} SetChannelVolts {ch} {v}")
         elif feed == "channel":
             lines.append(f"{adc}.{adc}-channel{ch} Volts {v}")
@@ -52,7 +52,7 @@ def run(repl, elf, adc, addr, words, seconds, volts, renode=None, feed="tracewri
 
 def main(argv):
     repl, elf, adc, addr, words, seconds = argv[1:7]
-    feed = "tracewright"
+    feed = "boardman"
     volts = {}
     for a in argv[7:]:
         if a.startswith("feed="):

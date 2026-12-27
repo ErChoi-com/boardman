@@ -48,7 +48,7 @@ def main(argv):
     repl = os.path.join(work, f"g431_hal.{'today' if today else 'recipe'}.repl")
     open(repl, "w").write(text)
     vals, out = run_fw.run(repl, elf, "adc1", 0x20002000, 20, "0.2", VOLTS,
-                           feed="channel" if today else "tracewright")
+                           feed="channel" if today else "boardman")
     counts = {"passed": 0, "FAILED": 0, "not judged": 0}
     for r in expected()["results"]:
         v = T.judge(r, vals[r["word"]])

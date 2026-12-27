@@ -21,9 +21,9 @@ using Antmicro.Renode.Peripherals.Bus;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
-    public class TracewrightReadyRcc : IDoubleWordPeripheral, IKnownSize
+    public class BoardmanReadyRcc : IDoubleWordPeripheral, IKnownSize
     {
-        public TracewrightReadyRcc(IMachine machine, long size = 0x400, string resets = "", string follows = "",
+        public BoardmanReadyRcc(IMachine machine, long size = 0x400, string resets = "", string follows = "",
             string switches = "")
         {
             Size = size;

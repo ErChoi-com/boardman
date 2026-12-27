@@ -2,7 +2,7 @@
 
     python3 -I run_tests.py <chip> recipe|today <generated .repl> <work dir> [fault=<name>] [seconds]
 
-recipe: the generated model with its ADC replaced by TracewrightAdc built from recipes/stm32<chip>.json
+recipe: the generated model with its ADC replaced by BoardmanAdc built from recipes/stm32<chip>.json
         (recipes/<chip>.json for a non-ST chip, py32f030).
 today:  the generated model as it is (today's generator, the comparison), voltages fed through the
         Renode class's own interface.
@@ -78,8 +78,8 @@ def main(argv):
                        os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl")),
                        os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
         if fault:
-            text = re.sub(rf"(^{adc}: Analog.TracewrightAdc[^\n]*\n)", rf"\1    {fault}: true\n", text, flags=re.M)
-        feed = "tracewright"
+            text = re.sub(rf"(^{adc}: Analog.BoardmanAdc[^\n]*\n)", rf"\1    {fault}: true\n", text, flags=re.M)
+        feed = "boardman"
     else:
         cls = re.search(rf"^{adc}: Analog\.(\w+)", text, re.M).group(1)
         feed = TODAY_FEED.get(cls, "channel")

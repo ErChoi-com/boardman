@@ -1,4 +1,4 @@
-"""Arguments of our TracewrightReadyRcc (kicad_mcp/data/renode) for an SVD block that no Renode class fits:
+"""Arguments of our BoardmanReadyRcc (kicad_mcp/data/renode) for an SVD block that no Renode class fits:
 from the SVD's field names, the ready flags a clock setup waits on. A field X..ON with a field X..RDY in the
 same register (CR.HSION, CR.HSIRDY): the ready flag follows the enable bit. Fields SW and SWS in one register
 of one width (CFGR.SW, CFGR.SWS): the status follows the switch. Only a block with at least one such pair
@@ -9,8 +9,8 @@ import re
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 
-CLASS = "Miscellaneous.TracewrightReadyRcc"
-FILE = "TracewrightReadyRcc.cs"
+CLASS = "Miscellaneous.BoardmanReadyRcc"
+FILE = "BoardmanReadyRcc.cs"
 
 
 def _int(s, default=None):

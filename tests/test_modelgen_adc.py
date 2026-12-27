@@ -119,8 +119,8 @@ def test_build_replaces_the_block_and_names_the_class(tmp_path):
           "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n"
     out = build.build(str(ADC / "recipes" / "stm32f103.json"), gen, str(SVD), str(MANUALS))
     assert "Analog.STM32_ADC" not in out
-    assert "adc1: Analog.TracewrightAdc @ sysbus 0x40012400" in out
-    assert "// needs: kicad_mcp/data/renode/TracewrightAdc.cs" in out
+    assert "adc1: Analog.BoardmanAdc @ sysbus 0x40012400" in out
+    assert "// needs: kicad_mcp/data/renode/BoardmanAdc.cs" in out
     assert "    IRQ -> nvic@18" in out and "    DMARequest -> dma1@1" in out
     out = build.set_memory(out, ["flash=0x08000000:0x20000"])
     assert "size: 0x20000" in out and out.count("flash:") == 1
@@ -137,13 +137,13 @@ def test_build_refuses_a_recipe_with_faults(tmp_path):
 
 
 def test_every_version_is_in_the_module():
-    cs = (ADC.parent.parent / "kicad_mcp" / "data" / "renode" / "TracewrightAdc.cs").read_text()
+    cs = (ADC.parent.parent / "kicad_mcp" / "data" / "renode" / "BoardmanAdc.cs").read_text()
     spec = json.loads((ADC / "sections.json").read_text())["sections"]
     for name, sec in spec.items():
         for v, d in sec.get("versions", {}).items():
             impl = d.get("implemented_by", f"{name} {v}").split()[1]
             if impl != "none":
-                assert f'"{impl}"' in cs, f"{name} version {v} is not in TracewrightAdc.cs"
+                assert f'"{impl}"' in cs, f"{name} version {v} is not in BoardmanAdc.cs"
 
 
 def test_puya_manual_contents_and_figures():

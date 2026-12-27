@@ -32,9 +32,9 @@ using Antmicro.Renode.Peripherals.Bus;
 
 namespace Antmicro.Renode.Peripherals.IRQControllers
 {
-    public class TracewrightExtiG0 : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver, ILocalGPIOReceiver, INumberedGPIOOutput
+    public class BoardmanExtiG0 : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver, ILocalGPIOReceiver, INumberedGPIOOutput
     {
-        public TracewrightExtiG0(IMachine machine, uint configurableLines1, uint lines1, uint configurableLines2 = 0,
+        public BoardmanExtiG0(IMachine machine, uint configurableLines1, uint lines1, uint configurableLines2 = 0,
             uint lines2 = 0, int bank2Offset = -1, int mask2Offset = -1, uint mask1Reset = 0, uint mask2Reset = 0,
             bool faultPendingNotCleared = false,
             bool faultBothEdges = false, bool faultMaskIgnored = false)
@@ -228,7 +228,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
 
         private class PortInput : IGPIOReceiver
         {
-            public PortInput(TracewrightExtiG0 parent, int port)
+            public PortInput(BoardmanExtiG0 parent, int port)
             {
                 this.parent = parent;
                 this.port = port;
@@ -259,7 +259,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             }
 
             private readonly bool[] state = new bool[16];
-            private readonly TracewrightExtiG0 parent;
+            private readonly BoardmanExtiG0 parent;
             private readonly int port;
         }
 

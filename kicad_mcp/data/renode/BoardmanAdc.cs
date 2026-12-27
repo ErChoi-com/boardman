@@ -56,9 +56,9 @@ using Newtonsoft.Json.Linq;
 
 namespace Antmicro.Renode.Peripherals.Analog
 {
-    public class TracewrightAdc : IDoubleWordPeripheral, IWordPeripheral, IBytePeripheral, IKnownSize
+    public class BoardmanAdc : IDoubleWordPeripheral, IWordPeripheral, IBytePeripheral, IKnownSize
     {
-        public TracewrightAdc(IMachine machine, string recipe, double referenceVoltage = 3.3, IDMA dmaPeripheral = null,
+        public BoardmanAdc(IMachine machine, string recipe, double referenceVoltage = 3.3, IDMA dmaPeripheral = null,
             int dmaChannel = 0, bool faultFlagNotCleared = false, bool faultCalibrationNeverEnds = false,
             bool faultWrongChannelOrder = false, bool faultConvertWhileOff = false, uint calibrationFactor = 0x40,
             ulong conversionMicroseconds = 20, double adcClockHz = 4000000, ulong stepMicroseconds = 1)

@@ -26,7 +26,7 @@ today's generator. On the first held-out chip it needed new code. What it needs:
 |---|---|
 | sections | 11 |
 | section versions | 16 (plus keys for flags, overrun, data) |
-| module | `kicad_mcp/data/renode/TracewrightAdc.cs`, 699 lines, frozen at fa568a4 |
+| module | `kicad_mcp/data/renode/BoardmanAdc.cs` (then `TracewrightAdc.cs`), 699 lines, frozen at fa568a4 |
 | layouts as recipes without new code | 4 build chips (by construction); 0 of 1 held-out chip tried |
 
 Results on each chip's tests, written from the manuals by a separate agent. Words marked "not known" are not

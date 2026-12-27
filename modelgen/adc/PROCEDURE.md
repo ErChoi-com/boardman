@@ -4,7 +4,7 @@ You write one chip's ADC recipe: a JSON file that says, for each section of the 
 has, which register bits it uses, and where in ST's reference manual that is written. You choose; no script
 chooses for you. The checker only tells you what does not fit.
 
-Never edit `TracewrightAdc.cs`, `sections.json`, `check_recipe.py` or `build.py`. If the chip has something no
+Never edit `BoardmanAdc.cs`, `sections.json`, `check_recipe.py` or `build.py`. If the chip has something no
 version describes, say so in the recipe (below) and in your report: do not pick the nearest version.
 
 ## What you get

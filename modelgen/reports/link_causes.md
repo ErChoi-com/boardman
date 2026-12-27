@@ -444,7 +444,7 @@ commit's.
 | 1. H7: a GPIO interrupt never reaches the CPU | STM32H7_EXTI's outputs from the SVD's line names (`svdrepl._build`, Renode's INumberedGPIOOutput classes in `classes.json`) | fw/irq_run.py stm32h7 | fail | pass | caught |
 | 2. EXTI lines above 15 go around the EXTI | `extilines.route` | fw/rtc_run.py (RTC alarm through EXTI 17) | F4, H7 fail | pass | caught |
 | 3. SysTick at Renode's default 419 MHz | reset clock from the manual (`gen/resetclock.py`, `reset_clocks.json`); RCC classes linked to the NVIC | fw/tick_run.py | 6 of 8 families fail | 8 of 8 pass | caught |
-| 4. L151 (and 6 more families) have no RCC | our `TracewrightReadyRcc`, arguments from the SVD's fields (`gen/readyrcc.py`) | fw/rcc_run.py | fail | pass | caught |
+| 4. L151 (and 6 more families) have no RCC | our `BoardmanReadyRcc`, arguments from the SVD's fields (`gen/readyrcc.py`) | fw/rcc_run.py | fail | pass | caught |
 | 5. Generated F103's USART has no DMA link | DMA outputs no example shows: signals from the output's name (`dmalinks.by_name`) | fw/dma_run.py stm32f103 | fail | pass | caught |
 
 **1. H7 GPIO interrupt.** The leave-one-out H7 had no example of STM32H7_EXTI, so its outputs were left
@@ -520,7 +520,7 @@ HAL_Delay times on those models.
 **4. RCC where no class fits.** No Renode RCC class fits the L1 layout (best: STM32F0_RCC, register-name
 similarity 0.32), and Renode's own L151 file has only two Python stubs and a Tag. A left-out RCC meant every HAL clock
 wait ran to its timeout, and loops without a timeout hung.
-- `TracewrightReadyRcc` (kicad_mcp/data/renode) holds what firmware writes, from the SVD's reset values,
+- `BoardmanReadyRcc` (kicad_mcp/data/renode) holds what firmware writes, from the SVD's reset values,
   with two behaviours read off the SVD's field names. A ready flag follows its enable bit in one register
   (X..ON -> X..RDY), and the switch status follows the switch (SW -> SWS, same width). Those bits are
   read-only to firmware.

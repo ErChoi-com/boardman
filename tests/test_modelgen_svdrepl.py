@@ -1094,7 +1094,7 @@ def _exti_svd(work, bank2=False, imr_lines=20, emr_at=0x84):
 
 
 def test_own_exti_takes_its_lines_from_the_svd(work):
-    """An EXTI of the C0/G0 layout gets our TracewrightExtiG0 (Renode has no class that files edges, clears
+    """An EXTI of the C0/G0 layout gets our BoardmanExtiG0 (Renode has no class that files edges, clears
     pending bits and masks as RM0490 says), its lines from the SVD's RT and IM fields, a second bank where the
     SVD lists one in that layout; the F4 layout, or a second bank laid out otherwise, does not fit. Catches: a
     C0 shipped with Renode's STM32WBA_EXTI (a button counted twice), lines invented, an F4 EXTI swapped."""
@@ -1127,7 +1127,7 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
                    "links": [("AlarmIRQ", "exti", [19, 40])], "from": "g0:rtc (0.9)", "stem": "RTC"}}
     notes = M.own_models(gen, {})
     e = gen["exti"]
-    assert e["type"] == "IRQControllers.TracewrightExtiG0" and e["props"] == M._g0_exti(sp)
+    assert e["type"] == "IRQControllers.BoardmanExtiG0" and e["props"] == M._g0_exti(sp)
     assert e["copied"] == [] and e["irqs"] == {"0": [5], "19": [6]}, e        # line 25: no IM25 in the SVD
     assert any("lines [25]" in n for n in notes), notes
     notes = M.line_wires(gen)
@@ -1135,10 +1135,10 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     for p in gen.values():
         p.pop("svd", None)
     text = M.repl_text({"cpu": {"name": "CM0+", "fpu": False, "prio": 2}, "peripherals": gen, "reserved": []}, core=False)
-    assert text.splitlines()[0] == "// needs: kicad_mcp/data/renode/TracewrightExtiG0.cs"
+    assert text.splitlines()[0] == "// needs: kicad_mcp/data/renode/BoardmanExtiG0.cs"
     assert "// AlarmIRQ -> exti@19: the example's EXTI line, from g0:rtc" in text
     r = _write(work, "x.repl", text)
-    assert M.needs(r) == [M.MODELS / "TracewrightExtiG0.cs"] and M.needs(r)[0].exists()
+    assert M.needs(r) == [M.MODELS / "BoardmanExtiG0.cs"] and M.needs(r)[0].exists()
 
 
 def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):

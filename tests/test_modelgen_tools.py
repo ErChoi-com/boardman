@@ -226,7 +226,7 @@ def test_classprobe_finds_the_registers_a_class_leaves_unhandled(work):
     assert got["exti2"]["unhandled"] == [] and got["exti2"]["probed"] == [0, 0x0C, 0x60, 0x80], got
 
 
-EXTI_REPL = """exti: IRQControllers.TracewrightExtiG0 @ sysbus <0x40021800, +0x400>
+EXTI_REPL = """exti: IRQControllers.BoardmanExtiG0 @ sysbus <0x40021800, +0x400>
     configurableLines1: 0xFFFF
     lines1: 0x0008FFFF
     mask1Reset: 0x00080000
@@ -247,7 +247,7 @@ gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>
 
 
 def _exti_steps(work, fault=None):
-    """Drive our TracewrightExtiG0 from the monitor as RM0490 (C0) describes it: EXTICR1 gives line 1 to port
+    """Drive our BoardmanExtiG0 from the monitor as RM0490 (C0) describes it: EXTICR1 gives line 1 to port
     B, rising triggers on lines 0-1; the EXTI's outputs 1 and 19 drive port C's pins 1 and 3 (read in IDR)."""
     R = CM.renode_root()
     f = work / f"exti_{fault}.repl"
@@ -264,7 +264,7 @@ def _exti_steps(work, fault=None):
              "sysbus.exti OnGPIO 19 false", "sysbus.exti OnGPIO 19 true", ("RESET_L19_RAISED", out), ("RESET_EXTICR", E + 0x60),
              f"sysbus WriteDoubleWord {E} 0x3", "sysbus.gpioPortA OnGPIO 1 false",
              "sysbus.gpioPortA OnGPIO 1 true", ("RESET_RPR", E + 0xC)]
-    cmds = [f"include @{(G.MODELS / 'TracewrightExtiG0.cs').as_posix()}", "mach create",
+    cmds = [f"include @{(G.MODELS / 'BoardmanExtiG0.cs').as_posix()}", "mach create",
             f"machine LoadPlatformDescription @{f.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
     cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
     import subprocess

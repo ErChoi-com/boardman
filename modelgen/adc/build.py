@@ -1,4 +1,4 @@
-"""Build a chip's ADC from its recipe: put a TracewrightAdc block in place of the generated model's ADC block.
+"""Build a chip's ADC from its recipe: put a BoardmanAdc block in place of the generated model's ADC block.
 
     python3 -I build.py <recipe.json> <generated .repl> <out .repl> [name=base:size ...]
 
@@ -41,9 +41,9 @@ def build(recipe_path, repl_text, svd_root, manual_dir, faults_ok=False):
     if not at:
         raise SystemExit(f"cannot read {name}'s address")
     irqs = [ln.strip() for ln in old.splitlines() if re.match(r"\s*(IRQ\s*)?->", ln)]
-    lines = [f"// needs: kicad_mcp/data/renode/TracewrightAdc.cs",
+    lines = [f"// needs: kicad_mcp/data/renode/BoardmanAdc.cs",
              f"// The ADC built from {os.path.basename(recipe_path)} (modelgen/adc).",
-             f"{name}: Analog.TracewrightAdc @ sysbus {at.group(1)}",
+             f"{name}: Analog.BoardmanAdc @ sysbus {at.group(1)}",
              f'    recipe: "{os.path.abspath(recipe_path)}"']
     for ln in irqs:
         lines.append("    " + (ln if ln.startswith("IRQ") else "IRQ " + ln))

@@ -180,7 +180,7 @@ Checkpoint 10 below adds our own.
 
 ## Checkpoint 10: our own EXTI, the score split, more families
 
-### Our EXTI (`kicad_mcp/data/renode/TracewrightExtiG0.cs`)
+### Our EXTI (`kicad_mcp/data/renode/BoardmanExtiG0.cs`)
 
 One C# peripheral for the EXTI layout of RM0444 (G0), RM0490 (C0), RM0438 (L5), RM0456 (U5) and RM0493 (WBA):
 - the port select (EXTICR1-4) inside the EXTI;
@@ -199,8 +199,8 @@ EXTI, or a second bank laid out otherwise, keeps Renode's class. `MODELGEN_OWN_M
 comparison.
 
 **Packaging.** The processors session's convention:
-- `Tracewright<Name>.cs` in `kicad_mcp/data/renode/`, one class per file;
-- a generated repl names it on a first line, `// needs: kicad_mcp/data/renode/TracewrightExtiG0.cs`;
+- `Boardman<Name>.cs` in `kicad_mcp/data/renode/`, one class per file;
+- a generated repl names it on a first line, `// needs: kicad_mcp/data/renode/BoardmanExtiG0.cs`;
 - loadcheck, classprobe and the firmware runners `include` each file once, before loading.
 
 `run_firmware` does not read the line yet. Its `includes` list is where it would go, after the merge.
@@ -261,8 +261,8 @@ These are STM32 families Renode 1.17.1 does not ship, one part each from cmsis-s
 | STM32F303 (F3) | SYSCFG_COMP_OPAMP | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
 | STM32L476 (L4) | SYSCFG | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
 | STM32L4R5 (L4+) | SYSCFG | STM32F4_EXTI | 6 of 6, RPR1 n/a | same | fails PA1/PB1 |
-| STM32U073 (U0) | EXTI | TracewrightExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
-| STM32U575 (U5) | EXTI | TracewrightExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
+| STM32U073 (U0) | EXTI | BoardmanExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
+| STM32U575 (U5) | EXTI | BoardmanExtiG0 | 7 of 7 | fails PA0, RPR1, release, mask | fails PA0, release, PA1/PB1 |
 
 The 169c221 column is from the run before the audit, with the older five-item check; the auditor did not
 repeat it.
