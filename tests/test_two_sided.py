@@ -205,3 +205,24 @@ def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kep
         if ref in best[3]:
             at = b.FindFootprintByReference(ref).GetPosition()
             assert (mm(at.x), mm(at.y)) == pytest.approx(best[3][ref], abs=0.01), ref
+
+
+def test_the_wishes_together_and_apart_hold_on_a_full_board(work):
+    """On a board full on both sides the annealing found no room to bring a battery's parts together or a sensor away from a
+    coil, whatever their weight: the first layout has to know the wish. The two loose parts that came out farthest
+    from each other are wished together, and the one nearest to the coil away from it."""
+    case, where = _small(), {}
+
+    def lay(name, **kw):
+        pcb = build(work, case, name)
+        auto_place(pcb, sides="both", effort=0, **kw)
+        b = load(pcb)
+        where[name] = {f.GetReference(): f.GetPosition() for f in b.GetFootprints()}
+        return lambda a, c: (where[name][a] - where[name][c]).EuclideanNorm() / 1e6
+    off = lay("without")
+    loose = [r for r in where["without"] if r.startswith("R")]
+    a, c = max(((a, c) for a in loose for c in loose if a < c), key=lambda x: off(*x))
+    near = min((r for r in loose if r not in (a, c)), key=lambda r: off(r, "L1"))
+    now = lay("with", constraints={"together": [[a, c]], "apart": [{"refs": [near, "L1"], "min_mm": 15}]},
+              rules={"together_weight": 5, "apart_weight": 20})
+    assert now(near, "L1") >= min(14.9, off(near, "L1") + 3) and now(a, c) < off(a, c) / 2, (a, c, near, off(a, c), now(a, c), now(near, "L1"))
