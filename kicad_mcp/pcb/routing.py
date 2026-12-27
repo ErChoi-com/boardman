@@ -173,12 +173,25 @@ def delete_tracks(board_path: str, net: str | None = None, layer: str | None = N
     return f"Deleted {n} tracks/vias"
 
 
+def _thermal_vias(b, net: str) -> list:
+    """The through pads of net that sit in a surface pad of the same number: they are there to lead heat into the planes, and
+    nobody solders them by hand, which is what a pour's thermal spokes are for."""
+    out = []
+    for f in b.GetFootprints():
+        pads = [p for p in f.Pads() if p.GetNetname() == net]
+        flat = [p for p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+        out += [p for p in pads if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and any(
+            q.GetNumber() == p.GetNumber() and q.HitTest(p.GetPosition()) for q in flat)]
+    return out
+
+
 @mcp.tool()
 def add_zone(board_path: str, net: str, layer: str = "B.Cu", polygon_mm: list[list[float]] | None = None,
              clearance_mm: float = 0.3, min_width_mm: float = 0.25, priority: int = 0,
              fill: bool = True) -> dict:
     """Add a copper pour (e.g. a GND plane). polygon_mm defaults to the board outline's bounding box.
-    Fills all zones afterwards when fill=True."""
+    A chip's thermal vias (through pads under its exposed pad) join the net's pours solidly, not by thermal
+    spokes, unless the footprint says otherwise. Fills all zones afterwards when fill=True."""
     b = load(board_path)
     if polygon_mm is None:
         bb = b.GetBoardEdgesBoundingBox()
@@ -200,6 +213,9 @@ def add_zone(board_path: str, net: str, layer: str = "B.Cu", polygon_mm: list[li
     for x, y in polygon_mm:
         ol.Append(iu(x), iu(y))
     b.Add(z)
+    for p in _thermal_vias(b, net):
+        if p.GetLocalZoneConnection() == pcbnew.ZONE_CONNECTION_INHERITED:
+            p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_FULL)
     save(b, board_path)
     if fill:
         _fill(board_path)
