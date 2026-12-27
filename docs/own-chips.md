@@ -52,19 +52,26 @@ it. Look into a chip you got from someone else before you do.
 
 ## What the simulation covers
 
-The chip and the microcontroller share one clock of time. Every change of a pin reaches the chip at the moment the firmware made
-it, and every change of an output comes back, however short.
+The chip and the microcontroller share one time. Every change of a pin reaches the chip at the moment the firmware made it, and
+every change of an output comes back, however short. The microcontroller waits while SPI moves its bits.
 
 | Covered | Not covered |
 |---|---|
 | Logic, clock by clock | Delays inside the chip, so whether it is fast enough: that takes synthesis and layout |
 | SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
+| The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
 | A register that starts unknown: it starts random, the same in each run | I2C, UART and `inout` pins |
 | `$stop`, `$finish`, failed assertions: errors | Two-level logic only: no `x` or `z` |
 
 - An output is passed on at once when the firmware or a pin made it change, and otherwise within 0.1 ms: a pulse is never lost, but
   its time can be that much late. Don't measure a PWM by it.
+- Two changes of its inputs within one clock of the chip: a real one may miss the first. Here the second waits a clock, so nothing
+  is missed, and `not_modelled` says that it happened. The simulated processor runs at the speed of the pin file's `sysclk_hz`
+  (48 MHz without one on an STM32F0), somewhat faster than a real one, so take it as a hint.
+- An input that a resistor on the board holds, on a microcontroller pin that the firmware's pin file doesn't name as an output, stays
+  at the resistor's level.
+- Files the Verilog reads (`$readmemh`) are looked for from the chip's folder.
 - The chip isn't reset with the microcontroller, unless its reset pin is wired to it.
 - Only with the microcontrollers Renode runs: not yet beside an ATmega328P or an RP2040, and not on the bench (`bench_open`).
 
@@ -82,6 +89,5 @@ folder can be deleted at any time.
 ## Why not Renode's own link to Verilator
 
 Renode ships one (`plugins/IntegrationLibrary`). It joins a chip to the processor's memory bus (APB, AXI, Wishbone), which is
-right for a block inside a microcontroller and has no place for a part on a board: it knows no SPI and no pins. It also runs the
-chip's clock in blocks, a million cycles unless told otherwise, so pins that move within a block aren't seen in time. boardman uses a small C
-interface of its own (`kicad_mcp/data/silicon/`) that runs the chip to the exact moment each time something reaches it.
+right for a block inside a microcontroller and has no SPI for a part on a board. It also runs the chip's clock in blocks, a million
+cycles unless told otherwise, so pins that move within a block aren't seen in time. boardman uses a small C interface of its own (`kicad_mcp/data/silicon/`) that runs the chip to the exact moment each time something reaches it.

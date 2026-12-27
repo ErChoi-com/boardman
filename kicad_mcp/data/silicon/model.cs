@@ -6,7 +6,9 @@
 //
 // Time. Whenever something reaches the chip, and every 1 / PollHz seconds, it is run up to the machine's time. In Renode an
 // SPI byte takes no time, while the chip needs its clocks for one: the processor is made to wait for them (SkipTime), as it
-// does on a real board. And each change of a pin is given SettleClocks, so that no two of them fall in one clock.
+// does on a real board. SkipTime takes effect a little later, so what it still owes is counted as time gone by.
+// Two changes of pins within one clock of the chip: a real one may see only the last. Renode's processor is faster than the real
+// one, so that isn't an error here; the second waits for a clock, the processor with it, and a warning says so once.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -20,10 +22,9 @@ namespace Antmicro.Renode.Peripherals.SPI
 {
     public class @CLASS@ : ISPIPeripheral, IGPIOReceiver, INumberedGPIOOutput, IDisposable
     {
-        private const string Library = @"@LIBRARY@";
+        private const string Library = @"@LIBRARY@", Folder = @"@FOLDER@";
         private const ulong Hz = @HZ@;
         private const long HalfBit = @HALF@;            // clocks in half a period of SCK
-        private const long SettleClocks = HalfBit;
         private const long ResetClocks = @RESET_CLOCKS@;
         private const ulong PollHz = @POLL_HZ@;
         private const int MaxChanges = 1000;            // of the outputs in one step: beyond it they are too fast to pass on
@@ -31,21 +32,25 @@ namespace Antmicro.Renode.Peripherals.SPI
         private const int Mode = @MODE@;
         private static readonly int[] OutputPins = { @OUTPUTS@ };
 
-        // spiControl: the address of the STM32's SPI_CR1 this chip hangs on, to compare the firmware's SPI mode; 0: not compared
-        public @CLASS@(IMachine machine, ulong spiControl = 0)
+        // spiControl: the address of the STM32's SPI_CR1 this chip hangs on, to compare the firmware's SPI mode; 0: not compared.
+        // mosiWired, misoWired: whether the board joins these pins to the bus
+        public @CLASS@(IMachine machine, ulong spiControl = 0, bool mosiWired = true, bool misoWired = true)
         {
             this.machine = machine;
             this.spiControl = spiControl;
+            this.mosiWired = mosiWired;
+            this.misoWired = misoWired;
             var library = NativeLibrary.Load(Library);
             free = Function<FreeFunction>(library, "chip_free");
             error = Function<ErrorFunction>(library, "chip_error");
             get = Function<GetFunction>(library, "chip_get");
             set = Function<SetFunction>(library, "chip_set");
             run = Function<RunFunction>(library, "chip_run");
-            chip = Function<NewFunction>(library, "chip_new")();
+            chip = Function<NewFunction>(library, "chip_new")(Folder);
             var outputs = new Dictionary<int, IGPIO>();
             foreach(var pin in OutputPins) { outputs[pin] = new GPIO(); }
             Connections = outputs;
+            Check(run(chip, 0));                        // it may have stopped at its start
             if(Cs >= 0) { Check(set(chip, Cs, 1)); Check(set(chip, Sck, Mode >> 1)); }
             if(ResetPin >= 0)
             {
@@ -62,6 +67,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         }
 
         public IReadOnlyDictionary<int, IGPIO> Connections { get; }
+        public long Clocks { get { return clocks; } }
 
         // the inputs by name, for the monitor and run_firmware's {"part": ..., "set": {...}}
 @PROPERTIES@
@@ -81,17 +87,14 @@ namespace Antmicro.Renode.Peripherals.SPI
             for(var bit = 7; bit >= 0; bit--)
             {
                 if(late) { Pin(Sck, 1 - idle); }
-                Pin(Mosi, (data >> bit) & 1);
+                if(mosiWired) { Pin(Mosi, (data >> bit) & 1); }
                 Run(HalfBit);
-                received = (received << 1) | get(chip, Miso);
+                received = (received << 1) | (misoWired ? get(chip, Miso) : 0);
                 Pin(Sck, late ? idle : 1 - idle);
                 Run(HalfBit);
                 if(!late) { Pin(Sck, idle); }
             }
-            if(machine.SystemBus.TryGetCurrentCPU(out var cpu) && cpu is BaseCPU waiting)
-            {
-                waiting.SkipTime(TimeInterval.FromTicks((ulong)(16 * HalfBit) * TimeInterval.TicksPerSecond / Hz));
-            }
+            Wait(16 * HalfBit);
             return dead ? (byte)0xFF : (byte)received;
         }
 
@@ -99,17 +102,38 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void Input(int pin, bool level)
         {
+            if((get(chip, pin) != 0) == level) { return; }
             CatchUp();
+            if(fresh)
+            {
+                if(!tooShort) { tooShort = true; this.Log(LogLevel.Warning, "its inputs changed more than once within one of its clocks: a real chip may miss such a change, this one was given time for it"); }
+                Run(1);
+                Wait(1);
+            }
             Pin(pin, level ? 1 : 0);
-            Run(SettleClocks);
+            fresh = true;
         }
 
         private void CatchUp()
         {
-            if(machine.SystemBus.TryGetCurrentCPU(out var cpu)) { cpu.SyncTime(); }
-            var now = machine.ElapsedVirtualTime.TimeElapsed.Ticks;
+            var owed = 0UL;
+            if(machine.SystemBus.TryGetCurrentCPU(out var cpu))
+            {
+                cpu.SyncTime();
+                if(cpu is BaseCPU waiting) { owed = TimeInterval.FromCPUCycles(waiting.SkipInstructions, waiting.PerformanceInMips, out var _).Ticks; }
+            }
+            var now = machine.ElapsedVirtualTime.TimeElapsed.Ticks + owed;
             var due = (long)(now / TimeInterval.TicksPerSecond * Hz + now % TimeInterval.TicksPerSecond * Hz / TimeInterval.TicksPerSecond);
             if(due > clocks) { Run(due - clocks); }
+        }
+
+        // The processor waits for what the chip has just been run by
+        private void Wait(long n)
+        {
+            if(machine.SystemBus.TryGetCurrentCPU(out var cpu) && cpu is BaseCPU waiting)
+            {
+                waiting.SkipTime(TimeInterval.FromTicks((ulong)n * TimeInterval.TicksPerSecond / Hz));
+            }
         }
 
         private void Pin(int pin, int level) { Check(set(chip, pin, level)); PassOutputs(); }
@@ -117,6 +141,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private void Run(long n)
         {
             clocks += n;
+            if(n > 0) { fresh = false; }
             for(var changes = 0; n > 0 && !dead; changes++)
             {
                 n = Check(run(chip, n));                // it stops at each change of an output
@@ -141,9 +166,10 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void CompareMode()
         {
-            if(spiControl == 0 || compared) { return; }
-            compared = true;
-            var control = machine.SystemBus.ReadDoubleWord(spiControl);
+            if(spiControl == 0) { return; }
+            var control = machine.SystemBus.ReadDoubleWord(spiControl) & 0x83;
+            if(control == compared) { return; }
+            compared = control;
             var mode = (int)(control & 3);              // CPHA is bit 0, CPOL bit 1
             if(mode != Mode) { this.Log(LogLevel.Error, "the firmware uses SPI mode {0}, the chip mode {1}: on a real board the bytes would be wrong", mode, Mode); }
             if((control & (1u << 7)) != 0) { this.Log(LogLevel.Error, "the firmware sends each byte's lowest bit first (LSBFIRST), the chip takes the highest first"); }
@@ -151,7 +177,7 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private static T Function<T>(IntPtr library, string name) { return Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name)); }
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr NewFunction();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr NewFunction([MarshalAs(UnmanagedType.LPUTF8Str)] string folder);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void FreeFunction(IntPtr chip);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ErrorFunction(IntPtr chip);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int GetFunction(IntPtr chip, int pin);
@@ -167,6 +193,9 @@ namespace Antmicro.Renode.Peripherals.SPI
         private readonly ulong spiControl;
         private IntPtr chip;
         private long clocks;                            // the chip has run since the machine's time 0
-        private bool dead, compared, tooFast;
+        private uint? compared;                         // the bits of SPI_CR1 at the last comparison
+        private readonly bool mosiWired, misoWired;
+        private bool dead, tooFast, tooShort;
+        private bool fresh;                             // an input has changed since the chip's last clock
     }
 }

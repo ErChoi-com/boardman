@@ -555,6 +555,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     roles = _mcu_roles(schematic, S, fw)
     tables = load_register_tables(schematic, register_tables)
     attached, not_modelled, extra = [], [], []
+    outputs = {p for p, d in fw["pins"].items() if d["dir"] in ("out", "periph")} if fw else None
     pins_of: dict = {}                     # own chip's ref -> silicon.renode.wire's answer
     taken: dict = {}                       # (bus, addr) -> ref
     spi: dict = {}                         # controller -> [device dicts]
@@ -572,7 +573,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 if table:
                     tok, classes = table_token(table["table"]["part"]), [RS.repl_type(table["table"])]
         inst, lines_of = _bus_of(S, ref, roles)
-        chip = own.wire(S, ref, table["chip"]) if table and "chip" in table else None
+        chip = own.wire(S, ref, table["chip"], outputs) if table and "chip" in table else None
         if chip:
             pins_of[ref] = chip
             not_modelled += [{"ref": ref, "why": w} for w in chip["notes"]]
@@ -629,7 +630,11 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             body = params + [f"    {o} -> {_renode_port(p)[0]}@{_renode_port(p)[1]}" for o, p in irq]
             d.update(irq={o: p for o, p in irq}, body=body, mem=mem)
             if chip:
-                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + chip["lines"])
+                wired, notes, why = own.spi_lines(chip, lines_of, ctrl)
+                if why:
+                    break
+                not_modelled += [{"ref": ref, "why": w} for w in notes]
+                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
             elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
@@ -641,7 +646,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 taken[(ctrl, d["addr"])] = ref
                 attached.append(d)
             else:
-                cs = [chip["cs"]] if chip else [n for n, p in info["pins"].items()
+                cs = [chip["spi"]["cs"]] if chip else [n for n, p in info["pins"].items()
                                                 if any(t in CS_NAMES for t in _pin_tokens(p.get("name", "")))]
                 d["cs"] = None
                 if len(cs) == 1:
@@ -659,6 +664,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 spi.setdefault(ctrl, []).append(d)
     gpio: dict = {}
     for ctrl, devs in sorted(spi.items()):
+        if len(devs) > 1:
+            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (a chip of your own "
+                              "has no released output): on a real board that needs a tri-state buffer"} for d in devs if d.get("model") == OWN_CHIP]
         if len(devs) == 1 and devs[0]["cs"] == "GND":
             attached.append(devs[0])
             continue

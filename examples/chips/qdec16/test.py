@@ -113,3 +113,44 @@ def test_both_halves_of_the_count_are_of_one_moment(chip):
     chip.select(False)
     assert low | high << 8 == 0x00FF
     assert count(chip) == 0x0100
+
+
+def test_the_high_byte_is_held_by_reading_the_low_one_only(chip):
+    """The chip has the next register ready before it is asked for: with STATUS read alone, that is COUNT_L."""
+    chip.spi([CTRL, ENABLE])
+    chip.spi([COUNT, 0xFF, 0x00])
+    low = read(chip, COUNT)[0]
+    go_to(chip, 1)
+    read(chip, STATUS)
+    assert low | read(chip, COUNT + 1)[0] << 8 == 0x00FF
+
+
+def test_a_step_in_the_clock_that_clears_its_flag_is_not_lost(chip):
+    """MOVED is cleared 3 clocks after SCK's last rising edge, and a step sets it 4 clocks after the pin: one that comes a clock
+    before the edge meets the clearing, and has to win."""
+    chip.spi([CTRL, ENABLE])
+    for after in range(-4, 5):
+        position = count(chip) + 1
+        go_to(chip, position)
+        chip.select(True)
+        chip.spi_byte(STATUS)
+        for bit in range(7, 0, -1):
+            chip.set("mosi", 0)
+            chip.run(6)
+            chip.set("sck", 1)
+            chip.run(6)
+            chip.set("sck", 0)
+        chip.set("mosi", MOVED)
+        chip.run(6)
+        if after < 0:
+            go_to(chip, position + 1, -after)
+        chip.set("sck", 1)
+        if after >= 0:
+            chip.run(after)
+            go_to(chip, position + 1, 0)
+        chip.run(12)
+        chip.set("sck", 0)
+        chip.select(False)
+        assert count(chip) == position + 1
+        assert read(chip, STATUS)[0] == (MOVED if after >= -1 else 0), after
+        chip.spi([STATUS, MOVED])

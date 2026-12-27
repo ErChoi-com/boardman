@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .build import Built, build
-from .description import load, pin_key
+from .description import SPI_PINS, load, pin_key
 from .sim import RESET_CLOCKS
 
 MODEL = Path(__file__).parents[1] / "data" / "silicon" / "model.cs"
@@ -39,8 +39,9 @@ def write_model(built: Built, out: Path) -> Path:
     """The chip's C# model into the folder out."""
     d = built.description
     number = (lambda name: str(built.number(name))) if d.spi else (lambda name: "-1")
-    spi = {k.upper(): number(getattr(d.spi, k, "")) for k in ("sck", "mosi", "miso", "cs")}
-    values = {"PART": d.part, "CLASS": class_name(d.part), "LIBRARY": str(built.library).replace('"', '""'), "HZ": str(d.hz),
+    spi = {k.upper(): number(getattr(d.spi, k, "")) for k in SPI_PINS}
+    values = {"PART": d.part, "CLASS": class_name(d.part), "LIBRARY": str(built.library).replace('"', '""'),
+              "FOLDER": str(d.folder).replace('"', '""'), "HZ": str(d.hz),
               "HALF": str(d.spi_half), "RESET_CLOCKS": str(RESET_CLOCKS), "POLL_HZ": str(POLL_HZ), **spi,
               "RESET": str(built.number(d.reset)) if d.reset else "-1", "RESET_ACTIVE": str(d.reset_active), "MODE": str(d.spi.mode if d.spi else 0),
               "OUTPUTS": ", ".join(str(i) for i, p in enumerate(built.pins) if p.output and built.role(p) != "miso"),
@@ -64,10 +65,11 @@ def _idle_level(S, net: str) -> int | None:
     return rails.pop() if len(rails) == 1 else None
 
 
-def wire(S, ref: str, built: Built) -> dict:
+def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
     """What the schematic joins the pins of the part ref to:
-    {"lines": the part's .repl lines, "gpio": {port: [[line, target pin]]} for the microcontroller's outputs, "port": a port
-    one of the pins is on (or None), "notes": what the simulation leaves out, "pins": {symbol pin name: pin number}}."""
+    {"lines": the part's .repl lines, "gpio": {port: [[line, pin number]]} for the microcontroller's outputs, "port": a port
+    one of the pins is on (or None), "notes": what the simulation leaves out, "spi": {sck, mosi, miso, cs: symbol pin}}.
+    outputs: the MCU pins (PA5) the firmware's pin file says it drives; None without that file."""
     from ..firmware import _renode_port, pin_name
     from ..renode_parts import _mcu_pins_on
     d, symbol = built.description, S.parts[ref].get("pins", {})
@@ -80,30 +82,36 @@ def wire(S, ref: str, built: Built) -> dict:
     if missing := [p.name for p in built.pins if p.key not in nets]:
         raise ValueError(f"the symbol of {ref} has no pin for {', '.join(missing)} of {d.part} ({d.path}); it has "
                          f"{', '.join(sorted(p.get('name', '') for p in symbol.values()))}")
-    out = {"lines": [], "gpio": {}, "port": None, "notes": [], "cs": nums[pin_key(d.spi.cs)] if d.spi else None}
+    out = {"lines": [], "gpio": {}, "port": None, "notes": [], "spi": {k: nums[pin_key(getattr(d.spi, k))] for k in SPI_PINS} if d.spi else {}}
+    starts = {"reset": 1 - d.reset_active, "cs": 1}
     levels = []
     for i, p in enumerate(built.pins):
         role, net = built.role(p), nets[p.key].lstrip("/")
         joined = bool(net) and S.wired(net, nums[p.key])
         if role == "clock" and not joined:
             out["notes"].append(f"clock pin {p.name} is joined to nothing: the chip was simulated with its {d.hz} Hz all the same")
-        if role in ("clock", "sck", "mosi", "miso") or not joined:
+        if role in ("clock", "sck", "mosi", "miso"):        # the SPI lines: renode_parts compares them with the bus
+            continue
+        if not joined:
             if role is None and not p.output:
                 out["notes"].append(f"input {p.name} is joined to nothing and was simulated as 0")
             continue
-        ports = [q for n in _mcu_pins_on(S, net) if (g := pin_name(S.pin(S.mcu, n).get("name"))) and (q := _renode_port(g))]
-        if ports:
-            port, line = ports[0]
-            out["port"] = port
-            if p.output:
-                out["lines"].append(f"    {i} -> {port}@{line}")
-            else:
-                out["gpio"].setdefault(port, []).append([line, i])
+        gpios = [g for n in _mcu_pins_on(S, net) if (g := pin_name(S.pin(S.mcu, n).get("name"))) and _renode_port(g)]
         level = None if p.output else _idle_level(S, net)
-        starts = {"reset": 1 - d.reset_active, "cs": 1}.get(role, 0)
-        if level is not None and level != starts:
+        if level is not None and gpios and role != "cs" and not set(gpios) & (outputs or set()):
+            # Renode would give the pin the 0 of an MCU pin that nobody drives
+            out["notes"].append(f"{p.name} is held at {level} by the board: that {', '.join(gpios)} on the same net drives it is not in "
+                                f"the firmware's pin file{'' if outputs is not None else ' (none was given)'}, so it was left out")
+            gpios = []
+        for port, line in map(_renode_port, gpios):
+            out["port"] = port
+            if not p.output:
+                out["gpio"].setdefault(port, []).append([line, i])
+        if p.output and gpios:
+            out["lines"].append(f"    {i} -> {' | '.join(f'{port}@{line}' for port, line in map(_renode_port, gpios))}")
+        if level is not None and level != starts.get(role, 0):
             levels.append(f"        {p.key} {level}")
-        elif level is None and not ports and role is None:
+        elif level is None and not gpios and role is None:
             out["notes"].append(f"{'output' if p.output else 'input'} {p.name} on {net}: what is there isn't simulated"
                                 + ("" if p.output else f"; it was 0 (run_firmware's inputs can set it: {{\"part\": \"{ref}\", \"set\": {{\"{p.key}\": 1}}}})"))
     if levels:
@@ -111,6 +119,23 @@ def wire(S, ref: str, built: Built) -> dict:
     if d.spi:
         out["notes"].append(NOT_CHECKED.format(hz=d.spi.hz))
     return out
+
+
+def spi_lines(chip: dict, lines_of: dict, controller: str) -> tuple[list[str], list[str], str | None]:
+    """(.repl lines, notes, why not) of a chip's SPI pins against the bus they are on. lines_of: {SCK, MOSI, MISO: [symbol pins on
+    that line of the controller]}. A pin on another line than its own, or no clock: such a board doesn't work, so it isn't simulated."""
+    repl, notes = [], []
+    for line in ("SCK", "MOSI", "MISO"):
+        num = chip["spi"][line.lower()]
+        if num in lines_of.get(line, ()):
+            continue
+        on = next((other for other, nums in lines_of.items() if num in nums), None)
+        if on or line == "SCK":
+            return [], [], f"its {line} pin ({num}) is on {f'{on} of {controller}' if on else 'no SCK'}, not on {line} of {controller}"
+        repl.append(f"    {line.lower()}Wired: false")
+        notes.append(f"its {line} pin is not on {line} of {controller}: "
+                     + ("the chip was given no data" if line == "MOSI" else "the firmware read zeros"))
+    return repl, notes, None
 
 
 def spi_control(cpu: str | None, controller: str) -> list[str]:

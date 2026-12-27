@@ -15,7 +15,6 @@ enum { ENABLE = 1, IRQ_MOVED = 0x10, IRQ_ERROR = 0x20, IRQ_WRAP = 0x40 };
 
 static volatile int16_t position;
 static volatile uint8_t flags;
-static volatile uint32_t interrupts;
 
 static uint8_t spi(uint8_t out)
 {
@@ -31,14 +30,16 @@ static uint8_t get(uint8_t reg) { select(1); spi(READ | reg); uint8_t v = spi(0)
 void EXTI2_3_IRQHandler(void)
 {
     R(EXTI + 0x14) = 1u << 3;
-    select(1);
-    spi(READ | STATUS);
-    uint8_t status = spi(0), low = spi(0), high = spi(0);
-    select(0);
-    put(STATUS, status);                            /* clears what was seen, and with it the interrupt */
-    position = (int16_t)(high << 8 | low);
-    flags |= status;
-    interrupts++;
+    do {                                            /* the edge comes once: go on until the chip lets go of the line */
+        uint8_t status = get(STATUS);
+        put(STATUS, status);                        /* first cleared, then read: a step in between sets the flag again */
+        select(1);
+        spi(READ | COUNT_L);
+        uint8_t low = spi(0), high = spi(0);
+        select(0);
+        position = (int16_t)(high << 8 | low);
+        flags |= status;
+    } while (!(R(GPIOA + 0x10) & 1u << 3));
 }
 
 static void putc_(char c) { while (!(R(USART1 + 0x1C) & (1u << 7))) { } R(USART1 + 0x28) = (uint8_t)c; }

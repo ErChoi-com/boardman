@@ -52,7 +52,7 @@ module btn8 #(
         if (!rst_n) begin
             out <= 8'h00; first <= 1'b1; irq_n <= 1'b1;
         end else begin
-            if (start) begin out <= pressed; first <= 1'b1; end
+            if (start) begin out <= pressed; first <= !sck_fall; end     // both edges can come in one clock
             else if (sck_fall) begin first <= 1'b0; if (!first) out <= {out[6:0], 1'b0}; end
             // a change that comes while the byte goes out is not in it, and keeps the interrupt on
             if (change) irq_n <= 1'b0;

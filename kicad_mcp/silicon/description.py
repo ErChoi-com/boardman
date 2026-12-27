@@ -7,7 +7,7 @@
   clock    {pin, hz}: the input that is the chip's clock, and its frequency
   reset    optional {pin, active: low | high}: held active for the chip's first clocks
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
-           simulated at. cs is active low
+           simulated at (or just below, in whole clocks of the chip). cs is active low
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations
@@ -52,8 +52,8 @@ class Description:
 
     @property
     def spi_half(self) -> int:
-        """The chip's clocks in half a period of SCK (1 for a chip without SPI)."""
-        return max(1, self.hz // (2 * self.spi.hz)) if self.spi else 1
+        """The chip's clocks in half a period of SCK, rounded up: SCK is never faster than spi.hz. 1 for a chip without SPI."""
+        return -(-self.hz // (2 * self.spi.hz)) if self.spi else 1
 
 
 def pin_key(name: str) -> str:

@@ -799,6 +799,8 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     systick = fw.get("sysclk_hz") or RENODE_SYSTICK.get(cpu)
     if systick:
         lines += ["nvic:", f"    systickFrequency: {systick}", ""]
+        if own:             # else Renode's processor does 100 million instructions a second, and pins move faster than any chip sees
+            lines += ["cpu:", "    init:", f"        PerformanceInMips {max(1, systick // 1_000_000)}", ""]
     uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
                     if d["role"] and _bus_class(d["role"][0]) == "UART"})
     uart_pins = _uart_connectors(schematic, S, cpu)
@@ -1247,6 +1249,8 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]
+    chip_paths = {d["path"]: d["ref"] for d in ex["attached"] if "chip" in d}
+    resc += [f"logLevel 2 {path}" for path in chip_paths]       # what a chip of the user's own has to say (silicon/)
     now = 0.0
     for i, (t, cmds, _) in enumerate(timed):
         if t > now:
@@ -1301,6 +1305,8 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     nowhere, unmodelled = _nothing_there(log, next(n for n in S.part_names if renode_cpu(n)))
     errors += nowhere
     host, not_modelled = {}, [*ex["not_modelled"], *not_compared, *unmodelled]
+    not_modelled += [f"{ref}: {why}" for path, ref in chip_paths.items()
+                     for why in dict.fromkeys(re.findall(rf"\[WARNING\] {re.escape(path.removeprefix('sysbus.'))}: (.+)", text))]
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]

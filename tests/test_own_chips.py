@@ -165,6 +165,8 @@ def test_a_fault_in_the_verilog_is_told_with_its_line(work):
     assert "inout" in why("module t(input wire clk, inout wire q);\nendmodule\n")
     assert "clock.pin" in why("module t(input wire ck);\nendmodule\n")
     assert "spi.miso" in why("module t(input wire clk, input wire sck, input wire mosi, input wire miso, input wire cs_n);\nendmodule\n", spi_mode=0)
+    assert "another name" in why("module t(input wire clk, input wire eval);\nendmodule\n")
+    assert "a__b" in why("module t(input wire clk, input wire a__b);\nendmodule\n")
     assert "one pin name" in why("module t(input wire clk, input wire a_b, input wire ab);\nendmodule\n")
 
 
@@ -192,6 +194,25 @@ def test_the_verilog_ending_the_simulation_is_an_error(work):
             chip.set("go", 1)
             assert says in _fails(lambda: chip.run(1), ChipError)
             _fails(lambda: chip.run(1), ChipError)
+
+
+def test_a_file_the_verilog_reads_is_found_beside_the_chip(work):
+    """From wherever it runs: in Renode the working folder is Renode's. And a missing one is an error, not a memory of nothing."""
+    v = ("module rom1(input wire clk, input wire sck, input wire mosi, output wire miso, input wire cs_n);\n reg [7:0] rom [0:0];\n"
+         " initial $readmemh(\"rom.hex\", rom);\n reg [2:0] n;\n always @(posedge sck or posedge cs_n) if (cs_n) n <= 0; else n <= n + 1;\n"
+         " assign miso = rom[0][7 - n];\n wire unused = clk ^ mosi;\nendmodule\n")
+    folder = _chip(work / "rom ü", v, "rom1", spi_mode=0)
+    (folder / "rom.hex").write_text("a7\n", encoding="utf-8")
+    built = build(load(folder))
+    (work / "b.repl").write_text('using "platforms/cpus/stm32f072.repl"\nU2: SPI.ROM1Chip @ spi1\n', encoding="utf-8")
+    script = [f"include @{OR.write_model(built, work).as_posix()}", 'mach create "t"',
+              f"machine LoadPlatformDescription @{(work / 'b.repl').as_posix()}", "sysbus.spi1.U2 CSN 0", "sysbus.spi1.U2 Transmit 0"]
+    with ChipSim(built) as chip:
+        assert chip.spi([0]) == b"\xa7"
+    assert re.search(r"^0xA7\s*$", _renode(work, script), re.M)
+    (folder / "rom.hex").unlink()
+    assert "rom.hex" in _fails(lambda: ChipSim(built).spi([0]), ChipError)
+    assert re.search(r"\[ERROR\].*the chip stopped: .*rom\.hex", _renode(work, script))
 
 
 def test_a_register_without_a_reset_does_not_start_at_zero(work):
@@ -241,8 +262,9 @@ def test_every_spi_mode_in_python_and_in_renode(work):
 
 
 # ----------------------------------------------------------------------------- in Renode, with firmware
-def test_no_step_is_lost_however_fast_the_pins_move(work):
-    """Catches a chip whose clock runs behind or ahead of the machine's time: steps would fall together and be lost."""
+def test_no_step_is_lost_and_the_chip_keeps_the_machines_time(work):
+    """2000 steps made as fast as the core goes, half of them with SPI between. Catches a chip whose clock runs behind or ahead
+    of the machine's time, and a processor that doesn't wait for SPI: 102 reads of 4 bytes at 8 us a byte take 3.3 ms."""
     model = OR.write_model(build(load(QDEC16)), work)
     elf = _elf(HERE / "firmware" / "qdec16_fast.c", work / "fast.elf")
     names = subprocess.run([shutil.which("arm-none-eabi-nm"), elf], capture_output=True, text=True, check=True).stdout
@@ -253,10 +275,14 @@ def test_no_step_is_lost_however_fast_the_pins_move(work):
     pins = [p.name for p in build(load(QDEC16)).pins]
     assert (pins[5], pins[6], pins[7]) == ("cs_n", "a", "b"), pins
     out = _renode(work, [f"include @{model.as_posix()}", 'mach create "t"', f"machine LoadPlatformDescription @{(work / 'b.repl').as_posix()}",
-                         f"sysbus LoadELF @{Path(elf).as_posix()}", "logLevel 3", 'emulation RunFor "0.1"',
-                         *[f"sysbus ReadDoubleWord {at + 4 * i:#x}" for i in range(3)]])
-    assert [int(x, 16) for x in re.findall(r"^0x([0-9A-F]{8})\s*$", out, re.M)] == [1000 | 1 << 16, 2000 | 1 << 16, 1], out[-3000:]
-    assert "[ERROR]" not in out, out[-3000:]
+                         f"sysbus LoadELF @{Path(elf).as_posix()}", "logLevel 3", "logLevel 2 sysbus.spi1.mux.U2", 'emulation RunFor "0.0032"', f"sysbus ReadDoubleWord {at + 8:#x}",
+                         "sysbus.spi1.mux.U2 Clocks", 'emulation RunFor "0.0012"', *[f"sysbus ReadDoubleWord {at + 4 * i:#x}" for i in range(3)],
+                         'emulation RunFor "0.0956"', "sysbus.spi1.mux.U2 Clocks"])
+    values = [int(x, 16) for x in re.findall(r"^0x([0-9A-F]+)\s*$", out, re.M)]
+    assert values[:1] + values[2:5] == [0, 1000 | 1 << 16, 2000 | 1 << 16, 1], (values, out[-3000:])
+    for clocks, seconds in ((values[1], 0.0032), (values[5], 0.1)):
+        assert abs(clocks - seconds * 12e6) <= 2 * 16 * 6, f"{clocks} clocks of 12 MHz in {seconds} s"      # two bytes of SPI
+    assert "[ERROR]" not in out and out.count("changed more than once within one of its clocks") == 1, out[-3000:]
 
 
 # ----------------------------------------------------------------------------- on a schematic (KiCad)
@@ -265,29 +291,35 @@ SPI_PINS = {"PA4": "CS", "PA5": "SCK", "PA6": "MISO", "PA7": "MOSI", "PA3": "IRQ
 FUNCTIONS = {"PA4": "GPIO_Output", "PA5": "SPI1_SCK", "PA6": "SPI1_MISO", "PA7": "SPI1_MOSI", "PA9": "USART1_TX"}
 
 
-def _board(work: Path, name: str, chips: dict, nets: dict) -> tuple[str, str]:
+def _board(work: Path, name: str, chips: dict, nets: dict, pulled=()) -> tuple[str, str]:
     """An STM32F072 with each chip of {ref: folder}, its symbol made from what check returns; nets: {net: [pins]} besides the
-    supply. A chip's pin not in nets is left open. Returns the schematic and the firmware's pin file."""
+    supply, those in pulled with 10k to +3V3. RST_N is on +3V3 unless in nets. A chip's other pins not in nets are left open. Returns the schematic and the firmware's pin file."""
     from kicad_mcp import schematic as SC
     from kicad_mcp.custom_parts import create_symbol
     from kicad_mcp.project import create_project
     d = work / name
     sch = create_project(str(d), name)["schematic"]
     SC.add_symbol(sch, "MCU_ST_STM32F0:STM32F072CBTx", 100, 100, ref="U1", value="STM32F072CBTx", footprint="Package_QFP:LQFP-48_7x7mm_P0.5mm")
-    numbers = {"U1": STM32}
+    numbers, symbols = {"U1": STM32}, {}
     for i, (ref, folder) in enumerate(chips.items()):
         built = build(load(folder))
         pins, part = C.symbol_pins(built), built.description.part
-        SC.add_symbol(sch, create_symbol(str(d), part, pins)["lib_id"], 190, 60 + 70 * i, ref=ref, value=part)
+        if part not in symbols:
+            symbols[part] = create_symbol(str(d), part, pins)["lib_id"]
+        SC.add_symbol(sch, symbols[part], 190, 60 + 70 * i, ref=ref, value=part)
         numbers[ref] = {p["name"]: p["number"] for p in pins}
         SC.connect_power(sch, f"{ref}.{numbers[ref]['VDD']}", "+3V3")
         SC.connect_power(sch, f"{ref}.{numbers[ref]['GND']}", "GND")
-        if "RST_N" in numbers[ref]:
+        if "RST_N" in numbers[ref] and not any(f"{ref}.RST_N" in ends for ends in nets.values()):
             SC.connect_power(sch, f"{ref}.{numbers[ref]['RST_N']}", "+3V3")
     for net, ends in nets.items():
         for end in ends:
             ref, pin = end.split(".")
             SC.label_pin(sch, f"{ref}.{numbers[ref][pin]}", net)
+    for i, net in enumerate(pulled):
+        SC.add_symbol(sch, "Device:R", 40 + 15 * i, 60, ref=f"R{i + 1}", value="10k", footprint="Resistor_SMD:R_0603_1608Metric")
+        SC.label_pin(sch, f"R{i + 1}.1", net)
+        SC.connect_power(sch, f"R{i + 1}.2", "+3V3")
     pin_file = d / "pins.json"
     pin_file.write_text(json.dumps({"mcu": "STM32F072CBT6", "pins": {p: {"function": f} for p, f in FUNCTIONS.items()}}), encoding="utf-8")
     return sch, str(pin_file)
@@ -316,6 +348,36 @@ def test_the_encoder_chip_on_a_board_with_its_firmware(work):
     # never compiled because it is there, only because it is named
     r = F.run_firmware(sch, str(work / "wheel.elf"), pins, seconds=0.01)
     assert "wrong" in r["uart"]["usart1"] and any(m.startswith("U2: no Renode model") for m in r["not_modelled"]), r
+
+
+def test_wires_that_would_not_work_do_not_work_here(work):
+    """Catches a chip simulated by what its pins are called and not by where the schematic takes them."""
+    from kicad_mcp import firmware as F
+    nets = _spi_nets("U2")
+    elf = _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf")
+    sch, pins = _board(work, "crossed", {"U2": QDEC16}, {**nets, "MISO": ["U1.PA6", "U2.MOSI"], "MOSI": ["U1.PA7", "U2.MISO"]})
+    why = _fails(lambda: F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16)), ValueError)
+    assert "MOSI pin" in why and "on MISO" in why, why
+    sch, pins = _board(work, "half", {"U2": QDEC16}, {**nets, "MISO": ["U1.PA6"]})
+    r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
+    assert "id 0 wrong" in r["uart"]["usart1"] and any("MISO pin is not on MISO" in m for m in r["not_modelled"]), r
+    # a reset the board pulls up, on a pin the firmware leaves alone: Renode calls that pin 0
+    sch, pins = _board(work, "pulled", {"U2": QDEC16}, {**nets, "RST": ["U1.PB0", "U2.RST_N"]}, pulled=["RST"])
+    r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
+    assert "id 81 ok" in r["uart"]["usart1"] and any("rst_n is held at 1" in m for m in r["not_modelled"]), r
+
+
+def test_two_of_one_chip_on_one_bus(work):
+    """Each its own registers, and a warning of the MISO both would drive."""
+    from kicad_mcp import firmware as F
+    nets = {**_spi_nets("U2"), "SCK": ["U1.PA5", "U2.SCK", "U3.SCK"], "MOSI": ["U1.PA7", "U2.MOSI", "U3.MOSI"],
+            "MISO": ["U1.PA6", "U2.MISO", "U3.MISO"], "CS2": ["U1.PB0", "U3.CS_N"]}
+    sch, pins = _board(work, "two", {"U2": QDEC16, "U3": QDEC16}, nets)
+    r = F.run_firmware(sch, _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf"), pins, seconds=0.03, chips=str(QDEC16),
+                       inputs=[{"at": 0, "pin": "PB0", "level": 1}, {"at": 0.02, "part": "U3", "set": {"A": 1}}, {"at": 0.025, "part": "U2", "set": {"A": 1}}])
+    assert r["errors"] == [] and r["uart"]["usart1"] == "id 81 ok\nposition 1\n", r
+    assert r["inputs"][1]["uart"] == {"usart1": ""}, r["inputs"]
+    assert sum("tri-state buffer" in m for m in r["not_modelled"]) == 2, r["not_modelled"]
 
 
 def test_a_second_chip_and_one_without_spi(work):

@@ -63,6 +63,8 @@ module qdec16 (
 
     reg [15:0] count;
     reg [7:0]  count_h_read, count_l_write;     // so that both halves are of one moment
+    reg [7:0]  count_h_next;                    // a byte is taken when the one before it ends, and may never be sent
+    reg        low_next;
     reg [2:0]  status;                          // {WRAP, ERROR, MOVED}
     assign irq_n = !(|(status & irq_on));
 
@@ -94,10 +96,12 @@ module qdec16 (
     always @(posedge clk or negedge rst_n)
         if (!rst_n) begin
             ctrl <= 2'b00; irq_on <= 3'b000; filter <= 8'd0; status <= 3'b000; count <= 16'd0;
-            count_h_read <= 8'd0; count_l_write <= 8'd0;
+            count_h_read <= 8'd0; count_l_write <= 8'd0; count_h_next <= 8'd0; low_next <= 1'b0;
         end else begin
             if (moved) count <= up ? count + 16'd1 : count - 16'd1;
-            if (load && address == REG_COUNT_L) count_h_read <= count[15:8];
+            if (!selected) low_next <= 1'b0;
+            else if (load) begin low_next <= address == REG_COUNT_L; count_h_next <= count[15:8]; end
+            else if (sck_rise && low_next) begin low_next <= 1'b0; count_h_read <= count_h_next; end
             // what happens in the clock that clears a flag still sets it
             status <= (status & ~(write && address == REG_STATUS ? byte_in[2:0] : 3'b000))
                       | {moved && (up ? count == 16'hFFFF : count == 16'h0000), skipped, moved};

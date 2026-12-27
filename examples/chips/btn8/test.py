@@ -70,3 +70,27 @@ def test_zeros_after_the_byte(chip):
     buttons(chip, 0xFF)
     chip.run(SEEN)
     assert chip.spi([0, 0, 0]) == b"\xff\x00\x00"
+
+
+def test_a_press_that_counts_as_the_read_begins_is_not_lost(chip):
+    """At every clock around it: either the byte has the press, or the interrupt stays for the next."""
+    start(chip)
+    pressed, seen = 0, set()
+    for early in range(-4, 8):
+        pressed ^= 1
+        buttons(chip, pressed)
+        chip.run(HOLD + early)
+        got, waiting = read(chip), chip.get("irq_n") == 0
+        assert (got == pressed) != waiting, early
+        seen.add(waiting)
+        chip.run(SEEN)
+        assert read(chip) == pressed
+    assert seen == {True, False}
+
+
+def test_sck_may_follow_cs_at_once(chip):
+    start(chip)
+    buttons(chip, 0xA6)
+    chip.run(SEEN)
+    chip.set("cs_n", 0)
+    assert chip.spi_byte(0) == 0xA6

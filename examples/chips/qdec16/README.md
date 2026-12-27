@@ -24,6 +24,12 @@ by one with each.
 | 4 COUNT_L | read, write | the position's low byte. Reading it holds the high byte for the next read |
 | 5 COUNT_H | read, write | the high byte. Writing it sets the position, with the low byte written before |
 
+From CS_N low to the first edge of SCK, and with CS_N high between two transfers: 2 clocks of CLK or more. MISO is driven all the time,
+so it can't share a bus without a tri-state buffer.
+
+The interrupt line falls once and stays low until every chosen flag is cleared. Clear the flags first and read the position after, and
+go on until the line is high, or a step in between is missed (`firmware/main.c` does this).
+
 The position moves by one on every edge, four for each cycle of the encoder. A step is seen up to 5 clocks after the pin, plus FILTER.
 
 `firmware/` is a program for an STM32F072 that prints the position (CS PA4, SCK PA5, MISO PA6, MOSI PA7, IRQ_N PA3, serial output PA9):

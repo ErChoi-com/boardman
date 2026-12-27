@@ -30,15 +30,14 @@ class ChipSim:
         self.built: Built = chip if isinstance(chip, Built) else build(load(chip), trace=trace is not None)
         self.description = d = self.built.description
         lib = ctypes.CDLL(str(self.built.library))
-        lib.chip_new.restype = lib.chip_error.restype = ctypes.c_void_p
+        lib.chip_new.restype = ctypes.c_void_p
+        lib.chip_new.argtypes = [ctypes.c_char_p]
         lib.chip_error.restype = ctypes.c_char_p
         lib.chip_run.restype = ctypes.c_longlong
         h, i, n = ctypes.c_void_p, ctypes.c_int, ctypes.c_longlong
         for name, args in (("free", [h]), ("error", [h]), ("get", [h, i]), ("set", [h, i, i]), ("run", [h, n]), ("trace", [h, ctypes.c_char_p])):
             getattr(lib, f"chip_{name}").argtypes = args
-        self._lib, self._h = lib, lib.chip_new()
-        if not self._h:
-            raise ChipError(f"{d.part}: the chip could not be started")
+        self._lib, self._h = lib, lib.chip_new(str(d.folder).encode())
         if trace is not None:
             self._did(lib.chip_trace(self._h, str(trace).encode()))
         self._spi = {k: self.built.number(getattr(d.spi, k)) for k in ("sck", "mosi", "miso", "cs")} if d.spi else None
@@ -100,8 +99,11 @@ class ChipSim:
     def select(self, on: bool):
         if not self._spi:
             raise ValueError(f"{self.description.part} has no spi in its description")
+        half = self.description.spi_half
+        if not on:
+            self.run(half)              # after the last edge of SCK
         self._put(self._spi["cs"], not on)
-        self.run(self.description.spi_half)
+        self.run(half)
 
     def spi_byte(self, value: int) -> int:
         s, half, got = self._spi, self.description.spi_half, 0

@@ -37,7 +37,7 @@ VERILATE = ["--cc", "--prefix", "Vchip", "--no-timing", "--assert", "--x-initial
 RUNTIME = ("verilated.cpp", "verilated_threads.cpp")
 TRACE_RUNTIME = "verilated_vcd_c.cpp"
 COMPILE = ["-std=c++17", "-O1", "-fvisibility=hidden", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVL_USER_FINISH", "-DVL_USER_STOP",
-           "-DVL_USER_FATAL", "-DVL_IGNORE_UNKNOWN_ARCH"]
+           "-DVL_USER_FATAL", "-DVL_USER_WARN", "-DVL_IGNORE_UNKNOWN_ARCH"]
 # -static on Windows: the compiler's own DLLs aren't on Renode's PATH
 SHARED = ["-shared", "-static"] if sys.platform == "win32" else ["-shared", "-pthread"]
 POSITION = [] if sys.platform == "win32" else ["-fPIC", "-fno-gnu-unique"]
@@ -47,6 +47,9 @@ MAX_ERROR_LINES = 20
 HASH_CHARS = 16
 PORT = re.compile(r"VL_(IN|OUT|INOUT)(8|16|64|W)?\(&(\w+),(\d+),(\d+)(?:,\d+)?\)")
 PS = 10 ** 12
+# names the class Verilator makes has for itself; a port of that name ends in the C++ compiler's words
+TAKEN = {"eval", "eval_step", "eval_end_step", "trace", "name", "hierName", "modelName", "threads", "contextp", "rootp", "vlSymsp",
+         "prepareClone", "atClone", "eventsPending", "nextTimeSlot", "Vchip"}
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,9 @@ def _pins(desc: Description, header: str) -> tuple[Pin, ...]:
     for way, _, port, msb, lsb in PORT.findall(header):
         if way == "INOUT":
             raise ValueError(f"{desc.part}: port {port} is an inout, which boardman can't simulate: use an input and an output")
+        if port in TAKEN or "___05F" in port:       # how Verilator writes a __
+            raise ValueError(f"{desc.part}: port {port.replace('___05F', '__')} needs another name: Verilator can't pass "
+                             f"{'two underscores in a row' if port not in TAKEN else 'this one'} on")
         msb, lsb = int(msb), int(lsb)
         if msb - lsb >= MAX_PINS:
             raise ValueError(f"{desc.part}: port {port} alone has more than {MAX_PINS} pins")
@@ -177,7 +183,7 @@ def _harness(desc: Description, pins: tuple[Pin, ...]) -> str:
     parts = {"GET": cases("return (top->{p.port} >> {p.bit}) & 1;", lambda p: True),
              "SET": cases("top->{p.port} = (top->{p.port} & ~(1ULL << {p.bit})) | ((unsigned long long)v << {p.bit}); break;", lambda p: not p.output),
              "OUTPUTS": " ".join(f"v |= (uint64_t)get({i}) << {i};" for i, p in enumerate(pins) if p.output and p.key != miso),
-             "CLOCK": str(clock), "PINS": str(len(pins)), "HALF_PS": str(max(1, PS // (2 * desc.hz)))}
+             "CLOCK": str(clock), "PINS": str(len(pins)), "HALF_PS": f"{max(1, PS // (2 * desc.hz))}ULL"}
     text = HARNESS.read_text(encoding="utf-8")
     for k, v in parts.items():
         text = text.replace(f"@{k}@", v)
