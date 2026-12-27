@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
+
 
 class Sym(str):
     """A bare (unquoted) atom."""

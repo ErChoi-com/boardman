@@ -29,6 +29,8 @@ from __future__ import annotations
 import math
 import re
 
+from ..kicad.sexpr import NEAR
+
 
 
 class _holes:  # from copper's pcb/holes.py
@@ -46,7 +48,6 @@ REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|
 
 
 MOUNT_PAD = re.compile(r"M(P|\d+)?$")       # a pad that holds a connector down and carries nothing, as KiCad's library names it
-NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 SIDES = ("top", "both")     # auto_place's sides: the top only, or both
 
 

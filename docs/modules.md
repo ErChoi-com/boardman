@@ -19,7 +19,9 @@ kicad_mcp/
     paths.py             where KiCad, its libraries and its settings are; library tables (stdlib only)
     _fill_worker.py      fills a board's zones, as a child process
     sexpr.py             small s-expression reader/splicer
+    workers.py           work done side by side, each piece in a Python process of its own: the searches' candidates, a design's sheets
   calc/                engineering calculators
+    copper_heat.py       how warm a net's tracks and vias get, each cooled by the copper it is joined to
     line_field.py        a small field solution for pair and off-centre track impedances (calculators.py uses it)
     calculators.py       IPC-2221 trace width, trace resistance, via capacity, microstrip / stripline / differential
                          impedance and width for a target impedance (can read the board's stackup)
@@ -193,6 +195,7 @@ kicad_mcp/
                          UART text, LED changes, errors
     fw_create.py         create(firmware=...): a firmware project from the schematic, for STM32, ATmega328P / ATtiny85 and RP2040;
                          fw_pins.py decides each pin's use, fw_chips.py has the chips' facts and ST's start-up files
+    cortex_fault.py      a Cortex-M's fault registers in words, for a run that ended in a fault
     fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
                          finds the compilers; fw_run.py: run_firmware on a folder
     usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host

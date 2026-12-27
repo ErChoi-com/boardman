@@ -32,7 +32,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..app import mcp, resolve_fp_lib
-from ..pcb.placer import NEAR
+from ..kicad.sexpr import NEAR
+from ..kicad.workers import run_all
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
@@ -636,7 +637,6 @@ def _restore(out: Path, before: dict | None):
 def _draw(sheets: dict[str, dict]) -> dict:
     """Draw every sheet; {sheet: paper}. The sheets don't depend on each other, and a big one takes minutes: they are
     drawn side by side, each in a process of its own, when there is more than one worth a process."""
-    from ..explore import explore_core as E
     big = sum(v["parts"] >= OWN_PROCESS for v in sheets.values())
     specs = [{"worker": "kicad_mcp.design.netlist_design:draw_sheet", "name": str(i), **v} for i, v in enumerate(sheets.values())]
     if big > 1:
@@ -644,7 +644,7 @@ def _draw(sheets: dict[str, dict]) -> dict:
         with tempfile.TemporaryDirectory(prefix="boardman-sheets-") as tmp:
             # the longest first, so that none is left alone at the end
             order = sorted(range(len(specs)), key=lambda i: -specs[i]["parts"])
-            got = E.run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
+            got = run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
         done = dict(zip(order, got))
         for i, s in enumerate(sheets):
             if "error" in done[i]:

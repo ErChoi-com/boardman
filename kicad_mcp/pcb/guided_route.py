@@ -16,7 +16,7 @@ import pcbnew
 from ..app import check_not_open, forget, load, mcp, save
 from .._copper.mcp.registry import ours
 from .._copper.project import Project
-from .track_ends import drop_islands, seat_ends, trim_tails
+from .track_ends import _drc_json, drop_islands, seat_ends, trim_tails
 
 
 def _clean(d):
@@ -179,13 +179,13 @@ def _delicate(b, plan: dict | None) -> dict[str, set]:
     """{net: the nets that stand or fall with it} for what has no second way: a crystal's two nets, which are short, stay on
     their layer and may take no via, and the plan's differential pairs, which want one lane wide enough for both. An
     oscillator's supply is no such net, though its footprint is called one: it has more pads."""
-    from ..design.netlist_design import GROUND
+    from .placer import is_ground
     from .placer import is_crystal
     names, pads = [str(n) for n in b.GetNetsByName().keys() if str(n)], Counter(p.GetNetname() for p in b.GetPads())
     out = {}
     for f in b.GetFootprints():
         if is_crystal(f.GetReference(), f.GetFPIDAsString()):
-            mine = {n for n in (p.GetNetname() for p in f.Pads()) if n and not GROUND.match(n) and pads[n] <= SMALL_NET}
+            mine = {n for n in (p.GetNetname() for p in f.Pads()) if n and not is_ground(n) and pads[n] <= SMALL_NET}
             out.update({n: {n} for n in mine - _poured(b)})
     pairs = (plan if isinstance(plan, dict) else {}).get("diff_pairs")
     for d in pairs if isinstance(pairs, list) else ():
@@ -317,14 +317,14 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
 
 def _plane_layers(b) -> dict[str, bool]:
     """{inner layer that a pour covers: whether it is ground's}."""
-    from ..design.netlist_design import GROUND
+    from .placer import is_ground
     out: dict[str, bool] = {}
     for z in b.Zones():
         if not z.GetIsRuleArea() and not z.IsTeardropArea():
             for lid in z.GetLayerSet().CuStack():
                 if pcbnew.IsInnerCopperLayer(lid):
                     name = b.GetLayerName(lid)
-                    out[name] = out.get(name, False) or bool(GROUND.match(z.GetNetname()))
+                    out[name] = out.get(name, False) or is_ground(z.GetNetname())
     return out
 
 
@@ -565,16 +565,6 @@ def _recount(board_path: str, had: set, out: dict) -> None:
         out["routed"] = out["routed"] + out["unrouted_after"] - drc["unconnected"]
         out["unrouted_after"] = drc["unconnected"]
     out["percent"] = round(100 * out["routed"] / out["total"], 1) if out["total"] else 100.0
-
-
-def _drc_json(board_path: str) -> dict:
-    import json
-    import tempfile
-    from ..app import cli
-    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
-    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
-        board_path, timeout=600)
-    return json.loads(rep.read_text(encoding="utf-8"))
 
 
 def remove_dangling(board_path: str, had: set = frozenset(), rounds: int = 4) -> int:

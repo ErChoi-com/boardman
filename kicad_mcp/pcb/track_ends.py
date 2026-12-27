@@ -6,18 +6,26 @@ touch of a few thousandths of a millimetre: joined for KiCad, and open on a boar
 """
 from __future__ import annotations
 
+import json
+import tempfile
 from pathlib import Path
 
 import pcbnew
 
-from ..app import forget, load, save
+from ..app import cli, forget, load, save
 
 STEP = 25000    # nm: how finely a pad's edge is looked for
 
 
+def _drc_json(board_path: str) -> dict:
+    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
+    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
+        board_path, timeout=600)
+    return json.loads(rep.read_text(encoding="utf-8"))
+
+
 def _errors(board_path: str) -> tuple[int, set]:
     """(DRC errors and open connections, the uuids the errors name)."""
-    from .guided_route import _drc_json
     d = _drc_json(board_path)
     bad = [v for v in d.get("violations", []) if v.get("severity") == "error"]
     return len(bad) + len(d.get("unconnected_items", [])), {i.get("uuid") for v in bad for i in v.get("items", [])}
@@ -176,7 +184,6 @@ def seat_ends(board_path: str, had: set) -> int:
 def trim_tails(board_path: str, had: set) -> int:
     """A track whose end hangs free but whose body joins others (it was the way to a connection since laid another way) is
     cut back to the last thing it joins. Not the tracks in had. Undone when DRC finds more wrong after it. Returns how many."""
-    from .guided_route import _drc_json
     d = _drc_json(board_path)
     loose = {i.get("uuid") for v in d.get("violations", []) if v.get("type") == "track_dangling" for i in v.get("items", [])[:1]} - had
     if not loose:
