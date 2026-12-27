@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..app import mcp
 
-_REPO = Path(__file__).resolve().parent.parent
+_REPO = Path(__file__).resolve().parents[2]
 from ..checks.design_check import _SECTIONS  # one list: the export must follow check_board
 
 _TEMPLATE = '''"""Board checks for {board}, written by kicad-mcp export_board_checks.
@@ -31,7 +31,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, {repo!r})  # kicad-mcp, if it is not installed
-from kicad_mcp.checks.design_check import check_board  # noqa: E402
+from kicad_mcp.design_check import check_board  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parent / {rel!r}
 SKIP = {skip}
