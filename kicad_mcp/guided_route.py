@@ -7,7 +7,6 @@ board gives the same copper.
 from __future__ import annotations
 
 import re
-import time
 from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
@@ -36,8 +35,6 @@ def _clean(d):
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
-LEAST_ROUND_S = 10      # a round with less time than this isn't worth starting
-BUDGET_S = 90           # the router's own time_budget_s when the plan gives none
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 _ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
 
@@ -236,7 +233,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), and a crystal's or a pair's nets, unless
-    one is open itself, and then whole. All rounds together get the run's time budget once more."""
+    one is open itself, and then whole. Two rounds without a gain are enough."""
     from ._copper.pcb.guided import session
     from .routing import _fill
     skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
@@ -248,13 +245,10 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
-    given = ((plan or {}).get("global") or {}).get("time_budget_s", BUDGET_S)
-    ends = time.monotonic() + given
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
     opens, errors = look()
     for mm in GIVE_WAY_MM:
-        left = ends - time.monotonic()
-        if not opens or rounds and left < LEAST_ROUND_S or idle == 2:
+        if not opens or idle == 2:
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
@@ -272,8 +266,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         forget(board_path)
         remove_dangling(board_path, had)
         forget(board_path)
-        timed = {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "time_budget_s": max(5, int(min(left, given)))}}
-        new = _clean(session.route(_pr(board_path), plan=timed, ripup="none", nets=nets))
+        new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
         forget(board_path)
         now, bad = look()
         rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
