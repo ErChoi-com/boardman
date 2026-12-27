@@ -285,7 +285,9 @@ tests/
                        into the repo" check + fresh board cache
   ci_parts.py          CI's parallel parts: deals the test files out by their time (ci_times.json; a file not in it
                        still runs) and checks that the parts together ran every test once. `ci_parts.py plan
-                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records
+                       ubuntu-24.04 5` shows them, `times` renews the times from a run's records.
+                       Weekly .github/workflows/new-cases.yml runs the random tests on cases of a new number, printed
+                       first; repeat one with PROPERTY_SEED_OFFSET=<number> python -m pytest <test>, or by hand on GitHub
   run_tests.py         runs tests/test_*.py without pytest (fixtures by name, ResourceWarning = error, also
                        when raised in a destructor);
                        `run_tests.py custom_parts -k symbols` to narrow; `pytest tests` also works if installed

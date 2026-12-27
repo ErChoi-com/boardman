@@ -4,6 +4,8 @@
     ci_parts.py collect RECORD                write what a plain `pytest` collects, and the whole-flow scripts
     ci_parts.py tests OS PART PARTS RECORD    run this part's tests/test_*.py, as `python -m pytest` would
     ci_parts.py scripts OS PART PARTS RECORD  run this part's whole-flow scripts (tests/*_test.py)
+    ci_parts.py random OS PART PARTS          run this part's files with random cases on new ones, those that
+                                              PROPERTY_SEED_OFFSET asks for (the weekly run, .github/workflows/new-cases.yml)
     ci_parts.py check RECORDS OS:PARTS...     fail unless the parts of each OS ran every test of the plain run once,
                                               and skipped no more than ci_skips.json allows; name what was skipped
     ci_parts.py times RECORDS                 write ci_times.json anew from the jobs' records
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -110,6 +113,39 @@ def run_tests(files: list[str], record: Path) -> int:
     files = [f for f in files if Path(f).name.startswith("test_")]
     print(f"{len(files)} test files: {' '.join(files)}", flush=True)
     return _pytest([*files, *PYTEST], _Record(record)) if files else 0      # no files would mean all of them
+
+
+def random_files(tests: Path = HERE) -> list[str]:
+    """The files whose cases move with PROPERTY_SEED_OFFSET: those that use the property templates."""
+    return [f for f in test_files(tests) if re.search(r"\bproperties\b|\bfor_all\b", (tests.parent / f).read_text(encoding="utf-8"))]
+
+
+class _Repeat:
+    """pytest plugin: how to run each failed test again on the same cases, after everything else."""
+
+    def __init__(self, offset: int):
+        self.offset, self.failed = offset, []
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed and report.nodeid not in self.failed:
+            self.failed.append(report.nodeid)
+
+    def pytest_terminal_summary(self, terminalreporter):
+        for t in self.failed:
+            terminalreporter.write_line(f'repeat with: PROPERTY_SEED_OFFSET={self.offset} python -m pytest "{t}"')
+
+
+def run_random(system: str, part: int, parts: int) -> int:
+    offset = int(os.environ.get("PROPERTY_SEED_OFFSET") or 0)
+    if offset <= 0:
+        raise SystemExit("set PROPERTY_SEED_OFFSET to a number: 0 is what every plain run tries already")
+    if not 1 <= part <= parts:
+        raise SystemExit(f"part {part} of {parts}?")
+    files = plan(random_files(), json.loads(TIMES.read_text(encoding="utf-8"))[system], parts)[part - 1]
+    print(f"PROPERTY_SEED_OFFSET={offset}: the random cases of this run are new ones. A test that fails here and not without it "
+          f"has found something, or is wrong itself; its message names the seed and the case.\n"
+          f"To repeat one: PROPERTY_SEED_OFFSET={offset} python -m pytest FILE::TEST\n{len(files)} files: {' '.join(files)}", flush=True)
+    return _pytest([*files, *PYTEST], _Repeat(offset)) if files else 0
 
 
 def run_scripts(files: list[str], record: Path) -> int:
@@ -206,6 +242,8 @@ def main(argv: list[str]) -> int:
             Path(record).mkdir(parents=True, exist_ok=True)
             run = run_tests if what == "tests" else run_scripts
             return run(_part(system, int(part), int(parts)), Path(record).resolve())
+        case ["random", system, part, parts]:
+            return run_random(system, int(part), int(parts))
         case ["check", records, *systems] if systems:
             systems = {name: int(n) for name, n in (s.split(":") for s in systems)}
             bad = check(Path(records), systems)
