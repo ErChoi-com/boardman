@@ -645,3 +645,21 @@ def test_a_capacitors_type_is_read_from_what_states_it():
                 kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
                 kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
         assert got == "tantalum", got
+
+
+def test_a_rail_behind_a_filter_resistor_keeps_its_voltage(work):
+    """VPLL (at least 1.15 V) behind 100 ohm from +1V2 (at least 1.18 V): 0.2 mA leaves it 1.16 V, 5 mA leaves 0.68 V.
+    The same current is part of what +1V2 is asked for. Catches: a supply's own filter dropping it out of its range with
+    every check passing, because only a resistor under 1 ohm was taken for part of the supply."""
+    sch = _new(work, "pll")
+    SC.add_symbol(sch, "Device:R", 40, 50, ref="R1", value="100", footprint="Resistor_SMD:R_0402_1005Metric")
+    SC.add_symbol(sch, "Device:C", 80, 50, ref="C1", value="4.7u", footprint="Capacitor_SMD:C_0402_1005Metric")
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 120, 50, ref="J1", value="IN", footprint="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical")
+    for pin, net in (("R1.1", "V1V2"), ("J1.1", "V1V2"), ("R1.2", "VPLL"), ("C1.1", "VPLL")):
+        SC.label_pin(sch, pin, net)
+    for pin in ("C1.2", "J1.2"):
+        SC.connect_power(sch, pin, "GND")
+    rails = {"V1V2": {"nom": 1.2, "min": 1.18, "max": 1.24}, "VPLL": {"nom": 1.2, "min": 1.15, "max": 1.24}}
+    for amps, ok in ((0.0002, True), (0.005, False)):
+        f = _by(_S().check_stress(sch, {"sources": ["V1V2"], "rails": rails, "tolerance": {"R": 0}, "loads": {"VPLL": amps}}))[("link_drop", "R1")]
+        assert _ap(f["value"], 1.18 - 100 * amps) and f["limit"] == 1.15 and f["ok"] is ok, f

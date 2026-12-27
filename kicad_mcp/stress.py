@@ -35,6 +35,8 @@ Checks, each against its rating times a derating fraction (DERATING):
   fet_vgs, fet_vds   rail max (or the gate zener's Vz max) ≤ vgs_max; rail max ≤ vds_max
   link_heat          Ta + (I²·Rds_on or I·Vf)·θja ≤ tj_max − tj_margin_c; a series resistor of at most
                      SERIES_R_MAX in a rail (a shunt, a damping resistor): I²·R ≤ its power rating
+  link_drop          such a resistor, of any value, between two rails of the intent with the same voltage: min of
+                     the first − I·R ≥ min of the second
   discrete buck FET  switch_current  inductor peak ≤ i_max;  fet_vds  Vin_max + Vf ≤ vds_max;
                      fet_vgs  parts.<ref>.vgs_drive (or a gate zener, else the rail) ≤ vgs_max;
                      switch_heat  Ta + Iout²·D_max·Rds_on·θja (conduction only)
@@ -522,6 +524,9 @@ class _Tree:
                 return (ns[0], ns[1], "jumper")
             if r <= SERIES_R_MAX and not any(self._signal_net(n) for n in ns):
                 return (ns[0], ns[1], "resistor")
+            va, vb = b.rail(ns[0]), b.rail(ns[1])       # a PLL's supply behind its 100 ohm: one rail of the intent feeds the other
+            if va and vb and va[0] and abs(va[0] - vb[0]) <= 0.05 * abs(va[0]):
+                return (ns[0], ns[1], "resistor")
             return None
         if ref[:1] == "L":
             return (ns[0], ns[1], "inductor")
@@ -588,6 +593,10 @@ class _Tree:
         return vout[0] * io / (eff * (vin[0] if self.nominal else vin[1]))
 
     def link_current(self, ref) -> float:
+        return self.comp_demand(self.fed_through(ref))
+
+    def fed_through(self, ref) -> set:
+        """The nets on the side of a link that its current feeds."""
         a, c, _ = self.links[ref]
         comp = self.comp_of[a]
         sup = set(self.supply(comp))
@@ -610,7 +619,7 @@ class _Tree:
         down = side_c if sup & side_a else side_a if sup & side_c else None
         if down is None:
             raise ValueError(f"no supply found on either side of {ref} ({a} / {c}): give intent sources")
-        return self.comp_demand(down)
+        return down
 
     def volts(self, net):
         """(nom, min, max) of a net: its own rail, else the rail of its component's supply side."""
@@ -824,6 +833,10 @@ def check_stress_board(b) -> dict:
             else:
                 run.find("link_heat", ref, i * i * R, rating * pol["resistor_power"], "W",
                          f"I² · R = {i:.4g}² A² · {R:g} Ω", src)
+            up, down = (a, c) if c in tree.fed_through(ref) else (c, a)
+            if i and not set(tree.supply(tree.comp_of[a])) & tree.fed_through(ref) and (vu := b.rail(up)) and (vd := b.rail(down)):
+                run.find("link_drop", ref, vu[1] - i * R * (1 + b.tol(ref)), vd[1], "V",
+                         f"{up} min {vu[1]:g} V − {i:.4g} A · {R:g} Ω + {b.tol(ref):.0%} ≥ {down} min", "intent", "ge")
         elif kind == "fet":
             im, s = run.rating(ref, "i_max", "link_current")
             if im is not None:
