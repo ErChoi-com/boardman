@@ -73,6 +73,12 @@ def _idle_level(S, net: str) -> int | None:
     return rails.pop() if len(rails) == 1 else None
 
 
+def _fpga_notes(d) -> list[str]:
+    """What to know of a chip that is loaded into an FPGA, whichever symbol it has on the board."""
+    what = device(d)[1].family.tested if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
+    return [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
+
+
 def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     """({chip pin: net}, {chip pin: symbol pin}, notes) of a symbol of the FPGA itself, whose pins have the FPGA's names: the chip's
     are found by their numbers, at."""
@@ -81,8 +87,7 @@ def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     symbol = S.parts[ref].get("pins", {})
     if gone := sorted({n for n in at.values() if n not in symbol}, key=lambda n: (len(n), n)):
         raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
-    what = device(d)[1].family.tested if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
-    notes = [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
+    notes = _fpga_notes(d)
     nets = {n: p.get("net", "") for n, p in symbol.items()}
     other = [n for n, net in nets.items() if n not in at.values() and net and not _ground(net) and not S.supply(net) and _mcu_pins_on(S, net)]
     if other:
@@ -111,6 +116,8 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
             if key in nets and nets[key] != p.get("net", ""):
                 raise ValueError(f"{ref}: two pins of its symbol are called {p['name']}")
             nets[key], nums[key] = p.get("net", ""), num
+        if d.fpga.get("made_from"):
+            notes += _fpga_notes(d)
     if missing := [p.name for p in built.pins if p.key not in nets]:
         raise ValueError(f"the symbol of {ref} has no pin for {', '.join(missing)} of {d.part} ({d.path}); it has "
                          f"{', '.join(sorted(p.get('name', '') for p in symbol.values()))}")

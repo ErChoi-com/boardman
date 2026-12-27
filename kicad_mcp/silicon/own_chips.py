@@ -59,6 +59,6 @@ def check_own_chip(path: str, stage: str = "test", kit: str | None = None, maker
     stage 'fpga': after its tests, fit it to an FPGA (chip.json's fpga: {device, pins}; docs/own-chips.md lists the
     devices, and so does the error for one it doesn't know) and check that: it fits, its clock is fast enough, and the
     same tests pass on the bitstream read back, or, where why says that it can't be read back, on the wired design.
-    Adds fpga: {status, passed, checks_passed, checks_failed, clocks, used, pins, files}. files.chip given to
+    Adds fpga: {status, passed, checks_passed, checks_failed, clocks, not_measured, used, pins, files}. files.chip given to
     run_firmware's chips runs what was fitted with real firmware. It makes files, and loads nothing onto a device."""
     return C.check(path, stage, kit, maker)

@@ -100,7 +100,7 @@ tests and the firmware stay as they are.
 | fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
 | clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
 | its own tests on the bitstream (iCE40) | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
-| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
+| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. (`ecpunpack` reads the file back as settings, but gives many of the same bits other names than nextpnr does, so comparing the two would need Project Trellis's tables.) The file itself is then "not checked", and the result is "partly checked" at best, not passed |
 
 | Example | Needs | ICE40UP5K | ICE40HX4K | LFE5U-85F, speed grade 6 |
 |---|---|---|---|---|
@@ -111,8 +111,8 @@ tests and the firmware stay as they are.
 
 - **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs what was fitted in place of the Verilog. The part
   on the board can be your chip's own symbol, or KiCad's of the FPGA, such as `FPGA_Lattice:ICE40UP5K-SG48ITR` or `FPGA_Lattice:LFE5U-85F-6BG381x`, wired at the pins the result gives, every unit of it
-  placed. If the Verilog or a file it reads has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
-  which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
+  placed. If the Verilog, a file it reads or a fitted file has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; when
+  it was what was fitted, `not_modelled` says so. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
 
   ```json

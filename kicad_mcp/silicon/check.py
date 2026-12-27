@@ -133,9 +133,9 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
     if stage == "chip":
         by, size = M.chosen(maker or desc.maker, desc.kit)
         return whole_chip(desc, by, size)
-    built = build(desc)
-    if stage != "test":
+    if stage != "test":                 # before anything can go wrong: what is there is of an earlier state
         (clear if stage == LAYOUT else clear_fpga)(desc)
+    built = build(desc)
     tests = _tested(desc, seconds)
     out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
     if stage == "test":

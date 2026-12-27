@@ -24,6 +24,7 @@ from kicad_mcp.silicon.build import build
 from kicad_mcp.silicon.description import load
 from kicad_mcp.silicon.fpga_families import TOOLS_ENV
 from kicad_mcp.silicon.sim import ChipSim
+from quality import properties as P
 
 UP5K, HX4K, ECP5 = "ICE40UP5K-SG48", "ICE40HX4K-TQ144", "LFE5U-85F-6BG381"
 SYMBOLS = {UP5K: "ICE40UP5K-SG48ITR", HX4K: "ICE40HX4K-TQ144", ECP5: "LFE5U-85F-6BG381x"}
@@ -397,6 +398,60 @@ def test_an_earlier_fit_never_stands_beside_other_verilog(work):
     (chip / C.TESTS).write_text("def test_no(chip):\n    assert False\n", encoding="utf-8")
     r = _fit(chip)
     assert r["passed"] is False and "its own tests fail" in r["fpga"]["why"] and not Path(fitted).exists(), r
+
+
+@pytest.mark.parametrize("stage, made", [("fpga", ("fpga/btn8.fitted.bin", "fpga/btn8.fitted.v", "fpga/chip.json")), ("layout", ("layout/btn8.gds", "layout/btn8.gates.v"))])
+def test_verilog_that_is_refused_leaves_nothing_to_load(work, stage, made):
+    """Catches: the Verilog was compiled first and the earlier files cleared after it, so with a mistake in it the last bitstream stayed, ready to load."""
+    chip = _copy(BTN8, work / "btn8")
+    for f in (chip / m for m in made):
+        f.parent.mkdir(exist_ok=True)
+        f.write_text('{"fpga": {"made_from": {}}}', encoding="utf-8")
+    source = chip / "btn8.v"
+    source.write_text(source.read_text(encoding="utf-8").replace("endmodule", "wire = ;\nendmodule"), encoding="utf-8")
+    assert "syntax error" in _fails(lambda: C.check(chip, stage), ValueError)
+    assert [m for m in made if (chip / m).exists()] == []
+
+
+def test_a_fitted_file_that_was_changed_is_not_run(work):
+    """Catches: the file the FPGA is loaded with is damaged, and the firmware runs against the Verilog beside it "with the bitstream in it"."""
+    from kicad_mcp.silicon.renode import load_chips
+    f = _fit(_copy(BTN8, work / "btn8"), TESTED)["fpga"]
+    assert "hold times" in f["not_measured"], f
+    good = {n: Path(f["files"][n]).read_bytes() for n in ("bitstream", "verilog")}
+
+    def loads(case):
+        file, at, new = case
+        Path(f["files"][file]).write_bytes(good[file][:at] + new + good[file][at + len(new):])
+        try:
+            return list(load_chips(f["files"]["chip"])) == ["BTN8"]
+        except ValueError as e:
+            assert Path(f["files"][file]).name in str(e) and "fit it again" in str(e), e
+            return False
+        finally:
+            Path(f["files"][file]).write_bytes(good[file])
+
+    def gen(rng):
+        file = rng.choice(list(good))
+        at = rng.randrange(len(good[file]))
+        return file, at, bytes([good[file][at] ^ 1 << rng.randrange(8)]) if rng.random() < 0.8 else good[file][at:at + 9]
+    P.matches_reference(loads, lambda case: good[case[0]][case[1]:case[1] + len(case[2])] == case[2], gen, seeds=range(30))
+    Path(f["files"]["bitstream"]).unlink()              # moved to where it is loaded from: the rest is as it was fitted
+    assert list(load_chips(f["files"]["chip"])) == ["BTN8"]
+
+
+def test_the_chips_own_symbol_tells_of_the_fpga_too(work):
+    """Catches: with the chip's own symbol in place of the FPGA's, nothing said whether the Verilog or the bitstream ran, that a real one first
+    loads itself, or that a pin can only pull low."""
+    from types import SimpleNamespace
+    from kicad_mcp.silicon.renode import wire
+    chip = _copy(BTN8, work / "btn8", fpga={"pins": {"irq_n": 39}})
+    fitted = _fit(chip, TESTED)["fpga"]["files"]["chip"]
+    for at, told in ((chip, False), (fitted, True)):
+        built = build(load(at))
+        S = SimpleNamespace(parts={"U2": {"pins": {p["number"]: {"name": p["name"], "net": ""} for p in C.symbol_pins(built)}}}, nets={}, mcu="U1", wired=lambda *_: False)
+        said = "\n".join(wire(S, "U2", built, None)["notes"])
+        assert [w in said for w in ("simulated with the bitstream in it", "140 ms", "open drain")] == [told] * 3, said
 
 
 # ----------------------------------------------------------------------------- pins
