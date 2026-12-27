@@ -122,8 +122,8 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 | The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
 
 **Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.bin`. On a board with an FTDI chip, such as the UPduino
-or the iCEBreaker, `iceprog fpga/<name>.bin` writes it into the board's flash memory (Windows needs the WinUSB driver for that chip, which
-[Zadig](https://zadig.akeo.ie) sets up). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
+or the iCEBreaker, `iceprog fpga/<name>.bin` writes it into the board's flash memory (on Windows, the UPduino's
+[first steps](https://upduino.readthedocs.io/en/latest/getting_started/first_steps.html) say how to give that chip the driver `iceprog` needs). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
 chip's `hz` to its clock pin. The UPduino 3.1 has 12 MHz, as `qdec16` wants, on pin 20 once its jumper `OSC` is closed:
 `"pins": {"clk": 20}`.
 
