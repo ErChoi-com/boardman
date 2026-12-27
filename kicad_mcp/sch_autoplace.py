@@ -142,12 +142,14 @@ class _Item:
         self.ntext = len(texts)
         self.body = _shift(outline, x, y)
         self.lane_gap = min(sp.clear, 1.27)  # a pin run only needs room for a wire
-        self.lanes = {}
+        self.lanes, self.labels = {}, []    # labels: the runs that a port label's text fills
         run = sp.pin_lane if lanes else sp.sat_lane
         for n, (px, py, (ox, oy)) in self.pins.items():
             far = max(run, part.room.get(n, 0.0)) if lanes else run
             ex, ey = px + ox * far, py + oy * far
             self.lanes[n] = (min(px, ex) - 0.6, min(py, ey) - 0.6, max(px, ex) + 0.6, max(py, ey) + 0.6)
+            if far > run:
+                self.labels.append(n)
 
     def boxes(self, skip_lane=None, texts=True):
         core = self.core if texts else self.core[:1] + self.core[1 + self.ntext:]
@@ -163,7 +165,11 @@ class _Item:
         their_body = [_grow(other.body, other.lane_gap)] + theirs[1:]
         if any(_ov(a, b) for a in my_body for n, b in other.lanes.items() if n != their_skip):
             return True
-        return any(_ov(a, b) for n, a in self.lanes.items() if n != my_skip for b in their_body)
+        if any(_ov(a, b) for n, a in self.lanes.items() if n != my_skip for b in their_body):
+            return True
+        # wires may cross in front of two pins; the text of a label may not stand there
+        return any(_ov(one.lanes[n], b) for one, two, s1, s2 in ((self, other, my_skip, their_skip), (other, self, their_skip, my_skip))
+                   for n in one.labels if n != s1 for m, b in two.lanes.items())
 
     def retext(self, others, sp):
         """Move Reference / Value to the first spot round the body clear of `others` (boxes), of the
@@ -216,7 +222,7 @@ class _Item:
         it.spots = {k: (sx + dx, sy + dy) for k, (sx, sy) in self.spots.items()}
         it.core = [_shift(b, dx, dy) for b in self.core]
         it.ntext, it.body, it.lane_gap = self.ntext, _shift(self.body, dx, dy), self.lane_gap
-        it.lanes = {n: _shift(b, dx, dy) for n, b in self.lanes.items()}
+        it.lanes, it.labels = {n: _shift(b, dx, dy) for n, b in self.lanes.items()}, self.labels
         return it
 
 
@@ -918,7 +924,7 @@ def _reflected(it, C):
                 m.spots = {k: (round(C - sx, 4), sy) for k, (sx, sy) in it.spots.items()}
                 m.core = [box(b) for b in it.core]
                 m.ntext, m.body, m.lane_gap = it.ntext, box(it.body), it.lane_gap
-                m.lanes = {n: box(b) for n, b in it.lanes.items()}
+                m.lanes, m.labels = {n: box(b) for n, b in it.lanes.items()}, it.labels
                 return m
     return None
 
@@ -1101,9 +1107,14 @@ def _port_labels(sch):
 
 def _reattach_ports(path, ports, nets):
     """Every port label back on its pin: first each one that has a clear way, then the others. One that goes round
-    others takes the cells it finds free, and those may be the only way out of a pin whose label is still to come."""
+    others takes the cells it finds free, and those may be the only way out of a pin whose label is still to come. One with
+    no clear way at its own pin goes to another pin of its net that has one, before anything is drawn over."""
     left = [(*port, next((ps for ps in nets.values() if port[3] in ps), [])) for port in ports]
-    for port in [p for p in left if not _port_at(path, *p, clear_only=True)]:
+    left.sort(key=lambda p: len(p[4]) > 1)      # a pin alone on its net has one place for its label, the others can wait
+    left = [p for p in left if not _port_at(path, *p, clear_only=True)]
+    left = [(k, name, shape, pin, peers) for k, name, shape, pin, peers in left
+            if not any(_port_at(path, k, name, shape, q, peers, clear_only=True) for q in peers if q != pin)]
+    for port in left:
         _reattach_port(path, *port)
 
 
@@ -1207,13 +1218,15 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
     by_ref = {(p.ref, n): p for p in parts for n in p.numbers}
-    shared = {p for ps in nets.values() if len(ps) > 1 for p in ps}
+    small = {q for p in parts if not p.anchor for q in p.pins()}
     for kind, name, _, pin in ports:    # the room is kept while parts are placed, not looked for afterwards
-        if pin in shared:               # what is wired to this pin stands there (its capacitor, near), and the label may hang on that
+        peers = next((ps for ps in nets.values() if pin in ps), [pin])
+        if small & set(peers) and len(peers) > 1:   # what is wired to this pin stands there (its capacitor, near), and the label may hang on that
             continue
-        ref, n = pin.split(".", 1)
         box = R._label_box(f"{kind}_label", name, 0.0, 0.0, 0)
-        by_ref[ref, n].room[n] = _snap(box[2] + G)
+        for q in peers:     # another chip's pin on the net takes the same label, where no wire goes that far
+            ref, n = q.split(".", 1)
+            by_ref[ref, n].room[n] = _snap(box[2] + 3 * G)      # its stub, its text and the steps kept free before what faces it
     plan, paper = _layout(parts, nets, power, anchors, sp)
     text = sch.text
     text, _ = _strip(text, ("wire", "junction", "label", "no_connect", "global_label", "hierarchical_label"))

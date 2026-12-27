@@ -495,5 +495,11 @@ def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: 
         ang = SC._DIR_ANGLE[tuple(last)]
         return ang, [R._label_box(head, text, R._mm(end[0]), R._mm(end[1]), ang)]
 
-    return _stub_search(m, src, lambda d: sorted(_dogleg_shapes(d, stub_cells)), place, bodies, texts,
-                        frozenset(keep), R._label_cells, labels=R.label_boxes(sch), block=frozenset(fronts) if strict else frozenset())
+    def turned(d):      # out and round the corner: the text stands across the pin's direction, off what is in front of it
+        return sorted((k1 + j, [d] * k1 + [p] * j) for k1 in (1, 2) for p in ((d[1], d[0]), (-d[1], -d[0])) for j in range(2, 7))
+    # and off the rows of the other pins, for the labels still to come there
+    rows = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for q in m.pins.values() if q is not src
+            and not any(k in ("wend", "nc") for k, _, _ in m.occ.get(q["cell"], ())) for i in range(4, 13)}
+    rest = dict(cells_of=R._label_cells, labels=R.label_boxes(sch), block=frozenset(fronts) if strict else frozenset())
+    return (_stub_search(m, src, lambda d: sorted(_dogleg_shapes(d, stub_cells)), place, bodies, texts, frozenset(keep), **rest)
+            or _stub_search(m, src, turned, place, bodies, texts, frozenset(keep | rows if strict else keep), **rest))

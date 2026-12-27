@@ -63,6 +63,34 @@ def test_the_name_of_a_wired_net_goes_where_its_text_is_clear(work):
     assert not _issues(sch, "text_overlap")
 
 
+def test_a_port_with_a_pull_up_leaves_its_neighbours_their_rows(work):
+    """Mistake caught: the port label of a net with a pull-up went back before those of the pins beside it and stood in
+    their rows, so that they stepped aside or were drawn over it."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x05", 101.6, 101.6, ref="J1")
+    y = {n: SC._pin_xy(SC.Sch(sch), f"J1.{n}")["y_mm"] for n in range(1, 6)}
+    SC.add_symbol(sch, "Device:R", 71.12, y[2], ref="R1", rotation_deg=90)
+    pin = min(("R1.1", "R1.2"), key=lambda p: -SC._pin_xy(SC.Sch(sch), p)["x_mm"])
+    ports = [("global", "PULLED_UP", "bidirectional", pin)] + [("global", f"NEIGHBOUR{n}", "bidirectional", f"J1.{n}") for n in (1, 2, 3, 4)]
+    A._reattach_ports(sch, ports, {"PULLED_UP": [pin, "J1.5"], **{f"NEIGHBOUR{n}": [f"J1.{n}"] for n in (1, 2, 3, 4)}})
+    at = {text: xy for _, text, xy, _ in D._wires_and_labels(SC.Sch(sch).tree)[1]}
+    assert {n: at[f"NEIGHBOUR{n}"][1] for n in (1, 2, 3, 4)} == {n: round(y[n], 2) for n in (1, 2, 3, 4)}, at
+    assert not _issues(sch, "text_overlap", "wire_through_part")
+
+
+def test_room_is_kept_at_both_chips_a_port_net_is_on(work, monkeypatch):
+    """Mistake caught: 5 mm kept free before the pins of a second chip on a net to another sheet, whose labels are as long
+    as the first one's: a part was put there and the labels were drawn over each other."""
+    net = f"@a\nJ1 {CON.format(4)}\nJ2 {CON.format(4)}\n@b\nJ3 {CON.format(4)}\n" + "\n".join(
+        f"A_LONG_NAME{i}: J1.{i} J2.{i} J3.{i}" for i in range(1, 5))
+    seen, layout = [], A._layout
+    monkeypatch.setattr(ND, "OWN_PROCESS", 99)
+    monkeypatch.setattr(A, "_layout", lambda parts, *a, **k: seen.append(parts) or layout(parts, *a, **k))
+    _design(work, net)
+    room = {p.ref: p.room for parts in seen for p in parts}
+    assert all(len(room[r]) == 4 and min(room[r].values()) > len("A_LONG_NAME1") * 1.27 * 0.8 for r in ("J1", "J2")), room
+
+
 def test_a_ground_stub_keeps_off_the_rows_of_the_pins_below(work):
     """Mistake caught: the ground of a connector's top pin drawn down across the way out of the pins under it, so that their
     labels had no room and were crossed by it."""
