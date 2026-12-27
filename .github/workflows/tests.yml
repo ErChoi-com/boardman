@@ -181,6 +181,13 @@ jobs:
             echo "TINYUSB_PATH=$RUNNER_TEMP/tinyusb"
             echo "BOARDMAN_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
 
+      - name: SVDs a former run fetched
+        uses: actions/cache@v4
+        with:
+          path: tests/data/modelgen_adc/svd/cmsis-svd-data
+          key: modelgen-svds-${{ hashFiles('tests/data/modelgen_adc/svd/fetch.json') }}
+          enableCrossOsArchive: true
+
       - name: SVDs for the ADC recipe tests (pinned commit, hashes checked)
         run: '"$PY" tests/fetch_modelgen_svds.py'
 

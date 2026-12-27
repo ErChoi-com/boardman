@@ -13,7 +13,8 @@ from pathlib import Path
 
 SVD = Path(__file__).resolve().parent / "data" / "modelgen_adc" / "svd"
 
-TRIES = 5       # CI's jobs all ask at once, and the server then turns some away (503) or drops the connection
+# CI's jobs all ask at once, and the server then turns some away (503) for longer than a few seconds
+TRIES, LONGEST_WAIT = 9, 45      # about four minutes in all
 
 
 def download(url):
@@ -26,7 +27,7 @@ def download(url):
             if refused or n == TRIES:
                 raise
             print(f"{url}: {e}; try {n + 1} of {TRIES}", flush=True)
-            time.sleep(2 ** n)
+            time.sleep(min(2 ** n, LONGEST_WAIT))
 
 
 def main():
