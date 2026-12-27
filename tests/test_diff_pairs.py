@@ -172,3 +172,19 @@ def test_non_pairs_and_hostile_input_are_refused(board):
                     gen, allowed=ALLOWED, seeds=range(60))
     P.never_crashes(lambda a: DP.check_diff_pairs(board, pairs=a[0] if isinstance(a[0], list) else [a[0]]),
                     gen, allowed=ALLOWED, seeds=range(20))
+
+
+def test_the_widest_pair_does_not_set_the_width_of_the_whole_board(tmp_path):
+    """Mistake caught: the width of one pair read as every net's minimum. Signals were laid as wide as the widest pair,
+    and a board with two pairs of different widths was refused ("width=0.14 is below the board's minimum 0.17")."""
+    from kicad_mcp._copper.pcb.guided.model import dru_minimums
+    dru = tmp_path / "x.kicad_dru"
+    rule = lambda name, cond, con: f'(rule "{name}"\n\t(condition "{cond}")\n\t(constraint track_width {con}))\n'  # noqa: E731
+    pair = rule("diffpair_USB", "A.NetName == '/USB_D+' || A.NetName == '/USB_D-'", "(min 0.17mm) (opt 0.17mm)")
+    dru.write_text("(version 1)\n" + pair + rule("all", "A.Type == 'track'", "(min 0.12mm)"), encoding="utf-8")
+    assert dru_minimums(dru) == {"track_width": 0.12}
+    # a rule that gives no width to lay, or whose condition is not only names, still holds everywhere
+    for cond, con in (("A.NetName == '/USB_D+'", "(min 0.17mm)"),
+                      ("A.NetName == '/USB_D+' && A.insideArea('x')", "(min 0.17mm) (opt 0.17mm)")):
+        dru.write_text("(version 1)\n" + rule("r", cond, con), encoding="utf-8")
+        assert dru_minimums(dru) == {"track_width": 0.17}, (cond, con)
