@@ -620,6 +620,8 @@ def _switch_far(info: dict, p: str) -> str | None:
     wired = {n for n in nets.values() if n and not n.startswith("unconnected-(")}
     if len(wired) != 2 or nets.get(p) not in wired:       # one net: no switch (a buck's SW)
         return None
+    if len(nets) != 2 and not all(SWITCH_PIN.match(str(ps[q]["name"]).upper()) for q in nets):
+        return None                                       # S1 to S4 are an analog switch's channels, not one contact's terminals
     return next(n for n in wired if n != nets[p])
 
 

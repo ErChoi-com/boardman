@@ -269,6 +269,8 @@ def test_two_switch_named_pins_on_one_net_are_no_switch():
     assert F._switch_far(stick, "5") == "GND" and F._switch_far(stick, "9") is None
     stick["pins"]["9"]["net"], stick["pins"]["10"]["net"] = "/BTN", "GND"
     assert F._switch_far(stick, "5") == F._switch_far(stick, "9") == "GND"
+    mux = {"lib": "Analog_Switch:ADG704", "pins": {str(i): {"name": f"S{i}", "net": "/BTN" if i == 1 else "GND"} for i in range(1, 5)}}
+    assert F._switch_far(mux, "1") is None
 
 
 FW_TICK = r"""

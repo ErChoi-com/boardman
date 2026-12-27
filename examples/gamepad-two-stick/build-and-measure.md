@@ -91,8 +91,9 @@ Highest voltage on +5V, at C1:
   port switches on slowly and may show no spike at all.
 - **Scope:** 10x probe with the short ground spring across C1, 1 V and 5 us a division, single shot, rising edge at 2 V.
   Plug in ten times and note every one: contacts bounce. With R8 and a short cable there should be hardly any overshoot.
-- **Order:** first with R8. The wire comes second, and only if `predict.py` with the real cable stays under 6.5 V: U3 survives
-  7 V at most, and a thick 2 m cable passes that with a wire even at 5.0 V (7.8 V). The 1 m cable of the first row is the safe one.
+- **Order:** first with R8. The wire comes second, and only if `predict.py` with the real cable stays at 6.0 V or less, as with
+  the first row's cable (1 m, at least 0.2 ohm out and back). U3 survives 7 V at most, a thick 2 m cable passes that with a
+  wire even at 5.0 V (7.8 V), and the real peak is higher than simulated if C1 has less than its 4.7 uF.
 - **Write down** the cable (length, resistance out and back) and put it into `CASES` before comparing.
 
 ### 2. The rest
@@ -102,7 +103,7 @@ Highest voltage on +5V, at C1:
 | +5V, idle and rumble at full | meter at C1, 5.0 V supply, 1 m cable | 4.96-4.98 V at 27 mA, 4.79-4.87 V at 160 mA (the fuse is 0.15 to 0.70 ohm) |
 | 3.3 V rail | meter at C3 | 3.30 V, 3.23-3.37 V with the regulator's 2 % |
 | 3.3 V ripple | scope at C4, rumble on | not simulated |
-| supply current, idle | meter in the supply | 24 mA typical for U1 from its datasheet, plus about 2 mA for D1 and 1 mA for the sticks' potentiometers |
+| supply current, idle | meter in the supply | 24 mA typical for U1 from its datasheet, plus about 2 mA for D1 and 1 mA for the sticks' potentiometers; it swings by 2 mA as D2 blinks without a computer |
 | D1, D2 current | voltage over R4, R5, divided by 680 ohm | D1 1.9 mA, D2 1.8 mA |
 | stick at rest | `x= y= rx= ry=` in the UART line (115200 baud, J2 pin 5): the raw reading, 0 to 4095 | 2048, up to 445 off by the lever's +-5 degrees |
 | stick pushed right, left, up, down | the same | x rises, x falls, y rises, y falls |
