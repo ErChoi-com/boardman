@@ -41,7 +41,7 @@ def main(argv):
     if not today:
         text = B.build(os.path.join(ADC, "recipes", "stm32g431.json"), text,
                        os.environ.get("SVD_ROOT", os.path.join(ADC, "..", "dl")),
-                       os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
+                       os.environ.get("MANUALS", os.path.join(ADC, "..", "..", "tests", "data", "modelgen_adc", "manuals")))
     text = B.set_memory(text, ["flash=0x08000000:0x20000", "sram=0x20000000:0x5800"])
     nv = B.block(text, "nvic")
     text = text.replace(nv, nv.rstrip() + "\n    systickFrequency: 16000000")

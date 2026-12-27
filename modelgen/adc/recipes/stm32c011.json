@@ -230,6 +230,33 @@
    "CALFACT",
    0,
    7
+  ],
+  "EXTEN": [
+   "CFGR1",
+   10,
+   2
+  ],
+  "WAIT": [
+   "CFGR1",
+   14
+  ],
+  "AWD1EN": [
+   "CFGR1",
+   23
+  ],
+  "OVSE": [
+   "CFGR2",
+   0
+  ],
+  "AWD2CH": [
+   "AWD2CR",
+   0,
+   23
+  ],
+  "AWD3CH": [
+   "AWD3CR",
+   0,
+   23
   ]
  },
  "sections": {
@@ -343,7 +370,24 @@
   "stop": {
    "version": "adstp",
    "source": "RM0490 §16.4.14 p.304; ADC_CR ADSTP p.330"
+  },
+  "offset": {
+   "version": "none",
+   "source": "RM0490 ADC_CFGR1 p.331-334, ADC_CFGR2 p.334-335 (no offset register)"
+  },
+  "wait": {
+   "version": "until_read",
+   "field": "WAIT",
+   "value": 1,
+   "source": "RM0490 §16.7.1 p.312; ADC_CFGR1 WAIT p.332"
   }
+ },
+ "not_modelled": {
+  "EXTEN": "starting on a hardware trigger",
+  "OVSE": "oversampling",
+  "AWD1EN": "analog watchdog 1",
+  "AWD2CH": "analog watchdog 2",
+  "AWD3CH": "analog watchdog 3"
  },
  "dma_request": {
   "to": "dmamux",
