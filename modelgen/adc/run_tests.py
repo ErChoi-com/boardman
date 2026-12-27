@@ -21,10 +21,12 @@ import build as B  # noqa: E402
 import run_fw  # noqa: E402
 
 CPU = {"f103": "cortex-m3", "f407": "cortex-m4", "g431": "cortex-m4", "c011": "cortex-m0plus",
-       "l151": "cortex-m3", "l0x3": "cortex-m0plus", "u575": "cortex-m33", "py32f030": "cortex-m0plus"}
+       "l151": "cortex-m3", "l0x3": "cortex-m0plus", "u575": "cortex-m33", "py32f030": "cortex-m0plus",
+       "g071": "cortex-m0plus", "l476": "cortex-m4", "h562": "cortex-m33"}
 # the ADC block's name in the generated model
 BLOCK = {"f103": "adc1", "f407": "adc1", "g431": "adc1", "c011": "adc",
-         "l151": "adc", "l0x3": "adc", "u575": "adc1", "py32f030": "adc"}
+         "l151": "adc", "l0x3": "adc", "u575": "adc1", "py32f030": "adc",
+         "g071": "adc", "l476": "adc1", "h562": "adc1"}
 
 
 def recipe_file(chip):
@@ -76,7 +78,8 @@ def main(argv):
     if mode == "recipe":
         text = B.build(recipe_file(chip), text,
                        os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl")),
-                       os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
+                       os.environ.get("MANUALS",
+                                      os.path.join(HERE, "..", "..", "tests", "data", "modelgen_adc", "manuals")))
         if fault:
             text = re.sub(rf"(^{adc}: Analog.BoardmanAdc[^\n]*\n)", rf"\1    {fault}: true\n", text, flags=re.M)
         feed = "boardman"

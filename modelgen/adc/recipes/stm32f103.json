@@ -257,6 +257,36 @@
    "DR",
    0,
    16
+  ],
+  "JAUTO": [
+   "CR1",
+   10
+  ],
+  "DISCNUM": [
+   "CR1",
+   13,
+   3
+  ],
+  "DUALMOD": [
+   "CR1",
+   16,
+   4
+  ],
+  "JAWDEN": [
+   "CR1",
+   22
+  ],
+  "AWDEN": [
+   "CR1",
+   23
+  ],
+  "JSWSTART": [
+   "CR2",
+   21
+  ],
+  "JEXTTRIG": [
+   "CR2",
+   15
   ]
  },
  "sections": {
@@ -301,7 +331,7 @@
     "SQ15",
     "SQ16"
    ],
-   "source": "RM0008 §11.3.8 p.221; ADC_SQR1-3 p.247-249"
+   "source": "RM0008 §11.3.8 p.221; ADC_SQR1-3 p.247-249; ADC_CR1 DISCNUM p.238"
   },
   "flags": {
    "EOC": {
@@ -351,7 +381,23 @@
   "stop": {
    "version": "adon_off",
    "source": "RM0008 §11.3.1 p.218"
+  },
+  "offset": {
+   "version": "none",
+   "source": "RM0008 ADC_CR1 p.237-240, ADC_CR2 p.240-243 (ADC_JOFRx is for the injected group only)"
+  },
+  "wait": {
+   "version": "none",
+   "source": "RM0008 ADC_CR1 p.237-240, ADC_CR2 p.240-243 (no such bit)"
   }
+ },
+ "not_modelled": {
+  "JSWSTART": "the injected group",
+  "JEXTTRIG": "the injected group",
+  "JAUTO": "the injected group",
+  "DUALMOD": "dual mode",
+  "AWDEN": "the analog watchdog",
+  "JAWDEN": "the analog watchdog"
  },
  "dma_request": {
   "to": "dma1",

@@ -40,7 +40,7 @@ def cited():
             elif isinstance(x, list):
                 for v in x:
                     yield from sources(v)
-        for src in sources(rc):
+        for src in [*sources(rc), *rc.get("svd_wrong", {}).values()]:
             rm = None
             for part in re.finditer(rf"({C.DOC})|§(\d+(?:\.\d+)+)|(?:Fig(?:ure)?\.?|图)\s*(\d+(?:-\d+)?)|"
                                     r"p\.(\d+)(?:-(\d+))?", src):
