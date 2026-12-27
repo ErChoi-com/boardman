@@ -119,6 +119,10 @@ def test_gates_outside_the_chips_folder_are_tested_too(work):
     gates.parent.mkdir()
     shutil.copy2(chip / "servo4.v", gates)
     assert C._tested(load(chip), 300, gates)["passed"] is True
+    if os.name != "nt":             # a folder by another name is the same folder, as Windows' short names are
+        (work / "short").symlink_to(chip, target_is_directory=True)
+        shutil.copy2(chip / "servo4.v", chip / "gates.v")
+        assert C._tested(load(chip), 300, work / "short" / "gates.v")["passed"] is True
     gates.write_text(gates.read_text(encoding="utf-8").replace("15'd500", "15'd501"), encoding="utf-8")
     assert C._tested(load(chip), 300, gates)["passed"] is False
 

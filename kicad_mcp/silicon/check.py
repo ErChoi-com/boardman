@@ -81,7 +81,7 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
     out = {"tests_passed": 0, "tests_failed": []}
     if not (desc.folder / TESTS).is_file():
         return {**out, **verdict([], f"it compiles, and nothing tested what it does: there is no {TESTS} beside its chip.json")}
-    if gates and not gates.is_relative_to(desc.folder):         # a chip's sources lie in its folder
+    if gates and not (gates := gates.resolve()).is_relative_to(desc.folder):    # a chip's sources lie in its folder
         gates = Path(shutil.copy2(gates, desc.folder))
     root = str(Path(__file__).resolve().parents[2])
     with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
