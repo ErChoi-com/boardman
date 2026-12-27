@@ -5,13 +5,13 @@ plan: {"diff_pairs":[{"p","n","gap","width","skew"}], "groups":[{"nets":[..],"to
 Pairs named like USB_D+/USB_D- or LVDS_P/LVDS_N are found by name without a plan (KiCad's rule)."""
 from __future__ import annotations
 
-import difflib
 import math
 
 import pcbnew
 
 from ._copper.pcb.v2.constraints import coupled_stats
 from ._copper.pcb.v2.oracle import dp_complement
+from .answer import near
 from .app import load, mcp, mm
 from .rules import nets_not_on_board, set_custom_rules
 
@@ -43,8 +43,8 @@ def net_lengths(board_path: str, nets: list[str] | None = None, pairs: bool = Tr
     names = nets or sorted(n for n in cu if n)
     known = sorted(str(n) for n in b.GetNetsByName().asdict() if str(n))
     if gone := [n for n in names if n not in cu and n not in known]:
-        near = sorted({m for n in gone for m in difflib.get_close_matches(str(n), known, 3)}) or known[:20]
-        raise KeyError(f"No net {', '.join(map(repr, gone))} on this board; did you mean one of {near}?")
+        like = near(known, gone[0])
+        raise KeyError(f"No net {', '.join(map(repr, gone))} on this board; nets: {like}")
     rows = {}
     for n in names:
         d = cu.get(n, {"segs": [], "arc_mm": 0.0, "vias": 0})

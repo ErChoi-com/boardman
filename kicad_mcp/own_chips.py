@@ -1,0 +1,54 @@
+"""Tools for chips of the user's own, written in Verilog (silicon/ does the work; docs/own-chips.md explains it)."""
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+
+from .app import mcp
+from .silicon import check as C
+from .silicon.description import PART, load
+from .silicon.layout import FOLDER
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "chips"
+NOT_COPIED = (C.WAVES, FOLDER, "firmware", "__pycache__")
+
+
+@mcp.tool()
+def create_own_chip(directory: str, part: str, like: str = "btn8") -> dict:
+    """Start a chip of your own: directory/<part> with a working chip under the new part's name, to change into
+    what you want: its Verilog, chip.json (part number, clock, reset and SPI pins) and test.py. like: the
+    example to start from, btn8 (eight buttons without bounce, read over SPI) or qdec16 (a rotary encoder
+    counter with registers and an interrupt). Then check(own_chip={'path': ...}), create(symbol={...}) with
+    the pins it returns, and run_firmware(..., chips=[path]). Returns {path, files}."""
+    if not isinstance(part, str) or not PART.fullmatch(part):
+        raise ValueError(f"part must be 4 to 32 letters and digits, a letter first, got {part!r}")
+    known = sorted(p.parent.name for p in EXAMPLES.glob("*/chip.json"))
+    if like not in known:
+        raise ValueError(f"like must be one of {', '.join(known)}, got {like!r}")
+    dest = Path(directory) / part.lower()
+    if dest.exists():
+        raise FileExistsError(f"{dest} exists already")
+    shutil.copytree(EXAMPLES / like, dest, ignore=shutil.ignore_patterns(*NOT_COPIED))
+    for f in [p for p in dest.rglob("*") if p.is_file()]:
+        text = f.read_text(encoding="utf-8")
+        text = re.sub(rf"{like}(?=\b|_)", part.lower(), text.replace(like.upper(), part.upper()))
+        f.write_text(text, encoding="utf-8")
+        if f.stem == like:
+            f.rename(f.with_stem(part.lower()))
+    d = load(dest)
+    return {"path": str(d.path), "files": sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())}
+
+
+@mcp.tool()
+def check_own_chip(path: str, stage: str = "test") -> dict:
+    """Compile a chip of your own (its chip.json or folder) with Verilator and run the tests in the test.py beside it.
+    This runs the chip's code and its tests on this computer. Returns {part, status, passed, tests_passed: how
+    many, tests_failed: [{test, why, waves}], symbol_pins}: a failed test has a waveform file for GTKWave or
+    Surfer; without tests the chip is 'not checked'. An error in the Verilog is raised with its file and line. symbol_pins
+    is what create(symbol={...}) takes as pins; give the symbol the part number as its name.
+    stage 'layout': after its tests, make it into gates of the open GF180MCU chip kit, place and wire them, and check
+    the result: design rules, layout against gates, timing, and the same tests on the gates (LibreLane; some minutes).
+    Adds layout: {status, passed, checks_passed, checks_failed, size_um, cells, fastest_clock_mhz, power_mw, files}. It
+    makes files, and orders nothing."""
+    return C.check(path, stage)

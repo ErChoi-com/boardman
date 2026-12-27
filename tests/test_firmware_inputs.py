@@ -228,7 +228,7 @@ def test_no_pull_is_the_same_as_no_pull_key(work):
 def test_tool_docs_name_the_chips_and_what_is_modelled():
     """F3: the chips Renode runs and what it models are in the tools' help, so the MCU can be
     chosen before drawing. Catches: the list only reachable by failing an export."""
-    assert "see export_renode" in tool_help("run_firmware")["doc"]
+    assert "as export(renode=...)" in tool_help("run_firmware")["doc"]          # where the list is
     doc = tool_help("export_renode")["doc"]
     for words in ("STM32F0 (F030/F042/F072)", "nRF52840", "ADC inputs only", "USB"):
         assert words in doc, words

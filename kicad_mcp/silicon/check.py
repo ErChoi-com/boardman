@@ -1,0 +1,127 @@
+"""Runs a chip's own tests: every test_* function of the test.py beside its chip.json, each with a ChipSim fresh out of reset.
+
+In a process of its own (_child), since the chip's Verilog and its tests can hang or crash. A test that fails is run again with a waveform file, waves/<test>.vcd beside the chip.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import traceback
+from dataclasses import replace
+from pathlib import Path
+
+from ..verdict import overall, verdict
+from .build import Built, build
+from .description import Description, load
+from .layout import clear, lay_out
+from .sim import ChipSim
+
+TESTS, WAVES = "test.py", "waves"
+TEST_PREFIX = "test_"
+STAGES = ("test", "layout")
+SECONDS = 300.0             # wall seconds for all of a chip's tests
+PIN_TYPES = {True: "output", False: "input"}
+MAX_TEXT = 2000
+# KiCad's Python for Windows ignores PYTHONPATH. The chip's folder comes last, so that a file in it can't take the place of a module
+CHILD = """import sys
+sys.path[0] = sys.argv[1]
+sys.path.append("")
+from kicad_mcp.silicon.check import _child
+_child(*sys.argv[2:])
+"""
+
+
+def _why(e: BaseException) -> str:
+    """The failed line of test.py and what it raised."""
+    at = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).name == TESTS]
+    line = f"{TESTS}:{at[-1].lineno}: {at[-1].line}: " if at else ""
+    return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"
+
+
+def run_tests(desc: Description) -> list[dict]:
+    """[{test, passed, why?, waves?}] of the chip's test.py, in the order they stand in it."""
+    spec = importlib.util.spec_from_file_location("chip_test", desc.folder / TESTS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    built, traced, out = build(desc), None, []
+    for name, test in [(n, f) for n, f in vars(module).items() if n.startswith(TEST_PREFIX) and callable(f)]:
+        try:
+            with ChipSim(built) as chip:
+                test(chip)
+            out.append({"test": name, "passed": True})
+        except Exception as e:
+            waves = desc.folder / WAVES / f"{name}.vcd"
+            waves.parent.mkdir(exist_ok=True)
+            traced = traced or build(desc, trace=True)
+            try:
+                with ChipSim(traced, trace=waves) as chip:
+                    test(chip)
+            except Exception:
+                pass                        # the same failure again: this run is for the file
+            out.append({"test": name, "passed": False, "why": _why(e), "waves": str(waves)})
+    return out
+
+
+def symbol_pins(built: Built) -> list[dict]:
+    """The chip's pins as create_symbol takes them, numbered in the Verilog's order, with a supply and a ground after them."""
+    names = [(p.name.upper().replace("[", "").replace("]", ""), PIN_TYPES[p.output]) for p in built.pins]
+    return [{"number": str(i), "name": n, "type": t} for i, (n, t) in
+            enumerate([*names, ("VDD", "power_in"), ("GND", "power_in")], 1)]
+
+
+def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dict:
+    """The verdict of the chip's test.py, on its Verilog or on the gates it was laid out as: {status, passed, why?, tests_passed: how
+    many, tests_failed: [{test, why, waves}]}."""
+    out = {"tests_passed": 0, "tests_failed": []}
+    if not (desc.folder / TESTS).is_file():
+        return {**out, **verdict([], f"it compiles, and nothing tested what it does: there is no {TESTS} beside its chip.json")}
+    root = str(Path(__file__).resolve().parents[2])
+    with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
+        results = Path(tmp) / "results.json"
+        try:
+            r = subprocess.run([sys.executable, "-c", CHILD, root, str(desc.path), str(results), *([str(gates)] if gates else [])],
+                               cwd=desc.folder, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
+                               stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return {**out, **verdict(True, f"its tests were still running after {seconds:g} s: stopped")}
+        if not results.is_file():
+            said = r.stderr.strip()
+            return {**out, **verdict(True, f"its tests stopped before they ended (exit code {r.returncode}); the end of what it wrote: {said[-MAX_TEXT:]}"),
+                    **({"wrote": said} if len(said) > MAX_TEXT else {})}
+        done = json.loads(results.read_text(encoding="utf-8"))
+    if not done:
+        return {**out, **verdict([], f"{TESTS} has no function whose name starts with {TEST_PREFIX}")}
+    failed = [{k: v for k, v in t.items() if k != "passed"} for t in done if not t["passed"]]
+    return {"tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
+
+
+def check(path, stage: str = "test", seconds: float = SECONDS) -> dict:
+    """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
+    symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
+    layout.lay_out); status and passed are of both."""
+    if stage not in STAGES:
+        raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
+    desc = load(path)
+    built = build(desc)
+    if stage == "layout":
+        clear(desc)
+    tests = _tested(desc, seconds)
+    out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
+    if stage == "test":
+        return out
+    if tests["passed"] is False:
+        return {**out, "layout": verdict([], "not laid out: its own tests fail")}
+    laid = lay_out(built, lambda gates: _tested(desc, seconds, gates))
+    out.pop("why", None)
+    return {**out, "layout": laid, **overall({"its own tests": tests, "layout": laid})}
+
+
+def _child(path: str, results: str, gates: str | None = None) -> None:
+    """The process that check starts: the chip's tests, their results as JSON."""
+    chip = load(path)
+    if gates:
+        chip = replace(chip, sources=(Path(gates),))
+    Path(results).write_text(json.dumps(run_tests(chip)), encoding="utf-8")

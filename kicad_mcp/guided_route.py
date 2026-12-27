@@ -112,7 +112,7 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
     try:
         wide = needed_widths(board_path)
     except Exception as e:  # noqa: BLE001  (an intent or schematic that can't be read must not stop routing)
-        return plan, {"widths_for_current": {"not_known": f"{type(e).__name__}: {str(e)[:200]}"}}
+        return plan, {"widths_for_current": {"not_known": f"{type(e).__name__}: {e}"}}
     if not wide or not isinstance(plan or {}, dict) or not isinstance((plan or {}).get("nets") or {}, dict):
         return plan, {}
     mine = dict((plan or {}).get("nets") or {})

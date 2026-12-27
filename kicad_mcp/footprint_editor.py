@@ -10,7 +10,8 @@ import math
 
 import pcbnew
 
-from .app import check_not_open, iu, layer_id, mcp, mm
+from .app import check_not_open, iu, layer_id, load_footprint, mcp, mm, resolve_fp_lib
+from .courtyard import courtyard_bbox_mm
 from .pcb_more import _PAD_SHAPES, _PAD_SHAPE_NAMES, _num, _plan_pad_edit, _resolve_lib_fp, _str
 
 COURTYARD_GRID_MM = 0.01          # courtyard corners rounded outward to this grid (KiCad's KLC rule)
@@ -131,12 +132,19 @@ def _extent(fp):
 def get_library_footprint(footprint: str, project: str | None = None) -> dict:
     """Footprint Editor: a library footprint in full - pads (number, type, shape, at, size, drill,
     rot), graphics (index, kind, layer, bbox, text), attributes, description, keywords, 3D models and
-    the pads + fab extent. footprint: a .kicad_mod path, or 'Lib:Name' in the project's libraries."""
-    p = _resolve_lib_fp(footprint, project)
+    the pads + fab extent and the courtyard's size. footprint: a .kicad_mod path, or 'Lib:Name' in KiCad's libraries
+    or, with project, the project's."""
+    if str(footprint).endswith(".kicad_mod") or project is not None:
+        p = _resolve_lib_fp(footprint, project)
+    else:
+        lib, _, name = str(footprint).partition(":")
+        load_footprint(footprint)       # names what is missing
+        p = resolve_fp_lib(lib) / f"{name}.kicad_mod"
     fp = pcbnew.FootprintLoad(str(p.parent), p.stem)
     if fp is None:
         raise ValueError(f"KiCad cannot read {p}")
-    return {"file": str(p), **_describe(fp)}
+    x0, y0, x1, y1 = courtyard_bbox_mm(fp)[0]
+    return {"file": str(p), **_describe(fp), "courtyard_mm": [round(x1 - x0, 6), round(y1 - y0, 6)]}
 
 
 @mcp.tool()

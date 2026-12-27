@@ -14,6 +14,7 @@ from pathlib import Path
 import pcbnew
 
 from . import app as _app
+from .answer import first
 from .app import forget, get_or_create_net, iu, layer_id, load, mcp, mm, save
 
 VIA_TYPES = {"through": pcbnew.VIATYPE_THROUGH, "blind": pcbnew.VIATYPE_BLIND,
@@ -345,7 +346,7 @@ def round_track_corners(board_path: str, radius_mm: float, net: str | None = Non
         done.append({"corner": [mm(C.x), mm(C.y)], "layer": b.GetLayerName(l), "net": t1.GetNetname(),
                      "radius_mm": round(rr / 1e6, 4)})
     save(b, board_path)
-    return {"rounded": len(done), "skipped": skipped, "corners": done[:50],
+    return {"rounded": len(done), "skipped": skipped, "corners": first(done, 50),
             "smallest_radius_mm": round(min(radii) / 1e6, 4) if radii else None}
 
 

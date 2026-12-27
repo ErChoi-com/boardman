@@ -30,7 +30,7 @@ def run(script: str, request: dict, timeout: int = 300) -> dict:
                 pass
             break
     if payload is None:
-        tail = ((r.stderr or "") + "\n" + (r.stdout or "")).strip()[-1500:]
+        tail = ((r.stderr or "") + "\n" + (r.stdout or "")).strip()
         raise ToolError(f"pcbnew worker '{script}' crashed (exit {r.returncode}); board not modified. {tail}")
     if not payload.get("ok"):
         raise ToolError(payload.get("error", "worker failed"), code=payload.get("code"), fix=payload.get("fix"))

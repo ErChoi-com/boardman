@@ -820,12 +820,12 @@ def _ac_item(c: Circuit, name: str, a: dict, needs: list):
     if miss:
         needs.append({"check": "ac", "item": name,
                       "why": f"unchecked: {', '.join(miss)} can't be reached from {', '.join(a['in'])} through parts "
-                             f"with a SPICE model; parts with none on the way: {c.missing_on(reached)[:8] or 'none'} "
+                             f"with a SPICE model; parts with none on the way: {', '.join(map(str, c.missing_on(reached))) or 'none'} "
                              f"(give them analog.models or a vendor model)"})
         return None
     blind = c.blind(reached)
     if blind:
-        needs.append({"check": "ac", "item": name, "why": "unchecked: " + "; ".join(blind[:4])})
+        needs.append({"check": "ac", "item": name, "why": "unchecked: " + "; ".join(blind)})
         return None
     rep = {e[0].split()[0]: new for e, new in replace}
     elems = [rep.get(e[0].split()[0], e) for e in comp] + extra
@@ -1095,7 +1095,7 @@ def _noise(c: Circuit, an: dict, findings: list, needs: list, temps: list, work:
         comp, reached = c.reach(starts)
         blind = c.blind(reached)
         if blind:
-            needs.append({"check": "noise", "item": name, "why": "unchecked: " + "; ".join(blind[:4])})
+            needs.append({"check": "noise", "item": name, "why": "unchecked: " + "; ".join(blind)})
             continue
         if any(o != "0" and o not in reached for o in outs):
             needs.append({"check": "noise", "item": name, "why": "unchecked: the output is not in the simulated circuit"})
@@ -1196,11 +1196,11 @@ def _clamp(c: Circuit, an: dict, findings: list, needs: list, temps: list, work:
         if nout not in reached:
             needs.append({"check": "clamp", "item": name,
                           "why": f"unchecked: no DC path from {k['in']} to {k['out']} through parts with a SPICE model; "
-                                 f"parts with none on the way: {c.missing_on(reached)[:8] or 'none'}"})
+                                 f"parts with none on the way: {', '.join(map(str, c.missing_on(reached))) or 'none'}"})
             continue
         blind = c.blind(reached)
         if blind:
-            needs.append({"check": "clamp", "item": name, "why": "unchecked: " + "; ".join(blind[:4])})
+            needs.append({"check": "clamp", "item": name, "why": "unchecked: " + "; ".join(blind)})
             continue
         comp_all, _ = c.reach([nin])  # caps too: harmless at DC, and they keep every node defined
         extra = [[f"VCLAMP {nin} 0 DC 0"]]
@@ -1404,7 +1404,7 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
     if unjudged:
         c.notes.append(f"startup: {unjudged} chip pin(s) on nets driven by parts with no SPICE model were not judged")
     if skipped:
-        c.notes.append(f"startup: no pins judged on {', '.join(skipped[:12])}{' ...' if len(skipped) > 12 else ''}: "
+        c.notes.append(f"startup: no pins judged on {', '.join(skipped)}: "
                        f"fewer than two of their supply pins (typed power_in, ground included) are simulated")
     for n, (by, (lo, hi)) in s["settle"].items():
         nd = c.node(n)

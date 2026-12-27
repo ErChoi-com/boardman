@@ -27,6 +27,7 @@ env:
   AVR_GCC_WINDOWS: avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip
   AVR_GCC_WINDOWS_SHA256: a54f64755fff4cb792a1495e5defdd789902a2a3503982e81b898299cf39800e
   ARDUINO_CORE_COMMIT: 42fa4a1ea1b1b11d1cc0a60298e529d37f9d14bd   # ArduinoCore-avr 1.8.6, as Ubuntu's arduino-core-avr
+  LIBRELANE_VERSION: "3.1.1"
   LIBOPENCM3_COMMIT: a3977e14519e4cff8d1feb96445655465797908b   # the one tests/test_usb.py names
 
 jobs:
@@ -65,7 +66,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
             kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
-            gcc-avr avr-libc arduino-core-avr
+            gcc-avr avr-libc arduino-core-avr gdb-multiarch xvfb verilator g++
           df -h /
           # pcbnew is built for the system Python, so the venv sees system site-packages
           /usr/bin/python3 -m venv --system-site-packages .venv
@@ -108,6 +109,15 @@ jobs:
           git init -q core && git -C core fetch -q --depth 1 https://github.com/arduino/ArduinoCore-avr "$ARDUINO_CORE_COMMIT"
           git -C core checkout -q FETCH_HEAD
           echo "ARDUINO_AVR=$(cygpath -w "$PWD/core")" >> "$GITHUB_ENV"
+
+      # MSYS2 comes with the runner. Its packages have no versions to pin: the step prints what it got
+      - name: Install Verilator and its C++ compiler (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc"
+          /c/msys64/ucrt64/bin/verilator_bin.exe --version
+          /c/msys64/ucrt64/bin/g++.exe --version
+          echo 'VERILATOR=C:\msys64\ucrt64\bin' >> "$GITHUB_ENV"
 
       # its USB serial driver, unmodified, is test firmware; on Windows that one test says it is skipped
       - name: Build libopencm3 (Linux)
@@ -215,17 +225,50 @@ jobs:
           retention-days: 14
           overwrite: true   # a part run again replaces its record
 
+  # LibreLane and its chip kit are 3 GB: only this job has them. Elsewhere the tests of a real layout say they are skipped
+  layout:
+    name: chip layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install KiCad 10 and Verilator
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends kicad verilator g++
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install -r requirements-test.txt pytest-timeout
+          { echo "KICAD_BIN=/usr/bin"; echo "APPDATA=$HOME/.config"; } >> "$GITHUB_ENV"
+
+      - name: Install LibreLane ${{ env.LIBRELANE_VERSION }} and the chip kit it is made for
+        run: |
+          d="$RUNNER_TEMP/librelane"
+          python3 -m venv "$d"
+          "$d/bin/pip" install -q "librelane[tools]==$LIBRELANE_VERSION"
+          kit=$("$d/bin/python" -c "from librelane.common import get_ciel_pdk_hash; print(get_ciel_pdk_hash('gf180mcuD'))")
+          "$d/bin/ciel" enable --pdk-family gf180mcu "$kit"
+          echo "LIBRELANE=$d/bin" >> "$GITHUB_ENV"
+          df -h /
+
+      - name: A chip laid out for real, and broken layouts found
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest tests/test_chip_layout.py -p no:cacheprovider -q -rfEs --timeout=900 -W error::ResourceWarning | tee out.txt
+          ! grep -q skipped out.txt
+
   all:
     name: all tests
-    needs: test
+    needs: [test, layout]
     if: always()   # a part that failed, was cancelled or never ran must not leave this one skipped, which reads as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Every part passed
         run: |
-          echo "the parts together: ${{ needs.test.result }}"
-          [ "${{ needs.test.result }}" = success ]
+          echo "the parts together: ${{ needs.test.result }}, the chip layout: ${{ needs.layout.result }}"
+          [ "${{ needs.test.result }}" = success ] && [ "${{ needs.layout.result }}" = success ]
 
       - uses: actions/checkout@v4
         if: always()

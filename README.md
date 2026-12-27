@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 125 tools (348 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export(renode={...}); run_firmware runs an ELF on it and returns UART output, LED changes and errors; renode debugs one or more chips step by step; cosimulate runs the circuit and the firmware together), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist), and finish_board lays it out. Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 49 tools (354 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(board_shape={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -92,6 +92,10 @@ kicad_mcp/
                        UART text, LED changes, errors
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
+  own_chips.py, silicon/  chips of your own in Verilog: create(own_chip) starts one from examples/chips/, check(own_chip) compiles
+                       it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
+                       a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
+                       makes gates and a layout of it with LibreLane, checks both, and tests the gates (docs/own-chips.md)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -139,6 +143,8 @@ kicad_mcp/
                        rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
+  answer.py            what a tool answers, cut to size with the rest kept for read_answer
+  compact.py           the short forms of an answer's rows and texts
   verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                        side, the best kept)
@@ -177,10 +183,16 @@ kicad_mcp/
   cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
                        ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
                        BOM at a quantity, naming every part with no number, no or stale price, too little stock)
+  part_ranking.py      cost(rank=...): partscore/ with prices from that record
   board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
   batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
   sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
   live.py              the live tool: drive a running PCB editor over KiCad's IPC API
+  live_edit.py         its items, add, remove and show: copper and text on the open board
+  spice_study.py, spice_measure.py  simulate's figures, varied values, tolerances, tf / sens / pz
+  cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
+  renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
+                       records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
   families.py          tool families (add, set, list, get, delete, check, export, ...) and their instructions
   exports.py           export_ (any kicad-cli export), export_fabrication, export_board_plot, export_schematic,
                        export_netlist, export_bom, export_library_svg, upgrade_files, run_jobset, render_3d,
@@ -274,6 +286,8 @@ tests/
   test_usbip.py        the same two drivers over USB/IP: a client written here, and a stock Linux kernel in QEMU whose own HID,
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
+  test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
+  test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
@@ -317,10 +331,14 @@ missing fails and names it.
 | the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
 | RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
+| a call stack with arguments and values in `renode` (guessed frames without) | the chip's gdb, or `gdb-multiarch` | 15.0 |
+| the tests of `live` (skipped without; Linux only) | `xvfb` | 21.1 |
 | the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
 | the RP2040 tests (skipped without; so far run on Linux only) | ARM GCC, CMake, Ninja, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both; for its USB `TINYUSB_PATH`, a TinyUSB checkout | 2.1.1, 7b6a802 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
+| chips of your own (`create(own_chip=...)`, `check(own_chip=...)`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
+| the layout of such a chip (`stage='layout'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU kit (about 2 GB), and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
 Ubuntu 24.04:
@@ -328,7 +346,7 @@ Ubuntu 24.04:
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
 sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
-  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv
+  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++
 # Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
@@ -378,6 +396,27 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
 Renode run, one stage per test (about 15 minutes).
 
+## What a client sees
+
+49 tools, about 82,000 characters of names, texts and arguments, standing for some 350 functions. Most are families: one
+keyword per kind, whose value is that kind's arguments, as in `add(track={'board_path': ..., 'points_mm': [[10, 10], [20, 10]],
+'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
+still answer, unlisted.
+
+- **Answers are kept short and lose nothing.** Like rows are sent as a table and like texts as one pattern with its values, which
+  takes about 40 percent off a long answer. One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). What can't fit is shown
+  in part, what failed first: `cut` says for each list how much of it is there, with counts by kind, and `read_answer` returns
+  the rest, whole, filtered or counted.
+- **Fewer tools.** `KICAD_MCP_TOOLS=design` (or groups and names, like `pcb,check`) lists a part of them; `enable_tools` adds
+  more later. `KICAD_MCP_SCHEMAS=full` lists every kind with its whole JSON schema in place of a one-line signature, and
+  `KICAD_MCP_DOCS=full` the whole texts, for a client that needs them.
+- **Firmware.** `renode` is a debugger on simulated chips that stay open between calls: breakpoints on code, variables,
+  registers and interrupts, single steps, the call stack, memory, profiles and access traces, snapshots, several chips on one
+  link. `bench_open` runs a board to play with, `run_firmware` runs one test from start to end, and `cosimulate` runs the
+  board's real circuit in ngspice against its firmware.
+- **Simulation.** `simulate` answers with figures when asked (`measure=['rise(OUT)', 'phase_margin(LOOP)']`), over other part
+  values, temperatures or many boards within tolerance (`vary`), and does transfer, sensitivity and poles.
+
 ## Typical flow
 
 A new board in three calls:
@@ -403,7 +442,7 @@ By hand, or to change what came out:
    net ranges, LED currents, ADC full scale; `check_board` runs ERC, voltages, design maths,
    worst case, stress, signals, analog and drawing rules against it; once the board is routed it adds DRC and
    the copper check: track / via current and IR drop through the copper as drawn)
-4. `set_board_outline`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
+4. `set(board_shape={...})`, `sync_pcb_from_schematic`, `set_design_rules` (e.g. `preset="jlcpcb"`), `set_net_class`
 5. `auto_place` (annealed by default; `constraints` for keep-outs, regions, together / apart / hot parts; footprint rule areas are respected) (then `place_near` for touch-ups, `layout_report` to check), `fit_board_outline`
 6. `add_zone` for GND (and inner planes on 4 layers) first, then `route_board`; `tidy_silkscreen`.
    Hand routing: `pcb_apply` with route / via ops. `route_analyze` gives an editable routing plan.
@@ -418,7 +457,7 @@ By hand, or to change what came out:
 - Millimetres everywhere. KiCad's Y axis points down.
 - Pads and pins are written `REF.PAD`, for example `R1.2`.
 - Schematic positions snap to the 1.27 mm grid.
-- File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live_*` tools on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
+- File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live` tool on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
 - Live tools need **Preferences > Plugins > Enable KiCad API** (already switched on here) and the board open in the PCB editor. They time out after 5 s if KiCad doesn't answer.
 
 ## Speed
@@ -446,12 +485,15 @@ By hand, or to change what came out:
 - Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
+- `renode`: after a trace of instructions Renode 1.17.1 can't save a snapshot. A chip's part that Renode has no model of is named
+  in `not_simulated`, not simulated. A Cortex-M0 has no fault registers, so a crash there shows only where it is.
+- `cosimulate` takes many minutes per simulated second while a PWM drives a motor.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
 - KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
   time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
-- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
+- V-score panels need rectangular boards. Simulation has no S-parameters.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
