@@ -49,3 +49,5 @@ modelgen/renode/
 modelgen/run/stub/out/
 # Firmware build output (examples/*/firmware/build.sh)
 examples/*/firmware/out/
+# Waveforms of failed chip tests (silicon/check.py)
+examples/chips/*/waves/

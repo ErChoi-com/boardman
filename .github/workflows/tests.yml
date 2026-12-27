@@ -65,7 +65,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
             kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
-            gcc-avr avr-libc arduino-core-avr
+            gcc-avr avr-libc arduino-core-avr verilator g++
           df -h /
           # pcbnew is built for the system Python, so the venv sees system site-packages
           /usr/bin/python3 -m venv --system-site-packages .venv
@@ -108,6 +108,15 @@ jobs:
           git init -q core && git -C core fetch -q --depth 1 https://github.com/arduino/ArduinoCore-avr "$ARDUINO_CORE_COMMIT"
           git -C core checkout -q FETCH_HEAD
           echo "ARDUINO_AVR=$(cygpath -w "$PWD/core")" >> "$GITHUB_ENV"
+
+      # MSYS2 comes with the runner. Its packages have no versions to pin: the step prints what it got
+      - name: Install Verilator and its C++ compiler (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc"
+          /c/msys64/ucrt64/bin/verilator_bin.exe --version
+          /c/msys64/ucrt64/bin/g++.exe --version
+          echo 'VERILATOR=C:\msys64\ucrt64\bin' >> "$GITHUB_ENV"
 
       # its USB serial driver, unmodified, is test firmware; on Windows that one test says it is skipped
       - name: Build libopencm3 (Linux)

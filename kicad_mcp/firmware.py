@@ -630,7 +630,8 @@ def _leds_buttons(S: _Sch, place=_renode_port):
 
 @mcp.tool()
 def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf: str | None = None,
-                  mcu: str | None = None, register_tables: str | list[str] | None = None) -> dict:
+                  mcu: str | None = None, register_tables: str | list[str] | None = None,
+                  chips: str | list[str] | None = None) -> dict:
     """Write a Renode simulation of this board: out_dir/board.repl (the chip's Renode CPU file, the
     board's LEDs and buttons on their pins with polarity from the schematic, a switch inside another
     part on pins named SW_* as a button too, I2C/SPI parts Renode models at their strap address) and
@@ -653,8 +654,11 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     tables goes by the maker the part's Datasheet link or Manufacturer field names. Tables: shipped
     (kicad_mcp/data/register_tables; list(renode_models={}) lists them with what else can be
     simulated), the project's register_tables/ folder, then register_tables (a .json file or folder,
-    or a list of them); later ones replace earlier ones for the same part."""
-    return _export(_Sch(schematic, mcu), schematic, out_dir, firmware, elf, register_tables)
+    or a list of them); later ones replace earlier ones for the same part.
+    chips: the chip.json (or its folder) of each chip of the user's own on the board, written in Verilog
+    (check_own_chip): Verilator compiles it and it runs as the part of that part number, on SPI and on plain
+    pins. Only chips named here are used, as compiling and running one runs its code on this computer."""
+    return _export(_Sch(schematic, mcu), schematic, out_dir, firmware, elf, register_tables, chips)
 
 
 def _cpu_texts(cpu: str) -> list[str] | None:
@@ -746,7 +750,7 @@ def _held(S: _Sch, fw: dict, driven: set) -> dict:
 
 
 def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: str | None,
-            register_tables: str | list[str] | None = None) -> dict:
+            register_tables: str | list[str] | None = None, chips: str | list[str] | None = None) -> dict:
     part = next((n for n in S.part_names if renode_cpu(n)), None)
     if part is None:
         raise ValueError(f"Renode has no CPU file for {S.mcu} ({S.part_names[0]}); supported here: {RENODE_FAMILIES}")
@@ -774,11 +778,13 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         lines.append(f"    -> {port}@{n}")
         lines.append("")
         d.update(port=port, line=n)
+    from .silicon.renode import load_chips
     from .renode_parts import renode_parts
-    rp = renode_parts(schematic, S.mcu, firmware, cpu, register_tables)
+    own = load_chips(chips)
+    rp = renode_parts(schematic, S.mcu, firmware, cpu, register_tables, own)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    includes = _table_models(rp["attached"], out)
+    includes = _table_models(rp["attached"], out) + _chip_models(rp, own, out)
     usb = usb_overlay.overlay(cpu, fw["pins"], [p for p, (num, net) in S.gpio.items() if S.wired(net, num)])
     if usb:
         lines += usb["lines"]
@@ -788,7 +794,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         ports.setdefault(port, []).extend(conns)
     for port, conns in sorted(ports.items()):
         lines.append(f"{port}:")
-        lines += [f"    {n} -> {target}" for n, target in sorted(conns)]
+        lines += [f"    {n} -> {' | '.join(sorted(t for m, t in conns if m == n))}" for n in sorted({n for n, _ in conns})]
         lines.append("")
     systick = fw.get("sysclk_hz") or RENODE_SYSTICK.get(cpu)
     if systick:
@@ -847,6 +853,17 @@ def _table_models(attached: list, out: Path) -> list[str]:
             code[d["table"]] = Path(path).resolve().as_posix()
         d["code"] = code[d["table"]]
     return list(code.values())
+
+
+def _chip_models(rp: dict, own: dict, out: Path) -> list[str]:
+    """Write the Renode model of each of the user's own chips on the board into out; returns the files to include."""
+    from .silicon.renode import write_model
+    used = {d["chip"] for d in rp["attached"] if "chip" in d}
+    if unused := sorted(e["path"] for e in own.values() if e["path"] not in used):
+        why = "; ".join(f"{d['ref']}: {d['why']}" for d in rp["not_modelled"])
+        raise ValueError(f"no part on the board could be simulated as {', '.join(unused)}. Its part number must be the Value of a "
+                         f"symbol there, wired to the microcontroller.{f' Parts left out: {why}' if why else ''}")
+    return [write_model(e["chip"], out).resolve().as_posix() for e in own.values()]
 
 
 def _uart_connectors(schematic: str, S: _Sch, cpu: str) -> dict:
@@ -1181,7 +1198,7 @@ def _clear_results(out: Path) -> None:
 @mcp.tool()
 def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds: float = RUN_SECONDS,
                  out_dir: str | None = None, mcu: str | None = None, inputs: list | None = None,
-                 register_tables: str | list[str] | None = None) -> dict:
+                 register_tables: str | list[str] | None = None, chips: str | list[str] | None = None) -> dict:
     """Run a firmware ELF on a Renode simulation of this board (as export_renode: the MCU's CPU
     file, LEDs and buttons, inputs held at their pull, the bus parts Renode models at their strap
     addresses, and the parts with a register table as generated models) for `seconds` of virtual
@@ -1205,7 +1222,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     result has usb: {configured, device, interfaces, strings, reports: [{t, ep, data, fields}] (the last 2000
     changes; reports_total counts all), out, notifications, errors (also in the result's errors), not_simulated (also in not_modelled)}; a CDC device's serial data is the UART "usbHost", to read and to type into.
     Chips and what is modelled: see export_renode. out_dir: default <project>/renode.
-    register_tables: the user's own register tables, as export_renode."""
+    register_tables: the user's own register tables, as export_renode. chips: the user's own chips, as there."""
     if not 0 < seconds <= MAX_RUN_SECONDS:
         raise ValueError(f"seconds must be in (0, {MAX_RUN_SECONDS}]")
     if not Path(elf).is_file():
@@ -1215,9 +1232,12 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     not_compared = _refuse_other_chip(S, firmware)
     if any(chip_for(n) for n in S.part_names):
         from .bench_worker import run_board
+        if chips:
+            raise ValueError(f"chips of your own can't be simulated beside {S.part_names[0]} yet: only with the microcontrollers "
+                             f"Renode runs ({RENODE_FAMILIES})")
         res = run_board(schematic, elf, firmware, seconds, str(out), mcu, inputs, register_tables)
         return {**res, "not_modelled": [*res.get("not_modelled", []), *not_compared]}
-    ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables)
+    ex = _export(S, schematic, str(out), firmware, str(Path(elf).resolve().as_posix()), register_tables, chips)
     timed = _event_lines(inputs or [], S, ex, seconds)
     exe = renode_exe()
     _clear_results(out)

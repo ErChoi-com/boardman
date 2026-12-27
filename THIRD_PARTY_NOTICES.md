@@ -134,3 +134,12 @@ The same command downloads the npm package `rp2040js` 1.4.4, checks its SHA-512 
 The RP2040's own boot ROM is neither included, downloaded nor run: part of it (the mufplib floating-point code) is
 licensed for use on an RP2040 device only. `kicad_mcp/data/fwsim/rp2040_rom.mjs` is boardman's own stand-in, written
 from the function list in the Pico SDK's headers.
+
+# Run as a program, not included
+
+## Verilator
+https://github.com/verilator/verilator (LGPL-3.0-only or Artistic-2.0, Copyright (c) 2003-2024 Wilson Snyder)
+
+`kicad_mcp/silicon/build.py` runs the Verilator installed on the machine and compiles its runtime (`verilated.cpp` and others, under
+the same licences) into the library it makes of a user's own chip, on that machine. None of its code is in this repository. The
+chips in `examples/chips/` are boardman's own.
