@@ -48,21 +48,23 @@ def _finest_pitch(b) -> float:
     return best / 1e6
 
 
-def _size_for(b) -> tuple[float, float]:
-    """(width, height) mm that hold the parts at FILL of the area, and the longest of them along the longer side."""
+def _size_for(b, part: float = 1.0) -> tuple[float, float]:
+    """(width, height) mm that hold the parts at FILL of the area, each way times part; never too short for the longest
+    of them along the longer side."""
     from .layout import _courtyard
     boxes = [_courtyard(f)[0] for f in b.GetFootprints()]
     sides = [(max(r[2] - r[0], r[3] - r[1]), min(r[2] - r[0], r[3] - r[1])) for r in boxes]
     area = sum(a * c for a, c in sides) / FILL
-    h = max(math.sqrt(area / ASPECT), max(c for _, c in sides) + 4)
-    w = max(area / h, max(a for a, _ in sides) + 4)
-    return math.ceil(w), math.ceil(h)
+    least_w, least_h = max(a for a, _ in sides) + 4, max(c for _, c in sides) + 4
+    h = max(math.sqrt(area / ASPECT), least_h)
+    w = max(area / h, least_w)
+    return math.ceil(max(w * part, least_w)), math.ceil(max(h * part, least_h))
 
 
-def _largest_net(b, named) -> str | None:
-    """The net with the most pads among those whose name, without its sheet, the pattern matches."""
+def _largest_net(b, *named) -> str | None:
+    """The net with the most pads among those whose name, without its sheet, one of the patterns matches."""
     n = Counter(p.GetNetname() for f in b.GetFootprints() for p in f.Pads()
-                if named.match(p.GetNetname().rsplit("/", 1)[-1]))
+                if any(rx.match(p.GetNetname().rsplit("/", 1)[-1]) for rx in named))
     return max(sorted(n), key=n.get) if n else None
 
 
@@ -133,6 +135,7 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None) -> 
     Returns what was set."""
     from . import board, rules, routing
     from .netlist_design import GROUND, POWER
+    from .signals import SUPPLY_NAME
     did = {}
     if layers and layers > load(pcb).GetCopperLayerCount():
         routing.set_copper_layers(pcb, layers)
@@ -168,9 +171,10 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None) -> 
         did["board_mm"] = [w, h]
         did["picked"] = not size and not stand
     b = load(pcb)
-    if not any(not z.GetIsRuleArea() for z in b.Zones()):
-        inside = b.GetCopperLayerCount() > 2
-        ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER) if inside else None
+    has = {b.GetLayerName(x) for z in b.Zones() if not z.GetIsRuleArea() for x in z.GetLayerSet().CuStack()}
+    inside = b.GetCopperLayerCount() > 2
+    if not has or (layers and inside and not has & {"In1.Cu", "In2.Cu"}):   # asked for layers: pours outside may stay
+        ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER, SUPPLY_NAME) if inside else None
         pours = {net: layer for net, layer in ((ground, "In1.Cu" if inside else "B.Cu"), (supply, "In2.Cu")) if net}
         for net, layer in pours.items():
             routing.add_zone(pcb, net, layer=layer, fill=False)
@@ -414,7 +418,9 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
     """The tries, a round of as many as run at once at a time, until one is clean, the tries run out or the time does.
     A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
-    t0, rows, size = time.time(), [], did["board_mm"] if did.get("picked") else None
+    t0, rows, grown = time.time(), [], 1.0
+    sizing = did.get("picked") and place
+    sizes = SIZES if at_once > 1 else (1.0,)
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
         specs = []
         for i in range(len(rows), min(tries, len(rows) + at_once)):
@@ -422,15 +428,14 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
             specs.append({"worker": "kicad_mcp.finish:layout_worker", "name": name, "seed": i, "place": place,
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
-            if size and place:
-                specs[-1]["board_mm"] = [math.ceil(v * SIZES[i % len(SIZES)]) for v in size]
+            if sizing:
+                specs[-1]["board_mm"] = list(_size_for(load(base), grown * sizes[i % len(sizes)]))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
         if any(_clean(r) for r in rows):
             break
-        if size and place and len(rows) < tries:
-            size = [math.ceil(v * GROW) for v in size]
+        grown *= GROW
     return rows
 
 

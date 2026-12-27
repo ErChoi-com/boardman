@@ -141,15 +141,15 @@ def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_sm
     asked = _fake(monkeypatch, [{"tracks_mm": 130}, {}, {"open": 1}, {}])
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     forget()
-    w, h = did["board_mm"]
-    assert [r["board_mm"] for r in rows] == [[math.ceil(w * k), math.ceil(h * k)] for k in F.SIZES[:2]]
+    small, full = (list(F._size_for(load(base), k)) for k in F.SIZES[:2])
+    assert [r["board_mm"] for r in rows] == [small, full] and full == list(did["board_mm"]) and small[0] < full[0]
     for s in asked[0]:
         b = load(s["pcb"])
         assert [round(v / 1e6) for v in (b.Zones()[0].GetBoundingBox().GetWidth(), b.Zones()[0].GetBoundingBox().GetHeight())] \
             == s["board_mm"]
-    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * min(F.SIZES[:2]))
+    assert min(rows, key=F._rank)["board_mm"] == small
     rows = F._rounds(base, work / "w2", did, True, 6, 999)
-    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * F.SIZES[1])
+    assert min(rows, key=F._rank)["board_mm"] == full
     # parts that stay put are routed on the board as it is
     _fake(monkeypatch, [{}, {}])
     assert not any("board_mm" in r for r in F._rounds(base, work / "w3", did, False, 6, 999))
@@ -247,7 +247,8 @@ def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
     asked = _fake(monkeypatch, [{"open": 1}] * 4)
     F._rounds(base, work / "w", did, True, 4, 999)
     forget()
-    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == [10, math.ceil(45 * F.SIZES[2])]
+    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == \
+        [10, F._size_for(load(base), F.GROW * F.SIZES[2])[0]]
 
 
 def _drop(b, ref, x, y, rot=0):
@@ -444,6 +445,32 @@ def test_four_layers_give_ground_and_the_busiest_supply_a_layer_each(work):
     forget()
     assert r["ok"], r["left"]
     assert not [t for t in load(pcb).GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetLayerName().startswith("In")]
+
+
+def test_no_size_tried_is_too_short_for_the_longest_part(work, monkeypatch):
+    """A 61 mm header on a board of few parts: a tenth less each way left it off the board. With one try, or one at a
+    time, the picked size itself goes first."""
+    pcb = str(work / "l" / "l.kicad_pcb")
+    design_from_netlist(str(work / "l"), "l", "J1 Connector_Generic:Conn_01x24 LONG Connector_PinHeader_2.54mm:PinHeader_1x24_P2.54mm_Vertical\n"
+                        "R1 R 1k 0603\nA: J1.1 R1.1\nB: J1.2 R1.2\nNC: J1.*\n")
+    did = F._set_up(pcb, None, "jlcpcb")
+    for k in F.SIZES:
+        assert F._size_for(load(pcb), k)[0] >= 61 + 4
+    asked = _fake(monkeypatch, [{}, {}])
+    assert F._rounds(pcb, work / "w", did, True, 1, 99)[0]["board_mm"] == list(did["board_mm"]) and len(asked[0]) == 1
+
+
+def test_four_layers_asked_for_on_a_finished_two_layer_board(work):
+    """The usual way there: two layers didn't hold it. The pours outside stay, ground and the supply come inside."""
+    from kicad_mcp.routing import add_zone
+    pcb = str(_new(work))
+    F._set_up(pcb, None, "jlcpcb")
+    add_zone(pcb, "GND", layer="F.Cu", fill=False)
+    assert "In1.Cu" in F._set_up(pcb, None, "jlcpcb", None, 4)["pour"]
+    forget()
+    b = load(pcb)
+    assert sorted(b.GetLayerName(z.GetFirstLayer()) for z in b.Zones()) == ["B.Cu", "F.Cu", "In1.Cu", "In2.Cu"]
+    assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 4)      # a second time: nothing more
 
 
 def test_labels_with_no_room_count_before_the_size():

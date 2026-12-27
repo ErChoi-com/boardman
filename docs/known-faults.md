@@ -48,6 +48,8 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
 - one stretch per power net can stay thinner than its current asks for a long track, where the copper round it or the pin itself leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper works out how warm that stretch gets with the copper at its ends, and fails it when that is over the rise allowed; pads and pours are left out of that sum
+- check_copper passes a short thin stretch up to twice its IPC-2221 current when the copper at its ends keeps it within the rise allowed; the sum is one of straight tracks and vias at the worst load placement, checked against a flat-sheet solution to 3 %
+- with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3. The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
 - finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it

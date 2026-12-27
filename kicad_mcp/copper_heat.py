@@ -3,7 +3,9 @@
 IPC-2221 gives the current of a long track. A short thin stretch, such as the last millimetre into a fine-pitch pin,
 hands its heat to the wide copper at its ends. Each track is taken here as a fin: it makes I^2 R, loses to the board
 what makes its own IPC-2221 current give the allowed rise, and passes the rest along the copper. A long track comes
-out exactly at its IPC-2221 figure; pads, parts and fills are left out, though they can only cool it."""
+out exactly at its IPC-2221 figure; pads, parts and fills are left out, though they can only cool it. Heat that enters
+a wide track from a thin one has to spread across it first, and the current with it, which makes heat of its own there:
+ln(wide / thin) / (pi k t) stands between the two for the one, rho ln(wide / thin) / (pi t) for the other."""
 from __future__ import annotations
 
 import math
@@ -11,17 +13,34 @@ import math
 import numpy as np
 
 K_CU = 385.0        # W/(m K), copper: what passes heat along a track
+MOST_OVER = 2.0     # times its IPC-2221 current a track may carry on this sum's word: past that, how the copper is joined counts more
 MAX_NODES = 3000
 
 
 def rises(net, amps: dict[int, float], rho: float, rise: float) -> dict[int, float]:
     """{element: hottest point, C over ambient} for each track and via of a copper_check net with a current in amps
     ({element index: A}). rise is what an element's IPC-2221 limit stands for."""
-    pieces, row = [], {}
+    pieces, row, joints = [], {}, {}
+    widest: dict[int, float] = {}
+    for u, v, _, i in net.res:
+        if i in amps and "w" in net.elements[i]:
+            for n in (net.find(u), net.find(v)):
+                widest[n] = max(widest.get(n, 0.0), net.elements[i]["w"])
+
+    def end(n, i):
+        """The row of an element's end: the joint itself, or a point of its own before a wider track there."""
+        n, el = net.find(n), net.elements[i]
+        at = row.setdefault(n, len(row))
+        if "w" not in el or widest[n] <= el["w"] * 1.001:
+            return at
+        own = row.setdefault((n, el["w"], el["t"]), len(row))
+        g = math.pi * K_CU * el["t"] * 1e-3 / math.log(widest[n] / el["w"])
+        joints[own] = (at, g, max(joints.get(own, (0, 0, 0))[2], amps[i] ** 2 * rho * K_CU / g))
+        return own
     for u, v, ohm, i in net.res:
         if i not in amps or net.elements[i]["check"] not in ("track_current", "via_current"):
             continue
-        a, b = (row.setdefault(net.find(n), len(row)) for n in (u, v))
+        a, b = (end(n, i) for n in (u, v))
         along = K_CU * rho / ohm                                    # k A / L, from R = rho L / A
         ml = math.sqrt(net.elements[i]["limit"] ** 2 * ohm / rise / along)
         far = rise * (amps[i] / net.elements[i]["limit"]) ** 2      # what it would settle at if it were endless
@@ -37,6 +56,12 @@ def rises(net, amps: dict[int, float], rho: float, rise: float) -> dict[int, flo
             G[m, m] += own
             G[m, n] -= other
             q[m] += (own - other) * far
+    for a, (b, g, heat) in joints.items():
+        q[a] += heat
+        G[a, a] += g
+        G[b, b] += g
+        G[a, b] -= g
+        G[b, a] -= g
     lone = np.diag(G) == 0
     G[lone, lone] = 1.0
     T = np.linalg.solve(G, q)

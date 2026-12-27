@@ -14,19 +14,21 @@ from test_copper import _ap, _C, _hdr, _intent, _proj, _R, _t, _worst, TA
 
 from kicad_mcp.calculators import ipc2221_current_a, MIL
 from kicad_mcp.copper_check import _Net
-from kicad_mcp.copper_heat import K_CU, rises
+from kicad_mcp.copper_heat import K_CU, MOST_OVER, rises
 from kicad_mcp.routing import add_track
 
 RHO, T_MM = 1.9e-8, 0.035
 
 
-def _chain(parts, amps, rise=10.0):
-    """The net and its rises for tracks end to end: parts [(length mm, width mm)]."""
+def _chain(parts, amps, rise=10.0, spread=True):
+    """The net and its rises for tracks end to end: parts [(length mm, width mm)]. spread=False: as if the copper of a
+    wide track were at one temperature right across from where a thin one meets it."""
     N = _Net()
     at = N.node()
     for L, w in parts:
         to = N.node()
-        N.add(at, to, RHO * L / (w * T_MM) * 1e3, {"check": "track_current", "limit": ipc2221_current_a(w * T_MM / MIL ** 2, rise)})
+        N.add(at, to, RHO * L / (w * T_MM) * 1e3, {"check": "track_current", **({"w": w, "t": T_MM} if spread else {}),
+                                                      "limit": ipc2221_current_a(w * T_MM / MIL ** 2, rise)})
         at = to
     return N, rises(N, dict.fromkeys(range(len(parts)), amps), RHO, rise)
 
@@ -58,9 +60,10 @@ def test_the_warmth_is_what_the_heat_equation_gives():
                 "amps": rng.choice([0.5, 1.5, 3.0]), "rise": rng.choice([5.0, 10.0, 30.0])}
 
     def check(c):
-        got = _chain(c["parts"], c["amps"], c["rise"])[1]
+        got = _chain(c["parts"], c["amps"], c["rise"], spread=False)[1]
         for i, want in enumerate(_fine(c["parts"], c["amps"], c["rise"])):
             assert abs(got[i] - want) <= 0.02 * want + 0.01, (i, got, want)
+        assert max(_chain(c["parts"], c["amps"], c["rise"])[1].values()) >= max(got.values()) - 1e-9
     P.for_all(gen, check, seeds=range(40))
 
 
@@ -71,6 +74,52 @@ def test_a_long_track_comes_out_at_its_ipc_figure_and_never_below_it_by_wide_end
     short = _chain([(20, 3.0), (1, 0.4), (20, 3.0)], lim * 1.3)[1][1]
     alone = _chain([(1, 0.4)], lim * 1.3)[1][0]
     assert short < 10.0 < alone                                                   # short, but joined to nothing
+
+
+def _sheet(neck, L, wide, amps, p=0.05, far=15.0):
+    """The hottest point of a neck L mm long, rim to rim between two wide tracks with round ends, solved in two
+    dimensions: current and heat in the copper plane, each losing to the board what IPC-2221 implies. Half, by symmetry."""
+    from kicad_mcp.copper_check import _pcg
+    gap = wide + L
+    x, y = np.meshgrid((np.arange(round((2 * far + gap) / p)) + .5) * p - far, (np.arange(round(wide / 2 / p)) + .5) * p)
+
+    def capsule(a, b, w):
+        return np.hypot(x - np.clip(x, a, b), y) <= w / 2
+    is_wide = capsule(-far - 9, 0, wide) | capsule(gap, gap + far + 9, wide)
+    m = is_wide | capsule(wide / 2, wide / 2 + L, neck)
+    ids = np.full(m.shape, -1)
+    ids[m] = np.arange(m.sum())
+    pairs = [(a[k], b[k]) for a, b in ((ids[:, :-1], ids[:, 1:]), (ids[:-1], ids[1:])) for k in [(a >= 0) & (b >= 0)]]
+    ia, ib = np.concatenate([a for a, _ in pairs]), np.concatenate([b for _, b in pairs])
+    n = int(m.sum())
+
+    def solve(g, own, rhs):
+        d = np.bincount(ia, minlength=n) * g + np.bincount(ib, minlength=n) * g + own
+        return _pcg(d, ia, ib, np.full(len(ia), g), rhs[:, None])[:, 0]
+    s, k = T_MM * 1e-3 / RHO, K_CU * T_MM * 1e-3
+    first, last = ids[:, 0], ids[:, -1]
+    out, into = np.zeros(n), np.zeros(n)
+    out[last], into[first] = 2 * s, amps / 2 / len(first)
+    v = solve(s, out, into)
+    heat = np.bincount(ia, (v[ia] - v[ib]) ** 2 * s / 2, n) + np.bincount(ib, (v[ia] - v[ib]) ** 2 * s / 2, n)
+
+    def lose(w):
+        return ipc2221_current_a(w * T_MM / MIL ** 2, 10) ** 2 * RHO / (w * T_MM * 1e-6) / 10 / (w * 1e-3) * (p * 1e-3) ** 2
+    return solve(k, np.where(is_wide[m], lose(wide), lose(neck)), heat).max()
+
+
+def test_what_passes_is_not_hotter_in_two_dimensions():
+    """Heat from a thin track has to spread across the wide one it enters. At the most current that passes, for necks
+    from short in very wide copper to long in copper hardly wider, the flat sheet stays within 3 % of the rise allowed."""
+    for neck, L, wide in ((0.2, 0.5, 5.0), (0.4, 0.5, 1.5), (0.4, 1.0, 0.8), (0.4, 2.0, 1.2), (0.2, 1.0, 0.4)):
+        lim = ipc2221_current_a(neck * T_MM / MIL ** 2, 10)
+        lo, hi = 0.0, MOST_OVER * lim
+        for _ in range(30):
+            amps = (lo + hi) / 2
+            worst = max(_chain([(15, wide), (L, neck), (15, wide)], amps)[1].values())
+            lo, hi = (amps, hi) if worst <= 10 else (lo, amps)
+        assert lo > 1.2 * lim       # it does let a short one carry more
+        assert _sheet(neck, L, wide, lo) <= 10.3, (neck, L, wide, lo)
 
 
 def _necked(work, neck_mm, amps):
@@ -88,7 +137,7 @@ def test_a_short_neck_passes_and_says_why_a_long_one_fails(work):
     res, f = _necked(work, 1.0, 1.6)
     assert f["value"] > f["limit"] and f["ok"] and res["passed"], f
     assert "short stretch" in f["formula"]
-    for neck, amps in ((12.0, 1.6), (1.0, 4.0)):        # too long, or too much current even for a short one
+    for neck, amps in ((12.0, 1.6), (1.0, 2.6)):        # too long, or over twice what a long one may carry
         res, f = _necked(work, neck, amps)
         assert not f["ok"] and not res["passed"] and "short stretch" not in f["formula"], f
 
@@ -151,3 +200,30 @@ def test_the_solver_for_large_boards_gives_what_solving_directly_gives(monkeypat
         monkeypatch.undo()
         assert np.abs(got - want).max() <= 1e-7 * np.abs(want).max(), np.abs(got - want).max()
     P.for_all(gen, check, seeds=range(25))
+
+
+def test_an_output_connector_is_not_taken_for_a_second_supply(work):
+    """J1 (+5V) feeds a load switch, the switch a net VSW, VSW the connector J2 with 5 A on it. Nobody said where power
+    comes in, and J2 is alone on VSW. Taken for a supply, its own load vanished: 0 A in every track and a pass."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2", "VSW")], {"J1": (110, 110), "J2": (140, 110)})
+    for y, layer, net in ((110, "F.Cu", "+5V"), (112.54, "B.Cu", "GND")):
+        add_track(pcb, [[110, y], [140 if net == "GND" else 125, y]], width_mm=0.2, layer=layer, net=net)
+    rails = {"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "VSW": {"nom": 5, "min": 4.7, "max": 5.25}}
+    for more, passes in (({}, False), ({"sources": ["+5V", "VSW"]}, False), ({"copper": {"feeds": {"VSW": "J2", "+5V": "J1"}}}, False)):
+        it = {"rails": rails, "loads": {"VSW": {"J2": 5.0}}, **more}
+        res = _C().check_copper(sch, it)
+        assert res["passed"] is passes and any("VSW" in n["net"] or "VSW" in n["why"] for n in res["needs"]), (more, res["needs"])
+
+
+def test_each_ground_net_goes_back_by_a_connector_that_is_on_it(work):
+    """Two supplies whose grounds are two nets: each is solved against its own connector, not both against the first."""
+    sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2", "+12V", "GNDA"), _hdr("J3"), _hdr("J4", "+12V", "GNDA")],
+                     {"J1": (105, 110), "J3": (120, 110), "J4": (135, 110), "J2": (150, 110)})
+    for x, up, down in ((105, "+5V", "GND"), (135, "+12V", "GNDA")):
+        add_track(pcb, [[x, 110], [x + 15, 110]], width_mm=2.0, layer="F.Cu", net=up)
+        add_track(pcb, [[x, 112.54], [x + 15, 112.54]], width_mm=2.0, layer="B.Cu", net=down)
+    it = _intent({"drop_max": 0.05}, {"+5V": {"J3": 1.0}, "+12V": {"J4": 2.0}}, feeds={"+5V": "J1", "+12V": "J2"},
+                 rails={"+5V": {"nom": 5, "min": 4.75, "max": 5.25}, "+12V": {"nom": 12, "min": 11, "max": 13}})
+    res = _C().check_copper(sch, it)
+    assert res["passed"], (res["needs"], [f for f in res["findings"] if not f["ok"]])
+    assert _ap(_worst(res, "track_current", "GND")["value"], 1.0) and _ap(_worst(res, "track_current", "GNDA")["value"], 2.0)

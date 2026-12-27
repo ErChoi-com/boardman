@@ -336,7 +336,7 @@ def test_unknowns_and_breaks_never_pass(work):
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 0.1}}))
     assert not res["passed"]
     assert any(n["check"] == "feed" and n["net"] == "+5V" for n in res["needs"]), res["needs"]
-    # two rails fed by two connectors, both with ground: each supply's own is taken for its way back, and that is said, once
+    # two rails fed by two connectors, both with ground: named feeds, so each supply's own is its way back; said once
     sch2, pcb2 = _proj(work, [_hdr("J1"), _hdr("J2", "+3V3"), _hdr("J3"), _hdr("J4", "+3V3")],
                        {"J1": (110, 110), "J2": (130, 110), "J3": (120, 110), "J4": (140, 110)})
     add_track(pcb2, [[110, 112.54], [130, 112.54]], width_mm=1.0, layer="F.Cu", net="GND")
