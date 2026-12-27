@@ -438,12 +438,14 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
 
     taken_up(crossing)
     r, now, bad = laid(plan)
-    stay = {n for u in now for n in u["nets"]}
-    if len(now) > len(opens) and crossing - stay and crossing & stay:
+    stay, partly = set(), False
+    while len(now) > len(opens) and (more := {n for u in now for n in u["nets"]} & crossing - stay) and crossing - stay - more:
+        stay, partly = stay | more, True
         taken_up(crossing - stay)
         _, now, bad = laid(plan)
         if good():
             return True
+    if partly:
         taken_up(crossing)
         r, now, bad = laid(plan)
     for way in (plan, across):
