@@ -136,3 +136,21 @@ def test_a_bank_with_a_pull_up_beside_it_is_still_wired_to_the_chip(work):
         s = SC.Sch(sch)
         _, _, phys, _ = D._connectivity(s, *D._wires_and_labels(s.tree))
         assert len({phys.find(("P", p)) for p in ("J1.1", "C1.1", "C2.1")}) == 1, wall
+
+
+def test_a_capacitor_to_a_ground_without_a_symbol_stands_upright(work):
+    """Mistake caught: capacitors between a chip's own supply and its own ground (VCCPLL0, GNDPLL0: labels, no power symbol)
+    drawn in line with the pin, on their side."""
+    net = f"""U1 {FLASH}
+C1 C 100n 0402 NEAR=U1.5
+C2 C 4.7u 0402
+R1-R4 R 100 0402
+VCCPLL0: U1.5 C1.1 C2.1 R1.1
+GNDPLL0: U1.3 C1.2 C2.2 R2.1
++3V3: U1.8 R1.2 R3.1 R4.1
+GND: U1.4 R2.2
+SS: U1.1 R3.2
+CLK: U1.6 R4.2
+NC: U1.2 U1.7
+"""
+    assert not _issues(_design(work, net), "power_upside_down", "floating_cap")

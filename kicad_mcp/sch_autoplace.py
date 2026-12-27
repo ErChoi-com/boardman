@@ -297,6 +297,11 @@ def _check(schematic_path, nets, power, no_connect, anchors, seed):
 
 
 # ----------------------------------------------------------------------------- placement
+def _ground_net(hit) -> bool:
+    """(net, is a rail) of a pin: a ground, by its symbol or, for one without (GNDPLL0), by what the drawing check goes by."""
+    return bool(hit) and bool(_GROUND.search(hit[0]) if hit[1] else any(g in hit[0].upper() for g in _CHECK_GROUND))
+
+
 def _is_conn(part) -> bool:
     return bool(re.match(r"(J|P|CN)\d", part.ref))
 
@@ -319,7 +324,7 @@ def _near(s, by_ref, pin_net):
     if q is None or own is None:
         return None
     rest = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != own]
-    shunt = len(rest) == 1 and rest[0] and rest[0][1] and _GROUND.search(rest[0][0])
+    shunt = len(rest) == 1 and _ground_net(rest[0]) and not _ground_net(hit)
     return ("decap" if shunt else "series"), q.key, num, own
 
 
@@ -369,10 +374,13 @@ def _attach(parts, nets, power):
                     if by_key[k].anchor:
                         # most shared nets, then an IC over a connector (feedback and input parts
                         # belong to the chip), then sheet order
-                        c = (-len(shared[k]), _is_conn(by_key[k]), parts.index(by_key[k]), an)
+                        others = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != n]
+                        two = len(s.numbers) == 2 and others[0]
+                        # (a part to ground hangs by its other end)
+                        c = (bool(two and _ground_net(hit) and not _ground_net(others[0])),
+                             -len(shared[k]), _is_conn(by_key[k]), parts.index(by_key[k]), an)
                         if best is None or c < best[0]:
-                            others = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != n]
-                            shunt = len(s.numbers) == 2 and others and others[0] and others[0][1]                                 and _GROUND.search(others[0][0])
+                            shunt = two and _ground_net(others[0]) and not _ground_net(hit)
                             best = (c, ("decap" if shunt else "series", k, an, n))
         if best is None:
             rails = [(pin_net[f"{s.ref}.{n}"][0], n) for n in s.numbers if pin_net.get(f"{s.ref}.{n}", (0, False))[1]]
@@ -1264,7 +1272,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
             symbols += sum(1 for s in r["symbols"] if s)
     # what the drawing check's floating_cap asks for: the live side of every capacitor to ground ends
     # up wired (not just named) to a pin of a part it is there for
-    grounded = {q for rail, ps in power.items() if any(g in rail.upper() for g in _CHECK_GROUND) for q in ps}
+    grounded = {q for rail, ps in (*power.items(), *nets.items()) if any(g in rail.upper() for g in _CHECK_GROUND) for q in ps}
     live = [q for p in parts if len(p.numbers) == 2 and ref_prefix(p.ref) == "C"
             for q, other in zip(p.pins(), reversed(p.pins())) if other in grounded and q not in grounded]
     whole: dict = {}  # the check counts a part's pins over all its units
