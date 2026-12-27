@@ -139,7 +139,7 @@ def whole_chip(desc: Description, by, size: str, wait: float = WAIT_S) -> dict:
         return out
     return {"part": desc.part, "status": "running", "passed": None, "maker": maker, "minutes": round((time.time() - of.stat().st_mtime) / 60),
             "step": standing(replace(desc, path=copy / desc.path.name), by.name),
-            "why": "the whole chip is still being made and checked, which can take over an hour: call again with the same arguments"}
+            "why": "it is still being made and checked, some minutes for a tile and up to two hours for a whole chip: call again with the same arguments"}
 
 
 def _child(path: str, result: str, kit: str, maker: str, folder: str) -> None:
