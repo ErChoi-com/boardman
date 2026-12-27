@@ -1172,7 +1172,10 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
     by_ref = {(p.ref, n): p for p in parts for n in p.numbers}
+    shared = {p for ps in nets.values() if len(ps) > 1 for p in ps}
     for kind, name, _, pin in ports:    # the room is kept while parts are placed, not looked for afterwards
+        if pin in shared:               # what is wired to this pin stands there (its capacitor, near), and the label may hang on that
+            continue
         ref, n = pin.split(".", 1)
         box = R._label_box(f"{kind}_label", name, 0.0, 0.0, 0)
         by_ref[ref, n].room[n] = _snap(box[2] + G)
