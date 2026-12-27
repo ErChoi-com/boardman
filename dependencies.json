@@ -182,7 +182,7 @@
    "title": "the C++ library for ARM GCC", "group": "projects", "for": "RP2040 projects and C++ firmware", "needs": ["arm-gcc"], "file": ["/usr/lib/arm-none-eabi/newlib/libstdc++.a", "/usr/lib/arm-none-eabi/lib/libstdc++.a"],
    "on": {
     "debian": {"mb": 2130, "get": [{"apt": ["libstdc++-arm-none-eabi-newlib"]}]},
-    "windows": {"file": ["{arm-gcc:dir}/../arm-none-eabi/lib/libstdc++.a", "{arm-gcc:dir}/../arm-none-eabi/lib/thumb/v6-m/*/libstdc++.a"], "comes_with": "arm-gcc"}
+    "windows": {"file": ["{arm-gcc:dir}/../arm-none-eabi/lib/libstdc++.a", "{arm-gcc:dir}/../arm-none-eabi/lib/thumb/v6-m/*/libstdc++.a", "{arm-gcc:dir}/../arm-none-eabi/include/c++/*/cstdint"], "comes_with": "arm-gcc"}
    }},
   "msys2": {
    "only": ["windows"], "title": "MSYS2, which has the next ones for Windows", "group": "chips", "for": "chips of your own on Windows", "site": "https://www.msys2.org",
