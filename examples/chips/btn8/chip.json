@@ -1,0 +1,8 @@
+{
+ "part": "BTN8",
+ "top": "btn8",
+ "sources": ["btn8.v"],
+ "clock": {"pin": "clk", "hz": 1000000},
+ "reset": {"pin": "rst_n", "active": "low"},
+ "spi": {"sck": "sck", "mosi": "mosi", "miso": "miso", "cs": "cs_n", "mode": 3, "hz": 100000}
+}

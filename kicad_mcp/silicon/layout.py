@@ -1,0 +1,240 @@
+"""A chip's layout: its Verilog as gates of an open chip kit, placed, wired and checked by LibreLane, the open source flow.
+
+LibreLane runs Yosys (gates), OpenROAD (placement, wiring, timing), Magic and KLayout (design rules) and Netgen (layout against
+gates). What it measured is read from its own metrics file. A check that gave no number is "not checked", never passed.
+The gates that were laid out go back into Verilog with what each cell does, so the chip's own test.py runs on them too.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+from ..verdict import verdict
+from .build import Built, _find, _run, builds_dir, shortened
+from .description import Description
+
+KIT = "gf180mcuD"
+CELLS = "gf180mcu_fd_sc_mcu7t5v0"
+LIBERTY = f"libs.ref/{CELLS}/lib/{CELLS}__tt_025C_5v00.lib"
+FOLDER = "layout"                   # beside the chip.json
+SECONDS = 7200.0
+ERROR_LINES = 12
+TIMING = "openroad-stapostpnr"
+LOG, ENDED = "librelane.log", "ended"
+KLAYOUT_MIN = (0, 30)             # 0.28 stops with an error in this kit's rules
+HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
+              "Windows: only in WSL 2, with boardman in it too")
+KLAYOUT_RULES, ON_GATES = "design rules (KLayout)", "its own tests on the gates"
+# name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).
+# Earlier steps give some of these numbers too, before the layout is finished: without that step's folder a number doesn't count
+CHECKS = {
+    "design rules (Magic)": ("magic__drc_error__count", "magic-drc", "reports/drc.magic.rpt"),
+    KLAYOUT_RULES: ("klayout__drc_error__count", "klayout-drc", "reports/*.lyrdb"),
+    "layout against gates": ("design__lvs_error__count", "netgen-lvs", "reports/*.rpt"),
+    "wiring rules": ("route__drc_errors", "openroad-detailedrouting", "*.drc"),
+    "overlapping cells": ("magic__illegal_overlap__count", "magic-spiceextraction", "feedback.txt"),
+    "antenna rules": ("route__antenna_violation__count", "openroad-checkantennas", "reports/antenna_summary.rpt"),
+    "unconnected pins": ("design__critical_disconnected_pin__count", "odb-reportdisconnectedpins", "*.log"),
+    "power wiring": ("design__power_grid_violation__count", "openroad-generatepdn", "*-errors.rpt"),
+    "two layout writers agree": ("design__xor_difference__count", "klayout-xor", "xor.xml"),
+    "setup time": ("timing__setup_vio__count", TIMING, "summary.rpt"),
+    "hold time": ("timing__hold_vio__count", TIMING, "summary.rpt"),
+}
+# Above what the kit's settings recommend, which is not a rule of the factory's
+ADVICE = {"wires with a higher load": "design__max_cap_violation__count", "wires to more inputs": "design__max_fanout_violation__count",
+          "slower edges": "design__max_slew_violation__count"}
+# Verilog of the gates with what each cell does, flattened so that Verilator needs no cell library
+TO_VERILOG = """import sys
+from pyosys import libyosys as ys
+liberty, netlist, top, out = sys.argv[1:]
+design = ys.Design()
+for c in (f'read_liberty -ignore_miss_func -ignore_miss_dir -ignore_miss_data_latch "{liberty}"', f'read_verilog "{netlist}"',
+          f"hierarchy -check -top {top}", "flatten", "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
+    ys.run_pass(c, design)
+"""
+
+
+def _kit() -> Path:
+    """The kit's folder, in PDK_ROOT or where ciel, LibreLane's own downloader, puts it."""
+    roots = [Path(os.environ["PDK_ROOT"])] if os.environ.get("PDK_ROOT") else [Path.home() / ".ciel"]
+    for r in roots:
+        if (r / KIT / LIBERTY).is_file():
+            return r / KIT
+    raise FileNotFoundError(f"no {KIT} chip kit in {roots[0]}. LibreLane's own downloader gets it (about 2 GB): `librelane --pdk {KIT} "
+                            f"--smoke-test`; with a kit elsewhere, set PDK_ROOT to the folder that holds {KIT}")
+
+
+def _config(built: Built) -> dict:
+    d = built.description
+    return {**d.layout, "DESIGN_NAME": d.top, "VERILOG_FILES": [str(s) for s in d.sources],
+            "VERILOG_INCLUDE_DIRS": sorted({str(s.parent) for s in d.sources}),
+            "CLOCK_PORT": built.pins[built.number(d.clock)].name, "CLOCK_PERIOD": round(1e9 / d.hz, 3)}
+
+
+def _last(run: Path, step: str) -> Path | None:
+    """The folder of the last time LibreLane ran the step to its end (47-openroad-checkantennas-1), or None."""
+    done = [(int(m[1]), p.parent) for p in run.glob(f"*-{step}*/state_out.json") if (m := re.fullmatch(rf"(\d+)-{step}(-\d+)?", p.parent.name))]
+    return max(done)[1] if done else None
+
+
+def faults(metrics: dict, run: Path) -> tuple[list, list, dict]:
+    """(names that passed, [{check, faults, report}] that failed, {name: why} of those that gave no number)."""
+    passed, failed, unknown = [], [], {}
+    for name, (metric, step, report) in CHECKS.items():
+        n, ran = metrics.get(metric), _last(run, step)
+        if ran is None:
+            unknown[name] = "LibreLane didn't run it"
+        elif isinstance(n, bool) or not isinstance(n, (int, float)):
+            unknown[name] = "LibreLane gave no result"
+        elif n == 0:
+            passed.append(name)
+        else:
+            at = next(iter(sorted(ran.glob(report))), None)
+            failed.append({"check": name, "faults": int(n), **({"report": str(at)} if at else {})})
+    return passed, failed, unknown
+
+
+def _measured(metrics: dict, run: Path) -> dict:
+    """Size, cells, speed and power, as far as they were measured on the finished layout."""
+    out = {}
+    try:
+        x0, y0, x1, y1 = (float(v) for v in str(metrics["design__die__bbox"]).split())
+        out["size_um"] = [round(x1 - x0, 1), round(y1 - y0, 1)]
+    except (KeyError, ValueError):
+        pass
+    for key, metric, scale, digits in (("cells", "design__instance__count__stdcell", 1, 0), ("fastest_clock_mhz", "timing__clock__fmax", 1, 1),
+                                       ("power_mw", "power__total", 1000, 2)):
+        if key != "cells" and not _last(run, TIMING):
+            continue                            # an earlier step's estimate
+        if isinstance(v := metrics.get(metric), (int, float)):
+            out[key] = round(v * scale, digits) if digits else int(v * scale)
+    return out
+
+
+def _gates(exe: Path, kit: Path, netlist: Path, top: str, out: Path) -> str | None:
+    """Writes the laid out gates as Verilog that Verilator takes. What went wrong, or None."""
+    python = next((p for n in ("python3", "python") if (p := exe.parent / n).exists()), None)
+    if python is None:
+        return f"no Python beside {exe}"
+    r = _run([python, "-c", TO_VERILOG, kit / LIBERTY, netlist, top, out], out.parent, 600, python)
+    return shortened(r.stderr or r.stdout, f"{top}-gates") if r.returncode or not out.is_file() else None
+
+
+def _klayout() -> tuple[Path | None, str]:
+    """The KLayout program when the kit's rules can run in it, or None and why not."""
+    w = shutil.which(os.environ.get("KLAYOUT") or "klayout")
+    if not w:
+        return None, f"needs KLayout {'.'.join(map(str, KLAYOUT_MIN))} or newer (klayout.org), on PATH or in KLAYOUT"
+    r = subprocess.run([w, "-b", "-v"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    said, v = r.stdout, re.search(r"KLayout (\d+)\.(\d+)", r.stdout)
+    if not v:
+        return None, f"{w} doesn't say its version: {(r.stderr or said).strip()[-300:]}"
+    if tuple(map(int, v.groups())) < KLAYOUT_MIN:
+        return None, f"{said.strip()} is too old for the kit's rules, which need {'.'.join(map(str, KLAYOUT_MIN))} or newer"
+    return Path(w), ""
+
+
+def flow(work: Path, *more, seconds: float = SECONDS) -> int:
+    """LibreLane with the settings of work/config.json; what it makes is in work/runs/run, what it says in work/librelane.log.
+    Returns its exit code: not 0 also when it finished and one of its checks failed."""
+    exe, kit, (klayout, _) = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit(), _klayout()
+    path = os.pathsep.join(str(p) for p in (exe.parent, klayout and klayout.parent, os.environ.get("PATH")) if p)
+    cmd = [exe, "--manual-pdk", "--pdk-root", kit.parent, "--pdk", KIT, "--scl", CELLS, "--design-dir", work, "--run-tag", "run",
+           "--hide-progress-bar", *([] if klayout else ["--skip", "KLayout.DRC"]), *more, work / "config.json"]
+    with open(work / LOG, "wb") as log:
+        # a session of its own: at the end of the time the programs it started must stop with it
+        p = subprocess.Popen([str(c) for c in cmd], cwd=work, env={**os.environ, "PATH": path}, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            return p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            if hasattr(os, "killpg"):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.kill()
+            p.wait()
+            raise
+
+
+def _work(desc: Description) -> Path:
+    """A new folder for one run, so that nothing in it is an earlier run's. The chip's finished ones (100 MB each) are deleted."""
+    name = f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
+    all_runs = builds_dir() / FOLDER
+    all_runs.mkdir(parents=True, exist_ok=True)
+    for old in all_runs.glob(f"{name}-*"):
+        if (old / ENDED).exists():
+            shutil.rmtree(old, ignore_errors=True)
+    return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=all_runs))
+
+
+def clear(desc: Description) -> dict:
+    """Where the files of the chip's layout go: {gds, picture, gates}. Those of an earlier one, of other Verilog, are deleted."""
+    out = desc.folder / FOLDER
+    made = {k: out / f"{desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
+    for f in made.values():
+        f.unlink(missing_ok=True)
+    return made
+
+
+def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
+    """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
+    {status, passed, why?, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
+    size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}"""
+    desc = built.description
+    exe, kit = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit()
+    made = clear(desc)
+    work = _work(desc)
+    try:
+        return _laid(built, tests, seconds, exe, kit, made, work)
+    finally:
+        (work / ENDED).touch()
+
+
+def _laid(built: Built, tests, seconds: float, exe: Path, kit: Path, made: dict, work: Path) -> dict:
+    desc = built.description
+    (work / "config.json").write_text(json.dumps(_config(built), indent=1), encoding="utf-8")
+    try:
+        code = flow(work, seconds=seconds)
+    except subprocess.TimeoutExpired:
+        return {**verdict([], f"no layout: it was still being made after {seconds:g} s and was stopped"), "files": {"log": str(work / LOG)}}
+    run, files = work / "runs" / "run", {"log": str(work / LOG)}
+    final = run / "final"
+    said = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in (run / "error.log",) if f.is_file()).strip()
+    said = said or (work / LOG).read_text(encoding="utf-8", errors="replace")
+    said = "\n".join([ln.rstrip() for ln in said.splitlines() if ln.strip()][-ERROR_LINES:])       # the rest is in files' log
+    if not (final / "metrics.json").is_file():
+        return {**verdict([], f"no layout: LibreLane stopped before it was finished: {said}"), "files": files}
+    metrics = json.loads((final / "metrics.json").read_text(encoding="utf-8"))
+    passed, failed, unknown = faults(metrics, run)
+    if code and not failed:
+        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
+    made["gds"].parent.mkdir(exist_ok=True)
+    for key, at in (("gds", f"gds/{desc.top}.gds"), ("picture", f"render/{desc.top}.png")):
+        if (final / at).is_file():
+            files[key] = str(shutil.copy2(final / at, made[key]))
+    trouble = _gates(exe, kit, final / "nl" / f"{desc.top}.nl.v", desc.top, made["gates"])
+    on_gates = verdict([], f"the gates could not be turned into Verilog: {trouble}") if trouble else tests(made["gates"])
+    if not trouble:
+        files["gates"] = str(made["gates"])
+    if on_gates["passed"]:
+        passed.append(ON_GATES)
+    elif on_gates["passed"] is None:
+        unknown[ON_GATES] = on_gates["why"]
+    else:
+        lost = on_gates.get("tests_failed", [])
+        failed.append({"check": ON_GATES, "faults": len(lost) or 1, "tests_failed": lost, **({"why": on_gates["why"]} if "why" in on_gates else {})})
+    if KLAYOUT_RULES in unknown:
+        unknown[KLAYOUT_RULES] = _klayout()[1] or unknown[KLAYOUT_RULES]
+    why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
+    own = {k: v for k, v in desc.layout.items() if k not in _config(replace(built, description=replace(desc, layout={})))}
+    above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
+    return {**verdict(failed, why, partly=bool(passed)), "checks_passed": passed, "checks_failed": failed,
+            **({"above_the_kits_advice": above} if above else {}), **({"own_settings": own} if own else {}),
+            **_measured(metrics, run), "files": files}
