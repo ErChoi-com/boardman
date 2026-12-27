@@ -77,14 +77,12 @@ CONTEST_PRICE = 80.0       # rip-up over the whole board (``contest``): factor o
 CONTEST_STEP = 1.3         # ... and what it is multiplied by each time the connection had to move
 CONTEST_PATIENCE = 6       # ... turns without a better board, per connection still open, before it goes back to the best one
 CONTEST_REACH_MM = 5.0     # ... how far beyond its two ends a connection may go round
+CONTEST_HEAT_MM = 0.1      # ... what a spot costs everybody more each time it was fought over,
+CONTEST_SPOT_MM = 0.25     # ... and the size of such a spot
 CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at these prices it looks everywhere before it rips
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
 DEPS: dict = {}            # {'detail'|'fanout'|'power'|'globalroute': module-like}: overrides the sibling module
-
-
-def _dbg(*a) -> None:
-    if os.environ.get("CDBG"): print(*a, flush=True)
 
 
 def _env_switches() -> None:
@@ -1884,8 +1882,9 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
     Every rung above keeps a change only when it leaves no more open than before, so a board where ten connections
     crowd one channel stays as it is: each single repair opens another. Here the open connections stand in a queue;
     the next one takes the cheapest way, through other nets' copper where going round is dearer, and what it pushed
-    aside goes to the end of the queue. Moving a connection gets dearer each time it had to move, so nets with another
-    way take it and the crowd thins out. The number of open connections may rise on the way: the best board seen is
+    aside is laid again at once or goes to the end of the queue. Moving a connection gets dearer each time it had to
+    move, and a spot gets dearer for everybody each time it was fought over, so nets with another way take it and the
+    crowd thins out. The number of open connections may rise on the way: the best board seen is
     what stays, so this never ends worse than it began. Fixed copper and pairs are not moved; the escapes
     of fine-pitch parts are (``fanout.dissolve``), and a supply pad's via is where the pad has another place for one.
     ``data``: {'before', 'after', 'turns', 'moved'}"""
@@ -1906,13 +1905,13 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
     idle = last = 0
     if _dep("fanout") is not None:
         _dep("fanout").dissolve(ctx)
-        _dbg("dissolved", len(queue), len(missing()))
     power = ctx.history.get("power")
     bones = power.get("dogbones") if isinstance(power, dict) and isinstance(power.get("dogbones"), dict) else {}
     best_bones, walls = dict(bones), set()
     best = state.score()
     saved: dict = {}
     tok = state.begin()
+    heat, cold = {}, list(ctx.history.get("points") or ())
     effort = getattr(ctx.cfg, "effort", 1.0)
     try:
         ctx.cfg.effort = effort * CONTEST_EFFORT
@@ -1933,6 +1932,9 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 continue
             idle = 0
             if rs["crossed"]:           # a plan, nothing was laid yet
+                for x, y, layer in sorted({(round(x / CONTEST_SPOT_MM), round(y / CONTEST_SPOT_MM), layer) for x, y, layer in rs.get("crossed_at") or ()}):
+                    heat[x, y, layer] = heat.get((x, y, layer), 0.0) + CONTEST_HEAT_MM
+                ctx.history["points"] = [*cold, *((x * CONTEST_SPOT_MM, y * CONTEST_SPOT_MM, CONTEST_SPOT_MM, mm, layer) for (x, y, layer), mm in heat.items())]
                 step, before, was = state.begin(), _save(ctx, [idx, *crossed]), dict(bones)
                 pads = _lift_dogbones(ctx, rs.get("crossed_pieces") or ())
                 for v in crossed:
@@ -1964,7 +1966,6 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 state.commit(tok)
                 tok = state.begin()
                 out["after"] = len(missing())
-                _dbg("BEST", out["turns"], [(mem.conn(ctx, i).net, mem.conn(ctx, i).a.pad, mem.conn(ctx, i).b.pad) for i in missing()])
             elif out["turns"] - last > CONTEST_PATIENCE * max(10, out["after"]):
                 state.rollback(tok)         # it wandered off: from the best board again, at the prices learnt on the way
                 _restore(ctx, saved)
@@ -1976,9 +1977,9 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 queue = missing()
                 turn = out["restarts"] % max(1, len(queue))
                 queue = queue[turn:] + queue[:turn]
-            _dbg(out, len(missing()), c.net)
     finally:
         ctx.cfg.effort = effort
+        ctx.history["points"] = cold
         state.rollback(tok)
         _restore(ctx, saved)
         bones.clear()
