@@ -28,6 +28,7 @@ kicad_mcp/
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
+    nets_kept.py         reads a new drawing's nets back (KiCad's netlist) before it is written
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
     sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,

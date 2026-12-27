@@ -1171,7 +1171,11 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
     except Exception:  # noqa: BLE001 - best effort, as add_symbol does
         pass
     if verify:
-        after = _netlist_partition(sch.path)
+        try:
+            after = _netlist_partition(sch.path)
+        except BaseException:           # not looked at is not kept
+            write_text(sch.path, original)
+            raise
         if after != before:
             write_text(sch.path, original)
             raise RuntimeError(f"connectivity would change (lost {sorted(map(sorted, before - after))}, "
@@ -1585,6 +1589,10 @@ def untangle_labels(schematic_path: str, dry_run: bool = False) -> dict:
     new = _splice(original, edits, set(), [])
     changed = new != original
     if changed and not dry_run:
+        ok, a, b = _self_check(sch, scan, new)
+        if not ok:
+            raise RuntimeError(f"untangle_labels would change the connectivity (internal error; nothing written): "
+                               f"lost {sorted(map(sorted, a[0] - b[0]))}, gained {sorted(map(sorted, b[0] - a[0]))}")
         sch.text = new
         sch.save()
     return {"moved": len(moves), "overlaps_before": before, "overlaps_left": left, "changed": changed,

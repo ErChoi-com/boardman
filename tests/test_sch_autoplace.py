@@ -44,6 +44,7 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.sch import hierarchy as H
+from kicad_mcp.sch import sch_autoplace as A
 from kicad_mcp.sch import sch_router as R
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.kicad import sexpr as S
@@ -739,6 +740,80 @@ def test_global_and_hierarchical_labels_stay_on_their_pin(work):
                 "labels": [[p, f"EXT{i}"] for i, p in enumerate(pins)], "nc": nc, "seed": rng.randrange(9)}
 
     P.postcondition(run, gen, holds, seeds=range(5))
+
+
+def test_a_label_where_pins_of_two_nets_meet_is_asked_about(work):
+    """Fails if a port label on a point that pins of two different nets share is given to one of them without a word:
+    the layout then joined the signal to the other's net."""
+    def run(c):
+        sch = _fresh(work)
+        for lib, ref in rng_shuffled(c):
+            SC.add_symbol(sch, lib, 127, 101.6, ref=ref, rotation_deg=c["rot"])
+        SC.add_symbol(sch, "Connector_Generic:Conn_01x04", 50.8, 50.8, ref="J1")
+        SC.label_pin(sch, f"R1.{c['pin']}", "EXT", kind=c["kind"])
+        other = 3 - c["pin"]
+        nets = {"A": ["J1.1", f"R1.{c['pin']}"], "B": ["J1.2", f"R2.{c['pin']}"], "C": ["J1.3", f"R1.{other}", f"R2.{other}"]}
+        before = Path(sch).read_bytes()
+        try:
+            _layout(sch, nets)
+        except ValueError as e:
+            return str(e), Path(sch).read_bytes() == before
+        return "laid out", False
+
+    def rng_shuffled(c):
+        return [("Device:R", r) for r in (("R1", "R2") if c["first"] else ("R2", "R1"))]
+
+    P.postcondition(run, lambda rng: {"rot": rng.choice([0, 90, 180, 270]), "pin": rng.choice([1, 2]), "first": rng.random() < 0.5,
+                                      "kind": rng.choice(["global", "hierarchical"])},
+                    lambda c, r: r[1] and all(x in r[0] for x in ("EXT", f"R1.{c['pin']} (net A)", f"R2.{c['pin']} (net B)")),
+                    seeds=range(6))
+
+
+def test_a_drawing_that_changes_a_net_is_not_written(work, monkeypatch):
+    """Fails if a sheet whose nets came out wrong is written and called a success. Planted at the end of the layout: a wire
+    between two pins of different nets, a wire taken away, and a port label on another net's pin."""
+    fields = A._tidy_fields
+
+    def run(c):
+        sch = _build(work, {**_fixed_case(c["start"], c["seed"]), "rng": c["seed"]})
+        before = Path(sch).read_bytes()
+        planted = []
+
+        def spoil(path, sp):
+            rng, s = random.Random(c["seed"]), SC.Sch(path)
+            if c["how"] == "join":
+                nets = {**_fixed_case()["nets"], **_fixed_case()["power"]}
+                planted[:] = rng.sample(sorted(nets), 2)
+                a, b = (SC._pin_xy(s, nets[n][0]) for n in planted)
+                s.insert(SC._wire([(a["x_mm"], a["y_mm"]), (b["x_mm"], b["y_mm"])]))
+            elif c["how"] == "part":        # every wire at the pin: no other way round is left to it
+                planted[:] = [rng.choice(["SIG", "FB", "INP"])]
+                p = SC._pin_xy(s, _fixed_case()["nets"][planted[0]][0])
+                at = f"(xy {S.fmt(p['x_mm'])} {S.fmt(p['y_mm'])})"
+                for a, b in reversed(list(S.top_level_blocks(s.text, "wire"))):
+                    if at in s.text[a:b]:
+                        s.text = s.text[:a] + s.text[b:]
+            else:
+                a, b = next(S.top_level_blocks(s.text, "global_label"))
+                q = SC._pin_xy(s, "R1.2")
+                s.text = s.text[:a] + SC._label_block("global", "BUF_OUT", q["x_mm"], q["y_mm"], 0) + s.text[b:]
+                planted[:] = ["BUF_OUT"]
+            s.save()
+            return fields(path, sp)
+        monkeypatch.setattr(A, "_tidy_fields", spoil)
+        try:
+            _layout(sch, _fixed_case()["nets"], power=_fixed_case()["power"], no_connect=["U1.4"])
+        except RuntimeError as e:
+            return planted, str(e), Path(sch).read_bytes() == before
+        return planted, "written", False
+
+    def holds(c, r):        # a wire put in may pass a third net's pin and be named by that one
+        planted, msg, same = r
+        named = set(re.findall(r"\((?:net|rail) ([^)]+)\)", msg))
+        return same and "nothing was written" in msg and {"join": len(named) == 2, "part": named == set(planted),
+                                                          "label": "BUF_OUT" in msg or "INP" in named}[c["how"]]
+    P.postcondition(run, lambda rng: {"how": ("join", "part", "label")[rng.randrange(3)], "start": rng.choice(["pile", "spread"]),
+                                      "seed": rng.randrange(1000)}, holds, seeds=range(9))
 
 
 def test_anchors_are_honoured_exactly(work):
