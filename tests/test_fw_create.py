@@ -93,7 +93,8 @@ def test_an_stm32_board_runs_its_first_firmware(name):
     assert [u["pin"] for u in made["undecided"]] == ["PA1"], made["undecided"]
     family = name[:2]
     reads = [{"at": 0.5, "read": a} for a in REGISTERS[family][0]] if family in REGISTERS else []
-    out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[*reads, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}])
+    # Arm's own GCC warns of a segment that can be written and run; Ubuntu's only when asked to
+    out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[*reads, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}], build={"args": ["-Wl,--warn-rwx-segments"]})
     does_its_work(out, "usart1", "board", "I2C1")
     b = out["build"]
     assert (b["flash"]["of"], b["ram"]["of"]) == (flash * 1024, ram * 1024) and 1000 < b["flash"]["used"] < 4000
