@@ -188,3 +188,19 @@ def test_the_widest_pair_does_not_set_the_width_of_the_whole_board(tmp_path):
                       ("A.NetName == '/USB_D+' && A.insideArea('x')", "(min 0.17mm) (opt 0.17mm)")):
         dru.write_text("(version 1)\n" + rule("r", cond, con), encoding="utf-8")
         assert dru_minimums(dru) == {"track_width": 0.17}, (cond, con)
+
+
+def test_a_width_a_rule_asks_for_is_not_tried_thinner(board):
+    """Mistake caught: a pair that doesn't fit at its rule's width was routed at the Default width, which KiCad's DRC then
+    refused: search time spent on copper that is taken away again, and a reason that hides the real one."""
+    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.guided_route import route_board
+    B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "x", 120, 115)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 112, 104)
+    R.assign_net(board, "USB_D+", ["U1.3", "R1.1"])
+    R.assign_net(board, "USB_D-", ["U1.4", "R1.2"])
+    for i in (1, 2, 5, 6):
+        R.assign_net(board, f"N{i}", [f"U1.{i}"])
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", width_mm=0.5, gap_mm=0.2)      # wider than the pads' pitch allows
+    out = route_board(board, plan={"global": {"time_budget_s": 10}})
+    assert out["failed"] and not any("track_width" in f["reason"] for f in out["failed"]), out["failed"]

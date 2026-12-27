@@ -353,6 +353,9 @@ class _Run:
             if getattr(x, "cons", None) is None:
                 proj = cmod.read_project(self.pr, layers=board.L)
                 x.cons = cmod.resolve(board, self.cfg, x, proj)
+                for n, rule in x.cons.widths.items():       # a width that is a rule is no wish: no thinner stretch
+                    if not rule.neck and n in self.cfg.nets:
+                        self.cfg.nets[n].neck_widths = []
                 x.cons_env = {"stack": proj.stack, "die": proj.die, "use_height": proj.use_height,
                               "tuning": proj.tuning}
             pv = cmod.preview(x.cons)
