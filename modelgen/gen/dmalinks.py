@@ -29,6 +29,12 @@ EXAMPLES = 2          # different observations (a signal's channels, the numbers
                       # output) signal before it is used; two chips with one table and one wiring are one
 AGREE = 0.9           # share of a target class's example links that must fit one numbering to use it
 OWN_OFFSET = {"DMA.BoardmanGpdma": 0}    # our own class: its inputs are ST's request numbers
+# Renode classes with no output for "ready to send": the bits that say it, (offset, mask) all set, which our GPDMA
+# reads. RM0481 (H5; RM0456, U5, has the same): USART CR3.DMAT p.2668, ISR.TXE p.2685; SPI CR1.SPE p.2807,
+# CFG1.TXDMAEN p.2809, SR.TXP p.2814.
+READY_TO_SEND = {"UART.STM32F7_USART": ((0x08, 1 << 7), (0x1C, 1 << 7)),
+                 **dict.fromkeys(("SPI.STM32WBA_SPI", "SPI.STM32H7_SPI"),
+                                 ((0x00, 1 << 0), (0x08, 1 << 15), (0x14, 1 << 1)))}
 CH = re.compile(r"^(.+)_CH(\d+)$")
 
 
@@ -266,7 +272,7 @@ def links(gen: dict, device: str, model: dict, catalogue=None) -> list:
         return []
     at = {g.get("addr"): n for n, g in gen.items() if g.get("addr") is not None}
     targets = {at[t] for t in _targets(st) if t in at}
-    made, dropped, skipped, disputed, by_names = 0, 0, set(), set(), set()
+    made, dropped, skipped, disputed, by_names, senders = 0, 0, set(), set(), set(), {}
     for n, g in gen.items():
         a = g.get("addr")
         if a not in st or n in targets:
@@ -311,6 +317,14 @@ def links(gen: dict, device: str, model: dict, catalogue=None) -> list:
                         new.append(link)
         made += len(new)
         g["links"] = keep + new
+        for s, ta, num in sorted(st[a] or (), key=str):
+            t = at.get(ta)
+            if s == "TX" and g["type"] in READY_TO_SEND and t and gen[t]["type"] in OWN_OFFSET \
+                    and not any(t == lt and num in ix for _, lt, ix in new):
+                sees = ",".join(f"{a + o:#x}:{m:#x}" for o, m in READY_TO_SEND[g["type"]])
+                senders.setdefault(t, []).append((num, f"{num}={sees}"))
+    for t, lines in senders.items():
+        gen[t]["props"]["transmitters"] = '"' + ";".join(x for _, x in sorted(lines)) + '"'
     mux = st_mux(device)
     muxed, mux_skip = 0, set()
     for ma, outs in sorted(mux.items(), key=lambda t: t[0]):   # DMAMUX output k -> the DMA channel ST says

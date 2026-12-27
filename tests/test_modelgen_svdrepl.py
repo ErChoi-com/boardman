@@ -1163,6 +1163,25 @@ def test_own_gpdma_takes_its_channels_and_interrupts_from_the_svd(work):
     assert g["unwired"] == [("GPDMA1_S", 9)], g
 
 
+def test_own_gpdma_is_told_how_to_see_a_transmitter_is_ready(monkeypatch):
+    """Renode's USART raises a DMA request on reception only: for its transmit request our GPDMA gets the registers
+    that say it is ready. A request some output drives (an I2C's here) needs none. Catches: a send by DMA that
+    waits forever, as every one on the H5 did."""
+    import dmalinks as D
+    monkeypatch.setattr(D, "st_dma", lambda device: {
+        0x40013800: {("RX", 0x40020000, 21), ("TX", 0x40020000, 22)}, 0x40005400: {("TX", 0x40020000, 13)}})
+    monkeypatch.setattr(D, "st_mux", lambda device: {})
+    gen = {"gpdma1": {"type": "DMA.BoardmanGpdma", "addr": 0x40020000, "props": {}},
+           "usart1": {"type": "UART.STM32F7_USART", "addr": 0x40013800, "props": {}},
+           "i2c1": {"type": "I2C.Demo", "addr": 0x40005400, "props": {}}}
+    model = {"signals": {("UART.STM32F7_USART", "ReceiveDmaRequest"): {"RX"}, ("I2C.Demo", "TxDMARequest"): {"TX"}},
+             "offset": {}}
+    D.links(gen, "DEMO", model)
+    assert gen["usart1"]["links"] == [("ReceiveDmaRequest", "gpdma1", [21])], gen
+    assert gen["i2c1"]["links"] == [("TxDMARequest", "gpdma1", [13])], gen
+    assert gen["gpdma1"]["props"] == {"transmitters": '"22=0x40013808:0x80,0x4001381c:0x80"'}, gen
+
+
 def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):
     """Renode's F746 file wires its ports to the SYSCFG's per-port inputs (gpioPortB -> syscfg#1): a port
     learned from it links to the SYSCFG, so port_routing can route it. Catches: the link dropped because

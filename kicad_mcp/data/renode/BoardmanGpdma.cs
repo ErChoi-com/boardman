@@ -8,11 +8,15 @@
 //     stays high, as a peripheral that is still ready keeps it, asks again every microsecond. A pulse that no enabled
 //     channel selects is lost.
 //   - SWREQ = 1 moves the block at once.
+//   - Renode's USARTs and SPIs have no output for "ready to send". `transmitters` says how to see it for each such
+//     request: "22=0x40013808:0x80,0x4001381C:0x80;..." is request 22, asserted while each address reads with its
+//     mask's bits all set (DMAT and TXE). A waiting channel looks after 1, 2, 4, ... up to 1000 microseconds.
 //   - Then the next linked-list item is loaded as CxLLR says, or the channel ends.
 //
 // Not modelled, and logged when firmware asks for it: triggers (TRIGPOL), 2D addressing and repeated blocks (BRC,
 // TR3, BR2), peripheral flow control (PFREQ), byte and half-word exchange (SBX, DBX, DHX). Priorities, ports and
-// security attributes have no effect. A burst takes no virtual time.
+// security attributes have no effect. A burst takes no virtual time. An address counts as a bus error (DTEF, ULEF)
+// when the platform has nothing there. A request that comes while a channel is suspended is served on resume.
 //
 // Planted fault, for checking that the firmware check catches a wrong model: faultIgnoresRequests (a block runs when
 // its channel is enabled, as in Renode's own class).
@@ -31,9 +35,15 @@ namespace Antmicro.Renode.Peripherals.DMA
 {
     public class BoardmanGpdma : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver, INumberedGPIOOutput
     {
-        public BoardmanGpdma(IMachine machine, int numberOfChannels, bool faultIgnoresRequests = false)
+        public BoardmanGpdma(IMachine machine, int numberOfChannels, string transmitters = "", bool faultIgnoresRequests = false)
         {
             this.machine = machine;
+            foreach(var entry in transmitters.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = entry.Split('=', ',');
+                this.transmitters[int.Parse(parts[0])] = parts.Skip(1).Select(p => p.Split(':')).
+                    Select(p => new KeyValuePair<ulong, uint>(Convert.ToUInt64(p[0], 16), Convert.ToUInt32(p[1], 16))).ToArray();
+            }
             FaultIgnoresRequests = faultIgnoresRequests;
             channels = Enumerable.Range(0, numberOfChannels).Select(i => new Channel(this, i)).ToArray();
             Connections = new ReadOnlyDictionary<int, IGPIO>(channels.ToDictionary(c => c.Number, c => (IGPIO)c.IRQ));
@@ -100,11 +110,18 @@ namespace Antmicro.Renode.Peripherals.DMA
             return channel != null;
         }
 
+        private bool Mapped(ulong address) => machine.SystemBus.WhatPeripheralIsAt(address) != null;
+
+        // A request line that is high now, or a transmitter that is ready to take data.
+        private bool Asserted(int request) => high.Contains(request) || (transmitters.TryGetValue(request, out var bits)
+            && bits.All(b => (machine.SystemBus.ReadDoubleWord(b.Key) & b.Value) == b.Value));
+
         private bool FaultIgnoresRequests { get; }
 
         private readonly IMachine machine;
         private readonly Channel[] channels;
         private readonly HashSet<int> high = new HashSet<int>();        // request lines that are high now
+        private readonly Dictionary<int, KeyValuePair<ulong, uint>[]> transmitters = new Dictionary<int, KeyValuePair<ulong, uint>[]>();
         private readonly Dictionary<long, uint> shared = new Dictionary<long, uint>();
 
         private const long MaskedInterruptStatus = 0x0C;
@@ -174,13 +191,14 @@ namespace Antmicro.Renode.Peripherals.DMA
                 }
             }
 
-            public bool WaitsFor(int request) => Running && !SoftwareRequest && RequestSelect == request;
+            public bool WaitsFor(int request) => Enabled && !SoftwareRequest && RequestSelect == request;
 
             // A peripheral's request. One that comes while another is served (the transfer itself can raise it), or
             // while the next item is loaded, waits.
             public void Request()
             {
                 requests++;
+                pause = 1;
                 Serve();
             }
 
@@ -206,7 +224,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                 }
                 if(starts)
                 {
-                    fifo.Clear();
+                    loadedBlock = false;
                     halfDone = false;
                     Begin();
                 }
@@ -234,6 +252,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                     parent.Log(LogLevel.Warning, "channel {0}: {1} is not modelled and has no effect", Number, what);
                 }
                 blockSize = remaining;
+                pause = 1;
                 if(remaining == 0)
                 {
                     ItemDone(false);                     // no data: only the link
@@ -252,7 +271,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                 {
                     Move(int.MaxValue, int.MaxValue);
                 }
-                else if(parent.high.Contains(RequestSelect))
+                else if(parent.Asserted(RequestSelect))
                 {
                     Request();
                 }
@@ -276,21 +295,32 @@ namespace Antmicro.Renode.Peripherals.DMA
                         !BlockRequest && DestinationRequest ? DestinationBurst : int.MaxValue);
                 }
                 serving = false;
-                if(WaitsForHardware && parent.high.Contains(RequestSelect))
+                if(!WaitsForHardware)
                 {
-                    // Many peripherals here pulse their line, so it is high at this moment either way: look again later.
-                    AMomentLater(() =>
-                    {
-                        if(parent.high.Contains(RequestSelect)) Request();
-                    });
+                    return;
+                }
+                if(parent.Asserted(RequestSelect))
+                {
+                    AMomentLater(LookAgain);     // many peripherals pulse their line, so it is high at this moment either way
+                }
+                else if(parent.transmitters.ContainsKey(RequestSelect))
+                {
+                    AMomentLater(LookAgain, pause);
+                    pause = Math.Min(2 * pause, 1000);
                 }
             }
 
+            private void LookAgain()
+            {
+                if(parent.Asserted(RequestSelect)) Request();
+                else Serve();
+            }
+
             // Runs unless the item or the channel has ended by then.
-            private void AMomentLater(Action action)
+            private void AMomentLater(Action action, ulong microseconds = 1)
             {
                 var mine = ++run;
-                parent.machine.ScheduleAction(TimeInterval.FromMicroseconds(1), _ =>
+                parent.machine.ScheduleAction(TimeInterval.FromMicroseconds(microseconds), _ =>
                 {
                     if(mine == run && Enabled) action();
                 });
@@ -299,25 +329,38 @@ namespace Antmicro.Renode.Peripherals.DMA
             // Move data until a number of source or destination beats is reached, or the block ends.
             private void Move(int sourceBeats, int destinationBeats)
             {
-                while(sourceBeats > 0 && destinationBeats > 0 && remaining > 0)
+                while(destinationBeats > 0 && (beats.Count > 0 || (sourceBeats > 0 && remaining > 0)))
                 {
-                    var data = ReadBeat(this[Source], SourceWidth);
-                    if((this[Transfer1] & SourceIncrement) != 0)
+                    if(beats.Count == 0)
                     {
-                        this[Source] += (uint)SourceWidth;
+                        if(!ReadBeat(this[Source], SourceWidth, out var data))
+                        {
+                            Fail(TransferError, "nothing to read at", this[Source]);
+                            return;
+                        }
+                        if((this[Transfer1] & SourceIncrement) != 0)
+                        {
+                            this[Source] += (uint)SourceWidth;
+                        }
+                        remaining -= SourceWidth;
+                        sourceBeats--;
+                        foreach(var b in Convert(data)) beats.Enqueue(b);
                     }
-                    remaining -= SourceWidth;
-                    sourceBeats--;
-                    foreach(var beat in Convert(data))
+                    // a source request's burst is written out whole; a destination request takes its own burst
+                    while(beats.Count > 0 && destinationBeats > 0)
                     {
-                        WriteBeat(this[Destination], beat);
+                        if(!WriteBeat(this[Destination], beats.Dequeue()))
+                        {
+                            Fail(TransferError, "nothing to write to at", this[Destination]);
+                            return;
+                        }
                         if((this[Transfer1] & DestinationIncrement) != 0)
                         {
                             this[Destination] += (uint)DestinationWidth;
                         }
                         destinationBeats--;
                     }
-                    if(!halfDone && remaining <= blockSize / 2)
+                    if(!halfDone && beats.Count == 0 && remaining <= blockSize / 2)
                     {
                         halfDone = true;
                         if(EventMode != EventAtEnd || Last)
@@ -326,11 +369,18 @@ namespace Antmicro.Renode.Peripherals.DMA
                         }
                     }
                 }
-                if(remaining == 0)
+                if(remaining == 0 && beats.Count == 0)
                 {
                     ItemDone(true);
                 }
                 UpdateInterrupt();
+            }
+
+            private void Fail(uint flag, string what, uint address)
+            {
+                parent.Log(LogLevel.Warning, "channel {0}: bus error: {1} 0x{2:X}", Number, what, address);
+                flags |= flag;
+                Disable();
             }
 
             // A source beat as destination beats (CxTR1.PAM): one, padded, sign-extended or cut; or packed bytes.
@@ -345,13 +395,13 @@ namespace Antmicro.Renode.Peripherals.DMA
                 if(mode >= 2)
                 {
                     fifo.AddRange(data);
-                    var beats = new List<byte[]>();
+                    var packed = new List<byte[]>();
                     while(fifo.Count >= wide)
                     {
-                        beats.Add(fifo.GetRange(0, wide).ToArray());
+                        packed.Add(fifo.GetRange(0, wide).ToArray());
                         fifo.RemoveRange(0, wide);
                     }
-                    return beats;
+                    return packed;
                 }
                 if(wide < data.Length)
                 {
@@ -365,15 +415,16 @@ namespace Antmicro.Renode.Peripherals.DMA
             private void ItemDone(bool moved)
             {
                 var last = Last;
-                if(moved && EventMode < EventAtItem)
+                var mode = EventMode;                    // this item's, not the next one's
+                if(moved && mode < EventAtItem)
                 {
                     flags |= Complete;
                 }
-                if(!last)
+                if(!last && !LoadNext())
                 {
-                    LoadNext();
+                    return;
                 }
-                if((EventMode == EventAtItem && (moved || !last)) || (EventMode == EventAtEnd && last))
+                if((mode == EventAtItem && (moved || !last)) || (mode == EventAtEnd && last))
                 {
                     flags |= Complete;
                 }
@@ -387,7 +438,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                 AMomentLater(Begin);                     // later: a list that never ends must not hold the simulation here
             }
 
-            private void LoadNext()
+            private bool LoadNext()
             {
                 var link = this[Link];
                 var address = (ulong)((this[LinkBase] & 0xFFFF0000) | (link & 0xFFFC));
@@ -395,11 +446,18 @@ namespace Antmicro.Renode.Peripherals.DMA
                 {
                     if((link & item.Key) != 0)
                     {
+                        if(!parent.Mapped(address))
+                        {
+                            Fail(LinkError, "no linked-list item at", (uint)address);
+                            return false;
+                        }
                         this[item.Value] = parent.machine.SystemBus.ReadDoubleWord(address);
                         address += 4;
                     }
                 }
                 remaining = (int)(this[Block1] & 0xFFFF);        // loaded, or restored to what was programmed
+                loadedBlock = (link & UpdateBlock) != 0;
+                return true;
             }
 
             private void Disable()
@@ -415,11 +473,13 @@ namespace Antmicro.Renode.Peripherals.DMA
                 requests = 0;
                 loading = false;
                 fifo.Clear();
+                beats.Clear();
             }
 
             private string SettingError()
             {
                 if((this[Transfer1] & 3) == 3 || (this[Transfer1] >> 16 & 3) == 3) return "a data width of 8 bytes";
+                if(remaining == 0 && (loadedBlock || (this[Link] & UpdateBlock) == 0)) return "a block of no data";
                 if(remaining % SourceWidth != 0) return "the block is not a multiple of the source width";
                 if(this[Source] % SourceWidth != 0) return "the source address is not aligned to its width";
                 if(this[Destination] % DestinationWidth != 0) return "the destination address is not aligned to its width";
@@ -440,15 +500,19 @@ namespace Antmicro.Renode.Peripherals.DMA
                 if((this[Transfer1] & (1u << 13 | 1u << 26 | 1u << 27)) != 0) yield return "byte exchange (SBX, DBX, DHX)";
             }
 
-            private byte[] ReadBeat(ulong address, int width)
+            private bool ReadBeat(ulong address, int width, out byte[] data)
             {
+                data = null;
+                if(!parent.Mapped(address)) return false;
                 var bus = parent.machine.SystemBus;
                 var v = width == 1 ? bus.ReadByte(address) : width == 2 ? bus.ReadWord(address) : bus.ReadDoubleWord(address);
-                return BitConverter.GetBytes(v).Take(width).ToArray();
+                data = BitConverter.GetBytes(v).Take(width).ToArray();
+                return true;
             }
 
-            private void WriteBeat(ulong address, byte[] data)
+            private bool WriteBeat(ulong address, byte[] data)
             {
+                if(!parent.Mapped(address)) return false;
                 var bus = parent.machine.SystemBus;
                 switch(data.Length)
                 {
@@ -462,6 +526,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                     bus.WriteDoubleWord(address, BitConverter.ToUInt32(data, 0));
                     break;
                 }
+                return true;
             }
 
             private void UpdateInterrupt()
@@ -477,7 +542,7 @@ namespace Antmicro.Renode.Peripherals.DMA
 
             private bool Enabled => (control & EnableBit) != 0;
             private bool Running => Enabled && (control & SuspendBit) == 0;
-            private bool WaitsForHardware => Running && !loading && !SoftwareRequest && remaining > 0;
+            private bool WaitsForHardware => Running && !loading && !SoftwareRequest && (remaining > 0 || beats.Count > 0);
             private bool Last => this[Link] == 0;
             private bool SoftwareRequest => (this[Transfer2] & 1u << 9) != 0;
             private bool DestinationRequest => (this[Transfer2] & 1u << 10) != 0;
@@ -496,11 +561,14 @@ namespace Antmicro.Renode.Peripherals.DMA
             private bool halfDone;
             private bool serving;
             private bool loading;                        // between two linked-list items
+            private bool loadedBlock;                    // the last item loaded gave the block size
             private int requests;
+            private ulong pause = 1;                     // microseconds until a transmitter is looked at again
             private int run;                             // a scheduled start counts only if nothing ended it since
 
             private readonly BoardmanGpdma parent;
-            private readonly List<byte> fifo = new List<byte>();
+            private readonly List<byte> fifo = new List<byte>();                    // bytes being packed
+            private readonly Queue<byte[]> beats = new Queue<byte[]>();             // read, and not written yet
             private readonly Dictionary<long, uint> registers = new Dictionary<long, uint>();
 
             // offsets from the channel's first register, CxLBAR
@@ -534,10 +602,13 @@ namespace Antmicro.Renode.Peripherals.DMA
             private const uint ResetBit = 1u << 1;
             private const uint SuspendBit = 1u << 2;
             private const uint StepMode = 1u << 16;
+            private const uint UpdateBlock = 1u << 29;          // CxLLR.UB1
 
             private const uint Idle = 1u << 0;
             private const uint Complete = 1u << 8;
             private const uint HalfDone = 1u << 9;
+            private const uint TransferError = 1u << 10;
+            private const uint LinkError = 1u << 11;
             private const uint SettingErrorFlag = 1u << 12;
             private const uint Suspended = 1u << 13;
             private const uint InterruptFlags = 0x7F00;

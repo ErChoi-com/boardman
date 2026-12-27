@@ -167,7 +167,8 @@ def test_every_version_is_in_the_module():
                 assert f'"{impl}"' in cs, f"{name} version {v} is not in BoardmanAdc.cs"
 
 
-def test_l151_adc_converts_in_renode(tmp_path):
+@pytest.mark.parametrize("fault", ["", "faultConvertWhileOff"])
+def test_l151_adc_converts_in_renode(tmp_path, fault):
     """The model built from the L151 recipe, driven in the real Renode as RM0038 chapter 12 says: ADONS follows ADON,
     a start with ADONS = 0 does nothing, EOC and DR after a conversion of the channel in SQR5 (not SQR3, as on F1),
     a read clears EOC, and
@@ -177,6 +178,8 @@ def test_l151_adc_converts_in_renode(tmp_path):
                              "adc: Analog.STM32_ADC @ sysbus 0x40012400\n\n"
                              "dma1: DMA.STM32DMA @ sysbus 0x40026000\n\n"
                              "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n", str(SVD), str(MANUALS))
+    if fault:                                       # the module's planted fault: a start is taken while the ADC is off
+        out = out.replace("    recipe:", f"    {fault}: true\n    recipe:")
     f = tmp_path / "l151.repl"
     f.write_text(out, encoding="utf-8")
     from test_modelgen_tools import _monitor
@@ -189,10 +192,14 @@ def test_l151_adc_converts_in_renode(tmp_path):
     a_moment = 'emulation RunFor "0.001"'
     got = _monitor("BoardmanAdc.cs", f, [
         "adc SetChannelVolts 5 1.65", "adc SetChannelVolts 1 0.825",
-        w(sqr5, 5 | 1 << 5), w(cr2, adon | dels), ("ADONS_AT_ONCE", sr), w(cr2, adon | dels | swstart), a_moment,
+        w(sqr5, 5 | 1 << 5), a_moment, w(cr2, dels | swstart), a_moment, ("OFF", sr), w(sr, 0),
+        w(cr2, adon | dels), ("ADONS_AT_ONCE", sr), w(cr2, adon | dels | swstart), a_moment,
         ("ON", sr), w(cr2, adon | dels | swstart), a_moment, ("CONVERTED", sr), ("CH5", dr), ("READ", sr),
         w(cr1, scan), w(sqr1, 1 << 20), a_moment, w(cr2, adon | dels | 1 << 10 | swstart), a_moment, ("FIRST", sr),
         a_moment, ("SCAN_CH5", dr), a_moment, ("SCAN_CH1", dr)])
+    assert bool(got["OFF"] & eoc) == bool(fault), got
+    if fault:
+        return
     assert got["ADONS_AT_ONCE"] & adons == 0 and got["ON"] & (adons | eoc) == adons, got
     assert got["CONVERTED"] & eoc and not got["READ"] & eoc, got
     assert abs(got["CH5"] - 2048) < 4 and abs(got["SCAN_CH5"] - 2048) < 4 and abs(got["SCAN_CH1"] - 1024) < 4, {k: hex(v) for k, v in got.items()}

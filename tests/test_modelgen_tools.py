@@ -309,6 +309,7 @@ def _gpdma_steps(work, fault=None):
     half-word zero-padded into a word, with one event at the end of the list. Outputs 0 and 1 drive port C."""
     f = work / f"gpdma_{fault}.repl"
     f.write_text("dma: DMA.BoardmanGpdma @ sysbus <0x40020000, +0x1000>\n    numberOfChannels: 2\n"
+                 '    transmitters: "9=0x20000300:0x1,0x20000304:0x80"\n'
                  + (f"    {fault}: true\n" if fault else "") + "    [0-1] -> gpioPortC@[0-1]\n\n"
                  "ram: Memory.MappedMemory @ sysbus 0x20000000\n    size: 0x1000\n\n"
                  "gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>\n    numberOfAFs: 8\n",
@@ -338,20 +339,38 @@ def _gpdma_steps(work, fault=None):
              w(c0 + br1, 4), w(c0 + sar, ram), w(c0 + dar, ram + 0x200),
              w(c0 + llr, 1 << 31 | 1 << 29 | 1 << 28 | 1 << 27 | 1 << 16 | 0x40), w(c0 + cr, tcie | en),
              ("PACKED", ram + 0x200), ("LIST_NOT_DONE", pins), a_moment, ("PADDED", ram + 0x204),
-             ("LIST_DONE", pins), ("LIST_IDLE", c0 + sr)]
+             ("LIST_DONE", pins), ("LIST_IDLE", c0 + sr),
+             # memory to a transmitter that says it is ready in two registers: a byte a time out of one word
+             w(c0 + fcr, 0x7F00), w(c0 + llr, 0), w(c0 + tr1, word | sinc | 2 << 11 | dinc), w(c0 + tr2, 9 | 1 << 10),
+             w(c0 + br1, 4), w(c0 + sar, ram), w(c0 + dar, ram + 0x280), w(ram + 0x300, 1), w(c0 + cr, en), a_moment,
+             ("NOT_READY", ram + 0x280), w(ram + 0x304, 0x80), 'emulation RunFor "0.002"', ("SENT", ram + 0x280),
+             ("SENT_ALL", c0 + sr),
+             # one byte for each request, though a word is read
+             w(c0 + fcr, 0x7F00), w(c0 + tr2, 7 | 1 << 10), w(c0 + br1, 4), w(c0 + sar, ram), w(c0 + dar, ram + 0x290),
+             w(c0 + cr, en), *pulse(7), ("ONE_BYTE", ram + 0x290), *pulse(7), ("TWO_BYTES", ram + 0x290),
+             # a request during a suspension waits for the resume
+             w(c0 + cr, en | 1 << 2), *pulse(7), ("SUSPENDED", ram + 0x290), w(c0 + cr, en), ("RESUMED", ram + 0x290),
+             w(c0 + cr, 1 << 1),
+             # no data, and an address with nothing behind it
+             w(c0 + fcr, 0x7F00), w(c0 + tr2, 1 << 9), w(c0 + br1, 0), w(c0 + cr, en), ("NO_DATA", c0 + sr),
+             w(c0 + fcr, 0x7F00), w(c0 + br1, 4), w(c0 + sar, 0x30000000), w(c0 + cr, en), ("NOTHING_THERE", c0 + sr)]
     return _monitor("BoardmanGpdma.cs", f, steps)
 
 
 def test_our_gpdma_behaves_as_the_reference_manual_says(work):
     """Our GPDMA in the real Renode: an enabled channel waits for the request its REQSEL names, one word per
     request (single bursts), then ends with TCF, IDLEF, EN = 0 and its interrupt; a linked list loads the registers
-    CxLLR names, packs and pads, and gives its one event at the list's end. Catches: what Renode's
+    CxLLR names, packs and pads, and gives its one event at the list's end;
+    a transmitter without a request output is served once its registers say it is ready, a destination's request
+    takes one burst, and a block of no data or a dead address ends in its error flag. Catches: what Renode's
     STM32WBA55_GPDMA does (the block copied when the channel is enabled, before the peripheral has data)."""
     tcf, htf, idle = 1 << 8, 1 << 9, 1
     good = {"IDLE_AT_RESET": idle, "NO_REQUEST_YET": 0, "RUNNING": 0, "OTHER_REQUEST": 0, "FIRST": 0x44332211,
             "SECOND_WAITS": 0, "LEFT": 4, "NO_IRQ_YET": 0, "SECOND": 0x88776655, "DONE": tcf | htf | idle,
             "DISABLED": tcf, "IRQ": 2, "IRQ_CLEARED": 0, "PACKED": 0x44332211, "LIST_NOT_DONE": 0,
-            "PADDED": 0x9ABC, "LIST_DONE": 1, "LIST_IDLE": tcf | htf | idle}
+            "PADDED": 0x9ABC, "LIST_DONE": 1, "LIST_IDLE": tcf | htf | idle, "NOT_READY": 0,
+            "SENT": 0x44332211, "SENT_ALL": tcf | htf | idle, "ONE_BYTE": 0x11, "TWO_BYTES": 0x2211,
+            "SUSPENDED": 0x2211, "RESUMED": 0x332211, "NO_DATA": 1 << 12 | idle, "NOTHING_THERE": 1 << 10 | idle}
     got = _gpdma_steps(work)
     assert got == good, {k: (hex(got[k]), hex(v)) for k, v in good.items() if got[k] != v}
     assert _gpdma_steps(work, "faultIgnoresRequests")["NO_REQUEST_YET"] == 0x44332211

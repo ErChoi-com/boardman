@@ -405,7 +405,8 @@ namespace Antmicro.Renode.Peripherals.Analog
             }
             if(st == "adstart" && Rose("ADSTART") && (old & Mask("ADSTART")) == 0)      // set already: no effect
             {
-                StartGroup();
+                if(IsField("EXTEN") && Get("EXTEN") != 0) Log("ADSTART: waiting for a hardware trigger, which is not modelled");
+                else StartGroup();
             }
             // stop
             if(Section("stop") == "adstp" && Rose("ADSTP"))

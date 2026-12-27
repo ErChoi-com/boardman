@@ -390,6 +390,10 @@
   "JSWSTART": [
    "CR2",
    22
+  ],
+  "ADC_CFG": [
+   "CR2",
+   2
   ]
  },
  "sections": {
@@ -547,6 +551,7 @@
   "JAUTO": "the injected group",
   "EXTEN": "starting on a hardware trigger",
   "AWDEN": "the analog watchdog",
-  "JAWDEN": "the analog watchdog"
+  "JAWDEN": "the analog watchdog",
+  "ADC_CFG": "the second bank of channels"
  }
 }

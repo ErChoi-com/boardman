@@ -19,7 +19,9 @@ CS = sorted(glob.glob(os.path.join(HERE, "..", "..", "kicad_mcp", "data", "renod
 
 
 def run(repl, elf, adc, addr, words, seconds, volts, renode=None, feed="boardman", extra=""):
-    renode = renode or os.path.join(os.environ.get("RENODE", "/home/user/dl/renode117_1/renode_1.17.1-portable"), "renode")
+    if not renode and "RENODE" not in os.environ:
+        raise SystemExit("set RENODE to the Renode folder")
+    renode = renode or os.path.join(os.environ["RENODE"], "renode")
     lines = [f"include @{os.path.abspath(c)}" for c in CS]
     lines += ["mach create", f"machine LoadPlatformDescription @{os.path.abspath(repl)}",
               f"sysbus LoadELF @{os.path.abspath(elf)}"]
