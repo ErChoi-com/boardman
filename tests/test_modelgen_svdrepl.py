@@ -786,3 +786,608 @@ def test_small_readers_registration_forms_entries_and_names():
     assert set(model["peripherals"]) == {"uart", "uart_1", "uart_2"}, sorted(model["peripherals"])
     ex = [K(type="P", svd_name=f"PORT{i}", props={"portNumber": str(i), "label": '"p"'}) for i in (1, 2)]
     assert M._props_for(ex[0], ex, "DEV", "3")["portNumber"] == "3"
+
+
+# ============================================================================ interrupt wiring
+def test_interrupt_names_give_lines_only_to_peripherals_that_declare_none():
+    """A line stays on the peripheral the SVD declares it under; a holder its name names keeps it under its own
+    part (TIM1_BRK).  A peripheral that declares no lines gets the lines whose names name it (TIM9 from
+    TIM1_BRK_TIM9, TIM2 from L0x3's misplaced TIM2), recorded as guesses; one with lines of its own gets none
+    from a name (TIM3 and TIM1 keep what the SVD states: vendor tables, not names, correct those)."""
+    names = {"TIM1", "TIM9", "USART3", "USART4", "EXTI", "DMA1", "DMAMUX", "DMA2"}
+    assert M.irq_owners("TIM1_BRK_TIM9", names) == [("TIM1", "TIM1_BRK"), ("TIM9", "TIM9")]
+    assert M.irq_owners("USART3_4", names) == [("USART3", "USART3"), ("USART4", "USART4")]
+    assert M.irq_owners("EXTI4_15", names) == [("EXTI", "EXTI4_15")]
+    assert M.irq_owners("DMA1_Channel4_7_DMAMUX_DMA2_Channel1_5", names) == [
+        ("DMA1", "DMA1_Channel4_7"), ("DMAMUX", "DMAMUX"), ("DMA2", "DMA2_Channel1_5")]
+    assert M.irq_owners("PVD", names) == []
+    p = {n: {"irqs": dict(i)} for n, i in {
+        "TIM1": {"TIM1_BRK_TIM9": 24}, "TIM9": {}, "TIM2": {}, "TIM3": {"TIM2": 15}, "TIM6": {"TIM3": 16},
+        "TIM7": {"TIM6_DAC": 17}, "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}.items()}
+    M._own_interrupts(p)
+    got = {n: v["irqs"] for n, v in p.items()}
+    assert got == {"TIM1": {"TIM1_BRK": 24}, "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15},
+                   "TIM3": {"TIM2": 15}, "TIM6": {"TIM3": 16}, "TIM7": {"TIM6_DAC": 17},
+                   "TIM10": {"TIM1_UP": 25}, "EXTI": {"PVD": 1}}, got
+    assert {n: v.get("irq_guess") for n, v in p.items() if v.get("irq_guess")} == {
+        "TIM9": {"TIM9": 24}, "TIM2": {"TIM2": 15}}
+
+
+def test_range_carried_by_role_keeps_the_stream_number():
+    """An example's '[0-1] -> nvic@[11, 12]' learned from DMA1_Stream0/1 maps to this DMA2's Stream0/1, not to
+    one line for every stream (the role without its number is STREAM for all). Catches: [70] * 8."""
+    pattern = [(11, "DMA1_Stream0"), (12, "DMA1_Stream1")]
+    assert M._range_targets(pattern, {"DMA2_Stream1": 57, "DMA2_Stream0": 56}, "DMA2") == [56, 57]
+
+
+def test_numbered_channel_names_wire_the_examples_numbered_outputs():
+    """DMA1_Channel1, DMA1_Channel2_3, DMA1_Channel4_7 say which channels share a line: channels 1-7 are the
+    example's outputs 0-6 (channels count from 1 unless a channel 0 is named, so DMA2 channels 3-5 are
+    outputs 2-4). A one-channel name wins over a shared one (Channel5 over Channel4_5); names not
+    all numbered after one word (CAN1_TX, CAN1_RX0, CAN1_RX1) are no channel list. Catches: RX0/RX1 read
+    as outputs 0 and 1, channel 5 given the shared line."""
+    got = M._indexed_lines({"DMA1_Channel1": 9, "DMA1_Channel2_3": 10, "DMA1_Channel4_7": 11}, "DMA1", 0)
+    assert got == {0: 9, 1: 10, 2: 10, 3: 11, 4: 11, 5: 11, 6: 11}, got
+    assert M._indexed_lines({"DMA2_Channel4_5": 59, "DMA2_Channel5": 60, "DMA2_Channel3": 58}, "DMA2", 0) == {
+        2: 58, 3: 59, 4: 60}
+    assert M._indexed_lines({"CAN1_TX": 19, "CAN1_RX0": 20, "CAN1_RX1": 21}, "CAN1", 0) == {}
+
+
+def test_build_counts_channels_like_the_examples_do():
+    """numberOfChannels equals each example's count of numbered outputs, so a block wiring 8 channels gets 8
+    (Renode rejects a connection to an output the instance does not have). A count that is not the
+    outputs' count (numberOfEvents: 4 with 2 outputs) stays. Catches: an 8-channel DMA built with 7."""
+    cat = {"X.Dma": {"outputs": [], "ctors": [], "bus": True}}
+    ex = K(type="X.Dma", props={"numberOfChannels": "2", "numberOfEvents": "4"},
+           ranges={"[0-1]": [(5, "DMA1_Channel1"), (6, "DMA1_Channel2")]})
+    sp = _sp({"DMA1_Channel1": 30, "DMA1_Channel2": 31, "DMA1_Channel3": 32})
+    g = M._build("DMA1", sp, ex, 1.0, [ex], cat, "DEV")
+    assert g["irqs"] == {"[0-2]": [30, 31, 32]} and g["props"] == {"numberOfChannels": "3", "numberOfEvents": "4"}, g
+
+
+def test_only_output_is_not_taken_as_the_interrupt():
+    """With no example and no output named like the role, a line is left unwired rather than given to a class's
+    only output (STM32F4_RCC.Timer9Reset is a reset line to a timer), whatever that output is called; an output
+    named IRQ is still taken. Catches: rcc Timer9Reset -> nvic@5."""
+    cat = {"X.Rcc": {"outputs": ["Timer9Reset"], "ctors": [], "bus": True},
+           "X.Uart": {"outputs": ["Interrupt"], "ctors": [], "bus": True},
+           "X.Spi": {"outputs": ["IRQ", "DMARequest"], "ctors": [], "bus": True}}
+    assert M._conn(K(type="X.Rcc"), "RCC", [], cat) is None
+    assert M._conn(K(type="X.Uart"), "UART", [], cat) is None
+    assert M._conn(K(type="X.Spi"), "SPI", [], cat) == "IRQ"
+
+
+def test_repl_text_says_what_no_source_states():
+    """A generated block says which lines only a name gave it, which it left unwired and which counts it copied
+    from its example, as comments Renode skips. Catches: a guessed line or a copied count looking sourced."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": [], "peripherals": {"tim9": {
+        "type": "Timers.X", "addr": 0x40014000, "size": 0x400, "props": {"numberOfChannels": "4"},
+        "irqs": {"IRQ": [24]}, "links": [], "guessed": [("TIM9", 24)], "unwired": [("TIM9_CC", 25)],
+        "copied": ["numberOfChannels"]}}}
+    text = M.repl_text(model, core=False)
+    block = text[text.index("// TIM9 (line 24)"):]
+    assert "wired from the interrupt's name alone" in block.splitlines()[0]
+    assert "// TIM9_CC (line 25): not wired" in block
+    assert "// numberOfChannels: the example's value" in block
+    assert block.index("tim9: Timers.X @ sysbus") > block.index("// numberOfChannels")
+    assert "IRQ -> nvic@24" in block
+
+
+def test_outputs_an_example_puts_on_one_line_are_all_wired(work):
+    """An example driving one line from two outputs (F103 TIM8: Trigger and Commutation on 45) teaches the role
+    both: the generated block wires each of them to its own line, as Renode's f4 file does with
+    [TriggerInterrupt, CommutationInterrupt] -> nvic@[45, 45]. Catches: only the last output learned wired."""
+    R, _, svds = C.demo_family(work)
+    a = C.chip_repl().replace("    -> nvic@28\n", "    IRQ -> nvic@28\n    UpdateInterrupt -> nvic@28\n")
+    assert "UpdateInterrupt -> nvic@28" in a
+    (R / "platforms/cpus/demo_a.repl").write_text(a, encoding="utf-8")
+    known = M.learn([(R / "platforms/cpus/demo_a.repl", svds["demo_a"])])
+    assert "[IRQ, UpdateInterrupt]" in next(k for k in known if k["renode_name"] == "timer2")["conns"].values()
+    model, _ = M.generate(svds["demo_b"], known, C.CATALOGUE, reserved={"flash": "Memory.MappedMemory"})
+    t3 = model["peripherals"]["timer3"]
+    assert t3["irqs"] == {"[IRQ, UpdateInterrupt]": [29, 29]}, t3["irqs"]
+    text = M.repl_text(model, core=False)
+    assert "IRQ -> nvicInput29@0" in text and "UpdateInterrupt -> nvicInput29@1" in text, text
+
+
+def test_read_repl_counts_the_line_behind_a_combiner(work):
+    """'[1, 2] -> nvicInput10@[0, 1]' with nvicInput10 a CombinedInput driving nvic@10 means both outputs are
+    on line 10 (Renode's g0/l071 DMA); the link is kept. Catches: the shared lines read as no interrupt."""
+    f = work / "c.repl"
+    f.write_text("dma1: DMA.X @ sysbus 0x40020000\n    0 -> nvic@9\n    [1, 2] -> nvicInput10@[0, 1]\n\n"
+                 "nvicInput10: Miscellaneous.CombinedInput @ none\n    numberOfInputs: 2\n    -> nvic@10\n")
+    e = M.read_repl(f)["dma1"]
+    assert sorted(v for vs in e["irqs"].values() for v in vs) == [9, 10, 10], e["irqs"]
+    assert e["links"] == [("[1, 2]", "nvicInput10", [0, 1])], e["links"]
+
+
+def test_repl_text_ors_outputs_that_share_a_line_through_a_combiner():
+    """Two outputs on one NVIC line go through a CombinedInput (one wire each, numberOfInputs counting them),
+    named outputs of a range too; a name the platform keeps is not reused; a line one output drives stays
+    direct. Catches: '[A, B] -> nvicInput5@[0]' (Renode: arity mismatch), two wires straight to one line."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": ["nvicInput7"], "peripherals": {
+        "t1": {"type": "X.T", "addr": 0x40000000, "size": 0x400, "props": {},
+               "irqs": {"[A, B]": [5, 5], "C": [6]}},
+        "u1": {"type": "X.U", "addr": 0x40001000, "size": 0x400, "props": {}, "irqs": {"IRQ": [7]}},
+        "u2": {"type": "X.U", "addr": 0x40002000, "size": 0x400, "props": {}, "irqs": {"IRQ": [7]}}}}
+    text = M.repl_text(model, core=False)
+    assert "nvicInput5: Miscellaneous.CombinedInput @ none\n    numberOfInputs: 2\n    -> nvic@5" in text, text
+    assert "    A -> nvicInput5@0\n    B -> nvicInput5@1\n    C -> nvic@6" in text, text
+    assert "nvicInput7_gen: Miscellaneous.CombinedInput @ none" in text and "IRQ -> nvicInput7_gen@1" in text, text
+
+
+def test_numbers_naming_sub_units_are_not_other_peripherals():
+    """PWM1_2 is submodule 2 of PWM1 when PWM2 has lines of its own; SAM's TC0 declares channels TC0, TC1, TC2
+    (TC1 is a channel there, not the block TC1, which declares TC3-TC5); a bare name is not given to a block
+    that keeps lines of its own. Catches: PWM1's submodule lines collapsed into one, the block TC1 or TC3
+    given a channel's line."""
+    p = {n: {"irqs": dict(i)} for n, i in {
+        "PWM1": {"PWM1_0": 102, "PWM1_1": 103, "PWM1_2": 104}, "PWM2": {"PWM2_0": 137, "PWM2_1": 138},
+        "TC0": {"TC0": 23, "TC1": 24, "TC2": 25}, "TC1": {"TC3": 26, "TC4": 27}, "TC3": {"TC9": 50}}.items()}
+    before = {n: dict(v["irqs"]) for n, v in p.items()}
+    M._own_interrupts(p)
+    assert {n: v["irqs"] for n, v in p.items()} == before
+
+
+def test_read_svd_keeps_the_interrupts_as_written(work):
+    """read_svd is the SVD as written (validate.py grades files by it); giving lines to the peripherals their
+    names name happens in chip_svd. Catches: TIM1_BRK_TIM9 renamed in the file's own reading."""
+    f = work / "t.svd"
+    f.write_text(C.svd_text("DEV", [{"name": "TIM1", "base": 0x40010000, "irqs": {"TIM1_BRK_TIM9": 24},
+                                      "regs": [C.reg("CR1", 0)]},
+                                     {"name": "TIM9", "base": 0x40014000, "regs": [C.reg("CR1", 0)]}]))
+    assert M.read_svd(f)["peripherals"]["TIM1"]["irqs"] == {"TIM1_BRK_TIM9": 24}
+    got = M.chip_svd(f)["peripherals"]
+    assert got["TIM1"]["irqs"] == {"TIM1_BRK": 24} and got["TIM9"]["irqs"] == {"TIM9": 24}, got
+
+
+def test_combiner_keeps_an_outputs_other_lines():
+    """IRQ -> nvic@9 | nvic@10 with only line 10 shared keeps its wire to 9 and gets its own input on 10.
+    Catches: both wires sent to the combiner's input 0, line 9 lost."""
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "peripherals": {
+        "a": {"type": "X.A", "addr": 0x40000000, "size": 0x400, "props": {}, "irqs": {"IRQ": [9, 10]}},
+        "b": {"type": "X.B", "addr": 0x40001000, "size": 0x400, "props": {}, "irqs": {"IRQ": [10]}}}}
+    text = M.repl_text(model, core=False)
+    assert "    IRQ -> nvic@9 | nvicInput10@0" in text and "    IRQ -> nvicInput10@1" in text, text
+
+
+def test_every_output_a_vendor_signal_on_the_line_names_is_wired():
+    """ST puts BRK, UP, TRG and COM of F091 TIM1 on line 13: the role's output (Break) and the output each
+    other signal names are all wired, once each.  A class default (IRQ) stands for the whole block, so a
+    one-line timer gets no per-signal outputs as well.  An output list learned for one set of signals is used
+    only for that same set, and a joined key is never matched by name.  Catches: only BreakInterrupt on 13
+    (Update, Trigger, Commutation never reach the NVIC); IRQ and UpdateInterrupt both on TIM2's line; F0's
+    four-output list put on a line that carries only BRK."""
+    cat = {"T": {"outputs": ["IRQ", "BreakInterrupt", "UpdateInterrupt", "TriggerInterrupt",
+                             "CommutationInterrupt"]}}
+    ex = {"type": "T", "conns": {"BRK": "BreakInterrupt", "UP": "UpdateInterrupt", "TRG": "TriggerInterrupt",
+                                 "COM": "CommutationInterrupt", "": "IRQ"}}
+    k = {"type": "T", "conns": {}}
+    got = M._line_outputs(k, "BRK", ["BRK", "COM", "TRG", "UP"], [ex], cat)
+    assert sorted(got) == ["BreakInterrupt", "CommutationInterrupt", "TriggerInterrupt", "UpdateInterrupt"], got
+    assert M._line_outputs(k, "", ["CC", "TRG", "UP"], [ex], cat) == ["IRQ"]
+    lst = {"type": "T", "conns": {"BRK+COM+TRG+UP": "[TriggerInterrupt, CommutationInterrupt]"}}
+    got = M._line_outputs(k, "BRK", ["BRK", "COM", "TRG", "UP"], [lst, ex], cat)
+    assert got[0] == "[TriggerInterrupt, CommutationInterrupt]" and sorted(got[1:]) == \
+        ["BreakInterrupt", "UpdateInterrupt"], got
+    assert M._line_outputs(k, "BRK", ["BRK"], [lst, ex], cat) == ["BreakInterrupt"]
+    assert M._line_outputs(k, "XYZ", ["BRK", "CC"], [{"type": "T", "conns": {}}],
+                           {"T": {"outputs": ["BreakInterrupt"]}}) == ["BreakInterrupt"]   # BRK names it; no "BRK+CC" fit
+
+
+# ---------------------------------------------------------------------------- GPIO -> EXTI and measured classes
+def test_read_repl_keeps_a_link_to_one_of_a_blocks_inputs(work):
+    """'[0-15] -> syscfg#1@[0-15]' (port B into the SYSCFG's port select) is a link to input 1 of syscfg, not
+    nothing; a timer's output to a GPIO pin's alternate-function input (gpioPortA#08@01) likewise. Catches:
+    the reader dropping every per-port link, so neither the generator nor the score can see them."""
+    f = _write(work, "c.repl", "syscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n    [0-15] -> exti@[0-15]\n\n"
+               "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n    [0-15] -> syscfg#1@[0-15]\n\n"
+               "timer1: Timers.STM32_Timer @ sysbus 0x40010000\n    0 -> gpioPortA#08@01 | nvic@27\n")
+    r = M.read_repl(f)
+    assert r["gpioPortB"]["links"] == [("[0-15]", "syscfg#1", list(range(16)))], r["gpioPortB"]
+    assert r["timer1"]["links"] == [("0", "gpioPortA#08", [1])] and r["timer1"]["irqs"] == {"0": [27]}, r["timer1"]
+
+
+def test_nearest_passes_over_a_class_shown_not_to_model_this_blocks_registers():
+    """Renode's G0 file gives its EXTI STM32F4_EXTI, which logs the G0's EXTICR and IMR offsets as unhandled
+    (classprobe.py); STM32WBA_EXTI models them. An EXTI with those registers takes the class that models them
+    even when another example's register names are closer; with no measurement, or offsets no class is shown
+    to miss, the names decide as before; a measurement from a chip not among the examples (the left-out one)
+    does not count; a class replaces the name match only with fewer shown gaps here and more offsets shown read
+    than shown missing (an unprobed class is not clean). Catches: the copied class that silently ignores the port select and the
+    mask; a barely similar class with no measurement beating a close one with one measured gap."""
+    g0 = K(chip="g0", type="I.STM32F4_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}))
+    wba = K(chip="wba", type="I.STM32WBA_EXTI", stem="EXTI", regs=frozenset({"IMR#", "RPR#", "EXTICR#", "SECCFGR#"}))
+    regs, offs = frozenset({"IMR#", "RPR#", "EXTICR#", "FPR#"}), frozenset({0x0C, 0x60, 0x80})
+    probe = {"g0": {"exti": {"type": "I.STM32F4_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": [0x60, 0x80]}},
+             "wba": {"exti": {"type": "I.STM32WBA_EXTI", "probed": [0, 0x0C, 0x60, 0x80], "unhandled": []}}}
+    with C.patched(M, PROBE=probe):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is wba
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", frozenset({0x0C}))[0] is g0
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI")[0] is g0
+        g0_only = {"other": probe["g0"], "wba": probe["wba"]}
+    with C.patched(M, PROBE=g0_only):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+    with C.patched(M, PROBE={}):
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+    far = K(chip="far", type="I.Unmeasured_EXTI", stem="EXTI", regs=frozenset({"IMR#"}))
+    with C.patched(M, PROBE={"g0": probe["g0"]}):     # a class never probed there does not count as clean
+        assert M.nearest([g0, far], "EXTI", regs, "EXTI", offs)[0] is g0
+    narrow = {"g0": {"exti": dict(probe["g0"]["exti"], probed=[0, 0x0C, 0x60], unhandled=[0x60])},
+              "wba": {"exti": dict(probe["wba"]["exti"], probed=[0x80, 0x90, 0x94], unhandled=[0x90, 0x94])}}
+    with C.patched(M, PROBE=narrow):     # here g0 reads 0x0C, misses 0x60 (net 0); WBA reads 0x80, misses none
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is wba    # (its gaps 0x90, 0x94 are not here)
+    narrow = dict(narrow, wba={"exti": dict(probe["wba"]["exti"], probed=[0x90], unhandled=[0x90])})
+    with C.patched(M, PROBE=narrow):     # WBA shown to read nothing here: net 0, no better than g0's 0
+        assert M.nearest([g0, wba], "EXTI", regs, "EXTI", offs)[0] is g0
+
+
+def _routing_chip(select_in, sel_type, exti_type="I.STM32F4_EXTI", values=None):
+    """gen as generate() has it before port_routing: two ports (A, C) with the class-level link to the EXTI,
+    a SYSCFG, an EXTI; the port select register (EXTICR#) in select_in."""
+    def blk(sn, stem, typ, regs=(), links=()):
+        sp = {"regs": frozenset(regs), "select_values": values if "EXTICR#" in regs else None}
+        return {"type": typ, "stem": stem, "svd": (sn, sp), "links": list(links), "props": {}, "irqs": {}}
+    sel_regs = ("EXTICR#",)
+    gen = {"gpioPortA": blk("GPIOA", "GPIO", "G.STM32_GPIOPort", links=[("[0-15]", "exti", list(range(16)))]),
+           "gpioPortC": blk("GPIOC", "GPIO", "G.STM32_GPIOPort", links=[("[0-15]", "exti", list(range(16)))]),
+           "syscfg": blk("SYSCFG", "SYSCFG", sel_type, sel_regs if select_in == "syscfg" else (),
+                         links=[("[0-15]", "exti", list(range(16)))]),
+           "exti": blk("EXTI", "EXTI", exti_type, sel_regs if select_in == "exti" else ())}
+    known = [K(chip="f7", type="M.STM32_SYSCFG", renode_name="syscfg", port_inputs=True,
+               links=[("[0-15]", "EXTI", list(range(16)))]),
+             K(chip="wba", type="I.STM32WBA_EXTI", renode_name="exti", port_inputs=True),
+             K(chip="g0", type="I.STM32F4_EXTI", renode_name="exti", receives=True)]
+    return gen, known
+
+
+def test_ports_go_to_the_block_holding_the_port_select_when_its_class_takes_one_input_per_port():
+    """F4/G4: EXTICR in SYSCFG, whose class takes per-port inputs in Renode's files: port A -> syscfg#0, port C
+    -> syscfg#2 (the letter's place, said to be unsourced when the SVD lists no values), SYSCFG -> EXTI kept.
+    C0/WBA: EXTICR in the EXTI (STM32WBA_EXTI): ports -> exti#k, the SVD's own values (0 and 2 for ports A and
+    C; C011's list 0..3, 5 for A..D, F) confirming the numbers, and the SYSCFG, which here has no port select, loses its link to the EXTI. Catches: every
+    port wired onto the same EXTI lines (PA1 and PB1 both firing line 1), a SYSCFG route to an EXTI class
+    that takes no plain wire (Renode refuses the file)."""
+    gen, known = _routing_chip("syscfg", "M.STM32_SYSCFG")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortA"]["links"] == [("[0-15]", "syscfg#0", list(range(16)))], gen["gpioPortA"]["links"]
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "syscfg#2", list(range(16)))], gen["gpioPortC"]["links"]
+    assert gen["syscfg"]["links"] == [("[0-15]", "exti", list(range(16)))], gen["syscfg"]["links"]
+    assert any("no table states it" in n for n in notes), notes
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32WBA_EXTI", values=[0, 2])
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]
+    assert gen["syscfg"]["links"] == [], gen["syscfg"]["links"]
+    assert any("the SVD's values" in n for n in notes) and any("syscfg: link to exti dropped" in n for n in notes)
+
+
+def test_ports_go_straight_to_the_exti_when_the_port_select_class_takes_no_port_input():
+    """EXTICR in an EXTI whose class has no per-port input (STM32F4_EXTI on a G0): every port onto the EXTI
+    lines, as before, and said so: the class models no port selection. An EXTI class that takes neither
+    per-port inputs nor a plain wire gets no link at all (Renode refuses a file that gives it one), said so.
+    On a TrustZone chip the EXTI's own EXTICR is the port select, not its secure twin's. Catches: the
+    fallback wiring a class Renode cannot connect, two EXTICR blocks leaving the ports unrouted."""
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32F4_EXTI")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti", list(range(16)))], gen["gpioPortC"]["links"]
+    assert sum("every port on the same lines" in n for n in notes) == 2, notes
+    gen, known = _routing_chip("syscfg", "M.Plain_SYSCFG", "I.Other_EXTI")
+    notes = M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [] and sum("takes no plain wire" in n for n in notes) == 2, notes
+    gen, known = _routing_chip("exti", "M.STM32_SYSCFG", "I.STM32WBA_EXTI", values=[0, 2])
+    gen["sec_exti"] = dict(gen["exti"], stem="SEC_EXTI", svd=("SEC_EXTI", gen["exti"]["svd"][1]))
+    M.port_routing(gen, {}, known)
+    assert gen["gpioPortC"]["links"] == [("[0-15]", "exti#2", list(range(16)))], gen["gpioPortC"]["links"]
+
+
+def _exti_svd(work, bank2=False, imr_lines=20, emr_at=0x84):
+    """A C0/G0-layout EXTI (RM0490, RM0444): RTSR1 0x00 .. FPR1 0x10, EXTICR1-4 0x60, IMR1 0x80, EMR1 0x84."""
+    rt = [f"RT{i}" for i in range(16)]
+    regs = [C.reg("RTSR1", 0, rt), C.reg("FTSR1", 4, rt), C.reg("SWIER1", 8, rt), C.reg("RPR1", 0xC, rt),
+            C.reg("FPR1", 0x10, rt), *[C.reg(f"EXTICR{i + 1}", 0x60 + 4 * i, ["EXTI0"]) for i in range(4)],
+            C.reg("IMR1", 0x80, [f"IM{i}" for i in range(imr_lines)]), C.reg("EMR1", emr_at, ["EM0"])]
+    if bank2:
+        regs += [C.reg(n, 0x20 + 4 * i, ["X0", "X1"]) for i, n in enumerate(("RTSR2", "FTSR2", "SWIER2", "RPR2", "FPR2"))]
+        regs += [C.reg("IMR2", 0x90, ["IM32", "IM33", "IM34"]), C.reg("EMR2", 0x94, ["EM32"])]
+    f = _write(work, f"e{int(bank2)}_{imr_lines}_{emr_at}.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40021800, "regs": regs}]))
+    return M.read_svd(f)["peripherals"]["EXTI"]
+
+
+def test_own_exti_takes_its_lines_from_the_svd(work):
+    """An EXTI of the C0/G0 layout gets our TracewrightExtiG0 (Renode has no class that files edges, clears
+    pending bits and masks as RM0490 says), its lines from the SVD's RT and IM fields, a second bank where the
+    SVD lists one in that layout; the F4 layout, or a second bank laid out otherwise, does not fit. Catches: a
+    C0 shipped with Renode's STM32WBA_EXTI (a button counted twice), lines invented, an F4 EXTI swapped."""
+    sp = _exti_svd(work)
+    assert M._g0_exti(sp) == {"configurableLines1": "0xFFFF", "lines1": "0xFFFFF"}
+    assert M._g0_exti(_exti_svd(work, emr_at=0x80)) == M._g0_exti(sp)   # G071's SVD puts EMR1 at IMR1's offset
+    # ... and there the reset value and lines are IMR1's (0xFFF80000), not EMR1's (0) read last at 0x80
+    g071 = _exti_svd(work, emr_at=0x80)
+    g071 = dict(g071, reset_at={0x80: 0}, named=dict(g071["named"], IMR1=dict(g071["named"]["IMR1"], reset=0xFFF80000),
+                                                     EMR1=dict(g071["named"]["EMR1"], reset=0)))
+    assert M._g0_exti(g071)["mask1Reset"] == "0xFFF80000" and M._g0_exti(g071)["lines1"] == "0xFFFFF"
+    b2 = _exti_svd(work, bank2=True)                # IMR2's reset by name too, where EMR2 shares or follows it
+    b2 = dict(b2, reset_at={0x90: 0}, named=dict(b2["named"], IMR2=dict(b2["named"]["IMR2"], reset=0xFFFFFFFF)))
+    assert M._g0_exti(b2)["mask2Reset"] == "0xFFFFFFFF"
+    assert M._g0_exti(_exti_svd(work, bank2=True)) == {
+        "configurableLines1": "0xFFFF", "lines1": "0xFFFFF", "configurableLines2": "0x3", "bank2Offset": "0x20",
+        "lines2": "0x7", "mask2Offset": "0x90"}
+    f4 = _write(work, "f4.svd", C.svd_text("DEMO", [{"name": "EXTI", "base": 0x40013C00, "regs": [
+        C.reg(n, 4 * i, ["X0"]) for i, n in enumerate(("IMR", "EMR", "RTSR", "FTSR", "SWIER", "PR"))]}]))
+    assert M._g0_exti(M.read_svd(f4)["peripherals"]["EXTI"]) is None
+    assert M._g0_exti(dict(sp, reset_at={0x80: 0xFFF80000}))["mask1Reset"] == "0xFFF80000"   # C0's IMR1 at reset
+    no_select = dict(sp, layout=frozenset(x for x in sp["layout"] if x[0] != "EXTICR#"))   # port select elsewhere
+    assert M._g0_exti(no_select) is None
+    odd = dict(sp, layout=sp["layout"] | {("RTSR#", 0x20)})            # RTSR2 with no FTSR2 .. FPR2 after it
+    assert M._g0_exti(odd) is None
+    gen = {"exti": {"type": "IRQControllers.STM32WBA_EXTI", "props": {"numberOfOutputLines": "34"}, "addr": 0x40021800,
+                    "size": 0x400, "irqs": {"0": [5], "19": [6], "25": [7]}, "svd": ("EXTI", sp),
+                    "copied": ["numberOfOutputLines"], "from": "wba:exti (0.66)", "stem": "EXTI"},
+           "rtc": {"type": "Timers.STM32F4_RTC", "props": {}, "addr": 0x40002800, "size": 0x400, "irqs": {},
+                   "links": [("AlarmIRQ", "exti", [19, 40])], "from": "g0:rtc (0.9)", "stem": "RTC"}}
+    notes = M.own_models(gen, {})
+    e = gen["exti"]
+    assert e["type"] == "IRQControllers.TracewrightExtiG0" and e["props"] == M._g0_exti(sp)
+    assert e["copied"] == [] and e["irqs"] == {"0": [5], "19": [6]}, e        # line 25: no IM25 in the SVD
+    assert any("lines [25]" in n for n in notes), notes
+    notes = M.line_wires(gen)
+    assert gen["rtc"]["links"] == [("AlarmIRQ", "exti", [19])] and any("[40] dropped" in n for n in notes), notes
+    for p in gen.values():
+        p.pop("svd", None)
+    text = M.repl_text({"cpu": {"name": "CM0+", "fpu": False, "prio": 2}, "peripherals": gen, "reserved": []}, core=False)
+    assert text.splitlines()[0] == "// needs: kicad_mcp/data/renode/TracewrightExtiG0.cs"
+    assert "// AlarmIRQ -> exti@19: the example's EXTI line, from g0:rtc" in text
+    r = _write(work, "x.repl", text)
+    assert M.needs(r) == [M.MODELS / "TracewrightExtiG0.cs"] and M.needs(r)[0].exists()
+
+
+def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):
+    """Renode's F746 file wires its ports to the SYSCFG's per-port inputs (gpioPortB -> syscfg#1): a port
+    learned from it links to the SYSCFG, so port_routing can route it. Catches: the link dropped because
+    'syscfg#1' is no block's name, so a chip whose ports take F746's as examples got no EXTI wiring at all."""
+    svd = _write(work, "d.svd", C.svd_text("DEMO", [
+        {"name": "GPIOA", "base": 0x40020000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x40020400, "derived": "GPIOA"},
+        {"name": "SYSCFG", "base": 0x40013800, "regs": [C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40013C00, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    repl = _write(work, "d.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>\n"
+                  "    [0-15] -> syscfg#0@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
+                  "    [0-15] -> syscfg#1@[0-15]\n\nsyscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n"
+                  "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n"
+                  "    numberOfOutputLines: 16\n")
+    known = M.learn([(repl, svd)])
+    b = next(k for k in known if k["renode_name"] == "gpioPortB")
+    assert b["links"] == [("[0-15]", "SYSCFG", list(range(16)))], b["links"]
+    assert next(k for k in known if k["renode_name"] == "syscfg")["port_inputs"]
+
+
+def test_the_block_holding_the_port_select_takes_a_port_select_class(work):
+    """F3's SYSCFG_COMP_OPAMP (SYSCFG_EXTICR1 among comparator and op-amp registers) and H7's SYSCFG are too
+    unlike the examples by register names, and once fell to a watchdog class that could not be built: their
+    ports then went straight to the EXTI. A block holding the port select takes the class of an example that
+    holds one (a Renode placeholder memory is no example), and the ports route through it. Catches: the
+    port select lost, every port on the same EXTI line."""
+    svd = _write(work, "a.svd", C.svd_text("DEMO", [
+        {"name": "GPIOA", "base": 0x40020000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x40020400, "derived": "GPIOA"},
+        {"name": "SYSCFG", "base": 0x40013800, "regs": [C.reg("MEMRM", 0, ["M"]), C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40013C00, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    repl = _write(work, "a.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40020000, +0x400>\n"
+                  "    [0-15] -> syscfg#0@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
+                  "    [0-15] -> syscfg#1@[0-15]\n\nsyscfg: Miscellaneous.STM32_SYSCFG @ sysbus 0x40013800\n"
+                  "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40013C00\n"
+                  "    numberOfOutputLines: 16\n")
+    ph_svd = _write(work, "p.svd", C.svd_text("PH", [{"name": "SYSCFG", "base": 0x40010000, "regs": [
+        C.reg("CFGR1", 0, ["A"]), C.reg("EXTICR1", 8, ["EXTI0"]), C.reg("CFGR2", 0x18, ["B"]), C.reg("COMP1_CSR", 0x1C, ["C"])]}]))
+    ph = _write(work, "p.repl", "syscfg: Memory.MappedMemory @ sysbus 0x40010000\n    size: 0x400\n")
+    known = M.learn([(repl, svd), (ph, ph_svd)])
+    f3 = _write(work, "f3.svd", C.svd_text("F3", [
+        {"name": "GPIOA", "base": 0x48000000, "regs": [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]},
+        {"name": "GPIOB", "base": 0x48000400, "derived": "GPIOA"},
+        {"name": "SYSCFG_COMP_OPAMP", "base": 0x40010000, "regs": [
+            C.reg("SYSCFG_CFGR1", 0, ["A"]), C.reg("SYSCFG_EXTICR1", 8, ["EXTI0"]), C.reg("SYSCFG_CFGR2", 0x18, ["B"]),
+            C.reg("COMP1_CSR", 0x1C, ["C"]), C.reg("OPAMP1_CSR", 0x38, ["D"])]},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    model, _ = M.generate(f3, known, C.CATALOGUE)
+    p = model["peripherals"]
+    sel = next(n for n, g in p.items() if g["addr"] == 0x40010000)
+    assert p[sel]["type"] == "Miscellaneous.STM32_SYSCFG" and "EXTICR#" in p[sel]["from"], p[sel]
+    assert p["gpioPortB"]["links"] == [("[0-15]", f"{sel}#1", list(range(16)))], p["gpioPortB"]
+    assert M._selects({"SYSCFG_EXTICR#"}) and M._selects({"EXTICR#"}) and not M._selects({"EXTICRX#"})
+
+
+def test_an_exti_line_named_by_an_interrupt_is_wired_whatever_block_lists_it():
+    """F3's SVD lists EXTI2_TSC (line 8) under TSC, a block left out of the model: EXTI line 2 had no interrupt at
+    all. The name says which EXTI line raises it, so the EXTI's output 2 is wired to it and the repl says so;
+    lines already wired, ranges included, and names that are not an EXTI line are left alone."""
+    gen = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {"[0-1]": [6, 7], "3": [9]}}}
+    raw = {"TSC": {"irqs": {"EXTI2_TSC": 8}}, "EXTI": {"irqs": {"EXTI0": 6, "EXTI3": 9, "EXTIFOO": 5}},
+           "USART1": {"irqs": {"USART1": 37}}}
+    notes = M.named_exti_lines(gen, raw)
+    assert gen["exti"]["irqs"] == {"[0-1]": [6, 7], "3": [9], "2": [8]}
+    assert len(notes) == 1 and "EXTI2_TSC" in notes[0] and "TSC" in notes[0]
+    bare = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {}}}
+    assert not M.named_exti_lines(bare, raw) and bare["exti"]["irqs"] == {}   # outputs unknown: none added
+    above = {"exti": {"stem": "EXTI", "svd": "EXTI", "irqs": {"0": [6]}}}
+    M.named_exti_lines(above, raw)                   # line 3 above the highest wired output: not added
+    assert above["exti"]["irqs"] == {"0": [6]}
+    own = {"exti": {"stem": "EXTI", "svd": "EXTI", "own": "x.cs", "irqs": {}, "props": {"configurableLines1": "0x3"}}}
+    M.named_exti_lines(own, raw)                     # our EXTI without line 2: no wire to a line it lacks
+    assert own["exti"]["irqs"] == {"0": [6]}
+
+
+def _elc(tmp, group, events, groups=False):
+    lines = [f"    ELC_EVENT_{n} = (0x{v:03X}), // x" for n, v in events.items()]
+    if groups:
+        lines.append("    ICU_EVENT_SCI0_RXI_GROUP0 = (0x12), // group0")
+    (tmp / f"{group}.h").write_text("\n".join(lines))
+
+
+def test_ra_interrupt_events_are_this_chips_from_its_event_table(tmp_path, monkeypatch):
+    """An RA peripheral's interrupt reaches the ICU as a per-chip event number that no SVD states: the name of
+    each output's event is learned from the examples' tables (sci0 ReceiveIRQ: SCI{n}_RXI), and this chip's
+    table gives the number. A class shown by one chip only (an RA port's pins) is not trusted; an output
+    whose event this chip lacks is not wired; the ICU's event range and IRQ pin count come from the table."""
+    monkeypatch.setattr(M, "EVENT_TABLES", tmp_path)
+    _elc(tmp_path, "ra2e1", {"SCI0_RXI": 0x71, "SCI0_TXI": 0x72, "ICU_IRQ0": 1, "ICU_IRQ7": 8}, groups=True)
+    _elc(tmp_path, "ra6m5", {"SCI0_RXI": 0x180, "SCI0_TXI": 0x181, "SCI1_RXI": 0x18A, "ICU_IRQ0": 1})
+    _elc(tmp_path, "ra4m1", {"SCI0_RXI": 0x98, "SCI0_TXI": 0x99, "SCI1_RXI": 0x9E, "ICU_IRQ0": 1, "ICU_IRQ15": 0x10})
+    sci, port = "UART.RenesasRA6M5_SCI", "GPIOPort.RenesasRA2_GPIO"
+    known = [{"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": sci, "renode_name": "sci0",
+              "links": [("ReceiveIRQ", "ICU", [0x71]), ("TransmitIRQ", "ICU", [0x72])]},
+             {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": sci, "renode_name": "sci1",
+              "links": [("ReceiveIRQ", "ICU", [0x18A])]},
+             {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": sci, "renode_name": "sci0",
+              "links": [("ReceiveIRQ", "ICU", [0x180]), ("TransmitIRQ", "ICU", [0x181])]},
+             {"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": port, "renode_name": "port0",
+              "links": [("[0-1]", "ICU", [1, 8])]}]
+    names = M.event_names(known)
+    assert names[(sci, "ICU", "ReceiveIRQ")] == "SCI{n}_RXI" and names[(sci, "ICU", "TransmitIRQ")] == "SCI{n}_TXI"
+    assert not any(k[0] == port for k in names)            # one chip only: its pin assignment is its own
+    icu = {"stem": "ICU", "props": {"highestEventNumber": "0xA9", "numberOfExternalInterrupts": "8",
+                                    "eventToInterruptLink": "EventToInterruptLinkType.RA2"}, "copied": ["highestEventNumber"]}
+    gen = {"icu": icu, "sci1": {"type": sci, "links": [("ReceiveIRQ", "icu", [0x77]), ("TransmitIRQ", "icu", [0x78])]},
+           "port0": {"type": port, "links": [("[0-1]", "icu", [1, 8])]},
+           "sci0": {"type": sci, "links": [("ReceiveIRQ", "icu", [0x71])]}}    # its example linked no TXI
+    notes = M.event_links(gen, "R7FA4M1AB.svd", known)
+    assert sorted(gen["sci0"]["links"]) == [("ReceiveIRQ", "icu", [0x98]), ("TransmitIRQ", "icu", [0x99])]
+    assert any("SCI0_TXI, which the example did not link" in x for x in notes)
+    assert gen["sci1"]["links"] == [("ReceiveIRQ", "icu", [0x9E])]     # RA4M1 has no SCI1_TXI: not wired
+    assert any("SCI1_TXI" in x for x in notes)
+    assert gen["port0"]["links"] == [("[0-1]", "icu", [1, 8])]         # no trusted name: the example's, said so
+    assert "[0-1]" in gen["port0"]["copied_events"]
+    assert icu["props"] == {"highestEventNumber": "0x9E", "numberOfExternalInterrupts": "16"}   # no groups: default
+    assert icu["copied"] == [] and "eventToInterruptLink" in icu["defaulted"]
+    assert M.event_links({"x": {"links": []}}, "STM32F4.svd", known) == []   # no table: nothing changes
+
+
+def test_a_class_naming_contradicted_by_an_example_is_not_trusted(tmp_path, monkeypatch):
+    monkeypatch.setattr(M, "EVENT_TABLES", tmp_path)
+    _elc(tmp_path, "ra2e1", {"AGT0_INT": 0x11, "AGT0_COMPARE_A": 0x12})
+    _elc(tmp_path, "ra6m5", {"AGT0_COMPARE_A": 0x41, "AGT0_INT": 0x40})
+    agt = "Timers.RenesasRA_AGT"
+    def chips(irq_b):
+        return [{"chip": "a", "svd_path": "R7FA2E1A9.svd", "type": agt, "renode_name": "agt0",
+                 "links": [("IRQ", "ICU", [0x11]), ("CompareMatchA", "ICU", [0x12])]},
+                {"chip": "b", "svd_path": "R7FA6M5BH.svd", "type": agt, "renode_name": "agt0",
+                 "links": [("IRQ", "ICU", [irq_b]), ("CompareMatchA", "ICU", [0x41])]}]
+    assert M.event_names(chips(0x41)) == {}                    # b's IRQ is a's COMPARE_A: the class disagrees
+    assert M.event_names(chips(0x7F)) == {(agt, "ICU", "IRQ"): "AGT{n}_INT",      # a number b's table lacks
+                                          (agt, "ICU", "CompareMatchA"): "AGT{n}_COMPARE_A"}   # proves nothing
+
+
+def test_ra_gpt_channel_counts_come_from_the_svds_instance_names(tmp_path):
+    """RenesasRA_GPT numbers its channels in one row, widest first: RA2E1's GPT320 and GPT164..169 make 4
+    32-bit slots (channels 1-3 empty) and 6 16-bit channels, as Renode's own file has them."""
+    regs = "".join(f"<peripheral><name>{n}</name><baseAddress>0x{0x40078000 + i * 0x100:X}</baseAddress>"
+                   f"<registers><register><name>GTCNT</name><addressOffset>0x48</addressOffset></register></registers>"
+                   f"</peripheral>" for i, n in enumerate(["GPT320"] + [f"GPT16{k}" for k in range(4, 10)]))
+    svd = tmp_path / "x.svd"
+    svd.write_text(f"<device><name>X</name><peripherals>{regs}</peripherals></device>")
+    gen = {"gpt": {"svd": ("GPT320", {}), "props": {"numberOf32BitChannels": "2", "numberOf16BitChannels": "6"},
+                   "copied": ["numberOf32BitChannels", "numberOf16BitChannels"]}}
+    M._width_counts(gen, svd)
+    assert gen["gpt"]["props"] == {"numberOf32BitChannels": "4", "numberOf16BitChannels": "6"}
+    assert gen["gpt"]["copied"] == []
+
+
+def test_hex_ranges_are_numbered_outputs():
+    assert M._range_sources("[0x00-0x03]") == ["0", "1", "2", "3"]
+    assert M._numbered("[0x09-0x0A, 12]") == [9, 10, 12] and M._numbered("[TriggerInterrupt]") is None
+
+
+def test_timer_pin_links_follow_sts_pin_table_as_the_examples_read_it(monkeypatch):
+    """Output k of a timer carries the signals each of whose pins the examples list on output k (CH1 and CH1N),
+    learned with nothing named; @ is the alternate-function number when the examples' links say so. A chip
+    whose links mostly fit no signal of its table (paired with another chip's) teaches nothing."""
+    import pinlinks as PL
+    T, P = "Timers.STM32_Timer", "GPIOPort.STM32_GPIOPort"
+    tables = {
+        "A": {0x4000: {"name": "TIM1", "pins": {("A", 8, "CH1"): 1, ("B", 13, "CH1N"): 1, ("A", 9, "CH2"): 1,
+                                                 ("A", 12, "ETR"): 1}},
+              0x100: {"name": "GPIOA", "pins": {}}, 0x200: {"name": "GPIOB", "pins": {}}},
+        "B": {0x4000: {"name": "TIM3", "pins": {("A", 6, "CH1"): 2, ("C", 6, "CH1"): 2, ("A", 7, "CH2"): 2,
+                                                 ("D", 2, "ETR"): 2}},
+              0x5000: {"name": "TIM1", "pins": {("A", 8, "CH1"): 1, ("C", 9, "CH1N"): 1}},
+              0x100: {"name": "GPIOA", "pins": {}}, 0x300: {"name": "GPIOC", "pins": {}}},
+        "C": {0x4000: {"name": "TIM3", "pins": {("A", 0, "CH1"): 1}}, 0x100: {"name": "GPIOA", "pins": {}}},
+    }
+    monkeypatch.setattr(PL, "st_pins", lambda device: tables[device])
+    def repl(timer_links, ports):
+        R = {"timer": {"type": T, "addr": 0x4000, "links": timer_links}}
+        R.update({n: {"type": P, "addr": a, "links": []} for n, a in ports.items()})
+        return R
+    a = repl([("0", "pa#8", [1]), ("0", "pb#13", [1]), ("0", "pa#12", [1]), ("1", "pa#9", [1])],
+             {"pa": 0x100, "pb": 0x200})
+    b = repl([("0", "pa#6", [2]), ("0", "pc#6", [2]), ("1", "pa#7", [2])], {"pa": 0x100, "pc": 0x300})
+    b["timer1"] = {"type": T, "addr": 0x5000, "links": [("0", "pa#8", [1]), ("0", "pc#9", [1])]}   # CH1N: 2 chips
+    a["pa"]["links"], a["pb"]["links"] = [("8", "timer", [0])], [("13", "timer", [0])]     # pin -> timer input
+    b["pa"]["links"] = [("6", "timer", [0]), ("8", "timer1", [0])]
+    b["pc"]["links"] = [("6", "timer", [0]), ("9", "timer1", [0])]
+    c = repl([("0", "pa#5", [9]), ("0", "pa#4", [9])], {"pa": 0x100})      # fits no signal of its table
+    m = PL.learn([("a", "A", a), ("b", "B", b), ("c", "C", c)])
+    assert m["misfit"] == ["c"]
+    assert m["signals"][(T, P, "out", "0")] == {"CH1", "CH1N"}   # ETR: TIM3's PD2 is listed nowhere
+    assert m["signals"][(T, P, "out", "1")] == {"CH2"} and m["at"] == {P: "af"}
+    gen = {"timer3": {"type": T, "addr": 0x4000, "links": []},
+           "gpioPortA": {"type": P, "addr": 0x100, "links": [("[0-15]", "exti", list(range(16)))]},
+           "gpioPortC": {"type": P, "addr": 0x300, "links": []}}
+    notes = PL.links(gen, "B", m)
+    assert sorted(gen["timer3"]["links"]) == [("0", "gpioPortA#6", [2]), ("0", "gpioPortC#6", [2]),
+                                              ("1", "gpioPortA#7", [2])]
+    assert ("6", "timer3", [0]) in gen["gpioPortA"]["links"] and notes
+    model = {"cpu": {"name": "CM4", "fpu": False, "prio": 3}, "reserved": [],
+             "peripherals": {n: dict(g, irqs={}, props={}, size=0x400, **{"from": "x"}) for n, g in gen.items()}}
+    text = M.repl_text(model, core=False)
+    assert "gpioPortA:\n    6 -> timer3@0" in text           # output 6 is in [0-15] too: a second entry
+    # a pin ST's table gives no AF number (C5's PA15 TIM2_CH1) is not written: "@None" broke the load
+    tables["D"] = {0x4000: {"name": "TIM3", "pins": {("A", 6, "CH1"): 2, ("A", 15, "CH1"): None}},
+                   0x100: {"name": "GPIOA", "pins": {}}}
+    gen = {"timer3": {"type": T, "addr": 0x4000, "links": []}, "gpioPortA": {"type": P, "addr": 0x100, "links": []}}
+    notes = PL.links(gen, "D", m)
+    assert gen["timer3"]["links"] == [("0", "gpioPortA#6", [2])], gen["timer3"]
+    assert any("PA15 CH1" in x for x in notes), notes
+
+
+def test_ports_get_no_exti_link_when_the_port_select_block_names_them_in_a_property(work):
+    """F1's AFIO (STM32F1AFIO) takes the ports as its gpioPorts property and selects the port itself; Renode's
+    F103 file gives the ports no EXTI link. Ours once wired every port straight to the EXTI from another chip's
+    template, so PA1 fired line 1 with EXTICR1 giving it to port B (the firmware check on a generated F103)."""
+    port = [C.reg("MODER", 0, ["M0"]), C.reg("IDR", 0x10, ["I0"])]
+    f1 = _write(work, "f1.svd", C.svd_text("F1", [
+        {"name": "GPIOA", "base": 0x40010800, "regs": port}, {"name": "GPIOB", "base": 0x40010C00, "derived": "GPIOA"},
+        {"name": "AFIO", "base": 0x40010000, "regs": [C.reg("EVCR", 0, ["A"]), C.reg("EXTICR1", 8, ["EXTI0"])]},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    f1_repl = _write(work, "f1.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x40010800, +0x400>\n\n"
+                     "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40010C00, +0x400>\n\n"
+                     "afio: Miscellaneous.STM32_SYSCFG @ sysbus 0x40010000\n    gpioPorts: [gpioPortA, gpioPortB]\n"
+                     "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n"
+                     "    numberOfOutputLines: 16\n")
+    f0 = _write(work, "f0.svd", C.svd_text("F0", [
+        {"name": "GPIOA", "base": 0x48000000, "regs": port}, {"name": "GPIOB", "base": 0x48000400, "derived": "GPIOA"},
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]}]))
+    f0_repl = _write(work, "f0.repl", "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x48000000, +0x400>\n"
+                     "    [0-15] -> exti@[0-15]\n\ngpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x48000400, +0x400>\n"
+                     "    [0-15] -> exti@[0-15]\n\nexti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n"
+                     "    numberOfOutputLines: 16\n")
+    known = M.learn([(f1_repl, f1), (f0_repl, f0)])
+    model, _ = M.generate(f1, [k for k in known if k["chip"] != "f1"] + [k for k in known if k["chip"] == "f1"
+                                                                         and k["stem"] != M.PORT_STEM], C.CATALOGUE)
+    p = model["peripherals"]
+    afio = next(n for n, g in p.items() if g["addr"] == 0x40010000)
+    assert "gpioPortA" in str(p[afio]["props"]), p[afio]
+    assert not [l for n in ("gpioPortA", "gpioPortB") for l in p[n].get("links", []) if l[1].startswith(("exti", afio))]
+    assert any("selects the port itself" in x for x in model["notes"])
+
+
+def test_generate_wires_exti_lines_named_by_interrupts(work, monkeypatch):
+    """generate() runs named_exti_lines on the chip's SVD (F3's EXTI2_TSC under the left-out TSC): the
+    function's own test does not show it is called."""
+    seen = []
+    monkeypatch.setattr(M, "named_exti_lines", lambda gen, raw: seen.append(sorted(raw)) or ["named-lines-ran"])
+    svd = _write(work, "n.svd", C.svd_text("DEMO", [
+        {"name": "EXTI", "base": 0x40010400, "regs": [C.reg("IMR", 0, ["MR0"]), C.reg("PR", 0x14, ["PR0"])]},
+        {"name": "TSC", "base": 0x40024000, "regs": [C.reg("CR", 0, ["TSCE"])], "irqs": {"EXTI2_TSC": 8}}]))
+    repl = _write(work, "n.repl", "exti: IRQControllers.STM32F4_EXTI @ sysbus 0x40010400\n    numberOfOutputLines: 16\n")
+    model, _ = M.generate(svd, M.learn([(repl, svd)]), C.CATALOGUE)
+    assert seen == [["EXTI", "TSC"]] and "named-lines-ran" in model["notes"]

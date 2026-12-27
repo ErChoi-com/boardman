@@ -1,12 +1,47 @@
 {
  "_": "Where an SVD came from says how far to trust it (reports/svd_audited.md): a vendor's own file, a copy of vendor files collected by others, a mechanical conversion of vendor data, or a community-written file. validate.py grades, source by source in this order, every file with .svd in its name that a source's path pattern matches under the dl folder (* stands for one folder or file name, ** for any depth); the first matching source names its strength. A weaker source may pair a chip no stronger one covers, but never outranks a stronger one.",
- "strength": {"vendor": 3, "vendor-mirror": 2, "converted": 1, "community": 0, "unknown": 0},
+ "strength": {
+  "vendor": 3,
+  "vendor-mirror": 2,
+  "converted": 1,
+  "community": 0,
+  "unknown": 0
+ },
  "sources": [
-  {"path": "svd/*", "source": "vendor-mirror", "why": "Antmicro's copies, the files Renode's scripts apply"},
-  {"path": "cmsis-svd-data/data/*-Community/**", "source": "community", "why": "cmsis-svd-data marks community-written files"},
-  {"path": "cmsis-svd-data/data/**", "source": "vendor-mirror", "why": "the rest are vendor files it collected"},
-  {"path": "svd_extra/ti/**", "source": "converted", "why": "tixml2svd conversion of TI's CCS XML"},
-  {"path": "svd_extra/renesas2/**", "source": "vendor-mirror", "why": "Renesas-authored, fetched from an unofficial mirror"},
-  {"path": "svd_extra/**", "source": "vendor", "why": "vendor packs (NXP mcux-soc-svd, Renesas FSP, ...)"}
+  {
+   "path": "svd/*",
+   "source": "vendor-mirror",
+   "why": "Antmicro's copies, the files Renode's scripts apply"
+  },
+  {
+   "path": "cmsis-svd-data/data/*-Community/**",
+   "source": "community",
+   "why": "cmsis-svd-data marks community-written files"
+  },
+  {
+   "path": "cmsis-svd-data/data/**",
+   "source": "vendor-mirror",
+   "why": "the rest are vendor files it collected"
+  },
+  {
+   "path": "cmsis-svd-stm32/**",
+   "source": "vendor-mirror",
+   "why": "modm-io/cmsis-svd-stm32 e79021accd49bf19bd0b16065f5471fb073ff3ac: ST's own SVD files, line endings and trailing whitespace changed only"
+  },
+  {
+   "path": "svd_extra/ti/**",
+   "source": "converted",
+   "why": "tixml2svd conversion of TI's CCS XML"
+  },
+  {
+   "path": "svd_extra/renesas2/**",
+   "source": "vendor-mirror",
+   "why": "Renesas-authored, fetched from an unofficial mirror"
+  },
+  {
+   "path": "svd_extra/**",
+   "source": "vendor",
+   "why": "vendor packs (NXP mcux-soc-svd, Renesas FSP, ...)"
+  }
  ]
 }

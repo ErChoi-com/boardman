@@ -1,0 +1,311 @@
+# Blocks evaluate counts as worse than an earlier run, each looked at: chip <TAB> block <TAB> why.
+# evaluate.py with EVAL_AGAINST=<earlier eval.json> fails on any loss not listed here.
+# Against c276649 (SVD only), with ST's tables (stm32-data-generated e299a0ed):
+stm32g0	fdcan1	Renode leaves it unwired; ST and RM0444 vectors: FDCAN IT0/IT1 21/22
+stm32g0	fdcan2	Renode leaves it unwired; ST and RM0444 vectors: FDCAN IT0/IT1 21/22
+stm32g0	i2c1	Renode leaves it unwired; ST and RM0444 vectors: I2C1 23 (event and error)
+stm32l071	i2c1	Renode leaves it unwired; ST and RM0377 vectors: I2C1 23 (event and error)
+stm32l071	rtc	Renode leaves it unwired; ST and RM0377 vectors: RTC 2
+stm32l552	rtc	Renode leaves it unwired; SVD and RM0438: non-secure RTC 2 (ST files only RTC_S 3)
+# Against 2ad8e4d (the branch point), already lost at c276649:
+stm32g0	i2c2	Renode leaves it unwired; ST and RM0444 vectors: I2C2/I2C3 24
+stm32h7	bdma	Renode leaves it unwired; ST and RM0399 vectors: BDMA_CH0-7 129-136
+stm32l071	usart1	Renode leaves it unwired; ST and RM0377 vectors: USART1 27
+stm32l071	usart2	Renode leaves it unwired; ST and RM0377 vectors: USART2 28
+# Against c276649 with the SVD alone (MODELGEN_VENDOR_TABLES=0): lines the SVD files on the wrong peripheral,
+# which commit 1's name rules had moved and which only ST's tables restore (reports/irq_wiring.md):
+stm32f103	timer1	SVD only: the SVD files TIM1_UP and TIM1_TRG_COM on TIM10/TIM11; ST's tables give them to TIM1
+stm32l071	adc1	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	spi2	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer3	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer6	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer7	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer21	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	timer22	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	usart4	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l071	usart5	SVD only: the L0x3 SVD declares each line on the next peripheral; ST's tables restore it
+stm32l552	timer4	SVD only: the SVD declares TIM5's line 48 on TIM4; ST's tables restore it
+# Against the run that reads per-port links (syscfg#1@[0-15]) but generates as before: GPIO -> EXTI routing.
+# fw/irq_run.py on Renode 1.17.1: the shipped stm32f4.repl lets PA1 fire the line EXTICR gives PB1; the same file with
+# the ports on syscfg#k (what the generator now writes) passes, as Renode's own stm32f746.repl does.
+stm32f4	gpioPortG	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f4	gpioPortJ	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f4	gpioPortK	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortG	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortJ	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32f429	gpioPortK	Renode's file puts every port on the EXTI lines (no port select); routed by SYSCFG's EXTICR, as F7/H7
+stm32l552	gpioPortD	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32l552	gpioPortG	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32l552	gpioPortH	Renode's file gives the ports no EXTI link (no button works); routed to exti#k by the EXTI's EXTICR
+stm32g0	exti	class_probe.json: Renode's STM32F4_EXTI logs 13 of the G0 EXTI's 18 offsets unhandled (EXTICR, IMR); now our TracewrightExtiG0 (gpio_exti.md: firmware and register checks)
+# Against ev_measure.json, our EXTI and its wiring (checkpoint 10):
+stm32f103	gpioPortG	Renode's AFIO (STM32F1AFIO) takes the ports as its gpioPorts property and selects the port itself; ours links port 6 to afio#6. Both route (checked in Renode at the checkpoint 10 audit); linksplit: not comparable
+stm32l552	usart1	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
+stm32l552	usart2	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
+stm32l552	usart3	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
+stm32l552	uart4	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
+stm32l552	uart5	Renode's file has no EXTI wake-up link; ours copies H7's line number, said so in the repl (linksplit: not comparable)
+# Timer <-> pin links from ST's pin table (gen/pinlinks.py), where Renode's file has none to compare:
+stm32f0	timer2	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortA	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortB	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortC	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortD	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortE	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortF	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortH	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32f777	gpioPortI	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32g0	timer15	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32g0	timer4	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32l552	timer15	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32l552	timer16	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32l552	timer17	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32l552	timer8	Renode's file wires none of this block's alternate-function pins; ours come from ST's pin table for the SVD's line (linksplit: not comparable)
+stm32wba52	pwr	paired with its own SVD (STM32WBA52, modm-io/cmsis-svd-stm32), ST's interrupt table gives PWR line 67; Renode's file leaves it unwired
+stm32f103	timer12	links: ST's pin table puts TIM12_CH1/CH2 on PB14/PB15 (F103 XL-density, with the TIM12 remap of RM0008 p.196); Renode's file gives timer12 no links. From ST's table, not checked further
+stm32l552	dmamux links	our dma1/dma2 are STM32G0DMA (a class difference counted already), which numbers its channels from 1 (STM32G0DMA.cs OnGPIO); the DMAMUX outputs go to dma1@[1-8] and dma2@[1-8]. Renode's file uses STM32LDMA, numbered from 0 (STM32LDMA.cs), at @[0-7]
+stm32l552	* links	the dmamux links above
+stm32f103	gpioPortA links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	gpioPortB links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	gpioPortC links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	timer5 links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	timer8 links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	timer12 links	Renode's file wires no alternate-function pins of TIM5, TIM8 or TIM12; ours come from ST's pin table for the SVD's line (linksplit: not comparable; since 600e9bf)
+stm32f103	* links	the TIM5/TIM8/TIM12 pin links above (not comparable); its wrong links that are ours fell 160 -> 48 in the same step
+stm32f0	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma@6, DMASend -> dma@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, RxDMARequest -> dma1@3, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, TxDMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f4	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f4	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMASend -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f4	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	uart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f4	uart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@0, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma2@2, DMARequest -> dma2@5, DMARequest -> dma2@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@5, DMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@1, DMARequest -> dma1@3, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, RxDMARequest -> dma1@3, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, TxDMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f429	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMASend -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	uart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	uart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@0, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma2@2, DMARequest -> dma2@5, DMARequest -> dma2@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@5, DMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@1, DMARequest -> dma1@3, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@2, DmaReceive -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@1, DMAReceive -> dma1@3, DMASend -> dma1@4, DMASend -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@2, ReceiveDmaRequest -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@1 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart6 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@1, ReceiveDmaRequest -> dma2@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@2, DmaReceive -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@1, DMAReceive -> dma1@3, DMASend -> dma1@4, DMASend -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@3, DMASend -> dma2@1, DMASend -> dma2@2, DMASend -> dma2@4 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@3, DMAReceive -> dma2@5, DMASend -> dma2@4, DMASend -> dma2@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi6 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@6, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@0 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart7 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart8 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@2, ReceiveDmaRequest -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@1 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart6 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@1, ReceiveDmaRequest -> dma2@2 (linksplit: not comparable; dmalinks.py)
+stm32g0	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> None@10, TxDMARequest -> None@11 (linksplit: not comparable; dmalinks.py)
+stm32g0	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> None@12 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@16, DMASend -> None@17 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@18, DMASend -> None@19 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@66, DMASend -> None@67 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@50 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@52 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@54 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@56 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@74 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart6 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@76 (linksplit: not comparable; dmalinks.py)
+stm32h7	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dmamux1@33 (linksplit: not comparable; dmalinks.py)
+stm32h7	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dmamux1@35 (linksplit: not comparable; dmalinks.py)
+stm32h7	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dmamux1@73 (linksplit: not comparable; dmalinks.py)
+stm32h7	i2c4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> None@13 (linksplit: not comparable; dmalinks.py)
+stm32h7	lpuart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@9 (linksplit: not comparable; dmalinks.py)
+stm32h7	uart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@63 (linksplit: not comparable; dmalinks.py)
+stm32h7	uart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@65 (linksplit: not comparable; dmalinks.py)
+stm32h7	uart7 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@79 (linksplit: not comparable; dmalinks.py)
+stm32h7	uart8 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@81 (linksplit: not comparable; dmalinks.py)
+stm32h7	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@41 (linksplit: not comparable; dmalinks.py)
+stm32h7	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@43 (linksplit: not comparable; dmalinks.py)
+stm32h7	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@45 (linksplit: not comparable; dmalinks.py)
+stm32h7	usart6 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux1@71 (linksplit: not comparable; dmalinks.py)
+stm32l071	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@3, RxDMARequest -> dma1@7, TxDMARequest -> dma1@2, TxDMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l071	i2c2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l071	i2c3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@3, DmaReceive -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l071	lpuart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@3, ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l071	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@2, DMASend -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l071	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@6, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32l071	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@3, ReceiveDmaRequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l071	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@5, ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l071	usart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@2, ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l071	usart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@2, ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l151	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@7, TxDMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@2, DMASend -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@4, DMASend -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@1, DMASend -> None@2 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@4, DMARequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@6, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l552	i2c1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dmamux@17 (linksplit: not comparable; dmalinks.py)
+stm32l552	lpuart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@35 (linksplit: not comparable; dmalinks.py)
+stm32l552	uart4 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@31 (linksplit: not comparable; dmalinks.py)
+stm32l552	uart5 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@33 (linksplit: not comparable; dmalinks.py)
+stm32l552	usart1 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@25 (linksplit: not comparable; dmalinks.py)
+stm32l552	usart2 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@27 (linksplit: not comparable; dmalinks.py)
+stm32l552	usart3 links	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@29 (linksplit: not comparable; dmalinks.py)
+stm32f0	timer1 links	Renode's file sends this timer's interrupt output to the DMA as well (CommutationInterrupt -> dma@4, TriggerInterrupt -> dma@4, UpdateInterrupt -> dma@5); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f0	timer15 links	Renode's file sends this timer's interrupt output to the DMA as well (UpdateInterrupt -> dma@5); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f0	timer6 links	Renode's file sends this timer's interrupt output to the DMA as well (UpdateInterrupt -> dma@3); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f0	timer7 links	Renode's file sends this timer's interrupt output to the DMA as well (UpdateInterrupt -> dma@4); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f0	timer6	Renode's file sends this timer's interrupt output to the DMA as well (UpdateInterrupt -> dma@3); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f0	timer7	Renode's file sends this timer's interrupt output to the DMA as well (UpdateInterrupt -> dma@4); an output that also drives an interrupt line is not taken as a DMA request (dmalinks.py), so the copied link gives way
+stm32f4	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	i2c2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, RxDMARequest -> dma1@3, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	i2c3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, TxDMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f4	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f4	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	uart4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f4	uart5	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@0, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma2@2, DMARequest -> dma2@5, DMARequest -> dma2@7 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@5, DMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f4	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@1, DMARequest -> dma1@3, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, RxDMARequest -> dma1@3, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	i2c3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@2, TxDMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f429	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	uart4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f429	uart5	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@0, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma2@2, DMARequest -> dma2@5, DMARequest -> dma2@7 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@5, DMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f429	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@1, DMARequest -> dma1@3, DMARequest -> dma1@4 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@2, DmaReceive -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f746	i2c4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@1, DMAReceive -> dma1@3, DMASend -> dma1@4, DMASend -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f746	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@2, ReceiveDmaRequest -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@1 (linksplit: not comparable; dmalinks.py)
+stm32f746	usart6	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@1, ReceiveDmaRequest -> dma2@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@0, RxDMARequest -> dma1@5, TxDMARequest -> dma1@6, TxDMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@2, DmaReceive -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	i2c4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@1, DmaReceive -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@2, DMASend -> dma2@3, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@1, DMAReceive -> dma1@3, DMASend -> dma1@4, DMASend -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@0, DMAReceive -> dma1@2, DMASend -> dma1@5, DMASend -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@0, DMAReceive -> dma2@3, DMASend -> dma2@1, DMASend -> dma2@2, DMASend -> dma2@4 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi5	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@3, DMAReceive -> dma2@5, DMASend -> dma2@4, DMASend -> dma2@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	spi6	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma2@6, DMASend -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@2 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart5	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@0 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart7	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32f777	uart8	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@2, ReceiveDmaRequest -> dma2@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma1@1 (linksplit: not comparable; dmalinks.py)
+stm32f777	usart6	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dma2@1, ReceiveDmaRequest -> dma2@2 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@16, DMASend -> None@17 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@18, DMASend -> None@19 (linksplit: not comparable; dmalinks.py)
+stm32g0	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@66, DMASend -> None@67 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@50 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@52 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@54 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart4	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@56 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart5	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@74 (linksplit: not comparable; dmalinks.py)
+stm32g0	usart6	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> None@76 (linksplit: not comparable; dmalinks.py)
+stm32l071	i2c2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l071	i2c3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dma1@3, DmaReceive -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l071	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@2, DMASend -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l151	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: RxDMARequest -> dma1@7, TxDMARequest -> dma1@6 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@2, DMASend -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> dma1@4, DMASend -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l151	spi3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMAReceive -> None@1, DMASend -> None@2 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@4, DMARequest -> dma1@5 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart2	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@6, DMARequest -> dma1@7 (linksplit: not comparable; dmalinks.py)
+stm32l151	usart3	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DMARequest -> dma1@2, DMARequest -> dma1@3 (linksplit: not comparable; dmalinks.py)
+stm32l552	i2c1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: DmaReceive -> dmamux@17 (linksplit: not comparable; dmalinks.py)
+stm32l552	lpuart1	DMA requests from ST's DMA table, which Renode's file does not wire for this block: ReceiveDmaRequest -> dmamux@35 (linksplit: not comparable; dmalinks.py)
+stm32f0	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32f4	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32f429	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32f746	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32f777	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32g0	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32h7	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32l071	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32l151	* links	the blocks above: ST's DMA requests Renode's file does not wire (and, on F0, the timer interrupt outputs that no longer go to the DMA)
+stm32l552	* links	also ST's DMA requests Renode's file does not wire (dmalinks.py)
+stm32f0	* links	links right 3/23 -> 2/23: timer6's UpdateInterrupt -> dma@3, copied before, gives way (an interrupt output is not taken as a DMA request)
+stm32f0	i2c1 links	EventInterrupt -> exti@23: the line RM0091's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f0	usart1 links	IRQ -> exti@25: the line RM0091's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f0	usart2 links	IRQ -> exti@26: the line RM0091's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f0	usart3 links	IRQ -> exti@28: the line RM0091's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f4	rtc links	AlarmIRQ -> exti@17: the line RM0386's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f4	rtc	AlarmIRQ -> exti@17: the line RM0386's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f746	rtc links	AlarmIRQ -> exti@17: the line RM0385's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f746	rtc	AlarmIRQ -> exti@17: the line RM0385's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f777	rtc links	AlarmIRQ -> exti@17: the line RM0410's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f777	rtc	AlarmIRQ -> exti@17: the line RM0410's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32g0	usart1 links	IRQ -> exti@25: the line RM0444's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32g0	usart2 links	IRQ -> exti@26: the line RM0444's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32g0	usart3 links	IRQ -> exti@24: the line RM0444's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32h7	i2c4 links	EventInterrupt -> exti@25: RM0399's EXTI table gives I2C4 wakeup line 25 (and its event interrupt line 62, which stays); Renode's file wires EventInterrupt to 62 alone (extilines.py)
+stm32l071	i2c3 links	EventInterrupt -> exti@24: the line RM0367's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32l151	rtc links	AlarmIRQ -> exti@17: RM0038's EXTI list puts the RTC alarm on line 17; Renode's file sends its RTC's one IRQ to line 20, the wakeup line (extilines.py)
+stm32l552	i2c1 links	EventInterrupt -> exti@23: the line RM0438's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32l552	lpuart1 links	IRQ -> exti@31: the line RM0438's EXTI table gives this block; Renode's file wires none of its EXTI lines (linksplit: not comparable; extilines.py)
+stm32f0	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32f4	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32f746	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32f777	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32g0	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32h7	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32l071	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32l151	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+stm32l552	* links	the EXTI line links above, from the reference manual's EXTI table (extilines.py)
+# Against 98ccc97 (w11), the step "faults that stop ordinary firmware": EXTI lines above 15 routed through the EXTI
+# (extilines.route), DMA outputs no example shows taken from their names (dmalinks.by_name):
+stm32f103	exti	16 -> nvic@1: RM0008 Table 63, position 1 "PVD through EXTI Line detection"; the PVD's direct nvic@1 link moved behind EXTI line 16, so its mask and pending bit act (extilines.route). Renode's file has no line above 15 wired
+stm32f746	exti	17 -> nvic@41: RM0385 Table 44, position 41 RTC_Alarm "RTC Alarms (A and B) through EXTI line interrupt"; the alarm now reaches the NVIC through EXTI line 17 (extilines.route; fw/rtc.c checks it on F4 and H7). Renode's file sends AlarmIRQ straight to nvic@41
+stm32f777	exti	17 -> nvic@41: RM0410 Table 46, position 41 RTC_Alarm "through EXTI line interrupt", as stm32f746 exti
+stm32f429	rtc	AlarmIRQ -> exti@17 only: RM0090 Table 63, position 41 "RTC Alarms (A and B) through EXTI line"; the direct nvic@41 link is replaced by EXTI line 17 -> nvic@41 (extilines.route; fw/rtc.c). Renode's file wires AlarmIRQ -> nvic@41
+stm32f429	rtc links	as stm32f429 rtc
+stm32f0	adc links	DMARequest -> dma@1 | dma@2: ST's DMA table (ADC on DMA1 channel 1 or 2, RM0091 Table 31); STM32_ADC's DMARequest is in no example, so its signals come from its name (dmalinks.by_name). Renode's file uses STM32F0_ADC with dmaChannel 1, no output (linksplit: not comparable)
+stm32f0	usart4 links	ReceiveDmaRequest -> dma@1|3|5|6: the RX channels ST's DMA table lists for USART4 (remappable, RM0091 Tables 31 and 32); the output's signal from its name (dmalinks.by_name). Renode's file wires no DMA for it (linksplit: not comparable)
+stm32f0	usart6 links	as stm32f0 usart4 links (USART6)
+stm32f0	usart7 links	as stm32f0 usart4 links (USART7)
+stm32f777	adc1 links	DMARequest -> dma2@0 | dma2@4: RM0410 Table 28, ADC1 on DMA2 stream 0 and 4 (channel 0), as ST's DMA table; the output's signal from its name (dmalinks.by_name). Renode's file wires no ADC DMA (linksplit: not comparable)
+stm32f777	adc2 links	DMARequest -> dma2@2 | dma2@3: RM0410 Table 28, ADC2 on DMA2 stream 2 and 3, as stm32f777 adc1 links
+stm32f777	adc3 links	DMARequest -> dma2@0 | dma2@1: RM0410 Table 28, ADC3 on DMA2 stream 0 and 1, as stm32f777 adc1 links
+stm32f0	adc	as stm32f0 adc links
+stm32f0	usart4	as stm32f0 usart4 links
+stm32f0	usart6	as stm32f0 usart4 links (USART6)
+stm32f0	usart7	as stm32f0 usart4 links (USART7)
+stm32f777	adc1	as stm32f777 adc1 links
+stm32f777	adc2	as stm32f777 adc2 links
+stm32f777	adc3	as stm32f777 adc3 links
+stm32f746	sdmmc links	DMAReceive -> dma2@3 | dma2@6: RM0385 Table 26, SDMMC1 on DMA2 stream 3 and stream 6 (channel 4), as ST's DMA table; the output's signal from its name (dmalinks.by_name). Renode's file wires stream 3 only, one of the two (linksplit: not comparable)
+stm32f746	sdmmc	as stm32f746 sdmmc links

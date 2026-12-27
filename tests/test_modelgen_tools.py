@@ -69,7 +69,7 @@ def test_catalogue_flags_classes_that_take_a_plain_bus_registration(work):
 
 def test_catalogue_extend_keeps_every_class_and_value_and_adds_missing_fields(work):
     """--extend: a class only the old catalogue has stays as it was, an old field keeps its value even where
-    this Renode differs, a field the old entry lacks (bus) is added; enums.json is not touched; without
+    this Renode differs, a field the old entry lacks (bus, numbered, nvic_params) is added; enums.json is not touched; without
     --extend both files are written anew. Catches: 101 classes of Renode 1.17.1 lost on a 1.17.0 machine, the
     user's constructors overwritten. Assemblies come from the Renode folder or its bin/."""
     old = {"UART.DemoUART": {"outputs": ["IRQ"], "ctors": [[["frequency", True]]]}, "Old.Gone": {"outputs": [], "ctors": []}}
@@ -78,7 +78,8 @@ def test_catalogue_extend_keeps_every_class_and_value_and_adds_missing_fields(wo
     with C.patched(CAT, assemblies=lambda R: _tables()):
         got = CAT.main(work, "--extend", here=work)
         assert got["Old.Gone"] == {"outputs": [], "ctors": []} and json.loads((work / "enums.json").read_text()) == {"keep": []}
-        assert got["UART.DemoUART"] == {"outputs": ["IRQ"], "ctors": [[["frequency", True]]], "bus": True}, got
+        assert got["UART.DemoUART"] == {"outputs": ["IRQ"], "ctors": [[["frequency", True]]], "bus": True,
+                                        "numbered": False, "nvic_params": []}, got
         assert set(got) == set(old)
         CAT.main(work, here=work)
         assert "Old.Gone" not in json.loads((work / "classes.json").read_text())
@@ -198,3 +199,201 @@ def test_a_generated_chip_loads_in_renode(work):
     f.write_text(text.replace('filename: "scripts/pydev/flipflop.py"', f'filename: "{root.as_posix()}/scripts/pydev/flipflop.py"'))
     verdict = L.load(root, f, work / "renode.log")
     assert verdict == "LOADS", (verdict, (work / "renode.log").read_text()[-2000:])
+
+
+def test_classprobe_finds_the_registers_a_class_leaves_unhandled(work):
+    """classprobe reads each block at every register offset of its SVD twin in headless Renode and keeps the
+    ones the block logs as unhandled: Renode's STM32F4_EXTI models IMR..PR (0x00-0x14) but not a G0's EXTICR1
+    (0x60) or IMR1 (0x80); STM32WBA_EXTI models all four offsets probed here. A Python peripheral is not
+    probed (it logs nothing). Catches: a probe that reads nothing (every class "models everything"), offsets
+    taken from the wrong block, another block's warning charged to this one."""
+    import classprobe as CP
+    R = CM.renode_root()
+    svd = C.svd_text("PROBE", [
+        {"name": "EXTI", "base": 0x40021800, "regs": [C.reg("RTSR1", 0), C.reg("IMR", 0x14), C.reg("EXTICR1", 0x60),
+                                                      C.reg("IMR1", 0x80)]},
+        {"name": "EXTI2", "base": 0x40022000, "regs": [C.reg("RTSR1", 0), C.reg("RPR1", 0x0C), C.reg("EXTICR1", 0x60),
+                                                       C.reg("IMR1", 0x80)]}])
+    (work / "p.svd").write_text(svd, encoding="utf-8")
+    (work / "p.repl").write_text(
+        "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n\n"
+        "exti: IRQControllers.STM32F4_EXTI @ sysbus <0x40021800, +0x400>\n    numberOfOutputLines: 24\n\n"
+        "exti2: IRQControllers.STM32WBA_EXTI @ sysbus <0x40022000, +0x400>\n    numberOfOutputLines: 16\n",
+        encoding="utf-8")
+    got = CP.probe_chip(R, work / "p.repl", work / "p.svd", work)
+    assert got["exti"] == {"type": "IRQControllers.STM32F4_EXTI", "probed": [0, 0x14, 0x60, 0x80],
+                           "unhandled": [0x60, 0x80]}, got
+    assert got["exti2"]["unhandled"] == [] and got["exti2"]["probed"] == [0, 0x0C, 0x60, 0x80], got
+
+
+EXTI_REPL = """exti: IRQControllers.TracewrightExtiG0 @ sysbus <0x40021800, +0x400>
+    configurableLines1: 0xFFFF
+    lines1: 0x0008FFFF
+    mask1Reset: 0x00080000
+{faults}    1 -> gpioPortC@1
+    19 -> gpioPortC@3
+
+gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x50000000, +0x400>
+    numberOfAFs: 8
+    [0-15] -> exti#0@[0-15]
+
+gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x50000400, +0x400>
+    numberOfAFs: 8
+    [0-15] -> exti#1@[0-15]
+
+gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>
+    numberOfAFs: 8
+"""
+
+
+def _exti_steps(work, fault=None):
+    """Drive our TracewrightExtiG0 from the monitor as RM0490 (C0) describes it: EXTICR1 gives line 1 to port
+    B, rising triggers on lines 0-1; the EXTI's outputs 1 and 19 drive port C's pins 1 and 3 (read in IDR)."""
+    R = CM.renode_root()
+    f = work / f"exti_{fault}.repl"
+    f.write_text(EXTI_REPL.format(faults=f"    {fault}: true\n" if fault else ""), encoding="utf-8")
+    E, out = 0x40021800, 0x50000810
+    steps = [f"sysbus WriteDoubleWord {E + 0x60} 0x100", f"sysbus WriteDoubleWord {E} 0x3",
+             "sysbus.gpioPortA OnGPIO 1 true", ("A1_RPR", E + 0xC),
+             "sysbus.gpioPortB OnGPIO 1 true", ("B1_RPR", E + 0xC), ("B1_FPR", E + 0x10), ("MASKED_OUT", out),
+             f"sysbus WriteDoubleWord {E + 0x80} 0x2", ("UNMASKED_OUT", out),
+             f"sysbus WriteDoubleWord {E + 0xC} 0x2", ("CLEARED_RPR", E + 0xC), ("CLEARED_OUT", out),
+             "sysbus.gpioPortB OnGPIO 1 false", ("FALL_RPR", E + 0xC), ("FALL_FPR", E + 0x10),
+             "sysbus.exti OnGPIO 19 true", ("L19_MASKED", out), f"sysbus WriteDoubleWord {E + 0x80} 0x80002",
+             ("L19_UNMASKED", out), "machine Reset", ("RESET_IMR", E + 0x80), ("RESET_L19_OUT", out),
+             "sysbus.exti OnGPIO 19 false", "sysbus.exti OnGPIO 19 true", ("RESET_L19_RAISED", out), ("RESET_EXTICR", E + 0x60),
+             f"sysbus WriteDoubleWord {E} 0x3", "sysbus.gpioPortA OnGPIO 1 false",
+             "sysbus.gpioPortA OnGPIO 1 true", ("RESET_RPR", E + 0xC)]
+    cmds = [f"include @{(G.MODELS / 'TracewrightExtiG0.cs').as_posix()}", "mach create",
+            f"machine LoadPlatformDescription @{f.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
+    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
+    import subprocess
+    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
+                       capture_output=True, text=True, timeout=120, cwd=R)
+    lines = p.stdout.splitlines()
+    got = {}
+    for i, ln in enumerate(lines):
+        if ln.strip() in {s[0] for s in steps if not isinstance(s, str)}:
+            got[ln.strip()] = int(next(x for x in lines[i + 1:] if x.strip().startswith("0x")).strip(), 16)
+    assert len(got) == sum(not isinstance(s, str) for s in steps), p.stdout[-3000:]
+    return got
+
+
+def test_our_exti_behaves_as_the_reference_manual_says(work):
+    """Our C0/G0-layout EXTI in the real Renode: the port select picks the port (PA1 does nothing on a line given
+    to port B), a rising edge is filed in RPR1 and not FPR1, the interrupt follows IMR1, writing 1 clears the
+    pending bit and drops the interrupt, a falling edge with no falling trigger does nothing, a direct line
+    (19) follows its input under its mask, a reset clears every register (EXTICR back to port A). Each planted fault is seen by the step it breaks. Catches: the
+    defects of Renode's STM32WBA_EXTI (rising edges in FPR1, flags not cleared, IMR1 dropped) in ours."""
+    good = {"A1_RPR": 0, "B1_RPR": 2, "B1_FPR": 0, "MASKED_OUT": 0, "UNMASKED_OUT": 2, "CLEARED_RPR": 0,
+            "CLEARED_OUT": 0, "FALL_RPR": 0, "FALL_FPR": 0, "L19_MASKED": 0, "L19_UNMASKED": 8,
+            "RESET_IMR": 0x80000, "RESET_L19_OUT": 0, "RESET_L19_RAISED": 8, "RESET_EXTICR": 0, "RESET_RPR": 2}
+    # after a reset: IMR1 is the SVD's reset value, so direct line 19 reaches the output when raised with no
+    # IMR write; input levels are forgotten (the drivers reset too); line 1 is port A's again
+    got = _exti_steps(work)
+    assert got == good, got
+    assert _exti_steps(work, "faultPendingNotCleared")["CLEARED_RPR"] == 2
+    assert _exti_steps(work, "faultBothEdges")["FALL_RPR"] == 2
+    assert _exti_steps(work, "faultMaskIgnored")["MASKED_OUT"] == 2
+
+
+def test_family_run_reads_the_firmware_facts_from_the_svd():
+    """fw/family_run.py takes every address, interrupt and register offset irq.c needs from the SVD: EXTI lines
+    from interrupt names (EXTI2_TSC is line 2, EXTI9_5 lines 5-9, a single line's own name before a pair's),
+    register names without the block's or group's prefix, an alternate view (CR1_enabled) as CR1. Catches:
+    F3's EXTI2_TSC or U0's USART_CR1 read as missing, so a chip is "not checked" for want of a name."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+    import xml.etree.ElementTree as ET
+    assert F._exti_irqs({"EXTI2_TSC": 8, "EXTI9_5": 23, "EXTI0_1": 5, "EXTI1": 7, "EXTI15_10": 40}) == {
+        2: 8, 1: 7, 5: 23, 6: 23, 7: 23, 8: 23, 9: 23, 0: 5, 10: 40, 11: 40, 12: 40, 13: 40, 14: 40, 15: 40}
+    p = ET.fromstring("<peripheral><name>USART1</name><groupName>USART</groupName><registers>"
+                      "<register><name>USART_CR1</name><addressOffset>0x0</addressOffset></register>"
+                      "<register><name>USART_CR1_ALTERNATE</name><addressOffset>0x0</addressOffset></register>"
+                      "<register><name>USART_RDR</name><addressOffset>0x24</addressOffset></register></registers></peripheral>")
+    assert F._regs(p)["CR1"] == 0 and F._regs(p)["RDR"] == 0x24
+    q = ET.fromstring("<peripheral><name>USART1</name><registers><register><name>CR1_enabled</name>"
+                      "<addressOffset>0x0</addressOffset></register></registers></peripheral>")
+    assert F._regs(q)["CR1"] == 0
+
+
+def test_family_run_refuses_what_irq_c_cannot_drive_and_finds_each_clock(tmp_path):
+    """facts() runs the check only where irq.c's writes mean what it intends: GPIOA's MODER at 0x00 (on F1 the
+    same write hits CRL and puts PA0 in analog mode), and a clock-enable bit for each block it uses under the
+    names ST's SVDs give it (GPIOAEN, IOPAEN on F0/F3/G0/L0, GPIOPAEN on L1; port B's too). A missing block is
+    named. Catches: F1 counted as passed though its pins were never set up; G0's ports never clocked."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+
+    def svd(gpio_reg="MODER", usart=True, rcc_port="IOPAEN"):
+        blocks = [{"name": "TIM2", "base": 0x40000000, "regs": [C.reg("CR1", 0, ["CEN"])], "irqs": {"TIM2": 15}},
+                  {"name": "EXTI", "base": 0x40021800, "irqs": {"EXTI0_1": 5, "EXTI2_3": 6}, "regs": [
+                      C.reg("RTSR1", 0, ["TR0"]), C.reg("RPR1", 0xC, ["RPIF0"]), C.reg("FPR1", 0x10, ["FPIF0"]),
+                      C.reg("EXTICR1", 0x60, ["EXTI0"]), C.reg("IMR1", 0x80, ["IM0"])]},
+                  {"name": "GPIOA", "base": 0x50000000, "regs": [C.reg(gpio_reg, 0, ["M0"])]},
+                  {"name": "GPIOB", "base": 0x50000400, "derived": "GPIOA"},
+                  {"name": "RCC", "base": 0x40021000, "regs": [
+                      C.reg("IOPENR", 0x34, [rcc_port, rcc_port.replace("A", "B")]),
+                      C.reg("APBENR1", 0x3C, ["TIM2EN"]), C.reg("APBENR2", 0x40, ["X", "USART1EN"])]}]
+        if usart:
+            blocks.append({"name": "USART1", "base": 0x40013800, "irqs": {"USART1": 27},
+                           "regs": [C.reg("CR1", 0, ["UE"]), C.reg("RDR", 0x24, ["RDR"])]})
+        f = tmp_path / f"{gpio_reg}{usart}{rcc_port}.svd"
+        f.write_text(C.svd_text("DEMO", blocks))
+        return f
+
+    defs, at = F.facts(svd())
+    assert "-DRCC_GPIOA=0x40021034u" in defs and "-DRCC_GPIOB_BIT=0x2u" in defs and "-DEXTI_G0" in defs, defs
+    assert "-DRCC_USART_BIT=0x2u" in defs and at["gpiob"] == 0x50000400
+    assert "-DRCC_GPIOA_BIT=0x1u" in F.facts(svd(rcc_port="GPIOPAEN"))[0]
+    assert F.facts(svd(gpio_reg="CRL")) == (None, "GPIOA has no MODER at 0x00 (F1's CRL/CRH map): irq.c sets "
+                                                  "the pins' mode in MODER")
+    assert F.facts(svd(usart=False)) == (None, "the SVD has no USART1")
+    assert "no clock-enable bit found in RCC for GPIOA" in F.facts(svd(rcc_port="PORTAEN"))[1]
+
+
+def test_newchip_drops_a_block_whose_text_starts_with_its_comment_lines():
+    """A generated block often starts with comment lines saying where a value came from. drop_block once matched
+    the name only at the block's first line, so WB55's adc (a comment, then 'adc: ...') was never dropped and the
+    chip counted as "does not load"."""
+    import newchip as N
+    text = ("nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n\n"
+            "// IRQ -> exti@75: the example's EXTI line\n// a second note\n"
+            "adc: Analog.STM32H7_ADC @ sysbus <0x50040000, +0x400>\n    IRQ -> nvic@18\n\n"
+            "timer2: Timers.STM32_Timer @ sysbus 0x40000000\n    -> nvic@28\n")
+    out = N.drop_block(text, "adc")
+    assert "adc:" not in out and "STM32H7_ADC" not in out and "timer2:" in out and "nvic:" in out, out
+    assert N.drop_block(text, "nvic").count("nvic:") == 0
+
+
+def test_firmware_verdicts_need_both_halves_of_the_masked_line_and_skip_item_4_on_one_pending_register():
+    """irq_run.verdicts: item 4 (rising edge in RPR1) is n/a on an EXTI with one pending register; the masked
+    line passes only if it was quiet while masked AND counted once unmasked (the positive control: F303's
+    model with no line 2 interrupt stayed quiet and once passed)."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import irq_run as I
+    good = {"booted": True, "timer": 5, "usart": 2, "byte": 0x42, "exti0": 1, "exti1": 1, "exti1_after_pa1": 0,
+            "rising_edge_in_FPR1": 0, "exti0_before_release": 1, "masked_line2": 0, "line2_unmasked": 1}
+    assert all(I.verdicts(good, True).values())
+    f4 = I.verdicts(good, False)
+    assert f4["rising edge filed in RPR1, not FPR1"] is None and all(v for k, v in f4.items() if v is not None)
+    dead = I.verdicts(dict(good, line2_unmasked=0), True)      # quiet because line 2 is not wired at all
+    assert dead["masked line 2 (PA2) quiet, fires once unmasked"] is False
+    assert I.verdicts(dict(good, masked_line2=1), True)["masked line 2 (PA2) quiet, fires once unmasked"] is False
+    assert not any(I.verdicts(dict(good, booted=False), True).values())
+
+
+def test_family_run_reports_a_block_missing_from_a_loaded_model_as_failed(tmp_path, monkeypatch):
+    """The SVD has the timer, USART1 and ports, so a loaded model without one is a generator fault: FAILED, not
+    "not checked" (C531 once lost five timers at load and read as not checked)."""
+    sys.path.insert(0, str(C.GEN.parent / "fw"))
+    import family_run as F
+    at = {"timer": 0x40000000, "usart": 0x40013800, "gpioa": 0x50000000, "gpiob": 0x50000400}
+    monkeypatch.setattr(F, "facts", lambda svd: ("-DX", at))
+    (tmp_path / "c.repl").write_text("usart1: UART.STM32F7_USART @ sysbus 0x40013800\n\n"
+                                     "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus <0x50000000, +0x400>\n\n"
+                                     "gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x50000400, +0x400>\n")
+    (tmp_path / "newchip.json").write_text(json.dumps({"c": {"verdict": "LOADS"}}))
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"chips": [{"chip": "c", "svd": "x.svd", "core": "cortex-m0", "memory": []}]}))
+    assert F.main(spec, tmp_path, tmp_path / "out") == [("c", "checked", "", {"the model has the timer block": "FAILED"})]
