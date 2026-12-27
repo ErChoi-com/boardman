@@ -10,7 +10,7 @@ import pcbnew
 from kicad_mcp import board as B
 from kicad_mcp.app import load, save
 from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.edge_silk import _longest, trim_edge_silk
+from kicad_mcp.edge_silk import _runs, trim_edge_silk
 from kicad_mcp.layout import tidy_silkscreen
 
 
@@ -53,6 +53,35 @@ def test_shapes_wholly_off_the_board_go_and_crossing_curves_stay(board):
     assert left == [140000000]
 
 
-def test_the_longest_piece_is_kept():
-    T, X = True, False
-    assert _longest([X, T, T, X, T, T, T]) == (4, 6) and _longest([X, X]) is None and _longest([T]) == (0, 0)
+def test_every_piece_on_the_board_is_kept(board):
+    """A line across a slot keeps both sides of it."""
+    assert _runs([False, True, True, False, True]) == [(1, 2), (4, 4)] and _runs([False]) == []
+    B.place_footprint(board, "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U1", "x", 125, 118)
+    b = load(board)
+    f = b.FindFootprintByReference("U1")
+    s = pcbnew.PCB_SHAPE(f, pcbnew.SHAPE_T_SEGMENT)
+    s.SetLayer(pcbnew.F_SilkS)
+    s.SetWidth(120000)
+    s.SetStart(pcbnew.VECTOR2I(115000000, 125000000))
+    s.SetEnd(pcbnew.VECTOR2I(135000000, 125000000))
+    f.Add(s)
+    slot = [(120, 122), (123, 122), (123, 128), (120, 128)]
+    for p, q in zip(slot, slot[1:] + slot[:1]):
+        e = pcbnew.PCB_SHAPE(b, pcbnew.SHAPE_T_SEGMENT)
+        e.SetLayer(pcbnew.Edge_Cuts)
+        e.SetWidth(100000)
+        e.SetStart(pcbnew.VECTOR2I(*(int(v * 1e6) for v in p)))
+        e.SetEnd(pcbnew.VECTOR2I(*(int(v * 1e6) for v in q)))
+        b.Add(e)
+    save(b, board)
+    trim_edge_silk(b)
+    save(b, board)
+    got = [(round(a / 1e6), round(c / 1e6)) for a, y, c, y2, _ in _lines(board, "U1") if y == y2 == 125000000]
+    assert sorted(got) == [(115, 120), (123, 135)]
+
+
+def test_a_part_parked_beside_the_board_keeps_its_silk(board):
+    """It is on its way to a place: cut now, it would come back without an outline."""
+    B.place_footprint(board, "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U1", "x", 170, 118)
+    was = _lines(board, "U1")
+    assert "cut_at_edge" not in tidy_silkscreen(board) and was and _lines(board, "U1") == was

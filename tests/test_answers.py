@@ -96,3 +96,9 @@ def test_a_net_the_board_does_not_have_is_an_error_not_nothing(board):
         else:
             raise AssertionError(act)
     assert len(R.list_tracks(board)) == 1 and R.delete_tracks(board, "SDA") == "Deleted 1 tracks/vias"
+
+
+def test_an_error_a_client_reads_names_a_listed_tool(board):
+    """The words of a tool's own error, through the server: what it says to use is something the client can call."""
+    say = _refused("place", footprint={"board_path": board, "footprint": "Nope:Missing", "ref": "R1", "value": "x", "x_mm": 1, "y_mm": 1})
+    assert "list.footprint_libraries" in say and "list_footprint_libraries" not in say, say

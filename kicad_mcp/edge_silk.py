@@ -11,7 +11,7 @@ KEEP_MM = 0.3       # a stub of a line shorter than this is dropped
 
 def trim_edge_silk(b) -> list[str]:
     """Cut the parts' silkscreen lines to the board, and drop the shapes wholly outside it. Returns the parts changed;
-    a curved or filled shape that crosses the edge is left as it is."""
+    a curved or filled shape that crosses the edge is left as it is, and so is a part parked beside the board."""
     edge = pcbnew.SHAPE_POLY_SET()
     if not b.GetBoardPolygonOutlines(edge, False) or not edge.OutlineCount():
         return []
@@ -26,6 +26,8 @@ def trim_edge_silk(b) -> list[str]:
         return inside[width]
     changed = set()
     for fp in b.GetFootprints():
+        if not any(edge.Contains(p.GetPosition()) for p in fp.Pads()):
+            continue
         for g in [g for g in fp.GraphicalItems() if g.GetClass() == "PCB_SHAPE"
                   and g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS)]:
             room = board_for(g.GetWidth())
@@ -33,12 +35,20 @@ def trim_edge_silk(b) -> list[str]:
                 a, z = g.GetStart(), g.GetEnd()
                 n = max(1, round(g.GetLength() / pcbnew.FromMM(STEP_MM)))
                 at = [pcbnew.VECTOR2I(a.x + (z.x - a.x) * i // n, a.y + (z.y - a.y) * i // n) for i in range(n + 1)]
-                kept = _longest([room.Contains(q) for q in at])
-                if kept == (0, n):
+                kept = _runs([room.Contains(q) for q in at])
+                if kept == [(0, n)]:
                     continue
-                if kept and (kept[1] - kept[0]) * STEP_MM >= KEEP_MM:
-                    g.SetStart(at[kept[0]])
-                    g.SetEnd(at[kept[1]])
+                kept = [k for k in kept if (k[1] - k[0]) * STEP_MM >= KEEP_MM]
+                for i, j in kept[1:]:       # a slot in the middle leaves a piece on each side
+                    more = pcbnew.PCB_SHAPE(fp, pcbnew.SHAPE_T_SEGMENT)
+                    more.SetLayer(g.GetLayer())
+                    more.SetWidth(g.GetWidth())
+                    more.SetStart(at[i])
+                    more.SetEnd(at[j])
+                    fp.Add(more)
+                if kept:
+                    g.SetStart(at[kept[0][0]])
+                    g.SetEnd(at[kept[0][1]])
                 else:
                     fp.Delete(g)
             else:
@@ -52,14 +62,13 @@ def trim_edge_silk(b) -> list[str]:
     return sorted(changed)
 
 
-def _longest(inside: list[bool]) -> tuple[int, int] | None:
-    """(first, last) of the longest run of True."""
-    best = start = None
+def _runs(inside: list[bool]) -> list[tuple[int, int]]:
+    """(first, last) of each run of True."""
+    out, start = [], None
     for i, x in enumerate([*inside, False]):
         if x and start is None:
             start = i
         elif not x and start is not None:
-            if best is None or i - 1 - start > best[1] - best[0]:
-                best = (start, i - 1)
+            out.append((start, i - 1))
             start = None
-    return best
+    return out

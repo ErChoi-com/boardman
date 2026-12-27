@@ -100,3 +100,54 @@ def test_unconnected_pins_are_named():
     """The pins left open come with their names, in number order, so the next netlist can wire them."""
     errs = _errors(FLASH + "GND: U1.GND U1.CS\n")
     assert any("2 DO/IO1, 3 WP/IO2, 5 DI/IO0, 6 CLK, 7 HOLD/RESET/IO3, 8 VCC" in e for e in errs), errs
+
+
+def test_a_wildcard_never_hides_an_open_ground_or_supply():
+    """A socket whose GND and VBUS KiCad calls passive, a chip whose supply pins are stacked: both stay errors."""
+    usb = "J1 Connector:USB_C_Receptacle_USB2.0_16P USB Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12\n"
+    errs = _errors(usb + "R1-R2 R 5.1k 0603\nCC1: J1.CC1 R1.1\nCC2: J1.CC2 R2.1\nG: R1.2 R2.2\nNC: J1.*\n")
+    assert len(errs) == 1 and "GND" in errs[0] and "VBUS" in errs[0], errs
+    mcu = "U1 MCU_ST_STM32F1:STM32F103C8Tx x LQFP48\nC1 C 1u 0603\n".replace("LQFP48", "Package_QFP:LQFP-48_7x7mm_P0.5mm")
+    errs = _errors(mcu + "+3V3: U1.VDD U1.VDDA U1.VBAT C1.1\nGND: U1.VSSA C1.2\nNC: U1.*\n")
+    assert len(errs) == 1 and "VSS" in errs[0], errs
+
+
+def test_supply_pin_names_are_told_from_signals():
+    supply = "GND VSS VSSA AVDD VDDIO IOVDD USB_VDD VCC VBUS VBAT VIN VM 3V3 +5V PGND AGND GNDA EP".split()
+    signal = "PA0 GPIO12 EN SWCLK IN+ VREF VOUT FB SHIELD OUT1 VINT_OK TXD CC1 D+ BOOT0 INVERT".split()
+    assert [n for n in supply if not N.SUPPLY_PIN.match(n)] == []
+    assert [n for n in signal if N.SUPPLY_PIN.match(n)] == ["VINT_OK"]     # asked about once too often: harmless
+
+
+def test_a_pattern_that_fits_nothing_is_an_error():
+    errs = _errors(FLASH + "NC: U1.GPOI* U1.CLK\n")
+    assert any("no pin like 'GPOI*'" in e for e in errs), errs
+
+
+def test_an_active_low_pin_written_without_its_bar_is_said_back():
+    """EN tied high on a pin that is really a not-enable: the answer names each such pin, with KiCad's own spelling meant."""
+    res, _ = _check(FLASH + "R1-R2 R 1k 0603\nA: U1.CS R1.1\nB: U1.CLK R2.1\n")
+    assert res["active_low"] == ["U1.1 (CS)"]
+    assert _check(FLASH + "R1 R 1k 0603\nA: U1.~{CS} R1.1\n")[0]["active_low"] == []
+
+
+def test_a_footprint_where_the_value_belongs_is_refused():
+    for line in ("U1 Regulator_Linear:AMS1117-3.3 SOT223", "R1 R 0603", "U1 A:B Package_SO:X LCSC=C1"):
+        try:
+            N.parse(line)
+        except ValueError as e:
+            assert "is a footprint" in str(e)
+        else:
+            raise AssertionError(line)
+
+
+def test_a_supply_nothing_feeds_is_still_an_erc_error(work):
+    """A chip on a net with only a resistor and a capacitor: no flag is put on it, so KiCad says it isn't driven. The
+    same net on a connector is fed."""
+    net = ("U1 Timer:NE555P NE555P -\nR1 R 1k 0603\nC1 C 1u 0603\nJ1 Connector_Generic:Conn_01x02 x "
+           "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nCHIP_V: U1.8 U1.4 R1.1 C1.1{0}\n"
+           "GND: U1.1 C1.2 J1.2\nDIS: R1.2 U1.7 U1.6 U1.2\nNC: U1.3 U1.5{1}\n")
+    r = N.design_from_netlist(str(work / "a"), "a", net.format("", " J1.1"), pcb=False)
+    assert r["erc"]["e"] == 1 and "CHIP_V" not in r["flags"] and "U1 Pin 8" in r["erc"]["errors"][0], r
+    r = N.design_from_netlist(str(work / "b"), "b", net.format(" J1.1", ""), pcb=False)
+    assert r["erc"]["e"] == 0 and "CHIP_V" in r["flags"], r

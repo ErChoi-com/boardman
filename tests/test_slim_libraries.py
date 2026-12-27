@@ -57,3 +57,24 @@ def test_a_table_it_cannot_follow_means_the_users_own_settings(board, work):
         (cfg / name).write_text(f'({name.replace("-", "_")}\n  (version 7)\n  (lib (name "KiCad")(type "Table")'
                                 '(uri "${NOWHERE}/t")(options "")(descr ""))\n)\n', encoding="utf-8")
     assert slim_config_home(Path(board), cfg, {}) is None
+
+
+def test_a_sheet_that_lies_elsewhere_is_followed_and_an_old_copy_is_not(project, work):
+    """A sheet in ../shared counts; a checkpoint of the design doesn't, nor does a sheet that shows itself."""
+    root = Path(project["schematic"])
+    (work / "shared").mkdir()
+    sheet = '(property "Sheetfile" "{0}")'
+    here = root.parent / "sub"
+    here.mkdir(exist_ok=True)
+    root.write_text(root.read_text(encoding="utf-8").rstrip()[:-1] + sheet.format("sub/a.kicad_sch") + "\n)\n", encoding="utf-8")
+    (here / "a.kicad_sch").write_text(f'(kicad_sch (lib_id "LibA:x") {sheet.format("../../shared/b.kicad_sch")} {sheet.format("a.kicad_sch")})',
+                                      encoding="utf-8")
+    other = here / "../../shared/b.kicad_sch"
+    other.parent.resolve().mkdir(parents=True, exist_ok=True)
+    other.write_text('(kicad_sch (lib_id "LibB:y"))', encoding="utf-8")
+    old = root.parent / ".checkpoints" / "1"
+    old.mkdir(parents=True)
+    (old / root.name).write_text('(kicad_sch (lib_id "LibOld:z"))', encoding="utf-8")
+    got = used_nicknames(root)
+    assert {"LibA", "LibB"} <= got and "LibOld" not in got
+    assert {"LibA", "LibB"} <= used_nicknames(root.with_suffix(".kicad_pcb"))

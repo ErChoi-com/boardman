@@ -61,6 +61,65 @@ def test_the_supply_the_outputs_and_the_sense_line_get_the_loads_width(work):
     assert named["SENSE"]["width"] == w["SENSE"]["width_mm"] and "/MB1" in said["widths_for_current"]
 
 
+def test_a_width_or_priority_the_caller_gave_stands_however_the_net_was_named(work):
+    """The router takes SENSE for /SENSE and a pattern for either: so does this, or the caller's 0.4 mm became 0.6."""
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    for name in ("SENSE", "/SENSE", "SEN*", "/SEN*"):
+        plan, _ = _with_current_widths(pcb, {"nets": {name: {"width": 0.4}}})
+        assert not any(n != name and "SENSE" in n for n in plan["nets"]), name
+    plan, _ = _with_current_widths(pcb, {"nets": {"*": {"priority": 90}}})
+    assert "priority" not in plan["nets"]["/MA1"] and plan["nets"]["/MA1"]["width"] > 0.5
+    plan, _ = _with_current_widths(pcb, None)
+    assert plan["nets"]["/MA1"]["priority"] > 50        # ahead of the signals
+
+
+def test_a_thin_stretch_grows_where_there_is_room_and_only_there(board):
+    """A 0.15 mm track passes a gap between two others: as wide as asked on both sides of it, thinner in it, DRC clean;
+    a track that isn't this run's is left alone."""
+    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.power_widths import widen
+    for ref, x in (("R1", 105), ("R2", 145)):
+        B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "X", ["R1.1", "R2.2"])
+    a, z = (load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition().x / 1e6 for r, n in (("R1", "2"), ("R2", "1")))
+    for y in (119.4, 120.6):
+        R.add_track(board, [[122, y], [128, y]], width_mm=0.2, net="X")
+    R.add_track(board, [[a, 120], [z, 120]], width_mm=0.15, net="P")
+    R.add_track(board, [[110, 135], [120, 135]], width_mm=0.15, net="P")
+    mine = {t.m_Uuid.AsString() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetStart().y == 120000000}
+    assert widen(board, {"P": 1.0}, mine) >= 3
+    forget(board)
+    ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P"]
+    at = lambda x: next(t.GetWidth() / 1e6 for t in ts if t.GetStart().y == 120000000 and  # noqa: E731
+                        min(t.GetStart().x, t.GetEnd().x) <= x * 1e6 <= max(t.GetStart().x, t.GetEnd().x))
+    assert at(115) == at(135) == 1.0 and 0.5 <= at(125) <= 0.6
+    assert [t.GetWidth() for t in ts if t.GetStart().y == 135000000] == [150000]
+    assert not [d for d in run_drc(board, max_items=None)["details"] if d["severity"] == "error" and d["type"] == "clearance"]
+
+
+def test_widening_that_makes_an_error_is_undone(board, monkeypatch):
+    from pathlib import Path
+    from kicad_mcp import board as B, guided_route as G, power_widths as W, routing as R
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1", 140, 130)
+    R.assign_net(board, "P", ["R1.1"])
+    R.assign_net(board, "X", ["R1.2"])
+    R.add_track(board, [[110, 110], [120, 110]], width_mm=0.2, net="P")
+    R.add_track(board, [[110, 110.6], [120, 110.6]], width_mm=0.2, net="X")
+    was = Path(board).read_bytes()
+
+    def too_wide(path, need, mine):
+        b = load(path)
+        for t in b.GetTracks():
+            t.SetWidth(500000)
+        from kicad_mcp.app import save
+        save(b, path)
+        return 1
+    monkeypatch.setattr(W, "widen", too_wide)
+    assert G._widened(board, set(), {"P": {"amps": 1, "width_mm": 1.0}}) == 0 and Path(board).read_bytes() == was
+
+
 def test_no_loads_no_widths(work):
     """With no current stated nothing is known: the net classes decide, and the plan is passed on untouched."""
     pcb = _board(work, RAIL)

@@ -16,6 +16,7 @@ _ROW = re.compile(r'^\s*\(lib\s.*\)\s*$', re.M)
 _NAME = re.compile(r'\(name\s+(?:"((?:[^"\\]|\\.)*)"|([^\s()]+))\)')
 _URI = re.compile(r'\(uri\s+(?:"((?:[^"\\]|\\.)*)"|([^\s()]+))\)')
 _NICK = re.compile(r'"([^":\\]+):[^"]')          # "Lib:Name", as a footprint, lib_id or Footprint field has it
+_SHEET = re.compile(r'\(property\s+"Sheet ?file"\s+"((?:[^"\\]|\\.)+)"')
 _TABLES = ("fp-lib-table", "sym-lib-table")
 _made: dict[tuple, Path] = {}
 
@@ -44,11 +45,19 @@ def _rows(table: Path, dirs: dict[str, str], depth: int = 0) -> list[str]:
 
 
 def used_nicknames(design: Path) -> set[str]:
-    """Every library nickname that occurs in the design's board and sheets (more than needed does no harm)."""
-    out: set[str] = set()
-    for f in design.parent.rglob("*.kicad_*"):
-        if f.suffix in (".kicad_pcb", ".kicad_sch") and ".kicad-mcp" not in f.parts:
-            out.update(_NICK.findall(f.read_text(encoding="utf-8", errors="replace")))
+    """Every library nickname that occurs in the design: the board and the schematic of its name, and every sheet those
+    lead to, wherever it lies (more than needed does no harm)."""
+    todo = [design, design.with_suffix(".kicad_pcb"), design.with_suffix(".kicad_sch")]
+    out, seen = set(), set()
+    while todo:
+        f = todo.pop().resolve()
+        if f in seen or not f.is_file():
+            continue
+        seen.add(f)
+        text = f.read_text(encoding="utf-8", errors="replace")
+        out.update(_NICK.findall(text))
+        if f.suffix == ".kicad_sch":        # a sheet's path starts at the sheet that shows it, or at the project
+            todo += [d / s for s in _SHEET.findall(text) for d in (f.parent, design.parent)]
     return out
 
 

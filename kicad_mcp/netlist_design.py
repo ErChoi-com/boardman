@@ -51,6 +51,11 @@ SIZE = {"Device:R": ("Resistor_SMD", "R"), "Device:C": ("Capacitor_SMD", "C"), "
         "Device:Polyfuse": ("Fuse", "Fuse")}
 METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210": "3225", "1812": "4532",
           "2512": "6332"}
+# pins that feed a part or ground it, whatever type KiCad gave them (a USB-C socket's GND and VBUS are "passive")
+SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|PAD|EARTH)$"
+                        r"|^[+-]?\d+V\d*$", re.I)
+SOURCES = ("Connector", "Device:L", "Device:D", "Device:F", "Device:Battery", "Device:Q", "Transistor_", "Diode",
+           "Device:Polyfuse", "Device:Solar")     # what a supply can come in through
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
 OWN = "-"  # footprint: the one the symbol names itself
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
@@ -186,6 +191,10 @@ def parse(netlist) -> dict:
                 else:
                     tok = shlex.split(line)
                     if len(tok) == 3 or len(tok) > 3 and "=" in tok[3]:
+                        if ":" in tok[2] or tok[2] in FP or tok[2] in METRIC:
+                            errs.append(f"L{i}: {tok[2]!r} is a footprint, where the value belongs: "
+                                        "'REF symbol value footprint'")
+                            continue
                         tok.insert(3, OWN)
                     extra = [t for t in tok[4:] if "=" in t]
                     if len(tok) < 4 or len(extra) != len(tok) - 4:
@@ -310,6 +319,7 @@ class _Pins:
     def __init__(self, parts, pins_of, types, stack, errs):
         self.parts, self.pins_of, self.types, self.stack, self.errs = parts, pins_of, types, stack, errs
         self.used: dict[str, str | None] = {}
+        self.low: dict[str, str] = {}       # pin -> the name it was given, for active-low pins written without a bar
         self.other = {ref: _spellings(self._names(ref)) for ref in pins_of}
         self.name_of = {ref: {n: _plain(k) for k in self._names(ref) for n in ps[k]} for ref, ps in pins_of.items()}
 
@@ -338,6 +348,8 @@ class _Pins:
         pins, meant = self.pins_of[ref], self.other[ref].get(_plain(x).upper(), [])
         if x not in pins and len(meant) == 1:
             x = meant[0]
+            if x.startswith("~{") and "~" not in got[1] and not x.endswith(got[1]):
+                self.low[f"{ref}.{pins[x][0]}"] = got[1]
         if x in pins:
             return [f"{ref}.{n}" for n in pins[x]]
         if meant:
@@ -375,13 +387,23 @@ class _Pins:
 
     def rest(self, p) -> list[str] | None:
         """The pins still free that a 'REF.GPIO*' or 'REF.*' no-connect covers, supply pins aside: a supply pin
-        left open is a fault, so it stays an error until it is named."""
+        left open is a fault, so it stays an error until it is named. None when the pattern fits no pin at all."""
         got = self._split(p, "NC")
         if not got:
             return None
         ref, pat = got[0], fnmatch.translate(_plain(got[1]).upper())
-        return [f"{ref}.{n}" for n in self.left(ref) if self.types[ref].get(n) not in ("power_in", "power_out")
-                and any(re.match(pat, t) for t in (n, self.name_of[ref].get(n, "").upper()))]
+        fits = [n for n in self._numbers(ref) if any(re.match(pat, t) for t in (n, self.name_of[ref].get(n, "").upper()))]
+        if not fits:
+            self.errs.append(f"NC: {ref} has no pin like {got[1]!r}; {self._near(ref, got[1].replace('*', ''))}")
+            return None
+        free = set(self.left(ref))
+        return [f"{ref}.{n}" for n in fits if n in free and not self._supply(ref, n)]
+
+    def _supply(self, ref, n) -> bool:
+        """A pin that feeds or grounds the part, by its type or its name, or by those of a pin stacked with it."""
+        return any(self.types[ref].get(m) in ("power_in", "power_out") or
+                   any(SUPPLY_PIN.match(h.strip()) for h in self.name_of[ref].get(m, "").split("/"))
+                   for m in self.stack[ref].get(n, [n])) and self.types[ref].get(n) != "no_connect"
 
 
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
@@ -440,7 +462,8 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
-    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked}, errs
+    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
+            "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
 
 
 @mcp.tool()
@@ -477,13 +500,18 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     if why:
         raise FileExistsError(why)
     if check_only:
-        return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"])}
+        return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"]), **_active_low(res)}
     before = {q: q.read_bytes() if q.is_file() else None for q in out.rglob("*")} if out.exists() else None
     try:
         return _build(out, name, d, res, pcb, pwr_flags)
     except BaseException:
         _restore(out, before)
         raise
+
+
+def _active_low(res: dict) -> dict:
+    """The pins written without the bar KiCad draws over them: a low level does what the name says."""
+    return {"active_low": res["active_low"]} if res["active_low"] else {}
 
 
 _KEEP = ("sym-lib-table", "fp-lib-table", "fp-info-cache")   # besides *.kicad_sym, *.pretty
@@ -585,10 +613,18 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
     flags = []
     type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
+
+    def fed(ps) -> bool:
+        """Current can come in on this net by something drawn there (a connector, a coil, a diode, a switch), or it is a
+        supply a chip makes inside itself: only supply pins and capacitors. Any other is left to ERC to complain about."""
+        return any(res["parts"][q.split(".")[0]][0].startswith(SOURCES) for q in ps) or inner(ps)
+
+    def inner(ps) -> bool:
+        return all(type_of(q) == "power_in" or res["parts"][q.split(".")[0]][0] in FLAG_PREFER for q in ps)
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
         for n, ps in res["nets"].items():
             types = {type_of(q) for q in ps}
-            if (GROUND.match(n) or POWER.match(n) or "power_in" in types) and "power_out" not in types:
+            if "power_out" not in types and (GROUND.match(n) or POWER.match(n) or "power_in" in types and fed(ps)):
                 # a flag hangs off a lone two-pin part's end (caps first) - connector pins sit a pitch apart
                 kind = lambda q: (0 if res["parts"][q.split(".")[0]][0] in FLAG_PREFER else
                                   1 if len(res["types"][q.split(".")[0]]) == 2 else 2, q)
@@ -607,10 +643,9 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                       **({"errors": [f"{v.get('description')}: " + "; ".join(i.get("description", "") for i in
                                                                              v.get("items", [])[:3]) for v in errs_[:8]]}
                          if errs_ else {})},
-              "flags": flags, "sch": str(root)}
+              "flags": flags, "sch": str(root), **_active_low(res)}
     # a flag tells ERC that a net is fed. Where only supply pins and capacitors hang on it, nothing drawn feeds it.
-    unfed = [n for n in flags if not GROUND.match(n) and all(
-        type_of(q) == "power_in" or res["parts"][q.split(".")[0]][0] in FLAG_PREFER for q in res["nets"][n])]
+    unfed = [n for n in flags if not GROUND.match(n) and inner(res["nets"][n])]
     if unfed:
         result["note"] = (f"{', '.join(unfed)}: only supply pins and capacitors on it. Right for a supply a chip makes "
                           "inside itself (its pin wants just a capacitor), a missing source for any other")

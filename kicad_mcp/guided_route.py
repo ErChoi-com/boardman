@@ -99,6 +99,11 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     return out
 
 
+def _names(pattern: str, net: str) -> bool:
+    """A plan's net name or pattern means this net, as the router reads it: with or without the sheet path in front."""
+    return any(fnmatch(n, pattern) for n in (net, net.lstrip("/"), net.rsplit("/", 1)[-1]))
+
+
 def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | None, dict]:
     """The plan with a width for each net whose current is known and that it gives none, and what to report."""
     from .power_widths import needed_widths
@@ -109,9 +114,10 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
     if not wide or not isinstance(plan or {}, dict) or not isinstance((plan or {}).get("nets") or {}, dict):
         return plan, {}
     mine = dict((plan or {}).get("nets") or {})
-    given = {n for pat, f in mine.items() if isinstance(f, dict) and "width" in f for n in wide if fnmatch(n, pat)}
+    said = {n: {k for pat, f in mine.items() if isinstance(f, dict) and _names(pat, n) for k in f} for n in wide}
     # the wide ones first, while there is still a straight way for them; a thin signal gets round them
-    add = {n: {"priority": WIDE_FIRST, **mine.get(n, {}), "width": w["width_mm"]} for n, w in wide.items() if n not in given}
+    add = {n: {**({} if "priority" in said[n] else {"priority": WIDE_FIRST}), **mine.get(n, {}), "width": w["width_mm"]}
+           for n, w in wide.items() if "width" not in said[n]}
     if not add:
         return plan, {}
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}

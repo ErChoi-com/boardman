@@ -85,18 +85,23 @@ def test_what_the_user_set_stays(work):
 
 
 def test_a_board_someone_has_placed_is_routed_where_it_stands(work):
-    """Parts that already sit inside the outline without overlap are not moved; place=True moves them."""
+    """Not one part is moved, though two of them overlap; the overlap is what is left to fix."""
+    from kicad_mcp.app import save
     from kicad_mcp.layout import auto_place
     pcb = str(_new(work))
     set_board_outline(pcb, 100, 100, 40, 32)
-    assert F._needs_place(pcb)
+    assert len(F._to_place(pcb)) == len(load(pcb).GetFootprints())
     auto_place(pcb, seed=3, effort=0.2)
-    assert not F._needs_place(pcb)
+    b = load(pcb)
+    b.FindFootprintByReference("R3").SetPosition(b.FindFootprintByReference("R1").GetPosition() + pcbnew.VECTOR2I(0, 1000000))
+    save(b, pcb)
+    assert F._to_place(pcb) == []
     where = lambda: {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in load(pcb).GetFootprints()}  # noqa: E731
     was = where()
     r = F.finish_board(pcb, tries=1)
     forget()
-    assert where() == was and r["kept"].startswith("routing")
+    assert where() == was and r["kept"].startswith("routing") and "nothing" in r["placed"]
+    assert not r["ok"] and any("ourtyard" in s for s in r["left"]), r["left"]
 
 
 def _fake(monkeypatch, results):
@@ -155,7 +160,7 @@ def test_a_run_that_breaks_changes_nothing(work, monkeypatch):
         if broken == "the labels":
             _fake(monkeypatch, [{}] * 2)
 
-            def bad(p):
+            def bad(p, unplaced):
                 raise RuntimeError(broken)
             monkeypatch.setattr(F, "_finishing", bad)
         try:
@@ -177,3 +182,137 @@ def test_nonsense_is_refused(work, board):
             assert say in str(e), e
         else:
             raise AssertionError(kw)
+
+
+def test_a_size_that_was_asked_for_never_grows(work, monkeypatch):
+    base = str(_new(work))
+    did = F._set_up(base, [30, 22], "jlcpcb")
+    asked = _fake(monkeypatch, [{"open": 1}] * 4)
+    F._rounds(base, work / "w", did, True, 4, 999)
+    forget()
+    assert {round(load(s["pcb"]).GetBoardEdgesBoundingBox().GetWidth() / 1e6) for r in asked for s in r} == {30}
+
+
+def test_parts_placed_without_an_outline_get_one_round_them(work):
+    """Nobody drew the board yet, but the parts have their places: the outline goes round them, nothing moves."""
+    from kicad_mcp.app import save
+    pcb = str(_new(work))
+    b = load(pcb)
+    for i, f in enumerate(sorted(b.GetFootprints(), key=lambda f: f.GetReference())):
+        f.SetPosition(pcbnew.VECTOR2I(int((61.3 + 12 * (i % 4)) * 1e6), int((50.7 + 12 * (i // 4)) * 1e6)))
+    save(b, pcb)
+    loose = F._to_place(pcb)
+    assert loose == []
+    F._set_up(pcb, None, "jlcpcb", loose)
+    from kicad_mcp.layout import layout_report
+    assert layout_report(pcb)["outside_outline"] == []
+
+
+def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
+    """A board with a pour of its own gets no other, and growing the board leaves that pour alone."""
+    from kicad_mcp.routing import add_zone
+    base = str(_new(work))
+    set_board_outline(base, 100, 100, 40, 30)
+    add_zone(base, "VBUS", layer="F.Cu", polygon_mm=[[105, 105], [115, 105], [115, 112], [105, 112]], fill=False)
+    did = {**F._set_up(base, None, "jlcpcb"), "picked": True, "board_mm": [40, 30]}
+    assert "pour" not in did
+    asked = _fake(monkeypatch, [{"open": 1}] * 4)
+    F._rounds(base, work / "w", did, True, 4, 999)
+    forget()
+    z = [z.GetBoundingBox() for z in load(asked[1][0]["pcb"]).Zones()]
+    assert len(z) == 1 and round(z[0].GetWidth() / 1e6) == 10
+
+
+def test_mounting_holes_go_to_the_corners_and_a_part_off_the_board_is_not_ok(work):
+    """Four holes, one corner each, inside the edge; a fifth has nowhere to go, and the answer says so."""
+    from kicad_mcp.app import save
+    from kicad_mcp.layout import layout_report
+    pcb = work / "h" / "h.kicad_pcb"
+    design_from_netlist(str(work / "h"), "h", NET + "".join(f"H{i} MH hole MH3\n" for i in range(1, 6)))
+    set_board_outline(str(pcb), 100, 100, 50, 40)
+    b = load(str(pcb))
+    for f in b.GetFootprints():
+        f.SetPosition(pcbnew.VECTOR2I(200000000, 100000000 + 1000000 * len(f.GetReference())))
+    save(b, str(pcb))
+    assert F._holes_to_corners(str(pcb)) == {"H1", "H2", "H3", "H4"}
+    off = layout_report(str(pcb))["outside_outline"]
+    assert not {"H1", "H2", "H3", "H4"} & set(off) and "H5" in off
+    out = F._finishing(str(pcb), ["C1"])
+    assert "H5 lies off the board or across its edge" in out["left"] or out.get("left_more")
+    assert out["left"][0] == "C1 found no place on the board"
+
+
+def test_a_change_made_meanwhile_is_not_lost(work, monkeypatch):
+    """The user saves the board while the tries run: their version stays, and the answer says why nothing was written."""
+    pcb = _new(work)
+    _fake(monkeypatch, [{}] * 2)
+
+    def meanwhile(p, unplaced):
+        set_board_outline(str(pcb), 0, 0, 77, 33)
+        return {"left": [], "open": 0, "errors": 0}
+    monkeypatch.setattr(F, "_finishing", meanwhile)
+    try:
+        F.finish_board(str(pcb), tries=1)
+    except RuntimeError as e:
+        assert "changed while" in str(e)
+    else:
+        raise AssertionError("it was overwritten")
+    forget()
+    assert round(load(str(pcb)).GetBoardEdgesBoundingBox().GetWidth() / 1e6) == 77
+
+
+def test_board_and_settings_are_written_together_or_not_at_all(work, monkeypatch):
+    """The second file can't be replaced (KiCad holds it open on Windows): the first is put back, nothing lies about."""
+    for d in ("a", "b"):
+        (work / d).mkdir()
+        for ext in (".kicad_pcb", ".kicad_pro"):
+            (work / d / f"x{ext}").write_text(d + ext, encoding="utf-8")
+    move = Path.replace
+
+    def held(self, to):
+        if str(to).endswith(".kicad_pro"):
+            raise PermissionError("in use")
+        return move(self, to)
+    monkeypatch.setattr(Path, "replace", held)
+    try:
+        F._write(work / "a" / "x.kicad_pcb", work / "b" / "x.kicad_pcb")
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("no error")
+    assert {p.name: p.read_text(encoding="utf-8") for p in (work / "b").iterdir()} == {
+        "x.kicad_pcb": "b.kicad_pcb", "x.kicad_pro": "b.kicad_pro"}
+
+
+def test_a_pad_with_no_room_for_spokes_does_not_cost_the_top_pour(board):
+    """A plated hole hard at the edge is joined solidly and a boxed-in surface pad left to its own via; without that,
+    DRC's starved-thermal error took the whole pour off again."""
+    from kicad_mcp import board as B, routing as R
+    B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "J1", "gnd", 125, 120)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 120)
+    R.assign_net(board, "GND", ["J1.1", "R1.1"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=False)
+    at = load(board).FindFootprintByReference("R1").Pads()[0].GetPosition().x / 1e6
+    R.add_track(board, [[at, 120], [at, 122]], net="GND")
+    R.add_via(board, at, 122, net="GND")
+    R.add_track(board, [[123.65, 121.9], [123.65, 118.65], [126.35, 118.65], [126.35, 121.9]], width_mm=0.2, net="X")
+    before = F._measure(board)
+    got = F._top_pour(board)
+    after = F._measure(board)
+    assert got["ground_pour"] == "both sides" and got["solid_pads"] == ["J1.1"], got
+    assert (after["open"], after["errors"]) <= (before["open"], before["errors"])
+
+
+def test_which_pads_are_joined_solidly_and_which_left_out(board, monkeypatch):
+    """By KiCad's own words for them: a hole is made solid, a surface pad (it has a via of its own) is left out."""
+    from kicad_mcp import board as B, cli_tools
+    B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "J1", "x", 125, 120)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 120)
+    said = [{"type": "starved_thermal", "items": ["Zone [GND] on F.Cu, priority 0", i]}
+            for i in ("PTH pad 1 [GND] of J1", "Pad 2 [GND] of R1 on F.Cu")]
+    monkeypatch.setattr(cli_tools, "run_drc", lambda *a, **kw: {"details": said})
+    assert F._starved(board) == ["J1.1"]
+    forget()
+    how = {(f.GetReference(), p.GetNumber()): p.GetLocalZoneConnection() for f in load(board).GetFootprints() for p in f.Pads()}
+    assert how["J1", "1"] == pcbnew.ZONE_CONNECTION_FULL and how["R1", "2"] == pcbnew.ZONE_CONNECTION_NONE
+    assert how["J1", "2"] == how["R1", "1"] == pcbnew.ZONE_CONNECTION_INHERITED
