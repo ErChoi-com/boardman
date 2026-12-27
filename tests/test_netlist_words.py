@@ -213,3 +213,12 @@ def test_pins_that_stand_in_one_place_have_their_pads(work):
     N.design_from_netlist(str(work / "e"), "e", text)
     u = load(str(work / "e" / "e.kicad_pcb")).FindFootprintByReference("U1")
     assert {p.GetNumber() for p in u.Pads() if p.GetNetname() == "GND"} >= {"1", "15", "38", "39"}
+
+
+@pytest.mark.parametrize("fp", ["TO-252-3_TabPin4", "TO-263-3_TabPin4", "SOT-223", "TO-252-2_TabPin1"])
+def test_a_tab_with_another_number_than_two_is_refused(work, fp):
+    """The tab is the drain; numbered 4 it was left joined to nothing, and nobody was told."""
+    text = f"J1 Connector_Generic:Conn_01x03 x Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical\n" \
+           f"Q1 NMOS x Package_TO_SOT_SMD:{fp}\nA: J1.1 Q1.G\nB: J1.2 Q1.D\nGND: J1.3 Q1.S\n"
+    with pytest.raises(ValueError, match="Q1: NMOS on .*the drain.*TabPin2"):
+        N.design_from_netlist(str(work / "t"), "t", text, check_only=True)

@@ -324,6 +324,9 @@ def _transistor(word: str, footprint: str) -> str:
     if SMALL_SOT.search(name):
         return lib
     if TAB_IN_THE_MIDDLE.search(name):
+        if name == "SOT-223" or re.search(r"TabPin[^2]", name):
+            raise ValueError(f"{word} on {name}: the tab, which is the {'drain' if 'MOS' in word else 'collector'}, doesn't have number 2 "
+                             f"there, so it would be joined to nothing or to the wrong net; take the footprint whose name ends in _TabPin2")
         return lib.replace("_GSD", "_GDS").replace("_BEC", "_BCE")
     kind = lib.split(":")[1].rsplit("_", 1)[0]
     raise ValueError(f"{word} on {name}: which pin is which differs from part to part there; give the part's own symbol, "

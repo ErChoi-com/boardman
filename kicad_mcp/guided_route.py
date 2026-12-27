@@ -72,6 +72,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
     between such pads (pour_vias; false leaves them). What stays open is tried again with this run's copper round it
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
+    time_budget_s is one search's; a full board with something open takes several (six rounds, and as many again).
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
