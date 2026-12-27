@@ -50,3 +50,17 @@ def test_pattern_and_net_assignment_match_kicad(board):
         assert got == want, f"class {name} ({case}): KiCad put {sorted(got)} in it, expected {sorted(want)}"
 
     P.postcondition(f, _gen, holds, seeds=range(12))
+
+
+def test_a_net_the_board_does_not_have_is_named(board):
+    """Catches: a class or length rule given 'VCC' where the net is '/VCC' saved without a word, so the tracks keep the
+    Default width and the lengths go unchecked."""
+    from kicad_mcp import highspeed as H, routing as R, rules
+    for i, n in enumerate(("/VCC", "GND")):
+        R.add_track(board, [[110 + 2 * i, 110], [110 + 2 * i, 112]], width_mm=0.25, net=n)
+    for r in (rules.set_net_class(board, "PWR", track_width_mm=0.8, nets=["VCC", "GND", "typo"]),
+              H.add_length_rule(board, "L", ["VCC", "GND", "typo"], max_mm=50)):
+        said = r.get("not_on_board", [])
+        assert len(said) == 2 and said[0].startswith("VCC:") and "/VCC" in said[0] and said[1].startswith("typo:"), r
+    for r in (rules.set_net_class(board, "PWR", nets=["/VCC", "GND"]), H.add_length_rule(board, "M", ["/VCC", "GND"], max_mm=50)):
+        assert "not_on_board" not in r, r

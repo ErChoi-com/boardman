@@ -1,0 +1,102 @@
+{
+ "chip": "attiny85",
+ "part": "^ATTINY85",
+ "package": "avr8js",
+ "family": "avr",
+ "source": "avr-libc 2.0.0 avr/iotnx5.h (register and pin names); electrical figures are the values of the device's datasheet, DC characteristics, from memory: the vendor's site could not be reached to check them against the page",
+ "verified": {
+  "pins": true,
+  "adc": true,
+  "electrical": false,
+  "clock": false
+ },
+ "adc": {
+  "channels": {
+   "PB5": 0,
+   "PB2": 1,
+   "PB4": 2,
+   "PB3": 3
+  },
+  "bits": 10
+ },
+ "supply": {
+  "core": [
+   "VCC"
+  ],
+  "adc": [
+   "VCC"
+  ],
+  "reference": [
+   "PB0"
+  ],
+  "default": 5.0
+ },
+ "clock": {
+  "crystal_pins": [
+   "PB3",
+   "PB4"
+  ],
+  "internal_hz": 8000000,
+  "reset_prescaler": 8,
+  "fuses": {
+   "internal": [
+    2
+   ],
+   "slow": [
+    4
+   ],
+   "pll": [
+    1
+   ]
+  },
+  "pll_hz": 16000000
+ },
+ "reset_pin": "PB5",
+ "uarts": {},
+ "io": {
+  "vil": [
+   0.3,
+   0.0
+  ],
+  "vih": [
+   0.6,
+   0.0
+  ],
+  "pull_up_ohms": [
+   35000,
+   20000,
+   50000
+  ],
+  "pull_down_ohms": null,
+  "ron_ohms": [
+   25,
+   15,
+   45
+  ],
+  "pin_farad": [
+   5e-12,
+   3e-12,
+   1e-11
+  ],
+  "idd_amp": [
+   0.005,
+   0.003,
+   0.008
+  ],
+  "idd_at": "8 MHz, 5 V, running"
+ },
+ "memory": [
+  [
+   "0x0",
+   "0x260"
+  ],
+  [
+   "0x800000",
+   "0x800260"
+  ]
+ ],
+ "firmware": {
+  "device": "attiny85",
+  "arch": 25
+ }
+}

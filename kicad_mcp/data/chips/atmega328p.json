@@ -1,0 +1,107 @@
+{
+ "chip": "atmega328p",
+ "part": "^ATMEGA328P(?!B)",
+ "package": "avr8js",
+ "family": "avr",
+ "source": "avr-libc 2.0.0 avr/iom328p.h (register and pin names); electrical figures are the values of the device's datasheet, DC characteristics, from memory: the vendor's site could not be reached to check them against the page",
+ "verified": {
+  "pins": true,
+  "adc": true,
+  "electrical": false,
+  "clock": false
+ },
+ "adc": {
+  "channels": {
+   "PC0": 0,
+   "PC1": 1,
+   "PC2": 2,
+   "PC3": 3,
+   "PC4": 4,
+   "PC5": 5,
+   "ADC6": 6,
+   "ADC7": 7
+  },
+  "bits": 10
+ },
+ "supply": {
+  "core": [
+   "VCC"
+  ],
+  "adc": [
+   "AVCC"
+  ],
+  "reference": [
+   "AREF"
+  ],
+  "default": 5.0
+ },
+ "clock": {
+  "crystal_pins": [
+   "PB6",
+   "PB7"
+  ],
+  "internal_hz": 8000000,
+  "reset_prescaler": 8,
+  "fuses": {
+   "internal": [
+    2
+   ],
+   "slow": [
+    3
+   ]
+  }
+ },
+ "reset_pin": "PC6",
+ "uarts": {
+  "usart0": {
+   "tx": "PD1",
+   "rx": "PD0"
+  }
+ },
+ "io": {
+  "vil": [
+   0.3,
+   0.0
+  ],
+  "vih": [
+   0.6,
+   0.0
+  ],
+  "pull_up_ohms": [
+   35000,
+   20000,
+   50000
+  ],
+  "pull_down_ohms": null,
+  "ron_ohms": [
+   25,
+   15,
+   45
+  ],
+  "pin_farad": [
+   5e-12,
+   3e-12,
+   1e-11
+  ],
+  "idd_amp": [
+   0.009,
+   0.006,
+   0.012
+  ],
+  "idd_at": "16 MHz, 5 V, running"
+ },
+ "memory": [
+  [
+   "0x0",
+   "0x900"
+  ],
+  [
+   "0x800000",
+   "0x800900"
+  ]
+ ],
+ "firmware": {
+  "device": "atmega328",
+  "arch": 5
+ }
+}

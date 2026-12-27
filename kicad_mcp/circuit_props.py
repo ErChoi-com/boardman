@@ -133,11 +133,12 @@ class Board:
         elif re.match(r"Device:(R|C|L)(_Small)?(_US)?$", lib) and two:
             k = lib.split(":")[1][0]
             try:
-                v = SIM._spice_value(val)
-            except (AttributeError, TypeError, ValueError):
-                v = None
+                v = SIM.read_value(val, k)          # the Value as drawn (SI: '1M' is mega)
+            except ValueError as e:
+                self.left_out[ref] = str(e)
+                return
             if not v:
-                self.left_out[ref] = f"value {val!r} is not a number"
+                self.left_out[ref] = f"value {val!r} is zero"
                 return
             m = {"kind": k, "nets": two, "value": v, "tol": self.tol.get(ref, self.tol.get(k)),
                  "rating": ST._cap_rating(info) if k == "C" else None}
@@ -358,7 +359,7 @@ _MODELS = [".model DGEN D(IS=1e-14 N=1 RS=0.1)", ".model DLED D(IS=1e-19 N=2 RS=
 
 def simulate(B: Board, copies: list, analysis: str) -> dict:
     """Run copies [(case, vbus_src, extra)] in one ngspice call; {vector: values} with time."""
-    lines = ["* tracewright circuit properties"] + _MODELS
+    lines = ["* boardman circuit properties"] + _MODELS
     for i, (c, src, extra) in enumerate(copies):
         lines += netlist(B, c, i, src, extra)
     with tempfile.TemporaryDirectory(prefix="tw_circ_") as tmp:

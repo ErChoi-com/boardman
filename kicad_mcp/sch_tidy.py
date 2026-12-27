@@ -195,7 +195,7 @@ def _scan_text(sch) -> Scan:
         if not lid or not at or len(at) < 3:
             raise ValueError(f"a placed symbol at offset {s} has no lib_id or position")
         info = SC._sym_summary(t)
-        lib = libs.get(info["lib_id"])
+        lib = libs.get(SC._lib_key(t))
         if lib is None:
             raise ValueError(f"{info['ref']}: library symbol {info['lib_id']!r} is not embedded in the sheet")
         ref = info["ref"] or "?"

@@ -42,9 +42,11 @@ check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) in
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import json
 import math
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -52,6 +54,7 @@ from pathlib import Path
 from . import check_voltages as CV
 from . import simulate as SIM
 from .app import mcp
+from .verdict import NO_SUCH_THING, not_there, overall, unchecked, verdict
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
          "loads", "sources", "parts", "derating", "ambient_c_max", "copper", "signals", "firmware", "environment",
@@ -67,25 +70,103 @@ _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND", "VSENSE")  # VSENSE: TI TPS5430 / TPS5450
 # Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
 # (an ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one)
-_IADJ = [(re.compile(p, re.I), i) for p, i in ((r"LM317", 50e-6), (r"LM1117|AMS1117|LD1117|TLV1117", 60e-6))]
-_VREF = [(re.compile(p, re.I), v) for p, v in (
-    (r"LM317", 1.25), (r"LM1117|AMS1117|LD1117|TLV1117", 1.25), (r"LM2596|LM2576", 1.23),
-    (r"LM5017|LM5018", 1.225), (r"LMR16006|LMR16010|LMR16020", 0.8), (r"TPS6213[0-3]", 0.8),
-    (r"MP1584", 0.8), (r"TPS5430|TPS5450", 1.221), (r"LMR14020|LMR14030", 0.75),
-    (r"TPS563200|TPS562200", 0.768), (r"TPS54302|TPS54202", 0.596), (r"XL4015|XL4016", 1.25))]
+# A whole part number each, with the order codes of its adjustable version: one of a fixed version (LM2596S-5.0,
+# LMR16006YQ5, TPS62133) or of a part that isn't here gives no Vref, never a neighbour's
+_VREF = [(re.compile(rf"(?:{p})(?:/NOPB)?(?:-?Q1)?", re.I), v, i, doc) for p, v, i, doc in (
+    (r"LM317(?:[AMLTKD]|HV|EMP|DCY|KCS|KTT|BT|BD2T|LZ|LD|MDT|D2T)?R?", 1.25, 50e-6, "TI SLVS044"),
+    (r"LM1117(?:(?:DTX?|MPX?|LDX?|SX?|T|IDTX?|IMPX?|ILDX?)?-ADJ)?", 1.25, 60e-6, "TI SNOS412"),
+    (r"AMS1117(?:C[DS])?(?:-ADJ)?", 1.25, 55e-6, "AMS1117"), (r"LD1117(?:V|S(?:TR)?|DT(?:TR)?)?", 1.25, 60e-6, "ST LD1117"),
+    (r"TLV1117(?:-ADJ|C(?:DCY|DRJ|KCS|KTT|KVU)R?|I(?:DCY|DRJ|KCS|KTT|KVU)R?)?", 1.25, 80e-6, "TI SLVS561"),
+    (r"LM2596(?:(?:[ST]X?)?-ADJ|D?SADJR?4?G?|TV?ADJG)?", 1.23, 0, "TI SNVS124"),
+    (r"LM2576(?:HV)?(?:(?:[ST]X?)?-ADJ|D2T-ADJR?4?G?)?", 1.23, 0, "TI SNVS107"),
+    (r"LM5017(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS783"), (r"LM5018(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS787"),
+    (r"LMR16006(?:[XY]Q?(?:DDC[RT]?)?)?", 0.765, 0, "TI SNVSA24"), (r"LMR16010(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH7"),
+    (r"LMR16020(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH8"),
+    (r"LMR16030(?:[SP]?DDAR?|[SP])?", 0.75, 0, "TI SNVSAH9"), (r"LMR14020(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSAA5"),
+    (r"LMR14030(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSA81"), (r"TPS62130A?(?:RGT[RT]?)?", 0.8, 0, "TI SLVSAG7"),
+    (r"MP1584(?:EN)?(?:-LF)?(?:-Z)?", 0.8, 0, "MPS MP1584"), (r"TPS543[01](?:DDAR?)?", 1.221, 0, "TI SLVS632"),
+    (r"TPS5450(?:DDAR?)?", 1.221, 0, "TI SLVS757"), (r"TPS56[23]200(?:DDC[RT]?)?", 0.765, 0, "TI SLVSCB0"),
+    (r"TPS54302(?:DDC[RT]?)?", 0.596, 0, "TI SLVSDG6"), (r"TPS54202(?:DDC[RT]?)?", 0.596, 0, "TI SLVSD26"),
+    (r"XL4015(?:E1)?", 1.25, 0, "XLSEMI XL4015"), (r"XL4016(?:E1)?", 1.25, 0, "XLSEMI XL4016"))]
+_PACKAGE = re.compile(r"[\s_,(]+(?:\w+[-_])?(?:SOT|TO|SO|SOIC|HSOP|WSON|VQFN|QFN|[DT]?D2?PAK)[-_]?\d*[\w.-]*\)?$", re.I)
+_FIXED = re.compile(r"[-A-Z]\d{1,2}(\.\d+)?(TR)?$", re.I)      # AMS1117-3.3, LD1117S33TR, LMR16006YQ5
 _LED_VF = (("blue", 3.0), ("white", 3.0), ("uv", 3.2), ("green", 2.2), ("yellow", 2.1), ("orange", 2.1),
            ("amber", 2.1), ("red", 2.0))
 _PCT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*%")
 
 
 # ----------------------------------------------------------------------------- intent
+_PREFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "µ": 1e-6, "μ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3,
+           "M": 1e6, "meg": 1e6, "G": 1e9}
+_UNITS = {"V": r"V(?:DC)?|volts?", "A": "A|amps?", "Hz": "Hz", "F": "F", "H": "H", "W": "W|watts?", "s": "s", "A/V": "A/V|S",
+          "ohm": r"Ω|Ω|ohms?|R", "C": r"°?\s?C|deg\s?C", "C/W": "°?[CK]/W", "dB": "dB", "deg": "°|deg", "V/V": "V/V"}
+_QUANTITY = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*((?i:meg)|[fpnuµμmkKMG])?\s*((?i:"
+                       + "|".join(_UNITS.values()) + "))?")
+_RKM_VALUE = re.compile(r"([+-]?\d*)((?<=\d)[kKMmunpVA]|[Rr])(\d+)\s*(?:Ω|Ω|(?i:ohms?))?")     # 4k7, 3V3, 0R1
+# a key's own unit, from its name: load_pf 18 is 18 pF, freq_mhz 8 is 8 MHz
+_KEY_UNIT = re.compile(r"_([pnumk]?)(f|vpp|v|a|hz|s|a_v|ohm|c|db|deg)$")
+# (keys, unit, least and most that is not a slip of the pen, in the key's own unit). What must stay in a range
+# may be small or 0; a rail or a frequency may not. The first that fits a key counts
+_SANE = [(re.compile(p), u, lo, hi) for p, u, lo, hi in (
+    (r"^rails\[", "V", 0.01, 1e4), (r"^nets\[|^adc\[|^regulators\[.*(vref|want)$|^leds\[.*(vf|vf_tol|_v)$", "V", 0, 1e4),
+    (r"^loads\[", "A", 0, 1e4), (r"^filters\[|f3db$", "Hz", 1e-3, 1e12), (r"freq_mhz$", "Hz", 1e-3, 1e5),
+    (r"\.fsw$", "Hz", 1, 1e9), (r"^crystals\[.*(want|_pf)$", "F", 0, 1e6), (r"_ma_v$", "A/V", 0, 1e4), (r"_ma$", "A", 0, 1e6),
+    (r"esd_kv$", "V", 0, 100),                                 # the strongest parts say 30 kV: a bare 2000 is volts
+    (r"^parts\[.*\.clamp amps$", "A", 0, 1e4), (r"^parts\[.*\.clamp volts$", "V", 0, 1e4), (r"^parts\[.*\.vout_tc$", "1/C", 0, 0.1),
+    (r"^analog\.models\[.*\.(is|ibv)$", "A", 0, 1e4), (r"^analog\.models\[.*\.(bv|vbr|volts)$", "V", 0, 1e4),
+    (r"^analog\.models\[.*\.(rs|r_dc|r_out)$", "ohm", 0, 1e12), (r"^analog\.temperature$", "C", 0, 1e3),
+    (r"^analog\..*(\.hold\[|\.(vcm|dc|out_limit|linear|range|to)$)", "V", 0, 1e4),
+    (r"^analog\..*(\.(passband|sweep|band|at)| frequency)$", "Hz", 0, 1e12),
+    (r"^parts\[.*\.(i_max|iq|isat|irms|if_avg|ihold|ripple_a|vf_i|vbr_i|i_lim)$", "A", 0, 1e4),
+    (r"^parts\[.*\.(vdo|vrrm|vf|vds_max|vgs_max|vrwm|vz|v_max|vin_max|vih|vgs_drive|vth|rds_vgs|vbr|vbr_max|v_abs)$", "V", 0, 2e4),
+    (r"^parts\[.*\.p_max$", "W", 0, 5e4), (r"^parts\[.*\.theta_ja$", "C/W", 0, 1e4), (r"^parts\[.*\.rds_on$", "ohm", 0, 1e4), (r"^parts\[.*\.r$", "ohm", 0, 1e12),
+    (r"^parts\[.*\.l$", "H", 0, 1e3), (r"^parts\[.*\.(eff|vout_tol)$|^copper\.drop_max$", "a part of 1", 0, 1),
+    (r"^parts\[.*\.tj_max$|_c(_max)?$|^derating\['tj_margin_c'", "C", 0, 1e3), (r"^derating\['cap_reverse_v'", "V", 0, 1e4),
+    (r"^derating\[", "a part of 1", 0, 100), (r"^parts\[", None, 0, 1e5))]
+_MOST = {"V": 1e5, "A": 1e5, "W": 1e5, "A/V": 1e3, "F": 1e3, "H": 1e3, "s": 1e6}      # whatever the key
+
+
 def _num(v, what: str) -> float:
+    """A number of the intent, or text as people write it: '1M' is mega and '1m' milli ('1meg' works too), '4k7',
+    '3V3', '3.3 V', '100 mA'. For a key named after its unit (load_pf, freq_mhz, stop_ms) text with a unit or prefix
+    is converted: '18pF' is 18. Text it can't read, the wrong unit, or a value absurd for the quantity is a ValueError."""
+    x, key = v, re.sub(r"(?<=\w)\[[^\]]*\]$", "", what)     # extra_uv['OUT'] is an extra_uv
+    own = _KEY_UNIT.search(key) or (_KEY_UNIT.search("_pf") if key.startswith("crystals[") and key.endswith("].want") else None)
+    sane = next((r for r in _SANE if r[0].search(what) or r[0].search(key)), (None, None, 0, math.inf))
     if isinstance(v, str):
-        try:
-            v = SIM._spice_value(v)
-        except AttributeError:
-            raise ValueError(f"{what}: {v!r} is not a number") from None
-    return CV._finite(v, what)
+        t, unit, scaled = v.strip().replace("−", "-").replace("℃", "°C"), None, True
+        t = re.sub(r"(?i)(?<![a-z])ppm\b(?=\s*(/|$))", "ppm", re.sub(r"(?i)deg\s*C\b", "°C", t))
+        if what.startswith("parts["):
+            t = re.sub(r"^(±|\+/?-)\s*", "", t)                  # '±12 V' as a datasheet gives a rating
+        if key.endswith("noise_nv"):
+            t = re.sub(r"\s*/\s*(?:√|rt|sqrt)\s*\(?Hz\)?$", "", t)
+        if m := _RKM_VALUE.fullmatch(t):
+            x = float(f"{m[1] or 0}.{m[3]}") * _PREFIX.get(m[2], 1.0)
+            unit = {"V": "V", "A": "A", "R": "ohm", "r": "ohm"}.get(m[2])
+        elif t.endswith("%") and sane[1] == "a part of 1":
+            x, scaled = _num(t[:-1], "percent") / 100, False
+        elif sane[1] == "1/C" and (m := re.fullmatch(r"(.+?)\s*(ppm|%)(?:\s*/\s*°?\s*[CK])?", t)):
+            x, scaled = _num(m[1], "number") * (1e-6 if m[2] == "ppm" else 1e-2), False
+        elif m := _QUANTITY.fullmatch(t):
+            pre = m[2] or ""
+            x, scaled = float(m[1]) * _PREFIX["meg" if len(pre) == 3 else pre], bool(m[2] or m[3])
+            unit = "A/V" if m[3] == "S" else next((u for u, p in _UNITS.items() if m[3] and re.fullmatch(p, m[3], re.I)), None)
+            if pre == "m" and unit == "Hz":
+                raise ValueError(f"{what}: {v!r} is millihertz: write MHz for mega")
+        else:
+            raise ValueError(f"{what}: {v!r} is not a number like 3.3, '4.7k', '100m' (milli) or '1M' (mega)")
+        want = sane[1] or own and {"f": "F", "vpp": "V", "v": "V", "a": "A", "hz": "Hz", "s": "s", "a_v": "A/V", "ohm": "ohm",
+                                   "c": "C", "db": "dB", "deg": "deg"}[own[2]]
+        if unit and want and unit != want:
+            raise ValueError(f"{what}: {v!r} is in {unit}, and this is in {want}")
+        if unit and abs(x) > _MOST.get(unit, math.inf):
+            raise ValueError(f"{what}: {v!r} reads as {x:g} {unit}, which can't be meant ('M' is mega, 'm' is milli)")
+        if scaled and own:
+            x /= 1e6 if own[1] + own[2] == "mhz" else _PREFIX[own[1]]
+    x = CV._finite(x, what)
+    if abs(x) > sane[3] or 0 < abs(x) < sane[2]:
+        raise ValueError(f"{what}: {v!r} reads as {x:g}, which can't be meant ('M' is mega, 'm' is milli)")
+    return x
 
 
 def _tol(v, what: str) -> float:
@@ -112,11 +193,11 @@ def _want(spec, nominal: float | None, what: str) -> tuple[float, float]:
             raise ValueError(f"{what}: min {lo} is above max {hi}")
         return lo, hi
     if isinstance(spec, str):
-        m = re.fullmatch(r"\s*([+-]?[\d.]+(?:e[+-]?\d+)?[a-zA-Z]*)?\s*(?:(±|\+/?-)\s*([\d.]+)\s*(%?))?\s*", spec)
+        m = re.fullmatch(r"\s*(.*?)\s*(?:(±|\+/?-)\s*(.+?)\s*(%?))?\s*", spec)
         if not m or not (m.group(1) or m.group(2)):
             raise ValueError(f"{what}: {spec!r} is not like '12±5%', '1.6k±10%', '±15%' or [min, max]")
         if m.group(1):
-            v = _num(re.sub(r"(?i)(v|hz|a|f)$", "", m.group(1)) or m.group(1), what)
+            v = _num(m.group(1), what)
         elif nominal is None:
             raise ValueError(f"{what}: {spec!r} needs a value to be relative to")
         else:
@@ -124,7 +205,9 @@ def _want(spec, nominal: float | None, what: str) -> tuple[float, float]:
         if not m.group(2):
             d = abs(v) * 0.01
         else:
-            t = float(m.group(3))
+            t = _num(m.group(3), "percent" if m.group(4) else what)
+            if t < 0:
+                raise ValueError(f"{what}: {spec!r}: the tolerance can't be negative")
             d = abs(v) * t / 100 if m.group(4) else t
         return v - d, v + d
     v = _num(spec, what)
@@ -309,9 +392,15 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
 class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
-        self.it = it
-        self.parts, knets = _netlist(schematic_path)
-        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        parts, knets = _netlist(schematic_path)
+        self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
+        self.not_fitted = set(parts) - set(self.parts)
+        fitted = {n: {r: a for r, a in per.items() if r in self.parts} for n, per in it.get("load_parts", {}).items()}
+        self.not_drawn = [f"loads.{n}: {r} is not fitted (do not populate): its {a:g} A are left out"
+                          for n, per in it.get("load_parts", {}).items() for r, a in per.items() if r not in self.parts]
+        self.it = {**it, "load_parts": fitted, "loads": {**it.get("loads", {}), **{n: sum(per.values()) for n, per in fitted.items()}}} \
+            if self.not_drawn else it
+        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if r in self.parts] for n, pins in knets.items()}
         self.pins: dict = {}
         for n, pins in self.nets.items():
             for r, p in pins:
@@ -340,11 +429,10 @@ class _Board:
             all(r[:1] == "C" and not r.startswith("#") for r in others)
 
     def value(self, ref) -> float:
-        v = str(self.parts[ref]["value"]).split()
         try:
-            x = SIM._spice_value(v[0]) if v else float("nan")
-        except AttributeError:
-            x = float("nan")
+            x = SIM.read_value(self.parts[ref]["value"], ref)   # the Value as drawn (SI: '1M' is mega)
+        except ValueError as e:
+            raise ValueError(f"{ref}: {e}") from None
         if not math.isfinite(x) or x <= 0:
             raise ValueError(f"{ref} value {self.parts[ref]['value']!r} is not a number")
         return x
@@ -409,6 +497,18 @@ def _finding(check, part, parts, formula, value, unit, rng, want):
             "ok": bool(want[0] - 1e-12 <= lo and hi <= want[1] + 1e-12)}
 
 
+def _table_vref(info: dict) -> tuple | None:
+    """(Vref, ADJ pin current, datasheet) of the adjustable regulator the Value names, as a whole part number and maybe
+    its package. None for any other, and for a bare 'LM2596' drawn with the symbol of a fixed version."""
+    value = _PACKAGE.sub("", str(info.get("value", "")).strip())
+    for p, v, i, doc in _VREF:
+        if p.fullmatch(value):
+            own = re.sub(r"_.*", "", str(info.get("lib", "")).split(":")[-1])
+            stem = re.match(r"[A-Z]+\d+", value, re.I)[0].upper()
+            return None if own.upper().startswith(stem) and _FIXED.search(own[len(stem):]) else (v, i, doc)
+    return None
+
+
 def _regulators(b: _Board, findings, needs):
     for ref, info in sorted(b.parts.items()):
         fn = info.get("pinfn", {})
@@ -433,11 +533,11 @@ def _regulators(b: _Board, findings, needs):
         vref = it.get("vref")
         src = "intent"
         if vref is None:  # by the part's Value: an LM317 symbol valued 'XYZ9000' is not an LM317
-            vref = next((v for p, v in _VREF if p.search(str(info.get("value", "")))), None)
-            src = "table"
+            if known := _table_vref(info):
+                vref, src = known[0], f"table, {known[2]}"
         if vref is None:
             needs.append({"check": "regulator_output", "part": ref,
-                          "why": f"no Vref known for {info.get('value')}: give regulators.{ref}.vref"})
+                          "why": f"no Vref known for {info.get('value')} (a fixed version, or not in the table): give regulators.{ref}.vref"})
             continue
         vt = it.get("vref_tol", 0.01)
         rail = b.rail(out)
@@ -458,7 +558,7 @@ def _regulators(b: _Board, findings, needs):
             continue
         tt, tb = b.tol(rt), b.tol(rb)
         if pin.startswith("ADJ"):  # LM317 style: Vref between OUT and ADJ
-            iadj = next((i for p, i in _IADJ if p.search(str(info.get("value", "")))), 0.0)
+            iadj = (_table_vref(info) or (0, 0.0))[1]
             f = lambda v, a, c: v * (1 + c / a) + iadj * c  # noqa: E731
             formula = f"{vref:g} V ({src}) · (1 + {rb} {Rb:g} / {rt} {Rt:g})" + \
                 (f" + {iadj * 1e6:g} µA · {rb}" if iadj else "") + f" on {fb}, out {out}"
@@ -609,17 +709,26 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     pull-ups (rise time and sink current for the bus mode), USB-C Rd and the USB D+/D− pull-up, and
     RC filters named in intent filters, each over the worst-case corners of
     its parts' tolerances (R 1 %, C 10 % unless the Value, a Tolerance field or the intent says).
-    Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}:
-    'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
+    Returns {passed, findings [{check, part, formula, value, range, want, ok}], needs [...]}
+    (passed None, with why, when there was nothing to compute): 'needs' lists what it found but could not compute (e.g. a regulator with no known Vref)."""
     it = load_intent(intent, schematic_path)
     b = _Board(schematic_path, it)
     findings, needs = [], []
     from . import bus_checks
     for step in (_regulators, _leds, _crystals, _filters):
         step(b, findings, needs)
-    for step in (bus_checks.i2c, bus_checks.usb):
+    for step in (bus_checks.i2c, bus_checks.i2c_order, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
-    return {"passed": all(f["ok"] for f in findings), "findings": findings, "needs": needs}
+    judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
+    if needs:
+        why = ("not computed: " if judged else "nothing it found could be computed: ") + "; ".join(
+            f"{n['check']} {n['part']}: {n['why']}" for n in needs)
+    elif not judged:
+        why = "only what the intent states" if findings else \
+            "no regulator divider, LED, crystal, filter or bus found to compute"
+    else:
+        why = None
+    return {**verdict(not all(f["ok"] for f in findings), why, partly=bool(judged)), "findings": findings, "needs": needs}
 
 
 # ----------------------------------------------------------------------------- worst case (ngspice)
@@ -678,7 +787,8 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
     min / max. Checks the nets in intent nets against their ranges and the nets in intent adc against
     full_scale. Returns {passed, nets {net: {nominal, min, max, want, ok}}, adc {net: {max,
     full_scale, ok}}, tolerances {ref: fraction}, rails {net: [min, max]}}. A net the simulation can
-    not compute is reported with 'unknown' and ok None (not a failure)."""
+    not compute is reported with 'unknown' and ok None (not a failure). One that only a connector feeds is given, not
+    computed: its range is what comes in (given true, ok None), and an adc on it is held to that range."""
     it = load_intent(intent, schematic_path)
     timeout = CV._finite(timeout_s, "timeout_s")
     b = _Board(schematic_path, it)
@@ -689,6 +799,7 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
         sp, unknown = ctx["sp"], {k.lstrip("/"): v for k, v in ctx["unknown"].items()}
         once, elems = _split(ctx["netlist"])
         full = {n.lstrip("/"): n for n in ctx["knets"]}
+        names = {sp(f): n for n, f in full.items()}
         vars_ = []  # (element name, low value, high value, nominal)
         for e in elems:
             t = e[0].split()
@@ -703,13 +814,15 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                 if tl > 0 and r > 0:
                     vars_.append((name, r * (1 - tl), r * (1 + tl), r))
             elif name.upper().startswith("VRAIL") and len(t) >= 5:
-                net = t[1].lstrip("/")
-                if net in it["rails"]:
-                    nom, lo, hi = it["rails"][net]
+                net = names.get(t[1], t[1].lstrip("/"))
+                if net in it["rails"] or net in ctx["inputs"]:
+                    nom, lo, hi = it["rails"].get(net) or (ctx["inputs"][net][1], *ctx["inputs"][net])
                     rails_used[net] = [lo, hi]
                     if hi > lo:
                         vars_.append((name, lo, hi, nom))
-        live = [n for n in targets if n not in unknown and n in full and sp(full[n]) != "0"]
+        for n, (lo, hi) in ctx["inputs"].items():
+            out_nets[n] = {"given": True, "min": lo, "max": hi, "ok": None}
+        live = [n for n in targets if n not in unknown and n not in ctx["inputs"] and n in full and sp(full[n]) != "0"]
         for n in targets:
             if n in unknown:
                 out_nets.setdefault(n, {"unknown": unknown[n], "ok": None})
@@ -763,9 +876,9 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
 
     # expect: a net the intent gives a range keeps its value when it is also on a connector pin
     CV._check_voltages(schematic_path, expect={n: list(w) for n, w in it["nets"].items()},
-                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout)
+                       rails={n: v[0] for n, v in it["rails"].items()}, then=then, timeout_s=timeout, closed=True, sensed=it["adc"])
     for n, e in out_nets.items():
-        if "unknown" in e:
+        if "unknown" in e or "given" in e:
             continue
         lo, hi = min(e["min"], e["max"]), max(e["min"], e["max"])
         e["min"], e["max"] = lo, hi
@@ -782,13 +895,158 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
                           "ok": bool(e.get("max") is not None and e["max"] <= a["full_scale"] + 1e-9
                                      and e["min"] >= -1e-9)}
     nets = {n: e for n, e in out_nets.items() if n in it["nets"]}
-    return {"passed": all(e.get("ok") is not False for e in list(nets.values()) + list(out_adc.values())),
-            "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
+    ends = [e.get("ok") for e in [*nets.values(), *out_adc.values()] if "given" not in e]
+    dark = [f"{n}: {e.get('unknown') or 'not computed'}" for n, e in [*nets.items(), *out_adc.items()] if e.get("ok") is None and "given" not in e]
+    some = any(ok is not None for ok in ends)
+    why = ("; ".join(dict.fromkeys(dark)) or None) if some else "no net with a wanted range or full scale could be computed" \
+        if dark or not nets else "the intent's nets only say what is plugged in: nothing to compute"
+    return {**verdict(False in ends, why, partly=some), "nets": nets, "adc": out_adc, "tolerances": dict(sorted(tols.items())),
             "rails": dict(sorted(rails_used.items()))}
 
 
 # ----------------------------------------------------------------------------- everything together
+# what no section looks at, told with every result. A line leaves only when a test plants its fault and it is caught
+NOT_LOOKED_AT = [
+    "whether each chip has the capacitors its datasheet asks for",
+    "enable and boot pins left open or held the wrong way, a chip's supply unit not placed, and optional supply pins "
+    "(VBAT, VREF) marked no-connect",
+    "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
+    "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
+    "an LED drawn the wrong way round",
+    "a footprint with fewer pads than the symbol has pins, before there is a board",
+    "whether a symbol or footprint made for this project matches its datasheet",
+    "vias in pads",
+    "resistor power and capacitor voltage on nets driven by a part with no SPICE model, and "
+    "resistor power between two nets the intent gives a range each (the stress warnings name them)",
+    "what is plugged into a connector: its voltages, levels and current",
+    "how a supply starts, and RC filters the intent does not name",
+]
+
+
+def _same_kind_of_name(items: list) -> bool:
+    """Whether KiCad's two items are two local, two global or two hierarchical labels, or two power symbols."""
+    kinds = {"power symbol" if re.match(r"Symbol #", str(i)) else str(i).partition("'")[0].strip() if "'" in str(i) else None
+             for i in items}
+    return len(items) > 1 and len(kinds) == 1 and None not in kinds
+
+
+def joins_two_nets(v: dict) -> bool:
+    """Whether an ERC message of run_erc says that two nets are one, and nobody excluded it. KiCad only warns when a net has
+    two names. Two of one kind is what two labels on one spot look like; a net named once more in another way (a local
+    name for a rail) is common practice."""
+    return v.get("type") == "multiple_net_names" and not v.get("excluded") and _same_kind_of_name(v.get("items", []))
+
+
+_NO_VOLTS = next(i for i, n in enumerate(NOT_LOOKED_AT) if n.startswith("resistor power and capacitor voltage"))
+# "Doesn't apply" is said only when every part is one of these, by KiCad's own library names: a part from any other
+# library, the project's own too, could be anything, whatever it is called
+_PLAIN = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE)(_(?!POT|PHOTO|VARIABLE|TRIM)\w+)?$|DEVICE:FUSE|CONNECTOR\w*:(?!.*USB)|"
+                    r"SWITCH:|MECHANICAL:|JUMPER:|74\w*:|4XXX\w*:")
+_LED_IN_IT = re.compile(r"(?<![A-Z])LEDS?(?![A-Z])")     # a switch or socket with a lamp in it
+_AUDIO = re.compile(r"AUDIO|COAX")      # a connector for a signal that is analog
+_NO_MATHS = re.compile(r"DEVICE:(D|Q|R)(_\w+)?$|DIODE:|TRANSISTOR_\w+:|AMPLIFIER_\w+:|COMPARATOR:")
+_NO_ANALOG = re.compile(r"DEVICE:(LED|CRYSTAL|RESONATOR)(_\w+)?$|LED:|OSCILLATOR:|CONNECTOR\w*:|MCU_\w+:|MEMORY_\w+:|REGULATOR_\w+:|"
+                        r"INTERFACE(_USB|_UART|_EXPANSION)?:|SENSOR\w*:")
+_BUS_NAME = re.compile(r"(?<![A-Z])(SDA|SCL|USB|D[+-]|DP|DM|CC[12]?)(?![A-Z])")
+_SIGNAL_NAME = re.compile(r"(?<![A-Z])(S?CLK|CLOCK|SCK|MCLK|BCK|BCLK|LRCK|MISO|MOSI|SDI|SDO|CIPO|COPI|N?CS|N?SS|TXD?|RXD?|RTS|CTS|SWDIO|SWO|TCK|TMS|TDI|TDO|"
+                          r"CAN[HL]?|LIN|I2[CS]|SPI|UART|USART|RS-?(232|422|485)|LVDS|MDI|MDIO|MDC|HDMI|TMDS|SDIO|QSPI|ETH|PWM|ONEWIRE|1-?WIRE)(?![A-Z])")
+_AMP_PIN = re.compile(r"[+-]|(?!D[+-]|VREF)\w*[+-]|[+-]\w+|\w*IN_?[A-D]?_?[PNM]\d*|AIN\d*")
+
+
+def _parts_of(b: _Board):
+    """(library name, pin names) of every part, in capitals."""
+    for ref, info in sorted(b.parts.items()):
+        if not ref.startswith("#"):
+            yield info.get("lib", "").upper(), {
+                t for d in info.get("pins", {}).values()
+                for t in re.split(r"[/\s,()]+", re.sub(r"~?\{|\}", "", str(d.get("name", ""))).upper()) if t}
+
+
+def _no_design_maths(b: _Board) -> dict | None:
+    """'Doesn't apply' for check_design when every part is a kind known to have none of what it computes, and
+    no pin or net is named like a bus; None in any doubt, or when the intent names something to compute."""
+    for lib, names in _parts_of(b):
+        if not (_PLAIN.match(lib) or _NO_MATHS.match(lib)) or _LED_IN_IT.search(lib) or any(_BUS_NAME.search(n) for n in names):
+            return None
+    if (any(b.it[k] for k in ("filters", "regulators", "crystals", "i2c", "usb")) or not b.parts
+            or any(_BUS_NAME.search(n.upper()) for n in b.nets)):
+        return None
+    return not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, amplifier, switch, connector or "
+                     "plain logic chip: no LED, crystal or regulator, and no pin or net named as USB or I2C")
+
+
+def _no_analog(b: _Board) -> dict | None:
+    """'Doesn't apply' for the analog section when every part is a kind known to make no analog signal; None in any doubt."""
+    for lib, names in _parts_of(b):
+        if not (_PLAIN.match(lib) or _NO_ANALOG.match(lib)) or _AUDIO.search(lib) or any(_AMP_PIN.fullmatch(n) for n in names):
+            return None
+        if lib.startswith("SENSOR") and not names & {"SDA", "SDI", "SCL", "SCK", "SCLK"}:    # a sensor with an analog output
+            return None
+    for n in b.nets:    # a filter of plain parts: a capacitor behind an inductor, a series resistor or a divider
+        if b.rail(n) is None and b.on(n, "C"):
+            rs = b.on(n, "R")
+            if b.on(n, "L") or len(rs) > 1 or any(b.rail(o) is None for _, o in rs):
+                return None
+    if b.it["filters"] or b.it["adc"] or not b.parts:
+        return None
+    return not_there("every part is of a kind with no analog signal of its own (no amplifier, comparator, reference, transistor, "
+                     "diode but an LED, potentiometer or thermistor), no RC or LC filter was found, and the intent "
+                     "names no filter or adc net")
+
+
+# parts that neither send nor take a signal, and connectors that carry no fast one by their name
+_NO_SIGNALS = re.compile(r"DEVICE:(R|C|L|FERRITEBEAD|FUSE|POLYFUSE|NETTIE|D|LED|Q)(_\w+)?$|DEVICE:FUSE|DIODE:|TRANSISTOR_\w+:|"
+                         r"SWITCH:|MECHANICAL:|JUMPER:|CONNECTOR_GENERIC\w*:|"
+                         r"CONNECTOR:(CONN_\d+X\d+|SCREW_TERMINAL|BARREL_JACK|TESTPOINT)|DEVICE:BATTERY(_CELL)?$")
+_SIGNAL_TYPES = ("input", "output", "bidirectional", "tri_state", "open_collector", "open_emitter")
+_FAST_RULE = re.compile(r"\(constraint\s+(length|skew|diff_pair_\w+)", re.I)
+_TRANSISTOR = re.compile(r"DEVICE:Q(_\w+)?$|TRANSISTOR_\w+:")
+
+
+def _pairs(nets) -> list[str]:
+    """Nets named as the two halves of a differential pair, X+ and X-, X_P and X_N, XP and XN as KiCad pairs them,
+    their numbered kind (LVDS_P1 and LVDS_N1), and _H/_L and _A/_B as CAN and RS-485 name theirs."""
+    have = set(nets)
+    return [f"{n}/{m[1]}{o}{m[3]}" for n in sorted(have) for e, o in (("[+]", "-"), ("P", "N"), ("(?<=_)H", "L"), ("(?<=_)A", "B"))
+            if (m := re.fullmatch(rf"(.+)({e})(\d*)", n)) and f"{m[1]}{o}{m[3]}" in have]
+
+
+def _signal_parts(b: _Board, sch: Path) -> list[str]:
+    """What on the board could carry a signal worth checking: empty when every part is a kind known to send and take
+    none, and nothing points to a bus, a pair or a length goal."""
+    out = []
+    for ref, info in sorted(b.parts.items()):
+        if ref.startswith("#"):
+            continue
+        lib = info.get("lib", "").upper()
+        if not _NO_SIGNALS.match(lib) or _LED_IN_IT.search(lib.split(":")[-1].removeprefix("LED")) or any(
+                d.get("type") in _SIGNAL_TYPES for d in info.get("pins", {}).values()):
+            out.append(f"{ref} ({info.get('lib') or 'no library'})")
+    out += [f"nets {x}" for x in _pairs(b.nets)]
+    out += [f"net {n}" for n in sorted(b.nets) if _BUS_NAME.search(n.upper()) or _SIGNAL_NAME.search(n.upper())]
+    for f in sch.parent.glob("*.kicad_dru"):
+        if m := _FAST_RULE.search(f.read_text(encoding="utf-8", errors="replace")):
+            out.append(f"a {m[1].lower()} rule in {f.name}")
+    return out
+
+
+def _transistors(b: _Board) -> str | None:
+    """Why the analog section left the transistors alone, with the intent that would have them looked at."""
+    qs = [(r, i) for r, i in sorted(b.parts.items()) if _TRANSISTOR.match(i.get("lib", "").upper())]
+    if not qs:
+        return None
+    pins = {str(d.get("name", "")).upper(): d.get("net") for d in qs[0][1].get("pins", {}).values()
+            if not str(d.get("net") or "").startswith("unconnected-(")}
+    i, o = pins.get("B") or pins.get("G") or "<input net>", pins.get("C") or pins.get("D") or "<output net>"
+    return (f"transistor(s) {', '.join(r for r, _ in qs)} not looked at: say in the intent what the circuit does. "
+            f"For {qs[0][0]} as a switch, swept from off to on: "
+            + json.dumps({"analog": {"clamp": {i: {"out": o, "range": [0, 3.3], "out_limit": [0, 5]}}}})
+            + "; as an amplifier: " + json.dumps({"analog": {"ac": {qs[0][0]: {"in": i, "out": o, "gain_db": "20±1"}}}})
+            + ", with your own values. The transistor needs a SPICE model on its symbol")
+
+
 _STRESS_OWNS = ("cap_voltage", "resistor_power")
+_RECORD = Path(".kicad-mcp") / "check_board.json"   # how check_board last ended, and on which files
 _SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper")
 
 
@@ -806,6 +1064,50 @@ def _project(path) -> tuple[Path, Path]:
         raise FileNotFoundError(f"No schematic at {p}")
     root = Path(project_root(p))
     return root, root.with_suffix(".kicad_pcb")
+
+
+def design_files(sch: Path, pcb: Path) -> dict[str, str]:
+    """{file: its hash} of the board and every sheet of its schematic."""
+    from .hierarchy import tree
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    try:
+        files = {Path(s["file"]) for s in tree(sch)}
+    except ValueError:   # as in _netlist
+        files = set(sch.parent.glob("*.kicad_sch"))
+    real = lambda f: f.parent.resolve() / f.name  # noqa: E731 - tree() gives resolved paths, the caller any: one folder, one name
+    def name(f):
+        try:
+            return os.path.relpath(f, sch.parent.resolve()).replace("\\", "/")
+        except ValueError:      # a sheet on another Windows drive: there is no way from here to there
+            return f.as_posix()
+    return {name(f): sha(f.read_bytes()) for f in map(real, {*files, pcb}) if f.exists()}
+
+
+def _state(sch: Path, pcb: Path, it: dict) -> dict:
+    """What a check_board result is about: design_files and the intent's hash."""
+    text = json.dumps(raw_intent(it), sort_keys=True, default=str)
+    return {**design_files(sch, pcb), "intent": hashlib.sha256(text.encode()).hexdigest()}
+
+
+def last_check(board_path: str) -> dict:
+    """How check_board ended on exactly this board, its schematic sheets and the project's intent, for
+    fab_package: {status, passed, why?, failures?, not_checked?}. Not checked when it never ran, or ran on another version."""
+    pcb = Path(board_path)
+    sch = pcb.with_suffix(".kicad_sch")
+    try:
+        was = json.loads((pcb.parent / _RECORD).read_text(encoding="utf-8"))
+        made_of = dict(was["checked"])
+        ended = {k: was[k] for k in ("status", "passed", "why", "failures", "not_checked") if k in was}
+        said = f"it said: {ended['status']}"
+    except (OSError, ValueError, KeyError, TypeError):
+        return verdict([], "check_board has not been run on this board")
+    try:
+        now = _state(sch, pcb, load_intent(None, str(sch), missing=[]))
+    except Exception as e:  # noqa: BLE001 - no schematic, or one that can't be read: nothing to match the record with
+        return verdict([], f"check_board ran before ({said}), and whether this is what it checked can't be told: {e}")
+    if changed := sorted(k for k in {*now, *made_of} if now.get(k) != made_of.get(k)):
+        return verdict([], f"check_board last ran on another version ({said}); not the same now: {', '.join(changed)}")
+    return ended
 
 
 def _fmt(v: dict) -> str:
@@ -841,11 +1143,18 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     symbols, overlapping text, floating caps), the PCB (DRC errors, unrouted nets, schematic mismatch, edge connectors set back from the edge,
     project footprints with no datasheet, order packages made from an older board)
     and the copper (check_copper: track / via / spoke current, IR drop to each load, open copper,
-    stale fills); those two are skipped when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
+    stale fills); those two are not checked when the board has no footprints. path: the project folder, .kicad_pro or .kicad_sch.
     intent: dict, JSON path, or None for the project's intent.json. skip: section names to leave out.
-    Returns {passed, sections {name: {passed, failures, warnings}}, failures ['section: ...']}.
+    Returns {passed, sections {name: {status, passed, failures, warnings}}, failures ['section: ...'],
+    not_checked ['section: why'], not_applicable, not_looked_at}. A section's status is passed, failed, not checked
+    (skipped, no board, nothing in the intent to check it against), partly checked, or doesn't apply (the design
+    has no such part). The whole is passed only when every section that applies passed; with no failure and
+    something not checked it is 'partly checked', passed is None and why says in one sentence what was and
+    wasn't checked: tell the user that sentence. not_looked_at is a fixed list of what no section covers. The
+    result is kept in <project>/.kicad-mcp for fab_package.
 
-    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %):
+    intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %; in text M is mega,
+    m is milli, and '18pF' works for load_pf):
       rails {"+5V": 5, "VBUS": {"nom": 5, "min": 4.75, "max": 5.25}}   rail voltages
       nets {"VREF": "2.5±2%", "ADC_IN": [0, 3.3]}       DC ranges (what check_voltages calls expect)
       regulators {"U1": {"vref": 1.25, "vref_tol": "1%", "want": "12±5%"}}   (+ "fb": "NET" for a
@@ -878,75 +1187,133 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def section(name, fn):
         if name in skip:
-            secs[name] = {"passed": True, "failures": [], "warnings": [], "skipped": True}
+            secs[name] = {**verdict([], "you asked to skip it"), "failures": [], "warnings": [], "skipped": True}
             return
         fails = [msg for what, _, msg in gone if owner.get(re.split(r"[.\[]", what)[0], "design") == name]
         warns = []
-        try:
-            extra = fn(fails, warns) or {}
+        none = no_parts() if name not in ("pcb", "copper") else None
+        try:   # ERC and the drawing check still look at a sheet with no parts: it can hold stray wires
+            extra = (fn(fails, warns) or {}) if none is None or name in ("erc", "drawing") else {}
         except Exception as e:  # one broken section must not hide the others' results
             fails.append(f"could not run: {type(e).__name__}: {e}")
             extra = {}
-        secs[name] = {"passed": not fails, "failures": fails, "warnings": warns, **extra}
+        why, gaps, absent = extra.pop("why", None) or none, extra.pop("gaps", None), extra.pop("absent", None)
+        end = absent if absent and not fails else verdict(fails, why or "; ".join(gaps or ()) or None, partly=not why)
+        secs[name] = {**end, "failures": fails, "warnings": warns, **extra}
+
+    def no_parts() -> str | None:
+        """Why a schematic section says nothing: a sheet with no parts has nothing to be wrong."""
+        try:
+            parts, _ = _netlist(str(sch))
+        except Exception:  # noqa: BLE001 - the sections that need the netlist report this themselves
+            return None
+        return None if any(not r.startswith("#") for r in parts) else "the schematic has no parts"
 
     def erc(fails, warns):
-        from .cli_tools import run_erc
+        from .cli_tools import not_reported, run_erc
         from .schematic_extra import lint_schematic
-        rep = run_erc(str(sch), max_items=500)
+        gaps = []
+        rep = run_erc(str(sch), max_items=None)
+        if off := not_reported(rep.get("ignored_by_project", [])):
+            gaps.append(off)
         for v in rep["details"]:
-            (fails if v.get("severity") == "error" else warns).append(
-                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
+            twice, joined = v.get("type") == "multiple_net_names", joins_two_nets(v)
+            (fails if joined or v.get("severity") == "error" else warns).append(
+                f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip()
+                + (" (KiCad names two names per net, there may be more)" if twice else "")
+                + (" - two nets are joined here; if that is meant, exclude this message in KiCad's ERC" if joined else ""))
         for i in lint_schematic(str(sch)).get("issues", []):
             if i.get("severity") == "error":
                 fails.append(f"lint {i.get('kind')}: {i.get('message') or i.get('ref') or i}")
+        return {"gaps": gaps}
+
+    stress_res: dict = {}
+
+    def stressed():
+        from .stress import check_stress
+        if not stress_res:
+            stress_res.update(check_stress(str(sch), it_raw))
+        return stress_res
+
+    def dark_parts(key: str) -> set | None:
+        """The rated parts the stress check has no voltage for (rated), or whose voltage the intent can give (gap)."""
+        try:
+            return None if "stress" in skip else {n["part"] for n in stressed()["needs"] if n.get(key)}
+        except Exception:  # noqa: BLE001 - the stress section reports it
+            return None
 
     def voltages(fails, warns):
-        res = CV.check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
-                                rails={n: v[0] for n, v in it["rails"].items()})
+        res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
+                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
-        warns += [_fmt(v) if "check" in v else str(v) for v in res["warnings"] if mine(v)]
+        warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]
         if res.get("rails_unknown"):
             warns.append(f"rails with no voltage (give them in intent rails): {res['rails_unknown']}")
+        gaps = [f"no voltage known for {', '.join(res['rails_unknown'])}: give intent rails"] if res["rails_unknown"] else []
+        dark = dark_parts("gap") if any(v.get("give") for v in res["warnings"]) else set()   # it knows a regulator's output
+        # one it can't judge and this can: solved with something plugged in, behind a fuse
+        ours = [v for v in res["violations"] if not mine(v)]
+        fails += [_fmt(v) for v in ours if v["part"] in ((dark_parts("rated") or set()) if ours else ())]
+        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
+                 or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
+        # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
+        judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x) or res["given"]]
+        return {"gaps": gaps} if judged or fails else {"why": "; ".join(gaps) or (
+            "no chip with a known supply and no net with a wanted range: give intent rails and nets")}
 
     def design(fails, warns):
         res = check_design(str(sch), it_raw)
         for f in res["findings"]:
             if not f["ok"]:
                 u = f["unit"]
+                if u == "resistors":        # the sentence says it: nothing is there
+                    fails.append(f"{f['check']}: {f['part']}: {f['formula']}")
+                    continue
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {u} "
                              f"(worst case {f['range'][0]}–{f['range'][1]} {u}), want {f['want'][0]}–{f['want'][1]} {u}: "
                              f"{f['formula']}")
         warns += [f"{n['check']}: {n['part']}: {n['why']}" for n in res["needs"]]
+        if not res["findings"] and not res["needs"] and (absent := _no_design_maths(_Board(str(sch), it))):
+            return {"absent": absent}
+        warns += [f"{f['check']}: {f['part']}: {f['formula']}" for f in res["findings"] if f.get("stated")]
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"]]
+        return {"gaps": gaps} if gaps and any(not f.get("stated") for f in res["findings"]) else {"why": res.get("why"), "gaps": gaps}
 
     def worst(fails, warns):
         if not it["nets"] and not it["adc"]:
-            warns.append("nothing to check: list nets or adc in the intent")
-            return
+            return {"why": "nothing to check: list nets or adc in the intent"}
         res = worst_case(str(sch), it_raw)
         for n, e in res["nets"].items():
             if e.get("ok") is False:
                 fails.append(f"{n}: {e['min']}–{e['max']} V over tolerances, want {e['want'][0]}–{e['want'][1]} V")
-            elif e.get("ok") is None:
+            elif e.get("ok") is None and not e.get("given"):
                 warns.append(f"{n}: {e.get('unknown')}")
         for n, e in res["adc"].items():
             if e.get("ok") is False:
                 fails.append(f"adc {n}: reaches {e['max']} V (min {e['min']} V), full scale {e['full_scale']} V")
             elif e.get("ok") is None:
                 warns.append(f"adc {n}: {e.get('unknown')}")
+        ends = [(n, e) for k in ("nets", "adc") for n, e in res[k].items() if not e.get("given")]
+        if not ends:
+            return {"absent": not_there(res["why"])}
+        gaps = [f"{n}: {e.get('unknown')}" for n, e in ends if e.get("ok") is None]
+        return {"gaps": gaps} if any(e.get("ok") is not None for _, e in ends) else {"why": res.get("why"), "gaps": gaps}
 
     def stress_(fails, warns):
-        from .stress import check_stress
-        res = check_stress(str(sch), it_raw)
+        res = stressed()
         for f in res["findings"]:
             if not f["ok"]:
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {f['unit']}, limit {f['limit']} {f['unit']}: "
                              f"{f['formula']} [{f['src']}]")
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['part']}: {n['why']}")
+        warns += res["dc_currents"]["not_checked"] + res["not_drawn"]
         if res["waived"]:
             warns += [f"waived: {r}: {why}" for r, why in res["waived"].items()]
-        return {"power": res["power"]}
+        gaps = [f"{n['part']}: {n['why']}" for n in res["needs"] if n.get("gap")]
+        return {"power": res["power"], **({"gaps": gaps} if res["findings"] else {
+            "why": "; ".join(gaps) or "no part with a rating to compare found"})}
 
     def signals_(fails, warns):
         from .signals import check_signals_board
@@ -956,12 +1323,26 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         if res["unknown"]:
             warns.append(f"cross_domain not judged for {len(res['unknown'])} driver/receiver pair(s) "
                          f"(supply unknown or several): e.g. {res['unknown'][0]['driver']} -> {res['unknown'][0]['receiver']}")
+        if res.get("why") and not (fails or warns or res["unknown"]):
+            if not (there := _signal_parts(_Board(str(sch), it), sch)) and not any((it.get("signals") or {}).values()):
+                return {"absent": not_there("every part is a resistor, capacitor, inductor, fuse, diode, transistor, switch or plain "
+                                            "connector: no chip, no USB, Ethernet or other signal connector, no net named as one of a pair or a bus, and "
+                                            "no length rule")}
+            if there:
+                return {"why": f"{res['why']}. Not judged: {', '.join(there[:8])}" + (" ..." if len(there) > 8 else "")}
+        # what is plugged into a connector is off the board, and no intent can settle it: told, not a gap
+        own = [u for u in res["unknown"] if not any(CV.CONNECTOR_REF.match(u[k].split(".")[0]) for k in ("driver", "receiver"))]
+        return {"why": res.get("why"), "gaps": [f"{len(own)} driver/receiver pair(s) with a supply not known, e.g. {own[0]['driver']} -> "
+                                                f"{own[0]['receiver']}: give rails or parts.{own[0]['receiver'].split('.')[0]}.vin_max and vih"]
+                if own else []}
 
     def analog(fails, warns):
         from . import analog_check
         if not analog_check.wanted(it):
-            warns.append("nothing to check: give analog ac, noise, clamp or startup in the intent")
-            return
+            if absent := _no_analog(_Board(str(sch), it)):
+                return {"absent": absent}
+            why = "nothing to check: give analog ac, noise, clamp or startup in the intent"
+            return {"why": "; ".join(filter(None, (why, _transistors(_Board(str(sch), it)))))}
         res = analog_check.run(str(sch), it)
         for f in res["findings"]:
             if not f["ok"]:
@@ -980,13 +1361,14 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def board(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
-            return {"skipped": True}
-        from .cli_tools import run_drc
+            return {"skipped": True, "why": no_board}
+        from .cli_tools import PARITY_KINDS, not_reported, run_drc
         from .edge_check import check_edge_connectors
         edge = check_edge_connectors(str(pcb))
         fails += edge["failures"]
         warns += edge["notes"]
-        rep = run_drc(str(pcb), max_items=500)
+        gaps = [f"edge connector {x}" for x in edge["not_checked"]]
+        rep = run_drc(str(pcb), max_items=None)
         for v in rep["details"]:
             (fails if v.get("severity") == "error" else warns).append(
                 f"{v.get('type')}: {v.get('description')} {'; '.join(map(str, v.get('items', [])))}".strip())
@@ -994,16 +1376,22 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
             fails.append(f"{rep['unconnected']} unrouted connection(s)")
         if rep["schematic_parity"]:
             fails.append(f"{rep['schematic_parity']} difference(s) between schematic and PCB")
+        if off := not_reported([k for k in rep.get("ignored_by_project", []) if k not in PARITY_KINDS]):
+            gaps.append(off)
+        if rep.get("schematic_parity_not_checked"):
+            gaps.append(f"schematic against PCB: {rep['schematic_parity_not_checked']}")
         from .app import load
         from .fab import stale_packages, unsourced_footprints
-        fails += stale_packages(pcb)
+        old = stale_packages(pcb)
+        fails += old
         for lib_name, refs in unsourced_footprints(load(str(pcb)), pcb.parent).items():
             fails.append(f"{lib_name} ({', '.join(refs)}) is a project footprint with no datasheet: redraw it "
                          "from the part's drawing with create_footprint(..., datasheet=...)")
+        return {"gaps": gaps, "old_packages": old}
 
     def copper(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
-            return {"skipped": True}
+            return {"skipped": True, "why": no_board}
         from .copper_check import check_copper_board
         res = check_copper_board(sch, pcb, it)
         for f in res["findings"]:
@@ -1013,11 +1401,30 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for n in res["needs"]:
             (fails if n["power_path"] else warns).append(f"{n['check']}: {n['net']}: {n['why']}")
         warns += res["warnings"]
-        return {"drops": res["drops"]}
+        return {"drops": res["drops"], **({} if res["findings"] else {"why": "no net with a known current: only stale fills were looked for"})}
 
     it_raw = raw_intent(it)
+    no_board = f"no board with parts on it ({pcb.name})"
+    checked = _state(sch, pcb, it)     # before the checks: a file saved while they run is another version
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
     failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
-    return {"passed": not failures, "sections": secs, "failures": failures}
+    blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
+    res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": failures,
+           "not_checked": unchecked({n: secs[n] for n in _SECTIONS}),
+           "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
+           "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
+    # kept for fab_package, which replaces the old package: that one being old is no fault of the board
+    kept = dict(secs)
+    if old := secs["pcb"].get("old_packages"):
+        left = [f for f in secs["pcb"]["failures"] if f not in old]
+        kept["pcb"] = {**verdict(left, secs["pcb"].get("why"), partly=True), "failures": left}
+    record = {**overall({n: kept[n] for n in _SECTIONS}), "not_checked": res["not_checked"],
+              "failures": [f"{n}: {f}" for n in _SECTIONS for f in kept[n]["failures"]]}
+    try:
+        (sch.parent / _RECORD).parent.mkdir(exist_ok=True)
+        (sch.parent / _RECORD).write_text(json.dumps({"checked": checked, **record}, indent=1), encoding="utf-8")
+    except OSError:   # a folder we may not write to: the answer stands, and fab_package says it wasn't run
+        pass
+    return res

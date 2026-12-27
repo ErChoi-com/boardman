@@ -167,6 +167,30 @@ def _lines(text):
 
 
 # ---------------------------------------------------------------------------- tests
+def test_a_run_removes_only_its_own_old_results(work):
+    """Mistake caught: every *.txt in out_dir was deleted, so a user who gave the project folder lost
+    their notes. Results of an earlier run must still go, or a failed run would show them as its own.
+    No Renode needed: the start is made to fail right after the clean-up."""
+    sch, out = _neonkey_board(work), work / "mine"
+    out.mkdir()
+    old = ("uart_usart1.txt", "leds.txt", "events.txt", "ran.txt", "usb.json")
+    for n in ("notes.txt", "BOM.txt", *old):
+        (out / n).write_text("x", encoding="utf-8")
+    elf = work / "any.elf"
+    elf.write_bytes(b"")
+    real, F.renode_exe = F.renode_exe, lambda: work / "no-renode-here"
+    try:
+        F.run_firmware(sch, str(elf), seconds=0.1, out_dir=str(out))
+    except Exception:  # noqa: BLE001 - whichever way the missing program shows
+        pass
+    else:
+        raise AssertionError("ran without Renode")
+    finally:
+        F.renode_exe = real
+    left = {f.name for f in out.iterdir()}
+    assert {"notes.txt", "BOM.txt"} <= left and not left & set(old), left
+
+
 def test_hello_world_prints_its_banner(work):
     """Neonkey's Zephyr hello_world on an STM32F411 board prints the robot's line on USART1.
     Catches: the ELF not loaded, the wrong CPU file (no usart1 where Zephyr writes), the UART

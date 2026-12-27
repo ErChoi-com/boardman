@@ -459,6 +459,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         lay[s] = r.get("paper")
         # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
         sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
+        sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
     flags = []
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
         for n, ps in res["nets"].items():

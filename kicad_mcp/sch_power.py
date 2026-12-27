@@ -9,8 +9,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import re
+from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
@@ -133,6 +135,26 @@ def _merge_caps(groups: list, cells: dict) -> list:
         groups.remove(lone)
 
 
+_RESERVED: dict = {}  # schematic path -> cells power symbols keep off while they can (see reserve)
+
+
+@contextlib.contextmanager
+def reserve(schematic_path: str, cells):
+    """While open, power_spot keeps symbols off these grid cells of that schematic (a stub may still
+    run through them; a pin with no other spot at all takes one, as it does another pin's lane). auto_layout_schematic holds the room in front of pins that will carry a
+    net label, so a ground symbol stepping aside from the pin above doesn't take it."""
+    key = str(Path(schematic_path).resolve())
+    old = _RESERVED.get(key)
+    _RESERVED[key] = frozenset(cells) | (old or frozenset())
+    try:
+        yield
+    finally:
+        if old is None:
+            _RESERVED.pop(key, None)
+        else:
+            _RESERVED[key] = old
+
+
 @mcp.tool()
 def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float = 15.24,
                ground_symbol: str | None = None) -> dict:
@@ -140,6 +162,12 @@ def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float 
     wired together, and each such group gets one power symbol (power:GND, power:+3V3, ... by name).
     Pins already wired to the rail are left alone. ground_symbol: how GND is drawn ('earth' default,
     'gnd', 'gndref', 'chassis' or a lib_id); the net is GND either way."""
+    return _wire_power(schematic_path, rail, pins, reach_mm, ground_symbol)
+
+
+def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, crossings=True) -> dict:
+    """wire_power. crossings=False: a rail wire is never drawn across another net's wire; the pins it
+    would have joined get their own symbols."""
     if not isinstance(pins, list) or not pins or not all(isinstance(p, str) and "." in p for p in pins):
         raise ValueError("pins must be a list like ['U1.1', 'C3.1']")
     if len(set(pins)) != len(pins):
@@ -159,7 +187,8 @@ def wire_power(schematic_path: str, rail: str, pins: list[str], reach_mm: float 
     for i, g in enumerate(groups):
         if len(g) > 1:
             R.route_schematic(schematic_path, {f"{value}_w{i}".replace("+", "P"): g}, fallback="none",
-                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4))
+                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4),
+                              crossings=crossings, hop=0)
         out["groups"].append(sorted(g))
         # one symbol per piece of wire that is not on the rail yet: what actually got joined decides,
         # not the router's report (it stops listing a net's pins at the first one it can not reach)
@@ -394,6 +423,8 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     # the way out of every other pin stays free, so its own wire or symbol still has room
     lanes = frozenset((q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
                       for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
+    held = _RESERVED.get(str(Path(schematic_path).resolve()), frozenset())
+    lanes |= held
     found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
     if found:
         return found
@@ -401,7 +432,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
         perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
         out = [(k, [d] * k) for k in range(1, 11) if d == nat]
-        for k1 in range(1, 9):
+        for k1 in range(1, 15 if held else 9):  # with label room held: far enough to step past it
             for p in perp:
                 for j in range(1, 9):
                     if p == nat:  # out, then straight on the symbol's way

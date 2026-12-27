@@ -45,7 +45,7 @@ import zipfile
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp.app import load
+from kicad_mcp.app import KICAD_CLI, load
 from kicad_mcp.design_check import _SECTIONS
 from kicad_mcp.netlist_design import check, parse
 
@@ -80,7 +80,8 @@ NO_MODEL = {"USB_DP", "USB_DN", "DP", "DN", "UART_TX", "UART_RX", "SWDIO", "SWCL
 MATHS = {("led_current", "D1"), ("crystal_load", "Y1"), ("osc_margin", "Y1"),
          ("i2c_rise", "I2C_SCL"), ("i2c_sink", "I2C_SCL"), ("i2c_bus_capacitance", "I2C_SCL"),
          ("i2c_rise", "I2C_SDA"), ("i2c_sink", "I2C_SDA"), ("i2c_bus_capacitance", "I2C_SDA"),
-         ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3")}
+         ("usb_cc_rd", "CC1"), ("usb_cc_rd", "CC2"), ("usb_pullup", "DP"), ("usb_pullup_rail", "+3V3"),
+         ("usb_data_lines", "J1"), ("usb_data_order", "USB_DP"), ("usb_data_order", "USB_DN")}
 # Passives on nets ngspice can't solve: check_stress names them as unchecked
 UNSIMULATED = {("cap_voltage", "C10"), ("cap_voltage", "C11"),
                *(("resistor_power", f"R{i}") for i in (1, 2, 3, 4, 5, 8, 9, 10))}
@@ -95,16 +96,23 @@ PINS = {"mcu": "STM32F103C8Tx", "pins": {
     "PA11": {"function": "USB_DM"}, "PA12": {"function": "USB_DP"},
     "PA0": {"function": "GPIO_Input", "label": "BTN", "pull": "up"}}}
 
-_ROOT = Path(tempfile.mkdtemp(prefix="tracewright_e2e_"))
+_ROOT = Path(tempfile.mkdtemp(prefix="boardman_e2e_"))
 atexit.register(shutil.rmtree, _ROOT, ignore_errors=True)
 _DONE: dict[str, object] = {}
 
 
 def need(tool: str) -> str:
-    """The path of an external program, or a failure that names it."""
-    p = shutil.which(tool)
+    """The path of an external program, found the way the tools find it (Renode by RENODE, kicad-cli in
+    KICAD_BIN or KiCad's own folder, else on PATH), or a failure that names it."""
+    if tool == "renode":
+        from kicad_mcp.firmware import renode_exe
+        try:
+            return str(renode_exe())
+        except FileNotFoundError as e:
+            raise AssertionError(f"{e}: see the README's setup section") from None
+    p = KICAD_CLI if tool == "kicad-cli" and KICAD_CLI.is_file() else shutil.which(tool)
     assert p, f"{tool} is not installed or not on PATH: see the README's setup section"
-    return p
+    return str(p)
 
 
 def _stage(name: str, build):
@@ -240,7 +248,7 @@ def _behaviour(sch: str, out: Path, defines: tuple = ()) -> list[str]:
     bad = [f"Renode: {e}" for e in r["errors"]]
     con = r["uart"].get(ex["header"], "")
     elsewhere = {u: t for u, t in r["uart"].items() if u != ex["header"]}
-    if "tracewright e2e: hello" not in con:
+    if "boardman e2e: hello" not in con:
         bad.append(f"no console on {ex['header']}, the UART wired to the header ({ex['uart_connectors']}); "
                    f"output went to {sorted(elsewhere) or 'no UART'}")
     if elsewhere:
@@ -330,7 +338,10 @@ def test_03b_rail_and_strap_voltages_are_in_range():
     from kicad_mcp.check_voltages import check_voltages
     _request()
     r = check_voltages(_project()["sch"], expect=VOLTS, rails={"VBUS": 5})
-    assert r["passed"] and not r["violations"], r["violations"]
+    # no fault, and the rated parts whose voltage nothing here gives are named, exactly UNSIMULATED
+    assert r["status"] == "partly checked" and not r["violations"], (r["status"], r["violations"])
+    dark = {(w["check"], w["part"]) for w in r["warnings"] if "can not check" in w.get("why", "")}
+    assert dark == UNSIMULATED and all(part in r["why"] for _, part in UNSIMULATED), (dark, r["why"])
     assert all(lo <= r["nets"][n] <= hi for n, (lo, hi) in VOLTS.items()), {n: r["nets"].get(n) for n in VOLTS}
     unknown = {n for n in r["unknown"] if not n.startswith("unconnected-")}
     assert unknown == NO_MODEL, {"not solved, not expected": unknown - NO_MODEL, "solved now": NO_MODEL - unknown}
@@ -395,12 +406,18 @@ def test_07_board_checks_pass():
     design maths, stress, signals, DRC, edge connectors on the edge, copper). The drawing has its
     own stage, 07c, so a failure there doesn't hide one here. Fails with each section's failures."""
     from kicad_mcp.design_check import check_board
+    from kicad_mcp.verdict import overall
     _routed()
     r = check_board(_project()["sch"], skip=["drawing"])
     ran = {n for n, s in r["sections"].items() if not s.get("skipped")}
     assert ran == set(_SECTIONS) - {"drawing"}, sorted(ran)   # pcb and copper too: the board has parts
-    bad = {n: s["failures"] for n, s in r["sections"].items() if not s["passed"]}
-    assert r["passed"] and not bad, bad
+    bad = {n: s["failures"] for n, s in r["sections"].items() if s["passed"] is False}
+    assert not bad, bad
+    assert r["not_checked"] == ["drawing: you asked to skip it"] and r["status"] == "partly checked", r["why"]
+    # with the drawing passed too the board is 'passed': no section is out of a good board's reach
+    rest = overall({n: v for n, v in r["sections"].items() if n != "drawing"})
+    assert rest == {"status": "passed", "passed": True}, rest
+    assert [n.split(":")[0] for n in r["not_applicable"]] == ["analog"] and r["not_looked_at"], r["not_applicable"]
 
 
 def test_07c_schematic_drawing_is_clean():
@@ -410,7 +427,7 @@ def test_07c_schematic_drawing_is_clean():
     _routed()
     r = check_board(_project()["sch"], skip=[n for n in _SECTIONS if n != "drawing"])
     assert not r["sections"]["drawing"].get("skipped"), r["sections"]["drawing"]
-    assert r["passed"], r["sections"]["drawing"]["failures"]
+    assert r["sections"]["drawing"]["passed"], r["sections"]["drawing"]["failures"]
 
 
 def test_07b_design_maths_are_worked_out_and_in_range():
@@ -427,7 +444,7 @@ def test_07b_design_maths_are_worked_out_and_in_range():
     assert {(f["check"], f["part"]) for f in d["findings"]} == MATHS, d["findings"]
     assert all(f["ok"] for f in d["findings"]), [f for f in d["findings"] if not f["ok"]]
     s = check_stress(sch)
-    assert s["passed"], s
+    assert s["status"] == "partly checked" and all(part in s["why"] for _, part in UNSIMULATED), s
     caps = {f["part"] for f in s["findings"] if f["check"] == "cap_voltage"}
     assert caps == {f"C{i}" for i in range(1, 10)} and all(f["ok"] for f in s["findings"]), s["findings"]
     # what ngspice can't reach (each net driven only by U1 or J1, no SPICE model) is named, not skipped
@@ -520,7 +537,7 @@ def test_10b_every_part_has_a_3d_model():
     assert lib.is_dir() and not any((lib / f).exists() for f in NO_KICAD_MODEL.values()), \
         "KiCad's library has this model now (or isn't installed): update NO_KICAD_MODEL"
     assert {m["ref"]: m["why"] for m in r["missing"]}.keys() == NO_KICAD_MODEL.keys(), r["missing"]
-    assert all(NO_KICAD_MODEL[m["ref"]] in m["why"] for m in r["missing"]), r["missing"]
+    assert all(NO_KICAD_MODEL[m["ref"]] in m["why"].replace("\\", "/") for m in r["missing"]), r["missing"]   # Windows paths too
 
 
 def test_10_order_package_is_complete_and_matches_the_board():
@@ -613,15 +630,18 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
     assert abs(float(now["Mid X"]) - (x0 + dx)) < 1e-3 and abs(float(now["Mid Y"]) + (y0 + dy)) < 1e-3, (now, x0 + dx, -(y0 + dy))
     fw = _run(sch, d / "fw")
     text = "".join(fw["uart"].values())
-    assert "tracewright e2e: hello" in text and "BME280: no answer" in text, (text, fw["errors"])
+    assert "boardman e2e: hello" in text and "BME280: no answer" in text, (text, fw["errors"])
     fw = _run(sch, d / "fw77", ("BME280_ADDR=0x77",))     # the sensor is still there, at its new address
     text = "".join(fw["uart"].values())
     assert "BME280 id 0x60" in text, (text, fw["errors"])
 
 
 def _pad_centre(fp) -> tuple[float, float]:
-    """The centre of a footprint's plated pads in mm, KiCad's Y (down): where JLCPCB's CPL puts it."""
+    """The middle of the box around a footprint's copper on F.Cu as KiCad plots it, in mm, KiCad's Y (down): where the CPL
+    puts the part. Not the middle of the pads' centres, which is 1.6 mm away on a SOT-89. For parts at right angles."""
     import pcbnew
-    at = [p.GetPosition() for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
-    xs, ys = [a.x for a in at], [a.y for a in at]
-    return (min(xs) + max(xs)) / 2e6, (min(ys) + max(ys)) / 2e6
+    assert fp.GetOrientationDegrees() % 90 == 0, fp.GetReference()
+    copper = pcbnew.SHAPE_POLY_SET()
+    fp.TransformPadsToPolySet(copper, pcbnew.F_Cu, 0, 1000, pcbnew.ERROR_INSIDE)
+    box = copper.BBox()
+    return (box.GetLeft() + box.GetRight()) / 2e6, (box.GetTop() + box.GetBottom()) / 2e6

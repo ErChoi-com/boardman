@@ -5,6 +5,7 @@ its pads (the pads sit at the back)."""
 from __future__ import annotations
 
 import functools
+import re
 
 from .app import FOOTPRINT_DIR, load, mcp
 
@@ -37,14 +38,20 @@ def _body(fp):
     return _mm(b.GetLeft()), _mm(b.GetTop()), _mm(b.GetRight()), _mm(b.GetBottom())
 
 
+def _square(fp) -> bool:
+    rot = fp.GetOrientationDegrees() % 90
+    return min(rot, 90 - rot) <= 1e-6
+
+
 def _mouth(fp):
     """(face midpoint (x, y), outward unit direction (dx, dy)) in board mm, or None when the mouth
     can't be told (a vertical socket: its pads all round the body) or the part isn't square to the
     board."""
     import pcbnew
-    rot = fp.GetOrientationDegrees() % 90
-    if min(rot, 90 - rot) > 1e-6:
+    if not _square(fp):
         return None
+    if "vertical" in str(fp.GetFPID().GetLibItemName()).lower() and not is_marked(fp):
+        return None   # it takes its plug from above, wherever its pads sit (vertical RJ45, USB, BNC)
     x0, y0, x1, y1 = _body(fp)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     marker = next((g for g in fp.GraphicalItems() if g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower()),
@@ -113,20 +120,43 @@ def _edge_name(name: str) -> bool:
     return any((FOOTPRINT_DIR / f"{lib}.pretty" / f"{name}.kicad_mod").is_file() for lib in EDGE_LIBS)
 
 
+def is_marked(fp) -> bool:
+    """The footprint carries the library's "PCB Edge" text where the board edge goes."""
+    return any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
+
+
+def is_edge_connector(fp) -> bool:
+    """A socket a cable plugs into from outside the board: marked, from an edge library, or a
+    project copy of such a footprint (it keeps the library's name)."""
+    lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
+    return is_marked(fp) or lib in EDGE_LIBS or _edge_name(name)
+
+
+def _from_above(fp) -> bool:
+    """A socket that takes its plug from above, by its footprint's name or the library's description: no edge needed."""
+    name = str(fp.GetFPID().GetLibItemName()).lower()
+    return "vertical" in name or "horizontal" not in name and bool(re.search(r"\bvert(ical)?\b", fp.GetLibDescription(), re.I))
+
+
 def edge_connectors(board) -> list[dict]:
     """Each edge connector on a loaded board: ref, footprint, mouth side, how far its mouth sits
     inside the board edge (mm, negative = past it) and the move that makes it flush."""
     segs = _outline_segments(board)
     out = []
     for fp in board.GetFootprints():
-        lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName())
-        marked = any(g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower() for g in fp.GraphicalItems())
-        if not (marked or lib in EDGE_LIBS or _edge_name(name)):   # a project copy keeps the library's name
+        marked = is_marked(fp)
+        if not is_edge_connector(fp):
             continue
         m = _mouth(fp)
         e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "marked": marked}
         if m is None:
-            e["note"] = "its mouth can't be told from the footprint (vertical or not square to the board)"
+            if _from_above(fp):
+                e["note"] = "vertical: it takes its plug from above"
+            elif not _square(fp):
+                e["not_checked"] = "not checked whether its mouth is on the board edge, as it isn't square to the board"
+            else:
+                e["not_checked"] = ("not checked whether its mouth is on the board edge: which side that is can't be told from the footprint. "
+                                    "Look at it, or give it a footprint with a PCB Edge marker (the fit_edge_connector prompt)")
         else:
             at, d = m
             gap = _to_edge(segs, at, d)
@@ -146,23 +176,32 @@ def check_edge_connectors(board_path: str) -> dict:
     jack, RJ45, audio, edge coax, or any footprint with a "PCB Edge" marker) must have its mouth
     flush with the edge or past it, or the plug can't seat. Fails each one whose mouth sits more
     than 0.1 mm inside the edge, or faces no edge, with move_mm, the move (move footprint by) that
-    makes it flush. A socket whose mouth can't be told (vertical, which takes its plug from above,
-    or not square to the board) is listed in notes and doesn't fail. A project copy of a library
-    socket (same footprint name) counts as that socket.
-    A footprint with no "PCB Edge" marker keeps its silk past the mouth, so moving it flush leaves
-    DRC "silkscreen clipped by board edge": follow the fit_edge_connector prompt instead (a project
-    copy with the marker, which auto_place then puts on the edge).
-    Returns {passed, connectors [{ref, footprint, faces, set_back_mm, move_mm}], failures, notes}."""
+    makes it flush. A vertical socket, which takes its plug from above, is only a note. One whose mouth
+    can't be told from its footprint, or that isn't square to the board, is listed in not_checked.
+    A project copy of a library socket (same footprint name) counts as that socket.
+    auto_place seats a socket whose mouth it can tell on an edge it fits, marked or not (one that
+    fits no edge is placed inside the board like any part, or left in `unplaced`: this check then
+    fails it); a mouth it can't tell (most barrel jacks, many RJ45s) is
+    placed like any connector. With no "PCB Edge" marker the mouth is taken as the body's end, which
+    is flush: most real sockets are meant to overhang by 0.5-1.5 mm, which only the marker tells.
+    Such a footprint also keeps its silk past the mouth, so flush on the edge it leaves DRC
+    "silkscreen clipped by board edge" (fab_package's silk_edge): the fit_edge_connector prompt makes
+    a project copy with the marker and without that silk.
+    Returns {passed (null: nothing failed, but not all could be checked), connectors [{ref, footprint,
+    faces, set_back_mm, move_mm}], failures, not_checked, notes}."""
     b = load(board_path)
     rows = edge_connectors(b)
-    fails, notes = [], []
+    fails, notes, unknown = [], [], []
     for e in rows:
-        if "note" in e:
+        if "not_checked" in e:
+            unknown.append(f"{e['ref']} ({e['footprint']}): {e['not_checked']}")
+        elif "note" in e:
             (fails if "no board edge" in e["note"] else notes).append(f"{e['ref']}: {e['note']}")
         elif e["set_back_mm"] > _TOL:
             fails.append(f"{e['ref']} ({e['footprint']}): its mouth faces {e['faces']} but sits {e['set_back_mm']} mm "
                          f"inside the board edge, so a plug may not seat: move it by {e['move_mm']} mm"
                          + ("" if e["marked"] else ", or follow the fit_edge_connector prompt (its footprint has no "
                             "PCB Edge marker)"))
-    return {"passed": not fails, "connectors": rows, "failures": fails, "notes": notes}
+    return {"passed": False if fails else None if unknown else True, "connectors": rows, "failures": fails, "not_checked": unknown,
+            "notes": notes}
 

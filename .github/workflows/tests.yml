@@ -1,4 +1,8 @@
-# Full test suite on Linux and Windows, each with KiCad 10, its ngspice and Renode installed.
+# Full test suite on Linux and Windows, each with everything README's Setup lists: KiCad 10 with its 3D
+# models, ngspice, Renode, ARM GCC and AVR GCC. Keep the two in step. The suite is cut into parts that run side by
+# side, by file and measured time (tests/ci_parts.py); the job "all tests" is the one to require: it is green only
+# when every part passed, together they ran each test of a plain run once, and none was skipped that
+# tests/ci_skips.json does not allow.
 name: tests
 
 on:
@@ -10,35 +14,66 @@ on:
 permissions:
   contents: read
 
+# A pull request's older run stops when a newer commit arrives. Runs on main each have their own group: none is cut short.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   RENODE_VERSION: "1.17.1"   # the version test_run_firmware.py takes its expected outputs from
+  ARM_GCC_VERSION: "13.2.rel1"   # the version Ubuntu 24.04's gcc-arm-none-eabi is built from
+  ARM_GCC_WINDOWS_SHA256: 51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f
+  # Arduino's build of avr-gcc 7.3.0 (Ubuntu's gcc-avr is the same version); the hash is in Arduino's package index
+  AVR_GCC_WINDOWS: avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip
+  AVR_GCC_WINDOWS_SHA256: a54f64755fff4cb792a1495e5defdd789902a2a3503982e81b898299cf39800e
+  ARDUINO_CORE_COMMIT: 42fa4a1ea1b1b11d1cc0a60298e529d37f9d14bd   # ArduinoCore-avr 1.8.6, as Ubuntu's arduino-core-avr
+  LIBOPENCM3_COMMIT: a3977e14519e4cff8d1feb96445655465797908b   # the one tests/test_usb.py names
 
 jobs:
   test:
+    name: ${{ matrix.os }} part ${{ matrix.part }} of ${{ matrix.parts }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022]
+        # the check in "all tests" says how many parts each system has. A Windows runner is slower, some by half again
+        include:
+          - {os: ubuntu-24.04, part: 1, parts: 5}
+          - {os: ubuntu-24.04, part: 2, parts: 5}
+          - {os: ubuntu-24.04, part: 3, parts: 5}
+          - {os: ubuntu-24.04, part: 4, parts: 5}
+          - {os: ubuntu-24.04, part: 5, parts: 5}
+          - {os: windows-2022, part: 1, parts: 8}
+          - {os: windows-2022, part: 2, parts: 8}
+          - {os: windows-2022, part: 3, parts: 8}
+          - {os: windows-2022, part: 4, parts: 8}
+          - {os: windows-2022, part: 5, parts: 8}
+          - {os: windows-2022, part: 6, parts: 8}
+          - {os: windows-2022, part: 7, parts: 8}
+          - {os: windows-2022, part: 8, parts: 8}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install KiCad 10 and ngspice (Linux)
+      - name: Install KiCad 10, its 3D models, ngspice, ARM GCC and AVR GCC (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates ngspice libngspice0
+          sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
+            kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
+            gcc-avr avr-libc arduino-core-avr
+          df -h /
           # pcbnew is built for the system Python, so the venv sees system site-packages
           /usr/bin/python3 -m venv --system-site-packages .venv
           echo "PY=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
           # main's defaults are Windows paths; APPDATA makes app.py land on KiCad's own config folder
           echo "KICAD_BIN=/usr/bin" >> "$GITHUB_ENV"
           echo "APPDATA=$HOME/.config" >> "$GITHUB_ENV"
+          echo "KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels" >> "$GITHUB_ENV"
 
       - name: Install KiCad 10 (Windows; ngspice comes with it)
         if: runner.os == 'Windows'
@@ -46,12 +81,55 @@ jobs:
           choco install kicad -y --no-progress
           bin="/c/Program Files/KiCad/10.0/bin"
           echo "PY=$bin/python.exe" >> "$GITHUB_ENV"
-          echo "$bin" >> "$GITHUB_PATH"
+          # a Windows path: bash also finds programs in /c/..., but Python and other Windows programs don't
+          cygpath -w "$bin" >> "$GITHUB_PATH"
+
+      - name: Install ARM GCC ${{ env.ARM_GCC_VERSION }} (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p "$RUNNER_TEMP/armgcc" && cd "$RUNNER_TEMP/armgcc"
+          curl -fsSL --retry 3 -o a.zip "https://developer.arm.com/-/media/Files/downloads/gnu/$ARM_GCC_VERSION/binrel/arm-gnu-toolchain-$ARM_GCC_VERSION-mingw-w64-i686-arm-none-eabi.zip"
+          echo "$ARM_GCC_WINDOWS_SHA256  a.zip" | sha256sum -c
+          7z x -y a.zip > /dev/null
+          exe=$(find "$PWD" -name arm-none-eabi-gcc.exe | head -1)
+          test -n "$exe"
+          cygpath -w "$(dirname "$exe")" >> "$GITHUB_PATH"
+
+      - name: Install AVR GCC and the Arduino core (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p "$RUNNER_TEMP/avrgcc" && cd "$RUNNER_TEMP/avrgcc"
+          curl -fsSL --retry 3 -o a.zip "https://downloads.arduino.cc/tools/$AVR_GCC_WINDOWS"
+          echo "$AVR_GCC_WINDOWS_SHA256  a.zip" | sha256sum -c
+          7z x -y a.zip > /dev/null
+          exe=$(find "$PWD" -path '*/bin/avr-gcc.exe' | head -1)
+          test -n "$exe"
+          cygpath -w "$(dirname "$exe")" >> "$GITHUB_PATH"
+          git init -q core && git -C core fetch -q --depth 1 https://github.com/arduino/ArduinoCore-avr "$ARDUINO_CORE_COMMIT"
+          git -C core checkout -q FETCH_HEAD
+          echo "ARDUINO_AVR=$(cygpath -w "$PWD/core")" >> "$GITHUB_ENV"
+
+      # its USB serial driver, unmodified, is test firmware; on Windows that one test says it is skipped
+      - name: Build libopencm3 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          d="$RUNNER_TEMP/libopencm3"
+          git init -q "$d" && git -C "$d" fetch -q --depth 1 https://github.com/libopencm3/libopencm3 "$LIBOPENCM3_COMMIT"
+          git -C "$d" checkout -q FETCH_HEAD
+          make -s -C "$d" -j4 TARGETS=stm32/f0 lib > /dev/null
+          echo "LIBOPENCM3=$d" >> "$GITHUB_ENV"
 
       - name: Check KiCad is version 10
         run: |
           kicad-cli version
           "$PY" -c "import pcbnew; v = pcbnew.Version(); print(v); assert v.startswith('10.')"
+
+      - name: Check Python finds the programs the tests run
+        run: |
+          "$PY" -c "import shutil, sys; gone = [t for t in ('kicad-cli', 'arm-none-eabi-gcc', 'avr-gcc', 'node') if not shutil.which(t)]; sys.exit(f'not on PATH for Python: {gone}' if gone else 0)"
+          arm-none-eabi-gcc --version
+          avr-gcc --version
+          node --version
 
       - name: Library tables (what KiCad copies on first start)
         run: |
@@ -81,21 +159,72 @@ jobs:
           "$PY" -m pip install --upgrade pip
           "$PY" -m pip install -r requirements-test.txt pytest-timeout
 
-      - name: Tests (tests/test_*.py)
+      # the RP2040's own SDK and examples, and a stock Linux to be a simulated device's USB host. On Windows the tests
+      # that need them say they are skipped
+      - name: Pico SDK, TinyUSB and a Linux for the USB tests (Linux)
+        if: runner.os == 'Linux'
         run: |
-          "$PY" -m pytest tests/test_*.py -p no:cacheprovider -q -rfE --timeout=900 \
-            -W error::ResourceWarning --continue-on-collection-errors
+          sudo apt-get install -y --no-install-recommends libstdc++-arm-none-eabi-newlib cmake ninja-build \
+            qemu-system-x86 busybox-static zstd cpio
+          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "https://github.com/$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          cd "$RUNNER_TEMP"
+          fetch pico-sdk raspberrypi/pico-sdk 2.1.1
+          fetch pico-examples raspberrypi/pico-examples sdk-2.1.1
+          fetch tinyusb hathach/tinyusb 7b6a8027232c8d606d21a8d839a563cd3f0a3a57
+          # the kernel's files are only read, nothing is installed
+          mkdir -p linux/deb && cd linux/deb
+          k=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}' | sed 's/^linux-image-//')
+          apt-get download "linux-image-$k" "linux-modules-$k" "linux-modules-extra-$k"
+          for d in *.deb; do dpkg -x "$d" ..; done
+          chmod -R a+rX ..
+          { echo "PICO_SDK_PATH=$RUNNER_TEMP/pico-sdk"; echo "PICO_EXAMPLES_PATH=$RUNNER_TEMP/pico-examples"
+            echo "TINYUSB_PATH=$RUNNER_TEMP/tinyusb"
+            echo "BOARDMAN_LINUX=$RUNNER_TEMP/linux"; } >> "$GITHUB_ENV"
 
-      - name: Whole-flow scripts (tests/*_test.py)
-        if: success() || failure()
-        env:
-          PYTHONHASHSEED: "0"   # as tests/run_tests.py runs them
+      - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
+        run: '"$PY" -m kicad_mcp.fwsim'
+
+      - name: This part's tests (tests/test_*.py)
         run: |
-          fails=0
-          for s in tests/*_test.py; do
-            [ "$s" = tests/TEMPLATE_test.py ] && continue
-            echo "::group::$s"
-            if "$PY" "$s"; then echo "PASS $s"; else echo "FAIL $s"; fails=$((fails + 1)); fi
-            echo "::endgroup::"
-          done
-          [ "$fails" -eq 0 ]
+          code=0
+          "$PY" tests/ci_parts.py collect "$RUNNER_TEMP/record" || code=1
+          "$PY" tests/ci_parts.py tests ${{ matrix.os }} ${{ matrix.part }} ${{ matrix.parts }} "$RUNNER_TEMP/record" || code=1
+          exit $code
+
+      - name: This part's whole-flow scripts (tests/*_test.py)
+        if: success() || failure()
+        run: |
+          "$PY" tests/ci_parts.py scripts ${{ matrix.os }} ${{ matrix.part }} ${{ matrix.parts }} "$RUNNER_TEMP/record"
+
+      - name: Keep the record of what ran
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/record
+          retention-days: 14
+          overwrite: true   # a part run again replaces its record
+
+  all:
+    name: all tests
+    needs: test
+    if: always()   # a part that failed, was cancelled or never ran must not leave this one skipped, which reads as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Every part passed
+        run: |
+          echo "the parts together: ${{ needs.test.result }}"
+          [ "${{ needs.test.result }}" = success ]
+
+      - uses: actions/checkout@v4
+        if: always()
+
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          path: records   # a folder for each part
+
+      - name: Together they ran every test of a plain run, once
+        if: always()
+        run: python3 tests/ci_parts.py check records ubuntu-24.04:5 windows-2022:8

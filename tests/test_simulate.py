@@ -185,6 +185,19 @@ def test_parts_without_a_model_are_skipped_not_fatal(work):
     P.postcondition(run, gen, holds, seeds=range(4))
 
 
+def test_cosim_finds_ngspice_beside_kicad_without_kicad_bin_set(work, monkeypatch):
+    """Catches: co-simulation looking for KiCad's ngspice only when the KICAD_BIN environment variable is
+    set. A plain Windows install sets none, so ngspice.dll beside kicad-cli was never found."""
+    import os
+    from kicad_mcp import app, cosim_spice
+    lib = work / ("ngspice.dll" if os.name == "nt" else "libngspice.so")
+    lib.write_bytes(b"")
+    monkeypatch.delenv("KICAD_BIN", raising=False)
+    monkeypatch.delenv("NGSPICE_LIB", raising=False)
+    monkeypatch.setattr(app, "KICAD_BIN", work)
+    assert cosim_spice.ngspice_lib() == str(lib)
+
+
 def test_ngspice_found_when_not_beside_kicad_cli(work, monkeypatch):
     """Catches: on Linux, KiCad's ngspice is the system's libngspice0 (/usr/lib/...), not a file beside
     kicad-cli in KICAD_BIN; looking only there failed every simulation with 'cannot load ngspice'."""

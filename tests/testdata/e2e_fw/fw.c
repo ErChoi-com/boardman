@@ -134,7 +134,7 @@ int main(void) {
     REG(I2C1 + 0x1C) = 40;                                             /* 100 kHz */
     REG(I2C1 + 0x20) = 9;
     REG(I2C1 + 0x00) = (1u << 0) | (1u << 10);                         /* PE, ACK */
-    puts_("tracewright e2e: hello\r\n");
+    puts_("boardman e2e: hello\r\n");
     int id = rd(BME280_ID);
     if (id < 0) puts_("BME280: no answer\r\n");
     else { puts_("BME280 id "); puthex((uint8_t)id); puts_("\r\n"); temperature(); }

@@ -21,7 +21,7 @@ Nothing in the engine or the tools changes.
 
 Constraints come in two layers: the registered defaults (the fixed rules), then the designer's own
 requirements for this design: the "layout" block of the project's intent.json, then
-<project>/tracewright_constraints.json, then a tool call's own `constraints` argument. Each layer can set
+<project>/boardman_constraints.json, then a tool call's own `constraints` argument. Each layer can set
 weights, move terms between hard and soft ("hard": [...], "soft": [...]), and set parameters:
 
     {"pcb": {"weights": {"vias": 2}, "hard": ["copper_over_text"], "params": {"decap_max_mm": 2.5}},
@@ -45,7 +45,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-FILE = "tracewright_constraints.json"
+FILE = "boardman_constraints.json"
 SIDES = ("pcb", "schematic")
 
 
@@ -205,7 +205,7 @@ def _merge(base: dict, over: dict, side: str, where: str) -> dict:
 
 def load(path: str | None, side: str, override: dict | None = None) -> dict:
     """The constraints in force: registered defaults, then the project's intent.json "layout" block, then
-    <project>/tracewright_constraints.json, then `override`. -> {"weights", "hard", "params", "sources"}."""
+    <project>/boardman_constraints.json, then `override`. -> {"weights", "hard", "params", "sources"}."""
     if side not in SIDES:
         raise ValueError(f"side must be one of {SIDES}")
     out = _defaults(side)
@@ -307,7 +307,7 @@ EXTRA_FILES = (FILE, "intent.json", "kicad_mcp_style.json", "kicad_mcp_layout.js
 
 
 def copy_design(path: str, dst: Path) -> Path:
-    """Copy the project holding `path` (its design files, as checkpoints keeps them, and the tracewright
+    """Copy the project holding `path` (its design files, as checkpoints keeps them, and the boardman
     settings files) into dst; returns where `path` is in the copy. Sub-folders holding a .kicad_pro of
     their own (other projects, earlier candidate copies) are left out. A file with no project is copied
     with its own folder's design files."""
@@ -335,6 +335,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
     """Run each spec in its own Python process, `workers` at a time. A spec names its worker function as
     "module:function" (spec["worker"]); the function gets the spec and returns a JSON-able dict. Separate
     processes because pcbnew and the router keep global state, and so candidates run side by side."""
+    from .kicad import cli
     work.mkdir(parents=True, exist_ok=True)
     root = str(Path(__file__).resolve().parents[1])
 
@@ -346,9 +347,9 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         t0 = time.time()
         try:
-            r = subprocess.run([sys.executable, "-m", "kicad_mcp.explore_core", str(f), str(o)], env=env,
-                               capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                               timeout=int(spec.get("timeout", 3600)))
+            r = cli.python([str(f), str(o)], env=env, module="kicad_mcp.explore_core",
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           timeout=int(spec.get("timeout", 3600)))
             tail = (r.stderr or r.stdout)[-400:]
             ok = r.returncode == 0
         except subprocess.TimeoutExpired:

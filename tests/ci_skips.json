@@ -1,0 +1,14 @@
+{
+ "ubuntu-24.04": {},
+ "windows-2022": {
+  "tests/test_backends.py": [14, "the RP2040's third of the contract: no Pico SDK on the Windows runner"],
+  "tests/test_circuit_props.py": [14, "needs ngspice as a program; KiCad for Windows ships only its DLL"],
+  "tests/test_cosim_gamepad.py": [1, "reads the simulator's memory use from /proc"],
+  "tests/test_fwsim_avr.py": [1, "stops a process with SIGSTOP"],
+  "tests/test_fwsim_rp2040.py": [13, "no Pico SDK on the Windows runner"],
+  "tests/test_pcb_models_stackup.py": [1, "KiCad's demos are not installed there"],
+  "tests/test_simulate.py": [1, "for systems without ngspice.dll beside kicad-cli"],
+  "tests/test_usb.py": [2, "libopencm3 is built on Linux only"],
+  "tests/test_usbip.py": [9, "a stock Linux in QEMU is the USB host"]
+ }
+}

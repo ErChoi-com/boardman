@@ -10,6 +10,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from kicad_mcp.app import KICAD_SHARE  # noqa: E402
 
 
 async def main():
@@ -62,7 +64,9 @@ async def main():
         await call("run_erc", schematic_path=sch)
 
         # schematic move on a real demo schematic
-        demo = next(Path(r"C:\Program Files\KiCad\10.0\share\kicad\demos").rglob("*.kicad_sch"))
+        demos = sorted((KICAD_SHARE / "demos").rglob("*.kicad_sch"))
+        assert demos, f"no KiCad demo projects in {KICAD_SHARE / 'demos'} (Linux: the kicad-demos package)"
+        demo = demos[0]
         sch2 = work / demo.name
         shutil.copy(demo, sch2)
         syms = await call("list_schematic_symbols", schematic_path=str(sch2))

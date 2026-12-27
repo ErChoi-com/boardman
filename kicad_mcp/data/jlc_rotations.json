@@ -1,5 +1,5 @@
 {
- "_about": "Footprint-name \u2192 JLCPCB CPL rotation/offset corrections. KiCad footprints use IPC-7351 zero orientation (pin 1 top-left), JLC's assembly library mostly uses the reel (EIA-481) orientation, so some packages need a fixed rotation added before upload. Patterns are Python regexes matched (re.search) against the footprint name without its library prefix; the first match wins. Values are the community-maintained JLC correction facts (the cpl_rotations_db that Bouni's kicad-jlcpcb-tools downloads from matthewlai/JLCKicadTools), re-expressed as data. Per-part overrides: put a 'JLC Rotation Offset' (degrees) and/or 'JLC Position Offset' ('x,y' mm) field on the symbol/footprint, or add rules to <project>/.copper/jlc_rotations.json (same format; project rules are tried first). Always confirm orientation in JLC's 3D/CPL preview.",
+ "_about": "Footprint-name \u2192 JLCPCB CPL rotation corrections. KiCad footprints use IPC-7351 zero orientation (pin 1 top-left), JLC's assembly library mostly uses the reel (EIA-481) orientation, so some packages need a fixed rotation added before upload. Patterns are Python regexes matched (re.search) against the footprint name without its library prefix; the first match wins. Values are the community-maintained JLC correction facts (the cpl_rotations_db that Bouni's kicad-jlcpcb-tools downloads from matthewlai/JLCKicadTools), re-expressed as data. The table's two position offsets are not used: they are added to the footprint's origin there, in the board's axes, so they fit one turn of the part only; positions here are the middle of the pads. Per-part overrides: put a 'JLC Rotation Offset' (degrees) and/or 'JLC Position Offset' ('x,y' mm from the middle of the pads, x right and y down as the footprint is drawn in its library; it turns with the part) field on the symbol/footprint, or add rules to <project>/jlc_rotations.json (same format, 'offset': [x, y] as that field; project rules are tried first). Always confirm orientation in JLC's 3D/CPL preview.",
  "bottom_side": "rotation_bottom = (180 - kicad_rotation) % 360, then + correction (same convention as kicad-jlcpcb-tools)",
  "rules": [
   {
@@ -44,7 +44,8 @@
   },
   {
    "pattern": "^SOP-4_",
-   "rotation": 0
+   "rotation": 0,
+   "check": "angle: the tables have two rows for this part, 0 and 270 degrees, and the tools differ in which one they use"
   },
   {
    "pattern": "^SOP-(?!18_)",
@@ -175,12 +176,16 @@
    "rotation": 270
   },
   {
+   "pattern": "^USB_C_Receptacle_HRO_TYPE-C-31-M-(12|17)",
+   "rotation": 0,
+   "check": "angle: matthewlai/JLCKicadTools turns this connector 180 degrees, the tables made from it do not, so it is left as drawn",
+   "opening": [0, 1]
+  },
+  {
    "pattern": "^USB_C_Receptacle_XKB_U262-16XN-4BVC11",
    "rotation": 0,
-   "offset": [
-    1.44,
-    0.0
-   ]
+   "check": "position: the community table moves this connector 1.44 mm; which point JLC places it by is not known here, so it is at the middle of its pads",
+   "opening": [0, 1]
   },
   {
    "pattern": "^Relay_DPDT_Omron_G6K-2F-Y",
@@ -228,11 +233,7 @@
   },
   {
    "pattern": "^PinHeader_2x05_P1\\.27mm_Vertical",
-   "rotation": 90,
-   "offset": [
-    2.54,
-    0.635
-   ]
+   "rotation": 90
   },
   {
    "pattern": "^LED_WS2812B-2020_PLCC4_2.0x2.0mm",
