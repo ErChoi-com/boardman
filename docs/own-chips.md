@@ -16,7 +16,7 @@ A chip is a folder. `examples/chips/` has three that work:
 | [`qdec16`](../examples/chips/qdec16/README.md) | counts a rotary encoder | registers to read and write, a filter, flags; firmware for an STM32F072 |
 | [`servo4`](../examples/chips/servo4/README.md) | pulses for four servos | no SPI, plain wires, a reset that is active high |
 
-- **The Verilog:** one module is the whole chip and its ports are the pins. A pin that works both ways is an `inout`, `assign dq = on ? out : 1'bz;`.
+- **The Verilog:** one module is the whole chip and its ports are the pins. A pin that works both ways is an `inout`, `assign dq = on ? out : 1'bz;` (on an iCE40 or as a plain chip; fitting one to an ECP5 is refused).
 - **`chip.json`:** what the Verilog doesn't say.
 
   ```json

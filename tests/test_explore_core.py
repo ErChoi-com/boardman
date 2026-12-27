@@ -379,8 +379,8 @@ def test_scored_rows():
 
 
 def test_run_all_reports_failures_and_refuses_other_modules(work):
-    """Mistake caught: a crashing or missing worker taking the whole search down, a worker that is not an
-    explore worker being run from a spec file, or a timed-out worker hanging the search."""
+    """Mistake caught: a crashing or missing worker taking the whole search down, a worker that is not
+    boardman's own being run from a spec file, or a timed-out worker hanging the search."""
     specs = [{"worker": "kicad_mcp.explore.explore_core:no_such_function", "name": "a"},
              {"worker": "os:getcwd", "name": "b"},
              {"worker": "kicad_mcp.explore.explore_core:describe", "name": "c"},
@@ -388,7 +388,7 @@ def test_run_all_reports_failures_and_refuses_other_modules(work):
     out = E.run_all(specs, 2, work / "runs")
     assert [o["name"] for o in out] == ["a", "b", "c", "d"]
     assert "AttributeError" in out[0]["error"]
-    assert "not an explore worker" in out[1]["error"]
+    assert "not one of ours" in out[1]["error"]
     assert "TypeError" in out[2]["error"] or "KeyError" in out[2]["error"]
     assert "timed out" in out[3]["error"]
     assert all("seconds" in o for o in out)
@@ -407,7 +407,7 @@ def test_workers_start_where_python_ignores_pythonpath(work, monkeypatch):
         exe.chmod(0o755)
         monkeypatch.setattr(sys, "executable", str(exe))
     out = E.run_all([{"worker": "os:getcwd", "name": "a"}], 1, work / "runs")
-    assert "not an explore worker" in out[0]["error"], out      # kicad_mcp's own answer: it was imported
+    assert "not one of ours" in out[0]["error"], out      # kicad_mcp's own answer: it was imported
 
 
 def test_copy_design_copies_the_project_but_not_earlier_copies(work):

@@ -45,8 +45,8 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
 def _main(spec_file: str, out_file: str) -> None:
     spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
     mod, fn = spec["worker"].split(":")
-    if not mod.startswith("kicad_mcp.explore.") and mod != "kicad_mcp.design.netlist_design":
-        raise ValueError(f"not an explore worker: {spec['worker']}")
+    if not mod.startswith("kicad_mcp."):
+        raise ValueError(f"not one of ours: {spec['worker']}")
     t0 = time.time()
     try:
         res = getattr(importlib.import_module(mod), fn)(spec)

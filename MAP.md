@@ -31,7 +31,7 @@ In `kicad_mcp/`, highest first:
 - `pcb/`: everything on a board: parts, tracks, zones, rules, placement, routing.
 - `sch/`: everything on a schematic: symbols, wires, sheets, drawing and tidying it.
 - `calc/`: calculators; they know nothing of a design.
-- `kicad/`: KiCad itself: where it is, kicad-cli, the file format.
+- `kicad/`: KiCad itself: where it is, kicad-cli, the file format, jobs side by side in processes of their own.
 - `app.py`: the MCP server object, tool groups and families, and the open board. `answer.py`, `compact.py`: how much of an
   answer is sent, and its short form.
 - `_copper/`, `_mixelpixx/`: other projects' code, unchanged (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
