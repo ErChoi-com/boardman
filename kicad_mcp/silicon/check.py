@@ -97,13 +97,15 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
     return {"tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
 
 
-def check(path, stage: str = "test", seconds: float = SECONDS) -> dict:
+def check(path, stage: str = "test", kit: str | None = None, seconds: float = SECONDS) -> dict:
     """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
     symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
-    layout.lay_out); status and passed are of both."""
+    layout.lay_out); status and passed are of both. kit: another chip kit than the chip.json's, to try the same design in."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
     desc = load(path)
+    if kit and kit != desc.kit:
+        desc = replace(desc, kit=kit, cells=None)
     built = build(desc)
     if stage == "layout":
         clear(desc)

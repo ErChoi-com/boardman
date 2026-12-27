@@ -41,14 +41,14 @@ def create_own_chip(directory: str, part: str, like: str = "btn8") -> dict:
 
 
 @mcp.tool()
-def check_own_chip(path: str, stage: str = "test") -> dict:
+def check_own_chip(path: str, stage: str = "test", kit: str | None = None) -> dict:
     """Compile a chip of your own (its chip.json or folder) with Verilator and run the tests in the test.py beside it.
     This runs the chip's code and its tests on this computer. Returns {part, status, passed, tests_passed: how
     many, tests_failed: [{test, why, waves}], symbol_pins}: a failed test has a waveform file for GTKWave or
     Surfer; without tests the chip is 'not checked'. An error in the Verilog is raised with its file and line. symbol_pins
     is what create(symbol={...}) takes as pins; give the symbol the part number as its name.
-    stage 'layout': after its tests, make it into gates of the open GF180MCU chip kit, place and wire them, and check
+    stage 'layout': after its tests, make it into gates of an open chip kit, place and wire them, and check
     the result: design rules, layout against gates, timing, and the same tests on the gates (LibreLane; some minutes).
     Adds layout: {status, passed, checks_passed, checks_failed, size_um, cells, fastest_clock_mhz, power_mw, files}. It
-    makes files, and orders nothing."""
-    return C.check(path, stage)
+    makes files, and orders nothing. kit: gf180mcuD, sky130A or another that LibreLane has, instead of the chip.json's."""
+    return C.check(path, stage, kit)
