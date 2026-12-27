@@ -1,13 +1,11 @@
 """Runs a chip's own tests: every test_* function of the test.py beside its chip.json, each with a ChipSim fresh out of reset.
 
-In a process of its own (python -m kicad_mcp.silicon.check <chip.json> <results.json>), since the chip's Verilog and its tests can
-hang or crash. A test that fails is run again with a waveform file, waves/<test>.vcd beside the chip.
+In a process of its own (_child), since the chip's Verilog and its tests can hang or crash. A test that fails is run again with a waveform file, waves/<test>.vcd beside the chip.
 """
 from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -27,6 +25,13 @@ STAGES = ("test", "layout")
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 PIN_TYPES = {True: "output", False: "input"}
 MAX_TEXT = 2000
+# KiCad's Python for Windows ignores PYTHONPATH. The chip's folder comes last, so that a file in it can't take the place of a module
+CHILD = """import sys
+sys.path[0] = sys.argv[1]
+sys.path.append("")
+from kicad_mcp.silicon.check import _child
+_child(*sys.argv[2:])
+"""
 
 
 def _why(e: BaseException) -> str:
@@ -77,10 +82,9 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
     with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
         results = Path(tmp) / "results.json"
         try:
-            r = subprocess.run([sys.executable, "-m", __name__, str(desc.path), str(results), *([str(gates)] if gates else [])],
+            r = subprocess.run([sys.executable, "-c", CHILD, root, str(desc.path), str(results), *([str(gates)] if gates else [])],
                                cwd=desc.folder, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
-                               stdin=subprocess.DEVNULL,
-                               env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)})
+                               stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return {**out, **verdict(True, f"its tests were still running after {seconds:g} s: stopped")}
         if not results.is_file():
@@ -112,8 +116,9 @@ def check(path, stage: str = "test", seconds: float = SECONDS) -> dict:
     return {**out, "layout": laid, **overall({"its own tests": tests, "layout": laid})}
 
 
-if __name__ == "__main__":
-    chip = load(sys.argv[1])
-    if len(sys.argv) > 3:
-        chip = replace(chip, sources=(Path(sys.argv[3]),))
-    Path(sys.argv[2]).write_text(json.dumps(run_tests(chip)), encoding="utf-8")
+def _child(path: str, results: str, gates: str | None = None) -> None:
+    """The process that check starts: the chip's tests, their results as JSON."""
+    chip = load(path)
+    if gates:
+        chip = replace(chip, sources=(Path(gates),))
+    Path(results).write_text(json.dumps(run_tests(chip)), encoding="utf-8")
