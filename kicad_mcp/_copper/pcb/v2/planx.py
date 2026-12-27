@@ -43,7 +43,8 @@ V2_GLOBAL: dict = {
               "is room, up to 2 x the clearance, for at most 2 % more length; a number = that target gap in mm "
               "(a net whose clearance is already that wide is left alone); false = off",
     "plane_rescue": "v2: true (default) = a connection with no way on the signal layers may cross a plane layer "
-                    "(inner layer left out of global.layers because a pour covers it); false keeps planes untouched",
+                    "(inner layer a pour covers); false keeps planes untouched, and is what a plan that names "
+                    "global.layers itself gets unless it says true: those are the layers, no others",
     "via_frugal": "v2: true (default) = a board without plane layers is first routed at 3 x via_cost and that result "
                   "kept when it is complete and clean (fewer vias, longer detours); false = the plain run only",
     "constraints": "v2: 'auto' (default: the plan's length groups / pairs / widths plus what KiCad's rules, net classes "
@@ -333,6 +334,8 @@ def resolve(board, plan: dict | None, cfg) -> V2Cfg:
         x.stages = tuple(s for s in STAGES if s in st or s == "classify")
         if "classify" not in st:
             x.warnings.append("global.stages: 'classify' always runs (every other stage needs its connections)")
+    if g.get("layers"):
+        x.plane_rescue = False          # the caller named the layers: a cut in a plane is not theirs to find out later
     if g.get("tile_mm") is not None:
         x.tile_mm = num(g["tile_mm"], "global.tile_mm", 0.25, 5.0)
     if g.get("negotiation_iters") is not None:
