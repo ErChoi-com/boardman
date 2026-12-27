@@ -149,7 +149,7 @@ def route(board_path: str, passes: int = 100, timeout_s: int = 600, keep_existin
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"Freerouting didn't finish in {timeout_s}s; raise timeout_s or lower passes")
     if not ses.exists():
-        raise RuntimeError(f"Freerouting wrote no session (exit {r.returncode}): {(r.stderr or r.stdout)[-1500:]}")
+        raise RuntimeError(f"Freerouting wrote no session (exit {r.returncode}): {r.stderr or r.stdout}")
     res = _import(board_path, ses, keep_existing_tracks)
     unrouted = None
     m = re.findall(r"(\d+)\s+unrouted", r.stdout + r.stderr)

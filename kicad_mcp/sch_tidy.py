@@ -1173,8 +1173,8 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
         after = _netlist_partition(sch.path)
         if after != before:
             sch.path.write_text(original, encoding="utf-8")
-            raise RuntimeError(f"connectivity would change (lost {sorted(map(sorted, before - after))[:5]}, "
-                               f"gained {sorted(map(sorted, after - before))[:5]}); the file was restored")
+            raise RuntimeError(f"connectivity would change (lost {sorted(map(sorted, before - after))}, "
+                               f"gained {sorted(map(sorted, after - before))}); the file was restored")
     return changed
 
 
@@ -1362,7 +1362,7 @@ def tidy_schematic(schematic_path: str, dry_run: bool = False, grow_paper: bool 
     ok, a, b = _self_check(sch, scan, new)
     if not ok:
         raise RuntimeError(f"tidy_schematic would change the connectivity (internal error; nothing written): "
-                           f"lost {sorted(map(sorted, a[0] - b[0]))[:4]}, gained {sorted(map(sorted, b[0] - a[0]))[:4]}")
+                           f"lost {sorted(map(sorted, a[0] - b[0]))}, gained {sorted(map(sorted, b[0] - a[0]))}")
     changed = _commit(sch, original, new, verify, dry_run)
     floating = sum(1 for s, e, q in scan.ncs
                    if not any(_k(p.x + pin["lx"], p.y + pin["ly"]) == _k(*q) for p in scan.parts for pin in p.pins))

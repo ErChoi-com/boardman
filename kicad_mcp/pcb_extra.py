@@ -9,6 +9,7 @@ from pathlib import Path
 import pcbnew
 
 from .courtyard import courtyard_bbox_mm
+from .answer import first
 from .app import (copper_layer, find_fp, iu, fp_info, get_or_create_net, known_net, layer_id, load, load_footprint, mcp, mm,
                   offset, pt, save, width)
 
@@ -297,7 +298,7 @@ def via_report(board_path: str) -> dict:
         if not touch:
             lonely.append({"net": net, "at": [mm(pos.x), mm(pos.y)]})
     return {"total": sum(per.values()), "per_net": per, "sizes_mm(dia/drill)": sizes, "no_net": nonet,
-            "unconnected": lonely[:50]}
+            "unconnected": first(lonely, 50)}
 
 
 @mcp.tool()
@@ -371,7 +372,7 @@ def place_footprint_array(board_path: str, footprint: str, ref_prefix: str, star
     refs = [f"{ref_prefix}{start_index + i}" for i in range(rows * cols)]
     clash = [r for r in refs if r in have]
     if clash:
-        raise ValueError(f"References already used: {clash[:10]}")
+        raise ValueError(f"References already used: {', '.join(clash)}")
     proto = load_footprint(footprint, Path(board_path).parent)
     for i, r in enumerate(refs):
         fp = _clone_fp(b, proto, r)

@@ -870,7 +870,7 @@ def _bench(bid: str) -> Bench:
 @mcp.tool()
 def bench(id: str, press: list[str] | None = None, release: list[str] | None = None, set: dict | None = None,
           uart: dict | None = None, usb: str | None = None, run_s: float | None = None, pause: bool | None = None,
-          restart: bool = False) -> dict:
+          restart: bool = False, close: bool = False) -> dict:
     """Drive an open bench and read it back. press / release: buttons (ref, net or label: 'SW5', 'A') or
     switch pins; set: {input: value}, an analog net to volts, a pin to 'high' / 'low' / 'auto', a
     button to true / false; uart: {name: text} typed into a UART; usb: a HID output report from
@@ -879,7 +879,9 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
     restart: power-cycle the board first, loading the ELF again (after a rebuild), inputs kept.
     Returns the board's state: pins (mode, level, pull, PWM duty), leds, loads, buttons, analog, usb
     (configured, device, the last report), noticed (what the firmware used since the bench opened that isn't
-    simulated), and the UART output since the last bench call."""
+    simulated), and the UART output since the last bench call. close: stop the bench, its Renode and its page."""
+    if close:
+        return bench_close(id)
     b = _bench(id)
     if restart:
         b.restart()

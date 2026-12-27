@@ -342,7 +342,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         rows = _rounds(base, work, did, place, tries, seconds)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
-            raise RuntimeError(f"no try finished: {rows[0]['error']}")
+            raise RuntimeError("no try finished: " + "; ".join(dict.fromkeys(r["error"] for r in rows)))
         best = good[0]
         out = _finishing(best["pcb"], best.get("unplaced") or [])
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since
@@ -431,16 +431,14 @@ def _finishing(pcb: str, unplaced: list[str]) -> dict:
     silk = tidy_silkscreen(pcb)
     m = _measure(pcb)
     d = run_drc(pcb, max_items=None)
-    say = lambda v: f"{v['description']}: " + "; ".join(v["items"][:2])  # noqa: E731
+    say = lambda v: f"{v['description']}: " + "; ".join(v["items"])  # noqa: E731
     left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"
                                                          or v["type"] in SILK_KINDS]
     b = load(pcb)
     off = {**{r: "has a hole that runs over the board edge" for r in _across_edge(b)},
            **{r: "lies off the board" for r in _off_board(b)}, **{r: "found no place on the board" for r in unplaced}}
     left = [f"{r} {why}" for r, why in sorted(off.items())] + left
-    out = {"left": left[:12], **m, **both}
-    if len(left) > 12:
-        out["left_more"] = len(left) - 12
+    out = {"left": left, **m, **both}
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
     return out
