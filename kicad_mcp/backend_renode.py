@@ -28,6 +28,9 @@ GPIO_V2 = ("MODER", 0x00), ("PUPDR", 0x0C), ("IDR", 0x10), ("ODR", 0x14), ("AFRL
 GPIO_F1 = ("CRL", 0x00), ("CRH", 0x04), ("IDR", 0x08), ("ODR", 0x0C)
 TIMER_REGS = (("CR1", 0x00), ("CCMR1", 0x18), ("CCMR2", 0x1C), ("CCER", 0x20), ("PSC", 0x28), ("ARR", 0x2C),
               ("CCR1", 0x34), ("CCR2", 0x38), ("CCR3", 0x3C), ("CCR4", 0x40))
+# STM32's timers whose outputs a break register switches: nothing leaves the chip until BDTR.MOE is set (RM0091 17.4.18)
+MOE_TIMERS = ("timer1", "timer8", "timer15", "timer16", "timer17", "timer20")
+BDTR, MOE = 0x44, 1 << 15
 MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
 COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
@@ -201,6 +204,7 @@ for _name, _path in LEDS:
 _f1_ports()
 def _was_reset(m):
     _odr.clear()
+    _bdtr.clear()
     _f1_ports()
     for again in list(_board.values()):
         again()
@@ -249,6 +253,14 @@ def _f1_read(p, name, offset, value, auto):
     now = _f1_inputs(_f1_cfg(p))
     return (int(value) & ~now) | (_odr.get(name, 0) & now)
 sys.tw_f1_write, sys.tw_f1_read = _f1_write, _f1_read
+_bdtr = {}                                      # Renode's timers don't keep BDTR, which holds MOE: kept here, for two hooks each
+def _bdtr_write(name, offset, value):
+    if offset == BDTR:
+        _bdtr[name] = int(value)
+    return value
+def _bdtr_read(name, offset, value):
+    return _bdtr.get(name, 0) if offset == BDTR else value
+sys.tw_bdtr_write, sys.tw_bdtr_read = _bdtr_write, _bdtr_read
 def _free(port, n, ext, f1):
     _board[port, n] = lambda: _free(port, n, ext, f1)
     p = _m['sysbus.' + port]
@@ -302,9 +314,11 @@ def decode_pin(layout: str, regs: dict, line: int) -> dict:
     return {"mode": mode, "pull": pull, "level": level, "af": af if mode == "af" else None}
 
 
-def timer_duty(regs: dict, ch: int):
-    """A timer channel's output duty 0..1 from its registers, or None while the channel is not driving."""
-    if not regs["CR1"] & 1 or not _bits(regs["CCER"], 4 * ch, 1):
+def timer_duty(regs: dict, ch: int, n: bool = False):
+    """A timer channel's output duty 0..1 from its registers, or None while the channel is not driving. n: its complementary
+    output, CHxN. regs has BDTR for a timer that drives nothing without its MOE bit."""
+    on, on_n = _bits(regs["CCER"], 4 * ch, 1), _bits(regs["CCER"], 4 * ch + 2, 1)
+    if not regs["CR1"] & 1 or not (on_n if n else on) or not regs.get("BDTR", MOE) & MOE:
         return None
     ccmr = regs["CCMR1"] if ch < 2 else regs["CCMR2"]
     ocm = _bits(ccmr, 4 if ch % 2 == 0 else 12, 3)
@@ -320,7 +334,9 @@ def timer_duty(regs: dict, ch: int):
             duty = 1.0 - duty
     else:
         return None                     # frozen / toggle / match modes: no steady duty
-    if _bits(regs["CCER"], 4 * ch + 1, 1):
+    if n and on:
+        duty = 1.0 - duty               # with both outputs on, CHxN is CHx's opposite; alone it follows the reference
+    if _bits(regs["CCER"], 4 * ch + (3 if n else 1), 1):
         duty = 1.0 - duty               # active low output
     return round(duty, 4)
 
@@ -368,8 +384,9 @@ class RenodeBackend(Backend):
             line = int(rest.split("@")[0])
             if any(q["port"] == port and q["line"] == line for q in p["pins"].values()):
                 timers.add(timer)
+        self._moe = [t for t in sorted(timers) if t in p["timers"] and t in MOE_TIMERS]
         for timer in sorted(t for t in timers if t in p["timers"]):
-            for name, off in TIMER_REGS:
+            for name, off in TIMER_REGS + ((("BDTR", BDTR),) if timer in self._moe else ()):
                 self._reg_index.append((timer, name))
                 self._addrs.append(p["timers"][timer] + off)
 
@@ -423,10 +440,13 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\n"
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nBDTR = {BDTR}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
+        for t in self._moe:
+            for when, what in (("BeforePeripheralWrite", "write"), ("AfterPeripheralRead", "read")):
+                r.cmd(f"sysbus SetHook{when} sysbus.{t} \"import sys; value = sys.tw_bdtr_{what}('{t}', offset, value)\"")
 
     # -- the board's side
     def set_inputs(self, pins, volts, driven=frozenset()):
@@ -584,13 +604,16 @@ class RenodeBackend(Backend):
         pins = {}
         for pin, q in p["pins"].items():
             d = decode_pin(p["gpio_layout"] or "v2", regs.get(q["port"], {}), q["line"]) if q["port"] in regs else {}
-            timer = q["timer"]
+            timer, n = q["timer"], bool(q.get("timer_n"))
             if timer is None and d.get("mode") == "af" and d.get("af") is not None:
-                t = p["timer_af"].get(f"{q['port']}#{q['line']}@{d['af']}")
-                timer = tuple(t) if t else None
+                at = f"{q['port']}#{q['line']}@{d['af']}"
+                t = p["timer_af"].get(at)
+                timer, n = tuple(t) if t else None, at in p.get("timer_n_af", ())
             if d.get("mode") == "af" and timer and timer[0] in regs:
-                d["timer"] = f"{timer[0]} ch{timer[1] + 1}"
-                d["duty"] = timer_duty(regs[timer[0]], timer[1])
+                d["timer"] = f"{timer[0]} ch{timer[1] + 1}{'n' if n else ''}"
+                d["duty"] = timer_duty(regs[timer[0]], timer[1], n)
+                if not regs[timer[0]].get("BDTR", MOE) & MOE and regs[timer[0]]["CR1"] & 1:
+                    d["off"] = f"{timer[0]}'s main output enable (BDTR.MOE) isn't set: the chip drives none of its outputs"
             pins[pin] = d
         return pins
 

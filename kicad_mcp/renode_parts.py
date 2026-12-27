@@ -6,7 +6,8 @@ renode_parts(schematic, mcu) looks at every part but the MCU and:
    SPI.Micron_MT25Q -> MT25Q, Sensors.SI70xx -> SI70xx, lower-case x any character); a part
    matches when its name starts with the token and goes on with nothing, a separator, or an
    ordering code (>= MIN_ORDER_SUFFIX characters from a letter: LIS2DW12TR, TMP108AIYFFR). A digit
-   after the token is another part (LM74 vs LM741), and so is one variant letter (LM75 vs LM75B):
+   after the token is another part (LM74 vs LM741), and so is one variant letter (LM75 vs LM75B),
+   also with its packing (LIS3DH vs LIS3DHHTR):
    no match rather than a wrong one; nor does a shorter token win through an ordering code when a
    longer one starts the name (LM75BD is not LM75 + BD when LM75B is known). Names that match
    different classes are refused;
@@ -76,6 +77,8 @@ NOT_ICS = ("R", "C", "L", "FB", "D", "TP", "Y", "X", "JP", "H", "MH", "FID")
 I2C_LINES, SPI_LINES = ("SCL", "SDA"), ("SCK", "MOSI", "MISO")
 MEM_PARAM = "underlyingMemory"
 MUX_CLASS = "SPI.SPIMultiplexer"
+# a Renode class that answers for one member of the family where another is on the board: (class, part number, what differs)
+DIFFERS = (("SPI.Micron_MT25Q", re.compile("MT25QL"), "Renode's model is the 1.8 V MT25QU: its ID reads 20 BB .., this 3 V part's 20 BA .."),)
 VARIANTS = "variants"             # class key: [{re, add}], the part number (normalised) picks the address offset
 PIN_ALIASES = "aliases"           # strap key: other names the datasheet / symbols give the strap pin
 
@@ -143,7 +146,8 @@ def _lead(name: str, rules) -> list:
         return []
     end = max(ends)
     rest = s[end:]
-    code = len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha()
+    # one letter and ST's "TR" (tape and reel) is a variant letter with its packing: LIS3DHHTR is a LIS3DHH, not a LIS3DH
+    code = len(rest) >= MIN_ORDER_SUFFIX and rest[0].isalpha() and not re.fullmatch("[A-Z]TR", rest)
     ok = {"code": True, "exact": not rest or end in seps, "part": not rest or end in seps or code}
     return sorted((tok, rule) for tok, rule in ends[end] if ok[rule])
 
@@ -439,13 +443,15 @@ def _i2c_addr(S, ref: str, cls: str, bus_nets: dict, many: bool, spec: dict | No
 
 
 def _mbit_in_name(name: str, tok: str) -> int | None:
-    """Density in Mbit the part number gives after the family token (MX25R3235F -> 32), or None."""
+    """Density in Mbit the part number gives after the family token (MX25R3235F -> 32, MT25QL01G -> 1024), or None."""
     s, _ = _split(name)
     pat = "".join("[A-Z0-9]" if c == "x" else re.escape(c) for c in tok)
-    m = re.match(pat + r"[A-Z]?(\d+)", s)
+    m = re.match(pat + r"[A-Z]?(\d+)(G?)", s)
     if not m:
         return None
     digits = m.group(1)
+    if digits[0] == "0" and m.group(2):         # 01G, 02G: gigabits
+        return int(digits) * 1024 or None
     for n in range(len(digits), 0, -1):
         v = int(digits[:n])
         if v > 0 and v & (v - 1) == 0:
@@ -540,10 +546,11 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     (from the MCU's part name if None), for the controller names; register_tables: more tables
     (load_register_tables' extra). Returns {attached: [{ref, cls, bus, addr, line, ...; a part from
     a table also model: 'register_table', table: its path, datasheet}], not_modelled: [{ref, why}],
+    differs: [what an attached part's model does unlike the part, as text],
     lines: the repl text lines (devices, memories, SPI multiplexers), gpio: {port: [[pin, target]]}
     to merge into the GPIO port entries (SPI chip selects)}."""
     from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, read_firmware, renode_cpu
-    S = _Sch(schematic, mcu)
+    S = _Sch(schematic, mcu, fitted=True)
     fw = read_firmware(firmware) if firmware else None
     if cpu is None:
         cpu = next((renode_cpu(n) for n in S.part_names if renode_cpu(n)), None)
@@ -665,7 +672,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     lines += extra
     out = [{k: v for k, v in d.items() if k not in ("body", "mem", "name") and v not in (None, {})} | {"addr": d["addr"]}
            for d in attached]
-    return {"attached": out, "not_modelled": not_modelled, "lines": lines, "gpio": gpio}
+    differs = [f"{d['ref']}: {why}" for d in attached for cls, pat, why in DIFFERS
+               if d["cls"] == cls and any(pat.match(_split(n)[0]) for n in part_names(S.parts[d["ref"]]))]
+    return {"attached": out, "not_modelled": not_modelled, "differs": differs, "lines": lines, "gpio": gpio}
 
 
 def _kind_of(d: dict) -> str:

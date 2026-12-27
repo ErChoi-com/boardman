@@ -28,12 +28,14 @@ import random
 import re
 import struct
 import time
+import zlib
 from pathlib import Path
 
 from . import bench as B
 from . import design_check as DC
 from .check_voltages import _rail_volts
 from .cosim_spice import SpiceError, Stepper
+from .firmware import p_channel
 from . import simulate as SIM
 
 # ----------------------------------------------------------------------------- stand-in figures
@@ -60,8 +62,12 @@ STANDINS = {
     "switch_ohms": (0.1, 0.05, 0.2, "tact switch contact resistance"),
     "switch_bounce_s": (0.0, 0.0, 0.003, "tact switch bounce: none nominally, up to 3 ms in seeded cases"),
     "pot_end_ohms": (0.01, 0.005, 0.02, "thumbstick pot end resistance, as a share of the track"),
+    "ferrite_ohms": (0.2, 0.05, 0.6, "ferrite bead's DC resistance (what it does at high frequency is left out)"),
 }
 TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part classes; pots are +-20 %
+NO_LOAD = "a connector or protection part: carries no load at these levels"
+LINK_OHMS = 1e-3                # a 0 ohm link
+ZENER_VOLTS = re.compile(r"(?:^|[^\d.])(\d{1,3})(?:V(\d+)|(\.\d+)?\s*V(?![\d]))|[ABCD](\d{1,3})V?$", re.I)   # BZT52C3V3, 5.1V, C5V6; C12
 LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
 SCHMITT = (0.3, 0.45, 0.398)    # STM32F0 I/O: VIL = 0.3 VDD, VIH = 0.45 VDD + 0.398 V (worst-case thresholds)
 IO_FIGURES = {"mcu_idd": "idd_amp", "gpio_ron": "ron_ohms", "gpio_pull_ohms": "pull_up_ohms", "pin_farad": "pin_farad"}
@@ -94,6 +100,7 @@ NOT_MODELLED = [
     "are left out; each Board lists what it skipped and why.",
     "Temperature: everything runs at 27 C; a polyfuse never trips.",
     "A pot is an ideal linear track with end resistance; a stick's springs, dead zone and wear are not.",
+    "A Zener breaks down at its nominal voltage with 5 ohm; a TVS and a diode whose voltage can't be read are left out.",
     "The MCU's pins are switches and pulls (40 ohm, 40 k) with 5 pF, and its supply current a fixed 22 mA: "
     "no I/O protection diodes, no current that changes with what the firmware does.",
     "A level change on a pin is a step at the start of a slice and a PWM edge takes 20 ns; ringing faster "
@@ -103,10 +110,12 @@ NOT_MODELLED = [
 
 
 def _node(net: str) -> str:
+    """A net's node in ngspice, which takes neither + nor - in a name and doesn't tell upper from lower case: a name that
+    loses something gets a sum of the whole one, so SENSE+ and SENSE- stay two nodes."""
     n = net.lstrip("/")
     if n.upper() in GROUND:
         return "0"
-    return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower()
+    return "n_" + re.sub(r"[^A-Za-z0-9]", "_", n).lower() + ("" if re.fullmatch("[A-Z0-9_]+", n) else f"_{zlib.crc32(n.encode()):08x}")
 
 
 def _value(text: str, kind: str = "") -> float | None:
@@ -162,6 +171,8 @@ class Board:
             self.standins[k] = float(v) if v is not None else (nom if self.rng is None else self.rng.uniform(lo, hi))
         self.values: dict = {}          # ref -> the value used (after tolerance)
         self.skipped: list = []         # (ref, why)
+        self.unsure: list = []          # (ref, why): in the circuit, on a guess
+        self.unconnected: list = []     # (MCU pin, why): wired on the board, not in the circuit
         self.lines: list = [".options method=gear rshunt=1e9 reltol=1e-3"]
         self.models: dict = {}
         self.sources: dict = {}         # input source element -> its value at the start
@@ -266,13 +277,15 @@ class Board:
             return self._mcu(ref, p)
         if not pins:
             return self.skipped.append((ref, "no pins in the netlist"))
+        if p.get("dnp"):
+            return self.skipped.append((ref, "not fitted (do not populate)"))
         if kind.startswith("led"):
             return self._led(ref, p, value)
         if re.fullmatch(r"r(_.*)?", kind) and "pot" not in kind and len(pins) == 2:
             v = _value(value, "R")
-            if not v:
+            if v is None:
                 return self.skipped.append((ref, f"resistor value {value!r} not understood"))
-            v = self._draw(v, TOLERANCE["R"])
+            v = self._draw(v, TOLERANCE["R"]) or LINK_OHMS
             self.values[ref] = v
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {v:.6g}")
         if re.fullmatch(r"c(p)?(_.*)?", kind) and len(pins) == 2:
@@ -292,10 +305,24 @@ class Board:
         if lib.startswith("device:polyfuse") or lib.startswith("device:fuse"):
             self.values[ref] = S["polyfuse_ohms"]
             return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['polyfuse_ohms']:.6g}")
-        if lib.startswith("device:d"):
+        if lib.startswith("device:ferritebead") and len(pins) == 2:
+            self.values[ref] = S["ferrite_ohms"]
+            return self.lines.append(f"R{ref} {_node(nets[0])} {_node(nets[1])} {S['ferrite_ohms']:.6g}")
+        if lib.startswith("device:d") or lib.startswith("diode:"):
             by = self._by_name(p)
             if "A" not in by or "K" not in by:
                 return self.skipped.append((ref, "diode without A / K pins"))
+            said = f"{lib} {(p.get('fields') or {}).get('Description', '')}"
+            if re.search(r"tvs|transient", said, re.I):
+                return self.skipped.append((ref, "a TVS: it clamps nothing here"))
+            if re.search("zener", said, re.I):
+                m = ZENER_VOLTS.search(value)
+                if not m:
+                    return self.skipped.append((ref, f"no Zener voltage in {value!r}: it clamps nothing here"))
+                vz = float(m[4] or f"{m[1]}{m[3] or '.' + (m[2] or '0')}")
+                self.values[ref] = vz
+                self.models[f"DZ_{ref}"] = f".model DZ_{ref} D(IS=2.5e-9 N=1.75 RS=5 CJO=50p BV={vz:g} IBV=5m)"
+                return self.lines.append(f"D{ref} {_node(by['A'])} {_node(by['K'])} DZ_{ref}")
             schottky = "schottky" in lib or re.search(r"58\d\d|bat|ss\d|sk\d", value, re.I)
             model = "DSCH" if schottky else "DSI"
             self.models[model] = (".model DSCH D(IS=1e-5 N=1.1 RS=0.05 CJO=50p)" if schottky
@@ -331,7 +358,9 @@ class Board:
             by = self._by_name(p)
             if not {"G", "D", "S"} <= set(by):
                 return self.skipped.append((ref, "FET without G / D / S pins"))
-            pch = bool(re.search(r"pmos|p-ch|ao3401|si2301|dmp", lib + " " + value, re.I))
+            pch = p_channel({**p, "value": value})
+            if pch is None:
+                self.unsure.append((ref, "neither its symbol nor its value says N- or P-channel: taken as N-channel"))
             vto, kp = S["mosfet_vto"], S["mosfet_kp"]
             name = "QP" if pch else "QN"
             self.models[name] = (f".model {name} {'pmos' if pch else 'nmos'}(level=1 vto={-vto if pch else vto:.4g} "
@@ -357,7 +386,7 @@ class Board:
         if "VBUS" in by and lib.startswith("connector") and "usb" in lib and self.host is None:
             return self._usb(ref, by)
         if lib.startswith("connector") or lib.startswith("power_protection") or "mounting" in lib:
-            return self.skipped.append((ref, "a connector or protection part: carries no load at these levels"))
+            return self.skipped.append((ref, NO_LOAD))
         self.skipped.append((ref, f"no model for {p.get('lib')} {value}"))
 
     def _led(self, ref: str, p: dict, value: str):
@@ -468,11 +497,12 @@ class Board:
                 self.lines.append(f"R{ref}ref {self.vdd} {self.vdda} {MODULE_USB[1]:g}")
         self.save.update({f"v({self.vdd})", f"v({self.vdda})"})
         self.lines.append(f"I{ref}dd {self.vdd} 0 {S['mcu_idd']:.6g}")
+        mapped = any(q.get("function") for q in self.plan["pins"].values())
         for pin, q in self.plan["pins"].items():
             fn = str(q.get("function") or "")
-            if not self.plan.get("simulator") and \
-                    not (fn.startswith("GPIO") or fn.startswith("ADC") or re.match(r"TIM\d+_CH", fn)):
-                continue                # USB, SWD, UART: not driven into the circuit
+            if not self.plan.get("simulator") and (why := self._bus_pin(q, fn, mapped)):
+                self.unconnected.append((pin, why))
+                continue
             n, m = _node(q["net"]), pin.lower()
             self.pins[pin] = {"node": n, "net": q["net"], "function": fn, "drv": f"vdrv_{m}",
                               "oe": f"voe_{m}", "pu": f"vpu_{m}", "pd": f"vpd_{m}"}
@@ -489,11 +519,23 @@ class Board:
                 f"C{m}pin {n} 0 {S['pin_farad']:.3g}",
             ]
 
+    @staticmethod
+    def _bus_pin(q: dict, fn: str, mapped: bool) -> str | None:
+        """Why one of Renode's pins stays out of the circuit, or None. mapped: the firmware's pin file says what its pins are."""
+        if fn.startswith(("GPIO", "ADC")) or re.match(r"TIM\d+_CH", fn):
+            return None
+        if fn:
+            return f"{fn}: no waveform reaches the pin"
+        if q.get("usb"):
+            return "USB"
+        return "the firmware's pin file doesn't list it" if mapped else None
+
     def netlist(self) -> list:
         return [f"* boardman co-simulation of {Path(self.schematic).stem}"] + self.lines + sorted(self.models.values())
 
     def summary(self) -> dict:
         return {"seed": self.seed, "values": self.values, "skipped": self.skipped, "standins": self.standins,
+                "unsure": self.unsure, "unconnected": self.unconnected,
                 "rails": self.rails, "sticks": self.sticks, "switches": self.switches, "pins": sorted(self.pins)}
 
 
@@ -524,7 +566,7 @@ class Cosim:
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
-                 mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2} )+)", report_uart: str | None = None,
+                 mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
                  intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2):
         self.schematic, self.elf = str(schematic), str(elf)
         self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips)
@@ -589,12 +631,13 @@ class Cosim:
         if self.board.vdd is None:
             self.bench.add_error("Co-simulation: the MCU isn't in the circuit (no supply pin found on it), so the firmware sees "
                                  "none of the circuit's voltages and drives nothing. Don't trust this run's readings.")
+        self._say_left_out()
         self.t = 0.0                    # circuit time; Renode's own time is bench.t
         self.t_renode0 = self.bench.t
         self.trace: list = []
         self.reports: list = []         # (t, [bytes])
         self.lines_seen: list = []      # (t, uart line)
-        self._partial = ""
+        self._partial: dict = {}        # UART -> the line it is in the middle of
         _, self._cursor = self.bench.uart_since({})
         self._usb_cursor = self.bench.usb_total
         if self.over_usb:               # the report the host holds now stands until the next one
@@ -608,6 +651,14 @@ class Cosim:
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
         self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
+
+    def _say_left_out(self):
+        """What the circuit lacks or guesses, where the user sees it: a part that isn't there conducts nothing."""
+        b = self.board
+        for what, rows in (("not in the circuit", [x for x in b.skipped if x[1] != NO_LOAD]), ("in the circuit on a guess", b.unsure),
+                           ("MCU pins the circuit and the firmware don't share", b.unconnected)):
+            if rows:
+                self.bench.add_note(f"Co-simulation: {what}: " + "; ".join(f"{ref} ({why})" for ref, why in rows) + ".")
 
     @staticmethod
     def _level_shape(v: float) -> tuple:
@@ -682,9 +733,8 @@ class Cosim:
         on, off = self._level_shape(1.0), self._level_shape(0.0)
         for pin, b in self.board.pins.items():
             q = pins.get(pin, {})
-            mode = q.get("mode")
-            out = q.get("oe", mode in ("out", "af"))
-            pull = q.get("pull") if mode == "in" else None
+            mode, out = q.get("mode"), self._driven(q)
+            pull = q.get("pull") if not out and mode != "analog" else None
             self._want[b["oe"]] = on if out else off
             self._want[b["pu"]] = on if pull == "up" else off
             self._want[b["pd"]] = on if pull == "down" else off
@@ -696,6 +746,12 @@ class Cosim:
                 self._want[b["drv"]] = ("pwm", self._pwm_hz(q.get("timer")), float(q["duty"]))
             else:
                 self._want[b["drv"]] = on if out and q.get("level") and (mode == "out" or "oe" in q) else off
+
+    @staticmethod
+    def _driven(q: dict) -> bool:
+        """Whether the chip drives this pin. A pin given to a peripheral is an output only while that puts something out: a
+        timer's channel may as well be an input (an encoder, a capture)."""
+        return bool(q.get("oe", q.get("mode") == "out" or (q.get("mode") == "af" and q.get("duty") is not None)))
 
     def _pwm_hz(self, timer: str | None) -> float:
         name = (timer or "").split()[0] if timer else None
@@ -722,20 +778,18 @@ class Cosim:
             if v is None:
                 continue
             # Renode's ADC reads against a fixed reference: hand it what a ratiometric ADC sees
-            scaled = min(max(v if io else v * p["vref"] / vdda, 0.0), p["vref"])
-            self.bench.set(an["net"], round(scaled, 4))
+            scaled = min(max(v if io else v * p["vref"] / vdda, 0.0), max(p["vref"], vdd) if io else p["vref"])
+            self.bench.set(an["pin"], round(scaled, 4))
         for btn in p["buttons"]:
             lvl = self._level(btn["pin"], vec, lo, hi)
             if lvl is not None:
                 self.bench.set(btn["id"], (lvl == 1) == (btn["pressed_level"] == "high"))
         for d in p["digital"]:
-            if d["pin"] not in bd.pins or str(bd.pins[d["pin"]]["function"]).startswith("TIM"):
-                continue
-            if self.bench.last.get("pins", {}).get(d["pin"], {}).get("mode") in ("out", "af"):
+            if d["pin"] not in bd.pins or self._driven(self.bench.last.get("pins", {}).get(d["pin"], {})):
                 continue
             lvl = self._level(d["pin"], vec, lo, hi)
             if lvl is not None:
-                self.bench.set(d["net"], "high" if lvl else "low")
+                self.bench.set(d["pin"], "high" if lvl else "low")
 
     def _level(self, pin: str, vec: dict, lo: float, hi: float):
         b = self.board.pins.get(pin)
@@ -752,8 +806,7 @@ class Cosim:
         so every change starts on a breakpoint ngspice already has. A co-simulation can go on for 100000 slices
         (50 s at 0.5 ms each), or until ngspice's memory runs out, which it says."""
         for _ in range(max(1, round(float(seconds) / self.slice))):
-            until = (round(self.t / self.slice) + 1) * self.slice
-            dt = until - self.t
+            was, until = self.t, (round(self.t / self.slice) + 1) * self.slice
             self._mcu_outputs()
             if self.spice is None:
                 self._start_spice()
@@ -771,7 +824,7 @@ class Cosim:
                 self._check_supply(vec)
             self._watch_ripple(vec)
             self._inputs_to_renode(vec)
-            self.bench.run(dt)
+            self.bench.run(self.t - was)        # what the circuit really ran: a slice of it can end late
             self.trace.append({"t": self.t, "v": vec})
             self._read_uart()
             self._read_usb()
@@ -824,11 +877,11 @@ class Cosim:
 
     def _read_uart(self):
         new, self._cursor = self.bench.uart_since(self._cursor)
-        text = new.get(self.report_uart) if self.report_uart else "".join(new.values())
-        if not text:
-            return
-        self._partial += text
-        *lines, self._partial = self._partial.split("\n")
+        lines = []
+        for uart, text in new.items():
+            if self.report_uart in (None, uart):
+                *whole, self._partial[uart] = (self._partial.get(uart, "") + text).split("\n")
+                lines += whole
         for ln in lines:
             ln = ln.strip()
             if not ln:
