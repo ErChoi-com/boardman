@@ -26,6 +26,7 @@ import re
 
 from .answer import near
 from .app import mcp
+from .bus_checks import talks_spi
 from .verdict import verdict
 
 CROSS_MARGIN_V = 0.3
@@ -210,7 +211,8 @@ def check_signals_board(b, it) -> dict:
         if n in sg["pulled_internally"] or n.startswith(UNCONNECTED):
             continue
         is_open = any(d.get("type") in OPEN for _, _, d in members)
-        named = any(set(_TOKEN.findall(_clean(d.get("name") or ""))) & set(PULL_NAMES) for _, _, d in members)
+        named = any(set(_TOKEN.findall(_clean(d.get("name") or ""))) & set(PULL_NAMES) and not talks_spi(b, r)
+                    for r, _, d in members)
         push = any(d.get("type") == "output" for _, _, d in members)
         if not (is_open or named) or push:
             continue

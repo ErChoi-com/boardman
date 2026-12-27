@@ -207,6 +207,35 @@ def test_open_drain_lines_need_a_pull_up_to_a_rail(work):
     assert not _has(res, "pull_up", where="warnings")
 
 
+def _imu(work, cs):
+    """A motion sensor whose clock and data pins are called SCL and SDA whichever bus it is on, and a chip that drives it.
+    cs: what the sensor's chip select is joined to, a net of the other chip or a rail."""
+    from kicad_mcp.netlist_design import _symbol_pins
+    sch = _new(work)
+    SC.add_symbol(sch, "Sensor_Motion:ISM330DHCX", 60, 60, ref="U1", value="ISM330DHCX", footprint="x:y")
+    SC.add_symbol(sch, "74xGxx:74LVC1G86", 160, 60, ref="U2", value="74LVC1G86", footprint="x:y")
+    name = {k: f"U1.{v[0]}" for k, v in _symbol_pins("Sensor_Motion:ISM330DHCX", None)[0].items()}
+    for pin, net in (("SCL", "CK"), ("SDA", "SI")):
+        SC.label_pin(sch, name[pin], net)
+    for pin in ("VDD", "VDDIO"):
+        SC.connect_power(sch, name[pin], "+3V3")
+    (SC.connect_power if cs.startswith("+") else SC.label_pin)(sch, name["CS"], cs)
+    SC.label_pin(sch, "U2.4", "SEL")
+    return sch
+
+
+def test_a_sensor_wired_for_spi_wants_no_i2c_pull_ups(work):
+    """Its select goes to a chip, so SCL and SDA are SPI's clock and data: neither check asks for pull-ups. Its select on
+    a rail makes it I2C, and both ask. Mistake caught: four lines of a flight controller's two sensors flagged."""
+    from kicad_mcp.design_check import check_design
+    for cs, want in (("SEL", set()), ("+3V3", {"CK", "SI"})):
+        sch = _imu(work / cs.strip("+"), cs)
+        warned = {w["net"] for w in _has(_S().check_signals(sch, _it(rails=("+3V3",))), "pull_up", where="warnings")}
+        assert warned == want, (cs, warned)
+        needs = check_design(sch, _it(rails=("+3V3",)))["needs"]
+        assert {n["part"] for n in needs if n["check"] == "i2c_rise"} == want, (cs, needs)
+
+
 def test_an_open_drain_line_driving_an_led_to_a_rail_needs_no_pull_up(work):
     """An open-drain pin sinking an LED (charger status, pico-ice's LED_B) is pulled up through
     the LED and its resistor. Only an LED counts, and only one whose other side reaches a rail:
