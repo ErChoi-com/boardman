@@ -207,9 +207,13 @@ tests/
                        order_independent also tries the reversed order, and a numpy False fails like
                        False. test_quality_properties.py checks every template passes a true rule and
                        catches a false one
-  quality/structures.py  DiscordBot's structure templates: behaves_like_set / _map / _queue / _counter run random
-                       histories against Python's own set, dict, deque, heapq and Counter, with an optional
+  quality/structures.py  the structure template: behaves_like(make, a_set / a_map / a_queue / a_counter(...)) runs
+                       random histories against Python's own set, dict, deque, heapq and Counter, with an optional
                        save-and-reopen step; test_quality_structures.py checks the templates themselves
+  quality/failures.py, quality/threads.py  what must hold when a save is cut off, one item fails or a call is made
+                       again and again, and with several threads at once; both from ErChoi-com/agent-harness, like the
+                       current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
+  test_survives.py     a drawing sheet's assignment and the price record survive a kill, a full disk and two servers
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written

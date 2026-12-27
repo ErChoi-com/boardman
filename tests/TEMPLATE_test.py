@@ -20,6 +20,8 @@ delete the rest. Run:  .venv/Scripts/python.exe tests/run_tests.py <feature>
     matches_reference(f, ref, gen)    agrees with the obvious   pin positions vs kicad-cli netlist
                                       (slow) version
     never_crashes(f, gen, allowed=)   only allowed errors       hostile tool arguments
+    equivalence_relation(same, gen)   "the same as" works both  two names of one net
+                                      ways and in chains
     stateful(real, model, steps)      random op sequences agree sch_apply ops vs a simple model
                                       with a simple model
     catches(check, gen, break_it=)    passes as made, fails     check_board fails when R2 is edited,
@@ -29,10 +31,23 @@ delete the rest. Run:  .venv/Scripts/python.exe tests/run_tests.py <feature>
 State that is a plain set, map, queue or counter under another name has its rules written already
 (quality/structures.py: `from quality import structures as ST`); reopen= adds a save-and-load step:
 
-    ST.behaves_like_map(make, keys, values, put=, get=, delete=, items=, reopen=)    fields, tables
-    ST.behaves_like_set(make, items, add=, remove=, contains=, members=, reopen=)    an index
-    ST.behaves_like_queue(make, items, push=, pop=, order="fifo"|"lifo"|"priority")  work waiting
-    ST.behaves_like_counter(make, keys, add=, get=, reset=)                          totals
+    ST.behaves_like(make, ST.a_map(keys, values, put=, get=, delete=, items=), reopen=)    fields, tables
+    ST.behaves_like(make, ST.a_set(items, add=, remove=, contains=, members=), reopen=)    an index
+    ST.behaves_like(make, ST.a_queue(items, push=, pop=, order="fifo"|"lifo"|"priority"))  work waiting
+    ST.behaves_like(make, ST.a_counter(keys, add=, get=, reset=))                          totals
+
+What must hold when something goes wrong or goes on for long (`from quality import failures as F`)
+and with several threads (`from quality import threads as T`); each file starts with its guide:
+
+    F.survives_faults(save, load, gen)      killed, disk full, file busy: the old file or the new
+    F.spares_the_rest(run, gen)             one bad item costs only itself
+    F.resources_returned(use, held, gen)    what is taken is given back, also after an error
+    F.no_leak(use, gen)                     memory does not grow with each use
+    F.calls_at_most(use, gen, times=)       an expensive call is not repeated
+    T.safe_under_threads(make, act, gen, holds=)  nothing lost, no deadlock
+    T.linearizable(make, model, steps)      calls at once answer as some order one by one would
+    T.no_starvation(make, wait=, rival=, patience=)  whoever waits gets a turn
+    T.finishes_within(f, gen, seconds=)     it ends in time
 
 Choose what to test from what could go wrong, not from this list. Every test must be able to
 fail for a real mistake: name that mistake in its docstring. If you can't name one, don't write
