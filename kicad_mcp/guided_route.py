@@ -252,8 +252,10 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
-    more DRC errors. Not taken up: copper that was there before the run (had), and a crystal's or a pair's nets, unless
-    one is open itself, and then whole. Over when nothing is open, after two rounds without a gain, or after ROUNDS."""
+    more DRC errors. Not taken up: copper that was there before the run (had), and in the first round a crystal's or a
+    pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
+    laid first can wall in its own connector's other pads. Over when nothing is open, after two rounds without a gain,
+    or after ROUNDS."""
     from ._copper.pcb.guided import session
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
@@ -266,6 +268,9 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
         still = {n for u in opens for n in u["nets"]}
         delicate = _delicate(b, plan)
+        if rounds:
+            close = int(GIVE_WAY_MM[0] * 1e6)
+            still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
         whole = {n for n, mates in delicate.items() if mates & still}
         gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and (
             t.GetNetname() in whole or t.GetNetname() not in delicate and any(t.HitTest(p, r) for p in spots))]

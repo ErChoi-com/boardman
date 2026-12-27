@@ -20,8 +20,9 @@ def _tracks(path):
     return {t.m_Uuid.AsString(): t for t in load(path).GetTracks()}
 
 
-def _walled_in(board):
-    """R1.2 to R2.1 is open, and R1's pads stand inside a ring of net W's track on both layers; W joins R3 and R4."""
+def _walled_in(board, dx=3.0, dy=3.0):
+    """R1.2 to R2.1 is open, and R1's pads stand inside a ring of net W's track on both layers, dx and dy mm from
+    its middle; W joins R3 and R4."""
     for ref, x, y in (("R1", 120, 120), ("R2", 135, 120), ("R3", 110, 110), ("R4", 110, 130)):
         B.place_footprint(board, R0603, ref, "1k", x, y)
     R.assign_net(board, "S", ["R1.2", "R2.1"])
@@ -29,16 +30,16 @@ def _walled_in(board):
     b = load(board)
     net, w = b.FindNet("W"), []
     for lid in (pcbnew.F_Cu, pcbnew.B_Cu):
-        ring = [(117, 117), (123, 117), (123, 123), (117, 123)]
+        ring = [(120 - dx, 120 - dy), (120 + dx, 120 - dy), (120 + dx, 120 + dy), (120 - dx, 120 + dy)]
         w += [(lid, p, q) for p, q in zip(ring, ring[1:] + ring[:1])]
     a, c = (b.FindFootprintByReference(r).FindPadByNumber("1").GetPosition() for r in ("R3", "R4"))
-    w += [(pcbnew.F_Cu, (a.x / 1e6, a.y / 1e6), (117, 117)), (pcbnew.F_Cu, (c.x / 1e6, c.y / 1e6), (117, 123))]
+    w += [(pcbnew.F_Cu, (a.x / 1e6, a.y / 1e6), (120 - dx, 120 - dy)), (pcbnew.F_Cu, (c.x / 1e6, c.y / 1e6), (120 - dx, 120 + dy))]
     for lid, p, q in w:
         t = pcbnew.PCB_TRACK(b)
         t.SetStart(pt(*p)), t.SetEnd(pt(*q)), t.SetLayer(lid), t.SetWidth(200000), t.SetNet(net)
         b.Add(t)
     via = pcbnew.PCB_VIA(b)
-    via.SetPosition(pt(123, 123)), via.SetWidth(600000), via.SetDrill(300000), via.SetNet(net)
+    via.SetPosition(pt(120 + dx, 120 + dy)), via.SetWidth(600000), via.SetDrill(300000), via.SetNet(net)
     b.Add(via)
     save(b, board)
     forget(board)
@@ -91,6 +92,27 @@ def test_a_pair_is_not_taken_up_by_halves(board):
     assert G._delicate(load(board), {"diff_pairs": [{"p": "W", "n": "S"}]}) == {"W": {"W", "S"}, "S": {"W", "S"}}
     out = G._give_way(board, set(), {"diff_pairs": [{"p": "W", "n": "S"}]}, None, failed)
     assert out["gave_way"][0]["taken_up"] == len(mine) and out["unrouted_after"] == 0, out
+
+
+def test_a_pair_right_at_a_pad_it_walls_in_goes_in_the_second_round(board):
+    """A USB pair laid first ran on both sides of its connector's pads and shut in the one beside them; nothing else round
+    there mattered. Whole it goes, and is laid again with the rest."""
+    _walled_in(board, 1.7, 1.2)
+    B.place_footprint(board, R0603, "R5", "1k", 135, 130)
+    R.assign_net(board, "X", ["R2.2", "R5.2"])
+    b = load(board)
+    end = {r: b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in (("R2", "2"), ("R5", "2"))}
+    s = b.FindFootprintByReference("R2").FindPadByNumber("1").GetPosition()     # S's stub: for the first round to take up
+    for net, p, q in (("X", end["R2"], end["R5"]), ("S", s, pcbnew.VECTOR2I(s.x, s.y - 2000000))):
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(p), t.SetEnd(q), t.SetLayer(pcbnew.F_Cu), t.SetWidth(200000), t.SetNet(b.FindNet(net))
+        b.Add(t)
+    save(b, board)
+    forget(board)
+    mine = {i for i, t in _tracks(board).items() if t.GetNetname() in "WX"}
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
+    out = G._give_way(board, set(), {"diff_pairs": [{"p": "W", "n": "X"}]}, None, failed)
+    assert [r["taken_up"] >= len(mine) for r in out["gave_way"]] == [False, True] and out["unrouted_after"] == 0, out
 
 
 def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
