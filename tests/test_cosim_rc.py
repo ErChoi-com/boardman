@@ -14,9 +14,9 @@ import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import cosim as C
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import cosim as C
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 HERE = Path(__file__).resolve().parent
 

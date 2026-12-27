@@ -1,5 +1,5 @@
 """AVR firmware on a board: run_firmware, the bench and the co-simulation with the ATmega328P and ATtiny85
-running in avr8js (kicad_mcp/fwsim.py, data/fwsim/). Every expected value is the datasheet's formula worked
+running in avr8js (kicad_mcp/sim/fwsim.py, data/fwsim/). Every expected value is the datasheet's formula worked
 out here (clock / prescaler / TOP, volts x 1024 / reference), not a number the simulator gave.
 
 Needs avr-gcc, Node.js and the avr8js package (python -m kicad_mcp.fwsim); skipped, saying so, without them.
@@ -20,12 +20,12 @@ import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import bench as B
-from kicad_mcp import cosim as C
-from kicad_mcp import firmware as F
-from kicad_mcp import fwsim
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim import cosim as C
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sim import fwsim
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 FW = Path(__file__).parent / "firmware"
 _DIR = Path(tempfile.mkdtemp(prefix="boardman-avr-test-"))
@@ -269,7 +269,7 @@ def _run_code(name, body, seconds=0.02, mcu="atmega328p", hz=16_000_000, volts=N
 def test_the_clock_comes_from_the_pin_file_the_fuses_or_the_crystal():
     """In that order; the values are the fuse table's (CKSEL 0010 is the 8 MHz RC, CKDIV8 programmed is 0).
     Catches: one of the three ignored, CKDIV8 inverted, a crystal's part number read as its frequency."""
-    from kicad_mcp import bench_worker as W
+    from kicad_mcp.sim import bench_worker as W
     for value, hz in (("16MHz", 16e6), ("16.000MHz", 16e6), ("ABM3-16.000MHZ-B2-T", 16e6), ("HC49 16MHz", 16e6), ("16M", 16e6),
                       ("16", 16e6), ("8,000MHz", 8e6), ("32.768kHz", 32768), ("Crystal", None), ("ABM3", None), ("900MHz", None)):
         assert W._frequency(value) == hz, (value, W._frequency(value))
@@ -489,7 +489,7 @@ def test_a_board_fed_through_a_regulator_from_a_header():
     Catches: a board whose supply isn't USB run at 0 V without a word, the chip's pull-ups missing from the circuit,
     the ADC's reference not following the supply."""
     try:
-        from kicad_mcp.cosim_spice import ngspice_lib
+        from kicad_mcp.sim.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
         raise unittest.SkipTest(f"ngspice: {e}") from None
@@ -540,7 +540,7 @@ def test_every_board_gets_its_supply_where_its_power_comes_in():
     Catches: the source given to the other regulator only (the rail floats at -92 V), the last regulator's input volts
     taken for a shared input, a dead rail without a word, a good 1.8 V rail called dead against the chip's usual 5 V."""
     try:
-        from kicad_mcp.cosim_spice import ngspice_lib
+        from kicad_mcp.sim.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
         raise unittest.SkipTest(f"ngspice: {e}") from None
@@ -659,7 +659,7 @@ def test_pwm_through_a_real_rc_filter_and_back():
     wrong duty or frequency, volts not reaching the ADC."""
     try:
         C.Stepper
-        from kicad_mcp.cosim_spice import ngspice_lib
+        from kicad_mcp.sim.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
         raise unittest.SkipTest(f"ngspice: {e}") from None

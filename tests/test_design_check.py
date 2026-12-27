@@ -20,8 +20,8 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, TypeError, KeyError, FileNotFoundError)
 _RFP = "Resistor_SMD:R_0805_2012Metric"
@@ -35,12 +35,12 @@ _n = [0]
 
 
 def _D():
-    from kicad_mcp import design_check as D  # imported late: the module is written in parallel
+    from kicad_mcp.checks import design_check as D  # imported late: the module is written in parallel
     return D
 
 
 def _val(s):
-    from kicad_mcp.simulate import _spice_value
+    from kicad_mcp.checks.simulate import _spice_value
     return _spice_value(s)
 
 
@@ -780,7 +780,7 @@ def test_discrete_regulator_named_by_its_fb_net(work):
     the finding is Vref*(1+Rtop/Rbot) over every tolerance corner, for the part the intent names.
     Catches: the fb key refused or ignored, the divider read the wrong way round, a net that is not
     in the schematic accepted silently. Found on the discrete buck converter."""
-    from kicad_mcp import netlist_design as ND
+    from kicad_mcp.design import netlist_design as ND
     for i, (rt, rb) in enumerate((("10.2k", "10k"), ("15k", "4.7k"))):
         t = ("U1 Comparator:LM393 LM393 SOIC8\nU2 Reference_Voltage:TL432DBZ CJ431 SOT23\n"
              f"R1 R 2.7k 0603\nR2 R {rt} 0603\nR3 R {rb} 0603\nC1-C2 C 10n 0603\n"

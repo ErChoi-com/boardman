@@ -20,8 +20,8 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
-from kicad_mcp import pcb_models_stackup as M
-from kicad_mcp.board import place_footprint
+from kicad_mcp.pcb import pcb_models_stackup as M
+from kicad_mcp.pcb.board import place_footprint
 from kicad_mcp.app import KICAD_CLI
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
@@ -218,7 +218,7 @@ def test_stackup_postcondition(board):
 
 def test_stackup_survives_other_tools_saving(board):
     """A stackup written as text is what pcbnew writes back when another tool saves the board."""
-    from kicad_mcp.board import move_footprint
+    from kicad_mcp.pcb.board import move_footprint
     _board_with_parts(board)
 
     def f(case):
@@ -276,7 +276,7 @@ def test_stackup_refuses_hostile_input(board):
 def test_get_stackup_agrees_with_the_file(board):
     """The older get_stackup tool (pcb_extra) reads the same stack as get_stackup_layers: no
     layers_error, the same layers in order, and the copper count set by set_stackup."""
-    from kicad_mcp.pcb_extra import get_stackup
+    from kicad_mcp.pcb.pcb_extra import get_stackup
 
     def run(c):
         M.set_stackup(board, **{k: v for k, v in c.items() if v is not None})
@@ -297,7 +297,7 @@ def test_check_3d_models_names_each_part_drawn_without_a_body(board):
     """check_3d_models names the parts a 3D render would draw bare: no model, model files that don't
     resolve, or only hidden models. A part with one model file present passes, and neither a
     board-only footprint nor a mounting hole (out of the BOM, no model) is a part. render_3d reports the same list."""
-    from kicad_mcp.exports import render_3d
+    from kicad_mcp.output.exports import render_3d
     for i, ref in enumerate(("R1", "R2", "R3", "R4", "R5", "R6")):
         place_footprint(board, "Resistor_SMD:R_0805_2012Metric", ref, "10k", 110 + 5 * i, 110)
     model = Path(board).parent / "models" / "r.step"
@@ -353,7 +353,7 @@ def _sheet(h, er, name="FR4"):
 def test_every_sheet_of_a_dielectric_counts(board):
     """Mistake caught: only the first sheet read, so 0.1 mm + 1.2 mm is a 0.1 mm board and a 0.2 mm track is
     44.8 ohm where it is 130.6; a plain average of er; get_stackup_layers never showing the sheets."""
-    from kicad_mcp.calculators import board_stackup, calc_impedance, calc_width_for_impedance
+    from kicad_mcp.calc.calculators import board_stackup, calc_impedance, calc_width_for_impedance
     text = _saved_stack(board, _sheet(0.1, 4.5) + " addsublayer " + _sheet(1.2, 4.5))
     assert "addsublayer" in text
     d = next(s for s in board_stackup(board) if s["type"] == "dielectric")
@@ -375,7 +375,7 @@ def test_every_sheet_of_a_dielectric_counts(board):
 
 def test_figures_the_stackup_leaves_out_are_said(board):
     """Mistake caught: 0.1 mm or er 4.5 taken for a missing figure without a word."""
-    from kicad_mcp.calculators import calc_impedance
+    from kicad_mcp.calc.calculators import calc_impedance
     text = _saved_stack(board, _sheet(0.3, 4.2))       # KiCad writes both; another tool, or an old file, may not
     i = text.index('(layer "dielectric 1"')
     for gone, key in (("epsilon_r", "er"), ("thickness", "height_mm")):
@@ -389,7 +389,7 @@ def test_figures_the_stackup_leaves_out_are_said(board):
 
 def test_a_stackup_from_kicads_own_demo_board():
     """KiCad's demo with 4 layers: its prepregs are two sheets of 0.06813 mm."""
-    from kicad_mcp.calculators import layer_geometry
+    from kicad_mcp.calc.calculators import layer_geometry
     demo = Path("/usr/share/kicad/demos/tiny_tapeout/tinytapeout-demo.kicad_pcb")
     if not demo.is_file():
         pytest.skip("KiCad's demos are not installed")

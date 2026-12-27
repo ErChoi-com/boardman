@@ -19,9 +19,9 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import bench as B
-from kicad_mcp.backend_renode import RenodeBackend
-from kicad_mcp import bench_web as W
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim.backend_renode import RenodeBackend
+from kicad_mcp.sim import bench_web as W
 
 DATA = Path(__file__).resolve().parent / "testdata" / "gamepad"
 HID = re.compile(r"HID [0-9A-F ]+ x=(\d+) y=(\d+) hat=(\d+) rumble=(\d+)% btn=(\S+)")
@@ -287,7 +287,7 @@ def test_a_log_line_does_not_hide_the_prompt():
     """Renode logs from another thread, also into the middle of its prompt. Catches: a logged error leaving the
     bench waiting out its time limit, the error itself being lost, and a look-alike ending a command early."""
     import threading
-    from kicad_mcp.bench import Renode, RenodeError
+    from kicad_mcp.sim.bench import Renode, RenodeError
     log = b"[04:27:34.0956] [ERROR] usb: not simulated\r\n"
 
     def read(raw):

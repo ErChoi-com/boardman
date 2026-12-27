@@ -12,9 +12,9 @@ import json
 import struct
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import firmware as F
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 F411, F072 = ("MCU_ST_STM32F4:STM32F411CEUx", "STM32F411CEUx"), ("MCU_ST_STM32F0:STM32F072CBTx", "STM32F072CBTx")
 

@@ -11,10 +11,10 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import cost as C
-from kicad_mcp.board import place_footprint, set_board_outline
-from kicad_mcp.pcb_more import set_footprint_field
-from kicad_mcp.project import create_project
+from kicad_mcp.output import cost as C
+from kicad_mcp.pcb.board import place_footprint, set_board_outline
+from kicad_mcp.pcb.pcb_more import set_footprint_field
+from kicad_mcp.design.project import create_project
 
 R0603 = "Resistor_SMD:R_0603_1608Metric"
 C0603 = "Capacitor_SMD:C_0603_1608Metric"

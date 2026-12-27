@@ -19,8 +19,8 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 SECTIONS = ("erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "pcb", "copper")
 _RFP = "Resistor_SMD:R_0805_2012Metric"
@@ -30,7 +30,7 @@ _n = [0]
 
 
 def _D():
-    from kicad_mcp import design_check as D  # imported late: the module is written in parallel
+    from kicad_mcp.checks import design_check as D  # imported late: the module is written in parallel
     return D
 
 
@@ -259,7 +259,7 @@ def test_an_empty_schematic_passes_nothing(work):
 def test_each_section_with_nothing_to_judge_says_so(work):
     """One resistor from nowhere to nowhere, on a board. Catches: stress, worst_case or copper (a
     rail named, no load on it) with no finding read as a pass."""
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     p = create_project(str(work / "one"), "b")
     SC.add_symbol(p["schematic"], "Device:R", 24 * G, 24 * G, ref="R1", value="10k", footprint=_RFP)
     SC.label_pin(p["schematic"], "R1.1", "FLOAT")
@@ -330,8 +330,8 @@ def test_a_label_with_a_hash_in_its_name_is_no_power_symbol():
 def test_an_error_behind_hundreds_of_warnings_is_not_lost(work, monkeypatch):
     """KiCad's report of a big board is long, and its errors can come last. Catches: only the first 500 read, in the
     ERC and in the DRC, and the board passed."""
-    from kicad_mcp import cli_tools as C
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.checks import cli_tools as C
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     p = _clean(work)
     sync_pcb_from_schematic(p["schematic"], p["board"])
     real = C.cli
@@ -366,8 +366,8 @@ def test_erc_errors_the_project_ignores_are_listed(work):
 def test_a_board_kicad_cannot_compare_is_listed(work, monkeypatch):
     """The PCB section with DRC done and the schematic comparison not. Catches: None differences
     read as none found."""
-    from kicad_mcp import cli_tools
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.checks import cli_tools
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     p = _clean(work)
     sync_pcb_from_schematic(p["schematic"], p["board"])
     real = cli_tools.run_drc
@@ -399,8 +399,8 @@ def test_a_board_that_was_mostly_not_checked_does_not_pass(work):
     assert out["status"] == "partly checked" and out["passed"] is None, out
     assert out["sections"]["voltages"]["status"] == "not checked", out["sections"]["voltages"]
     assert "voltages" in out["why"].split("Not checked:")[1], out["why"]
-    from kicad_mcp.check_voltages import check_voltages
-    from kicad_mcp.signals import check_signals
+    from kicad_mcp.checks.check_voltages import check_voltages
+    from kicad_mcp.checks.signals import check_signals
     sch = _header_and_two_resistors(work / "again")["schematic"]
     for res in (check_voltages(sch), check_signals(sch, {})):
         assert res["passed"] is None and res["why"], res
@@ -443,7 +443,7 @@ def test_doesnt_apply_says_what_was_looked_for(work):
 
 
 def test_the_whole_is_passed_only_when_all_that_applies_passed():
-    from kicad_mcp.verdict import not_there, overall, verdict
+    from kicad_mcp.checks.verdict import not_there, overall, verdict
     ok, bad, gap, half, none = verdict([]), verdict(["x"]), verdict([], "w"), verdict([], "w", partly=True), not_there("no such part")
     for checks, want in (((ok, ok), "passed"), ((ok, none), "passed"), ((none, none), "not checked"), ((ok, gap), "partly checked"),
                          ((ok, half), "partly checked"), ((half,), "partly checked"), ((gap, none), "not checked"),
@@ -585,7 +585,7 @@ def test_a_gap_inside_a_section_keeps_it_from_passing(work):
 
 def test_signals_with_nothing_compared_is_not_a_pass(work):
     """One gate, its input and output on a resistor each: no rule has anything to compare."""
-    from kicad_mcp.signals import check_signals
+    from kicad_mcp.checks.signals import check_signals
     p = create_project(str(work / "one"), "b")
     sch = p["schematic"]
     SC.add_symbol(sch, "74xGxx:74LVC1G14", 24 * G, 24 * G, ref="U1", value="74LVC1G14")
@@ -601,9 +601,9 @@ def test_signals_with_nothing_compared_is_not_a_pass(work):
 def test_a_socket_whose_mouth_cant_be_told_is_not_checked(work):
     """A barrel jack in the middle of the board. Catches: check_board, and what fab_package reads of it, passing the board
     with only a warning, when nobody looked whether a plug can reach the jack."""
-    from kicad_mcp.board import move_footprint, set_board_outline
-    from kicad_mcp.design_check import last_check
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.pcb.board import move_footprint, set_board_outline
+    from kicad_mcp.checks.design_check import last_check
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     p = create_project(str(work / "jack"), "b")
     r = SC.add_symbol(p["schematic"], "Connector:Barrel_Jack", 24 * G, 24 * G, ref="J1", value="DC",
                       footprint="Connector_BarrelJack:BarrelJack_Horizontal")

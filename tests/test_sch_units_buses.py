@@ -18,12 +18,12 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import sch_units_buses
-from kicad_mcp import schematic as SC
-from kicad_mcp import hierarchy as H
-from kicad_mcp.cli_tools import run_erc
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import sch_units_buses
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch import hierarchy as H
+from kicad_mcp.checks.cli_tools import run_erc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 M = sch_units_buses
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
@@ -287,7 +287,7 @@ def test_every_unit_pin_reachable_by_the_plain_pin_tools(work):
 def test_lint_accepts_bus_labels_on_buses(work):
     """A bus fanned out on both sides with add_bus_fanout gives lint_schematic no floating_label
     or dangling_wire_end findings: labels on a bus and wires on bus entries are attached."""
-    from kicad_mcp.schematic_extra import lint_schematic
+    from kicad_mcp.sch.schematic_extra import lint_schematic
 
     def run(c):
         sch = _fresh(work)

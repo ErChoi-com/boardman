@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_mcp import circuit_props as C
+from kicad_mcp.generated_tests import circuit_props as C
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 
@@ -132,7 +132,7 @@ def test_a_simulation_cut_short_is_never_a_result(monkeypatch):
     # rshunt 1e12 leaves the switch's drain (its motor unmodelled) to the junctions alone: cold,
     # ngspice gives up part way. The partial waveform must raise, not be measured.
     monkeypatch.setattr(C, "_MODELS", C._MODELS[:-1] + [".options rshunt=1e12"])
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     B = C.Board(str(BOARD / "gamepad.kicad_sch"), load_intent(_intent(), str(BOARD / "gamepad.kicad_sch")))
     with pytest.raises(RuntimeError, match="couldn't converge"):
         C.hot(B, [(("temp", -20.0),)])
@@ -140,7 +140,7 @@ def test_a_simulation_cut_short_is_never_a_result(monkeypatch):
 
 
 def test_one_tool_runs_the_layers_and_names_each_rows_template_and_mistake():
-    from kicad_mcp.property_tests import property_tests
+    from kicad_mcp.generated_tests.property_tests import property_tests
     with pytest.raises(ValueError, match="layers"):
         property_tests(str(BOARD), layers=["bench"])
     out = property_tests(str(BOARD), layers=["circuit"], seeds=4)
@@ -166,7 +166,7 @@ def _add(B, ref, lib, pinfn, data, desc=""):
 def _clamp_board(**d99):
     """The board with a two-pin clamp D99 from +5V to GND (figures d99) and the damping resistor R8
     shorted: the board as it was before R8, which rang +5V past the regulator's 7 V."""
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     sch = str(BOARD / "gamepad.kicad_sch")
     B = C.Board(sch, load_intent(_intent(), sch))
     _add(B, "D99", "Device:D_Zener", {"K": "/+5V", "A": "GND"}, d99)
@@ -211,7 +211,7 @@ def test_a_two_pin_clamp_without_its_whole_range_or_both_ways_is_left_out_by_nam
 def test_a_two_pin_clamp_on_a_data_line_counts_for_the_strike(monkeypatch):
     """Catches: a single-line TVS on D+ / D- simulated but not counted, so the strike row says
     nothing clamps the line, or counted without an ESD rating."""
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     sch = str(BOARD / "gamepad.kicad_sch")
     it = _intent()
     B = C.Board(sch, load_intent(it, sch))
@@ -227,7 +227,7 @@ def test_a_part_added_to_one_check_is_not_on_the_next():
     """Catches: the cached netlist shared between checks, so a part one check adds (as the clamp
     tests do, or a what-if) quietly sits on every board built after it."""
     _clamp_board(vbr=5.6, clamp=[[5.0, 6.3]])
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     sch = str(BOARD / "gamepad.kicad_sch")
     B = C.Board(sch, load_intent(_intent(), sch))
     assert "D99" not in B.parts and "D99" not in B.models

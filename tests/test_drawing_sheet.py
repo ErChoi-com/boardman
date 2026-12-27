@@ -19,7 +19,7 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import drawing_sheet as D
+from kicad_mcp.output import drawing_sheet as D
 from kicad_mcp.app import KICAD_CLI
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError)
@@ -289,7 +289,7 @@ def test_assigned_sheet_is_plotted_with_title(project, work):
     """Catches assign_drawing_sheet writing a key KiCad does not read, a path KiCad cannot resolve,
     or a sheet whose ${TITLE} is not substituted; and checks the test can fail: before the
     assignment the marker is absent."""
-    from kicad_mcp.schematic_extra import set_title_block
+    from kicad_mcp.sch.schematic_extra import set_title_block
     wks = str(work / "custom.kicad_wks")
     D.create_drawing_sheet(wks, base="default")
     D.add_drawing_sheet_item(wks, kind="text", text="MARKERQ ${TITLE}", x=60, y=40, corner="ltcorner")

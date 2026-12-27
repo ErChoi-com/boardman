@@ -18,9 +18,9 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import circuit_tests as M
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.generated_tests import circuit_tests as M
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 _n = [0]
 _RAIL_V = {"+3V3": 3.3, "+5V": 5.0, "+12V": 12.0}
@@ -49,7 +49,7 @@ def _board(work, c):
 
 
 def _sense(c):
-    from kicad_mcp.simulate import _spice_value as v
+    from kicad_mcp.checks.simulate import _spice_value as v
     return _RAIL_V[c["rail"]] * v(c["r2"]) / (v(c["r1"]) + v(c["r2"]))
 
 
@@ -97,7 +97,7 @@ def test_an_edit_inside_the_intent_still_passes(work):
     def f(c):
         sch = _board(work, c)
         out = M.export_board_checks(sch, intent=_intent(c), skip=["drawing"])
-        from kicad_mcp.simulate import _spice_value as v
+        from kicad_mcp.checks.simulate import _spice_value as v
         SC.set_symbol_field(sch, "R1", "Value", f"{v(c['r1']) * 2:g}")
         SC.set_symbol_field(sch, "R2", "Value", f"{v(c['r2']) * 2:g}")
         return _run(out["path"])
@@ -144,7 +144,7 @@ def test_exported_file_has_one_test_per_section_and_reads_intent_json(work):
     out = M.export_board_checks(sch, intent=_intent(c))
     text = Path(out["path"]).read_text(encoding="utf-8")
     compile(text, out["path"], "exec")
-    from kicad_mcp.design_check import _SECTIONS as every_section  # the export must not drift from check_board
+    from kicad_mcp.checks.design_check import _SECTIONS as every_section  # the export must not drift from check_board
     assert out["tests"] == [f"test_{s}" for s in every_section]
     assert json.loads(Path(out["intent_path"]).read_text(encoding="utf-8")) == _intent(c)
     assert "RECORDED" not in text and "SENSE" not in text, "values must live in intent.json, not the file"

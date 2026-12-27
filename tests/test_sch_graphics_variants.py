@@ -18,8 +18,8 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import schematic as SC
-from kicad_mcp import sch_graphics_variants as M
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch import sch_graphics_variants as M
 from kicad_mcp.app import KICAD_CLI
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
@@ -340,7 +340,7 @@ def test_pin_type_round_trip_and_library_refresh_undoes_it(project):
 def test_update_from_library_follows_a_changed_project_library(project):
     """Editing a project library symbol (more pins) and refreshing gives the placed symbol the new
     pin list, pin uuid entries included, and kicad-cli still loads it."""
-    from kicad_mcp import custom_parts as CP
+    from kicad_mcp.lib import custom_parts as CP
     sch, proj = project["schematic"], project["project"]
     pins = [{"number": "1", "name": "A"}, {"number": "2", "name": "B"}]
     lib = CP.create_symbol(proj, "PART", pins)["lib_id"]
@@ -351,7 +351,7 @@ def test_update_from_library_follows_a_changed_project_library(project):
     got = sorted(p["pin"] for p in SC.get_symbol_pins(sch, ref))
     assert got == [f"{ref}.1", f"{ref}.2", f"{ref}.3"], got
     _, _, t = SC.Sch(sch).find_symbol(ref)
-    from kicad_mcp import sexpr as S
+    from kicad_mcp.kicad import sexpr as S
     assert sorted(p[1] for p in S.find(t, "pin")) == ["1", "2", "3"]
     _loads(sch)
 
@@ -393,7 +393,7 @@ def test_bulk_field_sets_exactly_the_selected_symbols(project):
     def snapshot():
         out = {}
         for _, _, t in SC.Sch(sch).placed():
-            from kicad_mcp import sexpr as S
+            from kicad_mcp.kicad import sexpr as S
             out[SC._prop(t, "Reference")] = {p[1]: p[2] for p in S.find(t, "property")} | {"lib_id": S.first(t, "lib_id")[1]}
         return out
 
@@ -454,7 +454,7 @@ def test_variants_follow_each_copy_of_a_reused_sheet(project):
     """With one sub-sheet used twice (R1 in copy A, R2 in copy B), a variant can make one copy's
     part DNP and not the other's: kicad-cli's per-variant BOM agrees with the obvious model, and a
     bulk field edit by instance reference reaches the shared sheet file."""
-    from kicad_mcp import hierarchy as H
+    from kicad_mcp.sch import hierarchy as H
     root = project["schematic"]
     H.add_sheet(root, "A", 50.8, 50.8)
     H.add_sheet(root, "B", 101.6, 50.8, file="A.kicad_sch")

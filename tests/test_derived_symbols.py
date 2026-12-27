@@ -11,9 +11,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from kicad_mcp import netlist_design as ND
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
+from kicad_mcp.design import netlist_design as ND
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
 
 
 def _props(block: str) -> dict[str, str]:

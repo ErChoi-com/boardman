@@ -11,9 +11,9 @@ import json
 import pcbnew
 
 from kicad_mcp.app import forget, load
-from kicad_mcp.guided_route import _with_current_widths
-from kicad_mcp.netlist_design import design_from_netlist
-from kicad_mcp.power_widths import needed_widths
+from kicad_mcp.pcb.guided_route import _with_current_widths
+from kicad_mcp.design.netlist_design import design_from_netlist
+from kicad_mcp.checks.power_widths import needed_widths
 
 NET = """J1 Connector_Generic:Conn_01x02 IN Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
 J2 Connector_Generic:Conn_01x04 MOTORS Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
@@ -76,9 +76,9 @@ def test_a_width_or_priority_the_caller_gave_stands_however_the_net_was_named(wo
 def test_a_thin_stretch_grows_where_there_is_room_and_only_there(board):
     """A 0.15 mm track passes a gap between two others: as wide as asked on both sides of it, thinner in it, DRC clean;
     a track that isn't this run's is left alone."""
-    from kicad_mcp import board as B, routing as R
-    from kicad_mcp.cli_tools import run_drc
-    from kicad_mcp.power_widths import widen
+    from kicad_mcp.pcb import board as B, routing as R
+    from kicad_mcp.checks.cli_tools import run_drc
+    from kicad_mcp.checks.power_widths import widen
     for ref, x in (("R1", 105), ("R2", 145)):
         B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
     R.assign_net(board, "P", ["R1.2", "R2.1"])
@@ -101,7 +101,8 @@ def test_a_thin_stretch_grows_where_there_is_room_and_only_there(board):
 
 def test_widening_that_makes_an_error_is_undone(board, monkeypatch):
     from pathlib import Path
-    from kicad_mcp import board as B, guided_route as G, power_widths as W, routing as R
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    from kicad_mcp.checks import power_widths as W
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1", 140, 130)
     R.assign_net(board, "P", ["R1.1"])
     R.assign_net(board, "X", ["R1.2"])
@@ -128,9 +129,9 @@ def test_no_loads_no_widths(work):
 
 def test_the_routed_board_has_them(work):
     """The tracks themselves, not only the plan: most of each motor line's length is at the width it needs."""
-    from kicad_mcp.board import set_board_outline
-    from kicad_mcp.guided_route import route_board
-    from kicad_mcp.layout import auto_place
+    from kicad_mcp.pcb.board import set_board_outline
+    from kicad_mcp.pcb.guided_route import route_board
+    from kicad_mcp.pcb.layout import auto_place
     pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
     set_board_outline(pcb, 100, 100, 40, 30)
     auto_place(pcb, seed=1, effort=0.3)
@@ -145,7 +146,8 @@ def test_the_routed_board_has_them(work):
 
 def test_route_board_widens_what_it_routed(board, monkeypatch):
     """The step is part of route_board: it gets the widths and only this run's tracks."""
-    from kicad_mcp import board as B, guided_route as G, power_widths as W, routing as R
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    from kicad_mcp.checks import power_widths as W
     for ref, x in (("R1", 110), ("R2", 130)):
         B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
     R.assign_net(board, "P", ["R1.2", "R2.1"])

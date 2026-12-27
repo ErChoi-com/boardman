@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pcbnew
 
-from kicad_mcp import finish as F
+from kicad_mcp.explore import finish as F
 from kicad_mcp.app import forget, load, mm
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.netlist_design import design_from_netlist
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.design.netlist_design import design_from_netlist
 
 NET = """U1 Regulator_Linear:AMS1117-3.3 AMS1117-3.3
 J1 Connector_USB:PLACEHOLDER USB-C Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12
@@ -47,8 +47,8 @@ def _files(pcb: Path) -> dict:
 def test_a_new_board_is_finished_and_its_answer_is_true(work):
     """KiCad's own DRC agrees with ok; both pours are there, the socket's mouth is on the edge with no silk past it, the
     fine pins got a finer class, and the checkpoint holds the board as it was."""
-    from kicad_mcp.checkpoints import restore_checkpoint
-    from kicad_mcp.edge_check import check_edge_connectors
+    from kicad_mcp.design.checkpoints import restore_checkpoint
+    from kicad_mcp.pcb.edge_check import check_edge_connectors
     pcb = _new(work)
     before = _files(pcb)
     r = F.finish_board(str(pcb), tries=2)
@@ -67,7 +67,7 @@ def test_a_new_board_is_finished_and_its_answer_is_true(work):
 def test_what_the_user_set_stays(work):
     """An outline, a net class and a locked part are taken as they are; only the rest is chosen."""
     from kicad_mcp.app import save
-    from kicad_mcp.rules import _class_info, _classes, set_net_class
+    from kicad_mcp.pcb.rules import _class_info, _classes, set_net_class
     pcb = str(_new(work))
     set_board_outline(pcb, 50, 60, 45, 35)
     set_net_class(pcb, "Default", track_width_mm=0.18, clearance_mm=0.16)
@@ -87,7 +87,7 @@ def test_what_the_user_set_stays(work):
 def test_a_board_someone_has_placed_is_routed_where_it_stands(work):
     """Not one part is moved, though two of them overlap; the overlap is what is left to fix."""
     from kicad_mcp.app import save
-    from kicad_mcp.layout import auto_place
+    from kicad_mcp.pcb.layout import auto_place
     pcb = str(_new(work))
     set_board_outline(pcb, 100, 100, 40, 32)
     assert len(F._to_place(pcb)) == len(load(pcb).GetFootprints())
@@ -206,7 +206,7 @@ def test_parts_placed_without_an_outline_get_one_round_them(work):
     was = {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in b.GetFootprints()}
     r = F.finish_board(pcb, tries=1)
     forget()
-    from kicad_mcp.layout import layout_report
+    from kicad_mcp.pcb.layout import layout_report
     assert layout_report(pcb)["outside_outline"] == [] and "nothing" in r["placed"]
     assert {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in load(pcb).GetFootprints()} == was
 
@@ -214,7 +214,7 @@ def test_parts_placed_without_an_outline_get_one_round_them(work):
 def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
     """A board with pours of its own gets no other; when it grows, one drawn to a shape keeps it and one over the whole
     board still covers the whole."""
-    from kicad_mcp.routing import add_zone
+    from kicad_mcp.pcb.routing import add_zone
     base = str(_new(work))
     set_board_outline(base, 100, 100, 40, 30)
     add_zone(base, "VBUS", layer="F.Cu", polygon_mm=[[105, 105], [115, 105], [115, 112], [105, 112]], fill=False)
@@ -281,7 +281,7 @@ def test_what_is_off_the_board_or_drilled_over_its_edge_is_left_to_fix(work):
         _drop(b, f.GetReference(), 106 + 12 * (i % 4), 112 + 12 * (i // 4))
     _drop(b, "R1", 300, 300)
     save(b, pcb)
-    from kicad_mcp.board import place_footprint
+    from kicad_mcp.pcb.board import place_footprint
     place_footprint(pcb, "MountingHole:MountingHole_3.2mm_M3", "H1", "hole", 130, 101)
     left = F._finishing(pcb, ["C1"])["left"]
     assert left[:3] == ["C1 found no place on the board", "H1 has a hole that runs over the board edge", "R1 lies off the board"]
@@ -311,7 +311,7 @@ def test_which_parts_count_as_not_placed_yet(work):
 def test_only_the_new_parts_are_placed(work):
     """Two parts parked beside a board that is laid out: those two find a place, the others stay."""
     from kicad_mcp.app import save
-    from kicad_mcp.layout import auto_place
+    from kicad_mcp.pcb.layout import auto_place
     pcb = str(_new(work))
     set_board_outline(pcb, 100, 100, 40, 32)
     auto_place(pcb, seed=3, effort=0.2)
@@ -372,7 +372,7 @@ def test_board_and_settings_are_written_together_or_not_at_all(work, monkeypatch
 def test_a_pad_with_no_room_for_spokes_does_not_cost_the_top_pour(board):
     """A plated hole hard at the edge is joined solidly and a boxed-in surface pad left to its own via; without that,
     DRC's starved-thermal error took the whole pour off again."""
-    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.pcb import board as B, routing as R
     B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "J1", "gnd", 125, 120)
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 120)
     R.assign_net(board, "GND", ["J1.1", "R1.1"])
@@ -390,7 +390,8 @@ def test_a_pad_with_no_room_for_spokes_does_not_cost_the_top_pour(board):
 
 def test_which_pads_are_joined_solidly_and_which_left_out(board, monkeypatch):
     """By KiCad's own words for them: a hole is made solid, a surface pad (it has a via of its own) is left out."""
-    from kicad_mcp import board as B, cli_tools
+    from kicad_mcp.pcb import board as B
+    from kicad_mcp.checks import cli_tools
     B.place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "J1", "x", 125, 120)
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 120)
     said = [{"type": "starved_thermal", "items": ["Zone [GND] on F.Cu, priority 0", i]}

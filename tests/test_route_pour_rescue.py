@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kicad_mcp import board as B, routing as R
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.guided_route import _pr, route_board
+from kicad_mcp.pcb import board as B, routing as R
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import _pr, route_board
 from kicad_mcp._copper.pcb.guided import session
 
 PLAN = {"global": {"time_budget_s": 20}}

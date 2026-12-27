@@ -9,10 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import kicad_mcp  # noqa: F401,E402
-from kicad_mcp import schematic as SC  # noqa: E402
-from kicad_mcp import schematic_extra as SX  # noqa: E402
-from kicad_mcp.project import create_project  # noqa: E402
-from kicad_mcp.sync import get_netlist  # noqa: E402
+from kicad_mcp.sch import schematic as SC  # noqa: E402
+from kicad_mcp.sch import schematic_extra as SX  # noqa: E402
+from kicad_mcp.design.project import create_project  # noqa: E402
+from kicad_mcp.design.sync import get_netlist  # noqa: E402
 
 fails = []
 

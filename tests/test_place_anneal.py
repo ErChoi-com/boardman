@@ -26,14 +26,14 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import layout as M
-from kicad_mcp import placer
+from kicad_mcp.pcb import layout as M
+from kicad_mcp.pcb import placer
 from kicad_mcp.app import find_pad, forget, get_or_create_net, load, load_footprint, pt, save
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.guided_route import route_board
-from kicad_mcp.pcb_extra import add_keepout
-from kicad_mcp.project import create_project
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import route_board
+from kicad_mcp.pcb.pcb_extra import add_keepout
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
 EFFORT = 0.5          # annealing effort used by the tests (the default 1.0 is for users)

@@ -10,9 +10,9 @@ from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
-from kicad_mcp.board import place_footprint
-from kicad_mcp.exports import render_3d
-from kicad_mcp.pcb_models_stackup import set_3d_model
+from kicad_mcp.pcb.board import place_footprint
+from kicad_mcp.output.exports import render_3d
+from kicad_mcp.pcb.pcb_models_stackup import set_3d_model
 
 
 def test_render_3d_lists_bare_footprints(board, work):
@@ -45,7 +45,7 @@ def test_path_variable_from_kicad_preferences(board, work, monkeypatch):
     """A model under a path variable set in KiCad's Preferences (kicad_common.json) resolves, as in
     KiCad; catches: only the process environment and the built-in defaults being read."""
     import json
-    from kicad_mcp.pcb_models_stackup import list_3d_models
+    from kicad_mcp.pcb.pcb_models_stackup import list_3d_models
     (work / "cfg").mkdir()
     (work / "models").mkdir()
     (work / "models" / "part.step").write_text("ISO-10303-21;\n", encoding="utf-8")
@@ -63,7 +63,7 @@ def test_create_3d_model_gives_bare_footprints_a_body(board, work):
     """catches: a footprint with no model (or a missing one) still drawn as bare pads after
     create_3d_model, the body not reaching every footprint of that kind, or a body sized off the
     footprint (it should fill the courtyard: ~2.4 x 1.6 mm for an 0805 when rotated or not)."""
-    from kicad_mcp.pcb_models_stackup import create_3d_model, list_3d_models
+    from kicad_mcp.pcb.pcb_models_stackup import create_3d_model, list_3d_models
     place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "M3", 110, 110)
     place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H2", "M3", 130, 110)
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "10k", 150, 110)
@@ -92,9 +92,9 @@ def test_create_3d_model_gives_bare_footprints_a_body(board, work):
 def test_a_body_made_for_a_project_footprint_reaches_copies_placed_later(project, work):
     """catches: the body set only on the board's footprints, so the next copy that sync places comes
     from the library bare. Why: a gamepad's second thumbstick, added later, rendered as bare pads."""
-    from kicad_mcp.board import set_board_outline
-    from kicad_mcp.custom_parts import create_footprint
-    from kicad_mcp.pcb_models_stackup import create_3d_model, list_3d_models
+    from kicad_mcp.pcb.board import set_board_outline
+    from kicad_mcp.lib.custom_parts import create_footprint
+    from kicad_mcp.pcb.pcb_models_stackup import create_3d_model, list_3d_models
     board = project["board"]
     set_board_outline(board, 100, 100, 50, 40)
     made = create_footprint(project["project"], "Stick", pattern={"kind": "row", "pins": 2, "pitch_mm": 2.54,

@@ -16,10 +16,10 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp import sch_nets as N
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import _read_netlist
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch import sch_nets as N
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import _read_netlist
 
 G = 2.54
 _RFP = "Resistor_SMD:R_0603_1608Metric"
@@ -73,7 +73,7 @@ def _groups(sch: str) -> dict:
 def _erc_errors(sch: str) -> list:
     """ERC errors as (type, first item's description)."""
     import json
-    from kicad_mcp.cli_tools import run_erc
+    from kicad_mcp.checks.cli_tools import run_erc
     rep = json.loads(Path(run_erc(sch)["report"]).read_text(encoding="utf-8"))
     return [(v["type"], v["items"][0]["description"]) for s in rep.get("sheets", []) for v in s.get("violations", [])
             if v.get("severity") == "error"]
@@ -219,7 +219,7 @@ def test_a_new_label_is_drawn_where_its_text_is_clear(work):
     """name_net and name_nets put a label's text where the drawing check finds it on no other
     text, label, part body or wire, also when its first spot is crowded: a long name there would
     reach over D1. Two labels named in one call keep clear of each other too."""
-    from kicad_mcp.sch_drawing_check import check_drawing
+    from kicad_mcp.sch.sch_drawing_check import check_drawing
 
     def mine(sch, names):
         return [i["what"] for i in check_drawing(sch)["issues"]

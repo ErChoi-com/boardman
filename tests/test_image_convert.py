@@ -16,8 +16,8 @@ from PIL import Image, ImageDraw
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import image_convert as IC
-from kicad_mcp import sexpr as S
+from kicad_mcp.lib import image_convert as IC
+from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import cli, layer_id
 
 ALLOWED = (ValueError, FileNotFoundError, FileExistsError, TypeError)

@@ -225,7 +225,7 @@ def _compiled(cxx: Path, r: subprocess.CompletedProcess) -> None:
 
 
 def builds_dir() -> Path:
-    from ..fwsim import tools_dir
+    from ..sim.fwsim import tools_dir
     return tools_dir() / "silicon"
 
 
