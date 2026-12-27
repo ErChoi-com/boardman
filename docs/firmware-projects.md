@@ -70,6 +70,8 @@ this: Renode follows the clock registers that the program writes, and takes the 
   least. `set_up_otherwise` lists what only differs from the pin file: a pin in another mode, a clock that is off again, a rate that is none of the
   usual ones. Not looked at: I2C and SPI timing, and pins that the pin file doesn't have. The bench and the co-simulation don't look at all.
 - The tests compare the registers of USART1 and I2C1 with the reference manuals on every STM32 family here but F1, and each chip's pin table with KiCad's symbol.
+- An ELF built for another STM32 is told by the start-up file or header that its debug information (`-g`) names, or by a stack above the chip's
+  RAM; without either it runs with no word, as many programs for a sister chip do on the real one too.
 - On ATmega, ATtiny and RP2040 no part answers on I2C or SPI.
 - Renode has no F103, F4 or L0 USB, no analog outputs, and on an H753 only SPI4. `not_modelled` in the answer names what the program used.
 - Nothing here writes to a real chip. The project's README has the command for that, for you to run.
