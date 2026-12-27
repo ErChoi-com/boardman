@@ -35,6 +35,7 @@ from pathlib import Path
 from . import hierarchy as H
 from . import schematic as SC
 from . import sexpr as S
+from .answer import first
 from .app import FOOTPRINT_DIR, KICAD_CONFIG, SYMBOL_DIR, check_not_open, cli, mcp
 
 GRID = 1.27
@@ -352,9 +353,7 @@ def list_library_symbols(library: str, project: str | None = None, query: str | 
         hay = f"{name} {row['description']} {row['keywords']}".lower()
         if all(w in hay for w in words):
             out.append(row)
-        if len(out) >= max(1, int(limit)):
-            break
-    return out
+    return first(out, max(1, int(limit)))
 
 
 @mcp.tool()
@@ -641,7 +640,7 @@ def validate_symbol_library(library: str, project: str | None = None) -> dict:
             if not (_pin_on_grid(p["x_mm"]) and _pin_on_grid(p["y_mm"])):
                 add("warning", "off_grid_pin", n, f"pin {p['number']} at ({p['x_mm']}, {p['y_mm']}) is off the 1.27 mm grid")
     return {"symbols": len(syms), "errors": sum(i["severity"] == "error" for i in issues),
-            "warnings": sum(i["severity"] == "warning" for i in issues), "issues": issues[:500]}
+            "warnings": sum(i["severity"] == "warning" for i in issues), "issues": first(sorted(issues, key=lambda i: i["severity"] != "error"), 500)}
 
 
 _MPN_KEYS = {"mpn", "mp", "manufacturer part number", "manufacturer_part_number", "part number", "pn",

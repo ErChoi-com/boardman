@@ -350,7 +350,7 @@ def run_all(specs: list[dict], workers: int, work: Path) -> list[dict]:
             r = cli.python([str(f), str(o)], env=env, module="kicad_mcp.explore_core",
                            capture_output=True, text=True, stdin=subprocess.DEVNULL,
                            timeout=int(spec.get("timeout", 3600)))
-            tail = (r.stderr or r.stdout)[-400:]
+            tail = (r.stderr or r.stdout)
             ok = r.returncode == 0
         except subprocess.TimeoutExpired:
             tail, ok = f"timed out after {spec.get('timeout', 3600)} s", False
@@ -422,7 +422,7 @@ def _main(spec_file: str, out_file: str) -> None:
     try:
         res = getattr(importlib.import_module(mod), fn)(spec)
     except Exception as e:  # noqa: BLE001
-        res = {"name": spec["name"], "error": f"{type(e).__name__}: {str(e)[:400]}"}
+        res = {"name": spec["name"], "error": f"{type(e).__name__}: {e}"}
     res.setdefault("name", spec["name"])
     res["seconds"] = round(time.time() - t0, 1)
     Path(out_file).write_text(json.dumps(res, default=str), encoding="utf-8")

@@ -154,6 +154,7 @@ def set_board_shape(board_path: str, shape: str, x_mm: float | None = None, y_mm
     (points_mm [[x,y],...], any number of corners, closed for you). Returns whether KiCad sees a closed
     outline, its area and bounding box. Add holes inside it with add_board_cutout."""
     b = load(board_path)
+    shape = {"rectangle": "rect"}.get(shape, shape)
     p = _shape_params(shape, x_mm, y_mm, width_mm, height_mm, corner_radius_mm, radius_mm, points_mm)
     if replace_existing:
         _clear_edges(b)
@@ -172,6 +173,7 @@ def add_board_cutout(board_path: str, shape: str, x_mm: float | None = None, y_m
     before = _outline_check(b)
     if not before["closed"]:
         raise ValueError("Draw the board outline first (set_board_shape)")
+    shape = {"rectangle": "rect"}.get(shape, shape)
     p = _shape_params(shape, x_mm, y_mm, width_mm, height_mm, corner_radius_mm, radius_mm, points_mm)
     _draw_shape(b, shape, p, pcbnew.Edge_Cuts, _W_EDGE)
     after = _outline_check(b)
@@ -515,7 +517,7 @@ def import_board(source_path: str, output_board: str, fmt: str = "auto") -> dict
     out.parent.mkdir(parents=True, exist_ok=True)
     r = run_cli("pcb", "import", "--format", fmt, "-o", str(out), str(src), timeout=600)
     if r.returncode != 0 or not out.exists():
-        raise RuntimeError(f"Import failed (exit {r.returncode}): {(r.stderr or r.stdout)[-600:]}")
+        raise RuntimeError(f"Import failed (exit {r.returncode}): {r.stderr or r.stdout}")
     used = re.search(r"using (\S+) format", r.stdout + r.stderr, re.I)
     b = load(str(out))
     return {"board": str(out), "format": used.group(1) if used else fmt, "footprints": len(b.GetFootprints()),

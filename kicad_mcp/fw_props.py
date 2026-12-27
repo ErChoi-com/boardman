@@ -235,7 +235,7 @@ def host_build(sp: dict) -> ctypes.CDLL:
     # library holds it (Windows locks a loaded DLL). Told by what the compiler reads, headers from anywhere included
     r = subprocess.run([cc, "-E", *flags, *files], capture_output=True, stdin=subprocess.DEVNULL)
     if r.returncode:
-        raise RuntimeError(f"building the firmware for this PC failed: {r.stderr.decode('utf-8', 'replace')[-1500:]}")
+        raise RuntimeError(f"building the firmware for this PC failed: {r.stderr.decode('utf-8', 'replace')}")
     h = hashlib.sha1((cc + _MOCK + "\0".join(flags)).encode() + r.stdout)
     work = Path(tempfile.gettempdir()) / "tw_host" / h.hexdigest()[:16]
     lib = work / ("fw.dll" if sys.platform == "win32" else "fw.so")
@@ -246,7 +246,7 @@ def host_build(sp: dict) -> ctypes.CDLL:
         r = subprocess.run([cc, *flags, "-shared", "-fPIC", "-o", str(tmp), str(work / "tw_mock.c"), *files],
                            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         if r.returncode:
-            raise RuntimeError(f"building the firmware for this PC failed: {r.stderr[-1500:]}")
+            raise RuntimeError(f"building the firmware for this PC failed: {r.stderr}")
         os.replace(tmp, lib)
     try:
         L = ctypes.CDLL(str(lib))
@@ -393,7 +393,7 @@ def renode_run(sp: dict, hist: list[tuple], snap: list[int] = ()) -> dict:
         r = FW.run_firmware(sp["schematic"], str(elf), firmware=str(sp["dir"] / fwi.get("pins", "pins.json")),
                             seconds=round(t + 0.01, 4), out_dir=out, inputs=ev)
     if r["errors"]:
-        raise RuntimeError("Renode: " + "; ".join(r["errors"][:3]))
+        raise RuntimeError("Renode: " + "; ".join(r["errors"]))
     applied = r["inputs"]
     uart, prefix = fwi["report"]["uart"], fwi["report"]["prefix"]
     offs, text = [], ""
@@ -581,7 +581,7 @@ def pin_setup(sp: dict, regs: dict, reset: dict | None) -> None:
                 rm, rp = reset.get(base + GPIO["MODER"], 0) >> 2 * n & 3, reset.get(base + GPIO["PUPDR"], 0) >> 2 * n & 3
                 if (m, p) != (rm, rp):
                     bad.append(f"{pin} is not in the pin map but setup changed it: mode {rm}->{m}, pull {rp}->{p}")
-    assert not bad, "; ".join(bad[:8])
+    assert not bad, "; ".join(bad)
 
 
 def _pin_dir(d: dict) -> str:

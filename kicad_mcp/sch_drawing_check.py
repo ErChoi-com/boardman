@@ -265,7 +265,7 @@ def _floating_caps(conn, labels) -> list[tuple[str, str]]:
             continue
         name = sorted(comp_power.get(net, ())) or sorted(t for h, t, _, _ in labels if full.find(("N", "global" if h != "label" else "local", t)) == net)
         out.append((ref, f"{ref}: its {name[0] if name else sig} side is not wired to "
-                         f"{', '.join(want[:4])}{' ...' if len(want) > 4 else ''} (joined only by name): "
+                         f"{', '.join(want)} (joined only by name): "
                          f"draw it beside that pin, wired to it"))
     return out
 
@@ -386,7 +386,7 @@ def _flow(conn, bodies, flow, share) -> list[str]:
     if hops < 3 or (hops - len(back)) / hops >= share - 1e-9:
         return []
     return [f"only {hops - len(back)}/{hops} driver-to-input hops run {flow.replace('_', ' ')} "
-            f"(want {share:.0%}): " + "; ".join(back[:6])]
+            f"(want {share:.0%}): " + "; ".join(back)]
 
 
 def _power_entry(conn, bodies, flow) -> list[str]:

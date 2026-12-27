@@ -34,26 +34,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
                     lambda rng: ("(kicad_sch (uuid a))", "(kicad_sch (uuid b))"))
   ```
 
-## Saving
-- **A save cut off halfway can lose the design.** `Sch.save` (schematic.py) and most other writes of a design file empty
-  the file first and then write it, so a kill, a crash or a full disk in between leaves an empty or half file. Shown with
-  `survives_faults` on `Sch.save` ("with the process killed at step 2 of 3, it loads ''") and on `_write_pro`
-  (pcb_more.py: net colours; the project file is no longer valid JSON). The branch `storage-layer` writes beside the file
-  and then swaps. When it is in, add both to tests/test_survives.py.
-
-  ```python
-  from quality import failures as F
-  from kicad_mcp.schematic import Sch
-
-  def save(folder, text):
-      p = folder / "t.kicad_sch"
-      p.touch()
-      sch = Sch(str(p)); sch.text = text; sch.save()
-
-  F.survives_faults(save, lambda folder: (folder / "t.kicad_sch").read_text(encoding="utf-8"),
-                    lambda rng: ("(kicad_sch (uuid a))", "(kicad_sch (uuid b))"))
-  ```
-
 ## From the whole-version audit of 1684ddf (none worse than main)
 - a 0 ohm link leaves the net and GND unknown in check_voltages
 - stale copper is judged twice, with different tolerances

@@ -2,6 +2,7 @@
 the copper that now collides is taken up and those connections are routed again."""
 from __future__ import annotations
 
+from .answer import first
 from .app import load, mcp, save
 
 # DRC errors where copper of two nets meets or comes too close: the tracks and vias in them are ripped up
@@ -81,4 +82,4 @@ def repair_routing(board_path: str) -> dict:
     return {"ripped_up": len(rip), "stubs_removed": stubs, "stubs_trimmed": trimmed,
             "routed": r.get("routed"), "total": r.get("total"), "failed": r.get("failed"),
             "silkscreen_tidied": tidied, "drc": {"violations": d["violations"], "unconnected": d["unconnected"]},
-            "details": d.get("details", [])[:10]}
+            "details": first(getattr(d["details"], "whole", d["details"]), 10)}

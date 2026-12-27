@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from . import sexpr as S
+from .answer import first
 from .app import check_not_open, mcp
 from .schematic import Sch, _pin_positions, _prop, _sym_summary, _uuid
 
@@ -182,7 +183,8 @@ def lint_schematic(schematic_path: str) -> dict:
             issues.append({"kind": "duplicate_reference", "ref": r, "count": len(users), "severity": "error",
                            "fix": "annotate_schematic reset=True, or set_symbol_field Reference"})
     errors = sum(i["severity"] == "error" for i in issues)
-    return {"sheets": len(seen), "errors": errors, "warnings": len(issues) - errors, "issues": issues[:200]}
+    return {"sheets": len(seen), "errors": errors, "warnings": len(issues) - errors, 
+            "issues": first(sorted(issues, key=lambda i: i["severity"] != "error"), 200)}
 
 
 # ----------------------------------------------------------------------------- annotate

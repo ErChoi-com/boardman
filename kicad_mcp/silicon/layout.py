@@ -136,7 +136,7 @@ def _klayout() -> tuple[Path | None, str]:
     r = subprocess.run([w, "-b", "-v"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     said, v = r.stdout, re.search(r"KLayout (\d+)\.(\d+)", r.stdout)
     if not v:
-        return None, f"{w} doesn't say its version: {(r.stderr or said).strip()[-300:]}"
+        return None, f"{w} doesn't say its version: {(r.stderr or said).strip()}"
     if tuple(map(int, v.groups())) < KLAYOUT_MIN:
         return None, f"{said.strip()} is too old for the kit's rules, which need {'.'.join(map(str, KLAYOUT_MIN))} or newer"
     return Path(w), ""

@@ -7,7 +7,7 @@ import re
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import recipes
-from kicad_mcp.app import mcp
+from kicad_mcp.app import mcp, now_names
 from kicad_mcp.tool_profiles import tool_help
 
 
@@ -16,7 +16,7 @@ def test_every_recipe_is_a_prompt_with_its_steps():
     for name, (what, steps) in recipes.RECIPES.items():
         assert name in prompts and prompts[name].description == what, name
         text = asyncio.run(mcp.get_prompt(name)).messages[0].content.text
-        assert all(s in text for s in steps) and "checkpoint" in text, name
+        assert all(now_names(s) in text for s in steps) and "checkpoint" in text, name
 
 
 def test_every_tool_a_recipe_names_exists():
