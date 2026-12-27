@@ -7,7 +7,7 @@ enum { INPUT, OUTPUT, ALTERNATE, ANALOG };          /* as GPIOx_MODER has them *
 enum { NO_PULL, PULL_UP, PULL_DOWN };               /* as GPIOx_PUPDR */
 
 #if PIN_COUNT
-static const struct { GPIO_TypeDef *port; uint8_t n, mode, pull, on; } pins[] = {PIN_TABLE};
+static const struct { GPIO_TypeDef *port; uint8_t n, mode, pull, on, rest; } pins[] = {PIN_TABLE};
 #endif
 #if BUS_PIN_COUNT
 static const struct { GPIO_TypeDef *port; uint8_t n, mode, pull, af, open_drain; } bus_pins[] = {BUS_PIN_TABLE};
@@ -45,7 +45,8 @@ static void setup(GPIO_TypeDef *port, unsigned n, unsigned mode, unsigned pull, 
 #endif
 
 #if PIN_COUNT
-void pin_write(int pin, bool on) { pins[pin].port->BSRR = 1u << (pins[pin].n + (on == pins[pin].on ? 0 : 16)); }
+static void level(int pin, bool high) { pins[pin].port->BSRR = 1u << (pins[pin].n + (high ? 0 : 16)); }
+void pin_write(int pin, bool on) { level(pin, on == pins[pin].on); }
 void pin_toggle(int pin) { pin_write(pin, (pins[pin].port->ODR >> pins[pin].n & 1) != pins[pin].on); }
 bool pin_read(int pin) { return (pins[pin].port->IDR >> pins[pin].n & 1) == pins[pin].on; }
 #endif
@@ -272,10 +273,10 @@ void board_init(void)
 #if PIN_COUNT
     for (int i = 0; i < PIN_COUNT; i++) {
         if (pins[i].mode == OUTPUT)
-            pin_write(i, false);                    /* before it drives: no pulse on the way */
+            level(i, pins[i].rest);                 /* before it drives: no pulse on the way */
         setup(pins[i].port, pins[i].n, pins[i].mode, pins[i].pull, 0, false);
         if (pins[i].mode == OUTPUT)
-            pin_write(i, false);                    /* again: Renode's STM32F1 forgets a level set before */
+            level(i, pins[i].rest);                 /* again: Renode's STM32F1 forgets a level set before */
     }
 #endif
 #if BUS_PIN_COUNT

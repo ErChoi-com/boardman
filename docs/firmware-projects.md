@@ -7,7 +7,7 @@ run_firmware(schematic="gadget.kicad_sch", elf="<board>/firmware")      # compil
 
 `run_firmware` is the one step for every edit after that. It takes boardman's project or your own folder; a failed compile stops there,
 with the errors by file and line. `build={...}` has the parts: `files` (new source text, for a client that can't write files itself),
-`target`, `args`, `only` (compile without running), `timeout_s`. A finished ELF works as before.
+`target`, `args`, `command`, `compiler`, `only` (compile without running), `timeout_s`. A finished ELF works as before.
 
 ## Which route a chip takes, and why
 
@@ -25,6 +25,22 @@ through its Makefile. ST's eight or so files per chip are fetched once from ST's
 Your own folder is told by a file at its top: `platformio.ini`, `CMakeLists.txt` (with presets, as STM32CubeMX writes them), `Makefile`, or
 an `.ino` for `arduino-cli`. Any chip compiles; it runs if a simulator has it. An STM32CubeIDE, Keil or IAR project has to be generated
 for CMake or Makefile. Zephyr and ESP-IDF folders are untried.
+
+## Changing your mind
+
+| Choice | Default, and why | Another |
+|---|---|---|
+| Build system | what the folder's file says | `build={"command": ["west", "build", "-b", "..."]}`: any program and its arguments, run in the folder |
+| Compiler of a created project | `arm-none-eabi-gcc` or `avr-gcc` from PATH, then from where installers put it | `build={"compiler": "C:/arm-14/bin/arm-none-eabi-gcc.exe"}`: any GCC. Clang isn't supported: it takes other flags |
+| Compiler of your own folder | what the project names | there; the answer to `compiler` says where |
+| Serial rate | 115200, or what an AVR's clock can make | `settings={"baud": 9600}`; a rate that the clock can't make is refused |
+| SPI rate | 1 MHz, which any part and a breadboard's wires stand | `settings={"spi_hz": 8000000}` |
+| A pin's use | what the schematic says | `pins={...}` |
+| The chip | the schematic's | change it there and `create` again: `src/main.c` stays, as `board.h` is the same |
+
+Another chip is an entry, not code: an STM32 line in `LINES` of `modelgen/gen/fwdata.py`, which then writes `stm32.json` from ST's data; an
+AVR with the ATmega328P's registers in `AVR` of `fw_chips.py`, and in `data/chips/` for its clock and simulator. Another program to find is
+an entry in `PROGRAMS` of `fw_tools.py`, another kind of folder one in `KINDS` of `fw_build.py`.
 
 ## What a new project does
 

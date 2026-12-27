@@ -12,18 +12,26 @@ import shutil
 from pathlib import Path
 
 APT = "sudo apt install "
-# name on PATH: (what it is for, install on Windows, install on Debian / Ubuntu)
+# name on PATH: (what it is for, install on Windows, install on Debian / Ubuntu, folders to look in beside PATH). Another program is another
+# entry. {home}, {local}, {files}, {pio} and {arduino} stand for the folders of _roots
 PROGRAMS = {
     "arm-none-eabi-gcc": ("compiles for STM32, RP2040 and other Arm chips", "winget install Arm.GnuArmEmbeddedToolchain",
-                          APT + "gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib"),
+                          APT + "gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib",
+                          ["{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/GNU Arm Embedded Toolchain/*/bin", "{home}/.pico-sdk/toolchain/*/bin",
+                           "C:/ST/STM32CubeCLT*/GNU-tools-for-STM32/bin", "{pio}/packages/toolchain-gccarmnoneeabi*/bin",
+                           "{arduino}/packages/*/tools/arm-none-eabi-gcc/*/bin"]),
     "avr-gcc": ("compiles for ATmega and ATtiny", "winget install ZakKemble.avr-gcc (or the Arduino IDE with its AVR boards)",
-                APT + "gcc-avr avr-libc"),
-    "make": ("builds a folder with a Makefile", "winget install ezwinports.make", APT + "make"),
-    "cmake": ("builds a folder with a CMakeLists.txt, as Pico SDK projects are", "winget install Kitware.CMake", APT + "cmake"),
-    "ninja": ("does CMake's work", "winget install Ninja-build.Ninja", APT + "ninja-build"),
-    "pio": ("builds a PlatformIO project", "python -m pip install platformio (or its extension for VS Code)", "pipx install platformio"),
+                APT + "gcc-avr avr-libc", ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"]),
+    "make": ("builds a folder with a Makefile", "winget install ezwinports.make", APT + "make", []),
+    "cmake": ("builds a folder with a CMakeLists.txt, as Pico SDK projects are", "winget install Kitware.CMake", APT + "cmake",
+              ["{files}/CMake/bin", "{home}/.pico-sdk/cmake/*/bin"]),
+    "ninja": ("does CMake's work", "winget install Ninja-build.Ninja", APT + "ninja-build", ["{home}/.pico-sdk/ninja/*"]),
+    "pio": ("builds a PlatformIO project", "python -m pip install platformio (or its extension for VS Code)", "pipx install platformio",
+            ["{pio}/penv/Scripts", "{pio}/penv/bin", "{home}/.local/bin"]),
     "arduino-cli": ("builds an Arduino sketch; then once `arduino-cli core install arduino:avr`, or your board's core",
-                    "winget install ArduinoSA.CLI", "https://arduino.github.io/arduino-cli/latest/installation/"),
+                    "winget install ArduinoSA.CLI", "https://arduino.github.io/arduino-cli/latest/installation/",
+                    [f"{{{root}}}/{d}" for root in ("files", "local") for d in ("Arduino CLI", "Programs/Arduino CLI", "Arduino IDE/resources/app/lib/backend/resources",
+                                                                               "Programs/Arduino IDE/resources/app/lib/backend/resources")]),
 }
 OTHER_NAMES = {"make": ("gmake", "mingw32-make"), "pio": ("platformio",)}
 PICO_SDK = ("PICO_SDK_PATH", "the Pico SDK, for RP2040 projects",
@@ -31,42 +39,27 @@ PICO_SDK = ("PICO_SDK_PATH", "the Pico SDK, for RP2040 projects",
             "PICO_SDK_PATH to that folder (or install the Raspberry Pi Pico extension of VS Code)")
 
 
-def _places(name: str) -> list[Path]:
-    """Folders that may hold the program, the newest version first."""
+def _roots() -> dict[str, list[Path]]:
     home, env = Path.home(), os.environ
-    local, files = Path(env.get("LOCALAPPDATA") or home), [Path(env[k]) for k in ("ProgramFiles", "ProgramFiles(x86)") if env.get(k)]
-    pio = Path(env.get("PLATFORMIO_CORE_DIR") or home / ".platformio")
-    arduino = [local / "Arduino15", home / ".arduino15", home / "Library/Arduino15"]
-    found: list[Path] = []
+    local = Path(env.get("LOCALAPPDATA") or home)
+    return {"home": [home], "local": [local], "files": [Path(env[k]) for k in ("ProgramFiles", "ProgramFiles(x86)") if env.get(k)],
+            "pio": [Path(env.get("PLATFORMIO_CORE_DIR") or home / ".platformio")],
+            "arduino": [local / "Arduino15", home / ".arduino15", home / "Library/Arduino15"]}
 
-    def look(root: Path, pattern: str):
-        def version(p: Path):
-            return [int(n) for n in re.findall(r"\d+", str(p))]
-        try:
-            found.extend(sorted((p for p in root.glob(pattern) if p.is_dir()), key=version, reverse=True))
-        except OSError:                 # a folder we may not look into
-            pass
-    if name == "arm-none-eabi-gcc":
-        for root in files:
-            look(root, "Arm GNU Toolchain arm-none-eabi/*/bin")
-            look(root, "GNU Arm Embedded Toolchain/*/bin")
-        look(home / ".pico-sdk/toolchain", "*/bin")
-        look(Path("C:/ST"), "STM32CubeCLT*/GNU-tools-for-STM32/bin")
-        look(pio / "packages", "toolchain-gccarmnoneeabi*/bin")
-        for a in arduino:
-            look(a / "packages", "*/tools/arm-none-eabi-gcc/*/bin")
-    elif name == "avr-gcc":
-        for a in arduino:
-            look(a / "packages", "arduino/tools/avr-gcc/*/bin")
-        look(pio / "packages", "toolchain-atmelavr*/bin")
-    elif name == "pio":
-        found += [pio / "penv" / "Scripts", pio / "penv" / "bin", home / ".local" / "bin"]
-    elif name == "arduino-cli":
-        for root in [*files, local / "Programs"]:
-            found += [root / "Arduino CLI", root / "Arduino IDE/resources/app/lib/backend/resources"]
-    elif name in ("cmake", "ninja"):
-        found += [root / "CMake" / "bin" for root in files] if name == "cmake" else []
-        look(home / ".pico-sdk" / name, "*/bin" if name == "cmake" else "*")
+
+def _places(name: str) -> list[Path]:
+    """Folders that may hold the program, the newest version of each installer's first."""
+    roots, found = _roots(), []
+
+    def version(p: Path):
+        return [int(n) for n in re.findall(r"\d+", str(p))]
+    for place in PROGRAMS[name][3]:
+        m = re.match(r"\{(\w+)\}/(.*)", place)
+        for root, pattern in [(r, m[2]) for r in roots[m[1]]] if m else [(Path(place[:3]), place[3:])]:
+            try:
+                found += sorted((p for p in root.glob(pattern) if p.is_dir()), key=version, reverse=True)
+            except OSError:             # a folder we may not look into
+                pass
     return found
 
 
@@ -78,13 +71,16 @@ def find(name: str) -> str | None:
 
 
 def how_to_install(name: str) -> str:
-    what, windows, linux = PROGRAMS[name]
+    what, windows, linux, _ = PROGRAMS[name]
     return f"{name} ({what}) isn't on this computer. Windows: {windows}. Debian or Ubuntu: {linux}. Then start boardman again"
 
 
 def need(name: str) -> str:
-    """The full path of a program, or an error that says how to install it."""
-    exe = find(name)
+    """The full path of a program, or an error that says how to install it. name may also be one the caller names: another program
+    on PATH, or a path."""
+    exe = find(name) if name in PROGRAMS else shutil.which(name)
+    if not exe and name not in PROGRAMS:
+        raise FileNotFoundError(f"no program {name} on this computer: give its whole path, or a name that is on PATH")
     if not exe:
         raise FileNotFoundError(how_to_install(name))
     return exe

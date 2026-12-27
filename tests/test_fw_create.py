@@ -22,7 +22,7 @@ import pytest
 import kicad_mcp  # noqa: F401
 import fw_boards as B
 from kicad_mcp import app, fw_chips, fwsim
-from kicad_mcp.firmware import run_firmware
+from kicad_mcp.firmware import check_firmware_pins, run_firmware
 from kicad_mcp.fw_create import create_firmware
 from plain_answer import plain
 
@@ -283,34 +283,68 @@ def test_bus_lines_that_do_not_fit_are_named():
 TRICKY = {"U3": ("Interface_UART:SP3485EN", "SP3485"), "U4": ("Interface_CAN_LIN:TJA1051T", "TJA1051T"), "Q2": ("Transistor_FET:AO3401A", "AO3401A"),
           "Q3": ("Transistor_FET:AO3401A", "AO3401A"), "U5": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3"), "U6": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3"),
           "U7": ("Amplifier_Operational:MCP6001-OT", "MCP6001"), "U8": ("Sensor_Motion:LIS3DH", "LIS3DH"), "R5": ("Device:R", "10k"), "R6": ("Device:R", "100k"),
-          "J3": ("Connector_Generic:Conn_01x02", "ext"), "U9": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3")}
+          "J3": ("Connector_Generic:Conn_01x02", "ext"), "U9": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3"), "Q4": ("Transistor_FET:IRF7324", "IRF7324"),
+          "Q5": ("Transistor_FET:AO3401A", "AO3401A"), "R7": ("Device:R", "10k"), "U10": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3")}
 
 
 def test_a_board_with_traps_is_neither_driven_against_nor_switched_on_at_start():
     """An STM32F103 with an RS-485 driver, a CAN transceiver, P-channel MOSFETs and regulators with and without a resistor that holds them,
     I2C2 and SPI2 on their only pins, an LED on the crystal's pin. What each pin must be follows from the parts' datasheets. Catches: a TX
-    set against another part's output, a load that is on after reset, one level for DE and ~{RE} guessed, a 5V_EN net taken for a rail."""
+    set against another part's output, a load that is on after reset, `true` that switches it off, a gate held at 5 V driven with 3.3 V, one level for DE and ~{RE} guessed, two
+    pins driving one net, a 5V_EN net taken for a rail."""
     need("arm-none-eabi-gcc")
     sch = B.board("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6, spare one", {
         "LED_R": "PD0", "LED_G": "PC13", "MCU_TX": "PA9", "MCU_RX": "PA10", "SCL": "PB10", "SDA": "PB11", "BTN": "PC14", "RS485_TX": "PA2", "RS485_RX": "PA3", "RS485_DIR": "PB1",
         "CAN_RX": "PB8", "CAN_TX": "PB9", "GATE_HELD": "PA4", "GATE_BARE": "PA5", "EN_HELD": "PA6", "5V_EN": "PA7", "SENSE": "PB0", "EXT_EN": "PA8",
-        "SCK": "PB13", "MISO": "PB14", "MOSI": "PB15", "ACS": "PB12"}, TRICKY,
+        "SCK": "PB13", "MISO": "PB14", "MOSI": "PB15", "ACS": "PB12", "GATE_5V": "PB5", "GATE_DUAL": "PB6", "TWICE": "PA11"}, TRICKY,
         {"RS485_TX": "U3.4", "RS485_RX": "U3.1", "RS485_DIR": "U3.2 U3.3", "CAN_RX": "U4.4", "CAN_TX": "U4.1", "GATE_HELD": "Q2.1 R5.1", "GATE_BARE": "Q3.1", "EN_HELD": "U5.3 R6.1",
-         "5V_EN": "U6.3", "SENSE": "U7.1", "EXT_EN": "J3.1 U9.3", "SCK": "U8.4", "MOSI": "U8.6", "MISO": "U8.7", "ACS": "U8.8", "+3V3": "R5.2 R6.2 U3.8", "GND": "U3.5 U4.2 U7.2 J3.2 U8.5"})
+         "5V_EN": "U6.3", "SENSE": "U7.1", "EXT_EN": "J3.1 U9.3", "GATE_5V": "Q5.1 R7.1", "+5V": "R7.2", "GATE_DUAL": "Q4.2", "TWICE": "U1.PA12 U10.3", "SCK": "U8.4", "MOSI": "U8.6", "MISO": "U8.7", "ACS": "U8.8", "+3V3": "R5.2 R6.2 U3.8", "GND": "U3.5 U4.2 U7.2 J3.2 U8.5"})
     made = create_firmware(sch)
     use = {p["pin"]: p["function"] for p in made["pins"]}
     want = {"PD0": "GPIO_Output", "PC13": "GPIO_Output", "PC14": "GPIO_Input", "PA9": "USART1_TX", "PA10": "USART1_RX", "PB10": "I2C2_SCL", "PB11": "I2C2_SDA", "PA2": "USART2_TX",
             "PA3": "USART2_RX", "PA4": "GPIO_Output", "PA6": "GPIO_Output", "PA7": "GPIO_Output", "PB13": "SPI2_SCK", "PB14": "SPI2_MISO", "PB15": "SPI2_MOSI", "PB12": "GPIO_Output"}
     assert use == want, made
     why = {u["pin"]: u["why"] for u in made["undecided"]}
-    assert set(why) == {"PB1", "PB8", "PB9", "PA5", "PB0", "PA8"}, why
-    for pin, word in (("PB1", "opposite"), ("PB8", "CAN"), ("PB9", "CAN"), ("PA5", "switched on by a low"), ("PB0", "amplifier"), ("PA8", "connector")):
+    assert set(why) == {"PB1", "PB8", "PB9", "PA5", "PB0", "PA8", "PB5", "PB6", "PA11", "PA12"}, why
+    for pin, word in (("PB1", "opposite"), ("PB8", "CAN"), ("PB9", "CAN"), ("PA5", "switched on by a low"), ("PB0", "amplifier"), ("PA8", "connector"),
+                      ("PB5", "up to +5V"), ("PB6", "switched on by a low"), ("PA11", "PA12"), ("PA12", "PA11")):
         assert word in why[pin], (pin, why[pin])
     out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[{"at": 0.1, "read": 0x4001080C}, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}])
     does_its_work(out, "usart1", "board", "I2C2")
     assert out["inputs"][0]["value"] & 0xD0 == 0x50, hex(out["inputs"][0]["value"])            # GPIOA_ODR: PA4 and PA6 high, PA7 low
     tables = (Path(made["dir"]) / "src" / "board_pins.h").read_text(encoding="utf-8")
+    for row in ("{GPIOA, 4, OUTPUT, NO_PULL, 0, 1}", "{GPIOA, 6, OUTPUT, NO_PULL, 1, 1}", "{GPIOA, 7, OUTPUT, NO_PULL, 1, 0}"):       # its level when on, its level at the start
+        assert row in tables, tables
+    settled = create_firmware(sch, made["dir"], pins={"PA5": "GPIO_Output", "PB5": "GPIO_Output", "PA3": "GPIO_Output"})
+    rows = (Path(made["dir"]) / "src" / "board_pins.h").read_text(encoding="utf-8")
+    assert "{GPIOA, 5, OUTPUT, NO_PULL, 0, 1}" in rows and "{GPIOB, 5, OUTPUT, NO_PULL, 0, 1}" in rows, rows
+    assert any("+5V" in p and p.startswith("PB5") for p in settled["problems"]) and any("U3.1 RO drives" in p for p in settled["problems"]), settled["problems"]
     assert "AFIO_MAPR_PD01_REMAP" in tables and "STM32F103C8T6 */" in (Path(made["dir"]) / "link.ld").read_text(encoding="utf-8").replace(". */", " */")
+
+
+def test_a_lin_transceivers_lines_are_a_serial_port():
+    """The TJA1029 names TXD and RXD from the microcontroller's side, and its RXD is an open drain (datasheet table 3). Catches: RXD made
+    a plain input, the right wiring called crossed, and a crossed one passed."""
+    lin = {"U3": ("Interface_CAN_LIN:TJA1029T", "TJA1029T")}
+    for tx, rx, right in (("U3.4", "U3.1", True), ("U3.1", "U3.4", False)):
+        sch = B.board("MCU_ST_STM32F4:STM32F411CEUx", "STM32F411CEU6", {"LIN_T": "PA2", "LIN_R": "PA3"}, lin, {"LIN_T": tx, "LIN_R": rx, "GND": "U3.5"})
+        made = create_firmware(sch, pins=None if right else {"PA2": "USART2_TX", "PA3": "USART2_RX"})
+        assert {p["pin"]: p["function"] for p in made["pins"]} == {"PA2": "USART2_TX", "PA3": "USART2_RX"}, made
+        checked = check_firmware_pins(sch, str(Path(made["dir"]) / "pins.json"))
+        assert checked["passed"] is right, checked
+
+
+def test_a_watch_crystal_is_not_the_programs_clock():
+    """32.768 kHz on an ATmega328P is Timer 2's (datasheet, Asynchronous Operation). Catches: a program timed for 32 kHz, and a fuse
+    setting with which the chip stops answering."""
+    _avr_ready()
+    sch = B.board("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU", {"LED_R": "PD7", "LED_G": "PD6", "SCL": "PC5"},
+                  {"Y1": ("Device:Crystal", "32.768kHz")}, {"X1": "U1.PB6 Y1.1", "X2": "U1.PB7 Y1.2"})
+    made = create_firmware(sch)
+    assert made["clock_hz"] == 8_000_000 and "lfuse" not in (Path(made["dir"]) / "README.md").read_text(encoding="utf-8")
+    out = run_firmware(sch, made["dir"], seconds=0.8)
+    on = [e["t"] for e in out["leds"] if e["led"] == "D1"]
+    assert len(on) >= 3 and all(abs(b - a - 0.25) < 0.003 for a, b in zip(on, on[1:])), out
 
 
 def test_an_atmegas_select_pin_that_another_part_drives_stays_an_input():
@@ -336,6 +370,38 @@ int main(void)
 '''
     out = run_firmware(sch, made["dir"], seconds=0.1, build={"files": {"src/main.c": program}})
     assert out["build"]["ok"] and out["uart"]["usart0"] in ("left refused", "left sent"), out       # the simulator doesn't model the low
+
+
+def test_rates_are_the_callers_to_set():
+    """ATmega328P at 8 MHz, its registers read back and compared with the datasheet's tables 19-9 (UBRR0 with U2X0) and 18-5 (SPR1, SPR0,
+    SPI2X). Catches: a setting that is dropped the next time, a rate above the one asked for, one that the clock can't make taken."""
+    _avr_ready()
+    sch = B.board("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU", {"MCU_TX": "PD1", "MCU_RX": "PD0", "SCK": "PB5", "MOSI": "PB3", "MISO": "PB4", "FCS": "PB1"},
+                  {"U3": ("Memory_Flash:W25Q32JVSS", "W25Q32JVSS")}, {"SCK": "U3.6", "MOSI": "U3.5", "MISO": "U3.2", "FCS": "U3.1", "GND": "U3.4", "+3V3": "U3.8"})
+    program = '#include <stdio.h>\n#include "board.h"\nint main(void)\n{\n    char s[24];\n    board_init();\n' \
+              '    sprintf(s, "%u %u %u", UBRR0, SPCR & 3, SPSR & 1);\n    uart_write(CONSOLE, s);\n    for (;;) {}\n}\n'
+    for settings, want, baud in ((None, "25 1 1", 38400), ({"baud": 9600, "spi_hz": 4_000_000}, "103 0 1", 9600), ({"spi_hz": 100_000}, "103 3 0", 9600), ({"baud": None, "spi_hz": None}, "25 1 1", 38400)):
+        made = create_firmware(sch, settings=settings)
+        assert made["console"]["baud"] == baud, made["console"]
+        out = run_firmware(sch, made["dir"], seconds=0.1, build={"files": {"src/main.c": program}})
+        assert out["uart"]["usart0"] == want, (settings, out)
+    for bad in ({"baud": 115200}, {"baud": 0}, {"speed": 9600}, {"spi_hz": "fast"}):
+        with pytest.raises(ValueError, match="settings: "):
+            create_firmware(sch, settings=bad)
+
+
+def test_another_chip_is_another_entry(monkeypatch):
+    """An ATmega168PA, by an entry each in fw_chips.AVR and the simulator's chips. Catches: a chip's name or numbers written into the code."""
+    import copy
+    _avr_ready()
+    assert fw_chips.chip_of(["ATmega168PA-AU"]) is None
+    spec = copy.deepcopy(fwsim.CHIPS["atmega328p"]) | {"chip": "atmega168pa", "part": "ATMEGA168PA"}
+    monkeypatch.setitem(fwsim.CHIPS, "atmega168pa", spec)
+    monkeypatch.setitem(fw_chips.AVR, "atmega168pa", fw_chips.AVR["atmega328p"] | {"flash": 16384, "ram": 1024, "programmer": "m168pa"})
+    sch = B.board("MCU_Microchip_ATmega:ATmega168PA-A", "ATmega168PA-AU", {"LED_R": "PD7", "SCL": "PC5", "SDA": "PC4", "MCU_TX": "PD1"})
+    made = create_firmware(sch)
+    b = run_firmware(sch, made["dir"], build={"only": True})
+    assert b["build"]["ok"] and b["build"]["flash"]["of"] == 16384 and b["pins"]["passed"] and "m168pa" in made["to_a_real_chip"], b
 
 
 def test_what_each_stm32_pin_can_be_is_what_kicads_symbol_says():

@@ -497,7 +497,10 @@ def check_pins(S: _Sch, fw: dict) -> dict:
                 pd = S.pin(r, p)
                 toks = re.split(r"[/\s()]+", str(pd.get("name", "")).replace("~{", "").replace("}", "").upper())
                 lines = {FAR_LINE[t] for t in toks if t in FAR_LINE}
-                if lines & bad:
+                # a transceiver names its TXD from the MCU's side: the pin's type tells
+                agrees = cls == "UART" and pd.get("type") in {"TX": ("input",), "RX": DRIVER_TYPES}.get(d["role"][1], ())
+                against = cls == "UART" and lines and pd.get("type") in {"TX": DRIVER_TYPES, "RX": ("input",)}.get(d["role"][1], ())
+                if lines & bad and not agrees or against:
                     findings.append({"check": "role", "pin": pin, "ok": False, "part": f"{r}.{p}",
                                      "why": f"{pin} is {d['role'][0]}_{d['role'][1]} in firmware and meets "
                                             f"{r}.{p} ({pd.get('name')}) on {net}"})
@@ -1248,7 +1251,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     `build`: {ok, kind, elf, flash and ram: {used, of, percent}, errors and warnings by file and line, log}, and `pins`, as
     check_firmware_pins, when it has a pin file. A failed compile ends there. Building runs the project's own scripts on this
     computer, so only the folder you name is built. build: {"files": {"src/main.c": "whole new text"} written before compiling (program
-    sources only), "target", "args", "only": true to compile without running (a schematic then adds the pin check), "timeout_s": 300}.
+    sources only), "target", "args", "command": [...] for any other build system, "compiler", "only": true to compile without running (a schematic then adds the pin check), "timeout_s": 300}.
     The run is a Renode simulation of this board (as export_renode: the MCU's CPU
     file, LEDs and buttons, inputs held at their pull, the bus parts Renode models at their strap
     addresses, and the parts with a register table as generated models) for `seconds` of virtual

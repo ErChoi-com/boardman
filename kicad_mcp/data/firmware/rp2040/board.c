@@ -6,7 +6,7 @@ enum { INPUT, OUTPUT, ANALOG };
 enum { NO_PULL, PULL_UP, PULL_DOWN };
 
 #if PIN_COUNT
-static const struct { uint8_t n, mode, pull, on; } pins[] = {PIN_TABLE};
+static const struct { uint8_t n, mode, pull, on, rest; } pins[] = {PIN_TABLE};
 #endif
 #if BUS_PIN_COUNT
 static const struct { uint8_t n, function, pull; } bus_pins[] = {BUS_PIN_TABLE};
@@ -69,7 +69,7 @@ void board_init(void)
         gpio_init(pins[i].n);
         gpio_set_pulls(pins[i].n, pins[i].pull == PULL_UP, pins[i].pull == PULL_DOWN);
         if (pins[i].mode == OUTPUT) {
-            pin_write(i, false);                            /* before it drives: no pulse on the way */
+            gpio_put(pins[i].n, pins[i].rest);              /* before it drives: no pulse on the way */
             gpio_set_dir(pins[i].n, GPIO_OUT);
         }
     }
@@ -84,7 +84,7 @@ void board_init(void)
 #endif
 #if SPI_COUNT
     for (int i = 0; i < SPI_COUNT; i++)
-        spi_init(spis[i], 1000000);
+        spi_init(spis[i], SPI_HZ);
 #endif
 #if BUS_PIN_COUNT
     for (int i = 0; i < BUS_PIN_COUNT; i++) {

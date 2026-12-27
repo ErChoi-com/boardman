@@ -11,7 +11,8 @@ void board_init(void);              /* first thing in main: clock, pins, serial 
 uint32_t millis(void);              /* milliseconds since then */
 void delay_ms(uint32_t ms);
 
-void pin_write(int pin, bool on);   /* on: lit, or the level that the part at the far end calls active */
+void pin_write(int pin, bool on);   /* on: lit, or the level that the part at the far end calls active. Until
+                                       the first call it is off, or where a resistor on the board holds it */
 void pin_toggle(int pin);
 bool pin_read(int pin);             /* true: pressed, or high where nothing says which level is active */
 
@@ -27,7 +28,7 @@ bool i2c_transfer(int i2c, uint8_t address, const uint8_t *out, size_t n_out, ui
 #endif
 
 #if SPI_COUNT
-/* Mode 0, highest bit first, about 1 MHz. out or in may be NULL. The chip select is a pin of its own.
+/* Mode 0, highest bit first, 1 MHz at most unless settings say otherwise. out or in may be NULL. The chip select is a pin of its own.
    false: the port does not run. */
 bool spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n);
 #endif

@@ -7,7 +7,7 @@ Only what the drawing settles is decided, and each decision says from what:
 - an input or an output: by the electrical type of the pins at the far end. An output starts at the level where a resistor holds the net,
   else at the one that its far pins' names call inactive;
 - a potentiometer's wiper: an analog input.
-A pin with none of these (a header, a two-way pin, a P-channel gate that no resistor holds) is listed as undecided and left as the chip
+A pin with none of these (a header, a two-way pin, a P-channel gate that no resistor holds at the chip's own supply) is listed as undecided and left as the chip
 has it after reset. The caller settles it with `pins`, which also wins over the drawing.
 """
 from __future__ import annotations
@@ -15,8 +15,9 @@ from __future__ import annotations
 import re
 
 from .bench_worker import CRYSTAL
+from .check_voltages import _rail_volts
 from .firmware import CONNECTOR_PREFIXES, _bus_class, _entry, _ground, _head, _leds_buttons, _Sch, pin_name
-from .fw_chips import Chip
+from .fw_chips import AVR, Chip
 from .fwsim import CHIPS
 
 PASSIVE = ("R", "C", "L", "FB", "TP", "RN", "JP", "D", "MH", "H")
@@ -31,8 +32,10 @@ USB = {"D+", "D-", "DP", "DM", "UD+", "UD-", "USBDP", "USBDM", "USB+", "USB-"}
 DEBUG = {"PA13": "SWDIO", "PA14": "SWCLK"}
 DRIVES = ("output", "tri_state", "power_out")
 OPEN = ("open_collector", "open_emitter")
-NOT_A_RAIL = {"EN", "ENABLE", "SENSE", "SNS", "MON", "DIV", "PG", "PGOOD", "FB", "CTRL", "ADC", "DET", "FAULT", "FLT", "OK", "SHDN"}     # 3V3_EN
+NOT_A_RAIL = {"EN", "ENABLE", "SENSE", "SNS", "MON", "DIV", "PG", "PGOOD", "FB", "CTRL", "DET", "FAULT", "FLT", "OK", "SHDN"}     # 3V3_EN
 TURNED_ON_BY_LOW = re.compile(r"P-?Ch(?:annel)?\b|PMOS|P-MOS|\bPNP\b", re.I)
+OTHER_SUPPLY = re.compile(r"USB|DVDD|VREG|VREF|VBAT|VCAP", re.I)       # a chip's supply pins that its outputs don't work from
+GATE = re.compile(r"[GB]P?\d*")            # a transistor's gate or base, of two in one package as well
 TAKEN_NAMES = {"COUNT", "TABLE"}         # PIN_COUNT and PIN_TABLE are board_pins.h's own
 FUNCTION_KEYS = {"function", "label", "pull", "on"}
 
@@ -41,15 +44,22 @@ def _words(name) -> set[str]:
     return {w for w in re.split(r"[/\s()_,.]+", str(name).upper().replace("~{", "").replace("}", "")) if w}
 
 
+def _volts(rail: str) -> float | None:
+    """The voltage that a rail's name says: +3V3, 3V3_SENSOR, +12V."""
+    name = rail.rsplit("/", 1)[-1]
+    m = re.search(r"(\d+)V(\d*)", name, re.I)
+    return _rail_volts(name) or (float(f"{m[1]}.{m[2] or 0}") if m else None)
+
+
 class Plan:
-    """pins: {pin: {name, function, net, pull, on, why, unit, line, how, open_drain}}; left: {pin: why}; undecided: {pin: {net, why}};
+    """pins: {pin: {name, function, net, pull, on, rest (an output's level at the start), why, unit, line, how, open_drain}}; left: {pin: why}; undecided: {pin: {net, why}};
     problems: what is wrong on the board or can't be done."""
     def __init__(self):
         self.pins: dict = {}
         self.left: dict = {}
         self.undecided: dict = {}
         self.problems: list[str] = []
-        self.select_free = True                     # an ATmega's PB2 may be driven
+        self.select_free = True                     # an AVR's own select pin may be driven
 
 
 class _Reader:
@@ -57,6 +67,10 @@ class _Reader:
         self.S, self.chip, self.schematic, self.plan = S, chip, schematic, Plan()
         self.wired = {p: net for p, (num, net) in S.gpio.items() if S.wired(net, num)}
         self.far = {p: self._far(net) for p, net in self.wired.items()}
+
+    @property
+    def select(self) -> str | None:
+        return AVR[self.chip.name]["select"] if self.chip.family == "avr" else None
 
     def _far(self, net: str) -> list[dict]:
         """The pins of other parts that the net reaches, series resistors passed through."""
@@ -74,18 +88,35 @@ class _Reader:
 
     def pulled(self, net: str) -> str | None:
         """The way a resistor to a rail pulls the net, or the net behind its series resistor: up, down or None."""
-        S = self.S
-        ways = {"down" if _ground(o) else "up" for n, _ in S.through_r(net) for r, _ in S.nets.get(n, []) if _head(r) == "R" and S.two_pin(r)
-                for o in S.two_pin(r) if o != n and S.supply(o) and not self._signal(o)}
+        ways = {"down" if _ground(o) else "up" for o in self._pullers(net)}
         return ways.pop() if len(ways) == 1 else None
 
-    @staticmethod
-    def _signal(net: str) -> bool:
-        """A net with a rail's name in front that is none: 5V_EN, VBAT_SENSE."""
-        return bool(set(re.split(r"[_\W]+", net.rsplit("/", 1)[-1].upper())) & NOT_A_RAIL)
+    def _pullers(self, net: str) -> set[str]:
+        """The rails that a resistor joins the net to."""
+        S = self.S
+        return {o for n, _ in S.through_r(net) for r, _ in S.nets.get(n, []) if _head(r) == "R" and S.two_pin(r)
+                for o in S.two_pin(r) if o != n and S.supply(o) and not self._signal(o)}
+
+    def _signal(self, net: str) -> bool:
+        """A net with a rail's name in front that is none: 5V_EN, VBAT_SENSE. One that feeds a part is a rail all the same."""
+        return (bool(set(re.split(r"[_\W]+", net.rsplit("/", 1)[-1].upper())) & NOT_A_RAIL)
+                and not any(self.S.pin(r, p).get("type") in ("power_in", "power_out") for r, p in self.S.nets.get(net, [])))
+
+    def _above(self, net: str, strict: bool) -> str | None:
+        """The rail that a resistor pulls the net up to, where that is above the chip's own supply; strict: also where it may be."""
+        own = {d.get("net", "").lstrip("/") for d in self.S.parts[self.S.mcu].get("pins", {}).values()
+               if d.get("type") == "power_in" and not OTHER_SUPPLY.search(str(d.get("name", "")))}
+        own = {n for n in own if n and not _ground(n)}
+        mine = max(filter(None, map(_volts, own)), default=5.0 if self.chip.family == "avr" else 3.3)     # what such boards mostly run on
+        for rail in sorted(o for o in self._pullers(net) if not _ground(o) and o not in own):
+            v = _volts(rail)
+            if v > mine + 0.3 if v else strict:
+                return rail
+        return None
 
     def take(self, pin: str, function: str, why: str, **more) -> None:
         self.plan.pins[pin] = {"function": function, "net": self.wired.get(pin, ""), "pull": None, "on": 1, "why": why, **more}
+        self.plan.pins[pin].setdefault("rest", 1 - self.plan.pins[pin]["on"])
 
     def undecided(self, pin: str, why: str) -> None:
         self.plan.undecided[pin] = {"net": self.wired[pin], "why": why}
@@ -126,8 +157,11 @@ class _Reader:
         if want.get("on", 1) not in (0, 1):
             raise ValueError(f"pins.{raw}: on is the level that counts as on: 0 or 1")
         more = {"pull": d["pull"], "on": int(want.get("on", 1)), "label": d["label"]}
+        if d["dir"] == "out" and d["function"].upper().startswith("GPIO"):
+            self._settled_output(pin, more, "on" in want)
+            return
         if d["function"].upper().startswith("GPIO"):
-            self.take(pin, {"out": "GPIO_Output", "analog": "GPIO_Analog"}.get(d["dir"], "GPIO_Input"), "you said so", **more)
+            self.take(pin, "GPIO_Analog" if d["dir"] == "analog" else "GPIO_Input", "you said so", **more)
             return
         can = self.chip.functions(pin)
         hit = next((f for f in can if d["role"] == (f[0], f[1])), None)
@@ -135,6 +169,19 @@ class _Reader:
             raise ValueError(f"pins.{raw}: {self.chip.name} has no {want.get('function')} there; it can be GPIO_Output, GPIO_Input, GPIO_Analog"
                              + "".join(f", {u}_{ln}" for u, ln, _ in can))
         self._bus_pin(pin, hit, "you said so", **{k: v for k, v in more.items() if v is not None and k != "on"})
+
+    def _settled_output(self, pin: str, more: dict, says_on: bool) -> None:
+        """An output that the caller settles still starts where the board rests, and what speaks against it is said."""
+        net, chips = self.wired[pin], [f for f in self.far[pin] if not f["connector"]]
+        if not says_on:
+            more["on"] = self._active(chips)
+        held = self.pulled(net) if net else None
+        self.take(pin, "GPIO_Output", "you said so", rest=int(held == "up") if held else 1 - more["on"], **more)
+        if driver := next((f for f in chips if f["type"] in (*DRIVES, *OPEN)), None):
+            self.plan.problems.append(f"{pin} is an output as you settled it, and {driver['at']} {driver['name']} drives {net} as well: pins={{'{pin}': None}} takes yours back")
+        if rail := net and self._above(net, bool(self._inverted(chips))):
+            self.plan.problems.append(f"{pin}: a resistor pulls {net} up to {rail}, which this chip's high does not reach or stand: "
+                                      "what is there may stay on")
 
     def _own_pins(self) -> None:
         reset = (CHIPS.get(self.chip.name) or {}).get("reset_pin")
@@ -195,7 +242,7 @@ class _Reader:
             want -= {("UART", "TX"), ("SPI", "SCK"), ("SPI", "MOSI")}
         if chips and all(f["type"] == "input" for f in chips):
             want -= {("UART", "RX"), ("SPI", "MISO")}
-        sides = {FAR_UART[w] for f in chips for w in _words(f["name"]) if w in FAR_UART} if all(f["type"] not in ("input", *DRIVES) for f in chips) else set()
+        sides = {FAR_UART[w] for f in chips for w in _words(f["name"]) if w in FAR_UART} if all(f["type"] not in ("input", *DRIVES, *OPEN) for f in chips) else set()
         if len(sides) == 1:                             # no type says it: the far name does
             want -= {("UART", ln) for ln in ("TX", "RX") if ln not in sides}
         return want, who
@@ -284,6 +331,7 @@ class _Reader:
         amplifier = next((f for f in chips if f["type"] == "output" and f["lib"].startswith("Amplifier")), None)
         at = ", ".join(f"{f['at']} {f['name']}".strip() for f in far[:4]) or ", ".join(
             f"{r}.{p}" for r, p in self.S.others(self.wired[pin], self.S.gpio[pin][0])[:4])
+        shared = [p for p, n in self.wired.items() if p != pin and n and n == self.wired[pin]]
         wiper = next((f for f in chips if "POTENTIOMETER" in f["lib"].upper() and f["num"] == "2"), None)
         if wiper and self._analog(pin):
             self.take(pin, "GPIO_Analog", f"{wiper['ref']}'s wiper")
@@ -295,24 +343,40 @@ class _Reader:
             self.take(pin, "GPIO_Input", f"{driver['at']} {driver['name']} drives it", pull=pull)
         elif types == {"input"} and len(chips) < len(far):
             self.undecided(pin, f"{at}: the signal may come from the connector")
+        elif types == {"input"} and shared:
+            self.undecided(pin, f"{at}: {' and '.join(shared)} of this chip is on the same net, and only one may drive it")
         elif types == {"input"}:
             self._output(pin, chips, at)
         else:
             self.undecided(pin, f"{at}: nothing says which way it goes" if at else "nothing says what is on it")
 
+    @staticmethod
+    def _low(chips: list[dict]) -> set[bool]:
+        """Whether the far inputs' names say that a low is active: {True}, {False} or both."""
+        return {bool("~{" in f["name"] or _words(f["name"]) & SELECT) for f in chips}
+
+    @staticmethod
+    def _inverted(chips: list[dict]) -> dict | None:
+        """A P-channel MOSFET's gate or a PNP's base among them: a low switches it on."""
+        return next((f for f in chips if TURNED_ON_BY_LOW.search(f["says"]) and any(GATE.fullmatch(w) for w in _words(f["name"]))), None)
+
+    def _active(self, chips: list[dict]) -> int:
+        return 0 if self._inverted(chips) or self._low(chips) == {True} else 1
+
     def _output(self, pin: str, chips: list[dict], at: str) -> None:
-        """An output starts at rest: where the board's resistor holds it, else where the far pins' names say inactive."""
-        held = self.pulled(self.wired[pin])
-        low = {bool("~{" in f["name"] or _words(f["name"]) & SELECT) for f in chips}
-        inverted = next((f for f in chips if TURNED_ON_BY_LOW.search(f["says"]) and _words(f["name"]) & {"G", "B"}), None)
-        if held:
-            self.take(pin, "GPIO_Output", f"{at}: an input; rests {'high' if held == 'up' else 'low'}, as its resistor holds it", on=int(held == "down"))
-        elif len(low) > 1:
+        """An output starts where the board's resistor holds it, else where the far pins' names say inactive."""
+        net, inverted = self.wired[pin], self._inverted(chips)
+        held, on = self.pulled(net), self._active(chips)
+        if rail := self._above(net, bool(inverted)):
+            self.undecided(pin, f"{at}: a resistor pulls it up to {rail}, and this chip's high may be too low to match that")
+        elif not held and len(self._low(chips)) > 1:
             self.undecided(pin, f"{at}: inputs that are active at opposite levels, and no resistor holds it at one")
-        elif inverted:
+        elif not held and inverted:
             self.undecided(pin, f"{inverted['at']}: {inverted['ref']} is switched on by a low, and no resistor holds it off")
         else:
-            self.take(pin, "GPIO_Output", f"{at}: an input" + (", active low" if True in low else ""), on=int(True not in low))
+            rest = int(held == "up") if held else 1 - on
+            said = f"; starts {'high' if rest else 'low'}, where its resistor holds it" if held else ""
+            self.take(pin, "GPIO_Output", f"{at}: an input" + (", on when low" if not on else "") + said, on=on, rest=rest)
 
     def _analog(self, pin: str) -> bool:
         sim = CHIPS.get(self.chip.name.lower())
@@ -332,13 +396,13 @@ class _Reader:
         if self.chip.facts.get("series") == "stm32f1":
             self.plan.problems = [p.replace("The chip's own is switched on, too weak for 100 kHz on most boards", "This chip has none of its own there")
                                   for p in self.plan.problems]
-        if self.chip.name == "atmega328p" and any(d.get("unit") == "SPI0" for d in self.plan.pins.values()):
+        if self.select and any(d.get("unit") == "SPI0" for d in self.plan.pins.values()):
             if not self.free_select():
-                self.plan.problems.append(f"PB2 is on {self.wired['PB2']}: while it is low the chip can't be the SPI master, and spi_transfer returns false")
+                self.plan.problems.append(f"{self.select} is on {self.wired[self.select]}: while it is low the chip can't be the SPI master, and spi_transfer returns false")
 
     def free_select(self) -> bool:
-        """Whether an ATmega's PB2 may be driven, as its SPI wants: nothing else is on it, or it is an output anyway."""
-        return "PB2" not in self.wired or self.plan.pins.get("PB2", {}).get("function") == "GPIO_Output"
+        """Whether an ATmega's select pin may be driven, as its SPI wants: nothing else is on it, or it is an output anyway."""
+        return self.select not in self.wired or self.plan.pins.get(self.select, {}).get("function") == "GPIO_Output"
 
     def _name(self) -> None:
         """Each GPIO pin's name in the program: its net's, or its part's where KiCad named the net."""
