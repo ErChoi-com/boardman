@@ -23,6 +23,7 @@ from .app import check_not_open, forget, load, mcp, mm
 from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
+PIN_WIDE = ", as wide as the pad of"    # what _too_thin says of a track that no other layout makes wider
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
 SIZES = (1.0, 0.9, 1.0)   # of the size picked from the parts, tried side by side: labels need the room more often than parts do
 ASPECT = 4 / 3
@@ -270,7 +271,17 @@ def _too_thin(pcb: str) -> list[str]:
         found = check_copper(pcb)["findings"]
     except (OSError, ValueError, KeyError, RuntimeError):
         return []
-    return [f"{f['net']}: {f['item']} at {f['at']} carries {f['value']:g} A, {f['limit']:g} A allowed" for f in found
+    tracks, pads = {t.m_Uuid.AsString()[:8]: t for t in load(pcb).GetTracks()}, list(load(pcb).GetPads())
+
+    def why(f):
+        """Said of a track no wider than the pin's own pad it runs into: no layout can do better."""
+        t = tracks.get(f["item"].split()[-1])
+        pin = t and t.Type() != pcbnew.PCB_VIA_T and next(
+            (p for p in pads if p.GetNetCode() == t.GetNetCode() and min(p.GetSize().x, p.GetSize().y) <= t.GetWidth()
+             and (p.HitTest(t.GetStart()) or p.HitTest(t.GetEnd()))), None)
+        return f"{PIN_WIDE} {pin.GetParentFootprint().GetReference()}.{pin.GetNumber()}: thicker copper or a higher " \
+               "copper.temp_rise_c in the intent settles it" if pin else ""
+    return [f"{f['net']}: {f['item']} at {f['at']} carries {f['value']:g} A, {f['limit']:g} A allowed{why(f)}" for f in found
             if f["check"] in ("track_current", "via_current") and not f["ok"]]
 
 
@@ -431,7 +442,7 @@ def _write(src: Path, dst: Path) -> None:
 
 
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float) -> list[dict]:
-    """The tries, a round of as many as run at once at a time, until one is clean with its power copper wide enough, the
+    """The tries, a round of as many as run at once at a time, until one is clean with its power copper as wide as it can be, the
     tries run out or the time does.
     A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
@@ -450,7 +461,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
         clean = [r for r in rows if _clean(r)]
-        if any(not (r.get("done") or {}).get("power_too_thin") for r in clean):
+        if any(all(PIN_WIDE in t for t in (r.get("done") or {}).get("power_too_thin") or ()) for r in clean):
             break
         if not clean:
             grown *= GROW

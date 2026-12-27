@@ -1,9 +1,10 @@
-"""A short thin stretch between wide copper is judged by how warm it gets, and each supply's current goes home to it.
+"""A via is judged by how warm its tracks leave it, a thin stretch of track never passes on such a sum, and each supply's
+current goes home to it.
 
-Why: IPC-2221 speaks of long tracks. The last millimetre into a 0.45 mm pad cannot be 0.6 mm wide, so a board with a
-fine-pitch motor driver could never pass, however wide the rest. The danger is the other way round: a thin track passed
-because something wide touches it. So the sum is held against a fine-grained solution of the heat equation, a long track
-must come out at its IPC-2221 figure, and heat put in must equal heat given off. And a board with two supplies was left
+Why: IPC-2221 speaks of long tracks. Measured, a via is about as warm as the tracks it joins, whatever its barrel. The
+danger is copper passed because something wide touches it. So the sum is held against a fine-grained solution of the heat
+equation, a flat-sheet one and Brooks and Adam's measured vias, a long track must come out at its IPC-2221 figure, and a
+thin stretch of track, of which there is no measurement, stays a failure with the sum told beside it. And a board with two supplies was left
 unchecked until someone named one way back for the ground current of both.
 """
 from __future__ import annotations
@@ -12,10 +13,11 @@ import numpy as np
 from quality import properties as P
 from test_copper import _ap, _C, _hdr, _intent, _proj, _R, _t, _worst, TA
 
-from kicad_mcp.calculators import ipc2221_current_a, MIL
+from kicad_mcp import calculators as CA
+from kicad_mcp.calculators import MIL, ipc2221_current_a
 from kicad_mcp.copper_check import _Net
 from kicad_mcp.copper_heat import K_CU, MOST_OVER, rises
-from kicad_mcp.routing import add_track
+from kicad_mcp.routing import add_track, add_via
 
 RHO, T_MM = 1.9e-8, 0.035
 
@@ -133,13 +135,43 @@ def _necked(work, neck_mm, amps):
     return res, _worst(res, "track_current", "+5V")
 
 
-def test_a_short_neck_passes_and_says_why_a_long_one_fails(work):
-    res, f = _necked(work, 1.0, 1.6)
-    assert f["value"] > f["limit"] and f["ok"] and res["passed"], f
-    assert "short stretch" in f["formula"]
-    for neck, amps in ((12.0, 1.6), (1.0, 2.6)):        # too long, or over twice what a long one may carry
+def test_a_thin_stretch_fails_however_short_and_is_told_how_warm_it_may_get(work):
+    """Nobody has measured a neck in a track, and IPC-2221 says nothing of one: the sum is told, the board isn't passed."""
+    for neck, amps, told in ((1.0, 1.6, True), (12.0, 1.6, False)):
         res, f = _necked(work, neck, amps)
-        assert not f["ok"] and not res["passed"] and "short stretch" not in f["formula"], f
+        assert f["value"] > f["limit"] and not f["ok"] and not res["passed"], f
+        assert ("isn't passed" in f["formula"]) is told, f
+
+
+def test_a_via_is_judged_by_its_tracks_as_measured(work):
+    """Brooks and Adam (Signal Integrity Journal, Nov 2019): one 10 mil via, 1 oz plated, in a 6 in track of 27 or 200 mil,
+    half on each side of a 60 mil board, copper 2.1 and 2.9 mil. The sum must never put the via cooler than they
+    measured it, nor much hotter. (Ambient isn't given: 20 to 25 C.)"""
+    mil = 0.0254
+    for w, amps, track_c, via_c in ((27, 4.75, 66, 64.5), (27, 6.65, 114, 109), (200, 4.75, 30.5, 31.5), (200, 8.55, 40.5, 44.5)):
+        for room in (20, 25):
+            N, rise = _Net(), track_c - room
+            rho = CA.RHO_CU * (1 + CA.ALPHA_CU * (track_c - 20))
+            a, b, c, d = (N.node() for _ in range(4))
+            for u, v, t in ((a, b, 2.1 * mil), (c, d, 2.9 * mil)):      # each loses what made its measured rise
+                N.add(u, v, rho * 76.2 / (w * mil * t) * 1e3, {"check": "track_current", "w": w * mil, "t": t, "limit": amps})
+            limit = CA.via_current_a(10 * mil, 0.035, rise)
+            N.add(b, c, rho * 60 * mil / CA.via_barrel_area_mm2(10 * mil, 0.035) * 1e3, {"check": "via_current", "limit": limit})
+            got = rises(N, dict.fromkeys(range(3), amps), rho, rise)[2]
+            assert via_c - room <= got <= (via_c - room) * 1.35, (w, amps, room, got)
+            assert amps > 1.2 * limit                       # all of them over what IPC-2221 gives the barrel
+    # on a board: 1.8 A through a 0.3 mm hole between wide tracks passes, between tracks too thin themselves it doesn't
+    for wide, amps, passes in ((2.0, 1.8, True), (0.6, 1.8, False), (3.0, 3.6, False)):
+        sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (140, 110)})
+        add_track(pcb, [[110, 110], [125, 110]], width_mm=wide, layer="F.Cu", net="+5V")
+        add_via(pcb, 125, 110, net="+5V", size_mm=0.6, drill_mm=0.3)
+        add_track(pcb, [[125, 110], [140, 110]], width_mm=wide, layer="B.Cu", net="+5V")
+        add_track(pcb, [[110, 114], [140, 114]], width_mm=3.0, layer="F.Cu", net="GND")
+        for x in (110, 140):
+            add_track(pcb, [[x, 112.54], [x, 114]], width_mm=1.6, layer="F.Cu", net="GND")
+        res = _C().check_copper(pcb, _intent({"drop_max": 0.05}, {"+5V": {"J2": amps}}, feeds={"+5V": "J1"}))
+        f = _worst(res, "via_current", "+5V")
+        assert f["value"] > f["limit"] and f["ok"] is passes, (wide, amps, f)
 
 
 def test_each_supplys_current_goes_back_to_its_own_connector(work):

@@ -484,6 +484,10 @@ def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, 
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     assert len(asked) == 2 and min(rows, key=F._rank)["name"] == "placement-3"
     assert asked[1][0]["board_mm"] == list(F._size_for(load(base), F.SIZES[2]))       # not grown
+    # as wide as the pin's own pad: another layout can't do better, so no other round
+    asked = _fake(monkeypatch, [{"done": {"left": [], "power_too_thin": [f"VM: track 1{F.PIN_WIDE} U1.2: ..."]}}] * 2)
+    F._rounds(base, work / "w2", did, True, 6, 999)
+    assert len(asked) == 1
     monkeypatch.undo()
     b = load(base)
     a, z = (next(p.GetPosition() for p in b.FindFootprintByReference(r).Pads() if p.GetNetname() == "VBUS") for r in ("J1", "U1"))

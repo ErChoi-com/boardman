@@ -70,13 +70,15 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     try:
+        first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
+            if ripup == "none" and not dry_run else {}
         early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
         out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
         out.update(wide)
-        if early:
-            out["checkpoint"], out["written"] = early["checkpoint"], True
-            out["routed"] += early["closed"]
-            out["total"] += early["closed"]
+        for before in filter(None, (early, first)):
+            out["checkpoint"], out["written"] = before["checkpoint"], True
+            out["routed"] += before["closed"]
+            out["total"] += before["closed"]
         if out.get("written"):
             forget(board_path)
             if pour_vias:
@@ -121,6 +123,19 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
     if not add:
         return plan, {}
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
+
+
+def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:
+    """The nets with a stated current, routed at their full width or not at all while the board is still empty; what
+    doesn't go is left for the main run, which may use thinner track. {} when that closed nothing."""
+    from ._copper.pcb.guided import session
+    mine = [n for n, w in wide.items() if isinstance(w, dict) and (nets is None or any(_names(p, n) for p in nets))]
+    if not mine:
+        return {}
+    full = {n: {**plan["nets"][n], "neck": False} for n in mine}
+    out = session.route(_pr(board_path), plan={**plan, "nets": {**plan["nets"], **full}}, ripup="none", nets=mine)
+    forget(board_path)
+    return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
 
 
 def _widened(board_path: str, had: set, wide: dict) -> int:

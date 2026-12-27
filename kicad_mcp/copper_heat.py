@@ -1,10 +1,12 @@
 """How warm a net's tracks and vias get once the copper they are joined to is counted.
 
-IPC-2221 gives the current of a long track. A short thin stretch, such as the last millimetre into a fine-pitch pin,
-hands its heat to the wide copper at its ends. Each track is taken here as a fin: it makes I^2 R, loses to the board
-what makes its own IPC-2221 current give the allowed rise, and passes the rest along the copper. A long track comes
-out exactly at its IPC-2221 figure; pads, parts and fills are left out, though they can only cool it. Heat that enters
-a wide track from a thin one has to spread across it first, and the current with it, which makes heat of its own there:
+IPC-2221 gives the current of a long track, and check_copper takes a via's barrel for one. Measured, a via is about as
+warm as the tracks it joins: 95.6 to 109.9 % of their temperature over 27 and 200 mil tracks at 4.75 to 8.55 A through
+one 10 mil via (D. Brooks and J. Adam, "Vias are cooler than we think", Signal Integrity Journal, Nov 2019), as its
+heat leaves by them. This is that sum for a net: each track is a fin that makes I^2 R, loses to the board what makes its
+own IPC-2221 current give the allowed rise, and passes the rest along the copper. A long track comes out exactly at its
+IPC-2221 figure; pads, parts and fills are left out, though they can only cool it. Heat that enters a wide track from a
+thin one has to spread across it first, and the current with it, which makes heat of its own there:
 ln(wide / thin) / (pi k t) stands between the two for the one, rho ln(wide / thin) / (pi t) for the other."""
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import math
 import numpy as np
 
 K_CU = 385.0        # W/(m K), copper: what passes heat along a track
-MOST_OVER = 2.0     # times its IPC-2221 current a track may carry on this sum's word: past that, how the copper is joined counts more
+MOST_OVER = 2.0     # times its IPC-2221 current a via may carry on this sum's word; measured up to 3.4 times
 MAX_NODES = 3000
 
 
