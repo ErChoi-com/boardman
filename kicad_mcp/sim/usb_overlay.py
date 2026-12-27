@@ -15,7 +15,7 @@ from . import hid_report
 
 HOST = "usbHost"
 USBIP = "usbIp"                 # the USB/IP server that can take the host's place (bench.Bench.usbip)
-MODELS = Path(__file__).parent / "data" / "renode"
+MODELS = Path(__file__).parents[1] / "data" / "renode"
 SOURCES = ("BoardmanStm32F0Hsi48.cs", "BoardmanStm32Usb.cs", "BoardmanUsbHost.cs", "BoardmanUsbIp.cs")     # the last two name the device
 CPUS = ("stm32f042", "stm32f072")       # the STM32F0 with a USB peripheral and a Renode CPU file
 DM, DP = "PA11", "PA12"

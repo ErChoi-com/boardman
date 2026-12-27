@@ -10,7 +10,7 @@ from . import check as C
 from .description import PART, load
 from .check import FPGA, LAYOUT
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "chips"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "chips"
 NOT_COPIED = (C.WAVES, LAYOUT, FPGA, "firmware", "__pycache__")
 
 

@@ -27,7 +27,7 @@ from .backend import BackendError
 NODE_ENV = "NODE"                       # Node.js, when it isn't on PATH
 TOOLS_ENV = "BOARDMAN_TOOLS"            # where the fetched packages are kept
 NODE_MIN = 18                           # top-level await, node: imports and ?? / ??= in ES modules
-WORKER = Path(__file__).parent / "data" / "fwsim" / "worker.mjs"
+WORKER = Path(__file__).parents[1] / "data" / "fwsim" / "worker.mjs"
 START_S = 30.0                          # wall seconds for the worker to start and load the firmware
 STEP_WALL_S = 60.0                      # wall seconds for one step, plus WALL_PER_VIRTUAL for each second of it
 WALL_PER_VIRTUAL = 60.0
@@ -42,7 +42,7 @@ PACKAGES = {
 # ADC channels, supply and clock pins, and I/O figures as [typical, min, max], with their source. null: the
 # chip has none. "verified" says which groups were checked against a primary source.
 CHIPS = {d["chip"]: d for d in (json.loads(f.read_text(encoding="utf-8"))
-                                for f in sorted((Path(__file__).parent / "data" / "chips").glob("*.json")))}
+                                for f in sorted((Path(__file__).parents[1] / "data" / "chips").glob("*.json")))}
 # always true of these simulators, whatever the firmware does; what it uses and misses is reported as it runs
 LIMITS = {
     "rp2040": ["Serial ports pass bytes, not waveforms: a UART pin idles high, and parity and framing errors never happen.",
