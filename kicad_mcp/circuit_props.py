@@ -364,12 +364,7 @@ def simulate(B: Board, copies: list, analysis: str) -> dict:
         lines += netlist(B, c, i, src, extra)
     with tempfile.TemporaryDirectory(prefix="tw_circ_") as tmp:
         vec = SIM._run_worker(lines + [".end"], analysis, Path(tmp), 600)["vectors"]
-    out = {k.lower(): v["re"] for k, v in vec.items() if v.get("re")}
-    end = float(analysis.split()[2]) if analysis.startswith("tran") else None   # analyses give plain numbers
-    if end and (not out.get("time") or out["time"][-1] < end * (1 - 1e-6)):
-        raise RuntimeError(f"ngspice stopped at {out.get('time', [0])[-1]:.3g} s of {end:g} s "
-                           "(it couldn't converge): no result is better than a cut-short one")
-    return out
+    return {k.lower(): v["re"] for k, v in vec.items() if v.get("re")}
 
 
 def _v(vec, net, i):

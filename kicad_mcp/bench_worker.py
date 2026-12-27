@@ -117,7 +117,7 @@ def _unchecked(chip: dict, part: str, own_clock: bool) -> list:
 def plan_worker(schematic: str, elf: str, firmware: str | None = None, mcu: str | None = None) -> dict:
     """The bench's view of a board whose chip fwsim covers (the counterpart of bench.plan_bench)."""
     from .cosim import _intent
-    S = _Sch(schematic, mcu)
+    S = _Sch(schematic, mcu, fitted=True)
     name = next(c for c in map(fwsim.chip_for, S.part_names) if c)
     chip = fwsim.CHIPS[name]
     fw = read_firmware(firmware) if firmware else {"mcu": None, "pins": {}}

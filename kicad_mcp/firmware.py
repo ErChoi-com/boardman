@@ -209,6 +209,13 @@ def _entry(pin, function, label=None, pull=None, where="pins"):
 
 
 # ----------------------------------------------------------------------------- readers
+def _ioc_function(signal: str, kv: dict) -> str:
+    """A pin's function by its own name. CubeMX gives a signal that several modes can share a name of its own, and what it
+    is in an SH. line: S_TIM3_CH1 with SH.S_TIM3_CH1.0=TIM3_CH1,PWM Generation1 CH1; GPXTI13 is GPIO_EXTI13."""
+    shared = kv.get(f"SH.{signal}.0", "").split(",")[0].strip()
+    return shared or re.sub(r"^GPXTI", "GPIO_EXTI", re.sub(r"^S_(?=TIM)", "", signal))
+
+
 def _read_ioc(text: str) -> dict:
     kv = {}
     for line in text.splitlines():
@@ -223,7 +230,7 @@ def _read_ioc(text: str) -> dict:
         pin = pin_name(key)
         if pin is None:
             continue                  # virtual pins (VP_SYS_VS_Systick) and shared signals
-        pins[pin] = _entry(pin, v, kv.get(f"{key}.GPIO_Label"), IOC_PULL.get(kv.get(f"{key}.GPIO_PuPd", "")), "ioc")
+        pins[pin] = _entry(pin, _ioc_function(v, kv), kv.get(f"{key}.GPIO_Label"), IOC_PULL.get(kv.get(f"{key}.GPIO_PuPd", "")), "ioc")
     hz = kv.get("RCC.SYSCLKFreq_VALUE")
     return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins,
             **({"sysclk_hz": int(float(hz))} if hz and hz.replace(".", "", 1).isdigit() else {})}
@@ -369,12 +376,25 @@ def _head(ref: str) -> str:
     return "".join(ch for ch in ref if ch.isalpha()).upper()
 
 
+def p_channel(info: dict) -> bool | None:
+    """A part (_netlist's) that is a P-channel FET or a PNP: on while its gate or base is low. Told by the symbol's
+    description, which every transistor of KiCad's library has, else by its names; None when neither says."""
+    said = f"{(info.get('fields') or {}).get('Description', '')} {info.get('description', '')}"
+    kind = re.compile(r"(?<![A-Z])(?:([PN])-?(?:CH(?:AN)?(?:NEL)?|MOS(?:FET)?)|(PNP|NPN))(?![A-Z])", re.I)
+    m = kind.search(said) or kind.search(f"{info.get('lib', '')} {info.get('value', '')}".replace("_", " "))
+    return (m[1] or m[2])[0].upper() == "P" if m else None
+
+
 class _Sch:
-    def __init__(self, schematic: str, mcu: str | None):
+    """fitted: only what is on the built board, for a simulation of it. Parts marked "do not populate" connect nothing there,
+    but a connector's or test point's pads are there to be used all the same."""
+    def __init__(self, schematic: str, mcu: str | None, fitted: bool = False):
         from .design_check import _netlist
         from .signals import SUPPLY_NAME
         self.parts, knets = _netlist(schematic)
-        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins] for n, pins in knets.items()}
+        if fitted:
+            self.parts = {r: info for r, info in self.parts.items() if not info.get("dnp") or _head(r) in (*CONNECTOR_PREFIXES, "TP")}
+        self.nets = {n.lstrip("/"): [(r, p) for r, p, _ in pins if not fitted or r in self.parts] for n, pins in knets.items()}
         self.supply_name = SUPPLY_NAME
         gp = {r: {pin_name(d.get("name")): (num, d.get("net", "").lstrip("/"))
                   for num, d in info.get("pins", {}).items() if pin_name(d.get("name"))}
@@ -654,7 +674,7 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     (kicad_mcp/data/register_tables; list(renode_models={}) lists them with what else can be
     simulated), the project's register_tables/ folder, then register_tables (a .json file or folder,
     or a list of them); later ones replace earlier ones for the same part."""
-    return _export(_Sch(schematic, mcu), schematic, out_dir, firmware, elf, register_tables)
+    return _export(_Sch(schematic, mcu, fitted=True), schematic, out_dir, firmware, elf, register_tables)
 
 
 def _cpu_texts(cpu: str) -> list[str] | None:
@@ -796,7 +816,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
                     if d["role"] and _bus_class(d["role"][0]) == "UART"})
     uart_pins = _uart_connectors(schematic, S, cpu)
-    not_modelled = [f"{d['ref']}: {d['why']}" for d in rp["not_modelled"]]
+    not_modelled = [f"{d['ref']}: {d['why']}" for d in rp["not_modelled"]] + rp["differs"]
     said = {d["ref"] for d in rp["not_modelled"]} | {d["ref"] for d in rp["attached"]}
     for pin, d in sorted(fw["pins"].items()):
         if not d["role"] or _bus_class(d["role"][0]) == "UART" or pin not in S.gpio:
@@ -1211,7 +1231,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     if not Path(elf).is_file():
         raise FileNotFoundError(f"No firmware ELF at {elf}")
     out = Path(out_dir) if out_dir else Path(schematic).parent / "renode"
-    S = _Sch(schematic, mcu)
+    S = _Sch(schematic, mcu, fitted=True)
     not_compared = _refuse_other_chip(S, firmware)
     if any(chip_for(n) for n in S.part_names):
         from .bench_worker import run_board
