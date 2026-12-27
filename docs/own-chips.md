@@ -94,13 +94,14 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 | Example, on the ICE40UP5K | Logic cells | Needs | Reaches |
 |---|---|---|---|
 | `btn8` | 89 of 5280 | 1 MHz | 66 MHz |
-| `qdec16` | 297 of 5280 | 12 MHz | 48 MHz |
+| `qdec16` | 297 of 5280 | 12 MHz | 47 MHz (134 MHz on the ICE40HX4K) |
 
 (Yosys 0.33 and nextpnr 0.6; other versions give somewhat other numbers.)
 
 - **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs the bitstream in place of the Verilog. The part
   on the board can be your chip's own symbol, or KiCad's `FPGA_Lattice:ICE40UP5K-SG48ITR` wired at the pins the result gives, every unit of it
-  placed. If the Verilog has changed since, it is an error, not an old answer.
+  placed. If the Verilog has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
+  which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
 
   ```json
@@ -112,17 +113,19 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 - **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
   that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
   asynchronous reset, or one of its own tests.
+- **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish` or `assert ... else`: put what only the simulation needs, but for a plain `assert` or `$display`,
+  between `` `ifndef SYNTHESIS `` and `` `endif ``. It finds no `` `include `` in a folder with a space in its name, other than beside the file that asks.
 
 | Covered | Not covered |
 |---|---|
 | What the finished file does, clock by clock, RAM blocks included | Delays in the simulation: speed is a check of its own, from Project IceStorm's timing figures, not Lattice's |
-| Speed between registers of one clock | Signals between two clocks (told as "not checked"), and the time to and from the pins (in the result's `timing` file) |
-| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheet FPGA-DS-02008 (2.4, table 4.23) gives 140 ms by default, so let the firmware wait |
-| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. Verilog that names one is refused by Verilator; a `*` is made of logic cells |
+| Speed between registers of one clock | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheets give 140 ms by default, 230 ms for the HX4K, so let the firmware wait. RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. A design that uses one is refused; a `*` is made of logic cells |
 | The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
 
-**Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.bin`. On a board with an FTDI chip, such as the UPduino
-or the iCEBreaker, `iceprog fpga/<name>.bin` writes it into the board's flash memory (on Windows, the UPduino's
+**Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
+or the iCEBreaker, `iceprog fpga/<name>.fitted.bin` writes it into the board's flash memory (on Windows, the UPduino's
 [first steps](https://upduino.readthedocs.io/en/latest/getting_started/first_steps.html) say how to give that chip the driver `iceprog` needs). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
 chip's `hz` to its clock pin. The UPduino 3.1 has 12 MHz, as `qdec16` wants, on pin 20 once its jumper `OSC` is closed:
 `"pins": {"clk": 20}`.

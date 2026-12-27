@@ -120,7 +120,7 @@ def test_ram_tables_and_every_shape_of_port_survive(work):
     (chip / "data").mkdir()
     (chip / "data" / "rom.hex").write_text("\n".join(f"{(i * 91 + 3) % 256:02x}" for i in range(512)) + "\n", encoding="utf-8")
     f = _fit(chip, TESTED)["fpga"]
-    assert f["passed"] is True and f["used"]["RAM blocks"].split()[0] == "2", f
+    assert f["passed"] is True and f["used"]["RAM blocks"].split()[0] == "2" and "read as 0" in f["notes"][0], f
 
     def fill(*chips):               # real RAM starts with anything: written before it is read
         for c in chips:
@@ -166,6 +166,7 @@ def _why(work: Path, name: str, verilog: str, **more) -> str:
     chip = _chip(work / name, verilog, name, name.upper() + "1", **more)
     r = _fit(chip, TESTED)
     f = r["fpga"]
+    assert not [p for p in (chip / F.FOLDER).glob("*") if p.name.endswith((".bin", "chip.json"))], r
     assert r["passed"] is False and f["passed"] is False and "bitstream" not in f.get("files", {}) and F.SPEED not in f["checks_passed"], r
     assert [c["check"] for c in f["checks_failed"]] == [F.FITS], f
     return f["checks_failed"][0]["why"]
@@ -183,11 +184,52 @@ def test_a_register_the_family_does_not_have_is_named(work):
     why = _why(work, "both", "module both(input wire clk, input wire s, input wire r, input wire d, output reg q);\n"
                              " always @(posedge clk or posedge s or posedge r) if (r) q <= 0; else if (s) q <= 1; else q <= d;\nendmodule\n")
     assert "async set and reset are not supported" in why, why
+    why = _why(work, "halt", "module halt(input wire clk, input wire d, output reg q);\n always @(posedge clk) begin q <= d; if (q && d) $stop; end\nendmodule\n")
+    assert "`ifndef SYNTHESIS" in why, why
+    own = ("module osc(input wire clk, output reg q);\n wire c;\n`ifdef VERILATOR\n assign c = clk;\n`else\n"
+           " SB_HFOSC u (.CLKHFPU(1'b1), .CLKHFEN(1'b1), .CLKHF(c));\n`endif\n always @(posedge c) q <= !q;\nendmodule\n")
+    assert "HFOSC" in (why := _why(work, "osc", own)) and "read back" in why, why
+
+
+def test_names_of_every_sort_are_kept(work):
+    """Ports and clocks called what boardman's own wires are, SystemVerilog in a .v file, an included file, a folder of the user's called fpga."""
+    v = ("`include \"width.inc\"\nmodule names(input wire clk, input logic [`W-1:0] chip, input wire p1, input wire p0, output logic p7, output wire top);\n"
+         " reg g$a, g$b, x, y;\n always @(posedge clk) begin g$a <= !g$a; g$b <= p0 ^ g$b; end\n"
+         " always @(posedge g$a) begin x <= p1 ^ y; y <= x ^ (^chip); end\n always @(posedge g$b) p7 <= !p7 ^ p1;\n assign top = x ^ y;\n"
+         " always @(posedge clk) begin assert (`W == 5); if (x && !x) $display(\"never\"); end\n"
+         "`ifndef SYNTHESIS\n always @(posedge clk) assert (`W == 5) else $stop;\n`endif\nendmodule\n")
+    chip = _chip(work / "names", v, "names", "NAMES1")
+    mine = {chip / F.FOLDER / n: n for n in ("names.v", "pins.pcf", "names.bin")}
+    (chip / F.FOLDER).mkdir()
+    for path, text in {chip / "width.inc": "`define W 5\n", **mine}.items():
+        path.write_text(text, encoding="utf-8")
+    f = _fit(chip, TESTED)["fpga"]
+    assert f["checks_failed"] == [] and F.TESTS in f["checks_passed"] and "clk" in f["clocks"], f
+    assert len(f["clocks"]) == 3 or "NAMES" in f["why"], f          # one entry each, none lost under another's name
+    assert all(p.read_text(encoding="utf-8") == text for p, text in mine.items()), "a file of the user's was changed or deleted"
+    (chip / F.FOLDER / "chip.json").write_text("{}", encoding="utf-8")
+    assert "move it" in _fails(lambda: _fit(chip), FileExistsError)
+
+
+def test_a_speed_is_not_rounded_up_nor_beyond_the_clock_line():
+    built = build(load(QDEC16))
+    def slow(reaches, needs, limit=185):
+        return F._speed({"fmax": {"p0$SB_IO_IN_$glb_clk": {"achieved": reaches}}}, built, {"clk": needs}, limit)
+    assert slow(59.0947, 59.1) == ({"clk": {"needs_mhz": 59.1, "reaches_mhz": 59.09}}, ["clk"], None)
+    assert slow(59.1, 59.1)[1] == [] and slow(228.1, 200)[:2] == ({"clk": {"needs_mhz": 200, "reaches_mhz": 185}}, ["clk"])
+    two = {"fmax": {"p0_$glb_clk": {"achieved": 30}, "p0$SB_IO_IN_$glb_clk": {"achieved": 200}}}
+    assert len(F._speed(two, built, {"clk": 40}, 185)[0]) == 2 and F._speed(two, built, {"clk": 40}, 185)[1], "one hid the other"
+
+
+def test_the_hx4k_is_as_large_as_it_is_sold():
+    line = "Info: ICESTORM_LC: {}/ 7680 65%\nInfo: ICESTORM_RAM: {}/ 32 6%\n"
+    assert F._use(line.format(3520, 20), HX4K) == {"logic cells": "3520 of 3520", "RAM blocks": "20 of 20"}
+    assert "5001 logic cells of 3520 and 21 RAM blocks of 20" in _fails(lambda: F._use(line.format(5001, 21), HX4K), F.Refused)
 
 
 def test_a_clock_that_is_too_fast_fails(work):
     r = _fit(_copy(QDEC16, work / "fast", clock={"pin": "clk", "hz": 100_000_000}))["fpga"]
-    assert r["passed"] is False and {"check": F.SPEED, "too_fast_for_it": ["clk"]} in r["checks_failed"], r
+    assert r["passed"] is False and {"check": F.SPEED, "too_fast_for_it": ["clk"]} in r["checks_failed"] and "chip" not in r["files"], r
     assert r["clocks"]["clk"]["needs_mhz"] == 100 > r["clocks"]["clk"]["reaches_mhz"] > 20 and F.TESTS in r["checks_passed"] and "bitstream" not in r["files"], r
 
 
@@ -209,6 +251,14 @@ def test_an_earlier_fit_never_stands_beside_other_verilog(work):
     fitted = _fit(chip)["fpga"]["files"]["chip"]
     assert list(load_chips(fitted)) == ["BTN8"]
     source = chip / "btn8.v"
+    source.write_text('`include "more.inc"\n' + source.read_text(encoding="utf-8"), encoding="utf-8")
+    (chip / "more.inc").write_text("// first\n", encoding="utf-8")
+    fitted = _fit(chip)["fpga"]["files"]["chip"]
+    (chip / "README.md").write_text("other words", encoding="utf-8")
+    assert list(load_chips(fitted)) == ["BTN8"]
+    (chip / "more.inc").write_text("// second\n", encoding="utf-8")
+    assert "earlier" in _fails(lambda: load_chips(fitted), ValueError), "a file it includes was changed"
+    fitted = _fit(chip)["fpga"]["files"]["chip"]
     source.write_text(source.read_text(encoding="utf-8").replace("16'd5000", "16'd4000"), encoding="utf-8")
     assert "earlier" in _fails(lambda: load_chips(fitted), ValueError)
     (chip / C.TESTS).write_text("def test_no(chip):\n    assert False\n", encoding="utf-8")
@@ -281,7 +331,7 @@ def test_firmware_runs_against_the_bitstream_on_a_board_with_the_fpga(work):
     r = FW.run_firmware(sch, elf, pins, seconds=0.08, inputs=inputs, chips=f["files"]["chip"])
     assert r["uart"] == {"usart1": "id 81 ok\n" + "".join(f"position {p}\n" for p in positions)} and r["errors"] == [], r
     said = "\n".join(r["not_modelled"])
-    assert "140 ms" in said and "the design has nothing on IOB_4a (48)" in said, said
+    assert "140 ms" in said and "simulated with the bitstream in it" in said and "the design has nothing on IOB_4a (48)" in said, said
     model = next((work / "board" / "renode").glob("*Chip.cs")).read_text(encoding="utf-8")
     assert str(build(load(f["files"]["chip"])).library) in model.replace('""', '"') and build(load(chip)).library != build(load(f["files"]["chip"])).library
 
@@ -304,3 +354,14 @@ def test_the_mcp_server_offers_it_and_says_what_to_install(work):
     assert answer[0] and "apt install yosys nextpnr-ice40 fpga-icestorm" in answer[1] and "pacman" in answer[1], answer
     answer = _served(work, {F.TOOLS_ENV: str(work / "gone")}, [call])[1]
     assert answer[0] and "no such folder" in answer[1], answer
+
+
+def test_two_fpgas_with_different_designs_are_told_apart_by_their_value(work):
+    from kicad_mcp.renode_parts import match_table
+    from kicad_mcp.silicon.renode import load_chips
+    pins = {"clk": 35}
+    own = load_chips([_copy(e, work / e.name, fpga={"pins": pins}) for e in (QDEC16, BTN8)])
+    symbol = f"FPGA_Lattice:{SYMBOLS[UP5K]}"
+    for part in ("QDEC16", "BTN8"):
+        assert match_table({"value": part, "lib": symbol}, own)[0]["chip"].description.part == part
+    assert match_table({"value": SYMBOLS[UP5K], "lib": symbol}, own)[0] is None

@@ -9,7 +9,8 @@
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
-  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to, and where its pins go: see fpga.py
+  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to, and where its pins go: see fpga.py,
+           which adds made_from to the one it writes
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations

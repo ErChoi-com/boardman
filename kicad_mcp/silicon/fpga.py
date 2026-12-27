@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -19,9 +20,10 @@ from pathlib import Path
 
 from ..verdict import verdict
 from .build import Built, Pin, _find, _run, shortened
-from .description import Description, pin_key
+from .description import Description, load
 
 RAM = Path(__file__).parents[1] / "data" / "silicon" / "ice40_ram.v"
+CHIP = "chip.json"
 FOLDER = "fpga"                     # beside the chip.json
 TOOLS_ENV = "FPGA_TOOLS"
 HOW_TO_GET = ("Ubuntu: apt install yosys nextpnr-ice40 fpga-icestorm. Windows: in MSYS2, pacman -S mingw-w64-ucrt-x86_64-yosys "
@@ -31,34 +33,44 @@ MADE = "boardman_pins"              # the module around the chip with a port for
 READ_BACK = "boardman_bitstream"
 FITS, SPEED, TESTS = "fits the FPGA", "clock speed", "its own tests on the bitstream"
 CELLS = {"ICESTORM_LC": "logic cells", "ICESTORM_RAM": "RAM blocks"}
-READ_BY_VERILOG = {".v", ".sv", ".vh", ".svh", ".hex", ".mem", ".json"}
+READ = {*CELLS, "SB_IO", "SB_GB"}   # what of an FPGA IceStorm reads back; its PLL, multipliers and other blocks are not among it
+SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes between `ifndef SYNTHESIS and `endif"
+WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
+ENDINGS = ("bin", "v", "timing.json", "log")        # of the files made, <top>.fitted.<ending>
 # icebox_vlog up to at least December 2026 takes the 5k die's RAM tiles for the 1k die's, which have the bits of the two clock edges the
 # other way round (IceStorm's own docs/source/ram_tile.rst, and nextpnr's bitstream.cc). A version without these lines is taken for mended
 EDGES_FAULT = 'if ic.device == "8k":\n        negclk_rd ='
+RAM_START = ("a real iCE40's RAM blocks were seen to read as 0 for about 3 us after loading, whatever they start with: hold the chip in reset "
+             "longer than that")
 NO_FAULTS = ("WIDTH", "UNOPTFLAT")  # how Yosys writes some gates, which Verilator would refuse
-MADE_HERE = {FOLDER, "layout", "waves", "firmware"}
 
 
 @dataclass(frozen=True)
 class Device:
     """arch, package: nextpnr's names; back: IceStorm's name of the package. clock: the pin a clock goes to unless told otherwise, on a global
-    line. free: the pins that have no other job; other: {pin: the job it has too}, never chosen by boardman."""
+    line, which carries max_mhz at most. cells, rams: how many the part is sold with. loads_ms: from power to working,
+    from its flash at the slowest rate, which is the default. free: the pins that have no other job; other: {pin: the job it has too}, never chosen by boardman."""
     arch: str
     package: str
     back: str
     clock: int
+    max_mhz: float
+    cells: int
+    rams: int
+    loads_ms: int
     free: tuple
     other: dict
 
 
+# Sizes, max_mhz and loads_ms: Lattice's data sheets FPGA-DS-02008 (2.4, tables 4.21, 4.23) and FPGA-DS-02029 (4.1, tables 2.1, 4.26, 4.28). nextpnr would use all 7680 cells of the HX4K's die
 FLASH = "is also a pin of the flash memory the FPGA loads itself from"
 # Pin numbers from IceStorm's tables, their jobs from Lattice's data sheets and pinouts; tests/test_fpga.py compares them with KiCad's symbols
 DEVICES = {
     "ICE40UP5K-SG48": Device(
-        "up5k", "sg48", "sg48", 35, (2, 3, 4, 6, *range(9, 14), 18, 19, 20, 21, 23, 25, 26, 27, 28, 31, 32, *range(34, 39), *range(42, 49)),
+        "up5k", "sg48", "sg48", 35, 185, 5280, 30, 140, (2, 3, 4, 6, *range(9, 14), 18, 19, 20, 21, 23, 25, 26, 27, 28, 31, 32, *range(34, 39), *range(42, 49)),
         {**dict.fromkeys(range(14, 18), FLASH), **dict.fromkeys((39, 40, 41), "can only pull low (open drain, for an LED)")}),
     "ICE40HX4K-TQ144": Device(
-        "hx4k", "tq144", "tq144:4k", 21,
+        "hx4k", "tq144", "tq144:4k", 21, 275, 3520, 20, 230,
         (*range(1, 5), *range(7, 13), *range(15, 27), 28, 29, *range(31, 35), 37, 38, 39, *range(41, 46), 47, 48, 49, 52, 55, 56, 60, 61, 62,
          *range(73, 77), *range(78, 86), 87, 88, 90, 91, *range(93, 100), 101, 102, *range(104, 108), 110, *range(112, 123), 124, 125, 128, 129,
          130, *range(134, 140), *range(141, 145)),
@@ -124,6 +136,12 @@ def place(built: Built) -> tuple[dict, list]:
     return {p.name: given[p.name] for p in built.pins}, [p.name for p in built.pins if p.name not in chosen]
 
 
+def notes(desc: Description, pins: dict) -> list[str]:
+    """What to know of the pins that have another job too."""
+    dev = device(desc)[1]
+    return [f"pin {n} ({p}) {dev.other[n]}" for p, n in pins.items() if n in dev.other]
+
+
 def _ports(pins: tuple[Pin, ...]) -> dict:
     """{port: [the numbers of its pins, highest bit first]}."""
     out: dict = {}
@@ -132,16 +150,11 @@ def _ports(pins: tuple[Pin, ...]) -> dict:
     return out
 
 
-def _joined(pins: tuple[Pin, ...], module: str) -> str:
-    """An instance of the module with the chip's ports, each on its pins' wires p0, p1..."""
-    ports = [f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in _ports(pins).items()]
-    return f"{module} chip ({', '.join(ports)});"
-
-
 def around(built: Built) -> str:
     """Verilog: the chip with a port of one bit for each pin."""
     ports = ", ".join(f"{'output' if p.output else 'input'} wire p{i}" for i, p in enumerate(built.pins))
-    return f"module {MADE} ({ports});\n {_joined(built.pins, built.description.top)}\nendmodule\n"
+    joined = ", ".join(f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in _ports(built.pins).items())
+    return f"module {MADE} ({ports});\n {built.description.top} chip ({joined});\nendmodule\n"
 
 
 def as_before(built: Built, bitstream: str) -> str:
@@ -150,14 +163,12 @@ def as_before(built: Built, bitstream: str) -> str:
     there = set(re.findall(r"\bp\d+\b", header[1])) if header else set()
     if lost := [p.name for i, p in enumerate(built.pins) if p.output and f"p{i}" not in there]:
         raise Refused(f"the bitstream has no output {', '.join(lost)}")
-    ports, wires = [], []
+    ports = []
     for port, on in _ports(built.pins).items():
         ends = [re.search(r"\[(\d+)\]$", built.pins[i].name) for i in (on[0], on[-1])]
-        out = built.pins[on[0]].output
-        ports.append(f"{'output' if out else 'input'} wire {f'[{ends[0][1]}:{ends[1][1]}] ' if ends[0] else ''}{port}")
-        wires += [f" assign {built.pins[i].name} = p{i};" if out else f" assign p{i} = {built.pins[i].name};" for i in on]
-    return "\n".join([f"module {built.description.top} ({', '.join(ports)});", f" wire {', '.join(f'p{i}' for i in range(len(built.pins)))};", *wires,
-                      f" {READ_BACK} chip ({', '.join(f'.{p}({p})' for p in sorted(there))});", "endmodule", ""])
+        ports.append(f"{'output' if built.pins[on[0]].output else 'input'} wire {f'[{ends[0][1]}:{ends[1][1]}] ' if ends[0] else ''}{port}")
+    joined = [f".p{i}({p.name})" for i, p in enumerate(built.pins) if f"p{i}" in there]
+    return f"module {built.description.top} ({', '.join(ports)});\n {READ_BACK} {READ_BACK}_ ({', '.join(joined)});\nendmodule\n"
 
 
 def _ram_edges(bitstream: str, swapped: bool) -> str:
@@ -189,11 +200,10 @@ def _quoted(p: Path) -> str:
 
 
 def _reads(desc: Description) -> list[str]:
-    """Yosys's lines that read the chip's sources, from its folder. It takes no space in an option, so a folder of that sort is left out:
-    files that are included from beside the file that names them are found all the same."""
+    """Yosys's lines that read the chip's sources, from its folder. As SystemVerilog, which is what Verilator takes any of them for."""
     names = [s.relative_to(desc.folder) for s in desc.sources]
-    folders = " ".join(f"-I{d}" for d in sorted({n.parent.as_posix() for n in names}) if " " not in d)
-    return [f"read_verilog {'-sv ' if n.suffix == '.sv' else ''}{folders} {_quoted(n)}" for n in names]
+    folders = " ".join(f"-I{d}" for d in sorted({n.parent.as_posix() for n in names}) if " " not in d)     # Yosys takes no space there
+    return [f"read_verilog -sv {folders} {_quoted(n)}" for n in names]
 
 
 def _script(work: Path, name: str, lines: list[str]) -> Path:
@@ -202,52 +212,72 @@ def _script(work: Path, name: str, lines: list[str]) -> Path:
     return f
 
 
-def _full(said: str, name: str) -> str | None:
-    """What a design needs more of than the FPGA has, from nextpnr's list."""
-    over = [f"{n} {CELLS.get(cell, cell)} of {have}" for cell, n, have in re.findall(r"(\w+):\s*(\d+)/\s*(\d+)\s+\d+%", said) if int(n) > int(have)]
-    return f"it needs {' and '.join(dict.fromkeys(over))} that {name} has" if over else None
+def _use(said: str, name: str) -> dict:
+    """{logic cells, RAM blocks: "n of how many"} from nextpnr's list. A design that needs more, or another kind of block, is refused."""
+    need = {cell: (int(n), int(have)) for cell, n, have in re.findall(r"(\w+):\s*(\d+)/\s*(\d+)\s+\d+%", said)}
+    if other := [cell.removeprefix("ICESTORM_").removeprefix("SB_") for cell, (n, _) in need.items() if n and cell not in READ]:
+        raise Refused(f"it uses the FPGA's own {', '.join(other)}, which can't be read back from the bitstream, so not be tested here")
+    dev = DEVICES[name]
+    sold = {"ICESTORM_LC": dev.cells, "ICESTORM_RAM": dev.rams}
+    use = {cell: f"{need[cell][0]} {CELLS[cell]} of {have}" for cell, have in sold.items() if cell in need}
+    if over := [text for cell, text in use.items() if need[cell][0] > sold[cell]]:
+        raise Refused(f"it needs {' and '.join(over)} that {name} has")
+    return {CELLS[cell]: f"{need[cell][0]} of {have}" for cell, have in sold.items() if cell in need and need[cell][0]}
 
 
-def _speed(report: dict, built: Built, wanted: dict) -> tuple[dict, str | None]:
-    """({clock: {needs_mhz, reaches_mhz}}, what the measured speeds don't cover or None)."""
+def _speed(report: dict, built: Built, wanted: dict, max_mhz: float) -> tuple[dict, list, str | None]:
+    """({clock: {needs_mhz, reaches_mhz}}, [the clocks that are too fast], what the measured speeds don't cover or None)."""
     def name(net: str) -> str:
-        m = re.match(r"p(\d+)(?![\w.])", net)
-        return built.pins[int(m[1])].name if m and int(m[1]) < len(built.pins) else re.sub(r"\$.*", "", net).removeprefix("chip.")
-    clocks = {}
+        net = re.sub(r"(\$SB_IO_IN)?(_\$glb_clk)?$", "", net).removeprefix("chip.")
+        m = re.match(r"p(\d+)(?=$|_)", net)
+        return built.pins[int(m[1])].name + net[m.end():] if m and int(m[1]) < len(built.pins) else net
+    clocks, slow = {}, []
     for net, f in report.get("fmax", {}).items():               # a clock made inside the chip is taken for as fast as the chip's
-        clocks[name(net)] = {"needs_mhz": wanted.get(name(net), built.description.hz / 1e6), "reaches_mhz": round(f["achieved"], 1)}
+        clock = name(net) if name(net) not in clocks else net
+        needs, reaches = wanted.get(clock, built.description.hz / 1e6), min(f["achieved"], max_mhz)
+        clocks[clock] = {"needs_mhz": needs, "reaches_mhz": math.floor(reaches * 100) / 100}
+        slow += [clock] * (reaches < needs)
     ends = {tuple(re.sub(r"^(posedge|negedge) ", "", p[k]) for k in ("from", "to")) for p in report.get("critical_paths", [])}
     between = sorted({" and ".join(sorted((name(a), name(b)))) for a, b in ends if a != b and "<async>" not in (a, b)})
     if not clocks:
-        return clocks, "the tools found no path from register to register, so no speed was measured"
-    return clocks, f"signals that go between the clocks {'; '.join(between)}" if between else None
+        return clocks, slow, "the tools found no path from register to register, so no speed was measured"
+    return clocks, slow, f"signals that go between the clocks {'; '.join(between)}" if between else None
 
 
 # ----------------------------------------------------------------------------- the stage
 def of(desc: Description) -> str:
-    """A mark of what a fitted design is made from: its chip.json and every file beside or below it that Verilog may read."""
+    """A mark of what a fitted design is made from: its description, its sources and every file one of them names in quotes ($readmemh,
+    `include)."""
+    todo, seen = [desc.path, *desc.sources], {}
+    folders = [desc.folder, *(s.parent for s in desc.sources)]
+    while todo:
+        f = todo.pop().resolve()
+        if f not in seen:
+            seen[f] = f.read_bytes()
+            named = re.findall(r'"([^"\n]{1,250})"', seen[f].decode("utf-8", errors="replace")) if f != desc.path else []
+            todo += [d / n for n in named for d in (f.parent, *folders) if (d / n).is_file()]
     h = hashlib.sha256()
-    for f in sorted(p for p in desc.folder.rglob("*") if p.is_file() and p.suffix in READ_BY_VERILOG):
-        if f.relative_to(desc.folder).parts[0] not in MADE_HERE:
-            h.update(f.relative_to(desc.folder).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    for f in sorted(seen, key=lambda f: os.path.relpath(f, desc.folder)):
+        h.update(Path(os.path.relpath(f, desc.folder)).as_posix().encode() + b"\0" + seen[f] + b"\0")
     return h.hexdigest()[:16]
 
 
 def fresh(desc: Description) -> None:
     """Raises when desc is a fitted design whose Verilog has been changed since."""
-    source = desc.folder.parent / "chip.json"
-    if (mark := desc.fpga.get("made_from")) and source.is_file():
-        from .description import load
-        if of(load(source)) != mark:
-            raise ValueError(f"{desc.path} is of an earlier {source}: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
+    made = desc.fpga.get("made_from")
+    source = desc.folder.parent / made["chip"] if made else None
+    if made and source.is_file() and of(load(source)) != made["mark"]:
+        raise ValueError(f"{desc.path} is of an earlier {source}: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
 
 
 def clear(desc: Description) -> Path:
-    """The folder for the fitted design, without an earlier one's."""
+    """The folder for the fitted design. An earlier one's files are deleted, and nothing else that is in there."""
     out = desc.folder / FOLDER
-    shutil.rmtree(out, ignore_errors=True)
-    if out.exists():
-        raise OSError(f"{out} can't be deleted: a file in it is still open")
+    chip = out / CHIP
+    if chip.is_file() and "made_from" not in chip.read_text(encoding="utf-8", errors="replace"):
+        raise FileExistsError(f"{chip} is not one that boardman made, and the fitted design's goes there: move it")
+    for f in (chip, *(out / f"{desc.top}.fitted.{end}" for end in ENDINGS)):
+        f.unlink(missing_ok=True)
     return out
 
 
@@ -257,18 +287,18 @@ def fit(built: Built, tests) -> dict:
     clocks: {name: {needs_mhz, reaches_mhz}}, used,
     pins: {chip pin: package pin}, pins_from_chip_json: [those it placed; boardman chose the rest], notes?, files: {bitstream, chip, verilog, timing, log}}"""
     tools, desc = _tools(), built.description
-    name, dev = device(desc)
+    name = device(desc)[0]
     out = clear(desc)
     head = {"device": name}
     try:
         pins, placed = place(built)
     except Refused as e:
         return {**verdict(True), **head, "checks_passed": [], "checks_failed": [{"check": FITS, "why": str(e)}]}
-    out.mkdir()
+    out.mkdir(exist_ok=True)
     head |= {"pins": pins, "pins_from_chip_json": placed}
-    if notes := [f"pin {n} ({p}) {dev.other[n]}" for p, n in pins.items() if n in dev.other]:
-        head["notes"] = notes
-    files = {"log": str(out / f"{desc.top}.log")}
+    if known := notes(desc, pins):
+        head["notes"] = known
+    files = {"log": str(out / f"{desc.top}.fitted.log")}
     with tempfile.TemporaryDirectory(prefix="boardman-fpga-", ignore_cleanup_errors=True) as tmp:
         try:
             return _fitted(built, tests, tools, head, files, out, Path(tmp))
@@ -283,20 +313,28 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
     dev, pins = DEVICES[name], head["pins"]
     (work / "around.v").write_text(around(built), encoding="utf-8")
     script = _script(work, "gates.ys", [*_reads(desc), f"read_verilog {_quoted(work / 'around.v')}",
+                                        f"hierarchy -top {MADE}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "opt_clean",
                                         f"synth_ice40 -top {MADE} -json {_quoted(work / 'gates.json')}"])
-    _step([tools["yosys"], "-Q", "-T", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
+    try:
+        _step([tools["yosys"], "-Q", "-T", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
+    except Refused as e:
+        hint = SIMULATION_ONLY if re.search(r"\$stop|\$finish|assert|outside initial|TOK_ELSE", str(e)) else ""
+        raise Refused(f"{e} {hint}".strip()) from None
 
     clocks = {desc.clock: desc.hz, **({desc.spi.sck: desc.spi.hz} if desc.spi else {})}
     mhz = {built.pins[i].name: hz / 1e6 for n, hz in clocks.items() for i in [built.number(n)]}
     pcf = work / "pins.pcf"
     pcf.write_text("".join([f"set_io p{i} {pins[p.name]}\n" for i, p in enumerate(built.pins)]
                            + [f"set_frequency p{i} {mhz[p.name]:.6f}\n" for i, p in enumerate(built.pins) if p.name in mhz]), encoding="utf-8")
-    asc, bitstream, timing = work / "chip.asc", out / f"{desc.top}.bin", out / f"{desc.top}.timing.json"
+    asc, bitstream = work / "chip.asc", work / "chip.bin"
+    verilog, timing = (out / f"{desc.top}.fitted.{end}" for end in ("v", "timing.json"))
     try:
         said = _step([tools["nextpnr"], f"--{dev.arch}", "--package", dev.package, "--json", work / "gates.json", "--pcf", pcf, "--asc", asc,
                       "--report", timing, "--freq", f"{desc.hz / 1e6:.6f}", "--timing-allow-fail"], work, log, refuses=True)
-    except Refused as e:
-        raise Refused(_full(log.read_text(encoding="utf-8"), name) or str(e)) from None
+    except Refused:
+        _use(log.read_text(encoding="utf-8"), name)     # it says more than nextpnr does
+        raise
+    used = _use(said, name)
     report = json.loads(timing.read_text(encoding="utf-8"))
     _step([tools["icepack"], asc, bitstream], work, log)
 
@@ -307,20 +345,18 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
     text = _ram_edges(text, dev.arch == "up5k" and EDGES_FAULT in tools["vlog"].read_text(encoding="utf-8"))
     chip.write_text(text, encoding="utf-8")
     (work / "as_before.v").write_text(as_before(built, text), encoding="utf-8")
-    verilog = out / f"{desc.top}.v"
     ram = [f"read_verilog {_quoted(RAM)}"] if "SB_RAM40_4K" in text else []
     script = _script(work, "back.ys", [*ram, f"read_verilog {_quoted(chip)}", f"read_verilog {_quoted(work / 'as_before.v')}", f"hierarchy -check -top {desc.top}",
                                        "proc", "flatten", "opt_clean", "check -assert", f"write_verilog -noattr {_quoted(verilog)}"])
-    _step([tools["yosys"], "-Q", "-T", "-s", script], work, log)
+    try:
+        _step([tools["yosys"], "-Q", "-T", "-s", script], work, log, refuses=True)
+    except Refused as e:
+        raise Refused(f"what it uses of the FPGA can't be read back from the bitstream, so not be tested: {e}") from None
     verilog.write_text(f"/* verilator lint_off {' */ /* verilator lint_off '.join(NO_FAULTS)} */\n" + verilog.read_text(encoding="utf-8"), encoding="utf-8")
 
-    fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k != "layout"}
-    fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": of(desc)}}
-    (out / "chip.json").write_text(json.dumps(fitted, indent=1), encoding="utf-8")
-
-    speeds, unmeasured = _speed(report, built, mhz)
+    speeds, slow, unmeasured = _speed(report, built, mhz, dev.max_mhz)
     done, passed, failed, unknown = tests(verilog), [FITS], [], {}
-    if slow := [c for c, s in speeds.items() if s["reaches_mhz"] < s["needs_mhz"]]:
+    if slow:
         failed.append({"check": SPEED, "too_fast_for_it": slow})
     elif unmeasured:
         unknown[SPEED] = unmeasured
@@ -332,12 +368,14 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
         unknown[TESTS] = done["why"]
     else:
         failed.append({"check": TESTS, "tests_failed": done.get("tests_failed", []), **({"why": done["why"]} if "why" in done else {})})
-    if failed:
-        bitstream.unlink()              # nothing to load that is known to be wrong
-    else:
-        files["bitstream"] = str(bitstream)
-    files |= {"chip": str(out / "chip.json"), "verilog": str(verilog), "timing": str(timing)}
+    files |= {"verilog": str(verilog), "timing": str(timing)}
+    if not failed:                      # nothing to load or to run firmware against that is known to be wrong
+        fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k != "layout"}
+        fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": {"chip": desc.path.name, "mark": of(desc)}}}
+        (out / CHIP).write_text(json.dumps(fitted, indent=1), encoding="utf-8")
+        files |= {"bitstream": str(shutil.copy2(bitstream, out / f"{desc.top}.fitted.bin")), "chip": str(out / CHIP)}
+    if "RAM blocks" in used:
+        head["notes"] = [*head.get("notes", []), RAM_START]
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
-    used = {CELLS[c]: f"{u['used']} of {u['available']}" for c, u in report["utilization"].items() if c in CELLS and u["used"]}
     return {**verdict(failed, why, partly=True), **head, "checks_passed": passed, "checks_failed": failed,
             "clocks": speeds, "used": used, "files": files}
