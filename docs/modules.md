@@ -25,6 +25,7 @@ kicad_mcp/
                          impedance and width for a target impedance (can read the board's stackup)
     calculators_more.py  the other calculator panels: regulator divider, attenuators, E-series, colour code,
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
+    copper_heat.py       how warm a track or via gets with the heat its copper leads away (check_copper judges vias by it)
     choices.py           what a tool decides by itself as a table of defaults, each changed by name
                          (finish_board options, route_board pour_vias)
   sch/                 schematics
