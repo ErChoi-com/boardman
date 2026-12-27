@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .fwsim import chip_for, tools_dir
 
-DATA = Path(__file__).parent / "data" / "firmware"
+DATA = Path(__file__).parents[1] / "data" / "firmware"
 KB = 1024
 # Another AVR with the same registers is another entry here, and one in data/chips/ for its clock and simulator. From avr-libc's iom328p.h
 # and iotn85.h: FLASHEND, RAMSTART and RAMEND, the pins from the same files' alternate names. select: a low on this pin, while it is an

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..app import load, mcp
 
-_VENDORS = Path(__file__).parent / "data" / "vendors.json"
+_VENDORS = Path(__file__).parents[1] / "data" / "vendors.json"
 
 
 def _store(store) -> Path:

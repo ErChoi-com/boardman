@@ -30,7 +30,7 @@ from . import schematic as SC
 from ..kicad import sexpr as S
 from . import sch_router as R
 from ..app import mcp
-from ..pcb.placer import NEAR
+from ..kicad.sexpr import NEAR
 from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID

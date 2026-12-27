@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from . import renode_stub as RS
 
-HOSTS = Path(__file__).parent / "data" / "datasheet_hosts.json"
+HOSTS = Path(__file__).parents[1] / "data" / "datasheet_hosts.json"
 REGISTER_KEYS = ("name", "width", "reset", "access", "masks")       # scored per reference register
 FIELD_KEYS = ("field_range", "field_name", "field_access")          # scored per reference field
 READERS = {".json": RS.load}

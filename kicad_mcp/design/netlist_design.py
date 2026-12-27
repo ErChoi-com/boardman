@@ -32,7 +32,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from ..app import mcp, resolve_fp_lib
-from ..pcb.placer import NEAR
+from ..kicad.sexpr import GROUND, NEAR
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
@@ -64,7 +64,6 @@ SOURCES = re.compile(r"Connector|Simulation_SPICE:|Switch:|Jumper:|Transistor_|D
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
 OWN_PROCESS = 8   # parts on a sheet that make drawing it take longer than starting a process
 OWN = "-"  # footprint: the one the symbol names itself
-GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
 FIXED_FIELDS = {"reference", "value", "footprint"}   # set by the part line itself, not NAME=value
 POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
 
@@ -648,7 +647,7 @@ def _restore(out: Path, before: dict | None):
 def _draw(sheets: dict[str, dict]) -> dict:
     """Draw every sheet; {sheet: paper}. The sheets don't depend on each other, and a big one takes minutes: they are
     drawn side by side, each in a process of its own, when there is more than one worth a process."""
-    from ..explore import explore_core as E
+    from ..kicad.workers import run_all
     big = sum(v["parts"] >= OWN_PROCESS for v in sheets.values())
     specs = [{"worker": "kicad_mcp.design.netlist_design:draw_sheet", "name": str(i), **v} for i, v in enumerate(sheets.values())]
     if big > 1:
@@ -656,7 +655,7 @@ def _draw(sheets: dict[str, dict]) -> dict:
         with tempfile.TemporaryDirectory(prefix="boardman-sheets-") as tmp:
             # the longest first, so that none is left alone at the end
             order = sorted(range(len(specs)), key=lambda i: -specs[i]["parts"])
-            got = E.run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
+            got = run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
         done = dict(zip(order, got))
         for i, s in enumerate(sheets):
             if "error" in done[i]:

@@ -45,7 +45,6 @@ REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|
                     r"REG|BUCK|BOOST|MP1584|MP2\d\d\d|TPS\d|LM2596|SY8\d|AP3\d\d\d|LP29\d\d|NCP1\d\d)", re.I)
 
 
-NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 SIDES = ("top", "both")     # auto_place's sides: the top only, or both
 
 

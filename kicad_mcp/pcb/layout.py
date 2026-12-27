@@ -15,6 +15,7 @@ from . import placer as P
 from ..app import iu, flip, load, mcp, mm, save
 from .courtyard import courtyard_bbox_mm as _courtyard, courtyard_rects_mm
 from .edge_check import _mouth, is_edge_connector
+from ..kicad import sexpr as S
 
 
 # ----------------------------------------------------------------------------- snapshot
@@ -145,8 +146,8 @@ def snapshot(b, board_path: str | None = None) -> dict:
         d = {"ref": fp.GetReference(), "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(),
              "x": mm(pos.x), "y": mm(pos.y), "rot": round(fp.GetOrientationDegrees(), 3) % 360,
              "side": "bottom" if fp.IsFlipped() else "top", "locked": fp.IsLocked()}
-        if fp.HasField(P.NEAR):
-            d["near"] = fp.GetFieldText(P.NEAR)
+        if fp.HasField(S.NEAR):
+            d["near"] = fp.GetFieldText(S.NEAR)
         d.update(_local_geom(fp))
         if d["ref"] in sch:
             d["sch"] = sch[d["ref"]]

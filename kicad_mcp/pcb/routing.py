@@ -225,7 +225,7 @@ def _fill(board_path: str) -> str:
     """Fill zones in a child process: pcbnew's ZONE_FILLER can crash the interpreter (seen by
     mixelpixx/KiCAD-MCP-Server), which would take the whole MCP server down with it."""
     check_not_open(board_path)
-    worker = Path(__file__).with_name("_fill_worker.py")
+    worker = Path(__file__).parents[1] / "kicad" / "_fill_worker.py"
     r = subprocess.run([sys.executable, str(worker), str(board_path)], capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, timeout=600)
     last = [l for l in r.stdout.splitlines() if l.startswith("FILLED ")]

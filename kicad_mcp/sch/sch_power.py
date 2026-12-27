@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import re
 from pathlib import Path
@@ -20,6 +21,22 @@ from ..app import mcp
 from . import sch_router as R
 
 G = SC.GRID
+
+# Parts a capacitor is drawn beside, by reference prefix, besides any part with more than two pins:
+# crystals, connectors and two-pin loads (motor, relay, buzzer, speaker, battery, switch). The
+# schematic placer anchors its parts on the same list, so what it places a cap beside passes here.
+ANCHOR_PREFIXES = frozenset({"U", "IC", "A", "MOD", "J", "P", "CN", "X", "K", "SW", "M", "BT"})
+CAP_SERVES = ANCHOR_PREFIXES | {"Y", "XT", "XTAL", "JACK", "PS", "BZ", "LS", "SP"}
+
+
+def ref_prefix(ref: str) -> str:
+    return "".join(itertools.takewhile(str.isalpha, ref)).upper()
+
+
+def _serves(parts, ref) -> bool:
+    """What a cap is placed for: chips, crystals, connectors, loads (not solder jumpers)."""
+    pre = ref_prefix(ref)
+    return not ref.startswith("#") and pre != "JP" and (len(parts[ref]["pins"]) > 2 or pre in CAP_SERVES)
 
 
 def _text_boxes(sch: SC.Sch) -> list:
@@ -185,7 +202,6 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
     value = _rail_value(lib_id, sch.path.parent)
     reach = max(1, int(round(reach_mm / G)))
     groups = _clusters({p: m.pins[p]["cell"] for p in pins}, reach)
-    from .sch_drawing_check import _serves
     parts: dict = {}
     for p in m.pins:
         parts.setdefault(p.rsplit(".", 1)[0], {"pins": set()})["pins"].add(p)

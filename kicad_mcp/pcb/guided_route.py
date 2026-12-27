@@ -16,7 +16,7 @@ import pcbnew
 from ..app import check_not_open, forget, load, mcp, save
 from .._copper.mcp.registry import ours
 from .._copper.project import Project
-from .track_ends import seat_ends, trim_tails
+from .track_ends import _drc_json, seat_ends, trim_tails
 
 
 def _clean(d):
@@ -173,7 +173,7 @@ def _delicate(b, plan: dict | None) -> dict[str, set]:
     their layer and may take no via, and the plan's differential pairs, which want one lane wide enough for both. (Pairs only the board's
     rules name don't go first: laid as fixed copper before the crowd they shut in more than they gained, 55 connections open against 43 on
     an FPGA board.) An oscillator's supply is no such net, though its footprint is called one: it has more pads."""
-    from ..design.netlist_design import GROUND
+    from ..kicad.sexpr import GROUND
     from .placer import is_crystal
     names, pads = [str(n) for n in b.GetNetsByName().keys() if str(n)], Counter(p.GetNetname() for p in b.GetPads())
     out = {}
@@ -304,7 +304,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
 
 def _plane_layers(b) -> dict[str, bool]:
     """{inner layer that a pour covers: whether it is ground's}."""
-    from ..design.netlist_design import GROUND
+    from ..kicad.sexpr import GROUND
     out: dict[str, bool] = {}
     for z in b.Zones():
         if not z.GetIsRuleArea() and not z.IsTeardropArea():
@@ -460,16 +460,6 @@ def _recount(board_path: str, had: set, out: dict) -> None:
         out["routed"] = out["routed"] + out["unrouted_after"] - drc["unconnected"]
         out["unrouted_after"] = drc["unconnected"]
     out["percent"] = round(100 * out["routed"] / out["total"], 1) if out["total"] else 100.0
-
-
-def _drc_json(board_path: str) -> dict:
-    import json
-    import tempfile
-    from ..app import cli
-    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
-    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
-        board_path, timeout=600)
-    return json.loads(rep.read_text(encoding="utf-8"))
 
 
 def remove_dangling(board_path: str, had: set = frozenset(), rounds: int = 4) -> int:
