@@ -48,10 +48,16 @@ _DRU_RULE = re.compile(r"\(rule\s+(\"[^\"]*\"|\S+)(.*?)(?=\(rule\s|\Z)", re.S)
 _DRU_CONSTRAINT = re.compile(r"\(constraint\s+(\w+)\s*\(min\s+([-\d.]+)\s*(mm|mil|in)?\)")
 
 
+# a condition that says by name which nets a rule is for, and nothing else
+_NAMES_NETS = re.compile(r"\s*A\.(?:NetName|NetClass)\s*==\s*'[^']*'(?:\s*\|\|\s*A\.(?:NetName|NetClass)\s*==\s*'[^']*')*\s*")
+
+
 def dru_minimums(path: Path) -> dict:
     """Conservative read of a .kicad_dru: the largest ``(min …)`` of the constraints the router
     cares about. Conditions are ignored on purpose (obeying a rule everywhere is always legal),
-    except ``hole_size`` which only matters for vias."""
+    except ``hole_size`` which only matters for vias, and the width of nets a rule names (a differential
+    pair's): constraints.py lays those at the rule's ``opt``, and as a minimum for the whole board the widest
+    pair would make every signal as wide as itself and refuse a thinner pair."""
     out = {}
     try:
         txt = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -62,12 +68,15 @@ def dru_minimums(path: Path) -> dict:
     for m in _DRU_RULE.finditer(txt):
         body = m.group(2)
         cond = re.search(r"\(condition\s+\"([^\"]*)\"", body)
+        named = bool(cond and _NAMES_NETS.fullmatch(cond.group(1)))
         cond = cond.group(1).lower() if cond else ""
         if "(layer" in body and "cu" not in body.lower():
             continue
         for c in _DRU_CONSTRAINT.finditer(body):
             name, val = c.group(1), float(c.group(2)) * unit.get(c.group(3), 1.0)
             if name in ("hole_size", "via_diameter", "annular_width") and cond and "via" not in cond:
+                continue
+            if name == "track_width" and named and re.match(r"\s*\(opt\s", body[c.end():]):
                 continue
             if name in ("clearance", "edge_clearance", "hole_clearance", "hole_to_hole", "track_width",
                         "via_diameter", "hole_size", "annular_width"):
