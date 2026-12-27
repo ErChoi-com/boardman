@@ -897,6 +897,12 @@ def renode_args(home: Path) -> list[str]:
     return [*RENODE_ARGS, "--config", str(home / "config")]
 
 
+def watch_owner() -> str:
+    """The monitor command with which a Renode ends when this process is gone, even killed in the middle of a run."""
+    script = [ord(c) for c in str((Path(__file__).parent / "data" / "renode" / "watch.py").resolve())]
+    return f"python \"OWNER = {os.getpid()}; execfile(''.join(map(unichr, {script})))\""
+
+
 def renode_exe() -> Path:
     """The Renode executable: the RENODE environment variable (the executable or its folder),
     else renode on PATH."""
@@ -1229,7 +1235,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     _clear_results(out)
     d = out.resolve().as_posix()
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
-    resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
+    resc = [watch_owner(), *[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]

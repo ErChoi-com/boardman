@@ -33,7 +33,7 @@ _family("list", """List what something holds, without changing it, filtered by t
     Schematic kinds (schematic_symbols, schematic_items, schematic_graphics, sheets, buses, symbol_units,
     unconnected_pins, variants) take schematic_path; library kinds (symbol_libraries, footprint_libraries,
     library_symbols, library_footprints, library_table) a library or project. renode_models: the MCUs and
-    I2C / SPI parts a Renode simulation of a board can hold. Example: list(nets={'board_path': 'b.kicad_pcb'}).""",
+    I2C / SPI parts a Renode simulation of a board can hold; renode_platforms: the chips Renode knows. Example: list(nets={'board_path': 'b.kicad_pcb'}).""",
         _kinds("list_", but=("tracks", "footprints"), extra={
             "tracks": "query_tracks", "footprints": "find_footprints", "items_in_region": "items_in_region"}))
 _family("get", """Read one thing in detail, or measure it. A board: board_info (summary), board_extents, layout_report (how
@@ -166,6 +166,13 @@ _family("live", """Act on the board open in a running KiCad PCB editor (no file 
     refill_zones, then save or revert. Example: live(move_footprints={'moves': [{'ref': 'U1', 'x_mm': 20, 'y_mm': 15}]}).""",
         _kinds("live_", but=("move_footprint",), extra={"open_in_kicad": "open_in_kicad"}),
         retired={"move_footprint": "live_move_footprint"})
+_family("renode", """Debug firmware in Renode as with a probe. open: an ELF on a chip (a name from list(renode_platforms={}),
+    or a .kicad_sch), or several chips joined by links. Time stands still between calls: run and step move it and say
+    where the processor stopped and why. breakpoints: on code, on a variable or register being written, on an interrupt.
+    To look: registers, memory, peripheral (registers by name), stack (the backtrace), symbols, state; these take a
+    bench's id too. trace: where the time goes, or every access to a peripheral. input: serial text, pins, a sensor's
+    values. snapshot, log, close. To press buttons on a board while its firmware runs, use bench_open; for one run from
+    start to end, run_firmware. Example: renode(open={'elf': 'fw.elf', 'platform': 'stm32f072'}).""", _kinds("renode_"))
 _family("sym", """Edit a symbol in a symbol library; every kind takes library and (but for derive) symbol.
     Pins: add_pin, edit_pin, delete_pin, renumber_pins. Body: add_graphic, edit_graphic, delete_graphic.
     Whole symbol: set_options, set_units, derive (a new symbol based on an existing one). Example:

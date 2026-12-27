@@ -100,7 +100,7 @@ GROUP_OF_MODULE = {
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
-    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "layout_checks": "check",
+    "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "bench": "check", "renode_tools": "check", "layout_checks": "check",
     "datasheet_tools": "check", "property_tests": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }
@@ -288,7 +288,7 @@ def replaced(name: str, now: str) -> None:
 @functools.lru_cache(maxsize=None)
 def _old_names() -> tuple:
     now = {m: f"{f}({k}=...)" for f, ks in FAMILIES.items() for k, m in ks.items() if m != f} | REPLACED
-    return now, re.compile(rf"(?<![\w./'\"])({'|'.join(sorted(now, key=len, reverse=True))})(?![\w(/.])")
+    return now, re.compile(rf"(?<![\w./'\"])({'|'.join(sorted(now, key=len, reverse=True))})(?![\w(/]|\.\w)")
 
 
 def now_names(text: str) -> str:

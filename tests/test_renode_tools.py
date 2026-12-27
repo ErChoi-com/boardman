@@ -1,0 +1,329 @@
+"""The renode tool, called as a client calls it, with Renode running real firmware: tests/firmware/debug_echo.c, built here
+with -g for an STM32F407. The expected places are its functions and variables, the expected values what its C says."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp import renode_session as R
+from kicad_mcp import renode_trace as T
+from kicad_mcp.app import mcp
+from kicad_mcp.elf_info import read_elf
+
+HERE = Path(__file__).resolve().parent
+GAMEPAD = HERE / "testdata" / "gamepad"
+
+
+def ask(**kind) -> dict:
+    return json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("renode", kind))))
+
+
+def refused(**kind) -> str:
+    with pytest.raises(Exception) as e:
+        ask(**kind)
+    return str(e.value)
+
+
+def build(work) -> str:
+    elf = Path(work) / "debug_echo.elf"
+    fw = HERE / "firmware"
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-g", "-Og", "-ffreestanding", "-nostdlib",
+                    "-T", str(fw / "debug_echo.ld"), str(fw / "debug_echo.c"), "-o", str(elf)], check=True)
+    return str(elf)
+
+
+@pytest.fixture
+def ready(tmp_path):
+    """The firmware past its first line of output, waiting for a character; closed whatever the test does."""
+    i = ask(open={"elf": build(tmp_path), "platform": "stm32f4"})["id"]
+    try:
+        assert "ready" in ask(run={"id": i, "until": ["uart:ready"], "seconds": 0.01})["uart"]["usart1"]
+        yield i
+    finally:
+        if i in R.sessions():
+            ask(close={"id": i})
+
+
+def words(i: str, at: str) -> list:
+    return ask(memory={"id": i, "at": at, "format": "words"})["as_int"]
+
+
+def test_a_breakpoint_stops_where_it_says_and_the_firmware_goes_on(ready):
+    """Catches: a stop some instructions late (Renode's plain pause ends at the next time slice), a breakpoint that
+    fires again on the spot instead of going on, one that stays after its removal."""
+    assert ask(breakpoints={"id": ready, "add": ["SysTick_Handler"]})["breakpoints"][0]["hits"] == 0
+    a = ask(run={"id": ready, "seconds": 0.01})
+    b = ask(run={"id": ready, "seconds": 0.01})
+    assert a["cpu"]["at"].startswith("SysTick_Handler (debug_echo.c:") and b["cpu"]["at"] == a["cpu"]["at"]
+    assert a["stopped"] == "breakpoint 1: SysTick_Handler"
+    assert abs(b["t"] - a["t"] - 0.001) < 2e-5              # the firmware asks for one each millisecond
+    assert words(ready, "ticks") == [1]                     # before the handler's own second count
+    assert ask(breakpoints={"id": ready, "remove": [1]}) == {"breakpoints": []}
+    assert ask(run={"id": ready, "seconds": 0.0045})["stopped"] == "time"
+    assert words(ready, "ticks") == [6]
+
+
+def test_a_watched_variable_stops_before_the_write_and_keeps_it(ready):
+    """Catches: a stop that throws the write away (Renode's pause at once does: the variable kept its old value for good)."""
+    ask(input={"id": ready, "uart": {"usart1": "N"}})
+    ask(breakpoints={"id": ready, "add": ["write:answer"]})
+    r = ask(run={"id": ready, "seconds": 0.01})
+    assert r["stopped"] == "breakpoint 1: write:answer" and int(r["value"], 16) == 120
+    assert r["cpu"]["next"].startswith("str") and words(ready, "answer") == [0]
+    ask(step={"id": ready})
+    assert words(ready, "answer") == [120]
+    r = ask(run={"id": ready, "seconds": 0.0005})
+    assert r["stopped"] == "time" and r["uart"]["usart1"].endswith("got n\n")
+
+
+def test_steps_by_line_over_calls_and_out(ready):
+    """fact(5) calls itself: over and out have to come back to their own call and not to a deeper one."""
+    ask(input={"id": ready, "uart": {"usart1": "N"}})
+    assert ask(run={"id": ready, "until": ["fact"]})["stopped"] == "until fact"
+    assert ask(registers={"id": ready, "names": ["R0"]})["registers"] == {"R0": "0x00000005"}
+    for _ in range(12):
+        r = ask(step={"id": ready, "by": "over"})
+        if not r["cpu"]["at"].startswith("fact"):
+            break
+    assert r["cpu"]["at"].startswith("handle+") and ask(registers={"id": ready, "names": ["R0"]})["registers"] == {"R0": f"{120:#010x}"}
+    line = r["cpu"]["at"].split("(")[1]
+    assert ask(step={"id": ready, "by": "line"})["cpu"]["at"].split("(")[1] != line
+    out = ask(step={"id": ready, "by": "out"})
+    assert out["cpu"]["at"].startswith("main+"), out
+    assert ask(run={"id": ready, "seconds": 0.002})["stopped"] == "time"        # and running works after single steps
+
+
+def test_the_stack_shows_the_calls_the_values_and_goes_through_an_interrupt(ready):
+    """Catches: gdb's stub giving the wrong registers after an exception (the frames end at 'signal handler called')."""
+    ask(input={"id": ready, "uart": {"usart1": "N"}})
+    ask(breakpoints={"id": ready, "add": ["fact"]})
+    for _ in range(3):
+        ask(run={"id": ready, "seconds": 0.01})
+    s = ask(stack={"id": ready, "show": ["st.count", "last"]})
+    assert [f["call"] for f in s["frames"]] == ["fact (n=3)", "fact (n=4)", "fact (n=5)", "handle (c=78 'N')", "main ()"]
+    assert s["values"]["st.count"] == "1" and '"none' in s["values"]["last"]
+    ask(breakpoints={"id": ready, "remove": [1], "add": ["irq:SysTick"]})
+    ask(run={"id": ready, "seconds": 0.01})
+    calls = [f["call"] for f in ask(stack={"id": ready})["frames"]]
+    assert calls[0].startswith("SysTick_Handler") and calls[-1] == "main ()", calls
+
+
+def test_a_fault_says_its_cause_without_being_asked(ready):
+    ask(input={"id": ready, "uart": {"usart1": "F"}})
+    r = ask(run={"id": ready, "seconds": 0.001})
+    assert r["cpu"]["at"].startswith("HardFault_Handler") and r["fault"]["chip"]["why"] == ["undefined instruction"]
+
+
+def test_memory_registers_and_peripherals_read_and_write(ready):
+    i = ready
+    assert ask(memory={"id": i, "at": "last", "format": "text"})["text"] == "none"
+    assert ask(memory={"id": i, "at": "last", "write": "6f 6b 00", "format": "text"})["text"] == "ok"
+    code = ask(memory={"id": i, "at": "SysTick_Handler", "format": "code", "size": 8})["code"]
+    assert code[0]["code"].startswith("ldr")
+    assert "a peripheral" in refused(memory={"id": i, "at": "0x40011000", "size": 4})
+    assert ask(registers={"id": i, "names": ["r4"], "set": {"R4": 0x1234}})["registers"] == {"R4": "0x00001234"}
+    assert "no register R99" in refused(registers={"id": i, "names": ["R99"]})
+    usart = ask(peripheral={"id": i, "name": "usart1"})
+    assert int(usart["registers"]["Control1"], 16) == 0x200C        # what main() wrote
+    assert "Data" in usart["not_read"], usart                       # reading it takes a character away
+    assert ask(peripheral={"id": i, "name": "usart1", "register": "Control1"})["bits_set"] == [2, 3, 13]
+    assert "no peripheral 'usart99'" in refused(peripheral={"id": i, "name": "usart99"})
+    names = {p["name"] for p in ask(peripheral={"id": i})["peripherals"]}
+    assert {"usart1", "nvic", "sram"} <= names
+
+
+def test_symbols_need_no_renode(tmp_path, monkeypatch):
+    elf = build(tmp_path)
+    monkeypatch.setenv("RENODE", str(tmp_path / "nothing"))
+    hits = ask(symbols={"elf": elf, "find": "^fact$|ticks"})["symbols"]
+    assert {(h["name"], h["kind"]) for h in hits} == {("fact", "function"), ("ticks", "data")}
+    at = next(h["address"] for h in hits if h["name"] == "fact")
+    assert ask(symbols={"elf": elf, "find": at})["is"] == "fact"
+
+
+def test_traces_are_summaries_with_the_whole_in_a_file(ready):
+    i = ready
+    ask(input={"id": i, "uart": {"usart1": "N"}})
+    calls = ask(trace={"id": i, "what": "calls", "seconds": 0.002})
+    by = {f["function"]: f for f in calls["functions"]}
+    assert by["fact"]["calls"] == 5 and by["SysTick_Handler"]["calls"] == 2
+    assert by["fact"]["longest_us"] < 10
+    p = ask(trace={"id": i, "what": "profile", "seconds": 0.002})
+    assert p["functions"][0]["function"] == "main" and p["functions"][0]["own_pct"] > 95       # it polls
+    ask(input={"id": i, "uart": {"usart1": "A"}})
+    p = ask(trace={"id": i, "what": "peripherals", "only": ["usart1"], "seconds": 0.0005})
+    rows = {r["register"]: r for r in p["registers"]}
+    assert rows["Data"]["reads"] == 1 and rows["Data"]["writes"] == len("got a\r\n")
+    assert rows["Data"]["last"] == "wrote 0xA" and set(rows["Data"]["from"]) == {"put", "main"}
+    assert Path(p["file"]).is_file()
+    n = ask(trace={"id": i, "what": "instructions", "seconds": 0.0002})
+    assert n["functions"][0]["function"] == "main" and n["hottest"][0]["line"].startswith("debug_echo.c:")
+    assert "can't load" in refused(snapshot={"id": i, "save": "late"})
+    assert "at most 0.005" in refused(trace={"id": i, "what": "instructions", "seconds": 1})
+    ask(close={"id": i})
+    assert not Path(p["file"]).exists()
+
+
+def test_a_snapshot_goes_back_in_time_with_the_breakpoints(ready):
+    i = ready
+    ask(breakpoints={"id": i, "add": ["fact"]})
+    ask(run={"id": i, "seconds": 0.002})
+    before = ask(state={"id": i})
+    ask(snapshot={"id": i, "save": "waiting"})
+    assert words(i, "ticks") == [2]
+    ask(run={"id": i, "seconds": 0.003})
+    assert words(i, "ticks") == [5]
+    back = ask(snapshot={"id": i, "load": "waiting"})
+    assert (back["t"], back["cpu"]["pc"]) == (before["t"], before["cpu"]["pc"]) and words(i, "ticks") == [2]
+    ask(input={"id": i, "uart": {"usart1": "N"}})
+    r = ask(run={"id": i, "seconds": 0.002})
+    assert r["stopped"] == "breakpoint 1: fact" and r["uart"] is not None
+    assert "no snapshot 'x'" in refused(snapshot={"id": i, "load": "x"})
+
+
+def test_two_chips_talk_over_a_link_that_can_be_cut(tmp_path):
+    chip = {"elf": build(tmp_path), "platform": "stm32f4"}
+    i = ask(open={"machines": {"a": chip, "b": chip}, "links": [{"type": "uart", "ends": ["a.usart1", "b.usart1"]}]})["id"]
+    try:
+        ask(run={"id": i, "seconds": 0.001})
+        assert "which" in refused(input={"id": i, "uart": {"usart1": "Z"}})
+        # a answers 'got z'; its letters are small, so b hears them and says nothing
+        ask(input={"id": i, "uart": {"usart1": "Z"}, "machine": "a"})
+        r = ask(run={"id": i, "seconds": 0.001})
+        assert r["uart"] == {"a.usart1": "got z\n"}
+        # b told to say something with a capital: a hears it only while the link is up
+        for link, heard in ((True, "got g\n"), (False, None)):
+            ask(input={"id": i, "link": {"uart1": link}})
+            ask(memory={"id": i, "machine": "b", "at": "said", "write": "47"})
+            ask(input={"id": i, "uart": {"usart1": "B"}, "machine": "b"})
+            r = ask(run={"id": i, "seconds": 0.001})
+            assert r["uart"]["b.usart1"].startswith("G") and r["uart"].get("a.usart1") == heard, (link, r["uart"])
+    finally:
+        ask(close={"id": i})
+
+
+def test_the_log_counts_what_the_models_said(ready):
+    """A write to an address with nothing at it is a warning of the bus; many of them are one line with a count."""
+    i = ready
+    ask(input={"id": i, "uart": {"usart1": "WWW"}})
+    ask(run={"id": i, "seconds": 0.002})
+    log = ask(log={"id": i, "find": "existing"})
+    kind = log["kinds"][0]
+    assert kind["level"] == "warning" and kind["count"] == log["messages"] == 3 * 40 and len(log["kinds"]) == 1, log
+    assert "0xA100" in log["last"][-1]
+    assert ask(log={"id": i, "find": "no such words"})["messages"] == 0
+    assert "level must be one of" in refused(log={"id": i, "level": "loud"})
+
+
+def test_a_board_of_a_bench_can_be_looked_into(tmp_path):
+    """The bench owns its simulation: looking works there, moving its time is the bench's."""
+    from kicad_mcp import bench as B
+    pad = tmp_path / "gamepad"          # KiCad writes beside the board it opens
+    shutil.copytree(GAMEPAD, pad)
+    key = B.bench_open(str(pad / "board"), str(pad / "firmware" / "gamepad.elf"), run=False, open_browser=False)["id"]
+    try:
+        B.bench(key, run_s=0.01)
+        assert words(key, "ms_ticks")[0] in (9, 10)
+        assert ask(stack={"id": key})["frames"][-1]["call"].startswith(("main", "Reset"))
+        assert "bench" in refused(run={"id": key})
+        assert "bench" in refused(memory={"id": key, "at": "ms_ticks", "write": "00"})
+    finally:
+        B.bench_close(key)
+
+
+def test_wrong_names_say_what_there_is(tmp_path, ready):
+    assert "stm32f4" in refused(open={"elf": build(tmp_path), "platform": "stm32f407vg"})
+    assert "no symbol" in refused(breakpoints={"id": ready, "add": ["nowhere"]})
+    assert "did you mean" in refused(run={"id": ready, "second": 1}).lower()
+    assert "no open simulation" in refused(run={"id": "r999"})
+    assert "stm32f4" in json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("list", {"renode_platforms": {"match": "f4"}}))))["cpus"]
+
+
+def test_without_renode_the_answer_says_how_to_get_it(tmp_path, monkeypatch):
+    elf = build(tmp_path)
+    monkeypatch.setenv("RENODE", str(tmp_path / "gone"))
+    monkeypatch.setenv("PATH", "")
+    assert "renode" in refused(open={"elf": elf, "platform": "stm32f4"}).lower()
+    assert not R.sessions()
+
+
+SERVER = """
+import asyncio, json, sys, time
+from kicad_mcp.app import mcp
+import kicad_mcp
+print("".join(b.text for b in asyncio.run(mcp.call_tool("renode", {"open": {"elf": sys.argv[1], "platform": "stm32f4"}}))), flush=True)
+from kicad_mcp import renode_session as R
+s = next(iter(R.sessions().values()))
+print(s.renode.p.pid, flush=True)
+if sys.argv[2] == "wait":
+    time.sleep(60)
+"""
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "nt":
+        return str(pid) in subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    stat = Path(f"/proc/{pid}/stat")
+    return not stat.is_file() or stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+
+
+@pytest.mark.parametrize("how", ["ends", "is killed"])
+def test_no_simulation_outlives_the_server(tmp_path, how):
+    """Catches: a Renode of some hundred MB left behind when the client drops the server, also without a chance to clean up."""
+    p = subprocess.Popen([sys.executable, "-c", SERVER, build(tmp_path), "wait" if how == "is killed" else "end"], stdout=subprocess.PIPE,
+                         text=True, env={**os.environ, "PYTHONPATH": str(HERE.parent)})
+    with p, contextlib.closing(p.stdout):
+        try:
+            assert json.loads(p.stdout.readline())["id"]
+            pid = int(p.stdout.readline())
+            if how == "is killed":
+                assert _alive(pid)
+                p.send_signal(signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+            p.wait(30)
+            end = time.monotonic() + 15
+            while _alive(pid) and time.monotonic() < end:
+                time.sleep(0.2)
+            assert not _alive(pid)
+        finally:
+            p.kill()
+
+
+# ----------------------------------------------------------------------------- the summaries, without Renode
+def test_summaries_of_a_calls_file(tmp_path):
+    ev = [("B", "main", 0), ("B", "f (entry)", 100), ("E", "", 110), ("B", "f (entry)", 120), ("E", "", 125), ("E", "", 130)]
+    text = json.dumps([{"ph": p, "name": n, "ts": t, "tid": 1} for p, n, t in ev])
+    r = T.summarise_calls(text, 90)
+    assert r["functions"] == [{"function": "main", "calls": 0, "total_us": 40.0, "longest_us": 40.0},
+                              {"function": "f", "calls": 2, "total_us": 15.0, "longest_us": 10.0}]
+    cut = T.summarise_calls(text[:text.rfind("{") + 9], 90)         # the size limit cuts in the middle of an event
+    assert [f["function"] for f in cut["functions"]] == ["f"] and cut["not_returned"] == ["main"]
+
+
+def test_summary_of_a_profile_leaves_out_what_came_before(tmp_path):
+    text = "main 1000005\nmain;f (entry) 30\n 5\nmain;f;g (entry) 60\n"
+    r = T.summarise_profile(text, 1000000, "main")
+    assert r["instructions"] == 100
+    assert r["functions"] == [{"function": "g", "own_pct": 60.0, "with_calls_pct": 60.0}, {"function": "f", "own_pct": 30.0, "with_calls_pct": 90.0},
+                              {"function": "main", "own_pct": 10.0, "with_calls_pct": 100.0}]
+
+
+def test_an_elf_without_debug_lines_still_has_names(tmp_path):
+    e = read_elf(build(tmp_path))
+    assert e.name(e.symbols["fact"].address + 2) == "fact+0x2" and e.debug
+    with pytest.raises(ValueError):
+        read_elf(__file__)

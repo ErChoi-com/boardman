@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe, watch_owner
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -70,6 +70,7 @@ class Renode:
         self._rthread.start()
         try:
             self._read_prompt(RENODE_START_S)
+            self.cmd(watch_owner())
         except Exception:
             self.close()
             raise

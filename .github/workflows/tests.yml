@@ -65,7 +65,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
             kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
-            gcc-avr avr-libc arduino-core-avr
+            gcc-avr avr-libc arduino-core-avr gdb-multiarch
           df -h /
           # pcbnew is built for the system Python, so the venv sees system site-packages
           /usr/bin/python3 -m venv --system-site-packages .venv

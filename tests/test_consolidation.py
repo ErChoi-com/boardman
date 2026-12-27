@@ -109,7 +109,7 @@ def test_texts_name_tools_as_they_are_listed(work):
     old = set(app._ALL) - listed
     for name, (fn, *_r) in app._ALL.items():
         if name in listed:
-            named = set(re.findall(r"(?<![\w./'\"])[a-z]+(?:_[a-z0-9]+)+(?![\w(/.=:])", fn.__doc__ or "")) & old - set(app.FAMILIES.get(name, ()))
+            named = set(re.findall(r"(?<![\w./'\"])[a-z]+(?:_[a-z0-9]+)+(?![\w(/=:]|\.\w)", fn.__doc__ or "")) & old - set(app.FAMILIES.get(name, ()))
             assert not named, f"{name}: its description names {sorted(named)}"
     with pytest.raises(Exception, match=r"list\(footprint_libraries=\.\.\.\)"):
         asyncio.run(app.mcp.call_tool("get", {"library_footprint": {"footprint": "NoSuchLib:R"}}))
