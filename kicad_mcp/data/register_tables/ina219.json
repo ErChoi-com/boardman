@@ -1,6 +1,6 @@
 {
  "part": "INA219",
- "note": "TI INA219 (SBOS448G, Dec 2015). ShuntVoltage in volts (10 uV per count, two's complement); BusVoltage in volts (4 mV per count in bits 15:3). Power and Current are computed by the part from Calibration and are not modelled (they keep their reset value 0).",
+ "note": "TI INA219 (SBOS448G, Dec 2015). ShuntVoltage in volts (10 uV per count, two's complement); BusVoltage in volts (4 mV per count in bits 15:3). Power and Current are computed by the part from Calibration and are not modelled (they keep their reset value 0). A conversion is always ready: CNVR reads 1. Writing RST resets every register.",
  "datasheet": "https://www.ti.com/lit/ds/symlink/ina219.pdf",
  "bus": "i2c",
  "i2c_address": "0x40",
@@ -32,6 +32,7 @@
    "offset": 0,
    "width_bits": 16,
    "reset": "0x399F",
+   "reset_bits": "0x8000",
    "access": "rw",
    "page": 19,
    "fields": [
@@ -163,6 +164,7 @@
    "property": "BusVoltage",
    "counts_per_unit": 250,
    "shift": 3,
+   "constant": 2,
    "default": 0.0
   }
  ]
