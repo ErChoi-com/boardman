@@ -1076,6 +1076,14 @@ def _port_labels(sch):
     return out
 
 
+def _reattach_ports(path, ports, nets):
+    """Every port label back on its pin: first each one that has a clear way, then the others. One that goes round
+    others takes the cells it finds free, and those may be the only way out of a pin whose label is still to come."""
+    left = [(*port, next((ps for ps in nets.values() if port[3] in ps), [])) for port in ports]
+    for port in [p for p in left if not _port_at(path, *p, clear_only=True)]:
+        _reattach_port(path, *port)
+
+
 def _reattach_port(path, kind, name, shape, pin, peers=()):
     """Put a port label back on its pin; where that has no room, on another pin of the net (peers), which the sheet's
     wiring joins to it."""
@@ -1088,12 +1096,13 @@ def _reattach_port(path, kind, name, shape, pin, peers=()):
     raise why
 
 
-def _port_at(path, kind, name, shape, pin, peers=()):
+def _port_at(path, kind, name, shape, pin, peers=(), clear_only=False) -> bool:
     """Put a port label on this pin after the layout moved the part: straight out when the text clears
     everything, else a dog-leg aside that keeps off the cells straight out of every other pin, else a
     longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
     a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
-    top of a part in line with the pin, never onto a cell another net connects at)."""
+    top of a part in line with the pin, never onto a cell another net connects at). clear_only: only one of the first
+    three, else nothing is drawn and the answer is False."""
     from .sch_power import label_spot
     spot = label_spot(path, pin, kind, name, 1, peers=peers)
     sch = SC.Sch(path)
@@ -1114,6 +1123,8 @@ def _port_at(path, kind, name, shape, pin, peers=()):
                 not any(c in m.occ or c in m.geo for c in text)
         runs = [[(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)] for k in range(2, 21)]
         run = next((r for r in runs if clear(r)), None)
+        if run is None and clear_only:
+            return False
         if run is None:
             spot = label_spot(path, pin, kind, name, 1, peers=peers, strict=False)
         if run is None and not spot:     # last: any straight run onto free cells (never joining another net)
@@ -1134,6 +1145,7 @@ def _port_at(path, kind, name, shape, pin, peers=()):
     sch.insert(SC._label_block(kind, name, pts[-1][0], pts[-1][1], ang).replace("(shape bidirectional)",
                                                                               f"(shape {shape})"))
     sch.save()
+    return True
 
 
 @mcp.tool()
@@ -1202,9 +1214,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     for p in no_connect:
         SC.add_no_connect(path, p)
     if ports:
-        for kind, name, shape, pin in ports:
-            peers = next((ps for ps in nets.values() if pin in ps), [])
-            _reattach_port(path, kind, name, shape, pin, peers)
+        _reattach_ports(path, ports, nets)
     symbols = 0
     # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
     # router's two exceptions are a short hop and a cap that would else float), and the
