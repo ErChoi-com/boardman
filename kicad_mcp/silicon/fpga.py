@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ..verdict import verdict
 from .build import Built, Pin, _find, _run, shortened
-from .description import Description, load
+from .description import Description
 
 RAM = Path(__file__).parents[1] / "data" / "silicon" / "ice40_ram.v"
 CHIP = "chip.json"
@@ -33,10 +33,12 @@ MADE = "boardman_pins"              # the module around the chip with a port for
 READ_BACK = "boardman_bitstream"
 FITS, SPEED, TESTS = "fits the FPGA", "clock speed", "its own tests on the bitstream"
 CELLS = {"ICESTORM_LC": "logic cells", "ICESTORM_RAM": "RAM blocks"}
-READ = {*CELLS, "SB_IO", "SB_GB"}   # what of an FPGA IceStorm reads back; its PLL, multipliers and other blocks are not among it
+READ_BACK_CELLS = re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*)")      # what of an FPGA the bitstream is read back with: no PLL, multiplier or pull-up
+CLOCK_PORTS = ("C", "RCLK", "WCLK", "RCLKN", "WCLKN")           # of those cells
 SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes between `ifndef SYNTHESIS and `endif"
+LATCH = "That can be a latch, a register without a clock, which this FPGA doesn't have"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
-ENDINGS = ("bin", "v", "timing.json", "log")        # of the files made, <top>.fitted.<ending>
+ENDINGS = ("bin", "v", "timing.json", "log")        # of the files made, <top>.fitted.<ending>; no others are deleted
 # icebox_vlog up to at least December 2026 takes the 5k die's RAM tiles for the 1k die's, which have the bits of the two clock edges the
 # other way round (IceStorm's own docs/source/ram_tile.rst, and nextpnr's bitstream.cc). A version without these lines is taken for mended
 EDGES_FAULT = 'if ic.device == "8k":\n        negclk_rd ='
@@ -216,10 +218,8 @@ def _script(work: Path, name: str, lines: list[str]) -> Path:
 
 
 def _use(said: str, name: str) -> dict:
-    """{logic cells, RAM blocks: "n of how many"} from nextpnr's list. A design that needs more, or another kind of block, is refused."""
+    """{logic cells, RAM blocks: "n of how many"} from nextpnr's list. A design that needs more is refused."""
     need = {cell: (int(n), int(have)) for cell, n, have in re.findall(r"(\w+):\s*(\d+)/\s*(\d+)\s+\d+%", said)}
-    if other := [cell.removeprefix("ICESTORM_").removeprefix("SB_") for cell, (n, _) in need.items() if n and cell not in READ]:
-        raise Refused(f"it uses the FPGA's own {', '.join(other)}, which can't be read back from the bitstream, so not be tested here")
     dev = DEVICES[name]
     sold = {"ICESTORM_LC": dev.cells, "ICESTORM_RAM": dev.rams}
     use = {cell: f"{need[cell][0]} {CELLS[cell]} of {have}" for cell, have in sold.items() if cell in need}
@@ -228,49 +228,74 @@ def _use(said: str, name: str) -> dict:
     return {CELLS[cell]: f"{need[cell][0]} of {have}" for cell, have in sold.items() if cell in need and need[cell][0]}
 
 
-def _speed(report: dict, built: Built, wanted: dict, max_mhz: float) -> tuple[dict, list, str | None]:
-    """({clock: {needs_mhz, reaches_mhz}}, [the clocks that are too fast], what the measured speeds don't cover or None)."""
+def _cells(gates: dict, built: Built) -> tuple[set, int]:
+    """({the chip's inputs that clock something}, how many other nets do) in Yosys's gates. A cell that can't be read back is refused;
+    a $scopeinfo is Yosys's own note."""
+    module = gates["modules"][MADE]
+    if other := sorted({c["type"] for c in module["cells"].values() if not READ_BACK_CELLS.fullmatch(c["type"]) and c["type"][0] != "$"}):
+        raise Refused(f"it uses the FPGA's own {', '.join(other)}, which can't be read back from the bitstream, so not be tested here")
+    clocks = {c["connections"][p][0] for c in module["cells"].values() for p in CLOCK_PORTS if c["connections"].get(p)}
+    clocks = {bit for bit in clocks if isinstance(bit, int)}            # the others are constants
+    inputs = {module["ports"][f"p{i}"]["bits"][0]: p.name for i, p in enumerate(built.pins) if not p.output}
+    return {inputs[b] for b in clocks if b in inputs}, len([b for b in clocks if b not in inputs])
+
+
+def _speed(report: dict, built: Built, wanted: dict, max_mhz: float, clocked: tuple[set, int]) -> tuple[dict, list, str | None]:
+    """({clock: {needs_mhz, reaches_mhz}}, [the clocks that are too fast], what the measured speeds don't cover or None). clocked: what
+    _cells says: a clock without a path from register to register isn't in the report."""
     def name(net: str) -> str:
-        net = re.sub(r"(\$SB_IO_IN)?(_\$glb_clk)?$", "", net).removeprefix("chip.")
+        net = re.sub(r"(\$SB_IO_IN)?(_\$glb_clk)?$", "", net)
+        if net.startswith("chip."):
+            return net.removeprefix("chip.")
         m = re.match(r"p(\d+)(?=$|_)", net)
         return built.pins[int(m[1])].name + net[m.end():] if m and int(m[1]) < len(built.pins) else net
-    clocks, slow = {}, []
+    clocks, slow, inside, missing = {}, [], 0, []
+    inputs = {p.name for p in built.pins if not p.output}
     for net, f in report.get("fmax", {}).items():               # a clock made inside the chip is taken for as fast as the chip's
         clock = name(net) if name(net) not in clocks else net
         needs, reaches = wanted.get(clock, built.description.hz / 1e6), min(f["achieved"], max_mhz)
         clocks[clock] = {"needs_mhz": needs, "reaches_mhz": math.floor(reaches * 100) / 100}
         slow += [clock] * (reaches < needs)
+        inside += clock not in inputs
+    for clock in sorted(clocked[0] - set(clocks)):
+        needs = wanted.get(clock, built.description.hz / 1e6)
+        if needs > max_mhz:
+            clocks[clock] = {"needs_mhz": needs, "reaches_mhz": max_mhz}
+            slow.append(clock)
+        else:
+            missing.append(clock)
+    if clocked[1] > inside:
+        missing.append(f"{clocked[1] - inside} of the clocks made inside the chip")
     ends = {tuple(re.sub(r"^(posedge|negedge) ", "", p[k]) for k in ("from", "to")) for p in report.get("critical_paths", [])}
     between = sorted({" and ".join(sorted((name(a), name(b)))) for a, b in ends if a != b and "<async>" not in (a, b)})
-    if not clocks:
-        return clocks, slow, "the tools found no path from register to register, so no speed was measured"
-    return clocks, slow, f"signals that go between the clocks {'; '.join(between)}" if between else None
+    left = [f"no path from register to register on {', '.join(missing)}, so no speed was measured there"] if missing else []
+    left += [f"signals that go between the clocks {'; '.join(between)}"] if between else []
+    if not clocks and not left:
+        left = ["nothing in it is clocked"]
+    return clocks, slow, "; ".join(left) or None
 
 
 # ----------------------------------------------------------------------------- the stage
-def of(desc: Description) -> str:
-    """A mark of what a fitted design is made from: its description, its sources and every file one of them names in quotes ($readmemh,
-    `include)."""
-    todo, seen = [desc.path, *desc.sources], {}
-    folders = [desc.folder, *(s.parent for s in desc.sources)]
-    while todo:
-        f = todo.pop().resolve()
-        if f not in seen:
-            seen[f] = f.read_bytes()
-            named = re.findall(r'"([^"\n]{1,250})"', seen[f].decode("utf-8", errors="replace")) if f != desc.path else []
-            todo += [d / n for n in named for d in (f.parent, *folders) if (d / n).is_file()]
+def _files_read(deps: Path, folder: Path, not_in: tuple) -> list[str]:
+    """The user's files that Yosys read, by its own list, relative to the chip's folder."""
+    named = [n.replace("\\ ", " ") for n in re.split(r"(?<!\\)\s+", deps.read_text(encoding="utf-8").partition(": ")[2]) if n]
+    there = {f for n in named if (f := (folder / n).resolve()).is_file() and not any(f.is_relative_to(d) for d in not_in)}
+    return sorted(Path(os.path.relpath(f, folder)).as_posix() for f in there)
+
+
+def mark(folder: Path, files: list[str]) -> str:
+    """A mark of the files a fitted design is made from. One that is gone changes it too."""
     h = hashlib.sha256()
-    for f in sorted(seen, key=lambda f: os.path.relpath(f, desc.folder)):
-        h.update(Path(os.path.relpath(f, desc.folder)).as_posix().encode() + b"\0" + seen[f] + b"\0")
+    for f in files:
+        h.update(f.encode() + b"\0" + ((folder / f).read_bytes() if (folder / f).is_file() else b"gone") + b"\0")
     return h.hexdigest()[:16]
 
 
 def fresh(desc: Description) -> None:
-    """Raises when desc is a fitted design whose Verilog has been changed since."""
-    made = desc.fpga.get("made_from")
-    source = desc.folder.parent / made["chip"] if made else None
-    if made and source.is_file() and of(load(source)) != made["mark"]:
-        raise ValueError(f"{desc.path} is of an earlier {source}: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
+    """Raises when desc is a fitted design and a file it was made from has been changed since. One that was copied away from them is taken."""
+    made, source = desc.fpga.get("made_from"), desc.folder.parent
+    if made and any((source / f).is_file() for f in made["files"]) and mark(source, made["files"]) != made["mark"]:
+        raise ValueError(f"{desc.path} is of an earlier state of {source}: fit it again with check(own_chip={{'path': ..., 'stage': '{FOLDER}'}})")
 
 
 def clear(desc: Description) -> Path:
@@ -279,7 +304,7 @@ def clear(desc: Description) -> Path:
     chip = out / CHIP
     if chip.is_file() and "made_from" not in chip.read_text(encoding="utf-8", errors="replace"):
         raise FileExistsError(f"{chip} is not one that boardman made, and the fitted design's goes there: move it")
-    for f in (chip, *(out / f"{desc.top}.fitted.{end}" for end in ENDINGS)):
+    for f in (chip, *(f for end in ENDINGS for f in out.glob(f"*.fitted.{end}"))):       # also of a chip.json with another top
         f.unlink(missing_ok=True)
     return out
 
@@ -319,10 +344,13 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
                                         f"hierarchy -top {MADE}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "opt_clean",
                                         f"synth_ice40 -top {MADE} -json {_quoted(work / 'gates.json')}"])
     try:
-        _step([tools["yosys"], "-Q", "-T", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
+        _step([tools["yosys"], "-Q", "-T", "-E", work / "read", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
     except Refused as e:
-        hint = SIMULATION_ONLY if re.search(r"\$stop|\$finish|assert|outside initial|TOK_ELSE", str(e)) else ""
+        hint = SIMULATION_ONLY if re.search(r"\$stop|\$finish|assert|outside initial|syntax error", str(e)) else ""
         raise Refused(f"{e} {hint}".strip()) from None
+    files_read = [desc.path.name, *_files_read(work / "read", desc.folder, (work.resolve(), tools["yosys"].resolve().parent.parent / "share"))]
+    made_from = {"files": files_read, "mark": mark(desc.folder, files_read)}
+    clocked = _cells(json.loads((work / "gates.json").read_text(encoding="utf-8")), built)
 
     clocks = {desc.clock: desc.hz, **({desc.spi.sck: desc.spi.hz} if desc.spi else {})}
     mhz = {built.pins[i].name: hz / 1e6 for n, hz in clocks.items() for i in [built.number(n)]}
@@ -334,9 +362,9 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
     try:
         said = _step([tools["nextpnr"], f"--{dev.arch}", "--package", dev.package, "--json", work / "gates.json", "--pcf", pcf, "--asc", asc,
                       "--report", timing, "--freq", f"{desc.hz / 1e6:.6f}", "--timing-allow-fail"], work, log, refuses=True)
-    except Refused:
+    except Refused as e:
         _use(log.read_text(encoding="utf-8"), name)     # it says more than nextpnr does
-        raise
+        raise Refused(f"{e} {LATCH if 'combinatorial loop' in str(e) else ''}".strip()) from None
     used = _use(said, name)
     report = json.loads(timing.read_text(encoding="utf-8"))
     _step([tools["icepack"], asc, bitstream], work, log)
@@ -357,7 +385,7 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
         raise Refused(f"what it uses of the FPGA can't be read back from the bitstream, so not be tested: {e}") from None
     verilog.write_text(f"/* verilator lint_off {' */ /* verilator lint_off '.join(NO_FAULTS)} */\n" + verilog.read_text(encoding="utf-8"), encoding="utf-8")
 
-    speeds, slow, unmeasured = _speed(report, built, mhz, dev.max_mhz)
+    speeds, slow, unmeasured = _speed(report, built, mhz, dev.max_mhz, clocked)
     done, passed, failed, unknown = tests(verilog), [FITS], [], {}
     if slow:
         failed.append({"check": SPEED, "too_fast_for_it": slow})
@@ -372,9 +400,11 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
     else:
         failed.append({"check": TESTS, "tests_failed": done.get("tests_failed", []), **({"why": done["why"]} if "why" in done else {})})
     files |= {"verilog": str(verilog), "timing": str(timing)}
+    if mark(desc.folder, files_read) != made_from["mark"]:
+        raise ValueError(f"a file of {desc.folder} was changed while it was being fitted: fit it again")
     if not failed:                      # nothing to load or to run firmware against that is known to be wrong
         fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k != "layout"}
-        fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": {"chip": desc.path.name, "mark": of(desc)}}}
+        fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": made_from}}
         (out / CHIP).write_text(json.dumps(fitted, indent=1), encoding="utf-8")
         files |= {"bitstream": str(shutil.copy2(bitstream, out / f"{desc.top}.fitted.bin")), "chip": str(out / CHIP)}
     if "RAM blocks" in used:

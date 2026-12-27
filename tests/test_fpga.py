@@ -191,7 +191,7 @@ def test_a_register_the_family_does_not_have_is_named(work):
     assert "`ifndef SYNTHESIS" in why, why
     own = ("module osc(input wire clk, output reg q);\n wire c;\n`ifdef VERILATOR\n assign c = clk;\n`else\n"
            " SB_HFOSC u (.CLKHFPU(1'b1), .CLKHFEN(1'b1), .CLKHF(c));\n`endif\n always @(posedge c) q <= !q;\nendmodule\n")
-    assert "HFOSC" in (why := _why(work, "osc", own)) and "read back" in why, why
+    assert "SB_HFOSC" in (why := _why(work, "osc", own)) and "read back" in why, why
 
 
 def test_names_of_every_sort_are_kept(work):
@@ -217,11 +217,11 @@ def test_names_of_every_sort_are_kept(work):
 def test_a_speed_is_not_rounded_up_nor_beyond_the_clock_line():
     built = build(load(QDEC16))
     def slow(reaches, needs, limit=185):
-        return F._speed({"fmax": {"p0$SB_IO_IN_$glb_clk": {"achieved": reaches}}}, built, {"clk": needs}, limit)
+        return F._speed({"fmax": {"p0$SB_IO_IN_$glb_clk": {"achieved": reaches}}}, built, {"clk": needs}, limit, ({"clk"}, 0))
     assert slow(59.0947, 59.1) == ({"clk": {"needs_mhz": 59.1, "reaches_mhz": 59.09}}, ["clk"], None)
     assert slow(59.1, 59.1)[1] == [] and slow(228.1, 200)[:2] == ({"clk": {"needs_mhz": 200, "reaches_mhz": 185}}, ["clk"])
     two = {"fmax": {"p0_$glb_clk": {"achieved": 30}, "p0$SB_IO_IN_$glb_clk": {"achieved": 200}}}
-    assert len(F._speed(two, built, {"clk": 40}, 185)[0]) == 2 and F._speed(two, built, {"clk": 40}, 185)[1], "one hid the other"
+    assert len(F._speed(two, built, {"clk": 40}, 185, ({"clk"}, 1))[0]) == 2 and F._speed(two, built, {"clk": 40}, 185, ({"clk"}, 1))[1], "one hid the other"
 
 
 def test_the_hx4k_is_as_large_as_it_is_sold():
@@ -243,7 +243,20 @@ def test_what_the_timing_cannot_say_is_not_passed(work):
     f = _fit(_chip(work / "two", v, "two", "TWO1", 0), TESTED)["fpga"]
     assert f["passed"] is None and "clk and sck" in f["why"] and F.SPEED not in f["checks_passed"], f
     f = _fit(_chip(work / "pass1", PASS1, "pass1"), TESTED)["fpga"]
-    assert f["passed"] is None and "no speed was measured" in f["why"], f
+    assert f["passed"] is None and "on clk, so no speed was measured" in f["why"], f
+    # the chip's clock has no such path and another one has: too fast for any register, or not measured, and never passed over
+    one = ("module one(input wire clk, input wire sck, input wire mosi, output wire miso, input wire cs_n);\n reg a; reg [3:0] n;\n"
+           " always @(posedge clk) a <= mosi;\n always @(posedge sck) n <= n + 4'd1;\n assign miso = a ^ n[3] ^ cs_n;\nendmodule\n")
+    f = _fit(_chip(work / "one", one, "one", "ONE1", 0), TESTED)["fpga"]
+    assert f["passed"] is None and "on clk, so no speed" in f["why"], f
+    f = _fit(_chip(work / "one", one, "one", "ONE1", 0, hz=900_000_000), TESTED)["fpga"]
+    assert f["passed"] is False and f["checks_failed"][0]["too_fast_for_it"] == ["clk"] and f["clocks"]["clk"]["reaches_mhz"] == 185, f
+    # a clock made inside that is called like the package's second pin
+    v = ("module inner(input wire clk, input wire sck, input wire mosi, output wire miso, input wire cs_n);\n reg p1; reg [23:0] n, m;\n"
+         " always @(posedge clk) p1 <= !p1;\n always @(posedge p1) begin n <= n * 24'd77 + {23'd0, mosi}; m <= m ^ n; end\n"
+         " assign miso = ^m ^ sck ^ cs_n;\nendmodule\n")
+    f = _fit(_chip(work / "inner", v, "inner", "INNER1", 0, hz=100_000_000), TESTED)["fpga"]
+    assert f["passed"] is False and "sck" not in f["clocks"] and f["clocks"]["p1"]["needs_mhz"] == 100, f
     f = _fit(_chip(work / "echo", ECHO, "echo", "ECHO0", 0), TESTED)["fpga"]
     assert f["passed"] is True and list(f["clocks"]) == ["sck"] and f["clocks"]["sck"]["needs_mhz"] == 0.1, f      # no clk in it at all
 
@@ -261,6 +274,17 @@ def test_an_earlier_fit_never_stands_beside_other_verilog(work):
     assert list(load_chips(fitted)) == ["BTN8"]
     (chip / "more.inc").write_text("// second\n", encoding="utf-8")
     assert "earlier" in _fails(lambda: load_chips(fitted), ValueError), "a file it includes was changed"
+    fitted = _fit(chip)["fpga"]["files"]["chip"]
+    # a table whose name is put together, and a text that is no file's name
+    (chip / "data").mkdir()
+    (chip / "data" / "t.hex").write_text("1\n2\n", encoding="utf-8")
+    table = ('    reg [7:0] t[0:1];\n    initial begin $readmemh({"data/", "t.hex"}, t); $display("' + "\u00fc" * 200 + '"); end\n'
+             "    wire more = ^t[pressed[0]];\n    wire unused")
+    source.write_text(source.read_text(encoding="utf-8").replace("    wire unused", table).replace("&{1'b0, mosi}", "&{1'b0, mosi, more}"), encoding="utf-8")
+    fitted = _fit(chip)["fpga"]["files"]["chip"]
+    assert list(load_chips(fitted)) == ["BTN8"]
+    (chip / "data" / "t.hex").write_text("1\n3\n", encoding="utf-8")
+    assert "earlier" in _fails(lambda: load_chips(fitted), ValueError), "a table it reads was changed"
     fitted = _fit(chip)["fpga"]["files"]["chip"]
     source.write_text(source.read_text(encoding="utf-8").replace("16'd5000", "16'd4000"), encoding="utf-8")
     assert "earlier" in _fails(lambda: load_chips(fitted), ValueError)

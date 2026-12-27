@@ -100,7 +100,7 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 
 - **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs the bitstream in place of the Verilog. The part
   on the board can be your chip's own symbol, or KiCad's `FPGA_Lattice:ICE40UP5K-SG48ITR` wired at the pins the result gives, every unit of it
-  placed. If the Verilog has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
+  placed. If the Verilog or a file it reads has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
   which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
 
@@ -113,7 +113,7 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 - **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
   that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
   asynchronous reset, or one of its own tests.
-- **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish` or `assert ... else`: put what only the simulation needs, but for a plain `assert` or `$display`,
+- **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish`, `assert ... else`, `assert property` or `` `include <file> ``: put what only the simulation needs, but for a plain `assert` or `$display`,
   between `` `ifndef SYNTHESIS `` and `` `endif ``. It finds no `` `include `` in a folder with a space in its name, other than beside the file that asks.
 
 | Covered | Not covered |
