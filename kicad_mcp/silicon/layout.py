@@ -306,8 +306,6 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:        # the layout is there: its other results still count
         theirs = {"unknown": {f"{by.name}'s own check": f"{type(e).__name__}: {str(e)[:500]}"}}
     passed, failed, unknown = faults((metrics, run), *([(_metrics(theirs["run"]), theirs["run"])] if "run" in theirs else []), checks=checks)
-    if code and not failed:
-        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
     accepted = {}
     for name, (n, why) in theirs.get("accepted", {}).items():
         f = next((f for f in failed if f["check"] == name), None)
@@ -317,6 +315,8 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
             if not f["faults"]:
                 failed.remove(f)
                 passed.append(name)
+    if code and not failed:             # asked now: findings that don't count explain no error
+        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
     passed += theirs.get("passed", [])
     failed += theirs.get("failed", [])
     unknown.update(theirs.get("unknown", {}))

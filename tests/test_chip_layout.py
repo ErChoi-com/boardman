@@ -24,6 +24,7 @@ from kicad_mcp.silicon import makers as M
 from kicad_mcp.silicon.build import _find, build
 from kicad_mcp.silicon.description import DEFAULT_KIT, load
 from kicad_mcp.checks.verdict import verdict
+from quality import properties as P
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
 CLEAN = {**{metric: 0 for metric, _, _ in L.CHECKS.values()}, "timing__clock__fmax": 124.5}
@@ -51,9 +52,20 @@ def _installed() -> bool:
 real = pytest.mark.skipif(not _installed(), reason="LibreLane or its chip kit isn't here: CI's job 'chip layout' has them")
 
 
-def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None) -> dict:
+def _ran(run: Path, metrics: dict, steps=STEPS) -> None:
+    """What LibreLane leaves of a run of these steps that measured this."""
+    for i, step in enumerate(steps):
+        (run / f"{i}-{step}" / "reports").mkdir(parents=True, exist_ok=True)
+        (run / f"{i}-{step}" / "state_out.json").write_text("{}", encoding="utf-8")
+    for f in run.glob("*-magic-drc"):
+        (f / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
+    (run / "final" / "gds").mkdir(parents=True)
+    (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+
+def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None, maker=None) -> dict:
     """What lay_out says when LibreLane ran these steps, measured this (None: it stopped before it had a layout), wrote `error`
-    and ended with this code."""
+    and ended with this code. maker: a whole chip for that one."""
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"), dirs_exist_ok=True)
     if settings:
         f = chip / "chip.json"
@@ -64,21 +76,42 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
         if metrics is None:
             return code
         run = folder / "runs" / "run"
-        for i, step in enumerate(steps):
-            (run / f"{i}-{step}" / "reports").mkdir(parents=True, exist_ok=True)
-            (run / f"{i}-{step}" / "state_out.json").write_text("{}", encoding="utf-8")
-        for f in run.glob("*-magic-drc"):
-            (f / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
-        (run / "final" / "gds").mkdir(parents=True)
-        (run / "final" / "gds" / "btn8.gds").write_text("", encoding="utf-8")
-        (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+        _ran(run, metrics, steps)
+        (run / "final" / "gds" / f"{'chip_top' if maker else 'btn8'}.gds").write_text("", encoding="utf-8")
         return code
 
     monkeypatch.setattr(L, "flow", flow)
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
     monkeypatch.setattr(L, "_kit", lambda _: work)
-    monkeypatch.setattr(L, "_gates", lambda *_: None)
-    return L.lay_out(build(load(chip)), lambda _: gates or verdict([]))
+    monkeypatch.setattr(L, "_gates", lambda *a: maker and a[4].write_text("", encoding="utf-8") and None)
+    if maker:
+        monkeypatch.setitem(M.MAKERS, maker.name, maker)
+        monkeypatch.setattr(L, "_python", lambda _: Path("python3"))
+        monkeypatch.setattr(M, "missing", lambda *_: "")
+    return L.lay_out(build(load(chip)), lambda _: gates or verdict([]), maker=maker and maker.name)
+
+
+class _Space(M.WaferSpace):
+    """wafer.space without its downloads. Its own run has Magic's design rules; `found` findings, of which `known` are the foundry's pads'."""
+    repositories = {}
+
+    def __init__(self, found: int, known: int):
+        self.found, self.known = found, known
+
+    def sizes(self, kit):
+        return [self.size]
+
+    def banks(self, job):
+        return [(self.INPUTS, 4), (self.BOTH, 38)]
+
+    def config(self, job, wrapper):
+        return {}
+
+    def check(self, job, run, gds):
+        theirs = job.work / "maker" / "runs" / "run"
+        _ran(theirs, {**CLEAN, "magic__drc_error__count": self.found})
+        return {"passed": ["the maker's own check"], "failed": [], "run": theirs,
+                **({"accepted": {"design rules (Magic)": (self.known, "known")}} if self.known else {})}
 
 
 def test_a_check_that_gave_no_result_is_not_passed(work, monkeypatch):
@@ -121,6 +154,27 @@ def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
 def test_an_error_that_no_check_counts_is_not_passed(work, monkeypatch):
     r = _told(monkeypatch, work, CLEAN, error="something else went wrong", code=2, settings={"FP_CORE_UTIL": 40, "CLOCK_PERIOD": 0.5})
     assert r["passed"] is None and "something else went wrong" in r["why"] and r["own_settings"] == {"FP_CORE_UTIL": 40}, r
+
+
+def test_findings_that_do_not_count_hide_no_other_error(work, monkeypatch):
+    """Catches: LibreLane ends with an error of its own, only the findings in the foundry's own pads count as faults, and once those are let
+    pass the chip is "passed" with the error gone. The rule by hand: a finding too many fails, an error alone leaves it open, else it passes."""
+    monkeypatch.setattr(L, "WHOLE", {})
+
+    def told(case):
+        found, known, code = case
+        r = _told(monkeypatch, work, CLEAN, steps=[s for s in STEPS if s != "magic-drc"], error="wire longer than the threshold - deferred", code=code,
+                  maker=_Space(found, known))
+        return r["passed"], "wire longer" in r.get("why", ""), "accepted" in r
+
+    def by_hand(case):
+        found, known, code = case
+        return False if found > known else None if code else True, bool(code) and found == known, known > 0
+
+    def gen(rng):
+        found = rng.choice([0, 1, 40])
+        return found, rng.choice([0, found, max(0, found - 1)]), rng.choice([0, 2])
+    P.matches_reference(told, by_hand, gen, seeds=range(24))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="LibreLane has no Windows build")
