@@ -82,6 +82,29 @@ def test_a_chip_works_from_pad_to_pad(work, name, maker):
     assert r["passed"] is True, r
 
 
+def test_every_pad_a_pin_can_get_is_on_the_module():
+    for size, pads in json.loads(M.MODULES.read_text(encoding="utf-8"))["wafer.space chip on board"]["pins"].items():
+        assert len(pads) == 70 and pads.count("GND") == 6 and {"clk", "rst_n"} <= set(pads), size
+        numbers = sorted(int(p[6:-1]) for p in pads if p and p.startswith("bidir"))
+        assert numbers == list(range(len(numbers))) and len(set(filter(None, pads))) == len([p for p in pads if p not in (None, "VDD", "GND")]) + 2, size
+
+
+def test_names_that_a_chip_shares_with_the_maker_do_no_harm(work):
+    """Ports called like the pads around them, and a top module called like the maker's own."""
+    chip = _copy(work, "servo4")
+    f = chip / "servo4.v"
+    f.write_text(re.sub(r"\bload\b", "ui", re.sub(r"\bchannel\b", "bidir", f.read_text(encoding="utf-8"))), encoding="utf-8")
+    for maker in M.MAKERS.values():
+        shell = M.wrap(maker, _job(work, chip, maker))[1]
+        declared = re.findall(r"wire (?:\[\d+:\d+\] )?(\w+)", shell)
+        assert len(declared) == len(set(declared)), declared
+    f.write_text(f.read_text(encoding="utf-8").replace("module servo4", "module chip_core"), encoding="utf-8")
+    d = json.loads((chip / "chip.json").read_text(encoding="utf-8"))
+    (chip / "chip.json").write_text(json.dumps({**d, "top": "chip_core"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="give the chip's top module another name"):
+        M.wrap(M.MAKERS["wafer.space"], _job(work, chip, M.MAKERS["wafer.space"]))
+
+
 def test_miso_lets_go_of_its_pad_when_the_chip_is_not_selected(work):
     for maker in M.MAKERS.values():
         wrapper, _, pads = M.wrap(maker, _job(work, _copy(work / maker.name, "btn8"), maker))

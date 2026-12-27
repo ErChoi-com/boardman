@@ -113,6 +113,8 @@ def _bits(built: Built) -> dict[str, list]:
 def wrap(maker: Maker, job: Job) -> tuple[str, str, dict]:
     """(the Verilog between the chip's pins and the maker's pads, the shell around the finished chip, {chip pin: pad})."""
     built, desc = job.built, job.desc
+    if desc.top in {maker.top(desc), *re.findall(r"^module (\w+)", maker.header, re.M)}:
+        raise ValueError(f"{desc.part}: {maker.name} has a module {desc.top!r} of its own around the chip; give the chip's top module another name")
     ports = _bits(built)
     free = [(b, i) for b, n in maker.banks(job) for i in range(n)]
     count = {b.name: n for b, n in maker.banks(job)}
@@ -160,8 +162,9 @@ def _shell(maker: Maker, job: Job, ports: dict, count: dict, at: dict) -> str:
     out = {p.name for bits in ports.values() for p in bits if p.output}
     clock = next(k for k, v in at.items() if v == maker.clock)
     reset = next((k for k, v in at.items() if v == maker.reset), None)
-    for name, n in count.items():
-        b, comes = banks[name], [outside.get(f"{name}[{i}]") for i in range(n)]
+    for bank, n in count.items():
+        name = f"pads_{bank}"                   # a port of the chip can have the bank's name
+        b, comes = banks[bank], [outside.get(f"{bank}[{i}]") for i in range(n)]
         ext = ", ".join(c if c and c not in out else "1'b0" for c in reversed(comes))
         body += [f"    wire [{n - 1}:0] {name}, {name}_o, {name}_d, {name}_x = {{{ext}}};", f"    assign {name} = ({name}_d & {name}_o) | (~{name}_d & {name}_x);"]
         if b.as_output is None:
@@ -173,10 +176,10 @@ def _shell(maker: Maker, job: Job, ports: dict, count: dict, at: dict) -> str:
                 body.append(f"    assign {c} = {name}[{i}];")
             elif c and b.as_output is not None:
                 body.append(f"    always @(posedge {clock}) assert (!{name}_d[{i}]) else $error(\"{c}: the chip drives its own input's pad\");")
-    each = "".join(b.each.format(i=i, o=f"{n}_o[{i}]", d=f"{n}_d[{i}]") for n, b in banks.items() if b.each for i in range(count[n]))
+    each = "".join(b.each.format(i=i, o=f"pads_{n}_o[{i}]", d=f"pads_{n}_d[{i}]") for n, b in banks.items() if b.each for i in range(count[n]))
     inverted = "~" if reset and maker.reset_low and desc.reset_active else ""
     use = maker.instance.format(clock=clock, reset=inverted + reset if reset else "1'b1", each=each)
-    return "\n".join([f"module {desc.top}({', '.join(names)});", *body, f"    {maker.top(desc)} finished({use});", "endmodule", ""])
+    return "\n".join([f"module {desc.top}({', '.join(names)});", *body, f"    {maker.top(desc)} pads_chip({use});", "endmodule", ""])
 
 
 def module(maker: Maker, job: Job, at: dict) -> dict | None:
@@ -302,7 +305,7 @@ module chip_core #(parameter NUM_INPUT_PADS = 1, parameter NUM_BIDIR_PADS = 1, p
     output wire [NUM_BIDIR_PADS-1:0] bidir_cs, output wire [NUM_BIDIR_PADS-1:0] bidir_sl, output wire [NUM_BIDIR_PADS-1:0] bidir_ie,
     output wire [NUM_BIDIR_PADS-1:0] bidir_pu, output wire [NUM_BIDIR_PADS-1:0] bidir_pd,
     inout wire [NUM_ANALOG_PADS-1:0] analog);"""
-    instance = ".clk_PAD({clock}), .rst_n_PAD({reset}), .input_PAD(inputs), .bidir_PAD(bidir), .analog_PAD(0){each}"
+    instance = ".clk_PAD({clock}), .rst_n_PAD({reset}), .input_PAD(pads_inputs), .bidir_PAD(pads_bidir), .analog_PAD(0){each}"
     _BOTH = ("assign bidir_out[{{i}}] = {0}; assign bidir_oe[{{i}}] = {1}; assign bidir_ie[{{i}}] = {2}; assign bidir_cs[{{i}}] = {2}; "
              "assign bidir_sl[{{i}}] = 1'b0; assign bidir_pu[{{i}}] = 1'b0; assign bidir_pd[{{i}}] = {3};")
     INPUTS = Bank("inputs", reads="input_in[{i}]", as_input="assign input_pu[{i}] = 1'b0; assign input_pd[{i}] = 1'b0;",
@@ -385,7 +388,7 @@ module TOP(
     input wire [7:0] ui_in, output wire [7:0] uo_out, input wire [7:0] uio_in, output wire [7:0] uio_out, output wire [7:0] uio_oe,
     input wire ena, input wire clk, input wire rst_n);
     wire unused = &{ena, clk, rst_n, ui_in, uio_in};"""
-    instance = ".clk({clock}), .rst_n({reset}), .ena(1'b1), .ui_in(ui), .uo_out(uo_o), .uio_in(uio), .uio_out(uio_o), .uio_oe(uio_d){each}"
+    instance = ".clk({clock}), .rst_n({reset}), .ena(1'b1), .ui_in(pads_ui), .uo_out(pads_uo_o), .uio_in(pads_uio), .uio_out(pads_uio_o), .uio_oe(pads_uio_d){each}"
     UI = Bank("ui", reads="ui_in[{i}]")
     UO = Bank("uo", as_output="assign uo_out[{i}] = {v};", unused="assign uo_out[{i}] = 1'b0;")
     UIO = Bank("uio", reads="uio_in[{i}]", as_input="assign uio_out[{i}] = 1'b0; assign uio_oe[{i}] = 1'b0;",
