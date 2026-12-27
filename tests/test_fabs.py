@@ -6,6 +6,7 @@ import json
 import zipfile
 from pathlib import Path
 
+import pcbnew
 import pytest
 
 import kicad_mcp  # noqa: F401
@@ -37,6 +38,11 @@ def test_each_entry_says_where_its_numbers_come_from():
     assert all("limits" in e or "limits" in e["notes"] for e in every.values())
 
 
+def _thinnest(pcb) -> int:
+    """The thinnest track; a via has a width for each layer, and asking for one without a layer is an error in KiCad."""
+    return min(t.GetWidth() for t in load(str(pcb)).GetTracks() if t.Type() == pcbnew.PCB_TRACE_T)
+
+
 def test_a_board_is_finished_and_ordered_at_another_fab(work):
     """One word changes the fab: its rules, its track width and its files, with no order papers it doesn't take."""
     design_from_netlist(str(work / "b"), "b", NET)
@@ -46,7 +52,7 @@ def test_a_board_is_finished_and_ordered_at_another_fab(work):
     least = FB.fab("oshpark")["limits"][0]
     ds = load(str(pcb)).GetDesignSettings()
     assert ds.m_TrackMinWidth >= least["min_track_width_mm"] * 1e6 - 1 and ds.m_CopperEdgeClearance >= 0.381e6 - 1
-    assert min(t.GetWidth() for t in load(str(pcb)).GetTracks()) >= least["min_track_width_mm"] * 1e6 - 1
+    assert _thinnest(pcb) >= least["min_track_width_mm"] * 1e6 - 1
     assert any("assembly" in n for n in r["order"]["notes"]) and not list((pcb.parent / "fab").rglob("*bom*"))
     with zipfile.ZipFile(next((pcb.parent / "fab").rglob("*.zip"))) as z:
         assert any(n.endswith((".drl", ".gtl", ".gbr")) for n in z.namelist())
@@ -66,7 +72,7 @@ def test_a_project_brings_its_own_fab(work):
     assert jlc["preset"] == {**was["preset"], "min_track_width_mm": 0.25}
     r = F.finish_board(pcb, fab="mill", tries=1, order_files=True)
     assert r["ok"] and r["order"]["ok"] and any("Mill has no assembly" in n for n in r["order"]["notes"]), r
-    assert min(t.GetWidth() for t in load(pcb).GetTracks()) >= 0.4e6
+    assert _thinnest(pcb) >= 0.4e6
 
 
 def test_a_slip_in_an_own_fab_is_told(board):

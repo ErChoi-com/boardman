@@ -99,3 +99,12 @@ def test_every_board_still_held_is_refused(board):
     load(board)
     with pytest.raises(RuntimeError, match="changed on disk"):
         save(first, board)
+
+
+def test_an_assertion_in_kicad_opens_no_dialog(board):
+    """A via's width without a layer is one. On Windows its dialog held the whole server; here the answer comes back."""
+    import pcbnew
+    from kicad_mcp.routing import add_via
+    add_via(board, 110, 110, size_mm=0.8, drill_mm=0.4)
+    via = next(t for t in load(board).GetTracks() if t.Type() == pcbnew.PCB_VIA_T)
+    assert via.GetWidth() == 800000

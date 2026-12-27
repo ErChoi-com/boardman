@@ -19,6 +19,11 @@ import wx  # noqa: E402  (before pcbnew: its first wx log must not become a dial
 wx.Log.SetActiveTarget(wx.LogStderr())
 
 import pcbnew  # noqa: E402
+
+# The same for KiCad's assertions (a via asked for its width without a layer): on Windows each opened a dialog, and the
+# server stood still until somebody closed it. KiCad goes on after one either way.
+wx.DisableAsserts()
+
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
