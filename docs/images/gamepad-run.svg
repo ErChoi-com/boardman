@@ -3,7 +3,7 @@
 svg { --page: #ffffff; --ink: #191919; --soft: #666666; --hair: #d9d9d9; --line: #257de0; --dot: #f47230; font: 15px system-ui, "Segoe UI", Helvetica, Arial, sans-serif }
 @media (prefers-color-scheme: dark) { svg { --page: #191919; --ink: #efefef; --soft: #9c9c9c; --hair: #3a3a3a; --line: #338ced; --dot: #e76624 } }
 .page { fill: var(--page) } .line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round } .dot { fill: var(--dot) }
-.axis, .grid, .event { fill: none; stroke: var(--hair) } .event { stroke: var(--soft); stroke-width: 1 } text { fill: var(--ink) }
+.axis, .grid, .event { fill: none; stroke: var(--hair) } .event { stroke: var(--soft); stroke-dasharray: 2 3 } text { fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 5px; stroke-linejoin: round }
 .name { font-weight: 600 } .tick { fill: var(--soft); font-size: 13px; text-anchor: end } .mid { text-anchor: middle }
 .cover { fill: var(--page); transform: translateX(644px) }
 @media (prefers-reduced-motion: no-preference) { .cover { animation: play 10s linear infinite } }
@@ -16,13 +16,16 @@ svg { --page: #ffffff; --ink: #191919; --soft: #666666; --hair: #d9d9d9; --line:
 <circle class="dot" cx="173.5" cy="440" r="5"/><text class="says" x="184.5" y="445">X = 30%</text>
 <circle class="dot" cx="298.3" cy="440" r="5"/><text class="says" x="309.3" y="445">button A</text>
 <svg x="75" y="0" width="644" height="454"><rect class="cover" width="644" height="454"/></svg>
+<path class="event" d="M154.0 34V454"/>
+<path class="event" d="M232.0 16V454"/>
+<path class="event" d="M388.0 34V454"/>
 <g class="front"><text class="name" x="76" y="70">Stick, volts at the chip's pin</text><path class="axis" d="M76 150H700"/><path class="grid" d="M76 80H700"/><text class="tick" x="68" y="155">0</text><text class="tick" x="68" y="85">3.3 V</text></g>
 <g class="front"><text class="name" x="76" y="188">Button A, volts at the chip's pin</text><path class="axis" d="M76 268H700"/><path class="grid" d="M76 198H700"/><text class="tick" x="68" y="273">0</text><text class="tick" x="68" y="203">3.3 V</text></g>
 <g class="front"><text class="name" x="76" y="306">Motor current, with a typical motor's figures</text><path class="axis" d="M76 386H700"/><path class="grid" d="M76 316H700"/><text class="tick" x="68" y="391">0</text><text class="tick" x="68" y="321">250 mA</text></g>
 <text class="name" x="76" y="420">What the PC receives over USB</text>
-<path class="event" d="M154.0 34V454"/><text class="says" x="159.0" y="44">push the stick</text>
-<path class="event" d="M232.0 34V454"/><text class="says" x="237.0" y="26">press A</text>
-<path class="event" d="M388.0 34V454"/><text class="says" x="393.0" y="44">PC asks for rumble</text>
+<text x="159.0" y="44">push the stick</text>
+<text x="237.0" y="26">press A</text>
+<text x="393.0" y="44">PC asks for rumble</text>
 <text class="tick mid" x="76.0" y="476">0</text>
 <text class="tick mid" x="232.0" y="476">20</text>
 <text class="tick mid" x="388.0" y="476">40</text>

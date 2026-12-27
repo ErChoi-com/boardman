@@ -89,9 +89,10 @@ def draw(rows, reports) -> str:
         was = rep
     for t, what in says:
         out.append(f'<circle class="dot" cx="{x(t):.1f}" cy="{y}" r="5"/><text class="says" x="{x(t) + 11:.1f}" y="{y + 5}">{what}</text>')
-    front = [f'<text class="name" x="{left}" y="{y - 20}">What the PC receives over USB</text>']
+    front, lines = [f'<text class="name" x="{left}" y="{y - 20}">What the PC receives over USB</text>'], []
     for t, what in ((STICK, "push the stick"), (PRESS, "press A"), (RUMBLE, "PC asks for rumble")):
-        front.append(f'<path class="event" d="M{x(t):.1f} 34V{y + 14}"/><text class="says" x="{x(t) + 5:.1f}" y="{44 if t != PRESS else 26}">{what}</text>')
+        lines.append(f'<path class="event" d="M{x(t):.1f} {34 if t != PRESS else 16}V{y + 14}"/>')
+        front.append(f'<text x="{x(t) + 5:.1f}" y="{44 if t != PRESS else 26}">{what}</text>')
     front += [f'<text class="tick mid" x="{x(ms / 1e3):.1f}" y="{y + 36}">{ms}{" ms" if ms == 80 else ""}</text>' for ms in range(0, 81, 20)]
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 490" role="img" aria-label="Simulated run of the gamepad: \
 a stick push, a bouncing button press and a rumble request, with the pin voltages, the motor current and what the PC received">
@@ -99,7 +100,7 @@ a stick push, a bouncing button press and a rumble request, with the pin voltage
 svg {{ --page: #ffffff; --ink: #191919; --soft: #666666; --hair: #d9d9d9; --line: #257de0; --dot: #f47230; font: 15px system-ui, "Segoe UI", Helvetica, Arial, sans-serif }}
 @media (prefers-color-scheme: dark) {{ svg {{ --page: #191919; --ink: #efefef; --soft: #9c9c9c; --hair: #3a3a3a; --line: #338ced; --dot: #e76624 }} }}
 .page {{ fill: var(--page) }} .line {{ fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round }} .dot {{ fill: var(--dot) }}
-.axis, .grid, .event {{ fill: none; stroke: var(--hair) }} .event {{ stroke: var(--soft); stroke-width: 1 }} text {{ fill: var(--ink) }}
+.axis, .grid, .event {{ fill: none; stroke: var(--hair) }} .event {{ stroke: var(--soft); stroke-dasharray: 2 3 }} text {{ fill: var(--ink); paint-order: stroke; stroke: var(--page); stroke-width: 5px; stroke-linejoin: round }}
 .name {{ font-weight: 600 }} .tick {{ fill: var(--soft); font-size: 13px; text-anchor: end }} .mid {{ text-anchor: middle }}
 .cover {{ fill: var(--page); transform: translateX({right - left + 20}px) }}
 @media (prefers-reduced-motion: no-preference) {{ .cover {{ animation: play 10s linear infinite }} }}
@@ -108,6 +109,7 @@ svg {{ --page: #ffffff; --ink: #191919; --soft: #666666; --hair: #d9d9d9; --line
 <rect class="page" width="{width}" height="490" rx="10"/>
 {chr(10).join(o for o in out if not o.startswith('<g class="front">'))}
 <svg x="{left - 1}" y="0" width="{right - left + 20}" height="{y + 14}"><rect class="cover" width="{right - left + 20}" height="{y + 14}"/></svg>
+{chr(10).join(lines)}
 {chr(10).join(o for o in out if o.startswith('<g class="front">'))}
 {chr(10).join(front)}
 </svg>
