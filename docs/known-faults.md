@@ -105,3 +105,10 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - finish_board pours ground only on the outsides of a crowded board. A pour for each supply with a stated current, above ground's, widens what tracks can't: examples/flight-controller/make does it by hand
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
+
+## A ball grid array and its crowd (examples/fpga-computer)
+- a full board (121 balls, 184 parts, 72 x 50 mm, eight layers) needs an hour or more: route_board stops with a few connections open, and going on from there with
+  its copper movable (ripup='move', also by itself after each run) closes them. What it can't say is that a layer more is the only way: six layers stayed 22 short
+- differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
+- check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
+- design_from_netlist still draws a big chip's sheet with labels over labels: 14 remarks on seven sheets of the FPGA computer

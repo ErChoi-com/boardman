@@ -33,6 +33,7 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
+ROOM_S = 60             # time_budget_s at most for laying again what made room at one of them: there are up to PLACES of these searches
 PLACES = 16             # thin power tracks beside which signals make room one by one, at most (_room_for_power)
 CLOSE_MM = 1.0          # how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
@@ -585,8 +586,11 @@ def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str
         if piercing:
             add_pad_vias(board_path, piercing)
             forget(board_path)
+        may = [n for n in _movable(board_path, plan, nets, had) if n not in spare]       # the other signals may move for them
         for way in ways:
-            session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+            g = (way or {}).get("global") or {}
+            way = {**(way or {}), "global": {**g, "time_budget_s": min(g.get("time_budget_s") or ROOM_S, ROOM_S)}}
+            session.route(_pr(board_path), plan=way, ripup="move" if may else "none", nets=may or nets)
             forget(board_path)
             now, bad = _look(board_path, nets, out)
             if len(now) <= opens:
