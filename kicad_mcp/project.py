@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import subprocess
 import uuid
 from pathlib import Path
@@ -47,10 +48,21 @@ def list_projects(directory: str) -> list[str]:
     return sorted(glob.glob(str(Path(directory) / "**" / "*.kicad_pro"), recursive=True))
 
 
+OPENS_WITH = {".kicad_pcb": "pcbnew", ".kicad_sch": "eeschema", ".kicad_pro": "kicad"}
+_opened: list = []      # the editors started here: they run on by themselves, and one that has ended is let go of at the next call
+
+
 @mcp.tool()
 def open_in_kicad(path: str) -> str:
     """Open a project, board or schematic in the KiCad GUI."""
     p = Path(path)
-    exe = {".kicad_pcb": "pcbnew.exe", ".kicad_sch": "eeschema.exe"}.get(p.suffix, "kicad.exe")
-    subprocess.Popen([str(KICAD_BIN / exe), str(p)], close_fds=True)
+    if p.suffix not in OPENS_WITH:
+        raise ValueError(f"{path!r} is no KiCad project, board or schematic ({', '.join(OPENS_WITH)})")
+    if not p.is_file():
+        raise FileNotFoundError(f"No file at {p}")
+    exe = OPENS_WITH[p.suffix] + (".exe" if os.name == "nt" else "")
+    # not our stdin and stdout: they carry the server's messages
+    _opened[:] = [q for q in _opened if q.poll() is None]
+    _opened.append(subprocess.Popen([str(KICAD_BIN / exe), str(p.resolve())], close_fds=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     return f"Launched {exe} {p}"

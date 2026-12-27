@@ -20,8 +20,8 @@ lists when each output pin changed, with its net: the order in which a program s
 
 A compiler alone is the least to install and the same on Windows and Linux. ST's register names are those of its manuals and of most
 examples. libopencm3 is LGPL and must itself be built with make and Python, so new projects don't use it; a folder that does compiles
-through its Makefile. ST's eight or so files per chip are fetched once from ST's GitHub, checked by hash, kept in `~/.boardman/tools`
-(`BOARDMAN_TOOLS`) and copied into the project. `python -m kicad_mcp.fw_chips` fetches them all at once.
+through its Makefile. ST's eight or so files per chip are fetched once from ST's GitHub, one by one or, when that is refused, out of its
+archives. They are checked by hash, kept in `~/.boardman/tools` (`BOARDMAN_TOOLS`) and copied into the project. `python -m kicad_mcp.fw_chips` fetches them all at once.
 
 Your own folder is told by a file at its top: `platformio.ini`, `CMakeLists.txt` (with presets, as STM32CubeMX writes them), `Makefile`, or
 an `.ino` for `arduino-cli`. Any chip compiles; it runs if a simulator has it. An STM32CubeIDE, Keil or IAR project has to be generated

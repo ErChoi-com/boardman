@@ -90,7 +90,7 @@ _family("check", """Check a design and report problems without changing it (run_
     impedance, part_heat, edge_connectors, 3d_models, track_crossings, via_nets (against a good copy), gerbers (against
     their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. property_tests:
     generated tests of firmware and circuit. own_chip: a chip of your own in Verilog, compiled and tested, and with stage
-    'layout' or 'fpga' laid out or fitted to an FPGA. firmware_pins: the firmware's pin setup against the schematic.
+    'layout' laid out or 'fpga' fitted to an FPGA, and checked. firmware_pins: the firmware's pin setup against the schematic.
     register_table, symbol_library, duplicate_symbols: library data. edit: re-run ERC or DRC and compare with a
     checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={

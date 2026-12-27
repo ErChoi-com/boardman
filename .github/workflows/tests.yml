@@ -68,7 +68,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints kicad-templates \
             kicad-demos kicad-packages3d ngspice libngspice0 gcc-arm-none-eabi libnewlib-arm-none-eabi \
-            gcc-avr avr-libc arduino-core-avr gdb-multiarch xvfb verilator g++ yosys nextpnr-ice40 fpga-icestorm
+            gcc-avr avr-libc arduino-core-avr gdb-multiarch xvfb verilator g++ yosys nextpnr-ice40 fpga-icestorm nextpnr-ecp5 fpga-trellis
           df -h /
           # pcbnew is built for the system Python, so the venv sees system site-packages
           /usr/bin/python3 -m venv --system-site-packages .venv
@@ -138,10 +138,10 @@ jobs:
       - name: Install Verilator, its C++ compiler and the FPGA tools (Windows)
         if: runner.os == 'Windows'
         run: |
-          /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-{verilator,gcc,yosys,nextpnr,icestorm}"
+          /c/msys64/usr/bin/bash.exe -lc "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-{verilator,gcc,yosys,nextpnr,icestorm,prjtrellis}"
           /c/msys64/ucrt64/bin/verilator_bin.exe --version
           /c/msys64/ucrt64/bin/g++.exe --version
-          /c/msys64/usr/bin/bash.exe -lc "pacman -Q | grep -E 'yosys|nextpnr|icestorm'"
+          /c/msys64/usr/bin/bash.exe -lc "pacman -Q | grep -E 'yosys|nextpnr|icestorm|trellis'"
           echo 'VERILATOR=C:\msys64\ucrt64\bin' >> "$GITHUB_ENV"
 
       # its USB serial driver, unmodified, is test firmware; on Windows that one test says it is skipped
@@ -229,6 +229,12 @@ jobs:
       - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
         run: '"$PY" -m kicad_mcp.fwsim'
 
+      - name: ST's files a former run fetched
+        uses: actions/cache@v4
+        with:
+          path: ~/.boardman/tools/st
+          key: st-files-${{ hashFiles('kicad_mcp/data/firmware/stm32.json') }}
+
       - name: ST's start-up code and register names, for new STM32 projects (their hashes are checked)
         run: |
           for i in 1 2 3; do "$PY" -m kicad_mcp.fw_chips && break; sleep 10; done
@@ -278,6 +284,11 @@ jobs:
           "$d/bin/pip" install -q "librelane[tools]==$LIBRELANE_VERSION"
           kit=$("$d/bin/python" -c "from librelane.common import get_ciel_pdk_hash; print(get_ciel_pdk_hash('gf180mcuD'))")
           "$d/bin/ciel" enable --pdk-family gf180mcu "$kit"
+          "$d/bin/pip" install -q pyyaml gdstk numpy GitPython yowasp-yosys   # what Tiny Tapeout's own check imports
+          # the kit's rules need KLayout 0.30, and Ubuntu has 0.28
+          curl -fsSL --retry 3 -o "$d/klayout.deb" https://www.klayout.org/downloads/Ubuntu-24/klayout_0.30.14-1_amd64.deb
+          echo "d9010fdb4000ed32766710160d0886be  $d/klayout.deb" | md5sum -c
+          sudo apt-get install -y --no-install-recommends "$d/klayout.deb"
           echo "LIBRELANE=$d/bin" >> "$GITHUB_ENV"
           df -h /
 

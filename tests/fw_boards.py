@@ -2,6 +2,7 @@
 a button, a serial header, an LM75B on I2C, a MOSFET and a header pin that nothing explains."""
 from __future__ import annotations
 
+import atexit
 import shutil
 import tempfile
 from pathlib import Path
@@ -56,4 +57,10 @@ def once(key, make):
 
 
 def clean() -> None:
+    """After a test file: the next one in the same run starts with an empty folder."""
+    _MADE.clear()
     shutil.rmtree(DIR, ignore_errors=True)
+    DIR.mkdir(exist_ok=True)
+
+
+atexit.register(shutil.rmtree, DIR, ignore_errors=True)

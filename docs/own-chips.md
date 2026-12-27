@@ -1,19 +1,20 @@
 # Your own chips
 
-Write a chip in Verilog, test it, run real firmware against it on a boardman board, then load it onto an FPGA or make a checked layout
-of it.
+Write a chip in Verilog, test it, run real firmware against it on a boardman board, then load it onto an FPGA, or make a checked
+layout of it and the whole chip as a chip maker takes it, before anything is made.
 
 What this is for: designs of your own, or blocks written from a public manual. Manufacturers don't publish the Verilog of their
 chips, so an STM32 or a sensor can't be brought in this way; those are models (`run_firmware`'s own, and `register_tables`).
 
 ## The three files
 
-A chip is a folder. `examples/chips/` has two that work:
+A chip is a folder. `examples/chips/` has three that work:
 
 | Chip | What it does | Shows |
 |---|---|---|
 | [`btn8`](../examples/chips/btn8/README.md) | eight buttons on three wires, without bounce | the smallest useful chip: SPI, an interrupt, a port of eight pins |
 | [`qdec16`](../examples/chips/qdec16/README.md) | counts a rotary encoder | registers to read and write, a filter, flags; firmware for an STM32F072 |
+| [`servo4`](../examples/chips/servo4/README.md) | pulses for four servos | no SPI, plain wires, a reset that is active high |
 
 - **The Verilog:** one module is the whole chip and its ports are the pins. A pin that works both ways is an `inout`, `assign dq = on ? out : 1'bz;`.
 - **`chip.json`:** what the Verilog doesn't say.
@@ -51,7 +52,8 @@ A chip is a folder. `examples/chips/` has two that work:
    `{"at": 0.1, "part": "U2", "set": {"A": 1}}`.
 
 5. `check(own_chip={'path': 'chips/mychip1', 'stage': 'fpga'})` fits it to an FPGA, to have it in real hardware: see On an FPGA below.
-   With `'stage': 'layout'` it makes gates and a layout of it: see Layout below.
+6. With `'stage': 'layout'` it makes gates and a layout of it: see Layout below.
+7. With `'stage': 'chip'` it makes the whole chip with its pads, as a maker takes it: see The whole chip below.
 
 **A chip is a program.** Building one runs a compiler on its Verilog, and using it runs the result on your computer; Verilog can
 start other programs. So boardman never builds a chip because it lies in a project's folder, only when `chips` or `path` names
@@ -85,24 +87,33 @@ every change of an output comes back, however short. The microcontroller waits w
 
 ## On an FPGA
 
-An FPGA is a chip that can be loaded with a design, and loaded again with another. `stage: 'fpga'` runs the chip's tests, fits it to a
-Lattice iCE40, and writes the file to load. The examples take a few seconds each.
+An FPGA is a chip that can be loaded with a design, and loaded again with another. `stage: 'fpga'` runs the chip's tests, fits it to the
+FPGA that `chip.json` names, and writes the file to load. The examples take a few seconds each. Another FPGA is another name: the Verilog, its
+tests and the firmware stay as they are.
+
+| `device` | Family | Size | What it is for |
+|---|---|---|---|
+| `ICE40UP5K-SG48` (the default) | Lattice iCE40 | 5280 logic cells, 32 pins | small, a package with pads at the edge, boards for about $40 |
+| `ICE40HX4K-TQ144` | Lattice iCE40 | 3520 logic cells, 101 pins | faster, more pins, a package with legs |
+| `ICE40HX8K-BG121` | Lattice iCE40 | 7680 logic cells, 93 pins | the HX4K's chip, sold whole; a package of 121 balls |
+| `LFE5U-85F-6BG381` | Lattice ECP5 | 83640 logic cells, 192 pins | large designs; a package of 381 balls, boards for about $235 |
 
 | Check | How |
 |---|---|
 | fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
 | clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
-| its own tests on the bitstream | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
+| its own tests on the bitstream (iCE40) | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
+| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
 
-| Example, on the ICE40UP5K | Logic cells | Needs | Reaches |
-|---|---|---|---|
-| `btn8` | 89 of 5280 | 1 MHz | 66 MHz |
-| `qdec16` | 297 of 5280 | 12 MHz | 47 MHz (134 MHz on the ICE40HX4K) |
+| Example | Needs | ICE40UP5K | ICE40HX4K | LFE5U-85F, speed grade 6 |
+|---|---|---|---|---|
+| `btn8` | 1 MHz | 89 cells, 66 MHz | not tried | 141 cells, 196 MHz |
+| `qdec16` | 12 MHz | 297 cells, 47 MHz | 297 cells, 134 MHz | 486 cells, 162 MHz |
 
 (Yosys 0.33 and nextpnr 0.6; other versions give somewhat other numbers.)
 
-- **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs the bitstream in place of the Verilog. The part
-  on the board can be your chip's own symbol, or KiCad's `FPGA_Lattice:ICE40UP5K-SG48ITR` wired at the pins the result gives, every unit of it
+- **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs what was fitted in place of the Verilog. The part
+  on the board can be your chip's own symbol, or KiCad's of the FPGA, such as `FPGA_Lattice:ICE40UP5K-SG48ITR` or `FPGA_Lattice:LFE5U-85F-6BG381x`, wired at the pins the result gives, every unit of it
   placed. If the Verilog or a file it reads has changed since, it is an error, not an old answer. `chips=['chips/mychip1']` runs the Verilog itself; `not_modelled` says
   which of the two it was. With two FPGAs of one type on a board, give each symbol its design's part number as Value.
 - **Which FPGA, which pins:** in `chip.json`, both optional:
@@ -111,13 +122,11 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
   "fpga": {"device": "ICE40UP5K-SG48", "pins": {"clk": 35, "miso": 6}}
   ```
 
-  `device` is `ICE40UP5K-SG48` (the default), `ICE40HX4K-TQ144` (faster, 107 pins in place of 39) or `ICE40HX8K-BG121` (twice as large as
-  that, 93 pins). The last one has balls, whose names take the place of the numbers: `"clk": "G1"`. A pin you don't place gets a free one in
-  order of number; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
+  A part with balls has names in place of numbers: `"pins": {"clk": "G2"}`. A pin you don't place gets a free one, always the same one; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
 - **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
-  that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
+  that is too fast (what it needs and what it reaches), a register the FPGA doesn't have, such as one with both an asynchronous set and an
   asynchronous reset, or one of its own tests.
-- **The FPGA's own cells:** `SB_IO` and `SB_LUT4` can be named in the Verilog; boardman has them for the simulation too. Write out all their
+- **An iCE40's own cells:** `SB_IO` and `SB_LUT4` can be named in the Verilog; boardman has them for the simulation too. Write out all their
   pins (`.CLOCK_ENABLE(1'b1)`, `.D_IN_1()`), and make a port that is read through an `SB_IO` an `inout`: Verilator asks for both. Cells of
   neighbouring pins share `INPUT_CLK`, `OUTPUT_CLK` and `CLOCK_ENABLE`: give all of them the same, used or not, or nextpnr may refuse the pins.
 - **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish`, `assert ... else`, `assert property` or `` `include <file> ``: put what only the simulation needs, but for a plain `assert` or `$display`,
@@ -125,27 +134,35 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
 
 | Covered | Not covered |
 |---|---|
-| What the finished file does, clock by clock, RAM blocks included | Delays in the simulation: speed is a check of its own, from Project IceStorm's timing figures, not Lattice's |
+| What the finished file does, clock by clock, RAM blocks included; for an ECP5 what the wired design does | Delays in the simulation: speed is a check of its own, from the timing figures of Project IceStorm and Project Trellis, not Lattice's |
 | Speed between registers of one clock, those in the pins' own cells included | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
-| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheets give 140 ms by default, 230 ms for the HX4K and HX8K, so let the firmware wait. RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
-| A pin's own cell, `SB_IO`: outputs on both clock edges (DDR), registers in the pin, an output that lets go | Its pull-up and differential inputs: refused |
-| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. A design that uses one is refused; a `*` is made of logic cells |
-| The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. By Lattice's figures that takes 140 ms by default, 230 ms for the HX4K and up to 7.7 s for the LFE5U-85F, so let the firmware wait. An iCE40's RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| A pin's own cell of the iCE40, `SB_IO`: outputs on both clock edges (DDR), registers in the pin, an output that lets go | Its pull-up and differential inputs: refused |
+| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the iCE40's large RAM (SPRAM), its hard SPI and I2C, the ECP5's fast serial links. A design that uses one is refused; a `*` is made of logic cells |
+| The wires from its pins to the microcontroller | Supplies, the flash memory and the pins that load the FPGA: check those against Lattice's hardware checklist |
 
-**Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
+- **An output that is `1'bz` some of the time** lets go of its wire then, in the simulation and in the FPGA. One that is always `1'bz` is driven low by
+  the FPGA, and nothing tells it: leave such a port out.
+
+**Loading it is yours to do**; boardman writes files only. For an iCE40 the file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
 or the iCEBreaker, `iceprog fpga/<name>.fitted.bin` writes it into the board's flash memory (on Windows, the UPduino's
 [first steps](https://upduino.readthedocs.io/en/latest/getting_started/first_steps.html) say how to give that chip the driver `iceprog` needs). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
 chip's `hz` to its clock pin. The UPduino 3.1 has 12 MHz, as `qdec16` wants, on pin 20 once its jumper `OSC` is closed:
-`"pins": {"clk": 20}`.
+`"pins": {"clk": 20}`. For an ECP5 it is
+`fpga/<name>.fitted.bit`. The ULX3S has a version with the LFE5U-85F-6BG381, and brings it 25 MHz on pin G2, where boardman puts a chip's clock;
+`openFPGALoader --board=ulx3s fpga/<name>.fitted.bit` loads it until the power goes, and with `--write-flash` for good. An ECP5's pins are set to
+3.3 V levels (LVCMOS33), so its banks need 3.3 V.
 
-**Why the iCE40:** Project IceStorm knows its files well enough to read them back, all tools run on Linux and Windows, KiCad has its symbols and
-footprints in packages with legs or pads at the edge, and small boards with it cost about $40. The larger ECP5 is supported by the same
-tools, but KiCad has it only in ball packages of 381 balls and more.
+**Why the iCE40 is the default:** its finished file can be read back and tested itself, KiCad has its symbols and footprints in packages with legs or pads
+at the edge, and small boards with it cost about $40.
+
+**Another FPGA** is an entry in `kicad_mcp/silicon/fpga_families.py`: a device of these two families is a few lines, its size, its pins and what
+they are for. Another family is one more entry: its programs, the cells that can be simulated, and how its file is written.
 
 ## Layout
 
-`stage: 'layout'` runs the chip's tests and then LibreLane, the open source flow, with the open GF180MCU chip kit (180 nm, 5 V). The two
-examples take about a minute and a half each. The result says which checks passed, which failed with the number of faults and the
+`stage: 'layout'` runs the chip's tests and then LibreLane, the open source flow, with an open chip kit. The
+examples take two to three minutes each. The result says which checks passed, which failed with the number of faults and the
 report that lists them, and which gave no result: those are "not checked", and the layout has then not passed.
 
 | Check | Program |
@@ -160,14 +177,58 @@ It also returns the size, the number of cells, the fastest clock, the power, and
 kit's settings recommend, which is no rule of the factory's. The layout (`.gds`), a picture and the gates are put into `layout/` in the chip's
 folder.
 
+- **The kit is a choice:** `kit` in `chip.json`, or `kit=` in the call to try the same chip in another. It is any kit that LibreLane knows and that
+  is installed; the examples pass every check in `gf180mcuD` (180 nm, 5 V) and `sky130A` (130 nm, 1.8 V). Left out, it is `gf180mcuD`: its 5 V
+  logic joins most boards without a level shifter. Cells, corners and rules come from the kit's own files.
 - The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
 - LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
   repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
 - The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.
 - No `inout`: the cells for it belong to the pads, which a block doesn't have.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
-  covers it (density) isn't checked. boardman sends nothing to a factory.
+  covers it (density) isn't checked. The next stage has those.
 - The tests on the gates have no delays in them. The timing checks cover those.
+
+## The whole chip
+
+`stage: 'chip'` puts the chip between a maker's pads, lays all of it out, checks it as above and then runs the maker's own check on the
+finished file. The chip's `test.py` runs on it from pad to pad.
+
+| Maker | What you get | Kits it was tried in | Sizes |
+|---|---|---|---|
+| `wafer.space` | a chip of your own: pads with protection against static, corners, seal ring, filled metal, ID; bare, or on a plug-in module. 5 V | `gf180mcuD` | `0p5x0p5` (1.94 x 2.53 mm), `0p5x1`, `1x0p5`, `1x1`; tried in the first |
+| `Tiny Tapeout` | a tile in a chip that many designs share, on the maker's own test board. 3.3 V in `gf180mcuD`, 1.8 V in `sky130A` | `gf180mcuD`, `sky130A` | their list, `1x1` and up; `1x1` and `1x2` tried |
+
+- **The maker is a choice:** `maker` in `chip.json` or in the call, with a size after it if you like: `wafer.space:0p5x1`. Left out, it is
+  `wafer.space` in its smallest size, because that chip goes on a board of your own. The Verilog stays the same for each. To add a maker, add
+  an entry to `kicad_mcp/silicon/makers.py`. Sizes and kits come from the maker's own files, so a wrong one is answered with the list.
+- **It takes long** (a whole chip of the smallest size one to two hours, most of it design rules; a tile three to six minutes), so it runs on
+  by itself: the call answers `running` with the step, and the same call later gives the result. A change to the chip's files or the
+  tools stops the old run and starts a new one (its firmware and README don't count); another maker, size or kit is a run of its own beside it. The files are in
+  `chip/<kit>-<maker>-<size>/` in the chip's folder; delete that folder to have the same chip made again.
+- Settings under `layout` in `chip.json` count here too, but for those the maker holds, such as the size: the result lists them as
+  `settings_the_maker_holds`.
+- `pads` says which pad each pin went to: inputs first to pads that can only be inputs. The pad of an SPI chip's MISO lets go while CS is
+  high, so such a chip can share a bus. Pads without a pin are held low inside.
+- **For wafer.space** the result also tells whether the pads and corners make one closed ring (the supply and the protection run through
+  it) and whether the seal ring is there. Magic finds the metal of the foundry's own bond pads too wide, which the maker and KLayout's
+  rules don't count; the result says so under `accepted`, and any other finding of Magic's fails. For **Tiny Tapeout** the chip's module is named `tt_um_` and your `top`; the maker wants that name to be
+  yours alone, so choose `top` accordingly.
+- The makers' own files (template, checks) are downloaded once, at a fixed version named in `makers.py`, and run on this computer.
+- **boardman submits and orders nothing.** Makers have runs with closing dates, prices and terms: read them on the maker's site.
+
+**On a board.** wafer.space's module plugs into a 70-pin connector. `files.module` in the result has its pins and pads:
+
+```
+create(symbol={'project': ..., 'name': 'MYCHIP1', 'pins': files.module})
+create(footprint={'project': ..., 'name': 'MYCHIP1_module', 'pads': files.module})
+```
+
+`run_firmware(..., chips=[...])` then works with it as with the bare chip. What is soldered is the socket that `solder` names; the module fits
+into it both ways round, so mind the mark at pin 1. A Tiny Tapeout tile comes on the maker's board, so there is no part to place.
+
+**What no check here can tell** before real silicon is there: how many of the chips work, how the pads take static and how the outputs
+look under a real load, and whether the bonding holds. The simulation has two levels and no temperature or supply noise.
 
 ## Setup
 
@@ -179,9 +240,9 @@ Verilator and the GNU C++ compiler, both free.
 
 For the FPGA stage, also free:
 
-- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`.
-- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`. They
-  are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
+- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`; for the ECP5 `yosys nextpnr-ecp5 fpga-trellis`.
+- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`; for the
+  ECP5 `mingw-w64-ucrt-x86_64-prjtrellis` in place of the last. They are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
 - **Newest versions, or macOS (not tried):** unpack [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) and set `FPGA_TOOLS` to
   its `bin`.
 
@@ -193,8 +254,13 @@ python3.12 -m venv ~/librelane && ~/librelane/bin/pip install 'librelane[tools]=
 export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
 ```
 
+The whole chip also needs KLayout (below), git, and a few Python packages for the maker's own check; the call names what is missing, with the line
+that installs it. A maker's check that breaks off is told as "not checked", never as a fault in the chip.
+
 KLayout's own rule check needs the program from [klayout.org](https://www.klayout.org), 0.30 or newer. Ubuntu 24.04 has 0.28, which stops
-with an error in this kit's rules. Without it that one check is "not checked".
+with an error in this kit's rules. Without it that one check is "not checked", and a whole chip isn't started.
+A KLayout built with Ruby 3.3 can break off in these rules with "Heap lost" (seen with 0.30.14). Then point `KLAYOUT` to a script named
+`klayout` that runs `/path/to/klayout -rm no_gc.rb "$@"`, with the one line `GC.disable` in `no_gc.rb`.
 
 **On Windows** there are no Windows builds of Magic, Netgen and OpenROAD in LibreLane's packages, so the layout stage works only inside
 WSL 2, with boardman set up there as on Linux. That wasn't tried. Everything else on this page runs on Windows itself.

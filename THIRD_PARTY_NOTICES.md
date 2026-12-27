@@ -215,13 +215,25 @@ Magic (MIT-style), Netgen (GPL-1.0) and KLayout (GPL-3.0-or-later)
 `kicad_mcp/silicon/layout.py` starts the LibreLane installed on the machine as a program of its own. None of their code is in this
 repository.
 
-## Yosys, nextpnr and Project IceStorm
-https://github.com/YosysHQ/yosys, https://github.com/YosysHQ/nextpnr, https://github.com/YosysHQ/icestorm (all ISC)
+## Yosys, nextpnr, Project IceStorm and Project Trellis
+https://github.com/YosysHQ/yosys, https://github.com/YosysHQ/nextpnr, https://github.com/YosysHQ/icestorm,
+https://github.com/YosysHQ/prjtrellis (all ISC)
 
 `kicad_mcp/silicon/fpga.py` starts the ones installed on the machine as programs of their own. None of their code is in this repository:
-the model of a RAM block, `kicad_mcp/data/silicon/ice40_ram.v`, and the tables of pins are boardman's own.
+the models of the FPGAs' cells, `kicad_mcp/data/silicon/ice40_ram.v` and `ecp5_cells.v`, and the tables of pins are boardman's own.
 
 ## GF180MCU open chip kit
 https://github.com/google/gf180mcu-pdk (Apache-2.0, Copyright GlobalFoundries PDK Authors)
 
-LibreLane's downloader fetches it. A layout made with it contains the kit's cells, and so does its GDS file.
+LibreLane's downloader fetches it. A layout made with it contains the kit's cells, and so does its GDS file. The same holds for the
+SkyWater 130 kit (https://github.com/google/skywater-pdk, Apache-2.0) when a chip is laid out in it.
+
+## The chip makers' open files
+Downloaded at the commit that `kicad_mcp/silicon/makers.py` names when a chip is made for that maker, and run or read there:
+- wafer.space: https://github.com/wafer-space/gf180mcu-project-template and https://github.com/wafer-space/gf180mcu-precheck (Apache-2.0)
+- Tiny Tapeout: https://github.com/TinyTapeout/tt-support-tools and https://github.com/TinyTapeout/ttsky-verilog-template (Apache-2.0)
+
+They import qrcode (BSD-3-Clause), Pillow (MIT-CMU), gdstk (BSL-1.0), NumPy (BSD-3-Clause), PyYAML (MIT), GitPython (BSD-3-Clause) and
+yowasp-yosys (ISC), which the user installs beside LibreLane. None of this is in this repository, but for one table of facts:
+`kicad_mcp/data/silicon/modules.json` has the pin assignment of wafer.space's chip-on-board modules, read from the boards in
+https://github.com/wafer-space/chip-on-board-wire-bonded-pcbs (Apache-2.0).

@@ -93,7 +93,8 @@ def test_an_stm32_board_runs_its_first_firmware(name):
     assert [u["pin"] for u in made["undecided"]] == ["PA1"], made["undecided"]
     family = name[:2]
     reads = [{"at": 0.5, "read": a} for a in REGISTERS[family][0]] if family in REGISTERS else []
-    out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[*reads, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}])
+    # Arm's own GCC warns of a segment that can be written and run; Ubuntu's only when asked to
+    out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[*reads, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}], build={"args": ["-Wl,--warn-rwx-segments"]})
     does_its_work(out, "usart1", "board", "I2C1")
     b = out["build"]
     assert (b["flash"]["of"], b["ram"]["of"]) == (flash * 1024, ram * 1024) and 1000 < b["flash"]["used"] < 4000
@@ -492,8 +493,26 @@ def test_a_changed_download_is_not_used(work, monkeypatch):
     def offline(url, timeout):
         raise OSError("no route to host")
     monkeypatch.setattr(fw_chips.urllib.request, "urlopen", offline)
+    fw_chips._archive.cache_clear()
     with pytest.raises(ConnectionError, match=r"python -m kicad_mcp\.fw_chips"):
         fw_chips.vendor_files(chip)
+
+
+def test_st_files_come_from_the_archive_when_single_ones_are_refused(work, monkeypatch):
+    """GitHub answered 503 for each single file for half an hour (27 Dec 2026), and gave whole archives. Catches: a new project that
+    fails for that, an archive downloaded again for every file."""
+    monkeypatch.setenv("BOARDMAN_TOOLS", str(work))
+    real, asked = fw_chips.urllib.request.urlopen, []
+
+    def busy(url, timeout):
+        asked.append(url)
+        if url.startswith("https://raw."):
+            raise OSError("HTTP Error 503: Backend.max_conn reached")
+        return real(url, timeout=timeout)
+    monkeypatch.setattr(fw_chips.urllib.request, "urlopen", busy)
+    files = fw_chips.vendor_files(fw_chips.chip_of(["STM32F072CBT6"]))
+    assert {"startup_stm32f072xb.s", "stm32f072xb.h", "core_cm0.h", "LICENSE-cmsis_core.md"} <= set(files)
+    assert sum("codeload" in url for url in asked) == 2, asked
 
 
 def test_rp2040_pin_functions_are_the_sdks(work):

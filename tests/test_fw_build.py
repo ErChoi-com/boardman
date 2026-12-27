@@ -332,4 +332,7 @@ def test_the_forms_that_tools_write_errors_in():
         (12, "'x' undeclared (first use in this function)"), (4, "bad instruction 'movz r0'"), (20, "undefined reference to 'foo'"),
         (None, "region 'FLASH' overflowed by 1234 bytes"), (7, "Could not find package X."), (None, "vendor/x.c: No such file or directory")], errors
     assert [w["text"] for w in warnings] == ["build/firmware.elf has a LOAD segment with RWX permissions"], warnings
-    assert fw_build.read_messages("make: *** No rule to make target 'x', needed by 'all'.  Stop.", Path("."))[2] == [{"text": "No rule to make target 'x', needed by 'all'."}]
+    for make in ("make", r"C:\Program Files (x86)\GnuWin32\bin\make.EXE", "mingw32-make[1]"):
+        assert fw_build.read_messages(make + ": *** No rule to make target 'x', needed by 'all'.  Stop.", Path("."))[2] == [{"text": "No rule to make target 'x', needed by 'all'."}], make
+    spaced = r"C:/Program Files (x86)/Arm/bin/ld.exe: src/a.c:7: undefined reference to `foo'"
+    assert fw_build.read_messages(spaced, Path("."))[0] == [{"file": "src/a.c", "line": 7, "text": "undefined reference to 'foo'"}]

@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tarfile
 import urllib.request
 from pathlib import Path
 
@@ -34,6 +36,7 @@ AVR = {
 }
 RP2040_RAM = 264 * KB
 SOURCE = "https://raw.githubusercontent.com/STMicroelectronics/{repo}/{tag}/{path}"
+ARCHIVE = "https://codeload.github.com/STMicroelectronics/{repo}/tar.gz/refs/tags/{tag}"      # all of it, 1 to 5 MB: when single files are refused
 
 
 @functools.lru_cache(maxsize=1)
@@ -113,6 +116,23 @@ def _files(chip: Chip) -> list[tuple[str, str]]:
     return [(r, p) for r, w in ((repo, want), ("cmsis_core", core)) for p in _stm32()["files"][r] if w.fullmatch(p)]
 
 
+def _download(url: str, path: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
+
+
+@functools.lru_cache(maxsize=1)
+def _archive(url: str) -> bytes:
+    return _download(url, "")
+
+
+def _from_archive(url: str, path: str) -> bytes:
+    """One file of a repository's archive, in which all is below one folder. Nothing is unpacked to the disk."""
+    with tarfile.open(fileobj=io.BytesIO(_archive(url)), mode="r:gz") as tar:
+        top = tar.next().name.split("/")[0]
+        return tar.extractfile(f"{top}/{path}").read()
+
+
 def _fetched(repo: str, path: str) -> bytes:
     """One of ST's files, from the folder that keeps them or from GitHub, checked by its hash either way."""
     d = _stm32()
@@ -120,15 +140,20 @@ def _fetched(repo: str, path: str) -> bytes:
     kept = tools_dir() / "st" / f"{repo}-{tag}" / path
     if kept.is_file() and hashlib.sha256(data := kept.read_bytes()).hexdigest() == want:
         return data
-    url = SOURCE.format(repo=repo, tag=tag, path=path)
-    try:
-        with urllib.request.urlopen(url, timeout=60) as r:
-            data = r.read()
-    except OSError as e:
-        raise ConnectionError(f"ST's file {url} could not be fetched: {e}. A project for an STM32 needs it once; on a computer with a "
-                              f"connection, `python -m kicad_mcp.fw_chips` fills {tools_dir() / 'st'}, which can be copied") from None
-    if hashlib.sha256(data).hexdigest() != want:
-        raise ValueError(f"{url} is not the file whose hash stm32.json holds: not used")
+    said = []
+    for get, url in ((_download, SOURCE), (_from_archive, ARCHIVE)):
+        url = url.format(repo=repo, tag=tag, path=path)
+        try:
+            data = get(url, path)
+        except (OSError, KeyError, tarfile.TarError) as e:
+            said.append(f"{url}: {e}")
+            continue
+        if hashlib.sha256(data).hexdigest() == want:
+            break
+        raise ValueError(f"{path} from {url} is not the file whose hash stm32.json holds: not used")
+    else:
+        raise ConnectionError(f"ST's file could not be fetched ({'; '.join(said)}). A project for an STM32 needs it once; on a computer with a "
+                              f"connection, `python -m kicad_mcp.fw_chips` fills {tools_dir() / 'st'}, which can be copied")
     kept.parent.mkdir(parents=True, exist_ok=True)
     part = kept.with_name(f"{kept.name}.{os.getpid()}.part")
     part.write_bytes(data)
