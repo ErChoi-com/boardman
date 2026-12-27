@@ -89,8 +89,8 @@ _family("check", """Check a design and report problems without changing it (run_
     board: everything below that applies, in one verdict. The board: copper, stress, signals, courtyard_overlaps, diff_pairs,
     impedance, part_heat, edge_connectors, 3d_models, track_crossings, via_nets (against a good copy), gerbers (against
     their board). The circuit: design, voltages, analog, worst_case; the drawing: schematic_layout, lint. property_tests:
-    generated tests of firmware and circuit. firmware_pins: the firmware's pin setup against the schematic.
-    own_chip: a chip of your own in Verilog, compiled and tested, with stage 'layout' laid out too.
+    generated tests of firmware and circuit. own_chip: a chip of your own in Verilog, compiled and tested, and with stage
+    'layout' laid out and checked. firmware_pins: the firmware's pin setup against the schematic.
     register_table, symbol_library, duplicate_symbols: library data. edit: re-run ERC or DRC and compare with a
     checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={
@@ -104,7 +104,7 @@ _family("export", """Write files from a design: fabrication (gerbers, drill, pos
     exports in one run). Example: export(bom={'schematic_path': ..., 'output': 'bom.csv'}).""",
         _kinds("export_", extra={"jobset": "run_jobset"}))
 _family("create", """Create something new: project, symbol / footprint / library, 3d_model (a box for a part without one),
-    variant (an assembly variant of a schematic), drawing_sheet, own_chip (in Verilog, from an example).
+    variant (an assembly variant of a schematic), drawing_sheet, own_chip (a chip of your own in Verilog, from an example).
     Example: create(project={'directory': 'boards', 'name': 'blinky'}).""", _kinds("create_"))
 _family("move", """Move things that exist: footprint (board_path, ref, x_mm, y_mm), footprints (many at once), rotate, and
     several in order: align, distribute, grid; footprint_text; schematic_symbol and label (schematic_path). Locked

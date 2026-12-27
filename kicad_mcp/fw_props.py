@@ -235,7 +235,7 @@ def host_build(sp: dict) -> ctypes.CDLL:
     # library holds it (Windows locks a loaded DLL). Told by what the compiler reads, headers from anywhere included
     r = subprocess.run([cc, "-E", *flags, *files], capture_output=True, stdin=subprocess.DEVNULL)
     if r.returncode:
-        raise RuntimeError(f"building the firmware for this PC failed: {r.stderr.decode('utf-8', 'replace')[-1500:]}")
+        raise RuntimeError(f"building the firmware for this PC failed: {r.stderr.decode('utf-8', 'replace')}")
     h = hashlib.sha1((cc + _MOCK + "\0".join(flags)).encode() + r.stdout)
     work = Path(tempfile.gettempdir()) / "tw_host" / h.hexdigest()[:16]
     lib = work / ("fw.dll" if sys.platform == "win32" else "fw.so")

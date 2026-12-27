@@ -38,7 +38,7 @@ def _why(e: BaseException) -> str:
     """The failed line of test.py and what it raised."""
     at = [f for f in traceback.extract_tb(e.__traceback__) if Path(f.filename).name == TESTS]
     line = f"{TESTS}:{at[-1].lineno}: {at[-1].line}: " if at else ""
-    return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"[:MAX_TEXT]
+    return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"
 
 
 def run_tests(desc: Description) -> list[dict]:
@@ -88,8 +88,9 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
         except subprocess.TimeoutExpired:
             return {**out, **verdict(True, f"its tests were still running after {seconds:g} s: stopped")}
         if not results.is_file():
-            return {**out, **verdict(True, f"its tests stopped before they ended (exit code {r.returncode}); the end of what it wrote: "
-                                            f"{r.stderr.strip()[-MAX_TEXT:]}")}
+            said = r.stderr.strip()
+            return {**out, **verdict(True, f"its tests stopped before they ended (exit code {r.returncode}); the end of what it wrote: {said[-MAX_TEXT:]}"),
+                    **({"wrote": said} if len(said) > MAX_TEXT else {})}
         done = json.loads(results.read_text(encoding="utf-8"))
     if not done:
         return {**out, **verdict([], f"{TESTS} has no function whose name starts with {TEST_PREFIX}")}

@@ -175,20 +175,21 @@ def _worker(job_path: str) -> int:
     if "runs" in job:           # the same analysis again with some values changed (spice_study.py), each run's own curves
         keep = set(job["keep"])
         some = lambda pl: {k: v for k, v in read(pl).items() if k in keep}     # noqa: E731
-        runs = [some(plot)]
+        runs, logs = [some(plot)], [log[:]]
         for changes in job["runs"]:
             said = len(log)
             cmd(f"destroy {plot}")
             for c in (*changes, job["analysis"]):
                 cmd(c)
             plot = (ng.ngSpice_CurPlot() or b"").decode()
+            logs.append(log[said:])
             if state["exit"] is not None or not plot or plot == "const":
                 runs.append({"error": " | ".join(log[said:]) or "ngspice analysis failed"})
                 if state["exit"] is not None:
                     break
                 continue
             runs.append(some(plot))
-        emit({"runs": runs})
+        emit({"runs": runs, "logs": logs})
         sys.stdout.flush()
         os._exit(0)
     # some analyses make more than one plot (noise: the spectrum in noise1, the totals in noise2)
@@ -495,15 +496,29 @@ def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: floa
 
 
 def _whole_run(analysis_cmd: str, res: dict) -> None:
-    """Raise when a transient stopped before its end: ngspice keeps the points it got to and calls that a result."""
+    """Raise when a transient stopped before its end: ngspice keeps the points it got to and calls that a result. Of a
+    study's runs with changed values, one that did is an error in that run's place."""
     kind, *args = analysis_cmd.split()
     if kind != "tran":
         return
-    end, times = ngspice_value(args[1]), (res["vectors"].get("time") or {}).get("re") or [0.0]
-    if end and times[-1] < end * (1 - 1e-6):
-        why = [ln for ln in res.get("log", []) if re.search(r"imestep too small|aborted|singular", ln)]
-        raise RuntimeError(f"ngspice stopped at {times[-1]:.3g} s of {end:g} s (it couldn't converge): "
-                           + (" | ".join(why[-4:]) or "no result is better than a cut-short one"))
+    end = ngspice_value(args[1])
+
+    def short(vectors: dict, log: list) -> str | None:
+        t = ((vectors.get("time") or {}).get("re") or [0.0])[-1]
+        if not end or t >= end * (1 - 1e-6):
+            return None
+        why = [ln for ln in log if re.search(r"imestep too small|aborted|singular", ln)]
+        return (f"ngspice stopped at {t:.3g} s of {end:g} s (it couldn't converge): "
+                + (" | ".join(dict.fromkeys(why)) or "no result is better than a cut-short one"))
+    if "runs" not in res:
+        if why := short(res["vectors"], res.get("log", [])):
+            raise RuntimeError(why)
+        return
+    for i, (run, log) in enumerate(zip(res["runs"], res["logs"])):
+        if "error" not in run and (why := short(run, log)):
+            if not i:           # the values as drawn: there is nothing to compare the others with
+                raise RuntimeError(why)
+            res["runs"][i] = {"error": why}
 
 
 def _blame(netlist: list[str], log: list[str]) -> str:

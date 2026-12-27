@@ -106,15 +106,6 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, se
             "report": str(out)}
 
 
-def _same_message(a: dict, b: dict) -> bool:
-    """Whether two ERC entries are about the same things. Where several labels carry one name KiCad picks any of them,
-    another on the next run (seen on Windows), so there one item in common and the same names are enough."""
-    if a.get("type") != b.get("type"):
-        return False
-    ids, says = ([{i.get(k) for i in v.get("items", [])} for v in (a, b)] for k in ("uuid", "description"))
-    return ids[0] == ids[1] or (a.get("type") == "multiple_net_names" and bool(ids[0] & ids[1]) and says[0] == says[1])
-
-
 def picked(violations: list, severity: str = "all", types: list[str] | None = None) -> list[tuple]:
     """(index in the report, violation) of those with this severity and one of these types."""
     if severity not in ("all", "error", "warning", "excluded"):
@@ -142,6 +133,15 @@ def violation_row(i: int, v: dict) -> dict:
 def _items(items: list) -> dict:
     """What a violation is about."""
     return {"items": [i.get("description") for i in items]}
+
+
+def _same_message(a: dict, b: dict) -> bool:
+    """Whether two ERC entries are about the same things. Where several labels carry one name KiCad picks any of them,
+    another on the next run (seen on Windows), so there one item in common and the same names are enough."""
+    if a.get("type") != b.get("type"):
+        return False
+    ids, says = ([{i.get(k) for i in v.get("items", [])} for v in (a, b)] for k in ("uuid", "description"))
+    return ids[0] == ids[1] or (a.get("type") == "multiple_net_names" and bool(ids[0] & ids[1]) and says[0] == says[1])
 
 
 @mcp.tool()
