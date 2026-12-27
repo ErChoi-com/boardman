@@ -275,6 +275,10 @@ def test_a_pull_up_the_board_can_not_show_is_settled_by_the_intent_and_said_so(w
         out = _port(work, intent={"usb": {"pullup": word}})
         f, = _find(out, "usb_pullup")
         assert not out["needs"] and out["passed"] and f["stated"] and "not checked" in f["formula"], out
+    out = _port(work, intent={"usb": {"pullup": {"J1": "host"}}})      # a board may have a device port and a host port
+    assert not out["needs"] and "host" in _find(out, "usb_pullup")[0]["formula"], out
+    with pytest.raises(KeyError, match="J9"):
+        _port(work, intent={"usb": {"pullup": {"J9": "host"}}})
     out = _port(work, {"+3V3": ["R5.1"], "MDP": ["R3.2", "U1.33", "R5.2"]}, {"R5": "15k"}, {"usb": {"pullup": "internal"}})
     assert ("usb_pullup", "MDP") in _bad(out), out
     with pytest.raises(ValueError, match="usb.pullup"):

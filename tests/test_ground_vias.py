@@ -118,3 +118,21 @@ def test_a_pad_at_the_board_edge_gets_its_via_on_the_inner_side(board):
     for v in vias:
         x, y, r = v.GetPosition().x / 1e6, v.GetPosition().y / 1e6, v.GetWidth(pcbnew.F_Cu) / 2e6
         assert min(x - 100, 150 - x, y - 100, 140 - y) - r > 0.19, (x, y)
+
+
+def test_an_inner_plane_stays_whole_between_the_vias_of_a_fine_chip(board):
+    """Mistake caught: a pour's 0.3 mm of clearance, meant for an outer layer, cut the ground plane under a chip of 0.8 mm
+    pitch into islands: its ground vias reached no ground there. An outer pour keeps its 0.3 mm."""
+    R.set_copper_layers(board, 4)
+    b = load(board)
+    cls = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    cls.SetClearance(pcbnew.FromMM(0.12)); cls.SetTrackWidth(pcbnew.FromMM(0.13))
+    b.Save(board)
+    forget(board)
+    for i in range(6):
+        for j in range(6):
+            R.add_via(board, 120 + 0.8 * i, 110 + 0.8 * j, "GND" if i in (2, 3) and j in (2, 3) else f"S{i}{j}", 0.45, 0.2)
+    made = {n: R.add_zone(board, "GND", layer=n, fill=n == "B.Cu") for n in ("In1.Cu", "B.Cu")}
+    assert (made["In1.Cu"]["clearance_mm"], made["B.Cu"]["clearance_mm"]) == (0.12, 0.3), made
+    zone = next(z for z in load(board).Zones() if z.IsOnLayer(pcbnew.In1_Cu))
+    assert zone.GetFilledPolysList(pcbnew.In1_Cu).Contains(pcbnew.VECTOR2I_MM(120 + 0.8 * 2.5, 110 + 0.8 * 0.5)), "cut to pieces"
