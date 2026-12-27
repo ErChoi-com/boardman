@@ -25,7 +25,7 @@ to change its list.
 | Ubuntu 24.04 and 26.04 | starting empty: every group but `layout` and `tests`, then the server and a small job for each (`setup.yml`). All groups on GitHub's Ubuntu 24.04, with the full tests (`tests.yml`) |
 | Windows | being tried |
 | Other Linux | Not tried. Debian gets all but KiCad from its own packages. What the list has no way to install is said to be "not here", and is used if it is there |
-| macOS | Not possible yet: the Python that KiCad for the Mac brings is too old for the `mcp` package |
+| macOS | Not possible yet: KiCad for the Mac brings Python 3.9 (seen with 10.0.8), and the `mcp` package needs 3.10 or newer |
 
 Two of the versions have a reason: `mcp` stays below 2, which renamed FastMCP, and the Python environment is made with the Python that
 KiCad's `pcbnew` was compiled for, because no other can import it.
@@ -44,12 +44,13 @@ An item says what it is, how to find it, and how to get it:
 | `tested`, `min`, `below` | the version boardman's tests ran with, and the versions that are taken as they are |
 | `needs`, `comes_with` | items that must be there first; the item that brings this one along |
 | `only`, `on` | the systems it is for; what is different on each system. The narrowest name wins: `ubuntu-24.04-x86_64`, `ubuntu-24.04`, `ubuntu`, `debian`, `linux`, `windows`, `macos` |
-| `program`, `in` | the program's name (`a\|b`: either; a list: all), and the folders it may be in when it isn't on PATH |
+| `program` | the program's name (`a\|b`: either; a list: all) |
+| `known`, `in` | folders it may be in when it isn't on PATH: those where boardman looks by itself, and others, which it has to be told of |
 | `folder`, `has`; `file` | a folder and a file that must be in it; or files, of which one is enough, unless `all` |
 | `packages` | Python packages in `.venv` |
 | `version`, `version_is` | what to call the program with to hear its version, and the pattern of that |
 | `code`, `code_fails` | Python that this program must be able to run, and what it means if it can't (`broken`, or `missing`) |
-| `env`, `set`, `path` | the variable that names the item, others to set, and `false` for a program that must not go on PATH |
+| `env`, `set`, `path`, `by_path` | the variable that names the item; others to set; `false` for a program that must not go on PATH; `false` for one that boardman doesn't look for there |
 | `get` | ways to install it; the first one that this computer has the installer for is taken |
 | `mb` | what it takes on the disk |
 
@@ -91,7 +92,7 @@ folder that KiCad's program is in. A folder with several places means any of the
 | `ninja` | Ninja | does CMake's work |  | apt: ninja-build | winget: Ninja-build.Ninja, or choco: ninja |
 | `git` | git | fetching the Pico SDK and the chip makers' files |  | apt: git | winget: Git.Git, or choco: git |
 | `arduino-cli` | arduino-cli with its AVR core (`arduino:avr`) | Arduino sketches | 1.3.1 | the maker's download | the maker's download |
-| `platformio` | PlatformIO, in a Python environment of its own | PlatformIO folders | 6.2.0 | pip | - |
+| `platformio` | PlatformIO, in a Python environment of its own | PlatformIO folders | 6.2.0 | pip | pip |
 | `pico-sdk` | the Pico SDK | RP2040 projects | 2.1.1 | git | git |
 | `arm-libstdc++` | the C++ library for ARM GCC | RP2040 projects and C++ firmware |  | apt: libstdc++-arm-none-eabi-newlib | comes with arm-gcc |
 | `msys2` | MSYS2, which has the next ones for Windows | chips of your own on Windows |  | - | winget: MSYS2.MSYS2, or choco: msys2 |

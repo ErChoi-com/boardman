@@ -3,10 +3,11 @@
  "folders": {
   "tools": {"first": true, "any": ["$BOARDMAN_TOOLS", "~/.boardman/tools"]},
   "home": {"any": ["~"]},
-  "files": {"windows": ["$ProgramFiles", "${ProgramFiles(x86)}", "$LOCALAPPDATA/Programs"], "any": ["/opt"]},
+  "files": {"windows": ["$ProgramFiles", "${ProgramFiles(x86)}"]},
+  "local": {"windows": ["$LOCALAPPDATA"], "any": ["~"]},
   "msys2": {"windows": ["C:/msys64", "C:/tools/msys64"]},
   "arduino": {"windows": ["$LOCALAPPDATA/Arduino15"], "any": ["~/.arduino15"]},
-  "platformio": {"first": true, "any": ["$PLATFORMIO_CORE_DIR", "~/.platformio"]},
+  "pio": {"first": true, "any": ["$PLATFORMIO_CORE_DIR", "~/.platformio"]},
   "kicad_settings": {"first": true, "windows": ["$KICAD_CONFIG_HOME/10.0", "$APPDATA/kicad/10.0"],
                      "any": ["$KICAD_CONFIG_HOME/10.0", "$XDG_CONFIG_HOME/kicad/10.0", "~/.config/kicad/10.0"]},
   "chip_kits": {"first": true, "any": ["$PDK_ROOT", "~/.ciel"]}
@@ -33,7 +34,7 @@
       "name": "kicad", "url": "https://ppa.launchpadcontent.net/kicad/kicad-10.0-releases/ubuntu", "suite": "{codename}", "parts": "main",
       "same_as": ["ppa.launchpadcontent.net/kicad/kicad-10.0-releases", "ppa.launchpad.net/kicad/kicad-10.0-releases"],
       "key": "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"}}]},
-    "windows": {"mb": 5000, "in": ["{files}/KiCad/10.0/bin"],
+    "windows": {"mb": 5000, "known": ["{files}/KiCad/10.0/bin"], "in": ["{local}/Programs/KiCad/10.0/bin"], "by_path": false,
      "get": [{"winget": "KiCad.KiCad", "version": "10.0.9", "admin": true}, {"choco": ["kicad"], "version": "10.0.9"}]}
    }},
   "venv-module": {
@@ -94,18 +95,20 @@
   "arm-gcc": {
    "title": "ARM GCC (`arm-none-eabi-gcc`) and newlib", "group": "firmware", "for": "firmware for STM32 and other Arm chips; the end-to-end, co-simulation and firmware tests",
    "tested": "13.2", "min": "10", "site": "https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads", "program": "arm-none-eabi-gcc", "version": ["--version"],
+   "known": ["{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/GNU Arm Embedded Toolchain/*/bin", "{home}/.pico-sdk/toolchain/*/bin",
+             "C:/ST/STM32CubeCLT*/GNU-tools-for-STM32/bin", "{pio}/packages/toolchain-gccarmnoneeabi*/bin", "{arduino}/packages/*/tools/arm-none-eabi-gcc/*/bin"],
    "on": {
     "debian": {"mb": 980, "file": ["/usr/lib/arm-none-eabi/newlib/libc.a", "/usr/arm-none-eabi/lib/libc.a"], "get": [{"apt": ["gcc-arm-none-eabi", "libnewlib-arm-none-eabi"]}]},
-    "windows": {"mb": 1480, "in": ["{tools}/arm-gcc-13.2.rel1/bin", "{files}/Arm GNU Toolchain arm-none-eabi/*/bin", "{files}/Arm/GNU Toolchain mingw-w64-i686-arm-none-eabi/bin"], "get": [{
+    "windows": {"mb": 1480, "in": ["{tools}/arm-gcc-13.2.rel1/bin"], "get": [{
      "download": "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/arm-gnu-toolchain-13.2.rel1-mingw-w64-i686-arm-none-eabi.zip",
      "hash": "sha256:51d933f00578aa28016c5e3c84f94403274ea7915539f8e56c13e2196437d18f", "to": "{tools}/arm-gcc-13.2.rel1"}]}
    }},
   "avr-gcc": {
    "title": "AVR GCC and avr-libc", "group": "firmware", "for": "firmware for ATmega and ATtiny; the AVR tests (skipped without)", "tested": "7.3.0", "min": "5",
-   "program": "avr-gcc", "version": ["--version"],
+   "program": "avr-gcc", "version": ["--version"], "known": ["{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{pio}/packages/toolchain-atmelavr*/bin"],
    "on": {
     "debian": {"mb": 140, "file": ["/usr/lib/avr/include/avr/io.h"], "get": [{"apt": ["gcc-avr", "avr-libc"]}]},
-    "windows": {"mb": 250, "in": ["{tools}/avr-gcc-7.3.0/bin", "{arduino}/packages/arduino/tools/avr-gcc/*/bin", "{platformio}/packages/toolchain-atmelavr*/bin"], "get": [{
+    "windows": {"mb": 250, "in": ["{tools}/avr-gcc-7.3.0/bin"], "get": [{
      "download": "https://downloads.arduino.cc/tools/avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip",
      "hash": "sha256:a54f64755fff4cb792a1495e5defdd789902a2a3503982e81b898299cf39800e", "to": "{tools}/avr-gcc-7.3.0"}]}
    }},
@@ -132,13 +135,13 @@
     "windows": {"mb": 1, "get": [{"winget": "ezwinports.make"}, {"choco": ["make"]}]}
    }},
   "cmake": {
-   "title": "CMake", "group": "projects", "for": "folders with a CMakeLists.txt, RP2040 projects", "program": "cmake", "version": ["--version"], "min": "3.13", "site": "https://cmake.org/download/",
+   "title": "CMake", "group": "projects", "for": "folders with a CMakeLists.txt, RP2040 projects", "program": "cmake", "version": ["--version"], "known": ["{files}/CMake/bin", "{home}/.pico-sdk/cmake/*/bin"], "min": "3.13", "site": "https://cmake.org/download/",
    "on": {
     "debian": {"mb": 90, "get": [{"apt": ["cmake"]}]},
-    "windows": {"mb": 130, "in": ["{files}/CMake/bin"], "get": [{"winget": "Kitware.CMake", "admin": true}, {"choco": ["cmake"]}]}
+    "windows": {"mb": 130, "get": [{"winget": "Kitware.CMake", "admin": true}, {"choco": ["cmake"]}]}
    }},
   "ninja": {
-   "title": "Ninja", "group": "projects", "for": "does CMake's work", "program": "ninja", "version": ["--version"], "site": "https://ninja-build.org",
+   "title": "Ninja", "group": "projects", "for": "does CMake's work", "program": "ninja", "version": ["--version"], "known": ["{home}/.pico-sdk/ninja/*"], "site": "https://ninja-build.org",
    "on": {
     "debian": {"mb": 1, "get": [{"apt": ["ninja-build"]}]},
     "windows": {"mb": 1, "get": [{"winget": "Ninja-build.Ninja"}, {"choco": ["ninja"]}]}
@@ -152,6 +155,9 @@
   "arduino-cli": {
    "title": "arduino-cli with its AVR core (`arduino:avr`)", "group": "projects", "for": "Arduino sketches", "tested": "1.3.1", "min": "1.0", "program": "arduino-cli", "version": ["version"],
    "site": "https://arduino.github.io/arduino-cli/latest/installation/", "file": ["{arduino}/packages/arduino/hardware/avr/*/boards.txt"], "in": ["{tools}/arduino-cli-1.3.1"],
+   "known": ["{files}/Arduino CLI", "{files}/Programs/Arduino CLI", "{files}/Arduino IDE/resources/app/lib/backend/resources",
+             "{files}/Programs/Arduino IDE/resources/app/lib/backend/resources", "{local}/Arduino CLI", "{local}/Programs/Arduino CLI",
+             "{local}/Arduino IDE/resources/app/lib/backend/resources", "{local}/Programs/Arduino IDE/resources/app/lib/backend/resources"],
    "then": [["{arduino-cli}", "core", "update-index"], ["{arduino-cli}", "core", "install", "arduino:avr"]],
    "on": {
     "linux-x86_64": {"mb": 300, "get": [{"download": "https://github.com/arduino/arduino-cli/releases/download/v1.3.1/arduino-cli_1.3.1_Linux_64bit.tar.gz",
@@ -163,13 +169,14 @@
    }},
   "platformio": {
    "title": "PlatformIO, in a Python environment of its own", "group": "projects", "for": "PlatformIO folders", "tested": "6.2.0", "min": "6.0", "program": "pio", "version": ["--version"],
-   "needs": ["venv-module"], "path": false, "mb": 60,
+   "needs": ["venv-module"], "path": false, "mb": 60, "known": ["{pio}/penv/Scripts", "{pio}/penv/bin", "{home}/.local/bin"],
    "on": {
-    "linux": {"in": ["{platformio}/penv/bin"], "get": [{"venv": "{platformio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]}
+    "linux": {"get": [{"venv": "{pio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]},
+    "windows": {"get": [{"venv": "{pio}/penv", "from": ["{this_python}"], "pip": ["platformio==6.2.0"]}]}
    }},
   "pico-sdk": {
    "title": "the Pico SDK", "group": "projects", "for": "RP2040 projects", "tested": "2.1.1", "needs": ["git", "arm-gcc", "cmake", "ninja"], "mb": 480, "env": "PICO_SDK_PATH",
-   "folder": ["{tools}/pico-sdk-2.1.1"], "has": "pico_sdk_init.cmake",
+   "folder": ["{tools}/pico-sdk-2.1.1"], "known": ["{home}/.pico-sdk/sdk/*"], "has": "pico_sdk_init.cmake",
    "get": [{"git": "https://github.com/raspberrypi/pico-sdk", "at": "2.1.1", "submodules": true, "to": "{tools}/pico-sdk-2.1.1"}]},
   "arm-libstdc++": {
    "title": "the C++ library for ARM GCC", "group": "projects", "for": "RP2040 projects and C++ firmware", "needs": ["arm-gcc"], "file": ["/usr/lib/arm-none-eabi/newlib/libstdc++.a", "/usr/lib/arm-none-eabi/lib/libstdc++.a"],

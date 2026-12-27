@@ -28,7 +28,7 @@ import write_setup  # noqa: E402
 LIST = json.loads((ROOT / "dependencies.json").read_text(encoding="utf-8"))
 UBUNTU = I.system_names("Linux", "x86_64", {"ID": "ubuntu", "VERSION_ID": "24.04", "ID_LIKE": "debian"})
 SYSTEMS = {"ubuntu": UBUNTU, "windows": I.system_names("Windows", "AMD64")}
-ITEM = {"title", "group", "for", "needs", "comes_with", "only", "on", "tested", "min", "below", "site", "program", "in", "folder", "has", "file", "all", "packages",
+ITEM = {"title", "group", "for", "needs", "comes_with", "only", "on", "tested", "min", "below", "site", "program", "known", "in", "by_path", "folder", "has", "file", "all", "packages",
         "requirements", "version", "version_is", "code", "code_fails", "env", "set", "path", "get", "mb", "then"}
 WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
        "repository", "then"}
@@ -114,6 +114,9 @@ def test_the_code_agrees_with_the_list():
     for name, (_, _, linux, _) in fw_tools.PROGRAMS.items():
         said = linux.removeprefix(fw_tools.APT).split() if linux.startswith(fw_tools.APT) else []
         assert set(said) <= apt, name
+    # each folder that boardman looks in by itself: nothing in one of these is fetched again or called missing
+    for name, item in (("arm-none-eabi-gcc", "arm-gcc"), ("avr-gcc", "avr-gcc"), ("cmake", "cmake"), ("ninja", "ninja"), ("pio", "platformio"), ("arduino-cli", "arduino-cli")):
+        assert items[item]["known"] == fw_tools.PROGRAMS[name][3], name
     pip = {re.split(r"[<>=\[]", p)[0].lower() for p in items["librelane"]["on"]["linux-x86_64"]["get"][0]["pip"]}
     for maker in vars(makers).values():
         if isinstance(maker, makers.Maker):
@@ -263,9 +266,39 @@ def test_what_comes_with_another_is_found_once_that_is_there(desk):
     assert code == 1 and "2 of 3 are there" in said and "NOT DONE: The lost" in said and "comes with The whole" in said, said
 
 
+def test_one_that_was_left_out_does_not_break_the_one_that_comes_with_it(desk):
+    desk.item("whole", get=[desk.archive("whole-1", {"part.txt": "x"})], folder=["{tools}/whole-1"])
+    desk.item("part", needs=["whole"], comes_with="whole", file=["{whole}/part.txt"])
+    desk.item("good", get=[desk.archive("good-1", {"a": "x"})], folder=["{tools}/good-1"])
+    code, said = desk.run("--yes", "--without", "whole")
+    assert code == 1 and "1 of 2 are there" in said and "NOT DONE: The part" in said
+
+
+def test_what_an_earlier_run_wrote_down_is_forgotten_when_it_is_gone(desk):
+    """Catches a message about a variable that the user never set."""
+    desk.item("tool", program="tool", version=["--version"], env="TOOL", get=[{"run": [[sys.executable, "-c", ""]]}], **{"in": ["{tools}/a", "{tools}/b"]})
+    program(desk.tools / "a", "tool", "1.0")
+    assert desk.run("--yes")[0] == 0
+    (desk.tools / "a").rename(desk.tools / "b")
+    (desk.tools / "a").mkdir()
+    code, said = desk.run("--yes")
+    assert code == 0 and "Correct it" not in said, said
+    assert Path(json.loads((desk.tools / I.SETTINGS).read_text())["set"]["TOOL"]).parent == desk.tools / "b"
+
+
+def test_boardman_is_not_told_what_it_finds_by_itself(desk, monkeypatch):
+    program(desk.work / "bin", "tool", "1.0")
+    there = str(desk.work / "bin").replace("\\", "/")
+    desk.item("tool", program="tool", env="TOOL", get=[], known=[there])
+    assert desk.run("--check")[0] == 0
+    desk.item("tool", program="tool", env="TOOL", get=[])
+    monkeypatch.setenv("PATH", str(desk.work / "bin") + os.sep + os.pathsep + os.environ["PATH"])       # as some installers write it
+    assert desk.run("--check")[0] == 0
+
+
 def test_windows_folders_are_found_whatever_the_case_of_their_variables():
-    d = I.Dependencies(LIST, SYSTEMS["windows"], {"PROGRAMFILES": "C:\\Program Files", "LOCALAPPDATA": "C:\\L"})
-    assert d.folders["files"] == ["C:/Program Files", "C:/L/Programs"]
+    d = I.Dependencies(LIST, SYSTEMS["windows"], {"PROGRAMFILES": "C:\\Program Files", "PROGRAMFILES(X86)": "C:\\P86", "LOCALAPPDATA": "C:\\L"})
+    assert d.folders["files"] == ["C:/Program Files", "C:/P86"] and d.folders["local"] == ["C:/L"]
 
 
 def test_a_fault_nobody_thought_of_does_not_stop_the_others(desk):

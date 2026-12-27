@@ -213,25 +213,35 @@ def _which(deps: Dependencies, name: str, folders: list[str], on_path: bool = Tr
     return None
 
 
+def _usable(item: dict, v: str | None) -> str | None:
+    """What an earlier run wrote down, if the item is still there."""
+    if v and "program" in item:
+        first = item["program"] if isinstance(item["program"], str) else item["program"][0]
+        return v if (os.path.isfile(v) or any(shutil.which(n, path=v) for n in first.split("|"))) else None
+    return v if v and os.path.exists(os.path.join(v, item.get("has", "."))) else None
+
+
 def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | None, str]:
     """(where the item is, what is missing of it). A variable that names it wins, as it does in boardman."""
     env = item.get("env")
     theirs = deps.env.get(env) if env else None
-    v = theirs or (deps.added["set"].get(env) if env else None)
+    v = theirs or _usable(item, deps.added["set"].get(env) if env else None)
     if "program" in item:
         wanted = item["program"] if isinstance(item["program"], list) else [item["program"]]
-        inside = deps.places(item.get("in", []))
+        inside = deps.places([*item.get("in", []), *item.get("known", [])])
         if v:
             at = next((w for n in wanted[0].split("|") if (w := shutil.which(n, path=v) if os.path.isdir(v) else shutil.which(v))), None)
             if not at:
                 return None, f"{env}={v}: nothing there. Correct it or take it away"
             inside, wanted = [v if os.path.isdir(v) else os.path.dirname(v), *inside], [at.replace(os.sep, "/"), *wanted[1:]]
+            if item.get("path") is False and os.path.isdir(v):
+                on_path, inside = False, [v]        # boardman looks for all of them in that folder alone
         at = [_which(deps, n, inside, on_path) for n in wanted]
         if gone := [n.split("|")[0] for n, w in zip(wanted, at) if not w]:
             return None, f"no {', '.join(gone)}" if len(wanted) > 1 else ""
         where = at[0]
     elif "folder" in item:
-        there = [v] if v else deps.places(item["folder"])
+        there = [v] if v else deps.places([*item["folder"], *item.get("known", [])])
         where = next((p for p in there if os.path.exists(os.path.join(p, item.get("has", ".")))), None)
         if v and not where:
             return None, f"{env}={v}: no {item.get('has') or 'folder'} there. Correct it or take it away"
@@ -248,7 +258,7 @@ def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | N
 def check(deps: Dependencies, item: dict) -> State:
     """How the item stands on this computer. Changes nothing but deps.found."""
     s = _check(deps, item)
-    if s.how in ("old", "new", "broken") and "in" in item and not deps.env.get(item.get("env")):
+    if s.how in ("old", "new", "broken") and ("in" in item or "known" in item) and not deps.env.get(item.get("env")):
         bad = deps.found.get(item["name"])
         if (other := _check(deps, item, on_path=False)).ok:
             if "env" in item:
@@ -422,14 +432,14 @@ class Installer:
         """One commit or tag of a repository, without its history."""
         to = Path(self.deps.one(way["to"]))
         to.parent.mkdir(parents=True, exist_ok=True)
-        git = self.deps.found.get("git") or "git"
+        git = [self.deps.found.get("git") or "git", "-c", "core.longpaths=true", "-c", "advice.detachedHead=false"]
         with tempfile.TemporaryDirectory(dir=to.parent, prefix=".part-") as tmp:
             at = Path(tmp) / "out"
-            self.run([git, "init", "-q", str(at)])
-            self.tried(lambda: self.run([git, "-C", str(at), "fetch", "-q", "--depth", "1", url, way["at"]]))
-            self.run([git, "-C", str(at), "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"])
+            self.run([*git, "init", "-q", str(at)])
+            self.tried(lambda: self.run([*git, "-C", str(at), "fetch", "-q", "--depth", "1", url, way["at"]]))
+            self.run([*git, "-C", str(at), "checkout", "-q", "FETCH_HEAD"])
             if way.get("submodules"):
-                self.tried(lambda: self.run([git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1"]))
+                self.tried(lambda: self.run([*git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1"]))
             self.put(at, to)
 
     def get_apt(self, packages: list[str], way: dict, item: dict):
@@ -580,22 +590,29 @@ def unpack(file: Path, to: Path):
 
 
 # ----------------------------------------------------------------------------- what boardman is told
+def _same(path: str) -> str:
+    """A folder in the one way of writing it that can be compared."""
+    return os.path.normcase(os.path.normpath(path))
+
+
 def settings(deps: Dependencies, items: list[dict]) -> dict:
     """What boardman has to know to find the items: variables, and folders for PATH. What is on PATH already needs neither."""
     out = {"set": {}, "path": []}
-    on_path = {os.path.normcase(p) for p in deps.first_path.split(os.pathsep)}
+    on_path = {_same(p) for p in deps.first_path.split(os.pathsep) if p}
     for item in items:
         where = deps.found.get(item["name"])
         if not where:
             continue
-        seen = "program" in item and os.path.normcase(os.path.dirname(where)) in on_path
-        if "env" in item and not seen and not deps.env.get(item["env"]):
+        folder = os.path.dirname(where) if "program" in item else where
+        if _same(folder) in {_same(p) for p in deps.places(item.get("known", []))} or "program" in item and item.get("by_path", True) and _same(folder) in on_path:
+            continue                    # boardman looks there itself
+        if "env" in item and not deps.env.get(item["env"]):
             out["set"][item["env"]] = where
         for name, value in item.get("set", {}).items():
             if not deps.env.get(name):
                 out["set"][name] = os.path.normpath(deps.one(value))
-        if "program" in item and item.get("path", True) and not seen and os.path.dirname(where) not in out["path"]:
-            out["path"].append(os.path.dirname(where))
+        if "program" in item and item.get("path", True) and folder not in out["path"]:
+            out["path"].append(folder)
     return out
 
 
@@ -721,7 +738,7 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
                 states[i["name"]] = check(deps, i)
                 if states[i["name"]].ok:
                     left.pop(i["name"])
-                elif not states[i["comes_with"]].ok:
+                elif i["comes_with"] in states and not states[i["comes_with"]].ok:
                     left[i["name"]] = f"needs {short(deps.items[i['comes_with']])} first"
     new = settings(deps, items)
     at = write_settings(deps, new)
@@ -797,12 +814,16 @@ def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Inst
 
 def together(items: list[dict], ways: dict, installer: Installer, states: dict, deps: Dependencies):
     """All of apt's packages in one go, which is much faster. If that fails, each item is tried by itself."""
-    mine = []
+    mine, refused = [], set()
     for i in items:
-        if installer.by(ways[i["name"]]) == "apt":
-            with contextlib.suppress(Failed):           # it is tried again by itself, and says then what is wrong
+        if refused & set(i["needs"]):
+            refused.add(i["name"])
+        elif installer.by(ways[i["name"]]) == "apt":
+            try:
                 installer.apt_ready(ways[i["name"]], i)
                 mine.append(i)
+            except Failed:              # it is tried again by itself, and says then what is wrong
+                refused.add(i["name"])
     if len(mine) > 1:
         packages = [p for i in mine for p in ways[i["name"]]["apt"]]
         print(f"{len(packages)} packages with apt ...", flush=True)
