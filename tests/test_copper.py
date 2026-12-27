@@ -369,6 +369,25 @@ def test_bad_copper_intent_is_refused(work):
         raise AssertionError(f"accepted a bad intent: {extra}")
 
 
+def test_what_a_power_switch_hands_on_does_not_come_back_at_its_own_ground_pin(work):
+    """J1 feeds U1, U1 feeds J2 with 1.5 A: J2's ground track brings it back. U1's own 0.2 mm one carries nothing when U1
+    is a switch (same volts either side), and what its two sides differ by when it is a converter."""
+    h3 = "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+    for v, back in ((5, 0.0), (3.3, 1.0 - 1.5)):
+        sch, pcb = _proj(work, [_hdr("J1"), ("U1", "Connector_Generic:Conn_01x03", h3, "SW", {"1": "+5V", "2": "VSW", "3": "GND"}),
+                                _hdr("J2", a="VSW")], {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+        add_track(pcb, [[110, 110], [125, 110]], width_mm=2, layer="F.Cu", net="+5V")
+        add_track(pcb, [[125, 112.54], [130, 112.54], [132.54, 110], [140, 110]], width_mm=1, layer="F.Cu", net="VSW")
+        add_track(pcb, [[110, 112.54], [110, 125], [140, 125], [140, 112.54]], width_mm=3, layer="B.Cu", net="GND")
+        add_track(pcb, [[125, 115.08], [125, 125]], width_mm=0.2, layer="B.Cu", net="GND")
+        into = 1.5 if v == 5 else 1.0
+        res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"U1": into}, "VSW": {"J2": 1.5}},
+                                             feeds={"+5V": "J1", "VSW": "U1"}, rails={"+5V": 5, "VSW": v}))
+        gnd = _worst(res, "track_current", "GND")       # the worst for its width: the thin one as soon as it carries much
+        thin = [f for f in res["findings"] if f["check"] == "track_current" and f["net"] == "GND" and "0.2 mm" in f["formula"]]
+        assert abs(max((f["value"] for f in thin), default=0) - abs(back)) < 1e-6 and gnd, (v, thin, res["needs"])
+
+
 def test_check_board_has_a_copper_section(work):
     from kicad_mcp.design_check import _SECTIONS, check_board
     assert "copper" in _SECTIONS
