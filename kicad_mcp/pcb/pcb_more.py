@@ -2117,7 +2117,11 @@ def add_reference_image(board_path: str, image_path: str, x_mm: float, y_mm: flo
     drawing aid: it is not plotted to Gerbers. The image is embedded in the board file."""
     b = load(board_path)
     ip = Path(_str(image_path, "image_path"))
-    if not ip.is_file():
+    try:
+        there = ip.is_file()
+    except OSError as e:        # a name longer than the disk allows
+        raise FileNotFoundError(f"No image {str(ip)[:200]}: {e.strerror}") from None
+    if not there:
         raise FileNotFoundError(f"No image {ip}")
     data = ip.read_bytes()
     if len(data) > 20 * 1024 * 1024:

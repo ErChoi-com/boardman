@@ -908,6 +908,13 @@ def test_table_and_image_refuse_bad_input(board, work):
     assert Path(board).read_bytes() == before
 
 
+def test_an_image_path_of_any_length_is_a_missing_file(board):
+    """Fails if a name longer than the disk allows (255 on Linux) ends in a bare OSError."""
+    P.never_crashes(lambda n: M.add_reference_image(board, "x" * n + ".png", 110, 110),
+                    lambda rng: rng.choice([1, 250, 251, 252, 256, 5000, rng.randrange(1, 6000)]),
+                    allowed=(FileNotFoundError,), seeds=range(20))
+
+
 def test_edit_graphic_round_trip(board):
     from kicad_mcp.pcb.board_shapes import add_graphic, list_graphics
     add_graphic(board, "line", "F.SilkS", points_mm=[[105, 105], [115, 105]])

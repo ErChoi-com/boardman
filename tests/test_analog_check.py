@@ -181,6 +181,22 @@ def test_response_reads_a_high_pass_corner_below_the_passband():
                         seeds=range(30))
 
 
+def test_a_passband_at_the_end_of_the_sweep_is_where_the_sweep_ends():
+    """The same filter with the last sweep point a hair under, on or over the passband (a sweep's points are rounded).
+    Catches: no point at or over it taken for the first one, which made the corner 0 Hz."""
+    def gen(rng):
+        return {"fc": 10 ** rng.uniform(0, 5), "off": rng.choice([-1e-12, -1e-9, 0, 1e-12])}
+
+    def f(c):
+        fs = _grid(c["fc"] / 1000, c["fc"] * 1000)
+        fs[-1] = c["fc"] * 1000 * (1 + c["off"])
+        h = [(1j * x / c["fc"]) / (1 + 1j * x / c["fc"]) for x in fs]
+        return _A().response(fs, h, {"passband": c["fc"] * 1000})["f3db"]
+
+    P.matches_reference(f, lambda c: c["fc"] / math.sqrt(10 ** 0.3 - 1), gen, eq=lambda g, w: _rel(g, w, 2e-3),
+                        seeds=range(30))
+
+
 def test_a_subcircuit_part_keeps_its_ref():
     """kicad-cli names a part with a subcircuit model X<ref> (XU1): it is still U1, and other names
     are their own. Catches: XU1 read as an unknown part, so a vendor-modelled op-amp counts as
