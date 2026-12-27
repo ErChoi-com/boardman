@@ -77,10 +77,10 @@ The venv is built on KiCad's Python so `pcbnew` imports. Keep `mcp<2`: version 2
 Test bench by hand: `.venv/bin/python -m kicad_mcp.bench <board folder> <firmware.elf>` (Windows:
 `.venv\Scripts\python.exe`) opens the board's page in the browser (pins.json beside the ELF is found by
 itself), e.g. `python -m kicad_mcp.bench tests/testdata/gamepad/board tests/testdata/gamepad/firmware/gamepad.elf`.
-Hold a button on the board picture to press it (shift-click keeps it pressed), drag the thumbstick, set pins
-and voltages in the side panel, type into the serial console. On an STM32F042 or F072 a simulated
-PC enumerates the board over USB, reads its HID reports and carries a CDC device's serial data; on the other
-chips USB isn't simulated. The supply voltage isn't either.
+The page has the controls and displays that suit the board and its program (buttons, sticks, sensors, gauges, displays, plots, serial
+text), which can be moved, changed and added to; Circuit runs the board's real circuit behind the same page. See
+[docs/bench.md](docs/bench.md). On an STM32F042 or F072 a simulated PC enumerates the board over USB, reads its HID reports and
+carries a CDC device's serial data; on the other chips USB isn't simulated.
 
 Install every dependency before running the tests, and before reading a failure as a bug: most failures on
 a fresh machine are a missing tool. On Linux that includes ngspice (`apt install ngspice libngspice0`; the

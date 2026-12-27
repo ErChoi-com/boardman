@@ -192,8 +192,8 @@ def _values(url: str) -> dict:
     return _get(url, "api/samples")["samples"][0][1]
 
 
-def _open(path, elf, pins=None, **more) -> SimpleNamespace:
-    r = T.bench_open(str(path), str(elf), firmware=pins and str(pins), run=False, open_browser=False, **more)
+def _open(path, elf, pins=None, run=False, **more) -> SimpleNamespace:
+    r = T.bench_open(str(path), str(elf), firmware=pins and str(pins), run=run, open_browser=False, **more)
     return SimpleNamespace(id=r["id"], url=r["url"], elements=r["elements"], desk=T._BENCHES[r["id"]].desk, answer=r)
 
 
@@ -232,7 +232,7 @@ def test_the_gamepads_page(work):
             assert len(json.dumps(T.bench(b.id, show=what))) > 100
     finally:
         T.bench_close(b.id)
-    again = _open(board, elf)
+    again = _open(board, elf, run=True)
     try:
         assert "gauge1: X" in again.elements                                # kept beside the board
         # another site's page can't reach it, and no other file is served
@@ -282,7 +282,9 @@ def test_the_circuit_behind_the_same_page(work):
     board = Path(work) / "station"
     shutil.copytree(STATION / "board", board)
     elf = _build(STATION / "firmware", Path(work) / "station.elf", "startup.c", "main.c")
-    b = _open(board, elf, STATION / "firmware" / "pins.json")
+    b = _open(board, elf, STATION / "firmware" / "pins.json", run=True)
+    assert any(e.startswith("buzzer") for e in b.elements), "running from the start, the firmware is looked at before the page is made"
+    T.bench(b.id, pause=True)
 
     def settle():
         end = time.monotonic() + 60

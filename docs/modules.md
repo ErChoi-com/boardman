@@ -201,11 +201,19 @@ kicad_mcp/
                          (data/fwsim/, chip facts in data/chips/): ATmega328P and ATtiny85 on avr8js, RP2040 on
                          rp2040js, which `python -m kicad_mcp.fwsim` fetches once; bench_worker.py puts the board around it for
                          run_firmware, the bench and the co-simulation
-    bench.py             bench_open / bench / bench_close: an interactive test bench, the firmware running live in
+    bench.py             the interactive test bench's board: the firmware running live in
                          Renode on the board as drawn; press buttons, move a stick or set an ADC voltage, hold a pin,
                          type into a UART, and watch pins, LEDs, PWM duty, a motor behind its transistor and serial
-                         output; Renode's missing pull-ups put in by a read hook. bench_web.py serves its page
-                         (127.0.0.1 only): the board drawn from the PCB with the controls on the parts
+                         output; Renode's missing pull-ups put in by a read hook. docs/bench.md
+    bench_tools.py       bench_open / bench / bench_close, and `python -m kicad_mcp.bench`
+    bench_desk.py        one bench as its page sees it: the elements, the inputs given, what each address did, live or in the circuit
+    bench_elements.py    the kinds of element (bench_ui/elements/, and the user's own beside the board) and their settings
+    bench_layout.py      the arrangement: add, change, move, remove, undo; kept in bench.json beside the board
+    bench_flow.py        places elements in rows without holes, on the wide page and on a phone's
+    bench_suggest.py     the first arrangement, from what the board has and the firmware does
+    bench_signals.py     the addresses an element can be joined to, their units and ranges, and the numbers in printed text
+    bench_circuit.py     the co-simulation behind the page, in a thread of its own, a slice at a time
+    bench_web.py         serves the page (127.0.0.1 only): bench_ui/ and the board drawn from the PCB
     hid_report.py        HID report descriptor parser (fields, sizes, logical ranges) for fw_props
     cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
     renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
@@ -345,6 +353,8 @@ tests/
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
                        false press from a floating pin), drives its rumble motor at the firmware's 60% duty; its
                        page draws the board and only takes same-origin JSON
+  test_bench_page.py   the bench's page: its elements and arrangement, a display compared with the firmware's memory, an encoder on
+                       a chip of one's own, a character display, the circuit behind the same page
   test_specctra.py     SES import keeps existing tracks and lock flags; placement block stripped (no part moves)
   test_lint.py         lint finds each planted orphan wire end / floating label / zero-length wire, and no others
   e2e_test.py          schematic -> netlist -> PCB -> route -> zone -> DRC (0 errors) -> render

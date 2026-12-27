@@ -57,11 +57,11 @@ class Desk:
         self._lock = threading.RLock()
         self._changing = threading.RLock()      # held while the arrangement changes
         self._wall: deque = deque(maxlen=60)
+        self._early = not look and not self.layout.elements     # arranged before the firmware set anything up: again once it has
         bench.before_step.append(self._before)
         bench.after_step.append(self._after)
         if look and not self.layout.elements:
             self._first_look()
-        self._early = not look and not self.layout.elements     # arranged before the firmware set anything up: again once it has
         if not self.layout.elements:
             self.suggest()
         self.sample(LIVE)

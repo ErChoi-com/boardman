@@ -385,6 +385,7 @@ class Bench:
 
     The chip runs in a backend.Backend, the one that has it (backend_for). mips only counts in Renode."""
     uart_keep, led_keep = UART_KEEP, LED_EVENTS_KEEP
+    screens: dict = {}                      # what each display shows: set for the whole at once, never changed in place
 
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, pcb: str | None = None,
                  mcu: str | None = None, mips: float = DEFAULT_MIPS, work_dir: str | None = None, chips=None):
@@ -446,7 +447,6 @@ class Bench:
         self.usb = Summary()
         self.usb_events: list = []      # the last of what the simulated USB host saw since the board started
         self.last: dict = {"t": 0.0}
-        self.screens: dict = {}
         self.regs: dict = {}
         self.t = 0.0
 
