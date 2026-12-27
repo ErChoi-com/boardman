@@ -6,7 +6,7 @@ from .checks import cli_tools, simulate, check_voltages, design_check, stress, c
 from .sch import schematic, hierarchy, schematic_extra, sch_units_buses, sch_graphics_variants, sch_router, sch_power, sch_autoplace, sch_project_more, sch_tidy, style, sch_nets  # noqa: F401
 from .output import fab, exports, gerber_view, drawing_sheet, cost, part_ranking  # noqa: F401
 from .lib import custom_parts, image_convert, symbol_editor, footprint_editor, pcm  # noqa: F401
-from .sim import firmware, bench, cosim_tools, renode_tools, fw_create  # noqa: F401
+from .sim import firmware, bench_tools, cosim_tools, renode_tools, fw_create  # noqa: F401
 from .generated_tests import circuit_tests, property_tests  # noqa: F401
 from .calc import calculators, calculators_more  # noqa: F401
 from . import tool_profiles, recipes  # noqa: F401

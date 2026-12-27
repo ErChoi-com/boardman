@@ -67,6 +67,7 @@ STANDINS = {
 LATER_STANDINS = ("ferrite_ohms",)     # added since: drawn apart, or every seed's part values would move
 TOLERANCE = {"R": 0.01, "C": 0.10, "L": 0.20, "pot": 0.20}   # JLCPCB basic-part classes; pots are +-20 %
 NO_LOAD = "a connector or protection part: carries no load at these levels"
+INSTRUMENT_OHMS = 50.0          # of a source on the bench that someone puts on a net, as a signal generator's
 LINK_OHMS = 1e-3                # a 0 ohm link
 ZENER_VOLTS = re.compile(r"(?:^|[^\d.])(\d{1,3})(?:V(\d+)|(\.\d+)?\s*V(?![\d]))|[ABCD](\d{1,3})V?$", re.I)   # BZT52C3V3, 5.1V, C5V6; C12
 LED_VF = {"red": 1.8, "orange": 1.9, "yellow": 1.9, "green": 2.2, "blue": 2.9, "white": 2.9}  # at 2 mA
@@ -153,10 +154,11 @@ class Board:
 
     seed None: every part at its nominal value and every stand-in at its typical figure. A seed draws
     each part within its tolerance and each stand-in within its range, the same way every time.
-    override: {ref: value text} replaces a part's value (a planted mistake, a what-if)."""
+    override: {ref: value text} replaces a part's value (a planted mistake, a what-if).
+    instruments: nets that get a source of the bench's own, off until Cosim.put() turns it on."""
 
     def __init__(self, schematic: str, plan: dict, intent: dict | None = None, seed: int | None = None,
-                 override: dict | None = None, standins: dict | None = None):
+                 override: dict | None = None, standins: dict | None = None, instruments=()):
         self.schematic, self.plan, self.seed = str(schematic), plan, seed
         self.rng = random.Random(seed) if seed is not None else None
         self.parts, nets = DC._netlist(self.schematic)
@@ -193,6 +195,7 @@ class Board:
         self.rails = {}                 # net -> volts (from the intent)
         self.host = None                # source of the USB host's voltage
         self.currents: dict = {}        # label -> zero-volt source that measures it
+        self.instruments: dict = {}     # net -> (the source that turns it on, the one that sets its volts)
         for net, v in (self.intent.get("rails") or {}).items():
             try:
                 self.rails[net.lstrip("/")] = float(v)
@@ -207,6 +210,10 @@ class Board:
             self._supply(self.vdd_net, self.nominal(plan.get("vcc")))
         if self.usb_out and _node(self.usb_out) not in self.fed | {"0"}:
             self._supply(self.usb_out, MODULE_USB[0])
+        for i, net in enumerate(sorted({n.lstrip("/") for n in instruments})):
+            on, level, n = self._src(f"von_put{i}"), self._src(f"vset_put{i}"), _node(net)
+            self.instruments[net] = (on, level)
+            self.lines.append(f"Bput{i} {n} 0 I=v({on[1:]})*(v({n})-v({level[1:]}))/{INSTRUMENT_OHMS:g}")
         for net in self.rails:
             if _node(net) != "0" and any(n.lstrip("/") == net for n in nets):
                 self.save.add(f"v({_node(net)})")
@@ -568,9 +575,10 @@ class Cosim:
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
                  mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
-                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2):
+                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2, chips=None, instruments=()):
         self.schematic, self.elf = str(schematic), str(elf)
-        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips)
+        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips, chips=chips)
+        self.instruments = {n.lstrip("/") for n in instruments}
         try:
             self.plan = self.bench.plan
             self.intent = intent if intent is not None else _intent(self.schematic)
@@ -628,7 +636,7 @@ class Cosim:
         if self.spice:
             self.spice.close()
             self.spice = None
-        self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins)
+        self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins, self.instruments)
         if self.board.vdd is None:
             self.bench.add_error("Co-simulation: the MCU isn't in the circuit (no supply pin found on it), so the firmware sees "
                                  "none of the circuit's voltages and drives nothing. Don't trust this run's readings.")
@@ -668,15 +676,15 @@ class Cosim:
     @staticmethod
     def _shape(want: tuple) -> tuple:
         """The PULSE shape for what a source should do: a PWM, or a flat level (a step at the slice's start)."""
-        if want[0] == "pwm":
-            return (0.0, 1.0, want[1], want[2], 20e-9)
+        if want[0] == "pwm":            # and between which levels, when not 0 and 1
+            return (*(want[3:5] or (0.0, 1.0)), want[1], want[2], 20e-9)
         return (want[1], want[1], 1e3, 1.0, 1e-9)
 
     def _start_spice(self):
         tmax = self.slice / 10
         lines = self.board.netlist()
         self.spice = Stepper(lines, sorted(self.board.save), tstop=1e4, tmax=tmax, grid=self.slice,
-                             waves={b["drv"] for b in self.board.pins.values()})
+                             waves={b["drv"] for b in self.board.pins.values()} | {level for _, level in self.board.instruments.values()})
 
     # -- inputs
     def stick(self, net: str, fraction: float):
@@ -708,6 +716,34 @@ class Cosim:
             if lvl != pts[-1][1]:
                 pts += [(when, pts[-1][1]), (when + 1e-7, lvl)]
         self._want[src] = pts
+
+    def put(self, net: str, volts: float | None, square: tuple | None = None):
+        """What the outside puts on a net: a stick's wiper goes there as a share of its track; any other net needs an instrument,
+        a source behind INSTRUMENT_OHMS (None: taken off again). square: (hertz, share high, low volts) makes it a square wave."""
+        net = net.lstrip("/")
+        if net in self.board.sticks and volts is not None:
+            return self.stick(net, min(max(volts / self.board.nominal(self.plan.get("vcc")), 0.0), 1.0))
+        if net not in self.board.instruments:
+            raise KeyError(f"nothing can be put on {net!r}: it isn't one of the instruments {', '.join(self.board.instruments) or '(none)'}")
+        on, level = self.board.instruments[net]
+        self._want[on] = self._level_shape(volts is not None)
+        if volts is not None:
+            self._want[level] = ("pwm", square[0], square[1], square[2], float(volts)) if square else self._level_shape(volts)
+        return None
+
+    @staticmethod
+    def node(net: str) -> str:
+        """A net's name in ngspice."""
+        return _node(net)
+
+    def supply_volts(self) -> float:
+        """The microcontroller's supply as the circuit has it now."""
+        v = (self.trace[-1]["v"].get(f"v({self.board.vdd})") if self.trace else None) or {}
+        return v.get("last") or self.board.nominal(self.plan.get("vcc"))
+
+    def record(self, nets):
+        """Keep these nets' voltages too; ngspice takes them only before the circuit's first step."""
+        self.board.save |= {f"v({_node(n)})" for n in nets if _node(n) != "0"}
 
     def supply(self, volts: float):
         """The USB host's voltage at its connector."""

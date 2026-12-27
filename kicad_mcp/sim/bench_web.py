@@ -1,11 +1,16 @@
 """The test bench's page: a small local web server (127.0.0.1 only) that draws the board from its PCB
-and puts the bench's controls on the parts. Standard library only.
+and the elements arranged round it (bench_desk). Standard library only; the page loads nothing from elsewhere.
 
-GET  /              the page (bench_ui/index.html)
-GET  /board.svg     the board's top side: solder mask, copper, pads, silkscreen (from kicad-cli)
-GET  /api/plan      the board's inputs and outputs, and where each part sits on the picture
-GET  /api/state     what the board does now; ?since=<uart>:<count>,... returns UART text after that
-POST /api/act       {"do": press|release|set|uart|run|pause|step|restart|speed|mips, ...}
+GET  /                      the page (bench_ui/index.html, bench.css, bench.js, arrange.js)
+GET  /elements/<kind>.js    the file that draws a kind of element
+GET  /board.svg             the board's top side: solder mask, copper, pads, silkscreen (from kicad-cli)
+GET  /api/plan              the board's inputs and outputs, and where each part sits on the picture
+GET  /api/state             what the board does now; ?since=<uart>:<count>,... returns UART text after that
+GET  /api/desk              the kinds of element, the arrangement, and what each joined address is
+GET  /api/offered           everything an element can be joined to, and the elements that suit this board
+GET  /api/samples           how the run stands and what changed since; ?after=<number>&mode=live|circuit
+POST /api/act               {"do": press|release|set|uart|run|pause|step|restart|speed|mips|give|mode, ...}
+POST /api/desk              {"edit": [steps]} (bench_layout.Layout.edit) or {"suggest": true}
 """
 from __future__ import annotations
 
@@ -18,7 +23,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-UI = Path(__file__).with_name("bench_ui") / "index.html"
+from .bench_desk import Desk
+from .bench_layout import COLUMNS, PHONE
+from .bench_suggest import suggest
+
+UI = Path(__file__).with_name("bench_ui")
+FILES = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"), "/bench.css": ("bench.css", "text/css"),
+         "/bench.js": ("bench.js", "text/javascript"), "/arrange.js": ("arrange.js", "text/javascript")}
+# the page's scripts, an element's own file included, can reach this server and nothing else
+POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 HOST = "127.0.0.1"
 MAX_BODY = 64 * 1024
 LAYERS = ("F.Cu", "F.Mask", "F.Silkscreen", "Edge.Cuts")
@@ -26,6 +40,7 @@ LAYERS = ("F.Cu", "F.Mask", "F.Silkscreen", "Edge.Cuts")
 COLOURS = {"F.Cu": "#2e7d3c", "F.Mask": "#d9b55a", "F.Silkscreen": "#f2f2ee", "Edge.Cuts": "#c9c08a"}
 BOARD_FILL, HOLE = "#1f5f2c", "#151515"
 _SERVERS: dict = {}
+_MAKING = threading.Lock()
 
 
 # ----------------------------------------------------------------------------- the board picture
@@ -142,8 +157,38 @@ def _cursors(query: str) -> dict:
     return cur
 
 
+def _desk(bench):
+    """The bench's desk, made when it is first asked for."""
+    with _MAKING:
+        if getattr(bench, "desk", None) is None:
+            bench.desk = Desk(bench)
+        return bench.desk
+
+
+def _page_desk(desk) -> dict:
+    k = desk.kinds
+    return {"kinds": k.all, "wrong_kinds": k.wrong, "elements": desk.layout.page(), "rev": desk.layout.rev, "saved": desk.layout.saved,
+            "file": str(desk.layout.file), "columns": COLUMNS, "phone_columns": PHONE, "joined": desk.describe()}
+
+
+def _offered(desk) -> dict:
+    fitting = suggest(desk.here, desk.kinds, getattr(desk.bench, "picture", None))
+    return {"offered": desk.here.offered(), "fitting": [{k: v for k, v in e.items() if k != "at"} | {"size": e["at"][2:]} for e in fitting]}
+
+
 def _act(bench, a: dict) -> dict:
     do = a.get("do")
+    if do in ("give", "mode") or do in ("run", "pause", "step", "restart") and getattr(bench, "desk", None):
+        desk = _desk(bench)
+        if do == "give":
+            desk.give(a["values"])
+        elif do == "mode":
+            desk.switch(a["mode"])
+        elif do == "step":
+            desk.play(float(a.get("seconds", 0.1)))
+        else:
+            {"run": desk.play, "pause": desk.pause, "restart": desk.restart}[do]()
+        return {"ok": True}
     if do == "press":
         bench.press(a["name"], True)
     elif do == "release":
@@ -180,7 +225,7 @@ def _handler(bench):
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("X-Frame-Options", "DENY")             # no framing by another site (clickjacking)
-            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", POLICY)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -204,8 +249,21 @@ def _handler(bench):
                 return
             u = urlparse(self.path)
             try:
-                if u.path in ("/", "/index.html"):
-                    self._send(200, UI.read_bytes(), "text/html; charset=utf-8")
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                if u.path in FILES:
+                    name, kind = FILES[u.path]
+                    self._send(200, (UI / name).read_bytes(), f"{kind}; charset=utf-8")
+                elif u.path.startswith("/elements/"):
+                    f = _desk(bench).kinds.code.get(u.path[len("/elements/"):].removesuffix(".js"))
+                    self._send(200, f.read_bytes(), "text/javascript; charset=utf-8") if f else self._send(404, b"no such kind", "text/plain")
+                elif u.path == "/api/desk":
+                    self._json(_page_desk(_desk(bench)))
+                elif u.path == "/api/offered":
+                    self._json(_offered(_desk(bench)))
+                elif u.path == "/api/samples":
+                    desk = _desk(bench)
+                    mode = desk.mode
+                    self._json({**desk.status(), "mode": mode, **desk.since(int(q.get("after", 0)) if q.get("mode") == mode else 0, mode)})
                 elif u.path == "/board.svg":
                     pic = getattr(bench, "picture", None)
                     if not pic:
@@ -216,7 +274,7 @@ def _handler(bench):
                     self._json(_page_plan(bench))
                 elif u.path == "/api/state":
                     s = bench.state()
-                    s["uart"], s["uart_total"] = bench.uart_since(_cursors(parse_qs(u.query).get("since", [""])[0]))
+                    s["uart"], s["uart_total"] = bench.uart_since(_cursors(q.get("since", "")))
                     self._json(s)
                 else:
                     self._send(404, b"not found", "text/plain")
@@ -226,7 +284,8 @@ def _handler(bench):
         def do_POST(self):
             if not self._host_ok():
                 return
-            if urlparse(self.path).path != "/api/act":
+            where = urlparse(self.path).path
+            if where not in ("/api/act", "/api/desk"):
                 return self._send(404, b"not found", "text/plain")
             # the page is same-origin; refuse requests a web page on another origin could forge
             origin = self.headers.get("Origin")
@@ -242,9 +301,17 @@ def _handler(bench):
                 return self._json({"error": "give a Content-Length up to 64 KiB"}, 413)
             try:
                 a = json.loads(self.rfile.read(n) or b"{}")
-                self._json(_act(bench, a))
+                if where == "/api/act":
+                    return self._json(_act(bench, a))
+                desk = _desk(bench)
+                if a.get("suggest"):
+                    desk.suggest()
+                    touched = []
+                else:
+                    touched = desk.edit(a["edit"])
+                self._json({**_page_desk(desk), "touched": touched})
             except (KeyError, ValueError, TypeError) as e:
-                self._json({"error": str(e)}, 400)
+                self._json({"error": str(e.args[0]) if e.args else type(e).__name__}, 400)
             except Exception as e:      # noqa: BLE001
                 self._json({"error": str(e)}, 500)
     return H
@@ -265,6 +332,8 @@ def serve(bench, port: int = 0) -> str:
 
 
 def stop(bench):
+    if getattr(bench, "desk", None):
+        bench.desk.close()
     srv = _SERVERS.pop(id(bench), None)
     if srv:
         srv.shutdown()

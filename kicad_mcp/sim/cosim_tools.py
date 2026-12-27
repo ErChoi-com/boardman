@@ -103,8 +103,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
             raise ValueError("give path and elf to start one, or the id of an open one" + (f": {', '.join(_OPEN)}" if _OPEN else ""))
         if len(_OPEN) >= MOST_OPEN:
             raise RuntimeError(f"{MOST_OPEN} co-simulations are open already ({', '.join(_OPEN)}): close one first")
-        from .bench import _find_files
-        sch, _, fw = _find_files(path, elf, firmware, None)
+        from .bench import find_files
+        sch, _, fw = find_files(path, elf, firmware, None)
         extra = _circuit(circuit)
         c = C.Cosim(sch, elf, fw, slice_s=slice_s, **extra)
         try:

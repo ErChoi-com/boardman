@@ -1,0 +1,2 @@
+{"like": "bar", "title": "Thermometer", "about": "A temperature on an upright scale.", "size": [3, 5], "least": [2, 3],
+ "props": {"min": -20, "max": 100, "unit": "°C", "colour": "#c92a2a", "stands": true}}
