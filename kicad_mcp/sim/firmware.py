@@ -50,6 +50,7 @@ from .fw_build import Options as BuildOptions
 from .fw_chips import limits_of
 from .fwsim import chip_for
 from ..checks.verdict import verdict
+from ..silicon.description import pin_key
 
 MIN_GPIO_PINS = 4                     # a part with fewer GPIO-named pins is not taken as the MCU
 FW_SUFFIXES = (".ioc", ".json", ".overlay", ".dts")
@@ -888,12 +889,14 @@ def _table_models(attached: list, out: Path) -> list[str]:
 
 def _chip_models(rp: dict, own: dict, out: Path) -> list[str]:
     """Write the Renode model of each of the user's own chips on the board into out; returns the files to include."""
-    from ..silicon.renode import write_model
+    from ..silicon.renode import inputs, write_model
     used = {d["chip"] for d in rp["attached"] if "chip" in d}
     if unused := sorted(e["path"] for e in own.values() if e["path"] not in used):
         why = "; ".join(f"{d['ref']}: {d['why']}" for d in rp["not_modelled"])
         raise ValueError(f"no part on the board could be simulated as {', '.join(unused)}. Its part number must be the Value of a "
                          f"symbol there, wired to the microcontroller.{f' Parts left out: {why}' if why else ''}")
+    for d in rp["attached"]:
+        d.update({"inputs": inputs(e["chip"]) for e in own.values() if e["path"] == d.get("chip")})
     return [write_model(e["chip"], out).resolve().as_posix() for e in own.values()]
 
 
@@ -1068,8 +1071,11 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
     if not isinstance(inputs, list):
         raise TypeError("inputs must be a list of {at, press|release|adc|pin|read|uart|part: ...}")
     parts: dict = {}
+    pins = {}
     for a in ex.get("attached", []):
         parts.setdefault(a["ref"], []).append(a["path"])
+        if "inputs" in a:                       # a chip of the user's own, whose pins go by their names on the symbol
+            pins[a["ref"]] = a["inputs"]
     out = []
     for i, e in enumerate(inputs):
         w = f"inputs[{i}]"
@@ -1121,6 +1127,9 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
                     raise ValueError(f"{w}.set: {prop!r} is not a property name")
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
                     raise ValueError(f"{w}.set.{prop}: a number")
+                if known := pins.get(e["part"]):
+                    if (prop := pin_key(prop)) not in known:
+                        raise ValueError(f"{w}.set: {e['part']} has no input {prop} that can be set (it has {', '.join(known)})")
                 cmds.append(f"{paths[0]} {prop} {v!r}")
         else:   # adc, pin: a pin of the MCU
             pin = pin_name(e[act]) if S is not None else None

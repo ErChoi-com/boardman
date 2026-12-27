@@ -1,0 +1,68 @@
+{
+ "part": "BLOCKINPUTS",
+ "top": "inputs",
+ "sources": [
+  "inputs.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 44000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "A pin counts as on when four looks in a row, MS milliseconds together, find it on, and as off in the same way.",
+  "R2": "What is shorter than three looks never counts.",
+  "R3": "Going on and going off are each told once.",
+  "R4": "The pins don't disturb each other."
+ },
+ "block": {
+  "says": "buttons and switches without bounce",
+  "parameters": {
+   "N": {
+    "is": 8,
+    "least": 1,
+    "most": 16,
+    "says": "pins"
+   },
+   "MS": {
+    "is": 8,
+    "least": 1,
+    "most": 1000,
+    "says": "milliseconds that a level must hold"
+   },
+   "LOW": {
+    "is": 1,
+    "least": 0,
+    "most": 1,
+    "says": "1: a pin at 0 is on, as with a button to ground"
+   },
+   "HZ": "clock"
+  },
+  "pins": {
+   "in": ""
+  },
+  "registers": [
+   {
+    "name": "state",
+    "port": "state",
+    "bits": "N",
+    "says": "1 for each that is on"
+   }
+  ],
+  "events": [
+   {
+    "name": "on",
+    "port": "on",
+    "count": "N"
+   },
+   {
+    "name": "off",
+    "port": "off",
+    "count": "N"
+   }
+  ]
+ }
+}

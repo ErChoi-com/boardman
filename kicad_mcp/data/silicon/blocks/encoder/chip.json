@@ -1,0 +1,69 @@
+{
+ "part": "BLOCKENCODER",
+ "top": "encoder",
+ "sources": [
+  "encoder.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 1000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "The position goes up by one for each edge while A leads B, and down by one while B leads A.",
+  "R2": "A pulse of HOLD clocks or less on a line is not a step.",
+  "R3": "Where the encoder rests at power-up is position 0, and no step or click is told.",
+  "R4": "A click is told once for every CLICK steps one way; going back and forth between two resting places tells none.",
+  "R5": "Both lines changing at once sets MISSED, which stays until it is cleared."
+ },
+ "block": {
+  "says": "a rotary encoder: position, and a click for each resting place",
+  "parameters": {
+   "HOLD": {
+    "is": 63,
+    "least": 0,
+    "most": 65000,
+    "says": "clocks that a level must hold, less one"
+   },
+   "CLICK": {
+    "is": 4,
+    "least": 1,
+    "most": 4,
+    "says": "steps from one resting place to the next: 4, 2 or 1"
+   }
+  },
+  "pins": {
+   "a": "a",
+   "b": "b"
+  },
+  "registers": [
+   {
+    "name": "position",
+    "port": "position",
+    "bits": 16,
+    "signed": true,
+    "says": "steps since power-up"
+   },
+   {
+    "name": "missed",
+    "port": "missed",
+    "bits": 1,
+    "read": "clear",
+    "says": "steps were too fast to see. Reading it clears it"
+   }
+  ],
+  "events": [
+   {
+    "name": "up",
+    "port": "up"
+   },
+   {
+    "name": "down",
+    "port": "down"
+   }
+  ]
+ }
+}

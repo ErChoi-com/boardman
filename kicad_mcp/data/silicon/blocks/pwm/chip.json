@@ -1,0 +1,56 @@
+{
+ "part": "BLOCKPWM",
+ "top": "pwm",
+ "sources": [
+  "pwm.v"
+ ],
+ "clock": {
+  "pin": "clk",
+  "hz": 1000000
+ },
+ "reset": {
+  "pin": "rst_n",
+  "active": "low"
+ },
+ "must": {
+  "R1": "An output is on for LEVEL of every 255 parts of the time: 0 is never on, 255 is never off.",
+  "R2": "At power-up all are off.",
+  "R3": "While safe is 1 all are off, at once.",
+  "R4": "The outputs don't disturb each other."
+ },
+ "block": {
+  "says": "outputs that are on for part of the time, for LEDs and small motors",
+  "parameters": {
+   "N": {
+    "is": 4,
+    "least": 1,
+    "most": 8,
+    "says": "outputs"
+   },
+   "RATE": {
+    "is": 1000,
+    "least": 20,
+    "most": 100000,
+    "says": "times a second, about"
+   },
+   "HZ": "clock"
+  },
+  "pins": {
+   "out": ""
+  },
+  "registers": [
+   {
+    "name": "level",
+    "port": "level",
+    "bits": 8,
+    "count": "N",
+    "write": true,
+    "reset": 0,
+    "says": "0 off to 255 on"
+   }
+  ],
+  "joins": {
+   "safe": 0
+  }
+ }
+}

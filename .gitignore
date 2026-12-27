@@ -58,3 +58,4 @@ examples/chips/*/fpga/
 
 # SVDs under ST's end-user licence, fetched by tests/fetch_modelgen_svds.py, not committed
 tests/data/modelgen_adc/svd/cmsis-svd-data/
+kicad_mcp/data/silicon/blocks/*/waves/

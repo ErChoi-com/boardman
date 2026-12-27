@@ -47,11 +47,14 @@ struct Chip {
 #if VM_TRACE
     std::unique_ptr<VerilatedVcdC> vcd;
 #endif
-    // Registers start at random values, the same in each run, so that one without a reset doesn't look right by luck. Inputs start at 0
-    void start() {
-        ctx.randReset(2); ctx.randSeed(1); ctx.traceEverOn(VM_TRACE);
+    // Registers start at random values, the same for the same seed, so that one without a reset doesn't look right by luck. Inputs start
+    // at 0. fault: which of the faults planted in the Verilog is there (planted.py), 0 for none
+    void start(int seed, int fault) {
+        ctx.randReset(2); ctx.randSeed(seed); ctx.traceEverOn(VM_TRACE);
         top.reset(new Vchip{&ctx, "chip"});
         for (int i = 0; i < @PINS@; i++) put(i, 0);
+        @FAULT@
+        (void)fault;
         top->eval();            // Verilator sees no edge in its first eval, and a reset not in step with the clock is an edge to it
     }
 
@@ -93,16 +96,32 @@ template <class F> long long guarded(void* h, F f) {
 }  // namespace
 
 // folder: the chip's, in UTF-8. The chip is there even if it stopped at once: chip_error says so.
-API void* chip_new(const char* folder) {
+API void* chip_start(const char* folder, int seed, int fault) {
     Chip* c = new Chip;
-    guarded(c, [&](Chip& chip) { InFolder there(folder); chip.start(); return 0; });
+    guarded(c, [&](Chip& chip) { InFolder there(folder); chip.start(seed, fault); return 0; });
     return c;
 }
+API void* chip_new(const char* folder) { return chip_start(folder, 1, 0); }
 API void chip_free(void* h) { delete static_cast<Chip*>(h); }
 API const char* chip_error(void* h) { return static_cast<Chip*>(h)->error.c_str(); }
 API int chip_get(void* h, int pin) { return static_cast<Chip*>(h)->top ? static_cast<Chip*>(h)->get(pin) : 0; }
 API int chip_set(void* h, int pin, int v) {
     return (int)guarded(h, [&](Chip& c) { c.change(pin, v != 0); return 0; });
+}
+// All pins at once, a bit for each; and those of mask set in one moment
+API unsigned long long chip_all(void* h) {
+    Chip* c = static_cast<Chip*>(h);
+    unsigned long long v = 0;
+    if (c->top) for (int i = 0; i < @PINS@; i++) v |= (unsigned long long)c->get(i) << i;
+    return v;
+}
+API int chip_put(void* h, unsigned long long mask, unsigned long long v) {
+    return (int)guarded(h, [&](Chip& c) {
+        if (c.moments + 1 < @HALF_PS@) { c.ctx.timeInc(1); c.moments++; }
+        for (int i = 0; i < @PINS@; i++) if (mask >> i & 1) c.put(i, v >> i & 1);
+        c.eval();
+        return 0;
+    });
 }
 // Runs n clocks, or fewer: it stops at the clock that changes an output. Returns how many are left.
 API long long chip_run(void* h, long long n) {

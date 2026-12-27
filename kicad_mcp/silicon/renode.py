@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .build import Built, build
+from .build import Built, Pin, build
 from .description import SPI_PINS, load, pin_key
 from .fpga import device, fresh, notes as pin_notes
 from .sim import RESET_CLOCKS
@@ -43,6 +43,15 @@ def load_chips(paths) -> dict:
     return out
 
 
+def _settable(built: Built) -> list[tuple[int, Pin]]:
+    """The chip's inputs that a run may set by name, each with its number."""
+    return [(i, p) for i, p in enumerate(built.pins) if not p.output and built.role(p) not in ("clock", "sck", "mosi")]
+
+
+def inputs(built: Built) -> list[str]:
+    return [p.key for _, p in _settable(built)]
+
+
 def write_model(built: Built, out: Path) -> Path:
     """The chip's C# model into the folder out."""
     d = built.description
@@ -54,7 +63,7 @@ def write_model(built: Built, out: Path) -> Path:
               "RESET": str(built.number(d.reset)) if d.reset else "-1", "RESET_ACTIVE": str(d.reset_active), "MODE": str(d.spi.mode if d.spi else 0),
               "OUTPUTS": ", ".join(str(i) for i, p in enumerate(built.pins) if p.output and built.role(p) != "miso"),
               "PROPERTIES": "\n".join(f"        public int {p.key} {{ get {{ return get(chip, {i}); }} set {{ Input({i}, value != 0); }} }}"
-                                      for i, p in enumerate(built.pins) if not p.output and built.role(p) not in ("clock", "sck", "mosi"))}
+                                      for i, p in _settable(built))}
     text = MODEL.read_text(encoding="utf-8")
     for k, v in values.items():
         text = text.replace(f"@{k}@", v)
