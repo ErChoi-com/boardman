@@ -6,6 +6,8 @@ made at all ("no path even with every other connection ripped up"). Taken up and
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pcbnew
 
 from kicad_mcp.pcb import board as B
@@ -265,3 +267,126 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert G._open(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
+    """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
+    battery's 1.5 A over 0.13 mm. A net with a stated current goes only where it stands right at the end."""
+    _walled_in(board, 1.7, 1.2)
+    B.place_footprint(board, R0603, "R5", "1k", 112, 117)
+    B.place_footprint(board, R0603, "R6", "1k", 130, 117)
+    R.assign_net(board, "P", ["R5.2", "R6.1"])
+    b = load(board)
+    p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in (("R5", "2"), ("R6", "1")))
+    t = pcbnew.PCB_TRACK(b)
+    t.SetStart(p), t.SetEnd(q), t.SetLayer(pcbnew.F_Cu), t.SetWidth(1000000), t.SetNet(b.FindNet("P"))
+    b.Add(t)
+    uid = t.m_Uuid.AsString()
+    save(b, board)
+    forget(board)
+    with open(board, "rb") as f:
+        was = f.read()
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
+    plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
+    seen = {}
+    for name, wide in (("said", {"P": {"amps": 2, "width_mm": 1.0}}), ("not said", None)):
+        with open(board, "wb") as f:
+            f.write(was)
+        forget(board)
+        mm, G.GIVE_WAY_MM = G.GIVE_WAY_MM, (3.0,)
+        try:
+            out = G._give_way(board, set(), plan, None, failed, wide)
+        finally:
+            G.GIVE_WAY_MM = mm
+        assert out["unrouted_after"] == 0, out
+        seen[name] = uid in _tracks(board)
+    assert seen == {"said": True, "not said": False}
+
+
+def test_what_crosses_a_plane_without_need_is_brought_back(board):
+    """Laid across the supply while the way outside was shut, and open again since: S goes back to the signal layers."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    for ref, x, y in (("R1", 110, 120), ("R2", 140, 120), ("R9", 110, 135)):
+        B.place_footprint(board, R0603, ref, "1k", x, y)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+    R.assign_net(board, "GND", ["R9.1"])
+    R.assign_net(board, "+3V3", ["R9.2"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    b = load(board)
+    p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in (("R1", "2"), ("R2", "1")))
+    for at in (p, q):
+        v = pcbnew.PCB_VIA(b)
+        v.SetPosition(at), v.SetWidth(600000), v.SetDrill(300000), v.SetNet(b.FindNet("S"))
+        b.Add(v)
+    t = pcbnew.PCB_TRACK(b)
+    t.SetStart(p), t.SetEnd(q), t.SetLayer(b.GetLayerID("In2.Cu")), t.SetWidth(200000), t.SetNet(b.FindNet("S"))
+    b.Add(t)
+    save(b, board)
+    forget(board)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    given = {"global": {"time_budget_s": 10}}
+    whole = G._kept_whole(load(board), given)
+    uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
+    assert G._back_from_planes(board, set(), whole, given, None, {}) and G._open(board) == 0
+    assert not G._crossings(board, set())
+
+
+def test_what_can_come_back_from_a_plane_does_though_another_net_cannot(board):
+    """S and T cross the supply's plane, and T's pad stands in a ring of older copper on both outsides: all or nothing left both
+    there. S comes back, T stays, and nothing is open."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    for ref, x, y in (("R1", 110, 120), ("R2", 140, 120), ("R3", 110, 128), ("R4", 140, 128), ("R9", 110, 140)):
+        B.place_footprint(board, R0603, ref, "1k", x, y)
+    for net, pads in (("S", ["R1.2", "R2.1"]), ("T", ["R3.2", "R4.1"]), ("GND", ["R9.1"]), ("+3V3", ["R9.2"]), ("W", ["R3.1"])):
+        R.assign_net(board, net, pads)
+    ring = [[107, 125], [113, 125], [113, 131], [107, 131], [107, 125]]
+    for layer in ("F.Cu", "B.Cu"):
+        R.add_track(board, ring, layer=layer, width_mm=0.2, net="W")
+    R.add_track(board, [[108, 128], [107, 128]], width_mm=0.2, net="W")
+    R.add_via(board, 107, 125, net="W")
+    old = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    b = load(board)
+    for net, one, two in (("S", "R1", "R2"), ("T", "R3", "R4")):
+        p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in ((one, "2"), (two, "1")))
+        for at in (p, q):
+            v = pcbnew.PCB_VIA(b)
+            v.SetPosition(at), v.SetWidth(600000), v.SetDrill(300000), v.SetNet(b.FindNet(net))
+            b.Add(v)
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(p), t.SetEnd(q), t.SetLayer(b.GetLayerID("In2.Cu")), t.SetWidth(200000), t.SetNet(b.FindNet(net))
+        b.Add(t)
+    save(b, board)
+    forget(board)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    given = {"global": {"time_budget_s": 10}}
+    was = G._open(board)
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"S", "T"}
+    assert G._back_from_planes(board, old, G._kept_whole(load(board), given), given, None, {})
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and G._open(board) <= was
+
+
+def test_no_track_goes_under_a_screws_head(board):
+    """A track passed an M3 hole at 0.3 mm, under the screw's head: it goes round the hole's courtyard now, on both outsides. A
+    region of the plan that covers the hole says itself what may be there."""
+    B.place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "M3", 120, 120)
+    for ref, x in (("R1", 112), ("R2", 128)):
+        B.place_footprint(board, R0603, ref, "1k", x, 122)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+
+    def nearest():
+        c = pcbnew.SHAPE_CIRCLE(pt(120, 120), 1)
+        return min(t.GetEffectiveShape(t.GetLayer()).GetClearance(c) for t in load(board).GetTracks()) / 1e6
+    own = {"regions": [{"rect": [116, 116, 124, 124], "cost": 1.0}]}
+    before = Path(board).read_bytes()
+    out = G.route_board(board, plan=own)
+    assert out["routed"] == 1 and nearest() < 2.5, nearest()
+    Path(board).write_bytes(before)
+    forget(board)
+    out = G.route_board(board)
+    assert out["routed"] == 1 and nearest() > 3.2, (nearest(), out["failed"])

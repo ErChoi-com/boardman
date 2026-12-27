@@ -29,6 +29,8 @@ from __future__ import annotations
 import math
 import re
 
+from ..kicad.sexpr import NEAR
+
 
 
 class _holes:  # from copper's pcb/holes.py
@@ -45,6 +47,7 @@ REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|
                     r"REG|BUCK|BOOST|MP1584|MP2\d\d\d|TPS\d|LM2596|SY8\d|AP3\d\d\d|LP29\d\d|NCP1\d\d)", re.I)
 
 
+MOUNT_PAD = re.compile(r"M(P|\d+)?$")       # a pad that holds a connector down and carries nothing, as KiCad's library names it
 SIDES = ("top", "both")     # auto_place's sides: the top only, or both
 
 
@@ -846,11 +849,13 @@ BIG_MM2 = 60.0          # a courtyard this big goes to the other side only when 
 
 # ── the placer ────────────────────────────────────────────────────────────
 NO_ROOM = 1e3       # what a member that finds no room costs its group, in mm of broken limits
+SPREAD_MM = 3.0        # limits a group of parts may miss, added up, before its chip looks over the whole board for a better place
 
 
 class Placer:
     def __init__(self, parts, outline, spacing=None, edge=0.5, grid=0.5, ground_weight=None, tracks=None,
                  rules=None, two_sided=False, want=None):
+        self.together: list[list[str]] = []     # groups of refs the user wants close to each other
         self.two = two_sided            # parts on both sides; want: {ref: side} the user gave
         self.parts = parts
         self.rules = validate_rules(rules)
@@ -1200,7 +1205,7 @@ class Placer:
                         best = (key, spot, k, fs)
                     self._unplace(placed)
             self._unplace([a])
-            if i + 1 == near and best[0][0] >= NO_ROOM:     # some member found no room at any of them: look farther off
+            if i + 1 == near and best[0][0] > SPREAD_MM:    # torn apart, or no room for one of them, at every spot: look farther off
                 b = self.box
                 if self.two and a.if_no_room:
                     a.sides = ("top", "bottom")
@@ -1376,23 +1381,27 @@ class Placer:
             p.overhang = was
         return False
 
+    @staticmethod
+    def _behind(p) -> tuple[float, float]:
+        """Where the pads that carry something sit from the middle of the body, as a part of the body's own size that way:
+        a long plug's pads are at its back though they are near its middle for its length, and its mounting tabs stand
+        on the other side."""
+        lb, pads = p.lbox, [d for d in p.pads if not MOUNT_PAD.match(str(d.get("num") or ""))] or p.pads
+        if not pads:
+            return 0.0, 0.0
+        return ((sum(d["lx"] for d in pads) / len(pads) - (lb[0] + lb[2]) / 2) / max(lb[2] - lb[0], 1e-6),
+                (sum(d["ly"] for d in pads) / len(pads) - (lb[1] + lb[3]) / 2) / max(lb[3] - lb[1], 1e-6))
+
     def either_way(self, p) -> bool:
-        """A connector that shows no mouth: that would be a "PCB Edge" marker, or pads at the back of the body."""
-        lb, n = p.lbox, len(p.pads)
-        if p.edge_hint or not n:
+        """A connector that shows no mouth: that would be a "PCB Edge" marker, or pads at the back of the body. One that
+        takes its plug from above has none."""
+        if p.edge_hint or not p.pads:
             return False
-        off = math.hypot(sum(d["lx"] for d in p.pads) / n - (lb[0] + lb[2]) / 2,
-                         sum(d["ly"] for d in p.pads) / n - (lb[1] + lb[3]) / 2)
-        return off <= 0.18 * max(lb[2] - lb[0], lb[3] - lb[1])
+        return "vertical" in (p.fpid or "").lower() or max(map(abs, self._behind(p))) <= 0.18
 
     def _edge_rot(self, p, edge):
         lb = p.lbox
         cx, cy = (lb[0] + lb[2]) / 2, (lb[1] + lb[3]) / 2
-        if p.pads:
-            px = sum(pd["lx"] for pd in p.pads) / len(p.pads) - cx
-            py = sum(pd["ly"] for pd in p.pads) / len(p.pads) - cy
-        else:
-            px = py = 0
         w, h = lb[2] - lb[0], lb[3] - lb[1]
         out = {"left": (-1, 0), "right": (1, 0), "top": (0, -1), "bottom": (0, 1)}[edge]
         if p.edge_hint:
@@ -1403,14 +1412,31 @@ class Placer:
                 mx = 0
             return max((0, 90, 180, 270), key=lambda r: p.ltf(mx, my, r)[0] * out[0] + p.ltf(mx, my, r)[1] * out[1])
         if not self.either_way(p):
-            mx, my = -px, -py
+            px, py = self._behind(p)
+            mx, my = (-px, 0) if abs(px) > abs(py) else (0, -py)
             best = max((0, 90, 180, 270), key=lambda r: p.ltf(mx, my, r)[0] * out[0] + p.ltf(mx, my, r)[1] * out[1])
             return best
         # symmetric header: long axis along the edge
         along_x = edge in ("top", "bottom")
         return 0 if (w >= h) == along_x else 90
 
-    def run(self):
+    def missed(self) -> tuple[float, dict]:
+        """(mm by which the hard limits are missed, all together; {regulator: mm, of its power stage alone})."""
+        pos = lambda ref, i: self.by_ref[ref].pad_pos(self.by_ref[ref].pads[i])  # noqa: E731
+        whole, stage = 0.0, {st["regulator"].ref: 0.0 for st in self.stages}
+        for lim in {id(x): x for lims in self.limits_of.values() for x in lims}.values():
+            on = [self.by_ref[r] for r in limit_refs(lim)]
+            if not all(q.placed for q in on):
+                continue
+            mm_off = limit_excess(lim, pos, lambda r: self.by_ref[r].rect(), self.apart_mm(lim))
+            whole += mm_off
+            of = {q.stage or q.ref for q in on}
+            if len(of) == 1 and of <= set(stage):
+                stage[of.pop()] += mm_off
+        return whole, stage
+
+    def run(self, head=()):
+        """head: the regulators whose power stage goes down before everything else of a board placed on both sides."""
         parts = [p for p in self.parts if not p.fixed]
         mcu = self.mcu
         conns = [p for p in parts if p.role == "connector"]
@@ -1519,12 +1545,18 @@ class Placer:
                     hug.setdefault(q.anchor[0].ref, []).append(q)
             theirs = {c.ref: ref for ref, cs in hug.items() for c in cs}
             group = {q.ref: q.stage or theirs.get(q.ref, q.ref) for q in seq}      # a power stage goes down whole
+            wished = set()
+            for flock in self.together:         # and so do parts the user wants together
+                mine = [r for r in flock if group.get(r) == r and r not in hug]
+                group.update({r: mine[0] for r in mine})
+                wished.update(mine)
             size = {}
             for q in seq:
                 size[group[q.ref]] = size.get(group[q.ref], 0.0) + q.area()
             seq.sort(key=lambda q: q.ref in theirs)         # the chip before its caps
-            first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs]
-            first.sort(key=lambda q: -size[group[q.ref]])       # the largest first; sorting keeps a stage's own order
+            first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs or q.ref in wished]
+            turn = {ref: k for k, ref in enumerate(head)}
+            first.sort(key=lambda q: (turn.get(group[q.ref], len(turn)), -size[group[q.ref]]))     # head, then the largest; a stage keeps its order
             seq = first + [q for q in seq if q not in first]
         # generic parts: most-connected-to-placed first
         fixed_seq = [p for p in seq if p.role != "other" and p.role != "switch"]

@@ -215,12 +215,40 @@ def _crossings(some, others) -> int:
 # ----------------------------------------------------------------------------- the constrained greedy placer
 class ConstrainedPlacer(P.Placer):
     """placer.Placer whose legal() also keeps region parts inside their region and every part clear
-    of polygonal keep-outs (rectangular keep-outs come in as locked #OBST parts, like holes)."""
+    of polygonal keep-outs (rectangular keep-outs come in as locked #OBST parts, like holes), and whose cost
+    knows the wishes `together` and `apart`: on a full board the annealing can't make up for a first layout that didn't."""
 
-    def __init__(self, parts, outline, regions=None, polys=None, **kw):
+    def __init__(self, parts, outline, regions=None, polys=None, together=(), apart=(), **kw):
         self.regions = regions or {}
         self.polys = polys or []        # (bbox, polygon, the side it is on or None for both)
         super().__init__(parts, outline, **kw)
+        self.together = [list(g) for g in together]
+        self.apart: dict[str, list] = {}
+        for a, b, d in apart:
+            self.apart.setdefault(a, []).append((b, d))
+            self.apart.setdefault(b, []).append((a, d))
+        self.mates = {r: [q for g in self.together if r in g for q in g if q != r] for g in self.together for r in g}
+
+    def _middle(self, q, *at):
+        r = q.rect(*at)
+        return (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+
+    def cost(self, p, x, y, rot, side=None):
+        c = super().cost(p, x, y, rot, side)
+        near = [q for q in map(self.by_ref.get, self.mates.get(p.ref, ())) if q.placed]
+        far = [(q, d) for q, d in ((self.by_ref[r], d) for r, d in self.apart.get(p.ref, ())) if q.placed]
+        if near or far:
+            mx, my = self._middle(p, x, y, rot, side)
+            off = lambda q: math.hypot(mx - self._middle(q)[0], my - self._middle(q)[1])  # noqa: E731
+            c += self.rules["together_weight"] * max(map(off, near), default=0.0)
+            c += self.rules["apart_weight"] * sum(max(0.0, d - off(q)) for q, d in far)
+        return c
+
+    def target(self, p):
+        near = [self._middle(q) for q in map(self.by_ref.get, self.mates.get(p.ref, ())) if q.placed]
+        if near and not (p.anchor and p.anchor[0].placed):
+            return sum(x for x, _ in near) / len(near), sum(y for _, y in near) / len(near)
+        return super().target(p)
 
     def legal(self, p, x, y, rot, side=None):
         if not super().legal(p, x, y, rot, side):
@@ -417,7 +445,7 @@ class Annealer:
                 p.anchor[0] is pl.mcu or (p.role == "xtal_cap" and p.anchor[0].anchor and p.anchor[0].anchor[0] is pl.mcu))])
         self.groups = [[self.by[r] for r in g] for g in groups
                        if len(g) > 1 and all(r in movable and not self.edge.get(r) for r in g)]
-        self.c_eff = cons   # the soft thresholds in force (raised from the wiring-only result in run())
+
         self.pen_refs = set(self.soft_refs) | {t[0] for t in self.leash} | {t[2] for t in self.leash} | \
             {r for ring in self.loops for r, _ in ring} | set(self.limits_of)
         self.pen = self.penalty()
@@ -466,7 +494,7 @@ class Annealer:
         self.rats = sum(self.nl.values()) + self.rules["cross_weight"] * self.crossed
 
     def penalty(self) -> float:
-        c = self.c_eff
+        c = self.cons
         pen = 0.0
         pp = self.pp
         soft = self.soft_on and self.soft_refs
@@ -729,10 +757,10 @@ class Annealer:
 
     def run(self, effort: float) -> dict:
         """Anneal from the greedy state. Without soft constraints: one chain on the wiring.
-        With them: first a wiring-only chain (W), then a chain with the penalties (S) whose apart /
-        hot thresholds are raised to what W already achieved; S wins only if its total cost is lower
-        AND no soft measure is worse than W's - so a soft constraint only ever moves the board its
-        way. The greedy start is kept unless something beats it."""
+        With them: first a wiring-only chain (W), then a chain with the penalties (S); S wins only if its total cost
+        is lower AND no soft measure is worse than W's, or further from what was asked than W's - so a soft constraint
+        only ever moves the board its way. A distance beyond the one asked for is not held on to: parts that happened
+        to stand 19 mm apart where 9 was asked were locked by it. The greedy start is kept unless something beats it."""
         start = self._state()
         info = {"iterations": 0, "chains": 0}
         if not self.mov or effort <= 0:
@@ -757,10 +785,7 @@ class Annealer:
             w = start
             self._restore(w)
         w_tog, w_apart, w_hot = self.metrics()
-        # chain S: with the penalties, thresholds no lower than W reached
         c = self.cons
-        self.c_eff = dict(c, apart=[(a, b, max(m, dw)) for (a, b, m), dw in zip(c["apart"], w_apart)],
-                          hot_spacing=max(c["hot_spacing"], w_hot or 0.0))
         self.soft_on = True
         self._restore(w)
         w_cost = self.cost()
@@ -768,8 +793,8 @@ class Annealer:
         self._chain(iters)
         s_cost = self.cost()
         s_tog, s_apart, s_hot = self.metrics()
-        ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= b - 1e-6 for a, b in zip(s_apart, w_apart))
-              and (s_hot is None or s_hot >= w_hot - 1e-6))
+        ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= min(b, m) - 1e-6 for a, b, (_, _, m) in zip(s_apart, w_apart, c["apart"]))
+              and (s_hot is None or s_hot >= min(w_hot, c["hot_spacing"]) - 1e-6))
         used = ok and s_cost < w_cost - 1e-9
         if not used:
             self._restore(w)
@@ -954,14 +979,29 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                                   [q for q in poly2 if q[2] is None], grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")
-    for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
-        by[x].avoid.add(y)
-        by[y].avoid.add(x)
     before = P.ratsnest(parts)
-    pl = ConstrainedPlacer(parts, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
-                           grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
-                           two_sided=two, want=cons["side"])
-    pl.run()
+
+    def start(head):
+        ps = _parts(snapshot, refs, keep, keepouts, two)
+        of = {p.ref: p for p in ps}
+        for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
+            of[x].avoid.add(y)
+            of[y].avoid.add(x)
+        got = ConstrainedPlacer(ps, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
+                                grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
+                                two_sided=two, want=cons["side"], together=cons["together"], apart=cons["apart"])
+        got.run(head)
+        return got
+    pl, head = start(()), []
+    while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
+        torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
+        if not torn:
+            break
+        head.insert(0, torn[0])
+        other = start(head)
+        rank = lambda q: (len(q.unplaced_refs), q.missed()[0])  # noqa: E731
+        pl = min(pl, other, key=rank)
+    parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     info = None
     if optimize == "anneal":
@@ -983,6 +1023,9 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     return {"moves": moves, "score_before": before, "score_after": P.ratsnest(parts), "unplaced": unplaced,
             "spacing": pl.spacing, "fill_ratio": round(pl.fill, 3), "roles": roles, "constraints_report": rep,
             "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two)}
+
+
+TURNS = 3       # how often a power stage that came out torn is put first and the board placed again
 
 
 def _is_rect_poly(poly, bbox) -> bool:

@@ -33,6 +33,7 @@ from pathlib import Path
 
 from ..app import mcp, resolve_fp_lib
 from ..kicad.sexpr import GROUND, NEAR
+from ..kicad.workers import run_all
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
@@ -647,7 +648,6 @@ def _restore(out: Path, before: dict | None):
 def _draw(sheets: dict[str, dict]) -> dict:
     """Draw every sheet; {sheet: paper}. The sheets don't depend on each other, and a big one takes minutes: they are
     drawn side by side, each in a process of its own, when there is more than one worth a process."""
-    from ..kicad.workers import run_all
     big = sum(v["parts"] >= OWN_PROCESS for v in sheets.values())
     specs = [{"worker": "kicad_mcp.design.netlist_design:draw_sheet", "name": str(i), **v} for i, v in enumerate(sheets.values())]
     if big > 1:

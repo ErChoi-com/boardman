@@ -41,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..kicad.workers import run_all  # noqa: F401
+from ..kicad.workers import run_all  # noqa: F401  (the searches call it as E.run_all)
 
 FILE = "boardman_constraints.json"
 SIDES = ("pcb", "schematic")

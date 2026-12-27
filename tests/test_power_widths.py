@@ -210,3 +210,59 @@ def test_inside_a_board_the_width_for_a_current_is_not_enough_so_the_net_stays_o
     mine = layers({"nets": {"*VMOT": {"layers": ["In2.Cu"]}}})
     assert mine["*VMOT"] == ["In2.Cu"] and mine["VMOT"] is None and mine["MA1"] == ["F.Cu", "B.Cu"]
     assert set(layers({"global": {"layers": ["F.Cu", "In2.Cu"]}}).values()) == {None}
+
+
+def test_a_current_the_class_carries_outside_and_not_inside_keeps_its_net_outside(work):
+    """0.45 A from a USB socket went over 0.1 mm of thin inner copper that carries 0.17: it needed no wider track, so
+    nothing was said of the net and any layer would do."""
+    from kicad_mcp.pcb.routing import set_copper_layers
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 0.5}})
+    assert _with_current_widths(pcb, None) == (None, {})
+    set_copper_layers(pcb, 6)
+    plan, said = _with_current_widths(pcb, None)
+    f = next(v for n, v in plan["nets"].items() if n.lstrip("/") == "VMOT")
+    assert f["layers"] == ["F.Cu", "B.Cu"] and f["width"] == 0.2 and said["widths_for_current"], plan
+
+
+def test_signals_make_room_for_a_supply_that_stands_too_thin(board):
+    """A signal beside the supply's track left it 0.2 mm wide where its current asks for 1: the signal goes round, the supply
+    gets its width, and everything is joined. A track that was there before the run stays, and so does the thin place."""
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    for ref, x, y in (("R1", 105, 120), ("R2", 145, 120), ("R3", 115, 115), ("R4", 135, 115)):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "1", x, y)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "S", ["R3.2", "R4.1"])
+    at = lambda r, n: [c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()]  # noqa: E731
+    R.add_track(board, [at("R1", "2"), at("R2", "1")], width_mm=0.2, net="P")
+    R.add_track(board, [at("R3", "2"), [116, 119.6], [134, 119.6], at("R4", "1")], width_mm=0.2, net="S")
+    wide, plan = {"P": {"amps": 2, "width_mm": 1.0}}, {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
+    assert G._widened(board, set(), wide) in (0, 1, 2)
+    old = {t.m_Uuid.AsString() for t in load(board).GetTracks() if t.GetNetname() == "S"}
+    thin = lambda: sum(t.GetLength() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetWidth() < 900000) / 1e6  # noqa: E731
+    before = thin()
+    assert before > 15 and G._room_for_power(board, old, plan, None, {}, wide) == 0 and thin() == before
+    assert G._room_for_power(board, set(), plan, None, {}, wide) >= 1
+    assert thin() < 2 and G._open(board) == 0
+    assert not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error" and v["type"] == "clearance"]
+
+
+def test_a_pours_via_makes_room_for_a_supply_too(board):
+    """The via that takes a pad to its pour stood 0.6 mm from a supply's track and kept it at 0.2 mm: it goes with its stub,
+    the pad gets another via, and the supply its width."""
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    for ref, x, y in (("R1", 105, 120), ("R2", 145, 120), ("R3", 125, 122.5)):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "1", x, y)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "GND", ["R3.1"])
+    R.add_zone(board, "GND", layer="B.Cu")
+    at = lambda r, n: [c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()]  # noqa: E731
+    pad = at("R3", "1")
+    R.add_track(board, [at("R1", "2"), at("R2", "1")], width_mm=0.2, net="P")
+    R.add_track(board, [pad, [pad[0], 120.6]], width_mm=0.2, net="GND")
+    R.add_via(board, pad[0], 120.6, net="GND")
+    wide, plan = {"P": {"amps": 2, "width_mm": 1.0}}, {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
+    thin = lambda: sum(t.GetLength() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetWidth() < 900000) / 1e6  # noqa: E731
+    G._widened(board, set(), wide)
+    assert thin() > 0.5 and G._room_for_power(board, set(), plan, None, {}, wide) == 1
+    assert thin() == 0 and G._open(board) == 0
+    assert not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_dangling", "via_dangling")]

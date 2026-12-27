@@ -181,3 +181,48 @@ def test_the_copper_a_chip_has_on_the_other_side_keeps_parts_off(board, turn):
     for gap, hit in ((0.13, True), (0.23, False)):
         for r in ((x1 + gap, y0, x1 + 2, y1), (x0 - 2, y0, x0 - gap, y1), (x0, y1 + gap, x1, y1 + 2), (x0, y0 - 2, x1, y0 - gap)):
             assert u.through_hits(r, 0.2) is hit, (turn, gap, r)
+
+
+def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kept(work, monkeypatch):
+    """What goes down first takes the good place: on a flight controller the second supply's coil landed 14 mm from its
+    regulator, whatever the seed. With that supply first both came out whole."""
+    from kicad_mcp.pcb import place_anneal as A
+    case = gen_board(random.Random(2), bucks=2, holes=True, size=(38, 28))
+    runs, real = [], A.ConstrainedPlacer.run
+
+    def run(self, head=()):
+        out = real(self, head)
+        runs.append((tuple(head), len(self.unplaced_refs), self.missed()[0], {p.ref: (p.x, p.y) for p in self.parts if p.placed}))
+        return out
+    monkeypatch.setattr(A.ConstrainedPlacer, "run", run)
+    pcb = build(work, case, "torn")
+    auto_place(pcb, sides="both", effort=0)
+    assert runs[0][0] == () and len(runs) > 1 and runs[1][0][0] in ("U10", "U11"), [r[:3] for r in runs]
+    best = min(runs, key=lambda r: r[1:3])
+    assert best[1:3] < runs[0][1:3], "the first try was the best: the test shows nothing"
+    b = load(pcb)
+    for ref in ("C20", "C21", "R1"):
+        if ref in best[3]:
+            at = b.FindFootprintByReference(ref).GetPosition()
+            assert (mm(at.x), mm(at.y)) == pytest.approx(best[3][ref], abs=0.01), ref
+
+
+def test_the_wishes_together_and_apart_hold_on_a_full_board(work):
+    """On a board full on both sides the annealing found no room to bring a battery's parts together or a sensor away from a
+    coil, whatever their weight: the first layout has to know the wish. The two loose parts that came out farthest
+    from each other are wished together, and the one nearest to the coil away from it."""
+    case, where = _small(), {}
+
+    def lay(name, **kw):
+        pcb = build(work, case, name)
+        auto_place(pcb, sides="both", effort=0, **kw)
+        b = load(pcb)
+        where[name] = {f.GetReference(): f.GetPosition() for f in b.GetFootprints()}
+        return lambda a, c: (where[name][a] - where[name][c]).EuclideanNorm() / 1e6
+    off = lay("without")
+    loose = [r for r in where["without"] if r.startswith("R")]
+    a, c = max(((a, c) for a in loose for c in loose if a < c), key=lambda x: off(*x))
+    near = min((r for r in loose if r not in (a, c)), key=lambda r: off(r, "L1"))
+    now = lay("with", constraints={"together": [[a, c]], "apart": [{"refs": [near, "L1"], "min_mm": 15}]},
+              rules={"together_weight": 5, "apart_weight": 20})
+    assert now(near, "L1") >= min(14.9, off(near, "L1") + 3) and now(a, c) < off(a, c) / 2, (a, c, near, off(a, c), now(a, c), now(near, "L1"))
