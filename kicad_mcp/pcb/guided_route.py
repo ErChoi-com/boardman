@@ -103,7 +103,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         crossed = _across_planes(board_path, had, given, nets, out, wide.get("widths_for_current")) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
         out.update(crossed)
         if crossed:
-            for _ in range(2):
+            for _ in range(3):
                 if not _back_from_planes(board_path, had, plan, given, nets, out, wide.get("widths_for_current")):
                     break
         if out.get("written"):
@@ -399,9 +399,10 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
 def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict,
                       wide: dict | None = None) -> bool:
     """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
-    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down; the few that
-    find no way have the copper round them give way, and only what is open then goes across again. Kept when less crosses and
-    nothing more is open or wrong. Whether it was."""
+    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down. Where some
+    nets find no way, the others come back and those stay (the next call has them alone); where none does, the copper round
+    them gives way, and only what is open then goes across again. Kept when less crosses and nothing more is open or
+    wrong. Whether it was."""
     from .._copper.pcb.guided import session
     cut = _crossings(board_path, had)
     length = lambda c: sum(sum(x.values()) for x in c.values())  # noqa: E731
@@ -410,28 +411,51 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
     opens, errors = _look(board_path, nets, out)
     b, was = load(board_path), Path(board_path).read_bytes()
     delicate, g = _delicate(b, given), dict((given or {}).get("global") or {})
-    for t in list(b.GetTracks()):
-        if t.Type() != pcbnew.PCB_VIA_T and b.GetLayerName(t.GetLayer()) in cut and t.m_Uuid.AsString() not in had \
-                and t.GetNetname() not in delicate:
-            b.Delete(t)
-    save(b, board_path)
-    forget(board_path)
-    drop_islands(board_path, had)
-    remove_dangling(board_path, had)
     signal = g.get("layers") or [n for n in (b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack()) if n not in _plane_layers(b)]
     across = {**(given or {}), "global": {**g, "layers": [*signal, *(n for n in cut if n not in signal)], "plane_rescue": False}}
-    for way in (plan, across):
+    crossing = {n for of in cut.values() for n in of} - set(delicate)
+
+    def taken_up(which: set) -> None:
+        Path(board_path).write_bytes(was)
+        forget(board_path)
+        b = load(board_path)
+        for t in list(b.GetTracks()):
+            if t.Type() != pcbnew.PCB_VIA_T and b.GetLayerName(t.GetLayer()) in cut and t.m_Uuid.AsString() not in had and t.GetNetname() in which:
+                b.Delete(t)
+        save(b, board_path)
+        forget(board_path)
+        drop_islands(board_path, had)
+        remove_dangling(board_path, had)
+
+    def laid(way: dict | None) -> tuple[dict, list, int]:
         forget(board_path)
         r = session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
         forget(board_path)
-        now, bad = _look(board_path, nets, out)
+        return r, *_look(board_path, nets, out)
+
+    def good() -> bool:
+        return len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1
+
+    taken_up(crossing)
+    r, now, bad = laid(plan)
+    stay = {n for u in now for n in u["nets"]}
+    if len(now) > len(opens) and crossing - stay and crossing & stay:
+        taken_up(crossing - stay)
+        _, now, bad = laid(plan)
+        if good():
+            return True
+        taken_up(crossing)
+        r, now, bad = laid(plan)
+    for way in (plan, across):
+        if len(now) <= len(opens):
+            break
+        if way is across:
+            r, now, bad = laid(across)
         if len(now) > len(opens):
             left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
             _give_way(board_path, had, way, nets, left, wide)
             now, bad = _look(board_path, nets, out)
-        if len(now) <= len(opens):
-            break
-    if len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1:
+    if good():
         return True
     Path(board_path).write_bytes(was)
     forget(board_path)

@@ -311,6 +311,44 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     assert not G._crossings(board, set())
 
 
+def test_what_can_come_back_from_a_plane_does_though_another_net_cannot(board):
+    """S and T cross the supply's plane, and T's pad stands in a ring of older copper on both outsides: all or nothing left both
+    there. S comes back, T stays, and nothing is open."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    for ref, x, y in (("R1", 110, 120), ("R2", 140, 120), ("R3", 110, 128), ("R4", 140, 128), ("R9", 110, 140)):
+        B.place_footprint(board, R0603, ref, "1k", x, y)
+    for net, pads in (("S", ["R1.2", "R2.1"]), ("T", ["R3.2", "R4.1"]), ("GND", ["R9.1"]), ("+3V3", ["R9.2"]), ("W", ["R3.1"])):
+        R.assign_net(board, net, pads)
+    ring = [[107, 125], [113, 125], [113, 131], [107, 131], [107, 125]]
+    for layer in ("F.Cu", "B.Cu"):
+        R.add_track(board, ring, layer=layer, width_mm=0.2, net="W")
+    R.add_track(board, [[108, 128], [107, 128]], width_mm=0.2, net="W")
+    R.add_via(board, 107, 125, net="W")
+    old = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    b = load(board)
+    for net, one, two in (("S", "R1", "R2"), ("T", "R3", "R4")):
+        p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in ((one, "2"), (two, "1")))
+        for at in (p, q):
+            v = pcbnew.PCB_VIA(b)
+            v.SetPosition(at), v.SetWidth(600000), v.SetDrill(300000), v.SetNet(b.FindNet(net))
+            b.Add(v)
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(p), t.SetEnd(q), t.SetLayer(b.GetLayerID("In2.Cu")), t.SetWidth(200000), t.SetNet(b.FindNet(net))
+        b.Add(t)
+    save(b, board)
+    forget(board)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    given = {"global": {"time_budget_s": 10}}
+    was = G._open(board)
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"S", "T"}
+    assert G._back_from_planes(board, old, G._kept_whole(load(board), given), given, None, {})
+    assert set(G._crossings(board, old)["In2.Cu"]) == {"T"} and G._open(board) <= was
+
+
 def test_no_track_goes_under_a_screws_head(board):
     """A track passed an M3 hole at 0.3 mm, under the screw's head: it goes round the hole's courtyard now, on both outsides. A
     region of the plan that covers the hole says itself what may be there."""
