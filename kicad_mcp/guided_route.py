@@ -97,7 +97,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         if out.get("written"):
             out.update(_give_way(board_path, had, plan, nets, out))
         if whole and (out.get("failed") or out.get("unrouted_after")):
-            out.update(_across_planes(board_path, given, nets, out))
+            out.update(_across_planes(board_path, had, given, nets, out))
         if out.get("written"):
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
@@ -314,9 +314,10 @@ def _kept_whole(b, plan: dict | None) -> dict | None:
     return {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "plane_rescue": False}}
 
 
-def _across_planes(board_path: str, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
-    """What found no way on the signal layers may cut a plane after all: a supply's first, then ground's, which carries
-    every signal's return. The answer names what crosses which (crosses_planes)."""
+def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+    """What found no way on the signal layers may cut a plane after all: a supply's first, and with that layer open the
+    copper round what is left gives way again; only then ground's, which carries every signal's return. The answer names
+    what crosses which (crosses_planes)."""
     from ._copper.pcb.guided import session
     b = load(board_path)
     planes, g = _plane_layers(b), dict((plan or {}).get("global") or {})
@@ -324,7 +325,7 @@ def _across_planes(board_path: str, plan: dict | None, nets: list[str] | None, o
     supply = [n for n, ground in planes.items() if not ground and n not in signal]
     ways = [{**g, "layers": [*signal, *supply], "plane_rescue": False}] if supply else []
     opens, errors = _look(board_path, nets, out)
-    got: dict = {}
+    got, rounds = {}, list(out.get("gave_way") or [])
     for way in [*ways, g]:
         if not opens:
             break
@@ -339,7 +340,12 @@ def _across_planes(board_path: str, plan: dict | None, nets: list[str] | None, o
         else:
             Path(board_path).write_bytes(was)
             forget(board_path)
-    return got
+        if opens and way is not g:
+            before = {**out, **got}
+            got.update(_give_way(board_path, had, {**(plan or {}), "global": way}, nets, before))
+            rounds.extend(got.pop("gave_way", []))
+            opens, errors = _look(board_path, nets, out)
+    return {**got, **({"gave_way": rounds} if rounds else {})}
 
 
 def _crossings(board_path: str, had: set) -> dict[str, dict]:

@@ -173,3 +173,30 @@ def test_a_plane_is_cut_only_when_nothing_else_is_a_way_and_a_supplys_before_gro
     forget(board)
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
     assert not r["failed"] and "crosses_planes" not in r, r
+
+
+def test_the_runs_copper_gives_way_again_with_the_supplys_layer_open_before_ground_is_cut(board):
+    """The run's own ring stands on the supply's layer too, so opening that layer is not enough by itself: the ring is
+    taken up, and ground stays whole. (A flight controller stopped five connections short for want of this.)"""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    _walled_in(board)
+    b = load(board)
+    for t in [t for t in b.GetTracks() if t.GetLayer() == pcbnew.B_Cu and t.Type() != pcbnew.PCB_VIA_T]:
+        t2 = pcbnew.PCB_TRACK(b)
+        t2.SetStart(t.GetStart()), t2.SetEnd(t.GetEnd()), t2.SetLayer(b.GetLayerID("In2.Cu"))
+        t2.SetWidth(t.GetWidth()), t2.SetNet(t.GetNet())
+        b.Add(t2)
+    save(b, board)
+    forget(board)
+    B.place_footprint(board, R0603, "R9", "1k", 110, 145)
+    R.assign_net(board, "GND", ["R9.1"])
+    R.assign_net(board, "+3V3", ["R9.2"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1", "where": [121, 120]}], "unrouted_after": 1, "total": 2}
+    out = G._across_planes(board, set(), {"global": {"time_budget_s": 10}}, ["S", "W"], failed)
+    assert out["unrouted_after"] == 0 and out["gave_way"][-1]["open_after"] == 0, out
+    assert "In1.Cu" not in G._crossings(board, set()) and G._open(board) == 0
