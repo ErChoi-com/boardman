@@ -44,7 +44,6 @@ from .copper_heat import MOST_OVER, rises
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
-SAME_RAIL = 0.15             # two rails this close in volts, one feeding the other: a switch between them, not a converter
 DROP_MAX = 0.02              # of the rail's nominal volts, lost in copper on the way to a load (rail + return)
 VIA_PLATING_MM = 0.025       # barrel plating when nothing says (IPC-6012 class 2 average)
 ZONE_MAX_CELLS = 60_000      # raster cells per net, all zone layers together
@@ -958,8 +957,19 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             return s[2] and next((r for r, x in regs.items() if x.get("sw") == s[2]), None)
         return s[1]
 
-    # a feed that is itself a load on another rail, as a power switch is: {part: that rail}. No way in to the board.
-    onward = {s[1]: n for m, s in source.items() if s[0] == "feed" for n, at in load_parts.items() if n != m and s[1] in at}
+    def above(net, seen=()):
+        """The rails this one's current comes down from, nearest first: through links, regulators and parts that feed it."""
+        s = source.get(net)
+        if s is None or net in seen:
+            return []
+        up = {"feed": [n for n, at in load_parts.items() if s[1] in at and n != net], "link": [s[2]],
+              "reg": [regs.get(s[1], {}).get("vin")], "ind": [x["vin"] for x in regs.values() if x.get("sw") == s[2]]}[s[0]]
+        return [m for u in up if u for m in [u, *above(u, (*seen, net))]]
+
+    # a feed that is itself a load on a rail above, as a power switch is: {part: that rail}. No way in to the board; a
+    # connector that brings one rail in and takes another out is one, as the other comes down from the first
+    onward = {s[1]: n for m, s in source.items() if s[0] == "feed" for n, at in load_parts.items()
+              if n != m and s[1] in at and m not in above(n)}
 
     def root(net, seen=()):
         """The connector this rail's current comes in by, through the links and regulators before it."""
@@ -1064,21 +1074,19 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         if up is None:
             continue
         inj(up, ref, -tree.link_current(ref))
-    def kept(net, r, a):
-        """The part of a load's current that comes back at its own ground pins: none of what a switch or ideal diode
-        hands on at the same voltage, whose loads bring it back at theirs; what a converter doesn't, by the sums."""
-        onto = [n for n, s in source.items() if s[0] == "feed" and s[1] == r and n != net] if r in onward else []
-        if not onto:
+    def kept(r, a):
+        """The part of a load's current that comes back at its own ground pins: not what it hands on to a rail it feeds,
+        whose loads bring that back at theirs."""
+        if r not in onward:
             return a
-        v = tree.volts(net)
-        if v and any(o and abs(o[1] - v[1]) <= SAME_RAIL * v[1] for o in map(tree.volts, onto)):
-            return 0.0
+        onto = [n for n, s in source.items() if s[0] == "feed" and s[1] == r]
+        taken = sum(at.get(r, 0.0) for n, at in load_parts.items() if n not in onto)
         out = sum(-x for n in onto for x in fixed.get(n, {}).values() if x < 0) + sum(groups[n]["amps"] for n in onto if n in groups)
-        return a - out
+        return a * (taken - out) / taken if taken else a
 
     for net in power_nets:          # attributed loads come back on ground
         for r, a in (load_parts.get(net) or {}).items():
-            a = kept(net, r, a)
+            a = kept(r, a)
             gs = [g for g in ground if pins_on(r, g)]
             for g in gs:
                 back(g, r, a / len(gs), None, net)
