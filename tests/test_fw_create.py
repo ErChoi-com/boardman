@@ -493,8 +493,26 @@ def test_a_changed_download_is_not_used(work, monkeypatch):
     def offline(url, timeout):
         raise OSError("no route to host")
     monkeypatch.setattr(fw_chips.urllib.request, "urlopen", offline)
+    fw_chips._archive.cache_clear()
     with pytest.raises(ConnectionError, match=r"python -m kicad_mcp\.fw_chips"):
         fw_chips.vendor_files(chip)
+
+
+def test_st_files_come_from_the_archive_when_single_ones_are_refused(work, monkeypatch):
+    """GitHub answered 503 for each single file for half an hour (27 Dec 2026), and gave whole archives. Catches: a new project that
+    fails for that, an archive downloaded again for every file."""
+    monkeypatch.setenv("BOARDMAN_TOOLS", str(work))
+    real, asked = fw_chips.urllib.request.urlopen, []
+
+    def busy(url, timeout):
+        asked.append(url)
+        if url.startswith("https://raw."):
+            raise OSError("HTTP Error 503: Backend.max_conn reached")
+        return real(url, timeout=timeout)
+    monkeypatch.setattr(fw_chips.urllib.request, "urlopen", busy)
+    files = fw_chips.vendor_files(fw_chips.chip_of(["STM32F072CBT6"]))
+    assert {"startup_stm32f072xb.s", "stm32f072xb.h", "core_cm0.h", "LICENSE-cmsis_core.md"} <= set(files)
+    assert sum("codeload" in url for url in asked) == 2, asked
 
 
 def test_rp2040_pin_functions_are_the_sdks(work):

@@ -228,6 +228,12 @@ jobs:
       - name: Firmware simulators (avr8js, rp2040js; their hashes are checked)
         run: '"$PY" -m kicad_mcp.fwsim'
 
+      - name: ST's files a former run fetched
+        uses: actions/cache@v4
+        with:
+          path: ~/.boardman/tools/st
+          key: st-files-${{ hashFiles('kicad_mcp/data/firmware/stm32.json') }}
+
       - name: ST's start-up code and register names, for new STM32 projects (their hashes are checked)
         run: |
           for i in 1 2 3; do "$PY" -m kicad_mcp.fw_chips && break; sleep 10; done
