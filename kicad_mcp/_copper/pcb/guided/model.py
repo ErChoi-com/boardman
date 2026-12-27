@@ -50,8 +50,13 @@ _DRU_CONSTRAINT = re.compile(r"\(constraint\s+(\w+)\s*\(min\s+([-\d.]+)\s*(mm|mi
 
 def dru_minimums(path: Path) -> dict:
     """Conservative read of a .kicad_dru: the largest ``(min …)`` of the constraints the router
-    cares about. Conditions are ignored on purpose (obeying a rule everywhere is always legal),
-    except ``hole_size`` which only matters for vias."""
+    cares about. Conditions are ignored on purpose for clearances (obeying one everywhere is always
+    legal), except ``hole_size`` which only matters for vias, and ``track_width``: a width asked for
+    some nets (a diff pair's rule from define_diff_pair) is not the whole board's minimum. Such a
+    rule is returned under ``width_rules`` as (condition, mm); Board gives the width to the nets the
+    condition selects (names with wildcards, net classes, pairs: v2.constraints.parse_condition) and
+    takes it as the board's minimum only when the condition can't be read (wider than needed, but
+    legal: a narrower track would be rejected by DRC and the net left open)."""
     out = {}
     try:
         txt = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -62,12 +67,16 @@ def dru_minimums(path: Path) -> dict:
     for m in _DRU_RULE.finditer(txt):
         body = m.group(2)
         cond = re.search(r"\(condition\s+\"([^\"]*)\"", body)
-        cond = cond.group(1).lower() if cond else ""
+        cond_raw = cond.group(1) if cond else ""
+        cond = cond_raw.lower()
         if "(layer" in body and "cu" not in body.lower():
             continue
         for c in _DRU_CONSTRAINT.finditer(body):
             name, val = c.group(1), float(c.group(2)) * unit.get(c.group(3), 1.0)
             if name in ("hole_size", "via_diameter", "annular_width") and cond and "via" not in cond:
+                continue
+            if name == "track_width" and cond:
+                out.setdefault("width_rules", []).append((cond_raw, val))
                 continue
             if name in ("clearance", "edge_clearance", "hole_clearance", "hole_to_hole", "track_width",
                         "via_diameter", "hole_size", "annular_width"):
@@ -126,7 +135,17 @@ class Board:
         self.layers = list(ex["layers"])
         self.L = len(self.layers)
         r = dict(ex.get("rules") or {})
-        dru = dru or {}
+        dru = dict(dru or {})
+        from ..v2 import constraints as _c   # here, not at the top: v2 imports this module
+        classes = {n: (d.get("class") or "Default") for n, d in ex["nets"].items()}
+        net_width: dict = {}
+        for cond, w in dru.pop("width_rules", ()):
+            sels = _c.parse_condition(cond)
+            if sels is None:   # a condition outside what is read: obey it everywhere
+                dru["track_width"] = max(dru.get("track_width", 0.0), w)
+                continue
+            for n in _c.select(sels, classes):
+                net_width[n] = max(net_width.get(n, 0.0), w)
         self.rules = {
             "clearance": max(r.get("clearance", 0.0), dru.get("clearance", 0.0)),
             "track_width": max(r.get("track_width", 0.0), dru.get("track_width", 0.0)) or 0.1,
@@ -141,6 +160,9 @@ class Board:
         self.warnings = []
         names = sorted(ex["nets"])
         self.nets = {n: Net(i + 1, n, ex["nets"][n], self.rules) for i, n in enumerate(names)}
+        for n, w in net_width.items():   # a custom rule's width, for the nets its condition selects
+            self.nets[n].width = max(self.nets[n].width, w)
+        self.rule_width = net_width
         self.net_by_id = {n.id: n for n in self.nets.values()}
         self.default_clr = max((self.rules["default"].get("clearance") or 0.2), self.rules["clearance"])
         self.shapes = []

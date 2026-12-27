@@ -536,6 +536,10 @@ def resolve(board, plan: dict | None) -> Config:
         if nc.width < board.rules["track_width"] - 1e-9:
             _bad(f"plan.{where}.width={nc.width} is below the board's minimum track width "
                  f"{board.rules['track_width']} mm", fix=f"use width >= {board.rules['track_width']}")
+        own = getattr(board, "rule_width", {}).get(n)   # a custom rule's width for this net
+        if d.get("width") is not None and own and nc.width < own - 1e-9:
+            _bad(f"plan.{where}.width={nc.width} is below the {own} mm a custom rule (.kicad_dru) asks for {n}",
+                 fix=f"use width >= {own}")
         if d.get("clearance") is not None:
             c = _num(d["clearance"], f"{where}.clearance", 0.0, 20.0)
             if c < net.clearance - 1e-9:
@@ -544,8 +548,9 @@ def resolve(board, plan: dict | None) -> Config:
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
         nc.neck_widths = []
-        if d.get("neck", True) and df_w < nc.width - 1e-9:
-            nc.neck_widths = [df_w]
+        ruled = getattr(board, "rule_width", {}).get(n) or 0.0   # no neck below a custom rule's width
+        if d.get("neck", True) and max(df_w, ruled) < nc.width - 1e-9:
+            nc.neck_widths = [max(df_w, ruled)]
         nc.layers_ok = _layers(board, d["layers"], f"{where}.layers") if d.get("layers") else glayers
         nc.layer_cost = dict(gcost)
         if d.get("prefer"):

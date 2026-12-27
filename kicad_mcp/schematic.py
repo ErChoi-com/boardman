@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import sexpr as S
 from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
+from .sch_labels import refuse_label_on_label
 
 GRID = 1.27
 
@@ -265,7 +266,7 @@ def _pin_positions(sch: Sch, t) -> list[dict]:
 _CH = 1.27 * 0.8  # width of one character of 1.27 mm text, a little generous
 
 
-def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: str, value: str) -> dict:
+def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: str, value: str, width=None) -> dict:
     """Where Reference and Value go so they sit clear of the body and the pins, like Eeschema's
     autoplace: a side with no pins (above/below, else right, else left), else outside the pins."""
     from .sch_router import _shape_boxes
@@ -291,7 +292,9 @@ def _field_spots(lib, unit: int, x: float, y: float, rot: float, mirror, ref: st
         elif abs(dy) > 1e-6:
             sides.add("bottom" if dy > 0 else "top")
     h, gap = 1.27, 0.762
-    wr, wv = len(ref) * _CH, len(value) * _CH
+    if width is None:                         # as wide as KiCad draws them, unless the caller has its own estimate
+        from .sch_text import text_width as width
+    wr, wv = width(ref), width(value)
     cx, cy = (l + r) / 2, (t + b) / 2
     if not {"top", "bottom"} & sides:
         out = {"Reference": (cx, t - gap - h / 2), "Value": (cx, b + gap + h / 2)}
@@ -550,6 +553,7 @@ def add_label(schematic_path: str, text: str, x_mm: float, y_mm: float, rotation
     if kind not in ("local", "global", "hierarchical"):
         raise ValueError("kind must be local, global or hierarchical")
     sch = Sch(schematic_path)
+    refuse_label_on_label(sch.text, text, _snap(x_mm), _snap(y_mm))
     sch.insert(_label_block(kind, text, _snap(x_mm), _snap(y_mm), rotation_deg))
     sch.save()
     return f"Added {kind} label {text!r}"
@@ -598,6 +602,7 @@ def label_pin(schematic_path: str, pin: str, net: str, kind: str = "local", stub
     p = _pin_xy(sch, pin)
     ox, oy = p["outward"]
     end = _clear_stub_end(sch, pin, p, net, stub_mm)
+    refuse_label_on_label(sch.text, net, end[0], end[1])   # never two names on one point (they join the nets)
     if end != (p["x_mm"], p["y_mm"]):
         sch.insert(_wire([(p["x_mm"], p["y_mm"]), end]))
     sch.insert(_label_block(kind, net, end[0], end[1], _DIR_ANGLE.get((ox, oy), 0)))

@@ -42,11 +42,12 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _own_spot_exists(b, fp, labels, step=0.25):
-    """Brute force, independent of tidy's own candidate list: is there any place within NEAR_RATIO
+def _own_spot_exists(b, fp, labels, step=0.1, offset=0.03):
+    """Brute force on a finer grid than tidy's last scan and shifted against it (tidy's own gaps and
+    outline, not its candidate list): is there any place within NEAR_RATIO
     label heights of the part where its reference (upright or turned) is on the board, clear of every
-    pad, every other part and every shown label by tidy's own gaps, and no nearer another part than
-    its own? Returns the first such box, or None."""
+    pad, every other part and every shown label by tidy's own gaps, and nearer its own part than any
+    other by tidy's margin? Returns the first such box, or None."""
     fps = list(b.GetFootprints())
     ol = M._outline(b)["bbox"]
     own = courtyard_bbox_mm(fp)[0]
@@ -62,9 +63,9 @@ def _own_spot_exists(b, fp, labels, step=0.25):
     def grown(r, g):
         return (r[0] - g, r[1] - g, r[2] + g, r[3] + g)
     for w, h in ((w0, h0), (h0, w0)):
-        x = own[0] - reach - w
+        x = own[0] - reach - w + offset
         while x <= own[2] + reach:
-            y = own[1] - reach - h
+            y = own[1] - reach - h + offset
             while y <= own[3] + reach:
                 r = (x, y, x + w, y + h)
                 y += step
@@ -79,7 +80,7 @@ def _own_spot_exists(b, fp, labels, step=0.25):
                     continue
                 if any(_overlap(grown(r, M.SILK_LABEL_GAP_MM), o) for o in labels):
                     continue
-                if any(_gap(r, o) < _gap(r, own) - 1e-9 for o in same):
+                if any(_gap(r, o) < _gap(r, own) + M.SILK_OWN_MARGIN_MM - 1e-9 for o in same):
                     continue
                 return r
             x += step
@@ -141,12 +142,48 @@ def test_tidy_shows_labels_clear_and_close(work):
                     assert not _overlap(r, cb), f"{ref} label on {who}'s courtyard"
             own = dict(cys)[ref]
             assert _gap(r, own) <= NEAR_RATIO * h, f"{ref} label {_gap(r, own):.2f} mm from its part"
-            if any(_gap(r, cb) < _gap(r, own) for who, cb in cys if who != ref):
+            if any(_gap(r, cb) < _gap(r, own) + M.SILK_OWN_MARGIN_MM - 1e-6 for who, cb in cys if who != ref):
                 unclear.append(ref)
             for who, lb in labels:
                 assert not _overlap(r, lb), f"{ref} label on {who}'s label"
             labels.append((ref, r))
         assert not unclear, f"labels nearer another part than their own: {unclear}"
+        # `unclear`: recomputed here from the board. A shown label with another part almost as near
+        # (within SILK_UNCLEAR_BARE_MM) that has no label of its own must be named with that part;
+        # every entry names a shown label and a part that is hidden or whose own label is further off
+        shown_box = {fp.GetReference(): _box(fp.Reference()) for fp in fps if fp.Reference().IsVisible()}
+        cy = dict(cys)
+        named = {(u["label"], u["could_be_read_as"]) for u in t["unclear"]}
+        for ref, r in shown_box.items():
+            for who, cb in cys:
+                if who == ref:
+                    continue
+                if who not in shown_box and _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_BARE_MM - 1e-6:
+                    assert (ref, who) in named, f"{ref} could be read as unlabelled {who}: not in unclear"
+                # ... and one whose own label lies further from it than this label does, within the wider reach
+                if who in shown_box and _gap(r, cb) - _gap(r, cy[ref]) < M.SILK_UNCLEAR_MM - 1e-6 \
+                        and _gap(shown_box[who], cb) > _gap(r, cb) + 1e-6:
+                    assert (ref, who) in named, f"{ref} is nearer {who} than {who}'s own label: not in unclear"
+        pad_of = {}
+        for who, pb in pads:
+            pad_of.setdefault(who, []).append(pb)
+        for ref, r in shown_box.items():   # ... and one nearer another part's pads than its own part's
+            mine = min((_gap(r, pb) for pb in pad_of.get(ref, [])), default=None)
+            for who in pad_of:
+                if who == ref or mine is None or (ref, who) in named:
+                    continue
+                theirs = min(_gap(r, pb) for pb in pad_of[who])
+                if theirs < mine - M.SILK_UNCLEAR_PAD_MM - 1e-6 and theirs < M.SILK_UNCLEAR_PAD_REACH_MM - 1e-6:
+                    raise AssertionError(f"{ref} is nearer {who}'s pads ({theirs:.2f}) than its own ({mine:.2f}): not in unclear")
+        for u in t["unclear"]:
+            r, a_, b_ = shown_box[u["label"]], u["label"], u["could_be_read_as"]
+            assert u["own_mm"] == round(_gap(r, cy[a_]), 2) and u["other_mm"] == round(_gap(r, cy[b_]), 2), u
+            if "no label" in u["why"]:
+                assert b_ not in shown_box, u
+            elif "further" in u["why"]:
+                assert b_ in shown_box and _gap(shown_box[b_], cy[b_]) > _gap(r, cy[b_]), u
+            else:
+                assert "pads" in u["why"] and u["other_pad_mm"] < u["own_pad_mm"] - M.SILK_UNCLEAR_PAD_MM + 0.01, u
         forget()
         drc = run_drc(pcb, max_items=500)
         bad = [v for v in drc["details"] if v.get("type") in SILK_DRC
@@ -166,9 +203,32 @@ def test_hide_if_no_room_false_hides_nothing(work):
     t = M.tidy_silkscreen(pcb, hide_if_no_room=False)
     assert t["hidden"] == [], t
     forget()
-    vis = [fp.GetReference() for fp in load(pcb).GetFootprints() if fp.Reference().IsVisible()]
+    b = load(pcb)
+    vis = [fp.GetReference() for fp in b.GetFootprints() if fp.Reference().IsVisible()]
+    # labels that now print on top of each other are exactly the pairs named in printed_over, and
+    # each has a label that was left in place
+    boxes = {fp.GetReference(): _box(fp.Reference()) for fp in b.GetFootprints()}
+    over = sorted(sorted([p, q]) for p in boxes for q in boxes if p < q and _overlap(boxes[p], boxes[q]))
     forget()
     assert len(vis) == len(case["parts"]), vis
+    assert over == sorted(sorted(p) for p in t["printed_over"]), (over, t["printed_over"])
+    assert all(set(p) & set(t["left_in_place"]) for p in t["printed_over"]), t
+    # with no spot allowed at all every label stays where the placer's footprints put it: whatever
+    # then overlaps is reported, none silently
+    old = M.TIDY_SCAN_REACH, M.TIDY_FAR_STEPS, M.TIDY_NEAR_STEPS
+    M.TIDY_SCAN_REACH, M.TIDY_FAR_STEPS, M.TIDY_NEAR_STEPS = -1, 0, 0
+    try:
+        t = M.tidy_silkscreen(pcb, hide_if_no_room=False)
+    finally:
+        M.TIDY_SCAN_REACH, M.TIDY_FAR_STEPS, M.TIDY_NEAR_STEPS = old
+    forget()
+    b = load(pcb)
+    boxes = {fp.GetReference(): _box(fp.Reference()) for fp in b.GetFootprints()}
+    over = sorted(sorted([p, q]) for p in boxes for q in boxes if p < q and _overlap(boxes[p], boxes[q]))
+    forget()
+    assert sorted(t["left_in_place"] + t["moved"]) == sorted(boxes) and t["hidden"] == [], t
+    assert len(t["left_in_place"]) > len(boxes) // 2, t   # (a few big parts take their label on the body)
+    assert over == sorted(sorted(p) for p in t["printed_over"]), (over, t["printed_over"])
 
 
 def test_with_room_no_more_than_a_twentieth_of_the_labels_are_left_out(work):

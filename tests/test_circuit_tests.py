@@ -115,7 +115,7 @@ def test_rewired_feed_fails_the_voltage_rule(work):
     sch = _board(work, c)
     out = M.export_board_checks(sch, intent=_intent(c), skip=["drawing"])
     assert _run(out["path"])[0] == 0
-    SC.label_pin(sch, "R3.2", "SENSE")
+    SC.label_pin(sch, "R3.2", "SENSE", stub_mm=7.62)  # R3.2 is LED_A already; the second name goes further out
     code, log = _run(out["path"])
     assert code != 0 and "FAIL voltages" in log, log[-1500:]
 

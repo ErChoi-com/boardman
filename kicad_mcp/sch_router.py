@@ -27,6 +27,9 @@ from pathlib import Path
 
 from . import schematic as SC
 from . import sexpr as S
+from .sch_text import text_width
+
+WIRE_ROOM = 0.4   # the drawing check's: a wire this close along a body's outline reads as part of the symbol
 from .app import mcp
 
 G = SC.GRID
@@ -142,35 +145,12 @@ def symbol_boxes(schematic_path: str) -> dict:
 
 
 def text_boxes(sch, owners: bool = False) -> list:
-    """(l, t, r, b) of every visible Reference / Value as KiCad draws it (horizontal or vertical,
-    centred unless justified), a little generous. owners=True gives (ref, field, box) instead."""
-    out = []
-    for _, _, sym in sch.placed():
-        at = S.first(sym, "at")
-        rot = round(float(at[3]) if len(at) > 3 else 0) % 360
-        ref = SC._prop(sym, "Reference") or "?"
-        for p in S.find(sym, "property"):
-            if p[1] not in ("Reference", "Value") or not str(p[2]):
-                continue
-            eff = S.first(p, "effects")
-            h = S.first(eff, "hide") if eff else None
-            if (h and (len(h) == 1 or str(h[1]) == "yes")) or S.first(p, "hide"):
-                continue
-            pat = S.first(p, "at")
-            x, y = float(pat[1]), float(pat[2])
-            ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
-            if rot in (90, 270):
-                ang = 90 - ang
-            w, hh = len(str(p[2])) * 1.27 * 0.8, 1.27
-            just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
-            if ang == 0:
-                x0 = x if "left" in just else x - w if "right" in just else x - w / 2
-                y0 = y - hh if "bottom" in just else y if "top" in just else y - hh / 2
-                box = (x0, y0, x0 + w, y0 + hh)
-            else:
-                box = (x - hh / 2, y - w / 2, x + hh / 2, y + w / 2)
-            out.append((ref, p[1], box) if owners else box)
-    return out
+    """(l, t, r, b) of every visible Reference / Value as KiCad draws it: the drawing check's own
+    boxes (sch_drawing_check._text_boxes, compared with plotted sheets), so that what the layout
+    keeps clear is what the check measures. owners=True gives (ref, field, box) instead."""
+    from .sch_drawing_check import _text_boxes   # that module imports this one
+    out = _text_boxes(S.parse(sch.text))     # the text, as label_boxes reads it: it may be ahead of the tree
+    return out if owners else [box for _, _, box in out]
 
 
 def label_boxes(sch) -> list:
@@ -190,7 +170,7 @@ def label_boxes(sch) -> list:
 
 def _label_box(head, text, x, y, ang):
     extra = {"label": 0.0, "global_label": 2.54, "hierarchical_label": 1.27}.get(head, 0.0)
-    n = len(text) * 1.27 * 0.8 + extra
+    n = text_width(text) + extra
     half = 1.0 if head != "label" else 0.3
     lo = 1.4 if head == "label" else 1.0  # local text sits above its line
     if ang == 0:
@@ -268,6 +248,11 @@ class _Model:
             except KeyError:
                 continue
             for box in _placed_shapes(sch, t, lib):
+                # a wire keeps WIRE_ROOM from a part's outline: one that runs along it closer reads as
+                # part of the symbol (the drawing check's wire_through_part). Thin strokes (a capacitor's
+                # plates) and power symbols are blocked as drawn.
+                if not (info["ref"] or "").startswith("#") and box[2] - box[0] > 0.3 and box[3] - box[1] > 0.3:
+                    box = (box[0] - WIRE_ROOM, box[1] - WIRE_ROOM, box[2] + WIRE_ROOM, box[3] + WIRE_ROOM)
                 self._block_box(box)
             libpins = {p["number"]: p for p in SC._lib_pins(lib, info["unit"])}
             for p in SC._pin_positions(sch, t):
@@ -596,9 +581,15 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
         order = failed + [n for n in order if n not in failed]  # rip up: the losers route first
     _, out, blocks = best
     if blocks:
+        from .sch_labels import labels_sharing_a_point
         sch = SC.Sch(schematic_path)
+        had = set(map(str, labels_sharing_a_point(sch.text)))
         for blk in blocks:
             sch.insert(blk)
+        new = [c for c in labels_sharing_a_point(sch.text) if str(c) not in had]
+        if new:   # labels go on free cells only, so this is a bug if it ever happens: never written
+            raise ValueError(f"routing would put two label names on one point {new[0][0]}: {', '.join(new[0][1])} "
+                             "(their nets would be joined by name); nothing was written")
         sch.save()
     return out
 

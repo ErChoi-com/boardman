@@ -1358,6 +1358,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         res = check_drawing(str(sch))
         for i in res["issues"]:
             fails.append(f"{i['kind']}: {i['what']}")
+        warns += [f"{i['kind']}: {i['what']}" for i in res.get("hints", [])] + res.get("notes", [])
+        # a drawing rule the project switched off was not judged: the section says so, it is no clean pass
+        off = [f"drawing rule {o['rule']} is {o['why']}: {o['findings_not_judged']} finding(s) not judged"
+               for o in res.get("off", [])]
+        return {"gaps": off} if off else None
 
     def board(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
