@@ -1936,12 +1936,15 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                     heat[x, y, layer] = heat.get((x, y, layer), 0.0) + CONTEST_HEAT_MM
                 ctx.history["points"] = [*cold, *((x * CONTEST_SPOT_MM, y * CONTEST_SPOT_MM, CONTEST_SPOT_MM, mm, layer) for (x, y, layer), mm in heat.items())]
                 step, before, was = state.begin(), _save(ctx, [idx, *crossed]), dict(bones)
+                routed = [k for k in ctx.conns if state.status(k.idx) == "routed"]
                 pads = _lift_dogbones(ctx, rs.get("crossed_pieces") or ())
+                hung = {k.idx for k in routed if k.net in {pad.net for pad, _ in pads or ()}}
                 for v in crossed:
                     _rip(ctx, v)
                 aside = crossed + _cascade(ctx, crossed, before)
                 laid = pads is not None and _route(ctx, c, budget, **way)["ok"] and \
-                    all(_dep("power").place_dogbone(ctx, pad, exclude=sites) for pad, sites in pads)
+                    all(_dep("power").place_dogbone(ctx, pad, exclude=sites) for pad, sites in pads) and \
+                    all(_still_connected(ctx, i) for i in hung if state.status(i) == "routed")       # what teed onto a via that moved
                 if not laid and (pads is None or pads):         # a supply pad finds no other place for its via: it keeps this one
                     state.rollback(step)
                     _restore(ctx, before)

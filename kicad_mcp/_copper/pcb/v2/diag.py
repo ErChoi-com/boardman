@@ -32,6 +32,7 @@ from __future__ import annotations
 import math
 from typing import Callable
 
+from .planx import TIME_BUDGET_MAX_S
 from .types import Blocker, ConnV2, Ctx, Cut  # noqa: F401
 
 MAX_GRID = 40                 # congestion is reported on at most 40 x 40 cells per layer
@@ -973,9 +974,9 @@ def suggest(ctx: Ctx, failed: list[dict], crit: list[dict]) -> list[dict]:
     late = [e for e in failed if "time budget" in e.get("reason", "") or "effort" in e.get("reason", "")]
     if late and 2 * len(late) >= len(failed):
         tb = float(getattr(cfg, "time_budget", 90.0) or 90.0)
-        if tb < 600:
+        if tb < TIME_BUDGET_MAX_S:
             add(f"{len(late)} of {len(failed)} failed connections ran out of search budget",
-                {"global": {"time_budget_s": int(min(3600, max(tb * 2, tb + 60)))}})
+                {"global": {"time_budget_s": int(min(TIME_BUDGET_MAX_S, max(tb * 2, tb + 60)))}})
         else:
             eff = float(getattr(cfg, "effort", 1.0) or 1.0)
             if eff < 5:

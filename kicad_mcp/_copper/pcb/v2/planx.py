@@ -21,6 +21,7 @@ from .types import ROLES
 
 ENGINES = ("guided", "v2")
 DEFAULT_ENGINE = "v2"              # owner decision 2026-11-11; "guided" (v1) stays selectable via global.engine
+TIME_BUDGET_MAX_S = 14400          # a crowded board (600 connections, a 121-ball chip) still gains after an hour of search work
 STAGES = ("classify", "power", "fanout", "global", "detail", "repair", "polish", "judge")
 TREES = ("star", "chain", "mst")
 FANOUT_STYLES = ("out", "in", "via", "auto")

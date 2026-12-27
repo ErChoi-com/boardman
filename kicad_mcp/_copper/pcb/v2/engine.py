@@ -1618,7 +1618,7 @@ class _Run:
         from . import judge as judgemod
         ctx, state = self.ctx, self.ctx.state
         diag = _module("diag")
-        searched = any(p["pass"] in ("detail", "legacy", "repair") for p in self.passes)
+        searched = any(p["pass"] in ("detail", "legacy", "contest", "repair") for p in self.passes)
         out = {}
         still = (ctx.history.get("judge") or {}).get("open_pads") if unc is not None else None
         pour_seen = set()

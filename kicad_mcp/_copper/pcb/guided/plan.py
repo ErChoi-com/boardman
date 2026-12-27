@@ -13,6 +13,7 @@ import re
 
 from ...mcp.registry import ToolError
 from ..v2 import planx as _planx          # v2 plan fields (imports nothing from this package at load time)
+from ..v2.planx import TIME_BUDGET_MAX_S
 
 # ── schema (also the documentation a model sees) ──────────────────────────
 GLOBAL_FIELDS = {
@@ -25,7 +26,7 @@ GLOBAL_FIELDS = {
     "layer_cost": "{layer: multiplier >= 1} make a layer less attractive (e.g. keep a ground-plane layer clean)",
     "layers": "[layer, ...] copper layers signals may use (default: all; inner plane layers excluded)",
     "ripup_rounds": "0..10 how often one connection may rip up others to get through (default 3)",
-    "time_budget_s": "5..3600 routing budget in seconds of a typical desktop CPU (counted as search work, so the "
+    "time_budget_s": f"5..{TIME_BUDGET_MAX_S} routing budget in seconds of a typical desktop CPU (counted as search work, so the "
                      "result does not depend on machine speed); what is left when it runs out is reported as failed "
                      "(default 90)",
     "effort": "0.2..5 multiplier on the per-connection search limit (default 1)",
@@ -404,7 +405,7 @@ def resolve(board, plan: dict | None) -> Config:
         _bad(f"plan.global.style must be '45' or '90', got {g.get('style')!r}")
     cfg.direction_bias = _num(g.get("direction_bias", 0.5), "global.direction_bias", 0.0, 3.0)
     cfg.ripup_rounds = int(_num(g.get("ripup_rounds", 3), "global.ripup_rounds", 0, 10))
-    cfg.time_budget = _num(g.get("time_budget_s", 90), "global.time_budget_s", 5, 3600)
+    cfg.time_budget = _num(g.get("time_budget_s", 90), "global.time_budget_s", 5, TIME_BUDGET_MAX_S)
     cfg.effort = _num(g.get("effort", 1.0), "global.effort", 0.2, 5.0)
     gdir = _dirs(board, g["layer_directions"], "global.layer_directions") if g.get("layer_directions") else {}
     gcost = _lcost(board, g["layer_cost"], "global.layer_cost") if g.get("layer_cost") else {}
