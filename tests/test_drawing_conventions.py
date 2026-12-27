@@ -588,6 +588,19 @@ def test_max_crossings_is_a_style_setting(work):
     P.postcondition(f, _cross_case(work), holds=holds, seeds=range(2))
 
 
+def test_a_setting_changed_within_one_tick_of_the_clock_counts(work):
+    """Windows gives two quick writes the same time (15 ms ticks). The style read before must not answer for the new one."""
+    import os
+
+    from kicad_mcp import style as ST
+    sch = str(work / "t.kicad_sch")
+    Path(sch).write_text("", encoding="utf-8")
+    for n in (1, 2):
+        ST.set_schematic_style(sch, {"max_crossings": n})
+        os.utime(work / ST.FILE, ns=(10**18, 10**18))
+        assert ST.load(sch)["max_crossings"] == n
+
+
 def _entry_case(work, jx, hx):
     """A 5 V input connector J1 at x=jx feeding an AMS1117, whose 3.3 V output runs to a header J2 at
     x=hx; every pin joined by power symbols."""

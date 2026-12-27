@@ -6,6 +6,7 @@ bare atoms). Editing is done by splicing text so untouched parts of a file keep 
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 
 class Sym(str):
@@ -40,6 +41,32 @@ def parse(text: str):
     return cur[0] if len(cur) == 1 else cur
 
 
+def copy_tree(node: list) -> list:
+    """A copy whose lists are its own; the atoms are strings, which nothing can change."""
+    return [copy_tree(c) if isinstance(c, list) else c for c in node]
+
+
+_parse_block = lru_cache(maxsize=4096)(parse)
+
+
+@lru_cache(maxsize=4)
+def _parse_file(text: str):
+    """parse by way of the file's own items, so that after an edit only the item that changed is read again."""
+    out, pos = [], text.find("(") + 1
+    for s, e in _items(text):
+        out += _parse_block(f"({text[pos:s]})") if text[pos:s].strip() else []
+        out.append(_parse_block(text[s:e]))
+        pos = e
+    return out + (_parse_block(f"({text[pos:text.rfind(')')]})") if text[pos:text.rfind(")")].strip() else [])
+
+
+def parse_again(text: str):
+    """parse for text that comes round again and again, such as each symbol of a sheet being drawn: the same text
+    is read once, and each caller gets a tree of its own to change."""
+    tree = (_parse_block if len(text) < 20_000 else _parse_file)(text)
+    return copy_tree(tree) if isinstance(tree, list) else tree
+
+
 def find(node, head: str):
     """Direct children of node whose head atom is `head`."""
     return [c for c in node if isinstance(c, list) and c and c[0] == head]
@@ -63,56 +90,57 @@ def q(s: str) -> str:
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# a whole string (its brackets don't count), one bracket, or the quote of a string that never ends
+_MARK = re.compile(r'"(?:[^"\\]|\\.)*"|["()]', re.S)
+
+
 def block_end(text: str, start: int) -> int:
     """Index just past the s-expression starting at text[start] == '('."""
-    depth, i, in_str = 0, start, False
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if in_str:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                in_str = False
-        elif c == '"':
-            in_str = True
-        elif c == "(":
+    depth = 0
+    for m in _MARK.finditer(text, start):
+        c = text[m.start()]
+        if c == "(":
             depth += 1
         elif c == ")":
             depth -= 1
             if depth == 0:
-                return i + 1
-        i += 1
+                return m.end()
+        elif m.end() - m.start() == 1:
+            break
     raise ValueError("Unbalanced s-expression")
+
+
+def _spans(text: str, start: int):
+    """(start, end) of each direct child list of the expression starting at start."""
+    depth, child = 0, 0
+    for m in _MARK.finditer(text, start):
+        c = text[m.start()]
+        if c == "(":
+            depth += 1
+            if depth == 2:
+                child = m.start()
+        elif c == ")":
+            depth -= 1
+            if depth == 1:
+                yield child, m.end()
+            elif depth == 0:
+                return
+        elif m.end() - m.start() == 1:
+            return
+
+
+@lru_cache(maxsize=8)
+def _items(text: str) -> tuple[tuple[int, int], ...]:
+    """_spans of a whole file, which is asked for several times between two edits."""
+    return tuple(_spans(text, 0))
 
 
 def top_level_blocks(text: str, head: str, container_start: int = 0):
     """(start, end) of each direct child '(head ...' of the expression starting at container_start."""
-    depth, i, in_str = 0, container_start, False
-    n = len(text)
     pat = re.compile(r"\(" + re.escape(head) + r"[\s)]")
-    while i < n:
-        c = text[i]
-        if in_str:
-            if c == "\\":
-                i += 1
-            elif c == '"':
-                in_str = False
-        elif c == '"':
-            in_str = True
-        elif c == "(":
-            depth += 1
-            if depth == 2 and pat.match(text, i):
-                e = block_end(text, i)
-                yield i, e
-                i = e
-                depth -= 1
-                continue
-        elif c == ")":
-            depth -= 1
-            if depth == 0:
-                return
-        i += 1
+    for s, e in _spans(text, container_start) if container_start else _items(text):
+        if pat.match(text, s):
+            yield s, e
 
 
 def fmt(v: float) -> str:

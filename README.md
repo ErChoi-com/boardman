@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 125 tools (347 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export_renode; run_firmware runs an ELF on it and returns UART output, LED changes and errors), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist). Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 125 tools (348 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(footprint_value={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -140,6 +140,12 @@ kicad_mcp/
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
   verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
+  finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
+                       side, the best kept)
+  pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
+  power_widths.py      route_board: track widths from the currents the intent states, and thin stretches widened
+                       where there is room
+  edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
   gerber_view.py       Gerber viewer: gerber_info, render_gerbers, compare_gerbers_to_board (own RS-274X / Excellon parser)
@@ -374,6 +380,20 @@ Renode run, one stage per test (about 15 minutes).
 
 ## Typical flow
 
+A new board in three calls:
+
+1. `design_from_netlist`: the parts and nets as text, one statement a line. `check_only=True` says what is wrong
+   with it before anything is written: every error at once, with the near names for a part, pin or footprint it
+   doesn't know. Pins are written as you would say them (`U2.IO2`, any case), `NC: U1.*` covers the pins left over
+   (never a supply), a footprint of `-` is the symbol's own.
+2. `finish_board`: the fab's limits, a net class the finest pins can take, a board size if you give none, a ground
+   pour, then several placements placed and routed side by side; the best is kept, ground is poured on the top too,
+   the labels are tidied and DRC is run. `left` lists what still needs you. What you have set or placed stays.
+3. `fab_package` (or `order_files=True` on `finish_board`). `check_board` before it: it judges the design against the
+   currents and voltages you put in `intent`.
+
+By hand, or to change what came out:
+
 1. `create_project`
 2. `sch_apply` with place / wire / connect / power_flag ops (or the single-edit tools: `add_symbol`, `label_pin`, ...)
 3. `get_netlist`, then `check_board` (write what you meant in `intent.json` first: rail voltages,
@@ -402,7 +422,13 @@ Renode run, one stage per test (about 15 minutes).
 
 - Boards stay loaded between calls (up to 4). A cached board is reused only while the board file and its .kicad_pro are unchanged on disk, so edits by KiCad, kicad-cli or another process force a reload; a tool that fails drops the cache. On KiCad's `video` demo (189 footprints, 8740 tracks) this saves a 0.63 s load per call.
 - `pcb_apply` loads and saves once for a whole list of edits (0.24 s save on that board), and writes nothing if any edit fails.
-- `run_drc` doesn't refill zones unless asked; DRC itself (kicad-cli, about 2 s) is the slowest common step.
+- `run_drc` doesn't refill zones unless asked; DRC itself (kicad-cli, about 1 s) is the slowest common step.
+- For a DRC or ERC, kicad-cli gets a settings folder that lists only the libraries the design uses
+  (`kicad/lib_config.py`): the same report in about 0.9 s where reading every library took 3.3 s. Your own settings
+  are read, never written. `KICAD_MCP_FULL_LIBS=1` turns it off.
+- `benchmarks/flow_bench.py` takes four boards from netlist to routed and scores them the same way each time (open nets,
+  DRC errors, track length against the shortest possible, ground paths, vias, seconds): run it before and after a
+  change to the placer or router.
 
 ## Known limits
 

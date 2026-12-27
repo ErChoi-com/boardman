@@ -9,7 +9,7 @@ from pathlib import Path
 import pcbnew
 
 from .courtyard import courtyard_bbox_mm
-from .app import (copper_layer, find_fp, iu, fp_info, get_or_create_net, layer_id, load, load_footprint, mcp, mm,
+from .app import (copper_layer, find_fp, iu, fp_info, get_or_create_net, known_net, layer_id, load, load_footprint, mcp, mm,
                   offset, pt, save, width)
 
 
@@ -95,7 +95,7 @@ def delete_zones(board_path: str, net: str | None = None, layer: str | None = No
                  name: str | None = None) -> dict:
     """Delete copper zones by net and/or layer (or keep-out areas with keepouts=True, optionally by name)."""
     b = load(board_path)
-    gone = []
+    net, gone = known_net(b, net), []
     for z in list(b.Zones()):
         if z.GetIsRuleArea() != keepouts:
             continue
@@ -306,6 +306,7 @@ def modify_tracks(board_path: str, net: str | None = None, layer: str | None = N
     """Change existing tracks in bulk: set width_mm (e.g. widen a power net) and/or move them to
     new_layer, for tracks matching net / layer (and narrower than min_width_mm if given)."""
     b = load(board_path)
+    net = known_net(b, net)
     lid = layer_id(b, layer) if layer else None
     nl = copper_layer(b, new_layer) if new_layer else None
     w_new = width(width_mm, "width_mm") if width_mm is not None else None

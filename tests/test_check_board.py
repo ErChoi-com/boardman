@@ -13,6 +13,7 @@ Each case runs kicad-cli and ngspice several times: few seeds.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from quality import properties as P
@@ -287,6 +288,15 @@ def test_two_nets_joined_by_two_names_fail_unless_meant(work):
     pro.write_text(json.dumps(data), encoding="utf-8")
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
     assert erc["passed"] and any("multiple_net_names" in w and "OTHER" in w for w in erc["warnings"]), erc
+
+    # MID is on two labels and KiCad names either, another on the next run: the exclusion holds for the other one too
+    first = v["items"][0]["uuid"]
+    other, = [m for m in re.findall(r'\(label "MID".*?\(uuid "([^"]+)"', Path(p["schematic"]).read_text(encoding="utf-8"), re.S)
+              if m != first]
+    data["erc"]["erc_exclusions"][0][0] = data["erc"]["erc_exclusions"][0][0].replace(first, other)
+    pro.write_text(json.dumps(data), encoding="utf-8")
+    erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
+    assert erc["passed"] and len([w for w in erc["warnings"] if "multiple_net_names" in w]) == 1, erc
 
     SC.label_pin(p["schematic"], "R3.2", "THIRD")  # another join, not excluded
     erc = _D().check_board(p["project"], INTENT, skip=only)["sections"]["erc"]
