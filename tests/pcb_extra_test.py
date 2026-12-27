@@ -8,11 +8,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import kicad_mcp  # noqa: F401,E402
-from kicad_mcp import pcb_extra as X  # noqa: E402
-from kicad_mcp.board import place_footprint, set_board_outline  # noqa: E402
-from kicad_mcp.cli_tools import run_drc  # noqa: E402
-from kicad_mcp.project import create_project  # noqa: E402
-from kicad_mcp.routing import add_track, add_zone, assign_net  # noqa: E402
+from kicad_mcp.pcb import pcb_extra as X  # noqa: E402
+from kicad_mcp.pcb.board import place_footprint, set_board_outline  # noqa: E402
+from kicad_mcp.checks.cli_tools import run_drc  # noqa: E402
+from kicad_mcp.design.project import create_project  # noqa: E402
+from kicad_mcp.pcb.routing import add_track, add_zone, assign_net  # noqa: E402
 
 fails = []
 

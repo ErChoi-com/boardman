@@ -1,4 +1,4 @@
-"""Every kicad-cli 10 output that kicad_mcp.exports offers is a real, readable file that says what the
+"""Every kicad-cli 10 output that kicad_mcp.output.exports offers is a real, readable file that says what the
 design says: 3D files parse and their geometry is the board (bounding box = outline, height = stack
 thickness), fabrication files name every component, net and pad, schematic plots have one page per
 sheet, netlists and BOMs hold every reference, upgraded files still load, and exporting twice gives
@@ -35,7 +35,7 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import exports
+from kicad_mcp.output import exports
 from kicad_mcp.app import KICAD_CLI, KICAD_SHARE, forget, load, mm
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError)
@@ -44,12 +44,12 @@ _DESIGN: dict = {}
 
 # ----------------------------------------------------------------------------- the design
 def _build(d: Path) -> None:
-    from kicad_mcp.board import move_footprint, set_board_outline
-    from kicad_mcp.guided_route import route_board
-    from kicad_mcp.hierarchy import add_sheet
-    from kicad_mcp.project import create_project
-    from kicad_mcp.schematic import add_symbol, label_pin
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.pcb.board import move_footprint, set_board_outline
+    from kicad_mcp.pcb.guided_route import route_board
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.schematic import add_symbol, label_pin
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     p = create_project(str(d), "demo")
     set_board_outline(p["board"], 100, 100, 40, 30)
     s = p["schematic"]
@@ -417,7 +417,7 @@ def _gen_outline(rng):
 def test_3d_board_only_is_the_outline(project):
     """Board-only STL/GLB/PLY bounding box = outline (x/y within 1 mm), height = dielectric stack;
     STEP/STEPZ parse and carry the board body. A KiCad that can't write PLY refuses it, saying why."""
-    from kicad_mcp.board import set_board_outline
+    from kicad_mcp.pcb.board import set_board_outline
     pcb = project["board"]
 
     def f(case):

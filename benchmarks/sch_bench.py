@@ -21,7 +21,7 @@ sys.path.insert(0, str(REPO))
 
 def build(out: Path) -> dict:
     """Run the example's build.py from out/, recording what each sheet was laid out with."""
-    from kicad_mcp import sch_autoplace
+    from kicad_mcp.sch import sch_autoplace
     src = REPO / "examples" / "NodeX-F407" / "build.py"
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, out / "build.py")
@@ -56,7 +56,7 @@ def main() -> None:
     ap.add_argument("--explore", action="store_true")
     ap.add_argument("--candidates", type=int, default=7)
     a = ap.parse_args()
-    from kicad_mcp import explore_core as E, explore_sch as X
+    from kicad_mcp.explore import explore_core as E, explore_sch as X
     calls = build(a.out)
     proj = a.out / "NodeX-F407"
     res = {}

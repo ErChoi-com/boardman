@@ -6,10 +6,10 @@ check_board's drawing section then failed the board on power_sideways (practice 
 from __future__ import annotations
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
-from kicad_mcp.sch_drawing_check import check_drawing
-from kicad_mcp.sch_tidy import arrange_symbols
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
+from kicad_mcp.sch.sch_drawing_check import check_drawing
+from kicad_mcp.sch.sch_tidy import arrange_symbols
 
 
 def test_power_symbols_stay_upright_on_every_stub_direction(work):

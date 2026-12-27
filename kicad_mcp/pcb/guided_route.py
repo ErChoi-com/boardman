@@ -1,0 +1,631 @@
+"""Built-in autorouter (no Java, no download): copper's guided / v2 router, vendored in _copper.
+
+The router reads the board through a pcbnew worker subprocess, routes in pure Python, writes the
+tracks in one transaction, runs KiCad's DRC and removes any copper DRC rejects. Same plan + same
+board gives the same copper.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from fnmatch import fnmatch
+from pathlib import Path
+
+import pcbnew
+
+from ..app import check_not_open, forget, load, mcp, save
+from .._copper.mcp.registry import ours
+from .._copper.project import Project
+from .track_ends import drop_islands, seat_ends, trim_tails
+
+
+def _clean(d):
+    """The router's answer minus private keys, its hints naming this server's tools."""
+    if isinstance(d, str):
+        return ours(d)
+    if isinstance(d, dict):
+        return {k: _clean(v) for k, v in d.items() if not str(k).startswith("_")}
+    if isinstance(d, list):
+        return [_clean(v) for v in d]
+    if isinstance(d, (set, tuple)):
+        return [_clean(v) for v in d]
+    return d
+
+
+WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
+PLACES = 8              # thin power tracks beside which signals make room one by one, at most (_room_for_power)
+CLOSE_MM = 1.0          # how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
+ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
+GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
+#                                          little, then more, and again with what those rounds left
+SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
+_ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
+
+
+def _pr(board_path: str) -> Project:
+    p = Path(board_path)
+    if p.suffix != ".kicad_pcb" or not p.exists():
+        raise FileNotFoundError(f"{board_path} is not an existing .kicad_pcb")
+    return Project.from_board(p)
+
+
+@mcp.tool()
+def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "none", plan: dict | None = None,
+                dry_run: bool = False, pour_vias: bool = True) -> dict:
+    """Autoroute with the built-in router (pure Python, nothing to install). Routes every unrouted
+    connection; tracks already on the board are kept. KiCad's DRC checks the result and any copper it
+    rejects is removed again, so what's left is clean.
+    nets: only these nets (names or globs, e.g. ["SDA","SCL","/USB_D?"]).
+    ripup: "none" (keep existing tracks) | "nets" (re-route `nets`) | "all" (start over).
+    plan (optional, mm): {"order":[nets], "global":{"grid":0.1,"via_cost":..,"layers":[..],
+      "time_budget_s": 5..600 (default 90)}, "nets":{"<net>":{"priority","width","layers","avoid":[[x0,y0,x1,y1]],
+      "max_vias","skip"}}, "diff_pairs":[{"p","n","gap","width"}], "regions":[{"rect","cost"|"forbid"}]}.
+      route_analyze returns a suggested plan to start from.
+    Ground/power nets with a zone are left to the pour, so add the zone (add_zone) BEFORE routing. A
+    ground net with 6 or more pads and no zone is not routed at all (listed under skipped with the
+    reason; plan.nets[net].skip=false routes it as tracks), other nets with no zone are routed as
+    tracks, and a zone added afterwards joins only the pads it happens to reach
+    (run_drc(refill_zones=True) lists the rest as unconnected). A pad
+    the run's own tracks close in from its pour is routed once more together with those nets
+    (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
+    Two things happen by themselves. A net whose current the intent's loads give (a rail, what feeds it through a
+    fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
+    (widths_for_current); on four layers and more on the outer ones, unless the plan gives it layers. And each
+    surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
+    between such pads (pour_vias; false leaves them). What stays open is tried again with this run's copper round it
+    taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
+    time_budget_s is one search's; a full board with something open takes several (six rounds, and as many again).
+    Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
+    unrouted, also where the board is too full and what to try.
+    A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
+    from .._copper.pcb.guided import session
+    check_not_open(board_path)
+    plan, wide = _with_current_widths(board_path, plan)
+    had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
+    was = Path(board_path).read_bytes()
+    given, whole = plan, _kept_whole(load(board_path), plan) if ripup == "none" and not dry_run else None
+    plan = whole or plan        # the planes stay whole for as long as anything else is a way
+    try:
+        clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
+        first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
+            if ripup == "none" and not dry_run else {}
+        early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
+        out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
+        out.update(wide)
+        for before in filter(None, (early, first, clock)):
+            out["checkpoint"], out["written"] = before["checkpoint"], True
+            out["routed"] += before["closed"]
+            out["total"] += before["closed"]
+        forget(board_path)
+        if out.get("written"):
+            out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current")))
+        crossed = _across_planes(board_path, had, given, nets, out, wide.get("widths_for_current")) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
+        out.update(crossed)
+        if crossed:
+            for _ in range(2):
+                if not _back_from_planes(board_path, had, plan, given, nets, out):
+                    break
+        if out.get("written"):
+            if cut := _crossings(board_path, had):
+                out["crosses_planes"] = cut
+            if pour_vias:
+                out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
+            tails = drop_islands(board_path, had) + trim_tails(board_path, had)
+            n = remove_dangling(board_path, had)
+            if n:
+                out["dangling_stubs_removed"] = n
+            seated = seat_ends(board_path, had)
+            if seated:
+                out["ends_seated"] = seated
+            grown = _widened(board_path, had, wide.get("widths_for_current") or {})
+            grown += _room_for_power(board_path, had, plan, nets, out, wide.get("widths_for_current") or {})
+            if n or tails or grown or seated or crossed or "pour_vias" in out or "gave_way" in out:
+                _recount(board_path, had, out)
+        elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
+            Path(board_path).write_bytes(was)
+    except BaseException:
+        if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
+            Path(board_path).write_bytes(was)
+        raise
+    finally:
+        forget(board_path)
+    if out.get("written") and not out.get("failed"):    # how to do better is for a board that isn't finished
+        for k in _ADVICE:
+            out.pop(k, None)
+    return out
+
+
+def _names(pattern: str, net: str) -> bool:
+    """A plan's net name or pattern means this net, as the router reads it: with or without the sheet path in front."""
+    return any(fnmatch(n, pattern) for n in (net, net.lstrip("/"), net.rsplit("/", 1)[-1]))
+
+
+def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | None, dict]:
+    """The plan with a width for each net whose current is known and that it gives none, and what to report."""
+    from ..checks.power_widths import needed_widths
+    try:
+        wide = needed_widths(board_path)
+    except Exception as e:  # noqa: BLE001  (an intent or schematic that can't be read must not stop routing)
+        return plan, {"widths_for_current": {"not_known": f"{type(e).__name__}: {e}"}}
+    if not wide or not isinstance(plan or {}, dict) or not isinstance((plan or {}).get("nets") or {}, dict):
+        return plan, {}
+    mine = dict((plan or {}).get("nets") or {})
+    said = {n: {k for pat, f in mine.items() if isinstance(f, dict) and _names(pat, n) for k in f} for n in wide}
+    # the wide ones first, while there is still a straight way for them; a thin signal gets round them
+    add = {n: {**({} if "priority" in said[n] else {"priority": WIDE_FIRST}), **mine.get(n, {}), "width": w["width_mm"]}
+           for n, w in wide.items() if "width" not in said[n]}
+    if not add:
+        return plan, {}
+    outer = _outer_only(board_path, plan)
+    for n in add:
+        if outer and "layers" not in said[n] and "widths" not in said[n]:
+            add[n]["layers"] = outer
+    return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
+
+
+def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
+    """The outer layers, where the widths for a current are worked out, for a board that may also route inside: an inner
+    track cools worse and is usually of thinner copper, so the same current would want 2.6 times the width or more.
+    None when there is no choice to make: two layers, or a plan that names its layers and leaves an outer one out."""
+    b = load(board_path)
+    outer = [b.GetLayerName(pcbnew.F_Cu), b.GetLayerName(pcbnew.B_Cu)]
+    may = ((plan or {}).get("global") or {}).get("layers")
+    if b.GetCopperLayerCount() < 4 or may and not set(outer) <= set(may):
+        return None
+    return outer
+
+
+def _delicate(b, plan: dict | None) -> dict[str, set]:
+    """{net: the nets that stand or fall with it} for what has no second way: a crystal's two nets, which are short, stay on
+    their layer and may take no via, and the plan's differential pairs, which want one lane wide enough for both. An
+    oscillator's supply is no such net, though its footprint is called one: it has more pads."""
+    from ..design.netlist_design import GROUND
+    from .placer import is_crystal
+    names, pads = [str(n) for n in b.GetNetsByName().keys() if str(n)], Counter(p.GetNetname() for p in b.GetPads())
+    out = {}
+    for f in b.GetFootprints():
+        if is_crystal(f.GetReference(), f.GetFPIDAsString()):
+            mine = {n for n in (p.GetNetname() for p in f.Pads()) if n and not GROUND.match(n) and pads[n] <= SMALL_NET}
+            out.update({n: {n} for n in mine - _poured(b)})
+    pairs = (plan if isinstance(plan, dict) else {}).get("diff_pairs")
+    for d in pairs if isinstance(pairs, list) else ():
+        both = [n for n in names for k in "pn" if isinstance(d, dict) and isinstance(d.get(k), str) and _names(d[k], n)]
+        out.update({n: set(both) for n in both})
+    return out
+
+
+def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
+    """What has no second way goes before anything else (_delicate): a wide track or a ground via laid there first leaves
+    it none. {} when that closed nothing."""
+    from .._copper.pcb.guided import session
+    mine = sorted(n for n in _delicate(load(board_path), plan) if nets is None or any(_names(p, n) for p in nets))
+    if not mine:
+        return {}
+    out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
+    forget(board_path)
+    return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
+def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:
+    """The nets with a stated current, routed at their full width or not at all while the board is still empty; what
+    doesn't go is left for the main run, which may use thinner track. {} when that closed nothing."""
+    from .._copper.pcb.guided import session
+    mine = [n for n, w in wide.items() if isinstance(w, dict) and (nets is None or any(_names(p, n) for p in nets))]
+    if not mine:
+        return {}
+    full = {n: {**plan["nets"][n], "neck": False} for n in mine}
+    out = session.route(_pr(board_path), plan={**plan, "nets": {**plan["nets"], **full}}, ripup="none", nets=mine)
+    forget(board_path)
+    return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
+def _still_open(d: dict, nets: list[str] | None, skipped: set) -> list[dict]:
+    """The unconnected items of a DRC report on the nets this run is to route: the ones named, less those the router leaves
+    out on purpose (a ground net with no pour)."""
+    out = []
+    for u in d.get("unconnected_items", []):
+        on = {m for i in u.get("items", []) for m in re.findall(r"\[([^\]]+)\]", i.get("description", ""))}
+        if not on & skipped and (nets is None or any(_names(p, n) for p in nets for n in on)):
+            out.append({"nets": on, "items": u.get("items", [])})
+    return out
+
+
+def _spots(b, opens: list[dict], failed: list) -> list:
+    """Where the connections still open begin and end, and where the search said it got stuck on them."""
+    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for u in opens for i in u["items"] if i.get("pos")]
+    still = {n for u in opens for n in u["nets"]}
+    for f in failed:
+        if f.get("net") and f["net"] not in still:
+            continue        # joined since
+        for end in (f.get("from"), f.get("to")):
+            ref, _, num = str(end or "").rpartition(".")
+            fp = b.FindFootprintByReference(ref) if ref else None
+            pad = fp.FindPadByNumber(num) if fp else None
+            if pad:
+                out.append(pad.GetPosition())
+        if f.get("where"):
+            out.append(pcbnew.VECTOR2I(*(int(v * 1e6) for v in f["where"][:2])))
+    return out
+
+
+def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict], int]:
+    """(what is open now of what this run is to route, DRC errors), the pours filled."""
+    from .routing import _fill
+    skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
+    _fill(board_path)
+    forget(board_path)
+    d = _drc_json(board_path)
+    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
+
+
+def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:
+    """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
+    crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
+    what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
+    more DRC errors. Not taken up: copper that was there before the run (had), and in the first round a crystal's or a
+    pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
+    laid first can wall in its own connector's other pads. Of the nets with a stated current (wide) only what stands right
+    at an open end goes, and unless the round before gained nothing they are laid again first and at full width: a
+    supply taken up with the crowd came back thin. Over when nothing is open, after two rounds without a gain, or
+    after ROUNDS."""
+    from .._copper.pcb.guided import session
+    if not (out.get("unrouted_after") or out.get("failed")):
+        return {}
+    got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
+    opens, errors = _look(board_path, nets, out)
+    for mm in (GIVE_WAY_MM * ROUNDS)[:ROUNDS]:
+        if not opens or idle == 2:
+            break
+        was, b = Path(board_path).read_bytes(), load(board_path)
+        spots, r = _spots(b, opens, failed), int(mm * 1e6)
+        still = {n for u in opens for n in u["nets"]}
+        delicate = _delicate(b, plan)
+        close = int(CLOSE_MM * 1e6)
+        if rounds:
+            still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
+        whole = {n for n, mates in delicate.items() if mates & still}
+        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and (
+            t.GetNetname() in whole or t.GetNetname() not in delicate
+            and any(t.HitTest(p, min(r, close) if t.GetNetname() in (wide or {}) else r) for p in spots))]
+        power = {t.GetNetname() for t in gone} & set(wide or {})
+        if not gone:
+            continue
+        n_gone = len(gone)
+        for t in gone:
+            b.Delete(t)
+        save(b, board_path)
+        forget(board_path)
+        drop_islands(board_path, had)
+        remove_dangling(board_path, had)
+        forget(board_path)
+        if power and not idle:
+            _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
+        new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
+        if new.get("written") and len(now) < len(opens) and bad <= errors:
+            opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
+            got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
+                   **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
+        else:
+            idle += 1
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+    return {**got, **({"gave_way": rounds} if rounds else {})}
+
+
+def _plane_layers(b) -> dict[str, bool]:
+    """{inner layer that a pour covers: whether it is ground's}."""
+    from ..design.netlist_design import GROUND
+    out: dict[str, bool] = {}
+    for z in b.Zones():
+        if not z.GetIsRuleArea() and not z.IsTeardropArea():
+            for lid in z.GetLayerSet().CuStack():
+                if pcbnew.IsInnerCopperLayer(lid):
+                    name = b.GetLayerName(lid)
+                    out[name] = out.get(name, False) or bool(GROUND.match(z.GetNetname()))
+    return out
+
+
+def _kept_whole(b, plan: dict | None) -> dict | None:
+    """The plan with the planes closed to the router's last resort, a track across one. None where there is no plane,
+    or the plan says itself what may be done with them."""
+    if "plane_rescue" in ((plan or {}).get("global") or {}) or not _plane_layers(b):
+        return None
+    return {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "plane_rescue": False}}
+
+
+def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:
+    """What found no way on the signal layers may cut a plane after all: a supply's first, and with that layer open the
+    copper round what is left gives way again; only then ground's, which carries every signal's return. The answer names
+    what crosses which (crosses_planes)."""
+    from .._copper.pcb.guided import session
+    b = load(board_path)
+    planes, g = _plane_layers(b), dict((plan or {}).get("global") or {})
+    signal = g.get("layers") or [b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack() if b.GetLayerName(x) not in planes]
+    supply = [n for n, ground in planes.items() if not ground and n not in signal]
+    ways = [{**g, "layers": [*signal, *supply], "plane_rescue": False}] if supply else []
+    opens, errors = _look(board_path, nets, out)
+    got, rounds = {}, list(out.get("gave_way") or [])
+    for way in [*ways, g]:
+        if not opens:
+            break
+        was = Path(board_path).read_bytes()
+        new = _clean(session.route(_pr(board_path), plan={**(plan or {}), "global": way}, ripup="none", nets=nets))
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        if new.get("written") and len(now) < len(opens) and bad <= errors:
+            opens, errors = now, bad
+            got = {"failed": new.get("failed") or [], "unrouted_after": len(opens), "routed": out["total"] - len(opens),
+                   "written": True, "checkpoint": out.get("checkpoint") or got.get("checkpoint") or new["checkpoint"]}
+        else:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+        if opens and way is not g:
+            before = {**out, **got}
+            got.update(_give_way(board_path, had, {**(plan or {}), "global": way}, nets, before, wide))
+            rounds.extend(got.pop("gave_way", []))
+            opens, errors = _look(board_path, nets, out)
+    return {**got, **({"gave_way": rounds} if rounds else {})}
+
+
+def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict) -> bool:
+    """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
+    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down, and only
+    what finds no way there goes back. Kept when less crosses and nothing more is open or wrong. Whether it was."""
+    from .._copper.pcb.guided import session
+    cut = _crossings(board_path, had)
+    length = lambda c: sum(sum(x.values()) for x in c.values())  # noqa: E731
+    if length(cut) < 1:
+        return False
+    opens, errors = _look(board_path, nets, out)
+    b, was = load(board_path), Path(board_path).read_bytes()
+    delicate, g = _delicate(b, given), dict((given or {}).get("global") or {})
+    for t in list(b.GetTracks()):
+        if t.Type() != pcbnew.PCB_VIA_T and b.GetLayerName(t.GetLayer()) in cut and t.m_Uuid.AsString() not in had \
+                and t.GetNetname() not in delicate:
+            b.Delete(t)
+    save(b, board_path)
+    forget(board_path)
+    drop_islands(board_path, had)
+    remove_dangling(board_path, had)
+    signal = g.get("layers") or [n for n in (b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack()) if n not in _plane_layers(b)]
+    for way in (plan, {**(given or {}), "global": {**g, "layers": [*signal, *(n for n in cut if n not in signal)], "plane_rescue": False}}):
+        forget(board_path)
+        session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        if len(now) <= len(opens):
+            break
+    if len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1:
+        return True
+    Path(board_path).write_bytes(was)
+    forget(board_path)
+    return False
+
+
+def _crossings(board_path: str, had: set) -> dict[str, dict]:
+    """{plane layer: {net: mm of this run's track on it}}."""
+    b, out = load(board_path), {}
+    planes = _plane_layers(b)
+    for t in b.GetTracks():
+        name = b.GetLayerName(t.GetLayer())
+        if t.Type() != pcbnew.PCB_VIA_T and name in planes and t.m_Uuid.AsString() not in had:
+            of = out.setdefault(name, {})
+            of[t.GetNetname()] = round(of.get(t.GetNetname(), 0) + t.GetLength() / 1e6, 1)
+    return out
+
+
+def _widened(board_path: str, had: set, wide: dict) -> int:
+    """The router draws a net at one width and gives the whole of a stretch up to a thin one where part of it doesn't
+    fit; here this run's tracks get back what does fit. Undone if DRC then finds an error more. Returns the pieces."""
+    from ..checks.power_widths import widen
+    need = {n: w["width_mm"] for n, w in wide.items() if isinstance(w, dict)}
+    if not need:
+        return 0
+    mine = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()} - had
+    before, was = _drc_json(board_path), Path(board_path).read_bytes()
+    n = widen(board_path, need, mine)
+    if n:
+        errs = lambda d: sum(v.get("severity") == "error" for v in d.get("violations", []))  # noqa: E731
+        if errs(_drc_json(board_path)) > errs(before):
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+            return 0
+    return n
+
+
+def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict) -> int:
+    """A signal can go another way, a supply's current can't: where a power track of this run is still thinner than its
+    current asks because this run's signals stand beside it, those are taken up, it gets its width, and they are laid
+    again. All places at once, then net by net, then one by one; each kept only when no connection is open that wasn't and DRC finds no
+    error more. Returns how many times that worked."""
+    from .._copper.pcb.guided import session
+    from ..checks.power_widths import beside_thin, widen
+    need = {n: w["width_mm"] for n, w in wide.items() if isinstance(w, dict)}
+    if not need:
+        return 0
+    b, made, tried = load(board_path), 0, set()
+    delicate = _delicate(b, plan)
+    spare = set(need) | set(delicate) | _poured(b)
+    mine = lambda b: {t.m_Uuid.AsString() for t in b.GetTracks()} - had  # noqa: E731
+    lack, by = beside_thin(b, need, mine(b), spare)
+    opens, errors = (len(x) if isinstance(x, list) else x for x in _look(board_path, nets, out)) if any(by.values()) else (0, 0)
+    ways = [plan]
+    if cut := [n for n, ground in _plane_layers(b).items() if not ground and n in (out.get("crosses_planes") or {})]:
+        g = (plan or {}).get("global") or {}        # what already goes across the supply's plane may do so again
+        ways.append({**(plan or {}), "global": {**g, "layers": [*(g.get("layers") or ["F.Cu", "B.Cu"]), *cut]}})
+    for _ in range(PLACES + len(need) + 1):
+        b, was = load(board_path), Path(board_path).read_bytes()
+        of: dict[str, set] = {}
+        for t in b.GetTracks():
+            if by.get(t.m_Uuid.AsString()):
+                of.setdefault(t.GetNetname(), set()).add(t.m_Uuid.AsString())
+        turn = next((g for g in ({u for us in of.values() for u in us}, *(of[n] for n in sorted(of)), *({u} for n in sorted(of) for u in sorted(of[n])))
+                     if g and frozenset(g) not in tried), None)
+        if turn is None:
+            break
+        tried.add(frozenset(turn))
+        away = set().union(*(by[u] for u in turn))
+        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in away]:
+            b.Delete(t)
+        save(b, board_path)
+        forget(board_path)
+        drop_islands(board_path, had)
+        widen(board_path, need, mine(load(board_path)))
+        forget(board_path)
+        for way in ways:
+            session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+            forget(board_path)
+            now, bad = _look(board_path, nets, out)
+            if len(now) <= opens:
+                break
+        drop_islands(board_path, had)
+        forget(board_path)
+        b = load(board_path)
+        less, then = beside_thin(b, need, mine(b), spare)
+        if len(now) <= opens and bad <= errors and less < lack * 0.95:
+            lack, by, made = less, then, made + 1
+        else:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+    return made
+
+
+def _poured(b) -> set:
+    return {z.GetNetname() for z in b.Zones() if not z.GetIsRuleArea() and not z.IsTeardropArea()}
+
+
+def _vias_first(board_path: str, nets: list[str] | None) -> dict:
+    """Before anything is routed: a via to its pour for each surface-mount pad that no copper reaches yet, while there
+    is room for it. {} when there is none to add."""
+    from .._copper import project as projmod
+    from .pour_vias import add_pad_vias
+    from .routing import _fill
+    b = load(board_path)
+    want = {n for n in _poured(b) if nets is None or any(fnmatch(n, p) for p in nets)}
+    b.BuildConnectivity()
+    if not want or not b.GetConnectivity().GetUnconnectedCount(False):
+        return {}
+    was, cp = Path(board_path).read_bytes(), projmod.checkpoint(_pr(board_path), "before-guided-route")
+    _fill(board_path)           # so that what the pours reach by themselves isn't counted as closed here
+    forget(board_path)
+    open0 = _open(board_path)
+    new = add_pad_vias(board_path, want, untouched=True)
+    forget(board_path)
+    if not new["uuids"]:
+        Path(board_path).write_bytes(was)       # not even its fill has changed
+        return {}
+    _fill(board_path)
+    forget(board_path)
+    return {"checkpoint": cp, "pads": new["pads"], "closed": max(open0 - _open(board_path), 0)}
+
+
+def _open(board_path: str) -> int:
+    b = load(board_path)
+    b.BuildConnectivity()
+    return b.GetConnectivity().GetUnconnectedCount(False)
+
+
+def _join_pours(board_path: str, had: set, routed: set, early: int = 0) -> dict:
+    """Vias for the surface-mount pads of the poured nets this run routed (see pour_vias). early: pads given one
+    before the run."""
+    from .pour_vias import join_pour_pads
+    b = load(board_path)
+    poured = _poured(b) & routed
+    mine = {t.m_Uuid.AsString() for t in b.GetTracks()} - had
+    late = join_pour_pads(board_path, poured, mine) if poured and mine else {"pads_joined": 0}
+    if not early and "vias" not in late and not late.get("no_room"):
+        return {}
+    return {"pour_vias": {**late, "pads_joined": late["pads_joined"] + early}}
+
+
+def _recount(board_path: str, had: set, out: dict) -> None:
+    """The answer's figures for the copper as it stands after the steps that follow the router."""
+    import pcbnew
+    from .._copper.pcb import board as boardmod
+    forget(board_path)
+    now = [t for t in load(board_path).GetTracks()]
+    new = [t for t in now if t.m_Uuid.AsString() not in had]
+    is_via = [t.Type() == pcbnew.PCB_VIA_T for t in new]
+    out["added"] = {"tracks": is_via.count(False), "vias": is_via.count(True),
+                    "length_mm": round(sum(t.GetLength() for t, v in zip(new, is_via) if not v) / 1e6, 1)}
+    stats = {n: [0.0, 0] for n in set(out.get("nets") or {}) | {t.GetNetname() for t in new}}
+    for t in now:
+        if t.GetNetname() in stats:
+            k = t.Type() == pcbnew.PCB_VIA_T
+            stats[t.GetNetname()][k] += 1 if k else t.GetLength() / 1e6
+    out["nets"] = {n: [round(v[0], 2), v[1]] for n, v in sorted(stats.items())}
+    drc = boardmod.drc(_pr(board_path), parity=True, refill=True)
+    old = out.get("drc") or {}
+    kept = {k: old[k] for k in ("new_errors", "constraint_errors") if k in old}        # its lists were of the board then
+    out["drc"] = {**kept, **drc}
+    if drc["unconnected"] < (out.get("unrouted_after") or 0):
+        out["routed"] = out["routed"] + out["unrouted_after"] - drc["unconnected"]
+        out["unrouted_after"] = drc["unconnected"]
+    out["percent"] = round(100 * out["routed"] / out["total"], 1) if out["total"] else 100.0
+
+
+def _drc_json(board_path: str) -> dict:
+    import json
+    import tempfile
+    from ..app import cli
+    rep = Path(tempfile.mkdtemp(prefix="kmcp-dangle-")) / "drc.json"
+    cli("pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones", "-o", str(rep),
+        board_path, timeout=600)
+    return json.loads(rep.read_text(encoding="utf-8"))
+
+
+def remove_dangling(board_path: str, had: set = frozenset(), rounds: int = 4) -> int:
+    """Delete the track/via stubs DRC calls dangling that join nothing, but none in had (uuids). Each one is tried on its own
+    against the board's connectivity and kept if taking it away opens a connection (a stub with a
+    free end whose body still bridges two pieces of its net). Returns how many were removed."""
+
+    def opens(b) -> int:
+        b.BuildConnectivity()
+        return b.GetConnectivity().GetUnconnectedCount(False)
+
+    original = Path(board_path).read_bytes()
+    start = len(_drc_json(board_path).get("unconnected_items", []))
+    removed, kept = 0, set(had)
+    for _ in range(rounds):
+        d = _drc_json(board_path)
+        uu = {i["uuid"] for v in d.get("violations", []) if v.get("type") in ("track_dangling", "via_dangling")
+              for i in v.get("items", [])[:1] if i.get("uuid")} - kept
+        if not uu:
+            break
+        b = load(board_path)
+        base = opens(b)
+        junk = []
+        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in uu]:
+            b.Remove(t)  # try without it, then always put it back: the board keeps owning it
+            bridge = opens(b) > base
+            b.Add(t)
+            if bridge:
+                kept.add(t.m_Uuid.AsString())
+            else:
+                junk.append(t)
+        for t in junk:
+            b.Delete(t)
+        gone = len(junk)
+        if not gone:
+            break
+        save(b, board_path)
+        forget(board_path)
+        removed += gone
+    if removed and len(_drc_json(board_path).get("unconnected_items", [])) > start:  # never lose a connection
+        Path(board_path).write_bytes(original)
+        forget(board_path)
+        return 0
+    return removed
+
+
+@mcp.tool()
+def route_analyze(board_path: str, nets: list[str] | None = None, ripup: str = "none",
+                  heatmap_png: str | None = None) -> dict:
+    """Read-only routing analysis: net table (kind, pads, unrouted, class), pours, keep-outs,
+    congestion hot spots, and `suggested_plan` (editable, pass it to route_board(plan=...)) with the
+    plan schema. heatmap_png writes a congestion picture there (needs Pillow)."""
+    from .._copper.pcb.guided import session
+    return _clean(session.analyze(_pr(board_path), ripup=ripup, nets=nets, heatmap_path=heatmap_png))

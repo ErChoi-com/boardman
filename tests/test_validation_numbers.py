@@ -14,7 +14,7 @@ import pcbnew
 import _validation as V
 from quality import properties as P
 
-from kicad_mcp import calculators as C
+from kicad_mcp.calc import calculators as C
 from kicad_mcp.app import cli
 
 
@@ -49,7 +49,7 @@ FIELD = ((0.1, 0.2, 4.5, 0.035, 84.8),
 def test_worst_case_is_the_worst_corner(work):
     """Catches a corner left out (a rail held at nominal, a tolerance taken the wrong way): all 32 corners of
     a node fed from two rails are worked by hand, V = sum(Vi / Ri) / sum(1 / Ri)."""
-    from kicad_mcp.design_check import worst_case
+    from kicad_mcp.checks.design_check import worst_case
     sch = V.schematic(work / "p", {"R1": "10k", "R2": "22k 5%", "R3": "47k"},
                       {"+5V": ["R1.1"], "+3V3": ["R3.1"], "MID": ["R1.2", "R2.1", "R3.2"], "GND": ["R2.2"]})
     got = worst_case(sch, {"rails": {"+5V": {"nom": 5, "min": 4.75, "max": 5.25},
@@ -62,7 +62,7 @@ def test_worst_case_is_the_worst_corner(work):
 def test_ac_of_a_two_stage_filter(work):
     """Catches a corner or an attenuation read off the wrong net or in the wrong unit. The two loaded RC
     stages have H = 1 / (1 + s(R1C1 + R2C2 + R1C2) + s^2 R1C1R2C2)."""
-    from kicad_mcp.analog_check import check_analog
+    from kicad_mcp.checks.analog_check import check_analog
     sch = V.schematic(work / "p", {"R1": "1k", "C1": "100n", "R2": "10k", "C2": "10n"},
                       {"IN": ["R1.1"], "MID": ["R1.2", "C1.1", "R2.1"], "OUT": ["R2.2", "C2.1"], "GND": ["C1.2", "C2.2"]})
     r = check_analog(sch, {"tolerance": {"R": "0%", "C": "0%"}, "analog": {"ac": {"F": {
@@ -81,8 +81,8 @@ def test_ac_of_a_two_stage_filter(work):
 def test_supply_drop_is_the_resistance_of_the_tracks(work):
     """Catches a via, a layer change or the ground return left out of the supply drop, resistance taken cold,
     or a track's current limit from the wrong formula: 1 A over tracks of known length and width."""
-    from kicad_mcp.copper_check import check_copper
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.checks.copper_check import check_copper
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     sch = V.schematic(work / "p", {"J1": V.HEADER2, "J2": V.HEADER2}, {"+3V3": ["J1.1", "J2.1"], "GND": ["J1.2", "J2.2"]})
     pcb = str(Path(sch).with_suffix(".kicad_pcb"))
     sync_pcb_from_schematic(sch, pcb)
@@ -112,7 +112,7 @@ def test_supply_drop_is_the_resistance_of_the_tracks(work):
 
 def test_net_length_counts_arcs(work):
     """Catches an arc counted as its chord, or not at all."""
-    from kicad_mcp.highspeed import net_lengths
+    from kicad_mcp.pcb.highspeed import net_lengths
     path = work / "b.kicad_pcb"
     b = V.new_board(path, ["CLK"])
     V.track(b, "CLK", pcbnew.F_Cu, (110, 80), (120, 80), 0.2)
@@ -131,7 +131,7 @@ def test_net_length_counts_arcs(work):
 def test_order_files_describe_the_board(work):
     """Catches a mirrored or shifted bottom side, inches for millimetres, a lost hole, or a part missing from
     the BOM: the drill, top copper, BOM and placement files are read back and held to the parts as placed."""
-    from kicad_mcp.fab import fab_package
+    from kicad_mcp.output.fab import fab_package
     path = work / "b.kicad_pcb"
     b = V.new_board(path, ["N"])
     parts = {"R1": ("10k", 110, 60, 0, False), "R2": ("10k", 110, 65, 90, False), "R3": ("10k", 120, 60, 30, True),

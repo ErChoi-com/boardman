@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_mcp import netlist_design as N
+from kicad_mcp.design import netlist_design as N
 from kicad_mcp.app import load
 
 FLASH = "U1 Memory_Flash:W25Q32JVSS W25Q32JVSS SOIC8\n"

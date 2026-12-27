@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp import spice_measure as MEAS
-from kicad_mcp import spice_study as S
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.checks import spice_measure as MEAS
+from kicad_mcp.checks import spice_study as S
 from kicad_mcp.app import mcp
-from kicad_mcp.project import create_project
+from kicad_mcp.design.project import create_project
 from plain_answer import plain
 
 
@@ -129,7 +129,7 @@ def fig(text: str, y, analysis="tran", x=T) -> float:
 
 def test_a_run_that_stops_early_gives_no_figures():
     """One set of values makes ngspice give up at 20 us of 5 ms. Catches: figures of what it got to, among those of whole runs."""
-    from kicad_mcp.simulate import _whole_run
+    from kicad_mcp.checks.simulate import _whole_run
     whole, cut = {"time": {"re": [0.0, 5e-3]}}, {"time": {"re": [0.0, 2e-5]}}
     said = ["stderr doAnalyses: TRAN:  Timestep too small"]
     res = {"runs": [whole, cut, {"error": "no plot"}, whole], "logs": [[], said, said, said]}
@@ -225,5 +225,5 @@ def test_a_plan_has_limits():
 def test_the_short_forms_mean_the_same():
     have = {"R1": 1e3, "R2": 2e3}
     assert S.plan({"r1": ["1k", "2k"], "temp": [0]}, have) == S.plan({"parts": {"R1": ["1k", "2k"]}, "temp": [0]}, have)
-    from kicad_mcp.simulate import _analysis_cmd
+    from kicad_mcp.checks.simulate import _analysis_cmd
     assert _analysis_cmd("ac", {"start": 10, "stop": "1meg"}) == _analysis_cmd("ac", {"fstart": 10, "fstop": "1meg"})

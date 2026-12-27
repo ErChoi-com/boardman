@@ -8,11 +8,11 @@ import itertools
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import forget, load
-from kicad_mcp.board import move_footprint, place_footprint, set_board_outline
-from kicad_mcp.board_repair import _trim_stubs, repair_routing
-from kicad_mcp.guided_route import _drc_json, route_board
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_track, assign_net
+from kicad_mcp.pcb.board import move_footprint, place_footprint, set_board_outline
+from kicad_mcp.pcb.board_repair import _trim_stubs, repair_routing
+from kicad_mcp.pcb.guided_route import _drc_json, route_board
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import add_track, assign_net
 
 R0805 = "Resistor_SMD:R_0805_2012Metric"
 _n = itertools.count()
@@ -120,8 +120,8 @@ def test_trim_stubs_puts_nothing_back_when_a_trim_would_open_a_connection(work):
     joint test doesn't look for) and a short spur leaves it half way. Told this track dangles,
     _trim_stubs would cut it back to the spur and cut R3 off; the connectivity check after the
     trim sees that and nothing is saved. Fails on a saved trim or an opened connection."""
-    import kicad_mcp.guided_route as G
-    from kicad_mcp.routing import add_zone
+    import kicad_mcp.pcb.guided_route as G
+    from kicad_mcp.pcb.routing import add_zone
     b = _two(work)
     place_footprint(b, R0805, "R3", "1k", 125, 135)
     assign_net(b, "A", ["R1.2", "R2.1", "R3.1"])
@@ -152,8 +152,8 @@ def test_trim_stubs_sees_a_joint_on_an_arc_track(work):
     middle is off the straight line between its ends: told it dangles, _trim_stubs leaves it. R3 is
     also wired to R1 another way, so the connectivity guard would not notice a wrong cut. Fails if
     the track is cut back to the spur."""
-    import kicad_mcp.guided_route as G
-    from kicad_mcp.pcb_vias_arcs import add_arc_track
+    import kicad_mcp.pcb.guided_route as G
+    from kicad_mcp.pcb.pcb_vias_arcs import add_arc_track
     b = _two(work)
     place_footprint(b, R0805, "R3", "1k", 125, 135)
     assign_net(b, "A", ["R1.2", "R2.1", "R3.1"])

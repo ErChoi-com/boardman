@@ -26,7 +26,7 @@ The cases lean on the hard ones: every part on the same point, rotated parts, st
 power symbols and no-connects left on the sheet, multi-pin ICs with satellites and decaps.
 
 Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality/properties.py).
-API assumed: kicad_mcp.sch_autoplace.auto_layout_schematic(schematic_path, nets, power=None,
+API assumed: kicad_mcp.sch.sch_autoplace.auto_layout_schematic(schematic_path, nets, power=None,
 no_connect=None, anchors=None, seed=0) -> {"placed": int, "wired": int, "labelled": int, ...},
 registered as the MCP tool "auto_layout_schematic".
 """
@@ -43,13 +43,13 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import hierarchy as H
-from kicad_mcp import sch_router as R
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
-from kicad_mcp.cli_tools import run_erc
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import hierarchy as H
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.checks.cli_tools import run_erc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 ALLOWED = (ValueError, KeyError, TypeError, FileNotFoundError)
 G = 1.27
@@ -60,7 +60,7 @@ _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
 
 def _layout(*args, **kw):
     """Imported per call, so a missing module fails each test on its own instead of the whole file."""
-    from kicad_mcp.sch_autoplace import auto_layout_schematic
+    from kicad_mcp.sch.sch_autoplace import auto_layout_schematic
     return auto_layout_schematic(*args, **kw)
 
 
@@ -841,7 +841,7 @@ def test_hostile_input_refused_before_writing(work):
 
 def test_registered_as_mcp_tool():
     from kicad_mcp import app
-    import kicad_mcp.sch_autoplace  # noqa: F401
+    import kicad_mcp.sch.sch_autoplace  # noqa: F401
     assert app.mcp._tool_manager.get_tool("auto_layout_schematic") is not None, \
         "auto_layout_schematic is not an MCP tool (import it in kicad_mcp/__init__.py and decorate it)"
 
@@ -850,7 +850,7 @@ def test_layout_meets_the_drawing_conventions(work):
     """What auto_layout_schematic draws passes check_drawing outright: no floating caps, no text on
     text / bodies / wires, no parts closer than the style's min_clearance, power upright, on grid.
     The conventions hold by construction, not only when checked afterwards."""
-    from kicad_mcp import sch_drawing_check as D
+    from kicad_mcp.sch import sch_drawing_check as D
 
     def holds(c, res):
         sch, _ = res
@@ -913,7 +913,7 @@ def test_dense_chip_meets_the_drawing_conventions(work):
     caps at the crystal, no labels on labels along a row of pins, nothing crammed. Mistakes: caps
     parked off on their own once the chip's sides fill up, labels on adjacent pins drawn on top of
     each other (both seen on the NodeX-F407 MCU sheet)."""
-    from kicad_mcp import sch_drawing_check as D
+    from kicad_mcp.sch import sch_drawing_check as D
 
     def holds(c, res):
         sch, _ = res
@@ -932,7 +932,7 @@ def test_every_nodex_sheet_lays_out_with_its_parts_wired(work):
     room and the whole layout gave up."""
     import importlib.util
     import shutil
-    from kicad_mcp import sch_drawing_check as D
+    from kicad_mcp.sch import sch_drawing_check as D
     src = Path(__file__).resolve().parents[1] / "examples" / "NodeX-F407" / "build.py"
     shutil.copy2(src, work / "build.py")          # build() writes beside its own file
     spec = importlib.util.spec_from_file_location("nodex_build_test", work / "build.py")
@@ -948,7 +948,7 @@ def test_a_row_of_supply_pins_gets_its_decaps_wired_in_a_bank(work):
     """A chip with seven supply pins side by side on one rail, one 100 nF cap each: every cap is drawn by
     the chip and wired to the rail, none left joined only by name. Mistake caught (NodeX MCU sheet): the
     caps for the middle pins found no room by their own pin and were parked in a row across the top."""
-    from kicad_mcp import sch_drawing_check as D
+    from kicad_mcp.sch import sch_drawing_check as D
     sch = _fresh(work)
     SC.add_symbol(sch, "MCU_ST_STM32F4:STM32F407VGTx", 152.4, 101.6, ref="U1", value="STM32F407VGT6")
     vdd = ["U1.6", "U1.11", "U1.19", "U1.28", "U1.50", "U1.75", "U1.100"]
@@ -966,9 +966,9 @@ def test_a_port_label_stub_keeps_off_another_pins_end_unless_there_is_no_other_w
     layout doesn't give up, and re-attaching the label never parks it on R2.1's run. Mistakes caught
     (checker): the strict search alone made auto-layout raise when two pins faced each other two cells
     apart; then a straight stub tried before the relaxed dog-leg put the label on R2.1's first cell."""
-    from kicad_mcp import sch_autoplace as A
-    from kicad_mcp import sch_power as SP
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch import sch_autoplace as A
+    from kicad_mcp.sch import sch_power as SP
+    from kicad_mcp.design.project import create_project
     for gap in (2, 3, 4, 6):
         sch = create_project(str(work / f"f{gap}"), "b")["schematic"]
         SC.add_symbol(sch, "Device:R", 101.6, 101.6, ref="R1", value="1k", rotation_deg=90)
@@ -1001,8 +1001,8 @@ def test_pull_downs_on_neighbouring_pins_do_not_cross(work):
     to its pin and no wire crosses another. Catches: the top pin's resistor placed first, taking the
     near spot and standing across the rows of the pins below, so their wires cross it (3 crossings
     here before the lowest pin's resistor went first; SenseNode's CC1 / CC2)."""
-    from kicad_mcp.sch_drawing_check import check_drawing
-    from kicad_mcp.style import set_schematic_style
+    from kicad_mcp.sch.sch_drawing_check import check_drawing
+    from kicad_mcp.sch.style import set_schematic_style
     sch = _fresh(work)
     SC.add_symbol(sch, "Connector_Generic:Conn_01x08", 100, 100, ref="J1")
     nets, gnd = {}, ["J1.8"]

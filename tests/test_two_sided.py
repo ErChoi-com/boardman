@@ -15,9 +15,9 @@ import pcbnew
 import pytest
 from test_layout_rules import build, gen_board, measure
 
-from kicad_mcp import placer as PL
+from kicad_mcp.pcb import placer as PL
 from kicad_mcp.app import forget, load, load_footprint, mm, pt, save
-from kicad_mcp.layout import auto_place, snapshot
+from kicad_mcp.pcb.layout import auto_place, snapshot
 
 
 def _shapes(path):
@@ -186,7 +186,7 @@ def test_the_copper_a_chip_has_on_the_other_side_keeps_parts_off(board, turn):
 def test_a_power_stage_that_comes_out_torn_is_put_first_and_the_better_board_kept(work, monkeypatch):
     """What goes down first takes the good place: on a flight controller the second supply's coil landed 14 mm from its
     regulator, whatever the seed. With that supply first both came out whole."""
-    from kicad_mcp import place_anneal as A
+    from kicad_mcp.pcb import place_anneal as A
     case = gen_board(random.Random(2), bucks=2, holes=True, size=(38, 28))
     runs, real = [], A.ConstrainedPlacer.run
 

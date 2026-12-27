@@ -32,7 +32,10 @@ def _gen_part(rng):
 def test_created_part_round_trips_to_the_board(project):
     """Fails if the part's libraries aren't registered/resolvable, kicad-cli can't load them, or a
     synced pad lands on a different net than its schematic pin."""
-    from kicad_mcp import board as B, custom_parts as CP, sch_project_more as SPM, schematic as SC, sync
+    from kicad_mcp.pcb import board as B
+    from kicad_mcp.lib import custom_parts as CP
+    from kicad_mcp.sch import sch_project_more as SPM, schematic as SC
+    from kicad_mcp.design import sync
     proj, sch, brd = project["project"], project["schematic"], project["board"]
     pd = Path(proj).parent
     k = [0]

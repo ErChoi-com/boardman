@@ -136,7 +136,7 @@ def _pour_paths(b, name: str) -> dict:
 
 def measure(pcb: Path) -> dict:
     import pcbnew
-    from kicad_mcp.copper_check import check_copper
+    from kicad_mcp.checks.copper_check import check_copper
     rep = pcb.with_suffix(".bench.json")
     subprocess.run(["kicad-cli", "pcb", "drc", "--format", "json", "--units", "mm", "--severity-all", "--refill-zones",
                     "--save-board", "-o", str(rep), str(pcb)], capture_output=True, stdin=subprocess.DEVNULL)
@@ -177,8 +177,9 @@ def measure(pcb: Path) -> dict:
 
 
 def run(name: str, out: Path, steps: list[str], reuse: Path | None, size) -> dict:
-    from kicad_mcp import board, finish, guided_route, layout, routing, rules
-    from kicad_mcp.netlist_design import design_from_netlist
+    from kicad_mcp.pcb import board, guided_route, layout, routing, rules
+    from kicad_mcp.explore import finish
+    from kicad_mcp.design.netlist_design import design_from_netlist
     d, secs = out / name, {}
     pcb = d / f"{name}.kicad_pcb"
     shutil.rmtree(d, ignore_errors=True)

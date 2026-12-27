@@ -649,7 +649,7 @@ def known_net(board, name: str | None) -> str | None:
     here = {i.GetNetname() for i in (*board.GetPads(), *board.GetTracks(), *board.Zones())} - {""}
     if got := next((n for n in (name, f"/{name}") if n in here), None):
         return got
-    from .schematic import near_names
+    from .sch.schematic import near_names
     near = near_names(name, here)
     raise ValueError(f"the board has no net {name!r}" + (f" (near: {', '.join(near)})" if near else ""))
 

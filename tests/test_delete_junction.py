@@ -14,8 +14,8 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
-from kicad_mcp import schematic as SC
-from kicad_mcp.batch import sch_apply
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.batch import sch_apply
 
 
 def _sch(project):

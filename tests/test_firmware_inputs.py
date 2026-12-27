@@ -23,11 +23,11 @@ import subprocess
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import firmware as F
-from kicad_mcp import schematic as SC
-from kicad_mcp import usb_overlay
-from kicad_mcp.custom_parts import create_symbol
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sim import usb_overlay
+from kicad_mcp.lib.custom_parts import create_symbol
+from kicad_mcp.design.project import create_project
 from kicad_mcp.tool_profiles import tool_help
 
 FW_C = r"""
@@ -238,7 +238,7 @@ def test_renode_platforms_found_beside_or_above_the_executable(work, monkeypatch
     """catches: Renode's platform files missed when the executable sits in a bin folder below them
     (the Windows install), and a CPU file that isn't there read as 'nothing on this chip' (which
     would call every peripheral unsimulated) instead of 'can't tell'."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     for exe in (work / "a" / "renode", work / "b" / "bin" / "Renode.exe"):
         root = work / exe.relative_to(work).parts[0]
         (root / "platforms" / "cpus").mkdir(parents=True)
@@ -256,7 +256,7 @@ def test_renode_platforms_found_beside_or_above_the_executable(work, monkeypatch
 def test_two_switch_named_pins_on_one_net_are_no_switch():
     """catches: a part with two pins named like a switch's but tied together (a buck regulator's SW
     pins) taken for a push switch, so a 'press' would short its net to itself."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     stick = {"lib": "Custom:Thumbstick", "pins": {"5": {"name": "SW_A", "net": "/BTN"},
                                                   "6": {"name": "SW_B", "net": "GND"}, "1": {"name": "X", "net": "/X"}}}
     buck = {"lib": "Regulator_Switching:TPS54302", "pins": {"2": {"name": "SW", "net": "/SW"},

@@ -37,7 +37,7 @@ def _one_json(blocks):
 
 def test_lists_are_one_json_list(board):
     """Fails if a list result is split into one block per item (or no block when empty)."""
-    from kicad_mcp.board import place_footprint
+    from kicad_mcp.pcb.board import place_footprint
     empty, = _calls([("list", {"footprints": {"board_path": board}})])
     assert _one_json(empty) == []
     for i, x in enumerate((110, 120)):

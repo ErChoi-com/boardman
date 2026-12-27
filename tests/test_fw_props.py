@@ -23,9 +23,9 @@ from pathlib import Path
 
 import pytest
 
-from kicad_mcp import fw_props as F
-from kicad_mcp import hid_report as H
-from kicad_mcp import properties as P
+from kicad_mcp.generated_tests import fw_props as F
+from kicad_mcp.sim import hid_report as H
+from kicad_mcp.generated_tests import properties as P
 
 EX = Path(__file__).resolve().parent.parent / "examples" / "gamepad-two-stick"
 BOARD = EX / "board"

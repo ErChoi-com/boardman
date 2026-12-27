@@ -16,7 +16,7 @@ ORPHAN = ("dangling_wire_end", "floating_label", "zero_length_wire")
 
 def _wired(sch):
     """Three resistors in a chain, both ends on the same pair of labels (no single-use labels)."""
-    from kicad_mcp import schematic as SC
+    from kicad_mcp.sch import schematic as SC
     parts = [SC.add_symbol(sch, "Device:R", 76.2 + 25.4 * i, 76.2, rotation_deg=90) for i in range(3)]
     for a, b in zip(parts, parts[1:]):
         SC.connect_pins(sch, f"{a['ref']}.2", f"{b['ref']}.1")
@@ -26,7 +26,7 @@ def _wired(sch):
 
 
 def _orphans(sch):
-    from kicad_mcp.schematic_extra import lint_schematic
+    from kicad_mcp.sch.schematic_extra import lint_schematic
     return [i for i in lint_schematic(sch)["issues"] if i["kind"] in ORPHAN]
 
 
@@ -38,7 +38,7 @@ def _gen_plant(rng):
 
 
 def test_lint_finds_planted_orphans_and_nothing_else(project):
-    from kicad_mcp import schematic as SC
+    from kicad_mcp.sch import schematic as SC
     sch = project["schematic"]
     parts = _wired(sch)
     assert not _orphans(sch), f"lint reports orphans on a wired schematic: {_orphans(sch)}"
@@ -83,10 +83,10 @@ def test_units_of_one_part_are_not_duplicate_references(work):
     unit, all 'U1') reported as a duplicate reference, so check_board failed a clean schematic on
     the discrete buck converter. A real duplicate (two resistors both 'R1', or a resistor given the
     comparator's reference) is still an error."""
-    from kicad_mcp import sch_units_buses as M
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.project import create_project
-    from kicad_mcp.schematic_extra import lint_schematic
+    from kicad_mcp.sch import sch_units_buses as M
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.schematic_extra import lint_schematic
 
     def dups(sch):
         return sorted(i["ref"] for i in lint_schematic(sch)["issues"] if i["kind"] == "duplicate_reference")

@@ -10,8 +10,8 @@ import math
 import _validation as V
 from quality import properties as P
 
-from kicad_mcp import calculators as C
-from kicad_mcp import line_field as F
+from kicad_mcp.calc import calculators as C
+from kicad_mcp.calc import line_field as F
 
 # (w, gap (None: one track), below, above (None: air), er, t), ohm by finite differences (a pair's: differential)
 FIELD = [((0.15, None, 0.2104, 1.065, 4.5, 0.035), 60.00), ((0.2, None, 0.1, 0.5, 4.2, 0.0175), 39.38),

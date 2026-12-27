@@ -10,12 +10,12 @@ import re
 import subprocess
 from pathlib import Path
 
-from kicad_mcp import check_voltages as CV
-from kicad_mcp import sch_graphics_variants as G
-from kicad_mcp import sch_project_more as M
-from kicad_mcp import sch_units_buses as U
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
+from kicad_mcp.checks import check_voltages as CV
+from kicad_mcp.sch import sch_graphics_variants as G
+from kicad_mcp.sch import sch_project_more as M
+from kicad_mcp.sch import sch_units_buses as U
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import KICAD_CLI
 
 
@@ -31,7 +31,7 @@ def _netlist(sch: str) -> dict:
 
 
 def _open_pins(sch: str) -> set:
-    from kicad_mcp.cli_tools import run_erc
+    from kicad_mcp.checks.cli_tools import run_erc
     rep = json.loads(Path(run_erc(sch, max_items=0)["report"]).read_text(encoding="utf-8"))
     return {f"{m[1]}.{m[2]}" for s in rep["sheets"] for v in s["violations"] if v["type"] == "pin_not_connected"
             if (m := re.match(r"Symbol (\S+) (?:Hidden pin|Pin) (\S+)", v["items"][0]["description"]))}

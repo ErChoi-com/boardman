@@ -13,7 +13,7 @@ import math
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import calculators_more as M
+from kicad_mcp.calc import calculators_more as M
 
 
 def _rel(a, b, tol):

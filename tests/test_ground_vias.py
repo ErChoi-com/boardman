@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pcbnew
 
-from kicad_mcp import board as B, routing as R
+from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import forget, load
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.guided_route import route_board
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import route_board
 
 PLAN = {"global": {"time_budget_s": 20}}
 NEAR = 1.5      # mm from a pad's edge to its via, at most

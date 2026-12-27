@@ -20,14 +20,14 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import sch_tidy
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
-from kicad_mcp.batch import sch_apply
-from kicad_mcp.cli_tools import run_erc
-from kicad_mcp.project import create_project
-from kicad_mcp.schematic_extra import lint_schematic
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import sch_tidy
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.design.batch import sch_apply
+from kicad_mcp.checks.cli_tools import run_erc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.sch.schematic_extra import lint_schematic
+from kicad_mcp.design.sync import get_netlist
 
 M = sch_tidy
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
@@ -433,7 +433,7 @@ def _gen_hostile(rng, work):
             t = Path(sch).read_text(encoding="utf-8")
             Path(sch).write_text(t[: rng.randint(1, len(t) - 1)], encoding="utf-8")
         elif kind == "sheet":
-            from kicad_mcp.hierarchy import add_sheet
+            from kicad_mcp.sch.hierarchy import add_sheet
             add_sheet(sch, "sub")
         elif kind == "bus":
             t = Path(sch).read_text(encoding="utf-8")

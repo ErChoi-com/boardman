@@ -14,10 +14,10 @@ from pathlib import Path
 import pcbnew
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import fab as F
-from kicad_mcp import rules as RU
+from kicad_mcp.output import fab as F
+from kicad_mcp.pcb import rules as RU
 from kicad_mcp.app import forget, iu, load_footprint
-from kicad_mcp.project import create_project
+from kicad_mcp.design.project import create_project
 
 SWITCH = "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010"
 LOWER = '(rule "side switch pegs" (condition "A.memberOfFootprint(\'SW1\')") (constraint hole_clearance (min 0.09mm)))'
@@ -110,7 +110,7 @@ def test_a_check_lowered_to_a_warning_does_not_pass_the_order(work):
 
 def _bare(work, layers=2, copper_mm=None, name="q"):
     """A 60 x 40 mm board with an outline and nothing on it, at the jlcpcb preset; (path, board to add to)."""
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     pcb = create_project(str(work / name), name)["board"]
     if layers > 2 or copper_mm:
         _call(set_stackup, pcb, copper_layers=layers if layers > 2 else None, copper_thickness_mm=copper_mm)
@@ -302,7 +302,7 @@ def test_the_preset_fits_the_copper_and_says_what_was_never_compared(work):
     pcb = create_project(str(work / "s"), "s")["board"]
     r = _call(RU.set_design_rules, pcb, preset="jlcpcb")
     assert r["min_track_width_mm"] == 0.127 and "jlcpcb.com" in r["preset_source"], r
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     _call(set_stackup, pcb, copper_thickness_mm=0.07)
     r = _call(RU.set_design_rules, pcb, preset="jlcpcb")
     assert r["min_track_width_mm"] == r["min_clearance_mm"] == 0.16, r

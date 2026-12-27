@@ -21,9 +21,10 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 import fw_boards as B
-from kicad_mcp import app, fw_chips, fwsim
-from kicad_mcp.firmware import check_firmware_pins, run_firmware
-from kicad_mcp.fw_create import create_firmware
+from kicad_mcp import app
+from kicad_mcp.sim import fw_chips, fwsim
+from kicad_mcp.sim.firmware import check_firmware_pins, run_firmware
+from kicad_mcp.sim.fw_create import create_firmware
 from plain_answer import plain
 
 PINS = {"LED_R": "PA5", "LED_G": "PA6", "MCU_TX": "PA9", "MCU_RX": "PA10", "SCL": "PB6", "SDA": "PB7", "BTN": "PB0", "MOTOR": "PB1", "AUX": "PA1"}
@@ -408,9 +409,9 @@ def test_another_chip_is_another_entry(monkeypatch):
 def test_what_each_stm32_pin_can_be_is_what_kicads_symbol_says():
     """Every serial, I2C and SPI signal of the 15 lines' packages, against the alternate functions of KiCad's own symbols. Catches: a table
     of the family where the chip differs from it (F103 without I2C2, F030F4 with a USART2)."""
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.firmware import pin_name
-    from kicad_mcp.renode_parts import _alternates
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.sim.firmware import pin_name
+    from kicad_mcp.sim.renode_parts import _alternates
     sch = B.create_project(str(B.DIR / "symbols"), "s")["schematic"]
     small = {"f030f4": ("F0:STM32F030F4Px", "STM32F030F4P6"), "f103ze": ("F1:STM32F103ZETx", "STM32F103ZET6"), "l072v": ("L0:STM32L072VBTx", "STM32L072VBT6")}
     for i, (name, (lib, value, *_)) in enumerate({**STM32, **small}.items()):
@@ -431,7 +432,7 @@ def test_running_it_again_keeps_the_program_and_refuses_to_lose_an_edit():
     d = Path(made["dir"])
     (d / "src" / "main.c").write_text("/* mine */\n", encoding="utf-8")
     B.draw(sch, {"D9": ("Device:LED", "blue")}, {"NEW": "D9.2", "GND": "D9.1"}, 3)
-    from kicad_mcp import schematic as SC
+    from kicad_mcp.sch import schematic as SC
     number = next(p["number"] for p in B.get_symbol_info("MCU_ST_STM32F0:STM32F072CBTx")["pins"] if p["name"] == "PA8")
     SC.label_pin(sch, f"U1.{number}", "NEW")
     again = create_firmware(sch)

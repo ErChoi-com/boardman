@@ -13,8 +13,8 @@ from __future__ import annotations
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, TypeError, KeyError)
 MARGIN, VIH = 0.3, 0.7          # signals.CROSS_MARGIN_V, signals.VIH_RATIO, written out
@@ -24,7 +24,7 @@ _n = [0]
 
 
 def _S():
-    from kicad_mcp import signals
+    from kicad_mcp.checks import signals
     return signals
 
 
@@ -210,7 +210,7 @@ def test_open_drain_lines_need_a_pull_up_to_a_rail(work):
 def _imu(work, cs):
     """A motion sensor whose clock and data pins are called SCL and SDA whichever bus it is on, and a chip that drives it.
     cs: what the sensor's chip select is joined to, a net of the other chip or a rail."""
-    from kicad_mcp.netlist_design import _symbol_pins
+    from kicad_mcp.design.netlist_design import _symbol_pins
     sch = _new(work)
     SC.add_symbol(sch, "Sensor_Motion:ISM330DHCX", 60, 60, ref="U1", value="ISM330DHCX", footprint="x:y")
     SC.add_symbol(sch, "74xGxx:74LVC1G86", 160, 60, ref="U2", value="74LVC1G86", footprint="x:y")
@@ -227,7 +227,7 @@ def _imu(work, cs):
 def test_a_sensor_wired_for_spi_wants_no_i2c_pull_ups(work):
     """Its select goes to a chip, so SCL and SDA are SPI's clock and data: neither check asks for pull-ups. Its select on
     a rail makes it I2C, and both ask. Mistake caught: four lines of a flight controller's two sensors flagged."""
-    from kicad_mcp.design_check import check_design
+    from kicad_mcp.checks.design_check import check_design
     for cs, want in (("SEL", set()), ("+3V3", {"CK", "SI"})):
         sch = _imu(work / cs.strip("+"), cs)
         warned = {w["net"] for w in _has(_S().check_signals(sch, _it(rails=("+3V3",))), "pull_up", where="warnings")}
@@ -279,7 +279,7 @@ def test_bad_signal_intent_is_refused(work):
 
 
 def test_check_board_has_a_signals_section(work):
-    from kicad_mcp.design_check import _SECTIONS, check_board
+    from kicad_mcp.checks.design_check import _SECTIONS, check_board
     assert "signals" in _SECTIONS
     skip = [s for s in _SECTIONS if s != "signals"]
     res = check_board(_gates(work), _it(), skip=skip)            # 5 V U1 drives 3.3 V U2's input

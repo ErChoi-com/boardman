@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from kicad_mcp import netlist_design as ND
-from kicad_mcp import placer as PL
+from kicad_mcp.design import netlist_design as ND
+from kicad_mcp.pcb import placer as PL
 from kicad_mcp.app import load
-from kicad_mcp.hierarchy import symbol_places
-from kicad_mcp.layout import snapshot
+from kicad_mcp.sch.hierarchy import symbol_places
+from kicad_mcp.pcb.layout import snapshot
 
 CHIP = "Regulator_Linear:TLV75533PDRV"
 TWO = f"""@one

@@ -12,9 +12,9 @@ import math
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp import simulate as M
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.checks import simulate as M
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 _R = ["100", "470", "1k", "2.2k", "4.7k", "10k", "33k", "100k"]
@@ -190,7 +190,8 @@ def test_cosim_finds_ngspice_beside_kicad_without_kicad_bin_set(work, monkeypatc
     """Catches: co-simulation looking for KiCad's ngspice only when the KICAD_BIN environment variable is
     set. A plain Windows install sets none, so ngspice.dll beside kicad-cli was never found."""
     import os
-    from kicad_mcp import app, cosim_spice
+    from kicad_mcp import app
+    from kicad_mcp.sim import cosim_spice
     lib = work / ("ngspice.dll" if os.name == "nt" else "libngspice.so")
     lib.write_bytes(b"")
     monkeypatch.delenv("KICAD_BIN", raising=False)

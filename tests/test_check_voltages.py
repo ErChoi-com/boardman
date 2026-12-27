@@ -13,9 +13,9 @@ from __future__ import annotations
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp import check_voltages as M
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.checks import check_voltages as M
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 _R = ["1k", "2.2k", "4.7k", "10k", "22k", "47k", "100k"]
@@ -24,7 +24,7 @@ _n = [0]
 
 
 def _val(s):
-    from kicad_mcp.simulate import _spice_value
+    from kicad_mcp.checks.simulate import _spice_value
     return _spice_value(s)
 
 
@@ -251,7 +251,7 @@ def test_led_with_a_label_for_a_value_gets_a_stated_generic_model(work):
 def test_a_chip_that_may_take_more_than_its_supply_says_so_in_the_intent(work):
     """A battery's current monitor runs on 3.3 V and stands at the battery's 24 V, as its datasheet allows (85 V): parts.vin_max
     settles that for check(board) as it did for the signal checks; above that figure it still fails."""
-    from kicad_mcp.design_check import check_board
+    from kicad_mcp.checks.design_check import check_board
     sch = _new(work)
     _divider(sch, "+24V", "1k", "9k")
     SC.add_symbol(sch, "Amplifier_Operational:LM358", 120, 60, ref="U1")
@@ -402,8 +402,8 @@ def _mark(sch, ref, old, new):
 
 def _three(sch, intent=None):
     """check_voltages, check_stress and check_board's two sections on one schematic."""
-    from kicad_mcp.design_check import check_board
-    from kicad_mcp.stress import check_stress
+    from kicad_mcp.checks.design_check import check_board
+    from kicad_mcp.checks.stress import check_stress
     b = check_board(sch, intent=intent, skip=["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"])
     return M.check_voltages(sch, rails=(intent or {}).get("rails")), check_stress(sch, intent), b["sections"]["voltages"], b["sections"]["stress"]
 
@@ -525,7 +525,7 @@ def test_a_part_only_chips_reach_is_named_and_does_not_block_the_board(work):
     """Mistake caught: a capacitor on a chip's pin judged by a guess at what the pin can be (a charge pump makes more than
     the supply: MAX3232, DRV8833, LTC4365's gate; a bypass pin less); a gate resistor, one to a buzzer or beside an
     ESD part holding up check_board; the number in 'R-78E5.0-0.5' given as its voltage."""
-    from kicad_mcp.design_check import check_board
+    from kicad_mcp.checks.design_check import check_board
     skip = ["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"]
     r = ("Device:R", "22", _R06)
     good = {"C9": "100n 16V"}
@@ -556,7 +556,7 @@ def test_a_part_only_chips_reach_is_named_and_does_not_block_the_board(work):
 def test_two_nets_given_a_range_are_not_held_to_the_full_difference(work):
     """Mistake caught: 100 ohm from a plug to an ADC pin, both given as [0, 3.3], failed at 0.11 W though the two move
     together; the same for a capacitor between two such nets, and for one end only behind a plug."""
-    from kicad_mcp.design_check import check_board
+    from kicad_mcp.checks.design_check import check_board
     import _validation as V
     it = {**_3V3, "nets": {"SENS": [0, 3.3], "ADC": [0, 3.3]}}
     skip = ["erc", "design", "worst_case", "signals", "analog", "drawing", "pcb", "copper"]
@@ -655,7 +655,7 @@ def test_a_range_given_for_what_a_plug_brings_settles_the_board(work):
     """Mistake caught: connector, 1k, 50 V capacitor to ground could never pass: with nets.SENSE given, as asked, voltages and
     worst_case still said SENSE has no DC path. The same with a microcontroller's pin behind the resistor. A net the board
     itself makes is not settled by saying what is wanted there."""
-    from kicad_mcp.design_check import check_board, worst_case
+    from kicad_mcp.checks.design_check import check_board, worst_case
     import _validation as V
     skip = ["erc", "design", "signals", "analog", "drawing", "pcb", "copper"]
     base = {"J1": V.HEADER2, "R1": ("Device:R", "1k", _R06), "C1": "100n 50V"}
@@ -688,7 +688,7 @@ def test_a_range_given_for_what_a_plug_brings_settles_the_board(work):
 def test_what_comes_in_is_solved_at_both_ends_for_all_behind_it(work):
     """Mistake caught: VIN given as [0, 12] with 10k / 10k to an ADC of 3.3 V full scale passed at the 0 V it has with nothing
     plugged in (6 V really); a wanted range behind a plug judged the same way; a fuse in the way leaving worst_case unchecked."""
-    from kicad_mcp.design_check import check_board, worst_case
+    from kicad_mcp.checks.design_check import check_board, worst_case
     import _validation as V
     skip = ["erc", "design", "signals", "analog", "drawing", "pcb", "copper"]
     parts = {"J1": V.HEADER2, "R1": "10k", "R2": "10k", "F1": ("Device:Fuse", "1A")}

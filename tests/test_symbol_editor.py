@@ -16,8 +16,8 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import custom_parts as CP
-from kicad_mcp import symbol_editor as M
+from kicad_mcp.lib import custom_parts as CP
+from kicad_mcp.lib import symbol_editor as M
 from kicad_mcp.app import SYMBOL_DIR, cli
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError, PermissionError)

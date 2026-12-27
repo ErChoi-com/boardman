@@ -16,9 +16,9 @@ I2C/SPI parts become a C# peripheral (`<Part>Stub.cs`, compiled by Renode at loa
 peripheral; both come with a `.repl` snippet. `run/stub/verify.py` generates the examples and reads
 them back in headless Renode (set `RENODE` to the Renode folder): every register value must match.
 
-### Register tables in the board export (`kicad_mcp/renode_stub.py`)
+### Register tables in the board export (`kicad_mcp/datasheets/renode_stub.py`)
 
-The generator itself lives in `kicad_mcp/renode_stub.py` so the KiCad MCP server can use it when
+The generator itself lives in `kicad_mcp/datasheets/renode_stub.py` so the KiCad MCP server can use it when
 installed without `modelgen/`; `gen/stub.py` loads it by path and stays a standard-library script.
 `export_renode` / `run_firmware` attach a board's I2C/SPI part that Renode has no class for when a
 register table matches its part number: the model is generated into the export folder, included by
@@ -33,7 +33,7 @@ may carry the datasheet `page` it was read from. Access kinds beyond `r` / `w` /
 `w1t`, `w0c`, `w0s`, `w0t`, `wclr`, `wset`, `rclr`, `rset`) follow SystemRDL's onread / onwrite as
 PeakRDL-renode maps them to Renode field modes; the generated C# and Python apply them bit by bit.
 Tables are written from a datasheet PDF with the server's `read_datasheet_tables`
-(`kicad_mcp/pdf_tables.py` finds the tables, `register_draft.py` drafts the registers) and checked with `check(register_table=...)` (`register_check.py`: cited pages,
+(`kicad_mcp/datasheets/pdf_tables.py` finds the tables, `register_draft.py` drafts the registers) and checked with `check(register_table=...)` (`register_check.py`: cited pages,
 link, field-by-field comparison with a reference table in which an invented register or field counts
 wrong). `tests/test_datasheet_models.py` runs every
 shipped model in Renode against its datasheet's values.

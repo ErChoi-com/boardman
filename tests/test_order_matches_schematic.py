@@ -20,14 +20,14 @@ import pcbnew
 
 import kicad_mcp  # noqa: F401
 from conftest import ROOT
-from kicad_mcp import fab as F
+from kicad_mcp.output import fab as F
 from kicad_mcp.app import KICAD_CLI, forget, load, load_footprint
-from kicad_mcp.board import delete_footprint
-from kicad_mcp.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, run_drc, run_erc
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import fill_zones
-from kicad_mcp.schematic import add_symbol, label_pin
-from kicad_mcp.verdict import unchecked, verdict
+from kicad_mcp.pcb.board import delete_footprint
+from kicad_mcp.checks.cli_tools import DRC_ERROR_KINDS, PARITY_KINDS, SILK_KINDS, run_drc, run_erc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import fill_zones
+from kicad_mcp.sch.schematic import add_symbol, label_pin
+from kicad_mcp.checks.verdict import unchecked, verdict
 
 GAMEPAD = ROOT / "examples" / "gamepad-two-stick" / "board"
 
@@ -361,7 +361,7 @@ def test_a_fault_the_project_ignores_is_not_a_pass(work):
 
 
 def test_a_four_layer_board_is_checked_and_a_copper_weight_without_limits_is_said(work):
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     pcb, _ = _gamepad(work)
     b = pcbnew.LoadBoard(pcb)
     b.SetCopperLayerCount(4)
@@ -503,7 +503,7 @@ def test_a_part_whose_number_was_removed_is_named(work):
 
 def test_a_panel_has_no_schematic_and_is_not_refused_for_it(work):
     """Catches: every panel refused, and told to put a schematic beside it. A plain board without one still is."""
-    from kicad_mcp.panelize import panelize
+    from kicad_mcp.pcb.panelize import panelize
     pcb, _ = _gamepad(work)
     panel = str(work / "panel" / "panel.kicad_pcb")
     _call(panelize, pcb, panel, rows=1, cols=2)

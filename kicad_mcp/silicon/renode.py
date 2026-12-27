@@ -65,7 +65,7 @@ def write_model(built: Built, out: Path) -> Path:
 
 def _idle_level(S, net: str) -> int | None:
     """The level a net has when nothing drives it: a rail's, or that of the rail its resistors go to; None if that isn't one."""
-    from ..firmware import _ground, _head
+    from ..sim.firmware import _ground, _head
     if _ground(net) or S.supply(net):
         return int(not _ground(net))
     ends = [e for r, _ in S.nets.get(net, []) if _head(r) == "R" and (e := S.two_pin(r))]
@@ -76,8 +76,8 @@ def _idle_level(S, net: str) -> int | None:
 def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     """({chip pin: net}, {chip pin: symbol pin}, notes) of a symbol of the FPGA itself, whose pins have the FPGA's names: the chip's
     are found by their numbers, at."""
-    from ..firmware import _ground
-    from ..renode_parts import _mcu_pins_on
+    from ..sim.firmware import _ground
+    from ..sim.renode_parts import _mcu_pins_on
     symbol = S.parts[ref].get("pins", {})
     if gone := sorted({n for n in at.values() if n not in symbol}, key=lambda n: (len(n), n)):
         raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
@@ -97,8 +97,8 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
     one of the pins is on (or None), "notes": what the simulation leaves out, "spi": {sck, mosi, miso, cs: symbol pin}}.
     outputs: the MCU pins (PA5) the firmware's pin file says it drives; None without that file.
     A symbol of the FPGA the chip is fitted to has the FPGA's pin names: its pins are found by the numbers of the chip.json."""
-    from ..firmware import _ground, _renode_port, pin_name
-    from ..renode_parts import _mcu_pins_on
+    from ..sim.firmware import _ground, _renode_port, pin_name
+    from ..sim.renode_parts import _mcu_pins_on
     d, symbol = built.description, S.parts[ref].get("pins", {})
     nets, nums, notes = {}, {}, []
     at = {pin_key(n): str(number) for n, number in d.fpga.get("pins", {}).items()}
@@ -176,6 +176,6 @@ def spi_lines(chip: dict, lines_of: dict, controller: str) -> tuple[list[str], l
 
 def spi_control(cpu: str | None, controller: str) -> list[str]:
     """The .repl line that tells a chip where the firmware's SPI mode is, or none where that isn't known."""
-    from ..firmware import renode_bases
+    from ..sim.firmware import renode_bases
     kind, base = renode_bases(cpu).get(controller, (None, 0)) if cpu else (None, 0)
     return [f"    spiControl: {base:#x}"] if kind == STM32_SPI else []

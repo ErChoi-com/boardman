@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import pcbnew
 
-from kicad_mcp import board as B
+from kicad_mcp.pcb import board as B
 from kicad_mcp.app import load, save
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.edge_silk import _runs, trim_edge_silk
-from kicad_mcp.layout import tidy_silkscreen
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.edge_silk import _runs, trim_edge_silk
+from kicad_mcp.pcb.layout import tidy_silkscreen
 
 
 def _lines(brd, ref) -> list:

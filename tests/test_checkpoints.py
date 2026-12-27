@@ -13,7 +13,7 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import checkpoints as CK
+from kicad_mcp.design import checkpoints as CK
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError, RuntimeError)
 
@@ -24,7 +24,9 @@ def _state(pd: Path) -> dict:
 
 def _edits(project):
     """Edits touching every kind of tracked file, as (name, do) pairs."""
-    from kicad_mcp import board as B, custom_parts as CP, hierarchy as H, rules, schematic as SC
+    from kicad_mcp.pcb import board as B, rules
+    from kicad_mcp.lib import custom_parts as CP
+    from kicad_mcp.sch import hierarchy as H, schematic as SC
     sch, brd, proj = project["schematic"], project["board"], project["project"]
     pd = Path(proj).parent
     return [
@@ -104,7 +106,7 @@ def test_checkpoint_with_no_edit_changes_nothing(board, project):
 
 def test_damaged_checkpoint_is_refused_untouched(board, project):
     """A checkpoint whose copy was altered must be refused before anything is overwritten."""
-    from kicad_mcp import board as B
+    from kicad_mcp.pcb import board as B
     pd = Path(project["project"]).parent
     cid = CK.checkpoint(str(pd))["id"]
     B.place_footprint(project["board"], "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 110, 110)
@@ -138,7 +140,7 @@ def test_checkpoint_tools_never_crash_on_hostile_ids(board, project):
 # ----------------------------------------------------------------------------- edit_check
 def _routed_pair(brd):
     """Two resistors on the board, R1.1-R2.1 on net A, routed: DRC clean apart from R1.2/R2.2."""
-    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.pcb import board as B, routing as R
     B.place_footprint(brd, "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 110, 115)
     B.place_footprint(brd, "Resistor_SMD:R_0805_2012Metric", "R2", "1k", 130, 115)
     R.assign_net(brd, "A", ["R1.1", "R2.1"])
@@ -148,7 +150,7 @@ def _routed_pair(brd):
 def test_edit_check_reports_exactly_what_an_edit_broke(board, project):
     """A track shorting nets A and B must show up as a worse 'shorting_items' (or clearance) type
     and nothing else may get worse; with no edit the delta is empty."""
-    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.pcb import board as B, routing as R
     brd = project["board"]
     _routed_pair(brd)
     cid = CK.checkpoint(brd)["id"]
@@ -175,7 +177,7 @@ def test_edit_check_reports_exactly_what_an_edit_broke(board, project):
 
 def test_edit_check_schematic_delta(project):
     """ERC side: adding an unconnected resistor makes pin_not_connected worse by exactly its two pins."""
-    from kicad_mcp import schematic as SC
+    from kicad_mcp.sch import schematic as SC
     sch = project["schematic"]
     SC.add_symbol(sch, "Device:R", 76.2, 76.2, footprint="Resistor_SMD:R_0805_2012Metric")
     cid = CK.checkpoint(sch)["id"]

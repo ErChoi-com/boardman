@@ -9,10 +9,10 @@ from __future__ import annotations
 import pcbnew
 import pytest
 
-from kicad_mcp import board as B
-from kicad_mcp import routing as R
+from kicad_mcp.pcb import board as B
+from kicad_mcp.pcb import routing as R
 from kicad_mcp.app import forget, load, pt, save
-from kicad_mcp.track_ends import brushing, drop_islands, seat_ends, trim_tails
+from kicad_mcp.pcb.track_ends import brushing, drop_islands, seat_ends, trim_tails
 
 
 def _lay(board, items):
@@ -79,7 +79,7 @@ def test_what_joins_well_or_was_there_before_is_left_alone(two):
 def test_only_the_piece_that_breaks_a_rule_is_taken_back(two, monkeypatch):
     """Two ends to seat; the piece of one would come within 0.1 mm of net T. The other one stays. When the count is up
     and no piece is named, all go."""
-    from kicad_mcp import track_ends as T
+    from kicad_mcp.pcb import track_ends as T
     _lay(two, [("S", (125, 120)), ("S", (121.31, 120), (124.603, 120), 0.2), ("T", (125.2, 122), (125.2, 120.5), 0.2),
                ("S", (125, 120), (129.175, 120), 0.2)])
     b = load(two)

@@ -10,12 +10,12 @@ from __future__ import annotations
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import highspeed as HS
-from kicad_mcp.board import place_footprint, set_board_outline
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.guided_route import route_board
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import assign_net
+from kicad_mcp.pcb import highspeed as HS
+from kicad_mcp.pcb.board import place_footprint, set_board_outline
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import route_board
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import assign_net
 
 PAIR_FP = "Connector_PinHeader_1.27mm:PinHeader_1x02_P1.27mm_Vertical"
 BUS_FP = "Connector_PinHeader_1.27mm:PinHeader_1x04_P1.27mm_Vertical"
