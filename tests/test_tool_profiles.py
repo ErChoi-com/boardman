@@ -91,7 +91,7 @@ def test_short_docs_are_sentences_of_the_full_doc():
 
     def holds(case, _):
         n = case["name"]
-        full = app.listed_names(" ".join((app._ALL[n][0].__doc__ or "").split()))
+        full = " ".join((app._ALL[n][0].__doc__ or "").split())
         short = tools[n].description
         h = " ".join(app._ALL[n] and kicad_mcp.tool_profiles.tool_help(n)["doc"].split())
         assert h == full, f"tool_help({n}) is not the full doc"
