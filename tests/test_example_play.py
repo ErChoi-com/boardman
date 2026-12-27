@@ -5,7 +5,6 @@ words, and the numbers as close as ngspice's versions are to each other. The pic
 
 Needs Renode (RENODE), libngspice, kicad-cli (KICAD_BIN) and arm-none-eabi-gcc.
 """
-import os
 import re
 import shutil
 import subprocess
@@ -33,8 +32,10 @@ def test_the_readmes_example_prints_what_the_readme_shows(work):
     """Catches: a README whose figures no longer come out, a button reported twice for one press, a picture on
     the page that play.py no longer draws."""
     shutil.copytree(ROOT / "examples" / "gamepad-two-stick", work / "g", ignore=shutil.ignore_patterns("out"))
-    r = subprocess.run([sys.executable, str(work / "g" / "play.py"), str(work / "run.svg")], capture_output=True, encoding="utf-8",
-                       timeout=600, env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "utf-8"})
+    # started this way because KiCad's Python on Windows takes no PYTHONPATH, and the copy has no kicad_mcp two folders up
+    start = f"import runpy, sys; sys.path.insert(0, {str(ROOT)!r}); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    r = subprocess.run([sys.executable, "-c", start, str(work / "g" / "play.py"), str(work / "run.svg")], capture_output=True, encoding="utf-8",
+                       timeout=600)
     assert r.returncode == 0, r.stdout + r.stderr
     shown = re.search(r"/play\.py\n```.*?```text\n(.*?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.S).group(1)
     printed = "".join(ln for ln in r.stdout.splitlines(True) if re.match(r" *\d+\.\d ms", ln))
