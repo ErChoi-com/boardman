@@ -22,10 +22,11 @@ from pathlib import Path
 
 from .build import builds_dir
 from .description import Description
+from .fpga import FOLDER as FPGA
 from .layout import FOLDER, WHOLE_FOLDER, _kit, standing, whole_folder
 
 WAIT_S = 20.0               # a chip that can't be built says so within the first call
-MADE = ("waves", FOLDER, WHOLE_FOLDER)          # what boardman itself puts into the chip's folder
+MADE = ("waves", FOLDER, FPGA, WHOLE_FOLDER)    # what boardman itself puts into the chip's folder
 NOT_ASKED = (".md", ".c", ".ld", ".elf", ".o")  # words about the chip, and the firmware beside it
 TOOLS = {"LIBRELANE": "librelane", "KLAYOUT": "klayout", "VERILATOR": "verilator"}
 _STARTED: list = []         # this process's own, to be reaped when they end

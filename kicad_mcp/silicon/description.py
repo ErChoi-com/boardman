@@ -12,6 +12,8 @@
   cells    optional: the cell library in it. Left out: DEFAULT_KIT, and the library that the kit itself starts with
   maker    optional: who makes the whole chip, and its size: "wafer.space", "Tiny Tapeout:1x2" (see makers.py)
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
+  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to (see fpga_families.py), and where its
+           pins go. fpga.py adds made_from to the one it writes
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations
@@ -52,6 +54,7 @@ class Description:
     reset_active: int
     spi: Spi | None
     layout: dict = field(default_factory=dict, hash=False)
+    fpga: dict = field(default_factory=dict, hash=False)
     kit: str = DEFAULT_KIT
     cells: str | None = None
     maker: str | None = None
@@ -73,7 +76,7 @@ def pin_key(name: str) -> str:
 
 def _object(v, what: str, required: tuple, optional: tuple = ()) -> dict:
     if not isinstance(v, dict):
-        raise ValueError(f"{what} must be an object with {', '.join(required)}, got {v!r}")
+        raise ValueError(f"{what} must be an object with {', '.join(required or optional)}, got {v!r}")
     if missing := [k for k in required if k not in v]:
         raise ValueError(f"{what}: missing {', '.join(missing)}")
     if unknown := sorted(set(v) - {*required, *optional}):
@@ -117,6 +120,14 @@ def _spi(v, hz: int) -> Spi:
     return spi
 
 
+def _fpga(v) -> dict:
+    _object(v, "fpga", (), ("device", "pins", "made_from"))
+    pins = v.get("pins", {})
+    if not isinstance(pins, dict) or any(isinstance(n, bool) or not isinstance(n, (int, str)) for n in pins.values()):
+        raise ValueError(f"fpga.pins must be an object of chip pins and package pins, such as {{\"clk\": 35}} or {{\"clk\": \"G2\"}}, got {pins!r}")
+    return v
+
+
 def load(path) -> Description:
     """The chip.json at path (or in the folder path), checked. Whether its pins are the Verilog's is build()'s to check."""
     path = Path(path).resolve()
@@ -125,7 +136,7 @@ def load(path) -> Description:
     if not path.is_file():
         raise FileNotFoundError(f"no chip description at {path}")
     try:
-        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout", "kit", "cells", "maker"))
+        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout", "kit", "cells", "maker", "fpga"))
         if not isinstance(d["part"], str) or not PART.fullmatch(d["part"]):
             raise ValueError(f"part must be 4 to 32 letters and digits, a letter first, got {d['part']!r}")
         clock = _object(d["clock"], "clock", ("pin", "hz"))
@@ -137,7 +148,7 @@ def load(path) -> Description:
             path=path, part=d["part"], top=_name(d["top"], "top"), sources=_sources(d["sources"], path.parent),
             clock=_name(clock["pin"], "clock.pin"), hz=hz, reset=_name(reset["pin"], "reset.pin") if reset else None,
             reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None,
-            layout=d.get("layout") or {}, kit=d.get("kit") or DEFAULT_KIT, cells=d.get("cells"), maker=d.get("maker"))
+            layout=d.get("layout") or {}, fpga=_fpga(d.get("fpga") or {}), kit=d.get("kit") or DEFAULT_KIT, cells=d.get("cells"), maker=d.get("maker"))
         for key in ("kit", "cells"):
             if (v := getattr(out, key)) is not None and not (isinstance(v, str) and KIT_NAME.fullmatch(v)):
                 raise ValueError(f"{key} must be a name like {DEFAULT_KIT}, got {v!r}")

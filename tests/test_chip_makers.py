@@ -257,7 +257,7 @@ def test_only_what_the_result_depends_on_starts_it_anew(work, monkeypatch):
     r = _wait(lambda: _ask(chip, 3))
     pid = max((L.builds_dir() / "jobs").glob("*/pid"), key=lambda f: f.stat().st_mtime)
     first = pid.read_text()
-    for name in (".git/index", "firmware/main.c", "README.md", "waves/x.vcd"):
+    for name in (".git/index", "firmware/main.c", "README.md", "waves/x.vcd", "fpga/servo4.fitted.v"):
         (chip / name).parent.mkdir(exist_ok=True)
         (chip / name).write_text("new", encoding="utf-8")
     monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + str(work))

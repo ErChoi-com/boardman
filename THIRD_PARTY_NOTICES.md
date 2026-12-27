@@ -175,6 +175,13 @@ Magic (MIT-style), Netgen (GPL-1.0) and KLayout (GPL-3.0-or-later)
 `kicad_mcp/silicon/layout.py` starts the LibreLane installed on the machine as a program of its own. None of their code is in this
 repository.
 
+## Yosys, nextpnr, Project IceStorm and Project Trellis
+https://github.com/YosysHQ/yosys, https://github.com/YosysHQ/nextpnr, https://github.com/YosysHQ/icestorm,
+https://github.com/YosysHQ/prjtrellis (all ISC)
+
+`kicad_mcp/silicon/fpga.py` starts the ones installed on the machine as programs of their own. None of their code is in this repository:
+the models of the FPGAs' cells, `kicad_mcp/data/silicon/ice40_ram.v` and `ecp5_cells.v`, and the tables of pins are boardman's own.
+
 ## GF180MCU open chip kit
 https://github.com/google/gf180mcu-pdk (Apache-2.0, Copyright GlobalFoundries PDK Authors)
 

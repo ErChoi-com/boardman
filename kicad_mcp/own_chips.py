@@ -8,10 +8,10 @@ from pathlib import Path
 from .app import mcp
 from .silicon import check as C
 from .silicon.description import PART, load
-from .silicon.layout import FOLDER
+from .silicon.check import FPGA, LAYOUT
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "chips"
-NOT_COPIED = (C.WAVES, FOLDER, "firmware", "__pycache__")
+NOT_COPIED = (C.WAVES, LAYOUT, FPGA, "firmware", "__pycache__")
 
 
 @mcp.tool()
@@ -55,5 +55,10 @@ def check_own_chip(path: str, stage: str = "test", kit: str | None = None, maker
     own with pads and seal ring, or with a size after it, 'wafer.space:0p5x1') or 'Tiny Tapeout' (a tile in a shared chip). It
     runs on by itself for up to hours: status is 'running' with the step until the result is there, so call again later. Adds
     chip: what layout has, and pads: {pin: pad}, files.module (for create(symbol={'pins': ...}) and create(footprint={'pads': ...}))
-    and solder, the connector that holds the module. Nothing is submitted: that, and paying, is the person's to do."""
+    and solder, the connector that holds the module. Nothing is submitted: that, and paying, is the person's to do.
+    stage 'fpga': after its tests, fit it to an FPGA (chip.json's fpga: {device, pins}; docs/own-chips.md lists the
+    devices, and so does the error for one it doesn't know) and check that: it fits, its clock is fast enough, and the
+    same tests pass on the bitstream read back, or, where why says that it can't be read back, on the wired design.
+    Adds fpga: {status, passed, checks_passed, checks_failed, clocks, used, pins, files}. files.chip given to
+    run_firmware's chips runs what was fitted with real firmware. It makes files, and loads nothing onto a device."""
     return C.check(path, stage, kit, maker)

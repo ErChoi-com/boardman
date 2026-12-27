@@ -97,7 +97,8 @@ kicad_mcp/
                        a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
                        makes gates and a layout of it with LibreLane, checks both, and tests the gates; its stage 'chip' makes the
                        whole chip as a maker takes it, with pads and the maker's own check, and its module for a board. Kit
-                       (GF180MCU, SkyWater 130) and maker (wafer.space, Tiny Tapeout) are choices (docs/own-chips.md)
+                       (GF180MCU, SkyWater 130) and maker (wafer.space, Tiny Tapeout) are choices. Stage 'fpga' fits it to
+                       an iCE40 or ECP5 FPGA and tests what was fitted, with firmware too (docs/own-chips.md)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -291,6 +292,7 @@ tests/
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
   test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
+  test_fpga.py         a chip fitted to FPGAs of two families: it does what its Verilog does, alone and with firmware; what doesn't fit is told
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
@@ -341,6 +343,7 @@ missing fails and names it.
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | chips of your own (`create(own_chip=...)`, `check(own_chip=...)`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
+| such a chip on an FPGA (`stage='fpga'`) | Yosys, nextpnr, and IceStorm for an iCE40 or Project Trellis for an ECP5: `docs/own-chips.md` | 0.33, 0.6, 20230218, 1.4 on Linux |
 | the layout of such a chip (`stage='layout'`, `'chip'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU or another kit (about 2 GB), git for the makers' files, and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
@@ -349,7 +352,8 @@ Ubuntu 24.04:
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
 sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
-  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++
+  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++ \
+  yosys nextpnr-ice40 fpga-icestorm nextpnr-ecp5 fpga-trellis
 # Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models

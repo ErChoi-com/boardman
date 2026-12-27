@@ -18,13 +18,14 @@ from ..verdict import overall, verdict
 from .build import Built, build
 from .description import Description, load
 from . import makers as M
+from .fpga import FOLDER as FPGA, clear as clear_fpga, fit
 from .later import whole_chip
-from .layout import clear, lay_out, whole_folder
+from .layout import FOLDER as LAYOUT, clear, lay_out, whole_folder
 from .sim import ChipSim
 
 TESTS, WAVES = "test.py", "waves"
 TEST_PREFIX = "test_"
-STAGES = ("test", "layout", "chip")
+STAGES = ("test", LAYOUT, "chip", FPGA)
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 PIN_TYPES = {True: "output", False: "input"}
 MAX_TEXT = 2000
@@ -76,7 +77,7 @@ def symbol_pins(built: Built) -> list[dict]:
 
 
 def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dict:
-    """The verdict of the chip's test.py, on its Verilog or on the gates it was laid out as: {status, passed, why?, tests_passed: how
+    """The verdict of the chip's test.py, on its Verilog or on the gates it was laid out or fitted as: {status, passed, why?, tests_passed: how
     many, tests_failed: [{test, why, waves}]}."""
     out = {"tests_passed": 0, "tests_failed": []}
     if not (desc.folder / TESTS).is_file():
@@ -106,10 +107,13 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
 def check(path, stage: str = "test", kit: str | None = None, maker: str | None = None, seconds: float = SECONDS) -> dict:
     """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
     symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
-    layout.lay_out); status and passed are of both. kit: another chip kit than the chip.json's, to try the same design in.
+    layout.lay_out). kit: another chip kit than the chip.json's, to try the same design in.
+    stage "fpga": it is fitted to an FPGA and checked there, under `fpga` (see fpga.fit). status and passed are of both.
     stage "chip": the same for the whole chip as a maker takes it (see makers.py), under `chip`. It takes long: see later.py."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
+    if kit and stage not in (LAYOUT, "chip"):
+        raise ValueError(f"kit is for the stages '{LAYOUT}' and 'chip'")
     desc = _in(path, kit)
     if maker and stage != "chip":
         raise ValueError("maker is for the stage 'chip'")
@@ -117,17 +121,17 @@ def check(path, stage: str = "test", kit: str | None = None, maker: str | None =
         by, size = M.chosen(maker or desc.maker, desc.kit)
         return whole_chip(desc, by, size)
     built = build(desc)
-    if stage == "layout":
-        clear(desc)
+    if stage != "test":
+        (clear if stage == LAYOUT else clear_fpga)(desc)
     tests = _tested(desc, seconds)
     out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
     if stage == "test":
         return out
     if tests["passed"] is False:
-        return {**out, "layout": verdict([], "not laid out: its own tests fail")}
-    laid = lay_out(built, lambda gates: _tested(desc, seconds, gates))
+        return {**out, stage: verdict([], f"not {'laid out' if stage == LAYOUT else 'fitted'}: its own tests fail")}
+    made = (lay_out if stage == LAYOUT else fit)(built, lambda gates: _tested(desc, seconds, gates))
     out.pop("why", None)
-    return {**out, "layout": laid, **overall({"its own tests": tests, "layout": laid})}
+    return {**out, stage: made, **overall({"its own tests": tests, stage: made})}
 
 
 def _in(path, kit: str | None) -> Description:
