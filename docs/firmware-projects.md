@@ -7,7 +7,8 @@ run_firmware(schematic="gadget.kicad_sch", elf="<board>/firmware")      # compil
 
 `run_firmware` is the one step for every edit after that. It takes boardman's project or your own folder; a failed compile stops there,
 with the errors by file and line. `build={...}` has the parts: `files` (new source text, for a client that can't write files itself),
-`target`, `args`, `only` (compile without running), `timeout_s`. A finished ELF works as before.
+`target`, `args`, `only` (compile without running), `timeout_s`. A finished ELF works as before. On Renode's chips the answer's `outputs`
+lists when each output pin changed, with its net: the order in which a program switches supplies on, say.
 
 ## Which route a chip takes, and why
 
