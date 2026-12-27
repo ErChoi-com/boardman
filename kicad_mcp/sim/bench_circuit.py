@@ -71,11 +71,14 @@ class CircuitRun:
             raise box["error"]
         return box.get("value")
 
-    def put_sources(self, nets) -> bool:
-        """Give these nets a source of the bench's own; the circuit then begins again at 0, the firmware goes on. Whether it had to."""
+    def put_sources(self, nets, first: bool = False) -> bool:
+        """Give these nets a source of the bench's own; the circuit then begins again at 0, the firmware goes on. Whether it had to.
+        first: nets() says which, once the circuit is up, and what was given while it started is told to it."""
         def job(c: Cosim):
-            new = {n.lstrip("/") for n in nets} - set(c.board.sticks) - self.sources
+            new = {n.lstrip("/") for n in (nets() if first else nets)} - set(c.board.sticks) - self.sources
             if not new:
+                if first:
+                    self._prepare(c)
                 return False
             self.sources |= new
             c.instruments = set(self.sources)

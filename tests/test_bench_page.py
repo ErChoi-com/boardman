@@ -131,6 +131,11 @@ def test_another_sessions_arrangement_is_there_to_undo_to(work):
     b.fill([{"kind": "led", "title": "", "at": [0, 0, 4, 3], "bind": {}, "props": {}}])
     b.edit([{"undo": True}])
     assert [e["title"] for e in b.elements] == ["mine"]
+    # and a suggestion nobody asked for replaces nothing
+    c = _layout(work, "other")
+    _layout(work, "other").edit([{"add": {"kind": "note", "title": "theirs"}}])
+    c.fill([{"kind": "led", "title": "", "at": [0, 0, 4, 3], "bind": {}, "props": {}}], asked=False)
+    assert [e["title"] for e in c.elements] == ["theirs"]
 
 
 def test_a_tab_takes_no_room_on_the_page(work):
@@ -333,6 +338,20 @@ def test_the_circuit_behind_the_same_page(work):
         r = T.bench(b.id, run_s=0.01)
         assert abs(r["volts"]["SET_POINT"][0] - 2.5) < 0.1, r["volts"]
         assert r["elements_show"]["button:SW1"] is True
+        # given while a circuit starts, and back in Live before it is up; then a pin that no element is joined to
+        b.desk.restart()
+        b.desk.give({"input:SET_POINT": 0.9, "button:SW2": True})
+        assert b.desk.circuit.state == "starting", "an input given meanwhile doesn't wait for it"
+        T.bench(b.id, mode="live")
+        now = b.desk.signals["live"].read(["input:SET_POINT", "button:SW2"])
+        assert now == {"input:SET_POINT": 0.9, "button:SW2": True}, now
+        T.bench(b.id, set={"SWDIO": "low"}, release=["BTN_OK"])
+        T.bench(b.id, mode="circuit")
+        settle()
+        r = T.bench(b.id, run_s=0.01)
+        read = b.desk.signals["circuit"].read(["button:SW2", "volts:SWDIO"])
+        assert read["button:SW2"] is False and abs(read["volts:SWDIO"][0]) < 0.3 and abs(r["volts"]["SET_POINT"][0] - 0.9) < 0.05, (read, r["volts"])
+        T.bench(b.id, set={"SWDIO": "auto"})
         # by its bare name too, a pin held low, and one given while the circuit begins anew
         T.bench(b.id, mode="live")
         T.bench(b.id, set={"SET_POINT": 0.6, "UART_RX": "low"})
@@ -382,6 +401,10 @@ def test_a_running_board_is_arranged_and_restarted(work):
         now = _get(b.url, f"api/samples?after={seen['seq']}&mode=live")
         assert now["whole"] and now["t"] == 0 and now["samples"][0][1]["var:ms_ticks"] == 0 and "print:usart1/x" not in now["samples"][0][1], now
         assert now["samples"][0][1]["button:SW5"] is True and now["given"] == {"button:SW5": True}
+        # while it stands still, what a variable is given is told each time
+        for v in (5, 80, 120):
+            _post(b.url, "api/act", {"do": "give", "values": {"var:ms_ticks": v}})
+            assert _values(b.url)["var:ms_ticks"] == v
     finally:
         T.bench_close(b.id)
 

@@ -166,7 +166,8 @@ class Layout:
                 raise ValueError("no layouts in it")
             if type(d.setdefault("boardman_bench", 0)) is not int:
                 raise ValueError("boardman_bench is a whole number")
-            if any(not isinstance(x, dict) or not isinstance(x.get("elements") or [], list) for x in d["layouts"].values()):
+            mine = d["layouts"].get(self.name, {})
+            if not isinstance(mine, dict) or not isinstance(mine.get("elements") or [], list):
                 raise ValueError('a layout is {"elements": [...]}')
         except ValueError as e:
             raise ValueError(f"{self.file} can't be read, and was left as it is: {e}") from None
@@ -192,7 +193,8 @@ class Layout:
             try:
                 self.elements.append(checked(e, self.kinds))
             except (KeyError, ValueError, TypeError, AttributeError) as err:     # by hand, anything can be in there
-                self.unread[e["id"]] = f"it has no {err}" if isinstance(err, KeyError) and err.args[0] in KEYS else str(err.args[0] if err.args else err)
+                self.unread[e["id"]] = ("something in it doesn't have the form it should" if isinstance(err, (TypeError, AttributeError)) else
+                                        f"it has no {err}" if isinstance(err, KeyError) and err.args[0] in KEYS else str(err.args[0]))
                 at = e.get("at")
                 if not (isinstance(at, list) and len(at) == 4 and all(isinstance(n, int) and n >= 0 for n in at) and at[0] + at[2] <= COLUMNS and min(at[2:]) > 0):
                     at = free_place([x["at"] for x in on_page(self.elements)], 4, 3)
@@ -228,9 +230,12 @@ class Layout:
                 return i
         raise KeyError(f"no element {ident!r}; there are {', '.join(e['id'] for e in self.elements) or 'none'}")
 
-    def fill(self, elements: list[dict]):
-        """Start from these (the suggested ones). The file is only written when it has an arrangement already."""
+    def fill(self, elements: list[dict], asked: bool = True):
+        """Start from these (the suggested ones). The file is only written when it has an arrangement already. Not asked for by
+        anyone: only where nobody has arranged anything."""
         self.reload()                       # someone else's newer arrangement too stays there to undo to
+        if self.saved and not asked:
+            return
         if self.elements:
             self._remember()
         self.elements, self.unread = [], {}

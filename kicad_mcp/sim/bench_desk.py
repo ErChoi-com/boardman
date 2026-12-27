@@ -21,6 +21,7 @@ from .bench_signals import Signals
 from .bench_suggest import MOST_IN_READOUT, printed_size, suggest
 
 LIVE, CIRCUIT = "live", "circuit"
+HELD = ("button:", "input:", "pin:", "part:")       # what stays as it was given
 LET_GO = ("auto", "none", "release", "pull")
 MOST_SAMPLES = 40_000               # kept of each mode
 SLOW_EVERY = 5                      # variables are read in every so many steps: each read stops the simulator a moment
@@ -79,9 +80,9 @@ class Desk:
         while self.bench.t < FIRST_LOOK_S and time.monotonic() < end:
             self.bench.run(0.05)
 
-    def suggest(self):
+    def suggest(self, asked: bool = True):
         with self._changing:
-            self.layout.fill(suggest(self.here, self.kinds, getattr(self.bench, "picture", None)))
+            self.layout.fill(suggest(self.here, self.kinds, getattr(self.bench, "picture", None)), asked)
 
     def _regrow(self, printed: bool):
         """What the firmware does by now, on a page nobody has arranged: from the run's thread, which must not wait for one who arranges it."""
@@ -91,10 +92,11 @@ class Desk:
         try:
             if early:
                 self._early = False
-                if not self.layout.saved:
-                    self.suggest()
+                self.suggest(asked=False)
             self._grow()
             self._new_print = False
+        except ValueError as e:             # someone's bench.json that can't be read: the run goes on
+            self.bench.add_error(str(e))
         finally:
             self._changing.release()
 
@@ -131,7 +133,7 @@ class Desk:
 
     # -- time goes by
     def _before(self, bench, seconds: float):
-        waves = {a: v for a, v in self.given.items() if isinstance(v, dict)}
+        waves = {a: v for a, v in list(self.given.items()) if isinstance(v, dict)}
         for a, w in waves.items():
             try:
                 self.signals[LIVE].write(a, self._as(a, wave(w, bench.t + seconds / 2)))
@@ -154,19 +156,19 @@ class Desk:
     def _heard(self, cosim):
         self.sample(CIRCUIT)
 
-    def sample(self, mode: str):
-        """Note what every joined address says now, where it isn't what it said before."""
+    def sample(self, mode: str, every: bool = False):
+        """Note what every joined address says now, where it isn't what it said before. every: the firmware's variables too, each time."""
         s = self.signals[mode]
         if mode == CIRCUIT and s.circuit is None or s.bench._closed:
             return
         try:
             with s.bench.hold():
-                self._sample(s, mode)
+                self._sample(s, mode, every)
         except RuntimeError:
             if not s.bench._closed:         # closed while this waited: nothing to tell any more
                 raise
 
-    def _sample(self, s: Signals, mode: str):
+    def _sample(self, s: Signals, mode: str, every: bool):
         if s is not self.signals[mode]:
             return
         new, self._cursors[mode] = s.bench.uart_since(self._cursors[mode])
@@ -178,7 +180,7 @@ class Desk:
         with self._lock:
             n = self._seq[mode] = self._seq[mode] + 1
             last = self._last[mode]
-            if n % SLOW_EVERY and all(a in last for a in wanted if a.startswith("var:")):
+            if n % SLOW_EVERY and not every and all(a in last for a in wanted if a.startswith("var:")):
                 wanted = [a for a in wanted if not a.startswith("var:")]
             try:
                 now = s.read(wanted)
@@ -209,16 +211,21 @@ class Desk:
     # -- inputs
     def give(self, values: dict):
         """{address: value}: what the outside does from now on. A generator is a value too: {wave, hz, low, high, duty}."""
+        mode = self.mode                    # which may change while this waits for the circuit
         for a, v in values.items():
             if isinstance(v, dict):
                 v = self._generator(a, v)
-            if self.mode == CIRCUIT:
+            if mode == CIRCUIT and self._kept_for_the_start(a, v):
+                continue
+            if mode == CIRCUIT:
                 self._give_circuit(a, v)
             elif not isinstance(v, dict):
                 self.signals[LIVE].write(a, v)
-            self._note(a, v)
-        if self.mode == LIVE and not self.bench._running.is_set():
-            self.sample(LIVE)               # nothing else would tell of it while the board stands still
+            self._note(a, v, mode)
+        if self.mode != mode:
+            self._carry(self.mode)
+        elif mode == LIVE and not self.bench._running.is_set():
+            self.sample(LIVE, every=True)   # nothing else would tell of it while the board stands still
 
     def press(self, name: str, down: bool):
         """A button, or a pin wired to a switch the schematic doesn't draw as one: pressed, it goes the other way from its pull."""
@@ -242,22 +249,36 @@ class Desk:
             return self.give({a: float(value)})
         if self.mode == LIVE:               # an analog input as a digital one: only the live run knows such a hold
             self.bench.set(name, value)
-            self._note(a, {"high": self.bench.top, "low": 0.0}.get(word))
+            self._note(a, {"high": self.bench.top, "low": 0.0}.get(word), LIVE)
         else:
             self.give({a: {"high": self.bench.top, "low": 0.0}.get(word, self.bench.top / 2)})
 
-    def _note(self, a: str, v):
-        if a.startswith(("button:", "input:", "pin:", "part:")) or a == "supply":
-            self.given[a] = v
-            if v is None or v is False and a.startswith("button:"):
-                self.given.pop(a, None)
-            self._told[self.mode] = dict(self.given)
+    def _note(self, a: str, v, *told: str):
+        """Keep what was given, for the other run and a new one; told: the runs that have it already."""
+        if not a.startswith(HELD) and a != "supply":
+            return
+        with self._lock:
+            for kept in (self.given, *(self._told[m] for m in told)):
+                kept[a] = v
+                if v is None or v is False and a.startswith("button:"):
+                    del kept[a]
+
+    def _kept_for_the_start(self, a: str, v) -> bool:
+        """While the circuit starts an input is only kept: it begins with all of them. What nobody keeps (a turn, a text) waits for it."""
+        self.signals[LIVE].describe(a)
+        with self._lock:
+            if self.circuit.state != "starting" or not a.startswith(HELD) and a != "supply":
+                return False
+            self._note(a, v)
+            return True
 
     def _carry(self, mode: str):
         """The inputs as they are now, to the run one goes to: what changed while the other one ran."""
-        was, self._told[mode] = self._told[mode], dict(self.given)
-        for a in dict.fromkeys([*was, *self.given]):
-            v = self.given.get(a, False if a.startswith("button:") else None)
+        with self._lock:
+            was, given = self._told[mode], dict(self.given)
+            self._told[mode] = dict(given)
+        for a in dict.fromkeys([*was, *given]):
+            v = given.get(a, False if a.startswith("button:") else None)
             if v == was.get(a, False if a.startswith("button:") else None) or v is None and not a.startswith("pin:"):
                 continue
             try:
@@ -322,11 +343,16 @@ class Desk:
         if s.circuit is not c:
             s = self.signals[CIRCUIT] = Signals(c.bench, c, lambda seconds: self.circuit.advance(seconds))
         self._anew(CIRCUIT)
-        self._told[CIRCUIT] = dict(self.given)
-        for a, v in list(self.given.items()):
+        with self._lock:
+            given = dict(self.given)
+            gone = {a: False if a.startswith("button:") else None for a in self._told[CIRCUIT] if a not in given and a.startswith(("button:", "pin:"))}
+            self._told[CIRCUIT] = told = {}
+        for a, v in {**gone, **given}.items():
             net = self._net(a)
             if net and net not in c.board.sticks and net not in c.board.instruments:
-                continue
+                continue                    # it has no source yet: _carry() or the start's put_sources() sees to it
+            if a in given:
+                told[a] = v
             try:
                 self._apply(s, c, a, v)
             except (KeyError, ValueError) as e:
@@ -374,10 +400,13 @@ class Desk:
         self.signals[CIRCUIT] = self.signals[LIVE]          # until the circuit is up
         self._anew(CIRCUIT)
         self._cursors[CIRCUIT] = {}
-        self._told[CIRCUIT] = dict(self.given)
+        self._told[CIRCUIT] = {}
         run = self.circuit = CircuitRun(self.bench, self.signals[LIVE].nets(), self._slice_done, self._prepare)
-        nets = {n for a in self._inputs() if (n := self._net(a))}
-        threading.Thread(target=self._quietly, args=(lambda: run.put_sources(nets),), daemon=True).start()
+
+        def nets():
+            with self._lock:                # whoever saw it starting has kept his input by now
+                return {n for a in self._inputs() if (n := self._net(a))}
+        threading.Thread(target=self._quietly, args=(lambda: run.put_sources(nets, first=True),), daemon=True).start()
 
     def _inputs(self) -> list[str]:
         """The addresses the page's elements put something on."""
@@ -417,7 +446,11 @@ class Desk:
                 self._start_circuit()
                 return
             with self.bench.hold():             # nobody reads the old one's values into the new one's
-                self.bench.restart()
+                try:
+                    self.bench.restart()
+                except Exception as e:
+                    self.bench.add_error(f"it didn't start again: {e}")
+                    raise
                 self.signals[LIVE] = Signals(self.bench)
                 self._cursors[LIVE] = self.bench.uart_since({})[1]
                 self._anew(LIVE)

@@ -107,8 +107,7 @@ namespace Antmicro.Renode.Peripherals.I2C
                 case 0xA6: case 0xA7: inverted = b == 0xA7; break;
                 case 0xAE: case 0xAF: on = b == 0xAF; break;
                 case 0xC0: case 0xC8: flipped = b == 0xC8; break;
-                case 0x20: case 0x81: case 0x8D: case 0xA8: case 0xD3: case 0xD5: case 0xD9: case 0xDA: case 0xDB: wanted = 1; break;
-                case 0x23: case 0xD6: wanted = 1; Tell("fading and zooming"); break;
+                case 0x20: case 0x23: case 0x81: case 0x8D: case 0xA8: case 0xD3: case 0xD5: case 0xD6: case 0xD9: case 0xDA: case 0xDB: wanted = 1; break;
                 case 0x21: case 0x22: case 0xA3: wanted = 2; break;
                 case 0x26: case 0x27: wanted = 6; Tell("scrolling"); break;
                 case 0x29: case 0x2A: wanted = 5; Tell("scrolling"); break;
@@ -124,6 +123,8 @@ namespace Antmicro.Renode.Peripherals.I2C
             switch(command)
             {
             case 0x20: mode = a & 3; break;
+            case 0x23: if((a & 0x30) != 0) { Tell("fading and blinking"); } break;
+            case 0xD6: if((a & 1) != 0) { Tell("zooming in"); } break;
             case 0x21: column = firstColumn = a & 0x7F; lastColumn = arguments[1] & 0x7F; break;
             case 0x22: page = firstPage = a & 7; lastPage = arguments[1] & 7; break;
             case 0x81: contrast = a; break;
