@@ -44,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -1377,6 +1378,29 @@ def _refuse_other_chip(S: _Sch, firmware: str | None) -> list[str]:
                      f"Build the firmware for {S.part_names[0]}, or correct the chip in the pin file")
 
 
+def _elf_for_another(S: _Sch, elf: str) -> list[str]:
+    """What the program itself says against the board's STM32: ST's start-up file or header for another chip, which its debug information names
+    (a program without any says nothing), and a stack above the chip's RAM."""
+    part = next(n for n in S.part_names if renode_cpu(n))
+    data, chip = Path(elf).read_bytes(), chip_of([part])
+    if not part.upper().startswith("STM32"):
+        return []
+    names = re.findall(rb"startup_(stm32[a-z]\d{3}\w{2})\.[sS]\b", data) or re.findall(rb"\b(stm32[a-z]\d{3}\w{2})\.h\b", data)
+    built = {n.decode()[:9].upper() for n in names}
+    out = []
+    if built and part[:9].upper() not in built:
+        out.append(f"the program was compiled for an {' or '.join(sorted(built))}, by the start-up file or header it names, and {S.mcu} on the board is {part}: "
+                   f"build it for that one")
+    if chip and data[:5] == b"\x7fELF\x01":
+        at, phoff = int(chip.facts["ram_at"], 16), int.from_bytes(data[28:32], "little")
+        heads = [struct.unpack_from("<5I", data, phoff + i * 32) for i in range(int.from_bytes(data[44:46], "little"))]
+        first = min(((addr, off) for kind, off, _, addr, size in heads if kind == 1 and size >= 8), default=None)
+        stack = int.from_bytes(data[first[1]:first[1] + 4], "little") if first else 0       # the vector table's first word
+        if at + chip.ram < stack <= at + (1 << 20):
+            out.append(f"the program's stack starts at 0x{stack:08X}, and {part} has {chip.ram // 1024} KB of RAM, up to 0x{at + chip.ram:08X}: it is linked for a larger chip")
+    return out
+
+
 def _uart_text(b: bytes) -> str:
     return b.decode("utf-8", errors="replace").replace("\r", "")
 
@@ -1405,7 +1429,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     {name: text printed from it to the next}}], held, errors, not_modelled, ran_seconds, dir}.
     errors includes reads and writes at addresses where the chip has nothing (told by its family, so not what only
     another chip of the family has, nor RAM or flash beyond this one's size) and, on an STM32, what works in Renode only: a clock
-    never turned on, a bus pin set up wrong, a fault or stray interrupt at the end; set_up_otherwise, pins that ended unlike the pin
+    never turned on, a bus pin set up wrong, a fault or stray interrupt at the end, a program built for another STM32; set_up_otherwise, pins that ended unlike the pin
     file; not_modelled, accesses to a real peripheral that Renode leaves out.
     Renode: the RENODE environment variable (executable or folder) or PATH. firmware: its pin file,
     which settles which bus a part is on and the pulls, and names the chip: another than the board's is refused.
@@ -1479,7 +1503,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     run.write_text("\n".join(resc) + "\n", encoding="utf-8")
     log = out / "renode.log"
     limit = RENODE_START_S + WALL_PER_VIRTUAL * seconds
-    errors = []
+    errors = _elf_for_another(S, elf)
     # not in `out`: Renode cuts the history's path at a ; or a quote, which a user's folder may have
     with open(log, "wb") as fh, tempfile.TemporaryDirectory(prefix="boardman-renode-", ignore_cleanup_errors=True) as home:
         try:
