@@ -1,0 +1,376 @@
+{
+ "chip": "PY32F030",
+ "vref_volts": 3.3,
+ "inputs": {
+  "1": 0.5,
+  "3": 1.5,
+  "5": 2.5
+ },
+ "resolution_bits": 12,
+ "result_base": "RAM_BASE + 0x100",
+ "results": [
+  {
+   "word": 0,
+   "name": "DONE",
+   "expect": 2915094736,
+   "source": "firmware: written last; absent if the run did not reach the end"
+  },
+  {
+   "word": 1,
+   "name": "ERR_FIRST",
+   "expect": 0,
+   "source": "firmware: first timeout code (README.md); every wait here ends per the manual sections cited in the .c"
+  },
+  {
+   "word": 2,
+   "name": "ERR_COUNT",
+   "expect": 0,
+   "source": "firmware: number of timeouts"
+  },
+  {
+   "word": 3,
+   "name": "ERR_LAST",
+   "expect": 0,
+   "source": "firmware: last timeout code"
+  },
+  {
+   "word": 4,
+   "name": "A_CR_RESET",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.3 p.150 (reset value 0x0000 0000)"
+  },
+  {
+   "word": 5,
+   "name": "A_CFGR1_RESET",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.4 p.151 (reset value 0x0000 0000)"
+  },
+  {
+   "word": 6,
+   "name": "A_ISR_RESET",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.1 p.149 (reset value 0x0000 0000)"
+  },
+  {
+   "word": 7,
+   "name": "B_CR_AFTER_CAL",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.3.2 p.135, \u00a714.10.3 p.151 (ADCAL cleared by hardware when calibration completes)"
+  },
+  {
+   "word": 8,
+   "name": "B_CALON",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.10 p.156 (CALON = 0: calibration finished)"
+  },
+  {
+   "word": 9,
+   "name": "B_CALFAIL",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.10 p.156 (CALON = 0, CALFAIL = 0: calibration succeeded)"
+  },
+  {
+   "word": 10,
+   "name": "C_ADEN",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.3.3 p.135, \u00a714.10.3 p.151 (no ready flag exists)"
+  },
+  {
+   "word": 11,
+   "name": "C_ISR_AFTER_ADEN",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.10.1 p.149 (all ISR flags are conversion or watchdog events; none is set by enabling)"
+  },
+  {
+   "word": 12,
+   "name": "D_EOC",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.3.8 p.137"
+  },
+  {
+   "word": 13,
+   "name": "D_EOSEQ",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.3.8 p.137"
+  },
+  {
+   "word": 14,
+   "name": "D_ADSTART_AFTER",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.3.11 p.138, \u00a714.10.3 p.151 (cleared after EOSEQ in single mode, software trigger)"
+  },
+  {
+   "word": 15,
+   "name": "D_DATA_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "PY32F030_RM \u00a714.5.1 p.143 (12-bit right aligned)"
+  },
+  {
+   "word": 16,
+   "name": "D_EOC_AFTER_READ",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.2 p.141, \u00a714.10.1 p.149 (EOC cleared by reading ADC_DR)"
+  },
+  {
+   "word": 17,
+   "name": "D_EOSEQ_AFTER_READ",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.4.3 p.141 (EOSEQ cleared by writing 1 only)"
+  },
+  {
+   "word": 18,
+   "name": "D_EOSEQ_AFTER_W1",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.3 p.141"
+  },
+  {
+   "word": 19,
+   "name": "E_DATA0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.136-137 (CHSEL1|3|5, SCANDIR = 1: from channel 11 down, 5 first; no other order is possible)"
+  },
+  {
+   "word": 20,
+   "name": "E_EOC0_AFTER_READ",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.2 p.141"
+  },
+  {
+   "word": 21,
+   "name": "E_DATA1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.137"
+  },
+  {
+   "word": 22,
+   "name": "E_EOC1_AFTER_READ",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.2 p.141"
+  },
+  {
+   "word": 23,
+   "name": "E_DATA2_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.137"
+  },
+  {
+   "word": 24,
+   "name": "E_EOC2_AFTER_READ",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.2 p.141"
+  },
+  {
+   "word": 25,
+   "name": "E_EOSEQ",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.4.3 p.141"
+  },
+  {
+   "word": 26,
+   "name": "E_OVR",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.5.2 p.143, \u00a714.5.3 p.144"
+  },
+  {
+   "word": 27,
+   "name": "E_EOC_AFTER_W1",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.4.2 p.141 (EOC cleared by writing 1)"
+  },
+  {
+   "word": 28,
+   "name": "E_DATA_AFTER_W1_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.4.2 p.141, \u00a714.10.9 p.155-156"
+  },
+  {
+   "word": 29,
+   "name": "F_TCIF1",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a711.4.1 p.104, \u00a710.1.3 p.97 (DMA1_MAP = 00000: ADC), \u00a711.3.7 \u8868 11-3 p.103"
+  },
+  {
+   "word": 30,
+   "name": "F_CNDTR",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a711.3.1 p.100, \u00a711.4.4 p.106 (decremented after each transfer; 0 at the end, not circular)"
+  },
+  {
+   "word": 31,
+   "name": "F_BUF0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "PY32F030_RM \u00a714.5.5 p.145 (a DMA request after each conversion); order 5, 3, 1 (SCANDIR = 1)"
+  },
+  {
+   "word": 32,
+   "name": "F_BUF1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.5.5 p.145"
+  },
+  {
+   "word": 33,
+   "name": "F_BUF2_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.5.5 p.145"
+  },
+  {
+   "word": 34,
+   "name": "F_OVR",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.5.5.1 p.145 (one-shot: no request after the last transfer)"
+  },
+  {
+   "word": 35,
+   "name": "G_OVR",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.5.2 p.143, \u00a714.10.1 p.149"
+  },
+  {
+   "word": 36,
+   "name": "G_EOC",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.10.1 p.149 (DR not read)"
+  },
+  {
+   "word": 37,
+   "name": "G_DR_OVRMOD0",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.5.2 p.144, \u00a714.10.4 p.152 (OVRMOD = 0: old data kept)"
+  },
+  {
+   "word": 38,
+   "name": "H_ADSTP_ADSTART_AFTER",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.3.13 p.139 (ADSTP and ADSTART cleared by hardware)"
+  },
+  {
+   "word": 39,
+   "name": "H_ADEN_AFTER_ADSTP",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.3.13 p.139 (the ADC goes idle, ready for the next conversion)"
+  },
+  {
+   "word": 40,
+   "name": "H_EOC_AFTER_ADSTP",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.3.13 p.139 (conversion aborted, sequence reset, ADC idle)"
+  },
+  {
+   "word": 41,
+   "name": "I_FORWARD0_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.137 (SCANDIR = 0: channel 0 upward)"
+  },
+  {
+   "word": 42,
+   "name": "I_FORWARD1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.137"
+  },
+  {
+   "word": 43,
+   "name": "I_FORWARD2_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "PY32F030_RM \u00a714.3.6 p.137"
+  },
+  {
+   "word": 44,
+   "name": "I_OVR_OVRMOD1",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.5.2 p.143"
+  },
+  {
+   "word": 45,
+   "name": "I_DR_OVRMOD1",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.5.2 p.144, \u00a714.10.4 p.152 (OVRMOD = 1: DR holds the latest result)"
+  },
+  {
+   "word": 46,
+   "name": "I_WAIT_OVR",
+   "expect": 0,
+   "source": "PY32F030_RM \u00a714.6.1 p.145 (WAIT = 1: no new conversion until DR is read or EOC cleared)"
+  },
+  {
+   "word": 47,
+   "name": "I_WAIT_DATA0_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "PY32F030_RM \u00a714.6.1 p.145, Fig.14-11 p.146"
+  },
+  {
+   "word": 48,
+   "name": "I_WAIT_DATA1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.6.1 p.145 (reading DR starts the next conversion)"
+  },
+  {
+   "word": 49,
+   "name": "I_LEFT12_CH3",
+   "expect": {
+    "min": 29744,
+    "max": 29808
+   },
+   "source": "PY32F030_RM \u00a714.5.1 p.143 (ALIGN = 1, 12-bit: DATA[11:0] in bits 15:4)"
+  },
+  {
+   "word": 50,
+   "name": "I_ADEN_AFTER_W0",
+   "expect": 1,
+   "source": "PY32F030_RM \u00a714.10.3 p.151 (ADEN is rs), \u00a71 p.18 (rs: writing 0 has no effect)"
+  },
+  {
+   "word": 51,
+   "name": "I_DATA_AFTER_W0_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "PY32F030_RM \u00a714.10.3 p.151 (ADC still enabled: ADSTART allowed)"
+  }
+ ]
+}

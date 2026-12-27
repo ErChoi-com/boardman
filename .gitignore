@@ -49,3 +49,6 @@ modelgen/renode/
 modelgen/run/stub/out/
 # Firmware build output (examples/*/firmware/build.sh)
 examples/*/firmware/out/
+
+# SVDs under ST's end-user licence, fetched by tests/fetch_modelgen_svds.py, not committed
+tests/data/modelgen_adc/svd/cmsis-svd-data/

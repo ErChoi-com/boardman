@@ -1,0 +1,353 @@
+{
+ "chip": "STM32C011",
+ "family": "C0",
+ "layout": "v2_g0",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
+ "manual": "RM0490 Rev 6",
+ "svd_file": "cmsis-svd-stm32/stm32c0/STM32C011.svd",
+ "svd_peripheral": "ADC",
+ "size": "0x400",
+ "size_source": "RM0490 memory map p.50 (ADC 0x4001 2400 - 0x4001 27FF, 1 KB)",
+ "registers": {
+  "ISR": {
+   "offset": "0x00",
+   "reset": "0x0"
+  },
+  "IER": {
+   "offset": "0x04",
+   "reset": "0x0"
+  },
+  "CR": {
+   "offset": "0x08",
+   "reset": "0x0"
+  },
+  "CFGR1": {
+   "offset": "0x0C",
+   "reset": "0x0"
+  },
+  "CFGR2": {
+   "offset": "0x10",
+   "reset": "0x0"
+  },
+  "SMPR": {
+   "offset": "0x14",
+   "reset": "0x0"
+  },
+  "AWD1TR": {
+   "offset": "0x20",
+   "reset": "0xFFF0000"
+  },
+  "AWD2TR": {
+   "offset": "0x24",
+   "reset": "0xFFF0000"
+  },
+  "CHSELR": {
+   "offset": "0x28",
+   "reset": "0x0"
+  },
+  "AWD3TR": {
+   "offset": "0x2C",
+   "reset": "0xFFF0000"
+  },
+  "DR": {
+   "offset": "0x40",
+   "reset": "0x0"
+  },
+  "AWD2CR": {
+   "offset": "0xA0",
+   "reset": "0x0"
+  },
+  "AWD3CR": {
+   "offset": "0xA4",
+   "reset": "0x0"
+  },
+  "CALFACT": {
+   "offset": "0xB4",
+   "reset": "0x0"
+  },
+  "CCR": {
+   "offset": "0x308",
+   "reset": "0x0"
+  }
+ },
+ "fields": {
+  "ADRDY": [
+   "ISR",
+   0
+  ],
+  "EOSMP": [
+   "ISR",
+   1
+  ],
+  "EOC": [
+   "ISR",
+   2
+  ],
+  "EOS": [
+   "ISR",
+   3
+  ],
+  "OVR": [
+   "ISR",
+   4
+  ],
+  "AWD1": [
+   "ISR",
+   7
+  ],
+  "AWD2": [
+   "ISR",
+   8
+  ],
+  "AWD3": [
+   "ISR",
+   9
+  ],
+  "EOCAL": [
+   "ISR",
+   11
+  ],
+  "CCRDY": [
+   "ISR",
+   13
+  ],
+  "ADRDYIE": [
+   "IER",
+   0
+  ],
+  "EOSMPIE": [
+   "IER",
+   1
+  ],
+  "EOCIE": [
+   "IER",
+   2
+  ],
+  "EOSIE": [
+   "IER",
+   3
+  ],
+  "OVRIE": [
+   "IER",
+   4
+  ],
+  "AWD1IE": [
+   "IER",
+   7
+  ],
+  "AWD2IE": [
+   "IER",
+   8
+  ],
+  "AWD3IE": [
+   "IER",
+   9
+  ],
+  "EOCALIE": [
+   "IER",
+   11
+  ],
+  "CCRDYIE": [
+   "IER",
+   13
+  ],
+  "ADEN": [
+   "CR",
+   0
+  ],
+  "ADDIS": [
+   "CR",
+   1
+  ],
+  "ADSTART": [
+   "CR",
+   2
+  ],
+  "ADSTP": [
+   "CR",
+   4
+  ],
+  "ADVREGEN": [
+   "CR",
+   28
+  ],
+  "ADCAL": [
+   "CR",
+   31
+  ],
+  "DMA_EN": [
+   "CFGR1",
+   0
+  ],
+  "DMACFG": [
+   "CFGR1",
+   1
+  ],
+  "SCANDIR": [
+   "CFGR1",
+   2
+  ],
+  "RES": [
+   "CFGR1",
+   3,
+   2
+  ],
+  "ALIGN": [
+   "CFGR1",
+   5
+  ],
+  "OVRMOD": [
+   "CFGR1",
+   12
+  ],
+  "CONT": [
+   "CFGR1",
+   13
+  ],
+  "AUTOFF": [
+   "CFGR1",
+   15
+  ],
+  "DISCEN": [
+   "CFGR1",
+   16
+  ],
+  "CHSELRMOD": [
+   "CFGR1",
+   21
+  ],
+  "CHSELR": [
+   "CHSELR",
+   0,
+   32
+  ],
+  "DR_DATA": [
+   "DR",
+   0,
+   16
+  ],
+  "CALFACT": [
+   "CALFACT",
+   0,
+   7
+  ]
+ },
+ "sections": {
+  "power": {
+   "version": "regulator",
+   "source": "RM0490 §16.4.2 p.292; ADC_CR ADVREGEN p.330"
+  },
+  "calibration": {
+   "version": "adcal",
+   "factor_writable": "enabled_only",
+   "factor_in_dr": "yes",
+   "source": "RM0490 §16.4.3 p.292-293; ADC_CR ADCAL p.330; ADC_CALFACT CALFACT p.342; RM0490 §16.4.4 p.295 caution",
+   "aden_ignored_after_clocks": 4
+  },
+  "enable": {
+   "version": "aden_adrdy",
+   "source": "RM0490 §16.4.4 p.294; ADC_CR ADEN, ADDIS p.331; ADC_ISR ADRDY p.327"
+  },
+  "start": {
+   "version": "adstart",
+   "source": "RM0490 §16.4.12 p.302; ADC_CR ADSTART p.330"
+  },
+  "channels": {
+   "version": "chselr_mask_or_seq",
+   "source": "RM0490 §16.4.8 p.299; ADC_CFGR1 CHSELRMOD p.332, SCANDIR p.333; ADC_CHSELR p.338"
+  },
+  "flags": {
+   "ADRDY": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR ADRDY p.327"
+   },
+   "EOSMP": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR EOSMP p.327"
+   },
+   "EOC": {
+    "clear": [
+     "write1",
+     "read_dr"
+    ],
+    "when": "each",
+    "source": "RM0490 ADC_ISR EOC p.327"
+   },
+   "EOS": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR EOS p.327"
+   },
+   "OVR": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR OVR p.327"
+   },
+   "AWD1": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR AWD1 p.327"
+   },
+   "AWD2": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR AWD2 p.326"
+   },
+   "AWD3": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR AWD3 p.326"
+   },
+   "EOCAL": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR EOCAL p.326"
+   },
+   "CCRDY": {
+    "clear": "write1",
+    "source": "RM0490 ADC_ISR CCRDY p.326"
+   }
+  },
+  "overrun": {
+   "when": "always",
+   "on": "eoc_set",
+   "keep": "ovrmod",
+   "stops": "no",
+   "blocks": "dma",
+   "source": "RM0490 §16.6.2 p.309-310; §16.6.5 p.311; ADC_CFGR1 OVRMOD p.333"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "source": "RM0490 ADC_CFGR1 RES, ALIGN p.333; RM0490 §16.6.1 Fig.43 p.309 (6-bit left alignment on a byte basis)",
+   "align6": "byte"
+  },
+  "dma": {
+   "version": "request_per_conversion",
+   "source": "RM0490 §16.6.5 p.311; ADC_CFGR1 DMAEN p.334"
+  },
+  "interrupts": {
+   "ADRDY": "ADRDYIE",
+   "EOSMP": "EOSMPIE",
+   "EOC": "EOCIE",
+   "EOS": "EOSIE",
+   "OVR": "OVRIE",
+   "AWD1": "AWD1IE",
+   "AWD2": "AWD2IE",
+   "AWD3": "AWD3IE",
+   "EOCAL": "EOCALIE",
+   "CCRDY": "CCRDYIE",
+   "source": "RM0490 §16.11 p.324; ADC_IER p.328-329"
+  },
+  "stop": {
+   "version": "adstp",
+   "source": "RM0490 §16.4.14 p.304; ADC_CR ADSTP p.330"
+  }
+ },
+ "dma_request": {
+  "to": "dmamux",
+  "number": 5,
+  "source": "RM0490 DMAMUX request table p.245 (request 5 is ADC)"
+ }
+}
