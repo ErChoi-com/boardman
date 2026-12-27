@@ -45,6 +45,7 @@ REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|
                     r"REG|BUCK|BOOST|MP1584|MP2\d\d\d|TPS\d|LM2596|SY8\d|AP3\d\d\d|LP29\d\d|NCP1\d\d)", re.I)
 
 
+MOUNT_PAD = re.compile(r"M(P|\d+)?$")       # a pad that holds a connector down and carries nothing, as KiCad's library names it
 NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 SIDES = ("top", "both")     # auto_place's sides: the top only, or both
 
@@ -1377,23 +1378,27 @@ class Placer:
             p.overhang = was
         return False
 
+    @staticmethod
+    def _behind(p) -> tuple[float, float]:
+        """Where the pads that carry something sit from the middle of the body, as a part of the body's own size that way:
+        a long plug's pads are at its back though they are near its middle for its length, and its mounting tabs stand
+        on the other side."""
+        lb, pads = p.lbox, [d for d in p.pads if not MOUNT_PAD.match(str(d.get("num") or ""))] or p.pads
+        if not pads:
+            return 0.0, 0.0
+        return ((sum(d["lx"] for d in pads) / len(pads) - (lb[0] + lb[2]) / 2) / max(lb[2] - lb[0], 1e-6),
+                (sum(d["ly"] for d in pads) / len(pads) - (lb[1] + lb[3]) / 2) / max(lb[3] - lb[1], 1e-6))
+
     def either_way(self, p) -> bool:
-        """A connector that shows no mouth: that would be a "PCB Edge" marker, or pads at the back of the body."""
-        lb, n = p.lbox, len(p.pads)
-        if p.edge_hint or not n:
+        """A connector that shows no mouth: that would be a "PCB Edge" marker, or pads at the back of the body. One that
+        takes its plug from above has none."""
+        if p.edge_hint or not p.pads:
             return False
-        off = math.hypot(sum(d["lx"] for d in p.pads) / n - (lb[0] + lb[2]) / 2,
-                         sum(d["ly"] for d in p.pads) / n - (lb[1] + lb[3]) / 2)
-        return off <= 0.18 * max(lb[2] - lb[0], lb[3] - lb[1])
+        return "vertical" in (p.fpid or "").lower() or max(map(abs, self._behind(p))) <= 0.18
 
     def _edge_rot(self, p, edge):
         lb = p.lbox
         cx, cy = (lb[0] + lb[2]) / 2, (lb[1] + lb[3]) / 2
-        if p.pads:
-            px = sum(pd["lx"] for pd in p.pads) / len(p.pads) - cx
-            py = sum(pd["ly"] for pd in p.pads) / len(p.pads) - cy
-        else:
-            px = py = 0
         w, h = lb[2] - lb[0], lb[3] - lb[1]
         out = {"left": (-1, 0), "right": (1, 0), "top": (0, -1), "bottom": (0, 1)}[edge]
         if p.edge_hint:
@@ -1404,7 +1409,8 @@ class Placer:
                 mx = 0
             return max((0, 90, 180, 270), key=lambda r: p.ltf(mx, my, r)[0] * out[0] + p.ltf(mx, my, r)[1] * out[1])
         if not self.either_way(p):
-            mx, my = -px, -py
+            px, py = self._behind(p)
+            mx, my = (-px, 0) if abs(px) > abs(py) else (0, -py)
             best = max((0, 90, 180, 270), key=lambda r: p.ltf(mx, my, r)[0] * out[0] + p.ltf(mx, my, r)[1] * out[1])
             return best
         # symmetric header: long axis along the edge

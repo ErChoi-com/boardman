@@ -8,9 +8,11 @@ import functools
 import re
 
 from .app import FOOTPRINT_DIR, load, mcp
+from .placer import MOUNT_PAD
 
 # footprint libraries whose parts take a cable from outside the board
 EDGE_LIBS = ("Connector_USB", "Connector_BarrelJack", "Connector_RJ", "Connector_Audio", "Connector_Coaxial")
+PLUG_ROOM_MM = 10.0     # a plug that lies on the board may stand this far from the edge it faces: room for a hand's plug and cable
 _TOL = 0.1   # mm the mouth may sit inside the edge (rounding, grid)
 _DIRS = {(-1, 0): "left", (1, 0): "right", (0, -1): "top", (0, 1): "bottom"}
 
@@ -56,7 +58,7 @@ def _mouth(fp):
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     marker = next((g for g in fp.GraphicalItems() if g.GetClass() == "PCB_TEXT" and "pcb edge" in g.GetText().lower()),
                   None)
-    pads = [p for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH]
+    pads = [p for p in fp.Pads() if p.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH and not MOUNT_PAD.match(p.GetNumber() or "")]
     px = sum(_mm(p.GetPosition().x) for p in pads) / len(pads) if pads else cx
     py = sum(_mm(p.GetPosition().y) for p in pads) / len(pads) if pads else cy
     if marker is not None:   # the library's own mark: it lies on the edge line, away from the pads
@@ -132,6 +134,13 @@ def is_edge_connector(fp) -> bool:
     return is_marked(fp) or lib in EDGE_LIBS or _edge_name(name)
 
 
+def _lies_down(fp) -> bool:
+    """A plug or header that lies on the board, its cable leaving along it (JST, Molex, a right-angle header): it needs no
+    edge right at its mouth, but free space before it."""
+    lib, name = str(fp.GetFPID().GetLibNickname()), str(fp.GetFPID().GetLibItemName()).lower()
+    return lib.startswith("Connector") and "horizontal" in name and not is_edge_connector(fp)
+
+
 def _from_above(fp) -> bool:
     """A socket that takes its plug from above, by its footprint's name or the library's description: no edge needed."""
     name = str(fp.GetFPID().GetLibItemName()).lower()
@@ -167,6 +176,15 @@ def edge_connectors(board) -> list[dict]:
                 e["set_back_mm"] = round(gap, 3) + 0.0   # + 0.0: no -0.0
                 e["move_mm"] = [round(gap * d[0], 3) + 0.0, round(gap * d[1], 3) + 0.0]
         out.append(e)
+    for fp in board.GetFootprints():
+        if _lies_down(fp) and (m := _mouth(fp)):
+            at, d = m
+            ahead, behind = _to_edge(segs, at, d), _to_edge(segs, at, (-d[0], -d[1]))
+            e = {"ref": fp.GetReference(), "footprint": fp.GetFPIDAsString(), "faces": _DIRS[d], "marked": False}
+            if ahead is not None and behind is not None and ahead > max(behind, PLUG_ROOM_MM):
+                e["inwards"] = (f"its cable side faces {_DIRS[d]}, over {ahead:.0f} mm of board, with an edge {behind:.0f} mm behind it: "
+                                "turn it round, or no plug gets in past the parts before it")
+            out.append(e)
     return out
 
 
@@ -178,6 +196,8 @@ def check_edge_connectors(board_path: str) -> dict:
     than 0.1 mm inside the edge, or faces no edge, with move_mm, the move (move footprint by) that
     makes it flush. A vertical socket, which takes its plug from above, is only a note. One whose mouth
     can't be told from its footprint, or that isn't square to the board, is listed in not_checked.
+    A plug that lies on the board (JST, Molex, a right-angle header) needs no edge at its mouth, but fails when it faces
+    inwards, over the board, with an edge behind it.
     A project copy of a library socket (same footprint name) counts as that socket.
     auto_place seats a socket whose mouth it can tell on an edge it fits, marked or not (one that
     fits no edge is placed inside the board like any part, or left in `unplaced`: this check then
@@ -193,7 +213,11 @@ def check_edge_connectors(board_path: str) -> dict:
     rows = edge_connectors(b)
     fails, notes, unknown = [], [], []
     for e in rows:
-        if "not_checked" in e:
+        if "inwards" in e:
+            fails.append(f"{e['ref']} ({e['footprint']}): {e['inwards']}")
+        elif "set_back_mm" not in e and not {"not_checked", "note"} & set(e):
+            continue                # a plug that lies down and faces its edge
+        elif "not_checked" in e:
             unknown.append(f"{e['ref']} ({e['footprint']}): {e['not_checked']}")
         elif "note" in e:
             (fails if "no board edge" in e["note"] else notes).append(f"{e['ref']}: {e['note']}")

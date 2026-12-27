@@ -230,3 +230,34 @@ def test_layout_report_finds_an_overlap_under_a_repeated_reference(board):
     for _ in range(4):
         forget()
         assert ["R1", "REF**"] in [sorted(p) for p in layout_report(board)["overlaps"]]
+
+
+LYING = ["Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "Connector_JST:JST_SH_SM08B-SRSS-TB_1x08-1MP_P1.00mm_Horizontal",
+         "Connector_JST:JST_GH_SM06B-GHS-TB_1x06-1MP_P1.25mm_Horizontal", "Connector_Molex:Molex_PicoBlade_53261-0671_1x06-1MP_P1.25mm_Horizontal",
+         "Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Horizontal"]
+
+
+def test_a_plug_that_lies_down_and_faces_inwards_fails(board):
+    """Three of six plugs on a flight controller came out with their backs to the edge: a cable would have had to come
+    through the parts in the middle, and every check passed."""
+    for i, fp in enumerate(LYING):
+        place_footprint(board, fp, f"J{i}", "x", 105 + 9 * i, 106, 0)
+    said = check_edge_connectors(board)
+    mouths = {r["ref"]: r["faces"] for r in said["connectors"]}
+    assert mouths == {"J0": "bottom", "J1": "bottom", "J2": "bottom", "J3": "bottom", "J4": "right"}    # J4 has its edge there
+    wrong = {f.split()[0] for f in said["failures"]}
+    assert wrong == {"J0", "J1", "J2", "J3"}, said["failures"]
+    for r in wrong:
+        move_footprint(board, r, *[105 + 9 * int(r[1]), 106], rotation_deg=180)
+    assert check_edge_connectors(board)["failures"] == []
+
+
+def test_auto_place_turns_the_cable_side_of_a_long_plug_outwards(board):
+    """Catches: the pads' distance from the middle held against the plug's length, mounting tabs counted with them, so that
+    six or eight pins in a row looked the same from both sides."""
+    from kicad_mcp.layout import auto_place
+    for i, fp in enumerate(LYING):
+        place_footprint(board, fp, f"J{i}", "x", 60 + 12 * i, 60, 0)
+    for effort in (0, 0.3):
+        auto_place(board, seed=1, effort=effort)
+        assert check_edge_connectors(board)["failures"] == [], effort
