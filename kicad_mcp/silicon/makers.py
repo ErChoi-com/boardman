@@ -17,11 +17,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-from .build import Built, _kept, _run, shortened
+from .build import Built, _kept, _run, run_all, shortened
 
 MODULES = Path(__file__).parents[1] / "data" / "silicon" / "modules.json"
 FETCH_S, CHECK_S = 600, 4 * 3600
@@ -178,11 +179,13 @@ def _shell(maker: Maker, job: Job, ports: dict, count: dict, at: dict) -> str:
     return "\n".join([f"module {desc.top}({', '.join(names)});", *body, f"    {maker.top(desc)} finished({use});", "endmodule", ""])
 
 
-def module_pins(maker: Maker, job: Job, at: dict) -> list[dict] | None:
-    """The packaged chip's pins as create_symbol takes them, or None when boardman doesn't know the package."""
+def module(maker: Maker, job: Job, at: dict) -> dict | None:
+    """The packaged chip for a board, or None when boardman doesn't know how it is packaged: {pins, pads} as create_symbol and
+    create_footprint take them, body_mm, datasheet, solder: the part that is soldered."""
     if maker.module is None:
         return None
-    known = json.loads(MODULES.read_text(encoding="utf-8"))[maker.module]["pins"][job.size]
+    m = json.loads(MODULES.read_text(encoding="utf-8"))[maker.module]
+    known, socket = m["pins"][job.size], m["socket"]
     pin = {pad: p for p, pad in at.items()}
     out = {p.name for p in job.built.pins if p.output}
     pins = []
@@ -195,7 +198,13 @@ def module_pins(maker: Maker, job: Job, at: dict) -> list[dict] | None:
                          "type": "input" if p not in out else "tri_state" if job.built.role(job.built.pins[job.built.number(p)]) == "miso" else "output"})
         else:
             pins.append({"number": str(number), "name": f"NC{number}", "type": "no_connect"})
-    return pins
+    # Seen from above: pin 1 at the bottom left, up that side and down the other. The module's plug lands on the same places
+    half, pads = len(known) // 2, []
+    for i in range(len(known)):
+        down = i if i < half else len(known) - 1 - i
+        pads.append({"number": str(i + 1), "x_mm": socket["rows_x_mm"] * (-1 if i < half else 1), "y_mm": round(socket["first_y_mm"] - down * socket["pitch_mm"], 3),
+                     "w_mm": socket["pad_mm"][0], "h_mm": socket["pad_mm"][1], "type": "smd", "shape": "rect"})
+    return {"pins": pins, "pads": pads, "body_mm": m["size_mm"], "datasheet": m["source"], "solder": m["connector"]}
 
 
 YAML = """import json, os, sys
@@ -239,11 +248,15 @@ print(json.dumps({"pads": len(pads), "corners": corners, "gaps": gaps, "sealed":
 
 def _tool(job: Job, cmd: list, cwd: Path, log: Path | None = None) -> subprocess.CompletedProcess:
     """One of the maker's programs, with the kit and LibreLane's programs around it."""
-    env = {"PDK_ROOT": str(job.kit.parent), "PDK": job.kit.name, "PYTHONDONTWRITEBYTECODE": "1"}
-    r = _run(cmd, cwd, CHECK_S, job.python, env)
+    klayout = os.environ.get("KLAYOUT")
+    path = [job.python.parent, *([Path(klayout).parent] if klayout and Path(klayout).is_file() else []), os.environ.get("PATH", "")]
+    env = {**os.environ, "PDK_ROOT": str(job.kit.parent), "PDK": job.kit.name, "PYTHONDONTWRITEBYTECODE": "1", "PATH": os.pathsep.join(map(str, path))}
+    with tempfile.TemporaryFile() as said, tempfile.TemporaryFile() as errors:
+        code = run_all(cmd, cwd, env, said, CHECK_S, errors)
+        texts = [f.seek(0) or f.read().decode("utf-8", "replace") for f in (said, errors)]
     if log:
-        log.write_text(r.stdout + r.stderr, encoding="utf-8")
-    return r
+        log.write_text("".join(texts), encoding="utf-8")
+    return subprocess.CompletedProcess(cmd, code, *texts)
 
 
 def _python(job: Job, code: str, *args, cwd: Path | None = None) -> str:
@@ -345,6 +358,11 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
         return {"passed": passed, "failed": failed, "run": d / "runs" / "run"}
 
 
+def _why(message: str) -> str:
+    """A failed part's own message. One without a number of faults can be a program that stopped by itself."""
+    return message if re.search(r"\d", message) else f"{message} (it gives no number of faults: its program may have stopped by itself, see the report)"
+
+
 class TinyTapeout(Maker):
     """A tile in a chip shared by many; it comes soldered on the maker's own board, which selects the tile."""
     name, what = "Tiny Tapeout", "a small tile in a chip that many designs share, on the maker's own test board"
@@ -399,7 +417,7 @@ module TOP(
         if not results.is_file():
             return {"passed": [], "failed": [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]}
         parts = list(ET.parse(results).iter("testcase"))
-        failed = [{"check": f"{name}: {t.get('name')}", "faults": 1, "why": e.get("message"), "report": str(d / "log.txt")} for t in parts if (e := t.find("error")) is not None]
+        failed = [{"check": f"{name}: {t.get('name')}", "faults": 1, "why": _why(e.get("message") or ""), "report": str(d / "log.txt")} for t in parts if (e := t.find("error")) is not None]
         if r.returncode and not failed:
             failed = [{"check": name, "faults": 1, "why": (r.stdout + r.stderr)[-600:], "report": str(d / "log.txt")}]
         return {"passed": [] if failed or not parts else [f"{name}, all {len(parts)} parts"], "failed": failed}

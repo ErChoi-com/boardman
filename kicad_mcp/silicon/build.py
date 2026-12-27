@@ -17,6 +17,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -127,6 +128,19 @@ def _run(cmd: list, cwd: Path, seconds: float, exe: Path, env: dict | None = Non
     env = {**os.environ, **(env or {}), "PATH": f"{exe.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     return subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=seconds, stdin=subprocess.DEVNULL)
+
+
+def run_all(cmd: list, cwd: Path, env: dict, out, seconds: float, errors=subprocess.STDOUT) -> int:
+    """A program that starts others: its exit code. At the end of the time, or when this process is told to stop, all of them stop."""
+    p = subprocess.Popen([str(c) for c in cmd], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=errors, start_new_session=True)
+    try:
+        return p.wait(seconds)
+    except BaseException:
+        if hasattr(os, "killpg"):
+            os.killpg(p.pid, signal.SIGKILL)
+        p.kill()
+        p.wait()
+        raise
 
 
 def _verilate(desc: Description, out: Path, trace: bool) -> Path:

@@ -16,12 +16,14 @@ from pathlib import Path
 from ..verdict import overall, verdict
 from .build import Built, build
 from .description import Description, load
+from . import makers as M
+from .later import whole_chip
 from .layout import clear, lay_out
 from .sim import ChipSim
 
 TESTS, WAVES = "test.py", "waves"
 TEST_PREFIX = "test_"
-STAGES = ("test", "layout")
+STAGES = ("test", "layout", "chip")
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 PIN_TYPES = {True: "output", False: "input"}
 MAX_TEXT = 2000
@@ -97,15 +99,19 @@ def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dic
     return {"tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
 
 
-def check(path, stage: str = "test", kit: str | None = None, seconds: float = SECONDS) -> dict:
+def check(path, stage: str = "test", kit: str | None = None, maker: str | None = None, seconds: float = SECONDS) -> dict:
     """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
     symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
-    layout.lay_out); status and passed are of both. kit: another chip kit than the chip.json's, to try the same design in."""
+    layout.lay_out); status and passed are of both. kit: another chip kit than the chip.json's, to try the same design in.
+    stage "chip": the same for the whole chip as a maker takes it (see makers.py), under `chip`. It takes long: see later.py."""
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
-    desc = load(path)
-    if kit and kit != desc.kit:
-        desc = replace(desc, kit=kit, cells=None)
+    desc = _in(path, kit)
+    if maker and stage != "chip":
+        raise ValueError("maker is for the stage 'chip'")
+    if stage == "chip":
+        M.chosen(maker or desc.maker, desc.kit)
+        return whole_chip(desc, kit, maker)
     built = build(desc)
     if stage == "layout":
         clear(desc)
@@ -118,6 +124,24 @@ def check(path, stage: str = "test", kit: str | None = None, seconds: float = SE
     laid = lay_out(built, lambda gates: _tested(desc, seconds, gates))
     out.pop("why", None)
     return {**out, "layout": laid, **overall({"its own tests": tests, "layout": laid})}
+
+
+def _in(path, kit: str | None) -> Description:
+    desc = load(path)
+    return replace(desc, kit=kit, cells=None) if kit and kit != desc.kit else desc
+
+
+def whole(path, kit: str | None, maker: str | None, seconds: float = SECONDS) -> dict:
+    """The stage "chip", from start to end."""
+    desc = _in(path, kit)
+    built = build(desc)
+    tests = _tested(desc, seconds)
+    out = {"part": desc.part, **tests}
+    if tests["passed"] is False:
+        return {**out, "chip": verdict([], "not laid out: its own tests fail")}
+    made = lay_out(built, lambda gates: _tested(desc, seconds, gates), maker=maker or desc.maker or M.DEFAULT_MAKER)
+    out.pop("why", None)
+    return {**out, "chip": made, **overall({"its own tests": tests, "the whole chip": made})}
 
 
 def _child(path: str, results: str, gates: str | None = None) -> None:

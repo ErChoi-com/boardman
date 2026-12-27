@@ -4,6 +4,7 @@ sym-lib-table / fp-lib-table, so add_symbol / place_footprint / sync find them a
 After the custom-part tools of mixelpixx/KiCAD-MCP-Server (MIT); written fresh here."""
 from __future__ import annotations
 
+import json
 import math
 import re
 import uuid
@@ -65,22 +66,34 @@ def _auto_side(p: dict) -> str:
     return "left"
 
 
+def _from_file(v, key: str, default=()):
+    """v itself, or when it is the path of a JSON file, what the file has under key."""
+    if not isinstance(v, str):
+        return v
+    d = json.loads(Path(v).read_text(encoding="utf-8"))
+    if not isinstance(d, dict):
+        raise ValueError(f"{v} must hold an object with {key}")
+    return d.get(key, default)
+
+
 # ----------------------------------------------------------------------------- symbols
 @mcp.tool()
-def create_symbol(project: str, name: str, pins: list[dict], library: str | None = None, ref_prefix: str = "U",
+def create_symbol(project: str, name: str, pins: list[dict] | str, library: str | None = None, ref_prefix: str = "U",
                   footprint: str = "", description: str = "", datasheet: str = "", keywords: str = "",
                   overwrite: bool = False) -> dict:
     """Make a rectangular schematic symbol in a project library (default '<project>_lib').
     pins: [{"number":"1","name":"VCC","type":"power_in","side":"top"}, ...]; type is one of input,
     output, bidirectional, tri_state, passive, power_in, power_out, open_collector, open_emitter,
     no_connect, unspecified, free (default passive); side left/right/top/bottom (default: power to
-    top, ground to bottom, outputs right, the rest left). Pins are spaced 2.54 mm in list order.
+    top, ground to bottom, outputs right, the rest left). Pins are spaced 2.54 mm in list order. Or
+    the path of a JSON file with them, such as check_own_chip's files.module.
     footprint ('Lib:Name') is stored on the symbol so sync places the right part.
     Returns lib_id for add_symbol."""
     pd = _project_dir(project)
     library = library or f"{next(pd.glob('*.kicad_pro')).stem}_lib"
     _check_name("library", library)
     _check_name("symbol name", name)
+    pins = _from_file(pins, "pins")
     if not pins:
         raise ValueError("pins is empty")
     if len(pins) > 400:
@@ -217,13 +230,13 @@ def _pattern_pads(pat: dict) -> list[dict]:
 
 
 @mcp.tool()
-def create_footprint(project: str, name: str, pads: list[dict] | None = None, pattern: dict | None = None,
+def create_footprint(project: str, name: str, pads: list[dict] | str | None = None, pattern: dict | None = None,
                      library: str | None = None, body_mm: list[float] | None = None, courtyard_margin_mm: float = 0.25,
                      description: str = "", keywords: str = "", datasheet: str = "", overwrite: bool = False) -> dict:
     """Make a footprint in a project library (default '<project>_lib.pretty').
     datasheet: the drawing the pad positions were taken from (a link or document name); fab_package
     and check_board refuse a project footprint that names none, so a guessed footprint never ships.
-    Either pads: [{"number":"1","x_mm":0,"y_mm":0,"w_mm":1.5,"h_mm":1.0,"type":"smd"|"tht"|"npth",
+    Either pads (or the path of a JSON file with them, such as check_own_chip's files.module): [{"number":"1","x_mm":0,"y_mm":0,"w_mm":1.5,"h_mm":1.0,"type":"smd"|"tht"|"npth",
     "shape":"roundrect"|"rect"|"circle"|"oval","drill_mm":0.8,"rot":0}, ...]
     or pattern: {"kind":"row"|"dual"|"quad","pins":8,"pitch_mm":1.27,"span_mm":5.4,"pad_mm":[1.5,0.6],
     "drill_mm":null,"thermal_pad_mm":[3,3]} (row = header/connector, dual = SOIC/DIP style numbered
@@ -236,6 +249,10 @@ def create_footprint(project: str, name: str, pads: list[dict] | None = None, pa
     _check_name("footprint name", name)
     if pattern:
         pads = _pattern_pads(pattern)
+    if isinstance(pads, str):
+        body_mm = body_mm or _from_file(pads, "body_mm", None)
+        datasheet = datasheet or _from_file(pads, "datasheet", "")
+    pads = _from_file(pads, "pads")
     if not pads:
         raise ValueError("Give pads or pattern")
     lines, nums = [], []

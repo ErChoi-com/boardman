@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 from dataclasses import replace
@@ -23,7 +22,7 @@ from pathlib import Path
 
 from ..verdict import verdict
 from . import makers as M
-from .build import Built, _find, _run, builds_dir, shortened
+from .build import Built, _find, _run, builds_dir, run_all, shortened
 from .description import Description
 
 KIT_FILE = "libs.tech/librelane/config.tcl"     # what makes a folder a kit for LibreLane
@@ -194,22 +193,26 @@ def flow(work: Path, desc: Description, *more, seconds: float = SECONDS) -> int:
            "--design-dir", work, "--run-tag", "run",
            "--hide-progress-bar", *([] if klayout else ["--skip", "KLayout.DRC"]), *more, work / "config.json"]
     with open(work / LOG, "wb") as log:
-        # a session of its own: at the end of the time the programs it started must stop with it
-        p = subprocess.Popen([str(c) for c in cmd], cwd=work, env={**os.environ, "PATH": path}, stdin=subprocess.DEVNULL, stdout=log,
-                             stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            return p.wait(seconds)
-        except subprocess.TimeoutExpired:
-            if hasattr(os, "killpg"):
-                os.killpg(p.pid, signal.SIGKILL)
-            p.kill()
-            p.wait()
-            raise
+        return run_all(cmd, work, {**os.environ, "PATH": path}, log, seconds)
+
+
+def _name(desc: Description) -> str:
+    return f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
+
+
+def standing(desc: Description) -> str:
+    """The step that the chip's layout is at now, by the program's own name for it."""
+    now = [f for w in (builds_dir() / FOLDER).glob(f"{_name(desc)}-*") if not (w / ENDED).exists()
+           for f in (*w.glob("runs/run/[0-9]*-*"), *w.glob("maker/runs/run/[0-9]*-*"))]
+    if not now:
+        return "its own tests, or getting the maker's files"
+    last = max(now, key=lambda f: f.stat().st_mtime)
+    return ("the maker's own check, " if "maker" in last.parts else "") + re.sub(r"^\d+-", "", last.name)
 
 
 def _work(desc: Description) -> Path:
     """A new folder for one run, so that nothing in it is an earlier run's. The chip's finished ones (100 MB each) are deleted."""
-    name = f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
+    name = _name(desc)
     all_runs = builds_dir() / FOLDER
     all_runs.mkdir(parents=True, exist_ok=True)
     for old in all_runs.glob(f"{name}-*"):
@@ -231,7 +234,8 @@ def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = N
     """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
     {status, passed, why?, kit, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
     size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}
-    maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad} and module_pins? added."""
+    maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad}
+    and, for a maker whose package is known, solder and files' module added."""
     desc = built.description
     exe = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET)
     kit, by, size = _kit(desc.kit), None, None
@@ -268,7 +272,7 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     top, checks = config["DESIGN_NAME"], CHECKS if by is None or not by.whole else {**CHECKS, **WHOLE}
     (work / "config.json").write_text(json.dumps(config, indent=1), encoding="utf-8")
     try:
-        code = flow(work, desc, *(by.args if by else ()), *(["--skip", *by.skip] if by and by.skip else ()), seconds=seconds)
+        code = flow(work, desc, *(by.args if by else ()), *(x for step in (by.skip if by else ()) for x in ("--skip", step)), seconds=seconds)
     except subprocess.TimeoutExpired:
         return {**verdict([], f"no layout: it was still being made after {seconds:g} s and was stopped"), "files": {"log": str(work / LOG)}}
     run, files = work / "runs" / "run", {"log": str(work / LOG)}
@@ -294,8 +298,8 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
         models.write_text(by.models, encoding="utf-8")
     trouble = _gates(exe, run, final / "nl" / f"{top}.nl.v", top, made["gates"], models)
     if shell and not trouble:
-        with open(made["gates"], "a", encoding="utf-8") as f:
-            f.write(shell)
+        # a pad's level depends on whether the chip drives it: one bit at a time, which Verilator takes for a loop through the bus
+        made["gates"].write_text("/* verilator lint_off UNOPTFLAT */\n" + made["gates"].read_text(encoding="utf-8") + shell, encoding="utf-8")
     on_gates = verdict([], f"the gates could not be turned into Verilog: {trouble}") if trouble else tests(made["gates"])
     if not trouble:
         files["gates"] = str(made["gates"])
@@ -312,8 +316,10 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     own = {k: v for k, v in desc.layout.items() if k == "RUN_LINTER" or k not in _config(replace(built, description=replace(desc, layout={})))}
     above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
     whole = {"maker": f"{by.name}, {job.size}", "pads": pads} if by else {}
-    if by and (pins := M.module_pins(by, job, pads)):
-        whole["module_pins"] = pins
+    if by and (module := M.module(by, job, pads)):
+        at = made["gds"].with_suffix(".module.json")
+        at.write_text(json.dumps(module, indent=1), encoding="utf-8")
+        files["module"], whole["solder"] = str(at), module["solder"]
     return {**verdict(failed, why, partly=bool(passed)), "kit": desc.kit, **whole, "checks_passed": passed, "checks_failed": failed,
             **({"above_the_kits_advice": above} if above else {}), **({"own_settings": own} if own else {}),
             **_measured(metrics, run), "files": files}

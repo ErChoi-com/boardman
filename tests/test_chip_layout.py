@@ -21,7 +21,7 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp.silicon import check as C
 from kicad_mcp.silicon import layout as L
 from kicad_mcp.silicon.build import _find, build
-from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.description import DEFAULT_KIT, load
 from kicad_mcp.verdict import verdict
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
@@ -42,7 +42,7 @@ ly.write(out)
 
 def _installed() -> bool:
     try:
-        return bool(L._kit() and _find("LIBRELANE", ("librelane",)))
+        return bool(L._kit(DEFAULT_KIT) and _find("LIBRELANE", ("librelane",)))
     except FileNotFoundError:
         return False
 
@@ -75,7 +75,7 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
 
     monkeypatch.setattr(L, "flow", flow)
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
-    monkeypatch.setattr(L, "_kit", lambda: work)
+    monkeypatch.setattr(L, "_kit", lambda _: work)
     monkeypatch.setattr(L, "_gates", lambda *_: None)
     return L.lay_out(build(load(chip)), lambda _: gates or verdict([]))
 
@@ -197,9 +197,9 @@ def _again(laid, work: Path, step: str, last: str, view: str, change) -> tuple:
     change(before, Path(state[view]), bad)
     (work / "state.json").write_text(json.dumps({**state, view: str(bad)}), encoding="utf-8")
     shutil.copy2(laid[1] / "config.json", work)
-    L.flow(work, "--with-initial-state", work / "state.json", "--from", step, "--to", last)
+    L.flow(work, load(CHIPS / "btn8"), "--with-initial-state", work / "state.json", "--from", step, "--to", last)
     run = work / "runs" / "run"
-    return L.faults(json.loads((run / "final" / "metrics.json").read_text(encoding="utf-8")), run)
+    return L.faults((L._metrics(run), run))
 
 
 @real
