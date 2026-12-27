@@ -32,6 +32,7 @@ import pcbnew
 from ..app import KICAD_CLI, check_not_open, layer_id, load, mcp
 from ..app import cli as _app_cli
 from ..app import run_cli
+from ..kicad.files import write_bytes
 
 
 def cli(*args: str, timeout: int = 300) -> str:
@@ -1103,7 +1104,7 @@ def upgrade_files(path: str, force: bool = False, output: str | None = None, bac
                 shutil.rmtree(src, ignore_errors=True)
                 shutil.copytree(bak, src)
             else:
-                shutil.copy2(bak, src)
+                write_bytes(src, bak.read_bytes())
         raise
     from ..app import forget
     forget()

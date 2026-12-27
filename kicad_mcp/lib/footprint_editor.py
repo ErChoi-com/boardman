@@ -11,6 +11,7 @@ import math
 import pcbnew
 
 from ..app import check_not_open, iu, layer_id, load_footprint, mcp, mm, resolve_fp_lib
+from ..kicad.files import write_bytes
 from ..pcb.courtyard import courtyard_bbox_mm
 from ..pcb.pcb_more import _PAD_SHAPES, _PAD_SHAPE_NAMES, _num, _plan_pad_edit, _resolve_lib_fp, _str
 
@@ -58,7 +59,7 @@ def _save(p, fp) -> None:
         if pcbnew.FootprintLoad(str(p.parent), p.stem) is None:
             raise RuntimeError(f"pcbnew cannot read {p} after the edit")
     except Exception:
-        p.write_bytes(old)
+        write_bytes(p, old)
         raise
 
 

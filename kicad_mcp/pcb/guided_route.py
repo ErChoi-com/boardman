@@ -9,6 +9,7 @@ from __future__ import annotations
 from fnmatch import fnmatch
 from pathlib import Path
 
+from ..kicad.files import write_bytes
 from ..app import check_not_open, forget, load, mcp
 from .._copper.mcp.registry import ours
 from .._copper.project import Project
@@ -89,7 +90,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
                 _recount(board_path, had, out)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
-            Path(board_path).write_bytes(was)
+            write_bytes(board_path, was)
         raise
     finally:
         forget(board_path)
@@ -136,7 +137,7 @@ def _widened(board_path: str, had: set, wide: dict) -> int:
     if n:
         errs = lambda d: sum(v.get("severity") == "error" for v in d.get("violations", []))  # noqa: E731
         if errs(_drc_json(board_path)) > errs(before):
-            Path(board_path).write_bytes(was)
+            write_bytes(board_path, was)
             forget(board_path)
             return 0
     return n
@@ -164,7 +165,7 @@ def _vias_first(board_path: str, nets: list[str] | None) -> dict:
     new = add_pad_vias(board_path, want, untouched=True)
     forget(board_path)
     if not new["uuids"]:
-        Path(board_path).write_bytes(was)       # not even its fill has changed
+        write_bytes(board_path, was)       # not even its fill has changed
         return {}
     _fill(board_path)
     forget(board_path)
@@ -262,7 +263,7 @@ def remove_dangling(board_path: str, rounds: int = 4) -> int:
         forget(board_path)
         removed += gone
     if removed and len(_drc_json(board_path).get("unconnected_items", [])) > start:  # never lose a connection
-        Path(board_path).write_bytes(original)
+        write_bytes(board_path, original)
         forget(board_path)
         return 0
     return removed

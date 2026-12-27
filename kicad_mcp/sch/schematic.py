@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import read_text, write_text
 from ..answer import first
 from ..app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
 
@@ -97,26 +98,41 @@ def _merge_derived_props(parent: str, child: str) -> tuple[str, list[str]]:
     return body, merged
 
 
+_EXTENDS = re.compile(r'\(extends\s+"(?:[^"\\]|\\.)*"\)')
+
+
 def _resolve_symbol(lib_id: str, project_dir: Path | None) -> str:
     """Return the symbol's text block ready to embed in lib_symbols (named 'Lib:Name')."""
     lib, name = lib_id.split(":", 1)
     text = _lib_text(str(_lib_file(lib, project_dir)))
     try:
-        block = _lib_block(text, name)
-    except KeyError:
+        block = flat_block(text, name)
+    except KeyError as e:
+        if e.args[0] != name:
+            raise KeyError(f"{lib_id} is derived from {e.args[0]!r}, which library {lib!r} doesn't have") from None
         near = near_symbols(name, lib)
         raise KeyError(f"No symbol {name!r} in library {lib!r}"
                        + (f"; near: {', '.join(near)}" if near else ". Try search_symbols.")) from None
-    ext = re.search(r'\(extends\s+"([^"]+)"\)', block)
-    if ext:  # derived symbol: parent's graphics + parent's properties, the child's overriding by name
-        parent = _lib_block(text, ext.group(1))
-        body, props = _merge_derived_props(parent, block)
-        spans = list(S.top_level_blocks(parent, "property"))
-        insert_at = spans[0][0] if spans else body.index("\n") + 1
-        body = body[:insert_at] + "\n\t\t".join(props) + body[insert_at:]
-        body = body.replace(f'(symbol "{ext.group(1)}_', f'(symbol "{name}_')
-        block = body.replace(f'(symbol "{ext.group(1)}"', f'(symbol "{name}"', 1)
     return block.replace(f"(symbol {S.q(name)}", f"(symbol {S.q(lib_id)}", 1)
+
+
+def flat_block(lib_text: str, name: str, below: tuple = ()) -> str:
+    """The symbol as KiCad places it: a derived one with the drawing of the symbol at the root of its line and the
+    properties of all of them, the nearest one's winning (Interface_UART:MAX485E extends MAX481E extends LTC2850xS8)."""
+    if name in below:
+        raise ValueError(f"{name} is derived from itself: {' extends '.join([*below, name])}")
+    block = _lib_block(lib_text, name)
+    ext = _EXTENDS.search(block)
+    if not ext:
+        return block
+    parent = S.parse(ext[0])[1]
+    flat = flat_block(lib_text, parent, (*below, name))
+    body, props = _merge_derived_props(flat, block)
+    spans = list(S.top_level_blocks(flat, "property"))
+    at = spans[0][0] if spans else body.index("\n") + 1
+    body = body[:at] + "\n\t\t".join(props) + body[at:]
+    old, new = S.q(parent)[:-1], S.q(name)[:-1]
+    return body.replace(f"(symbol {old}_", f"(symbol {new}_").replace(f'(symbol {old}"', f'(symbol {new}"', 1)
 
 
 def _lib_pins(block_tree, unit: int) -> list[dict]:
@@ -158,7 +174,7 @@ class Sch:
         self.path = Path(path)
         if not self.path.exists():
             raise FileNotFoundError(f"No schematic at {self.path}")
-        self.text = self.path.read_text(encoding="utf-8")
+        self.text = read_text(self.path)
 
     @property
     def tree(self):
@@ -169,7 +185,7 @@ class Sch:
 
     def save(self):
         check_not_open(self.path)
-        self.path.write_text(self.text, encoding="utf-8")
+        write_text(self.path, self.text)
 
     def insert(self, block: str):
         """Insert a top-level item before (sheet_instances ...) or the final ')'."""

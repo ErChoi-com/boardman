@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pcbnew
 
+from ..kicad.files import write_text
 from ..app import find_net, iu, load, mcp, mm, save
 
 # How each regex character of a net name is written so KiCad's matcher reads it literally.
@@ -316,5 +317,5 @@ def set_custom_rules(board_path: str, rules: str, append: bool = True) -> str:
     text = "(version 1)\n" + (old + "\n" if old else "") + body + "\n"
     from ..kicad.sexpr import parse
     parse("(" + text + ")")  # balanced-paren check before writing
-    dru.write_text(text, encoding="utf-8")
+    write_text(dru, text)
     return str(dru)

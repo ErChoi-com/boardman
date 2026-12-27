@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import hierarchy as H
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..answer import first
 from ..app import check_not_open, mcp
 from .schematic import Sch, _pin_positions, _prop, _sym_summary, _uuid
@@ -245,7 +246,7 @@ def annotate_schematic(schematic_path: str, reset: bool = False, order: str = "x
         text = texts[f]
         for s, e, block in sorted(lst, reverse=True):
             text = text[:s] + block + text[e:]
-        f.write_text(text, encoding="utf-8")
+        write_text(f, text)
     multi = len({n["file"] for n in nodes}) < len(nodes)
     if multi and edits:
         H.fix_instances(root)

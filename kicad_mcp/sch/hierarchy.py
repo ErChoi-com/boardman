@@ -12,6 +12,7 @@ import uuid as _uuidlib
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import read_text, write_text
 from ..app import check_not_open, mcp
 
 _SHEET_SHAPES = ("input", "output", "bidirectional", "tri_state", "passive")
@@ -22,7 +23,7 @@ def _uuid() -> str:
 
 
 def _file_uuid(path: Path) -> str:
-    m = re.search(r'^\t\(uuid "([^"]+)"\)', path.read_text(encoding="utf-8"), re.M)
+    m = re.search(r'^\t\(uuid "([^"]+)"\)', read_text(path), re.M)
     if not m:
         raise ValueError(f"{path.name} has no top-level uuid")
     return m.group(1)
@@ -67,7 +68,7 @@ def tree(root: Path | None = None, start=None) -> list[dict]:
         out.append({"file": f, "path": path, "name": name, "depth": depth})
         if not f.exists() or depth > 20:
             return
-        for b in sheet_blocks(f.read_text(encoding="utf-8")):
+        for b in sheet_blocks(read_text(f)):
             child = (f.parent / b["file"]).resolve()
             if child in seen:
                 continue
@@ -93,7 +94,7 @@ def used_refs(start) -> set[str]:
     files = {n["file"] for n in tree(start=start)} | {Path(start).resolve()}
     for f in files:
         if f.exists():
-            refs.update(re.findall(r'\(reference "([^"]+)"\)', f.read_text(encoding="utf-8")))
+            refs.update(re.findall(r'\(reference "([^"]+)"\)', read_text(f)))
     return refs
 
 
@@ -101,14 +102,14 @@ def _next_page(root: Path) -> int:
     pages = [1]
     for n in tree(root):
         if n["file"].exists():
-            pages += [int(p) for p in re.findall(r'\(page "(\d+)"\)', n["file"].read_text(encoding="utf-8"))]
+            pages += [int(p) for p in re.findall(r'\(page "(\d+)"\)', read_text(n["file"]))]
     return max(pages) + 1
 
 
 def _empty_sheet(path: Path, paper: str = "A4"):
-    path.write_text(
-        f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{_uuid()}")\n'
-        f'\t(paper "{paper}")\n\t(lib_symbols)\n)\n', encoding="utf-8")
+    write_text(
+        path, f'(kicad_sch\n\t(version 20250114)\n\t(generator "kicad_mcp")\n\t(uuid "{_uuid()}")\n'
+        f'\t(paper "{paper}")\n\t(lib_symbols)\n)\n')
 
 
 def _insert_top(text: str, block: str) -> str:
@@ -138,7 +139,7 @@ def fix_instances(start) -> list[str]:
     for f, paths in by_file.items():
         if not f.exists():
             continue
-        text = f.read_text(encoding="utf-8")
+        text = read_text(f)
         new = text
         for s, e in reversed(list(S.top_level_blocks(text, "symbol"))):
             block = text[s:e]
@@ -178,7 +179,7 @@ def fix_instances(start) -> list[str]:
             new = new[:s] + block + new[e:]
         if new != text:
             check_not_open(f)
-            f.write_text(new, encoding="utf-8")
+            write_text(f, new)
             changed.append(str(f))
     return changed
 
@@ -194,7 +195,7 @@ def add_sheet(schematic_path: str, name: str, x_mm: float = 50.8, y_mm: float = 
     work on the whole project, whichever sheet you pass them."""
     parent = Path(schematic_path).resolve()
     check_not_open(parent)
-    if any(b["name"] == name for b in sheet_blocks(parent.read_text(encoding="utf-8"))):
+    if any(b["name"] == name for b in sheet_blocks(read_text(parent))):
         raise ValueError(f"{parent.name} already has a sheet named {name!r}")
     child = (parent.parent / (file or f"{name}.kicad_sch")).resolve()
     created = not child.exists()
@@ -216,8 +217,8 @@ def add_sheet(schematic_path: str, name: str, x_mm: float = 50.8, y_mm: float = 
         f'\t\t(property "Sheetfile" {S.q(rel)}\n\t\t\t(at {S.fmt(x)} {S.fmt(round(y + h + 0.5846, 4))} 0)\n'
         f'\t\t\t{_eff(justify="left top")}\n\t\t)\n'
         f'\t\t(instances\n\t\t\t(project {S.q(project)}\n{inst}\n\t\t\t)\n\t\t)\n\t)')
-    text = _insert_top(parent.read_text(encoding="utf-8"), block)
-    parent.write_text(text, encoding="utf-8")
+    text = _insert_top(read_text(parent), block)
+    write_text(parent, text)
     fixed = fix_instances(root)
     return {"sheet": name, "file": str(child), "created_file": created, "page": page,
             "at": [x, y], "size": [w, h], "instances_updated": fixed}
@@ -238,7 +239,7 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
         raise ValueError("side must be left or right")
     parent = Path(schematic_path).resolve()
     check_not_open(parent)
-    text = parent.read_text(encoding="utf-8")
+    text = read_text(parent)
     blk = next((b for b in sheet_blocks(text) if b["name"] == sheet), None)
     if blk is None:
         raise KeyError(f"No sheet {sheet!r} in {parent.name}; sheets: {[b['name'] for b in sheet_blocks(text)]}")
@@ -256,7 +257,7 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
         off = round(offset_mm / 1.27) * 1.27
     y = round(blk["y_mm"] + off, 4)
     child = (parent.parent / blk["file"]).resolve()
-    existing = re.search(r'\(hierarchical_label ' + re.escape(S.q(name)) + r'\s', child.read_text(encoding="utf-8"))
+    existing = re.search(r'\(hierarchical_label ' + re.escape(S.q(name)) + r'\s', read_text(child))
     if existing and child_pin:  # a shared sheet (another copy) already has this port: reuse it if it's on that pin
         at = _hlabel_pin(child, name)
         if child_pin not in at:
@@ -270,7 +271,7 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
     i = text.rfind("(instances", s, e)
     i = text.rfind("\n", s, i) + 1
     text = text[:i] + "\t\t" + pin + "\n" + text[i:]
-    parent.write_text(text, encoding="utf-8")
+    write_text(parent, text)
 
     from . import schematic as sc
     if existing:  # the sub-sheet already has this port (e.g. another copy of the same sheet)
@@ -280,7 +281,7 @@ def add_sheet_pin(schematic_path: str, sheet: str, name: str, shape: str = "bidi
         _set_last_hlabel_shape(child, name, shape)
         where = child_pin
     else:
-        n = len(re.findall(r"\(hierarchical_label ", child.read_text(encoding="utf-8")))
+        n = len(re.findall(r"\(hierarchical_label ", read_text(child)))
         lx, ly = 25.4, 25.4 + 5.08 * n
         sc.add_label(str(child), name, lx, ly, rotation_deg=180, kind="hierarchical")
         _set_last_hlabel_shape(child, name, shape)
@@ -298,12 +299,12 @@ def _hlabel_pin(child: Path, name: str) -> list[str]:
 
 
 def _set_last_hlabel_shape(child: Path, name: str, shape: str):
-    t = child.read_text(encoding="utf-8")
+    t = read_text(child)
     ms = list(re.finditer(r'\(hierarchical_label ' + re.escape(S.q(name)) + r'\s*\(shape \w+\)', t))
     if ms:
         m = ms[-1]
         t = t[:m.start()] + f"(hierarchical_label {S.q(name)}\n\t\t(shape {shape})" + t[m.end():]
-        child.write_text(t, encoding="utf-8")
+        write_text(child, t)
 
 
 def sheet_pin_xy(schematic_path, pin_ref: str) -> dict | None:
@@ -311,7 +312,7 @@ def sheet_pin_xy(schematic_path, pin_ref: str) -> dict | None:
     if "." not in pin_ref:
         return None
     sheet, name = pin_ref.split(".", 1)
-    for b in sheet_blocks(Path(schematic_path).read_text(encoding="utf-8")):
+    for b in sheet_blocks(read_text(schematic_path)):
         if b["name"] == sheet:
             for p in b["pins"]:
                 if p["name"] == name:
@@ -333,7 +334,7 @@ def list_sheets(schematic_path: str) -> list[dict]:
              "exists": n["file"].exists()}
         if n["file"].exists():
             d["sheets"] = [{"name": b["name"], "file": b["file"], "pins": [f"{p['name']} ({p['shape']})" for p in b["pins"]]}
-                           for b in sheet_blocks(n["file"].read_text(encoding="utf-8"))]
+                           for b in sheet_blocks(read_text(n["file"]))]
         out.append(d)
     return out
 
@@ -344,13 +345,13 @@ def remove_sheet(schematic_path: str, sheet: str, delete_file: bool = False) -> 
     sheet still uses it."""
     parent = Path(schematic_path).resolve()
     check_not_open(parent)
-    text = parent.read_text(encoding="utf-8")
+    text = read_text(parent)
     blk = next((b for b in sheet_blocks(text) if b["name"] == sheet), None)
     if blk is None:
         raise KeyError(f"No sheet {sheet!r} in {parent.name}")
     s, e = blk["span"]
     ls = text.rfind("\n", 0, s) + 1
-    parent.write_text(text[:ls] + text[e:].lstrip(" \t").removeprefix("\n"), encoding="utf-8")
+    write_text(parent, text[:ls] + text[e:].lstrip(" \t").removeprefix("\n"))
     child = (parent.parent / blk["file"]).resolve()
     deleted = False
     if delete_file and child.exists() and child not in {n["file"] for n in tree(start=parent)}:

@@ -13,6 +13,7 @@ from pathlib import Path
 import pcbnew
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import load_footprint, mcp
 
 _PIN_TYPES = {"input", "output", "bidirectional", "tri_state", "passive", "free", "unspecified", "power_in",
@@ -43,7 +44,7 @@ def _register(table: Path, kind: str, lib: str, uri: str):
         return False
     entry = f'\t(lib (name "{lib}") (type "KiCad") (uri "{uri}") (options "") (descr "Project library"))\n'
     i = text.rstrip().rfind(")")
-    table.write_text(text[:i] + entry + text[i:], encoding="utf-8")
+    write_text(table, text[:i] + entry + text[i:])
     return True
 
 
@@ -166,7 +167,7 @@ def create_symbol(project: str, name: str, pins: list[dict] | str, library: str 
             break
     i = text.rstrip().rfind(")")
     text = text[:i].rstrip("\n") + "\n" + block + "\n" + text[i:]
-    lib_file.write_text(text, encoding="utf-8")
+    write_text(lib_file, text)
     registered = _register(pd / "sym-lib-table", "sym", library, f"${{KIPRJMOD}}/{library}.kicad_sym")
     from ..sch import schematic as sc
     sc._lib_text.cache_clear()
@@ -350,7 +351,7 @@ def create_footprint(project: str, name: str, pads: list[dict] | str | None = No
     f = lib_dir / f"{name}.kicad_mod"
     if f.exists() and not overwrite:
         raise FileExistsError(f"{library}:{name} exists; pass overwrite=True to replace it")
-    f.write_text(txt, encoding="utf-8")
+    write_text(f, txt)
     registered = _register(pd / "fp-lib-table", "fp", library, f"${{KIPRJMOD}}/{library}.pretty")
     try:
         fp = load_footprint(f"{library}:{name}", pd)

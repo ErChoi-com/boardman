@@ -12,6 +12,7 @@ from pathlib import Path
 import pcbnew
 
 from . import placer as P
+from ..kicad.files import write_text
 from ..app import iu, flip, load, mcp, mm, save
 from .courtyard import courtyard_bbox_mm as _courtyard
 from .edge_check import _mouth, is_edge_connector
@@ -439,7 +440,7 @@ def layout_rules(board_path: str, rules: dict | None = None, save: bool = False,
     used = P.validate_rules(new)
     if save or reset:
         f = Path(board_path).parent / RULES_FILE
-        f.write_text(json.dumps({"rules": {k: used[k] for k in new}}, indent=2), encoding="utf-8")
+        write_text(f, json.dumps({"rules": {k: used[k] for k in new}}, indent=2))
     return {"file": str(Path(board_path).parent / RULES_FILE), "saved": bool(save or reset),
             "rules": {k: {"value": used[k], "default": d, "kind": kind, "range": [lo, hi], "meaning": doc,
                           "overridden": k in new}

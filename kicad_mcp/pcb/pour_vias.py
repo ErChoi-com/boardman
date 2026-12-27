@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pcbnew
 
+from ..kicad.files import write_bytes
 from ..app import forget, load, save
 
 GAP = 0.1               # mm between a via's ring and the pad it serves, so solder isn't drawn into the hole
@@ -370,7 +371,7 @@ def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
     forget(board_path)
     now = score(_drc_json(board_path))
     if now[0] > was[0] or now[1] > was[1]:
-        Path(board_path).write_bytes(before)
+        write_bytes(board_path, before)
         forget(board_path)
         return {"pads_joined": 0, "undone": f"open connections {was[0]} -> {now[0]}, DRC errors {was[1]} -> {now[1]}"}
     _fill(board_path)

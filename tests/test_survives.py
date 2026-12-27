@@ -1,16 +1,181 @@
 """What the user keeps outlives a kill, a full disk, a file another program holds and two servers at once.
 
-Uses the templates of quality/failures.py and threads.py. Two saves are safe today: the project file when a
-drawing sheet is assigned, and the price record. Saving a schematic, or net colours into the project file, is
-not: both write in place, so a kill halfway leaves an empty file (docs/known-faults.md has the reproduction).
-Add them here when that is fixed (branch storage-layer).
+Uses the templates of quality/failures.py and threads.py. Every design file is written by kicad_mcp/kicad/files.py;
+KiCad writes boards and footprints itself, which the templates can't see, so those are looked at through a second name
+of the old file.
 """
 from __future__ import annotations
 
+import ast
 import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
 
 from quality import failures as F
+from quality import properties as P
 from quality import threads as T
+
+from kicad_mcp.kicad import files
+
+
+def _rnd(rng):
+    return f"{rng.randrange(16 ** 8):08x}"
+
+
+def _save_sheet(folder, x):
+    from kicad_mcp.sch.schematic import Sch
+    p = folder / "t.kicad_sch"
+    p.touch()
+    sch = Sch(str(p))
+    sch.text = f"(kicad_sch (uuid {x}))"
+    sch.save()
+
+
+def _save_colours(folder, x):
+    from kicad_mcp.pcb.pcb_more import _write_pro
+    (folder / "t.kicad_pro").touch()
+    _write_pro(folder / "t.kicad_pcb", {"net_settings": {"net_colors": {"GND": x}}})
+
+
+def _save_rule(folder, x):
+    from kicad_mcp.pcb.rules import set_custom_rules
+    set_custom_rules(str(folder / "t.kicad_pcb"), f'(rule "r{x}" (constraint clearance (min 0.2mm)))', append=False)
+
+
+def _save_library(folder, x):
+    from kicad_mcp.lib._libedit import write
+    write(folder / "t.kicad_sym", f'(kicad_symbol_lib (symbol "S{x}"))')
+
+
+def _save_style(folder, x):
+    from kicad_mcp.sch.style import set_schematic_style
+    set_schematic_style(str(folder), {"clearance": int(x, 16) % 50})
+
+
+SAVES = {"schematic": (_save_sheet, "t.kicad_sch"), "net colours": (_save_colours, "t.kicad_pro"),
+         "rules": (_save_rule, "t.kicad_dru"), "symbol library": (_save_library, "t.kicad_sym"),
+         "style": (_save_style, "kicad_mcp_style.json")}
+
+
+@pytest.mark.parametrize("what", SAVES)
+def test_a_design_file_is_the_old_or_the_new_one(what):
+    """Fails if a design file is emptied and then written: a kill, a full disk or a file held open in between left an
+    empty or half one (Sch.save and _write_pro did)."""
+    save, name = SAVES[what]
+    F.survives_faults(save, lambda folder: (folder / name).read_text(encoding="utf-8"),
+                      lambda rng: (_rnd(rng), _rnd(rng)), seeds=range(3))
+
+
+def test_every_design_file_is_written_by_the_one_writer(work):
+    """Fails when a module writes a file of its own accord again: each such line is to go through kicad/files.py, or is
+    named here with what it writes (a file made for this run, never the user's design)."""
+    own = {("checks", "copper_check"): "a copy of the board", ("checks", "design_check"): "the record of what was checked",
+           ("checks", "simulate"): "a job for its worker", ("design", "batch"): "a backup beside the sheet",
+           ("design", "checkpoints"): "the copies of a checkpoint", ("explore", "explore_core"): "copies and jobs",
+           ("kicad", "_fill_worker"): "KiCad's own save",
+           ("kicad", "files"): "the writer", ("kicad", "lib_config"): "a settings folder of our own",
+           ("lib", "footprint_editor"): "KiCad's own save", ("lib", "pcm"): "an unpacked plugin",
+           ("output", "cost"): "the price record, swapped in under its own lock",
+           ("output", "exports"): "outputs and backups", ("output", "fab"): "the order package",
+           ("output", "part_ranking"): "a table for the ranking", ("pcb", "pcb_models_stackup"): "a new 3D model",
+           ("pcb", "pcb_more"): "KiCad's own save", ("pcb", "specctra"): "a router session"}
+    writers = {"write_text", "write_bytes", "copyfile", "copy2", "SaveBoard", "FootprintSave"}
+    pkg, seen = Path(files.__file__).parents[1], set()
+    for folder in ("kicad", "sch", "pcb", "lib", "checks", "output", "design", "explore"):
+        for p in (pkg / folder).glob("*.py"):
+            for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Call) and (isinstance(n.func, ast.Attribute) and n.func.attr in writers or
+                                                ast.unparse(n.func) == "shutil.copy" or
+                                                ast.unparse(n.func) in ("open", "os.fdopen") and
+                                                len(n.args) > 1 and set(str(getattr(n.args[1], "value", ""))) & set("wax")):
+                    seen.add((folder, p.stem))
+    assert seen == set(own), f"new: {sorted(seen - set(own))}; no longer needed here: {sorted(set(own) - seen)}"
+
+
+def test_a_board_and_a_footprint_are_swapped_in_by_kicad(work):
+    """Fails if this KiCad writes a board or footprint over the old one: the old file's second name would then show the
+    new content, and a crash halfway would leave neither."""
+    import pcbnew
+    from kicad_mcp.app import load, load_footprint, save
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.sch_project_more import copy_library_footprint
+    pcb = create_project(str(work / "p"), "t")["board"]
+    b = load(pcb)
+    lib = Path(copy_library_footprint("Resistor_SMD:R_0603_1608Metric", pcb, "a", "R")["path"]).parent
+    fp = pcbnew.FootprintLoad(str(lib), "R")
+    for p, again in ((Path(pcb), lambda: (b.Add(load_footprint("Resistor_SMD:R_0402_1005Metric", work / "p")), save(b, pcb))),
+                     (lib / "R.kicad_mod", lambda: (fp.SetLibDescription("changed"), pcbnew.FootprintSave(str(lib), fp)))):
+        old, kept = p.read_bytes(), work / f"{p.name}.old"
+        os.link(p, kept)
+        again()
+        assert p.read_bytes() != old and kept.read_bytes() == old, p
+
+
+def test_a_board_kicad_could_not_save_is_an_error(work):
+    """Fails if KiCad's answer to a save is not looked at: a board lost to a full disk was reported as saved."""
+    from kicad_mcp.app import load
+    from kicad_mcp.design.project import create_project
+    b = load(create_project(str(work / "p"), "t")["board"])
+    with pytest.raises(OSError):
+        files.save_board(b, work / "no such folder" / "t.kicad_pcb", skip_settings=True)
+
+
+def test_a_file_another_program_holds_is_left_alone_and_said(work, monkeypatch):
+    """Windows refuses to replace a file that KiCad has open. Fails if the error is a bare one, the old file is touched,
+    or the new one is left lying about."""
+    p = work / "t.kicad_sch"
+    p.write_text("(kicad_sch old)", encoding="utf-8")
+
+    def held(src, dst):
+        raise PermissionError(13, "Access is denied", str(src))
+    monkeypatch.setattr(files, "_WAIT_S", 0)
+    monkeypatch.setattr(files.os, "replace", held)
+    with pytest.raises(PermissionError, match="another program has the file open"):
+        files.write_text(p, "(kicad_sch new)")
+    assert p.read_text(encoding="utf-8") == "(kicad_sch old)" and [q.name for q in work.iterdir()] == [p.name]
+
+
+def test_a_file_keeps_its_permissions_line_ends_and_link(work):
+    """Fails if swapping the file in gives it the rights of a new one, turns CRLF into LF, or puts a file where a link
+    was."""
+    def save(case):
+        mode, crlf, linked, text = case
+        real, end = work / "real.kicad_sch", "\r\n" if crlf else "\n"
+        real.unlink(missing_ok=True)
+        real.write_bytes(("(old" + end + ")").encode())
+        os.chmod(real, mode)
+        p = work / "link.kicad_sch"
+        p.unlink(missing_ok=True)
+        if linked:
+            p.symlink_to(real)
+        files.write_text(p if linked else real, text)
+        return real.read_bytes().decode(), stat.S_IMODE(real.stat().st_mode), p.is_symlink()
+
+    posix = os.name != "nt"         # Windows knows only read-only, and its links need a right of their own
+    P.matches_reference(save, lambda c: (c[3].replace("\n", "\r\n" if c[1] else "\n"), c[0], c[2]),
+                        lambda rng: (rng.choice([0o600, 0o640, 0o664, 0o755]) if posix else 0o666, rng.random() < 0.5,
+                                     posix and rng.random() < 0.5, f"(new {_rnd(rng)}\n)\n"), seeds=range(20))
+
+
+def test_held_back_writes_come_all_at_the_end_or_not_at_all(work):
+    """Fails if a write inside held_back reaches the disk before the end or after an error, or if what reads the file in
+    between gets the old text."""
+    p = work / "t.kicad_sch"
+    p.write_text("a", encoding="utf-8")
+    with pytest.raises(ZeroDivisionError):
+        with files.held_back():
+            files.write_text(p, "b")
+            assert files.read_text(p) == "b" and p.read_text(encoding="utf-8") == "a"
+            1 / 0
+    assert files.read_text(p) == p.read_text(encoding="utf-8") == "a"
+    with files.held_back():
+        with files.held_back():
+            files.write_text(p, "c")
+        assert p.read_text(encoding="utf-8") == "a"
+    assert p.read_text(encoding="utf-8") == "c"
 
 
 def test_assigning_a_drawing_sheet_keeps_the_project_file_whole(work):

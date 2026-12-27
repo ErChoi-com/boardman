@@ -23,6 +23,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
 from . import answer
+from .kicad.files import save_board
 
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
@@ -609,7 +610,7 @@ def save(board, board_path: str):
         _BATCH["dirty"] = True
         return
     check_not_open(board_path)
-    pcbnew.SaveBoard(str(board_path), board)
+    save_board(board, board_path)
     _CACHE[k] = (_stamp(p), board)
 
 

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..kicad import sexpr as S
+from ..kicad.files import write_text
 from ..app import check_not_open, mcp
 from . import schematic as SC
 
@@ -1172,7 +1173,7 @@ def _commit(sch, original: str, new: str, verify: bool, dry_run: bool):
     if verify:
         after = _netlist_partition(sch.path)
         if after != before:
-            sch.path.write_text(original, encoding="utf-8")
+            write_text(sch.path, original)
             raise RuntimeError(f"connectivity would change (lost {sorted(map(sorted, before - after))}, "
                                f"gained {sorted(map(sorted, after - before))}); the file was restored")
     return changed
