@@ -124,6 +124,7 @@ class Part:
         self.pinned = False                   # constraints.side says which side
         self.both = is_hole(self.fpid, self.ref)    # blocks both sides whole: a hole, a keep-out of both
         self.sides = (self.side,)             # the sides the search may put it on
+        self.if_no_room = False               # big: the other side is its last resort
         self._thru = None
         self._boxes = {}
         self.avoid = set()                    # refs this part must not be anchored to (an explicit 'apart')
@@ -818,8 +819,10 @@ def assign_sides(parts, want: dict) -> None:
         p.pinned = p.ref in want and not p.fixed
         if p.pinned:
             p.side = want[p.ref]
-        free = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)
-                    or p.area() >= BIG_MM2) and p.prefix() in EITHER_SIDE
+        may = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)) \
+            and p.prefix() in EITHER_SIDE
+        free = may and p.area() < BIG_MM2
+        p.if_no_room = may and not free
         if free:
             p.side = "top"      # where it stood before must not matter
         p.sides = ("top", "bottom") if free else (p.side,)
@@ -833,10 +836,13 @@ def _same_side(p) -> bool:
     return p.anchor is not None and (p.role in SAME_SIDE or p.role == "decap" and p.anchor[0].role == "regulator")
 
 
-BIG_MM2 = 60.0          # a courtyard this big is not turned to the other side by the search
+BIG_MM2 = 60.0          # a courtyard this big goes to the other side only when its own has no room for it
 
 
 # ── the placer ────────────────────────────────────────────────────────────
+NO_ROOM = 1e3       # what a member that finds no room costs its group, in mm of broken limits
+
+
 class Placer:
     def __init__(self, parts, outline, spacing=None, edge=0.5, grid=0.5, ground_weight=None, tracks=None,
                  rules=None, two_sided=False, want=None):
@@ -1099,6 +1105,13 @@ class Placer:
                                 c0, bx, by, br, bs = c, cx, cy, rot, side
         return bx, by, br, bs, c0
 
+    def search_below(self, p):
+        """search() for a big part its own side has no room for, now on the other side too."""
+        if not (self.two and p.if_no_room and len(p.sides) == 1):
+            return None
+        p.sides = ("top", "bottom")
+        return self.search(p)
+
     def sides_of(self, p):
         """The sides p may stand on now: what is bound to a part goes where that one is, and holds it there."""
         if self.two and _same_side(p) and not p.pinned and not p.leads():
@@ -1107,8 +1120,9 @@ class Placer:
             return (p.side,)
         return p.sides
 
-    def sites(self, p, n=None, sep=None, rots=None):
-        """Up to n legal spots for p, cheapest first (wiring cost), at least sep mm apart."""
+    def sites(self, p, n=None, sep=None, rots=None, everywhere=False):
+        """Up to n legal spots for p, cheapest first (wiring cost), at least sep mm apart; everywhere: from the whole
+        board, not only from round where its nets want it."""
         n = self.rules["lookahead_sites"] if n is None else n
         sep = self.rules["site_sep_mm"] if sep is None else sep
         tx, ty = self.target(p)
@@ -1117,13 +1131,13 @@ class Placer:
         cands = sorted((abs(x - tx) + abs(y - ty), x, y) for x in _frange(b[0], b[2], step) for y in _frange(b[1], b[3], step))
         found = []
         turns = [(rot, side) for side in self.sides_of(p) for rot in rots or self.rotations(p)]
-        for d, x, y in cands[:4000]:
+        for d, x, y in cands if everywhere else cands[:4000]:
             for rot, side in turns:
                 cx, cy = self._grid_pos(p, x, y, rot)
                 if self.legal(p, cx, cy, rot, side):
                     found.append((self.cost(p, cx, cy, rot, side) + self.rules["target_weight"] * d
                                   + 1e6 * self.excess(p, cx, cy, rot, side), cx, cy, rot, side))
-            if len(found) >= 12 * n:
+            if len(found) >= 12 * n and not everywhere:
                 break
         found.sort()
         out = []
@@ -1147,7 +1161,7 @@ class Placer:
             else:
                 r = self.search(q)
             if not r:
-                ex += 1e3
+                ex += NO_ROOM
                 continue
             self.commit(q, *r[:4])
             placed.append(q)
@@ -1167,8 +1181,9 @@ class Placer:
         decaps): for each candidate spot of `a` and each member order, place the members greedily,
         score (hard-limit excess first, then wiring), undo; then commit the best for real."""
         orders = [[q for q in o if not q.placed and not q.fixed] for o in orders]
-        best = None
-        for spot in spots:
+        best, spots = None, list(spots)
+        near = len(spots)
+        for i, spot in enumerate(spots):        # grows while it runs, once: see its last lines
             self.commit(a, *spot)
             for k, o in enumerate(orders):
                 # the first member's 3 best spots, not only its greedy one: it shapes the room the rest get
@@ -1180,6 +1195,12 @@ class Placer:
                         best = (key, spot, k, fs)
                     self._unplace(placed)
             self._unplace([a])
+            if i + 1 == near and best[0][0] >= NO_ROOM:     # some member found no room at any of them: look farther off
+                b = self.box
+                if self.two and a.if_no_room:
+                    a.sides = ("top", "bottom")
+                spots += self.sites(a, n=2 * self.rules["lookahead_sites"], sep=max(b[2] - b[0], b[3] - b[1]) / 6,
+                                    everywhere=True)
         if best is None:
             return False
         self.commit(a, *best[1])
@@ -1511,7 +1532,7 @@ class Placer:
                 mem = (stage_of[p.ref]["members"] if p.ref in stage_of else []) + hug.get(p.ref, [])
                 if self.place_cluster(p, [mem], self.sites(p)):
                     continue
-            r = self.search(p)
+            r = self.search(p) or self.search_below(p)
             if r:
                 self.commit(p, *r[:4])
             else:
@@ -1524,7 +1545,7 @@ class Placer:
             generic.sort(key=lambda p: (0 if p.area() > big_area else 1, -p.area() if p.area() > big_area else 0,
                                         -sum(1 for n in p.nets if any(q.placed and n in q.nets for q in self.parts if q is not p))))
             p = generic.pop(0)
-            r = self.search(p)
+            r = self.search(p) or self.search_below(p)
             if r:
                 self.commit(p, *r[:4])
             else:

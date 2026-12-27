@@ -49,7 +49,7 @@ def _clashes(path) -> list:
     return bad
 
 
-def _small(seed=1, size=(58, 44)):
+def _small(seed=1, size=(46, 36)):
     """The mixed board of test_layout_rules on an outline its parts can only stand on by using both sides."""
     return gen_board(random.Random(seed), bucks=1, holes=True, size=size)
 

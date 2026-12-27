@@ -178,9 +178,12 @@ def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str]
 
 def _spots(board_path: str, b, failed: list) -> list:
     """Where the connections that failed begin and end, where the search said it got stuck, and what KiCad finds open."""
-    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6))
-           for u in _drc_json(board_path).get("unconnected_items", []) for i in u.get("items", []) if i.get("pos")]
+    ends = [i for u in _drc_json(board_path).get("unconnected_items", []) for i in u.get("items", []) if i.get("pos")]
+    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for i in ends]
+    still = " ".join(i.get("description", "") for i in ends)
     for f in failed:
+        if f.get("net") and f"[{f['net']}]" not in still:
+            continue        # joined since
         for end in (f.get("from"), f.get("to")):
             ref, _, num = str(end or "").rpartition(".")
             fp = b.FindFootprintByReference(ref) if ref else None
