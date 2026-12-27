@@ -82,6 +82,7 @@ def test_a_start_that_fails_leaves_nothing_open(tmp_path):
 
 def test_what_cant_be_done_is_said(pad):
     i = pad["id"]
+    assert "would be left out" in refused(id=i, circuit={"override": {"R3": "0"}})
     assert "is not a number" in refused(id=i, circuit={"override": {"R3": "banana"}})
     assert "the sticks STICK_X" in refused(id=i, set={"nope": 1})
     assert "no net" in refused(id=i, circuit={}, watch=["nope"])

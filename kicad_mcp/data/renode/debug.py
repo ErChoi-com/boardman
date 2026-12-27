@@ -15,7 +15,7 @@ from Antmicro.Renode.Time import TimeInterval, TimeStamp
 _tw_machines = {}       # name -> Machine
 _tw_uart = {}           # 'machine.uart' -> the characters since the last answer
 _tw_taps = []           # what listens on the serial ports: (uart, listener)
-_tw_wait = {}           # 'machine.uart' -> [text waited for, the last characters]
+_tw_wait = {}           # 'machine.uart' -> [[bytes waited for, the last ones heard, which wait it is]]
 _tw_stops = []          # why the run in progress stops: [what, id, machine, more]
 _tw_here = {}           # breakpoint id -> [processor, its PC and the instructions it had run when that was set]
 _tw_hooks = {}          # breakpoint id -> what takes it away again
@@ -83,19 +83,18 @@ def _tw_loaded():
 def _tw_tap(name, key):
     def heard(c):
         _tw_uart[key].append(int(c))
-        w = _tw_wait.get(key)
-        if w:
-            w[1] = (w[1] + unichr(int(c)))[-len(w[0]):]
+        for w in _tw_wait.get(key, ()):
+            w[1] = (w[1] + [int(c)])[-len(w[0]):]
             if w[1] == w[0]:
-                _tw_stop('uart', key, name, w[0])
+                _tw_stop('uart', key, name, w[2])
     return heard
 
 
 def _tw_run(seconds, wall, waits):
     del _tw_stops[:]
     _tw_wait.clear()
-    for key, text in waits:
-        _tw_wait[key] = [text, u'']
+    for n, (key, codes) in enumerate(waits):
+        _tw_wait.setdefault(key, []).append([codes, [], n])
     source = _tw_emulation().MasterTimeSource
     first = sorted(_tw_machines)[0]
 

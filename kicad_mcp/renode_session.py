@@ -44,7 +44,7 @@ _IDS = itertools.count(1)
 
 def _sweep():
     """Folders of servers that were killed: nothing else would ever delete them."""
-    for d in Path(tempfile.gettempdir()).glob("boardman-session-*-*"):
+    for d in (d for kind in ("session", "renode") for d in Path(tempfile.gettempdir()).glob(f"boardman-{kind}-*-*")):
         pid = d.name.split("-")[2]
         if pid.isdigit() and not _runs(int(pid)):
             shutil.rmtree(d, ignore_errors=True)
@@ -290,8 +290,12 @@ class Session:
     def run(self, seconds: float, waits: list | None = None, wall: float | None = None) -> dict:
         self._to_run()
         wall = WALL_S if wall is None else wall
-        coded = "[" + ", ".join(f"['{u}', ''.join(map(unichr, {list(t.encode('utf-8'))}))]" for u, t in waits or []) + "]"
-        return self._moved(self.ask(f"_tw_run({seconds!r}, {wall!r}, {coded})", wall + 10))
+        coded = "[" + ", ".join(f"['{u}', {list(t.encode('utf-8'))}]" for u, t in waits or []) + "]"
+        state = self.ask(f"_tw_run({seconds!r}, {wall!r}, {coded})", wall + 10)
+        for stop in state["stops"]:
+            if stop[0] == "uart":           # which of the waits: its text
+                stop[3] = waits[stop[3]][1]
+        return self._moved(state)
 
     def step(self, machine: str, cpu: str, count: int) -> dict:
         self.at(machine)

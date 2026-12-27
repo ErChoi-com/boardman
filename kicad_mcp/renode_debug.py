@@ -64,7 +64,7 @@ def _stopped(s: Session, state: dict) -> dict:
             more["value"] = f"{extra[1]:#x}"
             more["note"] = "stopped just before the access: step once to have it done"
         elif what == "uart":
-            why.append(f"{ident} printed {extra.encode('latin-1').decode('utf-8', 'replace')!r}")
+            why.append(f"{ident} printed {extra!r}")
         elif what == "wall":
             why.append("the wall-clock limit: call run again to go on, or ask for less time")
     if any(x[1] == 0 for x in state["stops"]) or not state["stops"]:
@@ -119,12 +119,13 @@ def _on(s: Session, on: str, machine: str | None) -> dict:
     return {"machine": m.name, "cpu": cpu, "access": what, "width": size if size in (1, 2, 4) else 4, "address": m.elf.address(at)}
 
 
-def _arm(s: Session, ident: int, p: dict):
+def _arm(s: Session, ident: int, p: dict, again: bool = False):
     if "access" in p:
         s.at(p["machine"])
         s.cmd(f"sysbus AddWatchpointHook {p['address']:#x} {p['width']} {p['access'].capitalize()} "
               f"\"import sys; sys.tw_watched({ident}, '{p['machine']}', cpu, address, value)\"")
-        s.py(f"_tw_watching({ident}, '{p['machine']}', '{p['cpu']}')")
+        if again:
+            s.py(f"_tw_watching({ident}, '{p['machine']}', '{p['cpu']}')")
     else:
         s.py(f"_tw_break({ident}, '{p['machine']}', '{p['cpu']}', {p['address']})")
 
@@ -144,7 +145,7 @@ def _disarm(s: Session, ident: int):
 def rearm(s: Session):
     """The breakpoints put back on machines that a snapshot took them off."""
     for i, p in s.points.items():
-        _arm(s, i, p)
+        _arm(s, i, p, again=True)
 
 
 def breakpoints(s: Session, add: list | None = None, remove: list | None = None, machine: str | None = None) -> dict:

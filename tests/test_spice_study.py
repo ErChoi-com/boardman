@@ -182,8 +182,12 @@ def test_values_are_read_as_a_schematic_writes_them(work):
     for text in ("gain(X, 1M)", "gain(X, 1 MHz)", "gain(X, 1000k)", "gain(X, 1e6)"):
         assert fig(text, h, "ac", f) == pytest.approx(-3.01, abs=0.01), text
     assert fig("cross(X, -0.5)", np.linspace(0, -1, 20001)) == pytest.approx(5e-3)
-    with pytest.raises(ValueError, match="is not a number"):
-        MEAS.parse("gain(X, much)", "ac")
+    for text in ("gain(X, 1mhz)", "gain(X, much)"):         # milli or mega?
+        with pytest.raises(ValueError, match="is not a number"):
+            MEAS.parse(text, "ac")
+    assert [MEAS.number(t) for t in ("1ms", "10us", "10 µs", "2s", "0.5 s", "1khz", "2.2kHz")] == pytest.approx([1e-3, 1e-5, 1e-5, 2, 0.5, 1e3, 2.2e3])
+    assert MEAS.parse("avg(X, from=1ms, to=2 ms)", "tran")[2] == {"from": 1e-3, "to": 2e-3}
+    assert S.plan({"R_S1": ["1k"]}, {"R_S1": 5.0})[0] == [{"R_S1": 1000}]
     sch = two_parts(work, "Simulation_SPICE:VDC", "5", "Device:R", "1M", "1M")
     r = simulate(sch, "op", probes=["OUT"], vary={"parts": {"R1": ["1M", "3M"]}})
     assert [row["OUT"] for row in r["each"]] == pytest.approx([2.5, 1.25], rel=1e-3) and r["nodes"]["OUT"] == pytest.approx(2.5, rel=1e-3)

@@ -117,12 +117,22 @@ def ask_gdb(exe: str, elf, registers: list[int], read, commands: list[str]) -> l
     return [p.strip("\n") for p in parts]
 
 
+def _as_gdb_says(value: str, elf) -> str:
+    """A value to show, checked; 'count@a.c', as symbols names one of two, is 'a.c'::count to gdb."""
+    shared = max((n for n in elf.symbols if "@" in n and n in value), key=len, default=None)
+    plain, says = value, value
+    if shared:
+        name, _, file = shared.partition("@")
+        plain, says = value.replace(shared, name), value.replace(shared, f"'{file}'::{name}")
+    if not VALUE.match(plain):
+        raise ValueError(f"show {value!r}: names, members, [indices], * and & only")
+    return says
+
+
 def backtrace(exe: str, s, m, cpu: str, regs: dict, locals: bool, show: list | None) -> dict:
-    for v in show or []:
-        if not VALUE.match(str(v)):
-            raise ValueError(f"show {v!r}: names, members, [indices], * and & only")
+    wanted = [_as_gdb_says(str(v), m.elf) for v in show or []]
     values = [regs.get(OURS[n], 0) & 0xFFFFFFFF for n in NAMES]
-    commands = ["backtrace 30", *(["info locals"] if locals else []), *(f"output {v}" for v in show or [])]
+    commands = ["backtrace 30", *(["info locals"] if locals else []), *(f"output {v}" for v in wanted)]
     said = ask_gdb(exe, m.elf, values, lambda at, n: s.read(m.name, at, n), commands)
     frames = []
     for ln in said[0].splitlines():

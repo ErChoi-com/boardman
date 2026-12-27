@@ -10,8 +10,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .answer import first
+from .backend_renode import RenodeError
 from .elf_info import Elf
-from .renode_debug import _code, _known, _stopped
+from .renode_debug import _code, _known, _stopped, stack
 from .renode_session import Session
 
 KINDS = ("profile", "calls", "instructions", "peripherals")
@@ -27,24 +28,32 @@ def _plain(name: str) -> str:
     return re.sub(r" \((?:entry|guessed)\)$", "", name)
 
 
-def summarise_profile(text: str, before: int = 0, start: str = "?", ran: int | None = None, end: str | None = None) -> dict:
-    """Collapsed stacks ('main;usb_poll 18', instructions): each function's own share and with what it called. The first
-    line also counts the `before` instructions since the chip started; a line without a name is the function that ran
-    when the trace began, `start`. A line is only written when the stack changes: of the `ran` instructions, those after
-    the last line belong to the function that ran at the end."""
+def summarise_profile(text: str, before: int = 0, start: tuple = ("?",), ran: int | None = None, end: tuple = ()) -> dict:
+    """Collapsed stacks ('main;usb_poll 18', instructions): each function's own share, and its share with what ran on top of
+    it. Renode writes a line when the stack changes and knows only what was entered since the trace began, so:
+    - the first line also counts the `before` instructions since the chip started;
+    - a line without a name is a function that was running already: the innermost of `start` (names, innermost first), and after
+      two such lines in a row, for that is a return, the one that had called it;
+    - of the `ran` instructions, those after the last line belong to the stack at the `end`."""
     own, total = Counter(), Counter()
+
+    def count(names: list, n: int):
+        own[names[-1]] += n
+        for f in set(names):
+            total[f] += n
+    under, unnamed = list(start), False
     for ln in text.splitlines():
         path, _, n = ln.rpartition(" ")
         if not n.isdigit():
             continue
-        names = [_plain(p) for p in path.split(";") if p] or [start]
+        names = [_plain(p) for p in path.split(";") if p]
+        if not names and unnamed and len(under) > 1:
+            under.pop(0)
+        unnamed = not names
         n, before = max(0, int(n) - before), 0
-        own[names[-1]] += n
-        for f in set(names):
-            total[f] += n
+        count([*reversed(under), *names], n)
     if ran is not None and (rest := ran - sum(own.values())) > 0:
-        own[end or start] += rest
-        total[end or start] += rest
+        count(list(reversed(end or under)), rest)
     whole = sum(own.values())
     return {"instructions": whole, "functions": first([
         {"function": f, "own_pct": round(100 * n / (whole or 1), 1), "with_calls_pct": round(100 * total[f] / (whole or 1), 1)} for f, n in own.most_common()], ROWS)}
@@ -101,6 +110,18 @@ def summarise_peripherals(text: str, elf: Elf) -> dict:
     return {"accesses": sum(r["reads"] + r["writes"] for r in out), "registers": first(out, 40)}
 
 
+def _on_the_stack(s: Session, m, cpu: str) -> tuple:
+    """The functions running now, innermost first; only the innermost where no gdb can say who called it."""
+    here = m.elf.near(s.now["pc"][f"{m.name}.{cpu}"][0])
+    names = [here[0].name if here else "?"]
+    try:
+        names = [f["call"].split(" (")[0] for f in stack(s, machine=f"{m.name}.{cpu}")["frames"] if "call" in f and not f["call"].startswith("<")] or names
+    except RenodeError:
+        if s.dead:
+            raise
+    return tuple(dict.fromkeys(n.split("@")[0] for n in names))         # Renode's file has no @file either
+
+
 def _executed(s: Session, cpu: str) -> int:
     return int(s.cmd(f"{cpu} ExecutedInstructions").strip(), 0)
 
@@ -137,15 +158,16 @@ def record(s: Session, what: str, seconds: float = 0.005, only: list | None = No
         _code(s, m, cpu, s.now["pc"][f"{m.name}.{cpu}"][0], 4)      # makes Renode's disassembler now: the tracer's own thread
         # making one while where() makes another ends Renode
     s._to_run()
-    begin, done, before, start = s.now["t"], [], 0, m.elf.near(s.now["pc"][f"{m.name}.{cpu}"][0])
+    begin, done, before, start, end, ran = s.now["t"], [], 0, (), (), 0
     try:
         if what == "profile":
-            before = _executed(s, cpu)
+            start, before = _on_the_stack(s, m, cpu), _executed(s, cpu)
         for c in on:
             s.cmd(c)
         done = _stopped(s, s.run(float(seconds)))
-        s.at(m.name)
-        ran, end = (_executed(s, cpu) - before if what == "profile" else 0), m.elf.near(s.now["pc"][f"{m.name}.{cpu}"][0])
+        if what == "profile":
+            s.at(m.name)
+            ran, end = _executed(s, cpu) - before, _on_the_stack(s, m, cpu)
     finally:
         for c in off:
             if not s.dead:
@@ -162,7 +184,7 @@ def record(s: Session, what: str, seconds: float = 0.005, only: list | None = No
         raise RuntimeError(f"Renode wrote no {what} trace: the processor may not have run (see state)")
     text = Path(found).read_text(encoding="utf-8", errors="replace")
     summary = (summarise_calls(text, begin * 1e6) if what == "calls" else
-               summarise_profile(text, before, start[0].name if start else "?", ran, end[0].name if end else "?") if what == "profile" else
+               summarise_profile(text, before, start, ran, end) if what == "profile" else
                {"instructions": summarise_instructions, "peripherals": summarise_peripherals}[what](text, m.elf))
     return {"what": what, "ran_s": seconds, **summary, "stopped": done["stopped"], "t": done["t"], "file": str(found),
             "lines": text.count("\n"), "note": "the file goes when the simulation is closed"}

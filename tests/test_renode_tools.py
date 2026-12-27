@@ -196,9 +196,19 @@ def test_a_profile_agrees_with_the_instructions_counted(ready):
             shares[what] = {f["function"]: f.get("own_pct", 100 * f.get("count", 0) / r["instructions"]) for f in r["functions"]}
             shares[what, "all"] = r["instructions"]
         assert shares["profile", "all"] == pytest.approx(shares["instructions", "all"], rel=0.02), shares
+        assert next(f["with_calls_pct"] for f in r["functions"] if f["function"] == "main") == 100 if what == "profile" else True
         for f in ("main", "spin"):
             assert shares["profile"].get(f, 0) == pytest.approx(shares["instructions"].get(f, 0), abs=1.5), (start, seconds, f, shares)
     assert shares["profile"].get("spin", 0) == 0
+    # begun inside the handler, ended in it: what ran under both is main, which the file has no name for
+    ask(breakpoints={"id": i, "add": ["SysTick_Handler"]})
+    ask(snapshot={"id": i, "load": "here"})
+    ask(run={"id": i, "seconds": 0.01})
+    p = ask(trace={"id": i, "what": "profile", "seconds": 0.005})
+    rows = {f["function"]: f for f in p["functions"]}
+    assert p["instructions"] == pytest.approx(100_000, rel=0.01) and rows["main"]["with_calls_pct"] == 100, p
+    assert rows["main"]["own_pct"] == pytest.approx(100 - rows["spin"]["own_pct"] - rows["SysTick_Handler"]["own_pct"], abs=0.2)
+    assert 80 < rows["main"]["own_pct"] < 95
 
 
 def test_names_that_two_files_share_are_told_apart(tmp_path):
@@ -216,6 +226,24 @@ def test_names_that_two_files_share_are_told_apart(tmp_path):
     assert e.address("init@b.c+2") == int(got["init@b.c"], 16) + 2
     with pytest.raises(KeyError, match="say which, init@a.c or init@b.c"):
         e.address("init")
+    # a global one keeps the plain name, and a file's name with a space in it can be typed
+    (tmp_path / "my file.c").write_text("static volatile int count = 3; __attribute__((noinline)) void init(void) { count++; }\n")
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-Og", "-nostdlib", "-Wl,-emain", "-o", elf, "a.c", "b.c", "m.c", "my file.c"],
+                   check=True, cwd=tmp_path)
+    e = read_elf(elf)
+    assert {"init", "init@a.c", "init@b.c", "count@my_file.c"} <= set(e.symbols) and e.address("count@my_file.c+4") and e.name(e.address("init")) == "init"
+
+
+def test_a_value_to_show_is_only_a_value():
+    from kicad_mcp.gdb_stub import _as_gdb_says as says
+
+    class elf:
+        symbols = dict.fromkeys(("count@a.c", "count@b.c", "st"))
+    assert [says(v, elf) for v in ("st.count", "*p", "count@a.c", "&count@b.c", "count@a.c[2]")] == [
+        "st.count", "*p", "'a.c'::count", "&'b.c'::count", "'a.c'::count[2]"]
+    for bad in ("system(1)", "$_shell(\"ls\")", "count@a.c; shell ls", "a\nshell ls", "count@c.c", "x=1"):
+        with pytest.raises(ValueError):
+            says(bad, elf)
 
 
 def test_a_snapshot_taken_on_a_breakpoint_goes_on_from_it(ready):
@@ -231,11 +259,16 @@ def test_a_snapshot_taken_on_a_breakpoint_goes_on_from_it(ready):
         assert r["stopped"] == "breakpoint 1: SysTick_Handler" and r["t"] > 0.0009, (act, r)
 
 
-def test_text_beyond_ascii_can_be_waited_for(ready):
-    ask(memory={"id": ready, "at": "said", "write": "c2"})      # the first byte of a degree sign: 'got a' becomes that and 'ot a'
-    ask(input={"id": ready, "uart": {"usart1": "A"}})
-    r = ask(run={"id": ready, "until": ["uart:\u00c2"], "seconds": 0.001})
-    assert r["stopped"] == "time" and "ot a" in r["uart"]["usart1"]
+def test_any_text_can_be_waited_for_and_any_of_several(ready):
+    """The firmware's own words, made to say a check mark. Catches: a wait that only reads ASCII, the last wait of a port taking the
+    place of the others."""
+    s = R.session(ready)
+    i = ready
+    at = next(a for a in range(0x08000000, 0x08000400) if s.read("chip", a, 3) == b"ot ")
+    ask(memory={"id": i, "at": hex(at), "write": "e2 9c 93"})
+    ask(input={"id": i, "uart": {"usart1": "A"}})
+    r = ask(run={"id": i, "until": ["uart:\u2713", "uart:never"], "seconds": 0.001})
+    assert r["stopped"] == "chip.usart1 printed '\u2713'" and r["uart"]["usart1"].endswith("g\u2713"), r
 
 
 def test_a_snapshot_goes_back_in_time_with_the_breakpoints(ready):
@@ -383,12 +416,13 @@ def test_a_call_inside_itself_is_counted_once():
     assert r["functions"] == [{"function": "f", "calls": 2, "total_us": 10.0, "longest_us": 10.0}]
 
 
-def test_summary_of_a_profile_leaves_out_what_came_before(tmp_path):
-    text = "main 1000005\nmain;f (entry) 30\n 5\nmain;f;g (entry) 60\n"
-    r = T.summarise_profile(text, 1000000, "main")
+def test_summary_of_a_profile():
+    """f runs when it starts, called by main: what Renode's file says without a name is f, and after its return main."""
+    text = " 1000030\nf;g (entry) 60\n 5\n 1\nmain;h (entry) 2\n"
+    r = T.summarise_profile(text, 1000000, ("f", "main"), 100, ("k", "main"))
     assert r["instructions"] == 100
-    assert r["functions"] == [{"function": "g", "own_pct": 60.0, "with_calls_pct": 60.0}, {"function": "f", "own_pct": 30.0, "with_calls_pct": 90.0},
-                              {"function": "main", "own_pct": 10.0, "with_calls_pct": 100.0}]
+    rows = {f["function"]: (f["own_pct"], f["with_calls_pct"]) for f in r["functions"]}
+    assert rows == {"g": (60, 60), "f": (35, 95), "main": (1, 100), "h": (2, 2), "k": (2, 2)}
 
 
 def test_an_elf_without_debug_lines_still_has_names(tmp_path):

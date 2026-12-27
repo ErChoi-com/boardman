@@ -135,6 +135,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         elif watch and (new := [n for n in watch if n.lstrip("/") not in c.asked and n.lstrip("/") not in c.board.rails]):
             raise ValueError(f"{', '.join(new)} wasn't recorded: watch takes more nets only at the start or with circuit={{}}")
         _drive(c, set, bounce_ms, usb)
+    if gone := [f"{ref}: {why}" for ref, why in c.board.skipped if ref in ((circuit or {}).get("override") or {})]:
+        out["left_out"] = gone          # an override that no model takes
     if run_s is None:
         return {**out, "t": round(c.t, 6)}
     t0, reports, lines, start = c.t, len(c.reports), len(c.lines_seen), time.monotonic()
@@ -175,8 +177,8 @@ def _known_parts(c, circuit: dict | None):
     for ref, value in ((circuit or {}).get("override") or {}).items():
         if ref not in c.board.parts:
             raise KeyError(f"circuit: no part {ref!r} on this board")
-        if ref.rstrip("0123456789") in ("R", "C", "L"):
-            read_value(value, ref[0])
+        if ref.rstrip("0123456789") in ("R", "C", "L") and read_value(value, ref[0]) <= 0:
+            raise ValueError(f"circuit: {ref} of {value!r} would be left out: give a small value for a short, a large one for an open")
 
 
 def _circuit(circuit: dict | None) -> dict:

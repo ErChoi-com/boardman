@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,7 +54,7 @@ class Renode:
         exe = Path(exe or renode_exe())
         self._log = open(log, "ab") if log else None
         # its own configuration and history, which Renode rewrites on every command
-        self._home = Path(tempfile.mkdtemp(prefix="boardman-renode-"))
+        self._home = Path(tempfile.mkdtemp(prefix=f"boardman-renode-{os.getpid()}-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,

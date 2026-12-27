@@ -14,7 +14,7 @@ ARM, RISCV, XTENSA = 40, 243, 94
 FUNC, OBJECT, FILE = 2, 1, 4
 TOOLS = {ARM: ("arm-none-eabi-", "arm-none-linux-gnueabihf-"), RISCV: ("riscv64-unknown-elf-", "riscv32-unknown-elf-", "riscv-none-elf-"),
          XTENSA: ("xtensa-esp32-elf-",)}
-_AT = re.compile(r"\s*([A-Za-z_.$][\w.$]*(?:@[\w.$\-]+(?::0x[0-9a-f]+)?)?)?\s*(?:([+-])?\s*(0x[0-9A-Fa-f]+|\d+))?\s*\Z")
+_AT = re.compile(r"\s*([A-Za-z_.$][\w.$]*(?:@[\w.$\-]+){0,2})?\s*(?:([+-])?\s*(0x[0-9A-Fa-f]+|\d+))?\s*\Z")
 
 
 class Symbol:
@@ -59,7 +59,7 @@ class Elf:
                     end = data.index(b"\0", strings[4] + name)
                     text = data[strings[4] + name:end].decode("utf-8", "replace")
                     if info & 15 == FILE:       # the static symbols after it are this file's
-                        file = text.replace("\\", "/").rpartition("/")[2]
+                        file = re.sub(r"[^\w.$\-]", "_", text.replace("\\", "/").rpartition("/")[2])
                         continue
                     if text.startswith(("$t", "$d", "$a", "$x", ".L")):
                         continue
@@ -73,8 +73,8 @@ class Elf:
         for text, same in found.items():
             if len(same) > 1:
                 files = [f for _, f in same]
-                for x, f in same:
-                    x.name = f"{text}@{f or 'global'}" if files.count(f) == 1 else f"{text}@{f or 'global'}:{x.address:#x}"
+                for x, f in same:               # the global one keeps the plain name, as for the linker
+                    x.name = text + (f"@{f}" if f else "") + (f"@{x.address:#x}" if files.count(f) > 1 else "")
                 self.shared[text] = [x.name for x, _ in same]
             self.symbols.update({x.name: x for x, _ in same})
         self.debug = b".debug_line\0" in data

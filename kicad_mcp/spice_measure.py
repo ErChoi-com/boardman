@@ -32,6 +32,8 @@ def number(text, kind: str = "") -> float:
             raise ValueError(f"{text!r} is not a finite number")
         return float(text)
     s = str(text).strip()
+    if not kind and (m := re.fullmatch(r"(.*[\d.]\s*[a-zµμ]?)\s*(?:s|sec|seconds?|hz)", s, re.I)) and not re.search(r"[Mm][Hh][Zz]$", s):
+        s = m[1]                        # a time or a frequency with its unit; '1mhz' could be either, so that is left to be refused
     return -read_value(s[1:], kind) if s.startswith("-") else read_value(s.removeprefix("+"), kind)
 
 
