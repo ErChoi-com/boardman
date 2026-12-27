@@ -15,6 +15,7 @@ from kicad_mcp.checks import spice_study as S
 from kicad_mcp.app import mcp
 from kicad_mcp.design.project import create_project
 from plain_answer import plain
+from quality import properties as P
 
 
 def simulate(sch: str, analysis: str, params: dict | None = None, **more) -> dict:
@@ -173,6 +174,105 @@ def test_margins_of_a_loop():
     pm = 180 - math.degrees(math.atan(unity / 10) + math.atan(unity / 1e4) + math.atan(unity / 1e5))
     assert fig("phase_margin(X)", g, "ac", f) == pytest.approx(pm, abs=0.05)
     assert fig("gain_margin(X)", g, "ac", f) == pytest.approx(-20 * math.log10(1e3 / ((1e4 + 1e5 + 10) * (1 / 10 + 1 / 1e4 + 1 / 1e5) - 1)), abs=0.1)
+
+
+def _loop(poles, dc, f):
+    return dc / np.prod([1 + 1j * f / p for p in poles], axis=0)
+
+
+def _margin(poles, dc) -> float:
+    """180 degrees less each pole's own angle where the gain is 1 (found by bisection, not on the sweep)."""
+    lo, hi = 1e-3, 1e12
+    for _ in range(200):
+        mid = math.sqrt(lo * hi)
+        lo, hi = (mid, hi) if dc / math.prod(math.hypot(1, mid / p) for p in poles) > 1 else (lo, mid)
+    return 180 - sum(math.degrees(math.atan(lo / p)) for p in poles)
+
+
+def test_a_margin_does_not_depend_on_where_the_sweep_starts():
+    """Catches: an unstable loop swept from where its phase is already past -180 degrees given +283 degrees of margin for
+    -76, and one taken with its inverting sign 180 degrees too many, without a word."""
+    def gen(rng):
+        poles = [10 ** rng.uniform(1, 3), 10 ** rng.uniform(3.5, 5), 10 ** rng.uniform(4.5, 6)]
+        dc = 10 ** rng.uniform(1.5, 6)
+        unity = 10 ** (math.log10(poles[0]) + 1)
+        return {"poles": poles, "dc": dc, "start": rng.choice([0.1, 1.0, None]), "unity": unity, "at": rng.uniform(0.3, 0.95)}
+
+    def f(c):
+        crossing = next(x for x in np.logspace(0, 10, 4001) if abs(_loop(c["poles"], c["dc"], x)) < 1)
+        start = c["start"] or crossing ** c["at"]           # anywhere below where the gain is 1
+        sweep = np.logspace(math.log10(start), 10, 3000)
+        g = _loop(c["poles"], c["dc"], sweep)
+        with pytest.raises(ValueError, match="inverting sign") as e:
+            fig("phase_margin(X)", -g, "ac", sweep)
+        assert float(str(e.value).split("margin is ")[1].split()[0]) == pytest.approx(_margin(c["poles"], c["dc"]), abs=0.6)
+        return fig("phase_margin(X)", g, "ac", sweep)
+    P.matches_reference(f, lambda c: _margin(c["poles"], c["dc"]), gen, eq=lambda a, b: abs(a - b) < 0.6, seeds=range(60))
+    f = np.logspace(4.6, 8, 500)
+    with pytest.raises(ValueError, match="start the sweep lower"):
+        fig("gain_margin(X)", _loop([1e2, 1e4, 1e5], 1e6, f), "ac", f)
+    f = np.logspace(0, 8, 2000)                             # through a coupling capacitor: it starts at +90 degrees
+    g = _loop([1e3, 1e6], 100, f) * (1j * f / 10) / (1 + 1j * f / 10)
+    assert fig("phase_margin(X)", g, "ac", f) == pytest.approx(_margin([1e3, 1e6], 100), abs=0.2)
+
+
+def test_distortion_does_not_depend_on_how_long_the_run_is():
+    """A 1 kHz square wave: harmonics 3, 5, 7 and 9 of 1/k each. Catches: 4096 samples spread over all periods, so the figure sank
+    with the length of the run, was 0 from about 200 periods and an index error from 2000."""
+    def f(c):
+        edge = 1e-3 / c["edge"]
+        t = np.concatenate([[k / 2e3, k / 2e3 + edge] for k in range(2 * c["periods"])] + [[c["periods"] / 1e3]])
+        y = np.concatenate([[1 - 2 * (k % 2), 2 * (k % 2) - 1] for k in range(2 * c["periods"])] + [[1]])
+        return fig("thd(X, 1k)", c["dc"] + c["size"] * y, x=t)
+    P.matches_reference(f, lambda c: 100 * math.sqrt(sum(1 / k ** 2 for k in (3, 5, 7, 9))), lambda rng: {
+        "periods": rng.choice([1, 2, 5, 40, 400, 2500, 5000]), "edge": rng.choice([1e4, 1e6]), "dc": rng.choice([0, 1.65]), "size": rng.choice([1e-3, 1, 5])},
+        eq=lambda a, b: abs(a - b) < 0.01, seeds=range(25))
+
+
+def test_a_window_is_cut_where_it_is_asked():
+    """The mean and rms of a ramp between any two times, against the integral. Catches: the piece between the window's ends and the
+    nearest simulated points left out (1.8302 V for 1.8394)."""
+    def gen(rng):
+        x = np.array(sorted({0.0, 1.0, *(rng.random() for _ in range(rng.randint(3, 30)))}))
+        return {"x": x, "of": rng.choice(["avg", "rms"]), "ends": sorted(rng.uniform(0, 1) for _ in range(2)), "a": rng.uniform(-3, 3), "b": rng.uniform(-3, 3)}
+
+    def ref(c):
+        (s, e), a, b = c["ends"], c["a"], c["b"]
+        if c["of"] == "avg":
+            return a * (s + e) / 2 + b
+        return math.sqrt(a * a * (s * s + s * e + e * e) / 3 + a * b * (s + e) + b * b)
+    P.matches_reference(lambda c: fig(f"{c['of']}(X, from={c['ends'][0]!r}, to={c['ends'][1]!r})", c["a"] * c["x"] + c["b"], x=c["x"]),
+                        ref, gen, eq=lambda a, b: abs(a - b) < 1e-6 * (1 + abs(b)), seeds=range(200))
+
+
+def test_a_run_that_ends_too_early_has_no_final_value():
+    """A 1 ms exponential cut off anywhere: its figures are right within 2.5 %, or it says that it is still moving. Catches: 47 us given for
+    a rise of 2.2 ms because the last point was taken for the final value."""
+    def gen(rng):
+        return {"end": 10 ** rng.uniform(-1.5, 1.2), "way": rng.choice([1, -1]), "of": rng.choice(["rise", "settle", "overshoot"])}
+
+    def f(c):
+        t = np.linspace(0, c["end"], 5001)
+        try:
+            return fig({"rise": "rise(X)" if c["way"] > 0 else "fall(X)", "settle": "settle(X, 1%)", "overshoot": "overshoot(X)"}[c["of"]], c["way"] * (1 - np.exp(-t)), x=t)
+        except ValueError as e:
+            assert "simulate longer" in str(e), e
+            return None
+
+    def right(got, want):
+        return got is None or abs(got - want) <= 0.025 * want
+    P.matches_reference(f, lambda c: {"rise": math.log(9), "settle": math.log(100), "overshoot": 0}[c["of"]], gen, eq=right, seeds=range(80))
+    assert f({"end": 7.0, "way": 1, "of": "rise"}) is not None and f({"end": 0.06, "way": 1, "of": "rise"}) is None
+
+
+def test_one_swing_is_no_frequency():
+    """The step of a ringing RLC passes its half-way level twice upwards, one uneven period apart. Catches: 181.9 kHz given for 155.9."""
+    w, z = 2 * math.pi * 1e3, 0.2
+    ring = 1 - np.exp(-z * w * T) * (np.cos(w * math.sqrt(1 - z * z) * T) + z / math.sqrt(1 - z * z) * np.sin(w * math.sqrt(1 - z * z) * T))
+    with pytest.raises(ValueError, match="one period"):
+        fig("freq(X)", ring)
+    two = T[T <= 2.2e-3]
+    assert fig("freq(X)", np.sin(w * two + 1), x=two) == pytest.approx(1000, rel=1e-3)      # two whole sines are enough
 
 
 @pytest.mark.parametrize("text", ["rise", "rise()", "rise(X, Y, Z)", "gain(X)", "nonsense(X)", "rise(X); quit", "at(X)"])
