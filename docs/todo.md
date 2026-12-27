@@ -5,7 +5,8 @@ Faults already found are in [known-faults.md](known-faults.md); where everything
 
 ## First
 
-- [ ] Finish the audit of the simulation code, then merge PR 18.
+- [x] Merge PR 18 (27 December).
+- [x] Finish the audit of the simulation code. The repairs are in a pull request of their own; what is left is in known-faults.md.
 - [ ] Test PR 19 (chip models) on top of it, then merge that.
 
 ## Then, in this order
