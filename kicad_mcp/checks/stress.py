@@ -836,7 +836,11 @@ def check_stress_board(b) -> dict:
             if ih is not None:
                 run.find("link_current", ref, i, ih * pol["fuse_hold"], "A",
                          f"{i:.4g} A through {a} → {c} ≤ hold {ih:g} A · {pol['fuse_hold']:g}", s)
-        elif kind in ("ferrite", "jumper", "inductor", "switch"):
+        elif kind == "switch":      # its rated load current is what it is made to pass, not a maximum to stay well below
+            im, s = run.rating(ref, "i_max", "link_current")
+            if im is not None:
+                run.find("link_current", ref, i, im, "A", f"{i:.4g} A through {a} → {c}, its rated load current", s)
+        elif kind in ("ferrite", "jumper", "inductor"):
             key = "irms" if kind == "inductor" else "i_max"
             im, s = run.rating(ref, key, "link_current")
             if im is not None:

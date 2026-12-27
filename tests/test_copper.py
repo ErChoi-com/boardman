@@ -404,6 +404,10 @@ def test_a_power_switch_brings_its_ports_current_from_the_rail_before_it(work):
     res = _C().check_copper(sch, said)
     assert {n: _worst(res, "track_current", n)["value"] for n in ("+5V", "VSW", "GND")} == {"+5V": 0.5, "VSW": 0.5, "GND": 0.5}, res["findings"]
     assert not [n for n in res["needs"] if n["check"] == "feed"], res["needs"]
+    from kicad_mcp.checks.stress import check_stress
+    said["parts"] = {"U1": {"i_max": 0.5}}
+    hot = [f for f in check_stress(sch, said)["findings"] if f["check"] == "link_current"]
+    assert [(f.get("part") or f.get("item"), f["value"], f["limit"], f["ok"]) for f in hot] == [("U1", 0.5, 0.5, True)], hot
     said["loads"]["+5V"] = {"U1": 0.6}         # the chip's own figure on the rail before it stands: nothing is added to it
     said["copper"]["feeds"] = {"VSW": "U1", "GND": "J1"}
     assert _worst(_C().check_copper(sch, said), "track_current", "+5V")["value"] == 0.6
