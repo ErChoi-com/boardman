@@ -350,6 +350,8 @@ def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path |
     """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
     on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
     lib, _, full, _ = part
+    if ":" not in full:             # a source of a simulation has no footprint
+        return ""
     flib, fname = full.split(":", 1)
     text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
     pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
