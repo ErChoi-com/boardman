@@ -84,6 +84,10 @@ class Maker:
     def files(self) -> dict:
         return {name: fetched(address, commit) for name, (address, commit, _) in self.repositories.items()}
 
+    def holds(self, key: str, value=None) -> bool:
+        """Whether that setting is the maker's. One for a kit alone ("pdk::...") holds others."""
+        return key.startswith(self.held) or (isinstance(value, dict) and any(self.holds(k, v) for k, v in value.items()))
+
     def top(self, desc) -> str:
         raise NotImplementedError
 
@@ -238,7 +242,7 @@ print(json.dumps(out))
 # The pads carry the supply and its protection from one to the next, so a gap anywhere in the ring breaks both
 RING = """import json, sys
 import klayout.db as db
-gds, top, prefix, layer, datatype = sys.argv[1:]
+gds, top, prefix, layer, datatype, opening = sys.argv[1:]        # opening: the layer of the holes that the bond wires go through
 layout = db.Layout(); layout.read(gds)
 chip, edge = layout.cell(top), layout.layer(int(layer), int(datatype))
 near = lambda a, b: abs(a - b) < 0.002
@@ -255,10 +259,11 @@ for side, (on, start, end) in sides.items():
         at = max(at, getattr(b, end))
     if at < getattr(ring, end) - 0.002:
         gaps.append(f"{side}: {at:g} to {getattr(ring, end):g} um")
-depth = min((min(b.width(), b.height()) for b in (i.dbbox(edge) for i in chip.each_inst() if i.cell.name.startswith(prefix + "cor"))), default=0)
+holes = db.Region(chip.begin_shapes_rec(layout.layer(int(opening), 0))).merged()
+bonds = [[b.left, b.bottom, b.right, b.top] for b in (h.bbox().to_dtype(layout.dbu) for h in holes.each())]
 corners = sum(i.cell.name.startswith(prefix + "cor") for i in chip.each_inst())
 seal = [i for i in chip.each_inst() if i.cell.name == "sealring"]
-print(json.dumps({"pads": len(pads), "corners": corners, "gaps": gaps, "ring_um": [ring.left, ring.bottom, ring.right, ring.top], "depth_um": depth, "sealed": len(seal) == 1 and not seal[0].cell.bbox().empty() and seal[0].dbbox() == die}))
+print(json.dumps({"pads": len(pads), "corners": corners, "gaps": gaps, "bonds_um": bonds, "sealed": len(seal) == 1 and not seal[0].cell.bbox().empty() and seal[0].dbbox() == die}))
 """
 
 
@@ -282,10 +287,11 @@ def _python(job: Job, code: str, *args, cwd: Path | None = None) -> str:
     return r.stdout
 
 
-def _broke(said: str, log: Path) -> str:
+def _broke(said: str, log: Path, code: int = 0) -> str:
     """Why a program that ended without a verdict did so, which says nothing about the chip."""
-    lines = [ln.strip() for ln in said.splitlines() if ln.strip() and "Deprecat" not in ln]
-    line = next((ln for ln in lines if re.search(r"Heap lost|No such file|SIG[A-Z]+|[Mm]emory|No space", ln)), lines[-1] if lines else "it said nothing")
+    lines = [ln.strip() for ln in re.sub(r".*DeprecationWarning.*\n.*\n?", "", said + "\n").splitlines() if ln.strip()]
+    known = r"Heap lost|No such file|\bSIG[A-Z]+\b|[Oo]ut of memory|[Cc]annot allocate|No space left"
+    line = next((ln for ln in lines if re.search(known, ln)), f"signal {-code} ended it" if code < 0 else lines[-1] if lines else "it said nothing")
     return f"the program broke off before it had a result: {line[-300:]} (all of it: {log}; see Setup in docs/own-chips.md)"
 
 
@@ -375,7 +381,7 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
 
     def check(self, job: Job, run: Path, gds: Path) -> dict:
         passed, failed = [], []
-        ring = json.loads(_python(job, RING, gds, "chip_top", "gf180mcu_fd_io__", 0, 0))
+        ring = json.loads(_python(job, RING, gds, "chip_top", "gf180mcu_fd_io__", 0, 0, 37))
         broken = ring["gaps"] + ([f"{ring['corners']} corner cells, not 4"] if ring["corners"] != 4 else [])
         for name, why in (("pads and corners in one closed ring", "; ".join(broken)), ("seal ring around the chip", "" if ring["sealed"] else "there is none along the edge")):
             passed.append(name) if not why else failed.append({"check": name, "faults": len(broken) or 1, "why": why})
@@ -387,10 +393,10 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
         why = errors.read_text(encoding="utf-8", errors="replace").strip() if errors.is_file() else ""
         if r.returncode == 0:
             passed.append(name)
-        elif re.search(r"\[Error\]|^Error: |AssertionError|errors? found", why, re.M):      # how its checks tell a fault
+        elif re.search(r"\[Error\]|^Error: |AssertionError|^\d+ .* found\b", why, re.M):       # how its checks tell a fault
             failed.append({"check": name, "faults": 1, "why": why[-600:], "report": str(d / "log.txt")})
         else:
-            unknown[name] = _broke(why or r.stderr or r.stdout, d / "log.txt")
+            unknown[name] = _broke(why or r.stderr or r.stdout, d / "log.txt", r.returncode)
         report = next((d / "runs" / "run").glob("*-magic-drc/reports/drc.magic.rpt"), None)
         accepted = self._bond_pads(report.read_text(encoding="utf-8"), ring) if report else 0
         return {"passed": passed, "failed": failed, "unknown": unknown, "run": d / "runs" / "run",
@@ -399,15 +405,14 @@ module gf180mcu_fd_io__asig_5p0(input ASIG5V); wire unused = ASIG5V; endmodule
 
     @staticmethod
     def _bond_pads(report: str, ring: dict) -> int:
-        """How many of Magic's findings are the known one in the foundry's own pads: that rule, and wholly within the ring of pads."""
-        (x0, y0, x1, y1), deep, known, rule = ring["ring_um"], ring["depth_um"], 0, ""
+        """How many of Magic's findings are the known one in the foundry's own pads: that rule, and wholly under a bond pad's opening."""
+        known, rule = 0, ""
         for line in report.splitlines():
             at = [float(v) for v in re.findall(r"(-?[\d.]+)um", line)]
             if len(at) != 4:
                 rule = line.strip() if line.strip() and not line.startswith("---") else rule
             elif "(MSLOTMT.1)" in rule:
-                a, b, c, d = at
-                known += x0 <= a and y0 <= b and c <= x1 and d <= y1 and (c <= x0 + deep or a >= x1 - deep or d <= y0 + deep or b >= y1 - deep)
+                known += any(x0 <= at[0] and y0 <= at[1] and at[2] <= x1 and at[3] <= y1 for x0, y0, x1, y1 in ring["bonds_um"])
         return known
 
 
@@ -473,20 +478,23 @@ module TOP(
         r = _tool(job, [job.python, precheck / "precheck.py", "--gds", d / f"{top}.gds", "--tech", job.kit.name], precheck, d / "log.txt")
         results = precheck / "reports" / "results.xml"
         if not results.is_file():
-            return {"passed": [], "failed": [], "unknown": {name: _broke(r.stderr or r.stdout, d / "log.txt")}}
-        parts = list(ET.parse(results).iter("testcase"))
+            return {"passed": [], "failed": [], "unknown": {name: _broke(r.stderr or r.stdout, d / "log.txt", r.returncode)}}
+        parts, magic = list(ET.parse(results).iter("testcase")), precheck / "reports" / "magic_drc.txt"
+        magic = magic.read_text(encoding="utf-8", errors="replace") if magic.is_file() else ""
         failed, unknown = [], {}
         for t in parts:
             if (e := t.find("error")) is None:
                 continue
             part, why = f"{name}: {t.get('name')}", e.get("message") or ""
-            # its checks raise a PrecheckFailure for a fault. KLayout's end without a count is KLayout's own, and so is any other error
-            if "PrecheckFailure" in (e.text or "") and not re.fullmatch(r"Klayout \S+ failed", why):
+            # its checks raise a PrecheckFailure for a fault. "KLayout ... failed" without a count only says how the program ended, and
+            # so does any other error; Magic's says that of its rules too, and then its report has the count
+            ended = re.fullmatch(r"Klayout \S+ failed|Magic LEF read failed", why) or (why == "Magic DRC failed" and not re.search(r"COUNT: [1-9]", magic))
+            if "PrecheckFailure" in (e.text or "") and not ended:
                 failed.append({"check": part, "faults": 1, "why": why[:600], "report": str(d / "log.txt")})
             else:
-                unknown[part] = _broke(f"{r.stdout}\n{r.stderr}\n{why}", d / "log.txt")
+                unknown[part] = _broke(f"{r.stdout}\n{r.stderr}\n{why}", d / "log.txt", r.returncode)
         if not parts or (r.returncode and not failed and not unknown):
-            unknown[name] = _broke(r.stderr or r.stdout, d / "log.txt")
+            unknown[name] = _broke(r.stderr or r.stdout, d / "log.txt", r.returncode)
         return {"passed": [] if failed or unknown else [f"{name}, all {len(parts)} parts"], "failed": failed, "unknown": unknown}
 
 

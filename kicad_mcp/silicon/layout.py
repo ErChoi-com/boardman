@@ -212,7 +212,7 @@ def _name(desc: Description, of: str | None = None) -> str:
 
 
 def standing(desc: Description, of: str) -> str:
-    """The step that the whole chip `of` (the name of its folder) is at now, by the program's own name for it."""
+    """The step that the whole chip for the maker `of` is at now, by the program's own name for it."""
     now = [f for w in (builds_dir() / FOLDER).glob(f"{_name(desc, of)}-*") if not (w / ENDED).exists()
            for f in (*w.glob("runs/run/[0-9]*-*"), *w.glob("maker/runs/run/[0-9]*-*"))]
     if not now:
@@ -232,7 +232,7 @@ def _work(desc: Description, of: str | None = None) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=all_runs))
 
 
-def clear(desc: Description, folder: str = FOLDER, top: str | None = None) -> dict:
+def clear(desc: Description, folder: str | Path = FOLDER, top: str | None = None) -> dict:
     """Where the files of the chip's layout go: {gds, picture, gates}. Those of an earlier one, of other Verilog, are deleted."""
     out = desc.folder / folder
     made = {k: out / f"{top or desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
@@ -241,11 +241,11 @@ def clear(desc: Description, folder: str = FOLDER, top: str | None = None) -> di
     return made
 
 
-def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = None) -> dict:
+def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = None, into: Path | None = None) -> dict:
     """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
     {status, passed, why?, kit, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
     supply_v, size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}
-    maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad}
+    into: another folder than the chip's own for the files. maker: the whole chip as that maker takes it (see makers.py), with maker, pads: {chip pin: pad}
     and, for a maker whose package is known, solder and files' module added."""
     desc = built.description
     exe = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET)
@@ -258,8 +258,8 @@ def lay_out(built: Built, tests, seconds: float = SECONDS, maker: str | None = N
             raise ValueError(f"cells {desc.cells} can't be used for {by.name}: {by.cells_why}")
         if (python := _python(exe)) is None or (lack := M.missing(by, python, _klayout()[1])):
             raise FileNotFoundError(lack if python else f"no Python beside {exe}")
-    made = clear(desc) if by is None else clear(desc, whole_folder(desc, by, size), by.top(desc))
-    work = _work(desc, by and made["gds"].parent.name)
+    made = clear(desc) if by is None else clear(desc, into or whole_folder(desc, by, size), by.top(desc))
+    work = _work(desc, by and by.name)
     try:
         job = by and M.Job(built, size, kit, work, python, by.files())
         return _laid(built, tests, seconds, exe, made, work, by, job)
@@ -276,7 +276,7 @@ def _whole(built: Built, by: M.Maker, job: M.Job) -> tuple[dict, str, dict]:
     theirs = by.config(job, around)
     for key in ("VERILOG_FILES", "VERILOG_INCLUDE_DIRS"):
         theirs[key] = [*theirs.get(key, []), *ours[key]]
-    wanted = {k: v for k, v in built.description.layout.items() if not k.startswith(by.held)}
+    wanted = {k: v for k, v in built.description.layout.items() if not by.holds(k, v)}
     return {**ours, "CLOCK_PORT": by.clock, "DESIGN_NAME": by.top(built.description), **theirs, **wanted, "CLOCK_PERIOD": ours["CLOCK_PERIOD"]}, shell, pads
 
 
@@ -297,7 +297,7 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
     if not (final / "metrics.json").is_file():
         return {**verdict([], f"no layout: LibreLane stopped before it was finished: {said}"), "files": files}
     metrics = _metrics(run)
-    made["gds"].parent.mkdir(exist_ok=True)
+    made["gds"].parent.mkdir(parents=True, exist_ok=True)
     for key, at in (("gds", f"gds/{top}.gds"), ("picture", f"render/{top}.png")):
         if (final / at).is_file():
             files[key] = str(shutil.copy2(final / at, made[key]))
@@ -341,7 +341,8 @@ def _laid(built: Built, tests, seconds: float, exe: Path, made: dict, work: Path
         unknown[KLAYOUT_RULES] = _klayout()[1] or unknown[KLAYOUT_RULES]
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
     own = {k: v for k, v in desc.layout.items() if config.get(k) == v and (k == "RUN_LINTER" or k not in _config(replace(built, description=replace(desc, layout={}))))}
-    kept = [k for k in desc.layout if by and k.startswith(by.held)]
+    kept = [k for k, v in desc.layout.items() if by and by.holds(k, v)]
+    own = {k: v for k, v in own.items() if k not in kept}
     above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
     whole = {"maker": f"{by.name}, {job.size}", "pads": pads} if by else {}
     if by and (module := M.module(by, job, pads)):

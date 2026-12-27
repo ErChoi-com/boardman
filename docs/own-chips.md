@@ -123,8 +123,8 @@ finished file. The chip's `test.py` runs on it from pad to pad.
   `wafer.space` in its smallest size, because that chip goes on a board of your own. The Verilog stays the same for each. To add a maker, add
   an entry to `kicad_mcp/silicon/makers.py`. Sizes and kits come from the maker's own files, so a wrong one is answered with the list.
 - **It takes long** (a whole chip of the smallest size one to two hours, most of it design rules; a tile three to six minutes), so it runs on
-  by itself: the call answers `running` with the step, and the same call later gives the result. A change to the chip, its tests or the
-  tools stops the old run and starts a new one; another maker, size or kit is a run of its own beside it. The files are in
+  by itself: the call answers `running` with the step, and the same call later gives the result. A change to the chip's files or the
+  tools stops the old run and starts a new one (its firmware and README don't count); another maker, size or kit is a run of its own beside it. The files are in
   `chip/<kit>-<maker>-<size>/` in the chip's folder; delete that folder to have the same chip made again.
 - Settings under `layout` in `chip.json` count here too, but for those the maker holds, such as the size: the result lists them as
   `settings_the_maker_holds`.

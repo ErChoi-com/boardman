@@ -229,6 +229,29 @@ def test_a_long_check_runs_on_and_says_where_it_stands(work):
 
 
 @linux
+def test_only_what_the_result_depends_on_starts_it_anew(work, monkeypatch):
+    """A source in a folder with one of boardman's own names counts; git, words, firmware and what a test writes don't."""
+    chip = _copy(work, "servo4")
+    deep = chip / "rtl" / "chip" / "servo4.v"
+    deep.parent.mkdir(parents=True)
+    (chip / "servo4.v").rename(deep)
+    d = json.loads((chip / "chip.json").read_text(encoding="utf-8"))
+    (chip / "chip.json").write_text(json.dumps({**d, "sources": ["rtl/chip/servo4.v"]}), encoding="utf-8")
+    (chip / "test.py").write_text("import time, pathlib\ndef test_no(chip):\n    pathlib.Path('seen.txt').write_text(str(time.time()))\n    assert False\n", encoding="utf-8")
+    r = _wait(lambda: _ask(chip, 3))
+    pid = max((L.builds_dir() / "jobs").glob("*/pid"), key=lambda f: f.stat().st_mtime)
+    first = pid.read_text()
+    for name in (".git/index", "firmware/main.c", "README.md", "waves/x.vcd"):
+        (chip / name).parent.mkdir(exist_ok=True)
+        (chip / name).write_text("new", encoding="utf-8")
+    monkeypatch.setenv("PATH", os.environ["PATH"] + os.pathsep + str(work))
+    assert _ask(chip) == r and pid.read_text() == first and not (chip / "seen.txt").exists(), "made again for nothing"
+    deep.write_text("not Verilog", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Verilator refuses"):
+        _wait(lambda: _ask(chip, 3))
+
+
+@linux
 def test_two_makers_at_once_leave_each_other_alone(work):
     chip, pid = _slow(work, 4)
     assert _ask(chip, maker="Tiny Tapeout")["status"] == "running"
@@ -288,7 +311,7 @@ def _precheck(work, maker, said: dict, monkeypatch) -> dict:
 
     def tool(_, cmd, cwd, log=None):
         if "-c" in cmd:
-            whole = {"gaps": [], "corners": 4, "sealed": True, "ring_um": [26, 26, 1910, 2505], "depth_um": 355}
+            whole = {"gaps": [], "corners": 4, "sealed": True, "bonds_um": [[934, 26, 1002, 91], [1844, 1537, 1910, 1605]]}
             return subprocess.CompletedProcess(cmd, 0, json.dumps(whole) if maker.name == "wafer.space" else "pnl", "")
         for name, text in said.get("files", {}).items():
             at = (work / "maker" / "runs" / "run" if maker.name == "wafer.space" else cwd / "reports") / name
@@ -300,6 +323,9 @@ def _precheck(work, maker, said: dict, monkeypatch) -> dict:
     monkeypatch.setattr(M, "_tool", tool)
     job = dataclasses.replace(job, files={**maker.files(), "check": work})
     return maker.check(job, work / "run", work / "run" / "final" / "gds" / f"{top}.gds")
+
+
+LOG_LINE = "2026-12-27 15:29:17 +0000: Memory Usage (249432K) : # Setup took 1.09 seconds"
 
 
 def _results(message: str | None, kind: str = "precheck_failure.PrecheckFailure") -> dict:
@@ -315,22 +341,26 @@ def test_a_makers_program_that_broke_off_says_nothing_about_the_chip(work, monke
             (space, {"code": 0}, 3, 0, 0),
             (space, {"code": 1, "files": {"error.log": "64 KLayout density errors found. - deferred"}}, 2, 1, 0),
             (space, {"code": 1, "files": {"error.log": "Error: Couldn't find ID cell: 'gf180mcu_ws_ip__marker'."}}, 2, 1, 0),
-            (space, {"code": 1, "files": {"error.log": heap}}, 2, 0, 1),
+            (space, {"code": 1, "files": {"error.log": "1 KLayout zero area polygons count found."}}, 2, 1, 0),
+            (space, {"code": 1, "files": {"error.log": f"{LOG_LINE}\n{heap}"}}, 2, 0, 1),
             (space, {"code": 1, "stderr": "FileNotFoundError: [Errno 2] No such file or directory: 'klayout'"}, 2, 0, 1),
             (space, {"code": -9, "stderr": "x.py:97: DeprecationWarning: Call to deprecated method"}, 2, 0, 1),
             (tiny, {"code": 0, "files": _results(None)}, 1, 0, 0),
             (tiny, {"code": 1, "files": _results("Klayout gf180mcuD failed with 3 DRC violations")}, 0, 1, 0),
             (tiny, {"code": 1, "files": _results("Klayout gf180mcuD failed"), "stderr": heap}, 0, 0, 1),
             (tiny, {"code": 1, "files": _results("No such file: 'klayout'", "FileNotFoundError")}, 0, 0, 1),
+            (tiny, {"code": 1, "files": {**_results("Magic DRC failed"), "magic_drc.txt": "[INFO]: COUNT: 4"}}, 0, 1, 0),
+            (tiny, {"code": 1, "files": _results("Magic DRC failed")}, 0, 0, 1),
             (tiny, {"code": -9}, 0, 0, 1)):
         r = _precheck(work, maker, said, monkeypatch)
         assert (len(r["passed"]), len(r["failed"]), len(r.get("unknown", {}))) == (passed, failed, unknown), (maker.name, said, r)
-        assert "Deprecat" not in str(r) and (said.get("stderr") != heap or "Heap lost" in str(r)), r
+        assert "Deprecat" not in str(r) and "Memory Usage" not in str(r) and (said["code"] > -1 or "signal 9 ended it" in str(r)), r
+        assert (said.get("stderr") != heap or "Heap lost" in str(r)), r
 
 
 def test_only_the_known_finding_in_the_foundrys_pads_is_let_pass(work, monkeypatch):
-    slots = "chip_top 6\n---\nMetal5 maximum width without slots < 6000 (MSLOTMT.1)\n---\n 934.0um 26.0um 940.0um 32.0um\n 1850.0um 1600.0um 1856.0um 1606.0um\n"
-    for more, known in (("", 2), (" 900.0um 900.0um 990.0um 990.0um\n", 2), ("---\nMetal2 spacing < 280 (M2.2a)\n---\n 934.0um 26.0um 940.0um 32.0um\n", 2)):
+    slots = "chip_top 6\n---\nMetal5 maximum width without slots < 6000 (MSLOTMT.1)\n---\n 934.0um 26.0um 940.0um 32.0um\n 1850.0um 1600.0um 1856.0um 1605.0um\n"
+    for more, known in (("", 2), (" 900.0um 900.0um 990.0um 990.0um\n 934.0um 26.0um 940.0um 92.0um\n", 2), ("---\nMetal2 spacing < 280 (M2.2a)\n---\n 934.0um 26.0um 940.0um 32.0um\n", 2)):
         r = _precheck(work, M.MAKERS["wafer.space"], {"code": 0, "files": {"13-magic-drc/reports/drc.magic.rpt": slots + more}}, monkeypatch)
         assert r["accepted"]["design rules (Magic)"][0] == known, r
     assert "accepted" not in _precheck(work, M.MAKERS["wafer.space"], {"code": 0}, monkeypatch)

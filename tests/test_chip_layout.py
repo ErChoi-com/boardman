@@ -254,6 +254,7 @@ for x, y in at:
     c = corner if x in (50, 350) and y in (50, 350) else pad
     if (fault, x, y) not in (("gap", 150, 50), ("corner", 350, 350)):
         top.insert(db.DCellInstArray(c, db.DTrans(float(x), float(y))))
+top.shapes(ly.layer(37, 0)).insert(db.DBox(170, 70, 230, 130))
 if fault != "seal":
     top.insert(db.DCellInstArray(seal, db.DTrans()))
 ly.write(out)
@@ -263,9 +264,9 @@ ly.write(out)
     for fault in ("none", "gap", "corner", "seal"):
         gds = work / f"{fault}.gds"
         subprocess.run([python, "-c", make, gds, fault], check=True)
-        r = subprocess.run([python, "-c", M.RING, gds, "chip_top", "gf180mcu_fd_io__", "0", "0"], capture_output=True, text=True, check=True)
+        r = subprocess.run([python, "-c", M.RING, gds, "chip_top", "gf180mcu_fd_io__", "0", "0", "37"], capture_output=True, text=True, check=True)
         said[fault] = json.loads(r.stdout)
-    assert said["none"] == {"pads": 12, "corners": 4, "gaps": [], "ring_um": [50, 50, 450, 450], "depth_um": 100, "sealed": True}, said
+    assert said["none"] == {"pads": 12, "corners": 4, "gaps": [], "bonds_um": [[170, 70, 230, 130]], "sealed": True}, said
     assert said["gap"]["gaps"] == ["south: 150 to 250 um"] and said["corner"]["corners"] == 3 and len(said["corner"]["gaps"]) == 2, said
     assert said["seal"]["sealed"] is False, said
 

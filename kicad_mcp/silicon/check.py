@@ -131,17 +131,18 @@ def _in(path, kit: str | None) -> Description:
     return replace(desc, kit=kit, cells=None) if kit and kit != desc.kit else desc
 
 
-def whole(path, kit: str, maker: str, seconds: float = SECONDS) -> dict:
-    """The stage "chip", from start to end. maker: with its size, "wafer.space:0p5x0p5"."""
+def whole(path, kit: str, maker: str, into: Path | None = None, seconds: float = SECONDS) -> dict:
+    """The stage "chip", from start to end. maker: with its size, "wafer.space:0p5x0p5". into: where its files go, if not
+    into a folder beside the chip.json."""
     desc = _in(path, kit)
     by, size = M.chosen(maker, desc.kit)
+    clear(desc, into or whole_folder(desc, by, size), by.top(desc))
     built = build(desc)
-    clear(desc, whole_folder(desc, by, size), by.top(desc))
     tests = _tested(desc, seconds)
     out = {"part": desc.part, **tests}
     if tests["passed"] is False:
         return {**out, "chip": verdict([], "not laid out: its own tests fail")}
-    made = lay_out(built, lambda gates: _tested(desc, seconds, gates), maker=maker)
+    made = lay_out(built, lambda gates: _tested(desc, seconds, gates), maker=maker, into=into)
     out.pop("why", None)
     return {**out, "chip": made, **overall({"its own tests": tests, "the whole chip": made})}
 
