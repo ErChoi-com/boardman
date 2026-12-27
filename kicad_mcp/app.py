@@ -360,7 +360,7 @@ def family_signatures(name: str, kinds=None) -> dict:
     return {"type": "object", "properties": out}
 
 
-def call_family(name: str, **kw):
+def call_family(name: str, /, **kw):       # a kind may be called name, too
     """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
     unknown = sorted(set(kw) - set(kinds))
