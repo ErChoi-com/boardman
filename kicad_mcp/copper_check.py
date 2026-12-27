@@ -19,7 +19,8 @@ solved as a resistor network: the feed pad is the reference, every other pad tha
 - ground: each load's current comes back at its ground pins, a linear regulator's iq at its GND,
   a buck's diode takes Iout (1 - D) and its IC Iin - Iout D; the feed's ground pin is the reference.
 Checks: 'track_current', 'via_current', 'spoke_current' (IPC-2221 at temp_rise_c, outer / inner
-constant by layer), 'ir_drop' (per load: rail drop from its source + ground rise against its
+constant by layer; a track or via over it still passes where it is so short that the copper at its
+ends keeps it within that rise: copper_heat.py), 'ir_drop' (per load: rail drop from its source + ground rise against its
 source's ground, each averaged over the part's pins, at most drop_max x the rail's nominal),
 'copper_open' (a pad that must pass current and is not joined to its feed), 'zone_fill' (a fill
 that a refill would change: the copper checked is not the copper that would be made).
@@ -39,6 +40,7 @@ import pcbnew
 
 from . import calculators as CA
 from .app import find_net, load, mcp
+from .copper_heat import rises
 
 DT_DEFAULT = 10.0            # degC rise the copper may take from its own current (IPC-2221)
 DT_MAX = 100.0
@@ -926,14 +928,22 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             return s[2] and next((r for r, x in regs.items() if x.get("sw") == s[2]), None)
         return s[1]
 
+    def root(net, seen=()):
+        """The connector this rail's current comes in by, through the links and regulators before it."""
+        s = source.get(net)
+        if s is None or net in seen:
+            return None
+        up = {"feed": None, "link": s[2], "reg": regs.get(s[1], {}).get("vin"),
+              "ind": next((x["vin"] for x in regs.values() if x.get("sw") == s[2]), None)}[s[0]]
+        return s[1] if s[0] == "feed" else up and root(up, seen + (net,))
+
+    returns: dict = {}        # rail -> the connector its ground current leaves by, where that isn't the reference
     gfeed = feeds.get(next((g for g in ground if g in feeds), ""), None)
     if gfeed is None:
         roots = sorted({s[1] for n, s in source.items() if s[0] == "feed"})
         withg = [r for r in roots if any(n in ground for n in pins.get(r, {}).values())]
-        gfeed = withg[0] if len(withg) == 1 else None
-        if len(withg) > 1:
-            needs.append({"check": "feed", "net": ", ".join(ground), "power_path": True,
-                          "why": f"ground could return by {', '.join(withg)}: name one for the ground net in copper.feeds"})
+        gfeed = withg[0] if withg else None
+        returns = {n: r for n in power_nets if (r := root(n)) in withg[1:]}     # each supply's current goes back to it
 
     # ---- injections: fixed ones per net, and per rail with an unplaced load the candidate consumers
     fixed: dict = {}          # net -> {(ref, pin-tuple): amps in} expressed by part pins later
@@ -946,6 +956,13 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         d = fixed.setdefault(net, {})
         for p in ps:
             d[(ref, p)] = d.get((ref, p), 0.0) + amps / len(ps)
+
+    def back(g, ref, amps, pinlist, rail):
+        """What ref puts on the ground net g for a rail, and where it leaves the board."""
+        ps = pinlist if pinlist is not None else pins_on(ref, g)
+        inj(g, ref, amps, ps)
+        if ps and rail in returns:
+            inj(g, returns[rail], -amps)
 
     consumers: dict = {}
     for net in power_nets:
@@ -978,7 +995,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         ng = max(len([x for x in gnd_pins.values() if x]), 1)
         if r["kind"] == "linear":
             for g, ps in gnd_pins.items():
-                inj(g, ref, data.get("iq", 0.0) / ng, ps)
+                back(g, ref, data.get("iq", 0.0) / ng, ps, r["vin"])
         else:
             io = tree.iout(ref)
             v_in, v_out = tree.volts(r["vin"]), tree.volts(r["vout"])
@@ -989,9 +1006,9 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             if r.get("diode"):
                 inj(r["sw"], r["diode"], io * (1 - D), pins_on(r["diode"], r["sw"]))
                 for g in ground:
-                    inj(g, r["diode"], -io * (1 - D))
+                    back(g, r["diode"], -io * (1 - D), None, r["vin"])
             for g, ps in gnd_pins.items():
-                inj(g, ref, (iin - io * D) / ng, ps)
+                back(g, ref, (iin - io * D) / ng, ps, r["vin"])
             inj(r["sw"], r["ind"], -io, pins_on(r["ind"], r["sw"]))
     for ref, (a, c, kind) in tree.links.items():
         up = _upstream(tree, ref)
@@ -1002,7 +1019,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         for r, a in (load_parts.get(net) or {}).items():
             gs = [g for g in ground if pins_on(r, g)]
             for g in gs:
-                inj(g, r, a / len(gs))
+                back(g, r, a / len(gs), None, net)
 
     # ---- solve each net
     nets_out, drops, elements_res = {}, {}, []
@@ -1052,6 +1069,11 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                 for p in ps:
                     for nd in C.pads.get((cand, p), []):
                         col[nd] = col.get(nd, 0.0) + sign / ps_n / len(ps) / len(C.pads[(cand, p)])
+                if net != rail and ps and rail in returns:
+                    out = pins_on(returns[rail], net)
+                    for p in out:
+                        for nd in C.pads.get((returns[rail], p), []):
+                            col[nd] = col.get(nd, 0.0) - 1.0 / ps_n / len(out) / len(C.pads[(returns[rail], p)])
                 colmap[(rail, cand)] = len(cols)
                 cols.append(col)
         row, V, seen, refroot = _solve(C.N, ref_nodes, cols)
@@ -1069,6 +1091,7 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
                          **({"pitch_mm": round(C.pitch, 4), "necks": C.necks} if C.pitch else {}), "spokes": C.spokes}
         # element currents, worst over the load placements
         el_i: dict = {}
+        mine: dict = {}
         for u, v, r, idx in C.N.res:
             if idx < 0:
                 continue
@@ -1082,7 +1105,13 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
             i = max(parts_i, key=lambda x: _worst_abs(x, colmap, groups, net, ground))
             el = C.N.elements[idx]
             val = _worst_abs(i, colmap, groups, net, ground)
-            elements_res.append({**el, "net": net, "value": float(val), "ok": bool(val <= el["limit"])})
+            mine[idx] = {**el, "net": net, "value": float(val), "ok": bool(val <= el["limit"])}
+        if any(not e["ok"] and e["check"] in ("track_current", "via_current") for e in mine.values()):
+            for idx, t in rises(C.N, {k: e["value"] for k, e in mine.items()}, C.rho, dT).items():
+                if not mine[idx]["ok"] and t <= dT:
+                    mine[idx].update(ok=True, formula=f"{mine[idx]['formula']} for a long track; this short stretch "
+                                                      f"passes its heat on to the copper at its ends: +{t:.1f} C")
+        elements_res += mine.values()
 
     # ---- drops at each load: rail from its source + ground against its source's ground
     def avg(net, ref, ps, vec_net_col):
