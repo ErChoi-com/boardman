@@ -288,7 +288,7 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
                       "--freq", f"{desc.hz / 1e6:.6f}", "--timing-allow-fail"], work, log, refuses=True)
     except Refused as e:
         _use(log.read_text(encoding="utf-8"), name)     # it says more than nextpnr does
-        raise Refused(f"{e} {LATCH if 'combinatorial loop' in str(e) else ''}".strip()) from None
+        raise Refused(f"{e} {LATCH if ' loop' in str(e) else ''}".strip()) from None
     used = _use(said, name)
     report = json.loads(timing.read_text(encoding="utf-8"))
     there, reads = family.pack(lambda cmd: _step(cmd, work, log), tools, dev, made)
