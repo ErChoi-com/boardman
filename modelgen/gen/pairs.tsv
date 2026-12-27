@@ -22,4 +22,4 @@ stm32h7.repl	dl\cmsis-svd-data\data\STMicro\STM32H7x5_CM4.svd
 stm32l071.repl	dl\cmsis-svd-data\data\STMicro\STM32L0x3.svd
 stm32l151.repl	dl\cmsis-svd-data\data\STMicro\STM32L15xC.svd
 stm32l552.repl	dl\svd\STM32L552.svd
-stm32wba52.repl	dl\cmsis-svd-data\data\STMicro\STM32U5Gx.svd
+stm32wba52.repl	dl\cmsis-svd-stm32\stm32wba5\STM32WBA52.svd

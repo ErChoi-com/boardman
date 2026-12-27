@@ -1,0 +1,29 @@
+{
+  "chip": "g431_hal",
+  "vref_volts": 3.3,
+  "inputs": {"1": 0.5, "2": 1.5, "3": 2.5},
+  "resolution_bits": 12,
+  "result_base": "0x20002000",
+  "results": [
+    {"word": 0, "name": "main started marker", "expect": 3235774465, "source": "main.c:52 writes 0xC0DE0001"},
+    {"word": 1, "name": "HAL_Init status", "expect": 0, "source": "HAL_Init stm32g4xx_hal.c:148-183 returns HAL_OK (0, stm32g4xx_hal_def.h:40) when HAL_InitTick (stm32g4xx_hal.c:255-286) gets 0 from SysTick_Config with SystemCoreClock 16 MHz HSI"},
+    {"word": 2, "name": "HAL_ADCEx_Calibration_Start status", "expect": 0, "source": "HAL_ADCEx_Calibration_Start stm32g4xx_hal_adc_ex.c:126-189: ADC_Disable (stm32g4xx_hal_adc.c:3524) returns HAL_OK because ADEN=0 (never enabled), ADCAL cleared by hardware at end of calibration before ADC_CALIBRATION_TIMEOUT (adc_ex.c:72); RM0440 21.4.8 p.604-606"},
+    {"word": 3, "name": "calibration factor CALFACT_S", "expect": "not known", "source": "HAL_ADCEx_Calibration_GetValue stm32g4xx_hal_adc_ex.c:200-207 -> LL_ADC_GetCalibrationFactor stm32g4xx_ll_adc.h:3882 (0x00..0x7F); RM0440 21.7.22 p.703-704 says hardware writes CALFACT_S[6:0] after calibration but gives no value; only 0..127 is settled"},
+    {"word": 4, "name": "polled rank 1 (ch1 0.5 V)", "expect": {"min": 618, "max": 622}, "source": "HAL_ADC_GetValue stm32g4xx_hal_adc.c:2230-2239 returns ADC_DR; RM0440 21.7.15 p.698, 12-bit right aligned, round(0.5/3.3*4095)=620 +/-2"},
+    {"word": 5, "name": "polled rank 2 (ch2 1.5 V)", "expect": {"min": 1859, "max": 1863}, "source": "HAL_ADC_GetValue stm32g4xx_hal_adc.c:2239; RM0440 p.698; round(1.5/3.3*4095)=1861 +/-2"},
+    {"word": 6, "name": "polled rank 3 (ch3 2.5 V)", "expect": {"min": 3100, "max": 3104}, "source": "HAL_ADC_GetValue stm32g4xx_hal_adc.c:2239; RM0440 p.698; round(2.5/3.3*4095)=3102 +/-2"},
+    {"word": 7, "name": "PollForConversion status rank 1", "expect": 0, "source": "HAL_ADC_PollForConversion stm32g4xx_hal_adc.c:1408-1568: DMAEN=0 so no config error, EOC rises (RM0440 21.4.23 p.633) within 10 ms -> HAL_OK"},
+    {"word": 8, "name": "PollForConversion status rank 2", "expect": 0, "source": "stm32g4xx_hal_adc.c:1408-1568; one conversion = 47.5+12.5 ADC clocks (RM0440 21.4.12 p.610), ADC clock HCLK/4 (CKMODE=11, p.596, p.707)"},
+    {"word": 9, "name": "PollForConversion status rank 3", "expect": 0, "source": "stm32g4xx_hal_adc.c:1408-1568; EOS with last rank (RM0440 21.4.24 p.633) sets HAL state READY at :1522"},
+    {"word": 10, "name": "HAL_ADC_Start_DMA status", "expect": 0, "source": "HAL_ADC_Start_DMA stm32g4xx_hal_adc.c:2003-2135: ADC_Enable OK (ADRDY within ADC_ENABLE_TIMEOUT 2 ms, :327; RM0440 21.4.9 p.607), status taken from HAL_DMA_Start_IT (:2098, stm32g4xx_hal_dma.c:421) which returns HAL_OK from DMA state READY"},
+    {"word": 11, "name": "DMA buffer[0] (ch1)", "expect": {"min": 618, "max": 622}, "source": "DMA1_Channel1 request 5 = ADC1 (RM0440 DMAMUX table p.420), halfword DR transfers; RM0440 'Managing conversions using the DMA' p.641; 620 +/-2"},
+    {"word": 12, "name": "DMA buffer[1] (ch2)", "expect": {"min": 1859, "max": 1863}, "source": "as word 11; 1861 +/-2"},
+    {"word": 13, "name": "DMA buffer[2] (ch3)", "expect": {"min": 3100, "max": 3104}, "source": "as word 11; 3102 +/-2"},
+    {"word": 14, "name": "DMA CNDTR reached 0", "expect": 1, "source": "RM0440 DMA_CNDTRx NDT p.414 decrements per transfer; 3 ADC requests for Length 3 (main.c:95-97)"},
+    {"word": 15, "name": "HAL_ADC_Stop_DMA status", "expect": 0, "source": "HAL_ADC_Stop_DMA stm32g4xx_hal_adc.c:2145-2213: ADSTART already cleared at end of sequence (ADC_ConversionStop :3299 OK); DMA handle still BUSY (no DMA IRQ enabled in NVIC) so HAL_DMA_Abort (:2168, stm32g4xx_hal_dma.c:491) returns HAL_OK; ADC_Disable :3524 OK"},
+    {"word": 16, "name": "HAL_ADC_GetState at end", "expect": 1, "source": "HAL_ADC_GetState stm32g4xx_hal_adc.c:3261; Stop_DMA :2197 clears REG_BUSY|INJ_BUSY, sets HAL_ADC_STATE_READY = 0x1 (stm32g4xx_hal_adc.h:442); Start_DMA :2038 had cleared REG_EOC; no ADC/DMA callback runs (no NVIC enable)"},
+    {"word": 17, "name": "end marker", "expect": 53472, "source": "main.c:101 writes 0xD0E0 (0xBAD00001/0xBAD00002 if Init/ConfigChannel failed)"},
+    {"word": 18, "name": "HAL_ADC_Start status (polled)", "expect": 0, "source": "HAL_ADC_Start stm32g4xx_hal_adc.c:1219-1344: ADC_Enable (:3431) after calibration; HAL keeps re-setting ADEN until ADRDY (RM0440 21.4.9 p.607 4-ADC-clock caution after ADCAL) -> HAL_OK"},
+    {"word": 19, "name": "HAL_ADC_GetError after polled reads", "expect": 0, "source": "HAL_ADC_GetError stm32g4xx_hal_adc.c:3274; cleared by ADC_CLEAR_ERRORCODE in HAL_ADC_Start :1271; polling path never sets ErrorCode (OVR is only recorded by the IRQ handler), so HAL_ADC_ERROR_NONE = 0 (stm32g4xx_hal_adc.h:559)"}
+  ]
+}
