@@ -6,6 +6,8 @@
 //   {"op":"supply", "avcc":V, "aref":V|null}       the ADC's supply and reference pins
 //   {"op":"uart", "name":..., "bytes":[...]}     typed into a serial port, as fast as it can take them
 //   {"op":"usbip", "port":n}  offers the chip's USB device on 127.0.0.1; {"op":"usbip_status"}
+//   {"op":"live", ...}  a baked circuit on the pins from now on (../bake/live.mjs); {"op":"live_set", "changes":[...]}; {"op":"live_rows"};
+//        {"op":"live_try", "q":...}  a baked circuit on its own (../bake/runner.mjs)
 //   {"op":"write", "addr":n, "bytes":[...]}  {"op":"read", "addr":n, "n":n}     data memory
 // The simulators are separate MIT-licensed npm packages (avr8js, rp2040js); none of their code is here.
 import { createInterface } from 'node:readline';
@@ -15,7 +17,7 @@ import { setImmediate as breathe } from 'node:timers/promises';
 const CHIPS = { atmega328p: './avr.mjs', attiny85: './avr.mjs', rp2040: './rp2040.mjs' };
 // stdout carries the answers: a simulator package's own messages go to stderr
 console.log = console.info = console.debug = console.error;
-let chip = null, usbip = null;
+let chip = null, usbip = null, live = null;
 const USB_FRAMES = 1e-3;      // seconds between two looks at the network while a USB device is offered
 
 const ops = {
@@ -26,8 +28,8 @@ const ops = {
   },
   async run(m) {
     let left = m.s;
-    for (; usbip && left > USB_FRAMES; left -= USB_FRAMES) { chip.run(USB_FRAMES); await breathe(); }
-    chip.run(left);
+    for (; usbip && left > USB_FRAMES; left -= USB_FRAMES) { (live ?? chip).run(USB_FRAMES); await breathe(); }
+    (live ?? chip).run(left);
     return chip.snapshot();
   },
   async usbip(m) {
@@ -43,6 +45,13 @@ const ops = {
   snap() { return chip.snapshot(); },
   set(m) { chip.set(m.pins ?? {}, m.volts ?? {}); return {}; },
   supply(m) { chip.supply(m); return {}; },
+  async live(m) {
+    live = m.model ? new (await import('../bake/live.mjs')).Live(chip, m) : null;
+    return { ok: live?.ok ?? true };
+  },
+  async live_try(m) { return (await import('../bake/runner.mjs')).tryModel(m.q); },
+  live_set(m) { live.set(m.changes); return {}; },
+  live_rows() { return live.drain(); },
   uart(m) { chip.uart(m.name, m.bytes); return {}; },
   write(m) { chip.write(m.addr, m.bytes); return {}; },
   read(m) { return { bytes: chip.read(m.addr, m.n) }; },

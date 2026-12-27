@@ -97,3 +97,26 @@ class Backend(abc.ABC):
 
     def usbip_status(self) -> str:
         raise ValueError("this simulator has no USB")
+
+    # A backend that can run a baked circuit (kicad_mcp/bake) beside the chip has these; cosim_live.py uses them.
+    runs_circuits = False
+
+    def try_circuit(self, question: dict) -> dict:
+        """Run a baked model on its own over a list of input changes (data/bake/runner.mjs says what goes in and comes out)."""
+        raise NotImplementedError
+
+    def start_circuit(self, spec: dict) -> None:
+        """From now on the baked circuit drives the pins it has, slice by slice, in the simulator's own process."""
+        raise NotImplementedError
+
+    def stop_circuit(self) -> None:
+        """The pins are set_inputs' again."""
+        raise NotImplementedError
+
+    def set_circuit(self, changes: list) -> None:
+        """The user's inputs: [input, level], or [input, circuit time, level]."""
+        raise NotImplementedError
+
+    def circuit_rows(self) -> dict:
+        """The slices since the last call: {n, spent: wall seconds in the circuit, failed, rows: float32 bytes}."""
+        raise NotImplementedError

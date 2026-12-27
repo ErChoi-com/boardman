@@ -8,6 +8,7 @@ What the firmware uses and the simulator hasn't got is added to not_simulated wh
 """
 from __future__ import annotations
 
+import base64
 import codecs
 import re
 from pathlib import Path
@@ -294,6 +295,27 @@ class WorkerBackend(Backend):
             out.leds[ref] = {"on": self._lit.get(ref, False)}
             if q.get("oe") and "duty" in q:
                 out.leds[ref]["duty"] = round(q["duty"] if lit else 1 - q["duty"], 5)
+
+    # -- a baked circuit beside the chip (data/bake/live.mjs)
+    runs_circuits = True
+
+    def try_circuit(self, question):
+        return self._call({"op": "live_try", "q": question})
+
+    def start_circuit(self, spec):
+        if not self._call({"op": "live", **spec})["ok"]:
+            raise fwsim.SimError("the baked circuit has no operating point")
+
+    def stop_circuit(self):
+        self._call({"op": "live"})
+        self._sent = ({}, {})
+
+    def set_circuit(self, changes):
+        self._call({"op": "live_set", "changes": changes})
+
+    def circuit_rows(self):
+        r = self._call({"op": "live_rows"})
+        return {**r, "rows": base64.b64decode(r["rows"])}
 
     # -- the rest
     def _address(self, a: int) -> int:
