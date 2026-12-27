@@ -54,6 +54,11 @@ def is_hole(fpid: str, ref: str = "") -> bool:
     return _holes.is_hole(fpid) or bool(re.match(r"M?H\d", ref))
 
 
+def is_crystal(ref: str, fpid: str) -> bool:
+    fpl = fpid.lower()
+    return re.sub(r"\d.*$", "", ref).upper() == "Y" or "crystal" in fpl or "oscillator" in fpl or "resonator" in fpl
+
+
 def is_ground(net: str) -> bool:
     return bool(net) and bool(GROUND_RE.match(net))
 
@@ -626,7 +631,7 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
         elif pre in ("J", "P", "CN", "USB", "X") and len(p.pads) >= 2 and ("conn" in fpl or "usb" in fpl or "header" in fpl
                                                                          or "jst" in fpl or "terminal" in fpl or pre in ("J", "CN", "USB")):
             p.role = "connector"
-        elif pre in ("Y",) or "crystal" in fpl or "oscillator" in fpl or "resonator" in fpl:
+        elif is_crystal(p.ref, p.fpid):
             p.role = "crystal"
         elif pre in ("U", "IC", "D") and len(p.pads) >= 3 and ESD_RE.search(text):
             p.role = "esd"

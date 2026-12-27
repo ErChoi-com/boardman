@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pcbnew
 
-from .app import check_not_open, forget, load, mcp
+from .app import check_not_open, forget, load, mcp, save
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
 
@@ -30,6 +30,7 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
+GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way)
 _ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
 
 
@@ -72,17 +73,19 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     try:
+        clock = _crystals_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
             if ripup == "none" and not dry_run else {}
         early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
         out = _clean(session.route(_pr(board_path), plan=plan, ripup=ripup, nets=nets, dry_run=dry_run))
         out.update(wide)
-        for before in filter(None, (early, first)):
+        for before in filter(None, (early, first, clock)):
             out["checkpoint"], out["written"] = before["checkpoint"], True
             out["routed"] += before["closed"]
             out["total"] += before["closed"]
         if out.get("written"):
             forget(board_path)
+            out.update(_give_way(board_path, had, plan, nets, out))
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
             n = remove_dangling(board_path)
@@ -143,6 +146,23 @@ def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
     return outer
 
 
+def _crystals_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
+    """A crystal's nets go before anything else: they are short, stay on their layer and may take no via, so a wide
+    track between the crystal and its capacitors leaves them no way at all. {} when that closed nothing."""
+    from ._copper.pcb.guided import session
+    from .netlist_design import GROUND
+    from .placer import is_crystal
+    b = load(board_path)
+    mine = sorted({p.GetNetname() for f in b.GetFootprints() if is_crystal(f.GetReference(), f.GetFPIDAsString()) for p in f.Pads()
+                   if p.GetNetname() and not GROUND.match(p.GetNetname())})
+    mine = [n for n in mine if nets is None or any(_names(p, n) for p in nets)]
+    if not mine:
+        return {}
+    out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
+    forget(board_path)
+    return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
 def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:
     """The nets with a stated current, routed at their full width or not at all while the board is still empty; what
     doesn't go is left for the main run, which may use thinner track. {} when that closed nothing."""
@@ -154,6 +174,63 @@ def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str]
     out = session.route(_pr(board_path), plan={**plan, "nets": {**plan["nets"], **full}}, ripup="none", nets=mine)
     forget(board_path)
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
+
+
+def _spots(board_path: str, b, failed: list) -> list:
+    """Where the connections that failed begin and end, where the search said it got stuck, and what KiCad finds open."""
+    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6))
+           for u in _drc_json(board_path).get("unconnected_items", []) for i in u.get("items", []) if i.get("pos")]
+    for f in failed:
+        for end in (f.get("from"), f.get("to")):
+            ref, _, num = str(end or "").rpartition(".")
+            fp = b.FindFootprintByReference(ref) if ref else None
+            pad = fp.FindPadByNumber(num) if fp else None
+            if pad:
+                out.append(pad.GetPosition())
+        if f.get("where"):
+            out.append(pcbnew.VECTOR2I(*(int(v * 1e6) for v in f["where"][:2])))
+    return out
+
+
+def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+    """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
+    crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
+    what failed is taken up, whatever its net, and all that is open then is routed again together; kept when that leaves
+    fewer open. Copper that was there before the run (had) is not touched."""
+    from ._copper.pcb.guided import session
+    from .routing import _fill
+    got, failed, rounds = {}, out.get("failed") or [], []
+    for mm in GIVE_WAY_MM if out.get("unrouted_after") or failed else ():
+        _fill(board_path)
+        forget(board_path)
+        was, open0, b, r = Path(board_path).read_bytes(), _open(board_path), load(board_path), int(mm * 1e6)
+        spots = _spots(board_path, b, failed)
+        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and any(t.HitTest(p, r) for p in spots)]
+        if not open0:
+            break
+        if not gone:
+            continue
+        for t in gone:
+            b.Delete(t)
+        save(b, board_path)
+        forget(board_path)
+        remove_dangling(board_path)
+        forget(board_path)
+        new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
+        forget(board_path)
+        _fill(board_path)
+        forget(board_path)
+        left = _open(board_path)
+        rounds.append({"within_mm": mm, "taken_up": len(gone), "open_before": open0, "open_after": left})
+        if new.get("written") and left < open0:
+            failed = new.get("failed") or []
+            got = {"failed": failed, "unrouted_after": left, "routed": out["total"] - left}
+            if not left:
+                break
+        else:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+    return {**got, **({"gave_way": rounds} if rounds else {})}
 
 
 def _widened(board_path: str, had: set, wide: dict) -> int:
@@ -260,7 +337,6 @@ def remove_dangling(board_path: str, rounds: int = 4) -> int:
     """Delete the track/via stubs DRC calls dangling that join nothing. Each one is tried on its own
     against the board's connectivity and kept if taking it away opens a connection (a stub with a
     free end whose body still bridges two pieces of its net). Returns how many were removed."""
-    from .app import save
 
     def opens(b) -> int:
         b.BuildConnectivity()
