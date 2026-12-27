@@ -372,7 +372,11 @@ const Bench = (() => {
   $("circuit").onclick = () => act({ do: "mode", mode: CIRCUIT }).then(() => load());
   $("run").onclick = () => { latest(); act({ do: run.running ? "pause" : "run" }); };
   $("step").onclick = () => { latest(); act({ do: "step", seconds: mode === CIRCUIT ? 0.05 : 0.1 }); };
-  $("restart").onclick = () => { latest(); act({ do: "restart" }); };
+  $("restart").onclick = async (e) => {       // a new simulator takes a few seconds to start
+    latest(); e.target.disabled = true; e.target.textContent = "Restarting…";
+    await act({ do: "restart" });
+    e.target.disabled = false; e.target.textContent = "Restart";
+  };
   $("speed").onchange = (e) => act({ do: "speed", value: +e.target.value });
   $("play").onclick = () => {
     if (head.playing) { head.playing = false; paintRun(); return; }
