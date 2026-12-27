@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import sexpr as S
+from .answer import first
 from .app import KICAD_CONFIG, SYMBOL_DIR, check_not_open, mcp
 
 GRID = 1.27
@@ -348,7 +349,7 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
             if all(w in hay for w in words):
                 hits.append({"lib_id": f"{f.stem}:{name}", "description": desc.group(1) if desc else "",
                              "footprint": fp.group(1) if fp else ""})
-    return sorted(hits, key=lambda h: _rank(h["lib_id"], words))[:limit]
+    return first(sorted(hits, key=lambda h: _rank(h["lib_id"], words)), limit)
 
 
 def _rank(lib_id: str, words: list[str]) -> tuple:

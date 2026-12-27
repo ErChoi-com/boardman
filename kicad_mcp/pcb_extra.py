@@ -9,6 +9,7 @@ from pathlib import Path
 import pcbnew
 
 from .courtyard import courtyard_bbox_mm
+from .answer import first
 from .app import (copper_layer, find_fp, iu, fp_info, get_or_create_net, layer_id, load, load_footprint, mcp, mm,
                   offset, pt, save, width)
 
@@ -297,7 +298,7 @@ def via_report(board_path: str) -> dict:
         if not touch:
             lonely.append({"net": net, "at": [mm(pos.x), mm(pos.y)]})
     return {"total": sum(per.values()), "per_net": per, "sizes_mm(dia/drill)": sizes, "no_net": nonet,
-            "unconnected": lonely[:50]}
+            "unconnected": first(lonely, 50)}
 
 
 @mcp.tool()

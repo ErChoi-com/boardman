@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pcbnew
 
+from .answer import first
 from .app import FOOTPRINT_DIR, _lib_table, cli, forget, iu, load, mcp, mm, save
 from .verdict import unchecked, verdict
 
@@ -801,7 +802,7 @@ def fab_package(board_path: str, fab: str = "jlcpcb", assembly: bool = True, wai
             for r in rows:
                 wr.writerow([r["ref"], f"{r['x']:.4f}", f"{r['y']:.4f}", r["layer"], f"{r['rotation']:g}"])
         res.update({"bom": str(bom), "cpl": str(cpl), "bom_lines": len(groups), "placed_parts": len(rows),
-                    "rotation_corrections": corrected[:40], "left_out": (left := _left_out(b))})
+                    "rotation_corrections": first(corrected, 40), "left_out": (left := _left_out(b))})
         (out / PLACEMENT_NOTE).write_text(_placement_sheet(rows, left, fab), encoding="utf-8")
         if corrected or any(r["check"] for r in rows):
             res["notes"].append(f"{PLACEMENT_NOTE} lists how each part is turned for {fab}: compare it with the fab's preview before paying.")

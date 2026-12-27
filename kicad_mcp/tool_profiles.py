@@ -6,7 +6,7 @@ import inspect
 
 from mcp.server.fastmcp import Context
 
-from . import app
+from . import answer, app
 from .app import mcp
 
 
@@ -64,3 +64,14 @@ def enable_tools(groups: str, ctx: Context | None = None) -> dict:
         except Exception:  # noqa: BLE001 - no live session (direct call): nothing to notify
             pass
     return {"added": len(added), "active": len(app._ACTIVE)}
+
+
+@mcp.tool()
+def read_answer(id: str, path: str = "", where: dict | None = None, fields: list[str] | None = None, offset: int = 0,
+                limit: int = 50, count_by: str | None = None) -> dict:
+    """Read on in an answer that was shortened (its `cut` names the id and the paths). path: a list in it, like
+    'nets' or 'nets[3].pads'; where: {field: value}, {field: [values]} or {field: {'>': 1, '<': 5, 'has': 'usb', 'not':
+    'GND'}}, all of them met; fields: only these of each row; offset, limit: the page (fewer rows when they don't fit;
+    next_offset goes on); count_by: instead of rows, how many have each value of a field. A map is read as rows with
+    a `key`. The last 50 shortened answers are kept, until the server stops."""
+    return answer.read(id, path, where, fields, offset, limit, count_by)

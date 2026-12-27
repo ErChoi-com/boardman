@@ -7,6 +7,7 @@ from pathlib import Path
 import pcbnew
 
 from .pcb_extra import keepout_zone
+from .answer import first
 from .app import (iu, FOOTPRINT_DIR, angle, find_fp, flip, fp_info, layer_id, load, load_footprint, mcp, mm, movable,
                   offset, pt, resolve_fp_lib, save)
 
@@ -342,7 +343,7 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
             name = f"{lib.stem}:{f.stem}".lower()
             if all(w in name for w in words):
                 hits.append(f"{lib.stem}:{f.stem}")
-    return sorted(hits, key=lambda h: _rank(h, words))[:limit]
+    return first(sorted(hits, key=lambda h: _rank(h, words)), limit)
 
 
 @mcp.tool()

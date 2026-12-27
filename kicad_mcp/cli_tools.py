@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from .answer import first
 from .app import check_not_open, cli, mcp
 
 PARITY_KINDS = ("missing_footprint", "extra_footprint", "duplicate_footprints", "net_conflict",
@@ -77,10 +78,10 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     def brief(v):
         items = v.get("items", [])
         return {"type": v.get("type"), "severity": v.get("severity"), "description": v.get("description"),
-                "items": [i.get("description") for i in items][:3],
+                **_items(items),
                 "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
 
-    viol = rep.get("violations", [])
+    viol = sorted(rep.get("violations", []), key=lambda v: v.get("severity") != "error")
     unc = rep.get("unconnected_items", [])
     parity = rep.get("schematic_parity", [])
     blind = _not_compared(Path(board_path), said, out)
@@ -89,11 +90,16 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     return {"violations": len(viol), "unconnected": len(unc),
             "schematic_parity": None if blind else len(parity),
             **({"schematic_parity_not_checked": gap} if gap else {}),
-            "details": [brief(v) for v in viol[:max_items]],
-            "unconnected_details": [brief(v) for v in unc[:max_items]],
+            "details": first([brief(v) for v in viol], max_items),
+            "unconnected_details": first([brief(v) for v in unc], max_items),
             **({"ignored_by_project": off} if off else {}),
-            **({} if blind else {"parity_details": [brief(v) for v in parity[:max_items]]}),
+            **({} if blind else {"parity_details": first([brief(v) for v in parity], max_items)}),
             "report": str(out)}
+
+
+def _items(items: list) -> dict:
+    """What a violation is about: the first three, and how many more there are."""
+    return {"items": [i.get("description") for i in items[:3]], **({"more_items": len(items) - 3} if len(items) > 3 else {})}
 
 
 @mcp.tool()
@@ -113,8 +119,7 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     viol = [{**v, "excluded": True} if about(v) in meant else v for v in viol if not (v.get("excluded") and about(v) in live)]
     off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
     return {"violations": len(viol), "report": str(out), **({"ignored_by_project": off} if off else {}),
-            "details": [{"type": v.get("type"), "severity": v.get("severity"),
-                         **({"excluded": True} if v.get("excluded") else {}),
-                         "description": v.get("description"),
-                         "items": [i.get("description") for i in v.get("items", [])][:3]}
-                        for v in viol[:max_items]]}
+            "details": first([{"type": v.get("type"), "severity": v.get("severity"),
+                               **({"excluded": True} if v.get("excluded") else {}),
+                               "description": v.get("description"), **_items(v.get("items", []))}
+                              for v in sorted(viol, key=lambda v: v.get("severity") != "error")], max_items)}

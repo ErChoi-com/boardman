@@ -21,6 +21,8 @@ import pcbnew  # noqa: E402
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 
+from . import answer
+
 # Windows installs keep kicad-cli in ...\KiCad\10.0\bin; elsewhere it is on PATH (/usr/bin on Linux)
 _CLI_ON_PATH = shutil.which("kicad-cli") if os.name != "nt" else None
 KICAD_BIN = Path(os.environ.get("KICAD_BIN") or (Path(_CLI_ON_PATH).parent if _CLI_ON_PATH
@@ -198,7 +200,8 @@ def _register(names):
         if n in _ACTIVE or n not in _ALL:
             continue
         fn, args, kwargs, group = _ALL[n]
-        _orig_tool(*args, **kwargs)(fn)
+        # no output schema: it would send every answer twice, as text and as data
+        _orig_tool(*args, **{"structured_output": False, **kwargs})(fn)
         t = mcp._tool_manager.get_tool(n)
         t.fn_metadata = _Meta(t.fn_metadata, n if n in FAMILIES else None)
         t.parameters = slim_schema(t.parameters)
@@ -314,10 +317,9 @@ def _family_tool(name: str):
 
 
 class _Meta:
-    """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and a returned
-    list is one text block holding the JSON list. FastMCP sends one block per item, which a client
-    that joins blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d
-    show=True) keeps its blocks."""
+    """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and an answer is one text block of
+    compact JSON, no longer than answer.py's limit. FastMCP sends one block per item of a list, which a client that joins
+    blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d show=True) keeps its blocks."""
     def __init__(self, base, family_name=None):
         self._base, self._name = base, family_name
 
@@ -335,11 +337,18 @@ class _Meta:
     def convert_result(self, result):
         from mcp.server.fastmcp.utilities.types import Audio, Image
         from mcp.types import ContentBlock, TextContent
-        out = self._base.convert_result(result)
-        if not isinstance(result, (list, tuple)) or any(isinstance(i, (ContentBlock, Image, Audio)) for i in result):
-            return out
-        block = [TextContent(type="text", text=pydantic_core.to_json(result, fallback=str, indent=2).decode())]
-        return (block, out[1]) if isinstance(out, tuple) else block
+        blocks = (ContentBlock, Image, Audio)
+        if isinstance(result, blocks) or result is None:
+            return self._base.convert_result(result)
+        if isinstance(result, (list, tuple)) and any(isinstance(i, blocks) for i in result):
+            return self._base.convert_result([i if isinstance(i, (*blocks, str)) else _text(i) for i in result])
+        return [TextContent(type="text", text=_text(result))]
+
+
+def _text(result) -> str:
+    """What a client reads of a result: text as it is, anything else as JSON."""
+    out = answer.fit(result)
+    return out if isinstance(out, str) else pydantic_core.to_json(out, fallback=str, inf_nan_mode="constants").decode()
 
 
 _HIDDEN: dict = {}           # old member name -> its Tool, built on first call, never listed
@@ -352,7 +361,7 @@ def _get_tool(name, _orig=mcp._tool_manager.get_tool):
     if t is None and name in _ALL and _ALL[name][3] == COMPAT:
         if name not in _HIDDEN:
             from mcp.server.fastmcp.tools import Tool
-            _HIDDEN[name] = Tool.from_function(_ALL[name][0], name=name)
+            _HIDDEN[name] = Tool.from_function(_ALL[name][0], name=name, structured_output=False)
             _HIDDEN[name].fn_metadata = _Meta(_HIDDEN[name].fn_metadata)
         t = _HIDDEN[name]
     return t

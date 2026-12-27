@@ -35,6 +35,7 @@ import pcbnew
 
 from . import app
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
+from .answer import first
 from .app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
                   save)
 
@@ -968,7 +969,7 @@ def get_ratsnest(board_path: str, nets: list[str] | None = None, max_airwires: i
             airwires += aw
     n = int(max(0, min(int(max_airwires), 100000)))
     return {"unrouted": len(airwires), "per_net": per, "total_length_mm": round(sum(a["length_mm"] for a in airwires), 3),
-            "airwires": airwires[:n], "truncated": len(airwires) > n}
+            "airwires": first(airwires, n), "truncated": len(airwires) > n}
 
 
 @mcp.tool()
@@ -1068,7 +1069,7 @@ def query_tracks(board_path: str, net: str | None = None, layer: str | None = No
                 continue
         items.append(_titem(t))
     n = max(0, min(int(max_items), 100000))
-    return {"count": len(items), "items": items[:n], "truncated": len(items) > n}
+    return {"count": len(items), "items": first(items, n), "truncated": len(items) > n}
 
 
 def _by_uuid(b, uuids, kinds=("tracks", "drawings", "zones", "footprints")):
@@ -1554,7 +1555,7 @@ def find_track_crossings(board_path: str, net: str | None = None, layer: str | N
                                     "at_mm": [round(at[0], 4), round(at[1], 4)]})
     out.sort(key=lambda d: d["gap_mm"])
     n = max(0, min(int(max_items), 100000))
-    return {"count": len(out), "crossings": out[:n], "truncated": len(out) > n}
+    return {"count": len(out), "crossings": first(out, n), "truncated": len(out) > n}
 
 
 def _resolve(b, key):
@@ -2482,7 +2483,7 @@ def drc_violations(board_path: str, severity: str = "all", types: list[str] | No
     n = max(0, min(int(max_items), 10000))
     live = [r for r in rows if not r["excluded"]]
     return {"count": len(live), "excluded": len(rows) - len(live), "by_type": dict(Counter(r["type"] for r in live)),
-            "unconnected": len(rep.get("unconnected_items", [])), "violations": rows[:n], "truncated": len(rows) > n}
+            "unconnected": len(rep.get("unconnected_items", [])), "violations": first(rows, n), "truncated": len(rows) > n}
 
 
 _NIL = "00000000-0000-0000-0000-000000000000"
