@@ -244,3 +244,25 @@ def test_signals_make_room_for_a_supply_that_stands_too_thin(board):
     assert G._room_for_power(board, set(), plan, None, {}, wide) >= 1
     assert thin() < 2 and G._open(board) == 0
     assert not [v for v in G._drc_json(board)["violations"] if v["severity"] == "error" and v["type"] == "clearance"]
+
+
+def test_a_pours_via_makes_room_for_a_supply_too(board):
+    """The via that takes a pad to its pour stood 0.6 mm from a supply's track and kept it at 0.2 mm: it goes with its stub,
+    the pad gets another via, and the supply its width."""
+    from kicad_mcp.pcb import board as B, guided_route as G, routing as R
+    for ref, x, y in (("R1", 105, 120), ("R2", 145, 120), ("R3", 125, 122.5)):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "1", x, y)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.assign_net(board, "GND", ["R3.1"])
+    R.add_zone(board, "GND", layer="B.Cu")
+    at = lambda r, n: [c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()]  # noqa: E731
+    pad = at("R3", "1")
+    R.add_track(board, [at("R1", "2"), at("R2", "1")], width_mm=0.2, net="P")
+    R.add_track(board, [pad, [pad[0], 120.6]], width_mm=0.2, net="GND")
+    R.add_via(board, pad[0], 120.6, net="GND")
+    wide, plan = {"P": {"amps": 2, "width_mm": 1.0}}, {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
+    thin = lambda: sum(t.GetLength() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.GetWidth() < 900000) / 1e6  # noqa: E731
+    G._widened(board, set(), wide)
+    assert thin() > 0.5 and G._room_for_power(board, set(), plan, None, {}, wide) == 1
+    assert thin() == 0 and G._open(board) == 0
+    assert not [v for v in G._drc_json(board)["violations"] if v["type"] in ("clearance", "track_dangling", "via_dangling")]

@@ -33,7 +33,7 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
-PLACES = 8              # thin power tracks beside which signals make room one by one, at most (_room_for_power)
+PLACES = 16             # thin power tracks beside which signals make room one by one, at most (_room_for_power)
 CLOSE_MM = 1.0          # how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
@@ -103,22 +103,23 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         out.update(crossed)
         if crossed:
             for _ in range(2):
-                if not _back_from_planes(board_path, had, plan, given, nets, out):
+                if not _back_from_planes(board_path, had, plan, given, nets, out, wide.get("widths_for_current")):
                     break
         if out.get("written"):
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
-            tails = drop_islands(board_path, had) + trim_tails(board_path, had)
-            n = remove_dangling(board_path, had)
+            clean = lambda: (drop_islands(board_path, had) + trim_tails(board_path, had), remove_dangling(board_path, had))  # noqa: E731
+            tails, n = clean()
+            grown = _widened(board_path, had, wide.get("widths_for_current") or {})
+            if room := _room_for_power(board_path, had, plan, nets, out, wide.get("widths_for_current") or {}):
+                grown, tails, n = grown + room, *map(sum, zip((tails, n), clean()))
             if n:
                 out["dangling_stubs_removed"] = n
             seated = seat_ends(board_path, had)
             if seated:
                 out["ends_seated"] = seated
-            grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            grown += _room_for_power(board_path, had, plan, nets, out, wide.get("widths_for_current") or {})
             if n or tails or grown or seated or crossed or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
         elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
@@ -370,10 +371,12 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
     return {**got, **({"gave_way": rounds} if rounds else {})}
 
 
-def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict) -> bool:
+def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict,
+                      wide: dict | None = None) -> bool:
     """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
-    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down, and only
-    what finds no way there goes back. Kept when less crosses and nothing more is open or wrong. Whether it was."""
+    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down; the few that
+    find no way have the copper round them give way, and only what is open then goes back. Kept when less crosses and
+    nothing more is open or wrong. Whether it was."""
     from .._copper.pcb.guided import session
     cut = _crossings(board_path, had)
     length = lambda c: sum(sum(x.values()) for x in c.values())  # noqa: E731
@@ -391,11 +394,16 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
     drop_islands(board_path, had)
     remove_dangling(board_path, had)
     signal = g.get("layers") or [n for n in (b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack()) if n not in _plane_layers(b)]
-    for way in (plan, {**(given or {}), "global": {**g, "layers": [*signal, *(n for n in cut if n not in signal)], "plane_rescue": False}}):
+    across = {**(given or {}), "global": {**g, "layers": [*signal, *(n for n in cut if n not in signal)], "plane_rescue": False}}
+    for way in (plan, across):
         forget(board_path)
-        session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+        r = session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
+        if way is plan and len(now) > len(opens):
+            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
+            _give_way(board_path, had, plan, nets, left, wide)
+            now, bad = _look(board_path, nets, out)
         if len(now) <= len(opens):
             break
     if len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1:
@@ -439,16 +447,18 @@ def _widened(board_path: str, had: set, wide: dict) -> int:
 def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict) -> int:
     """A signal can go another way, a supply's current can't: where a power track of this run is still thinner than its
     current asks because this run's signals stand beside it, those are taken up, it gets its width, and they are laid
-    again. All places at once, then net by net, then one by one; each kept only when no connection is open that wasn't and DRC finds no
-    error more. Returns how many times that worked."""
+    again. A pour's via to a pad makes room too, with its stub, and the pad gets another. All places at once, then net by net,
+    then one by one; each kept only when no connection is open that wasn't and DRC finds no error more. Returns how many
+    times that worked."""
     from .._copper.pcb.guided import session
+    from .pour_vias import add_pad_vias
     from ..checks.power_widths import beside_thin, widen
     need = {n: w["width_mm"] for n, w in wide.items() if isinstance(w, dict)}
     if not need:
         return 0
     b, made, tried = load(board_path), 0, set()
     delicate = _delicate(b, plan)
-    spare = set(need) | set(delicate) | _poured(b)
+    spare, poured = set(need) | set(delicate), _poured(b)
     mine = lambda b: {t.m_Uuid.AsString() for t in b.GetTracks()} - had  # noqa: E731
     lack, by = beside_thin(b, need, mine(b), spare)
     opens, errors = (len(x) if isinstance(x, list) else x for x in _look(board_path, nets, out)) if any(by.values()) else (0, 0)
@@ -468,13 +478,26 @@ def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str
             break
         tried.add(frozenset(turn))
         away = set().union(*(by[u] for u in turn))
-        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in away]:
+        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() in away]
+        run, joined = mine(b), b.GetConnectivity()
+        stubs = [t for t in b.GetTracks() if t.GetNetname() in poured and t.m_Uuid.AsString() in run]
+        ahead = [t for t in gone if t.GetNetname() in poured]
+        while ahead:            # a pour's via goes with its stub: half of one would hold the pad's place
+            t = ahead.pop()
+            more = [o for o in stubs if o.m_Uuid.AsString() not in away and any(o.m_Uuid == x.m_Uuid for x in joined.GetConnectedTracks(t))]
+            away |= {o.m_Uuid.AsString() for o in more}
+            gone, ahead = gone + more, ahead + more
+        piercing = {t.GetNetname() for t in gone} & poured
+        for t in gone:
             b.Delete(t)
         save(b, board_path)
         forget(board_path)
         drop_islands(board_path, had)
         widen(board_path, need, mine(load(board_path)))
         forget(board_path)
+        if piercing:
+            add_pad_vias(board_path, piercing)
+            forget(board_path)
         for way in ways:
             session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
             forget(board_path)
