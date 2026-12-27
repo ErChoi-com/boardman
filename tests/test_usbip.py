@@ -110,9 +110,9 @@ def _the_rest_goes_on(c: Client, status):
         assert (head[0], head[1], head[5], head[6], head[8]) == (3, lost, 0, 0, 3), head
         assert [struct.unpack(">4i", c.read(16)) for _ in range(3)] == [(64 * k, 64, 0, -18) for k in range(3)]
     assert echo(b"FOUR") == b"FOUR" and ";" not in status(), status()
-    for _ in range(1100):
-        c.submit(bulk[True], True, 64)
-    try:
+    try:                                                # the server may hang up while the last hundred are still being sent
+        for _ in range(1100):
+            c.submit(bulk[True], True, 64)
         c.read(1)
         raise AssertionError("over 1000 requests are kept")
     except (EOFError, ConnectionError):
