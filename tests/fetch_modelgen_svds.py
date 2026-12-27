@@ -6,10 +6,27 @@ each at the pinned commit tests/data/modelgen_adc/svd/fetch.json names, and chec
 import hashlib
 import json
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 SVD = Path(__file__).resolve().parent / "data" / "modelgen_adc" / "svd"
+
+TRIES = 5       # CI's jobs all ask at once, and the server then turns some away (503) or drops the connection
+
+
+def download(url):
+    for n in range(1, TRIES + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r:
+                return r.read()
+        except (urllib.error.URLError, OSError) as e:
+            refused = isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429
+            if refused or n == TRIES:
+                raise
+            print(f"{url}: {e}; try {n + 1} of {TRIES}", flush=True)
+            time.sleep(2 ** n)
 
 
 def main():
@@ -17,8 +34,7 @@ def main():
         dst = SVD / item["path"]
         if dst.exists() and hashlib.sha256(dst.read_bytes()).hexdigest() == item["sha256"]:
             continue
-        with urllib.request.urlopen(item["url"], timeout=120) as r:
-            data = r.read()
+        data = download(item["url"])
         got = hashlib.sha256(data).hexdigest()
         if got != item["sha256"]:
             sys.exit(f"{item['path']}: sha256 {got}, expected {item['sha256']}")
