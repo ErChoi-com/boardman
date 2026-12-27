@@ -354,8 +354,11 @@ def test_without_renode_the_answer_says_how_to_get_it(tmp_path, monkeypatch):
     assert not R.sessions()
 
 
-SERVER = """
-import asyncio, json, sys, time
+SERVER = f"""
+import sys
+sys.path.insert(0, {str(HERE.parent)!r})        # KiCad's Windows python ignores PYTHONPATH
+""" + """
+import asyncio, json, time
 from kicad_mcp.app import mcp
 import kicad_mcp
 print("".join(b.text for b in asyncio.run(mcp.call_tool("renode", {"open": {"elf": sys.argv[1], "platform": "stm32f4"}}))), flush=True)
@@ -382,7 +385,7 @@ def _alive(pid: int) -> bool:
 def test_no_simulation_outlives_the_server(tmp_path, how):
     """Catches: a Renode of some hundred MB left behind when the client drops the server, also without a chance to clean up."""
     p = subprocess.Popen([sys.executable, "-c", SERVER, build(tmp_path), "wait" if how == "is killed" else "end"], stdout=subprocess.PIPE,
-                         text=True, env={**os.environ, "PYTHONPATH": str(HERE.parent)})
+                         text=True)
     with p, contextlib.closing(p.stdout):
         try:
             assert json.loads(p.stdout.readline())["id"]

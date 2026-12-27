@@ -42,7 +42,8 @@ async def main():
                     return val
             try:
                 parsed = [json.loads(t) for t in texts]
-                return parsed[0] if len(parsed) == 1 else parsed
+                val = parsed[0] if len(parsed) == 1 else parsed
+                return val["items"] if isinstance(val, dict) and {"items", "cut"} <= set(val) else val     # a long list, cut
             except json.JSONDecodeError:
                 return "\n".join(texts)
 

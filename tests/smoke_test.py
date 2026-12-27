@@ -36,7 +36,8 @@ async def main():
             items = [c.text for c in res.content if hasattr(c, "text")]
             try:
                 parsed = [json.loads(t) for t in items]
-                return parsed[0] if len(parsed) == 1 and not isinstance(parsed[0], list) else parsed
+                val = parsed[0] if len(parsed) == 1 else parsed
+                return val["items"] if isinstance(val, dict) and {"items", "cut"} <= set(val) else val     # a long list, cut
             except json.JSONDecodeError:
                 return text
 
