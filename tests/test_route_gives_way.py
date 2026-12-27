@@ -241,3 +241,37 @@ def test_a_run_that_routes_nothing_writes_nothing(board):
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 5}})
     with open(board, "rb") as f:
         assert r["failed"] and not r["written"] and f.read() == was, r
+
+
+def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
+    """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
+    battery's 1.5 A over 0.13 mm. A net with a stated current goes only where it stands right at the end."""
+    _walled_in(board, 1.7, 1.2)
+    B.place_footprint(board, R0603, "R5", "1k", 112, 117)
+    B.place_footprint(board, R0603, "R6", "1k", 130, 117)
+    R.assign_net(board, "P", ["R5.2", "R6.1"])
+    b = load(board)
+    p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in (("R5", "2"), ("R6", "1")))
+    t = pcbnew.PCB_TRACK(b)
+    t.SetStart(p), t.SetEnd(q), t.SetLayer(pcbnew.F_Cu), t.SetWidth(1000000), t.SetNet(b.FindNet("P"))
+    b.Add(t)
+    uid = t.m_Uuid.AsString()
+    save(b, board)
+    forget(board)
+    with open(board, "rb") as f:
+        was = f.read()
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
+    plan = {"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}
+    seen = {}
+    for name, wide in (("said", {"P": {"amps": 2, "width_mm": 1.0}}), ("not said", None)):
+        with open(board, "wb") as f:
+            f.write(was)
+        forget(board)
+        mm, G.GIVE_WAY_MM = G.GIVE_WAY_MM, (3.0,)
+        try:
+            out = G._give_way(board, set(), plan, None, failed, wide)
+        finally:
+            G.GIVE_WAY_MM = mm
+        assert out["unrouted_after"] == 0, out
+        seen[name] = uid in _tracks(board)
+    assert seen == {"said": True, "not said": False}

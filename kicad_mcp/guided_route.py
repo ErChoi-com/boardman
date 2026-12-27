@@ -34,6 +34,7 @@ def _clean(d):
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
 PLACES = 8              # thin power tracks beside which signals make room one by one, at most (_room_for_power)
+CLOSE_MM = 1.0          # how near an open end a pair, a crystal's net or a supply must stand to be taken up for it
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
@@ -97,8 +98,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out["total"] += before["closed"]
         forget(board_path)
         if out.get("written"):
-            out.update(_give_way(board_path, had, plan, nets, out))
-        crossed = _across_planes(board_path, had, given, nets, out) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
+            out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current")))
+        crossed = _across_planes(board_path, had, given, nets, out, wide.get("widths_for_current")) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
         out.update(crossed)
         if out.get("written"):
             if cut := _crossings(board_path, had):
@@ -253,14 +254,16 @@ def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict
     return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
 
 
-def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), and in the first round a crystal's or a
     pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
-    laid first can wall in its own connector's other pads. Over when nothing is open, after two rounds without a gain,
-    or after ROUNDS."""
+    laid first can wall in its own connector's other pads. Of the nets with a stated current (wide) only what stands right
+    at an open end goes, and unless the round before gained nothing they are laid again first and at full width: a
+    supply taken up with the crowd came back thin. Over when nothing is open, after two rounds without a gain, or
+    after ROUNDS."""
     from ._copper.pcb.guided import session
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
@@ -273,12 +276,14 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
         still = {n for u in opens for n in u["nets"]}
         delicate = _delicate(b, plan)
+        close = int(CLOSE_MM * 1e6)
         if rounds:
-            close = int(GIVE_WAY_MM[0] * 1e6)
             still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
         whole = {n for n, mates in delicate.items() if mates & still}
         gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and (
-            t.GetNetname() in whole or t.GetNetname() not in delicate and any(t.HitTest(p, r) for p in spots))]
+            t.GetNetname() in whole or t.GetNetname() not in delicate
+            and any(t.HitTest(p, min(r, close) if t.GetNetname() in (wide or {}) else r) for p in spots))]
+        power = {t.GetNetname() for t in gone} & set(wide or {})
         if not gone:
             continue
         n_gone = len(gone)
@@ -289,6 +294,8 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         drop_islands(board_path, had)
         remove_dangling(board_path, had)
         forget(board_path)
+        if power and not idle:
+            _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
         forget(board_path)
         now, bad = _look(board_path, nets, out)
@@ -325,7 +332,7 @@ def _kept_whole(b, plan: dict | None) -> dict | None:
     return {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "plane_rescue": False}}
 
 
-def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict | None = None) -> dict:
     """What found no way on the signal layers may cut a plane after all: a supply's first, and with that layer open the
     copper round what is left gives way again; only then ground's, which carries every signal's return. The answer names
     what crosses which (crosses_planes)."""
@@ -353,7 +360,7 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
             forget(board_path)
         if opens and way is not g:
             before = {**out, **got}
-            got.update(_give_way(board_path, had, {**(plan or {}), "global": way}, nets, before))
+            got.update(_give_way(board_path, had, {**(plan or {}), "global": way}, nets, before, wide))
             rounds.extend(got.pop("gave_way", []))
             opens, errors = _look(board_path, nets, out)
     return {**got, **({"gave_way": rounds} if rounds else {})}
@@ -393,7 +400,7 @@ def _widened(board_path: str, had: set, wide: dict) -> int:
 def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict) -> int:
     """A signal can go another way, a supply's current can't: where a power track of this run is still thinner than its
     current asks because this run's signals stand beside it, those are taken up, it gets its width, and they are laid
-    again. All places at once, then one by one; each kept only when no connection is open that wasn't and DRC finds no
+    again. All places at once, then net by net, then one by one; each kept only when no connection is open that wasn't and DRC finds no
     error more. Returns how many times that worked."""
     from ._copper.pcb.guided import session
     from .power_widths import beside_thin, widen
@@ -410,14 +417,19 @@ def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str
     if cut := [n for n, ground in _plane_layers(b).items() if not ground and n in (out.get("crosses_planes") or {})]:
         g = (plan or {}).get("global") or {}        # what already goes across the supply's plane may do so again
         ways.append({**(plan or {}), "global": {**g, "layers": [*(g.get("layers") or ["F.Cu", "B.Cu"]), *cut]}})
-    for k in range(PLACES + 1):
-        places = [set().union(*by.values())] if k == 0 else [v for u, v in sorted(by.items()) if v and u not in tried][:1]
-        if not places or not places[0]:
-            break
-        if k:
-            tried.add(next(u for u, v in sorted(by.items()) if v and u not in tried))
+    for _ in range(PLACES + len(need) + 1):
         b, was = load(board_path), Path(board_path).read_bytes()
-        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in places[0]]:
+        of: dict[str, set] = {}
+        for t in b.GetTracks():
+            if by.get(t.m_Uuid.AsString()):
+                of.setdefault(t.GetNetname(), set()).add(t.m_Uuid.AsString())
+        turn = next((g for g in ({u for us in of.values() for u in us}, *(of[n] for n in sorted(of)), *({u} for n in sorted(of) for u in sorted(of[n])))
+                     if g and frozenset(g) not in tried), None)
+        if turn is None:
+            break
+        tried.add(frozenset(turn))
+        away = set().union(*(by[u] for u in turn))
+        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in away]:
             b.Delete(t)
         save(b, board_path)
         forget(board_path)
@@ -436,7 +448,6 @@ def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str
         less, then = beside_thin(b, need, mine(b), spare)
         if len(now) <= opens and bad <= errors and less < lack * 0.95:
             lack, by, made = less, then, made + 1
-            tried &= set(by)
         else:
             Path(board_path).write_bytes(was)
             forget(board_path)
