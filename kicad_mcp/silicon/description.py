@@ -8,6 +8,9 @@
   reset    optional {pin, active: low | high}: held active for the chip's first clocks
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
+  kit      optional: the chip kit that a layout uses, by LibreLane's name for it (gf180mcuD, sky130A, ihp-sg13g2 ...), and
+  cells    optional: the cell library in it. Left out: DEFAULT_KIT, and the library that the kit itself starts with
+  maker    optional: who makes the whole chip, and its size: "wafer.space", "Tiny Tapeout:1x2" (see makers.py)
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
   fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to (see fpga_families.py), and where its
            pins go. fpga.py adds made_from to the one it writes
@@ -25,6 +28,8 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # names are written into gen
 SPI_PINS = ("sck", "mosi", "miso", "cs")
 SUFFIXES = (".v", ".sv")
 MAX_HZ = 1_000_000_000
+DEFAULT_KIT = "gf180mcuD"       # 5 V logic, as most boards with a microcontroller of 3.3 to 5 V can use without a level shifter
+KIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")     # it becomes a folder's name and a program's argument
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,9 @@ class Description:
     spi: Spi | None
     layout: dict = field(default_factory=dict, hash=False)
     fpga: dict = field(default_factory=dict, hash=False)
+    kit: str = DEFAULT_KIT
+    cells: str | None = None
+    maker: str | None = None
 
     @property
     def folder(self) -> Path:
@@ -128,7 +136,7 @@ def load(path) -> Description:
     if not path.is_file():
         raise FileNotFoundError(f"no chip description at {path}")
     try:
-        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout", "fpga"))
+        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout", "kit", "cells", "maker", "fpga"))
         if not isinstance(d["part"], str) or not PART.fullmatch(d["part"]):
             raise ValueError(f"part must be 4 to 32 letters and digits, a letter first, got {d['part']!r}")
         clock = _object(d["clock"], "clock", ("pin", "hz"))
@@ -140,7 +148,12 @@ def load(path) -> Description:
             path=path, part=d["part"], top=_name(d["top"], "top"), sources=_sources(d["sources"], path.parent),
             clock=_name(clock["pin"], "clock.pin"), hz=hz, reset=_name(reset["pin"], "reset.pin") if reset else None,
             reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None,
-            layout=d.get("layout") or {}, fpga=_fpga(d.get("fpga") or {}))
+            layout=d.get("layout") or {}, fpga=_fpga(d.get("fpga") or {}), kit=d.get("kit") or DEFAULT_KIT, cells=d.get("cells"), maker=d.get("maker"))
+        for key in ("kit", "cells"):
+            if (v := getattr(out, key)) is not None and not (isinstance(v, str) and KIT_NAME.fullmatch(v)):
+                raise ValueError(f"{key} must be a name like {DEFAULT_KIT}, got {v!r}")
+        if out.maker is not None and not isinstance(out.maker, str):
+            raise ValueError(f"maker must be a name like \"wafer.space\", with :size after it if you like, got {out.maker!r}")
         if not isinstance(out.layout, dict):
             raise ValueError(f"layout must be an object of LibreLane's settings, got {out.layout!r}")
         roles = [out.clock, *([out.reset] if out.reset else []), *([getattr(out.spi, k) for k in SPI_PINS] if out.spi else [])]

@@ -99,7 +99,9 @@ kicad_mcp/
   own_chips.py, silicon/  chips of your own in Verilog: create(own_chip) starts one from examples/chips/, check(own_chip) compiles
                        it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
                        a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
-                       makes gates and a layout of it with LibreLane, checks both, and tests the gates; stage 'fpga' fits it to
+                       makes gates and a layout of it with LibreLane, checks both, and tests the gates; its stage 'chip' makes the
+                       whole chip as a maker takes it, with pads and the maker's own check, and its module for a board. Kit
+                       (GF180MCU, SkyWater 130) and maker (wafer.space, Tiny Tapeout) are choices. Stage 'fpga' fits it to
                        an iCE40 or ECP5 FPGA and tests what was fitted, with firmware too (docs/own-chips.md)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
@@ -296,6 +298,7 @@ tests/
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
+  test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
   test_fpga.py         a chip fitted to FPGAs of two families: it does what its Verilog does, alone and with firmware; what doesn't fit is told
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
@@ -351,7 +354,7 @@ missing fails and names it.
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | chips of your own (`create(own_chip=...)`, `check(own_chip=...)`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
 | such a chip on an FPGA (`stage='fpga'`) | Yosys, nextpnr, and IceStorm for an iCE40 or Project Trellis for an ECP5: `docs/own-chips.md` | 0.33, 0.6, 20230218, 1.4 on Linux |
-| the layout of such a chip (`stage='layout'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU kit (about 2 GB), and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
+| the layout of such a chip (`stage='layout'`, `'chip'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU or another kit (about 2 GB), git for the makers' files, and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
 Ubuntu 24.04:

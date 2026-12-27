@@ -321,7 +321,7 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
     if mark(desc.folder, files_read) != made_from["mark"]:
         raise ValueError(f"a file of {desc.folder} was changed while it was being fitted: fit it again")
     if not failed:                      # nothing to load or to run firmware against that is known to be wrong
-        fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k != "layout"}
+        fitted = {k: v for k, v in json.loads(desc.path.read_text(encoding="utf-8-sig")).items() if k not in ("layout", "kit", "cells", "maker")}
         fitted |= {"sources": [verilog.name], "fpga": {"device": name, "pins": pins, "made_from": made_from}}
         (out / CHIP).write_text(json.dumps(fitted, indent=1), encoding="utf-8")
         files |= {"bitstream": str(shutil.copy2(made["bitstream"], out / f"{desc.top}.fitted.{family.ending}")), "chip": str(out / CHIP)}
