@@ -42,6 +42,66 @@ def test_registers_keep_what_is_written(chip):
     assert read(chip, ID) == [0x51]
 
 
+def test_every_register_has_its_own_address(chip):
+    rng, has = random.Random(3), {CTRL: 0, FILTER: 0, COUNT: 0, COUNT + 1: 0}
+    for at in (*range(16), 32, 33, 34, 36, 37, 64, 65, 66, 68, 69, *(rng.randrange(6) for _ in range(30))):
+        value = rng.randrange(256)
+        chip.spi([at, value])
+        if at in has:
+            has[at] = value & (0x73 if at == CTRL else 0xFF)
+        if at == COUNT:                             # it counts once the high byte is there
+            assert read(chip, CTRL, 2) == [has[CTRL], has[FILTER]]
+            chip.spi([COUNT + 1, has[COUNT + 1]])
+        assert read(chip, CTRL, 2) == [has[CTRL], has[FILTER]] and count(chip) == has[COUNT] | has[COUNT + 1] << 8, at
+    assert [read(chip, at)[0] for at in (6, 7, 8, 16, 32, 33, 34, 64, 65, 66)] == [0] * 10
+
+
+def test_a_transfer_broken_off_changes_nothing(chip):
+    chip.spi([CTRL, 0x52, 0xA5])
+    for clocks in (*range(1, 8), *range(9, 16)):
+        chip.select(True)
+        for i in range(clocks):                     # CTRL, and then ones
+            chip.set("mosi", i >= 8 or CTRL >> (7 - i) & 1)
+            chip.run(6)
+            chip.set("sck", 1)
+            chip.run(6)
+            chip.set("sck", 0)
+        chip.select(False)
+        assert chip.get("miso") == 0 and read(chip, ID, 3) == [0x51, 0x52, 0xA5], clocks
+
+
+def test_each_flag_is_cleared_alone(chip):
+    chip.spi([CTRL, ENABLE])
+    chip.spi([COUNT, 0xFF, 0xFF])
+    go_to(chip, 1)
+    go_to(chip, 3)
+    left = MOVED | ERROR | WRAP
+    assert read(chip, STATUS)[0] == left
+    for flag in (ERROR, MOVED, WRAP):
+        chip.spi([STATUS, 0xF8])                    # nothing of theirs
+        assert read(chip, STATUS)[0] == left
+        chip.spi([CTRL, ENABLE | (left & ~flag) << IRQ])
+        assert chip.get("irq_n") == (left == flag)
+        chip.spi([CTRL, ENABLE | flag << IRQ])
+        assert chip.get("irq_n") == 0
+        chip.spi([STATUS, flag])
+        left &= ~flag
+        assert read(chip, STATUS)[0] == left and chip.get("irq_n") == 1
+
+
+def test_a_wrap_needs_a_step_at_the_end(chip):
+    chip.spi([CTRL, ENABLE])
+    for start, way in ((0xFFFF, -1), (0, 1), (0xFFFE, 1), (1, -1), (0x7FFF, 1), (0xFEFF, 1), (0x0100, -1)):
+        position = count(chip)
+        go_to(chip, start + 8)                      # the lines to where the count is put
+        chip.run(LATENCY)
+        chip.spi([COUNT, start & 0xFF, start >> 8])
+        chip.spi([STATUS, 7])
+        go_to(chip, start + 8 + way)
+        chip.run(LATENCY)
+        assert (count(chip), read(chip, STATUS)[0]) == (start + way, MOVED), (hex(start), position)
+
+
 def test_counts_a_random_walk(chip):
     rng, position = random.Random(1), 0
     chip.spi([CTRL, ENABLE])
@@ -99,6 +159,26 @@ def test_the_filter_drops_what_is_too_short(chip):
     chip.set("a", 0)
     chip.run(40)
     assert (count(chip), read(chip, STATUS)[0]) == (0, MOVED), "12 clocks did not pass a filter of 12, up and down again"
+
+
+def test_the_filter_times_each_line_to_the_clock(chip):
+    chip.spi([CTRL, ENABLE])
+    chip.spi([COUNT, 100, 0])
+    level = {"a": 0, "b": 0}
+    for hold in (0, 1, 2, 5, 16, 63, 128, 254, 255):
+        chip.spi([FILTER, hold])
+        for line in "ab":
+            for ok in (False, True, True):
+                chip.spi([STATUS, 7])
+                chip.set(line, 1 - level[line])
+                chip.run(hold + ok)
+                if not ok or hold:
+                    chip.set(line, level[line])
+                    chip.run(1)
+                if ok and not hold:
+                    level[line] ^= 1
+                chip.run(hold + 10)
+                assert read(chip, STATUS)[0] == (MOVED if ok else 0), (hold, line, ok)
 
 
 def test_both_halves_of_the_count_are_of_one_moment(chip):
