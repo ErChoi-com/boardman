@@ -27,10 +27,10 @@ import write_setup  # noqa: E402
 
 LIST = json.loads((ROOT / "dependencies.json").read_text(encoding="utf-8"))
 UBUNTU = I.system_names("Linux", "x86_64", {"ID": "ubuntu", "VERSION_ID": "24.04", "ID_LIKE": "debian"})
-SYSTEMS = {"ubuntu": UBUNTU, "windows": I.system_names("Windows", "AMD64"), "macos": I.system_names("Darwin", "arm64")}
+SYSTEMS = {"ubuntu": UBUNTU, "windows": I.system_names("Windows", "AMD64")}
 ITEM = {"title", "group", "for", "needs", "comes_with", "only", "on", "tested", "min", "below", "site", "program", "in", "folder", "has", "file", "all", "packages",
-        "requirements", "version", "version_is", "code", "env", "set", "path", "get", "mb", "then"}
-WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "at", "from", "pip", "system_packages", "version", "admin",
+        "requirements", "version", "version_is", "code", "code_fails", "env", "set", "path", "get", "mb", "then"}
+WAY = {"apt", "winget", "choco", "brew", "download", "deb", "git", "venv", "copy", "run", "hash", "to", "strip", "at", "submodules", "from", "must", "pip", "system_packages", "version", "admin",
        "repository", "then"}
 
 
@@ -54,7 +54,7 @@ def test_every_item_says_what_the_script_needs():
         assert raw["group"] in groups and raw["title"] and raw["for"], name
     for system, d, item in each():
         where = (system, item["name"])
-        if not item["supported"]:
+        if not {"get", "comes_with", "packages"} & set(item):
             continue
         seen.add(item["name"])
         assert {"program", "folder", "file", "packages"} & set(item), where
@@ -215,8 +215,8 @@ def test_one_that_fails_is_named_and_the_others_are_installed(desk):
 
 def test_an_archive_cannot_write_outside_its_folder(desk):
     desk.item("evil", get=[desk.archive("evil-1", {"a": "x", "../../../escaped": "x"})], folder=["{tools}/evil-1"])
-    with contextlib.suppress(Exception):
-        desk.run("--yes")
+    code, said = desk.run("--yes")
+    assert code == 1 and "NOT DONE: The evil" in said
     assert not [p for p in desk.work.rglob("escaped")] and not (desk.tools / "evil-1").exists()
 
 
@@ -266,6 +266,77 @@ def test_what_comes_with_another_is_found_once_that_is_there(desk):
 def test_windows_folders_are_found_whatever_the_case_of_their_variables():
     d = I.Dependencies(LIST, SYSTEMS["windows"], {"PROGRAMFILES": "C:\\Program Files", "LOCALAPPDATA": "C:\\L"})
     assert d.folders["files"] == ["C:/Program Files", "C:/L/Programs"]
+
+
+def test_a_fault_nobody_thought_of_does_not_stop_the_others(desk):
+    """A file with the right hash that is no archive."""
+    odd = desk.work / "odd.zip"
+    odd.write_text("no archive")
+    desk.item("odd", get=[{"download": odd.as_uri(), "hash": f"sha256:{hashlib.sha256(odd.read_bytes()).hexdigest()}", "to": "{tools}/odd"}], folder=["{tools}/odd"])
+    desk.item("good", get=[desk.archive("good-1", {"a": "x"})], folder=["{tools}/good-1"], env="GOOD")
+    code, said = desk.run("--yes")
+    assert code == 1 and "BadZipFile" in said and "1 of 2 are there" in said
+    assert "GOOD" in json.loads((desk.tools / I.SETTINGS).read_text())["set"]
+
+
+def test_what_a_run_that_was_broken_off_installed_can_be_used(desk, monkeypatch):
+    desk.item("one", get=[desk.archive("one-1", {"a": "x"})], folder=["{tools}/one-1"], env="ONE")
+    desk.item("two", get=[{"run": [["stop"]]}], folder=["{tools}/two"])
+
+    def stop(self, *_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(I.Installer, "get_run", stop)
+    with pytest.raises(KeyboardInterrupt):
+        desk.run("--yes")
+    assert "ONE" in json.loads((desk.tools / I.SETTINGS).read_text())["set"] and desk.run("--check", "one")[0] == 0
+
+
+def test_the_check_says_what_boardman_was_not_told(desk):
+    """Catches an "ok" for something that lies where only this script would look."""
+    program(desk.work / "far", "tool", "2.0")
+    desk.item("tool", program="tool", version=["--version"], env="TOOL", get=[], **{"in": [str(desk.work / "far").replace("\\", "/")]})
+    code, said = desk.run("--check")
+    assert code == 1 and "not told" in said and "boardman doesn't know that yet" in said
+    assert desk.run("--yes")[0] == 0 and desk.run("--check")[0] == 0
+
+
+def test_a_good_one_behind_an_old_one_on_path_is_not_fetched_again(desk, monkeypatch):
+    old, new = program(desk.work / "old", "tool", "1.0"), program(desk.tools / "tool-2", "tool", "2.0")
+    monkeypatch.setenv("PATH", str(old.parent) + os.pathsep + os.environ["PATH"])
+    gone = {"download": (desk.work / "nowhere.zip").as_uri(), "hash": "sha256:" + "0" * 64, "to": "{tools}/tool-2"}
+    desk.item("tool", program="tool", version=["--version"], min="2.0", get=[gone], **{"in": ["{tools}/tool-2"]})
+    code, said = desk.run("--yes")
+    assert code == 1 and "comes first on PATH" in said and "nowhere.zip" not in said and new.exists()
+
+
+def test_what_cannot_be_installed_here_is_used_if_it_is_there(desk):
+    program(desk.work / "bin", "tool", "2.0")
+    there = str(desk.work / "bin").replace("\\", "/")
+    desk.item("tool", program="tool", on={"another system": {"get": [{"apt": ["tool"]}]}})
+    code, said = desk.run("--yes")
+    assert code == 1 and "NOT HERE: The tool" in said and "0 of 1 are there" in said
+    desk.item("tool", program="tool", on={"another system": {"get": [{"apt": ["tool"]}]}}, **{"in": [there]})
+    assert desk.run("--yes")[0] == 0
+
+
+def test_a_command_uses_the_folder_that_is_there(work):
+    (work / "second").mkdir()
+    data = {"groups": {}, "next": [], "items": {}, "folders": {"tools": {"any": [str(work)]}, "two": {"any": [f"{work}/first", f"{work}/second"]},
+                                                             "one": {"first": True, "any": ["$NOT_SET/x", f"{work}/first", f"{work}/second"]}}}
+    d = I.Dependencies(data, ["linux"], {})
+    assert Path(d.one("{two}")) == work / "second" and Path(d.one("{one}")) == work / "first" and d.places(["{one}"]) == []
+
+
+def test_a_package_source_that_has_nothing_for_this_system_is_not_added(desk, monkeypatch):
+    """apt stops at such a source, for every package and from then on."""
+    ran = []
+    monkeypatch.setattr(I.Installer, "run", lambda self, cmd, *a, **k: ran.append(cmd))
+    monkeypatch.setattr(I, "apt_sources", list)
+    d = I.Dependencies({"groups": {}, "next": [], "items": {}, "folders": {"tools": {"any": [str(desk.tools)]}}}, ["linux"], {})
+    source = {"name": "x", "url": (desk.work / "ppa").as_uri(), "suite": "old", "parts": "main", "same_as": ["ppa"], "key": ""}
+    with pytest.raises(I.Failed):
+        I.Installer(d).add_repository(source)
+    assert ran == []
 
 
 def test_a_name_that_is_not_on_the_list_is_refused(desk):

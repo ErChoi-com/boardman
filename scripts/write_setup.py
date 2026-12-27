@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from install import short, size  # noqa: E402
 
 START, END = "<!-- from dependencies.json, by scripts/write_setup.py -->", "<!-- end of what is written from dependencies.json -->"
-SYSTEMS = {"Ubuntu, Debian": ("ubuntu", "debian", "linux-x86_64", "ubuntu-24.04-x86_64", "linux"), "Windows": ("windows",), "macOS": ("macos",)}
+SYSTEMS = {"Ubuntu, Debian": ("ubuntu", "debian", "linux-x86_64", "ubuntu-24.04-x86_64", "linux"), "Windows": ("windows",)}
 WORDS = {"download": "the maker's download", "deb": "the maker's package", "git": "git", "pip": "pip", "venv": "pip", "run": "its own command", "copy": "a copy of KiCad's"}
 
 
@@ -28,7 +28,7 @@ def on(item: dict, names: tuple) -> dict | None:
 def way(item: dict, names: tuple) -> str:
     """How it gets onto such a system, in a few words."""
     here = on(item, names)
-    if here is None:
+    if here is None or not {"get", "comes_with", "packages"} & set(here):
         return "-"
     if "comes_with" in here:
         return f"comes with {here['comes_with']}"
@@ -43,7 +43,8 @@ def way(item: dict, names: tuple) -> str:
                 said.append(f"winget: {what}")
             elif kind in WORDS and WORDS[kind] not in said and not (kind == "pip" and "venv" in g):
                 said.append(WORDS[kind])
-    return ", or ".join(said)
+    only_ubuntu = "ubuntu" in names and "ubuntu" in item.get("on", {}) and "debian" not in item["on"]
+    return ", or ".join(said) + (" (Ubuntu only)" if only_ubuntu else "")
 
 
 def groups_table(d: dict) -> str:

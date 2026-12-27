@@ -33,7 +33,7 @@ as it is, so it can be run again at any time. It ends with the command that adds
 | `simulation` (usual) | 378 MB | voltages and stress, firmware running on the board, the test bench | ngspice as a shared library (42), Renode (1.17.1), Node.js (22), avr8js (0.21.1), rp2040js (1.4.4) |
 | `firmware` (usual) | 1.2 GB | compiling firmware for STM32, ATmega and ATtiny | ARM GCC (13.2), AVR GCC and avr-libc (7.3.0), the chip's gdb (15.0), ST's start-up code and register names |
 | `models3d` | 3.4 GB | parts with a body in 3D renders and STEP files | KiCad's 3D model library (10.0.9) |
-| `projects` | 2.7 GB | RP2040 firmware, and folders of PlatformIO, Arduino, CMake and make | make, CMake, Ninja, git, arduino-cli with its AVR core (1.3.1), PlatformIO (6.2.0), the Pico SDK (2.1.1), the C++ library for ARM GCC |
+| `projects` | 3.1 GB | RP2040 firmware, and folders of PlatformIO, Arduino, CMake and make | make, CMake, Ninja, git, arduino-cli with its AVR core (1.3.1), PlatformIO (6.2.0), the Pico SDK (2.1.1), the C++ library for ARM GCC |
 | `chips` | 340 MB | chips of your own in Verilog, simulated on a board | MSYS2, Verilator and the GNU C++ compiler (5.020) |
 | `fpga` | 480 MB | such a chip on an FPGA | FPGA tools for the iCE40 (0.33), FPGA tools for the ECP5 (0.33) |
 | `layout` | 3.8 GB | the layout of such a chip, as a chip maker takes it | LibreLane (3.1.1), the GF180MCU chip kit, KLayout 0.30 or newer (0.30.14) |

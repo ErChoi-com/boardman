@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import glob
 import hashlib
 import json
@@ -26,6 +27,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -34,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 LIST = HERE / "dependencies.json"
 SETTINGS = "environment.json"       # in the tools folder: what boardman adds to its environment when it starts (kicad_mcp/installed.py)
 TRIES, WAIT_S = 3, 5                # for all that comes over the network
+APT_GET = ["apt-get", "-o", "DPkg::Lock::Timeout=300", "-o", f"Acquire::Retries={TRIES}"]
 VERSION = r"(\d+(?:\.\d+)+)"
 LAST_LINES = 12                     # of what a failed command said
 
@@ -53,6 +56,10 @@ print(json.dumps(bad))"""
 
 class Failed(Exception):
     """An item that can't be installed; the message says why and what to do."""
+
+
+class Refused(Failed):
+    """The same, when another try can't change it."""
 
 
 # ----------------------------------------------------------------------------- which computer this is
@@ -95,7 +102,8 @@ class Dependencies:
         self.folders = {"here": [str(here)], "this_python": [sys.executable], "codename": [self._codename()]}
         for name, by_system in data["folders"].items():
             ways = next((by_system[s] for s in [*systems, "any"] if s in by_system), [])
-            self.folders[name] = [p for p in map(self._from_env, ways) if p]
+            found = [p for p in map(self._from_env, ways) if p]
+            self.folders[name] = found[:1] if by_system.get("first") else found
         self.tools = Path(self.folders["tools"][0])
         self.first_path = self.env.get("PATH", "")
         self.added = self._added()          # what an earlier run found out
@@ -104,7 +112,7 @@ class Dependencies:
     def _for_here(self, name: str, d: dict) -> dict:
         on = d.get("on")
         own = next((on[s] for s in self.systems if s in on), None) if on else {}
-        return {"name": name, "supported": own is not None, "needs": [], **{k: v for k, v in d.items() if k != "on"}, **(own or {})}
+        return {"name": name, "needs": [], **{k: v for k, v in d.items() if k != "on"}, **(own or {})}
 
     def _codename(self) -> str:
         r = os_release()
@@ -142,10 +150,10 @@ class Dependencies:
         return out
 
     def one(self, text: str, **more) -> str:
-        """The first of fill()'s, for what is written or run."""
+        """The one of fill()'s that is there, or else the first, for what is written or run."""
         if not (ways := self.fill(text, **more)):
             raise Failed(f"{text}: not known yet, because what it names isn't installed")
-        return ways[0]
+        return next((w for w in ways if os.path.exists(w)), ways[0])
 
     def places(self, patterns: list[str]) -> list[str]:
         """What is there of the paths, the newest version of each first. They may have * in them."""
@@ -177,10 +185,11 @@ class Dependencies:
 
 # ----------------------------------------------------------------------------- what is there
 class State:
-    """How an item stands: ok, missing, old, new, broken (there, but it doesn't work) or unsupported here."""
+    """How an item stands: ok, missing, old, new, broken (there, but it doesn't work), untold (boardman wasn't told where it is), or
+    unsupported (missing, and no way to install it here is known). hidden: a good one is there too, but the bad one comes first on PATH."""
 
-    def __init__(self, how: str, version: str = "", note: str = ""):
-        self.how, self.version, self.note = how, version, note
+    def __init__(self, how: str, version: str = "", note: str = "", hidden: bool = False):
+        self.how, self.version, self.note, self.hidden = how, version, note, hidden
         self.ok = how == "ok"
 
 
@@ -206,9 +215,9 @@ def _which(deps: Dependencies, name: str, folders: list[str], on_path: bool = Tr
 
 def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | None, str]:
     """(where the item is, what is missing of it). A variable that names it wins, as it does in boardman."""
-    env, v = item.get("env"), None
-    if env:
-        v = deps.env.get(env) or deps.added["set"].get(env)
+    env = item.get("env")
+    theirs = deps.env.get(env) if env else None
+    v = theirs or (deps.added["set"].get(env) if env else None)
     if "program" in item:
         wanted = item["program"] if isinstance(item["program"], list) else [item["program"]]
         inside = deps.places(item.get("in", []))
@@ -216,7 +225,7 @@ def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | N
             at = next((w for n in wanted[0].split("|") if (w := shutil.which(n, path=v) if os.path.isdir(v) else shutil.which(v))), None)
             if not at:
                 return None, f"{env}={v}: nothing there. Correct it or take it away"
-            return at, ""
+            inside, wanted = [v if os.path.isdir(v) else os.path.dirname(v), *inside], [at.replace(os.sep, "/"), *wanted[1:]]
         at = [_which(deps, n, inside, on_path) for n in wanted]
         if gone := [n.split("|")[0] for n, w in zip(wanted, at) if not w]:
             return None, f"no {', '.join(gone)}" if len(wanted) > 1 else ""
@@ -228,10 +237,10 @@ def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | N
             return None, f"{env}={v}: no {item.get('has') or 'folder'} there. Correct it or take it away"
     else:
         where = v or ""
-    if "file" in item and not v:
+    if "file" in item and not theirs:
         each = [deps.places([f]) for f in item["file"]]
         if not (all(each) if item.get("all") else any(each)):
-            return None, "a part of it is missing" if where else ""
+            return None, f"no {(deps.fill(next(f for f, e in zip(item['file'], each) if not e)) or ['?'])[0]}" if where or item.get("all") else ""
         where = where or next(e[0] for e in each if e)
     return where or None, ""
 
@@ -239,17 +248,24 @@ def _look(deps: Dependencies, item: dict, on_path: bool = True) -> tuple[str | N
 def check(deps: Dependencies, item: dict) -> State:
     """How the item stands on this computer. Changes nothing but deps.found."""
     s = _check(deps, item)
-    if s.how in ("old", "new", "broken") and "in" in item and "env" in item and not deps.env.get(item["env"]):
-        # the first one found is no good, but its variable can name another
+    if s.how in ("old", "new", "broken") and "in" in item and not deps.env.get(item.get("env")):
+        bad = deps.found.get(item["name"])
         if (other := _check(deps, item, on_path=False)).ok:
-            return other
+            if "env" in item:
+                return other            # its variable names the good one, whatever comes first on PATH
+            good = deps.found.pop(item["name"])
+            return State(s.how, s.version, f"{s.note}. A good one is there too, {good}, but the other comes first on PATH: take that off PATH", hidden=True)
+        if bad:
+            deps.found[item["name"]] = bad
+    if s.how == "missing" and not {"get", "packages", "comes_with"} & set(item):
+        s.how = "unsupported"
     return s
 
 
 def _check(deps: Dependencies, item: dict, on_path: bool = True) -> State:
     deps.found.pop(item["name"], None)
-    if not item["supported"]:
-        return State("unsupported")
+    if not {"packages", "program", "folder", "file"} & set(item):
+        return State("missing")
     if "packages" in item:
         python = deps.found.get("python")
         if not python:
@@ -257,9 +273,10 @@ def _check(deps: Dependencies, item: dict, on_path: bool = True) -> State:
         code, out = run_quietly([python, "-c", UNSATISFIED, json.dumps(item["packages"])])
         if code:
             return State("broken", note=said(out))
-        bad = json.loads(out.splitlines()[-1])
+        if bad := json.loads(out.splitlines()[-1]):
+            return State("missing", note=", ".join(bad))
         deps.found[item["name"]] = python
-        return State("missing", note=", ".join(bad)) if bad else State("ok")
+        return State("ok")
     where, note = _look(deps, item, on_path)
     if not where:
         return State("broken" if "Correct it" in note else "missing", note=note)
@@ -275,9 +292,9 @@ def _check(deps: Dependencies, item: dict, on_path: bool = True) -> State:
         if "below" in item and numbers(version) >= numbers(item["below"]):
             return State("new", version, f"needs one before {item['below']}; this one is {where}")
     if "code" in item:
-        code, out = run_quietly([where, "-c", item["code"]])
+        code, out = run_quietly([where, "-c", deps.one(item["code"])])
         if code:
-            return State("broken", version, f"{where} can't run `{item['code'][:60]}`: {said(out).splitlines()[-1] if said(out) else code}")
+            return State(item.get("code_fails", "broken"), version, f"{where}: {said(out).splitlines()[-1]}" if said(out) else "")
     deps.found[item["name"]] = where
     return State("ok", version)
 
@@ -314,7 +331,7 @@ class Installer:
     def install(self, item: dict, way: dict):
         by = self.by(way)
         self.deps.added["set"].pop(item.get("env"), None)       # an earlier run's, which isn't good enough
-        self.tried(lambda: getattr(self, f"get_{by}")(way[by], way, item), by in ("run", "pip", "venv", "winget", "choco", "brew"))
+        self.tried(lambda: getattr(self, f"get_{by}")(way[by], way, item), by in ("run", "pip", "venv", "choco", "brew"))
         if by in ("winget", "choco"):
             self.path_from_registry()
         if then := way.get("then") or item.get("then"):
@@ -327,8 +344,8 @@ class Installer:
         for n in range(TRIES if again else 1):
             try:
                 return do()
-            except Failed:
-                if n == TRIES - 1 or not again:
+            except Failed as e:
+                if n == TRIES - 1 or not again or isinstance(e, Refused):
                     raise
                 time.sleep(WAIT_S * (n + 1))
 
@@ -377,7 +394,7 @@ class Installer:
             if size and got != size:
                 raise Failed(f"{url}: the download broke off")
             if h.hexdigest() != digest:
-                raise Failed(f"{url} is not the file that dependencies.json names (its {kind} is {h.hexdigest()}): not used")
+                raise Refused(f"{url} is not the file that dependencies.json names (its {kind} is {h.hexdigest()}): not used")
         self.tried(once)
         return file
 
@@ -411,39 +428,64 @@ class Installer:
             self.run([git, "init", "-q", str(at)])
             self.tried(lambda: self.run([git, "-C", str(at), "fetch", "-q", "--depth", "1", url, way["at"]]))
             self.run([git, "-C", str(at), "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"])
+            if way.get("submodules"):
+                self.tried(lambda: self.run([git, "-C", str(at), "submodule", "update", "-q", "--init", "--depth", "1"]))
             self.put(at, to)
 
     def get_apt(self, packages: list[str], way: dict, item: dict):
+        self.apt_ready(way, item)
+        self.apt_install(packages)
+
+    def apt_ready(self, way: dict, item: dict):
+        """Adds the source of the item's own, and stops when apt's version is one that boardman can't use."""
         if repository := way.get("repository"):
             self.add_repository(repository)
-        self.apt_update()
-        self.run(["apt-get", "install", "-y", "--no-install-recommends", *packages], admin=True)
+        self.apt_refresh()
+        m = re.search(r"Candidate:\s*(?:\d+:)?(\d\S*)", run_quietly(["apt-cache", "policy", way["apt"][0]], {**os.environ, "LC_ALL": "C"})[1])
+        if m and "min" in item and numbers(m[1]) < numbers(item["min"]):
+            raise Refused(f"apt has only {way['apt'][0]} {m[1]} here, and it must be {item['min']} or newer")
 
-    def apt_update(self):
+    def apt_refresh(self):
         if not self.apt_is_fresh:
-            self.tried(lambda: self.run(["apt-get", "update"], admin=True))
+            with contextlib.suppress(Failed):       # one bad source of the user's own; what can't be installed then says so itself
+                self.run([*APT_GET, "update"], admin=True)
             self.apt_is_fresh = True
 
+    def apt_install(self, packages: list[str]):
+        self.apt_refresh()
+        self.run([*APT_GET, "install", "-y", "--no-install-recommends", *packages], admin=True)
+
     def add_repository(self, r: dict):
-        """A maker's own package source with its key, unless this computer has it already."""
-        there = "".join(p.read_text(encoding="utf-8", errors="replace") for d in ("/etc/apt/sources.list", "/etc/apt/sources.list.d")
-                        for p in ([Path(d)] if Path(d).is_file() else Path(d).glob("*") if Path(d).is_dir() else []) if p.is_file())
-        if any(s in ln for s in r["same_as"] for ln in there.splitlines() if not ln.lstrip().startswith("#")):
+        """A maker's own package source with its key, unless this computer has it already. One that doesn't work is taken away again: apt
+        would stop at it from then on, for the user's own packages too."""
+        if any(s in ln for s in r["same_as"] for ln in apt_sources()):
             return
         suite, key = self.deps.one(r["suite"]), f"/usr/share/keyrings/boardman-{r['name']}.gpg"
+        source = f"/etc/apt/sources.list.d/boardman-{r['name']}.list"
+        try:
+            with urllib.request.urlopen(f"{r['url']}/dists/{suite}/InRelease", timeout=60):
+                pass
+        except urllib.error.HTTPError as e:
+            raise Refused(f"{r['url']} has nothing for this system ({suite}): it answers {e.code}") from None
+        except OSError as e:
+            raise Failed(f"{r['url']}: {e}") from None
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "key").write_bytes(base64.b64decode(r["key"]))
             (Path(tmp) / "list").write_text(f"deb [signed-by={key}] {r['url']} {suite} {r['parts']}\n", encoding="utf-8")
             self.run(["install", "-m", "644", f"{tmp}/key", key], admin=True)
-            self.run(["install", "-m", "644", f"{tmp}/list", f"/etc/apt/sources.list.d/boardman-{r['name']}.list"], admin=True)
-        self.apt_is_fresh = False
+            self.run(["install", "-m", "644", f"{tmp}/list", source], admin=True)
+        try:
+            # this source alone, so that another one's trouble isn't taken for its own
+            self.run([*APT_GET, "update", "-o", f"Dir::Etc::sourcelist={source}", "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0", "--error-on=any"], admin=True)
+        except Failed:
+            self.run(["rm", "-f", source, key], admin=True)
+            raise
 
     def get_deb(self, url: str, way: dict, item: dict):
         with tempfile.TemporaryDirectory() as tmp:
             os.chmod(tmp, 0o755)        # apt reads it as a user of its own
             file = self.fetch(url, way["hash"], Path(tmp))
-            self.apt_update()
-            self.run(["apt-get", "install", "-y", "--no-install-recommends", str(file)], admin=True)
+            self.apt_install([str(file)])
 
     def get_winget(self, name: str, way: dict, item: dict):
         self.run(["winget", "install", "--exact", "--id", name, *(["--version", way["version"]] if "version" in way else []), "--source", "winget",
@@ -456,23 +498,23 @@ class Installer:
         self.run(["brew", "install", *words])
 
     def get_venv(self, folder: str, way: dict, item: dict):
-        """A Python environment: made with the first of the Pythons in `from` that can run the item's `code`, then `pip` into it."""
+        """A Python environment: made with the first of the Pythons in `from` that can run `must`, then `pip` into it."""
         at = Path(self.deps.one(folder))
-        python = at / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        if not python.exists():
-            if at.exists() and any(at.iterdir()):
+        python, must = at / ("Scripts/python.exe" if os.name == "nt" else "bin/python"), way.get("must", "")
+        if not python.exists() or run_quietly([str(python), "-c", "import pip"])[0]:        # none, or one that was broken off
+            if at.exists() and any(at.iterdir()) and not (at / "pyvenv.cfg").exists():
                 raise Failed(f"{at} is there and isn't a Python environment: move it away and run this again")
             tried = []
             for base in self.deps.places(way["from"]):
-                code, out = run_quietly([base, "-c", item.get("code", "")])
+                code, out = run_quietly([base, "-c", must])
                 if not code:
                     break
                 tried.append(f"{base}: {(said(out).splitlines() or ['?'])[-1]}")
             else:
-                raise Failed(f"no Python that can run `{item.get('code', '')}`. " + ("; ".join(tried) or f"None at {', '.join(way['from'])}"))
+                raise Failed(f"no Python that can run `{must}`. " + ("; ".join(tried) or f"None at {', '.join(way['from'])}"))
             self.run([base, "-m", "venv", *(["--system-site-packages"] if way.get("system_packages") else []), str(at)])
-        elif "code" in item and run_quietly([str(python), "-c", item["code"]])[0]:
-            raise Failed(f"{at} is there, but its Python can't run `{item['code']}`: it was made with another one. Move it away and run this again")
+        elif run_quietly([str(python), "-c", must])[0]:
+            raise Failed(f"{at} is there, but its Python can't run `{must}`: it was made with another one. Move it away and run this again")
         if "pip" in way:
             self.run([str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", *way["pip"]])
 
@@ -508,7 +550,20 @@ class Installer:
             self.deps.added["path"] += [p for p in now.split(os.pathsep) if p and p not in self.deps.added["path"] and p not in self.deps.first_path.split(os.pathsep)]
 
 
+def apt_sources() -> list[str]:
+    """The lines of the package sources that apt uses."""
+    out = []
+    for p in [Path("/etc/apt/sources.list"), *Path("/etc/apt/sources.list.d").glob("*.list"), *Path("/etc/apt/sources.list.d").glob("*.sources")]:
+        with contextlib.suppress(OSError):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            if not re.search(r"(?im)^Enabled:\s*no", text):
+                out += [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    return out
+
+
 def unpack(file: Path, to: Path):
+    if os.name == "nt":
+        to = Path("\\\\?\\" + os.path.abspath(to))        # else Windows stops at paths of 260 characters
     to.mkdir()
     if file.suffix == ".zip":
         with zipfile.ZipFile(file) as z:
@@ -544,6 +599,13 @@ def settings(deps: Dependencies, items: list[dict]) -> dict:
     return out
 
 
+def told(deps: Dependencies, item: dict) -> bool:
+    """Whether what boardman has been told is enough for it to find this one."""
+    new = settings(deps, [item])
+    same = {k: os.path.normcase(v) for k, v in deps.added["set"].items()}
+    return all(same.get(k) == os.path.normcase(v) for k, v in new["set"].items()) and all(p in deps.added["path"] for p in new["path"])
+
+
 def write_settings(deps: Dependencies, new: dict) -> Path:
     """Beside what earlier runs wrote there, as far as that still exists."""
     old = deps._added()
@@ -576,7 +638,7 @@ def short(item: dict) -> str:
     return re.split(r"[:,(]", plain(item["title"]))[0].strip()
 
 
-WORDS = {"ok": "ok", "missing": "missing", "old": "too old", "new": "too new", "broken": "not working", "unsupported": "not here"}
+WORDS = {"ok": "ok", "missing": "missing", "old": "too old", "new": "too new", "broken": "not working", "untold": "not told", "unsupported": "not here"}
 
 
 def show(deps: Dependencies, items: list[dict], states: dict[str, State]):
@@ -598,16 +660,22 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", nargs="*", help="groups or items; `all`; without any, the usual groups")
     ap.add_argument("--without", nargs="+", default=[], metavar="WHAT", help="groups or items to leave out")
-    ap.add_argument("--check", action="store_true", help="only say what is there; exit code 1 if something is missing")
+    ap.add_argument("--check", action="store_true", help="only say what is there; exit code 1 if something isn't")
     ap.add_argument("--dry-run", action="store_true", help="only say what would be installed")
     ap.add_argument("--yes", action="store_true", help="don't ask")
     ap.add_argument("--no-admin", action="store_true", help="skip what needs administrator rights")
     ap.add_argument("--verbose", action="store_true", help="show what the installers say")
     ap.add_argument("--github", action="store_true", help="also write the settings for the later steps of a GitHub workflow")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")        # what an installer says may hold letters that this screen can't show
     deps = Dependencies(json.loads(LIST.read_text(encoding="utf-8")), system_names(), dict(os.environ))
     items = deps.chosen(a.what or (["all"] if a.check else []), a.without)
     states = {i["name"]: check(deps, i) for i in items}
+    if a.check:
+        for i in items:
+            if states[i["name"]].ok and not told(deps, i):
+                states[i["name"]] = State("untold", states[i["name"]].version, f"it is there, {deps.found[i['name']]}, but boardman doesn't know that yet")
     print(f"boardman's dependencies on {os_release().get('PRETTY_NAME') or platform.platform()}")
     show(deps, items, states)
     return finish(deps, items, states, a)
@@ -618,16 +686,21 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
     if a.check:
         gone = [i for i in items if not states[i["name"]].ok]
         print(f"\n{len(items) - len(gone)} of {len(items)} are there." + (f" To add the rest: {command('all' if not a.what else ' '.join(a.what))}" if todo else ""))
-        return 1 if todo else 0
+        return 1 if gone else 0
     installer = Installer(deps, a.verbose)
     ways, left = {}, {}
     for i in todo:
         way = {"pip": i["packages"]} if "packages" in i else installer.way(i)
-        if deps.env.get(i.get("env")):
+        never = [d for d in i["needs"] if d in left or d in states and states[d].how == "unsupported"]
+        if never and "comes_with" not in i:
+            left[i["name"]] = f"needs {', '.join(short(deps.items[d]) for d in never)} first"
+        elif states[i["name"]].hidden:
+            left[i["name"]] = states[i["name"]].note
+        elif deps.env.get(i.get("env")):
             left[i["name"]] = f"{i['env']} is set to {deps.env[i['env']]}. {states[i['name']].note}"
         elif not way:
             left[i["name"]] = f"it comes with {short(deps.items[i['comes_with']])}, but isn't in the one on this computer" if "comes_with" in i else \
-                f"none of {', '.join(sorted({installer.by(g) for g in i.get('get', [])}))} is on this computer"
+                f"none of {', '.join(sorted({installer.by(g) for g in i['get']}))} is on this computer"
         elif a.no_admin and installer.needs_admin(way):
             left[i["name"]] = "needs administrator rights"
         else:
@@ -648,6 +721,8 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
                 states[i["name"]] = check(deps, i)
                 if states[i["name"]].ok:
                     left.pop(i["name"])
+                elif not states[i["comes_with"]].ok:
+                    left[i["name"]] = f"needs {short(deps.items[i['comes_with']])} first"
     new = settings(deps, items)
     at = write_settings(deps, new)
     if a.github:
@@ -693,12 +768,12 @@ def agreed(ways: dict, installer: Installer, left: dict) -> bool:
 def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Installer, states: dict, left: dict):
     print(f"\nWhat the installers say goes to {installer.log}")
     deps.tools.mkdir(parents=True, exist_ok=True)
-    items = together(items, ways, installer, states, deps)
+    together(items, ways, installer, states, deps)
     for n, i in enumerate(items, 1):
         name = i["name"]
         if states[name].ok:
             continue
-        if lacks := [d for d in i["needs"] if d in states and not states[d].ok and states[d].how != "unsupported"]:
+        if lacks := [d for d in i["needs"] if d in states and not states[d].ok]:
             left[name] = f"needs {', '.join(short(deps.items[d]) for d in lacks)} first"
             continue
         print(f"[{n}/{len(items)}] {short(i)} ...", flush=True)
@@ -710,30 +785,34 @@ def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Inst
                     log.write(f"\n{name} took {(free - shutil.disk_usage(deps.tools).free) / 1e6:.0f} MB\n")
         except Failed as e:
             left[name] = str(e)
+        except Exception as e:      # whatever goes wrong with one, the others are still installed
+            left[name] = f"{type(e).__name__}: {e}"
         states[name] = check(deps, i)
+        write_settings(deps, settings(deps, [i]))       # at once: a run that is broken off leaves nothing that boardman can't find
         if states[name].ok:
             left.pop(name, None)
         elif name not in left:
             left[name] = f"installed, but {WORDS[states[name].how]}" + (f": {states[name].note}" if states[name].note else "")
 
 
-def together(items: list[dict], ways: dict, installer: Installer, states: dict, deps: Dependencies) -> list[dict]:
+def together(items: list[dict], ways: dict, installer: Installer, states: dict, deps: Dependencies):
     """All of apt's packages in one go, which is much faster. If that fails, each item is tried by itself."""
-    mine = [i for i in items if installer.by(ways[i["name"]]) == "apt"]
+    mine = []
+    for i in items:
+        if installer.by(ways[i["name"]]) == "apt":
+            with contextlib.suppress(Failed):           # it is tried again by itself, and says then what is wrong
+                installer.apt_ready(ways[i["name"]], i)
+                mine.append(i)
     if len(mine) > 1:
         packages = [p for i in mine for p in ways[i["name"]]["apt"]]
         print(f"{len(packages)} packages with apt ...", flush=True)
         try:
-            for i in mine:
-                if r := ways[i["name"]].get("repository"):
-                    installer.add_repository(r)
-            installer.get_apt(packages, {}, {})
+            installer.apt_install(packages)
         except Failed as e:
             print(f"  not all at once ({str(e).splitlines()[-1][:150]}): one after the other")
-            return items
+            return
         for i in mine:
             states[i["name"]] = check(deps, i)
-    return items
 
 
 def tell(deps: Dependencies, items: list[dict], states: dict, left: dict, at: Path) -> int:
@@ -745,14 +824,15 @@ def tell(deps: Dependencies, items: list[dict], states: dict, left: dict, at: Pa
             print("\n".join(f"  {ln}" for ln in left[i["name"]].splitlines()))
             if "site" in i:
                 print(f"  By hand: {i['site']}")
-    if other := [short(i) for i in items if states[i["name"]].how == "unsupported"]:
+    other = [short(i) for i in items if states[i["name"]].how == "unsupported"]
+    if other:
         print(f"\nNOT HERE: {', '.join(other)}. No way to install these on this system is known: see above what that blocks.")
     if left:
         print(f"\nRun it again when that is put right: what is done stays done. All of the installers' output: {deps.tools / 'install.log'}")
     if deps.found.get("packages"):
         for n in deps.next:
             print(f"\n{n['for']}:\n  {deps.one(n['run'])}")
-    return 1 if left else 0
+    return 1 if left or other else 0
 
 
 if __name__ == "__main__":

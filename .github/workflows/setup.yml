@@ -58,11 +58,9 @@ jobs:
     name: macOS
     runs-on: macos-15
     timeout-minutes: 45
-    continue-on-error: true     # not promised: this says how far it gets
     steps:
-      - uses: actions/checkout@v4
-      - name: Install
-        run: python3 install.py --yes
-      - name: The server and a job for each group
-        if: always()
-        run: .venv/bin/python tests/setup_check.py boards simulation firmware
+      - name: Which Python KiCad brings
+        run: |
+          brew install --cask kicad > /dev/null
+          p=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3
+          "$p" -c "import sys, pcbnew; print(sys.version, pcbnew.Version())"
