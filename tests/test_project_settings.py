@@ -75,6 +75,20 @@ def test_a_board_reached_by_another_path_or_read_by_another_tool_first(board, wo
     load(board)
     B.place_footprint(str(link / Path(board).name), "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
     assert _track(board) == 0.24
+    for path, width in ((board, 0.31), (str(link / Path(board).name), 0.32), (board, 0.33)):
+        set_net_class(path, "Default", track_width_mm=width)        # what each way of writing it saves, the other reads
+        forget()
+        for other in (board, str(link / Path(board).name)):
+            assert _class_info(_classes(load(other))["Default"])["track_width_mm"] == width
+            forget()
+
+
+def test_a_tool_that_reads_a_board_by_itself_sees_the_change_too(board):
+    from kicad_mcp.app import read_board
+    read_board(board)
+    _change(board, 0.41)
+    b = read_board(board)
+    assert _class_info(_classes(b)["Default"])["track_width_mm"] == 0.41 and b is not load(board)
 
 
 def test_every_board_still_held_is_refused(board):
