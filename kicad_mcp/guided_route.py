@@ -317,8 +317,8 @@ def _plane_layers(b) -> dict[str, bool]:
 
 def _kept_whole(b, plan: dict | None) -> dict | None:
     """The plan with the planes closed to the router's last resort, a track across one. None where there is no plane,
-    or the plan says itself what may be done with them."""
-    if "plane_rescue" in ((plan or {}).get("global") or {}) or not _plane_layers(b):
+    or the plan says itself what may be done with them: by plane_rescue, or by naming the layers, which are then the layers."""
+    if {"plane_rescue", "layers"} & set((plan or {}).get("global") or {}) or not _plane_layers(b):
         return None
     return {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "plane_rescue": False}}
 

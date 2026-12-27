@@ -1934,7 +1934,7 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
             idle = 0
             if rs["crossed"]:           # a plan, nothing was laid yet
                 step, before, was = state.begin(), _save(ctx, [idx, *crossed]), dict(bones)
-                pads = _lift_dogbones(ctx, rs["crossed_pieces"])
+                pads = _lift_dogbones(ctx, rs.get("crossed_pieces") or ())
                 for v in crossed:
                     _rip(ctx, v)
                 aside = crossed + _cascade(ctx, crossed, before)
@@ -1945,7 +1945,7 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                     _restore(ctx, before)
                     bones.clear()
                     bones.update(was)
-                    walls.update(p for p in rs["crossed_pieces"] if state.piece(p).protected)
+                    walls.update(p for p in rs.get("crossed_pieces") or () if state.piece(p).protected)
                     queue.append(idx)
                     continue
                 state.commit(step)

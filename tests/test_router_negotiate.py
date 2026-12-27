@@ -99,10 +99,10 @@ def _world(allowed: dict, placed: dict, *, lifted: dict | None = None, cost: int
                     state.add(conn.idx, conn.net, s)
                 return {"ok": True, "pieces": [], "crossed": {}}
         if soft_cost is not None:          # a soft search adds nothing and names what it would cross
-            for w in options:
-                hit = [held[s] for s in w if s in held]
-                if all(soft_cost(p) is not None for p in hit):
-                    return {"ok": True, "pieces": [], "crossed": {p.conn: 1 for p in hit}}
+            hits = [[held[s] for s in w if s in held] for w in options]
+            hits = [h for h in hits if all(soft_cost(p) is not None for p in h)]
+            if hits:                       # the cheapest, the first of several as cheap
+                return {"ok": True, "pieces": [], "crossed": {p.conn: 1 for p in min(hits, key=lambda h: sum(map(soft_cost, h)))}}
         return {"ok": False, "pieces": [], "crossed": {}, "fail": {"reason": "exhausted"}}
 
     return ctx, SimpleNamespace(route_conn=route_conn, STUB=False)
