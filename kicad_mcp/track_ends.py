@@ -59,11 +59,70 @@ def brushing(b, only=None) -> list[tuple]:
                     continue
                 if seated and isinstance(i, pcbnew.PCB_TRACK) and not isinstance(i, pcbnew.PCB_VIA):
                     continue        # it goes on in another track here: passing one by is no end
+                if any(o.m_Uuid == i.m_Uuid and to.m_Uuid == t.m_Uuid for o, _, to in out):
+                    continue        # two ends that touch each other want one piece between them
                 out.append((t, end, i))
     done = {i.m_Uuid.AsString() for _, _, i in out}
     for i in [*b.GetPads(), *(t for t in b.GetTracks() if isinstance(t, pcbnew.PCB_VIA))]:
         if i.m_Uuid.AsString() not in done and i.GetNetCode():
             out += _passed_by(i, nets[i.GetNetCode()], only)
+    poured = {z.GetNetCode() for z in b.Zones()}
+    for code, items in nets.items():
+        if code and code not in poured:
+            out += _apart(items, out, only)
+    return out
+
+
+def _apart(items: list, found: list, only) -> list[tuple]:
+    """Where two groups of a net's copper, each well joined in itself, hang together by the edge of a track alone, though
+    every pad has a track that ends well in it: [(track, the point on it, what it touches)], one for each such pair."""
+    group = {i.m_Uuid.AsString(): i.m_Uuid.AsString() for i, _ in items}
+
+    def top(u):
+        while group[u] != u:
+            group[u] = u = group[group[u]]
+        return u
+    for t, _, i in found:
+        if t.GetNetCode() == items[0][0].GetNetCode():
+            group[top(t.m_Uuid.AsString())] = top(i.m_Uuid.AsString())
+    plain = lambda i: isinstance(i, pcbnew.PCB_TRACK) and not isinstance(i, pcbnew.PCB_VIA)  # noqa: E731
+    edges = []
+    for k, (t, box) in enumerate(items):
+        for i, ibox in items[k + 1:]:
+            if not box.Intersects(ibox):
+                continue
+            if not plain(t):
+                if plain(i):
+                    t_, i_ = i, t
+                else:           # a via in a pad, or pads on one another
+                    lids = [x for x in t.GetLayerSet().CuStack() if i.IsOnLayer(x)]
+                    if any(t.GetEffectiveShape(x).Collide(i.GetEffectiveShape(x), 0) for x in lids):
+                        group[top(t.m_Uuid.AsString())] = top(i.m_Uuid.AsString())
+                    continue
+            else:
+                t_, i_ = t, i
+            if not i_.IsOnLayer(t_.GetLayer()):
+                continue
+            line, half = pcbnew.SEG(t_.GetStart(), t_.GetEnd()), t_.GetWidth() // 2
+            if plain(i_):
+                ends = [(t_, p, i_) for p in (t_.GetStart(), t_.GetEnd())] + [(i_, p, t_) for p in (i_.GetStart(), i_.GetEnd())]
+                well = any(o.HitTest(p) for _, p, o in ends)
+                gap = lambda e: (_inside(e[2], e[1], 0) - e[1]).EuclideanNorm()  # noqa: E731
+                near = min(ends, key=gap)
+                touch = gap(near) <= half + i_.GetWidth() // 2
+            else:
+                shape = i_.GetEffectiveShape(t_.GetLayer())
+                well, touch, near = shape.Collide(line, 0), shape.Collide(line, half), (t_, line.NearestPoint(i_.GetPosition()), i_)
+            if well:
+                group[top(t_.m_Uuid.AsString())] = top(i_.m_Uuid.AsString())
+            elif touch:
+                edges.append((gap(near) if plain(i_) else 0, t_, i_, near))
+    out = []
+    for _, t, i, near in sorted(edges, key=lambda e: e[0]):
+        a, c = top(t.m_Uuid.AsString()), top(i.m_Uuid.AsString())
+        if a != c and (only is None or near[0].m_Uuid.AsString() in only):
+            out.append(near)
+            group[a] = c
     return out
 
 

@@ -126,3 +126,20 @@ def test_a_piece_that_reaches_no_pad_goes_and_nobody_elses_does(two):
     left = {t.m_Uuid.AsString() for t in load(two).GetTracks()}
     assert left == {*way, *mine, *ties} and not left & set(scrap)
     assert drop_islands(two, {mine[0]}) == 0
+
+
+def test_two_groups_that_hang_together_by_an_edge_are_joined_well(two):
+    """A capacitor's pad had a track ending well in it, and the track to the load went past its corner: 0.12 mm of overlap was
+    all that carried a supply on. Looked at pad by pad nothing was wrong."""
+    _lay(two, [("S", (120.825, 120), (123, 118), 0.2),                              # well into R1.2, and on to nowhere
+               ("S", (120.6, 119.45), (124, 119.45), 0.2), ("S", (124, 119.45), (129.175, 120), 0.2)])   # past the pad's top edge at 119.525
+    b = load(two)
+    (track, at, pad), = brushing(b)
+    assert pad.GetNumber() == "2" and track.GetStart() == pt(120.6, 119.45)
+    assert seat_ends(two, set()) == 1 and _well_in(two)
+
+
+def test_tracks_side_by_side_that_only_overlap_get_a_piece_between(two):
+    _lay(two, [("S", (120.825, 120), (125, 120), 0.2), ("S", (125.15, 120.02), (129.175, 120), 0.2)])
+    assert len(brushing(load(two))) == 1
+    assert seat_ends(two, set()) == 1 and _well_in(two)
