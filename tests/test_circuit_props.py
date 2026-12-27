@@ -97,9 +97,11 @@ def test_catches_a_dropout_that_leaves_the_rail_low_on_a_weak_port():
     assert "shrunk to" in rows["rails_in_range"]["failure"]
 
 
-def test_catches_a_rail_left_undamped_at_plug_in(work):
+def test_catches_a_rail_left_undamped_at_plug_in(work, monkeypatch):
     # R8 fitted as a short: plugging into a stiff 5.5 V port through a short cable rings +5V past
-    # the XC6206's 7 V absolute maximum. The board as first drawn had this.
+    # the XC6206's 7 V absolute maximum. The board as first drawn had this. The four cases drawn from
+    # 1000000 on have no such port: the ends of the supply's range must be tried whatever is drawn.
+    monkeypatch.setenv("PROPERTY_SEED_OFFSET", "1000000")
     rows, _ = _run(_copy(work, "R8", '"Value" "0.47"', '"Value" "0.001"'))
     assert rows["hot_plug_peak"]["passed"] is False
     assert "U3 v_abs" in rows["hot_plug_peak"]["failure"] and "shrunk to" in rows["hot_plug_peak"]["failure"]

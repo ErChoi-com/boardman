@@ -27,6 +27,7 @@ Part data (intent parts.<ref>, from the datasheet; stress.PART_KEYS):
 """
 from __future__ import annotations
 
+import itertools
 import math
 import random
 import re
@@ -237,6 +238,12 @@ def sample(B: Board, rng: random.Random) -> tuple:
         out.append(("temp", pick(*B.env["temp_c"])))
     out += [("tol", r, pick(-1.0, 1.0)) for r, m in sorted(B.models.items()) if m.get("tol")]
     return tuple(out)
+
+
+def corners(**ends) -> list:
+    """Every combination of the ends given, {deviation: (values)}, as cases. The worst case mostly is one of them, and a few
+    cases drawn at random can miss it (a stiff 5.5 V port with a short cable, say)."""
+    return [tuple(zip(ends, v)) for v in itertools.product(*ends.values())]
 
 
 def _case(B: Board, devs) -> dict:
@@ -512,11 +519,11 @@ def _prop(results, name, template, catches, area, fn, B):
     results.append(row)
 
 
-def _sampled(B, run, check, seeds):
-    """bounded: for_all over seeded cases, all simulated in one batch (run is _memo'd); a failing case
-    is shrunk towards nominal, each shrink step one more ngspice run."""
+def _sampled(B, run, check, seeds, first=()):
+    """bounded: the cases in first (the supply's corners), then for_all over seeded cases, all simulated in one batch (run is _memo'd); a failing
+    case is shrunk towards nominal, each shrink step one more ngspice run."""
     off = P._seed_offset()
-    cases = [sample(B, random.Random(s + off)) for s in seeds]
+    cases = [*first] + [sample(B, random.Random(s + off)) for s in seeds]
     run(cases)
 
     def one(case):
@@ -524,7 +531,12 @@ def _sampled(B, run, check, seeds):
         if bad:
             raise AssertionError("; ".join(bad))
     try:
-        return P.for_all(lambda rng: sample(B, rng), one, seeds=seeds, template="bounded")
+        for c in first:
+            try:
+                one(c)
+            except AssertionError as e:
+                raise P.PropertyFailure(f"bounded broken at a corner of the supply: {e}\n  case: {c}") from None
+        return len(first) + P.for_all(lambda rng: sample(B, rng), one, seeds=seeds, template="bounded")
     except P.PropertyFailure as e:
         first = next(c for c in cases if check(c, run([c])[0]))
         raise P.PropertyFailure(f"{e}\n  {_shrunk(lambda c: bool(check(c, run([c])[0])), first)}") from None
@@ -556,7 +568,8 @@ def circuit_layer(schematic: str, intent, seeds=CIRCUIT_SEEDS) -> tuple[list, di
     run_dc = _memo(lambda cs: dc(B, cs))
     _prop(res, "rails_in_range", "bounded", "a rail or a chip's supply that leaves its range at some supply "
           "voltage, load, part tolerance or temperature", "dc",
-          lambda: _sampled(B, run_dc, lambda c, v: _outside(v, limits), seeds), B)
+          lambda: _sampled(B, run_dc, lambda c, v: _outside(v, limits), seeds,
+                           corners(vbus=USB["vbus"], load=(0.1, 1.0), cable_r=USB["cable_r"])), B)
 
     def mono():
         def pairs(rng):
@@ -585,6 +598,7 @@ def circuit_layer(schematic: str, intent, seeds=CIRCUIT_SEEDS) -> tuple[list, di
     if B.usb:
         caps = {r: m for r, m in B.models.items() if m["kind"] == "C" and m.get("rating")}
         run_hot = _memo(lambda cs: hot(B, cs))
+        stiff = corners(vbus=USB["vbus"][1:], load=(0.1,), cable_l=USB["cable_l"], cable_r=USB["cable_r"])
 
         absmax = [x for x in limits if "absolute" in x[3]]
 
@@ -597,11 +611,11 @@ def circuit_layer(schematic: str, intent, seeds=CIRCUIT_SEEDS) -> tuple[list, di
             return bad
         _prop(res, "hot_plug_peak", "bounded", "plugging in rings the cable against the input capacitors past "
               "a part's absolute maximum (a regulator input, a capacitor, a chip's supply)", "dc",
-              lambda: _sampled(B, run_hot, hot_ok, seeds), B)
+              lambda: _sampled(B, run_hot, hot_ok, seeds, stiff), B)
         _prop(res, "inrush_charge", "bounded", "more capacitance on VBUS than USB lets a device charge at once",
               "dc", lambda: _sampled(B, run_hot, lambda c, h: [
                   f"{h['charge'] * 1e6:.1f} µC drawn at plug-in, USB allows {USB['inrush_c'] * 1e6:g} µC"]
-                  if h["charge"] > USB["inrush_c"] else [], seeds), B)
+                  if h["charge"] > USB["inrush_c"] else [], seeds, stiff), B)
 
         def strike():
             kv = max(B.env.get("esd_kv", 0.0), USB["esd_kv"])   # the intent can raise the strike, not lower it
