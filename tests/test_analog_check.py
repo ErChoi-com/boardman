@@ -711,3 +711,69 @@ def test_hostile_intents_never_crash(work):
     from kicad_mcp.design_check import load_intent
     P.never_crashes(lambda c: load_intent(c, sch), gen, allowed=ALLOWED, seeds=range(150))
 
+
+
+# ----------------------------------------------------------------------------- rails: which are held, which are solved
+def _filtered_supply(sch, r="100", c="4.7u"):
+    """LDO U2 makes +3V3 from +5V; R1 and C1 filter it into VPLL, the ATtiny85 U1's supply; R3 pulls U1.2 (PB3) up to
+    +3V3; U1.5 (PB0) drives SIG, which goes through R2 and C2 to OUT."""
+    SC.add_symbol(sch, "Regulator_Linear:AP2112K-3.3", 40, 60, ref="U2", value="AP2112K-3.3", footprint="Package_TO_SOT_SMD:SOT-23-5")
+    SC.add_symbol(sch, "MCU_Microchip_ATtiny:ATtiny85-20P", 160, 100, ref="U1", value="ATtiny85", footprint="Package_DIP:DIP-8_W7.62mm")
+    for ref, v, x in (("R1", r, 80), ("R2", "1k", 100), ("R3", "10k", 120)):
+        SC.add_symbol(sch, "Device:R", x, 60, ref=ref, value=v, footprint=_RFP)
+    for ref, v, x in (("C1", c, 80), ("C2", "1n", 100)):
+        SC.add_symbol(sch, "Device:C", x, 160, ref=ref, value=v, footprint=_CFP)
+    for pin, net in (("U2.1", "+5V"), ("U2.3", "+5V"), ("U2.2", "GND"), ("U2.5", "+3V3"), ("R1.1", "+3V3"), ("R3.1", "+3V3"),
+                     ("C1.2", "GND"), ("C2.2", "GND"), ("U1.4", "GND")):
+        SC.connect_power(sch, pin, net)
+    for pin, net in (("R1.2", "VPLL"), ("C1.1", "VPLL"), ("U1.8", "VPLL"), ("R3.2", "PULLED"), ("U1.2", "PULLED"),
+                     ("U1.5", "SIG"), ("R2.1", "SIG"), ("R2.2", "OUT"), ("C2.1", "OUT")):
+        SC.label_pin(sch, pin, net)
+
+
+_RAILS = {"+5V": 5, "+3V3": 3.3, "VPLL": 3.3}
+_PINS = {"U1": {"kind": "input", "pins": ["2"]}}
+
+
+def test_a_rail_behind_a_filter_comes_up_with_the_rail_that_feeds_it(work):
+    """VPLL is in the intent's rails, and behind 100 ohm and 4.7 uF from +3V3, which comes up at 5 ms: it settles to 1 % at
+    5 ms + the ramp's lag + ln(100) time constants, not in the 1 ms of a rail with a source of its own. Catches: a filtered
+    rail held at its nominal voltage, up before what feeds it."""
+    sch = _new(work)
+    _filtered_supply(sch)
+    out = _A().check_analog(sch, {"rails": _RAILS, "analog": {"models": _PINS, "startup": {
+        "rails": {"+3V3": {"delay_ms": 5, "rise_ms": 0.01}}, "stop_ms": 20, "margin_v": 5, "settle": {"VPLL": {"by_ms": 10, "to": "3.3±1%"}}}}})
+    assert _rel(_one(out, "startup_settle")["value"], 5 + 0.47 * math.log(100), 0.02), out
+    given = _A().check_analog(sch, {"rails": _RAILS, "analog": {"models": _PINS, "startup": {        # its own ramp, when the intent gives one
+        "rails": {"VPLL": {"delay_ms": 2, "rise_ms": 1}}, "stop_ms": 20, "margin_v": 5, "settle": {"VPLL": {"by_ms": 10, "to": "3.3±1%"}}}}})
+    assert _rel(_one(given, "startup_settle")["value"], 2.99, 0.01), given
+
+
+def test_a_rails_own_filter_can_be_looked_at(work):
+    """The same filter by its attenuation from +3V3: 1/(2*pi*R*C) by hand. Catches: the rail's own source shorting it."""
+    sch = _new(work)
+    _filtered_supply(sch)
+    out = _A().check_analog(sch, {"rails": _RAILS, "tolerance": {"R": 0, "C": 0}, "analog": {
+        "ac": {"PLL": {"in": "+3V3", "out": "VPLL", "f3db": [1, 1e6], "passband": 1}}}})
+    assert _rel(_one(out, "ac_f3db")["value"], 1 / (2 * math.pi * 100 * 4.7e-6), 0.01), out
+    held = _A().check_analog(sch, {"rails": _RAILS, "analog": {"ac": {"LDO": {"in": "VPLL", "out": "+3V3", "f3db": [1, 1e6]}}}})
+    assert not held["findings"] and "held" in held["needs"][0]["why"], held       # a regulator's output does stay held
+
+
+def test_a_chip_on_a_regulators_output_is_judged_at_power_up(work):
+    """U1's pin 2 is pulled to +3V3 while U1's supply lags behind its filter: 3.3 V against nothing, and the check says so.
+    Catches: every chip on a regulator's output left out because the regulator has no SPICE model."""
+    sch = _new(work)
+    _filtered_supply(sch)
+    out = _A().check_analog(sch, {"rails": _RAILS, "analog": {"models": _PINS, "startup": {
+        "rails": {"+3V3": {"delay_ms": 1, "rise_ms": 0.01}}, "stop_ms": 10, "margin_v": 0.3}}})
+    assert not _one(out, "startup_pin", "U1.2")["ok"] and not any("no pins judged on U1" in n for n in out.get("notes", [])), out
+
+
+def test_a_filter_is_judged_though_a_chip_drives_its_input(work):
+    """SIG is driven by a chip with no model: the source put on it is that chip. Catches: such a filter left unchecked."""
+    sch = _new(work)
+    _filtered_supply(sch)
+    out = _A().check_analog(sch, {"rails": _RAILS, "tolerance": {"R": 0, "C": 0}, "analog": {
+        "ac": {"LINE": {"in": "SIG", "out": "OUT", "f3db": [1, 1e9], "passband": 10}}}})
+    assert _rel(_one(out, "ac_f3db")["value"], 1 / (2 * math.pi * 1e3 * 1e-9), 0.01), out
