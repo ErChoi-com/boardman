@@ -260,9 +260,9 @@ def test_accesses_are_grouped_and_known_gaps_are_not_errors(work):
 def test_a_program_for_a_sister_chip_is_told(work):
     """By the start-up file that its debug information names, and by a stack above the RAM (128 KB on an F411: DS10314). Catches: an F405's program
     run on an F411 without a word; one built for the board's own chip, in another flash size, called foreign."""
-    for named, stack, said in (("startup_stm32f405xx.s", 0x20001000, "compiled for an STM32F405"), ("startup_stm32f411xe.s", 0x20001000, None),
-                               ("stm32f4xx.h", 0x20020000, None), ("", 0x20030000, "up to 0x20020000"), ("Inc/stm32f429xx.h", 0x20001000, "STM32F429")):
+    for i, (named, stack, said) in enumerate((("startup_stm32f405xx.s", 0x20001000, "compiled for an STM32F405"), ("startup_stm32f411xe.s", 0x20001000, None),
+                               ("stm32f4xx.h", 0x20020000, None), ("", 0x20030000, "up to 0x20020000"), ("Inc/stm32f429xx.h", 0x20001000, "STM32F429"))):
         elf = Path(_elf(work, 0x20000100))
         elf.write_bytes(elf.read_bytes().replace(struct.pack("<I", 0x20001000), struct.pack("<I", stack), 1) + b"\0" + named.encode() + b"\0")
-        out = F.run_firmware(_sch(work / f"{named[-14:-2]}{stack:x}", F411), str(elf), seconds=0.01)
+        out = F.run_firmware(_sch(work / f"b{i}", F411), str(elf), seconds=0.01)
         assert [said in e for e in out["errors"]] == ([True] if said else []), (named, out["errors"])

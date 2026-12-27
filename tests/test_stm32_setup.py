@@ -20,7 +20,7 @@ from quality import properties as P
 
 @pytest.mark.parametrize("chip", CHIPS)
 def test_a_clock_never_turned_on_is_an_error(work, chip):
-    """The ports' and APB1's enables left out, APB2's not. Catches: a family whose clock registers aren't read (Renode's F1 has none, an F0's and
+    """The ports' and APB1's enables left out, APB2's not. Catches: a family whose clock registers aren't seen (Renode's F1 has none, an F0's and
     an H7's give nothing back), the error said of the timer that has its clock."""
     sch, pins, elf = _made(work, chip, "", "-DFORGET")
     out = F.run_firmware(sch, elf, pins, seconds=0.02, out_dir=str(work / "r"))
@@ -78,8 +78,8 @@ def test_each_slip_is_told_and_a_right_setup_is_not():
     def run(c):
         value, _, pins, regs, rcc = c
         hz = {"usart1": 16e6}
-        errors, other, unchecked = U.judge(pins, chip_of([value]), regs, rcc, {"usart1"} if value.startswith("STM32F4") else set(), hz)
-        assert not errors and not other and not unchecked, " | ".join(errors + other + unchecked)
+        errors, other = U.judge(pins, chip_of([value]), regs, rcc, {"usart1"} if value.startswith("STM32F4") else set(), hz)
+        assert not errors and not other, " | ".join(errors + other)
 
     def slip(c):
         value, _, pins, regs, rcc = c

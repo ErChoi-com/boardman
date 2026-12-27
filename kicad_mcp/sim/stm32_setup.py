@@ -42,6 +42,15 @@ def probe(pins, chip: Chip | None, periph: dict) -> dict:
     return out
 
 
+def watch(chip: Chip | None) -> list[int]:
+    """The addresses of the RCC's enable registers, which a program writes to turn clocks on."""
+    if chip is None:
+        return []
+    series = chip.facts["series"]
+    at = {rcc_address(series) + o for _, o, _ in clock_enables(series).values()}
+    return sorted(at | ({a + H7_CORE_1[2] for a in at} if series == "stm32h7" else set()))
+
+
 def _on(name: str, cr1: int, series: str, old_uart: bool) -> bool:
     """Whether the peripheral's own enable bit is set."""
     kind = re.sub(r"\d+$", "", name)
@@ -75,22 +84,22 @@ def _wanted(d: dict, f1: bool) -> str | None:
     return "af" if d["role"] or unit == "TIM" and re.match(r"CH\d", line) else None
 
 
-def judge(pins: dict, chip: Chip, regs: dict, switched_on: dict[int, int] | None, old_uarts: set, apb_hz: dict[str, float] | None) -> tuple[list, list, list]:
-    """(errors, pins that ended otherwise than the pin file says, what could not be checked).
+def judge(pins: dict, chip: Chip, regs: dict, switched_on: dict[int, int], old_uarts: set, apb_hz: dict[str, float] | None) -> tuple[list, list]:
+    """(errors, pins that ended otherwise than the pin file says).
 
-    regs: probe()'s names with the values at the end; switched_on: offset in the RCC -> every bit that was ever written 1 there (None: not
-    known); old_uarts: those with an F1's registers; apb_hz: {peripheral: the clock of its APB}, where that is known."""
-    series, errors, other, unchecked = chip.facts["series"], [], [], []
+    regs: probe()'s names with the values at the end; switched_on: offset in the RCC -> every bit that was ever written 1 there;
+    old_uarts: those with an F1's registers; apb_hz: {peripheral: the clock of its APB}, where that is known."""
+    series, errors, other = chip.facts["series"], [], []
     f1 = series == "stm32f1"
     enables = clock_enables(series)
-    if series == "stm32h7" and switched_on:
+    if series == "stm32h7":
         lo, hi, up = H7_CORE_1
         switched_on = {**switched_on, **{o - up: v | switched_on.get(o - up, 0) for o, v in switched_on.items() if lo <= o < hi}}
 
     def dead(unit: str) -> str | None:
         """The enable bit that was never set, or None. One that was, and isn't any more, goes to `other`: the program may be asleep."""
         reg, at, bit = enables.get(unit, (None, 0, 0))
-        if not reg or switched_on is None:
+        if not reg:
             return None
         named = f"RCC {reg}, {'IOP' + unit[4:] if f1 and unit.startswith('GPIO') else unit}EN"
         if not switched_on.get(at, 0) >> bit & 1:
@@ -137,9 +146,6 @@ def judge(pins: dict, chip: Chip, regs: dict, switched_on: dict[int, int] | None
         how = next((h for u, ln, h in chip.functions(pin) if d["role"] == (u, ln)), None)
         if af is not None and isinstance(how, int) and af != how:
             errors.append(f"{pin}: set to alternate function {af}, and {d['function']} is {how} there: on the chip that line is dead, the simulator doesn't mind")
-    if switched_on is None:
-        unchecked.append("whether the firmware turned the clocks of what it uses on is not checked: Renode's file for this chip keeps nothing of the RCC")
-    else:
-        errors += [f"{port}: the firmware sets {pin} up and never turned the port's clock on ({bit}): on the chip its pins do nothing, the simulator doesn't mind"
-                   for port, pin in sorted(reached.items()) if (bit := dead(port))]
-    return errors, other, unchecked
+    errors += [f"{port}: the firmware sets {pin} up and never turned the port's clock on ({bit}): on the chip its pins do nothing, the simulator doesn't mind"
+               for port, pin in sorted(reached.items()) if (bit := dead(port))]
+    return errors, other
