@@ -27,6 +27,7 @@ from .elf_info import OBJECT, read_elf
 
 NUMBER = re.compile(r"(?<![\w.])((?:[A-Za-z_]\w*)(?:[ ./-][A-Za-z_]\w*){0,2})\s*[:=]\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)(?![\w.]*[xX])"
                     r"\s*(%|°C|°F|deg|[CFVA](?!\w)|mV(?!\w)|mA(?!\w)|rpm(?!\w)|k?Hz(?!\w)|[mu]?s(?!\w)|[cm]?m(?!\w)|h?Pa(?!\w)|lu?x(?!\w)|g(?!\w)|dps(?!\w))?(?!\s*[:=])", re.I)
+LONE = re.compile(r"\s*([A-Za-z_]\w*(?: [A-Za-z_]\w*){0,2})\s+([-+]?\d+(?:\.\d+)?)\s*(%|°?[CF]|[VA]|mV|mA|rpm|k?Hz|[mu]?s)?\s*")     # "position 5", a line of its own
 COLUMNS = re.compile(r"\s*[-+]?\d+(?:\.\d+)?(?:[\s,;]+[-+]?\d+(?:\.\d+)?)*\s*")
 UNITS = {"c": "°C", "°c": "°C", "f": "°F", "deg": "°", "lx": "lux"}
 SHORT = {"LED", "USB", "PWM", "ADC", "RGB", "PIR", "SDA", "SCL", "NTC", "LDR", "ESC", "IRQ", "GPS", "CAN", "RTC", "IMU"}      # stay in capitals
@@ -52,11 +53,13 @@ def quantity(name: str) -> tuple:
 
 
 class Printed:
-    """The numbers in what the firmware prints: name=value anywhere in a line, or lines of nothing but numbers."""
+    """The numbers in what the firmware prints: name=value anywhere in a line, lines of nothing but numbers, or a name and
+    its number alone on a line, once it comes a second time: a banner comes once."""
 
     def __init__(self):
         self.values: dict[str, tuple] = {}      # 'usart1/temp' -> (number, unit)
         self._rest: dict[str, str] = {}
+        self._lone: set = set()
 
     def feed(self, uart: str, text: str):
         *lines, rest = (self._rest.get(uart, "") + text).split("\n")
@@ -65,6 +68,12 @@ class Printed:
             if COLUMNS.fullmatch(line):
                 for i, n in enumerate(re.findall(r"[-+]?\d+(?:\.\d+)?", line)):
                     self._keep(f"{uart}/column {i + 1}", n, "")
+                continue
+            if m := LONE.fullmatch(line):
+                if (uart, m[1]) in self._lone:
+                    self._keep(f"{uart}/{m[1]}", m[2], UNITS.get((m[3] or "").lower(), m[3] or ""))
+                if len(self._lone) < MOST_PRINTED:
+                    self._lone.add((uart, m[1]))
                 continue
             for name, n, unit in NUMBER.findall(line):
                 self._keep(f"{uart}/{name}", n, UNITS.get(unit.lower(), unit))

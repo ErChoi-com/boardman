@@ -34,6 +34,8 @@ const Bench = (() => {
     const text = Number.isInteger(n) ? String(n) : n.toFixed(b >= 1000 ? 0 : b >= 100 ? 1 : b >= 10 ? 2 : 3).replace(/\.?0+$/, "");
     return text + (u ? (u === "%" || u.startsWith("°") ? "" : " ") + u : "");
   }
+  // the least a curve's height stands for: a hundredth of the signal's range, so that a hair's breadth isn't drawn as a cliff
+  const least = (is, lo, hi) => Math.max((is.max != null && is.min != null ? is.max - is.min : 0) * .01, Math.max(Math.abs(lo), Math.abs(hi)) * .01, 1e-9);
   const last = (v) => Array.isArray(v) ? v[0] : v;
   const turn = (cx, cy, r, deg) => [cx + r * Math.sin(deg * Math.PI / 180), cy - r * Math.cos(deg * Math.PI / 180)];
   function arc(cx, cy, r, from, to) {
@@ -81,8 +83,9 @@ const Bench = (() => {
   // ---- what happened, and when
   function note(to, t, v) {
     let q = series.get(to);
-    if (!q) series.set(to, q = { t: [], v: [] });
+    if (!q) series.set(to, q = { t: [], v: [], lo: Infinity, hi: -Infinity });
     q.t.push(t); q.v.push(v);
+    if (typeof last(v) !== "object") { q.lo = Math.min(q.lo, Array.isArray(v) ? v[1] : +v); q.hi = Math.max(q.hi, Array.isArray(v) ? v[2] : +v); }
   }
   function forget() { series.clear(); head.follow = true; head.playing = false; for (const e of shown.values()) e.view?.clear?.(); }
   function index(q, t) {                // of the last change at or before t
@@ -389,7 +392,7 @@ const Bench = (() => {
     poll();
     requestAnimationFrame(frame);
   }
-  const api = { element, h, s, clamp, figure, last, turn, arc, call, complain, load, send, shown, narrow, put, putAll, showTab: show, touch: () => { changed = true; }, get desk() { return desk; }, get plan() { return plan; }, get mode() { return mode; }, arranging: null };
+  const api = { element, h, s, clamp, figure, last, least, turn, arc, call, complain, load, send, shown, narrow, put, putAll, showTab: show, touch: () => { changed = true; }, get desk() { return desk; }, get plan() { return plan; }, get mode() { return mode; }, arranging: null };
   addEventListener("DOMContentLoaded", () => start().catch(complain));
   return api;
 })();

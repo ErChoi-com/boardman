@@ -14,6 +14,7 @@ from .bench_flow import HALF, page
 from .bench_signals import Signals, pretty
 
 DEBUG_NET = re.compile(r"(?:^|[/_])(SWDIO|SWCLK|SWO|TCK|TMS|TDI|TDO|N?RST|RESET|N?JRST|BOOT\d?)$", re.I)
+CHIP_RESET = re.compile(r"N?_?(RST|RESET)", re.I)      # held as it should be when nothing drives it
 SERVO = re.compile(r"SERVO|(?:^|[_\W])ESC(?:$|[_\W\d])", re.I)
 SERVO_HZ = (30, 400)                    # what servos and motor controllers are driven at
 PADS = (("UP", "DOWN", "LEFT", "RIGHT"), ("A", "B", "X", "Y"))     # buttons that belong together by their names
@@ -128,9 +129,9 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
         if d["chip"]:
             values = [v for v in values if not any(v in (e.get("a"), e.get("b")) and e["part"] == ref for e in s.encoders())]
             for v in values[:MOST_IN_LAMPS]:
-                add("level", f"{ref} {v}", {"level": f"part:{ref}/{v}"}, part=ref)
+                add("level", f"{ref} {v}", {"level": f"part:{ref}/{v}"}, part=ref, spare=bool(CHIP_RESET.match(v)))
         elif values:
-            add("sensor", f"{d['value'] or ref}", {"values": [f"part:{ref}/{v}" for v in values[:MOST_SENSOR_VALUES]]}, part=ref, size=[5, 2 + 2 * min(len(values), 4)])
+            add("sensor", f"{s.describe(f'part:{ref}/{values[0]}')['title'].removeprefix(ref).strip()} ({d['value'] or ref})" if len(values) == 1 else d["value"] or ref, {"values": [f"part:{ref}/{v}" for v in values[:MOST_SENSOR_VALUES]]}, part=ref, size=[5, 2 + 2 * min(len(values), 4)])
     for a in p["analog"]:
         if a["net"] in used:
             continue
@@ -183,7 +184,7 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
         add("levels", "Output pins", {"levels": lamps[:MOST_IN_LAMPS]}, size=[5, 2 + math.ceil(min(len(lamps), MOST_IN_LAMPS) / 2)])
     numbers = list(s.printed.values)[:MOST_IN_READOUT]
     if numbers:
-        add("numbers", "Printed values", {"values": [f"print:{n}" for n in numbers]}, size=[6, math.ceil(1 + len(numbers) * .65)])
+        add("numbers", "Printed values", {"values": [f"print:{n}" for n in numbers]}, size=printed_size(len(numbers)))
         add("curves", "Printed values over time", {"values": [f"print:{n}" for n in numbers[:4]]}, spare=True)
     said = [u for u in (p["firmware_uarts"] or p["uarts"]) if u != p["usb"]]
     said = [u for u in said if s.bench.uart_total.get(u)] or (said[:1] if p["firmware_uarts"] else [])
@@ -198,6 +199,10 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
     add("pins", "All pins", {})
     add("happened", "What happened", {})
     return out
+
+
+def printed_size(n: int) -> list[int]:
+    return [6, math.ceil(1 + n * .65)]
 
 
 def _by_board(controls: list[dict], picture: dict | None) -> list[dict]:

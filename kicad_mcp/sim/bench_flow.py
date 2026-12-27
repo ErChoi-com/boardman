@@ -12,6 +12,8 @@ import math
 
 HALF = 12                               # columns of the page's left side: two, three or four things fit beside one another
 IN_VIEW = 13                            # rows that a usual window shows above the strip at its bottom
+BOARD_LEAST = 6                         # rows a board keeps when there is much under it
+MOST_WIDER = 2                          # times the width it likes, for a thing in a row right across the page
 FEWEST_TOUCH = 2                        # columns of a phone's page nothing goes below
 
 
@@ -38,10 +40,13 @@ def rows(items: list[dict], width: int, each: float = .03) -> list[list[dict]]:
 
 
 def _shares(row: list[dict], width: int) -> list[int]:
-    """The row's width shared out in whole columns, by what each likes."""
+    """The row's width shared out in whole columns, by what each likes; a few small things across the page stay small."""
     have = [min(i["least"], width) for i in row]
     while sum(have) < width:
-        k = min(range(len(row)), key=lambda k: ((have[k] + .5) / row[k]["w"], k))
+        can = [k for k, i in enumerate(row) if width <= HALF or have[k] < MOST_WIDER * i["w"]]
+        if not can:
+            break
+        k = min(can, key=lambda k: ((have[k] + .5) / row[k]["w"], k))
         have[k] += 1
     return have
 
@@ -83,8 +88,11 @@ def _side(items: list[dict], tall: int | None = None) -> list[list[dict]]:
 
 
 def _in_view(lines: list[list[dict]]) -> list[list[dict]]:
-    """While the side is higher than a window, two of its rows become one, lying from left to right as on the board."""
+    """While the side is higher than a window, the board gets lower, then two rows become one, lying from left to right as on the board."""
     lines = list(lines)
+    if len(lines) > 1 and lines[0][0].get("alone") and _tall(lines) > IN_VIEW:
+        board = lines[0][0]
+        lines[0] = [{**board, "h": max(min(board["h"], BOARD_LEAST), board["h"] - _tall(lines) + IN_VIEW)}]
     while _tall(lines) > IN_VIEW:
         ways = []
         for k in range(len(lines) - 1):

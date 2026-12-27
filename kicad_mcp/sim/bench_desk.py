@@ -17,7 +17,7 @@ from .bench_circuit import CircuitRun
 from .bench_elements import FOLDER, Kinds
 from .bench_layout import FILE, Layout, addresses
 from .bench_signals import Signals
-from .bench_suggest import suggest
+from .bench_suggest import MOST_IN_READOUT, printed_size, suggest
 
 LIVE, CIRCUIT = "live", "circuit"
 MOST_SAMPLES = 40_000               # kept of each mode
@@ -53,6 +53,7 @@ class Desk:
         self._seq = {LIVE: 0, CIRCUIT: 0}
         self._cursors: dict = {LIVE: {}, CIRCUIT: {}}
         self._lock = threading.RLock()
+        self._changing = threading.RLock()      # held while the arrangement changes
         self._wall: deque = deque(maxlen=60)
         bench.before_step.append(self._before)
         bench.after_step.append(self._after)
@@ -69,10 +70,25 @@ class Desk:
             self.bench.run(0.05)
 
     def suggest(self):
-        self.layout.fill(suggest(self.here, self.kinds, getattr(self.bench, "picture", None)))
+        with self._changing:
+            self.layout.fill(suggest(self.here, self.kinds, getattr(self.bench, "picture", None)))
+
+    def _grow(self):
+        """A program that begins to print values later gets its readout then, as long as nobody has arranged the page."""
+        names = list(self.signals[LIVE].printed.values)[:MOST_IN_READOUT]
+        kind = self.kinds.best("numbers")
+        if self.layout.saved or not self.layout.elements or not names or kind is None or "values" not in self.kinds.get(kind)["bind"]:
+            return
+        with self._changing:
+            has = next((e for e in self.layout.elements if e["kind"] == kind), None)
+            if self.layout.saved or has and addresses(has) and not all(a.startswith("print:") for a in addresses(has)):
+                return
+            if any(f"print:{n}" not in addresses(has or {}) for n in names):
+                self.layout.grow({**({"id": has["id"]} if has else {}), "kind": kind, "title": "Printed values", "bind": {"values": [f"print:{n}" for n in names]}, "size": printed_size(len(names))})
 
     def edit(self, steps: list) -> list[str]:
-        touched = self.layout.edit(steps)
+        with self._changing:
+            touched = self.layout.edit(steps)
         self.sample(self.mode)
         return touched
 
@@ -122,6 +138,8 @@ class Desk:
         new, self._cursors[mode] = s.bench.uart_since(self._cursors[mode])
         for uart, text in new.items():
             s.printed.feed(uart, text)
+        if new and mode == LIVE:
+            self._grow()
         wanted = self.joined()
         with self._lock:
             n = self._seq[mode] = self._seq[mode] + 1

@@ -236,6 +236,16 @@ class Layout:
         if self._on_disk is not None:
             self.save()
 
+    def grow(self, e: dict):
+        """One more suggested element, in the first free place, or in place of the one with its id. Only while nothing is saved."""
+        have = next((x for x in self.elements if x["id"] == e.get("id")), None)
+        e = checked({"id": self._new_id(e["kind"]), "at": free_place([x["at"] for x in on_page(self.elements)], *e.pop("size")), **e, **({"at": have["at"]} if have else {})}, self.kinds)
+        if have:
+            self.elements[self.elements.index(have)] = e
+        else:
+            self.elements.append(e)
+        self.rev += 1
+
     def edit(self, steps: list[dict]) -> list[str]:
         """Do the steps, all or none, and save: {add: {kind, ...}}, {change: id, title, at, phone, dock, bind, props}, {remove: id},
         {undo: true}, {redo: true}. bind and props change only what they name; None takes one away. Returns the ids touched."""

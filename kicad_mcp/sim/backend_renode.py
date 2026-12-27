@@ -487,14 +487,17 @@ class RenodeBackend(Backend):
             if self._buttons.get(b["id"]) != want:
                 py.append(f"_btn('{b['path']}', {want})")
                 self._buttons[b["id"]] = want
+        own = set(p.get("driven", ()))          # a simulated part's to say, until someone holds one
         for d in p["digital"]:
             pin = p["pins"][d["pin"]]
             level = pins.get(d["pin"])
+            if level is None and d["pin"] in own and d["pin"] not in self._levels:
+                continue
             if self._levels.get(d["pin"], "") != level:
                 py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external']!r}, {p['gpio_layout'] == 'f1'})"
                           if level is None else f"_pin('{pin['port']}', {pin['line']}, {bool(level)})")
                 self._levels[d["pin"]] = level
-        held = {pin for pin, v in pins.items() if v is not None}
+        held = {pin for pin, v in pins.items() if v is not None} | own - set(self._levels)
         for when, scripts in (("AfterPeripheralRead", self._pull_hooks(held)), ("BeforePeripheralWrite", self._pull_edges(held))):
             for port, script in scripts.items():
                 if self._hooks.get((when, port)) != script:

@@ -104,6 +104,8 @@ def board_picture(pcb: str, out_dir: str) -> dict:
                                                for p in pts) + " Z "
     except Exception:                   # noqa: BLE001  (no closed outline: the picture has no board fill)
         outline = ""
+    if not list(board.GetFootprints()):
+        raise ValueError("the board file has no parts on it yet")
     parts = {}
     for fp in board.GetFootprints():
         try:

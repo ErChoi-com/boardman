@@ -251,13 +251,16 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
     board = board_plan(S, fw, ex["leds"], ex["buttons"], _renode_port, lambda pin: (
         STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
 
+    # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's
+    wired = {(m[0], int(m[1])) for line in Path(ex["repl"]).read_text(encoding="utf-8").splitlines() if "->" in line
+             for m in re.findall(r"(gpioPort\w)@(\d+)", line.split("->", 1)[1])}
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
     not_simulated = list(ex["not_modelled"])
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
     return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
-            "repl": ex["repl"], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
+            "repl": ex["repl"], "driven": [d["pin"] for d in board["digital"] if _renode_port(d["pin"]) in wired], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
@@ -280,7 +283,7 @@ def _board_parts(S: _Sch, attached: list) -> dict:
         if d.get("screen"):
             screens.append({"ref": d["ref"], "path": d["path"], "value": info.get("value", ""), **d["screen"]})
             continue
-        fixed = [re.sub(r"\W", "", str(q.get("name", ""))) for q in info.get("pins", {}).values()
+        fixed = [re.sub(r"[\W_]", "", str(q.get("name", ""))).upper() for q in info.get("pins", {}).values()
                  if any(r == S.mcu for n, _ in S.through_r(q.get("net", "")) for r, _ in S.nets.get(n, []))] if d.get("chip") else []
         parts.append({"ref": d["ref"], "path": d["path"], "value": info.get("value", ""), "fixed": fixed, "chip": bool(d.get("chip"))})
     return {"parts": parts, "screens": screens}
@@ -303,7 +306,7 @@ def around(S: _Sch, board: dict, parts: list = ()) -> dict:
             push = next((x["id"] for x in board["buttons"] if x["ref"] == ref), None)
             encoders.append({"id": ref, "title": str(info.get("value") or ref), "part": None, "a": a, "b": b, "press": push})
     for d in parts:
-        loose = {str(q.get("name", "")).upper() for q in S.parts[d["ref"]].get("pins", {}).values()} - {x.upper() for x in d["fixed"]}
+        loose = {str(q.get("name", "")).upper() for q in S.parts[d["ref"]].get("pins", {}).values()} - set(d["fixed"])
         if d["chip"] and {"A", "B"} <= loose:
             encoders.append({"id": d["ref"], "title": f"{d['value']} encoder", "part": d["ref"], "a": "A", "b": "B", "press": None})
     return {"encoders": encoders, "kinds": {r: f"{i.get('lib', '')} {i.get('value', '')}" for r, i in S.parts.items() if not r.startswith("#")}}
@@ -713,7 +716,7 @@ class Bench:
             with self._turn():
                 self._part_values = {}
                 for d in self.plan.get("parts", ()):
-                    got = {k: v for k, v in self.backend.part_values(d["path"]).items() if k not in d["fixed"]}
+                    got = {k: v for k, v in self.backend.part_values(d["path"]).items() if re.sub(r"[\W_]", "", k).upper() not in d["fixed"]}
                     if got:
                         self._part_values[d["ref"]] = {"value": d["value"], "chip": d["chip"], "values": got}
         return self._part_values

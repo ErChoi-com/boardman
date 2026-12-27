@@ -22,7 +22,7 @@ Bench.element("readout", {
         const a = Math.max(0, me.index(q, from)), b = me.index(q, now), v = [];
         for (let i = a; i <= b; i += Math.max(1, Math.floor((b - a) / 120))) v.push([q.t[i], +Bench.last(q.v[i])]);
         if (!v.length) { r.path.setAttribute("d", ""); continue; }
-        const lo = Math.min(...v.map((p) => p[1])), hi = Math.max(...v.map((p) => p[1])), y = (x) => hi > lo ? 18 - 16 * (x - lo) / (hi - lo) : 10;
+        const lo = Math.min(...v.map((p) => p[1])), hi = Math.max(...v.map((p) => p[1])), high = Math.max(hi - lo, 2 * Bench.least(r.w.is, lo, hi)), y = (x) => 10 - 16 * (x - (lo + hi) / 2) / high;
         let d = "";
         for (const [t, x] of v) { const X = Math.max(0, (t - from) / me.props.seconds * 100); d += d ? `H${X}V${y(x)}` : `M${X} ${y(x)}`; }
         r.path.setAttribute("d", d + "H100");

@@ -14,7 +14,7 @@ Bench.element("sensor", {
       input.addEventListener("input", () => { row.mine = Date.now(); me.send(w.to, +input.value); out.textContent = figure(+input.value, unit); });
       return row;
     });
-    body.append(h("div", { style: "flex:1;min-width:0;overflow:auto" }, rows.map((r) => h("div", { style: "margin-bottom:2px" }, h("div", { style: "display:flex;justify-content:space-between;font-size:13px" }, h("span", { text: r.w.label }), r.out), r.input))));
+    body.append(h("div", { style: "flex:1;min-width:0;overflow:auto;padding:4px;display:flex;flex-direction:column;justify-content:safe center" }, rows.map((r) => h("div", { style: "margin-bottom:2px" }, h("div", { style: "display:flex;justify-content:space-between;font-size:13px" }, h("span", { text: rows.length > 1 ? r.w.label : "" }), r.out), r.input))));
     return { show() { for (const r of rows) { const v = me.last(r.w.to); if (v == null || Date.now() - r.mine < 500) continue; r.input.value = v; r.out.textContent = figure(v, r.unit); } } };
   },
 });

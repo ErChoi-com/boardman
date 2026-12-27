@@ -11,7 +11,7 @@ Bench.element("switch", {
     const buttons = choices.map(([text, v]) => h("button", { text, style: "flex:1;border:0;background:none;border-radius:4px;min-height:30px;padding:0 4px", onclick() { held = v; me.send(w.to, w.is.type === "number" ? +v : v); show(); } }));
     const lamp = h("span", { class: "num tag", style: "align-self:center;margin-left:8px" });
     const row = h("div", { role: "group", "aria-label": me.cfg.title, style: "display:flex;flex:1;background:var(--well);border-radius:6px;padding:3px;box-shadow:0 1px 3px #0003 inset" }, buttons);
-    body.style.alignItems = "center"; body.append(row, free ? lamp : null);
+    body.style.alignItems = "center"; body.append(row); if (free) body.append(lamp);
     function show() {
       const now = me.last(w.to);
       buttons.forEach((b, i) => {
