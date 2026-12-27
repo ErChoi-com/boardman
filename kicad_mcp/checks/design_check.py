@@ -1027,18 +1027,32 @@ def worst_case(schematic_path: str, intent: dict | str | None = None, timeout_s:
         up = [hi - nom >= nom - lo for _, lo, hi, nom in vars_]
         rows = run([base] + [{**base, name: hi if u else lo} for (name, lo, hi, _), u in zip(vars_, up)])
         nominal = rows[0]
-        corners = []
-        for n in live:
-            scale = max(abs(nominal.get(n, 0.0)), 1e-9)
-            for sign in (1, -1):
-                c = dict(base)
-                for j, (name, lo, hi, _) in enumerate(vars_):
-                    d = rows[1 + j].get(n, 0.0) - nominal.get(n, 0.0)
-                    if abs(d) < 1e-12 * scale:  # no effect on this net (float noise)
-                        d = 0.0
-                    d = d if up[j] else -d  # d > 0: raising this part raises the net
-                    c[name] = hi if d * sign >= 0 else lo
-                corners.append((n, sign, c))
+
+        def corner(n, sign, rows, which) -> dict:
+            """Each part of which (indices of vars_) at the edge that moves net n toward sign, by rows: the state itself, then each probe."""
+            scale, out = max(abs(rows[0].get(n, 0.0)), 1e-9), {}
+            for row, j in zip(rows[1:], which):
+                name, lo, hi, _ = vars_[j]
+                d = row.get(n, 0.0) - rows[0].get(n, 0.0)
+                if abs(d) < 1e-12 * scale:  # no effect on this net (float noise)
+                    d = 0.0
+                d = d if up[j] else -d  # d > 0: raising this part raises the net
+                out[name] = hi if d * sign >= 0 else lo
+            return out
+        corners = [(n, sign, corner(n, sign, rows, range(len(vars_)))) for n in live for sign in (1, -1)]
+        # Which edge of a resistor is the bad one can turn with the rails (a sensor that swings below ground, a part
+        # between two rails of which either may be the higher): so ask again with the rails where each corner has them.
+        rails = [j for j, v in enumerate(vars_) if v[0].upper().startswith("VRAIL")]
+        parts = [j for j in range(len(vars_)) if j not in rails]
+        states = list({tuple(c[vars_[j][0]] for j in rails): None for _, _, c in corners}) if rails and parts else []
+        probes = []
+        for st in states:
+            at = {**base, **{vars_[j][0]: v for j, v in zip(rails, st)}}
+            probes += [at] + [{**at, vars_[j][0]: vars_[j][2 if up[j] else 1]} for j in parts]
+        rows = run(probes) if probes else []
+        for n, sign, c in corners if probes else ():
+            i = states.index(tuple(c[vars_[j][0]] for j in rails)) * (1 + len(parts))
+            c.update(corner(n, sign, rows[i:i + 1 + len(parts)], parts))
         got = run([c for _, _, c in corners]) if corners else []
         for (n, sign, _), row in zip(corners, got):
             e = out_nets.setdefault(n, {"nominal": SIM._sig(nominal.get(n, float("nan")))})
