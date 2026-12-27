@@ -37,7 +37,8 @@ VERILATE = ["--cc", "--prefix", "Vchip", "--no-timing", "--assert", "--x-initial
 RUNTIME = ("verilated.cpp", "verilated_threads.cpp")
 TRACE_RUNTIME = "verilated_vcd_c.cpp"
 COMPILE = ["-std=c++17", "-O1", "-fvisibility=hidden", "-DVM_COVERAGE=0", "-DVM_SC=0", "-DVL_USER_FINISH", "-DVL_USER_STOP",
-           "-DVL_USER_FATAL", "-DVL_USER_WARN", "-DVL_IGNORE_UNKNOWN_ARCH"]
+           "-DVL_USER_FATAL", "-DVL_USER_WARN", "-DVL_IGNORE_UNKNOWN_ARCH",
+           "-DVL_TIME_CONTEXT"]     # The time comes from the model; the older way needs weak symbols, which Windows lacks
 # -static on Windows: the compiler's own DLLs aren't on Renode's PATH
 SHARED = ["-shared", "-static"] if sys.platform == "win32" else ["-shared", "-pthread"]
 POSITION = [] if sys.platform == "win32" else ["-fPIC", "-fno-gnu-unique"]
