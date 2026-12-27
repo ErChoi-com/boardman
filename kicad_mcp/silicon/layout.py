@@ -28,7 +28,7 @@ SECONDS = 7200.0
 ERROR_LINES = 12
 LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # 0.28 stops with an error in this kit's rules
-HOW_TO_GET = ("Linux and macOS: pip install librelane in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
+HOW_TO_GET = ("Linux and macOS: pip install 'librelane[tools]' in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
               "Windows: only in WSL 2, with boardman in it too")
 KLAYOUT_RULES, ON_GATES = "design rules (KLayout)", "its own tests on the gates"
 # name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).

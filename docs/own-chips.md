@@ -115,7 +115,7 @@ Verilator and the GNU C++ compiler, both free.
 For the layout stage, also free (Linux; macOS should work and wasn't tried):
 
 ```bash
-python3.12 -m venv ~/librelane && ~/librelane/bin/pip install librelane==3.1.1     # about 0.7 GB
+python3.12 -m venv ~/librelane && ~/librelane/bin/pip install 'librelane[tools]==3.1.1'     # about 0.7 GB
 ~/librelane/bin/librelane --pdk gf180mcuD --smoke-test                             # gets the chip kit too, about 2 GB
 export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
 ```

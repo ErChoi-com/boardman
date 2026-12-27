@@ -446,7 +446,7 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
     assert r[0] and "verilator" in r[1].lower() and "apt install verilator" in r[1] and "pacman" in r[1], r
     chip = str(shutil.copytree(BTN8, work / "btn8", ignore=shutil.ignore_patterns("waves", "layout")))
     r = _served(work, {"LIBRELANE": str(work / "empty")}, [("check", {"own_chip": {"path": chip, "stage": "layout"}})])[1]
-    assert r[0] and "pip install librelane" in r[1] and "WSL 2" in r[1], r
+    assert r[0] and "pip install 'librelane[tools]'" in r[1] and "WSL 2" in r[1], r
 
 
 def test_a_new_chip_from_an_example_works_under_its_own_name(work):

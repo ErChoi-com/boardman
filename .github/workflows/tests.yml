@@ -246,7 +246,7 @@ jobs:
         run: |
           d="$RUNNER_TEMP/librelane"
           python3 -m venv "$d"
-          "$d/bin/pip" install -q "librelane==$LIBRELANE_VERSION"
+          "$d/bin/pip" install -q "librelane[tools]==$LIBRELANE_VERSION"
           kit=$("$d/bin/python" -c "from librelane.common import get_ciel_pdk_hash; print(get_ciel_pdk_hash('gf180mcuD'))")
           "$d/bin/ciel" enable --pdk-family gf180mcu "$kit"
           echo "LIBRELANE=$d/bin" >> "$GITHUB_ENV"
