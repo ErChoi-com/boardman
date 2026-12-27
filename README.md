@@ -2,7 +2,7 @@
 
 **Run your firmware on your circuit before the board exists.**
 
-You draw a board in KiCad and compile its firmware. Boardman runs the two together: the circuit in ngspice, the code on a simulated
+You draw a board in KiCad 10 and compile its firmware. Boardman runs the two together: the circuit in ngspice, the code on a simulated
 microcontroller, straight from the schematic. Press a button and its contacts bounce, the pin's voltage moves, your code reads it, and the
 simulated PC gets the USB report.
 
@@ -11,8 +11,8 @@ simulated PC gets the USB report.
 *The [gamepad example](examples/gamepad-two-stick/README.md): its KiCad circuit and its compiled firmware, simulated together. You can
 [run this yourself](#try-it).*
 
-Boardman is an MCP server, so you use it by talking to Claude. It is for people who design small microcontroller boards and want to find the
-mistakes before they pay for the board.
+Boardman is an MCP server: a set of tools that Claude uses while you say what you want. It is for people who design small microcontroller boards
+and want to find the mistakes before they pay for the board.
 
 ## What it does
 
@@ -20,17 +20,19 @@ mistakes before they pay for the board.
   You can also [write the firmware](docs/firmware-projects.md) and step through it here.
 - **Checks the design.** KiCad's own rule checks, then voltages, overloaded parts, voltage lost in the copper, and the firmware's pins against
   the schematic.
-- **Makes the board.** From a list of parts and connections to a schematic, a routed board and the order files for JLCPCB.
+- **Draws and lays out the board.** From a list of parts and connections to a schematic, a routed board and the order files for JLCPCB.
 - **Tries chips of your own.** Write one in Verilog, run firmware against it on a board, then fit it to an FPGA or lay it out:
   [your own chips](docs/own-chips.md).
 
 ![3D picture of the gamepad's board, with two thumbsticks, buttons and a USB-C socket](docs/images/gamepad-board.png)
 
-*The gamepad's board, placed and routed with boardman, drawn by KiCad. The thumbsticks are simple stand-in shapes.*
+*The gamepad's board, placed and routed with boardman, drawn by KiCad. The thumbsticks, the USB socket and the two side
+switches are simple stand-in shapes.*
 
 ## Try it
 
-Do the [setup](#setup) first. Then, in the `boardman` folder (on Windows in Git Bash, with `.venv/Scripts/python.exe`):
+This example needs no Claude. Of the [setup](#setup) it needs KiCad 10, ngspice, Renode, the ARM compiler and the Python packages. Then, in the
+`boardman` folder (on Windows in Git Bash, with `.venv/Scripts/python.exe`):
 
 ```bash
 .venv/bin/python examples/gamepad-two-stick/play.py
@@ -40,21 +42,25 @@ It builds the gamepad's firmware, runs it on the gamepad's circuit for 80 simula
 half a minute.
 
 ```text
- 10.0 ms  you push the left stick to 30 %
- 11.5 ms    the PC receives X = 78 of 255 (31%)
- 12.5 ms    the PC receives X = 77 of 255 (30%)
+ 10.0 ms  you push the left stick to 30 % of its track (the middle is 50 %)
+ 11.5 ms    the PC receives X = 78
+ 12.5 ms    the PC receives X = 77
  20.0 ms  you press A; its contacts bounce for 3 ms
- 28.5 ms    the PC receives buttons: A
+ 28.5 ms    the PC receives A pressed
  40.0 ms  the PC asks for full rumble
  42.0 ms    the firmware switches the motor on: up to 227 mA
  42.0 ms    the 5 V rail dips from 4.97 to 4.71 V
+ 42.5 ms    the PC receives Y = 128, RX = 127, RY = 128
 ```
 
-Three milliseconds of bouncing contact reach the PC as one press, and the motor pulls the supply down by about a quarter of a volt. Add a file
-name, such as `run.svg`, to get the picture at the top of this page.
+- **The stick** reads 77 of 255, which is the 30 % it was pushed to.
+- **The button** bounces, yet the PC gets one press: the firmware waits until the contact has been still for 5 ms.
+- **The motor** pulls the supply down by about a quarter of a volt, and three other stick readings move by one step.
 
-To play with it yourself, open the board in your browser, then hold its buttons and drag its sticks. This page runs the firmware alone, without
-the circuit:
+Add a file name, such as `run.svg`, to get the picture at the top of this page.
+
+To play with it yourself, open the board in your browser, then hold its buttons and drag its sticks. Run the example first, because it builds
+the firmware. This page runs the firmware alone, without the circuit:
 
 ```bash
 .venv/bin/python -m kicad_mcp.bench examples/gamepad-two-stick/board examples/gamepad-two-stick/firmware/out/gamepad.elf
@@ -68,7 +74,8 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
 - **No board made with boardman has been built and measured yet.** Every figure on this page is simulated.
 - **The simulation is tested against calculations,** such as the exact solution of a filter fed by a PWM signal. The
   [test runs](https://github.com/ErChoi-com/boardman/actions/workflows/tests.yml) are public, on Linux and Windows.
-- **What a schematic doesn't say is a typical figure.** The gamepad's motor, USB cable and button contacts are such guesses, and Claude gets a list of them with each run.
+- **What a schematic doesn't say is a typical figure.** The gamepad's motor, USB cable and button contacts are such guesses.
+- **USB is simulated on three chips only:** the STM32F042, the STM32F072 and the RP2040.
 - **It is slower than real time.** A second with a motor running takes many minutes.
 - **Neither example board is ready to order.** The gamepad's thumbstick footprint hasn't been checked against its datasheet, and
   [NodeX-F407](examples/NodeX-F407/DO_NOT_ORDER.txt) joins connections that should be separate.
