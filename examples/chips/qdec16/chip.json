@@ -1,0 +1,8 @@
+{
+ "part": "QDEC16",
+ "top": "qdec16",
+ "sources": ["qdec16.v"],
+ "clock": {"pin": "clk", "hz": 12000000},
+ "reset": {"pin": "rst_n", "active": "low"},
+ "spi": {"sck": "sck", "mosi": "mosi", "miso": "miso", "cs": "cs_n", "mode": 0, "hz": 1000000}
+}

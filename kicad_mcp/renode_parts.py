@@ -37,6 +37,8 @@ the maker the part's Datasheet link or Manufacturer field names, each table's ma
 datasheet link's site; a part that names none of them is refused, saying so. Tables: the shipped
 ones in data/register_tables/, then <project>/register_tables/*.json, then the caller's; a later
 table for the same part replaces an earlier one.
+A part that is one of the caller's own chips (silicon/: Verilog) comes before both; its other pins are joined to the
+MCU's GPIOs as the schematic has them (silicon/renode.py), and it needs no bus.
 Constructor params a class requires are filled when the board says how: underlyingMemory from a
 Size field or the density in the part number (MX25R3235F -> 32 Mbit), an enum (SI70xx model) from
 the member the part name starts with; otherwise the part is refused, naming the param.
@@ -59,6 +61,7 @@ DATA = Path(__file__).parent / "data" / "renode_classes.json"
 TABLES_DIR = Path(__file__).parent / "data" / "register_tables"
 PROJECT_TABLES = "register_tables"   # folder next to the project's root schematic for the user's own tables
 REGISTER_TABLE = "register_table"    # `model` of an attached part whose Renode model is generated from a table
+OWN_CHIP = "own_chip"                # `model` of one that is a chip of the user's own (silicon/)
 SERIAL_BUSES = ("i2c", "spi")        # tables for board parts; an MMIO table is a block inside a chip
 MIN_TOKEN_LEN = 4                 # a class token shorter than this is too generic to match on
 MIN_ORDER_SUFFIX = 2              # chars after a part number read as an ordering code, not a variant letter
@@ -539,17 +542,19 @@ def _irqs(S, ref: str, cls: str):
 
 # ----------------------------------------------------------------------------- the whole board
 def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = None,
-                 cpu: str | None = None, register_tables=None) -> dict:
+                 cpu: str | None = None, register_tables=None, chips: dict | None = None) -> dict:
     """Renode .repl entries for the board's external parts Renode has models of, or a register
-    table for. mcu: the MCU's ref (found by itself if None); firmware: its pin file (as
+    table for, or that are one of chips (silicon.renode.load_chips). mcu: the MCU's ref (found by itself if None); firmware: its pin file (as
     check_firmware_pins), which settles the bus a pin is used as; cpu: the Renode CPU file stem
     (from the MCU's part name if None), for the controller names; register_tables: more tables
     (load_register_tables' extra). Returns {attached: [{ref, cls, bus, addr, line, ...; a part from
-    a table also model: 'register_table', table: its path, datasheet}], not_modelled: [{ref, why}],
+    a table also model: 'register_table', table: its path, datasheet; one of chips model: 'own_chip', chip: its
+    chip.json}], not_modelled: [{ref, why}],
     differs: [what an attached part's model does unlike the part, as text],
     lines: the repl text lines (devices, memories, SPI multiplexers), gpio: {port: [[pin, target]]}
     to merge into the GPIO port entries (SPI chip selects)}."""
     from .firmware import _Sch, _head, _ident, _renode_port, CONNECTOR_PREFIXES, read_firmware, renode_cpu
+    from .silicon import renode as own
     S = _Sch(schematic, mcu, fitted=True)
     fw = read_firmware(firmware) if firmware else None
     if cpu is None:
@@ -557,19 +562,32 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     roles = _mcu_roles(schematic, S, fw)
     tables = load_register_tables(schematic, register_tables)
     attached, not_modelled, extra = [], [], []
+    outputs = {p for p, d in fw["pins"].items() if d["dir"] in ("out", "periph")} if fw else None
+    pins_of: dict = {}                     # own chip's ref -> silicon.renode.wire's answer
     taken: dict = {}                       # (bus, addr) -> ref
     spi: dict = {}                         # controller -> [device dicts]
     for ref in sorted(S.parts):
         info = S.parts[ref]
         if ref == S.mcu or ref.startswith("#") or _head(ref) in NOT_ICS or _head(ref) in CONNECTOR_PREFIXES:
             continue
-        tok, classes, why = match_part(info)
-        table = None
-        if tok is None and why is None:                 # a Renode class always wins over a table
-            table, why = match_table(info, tables)
-            if table:
-                tok, classes = table_token(table["table"]["part"]), [RS.repl_type(table["table"])]
+        table, why = match_table(info, chips or {})
+        if table:                                       # the caller named it: it wins over the rest
+            tok, classes = table_token(table["table"]["part"]), [f"{own.NAMESPACE}.{own.class_name(table['table']['part'])}"]
+        elif why is None:
+            tok, classes, why = match_part(info)
+            if tok is None and why is None:             # a Renode class always wins over a table
+                table, why = match_table(info, tables)
+                if table:
+                    tok, classes = table_token(table["table"]["part"]), [RS.repl_type(table["table"])]
         inst, lines_of = _bus_of(S, ref, roles)
+        chip = own.wire(S, ref, table["chip"], outputs) if table and "chip" in table else None
+        if chip:
+            pins_of[ref] = chip
+            not_modelled += [{"ref": ref, "why": w} for w in chip["notes"]]
+            if table["table"]["bus"] is None:           # no bus: it stands on a port its pins are on, or on any
+                attached.append({"ref": ref, "cls": classes[0], "bus": chip["port"] or "gpioPortA", "addr": own.FREE_LINE + len(pins_of),
+                                 "name": _ident(ref), "body": chip["lines"], "mem": [], "model": OWN_CHIP, "chip": table["path"]})
+                continue
         if why:
             not_modelled.append({"ref": ref, "why": why})
             continue
@@ -618,7 +636,13 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             irq = [] if table else _irqs(S, ref, cls)    # a generated model has no interrupt outputs
             body = params + [f"    {o} -> {_renode_port(p)[0]}@{_renode_port(p)[1]}" for o, p in irq]
             d.update(irq={o: p for o, p in irq}, body=body, mem=mem)
-            if table:
+            if chip:
+                wired, notes, why = own.spi_lines(chip, lines_of, ctrl)
+                if why:
+                    break
+                not_modelled += [{"ref": ref, "why": w} for w in notes]
+                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
+            elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
         if why:
@@ -629,7 +653,8 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 taken[(ctrl, d["addr"])] = ref
                 attached.append(d)
             else:
-                cs = [n for n, p in info["pins"].items() if any(t in CS_NAMES for t in _pin_tokens(p.get("name", "")))]
+                cs = [chip["spi"]["cs"]] if chip else [n for n, p in info["pins"].items()
+                                                if any(t in CS_NAMES for t in _pin_tokens(p.get("name", "")))]
                 d["cs"] = None
                 if len(cs) == 1:
                     net = info["pins"][cs[0]].get("net", "")
@@ -646,6 +671,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 spi.setdefault(ctrl, []).append(d)
     gpio: dict = {}
     for ctrl, devs in sorted(spi.items()):
+        if len(devs) > 1:
+            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (a chip of your own "
+                              "has no released output): on a real board that needs a tri-state buffer"} for d in devs if d.get("model") == OWN_CHIP]
         if len(devs) == 1 and devs[0]["cs"] == "GND":
             attached.append(devs[0])
             continue
@@ -663,6 +691,10 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
             port, n = _renode_port(d["cs"])
             gpio.setdefault(port, []).append([n, f"{mux}@{i}"])
             attached.append(d)
+    simulated = {d["ref"] for d in attached}
+    for ref in sorted(set(pins_of) & simulated):
+        for port, conns in pins_of[ref]["gpio"].items():
+            gpio.setdefault(port, []).extend([n, f"{_ident(ref)}@{pin}"] for n, pin in conns)
     lines = []
     for d in attached:
         d.setdefault("path", f"sysbus.{d['bus']}.{d['name']}")   # the monitor's name for it (run_firmware inputs)
@@ -678,4 +710,4 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
 
 
 def _kind_of(d: dict) -> str:
-    return "spi" if "cs" in d else "i2c"
+    return "spi" if "cs" in d or d.get("model") == OWN_CHIP else "i2c"
