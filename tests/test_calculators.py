@@ -14,6 +14,7 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.calc import calculators as C
+from kicad_mcp.calc import line_field
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 KINDS = ["microstrip", "stripline", "diff_microstrip", "diff_stripline"]
@@ -217,3 +218,33 @@ def test_hostile_input_never_crashes():
         return out
 
     P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(600))
+
+
+# ----------------------------------------------------------------------------- where a formula ends
+
+def test_an_impedance_is_near_the_field_solution_or_says_that_it_is_out_of_range():
+    """Random tracks from far too narrow to far too wide, both methods, against line_field.py's solution of the field. Catches: ipc2141
+    given at w/h 3 (30 ohm for 36) without a word; and a warning for shapes the formula gets right."""
+    def gen(rng):
+        h, t = 10 ** rng.uniform(-1.3, 0), rng.choice([0.0, 0.0175, 0.035, 0.07])
+        return {"kind": rng.choice(["microstrip", "stripline"]), "width_mm": max(h * 10 ** rng.uniform(-1.5, 1.3), 0.01), "height_mm": h + 2 * t,
+                "er": rng.choice([1.0, 3.5, 4.5, 6.0]), "thickness_mm": t, "method": rng.choice(["wadell", "ipc2141"])}
+
+    def holds(g, got):
+        if got is None or "out_of_range" in got:
+            return
+        w, h, er, t = g["width_mm"], g["height_mm"], g["er"], g["thickness_mm"]
+        near = (h - t) / 2
+        field = line_field.impedance(w, h, er, t) if g["kind"] == "microstrip" else line_field.impedance(w, near, er, t, near)
+        assert _rel(got["z0_ohm"], field, 0.015 if g["method"] == "wadell" else 0.2), (got["z0_ohm"], field)
+
+    def f(g):
+        try:
+            return C.calc_impedance(**g)
+        except ValueError as e:         # ipc2141 where its logarithm ends
+            assert g["method"] == "ipc2141", e
+            return None
+    P.postcondition(f, gen, holds, seeds=range(60))
+    assert "0.1 to 2" in C.calc_impedance(0.6, height_mm=0.2, method="ipc2141")["out_of_range"]
+    assert "thicker" in C.calc_impedance(0.02, height_mm=0.2, thickness_mm=0.035)["out_of_range"]
+    assert "out_of_range" not in C.calc_impedance(0.3, height_mm=0.2) and "out_of_range" not in C.calc_width_for_impedance(50, height_mm=0.2)

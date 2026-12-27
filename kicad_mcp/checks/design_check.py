@@ -24,14 +24,20 @@ intent = {
 check_design finds the usual topologies in the netlist and computes them with fixed formulas, each
 over every corner of its parts' tolerances (the formulas are monotonic in each part, so the corners
 give the exact worst case):
-  regulator_output  Vref·(1 + Rtop/Rbot) on a FB pin,             want: the output rail ±5 %
+  regulator_output  Vref·(1 + Rtop/Rbot) on a FB pin,             want: the output rail's min and max, else ±5 %
                     (or on the net named by regulators.<ref>.fb: a discrete regulator, such as a
                     comparator or op-amp loop with a TL431 reference, has no FB pin to find)
                     Vref·(1 + Rbot/Rtop) + Iadj·Rbot on an ADJ pin (LM317 style)
-  led_current       (Vsrc − Vf − Vsink) / R                       want: 1 to 20 mA
+                    Vref from its lowest to its highest: the intent's vref_tol, else the datasheet's (_VREF), else ±1 %,
+                    and the answer says which
+                    a fixed regulator's voltage (its Value, or KiCad's description of it) against its rail
+  min_load          Vref/Rtop + loads.<output>                      at least what the regulator needs (an ADJ pin); no load given: said in the formula
+  led_current       (Vsrc − Vf − Vsink) / R                       want: 1 to 20 mA; straight across two rails fails
+  base_current      a base on a rail or a logic pin with no resistor, its emitter on ground or a rail: fails
   crystal_load      C1·C2/(C1 + C2) + Cstray                      want: the crystal's CL ±15 %
   osc_margin        gm / (4·ESR·(2πf)²·(C0 + CL)²)                want: at least 5 (ST AN2867)
-  filter_corner     1 / (2π·R·C), only for nets named in filters  want: as given
+  filter_corner     1 / (2π·R·C), only for nets named in filters  want: as given; R: the one the signal comes in by, in parallel
+                    with those to ground or a supply
   i2c_*, usb_*      I2C pull-up rise time and sink current, USB-C Rd and the USB pull-up: bus_checks.py
 worst_case runs ngspice with every resistor at the edge of its tolerance and every rail at its min
 or max: one run to see which way each part pushes each net, one run with every net's two worst
@@ -69,26 +75,39 @@ _OSC_MIN_MARGIN = 5.0      # ST AN2867: gain margin gm / gm_crit of at least 5 f
 _NO_LIMIT = 1e9
 _GROUNDS = {"GND", "GNDA", "GNDD", "AGND", "DGND", "PGND", "GNDPWR", "GNDREF", "VSS", "EARTH", "0"}
 _FB_PINS = ("FB", "ADJ", "VFB", "FEEDBACK", "ADJ/GND", "VSENSE")  # VSENSE: TI TPS5430 / TPS5450
-# Vref of common adjustable regulators (datasheet typical); intent regulators.<ref>.vref overrides
-# (an ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one)
+# Vref of common adjustable regulators: (part, typical, its lowest and highest, ADJ pin current, least load it regulates with, datasheet).
+# intent regulators.<ref>.vref overrides. The limits are those over the whole temperature range, or at 25 °C where the datasheet has no
+# others (it says so). An ADJ pin: Vref sits across the top resistor, plus the pin's own current Iadj through the bottom one;
+# the load is the typical minimum, below which the output rises.
 # A whole part number each, with the order codes of its adjustable version: one of a fixed version (LM2596S-5.0,
 # LMR16006YQ5, TPS62133) or of a part that isn't here gives no Vref, never a neighbour's
-_VREF = [(re.compile(rf"(?:{p})(?:/NOPB)?(?:-?Q1)?", re.I), v, i, doc) for p, v, i, doc in (
-    (r"LM317(?:[AMLTKD]|HV|EMP|DCY|KCS|KTT|BT|BD2T|LZ|LD|MDT|D2T)?R?", 1.25, 50e-6, "TI SLVS044"),
-    (r"LM1117(?:(?:DTX?|MPX?|LDX?|SX?|T|IDTX?|IMPX?|ILDX?)?-ADJ)?", 1.25, 60e-6, "TI SNOS412"),
-    (r"AMS1117(?:C[DS])?(?:-ADJ)?", 1.25, 55e-6, "AMS1117"), (r"LD1117(?:V|S(?:TR)?|DT(?:TR)?)?", 1.25, 60e-6, "ST LD1117"),
-    (r"TLV1117(?:-ADJ|C(?:DCY|DRJ|KCS|KTT|KVU)R?|I(?:DCY|DRJ|KCS|KTT|KVU)R?)?", 1.25, 80e-6, "TI SLVS561"),
-    (r"LM2596(?:(?:[ST]X?)?-ADJ|D?SADJR?4?G?|TV?ADJG)?", 1.23, 0, "TI SNVS124"),
-    (r"LM2576(?:HV)?(?:(?:[ST]X?)?-ADJ|D2T-ADJR?4?G?)?", 1.23, 0, "TI SNVS107"),
-    (r"LM5017(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS783"), (r"LM5018(?:MRX?E?|SDX?E?)?", 1.225, 0, "TI SNVS787"),
-    (r"LMR16006(?:[XY]Q?(?:DDC[RT]?)?)?", 0.765, 0, "TI SNVSA24"), (r"LMR16010(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH7"),
-    (r"LMR16020(?:P?DDAR?)?", 0.75, 0, "TI SNVSAH8"),
-    (r"LMR16030(?:[SP]?DDAR?|[SP])?", 0.75, 0, "TI SNVSAH9"), (r"LMR14020(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSAA5"),
-    (r"LMR14030(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0, "TI SNVSA81"), (r"TPS62130A?(?:RGT[RT]?)?", 0.8, 0, "TI SLVSAG7"),
-    (r"MP1584(?:EN)?(?:-LF)?(?:-Z)?", 0.8, 0, "MPS MP1584"), (r"TPS543[01](?:DDAR?)?", 1.221, 0, "TI SLVS632"),
-    (r"TPS5450(?:DDAR?)?", 1.221, 0, "TI SLVS757"), (r"TPS56[23]200(?:DDC[RT]?)?", 0.765, 0, "TI SLVSCB0"),
-    (r"TPS54302(?:DDC[RT]?)?", 0.596, 0, "TI SLVSDG6"), (r"TPS54202(?:DDC[RT]?)?", 0.596, 0, "TI SLVSD26"),
-    (r"XL4015(?:E1)?", 1.25, 0, "XLSEMI XL4015"), (r"XL4016(?:E1)?", 1.25, 0, "XLSEMI XL4016"))]
+_VREF = [(re.compile(rf"(?:{p})(?:/NOPB)?(?:-?Q1)?", re.I), *row) for p, *row in (
+    (r"LM317A(?:EMP|MDT|T)?X?", 1.25, 1.225, 1.27, 50e-6, 3.5e-3, "TI SNVSAC2"),
+    (r"LM317(?:[MLTKD]|HV|EMP|DCY|KCS|KTT|BT|BD2T|LZ|LD|MDT|D2T)?R?", 1.25, 1.2, 1.3, 50e-6, 3.5e-3, "TI SLVS044"),
+    (r"LM1117(?:(?:DTX?|MPX?|LDX?|SX?|T)?-ADJ)?", 1.25, 1.225, 1.27, 60e-6, 1.7e-3, "TI SNOS412"),
+    (r"LM1117I(?:DTX?|MPX?|LDX?)-ADJ", 1.25, 1.2, 1.29, 60e-6, 1.7e-3, "TI SNOS412"),
+    (r"AMS1117(?:C[DS])?(?:-ADJ)?", 1.25, 1.225, 1.27, 55e-6, 5e-3, "AMS1117"),
+    (r"LD1117(?:V|S(?:TR)?|DT(?:TR)?)?", 1.25, 1.225, 1.275, 60e-6, 2e-3, "ST LD1117"),
+    (r"TLV1117C(?:DCY|DRJ|KCS|KTT|KVU)R?", 1.25, 1.225, 1.27, 80e-6, 1.7e-3, "TI SLVS561"),
+    (r"TLV1117(?:-ADJ|C|I(?:DCY|DRJ|KCS|KTT|KVU)R?)?", 1.25, 1.2, 1.29, 80e-6, 1.7e-3, "TI SLVS561"),
+    (r"LM2596(?:(?:[ST]X?)?-ADJ|D?SADJR?4?G?|TV?ADJG)?", 1.23, 1.18, 1.28, 0, 0, "TI SNVS124"),
+    (r"LM2576HV(?:[ST]X?)?(?:-ADJ)?", 1.23, 1.18, 1.286, 0, 0, "TI SNVS107"),
+    (r"LM2576(?:(?:[ST]X?)?-ADJ|D2T-ADJR?4?G?)?", 1.23, 1.18, 1.28, 0, 0, "TI SNVS107"),
+    (r"LM5017(?:MRX?E?|SDX?E?)?", 1.225, 1.2, 1.25, 0, 0, "TI SNVS783"), (r"LM5018(?:MRX?E?|SDX?E?)?", 1.225, 1.2, 1.25, 0, 0, "TI SNVS787"),
+    (r"LMR16006(?:[XY]Q?(?:DDC[RT]?)?)?", 0.765, 0.747, 0.782, 0, 0, "TI SNVSA24"),
+    (r"LMR16010(?:P?DDAR?)?", 0.75, 0.735, 0.765, 0, 0, "TI SNVSAH7"), (r"LMR16020(?:P?DDAR?)?", 0.75, 0.735, 0.765, 0, 0, "TI SNVSAH8"),
+    (r"LMR16030(?:[SP]?DDAR?|[SP])?", 0.75, 0.735, 0.765, 0, 0, "TI SNVSAH9"),
+    (r"LMR14020(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0.735, 0.765, 0, 0, "TI SNVSAA5"),
+    (r"LMR14030(?:S(?:DDAR?|DPR[RT]?)?)?", 0.75, 0.735, 0.765, 0, 0, "TI SNVSA81"),
+    (r"TPS62130A?(?:RGT[RT]?)?", 0.8, 0.7816, 0.8224, 0, 0, "TI SLVSAG7"),      # power save mode, its widest
+    (r"MP1584(?:EN)?(?:-LF)?(?:-Z)?", 0.8, 0.776, 0.824, 0, 0, "MPS MP1584, 25 °C"),
+    (r"TPS543[01](?:DDAR?)?", 1.221, 1.196, 1.245, 0, 0, "TI SLVS632"), (r"TPS5450(?:DDAR?)?", 1.221, 1.196, 1.245, 0, 0, "TI SLVS757"),
+    (r"TPS56[23]200(?:DDC[RT]?)?", 0.765, 0.758, 0.772, 0, 0, "TI SLVSCB0, 25 °C"),
+    (r"TPS54302(?:DDC[RT]?)?", 0.596, 0.581, 0.611, 0, 0, "TI SLVSDG6"), (r"TPS54202(?:DDC[RT]?)?", 0.596, 0.581, 0.611, 0, 0, "TI SLVSD26"),
+    (r"XL4015(?:E1)?", 1.25, 1.225, 1.275, 0, 0, "XLSEMI XL4015, 25 °C"),
+    (r"XL4016(?:E1)?", 1.25, None, None, 0, 0, "XLSEMI XL4016"))]
+_VREF_TOL = 0.01        # taken, and said, where neither the table nor the intent has the reference's own
+_OUT_TOL = 0.05         # how far from its rail an output may be when the intent gives neither want nor the rail's min and max
 _PACKAGE = re.compile(r"[\s_,(]+(?:\w+[-_])?(?:SOT|TO|SO|SOIC|HSOP|WSON|VQFN|QFN|[DT]?D2?PAK)[-_]?\d*[\w.-]*\)?$", re.I)
 _FIXED = re.compile(r"[-A-Z]\d{1,2}(\.\d+)?(TR)?$", re.I)      # AMS1117-3.3, LD1117S33TR, LMR16006YQ5
 _LED_VF = (("blue", 3.0), ("white", 3.0), ("uv", 3.2), ("green", 2.2), ("yellow", 2.1), ("orange", 2.1),
@@ -499,15 +518,92 @@ def _finding(check, part, parts, formula, value, unit, rng, want):
 
 
 def _table_vref(info: dict) -> tuple | None:
-    """(Vref, ADJ pin current, datasheet) of the adjustable regulator the Value names, as a whole part number and maybe
+    """(Vref, its lowest, its highest, ADJ pin current, least load, datasheet) of the adjustable regulator the Value names, as a whole part number and maybe
     its package. None for any other, and for a bare 'LM2596' drawn with the symbol of a fixed version."""
     value = _PACKAGE.sub("", str(info.get("value", "")).strip())
-    for p, v, i, doc in _VREF:
+    for p, *row in _VREF:
         if p.fullmatch(value):
             own = re.sub(r"_.*", "", str(info.get("lib", "")).split(":")[-1])
             stem = re.match(r"[A-Z]+\d+", value, re.I)[0].upper()
-            return None if own.upper().startswith(stem) and _FIXED.search(own[len(stem):]) else (v, i, doc)
+            return None if own.upper().startswith(stem) and _FIXED.search(own[len(stem):]) else tuple(row)
     return None
+
+
+_NUM_V = r"(-?\d{1,2}(?:\.\d{1,3})?)"
+# 'Fixed Output 5V', '3.3V fixed positive output', 'Fixed 3.3V output voltage', 'Fixed Vo 2.5V'
+_SAID_FIXED = re.compile(rf"\bfixed(?:\s+(?:Vo|Vout|output)(?:\s+voltage)?)?(?:\s+of)?\s*:?\s*{_NUM_V}\s?V\b|{_NUM_V}\s?V,?\s+fixed\b", re.I)
+# '1.2V output', '12V, 3A SIMPLE SWITCHER', '2.5Vout', 'LDO, 3.3V', 'Low Drop 1.8V Regulator': may be what goes in, or the most it can
+# give, so the part's own number must say it too (LM2576S-12, TPS73018)
+_SAID_NEAR = re.compile(rf"{_NUM_V}\s?V,?\s+(?:\w+\s+)?output\b|^{_NUM_V}\s?V,?\s+\d|\bVout\s?{_NUM_V}\s?V\b|{_NUM_V}\s?Vout\b|"
+                        rf"(?:LDO|Regulator)(?: Regulator)?,?\s+{_NUM_V}\s?V\b|{_NUM_V}\s?V\s+(?:LDO|Regulator)\b", re.I)
+_RANGE_END = re.compile(r"(\bto|[\dV]\s*[-–/]|[\d.V–-])\s*$|\d\s*V?-$", re.I)      # what stands before the upper end of a range
+_7805 = re.compile(r"(?!TPS|TLV)[A-Z]{0,3}7([89])[LMST]?(05|06|08|09|10|12|15|18|20|24)(?!\d)", re.I)      # the family that is named by its voltage
+_CODED = re.compile(r"(?:XC6206P|HT7[1357])(\d\d)", re.I)        # tenths of a volt in the order code: Torex XC6206P332MR, Holtek HT7533-1
+_IN_VALUE = re.compile(r"(?<![\w.])" + _NUM_V + r"\s?V(?:DC)?(?![\w])|(?<=-)(\d{1,2}\.\d{1,2})(?!\d)", re.I)
+
+
+def _fixed_volts(info: dict) -> float | None:
+    """The output voltage of a fixed regulator: what its Value states ('AMS1117-1.8', '7805 5V'), else what KiCad's description of the
+    symbol says, when the Value is that symbol's part. None when neither says one voltage."""
+    value, own = str(info.get("value", "")).strip(), re.sub(r"_.*", "", str(info.get("lib", "")).split(":")[-1])
+    said = {float(x) for m in _IN_VALUE.finditer(value) for x in m.groups() if x}
+    if said:
+        return said.pop() if len(said) == 1 else None
+    if m := _7805.match(value):
+        return float(m[2]) * (1 if m[1] == "8" else -1)
+    if m := _CODED.match(value):
+        return int(m[1]) / 10
+    # the order code of the symbol's part, whose name may leave letters open (MCP1700x-330xxTT), or a shorter name for it (7805)
+    same = own and re.match(re.escape(own).replace("x", "."), value.replace("/", ""), re.I) or \
+        re.fullmatch(r"\w*\d{3}\w*", value) and value.upper() in own.upper()
+    if not same or "adjustable" in str(info.get("description", "")).lower():
+        return None
+    text, name = str(info.get("description", "")), re.sub(r"[.V]", "", own.upper())
+
+    def said_by(pattern) -> set:
+        return {float(m[i]) for m in pattern.finditer(text) for i in range(1, pattern.groups + 1) if m[i] and not _RANGE_END.search(text[:m.start(i)])}
+    got = said_by(_SAID_FIXED) or {v for v in said_by(_SAID_NEAR) if any(f"{abs(v):{f}}".replace(".", "") in name for f in (".2f", ".1f", "g"))}
+    return got.pop() if len(got) == 1 else None
+
+
+def _output_net(b: _Board, ref: str) -> str | None:
+    """The one net a regulator's output is on; behind its inductor, when that is where the output pin leads."""
+    nets = {str(d["net"]) for d in b.parts[ref].get("pins", {}).values() if _OUT_NAME.fullmatch(str(d.get("name", "")).upper())}
+    if len(nets) != 1 or (net := nets.pop()).startswith("unconnected-"):
+        return None
+    coils = b.on(net, "L")
+    return net if not coils else coils[0][1] if len(coils) == 1 else None
+
+
+_OUT_NAME = re.compile(r"\+?V?_?OUT|VO")
+
+
+def _fixed_regulators(b: _Board, findings, needs):
+    """A fixed regulator against its rail: a 1.8 V part on +3V3 is the wrong part."""
+    for ref, info in sorted(b.parts.items()):
+        names = {str(d.get("name", "")).upper() for d in info.get("pins", {}).values()}
+        if ref.startswith("#") or not str(info.get("lib", "")).startswith("Regulator_") or not (out := _output_net(b, ref)) or b.ground(out):
+            continue
+        adj = next((d["net"] for d in info["pins"].values() if str(d.get("name", "")).upper() in _FB_PINS), None)
+        if adj and not b.ground(adj) and b.on(adj, "R") and adj != out:
+            continue        # a divider sets it: _regulators' matter
+        volts, rail = _fixed_volts(info), b.rail(out)
+        if volts is None:
+            if not names & set(_FB_PINS) and not re.search(r"\bswitch\b|controller", str(info.get("description", "")), re.I):
+                needs.append({"check": "regulator_output", "part": ref, "why": f"the output voltage of {info.get('value')} isn't known, so it isn't held "
+                              f"against {out}: write it in its Value, like '{info.get('value')} 3.3V'"})
+            continue
+        try:
+            want = _want(b.it["regulators"][ref]["want"], rail[0] if rail else None, f"regulators[{ref!r}].want") \
+                if "want" in b.it["regulators"].get(ref, {}) else rail and (min(rail[1], rail[0] - _OUT_TOL * abs(rail[0])), max(rail[2], rail[0] + _OUT_TOL * abs(rail[0])))
+        except ValueError as e:
+            needs.append({"check": "regulator_output", "part": ref, "why": str(e)})
+            continue
+        if not want:
+            needs.append({"check": "regulator_output", "part": ref, "why": f"output net {out} has no known voltage: give rails.{out}"})
+            continue
+        findings.append(_finding("regulator_output", ref, [ref], f"{info.get('value')} gives a fixed {volts:g} V, on {out} (its own tolerance is not counted)",
+                                 volts, "V", (volts, volts), want))
 
 
 def _regulators(b: _Board, findings, needs):
@@ -531,20 +627,25 @@ def _regulators(b: _Board, findings, needs):
             continue
         (rt, out), (rb, _) = top[0], bot[0]
         it = b.it["regulators"].get(ref, {})
-        vref = it.get("vref")
-        src = "intent"
-        if vref is None:  # by the part's Value: an LM317 symbol valued 'XYZ9000' is not an LM317
-            if known := _table_vref(info):
-                vref, src = known[0], f"table, {known[2]}"
+        vref, known = it.get("vref"), _table_vref(info)
+        src = "intent" if vref is not None else f"table, {known[5]}" if known else None
+        if vref is None and known:  # by the part's Value: an LM317 symbol valued 'XYZ9000' is not an LM317
+            vref = known[0]
         if vref is None:
             needs.append({"check": "regulator_output", "part": ref,
                           "why": f"no Vref known for {info.get('value')} (a fixed version, or not in the table): give regulators.{ref}.vref"})
             continue
-        vt = it.get("vref_tol", 0.01)
+        if "vref_tol" in it:
+            v_lo, v_hi, how = vref * (1 - it["vref_tol"]), vref * (1 + it["vref_tol"]), f"±{100 * it['vref_tol']:g} %"
+        elif known and known[0] == vref and known[1]:
+            v_lo, v_hi, how = known[1], known[2], f"{known[1]:g} to {known[2]:g} V"
+        else:
+            v_lo, v_hi, how = vref * (1 - _VREF_TOL), vref * (1 + _VREF_TOL), f"±{100 * _VREF_TOL:g} % taken, give regulators.{ref}.vref_tol"
+        src += f", {how}"
         rail = b.rail(out)
         try:
             want = _want(it["want"], rail[0] if rail else None, f"regulators[{ref!r}].want") if "want" in it else \
-                _want("±5%", rail[0], "rail") if rail else None
+                rail[1:] if rail and rail[1] < rail[2] else _want(f"±{100 * _OUT_TOL:g}%", rail[0], "rail") if rail else None
         except ValueError as e:
             needs.append({"check": "regulator_output", "part": ref, "why": str(e)})
             continue
@@ -559,16 +660,30 @@ def _regulators(b: _Board, findings, needs):
             continue
         tt, tb = b.tol(rt), b.tol(rb)
         if pin.startswith("ADJ"):  # LM317 style: Vref between OUT and ADJ
-            iadj = (_table_vref(info) or (0, 0.0))[1]
+            iadj = known[3] if known else 0.0
             f = lambda v, a, c: v * (1 + c / a) + iadj * c  # noqa: E731
             formula = f"{vref:g} V ({src}) · (1 + {rb} {Rb:g} / {rt} {Rt:g})" + \
                 (f" + {iadj * 1e6:g} µA · {rb}" if iadj else "") + f" on {fb}, out {out}"
         else:  # FB pin: Vref between FB and ground
             f = lambda v, a, c: v * (1 + a / c)  # noqa: E731
             formula = f"{vref:g} V ({src}) · (1 + {rt} {Rt:g} / {rb} {Rb:g}) on {fb}, out {out}"
-        rng = _corners(f, [(vref * (1 - vt), vref * (1 + vt)), (Rt * (1 - tt), Rt * (1 + tt)),
-                           (Rb * (1 - tb), Rb * (1 + tb))])
-        findings.append(_finding("regulator_output", ref, [ref, rt, rb], formula, f(vref, Rt, Rb), "V", rng, want))
+        if pin.startswith("ADJ") and known and v_lo / Rt < known[4]:
+            draws, load = v_lo / Rt, b.it.get("loads", {}).get(out)
+            formula += f"; needs {1e3 * known[4]:g} mA of load ({known[5]}), {rt} draws {1e3 * draws:.3g} mA"
+            if load is not None and draws + load < known[4]:
+                needs.append({"check": "min_load", "part": ref, "why": f"{info.get('value')} holds its output only with about {1e3 * known[4]:g} mA of load "
+                              f"({known[5]}), and {rt} with loads.{out} draws {1e3 * (draws + load):.3g} mA: take a smaller {rt}"})
+        rs_ = [(Rt * (1 - tt), Rt * (1 + tt)), (Rb * (1 - tb), Rb * (1 + tb))]
+        rng = _corners(f, [(v_lo, v_hi), *rs_])
+        got = _finding("regulator_output", ref, [ref, rt, rb], formula, f(vref, Rt, Rb), "V", rng, want)
+        if not got["ok"] and "want" not in it and rail[1] == rail[2]:
+            # past the ±5 % that nobody asked for, by the reference's own spread alone: the designer's to say, not a mistake
+            near_ = _corners(f, [(max(v_lo, vref * (1 - _VREF_TOL)), min(v_hi, vref * (1 + _VREF_TOL))), *rs_])
+            if want[0] <= near_[0] and near_[1] <= want[1]:
+                needs.append({"check": "regulator_output", "part": ref, "why": f"{out} is {got['value']:g} V, {got['range'][0]:g} to {got['range'][1]:g} V "
+                              f"over tolerances ({formula}): more than ±{100 * _OUT_TOL:g} %. Say what is allowed: rails.{out} with min and max, or regulators.{ref}.want"})
+                continue
+        findings.append(got)
 
 
 def _leds(b: _Board, findings, needs):
@@ -592,7 +707,16 @@ def _leds(b: _Board, findings, needs):
                 series = (side, rs[0][0], rs[0][1], other)
                 break
         if not series:
-            needs.append({"check": "led_current", "part": ref, "why": "no single series resistor on the anode or cathode"})
+            va, vk = b.rail(a), b.rail(k)
+            made_for_it = re.search(r"\d\s*V\b|resistor", f"{info.get('value', '')} {info.get('description', '')}", re.I)     # a 5 V LED has its own
+            if va and vk and va[0] > vk[0] and not made_for_it:
+                findings.append(_finding("led_current", ref, [ref], f"{ref} is straight across {a} and {k}, {va[0] - vk[0]:g} V: nothing limits its "
+                                         f"current. It needs a resistor in series", 0, "resistors", (0, 0), (1, 1)))
+                continue
+            pin = next((f"{r}.{p}" for n in (a, k) if not b.on(n, "R") for r, p in b.nets.get(n, []) if _LOGIC.match(b.parts[r].get("lib", ""))
+                        and b.parts[r].get("pins", {}).get(p, {}).get("type") in _PUSHES), None)
+            needs.append({"check": "led_current", "part": ref, "why": f"no resistor in series: only what {pin} can deliver limits its current"
+                          if pin and (va or vk) else "no single series resistor on the anode or cathode"})
             continue
         side, r, far, other = series
         src, sink = (far, other) if side == "A" else (other, far)
@@ -616,12 +740,50 @@ def _leds(b: _Board, findings, needs):
                                  f(vs[0], vk[0], vf, R), "mA", rng, (d["min_ma"], d["max_ma"])))
 
 
+_LOGIC = re.compile(r"MCU_|RF_Module:|74\w*:|4xxx\w*:|Logic_|FPGA_|CPLD_", re.I)
+_PUSHES = ("output", "bidirectional", "tri_state")
+
+
+def _bases(b: _Board, findings, needs):
+    """A bipolar transistor's base tied straight to a supply or a logic pin, its emitter at the other end: base to emitter is a
+    diode, and nothing limits its current. Not a transistor with a resistor inside, nor one whose emitter goes on through a part."""
+    for ref, info in sorted(b.parts.items()):
+        what = f"{info.get('lib', '')} {info.get('description', '')}"
+        kinds = set(re.findall(r"NPN|PNP", what.upper()))
+        if ref[:1] != "Q" or len(kinds) != 1 or re.search(r"resistor|bias|digital|RET\b|BRT", what, re.I):
+            continue
+        fn, npn = {k: v.lstrip("/") for k, v in (info.get("pinfn", {}) or {}).items()}, kinds == {"NPN"}
+        base, emitter = fn.get("B"), fn.get("E")
+        ve = b.rail(emitter) if emitter else None
+        if not base or base == emitter or ve is None or fn.get("C") == base:
+            continue
+        vb = b.rail(base)
+        away = lambda v: (v[1] - ve[2] if npn else ve[1] - v[2]) > 0.8  # noqa: E731 - more than the diode takes
+        if vb is not None:
+            by = base if away(vb) else None
+        elif any(b.rail(o) is not None and not (b.ground(o) if npn else o == emitter) for _, o in b.on(base, "R")):
+            continue                # pulled there through a resistor, by a pin that may only pull the other way
+        else:
+            by = next((f"{r}.{p}" for r, p in sorted(b.nets.get(base, [])) if _LOGIC.match(b.parts[r].get("lib", ""))
+                       and b.parts[r].get("pins", {}).get(p, {}).get("type") in _PUSHES), None)
+        if by:
+            findings.append(_finding("base_current", ref, [ref], f"{by} drives {ref}'s base straight, and base to emitter is a diode to {emitter}: "
+                                     f"nothing limits its current. It needs a resistor in series", 0, "resistors", (0, 0), (1, 1)))
+
+
 def _crystals(b: _Board, findings, needs):
     for ref, info in sorted(b.parts.items()):
         if "CRYSTAL" not in info.get("lib", "").upper() or ref.startswith("#"):
             continue
-        sig = sorted({n for n in b.pins.get(ref, {}).values() if not b.ground(n)})
-        if len(sig) != 2:
+        ends = [n for n in b.pins.get(ref, {}).values() if not b.ground(n) and not n.startswith("unconnected-")]
+        sig = sorted(set(ends))
+        if len(sig) == 1 and len(ends) > 1:
+            findings.append(_finding("crystal_short", ref, [ref], f"{ref}'s two pins are both on {sig[0]}: it is shorted and can't swing",
+                                     0, "", (0, 0), (1, 1)))
+            continue
+        if len(sig) < 2:
+            needs.append({"check": "crystal_load", "part": ref, "why": f"two nets that aren't ground were looked for on its pins, and it has {sig or 'none'}"})
+        if len(sig) != 2:           # more: an oscillator with a supply and an output
             continue
         caps = []
         for n in sig:
@@ -683,29 +845,36 @@ def _osc_margin(b, ref, info, it, cl, cl_rng, findings, needs):
 
 def _filters(b: _Board, findings, needs):
     for net, want in sorted(b.it["filters"].items()):
-        rs = [r for r, o in b.on(net, "R") if not b.ground(o)]
+        on = b.on(net, "R")
+        rs, held = [r for r, o in on if not b.ground(o)], [r for r, o in on if b.ground(o)]
+        # a supply stands still: a resistor to one works like one to ground. What the signal comes in by stays, a rail or not
+        still = [r for r, o in on if r in rs and b.rail(o) is not None]
+        if len(rs) - len(still) <= 1 < len(rs):
+            rs, held = [r for r in rs if r not in still] or still[:1], held + (still if len(rs) > len(still) else still[1:])
         cs = [c for c, o in b.on(net, "C") if b.ground(o)]
         if len(rs) != 1 or len(cs) != 1:
             needs.append({"check": "filter_corner", "part": net,
                           "why": f"not one resistor in and one capacitor to ground at {net}: R {rs}, C {cs}"})
             continue
         try:
-            R, C = b.value(rs[0]), b.value(cs[0])
+            Rs, C = [b.value(r) for r in (rs[0], *held)], b.value(cs[0])
         except ValueError as e:
             needs.append({"check": "filter_corner", "part": net, "why": str(e)})
             continue
-        f = lambda r, c: 1 / (2 * math.pi * r * c)  # noqa: E731
-        tr, tc = b.tol(rs[0]), b.tol(cs[0])
-        rng = _corners(f, [(R * (1 - tr), R * (1 + tr)), (C * (1 - tc), C * (1 + tc))])
-        findings.append(_finding("filter_corner", net, [rs[0], cs[0]],
-                                 f"1 / (2π · {rs[0]} {R:g} Ω · {cs[0]} {C:g} F)", f(R, C), "Hz", rng, want))
+        f = lambda c, *r: sum(1 / x for x in r) / (2 * math.pi * c)  # noqa: E731 - the capacitor sees them all in parallel
+        tc = b.tol(cs[0])
+        rng = _corners(f, [(C * (1 - tc), C * (1 + tc)), *((x * (1 - b.tol(r)), x * (1 + b.tol(r))) for r, x in zip((rs[0], *held), Rs))])
+        each = " ∥ ".join(f"{r} {x:g} Ω" for r, x in zip((rs[0], *held), Rs))
+        findings.append(_finding("filter_corner", net, [rs[0], *held, cs[0]],
+                                 f"1 / (2π · {f'({each})' if held else each} · {cs[0]} {C:g} F)", f(C, *Rs), "Hz", rng, want))
 
 
 @mcp.tool()
 def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     """Check the circuit's maths against what was meant (intent: a dict, a JSON path, or None for the
-    project's intent.json). Finds regulator feedback dividers (Vref·(1+Rtop/Rbot) against the
-    output rail ±5 %), LED currents ((V − Vf)/R against 1–20 mA), crystal load caps (against the
+    project's intent.json). Finds regulator feedback dividers (Vref·(1+Rtop/Rbot), Vref over its datasheet's limits, against the
+    output rail's min and max, else ±5 %), fixed regulators on a rail of another voltage, LED currents ((V − Vf)/R against 1–20 mA),
+    LEDs and transistor bases with no resistor, two like I2C chips at one address, crystal load caps (against the
     crystal's CL ±15 %) and its start-up margin (gm over the critical gm: at least 5), I2C
     pull-ups (rise time and sink current for the bus mode), USB-C Rd and the USB D+/D− pull-up, and
     RC filters named in intent filters, each over the worst-case corners of
@@ -716,13 +885,13 @@ def check_design(schematic_path: str, intent: dict | str | None = None) -> dict:
     b = _Board(schematic_path, it)
     findings, needs = [], []
     from . import bus_checks
-    for step in (_regulators, _leds, _crystals, _filters):
+    for step in (_regulators, _fixed_regulators, _leds, _bases, _crystals, _filters):
         step(b, findings, needs)
-    for step in (bus_checks.i2c, bus_checks.i2c_order, bus_checks.usb):
+    for step in (bus_checks.i2c, bus_checks.i2c_order, bus_checks.i2c_addresses, bus_checks.usb):
         step(b, findings, needs, _corners, _finding)
     judged = [f for f in findings if not f.get("stated")]     # what only the intent says is no result
     if needs:
-        why = ("not computed: " if judged else "nothing it found could be computed: ") + "; ".join(
+        why = ("not settled: " if judged else "nothing it found could be settled: ") + "; ".join(
             f"{n['check']} {n['part']}: {n['why']}" for n in needs)
     elif not judged:
         why = "only what the intent states" if findings else \
@@ -911,9 +1080,9 @@ NOT_LOOKED_AT = [
     "whether each chip has the capacitors its datasheet asks for",
     "enable and boot pins left open or held the wrong way, a chip's supply unit not placed, and optional supply pins "
     "(VBAT, VREF) marked no-connect",
-    "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, an I2C bus pulled up to more than its chips take, and UART TX wired to TX "
+    "SWD lines swapped, I2C lines swapped at pins whose names don't say SCL or SDA, two I2C chips of different kinds at one address, and UART TX wired to TX "
     "(check_firmware_pins finds the wrong pins when the firmware's pin file is given)",
-    "an LED drawn the wrong way round",
+    "an LED drawn the wrong way round, and a motor, relay or other coil switched with no flyback diode",
     "a footprint with fewer pads than the symbol has pins, before there is a board",
     "whether a symbol or footprint made for this project matches its datasheet",
     "vias in pads",
@@ -1151,7 +1320,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     (skipped, no board, nothing in the intent to check it against), partly checked, or doesn't apply (the design
     has no such part). The whole is passed only when every section that applies passed; with no failure and
     something not checked it is 'partly checked', passed is None and why says in one sentence what was and
-    wasn't checked: tell the user that sentence. not_looked_at is a fixed list of what no section covers. The
+    wasn't checked: tell the user that sentence. A drawing that only looks bad (text on text, a cap drawn far from its pin)
+    fails its own section and is listed in looks, not in failures: it does not turn the whole. not_looked_at is a fixed list of what no section covers. The
     result is kept in <project>/.kicad-mcp for fab_package.
 
     intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %; in text M is mega,
@@ -1247,6 +1417,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
                                  rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
+        # a pin that takes what it is pulled to, by its datasheet: said in the intent
+        res["warnings"] = [v for v in res["warnings"] if v["check"] != "pulled_above" or v["volts"] > it["parts"].get(v["part"], {}).get("vin_max", 0.0)]
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
         warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]
         if res.get("rails_unknown"):
@@ -1256,7 +1428,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         # one it can't judge and this can: solved with something plugged in, behind a fuse
         ours = [v for v in res["violations"] if not mine(v)]
         fails += [_fmt(v) for v in ours if v["part"] in ((dark_parts("rated") or set()) if ours else ())]
-        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
+        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown", "pulled_above")
                  or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
         judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x) or res["given"]]
@@ -1268,7 +1440,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         for f in res["findings"]:
             if not f["ok"]:
                 u = f["unit"]
-                if u == "resistors":        # the sentence says it: nothing is there
+                if u in ("resistors", ""):        # the sentence says it: nothing is there, or no figure
                     fails.append(f"{f['check']}: {f['part']}: {f['formula']}")
                     continue
                 fails.append(f"{f['check']}: {f['part']} {f['value']} {u} "
@@ -1355,10 +1527,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return {"findings": res["findings"], **({"monte_carlo": res["monte_carlo"]} if "monte_carlo" in res else {})}
 
     def drawing(fails, warns):
-        from ..sch.sch_drawing_check import check_drawing
+        from ..sch.sch_drawing_check import MISREAD, check_drawing
         res = check_drawing(str(sch))
         for i in res["issues"]:
             fails.append(f"{i['kind']}: {i['what']}")
+        return {"looks_only": bool(res["issues"]) and not any(i["kind"] in MISREAD for i in res["issues"])}
 
     def board(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
@@ -1410,9 +1583,17 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
-    failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
+    # how a sheet looks does not say whether the board works: told apart, and no part of the whole's verdict
+    looks = [f"drawing: {f}" for f in secs["drawing"]["failures"]] if secs["drawing"].pop("looks_only", False) else []
+    counts = [n for n in _SECTIONS if n != "drawing" or not looks]
+    said = f"The drawing breaks {len(looks)} rule{'s' if len(looks) > 1 else ''} of looks, which this verdict leaves out (looks)." if looks else None
+
+    def whole(of: dict) -> dict:
+        got = overall({n: of[n] for n in counts})
+        return {**got, "why": " ".join(filter(None, (got.get("why"), said)))} if said else got
+    failures = [f"{n}: {f}" for n in counts for f in secs[n]["failures"]]
     blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
-    res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": elsewhere(failures, "the failures of each of the sections"),
+    res = {**whole(secs), "sections": secs, "failures": elsewhere(failures, "the failures of each of the sections"), **({"looks": looks} if looks else {}),
            "not_checked": elsewhere(unchecked({n: secs[n] for n in _SECTIONS}), "the why of each of the sections"),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
            "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
@@ -1421,8 +1602,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     if old := secs["pcb"].get("old_packages"):
         left = [f for f in secs["pcb"]["failures"] if f not in old]
         kept["pcb"] = {**verdict(left, secs["pcb"].get("why"), partly=True), "failures": left}
-    record = {**overall({n: kept[n] for n in _SECTIONS}), "not_checked": res["not_checked"],
-              "failures": [f"{n}: {f}" for n in _SECTIONS for f in kept[n]["failures"]]}
+    record = {**whole(kept), "not_checked": res["not_checked"],
+              "failures": [f"{n}: {f}" for n in counts for f in kept[n]["failures"]]}
     try:
         (sch.parent / _RECORD).parent.mkdir(exist_ok=True)
         (sch.parent / _RECORD).write_text(json.dumps({"checked": checked, **record}, indent=1), encoding="utf-8")

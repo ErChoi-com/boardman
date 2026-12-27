@@ -29,6 +29,9 @@ Checks, each against its rating times a derating fraction (DERATING):
   inductor_peak      Iout + ΔI/2 ≤ isat,  ΔI = (Vin_max − Vout)·D / (L_min·fsw),  D = (Vout + Vf)/(Vin_max + Vf)
   inductor_rms       √(Iout² + ΔI²/12) ≤ irms
   diode_current      Iout·(1 − D_min) ≤ if_avg            diode_voltage   Vin_max ≤ vrrm
+  diode_polarity     the volts a diode sees from anode to cathode ≤ 0: a catch diode, a diode from a rail to ground,
+                     and a flyback diode (across a load that a transistor switches to ground) each must block. A
+                     buck known to need a catch diode (_CATCH, or its symbol's description) and drawn without fails
   cin_ripple         √Σ(Iout·√(D(1−D)))² over the regulators on one input net ≤ Σ ripple_a of its caps
   cout_ripple        ΔI/√12 ≤ Σ ripple_a of the caps on the output net
   link_current       a fuse's ihold, a bead / jumper / inductor's i_max or irms, a FET's or diode's
@@ -100,15 +103,22 @@ NOT_CHECKED = ["inrush and hot-plug (needs a transient run)", "polyfuse trip tim
                "track and via current on the PCB copper", "switching-regulator dissipation",
                "discontinuous-mode bucks at light load"]
 
-# datasheet facts (maximum or worst-case figures), matched on the part's Value
+# datasheet facts (maximum or worst-case figures, over temperature), matched on the part's Value; the first that fits counts.
+# fsw: the lowest, where an inductor's ripple is largest. vdo of a buck: what its switch drops at full current.
 _TABLE = [
-    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 150e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 52e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"AMS1117|LD1117|TLV1117", {"kind": "linear", "i_max": 1.0, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.2, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 2.5, "iq": 0.01, "tj_max": 125.0}),
+    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 110e3, "eff": 0.73, "vdo": 1.5, "tj_max": 125.0}),                # TI SNVS124
+    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 42e3, "eff": 0.75, "vdo": 2.0, "tj_max": 125.0}),                 # TI SNVS107
+    (r"(TLV|LM)1117I", {"kind": "linear", "i_max": 0.8, "vdo": 1.4, "iq": 0.015, "tj_max": 125.0}),                     # TI SLVS561, SNOS412
+    (r"AMS1117|LD1117|TLV1117|LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),      # and AMS, ST
+    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 3.0, "iq": 0.01, "tj_max": 125.0}),
     (r"AO3401", {"vds_max": 30.0, "vgs_max": 12.0, "i_max": 4.0, "rds_on": 0.085, "tj_max": 150.0}),
 ]
+# whether a buck's low side is a diode outside the chip (the datasheets' own typical circuits: TI SNVS124, SNVS107, SLVS632, SLVS757,
+# SNVSAA5, SNVSA81, SNVSA24, SNVSAH7..9, MPS MP1584, XLSEMI XL4015) or a second switch in it (SNVS783, SNVS787, SLVSAG7, SLVSCB0,
+# SLVSDG6, SLVSD26). For another part its symbol's description may say
+_CATCH = [(re.compile(p, re.I), need) for p, need in (
+    (r"LM2596|LM2576|TPS54(3[01]|50)(?!\d)|LMR1(40[23]|60[0123])\d|MP1584|XL401[56]", True),
+    (r"LM501[78]|TPS6213\d|TPS56[23]200|TPS54[23]02", False))]
 _SS = re.compile(r"^SS([1-9])([2-9]|10)\b", re.I)           # SS34: 3 A, 40 V Schottky
 _TVS = re.compile(r"^(?:SMA|SMB|SMC)J(\d+(?:\.\d+)?)C?A?\b", re.I)  # SMBJ16A: Vrwm 16 V
 _ZENER = re.compile(r"^(?:BZT52|BZX84|BZX79|MMSZ52)?([ABCD])?(\d+)V?(\d*)\b", re.I)
@@ -430,7 +440,8 @@ class _Tree:
                                               f"(one inductor to the rail) are supported"})
                     continue
                 r["sw"], (r["ind"], r["vout"]) = out, ls[0]
-                ds = [d for d, o in b.on(out, "D") if b.ground(o)]
+                r["catch"] = self._catch(ref, out)
+                ds = [d for d in r["catch"]["right"] if b.two_pin(d)]
                 r["diode"] = ds[0] if len(ds) == 1 else None
             self.regs[ref] = r
         for ref, info in sorted(b.parts.items()):     # bucks built from parts: a FET switch, no IC
@@ -439,6 +450,7 @@ class _Tree:
                 if r:
                     self.regs[ref] = r
         sw_nets = {r["sw"] for r in self.regs.values() if r["sw"]}
+        self.flybacks: dict = {}  # diode -> (anode net, cathode net, transistor, does it block)
         self.links = {}           # ref -> (net a, net b, kind)
         for ref, info in sorted(b.parts.items()):
             if ref.startswith("#") or ref in self.regs:
@@ -472,6 +484,47 @@ class _Tree:
         self.links = {r: k for r, k in self.links.items() if self.comp_of[k[0]] in self.power}
         self._iout: dict = {}
         self._busy: set = set()
+
+    def _catch(self, ref, sw) -> dict:
+        """The diodes between a buck's switch node and its ground: {right: cathode on the node, reversed: anode on it}."""
+        b = self.b
+        own = {d["net"] for d in b.parts[ref].get("pins", {}).values() if re.fullmatch(r"[AP]?GND\d*|VSS", str(d["name"]).upper())}
+        out = {"right": [], "reversed": []}
+        for d in sorted({r for r, _ in b.nets.get(sw, []) if r[:1] == "D"}):
+            info = b.parts[d]
+            if _is_zener(info) or _is_tvs(info) or _is_led(d, info):
+                continue
+            pins = [(str(p["name"]).upper()[:1], p["net"]) for p in info.get("pins", {}).values()]
+            for way, here, there in (("right", "K", "A"), ("reversed", "A", "K")):
+                if (here, sw) in pins and any(name == there and (b.ground(n) or n in own) for name, n in pins):
+                    out[way].append(d)
+        return out
+
+    def _pulled_low(self, net) -> str | None:
+        """The transistor that switches net to ground: its drain or collector is there, its source or emitter on ground,
+        maybe through a resistor that senses the current."""
+        b = self.b
+        for ref in sorted({r for r, _ in b.nets.get(net, []) if r[:1] == "Q" or str(b.parts[r].get("lib", "")).startswith("Transistor_")}):
+            pins = {str(p["name"]).upper(): p["net"] for p in b.parts[ref].get("pins", {}).values()}
+            for name, n in pins.items():
+                low = pins.get({"D": "S", "C": "E"}.get(name[:1], "") + name[1:]) if n == net else None
+                if low and (b.ground(low) or any(b.ground(o) and (v := SIM.kicad_value(b.parts[r].get("value", ""), "R")) is not None
+                                                 and v <= SERIES_R_MAX for r, o in b.on(low, "R"))):
+                    return ref
+        return None
+
+    def _flyback(self, ref, a, k):
+        """A diode across a load that a transistor switches to ground: no series link, it carries nothing until the
+        transistor lets go. Either way round. Not a boost's: there an inductor or transformer brings the current from another net."""
+        b = self.b
+        for way, low, rail in ((True, a, k), (False, k, a)):
+            if q := self._pulled_low(low):
+                fed = [set(b.pins.get(r, {}).values()) - {low} for r, _ in b.nets[low] if r[:1] in "LT" and not _is_led(r, b.parts[r])]
+                if way and any(o != {rail} for o in fed):
+                    return False
+                self.flybacks[ref] = (a, k, q, way)
+                return True
+        return False
 
     def _discrete_buck(self, ref, info):
         """A buck converter made of discrete parts (no regulator IC): a FET whose channel joins a rail
@@ -527,7 +580,7 @@ class _Tree:
             return (ns[0], ns[1], "inductor")
         if ref[:1] == "D" and not (_is_zener(info) or _is_tvs(info) or _is_led(ref, info)):
             a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
-            if a and k and not (self._signal_net(a) or self._signal_net(k)):
+            if a and k and not (self._signal_net(a) or self._signal_net(k)) and not self._flyback(ref, a, k):
                 return (a, k, "diode")
         return None
 
@@ -859,6 +912,8 @@ def check_stress_board(b) -> dict:
             if vf is not None:
                 run.tj(ref, i * vf, "link_heat", f"I · Vf = {i:.4g} A · {vf:g} V")
 
+    run._diode_ways(tree)
+
     # TVS on rails
     for ref, net in sorted(tvs.items()):
         v = tree.volts(net)
@@ -882,6 +937,70 @@ def check_stress_board(b) -> dict:
             "findings": run.findings, "needs": run.needs, "waived": run.waived, "not_drawn": b.not_drawn,
             "power": _power(_Tree(b, nominal=True)), "budgets": budgets, "dc_currents": dc, "derating": pol,
             "ambient_c_max": run.ta, "not_checked": NOT_CHECKED + VD.unchecked(budgets) + dc["not_checked"]}
+
+
+def _needs_catch(info) -> bool | None:
+    """Whether this buck needs a catch diode: by its Value, else by what its symbol's description says; None: not known."""
+    for p, need in _CATCH:
+        if p.match(str(info.get("value", "")).strip()):
+            return need
+    m = re.search(r"(non-?|a)?synchronous", str(info.get("description", "")), re.I)
+    return bool(m[1]) if m else None
+
+
+def _diode_ways(self, tree):
+    """diode_polarity: no diode may conduct from a supply straight to ground, by itself or through the transistor it is
+    meant to protect. LEDs are check_design's; one with more pins than two is judged only as a catch diode."""
+    b, seen = self.b, set()
+
+    def way(ref, volts, what):
+        seen.add(ref)
+        self.find("diode_polarity", ref, volts, 0.0, "V", what, "netlist")
+    for ref, r in sorted(tree.regs.items()):
+        if "catch" not in r or ref in self.waived:
+            continue
+        v = tree.volts(r["vin"]) or (0.0, 0.0, 0.0)
+        for d in r["catch"]["right"]:
+            way(d, -v[2], f"catch diode, cathode on {r['sw']}: blocks {r['vin']} while {ref} drives the node")
+        for d in r["catch"]["reversed"]:
+            way(d, v[2] or 1.0, f"{d} is the wrong way round: its anode is on {r['sw']}, so {ref} drives {r['vin']} through it into "
+                         f"ground. The cathode goes to {r['sw']}")
+        two = [d for d in r["catch"]["right"] if b.two_pin(d)]
+        if len(two) > 1 or r["catch"]["right"] and not two:
+            self.need("diode_current", r["catch"]["right"][0], f"{ref}'s catch diode is {', '.join(r['catch']['right'])}: how they share "
+                      f"the current isn't known, so it is not checked", False)
+        elif not r["catch"]["right"] and not r["catch"]["reversed"] and not tree._pulled_low(r["sw"]) \
+                and r["vout"] != r["vin"] and not b.ground(r["vout"]):      # not a boost or an inverting converter
+            need = _needs_catch(b.parts[ref])
+            if need is not False:
+                self.need("diode_polarity", ref, f"no diode from ground to {r['sw']}" + (
+                    f": {b.parts[ref].get('value')} needs a catch diode there, anode on ground" if need else
+                    f": right only if {b.parts[ref].get('value') or ref} has its own low-side switch, which isn't known here"), bool(need))
+    for ref, (a, k, q, blocks) in sorted(tree.flybacks.items()):
+        rail = k if blocks else a
+        v = tree.volts(rail)
+        if v is None or v[2] <= 0 or ref in self.waived:
+            continue
+        if not blocks:
+            way(ref, v[2], f"{ref} is the wrong way round: its anode is on {a}, so it shorts {a} to ground each time {q} conducts. "
+                           f"The cathode goes to {a}")
+            continue
+        way(ref, -v[2], f"flyback diode, cathode on {k}: blocks while {q} conducts; the current it takes over when {q} lets go is not checked")
+        if (vr := _data(b, ref)[0].get("vrrm")) is None:
+            self.need("diode_voltage", ref, f"no vrrm known for {b.parts[ref].get('value')}: give parts.{ref}.vrrm", False)
+        else:
+            self.find("diode_voltage", ref, v[2], vr * self.pol["semi_voltage"], "V", f"{k} max {v[2]:g} V", _data(b, ref)[1]["vrrm"])
+    for ref, info in sorted(b.parts.items()):
+        fn = info.get("pinfn", {}) or {}
+        a, k = fn.get("A", "").lstrip("/"), fn.get("K", "").lstrip("/")
+        if ref[:1] != "D" or ref in seen or not a or not k or not b.two_pin(ref) or _is_led(ref, info) or not b.ground(k):
+            continue
+        v = tree.volts(a) if tree.comp_of.get(a) in tree.power else None
+        if v and v[2] > 0:
+            way(ref, v[2], f"{ref} is the wrong way round: its anode is on {a} and its cathode on {k}, a short. Swap them")
+
+
+_Run._diode_ways = _diode_ways
 
 
 def _switch(self, ref, r, vin, io, ipk, dmax, vf):
@@ -1020,6 +1139,8 @@ def _passives(self, tree):
             try:
                 R = b.value(ref)
             except ValueError:
+                if SIM.kicad_value(info.get("value", ""), "R") == 0:
+                    continue        # a link: nothing across it, nothing to dissipate
                 self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False, rated=rated)
                 continue
             p = max((x - y) ** 2 / R for x, y in vals)
@@ -1355,8 +1476,8 @@ def check_stress(schematic_path: str, intent: dict | str | None = None) -> dict:
     (regulators by VIN/OUT pins, buck inductor and catch diode, series fuses / beads / FETs / diodes)
     with the intent's loads {net: amps}, then checks regulator current, LDO dropout and junction
     temperature, buck headroom, inductor peak / RMS, catch-diode current and voltage, input and
-    output cap ripple current, link currents, series FET Vgs / Vds and heat, TVS standoff vs rail
-    max, and cap voltage / polarity and resistor power by ngspice at the rail corners. Ratings: intent
+    output cap ripple current, link currents, series FET Vgs / Vds and heat, diodes the wrong way round
+    (catch, flyback, rail to ground), TVS standoff vs rail max, and cap voltage / polarity and resistor power by ngspice at the rail corners. Ratings: intent
     parts {ref: {isat, irms, i_max, ...}} or a datasheet table by Value. Unknown ratings on power-path
     parts fail (waive with parts.{ref}.waive). Returns {passed, findings [{check, part, value, limit,
     unit, formula, src, ok}], needs [{check, part, why, power_path}], waived, power, not_checked}."""
