@@ -36,7 +36,7 @@ def _not_compared(board: Path, said: str, out: Path) -> str | None:
         return f"no schematic beside the board ({board.stem}.kicad_sch)"
     lines = [ln.strip() for ln in said.splitlines() if str(out) not in ln]
     if sum(bool(re.search(r"(?<!\S)\d+(?!\S)", ln)) for ln in lines) < 3:
-        return f"KiCad could not compare the board with {board.stem}.kicad_sch: {' '.join(lines)[:300]}"
+        return f"KiCad could not compare the board with {board.stem}.kicad_sch: {' '.join(lines)}"
     return None
 
 
@@ -131,8 +131,8 @@ def violation_row(i: int, v: dict) -> dict:
 
 
 def _items(items: list) -> dict:
-    """What a violation is about: the first three, and how many more there are."""
-    return {"items": [i.get("description") for i in items[:3]], **({"more_items": len(items) - 3} if len(items) > 3 else {})}
+    """What a violation is about."""
+    return {"items": [i.get("description") for i in items]}
 
 
 @mcp.tool()

@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from . import spice_measure as MEAS
-from .answer import first
+from .answer import first, near
 from .simulate import _netlist, _plot_png, _probe_key, _run_worker, _sig, _spice_value
 
 MOST_RUNS = 1000
@@ -125,7 +125,7 @@ def _wanted(names: list[str], have: dict[str, str]) -> dict[str, str]:
         else:
             missing.append(n)
     if missing:
-        raise KeyError(f"no node or current {', '.join(missing)}; there are {sorted(have)[:40]}")
+        raise KeyError(f"no node or current {', '.join(missing)}; there are {near(have, missing[0])}")
     return out
 
 

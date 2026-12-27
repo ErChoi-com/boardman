@@ -17,6 +17,7 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import mcp
+from plain_answer import plain
 
 GAMEPAD = Path(__file__).resolve().parent / "testdata" / "gamepad" / "board"
 _KICAD: dict = {}
@@ -25,7 +26,7 @@ _KICAD: dict = {}
 def ask(**kind):
     text = "".join(b.text for b in asyncio.run(mcp.call_tool("live", kind)))
     try:
-        return json.loads(text)
+        return plain(json.loads(text))
     except ValueError:
         return text
 

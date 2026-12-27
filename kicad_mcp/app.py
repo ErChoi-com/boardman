@@ -67,7 +67,9 @@ mcp = FastMCP(
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
         "list, get, delete, move, connect, check, export...) take one keyword naming what they act on, with its "
         "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
-        "A long answer is shortened: its `cut` says what is missing, and read_answer reads or filters the rest. "
+        "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} says "
+        "otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
+        "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest. "
         "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
         "add(symbol=...) and connect(label=...) in the schematic -> sync_pcb_from_schematic -> auto_place or "
         "place/move footprints -> add(zone=...) -> route(board=...) -> fill_zones -> run_drc -> render(3d={..., "
@@ -446,8 +448,14 @@ def _advice(node, key: str = ""):
     """The result with now_names in what it tells the caller to do. Everything else in it is the design's own text."""
     if isinstance(node, dict):
         return {k: _advice(v, k) if isinstance(v, (str, dict, list)) else v for k, v in node.items()}
-    if type(node) is list:
-        return [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node]
+    if isinstance(node, list):
+        out = [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node]
+        if isinstance(node, answer.Elsewhere):
+            return answer.elsewhere(out, node.where)
+        if isinstance(node, answer.First):
+            rows = [_advice(v, key) if isinstance(v, (str, dict, list)) else v for v in node.whole]
+            return answer.first(rows, len(node))
+        return out
     return now_names(node) if key in ADVICE and isinstance(node, str) else node
 
 

@@ -2,7 +2,7 @@
 While KiCad has a board open the tools that edit files refuse it; these change it there, each call one step of its undo."""
 from __future__ import annotations
 
-from .answer import first
+from .answer import first, near
 from .app import mcp
 from .live import _find, _live_board
 
@@ -22,8 +22,7 @@ def _net(nets: dict, name: str):
     key = str(name)
     hit = nets.get(key) or nets.get("/" + key)
     if hit is None:
-        near = [n for n in nets if key.lower().strip("/") in n.lower()][:10]
-        raise KeyError(f"no net {name!r} on this board" + (f"; near it: {', '.join(near)}" if near else ""))
+        raise KeyError(f"no net {name!r} on this board; nets: {near(nets, key)}")
     return hit
 
 
@@ -174,7 +173,7 @@ def live_remove(ids: list[str] | None = None, refs: list[str] | None = None, net
         full = _net({n.name: n for n in b.get_nets()}, net).name
         gone += [i for get in (b.get_tracks, b.get_vias) for i in get() if i.net.name == full]
     if locked := [i.id.value for i in gone if getattr(i, "locked", False)]:
-        raise ValueError(f"locked, so left alone: {', '.join(locked[:10])}")
+        raise ValueError(f"locked, so left alone: {', '.join(locked)}")
     if gone:
         commit = b.begin_commit()
         try:

@@ -245,7 +245,7 @@ def host_build(sp: dict) -> ctypes.CDLL:
                             str(work / "tw_mock.c"), *[str(sp["dir"] / s) for s in srcs]],
                            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         if r.returncode:
-            raise RuntimeError(f"building the firmware for this PC failed: {r.stderr[-1500:]}")
+            raise RuntimeError(f"building the firmware for this PC failed: {r.stderr}")
         os.replace(tmp, lib)
     try:
         L = ctypes.CDLL(str(lib))
@@ -392,7 +392,7 @@ def renode_run(sp: dict, hist: list[tuple], snap: list[int] = ()) -> dict:
         r = FW.run_firmware(sp["schematic"], str(elf), firmware=str(sp["dir"] / fwi.get("pins", "pins.json")),
                             seconds=round(t + 0.01, 4), out_dir=out, inputs=ev)
     if r["errors"]:
-        raise RuntimeError("Renode: " + "; ".join(r["errors"][:3]))
+        raise RuntimeError("Renode: " + "; ".join(r["errors"]))
     applied = r["inputs"]
     uart, prefix = fwi["report"]["uart"], fwi["report"]["prefix"]
     offs, text = [], ""
@@ -580,7 +580,7 @@ def pin_setup(sp: dict, regs: dict, reset: dict | None) -> None:
                 rm, rp = reset.get(base + GPIO["MODER"], 0) >> 2 * n & 3, reset.get(base + GPIO["PUPDR"], 0) >> 2 * n & 3
                 if (m, p) != (rm, rp):
                     bad.append(f"{pin} is not in the pin map but setup changed it: mode {rm}->{m}, pull {rp}->{p}")
-    assert not bad, "; ".join(bad[:8])
+    assert not bad, "; ".join(bad)
 
 
 def _pin_dir(d: dict) -> str:

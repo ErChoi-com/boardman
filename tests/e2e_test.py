@@ -10,6 +10,7 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from plain_answer import plain
 
 ROOT = Path(__file__).resolve().parents[1]
 FAIL = []
@@ -41,7 +42,7 @@ async def main():
                 if not isinstance(val, str):
                     return val
             try:
-                parsed = [json.loads(t) for t in texts]
+                parsed = [plain(json.loads(t)) for t in texts]
                 val = parsed[0] if len(parsed) == 1 else parsed
                 return val["items"] if isinstance(val, dict) and {"items", "cut"} <= set(val) else val     # a long list, cut
             except json.JSONDecodeError:

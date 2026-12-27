@@ -13,12 +13,13 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp import cosim_tools as CT
 from kicad_mcp.app import mcp
+from plain_answer import plain
 
 GAMEPAD = Path(__file__).resolve().parent / "testdata" / "gamepad"
 
 
 def ask(tool: str = "cosimulate", **k) -> dict:
-    return json.loads("".join(b.text for b in asyncio.run(mcp.call_tool(tool, k))))
+    return plain(json.loads("".join(b.text for b in asyncio.run(mcp.call_tool(tool, k)))))
 
 
 def refused(**k) -> str:

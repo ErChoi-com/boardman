@@ -24,6 +24,7 @@ import unicodedata
 from pathlib import Path
 
 try:  # as part of the package; run as a script (the ngspice worker) there is no package
+    from .answer import near
     from .app import KICAD_BIN, cli, mcp
     _tool = mcp.tool
 except ImportError:
@@ -182,7 +183,7 @@ def _worker(job_path: str) -> int:
                 cmd(c)
             plot = (ng.ngSpice_CurPlot() or b"").decode()
             if state["exit"] is not None or not plot or plot == "const":
-                runs.append({"error": " | ".join(log[said:][-4:]) or "ngspice analysis failed"})
+                runs.append({"error": " | ".join(log[said:]) or "ngspice analysis failed"})
                 if state["exit"] is not None:
                     break
                 continue
@@ -385,7 +386,7 @@ def _noise_cmd(p: dict, nodes: dict) -> str:
     for o in outs:
         key = o.strip().lstrip("/").lower()
         if key not in nodes:
-            raise KeyError(f"noise output: no node {o!r}; nodes: {sorted(nodes)[:40]}")
+            raise KeyError(f"noise output: no node {o!r}; nodes: {near(nodes, o)}")
         got.append(nodes[key].lower())  # libngspice matches node names here case-sensitively, in lower
         # case, and gives an all-zero answer (no error) for a node spelt otherwise
     src = str(p.get("source", ""))
@@ -483,12 +484,12 @@ def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: floa
         if out.exists() or r.returncode != 0xC000013A:  # 0xC000013A: stopped by a console Ctrl-C: run again
             break
     if not out.exists():
-        raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {(r.stderr or r.stdout)[-800:]}")
+        raise RuntimeError(f"ngspice worker died (exit {r.returncode}): {r.stderr or r.stdout}")
     res = json.loads(out.read_text(encoding="utf-8"))
     if "error" in res:
         log = res.get("log", [])
         errs = [ln for ln in log if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
-        raise RuntimeError(f"{res['error']}: " + " | ".join((errs or log)[-12:]) + _blame(netlist, log))
+        raise RuntimeError(f"{res['error']}: " + " | ".join(errs or log) + _blame(netlist, log))
     return res
 
 
@@ -701,7 +702,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
         have = {(_probe_key(k) if not k.startswith("I(") else k): k for k in signals}
         missing = [p for key, p in want.items() if key not in have]
         if missing:
-            raise KeyError(f"No such node/current {missing}; available: {sorted(signals)[:40]}")
+            raise KeyError(f"No such node/current {missing}; available: {near(signals, missing[0])}")
         signals = {want[key]: signals[have[key]] for key in want}
     out = {"analysis": analysis, "command": cmd, "netlist": netlist, "skipped": skipped}
 

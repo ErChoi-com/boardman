@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import struct
 
-from .answer import first
+from .answer import first, near
 from .backend_renode import NO_PERIPHERAL, RenodeError
 from .elf_info import ARM
 from .renode_session import MAX_SECONDS, Machine, Session
@@ -335,8 +335,7 @@ def uart_names(s: Session, m: Machine) -> list[str]:
 def _known(s: Session, m: Machine, name: str) -> dict:
     have = _peripherals(s, m)
     if name not in have:
-        near = [n for n in have if name.lower() in n.lower()] or sorted(have)
-        raise KeyError(f"no peripheral {name!r} in {m.name}; there are {', '.join(near[:40])}")
+        raise KeyError(f"no peripheral {name!r} in {m.name}; there are {near(have, name)}")
     return have[name]
 
 
@@ -376,7 +375,7 @@ def peripheral(s: Session, name: str | None = None, register: str | None = None,
             return {**out, "registers": {}, "note": "Renode's model names no registers: read one by its offset, register='0x04'"}
         gpio = "GPIO" in p["type"].upper()
         plain = {r: o for r, o in sorted(regs.items(), key=lambda kv: kv[1]) if (gpio or not READ_CHANGES.search(r)) and o + 4 <= (p["size"] or 1 << 32)}
-        out["registers"] = {r: f"{s.read_register(m.name, p['at'] + o):#010x}" for r, o in list(plain.items())[:64]}
+        out["registers"] = {r: f"{s.read_register(m.name, p['at'] + o):#010x}" for r, o in plain.items()}
         if left := [r for r in regs if r not in out["registers"]]:
             out["not_read"] = left
             out["note"] = "reading those may change the peripheral: ask for one by name"
@@ -392,7 +391,7 @@ def peripheral(s: Session, name: str | None = None, register: str | None = None,
 def symbols(elf, find: str | None) -> dict:
     if find is None:
         by = sorted(elf.symbols.values(), key=lambda x: -x.size)
-        rows = {k: [{"name": x.name, "size": x.size} for x in by if x.kind == kind and x.size][:12] for k, kind in (("functions", 2), ("data", 1))}
+        rows = {k: first([{"name": x.name, "size": x.size} for x in by if x.kind == kind and x.size], 12) for k, kind in (("functions", 2), ("data", 1))}
         return {"flash": elf.flash, "ram": elf.ram, "largest": rows, "note": "bytes; RAM without stack and heap, unless the linker script sets them aside"}
     if re.fullmatch(r"0x[0-9A-Fa-f]+", find):
         a = int(find, 16)
@@ -403,7 +402,7 @@ def symbols(elf, find: str | None) -> dict:
     except re.error as e:
         raise ValueError(f"find {find!r} is not a pattern: {e}") from None
     hits = sorted((x for x in elf.symbols.values() if pattern.search(x.name)), key=lambda x: (x.name.lower() != find.lower(), len(x.name), x.name))
-    lines = elf.lines([x.address for x in hits[:40]])
+    lines = elf.lines([x.address for x in hits])
     return {"count": len(hits), "symbols": first([{"name": x.name, "address": f"{x.address:#010x}", "size": x.size,
                                                    "kind": {1: "data", 2: "function"}.get(x.kind, "label"),
                                                    **({"line": lines[x.address]} if x.address in lines else {})} for x in hits], 40)}

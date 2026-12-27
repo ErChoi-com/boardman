@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+from plain_answer import plain
+
 
 def _calls(calls):
     """Run [(tool, args)] through an MCP ClientSession; the answers' content blocks."""
@@ -30,7 +32,7 @@ def _calls(calls):
 
 def _one_json(blocks):
     assert len(blocks) == 1, f"{len(blocks)} blocks: {[b.text[:60] for b in blocks]}"
-    return json.loads(blocks[0].text)
+    return plain(json.loads(blocks[0].text))
 
 
 def test_lists_are_one_json_list(board):

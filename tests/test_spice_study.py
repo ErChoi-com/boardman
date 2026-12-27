@@ -14,11 +14,12 @@ from kicad_mcp import spice_measure as MEAS
 from kicad_mcp import spice_study as S
 from kicad_mcp.app import mcp
 from kicad_mcp.project import create_project
+from plain_answer import plain
 
 
 def simulate(sch: str, analysis: str, params: dict | None = None, **more) -> dict:
     got = asyncio.run(mcp.call_tool("simulate", {"schematic_path": sch, "analysis": analysis, "params": params or {}, **more}))
-    return json.loads("".join(b.text for b in got))
+    return plain(json.loads("".join(b.text for b in got)))
 
 
 def refused(*a, **k) -> str:

@@ -366,7 +366,7 @@ def add_bus_fanout(schematic_path: str, bus: str, x_mm: float, y_mm: float, side
         raise ValueError("members must be a non-empty list of member names")
     missing = [m for m in members if m not in all_members]
     if missing or len(set(members)) != len(members):
-        raise ValueError(f"members must be distinct members of {bus!r} ({all_members[:8]}...), got {missing or members}")
+        raise ValueError(f"members must be distinct members of {bus!r} ({', '.join(all_members)}), got {missing or members}")
     if pins is not None and (not isinstance(pins, (list, tuple)) or len(pins) != len(members)):
         raise ValueError(f"pins must list one pin per member ({len(members)})")
     pitch = _snap(_mm(pitch_mm, "pitch_mm"))

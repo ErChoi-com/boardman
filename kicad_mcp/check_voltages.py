@@ -29,6 +29,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from .answer import near
 from . import sexpr as S
 from . import simulate as SIM
 from .app import cli, mcp
@@ -566,10 +567,10 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
         names = {n.lstrip("/"): n for n in knets}
         for k in given:
             if k not in names:
-                raise KeyError(f"rails: no net {k!r}; nets: {sorted(names)[:40]}")
+                raise KeyError(f"rails: no net {k!r}; nets: {near(names, k)}")
         for k in want:
             if k not in names:
-                raise KeyError(f"expect: no net {k!r}; nets: {sorted(names)[:40]}")
+                raise KeyError(f"expect: no net {k!r}; nets: {near(names, k)}")
         rail_v, rails_unknown = {}, []
         for short, full in sorted(names.items()):
             if sp(full) == "0" or sp(full) in driven:

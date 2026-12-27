@@ -20,13 +20,14 @@ from kicad_mcp import renode_session as R
 from kicad_mcp import renode_trace as T
 from kicad_mcp.app import mcp
 from kicad_mcp.elf_info import read_elf
+from plain_answer import plain
 
 HERE = Path(__file__).resolve().parent
 GAMEPAD = HERE / "testdata" / "gamepad"
 
 
 def ask(**kind) -> dict:
-    return json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("renode", kind))))
+    return plain(json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("renode", kind)))))
 
 
 def refused(**kind) -> str:

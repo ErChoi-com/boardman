@@ -15,13 +15,14 @@ import pytest
 
 import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
+from plain_answer import plain
 
 MOST_TOOLS = 52             # 48 today; 124 before the families took the single tools in
 MOST_CHARACTERS = 90_000    # of the whole list as a client gets it: 83,000 today; 134,000 for less before
 
 
 def call(tool, **args):
-    return json.loads("".join(b.text for b in asyncio.run(app.mcp.call_tool(tool, args))))
+    return plain(json.loads("".join(b.text for b in asyncio.run(app.mcp.call_tool(tool, args)))))
 
 
 def test_the_list_stays_short(work):

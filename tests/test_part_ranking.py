@@ -9,12 +9,13 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import mcp
+from plain_answer import plain
 
 BUCK = Path(__file__).resolve().parents[1] / "examples" / "partscore" / "buck"
 
 
 def cost(**kind) -> dict:
-    return json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("cost", kind))))
+    return plain(json.loads("".join(b.text for b in asyncio.run(mcp.call_tool("cost", kind)))))
 
 
 def refused(**kind) -> str:

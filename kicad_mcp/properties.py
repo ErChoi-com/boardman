@@ -304,8 +304,8 @@ def check_nothing_lost(got: Iterable[Hashable], want: Iterable[Hashable]) -> Non
     """Raise AssertionError unless `got` is `want` rearranged."""
     have, need = Counter(got), Counter(want)
     if have != need:
-        lost = list((need - have).elements())[:10]
-        extra = list((have - need).elements())[:10]
+        lost = list((need - have).elements())
+        extra = list((have - need).elements())
         raise AssertionError(f"lost {_short(lost)}, invented or repeated {_short(extra)}")
 
 

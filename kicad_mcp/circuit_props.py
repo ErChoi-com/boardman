@@ -527,7 +527,7 @@ def _sampled(B, run, check, seeds):
     def one(case):
         bad = check(case, run([case])[0])
         if bad:
-            raise AssertionError("; ".join(bad[:4]))
+            raise AssertionError("; ".join(bad))
     try:
         return P.for_all(lambda rng: sample(B, rng), one, seeds=seeds, template="bounded")
     except P.PropertyFailure as e:

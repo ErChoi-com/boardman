@@ -1,13 +1,15 @@
 """How much of a tool's answer is sent. One limit for every tool, applied where an answer leaves the server (app._Meta),
 so a caller inside the package always gets the whole result.
 
-An answer over the limit is shortened: its long lists, maps and texts are cut, what failed is kept, and `cut` says for each
-list how many were shown of how many, with counts by the fields that sort them. The whole answer is kept in a file;
-read_answer pages and filters it. A tool that shortens a list itself returns first(...), so that shows up in `cut` as well.
+An answer is first written shorter with nothing left out (compact.py). What is still over the limit is shortened: its long
+lists, maps and texts are cut, what failed last, and `cut` says for each list how many were shown of how many, with counts by
+kind. The whole answer is kept in a file, and read_answer returns the rest of it. A tool that shortens a list itself returns
+first(...), so that shows up in `cut` as well; one that gives the same rows twice returns the second as elsewhere(...).
 """
 from __future__ import annotations
 
 import atexit
+import difflib
 import itertools
 import json
 import os
@@ -17,18 +19,26 @@ import tempfile
 from collections import Counter, OrderedDict
 from pathlib import Path
 
+from .compact import compact, dumps
+
 LIMIT = 12_000                  # characters of one answer: about 4,000 tokens of JSON
-FAILED_LIMIT = 4                # what failed may take an answer to this many times the limit
-KEPT = 50                       # answers whose whole text is kept
-STEPS = [0.6 * 0.72 ** i for i in range(18)]     # share of the limit one list may take, tried from the largest
+PLAIN = 1_000                   # an answer this short is sent as it is
+CUT_LIMIT = 0.5                 # an answer that can't be whole takes this share of the limit: the caller will filter it anyway
+FAILED_LIMIT = 2                # what failed may take a cut answer to this many times its share
+ERROR_LIMIT = 4_000             # an error's text
+KEPT, KEPT_BYTES = 500, 500e6   # answers whose whole text is kept
+SHORTER = 10                    # times that a short form can be shorter than the plain one, at the very most
+STEPS = [4 * 0.75 ** i for i in range(25)]       # share of the limit one list may take before it is written compactly
 MIN_CAP = 60
+CUTS_NAMED = 1_200              # characters for the paths that `cut` names; a list inside a row says itself how many more it has
 MAP_KEYS = 12                   # a dict of more keys than this, all with values of one kind, is a map: cut like a list
 WIDE = 60                       # a dict of more keys than this is a map whatever it holds
 GROUPS = 8                      # a field with at most this many different values sorts a list: its counts are given
 GROUP_FIELDS = 3
-FIRST_GROUPS = ("severity", "status", "type", "kind", "layer", "side")
+GROUPED_BY = ("severity", "status", "verdict", "passed", "ok", "type", "kind", "layer", "side")     # by the first of these
 # lists under these names, and rows that say so of themselves, are what the caller must not miss
 FAILED_KEYS = {"error", "errors", "failed", "failures", "blocked_by", "refused", "unrouted"}
+WARNED_KEYS = {"warning", "warnings", "unchecked", "not_checked", "needs", "missing", "skipped", "left_out", "notes", "note"}
 FAILED_WORDS = {"error", "fail", "failed", "failure", "refused"}
 VERDICT_KEYS = ("severity", "status", "verdict", "result", "level")
 _PLAIN_KEY = re.compile(r"[A-Za-z_][\w\-+]*\Z")
@@ -55,6 +65,29 @@ def first(rows, n: int) -> list:
     return out
 
 
+def near(names, want, n: int = 8) -> str:
+    """For an error about a name that isn't there: the names most like it, and of how many; all of them when they are few."""
+    names = sorted({str(x) for x in names})
+    if len(names) <= 2 * n:
+        return ", ".join(names) or "none"
+    key = str(want).lower().strip("/")
+    like = [x for x in names if key and key in x.lower()] + difflib.get_close_matches(str(want), names, n, 0.5)
+    like = list(dict.fromkeys(like))[:n] or names[:n]
+    return f"{', '.join(like)} (the most like it of {len(names)})"
+
+
+class Elsewhere(list):
+    """Rows that the same answer also gives at `where`."""
+    where = ""
+
+
+def elsewhere(rows, where: str) -> list:
+    """Rows that stand at `where` too: a caller in the package gets the list, an answer only their count and the place."""
+    out = Elsewhere(rows)
+    out.where = where
+    return out
+
+
 # ----------------------------------------------------------------------------- the whole answers
 class Store:
     """The last KEPT whole answers, each a JSON file, until the server stops."""
@@ -62,6 +95,8 @@ class Store:
         self._dir: Path | None = None
         self._files: OrderedDict = OrderedDict()
         self._ids = itertools.count(1)
+        self._bytes = 0
+        self._last: tuple = ("", None)          # read in pages: the one read last stays parsed
 
     def keep(self, text: str) -> str:
         if self._dir is None:
@@ -71,18 +106,24 @@ class Store:
         path = self._dir / f"{key}.json"
         path.write_text(text, encoding="utf-8")
         self._files[key] = path
-        while len(self._files) > KEPT:
-            self._files.popitem(last=False)[1].unlink(missing_ok=True)
+        self._bytes += path.stat().st_size
+        while len(self._files) > KEPT or self._bytes > KEPT_BYTES and len(self._files) > 1:
+            old = self._files.popitem(last=False)[1]
+            self._bytes -= old.stat().st_size if old.is_file() else 0
+            old.unlink(missing_ok=True)
         return key
 
     def load(self, key: str):
         path = self._files.get(str(key))
         if path is None or not path.is_file():
             raise KeyError(f"no kept answer {key!r} (the last {KEPT} are kept, until the server stops): call the tool again")
-        return json.loads(path.read_text(encoding="utf-8"))
+        if self._last[0] != str(key):
+            self._last = (str(key), json.loads(path.read_text(encoding="utf-8")))
+        return self._last[1]
 
     def clear(self):
         self._files.clear()
+        self._bytes, self._last = 0, ("", None)
         if self._dir:
             shutil.rmtree(self._dir, ignore_errors=True)
             self._dir = None
@@ -92,10 +133,6 @@ STORE = Store()
 
 
 # ----------------------------------------------------------------------------- shortening
-def dumps(value) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
 def key_path(path: str, key) -> str:
     """The path of a member, as read_answer takes it."""
     if isinstance(key, int):
@@ -119,10 +156,13 @@ def _is_map(d: dict) -> bool:
 
 def counts_by(rows: list) -> dict:
     """{field: {value: count}} for the fields that sort these rows into a few groups."""
+    if rows and all(isinstance(r, str) for r in rows):          # 'wires_cross: the wire from ...'
+        kinds = Counter(m[1] if (m := re.match(r"([\w. -]{1,40}): ", r)) else "other" for r in rows)
+        return {"kind": dict(kinds.most_common(GROUPS))} if 1 < len(kinds) and kinds["other"] < len(rows) / 2 else {}
     if not rows or not all(isinstance(r, dict) for r in rows):
         return {}
     out = {}
-    for k in sorted({k for r in rows[:50] for k in r}, key=lambda k: (k not in FIRST_GROUPS, k)):
+    for k in (k for k in GROUPED_BY if any(k in r for r in rows)):
         values = [r.get(k) for r in rows]
         if all(isinstance(v, (str, bool, type(None))) for v in values):
             n = Counter("none" if v is None else str(v) for v in values)
@@ -135,16 +175,16 @@ def counts_by(rows: list) -> dict:
 
 class _Cutter:
     """One attempt at an answer in which no list, map or text takes more than `cap` characters, but for what failed."""
-    def __init__(self, cap: int, keep_failed: bool, hard: bool = False):
-        self.cap, self.keep_failed, self.hard = cap, keep_failed, hard      # hard: even a record's keys and texts
+    def __init__(self, cap: int, keep: set, hard: bool = False):
+        self.cap, self.keep, self.hard = cap, keep, hard        # hard: even a record's keys and texts
         self.kept_failed = False
-        self.cuts: dict = {}            # path ([*] for any row) -> [shown, of, unit]
+        self.cuts: dict = {}            # path ([*] for any row) -> [shown, of, unit, the first one left out, a record's fields left out]
 
-    def _note(self, path: str, shown: int, of: int, unit: str = "shown"):
+    def _note(self, path: str, shown: int, of: int, unit: str = "shown", next: int | None = None, without=()):
         """Several rows may be cut at one path: the longest list stands for them, a text only where no list was cut."""
         was = self.cuts.get(path)
         if was is None or (unit == "shown", of) > (was[2] == "shown", was[1]):
-            self.cuts[path] = [shown, of, unit]
+            self.cuts[path] = [shown, of, unit, shown if next is None else next, list(without)]
 
     def cut(self, node, cap: int, path: str, keep: bool) -> tuple:
         """(the node, shortened, and its size)"""
@@ -169,27 +209,29 @@ class _Cutter:
                 room = max(cap // 2, MIN_CAP)
             else:
                 room = cap
-            out[k], s = self.cut(v, room, key_path(path, k), keep or self.keep_failed and k in FAILED_KEYS)
+            out[k], s = self.cut(v, room, key_path(path, k), keep or k in self.keep)
             size += s + len(k) + 4
         return out, size
 
     def _many(self, node, cap: int, path: str, keep: bool) -> tuple:
         rows = isinstance(node, list)
-        out, size, full = [], 2, False
+        fields = not rows and not _is_map(node)         # a record that has to lose fields: they are named
+        out, size, full, left = [], 2, False, None       # left: the first row left out
         for i, (k, v) in enumerate(enumerate(node) if rows else node.items()):
-            must = keep or self.keep_failed and (_failed(v) or not rows and k in FAILED_KEYS)
+            must = keep or bool(self.keep) and (_failed(v) or not rows and k in self.keep)
             self.kept_failed |= must
             if full and not must:
+                left = i if left is None else left
                 continue
-            v, s = self.cut(v, max(cap // 4, MIN_CAP), f"{path}[*]", must)
+            v, s = self.cut(v, max(cap // 4, MIN_CAP), key_path(path, k) if fields else f"{path}[*]", must)
             s += 1 if rows else len(k) + 4
             if out and size + s > cap and not must:
-                full = True
+                full, left = True, i if left is None else left
                 continue
             out.append(v if rows else (k, v))
             size += s
         if len(out) < len(node):
-            self._note(path, len(out), len(node))
+            self._note(path, len(out), len(node), next=left, without=[k for k in node if k not in dict(out)] if fields else ())
             if "[" in path:                     # inside a row: said there too, or the row reads as whole
                 more = f"+{len(node) - len(out)} more"
                 size += len(more) + 6
@@ -201,7 +243,9 @@ class _Cutter:
 
 
 def _whole(node):
-    """The result with every list that a tool shortened itself whole again."""
+    """The result with every list that a tool shortened itself whole again, and rows given twice only once."""
+    if isinstance(node, Elsewhere) and node:
+        return {"count": len(node), "in": node.where}
     if isinstance(node, First):
         node = node.whole
     if isinstance(node, dict):
@@ -211,11 +255,22 @@ def _whole(node):
     return node
 
 
+def _once(node):
+    """The result with rows given twice only once."""
+    if isinstance(node, Elsewhere) and node:
+        return {"count": len(node), "in": node.where}
+    if isinstance(node, dict):
+        return {k: _once(v) if isinstance(v, (dict, list)) else v for k, v in node.items()}
+    if type(node) is list:
+        return [_once(v) if isinstance(v, (dict, list)) else v for v in node]
+    return node
+
+
 def _limits_named(node, path: str = "") -> dict:
     """The lists a tool shortened itself: {path: [shown, of, unit]}."""
     out = {}
     if isinstance(node, First) and len(node.whole) > len(node):
-        out[path] = [len(node), len(node.whole), "shown"]
+        out[path] = [len(node), len(node.whole), "shown", len(node), []]
     if isinstance(node, dict):
         for k, v in node.items():
             if isinstance(v, (dict, list)):
@@ -228,23 +283,35 @@ def _limits_named(node, path: str = "") -> dict:
 
 
 def _shorten(whole, limit: int) -> tuple:
-    """(the answer, {path: [shown, of, unit]}, whether something that failed was cut too)"""
+    """(the answer, {path: [shown, of, unit, next]}, whether something that failed was cut too)"""
     caps = [max(int(limit * share), MIN_CAP) for share in STEPS]
-    for cap in caps:
-        c = _Cutter(cap, True)
-        out, size = c.cut(whole, cap, "", False)
-        if size <= limit:
-            return out, c.cuts, False
-    if c.kept_failed and size <= FAILED_LIMIT * limit:
-        return out, c.cuts, False
-    lost = c.kept_failed
-    for hard in (False, True):
-        for cap in caps:
-            c = _Cutter(cap, False, hard)
-            out, size = c.cut(whole, cap, "", False)
-            if size <= limit:
-                return out, c.cuts, lost
-    return out, c.cuts, lost
+
+    def attempt(cap, keep, hard):
+        c = _Cutter(cap, keep, hard)
+        out, plain = c.cut(whole, cap, "", False)
+        if plain > SHORTER * limit:             # no form makes that short enough
+            return out, plain, c
+        out = compact(out)
+        return out, len(dumps(out)), c
+    failed = False
+    # what failed and warned is kept whole while that fits, then what failed, then nothing is spared
+    for keep, hard in ((FAILED_KEYS | WARNED_KEYS, False), (FAILED_KEYS, False), (set(), False), (set(), True)):
+        least = attempt(caps[-1], keep, hard)
+        failed |= least[2].kept_failed and keep == FAILED_KEYS
+        room = limit
+        if least[1] > limit:
+            if keep != FAILED_KEYS or not least[2].kept_failed or least[1] > FAILED_LIMIT * limit:
+                continue
+            room = min(least[1] + limit // 4, FAILED_LIMIT * limit)      # what failed, and a little of the rest
+        best, lo, hi = least, 0, len(caps) - 1
+        while lo < hi:                          # the largest share that fits
+            mid = (lo + hi) // 2
+            if (now := attempt(caps[mid], keep, hard))[1] <= room:
+                best, hi = now, mid
+            else:
+                lo = mid + 1
+        return best[0], best[2].cuts, failed and not keep
+    return compact(least[0]), least[2].cuts, failed
 
 
 def at(whole, path: str):
@@ -266,22 +333,27 @@ def at(whole, path: str):
 
 
 def fit(result, limit: int | None = None):
-    """The answer to send for a result: the result itself when it is short enough and whole."""
+    """The answer to send for a result: as it is when short, compact when that fits, else shortened."""
     limit = limit_chars() if limit is None else limit
     named = _limits_named(result)
-    text = _json(result)
-    if not named and (not limit or len(text) <= limit):
-        return result
+    text = _json(_once(result))
+    if not named and (not limit or len(text) <= min(PLAIN, limit)):
+        return json.loads(text) if isinstance(result, (dict, list)) else result
     sent = json.loads(text)
+    if not named and len(text) <= SHORTER * limit and len(dumps(short := compact(sent))) <= limit:
+        return short
     whole = json.loads(_json(_whole(result))) if named else sent
     key = STORE.keep(dumps(whole))
-    if not limit or len(text) + 700 <= limit:
-        return _with_note(sent, named, False, whole, key)
-    room = limit - 700                  # for the note, whose size is only known once the cuts are
+    if named and (not limit or len(text) <= SHORTER * limit):
+        noted = _with_note(compact(sent) if limit else sent, named, False, whole, key)
+        if not limit or len(dumps(noted)) <= limit:
+            return noted
+    limit = int(limit * CUT_LIMIT)
+    room = limit - 300                  # for the note, whose size is only known once the cuts are
     for _ in range(4):
         out, cuts, failed_cut = _shorten(sent, max(room, 500))
-        for path, (shown, of, unit) in named.items():       # cut again, or not: it is of the tool's whole list
-            cuts[path] = [cuts[path][0] if path in cuts else shown, of, unit]
+        for path, (shown, of, unit, following, _) in named.items():    # cut again, or not: it is of the tool's whole list
+            cuts[path] = [cuts[path][0], of, unit, cuts[path][3], []] if path in cuts else [shown, of, unit, following, []]
         noted = _with_note(out, cuts, failed_cut, whole, key)
         over = len(dumps(noted)) - limit
         if over <= 0 or len(dumps(out)) > room:     # what failed may take more
@@ -293,18 +365,22 @@ def fit(result, limit: int | None = None):
 def _with_note(out, cuts: dict, failed_cut: bool, whole, key: str) -> dict:
     """The answer with its `cut`: verdicts and counts first, then what was left out, then the rows."""
     lists = {}
-    for path, (shown, of, unit) in sorted(cuts.items(), key=lambda c: ("[*]" in c[0], c[0]))[:12]:
-        lists[path or "items"] = e = {unit: shown, "of": of}
-        if "[*]" not in path and isinstance(rows := at(whole, path), list) and (by := counts_by(rows)):
-            e["by"] = by
-    some = next((p for p in cuts if "[*]" not in p), "")
-    note = {"lists": lists, "rest": f"read_answer(id='{key}', path='{some}', offset={cuts[some][0] if some in cuts else 0}); "
-                                    "where={field: value} filters, fields=[...] picks"}
-    if len(cuts) > 12:
-        note["also_cut"] = len(cuts) - 12
+    told = [v for v in out.values() if isinstance(v, dict)] if isinstance(out, dict) else []      # counts the tool gives itself
+    for path, (shown, of, unit, following, without) in sorted(cuts.items(), key=lambda c: ("[*]" in c[0], "[" in c[0], c[0])):
+        if len(dumps(lists)) > CUTS_NAMED:
+            break
+        said = f"{shown} of {of}" + (" characters" if unit == "characters" else "")
+        rows = at(whole, path) if "[*]" not in path else None
+        by = {k: n for k, n in counts_by(rows).items() if n not in told} if isinstance(rows, list) else {}
+        more = {**({"without": without} if without else {"next": following} if following != shown else {}), **({"by": by} if by else {})}
+        lists[path or "items"] = {"shown": said, **more} if more else said
+    some = max((p for p in cuts if "[*]" not in p), key=lambda p: (cuts[p][2] == "shown", cuts[p][1] - cuts[p][0]), default="")
+    note = {"rest": f"read_answer(id='{key}', path='{some}', offset={cuts[some][3] if some in cuts else 0})", "shown": lists}
+    if len(cuts) > len(lists):
+        note["also_cut"] = f"{len(cuts) - len(lists)} more: there it says how many"
     if failed_cut:
         note["warning"] = "errors and failures were cut too: read the rest"
-    if not isinstance(out, dict):
+    if not isinstance(whole, dict):
         return {"count": len(whole), "cut": note, "items": out}
     short = {k: v for k, v in out.items() if not isinstance(v, (list, dict)) and len(str(v)) <= 300}
     return {**short, "cut": note, **{k: v for k, v in out.items() if k not in short}}
@@ -316,12 +392,13 @@ def _json(result) -> str:
 
 
 def fit_error(text: str) -> str:
-    """An error's text within the limit: its start and its end, which say what and where."""
-    limit = limit_chars()
+    """An error's text within the limit: its start and its end, which say what and where. The whole of it is kept."""
+    limit = min(limit_chars(), ERROR_LIMIT)
     if not limit or len(text) <= limit:
         return text
     head = limit * 3 // 4
-    return f"{text[:head]}\n... ({len(text) - limit} characters left out) ...\n{text[head - limit:]}"
+    key = STORE.keep(dumps(text))
+    return f"{text[:head]}\n... ({len(text) - limit} characters left out: read_answer(id='{key}') has them) ...\n{text[head - limit:]}"
 
 
 # ----------------------------------------------------------------------------- reading the rest
@@ -350,7 +427,7 @@ def _matches(row, where: dict) -> bool:
 
 
 def read(key: str, path: str = "", where: dict | None = None, fields: list | None = None, offset: int = 0,
-         limit: int = 50, count_by: str | None = None) -> dict:
+         limit: int = 1000, count_by: str | None = None) -> dict:
     node = at(STORE.load(key), path)
     if offset < 0 or limit < 1:
         raise ValueError("offset must be 0 or more and limit 1 or more")
@@ -358,14 +435,15 @@ def read(key: str, path: str = "", where: dict | None = None, fields: list | Non
         room = limit_chars() or len(node)
         return {"characters": len(node), "offset": offset, "text": node[offset:offset + room - 200],
                 **({"next_offset": offset + room - 200} if offset + room - 200 < len(node) else {})}
-    if isinstance(node, dict) and _is_map(node):
+    is_map = isinstance(node, dict) and _is_map(node)
+    if is_map:
         node = [{"key": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in node.items()]
     if not isinstance(node, list):
         if where or count_by:
             raise ValueError(f"path {path!r} is one thing, not a list: where and count_by need a list")
         return {"value": {k: node.get(k) for k in fields} if fields and isinstance(node, dict) else node}
     rows = [r for r in node if _matches(r, where)] if where else node
-    out = {"of": len(node), **({"matching": len(rows)} if where else {})}
+    out = {"of": len(node), **({"map": True} if is_map else {}), **({"matching": len(rows)} if where else {})}
     if count_by:
         n = Counter(dumps(r.get(count_by)) if isinstance(r, dict) else dumps(r) for r in rows)
         out["count_by"] = first([{count_by: json.loads(k), "count": c} for k, c in n.most_common()], limit)
@@ -377,9 +455,11 @@ def read(key: str, path: str = "", where: dict | None = None, fields: list | Non
     shown, size = [], 0
     for r in page:                      # as many whole rows as fit: a page is never cut inside
         size += len(dumps(r)) + 1
-        if shown and size > room:
+        if shown and size > 6 * room:   # far more than compact can make up for
             break
         shown.append(r)
+    while len(shown) > 1 and (size := len(dumps(compact(shown)))) > room:
+        shown = shown[:min(len(shown) - 1, max(1, int(len(shown) * room / size)))]
     out.update(offset=offset, shown=len(shown), items=shown)
     if offset + len(shown) < len(rows):
         out["next_offset"] = offset + len(shown)

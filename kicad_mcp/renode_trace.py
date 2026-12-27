@@ -93,7 +93,7 @@ def summarise_instructions(text: str, elf: Elf) -> dict:
         per[s[0].name if s else f"{a:#010x}"] += n
     lines = elf.lines([a for a, _ in at.most_common(ROWS)])
     return {"instructions": sum(at.values()), "functions": first([{"function": f, "count": n} for f, n in per.most_common()], ROWS),
-            "hottest": [{"at": elf.name(a), "count": n, **({"line": lines[a]} if a in lines else {})} for a, n in at.most_common(10)]}
+            "hottest": first([{"at": elf.name(a), "count": n, **({"line": lines[a]} if a in lines else {})} for a, n in at.most_common()], 10)}
 
 
 def summarise_peripherals(text: str, elf: Elf) -> dict:
@@ -105,7 +105,7 @@ def summarise_peripherals(text: str, elf: Elf) -> dict:
         r["last"] = f"{'read' if how == 'Read' else 'wrote'} {value}"
         if pc and (s := elf.near(int(pc, 16) & ~1)):
             r["from"][s[0].name] += 1
-    out = [{**r, "from": [n for n, _ in r["from"].most_common(3)]} for r in rows.values()]
+    out = [{**r, "from": [n for n, _ in r["from"].most_common()]} for r in rows.values()]
     out.sort(key=lambda r: -(r["reads"] + r["writes"]))
     return {"accesses": sum(r["reads"] + r["writes"] for r in out), "registers": first(out, 40)}
 

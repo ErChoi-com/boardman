@@ -517,7 +517,7 @@ def import_board(source_path: str, output_board: str, fmt: str = "auto") -> dict
     out.parent.mkdir(parents=True, exist_ok=True)
     r = run_cli("pcb", "import", "--format", fmt, "-o", str(out), str(src), timeout=600)
     if r.returncode != 0 or not out.exists():
-        raise RuntimeError(f"Import failed (exit {r.returncode}): {(r.stderr or r.stdout)[-600:]}")
+        raise RuntimeError(f"Import failed (exit {r.returncode}): {r.stderr or r.stdout}")
     used = re.search(r"using (\S+) format", r.stdout + r.stderr, re.I)
     b = load(str(out))
     return {"board": str(out), "format": used.group(1) if used else fmt, "footprints": len(b.GetFootprints()),

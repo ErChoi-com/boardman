@@ -322,7 +322,7 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = sorted({n for ns in pins_of[ref].values() for n in ns} - {q.split(".", 1)[1] for q in used
                                                                           if q.split(".")[0] == ref})
         if left:
-            errs.append(f"{ref}: unconnected {','.join(left[:12])}{'…' if len(left) > 12 else ''} (net or NC)")
+            errs.append(f"{ref}: unconnected {','.join(left)} (net or NC)")
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked}, errs
 
@@ -350,7 +350,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     why = _not_fillable(out, name)
     if errs:
         errs += [why] if why else []
-        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
+        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs))
     if why:
         raise FileExistsError(why)
     if check_only:
