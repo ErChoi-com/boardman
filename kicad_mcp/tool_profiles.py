@@ -15,6 +15,8 @@ def tool_groups() -> dict:
     """Tool groups {group: {on, n, tools}}; load one with enable_tools."""
     out = {}
     for n, (*_, g) in sorted(app._ALL.items()):
+        if g == app.COMPAT:
+            continue
         e = out.setdefault(g, {"on": 0, "n": 0, "tools": []})
         e["n"] += 1
         e["on"] += n in app._ACTIVE
@@ -23,14 +25,17 @@ def tool_groups() -> dict:
 
 
 @mcp.tool()
-def tool_help(name: str) -> dict:
+def tool_help(name: str | None = None) -> dict:
     """Full description and arguments of a tool (descriptions are cut short to save tokens). For a
-    family: its kinds; 'family.kind' (e.g. 'list.nets') gives that kind's full help."""
+    family: its kinds; 'family.kind' (e.g. 'list.nets') gives that kind's full help. No name: every group and its tools."""
+    if name is None:
+        return tool_groups()
     fam, _, kind = name.partition(".")
     if kind:
-        if kind not in app.FAMILIES.get(fam, {}):
+        kinds = app.FAMILIES.get(fam, {}) | app.RETIRED.get(fam, {})
+        if kind not in kinds:
             raise ValueError(f"no kind {kind!r} in {fam!r}; kinds: {sorted(app.FAMILIES.get(fam, {}))}")
-        return {**tool_help(app.FAMILIES[fam][kind]), "call": f"{fam}({kind}={{...}})"}
+        return {**tool_help(kinds[kind]), "call": f"{fam}({kind}={{...}})"}
     if name not in app._ALL:
         raise ValueError(f"no tool {name!r}")
     if name in app.FAMILIES:
@@ -46,8 +51,7 @@ def tool_help(name: str) -> dict:
             "args": {k: repr(v) if v is not None and not isinstance(v, (int, float, str, bool)) else v
                      for k, v in args.items()},
             "required": [k for k, p in sig.parameters.items() if p.default is inspect.Parameter.empty and k != "ctx"],
-            **({"now": f"{app.family_of(name)}({name[len(app.family_of(name)) + 1:]}={{...}})"}
-               if app.family_of(name) else {})}
+            **({"now": now} if (now := app.now_names(name)) != name else {})}
 
 
 @mcp.tool()

@@ -108,6 +108,35 @@ def _add_graphic(schematic_path: str, head: str, geometry: str, style: str) -> d
 
 # ----------------------------------------------------------------------------- graphics tools
 @mcp.tool()
+def add_schematic_graphic(schematic_path: str, kind: str, points_mm: list[list[float]], radius_mm: float | None = None,
+                          closed: bool = False, stroke_width_mm: float = 0, stroke_type: str = "default",
+                          stroke_color: list[float] | None = None, fill: str = "none",
+                          fill_color: list[float] | None = None) -> dict:
+    """Draw on a schematic sheet; it connects nothing. kind and its points_mm [[x, y], ...]: 'rectangle' (two corners),
+    'circle' (its centre, and radius_mm), 'arc' (start, a point on it, end), 'polyline' (2 or more; closed=True makes a
+    polygon). stroke_type: default/solid/dash/dot/dash_dot/dash_dot_dot; stroke_width_mm 0 = default width; fill:
+    none/outline/background/color (color needs fill_color [r,g,b,a]); colours are 0-255 with alpha 0-1.
+    Returns the shape with its uuid (for delete_schematic_graphics)."""
+    need = {"rectangle": 2, "circle": 1, "arc": 3, "polyline": None}
+    if kind not in need:
+        raise ValueError(f"kind must be one of {', '.join(need)}, got {kind!r}")
+    if not isinstance(points_mm, (list, tuple)) or need[kind] not in (None, len(points_mm)):
+        raise ValueError(f"a {kind} takes {need[kind] or 'a list of'} point(s) in points_mm, [[x, y], ...]")
+    if (kind == "circle") != (radius_mm is not None):
+        raise ValueError("a circle needs radius_mm" if kind == "circle" else f"radius_mm is a circle's, not a {kind}'s")
+    if closed and kind != "polyline":
+        raise ValueError("closed is for a polyline")
+    style = (stroke_width_mm, stroke_type, stroke_color, fill, fill_color)
+    if kind == "rectangle":
+        return add_schematic_rectangle(schematic_path, *points_mm, *style)
+    if kind == "circle":
+        return add_schematic_circle(schematic_path, points_mm[0], radius_mm, *style)
+    if kind == "arc":
+        return add_schematic_arc(schematic_path, *points_mm, *style)
+    return add_schematic_polyline(schematic_path, points_mm, closed, *style)
+
+
+@mcp.tool()
 def add_schematic_rectangle(schematic_path: str, start_mm: list[float], end_mm: list[float],
                             stroke_width_mm: float = 0, stroke_type: str = "default",
                             stroke_color: list[float] | None = None, fill: str = "none",

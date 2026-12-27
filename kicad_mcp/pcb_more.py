@@ -36,6 +36,7 @@ import pcbnew
 from . import app
 from .courtyard import courtyard_poly as _courtyard, virtual_courtyard as _virtual_courtyard
 from .answer import first
+from .cli_tools import picked, violation_row
 from .app import (check_not_open, cli, find_fp, find_pad, forget, iu, fp_info, layer_id, load, mcp, mm, pt,
                   save)
 
@@ -2452,14 +2453,6 @@ def _drc_json(board_path, refill=False) -> dict:
             forget(board_path)
 
 
-def _vbrief(i, v) -> dict:
-    return {"index": i, "type": v.get("type"), "severity": v.get("severity"), "excluded": bool(v.get("excluded")),
-            "comment": v.get("comment"), "description": v.get("description"),
-            "items": [{"description": it.get("description"), "uuid": it.get("uuid"),
-                       "at_mm": [it["pos"]["x"], it["pos"]["y"]] if "pos" in it else None}
-                      for it in v.get("items", [])]}
-
-
 @mcp.tool()
 def drc_violations(board_path: str, severity: str = "all", types: list[str] | None = None, max_items: int = 50,
                    refill_zones: bool = False) -> dict:
@@ -2467,19 +2460,8 @@ def drc_violations(board_path: str, severity: str = "all", types: list[str] | No
     ('error', 'warning', 'excluded' or 'all') and type (e.g. ['clearance', 'courtyards_overlap']).
     count leaves excluded ones out (excluded counts them); index is the position in the full report
     (exclude_drc_violations takes it)."""
-    if severity not in ("all", "error", "warning", "excluded"):
-        raise ValueError("severity must be all, error, warning or excluded")
-    if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
-        raise TypeError("types must be a list of violation type names")
     rep = _drc_json(board_path, refill_zones)
-    rows = []
-    for i, v in enumerate(rep.get("violations", [])):
-        if types and v.get("type") not in types:
-            continue
-        ex = bool(v.get("excluded"))
-        if severity == "excluded" and not ex or severity in ("error", "warning") and (ex or v.get("severity") != severity):
-            continue
-        rows.append(_vbrief(i, v))
+    rows = [violation_row(i, v) for i, v in picked(rep.get("violations", []), severity, types)]
     n = max(0, min(int(max_items), 10000))
     live = [r for r in rows if not r["excluded"]]
     return {"count": len(live), "excluded": len(rows) - len(live), "by_type": dict(Counter(r["type"] for r in live)),
@@ -2647,7 +2629,7 @@ def exclude_drc_violations(board_path: str, types: list[str] | None = None, indi
         forget(board_path)
         raise
     return {"excluded": len(keep), "keys": [k for k, _ in keep],
-            "unmatched": [_vbrief(i, vs[i]) for i in pick if i not in won]}
+            "unmatched": [violation_row(i, vs[i]) for i in pick if i not in won]}
 
 
 @mcp.tool()

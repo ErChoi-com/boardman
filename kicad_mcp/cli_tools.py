@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 from .answer import first
@@ -56,7 +57,8 @@ def not_reported(kinds: list[str]) -> str | None:
 
 
 @mcp.tool()
-def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) -> dict:
+def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False, severity: str = "all",
+            types: list[str] | None = None) -> dict:
     """Design-rule check. Returns counts plus the first violations with their location and items.
     Zones are checked as last filled; refill_zones=True refills and saves them first in the same
     kicad-cli run (cheaper than fill_zones followed by run_drc). When the project has a schematic,
@@ -64,7 +66,11 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     'Update PCB from Schematic' would change; parity_details lists them). schematic_parity is None
     when they could not be compared; schematic_parity_not_checked then says why (also when the project
     turns some of the comparison off). ignored_by_project lists the kinds of fault the project's severities
-    hide: KiCad says nothing about them, found or not."""
+    hide: KiCad says nothing about them, found or not.
+    severity ('error', 'warning' or 'excluded') and types (['clearance', ...]) pick the violations in details, which
+    then also have their index in the report (for exclude_drc_violations) and each item's uuid and position."""
+    chosen = severity != "all" or types is not None
+    picked([], severity, types)
     out = Path(board_path).with_suffix(".drc.json")
     extra = []
     if Path(board_path).with_suffix(".kicad_sch").exists():
@@ -81,7 +87,8 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
                 **_items(items),
                 "at_mm": [items[0]["pos"]["x"], items[0]["pos"]["y"]] if items and "pos" in items[0] else None}
 
-    viol = sorted(rep.get("violations", []), key=lambda v: v.get("severity") != "error")
+    viol = rep.get("violations", [])
+    rows = sorted(picked(viol, severity, types), key=lambda iv: iv[1].get("severity") != "error")
     unc = rep.get("unconnected_items", [])
     parity = rep.get("schematic_parity", [])
     blind = _not_compared(Path(board_path), said, out)
@@ -90,11 +97,37 @@ def run_drc(board_path: str, max_items: int = 25, refill_zones: bool = False) ->
     return {"violations": len(viol), "unconnected": len(unc),
             "schematic_parity": None if blind else len(parity),
             **({"schematic_parity_not_checked": gap} if gap else {}),
-            "details": first([brief(v) for v in viol], max_items),
+            "by_type": dict(Counter(v.get("type") for v in viol).most_common()),
+            **({"picked": len(rows)} if chosen else {}),
+            "details": first([violation_row(i, v) if chosen else brief(v) for i, v in rows], max_items),
             "unconnected_details": first([brief(v) for v in unc], max_items),
             **({"ignored_by_project": off} if off else {}),
             **({} if blind else {"parity_details": first([brief(v) for v in parity], max_items)}),
             "report": str(out)}
+
+
+def picked(violations: list, severity: str = "all", types: list[str] | None = None) -> list[tuple]:
+    """(index in the report, violation) of those with this severity and one of these types."""
+    if severity not in ("all", "error", "warning", "excluded"):
+        raise ValueError("severity must be all, error, warning or excluded")
+    if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
+        raise TypeError("types must be a list of violation type names")
+    out = []
+    for i, v in enumerate(violations):
+        excluded = bool(v.get("excluded"))
+        if (not types or v.get("type") in types) and (severity == "all" or severity == "excluded" and excluded
+                                                      or not excluded and v.get("severity") == severity):
+            out.append((i, v))
+    return out
+
+
+def violation_row(i: int, v: dict) -> dict:
+    """One violation in full."""
+    return {"index": i, "type": v.get("type"), "severity": v.get("severity"), "excluded": bool(v.get("excluded")),
+            "comment": v.get("comment"), "description": v.get("description"),
+            "items": [{"description": it.get("description"), "uuid": it.get("uuid"),
+                       "at_mm": [it["pos"]["x"], it["pos"]["y"]] if "pos" in it else None}
+                      for it in v.get("items", [])]}
 
 
 def _items(items: list) -> dict:

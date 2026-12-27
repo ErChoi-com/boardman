@@ -892,8 +892,14 @@ def delete_symbol(schematic_path: str, ref: str) -> str:
 
 
 @mcp.tool()
-def list_schematic_items(schematic_path: str) -> dict:
-    """Wires, labels, junctions and no-connects in the schematic."""
+def list_schematic_items(schematic_path: str, region_mm: list[float] | None = None) -> dict:
+    """Wires, labels, junctions and no-connects in the schematic. region_mm [x0, y0, x1, y1]: only what is in that
+    rectangle or reaches into it, and the symbols there too."""
+    if region_mm is not None:
+        from .sch_project_more import schematic_items_in_region
+        if len(region_mm) != 4:
+            raise ValueError("region_mm must be [x0, y0, x1, y1]")
+        return schematic_items_in_region(schematic_path, *region_mm)
     tree = Sch(schematic_path).tree
     wires = [[[float(xy[1]), float(xy[2])] for xy in S.find(S.first(w, "pts"), "xy")] for w in S.find(tree, "wire")]
     labels = []
