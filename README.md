@@ -26,8 +26,8 @@ and want to find the mistakes before they pay for the board.
 
 ![3D picture of the gamepad's board, with two thumbsticks, buttons and a USB-C socket](docs/images/gamepad-board.png)
 
-*The gamepad's board, placed and routed with boardman, drawn by KiCad. The thumbsticks, the USB socket and the two side
-switches are simple stand-in shapes.*
+*The gamepad's board, placed and routed with boardman, drawn by KiCad. The thumbsticks, the USB socket, the buttons
+and the motor's wires are simple stand-in shapes.*
 
 ## Try it
 
@@ -75,7 +75,8 @@ once if the contacts bounce for 3 ms and USB gives only 4.4 V?"
 - **The simulation is tested against calculations,** such as the exact solution of a filter fed by a PWM signal. The
   [test runs](https://github.com/ErChoi-com/boardman/actions/workflows/tests.yml) are public, on Linux and Windows.
 - **What a schematic doesn't say is a typical figure.** The gamepad's motor, USB cable and button contacts are such guesses.
-- **USB is simulated on three chips only:** the STM32F042, the STM32F072 and the RP2040.
+- **The simulated PC is there for two chips only:** the STM32F042 and the STM32F072. An RP2040's USB can be taken by a real Linux PC instead, see
+  [docs/usb-real-drivers.md](docs/usb-real-drivers.md).
 - **It is slower than real time.** A second with a motor running takes many minutes.
 - **Neither example board is ready to order.** The gamepad's thumbstick footprint hasn't been checked against its datasheet, and
   [NodeX-F407](examples/NodeX-F407/DO_NOT_ORDER.txt) joins connections that should be separate.
