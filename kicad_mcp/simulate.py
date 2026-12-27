@@ -503,7 +503,7 @@ def _whole_run(analysis_cmd: str, res: dict) -> None:
     if end and times[-1] < end * (1 - 1e-6):
         why = [ln for ln in res.get("log", []) if re.search(r"imestep too small|aborted|singular", ln)]
         raise RuntimeError(f"ngspice stopped at {times[-1]:.3g} s of {end:g} s (it couldn't converge): "
-                           + (" | ".join(why[-4:]) or "no result is better than a cut-short one"))
+                           + (" | ".join(dict.fromkeys(why)) or "no result is better than a cut-short one"))
 
 
 def _blame(netlist: list[str], log: list[str]) -> str:
