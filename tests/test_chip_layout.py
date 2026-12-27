@@ -273,7 +273,10 @@ ly.write(out)
 
 @real
 def test_a_tile_is_made_and_passes_the_makers_own_check(work):
-    r = C.whole(shutil.copytree(CHIPS / "servo4", work / "servo4"), DEFAULT_KIT, "Tiny Tapeout")
+    """Through the call that answers "running" until it is done, as a client uses it."""
+    chip = shutil.copytree(CHIPS / "servo4", work / "servo4")
+    while (r := C.check(chip, "chip", maker="Tiny Tapeout"))["status"] == "running":
+        assert r["minutes"] < 14, r
     made = r["chip"]
     assert r["passed"] is True and not made["checks_failed"], r
     assert L.ON_GATES in made["checks_passed"] and any(c.startswith("Tiny Tapeout's own check, all") for c in made["checks_passed"]), made

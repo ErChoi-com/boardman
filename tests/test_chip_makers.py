@@ -112,6 +112,17 @@ def test_names_that_a_chip_shares_with_the_maker_do_no_harm(work):
         M.wrap(M.MAKERS["wafer.space"], _job(work, chip, M.MAKERS["wafer.space"]))
 
 
+def test_gates_outside_the_chips_folder_are_tested_too(work):
+    """A whole chip is checked from a copy, and its files go beside the chip itself."""
+    chip = _copy(work, "servo4")
+    gates = work / "elsewhere" / "tt_um_servo4.gates.v"
+    gates.parent.mkdir()
+    shutil.copy2(chip / "servo4.v", gates)
+    assert C._tested(load(chip), 300, gates)["passed"] is True
+    gates.write_text(gates.read_text(encoding="utf-8").replace("15'd500", "15'd501"), encoding="utf-8")
+    assert C._tested(load(chip), 300, gates)["passed"] is False
+
+
 def test_miso_lets_go_of_its_pad_when_the_chip_is_not_selected(work):
     for maker in M.MAKERS.values():
         wrapper, _, pads = M.wrap(maker, _job(work, _copy(work / maker.name, "btn8"), maker))
