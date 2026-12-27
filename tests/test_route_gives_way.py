@@ -76,6 +76,6 @@ def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
     R.assign_net(board, "XO", ["Y1.3", "C2.1"])
     R.assign_net(board, "RAIL", ["R1.1", "R2.1"])
     R.assign_net(board, "GND", ["Y1.2", "Y1.4", "C1.2", "C2.2"])
-    assert G._crystals_first(board, None, None)["closed"] == 2
+    assert G._delicate_first(board, None, None)["closed"] == 2
     assert {t.GetNetname() for t in load(board).GetTracks()} == {"XI", "XO"}
-    assert G._crystals_first(board, None, ["RAIL"]) == {}
+    assert G._delicate_first(board, None, ["RAIL"]) == {}

@@ -14,6 +14,7 @@ import pcbnew
 from .app import check_not_open, forget, load, mcp, save
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
+from .track_ends import seat_ends
 
 
 def _clean(d):
@@ -73,7 +74,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     try:
-        clock = _crystals_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
+        clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
             if ripup == "none" and not dry_run else {}
         early = _vias_first(board_path, nets) if pour_vias and ripup == "none" and not dry_run else {}
@@ -91,8 +92,11 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             n = remove_dangling(board_path)
             if n:
                 out["dangling_stubs_removed"] = n
+            seated = seat_ends(board_path, had)
+            if seated:
+                out["ends_seated"] = seated
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            if n or grown or "pour_vias" in out:
+            if n or grown or seated or "pour_vias" in out:
                 _recount(board_path, had, out)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
@@ -146,15 +150,18 @@ def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
     return outer
 
 
-def _crystals_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
-    """A crystal's nets go before anything else: they are short, stay on their layer and may take no via, so a wide
-    track between the crystal and its capacitors leaves them no way at all. {} when that closed nothing."""
+def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
+    """What has no second way goes before anything else: a crystal's nets, which are short, stay on their layer and may
+    take no via, and a differential pair, which wants one lane wide enough for both. A wide track or a ground via laid
+    there first leaves them none. {} when that closed nothing."""
     from ._copper.pcb.guided import session
     from .netlist_design import GROUND
     from .placer import is_crystal
     b = load(board_path)
     mine = sorted({p.GetNetname() for f in b.GetFootprints() if is_crystal(f.GetReference(), f.GetFPIDAsString()) for p in f.Pads()
                    if p.GetNetname() and not GROUND.match(p.GetNetname())})
+    pairs = [d.get(k) for d in (plan or {}).get("diff_pairs") or [] if isinstance(d, dict) for k in "pn"]
+    mine += [n for n in map(str, b.GetNetsByName().keys()) if n and any(x and _names(x, n) for x in pairs)]
     mine = [n for n in mine if nets is None or any(_names(p, n) for p in nets)]
     if not mine:
         return {}
