@@ -1252,7 +1252,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
 
     def voltages(fails, warns):
         res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
-                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
+                                 rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"],
+                                 vin_max={r: p["vin_max"] for r, p in it["parts"].items() if "vin_max" in p})
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
         warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]

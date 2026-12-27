@@ -12,7 +12,8 @@ plain rules judge them. SPICE only gives numbers; these rules say which numbers 
 - The values of resistors, capacitors and inductors are read as drawn, by simulate.read_value; a part whose
   Value can't be read is left out like one with no model. Parts marked do-not-populate are not there.
 - Checks: 'expected' (a net outside the range given in expect), 'above_supply' / 'below_ground' (an
-  IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum),
+  IC pin more than margin_v past the chip's own supply or ground pins: the usual absolute maximum; the intent's
+  parts.<ref>.vin_max in its place where a datasheet allows more),
   'no_supply' (a chip whose supply pin sits at 0 V), 'open_supply' (a fitted chip's supply or ground pin wired to
   nothing; one marked no-connect fails too when it is a VDD, VCC, VSS or GND, else it is a warning), 'cap_voltage' (over the cap's rating from its
   Value like '100n 16V' or a Voltage field: a violation; above 80 %: a warning), 'resistor_power'
@@ -510,10 +511,12 @@ def check_voltages(schematic_path: str, expect: dict | None = None, rails: dict 
 
 
 def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict | None = None,
-                    margin_v: float = 0.3, timeout_s: float = 120, then=None, closed: bool = False, sensed=()) -> dict:
+                    margin_v: float = 0.3, timeout_s: float = 120, then=None, closed: bool = False, sensed=(),
+                    vin_max: dict | None = None) -> dict:
     """check_voltages, plus then(ctx, work): more ngspice runs on the same solved netlist, inside the
     same scratch folder (worst_case uses it). Its answer comes back under '_then'. closed: fuses and ferrites are closed for then too.
-    sensed: nets that a microcontroller's pin only reads (the intent's adc)."""
+    sensed: nets that a microcontroller's pin only reads (the intent's adc). vin_max: {ref: V} the intent's parts.<ref>.vin_max,
+    for a chip whose inputs may go above its supply: a high-side current monitor, 5 V tolerant logic."""
     if expect is not None and not isinstance(expect, dict):
         raise TypeError("expect must be a dict {net: range}, e.g. {'VREF': '2.5±2%'}")
     if rails is not None and not isinstance(rails, dict):
@@ -804,8 +807,9 @@ def _check_voltages(schematic_path: str, expect: dict | None = None, rails: dict
             if t in ("power_in", "power_out", "no_connect") or net not in volts:
                 continue
             now = [row[net] for row in alike if net in row]      # at every corner that leaves the chip its supply
-            v = max(now) if max(now) > top + margin else min(now)
-            if v > top + margin:
+            most = max(top + margin, (vin_max or {}).get(ref, 0.0))
+            v = max(now) if max(now) > most else min(now)
+            if v > most:
                 violations.append({"check": "above_supply", "part": ref, "pin": f"{ref}.{pin}", "net": net,
                                    "volts": v, "supply": top, "why": f"{v:.3g} V on a chip powered at {top:.3g} V"})
             elif v < bot - margin:
