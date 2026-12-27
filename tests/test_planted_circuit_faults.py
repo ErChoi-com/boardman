@@ -1,0 +1,148 @@
+"""One mistake put into a sound circuit fails the check that is there for it and names the part; the sound circuit,
+and its cousins that only look wrong, pass.
+
+Each mistake here once ended as "No problems found": a catch diode the wrong way round or left out, a flyback diode
+the wrong way round (and a right one taken for a fuse-like link that carries the motor's current). The circuits
+are written as a netlist, drawn by design_from_netlist and read back through KiCad, as a user's are.
+"""
+from __future__ import annotations
+
+import json
+
+from quality import properties as P
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp.checks import stress as ST
+from kicad_mcp.design.netlist_design import design_from_netlist
+
+_2 = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+_n = [0]
+
+
+def _draw(work, netlist: str, intent: dict) -> str:
+    _n[0] += 1
+    name = f"d{_n[0]}"
+    return design_from_netlist(str(work / name), name, netlist + f"\nintent {json.dumps(intent)}\n", pcb=False)["sch"]
+
+
+def _bad(out: dict) -> list[str]:
+    """What fails in a check's answer, each with its part."""
+    return [f"{f['part']} {f['check']}: {f['formula']}" for f in out["findings"] if not f["ok"]] + \
+        [f"{n['part']} {n['check']}: {n['why']}" for n in out["needs"] if n.get("power_path")]
+
+
+# ----------------------------------------------------------------------------- diodes that must block
+
+_BUCK = """J1 Connector_Generic:Conn_01x02 IN {h}
+J2 Connector_Generic:Conn_01x02 OUT {h}
+{switch}
+C1 CP "220u 35V" Capacitor_SMD:CP_Elec_10x10.5
+L1 L 33u Inductor_SMD:L_12x12mm_H8mm
+C3 CP "330u 16V" Capacitor_SMD:CP_Elec_10x10.5
+{diode}
++12V: J1.1 C1.1 {vin}
+GND: J1.2 J2.2 C1.2 C3.2 {gnd} {low}
+SW: {sw} L1.1 {node}
++5V: L1.2 C3.1 J2.1 {fb}
+{more}"""
+_CHIP = {"switch": "U1 Regulator_Switching:LM2596S-5 LM2596S-5 -", "vin": "U1.VIN", "gnd": "U1.GND U1.5", "sw": "U1.OUT", "fb": "U1.FB", "more": ""}
+_PARTS = {"switch": "Q1 Transistor_FET:AO3401A AO3401A SOT23\nR9 R 10k 0603", "vin": "Q1.S R9.1", "gnd": "", "sw": "Q1.D",
+          "fb": "", "more": "G: Q1.G R9.2 TP1.1\n"}
+
+
+def _buck(c) -> str:
+    how = {"right": ("D1 DS SS34 SMA", "D1.A", "D1.K"), "reversed": ("D1 DS SS34 SMA", "D1.K", "D1.A"), "missing": ("", "", "")}
+    diode, low, node = how[c["diode"]]
+    kind = _CHIP if c["chip"] else _PARTS
+    text = _BUCK.format(h=_2, diode=diode, low=low, node=node, **kind)
+    return text if c["chip"] else text.replace("\nL1 L", "\nTP1 TP PWM TP1\nL1 L", 1)
+
+
+def test_a_catch_diode_must_block(work):
+    """Catches a buck whose catch diode shorts the input (cathode on ground) or isn't there; it used to be judged by
+    its current alone, the same either way round."""
+    ratings = {"L1": {"isat": 4.5, "irms": 4}, "C1": {"ripple_a": 1.2}, "C3": {"ripple_a": 1},
+               "Q1": {"kind": "buck", "fsw": 150e3, "eff": 0.85, "vgs_drive": 5, "i_max": 4, "vds_max": 30, "vgs_max": 12, "rds_on": 0.05,
+                      "tj_max": 150}}
+
+    def check(c):
+        parts = {r: d for r, d in ratings.items() if r != "Q1" or not c["chip"]}
+        out = ST.check_stress(_draw(work, _buck(c), {"rails": {"+12V": 12, "+5V": 5}, "loads": {"+5V": c["amps"], "+12V": 0},
+                                                     "nets": {} if c["chip"] else {"G": [0, 12]}, "parts": parts}))
+        assert not _bad(out), _bad(out)
+        assert [f["ok"] for f in out["findings"] if f["check"] == "diode_polarity"] == [True] or not c["chip"], out["findings"]
+
+    def gen(rng):
+        chip = rng.choice([True, True, False])
+        return {"chip": chip, "amps": rng.choice([0.3, 1.0]), "diode": "right", "wrong": rng.choice(["reversed", "missing"]) if chip else "reversed"}
+    P.catches(check, gen, break_it=lambda c: {**c, "diode": c["wrong"]},
+              named=lambda c: ["U1" if c["diode"] == "missing" else "D1", "catch" if c["diode"] == "missing" else "wrong way round"], seeds=range(4))
+
+
+_MOTOR = """J1 Connector_Generic:Conn_01x02 IN {h}
+J2 Connector_Generic:Conn_01x02 MOTOR {h}
+J3 Connector_Generic:Conn_01x02 CTRL {h}
+Q1 {q}
+D1 DS SS34 SMA
+R1 R 1k 0603
+R2 R 100k 0603
+{shunt}
++12V: J1.1 J2.1 D1.{rail}
+GND: J1.2 R2.2 J3.2 {ground}
+MOT: Q1.{drain} D1.{low} J2.2
+CTRL: J3.1 R1.1
+G: R1.2 Q1.{gate} R2.1
+"""
+
+
+def test_a_flyback_diode_must_block_and_carries_no_steady_current(work):
+    """Catches a flyback diode that shorts the supply through its transistor, and the false alarm that made people waive
+    the right one: 2.7 A of motor current counted as if it ran through the diode."""
+    def check(c):
+        fet = c["q"] == "fet"
+        text = _MOTOR.format(h=_2, q="Transistor_FET:AO3400A AO3400A SOT23" if fet else "Transistor_BJT:TIP120 TIP120 -", drain="D" if fet else "C",
+                             gate="G" if fet else "B", rail="A" if c["reversed"] else "K", low="K" if c["reversed"] else "A",
+                             shunt="R3 R 50m 2512" if c["shunt"] else "", ground=("R3.2\nCS: R3.1 " if c["shunt"] else "") + f"Q1.{'S' if fet else 'E'}")
+        out = ST.check_stress(_draw(work, text, {"rails": {"+12V": 12}, "loads": {"+12V": 2.7}, "nets": {"CTRL": [0, 5]}}))
+        assert not _bad(out), _bad(out)
+        assert not [f for f in out["findings"] if f["part"] == "D1" and f["check"] in ("link_current", "link_heat")]
+    P.catches(check, lambda rng: {"q": rng.choice(["fet", "bjt"]), "shunt": rng.random() < 0.5, "reversed": False},
+              break_it=lambda c: {**c, "reversed": True}, named=lambda c: ["D1", "wrong way round"], seeds=range(4))
+
+
+def test_a_boosts_diode_is_still_a_link(work):
+    """Catches a flyback rule wide enough to swallow a boost converter's diode, which carries the whole output current
+    (here 2.7 A in a 3 A part, over its derated 2.4 A) although its anode is on a low-side transistor too."""
+    text = f"""J1 Connector_Generic:Conn_01x02 IN {_2}
+J2 Connector_Generic:Conn_01x02 OUT {_2}
+TP1 TP PWM TP1
+Q1 Transistor_FET:AO3400A AO3400A SOT23
+D1 DS SS34 SMA
+L1 L 33u Inductor_SMD:L_12x12mm_H8mm
++5V: J1.1 L1.1
+SW: L1.2 Q1.D D1.A
++12V: D1.K J2.1
+GND: J1.2 J2.2 Q1.S
+G: Q1.G TP1.1
+"""
+    out = ST.check_stress(_draw(work, text, {"rails": {"+5V": 5, "+12V": 12}, "sources": ["+5V"], "loads": {"+12V": 2.7, "+5V": 0},
+                                             "nets": {"G": [0, 5]}}))
+    assert any(f["part"] == "D1" and f["check"] == "link_current" and not f["ok"] for f in out["findings"]), out["findings"]
+
+
+def test_a_diode_from_a_rail_to_ground_must_block(work):
+    """Catches a reverse-polarity diode across the input, or a zener on a rail, that conducts from the supply into ground."""
+    def check(c):
+        text = f"""J1 Connector_Generic:Conn_01x02 IN {_2}
+F1 F "2A 24V" 1206
+D1 {c['part']}
+C1 C "1u 50V" 0805
++12V: J1.1 F1.1
+VIN: F1.2 C1.1 D1.{'AK'[not c['reversed']]}
+GND: J1.2 C1.2 D1.{'AK'[c['reversed']]}
+"""
+        out = ST.check_stress(_draw(work, text, {"rails": {"+12V": 12}, "loads": {"+12V": 0.5}, "parts": {"D1": {"vrwm": 15}}}))
+        assert not _bad(out), _bad(out)
+    P.catches(check, lambda rng: {"part": rng.choice(["D 1N4007 SMA", "Device:D_Zener BZT52C15 Diode_SMD:D_SOD-123", "Diode:SMAJ15A SMAJ15A SMA"]),
+                                  "reversed": False},
+              break_it=lambda c: {**c, "reversed": True}, named=lambda c: ["D1", "a short"], seeds=range(3))

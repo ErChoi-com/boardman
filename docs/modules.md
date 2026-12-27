@@ -129,7 +129,7 @@ kicad_mcp/
                          protection does across an input sweep, every chip pin during power-up; parts with
                          no model on the path make an item unchecked, never passed
     stress.py            check_stress: the power tree from the netlist (regulators, buck inductor and catch diode,
-                         series fuses / beads / FETs / diodes) with the intent's loads, then every power-path part
+                         series fuses / beads / FETs / diodes) with the intent's loads, diodes the wrong way round, then every power-path part
                          against its derated rating (current, dropout, junction temperature, inductor peak / RMS,
                          ripple current, FET Vgs / Vds, TVS standoff), caps and resistors by ngspice at the rail
                          corners (a part on a net ngspice can't solve is named as unchecked); unknown power-path
@@ -275,6 +275,7 @@ tests/
                        again and again, and with several threads at once; both from ErChoi-com/agent-harness, like the
                        current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
   test_survives.py     a drawing sheet's assignment and the price record survive a kill, a full disk and two servers
+  test_planted_circuit_faults.py  one mistake put into a sound circuit (a diode the wrong way round) fails the check it belongs to
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
