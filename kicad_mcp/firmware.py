@@ -73,6 +73,7 @@ FAR_LINE = {"SCL": "SCL", "SDA": "SDA", "TX": "TX", "TXD": "TX", "TXO": "TX", "R
 CONTRA = {("I2C", "SCL"): {"SDA"}, ("I2C", "SDA"): {"SCL"}, ("UART", "TX"): {"TX"}, ("UART", "RX"): {"RX"},
           ("SPI", "MOSI"): {"MISO"}, ("SPI", "MISO"): {"MOSI"}}
 DRIVER_TYPES = ("output", "open_collector", "open_emitter", "power_out", "tri_state")
+RELEASED_TYPES = ("open_collector", "open_emitter")     # of those: at rest they let go, and the net is where its resistor holds it
 CONNECTOR_PREFIXES = ("J", "P", "CN", "CON")
 SWITCH_PREFIXES = ("SW", "S", "BTN", "KEY")
 # Renode CPU files, most specific first (platforms/cpus/<file>.repl in Renode 1.17)
@@ -755,13 +756,14 @@ def _tagged(fw: dict, cpu: str) -> list[str]:
 
 def _held(S: _Sch, fw: dict, driven: set) -> dict:
     """Firmware inputs pulled up or down (in firmware, or by one resistor to a rail) that nothing in
-    the model drives: {pin: level}. Renode applies no pulls, so they would read 0 whatever the pull."""
+    the model drives: {pin: level}. Renode applies no pulls, so they would read 0 whatever the pull.
+    An open-drain output on the net (a fault line) is taken as released, as it is while its part has nothing to say."""
     held = {}
     for pin, d in sorted(fw["pins"].items()):
         if d["dir"] != "in" or pin not in S.gpio or _renode_port(pin) is None or _renode_port(pin) in driven:
             continue
         num, net = S.gpio[pin]
-        if any(S.pin(r, p).get("type") in DRIVER_TYPES for r, p in S.others(net, num)):
+        if any(S.pin(r, p).get("type") in DRIVER_TYPES and S.pin(r, p)["type"] not in RELEASED_TYPES for r, p in S.others(net, num)):
             continue
         if d["pull"]:
             held[pin] = d["pull"] == "up"
