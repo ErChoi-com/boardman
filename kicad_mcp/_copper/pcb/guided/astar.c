@@ -238,3 +238,90 @@ int route_search(job *j)
     free(h.at); free(targets.key); free(prices.key); free(prices.val);
     return bad;
 }
+
+/* ---- rows of cells under a shape, as grid.py's capsule_spans and box_spans give them, and their marks in a window. A row is
+   three numbers: y, first x, last x. */
+#include <math.h>
+
+static int32_t up(double v) { return (int32_t)ceil(v - 1e-9); }
+static int32_t down(double v) { return (int32_t)floor(v + 1e-9); }
+
+static int32_t row(int32_t *out, int32_t n, int32_t W, int32_t y, double lo, double hi)
+{
+    int32_t i0 = up(lo), i1 = down(hi);
+    if (i0 < 1) i0 = 1;
+    if (i1 > W - 2) i1 = W - 2;
+    if (i0 > i1) return n;
+    out[3 * n] = y; out[3 * n + 1] = i0; out[3 * n + 2] = i1;
+    return n + 1;
+}
+
+/* everything in cells; L: the length, as Python's hypot has it */
+int32_t route_capsule(double ax, double ay, double bx, double by, double R, double L, int32_t W, int32_t H, int32_t *out)
+{
+    double dx = bx - ax, dy = by - ay, R2 = R * R, low = ay <= by ? ay : by, high = ay <= by ? by : ay;
+    int32_t r0 = up(low - R), r1 = down(high + R), n = 0, ne = 0;
+    double edge[4][4];
+    if (r0 < 1) r0 = 1;
+    if (r1 > H - 2) r1 = H - 2;
+    if (L >= 1e-9) {
+        double nx = -dy / L * R, ny = dx / L * R;
+        double quad[4][2] = {{ax + nx, ay + ny}, {bx + nx, by + ny}, {bx - nx, by - ny}, {ax - nx, ay - ny}};
+        for (int k = 0; k < 4; k++) {
+            double *p = quad[k], *q = quad[(k + 1) % 4];
+            if (fabs(p[1] - q[1]) <= 1e-12) continue;
+            if (!(p[1] < q[1])) { double *t = p; p = q; q = t; }
+            edge[ne][0] = p[0]; edge[ne][1] = p[1]; edge[ne][2] = q[0]; edge[ne++][3] = q[1];
+        }
+    }
+    for (int32_t y = r0; y <= r1; y++) {
+        double lo = 1e18, hi = -1e18, d = y - ay, q = R2 - d * d;
+        if (q >= 0) { q = sqrt(q); lo = ax - q; hi = ax + q; }
+        if (L < 1e-9) {
+            if (hi >= lo) n = row(out, n, W, y, lo, hi);
+            continue;
+        }
+        d = y - by; q = R2 - d * d;
+        if (q >= 0) {
+            q = sqrt(q);
+            if (bx - q < lo) lo = bx - q;
+            if (bx + q > hi) hi = bx + q;
+        }
+        for (int k = 0; k < ne; k++) {
+            double *e = edge[k];
+            if (e[1] <= y && y <= e[3]) {
+                double x = e[0] + (y - e[1]) * (e[2] - e[0]) / (e[3] - e[1]);
+                if (x < lo) lo = x;
+                if (x > hi) hi = x;
+            }
+        }
+        if (lo < 1e17) n = row(out, n, W, y, lo, hi);
+    }
+    return n;
+}
+
+int32_t route_box(double x, double y, double ex, double ey, double r, int32_t W, int32_t H, int32_t *out)
+{
+    int32_t r0 = up(y - ey - r), r1 = down(y + ey + r), n = 0;
+    if (r0 < 1) r0 = 1;
+    if (r1 > H - 2) r1 = H - 2;
+    for (int32_t iy = r0; iy <= r1; iy++) {
+        double d = fabs(iy - y) - ey, half = ex + r;
+        if (d > 0) {
+            double q = r * r - d * d;
+            if (q < 0) continue;
+            half = ex + sqrt(q);
+        }
+        n = row(out, n, W, iy, x - half, x + half);
+    }
+    return n;
+}
+
+void route_mark(int32_t *map, int32_t *owner, int32_t base, int32_t W, const int32_t *rows, int32_t n, int32_t value, int32_t piece)
+{
+    for (int32_t k = 0; k < n; k++)
+        for (int32_t i = base + rows[3 * k] * W + rows[3 * k + 1], e = base + rows[3 * k] * W + rows[3 * k + 2]; i <= e; i++) {
+            map[i] = value;
+            if (owner) owner[i] = piece;
+        }
+}
