@@ -392,3 +392,6 @@ def test_two_fpgas_with_different_designs_are_told_apart_by_their_value(work):
     for part in ("QDEC16", "BTN8"):
         assert match_table({"value": part, "lib": symbol}, own)[0]["chip"].description.part == part
     assert match_table({"value": SYMBOLS[UP5K], "lib": symbol}, own)[0] is None
+    one = {"QDEC16": own["QDEC16"]}
+    for name in ("ICE40UP5K-SG48", "ICE40UP5K-SG48I", "ICE40UP5K-SG48ITR", "ICE40UP5K-SG48ITR50"):
+        assert match_table({"value": name, "lib": symbol}, one)[0] is own["QDEC16"], name

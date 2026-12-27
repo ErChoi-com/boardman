@@ -36,9 +36,10 @@ def load_chips(paths) -> dict:
         built = build(d)
         if d.part.upper() in out:
             raise ValueError(f"two chips are called {d.part}: {out[d.part.upper()]['path']} and {d.path}")
-        parts = [d.part, *([device(d)[0]] if d.fpga.get("pins") else [])]
-        table = {"part": d.part, "parts": parts, "order_codes": [], "bus": "spi" if d.spi else None, "datasheet": ""}
-        out[d.part.upper()] = {"path": str(d.path), "table": table, "rules": {re.sub(r"\W", "", p.upper()): "part" for p in parts}, "maker": None, "chip": built}
+        # an FPGA's name goes on with its speed, temperature and packing (SG48ITR): an ordering code, so its rule is "code"
+        parts = {d.part: "part", **({device(d)[0]: "code"} if d.fpga.get("pins") else {})}
+        table = {"part": d.part, "parts": list(parts), "order_codes": [], "bus": "spi" if d.spi else None, "datasheet": ""}
+        out[d.part.upper()] = {"path": str(d.path), "table": table, "rules": {re.sub(r"\W", "", p.upper()): rule for p, rule in parts.items()}, "maker": None, "chip": built}
     return out
 
 
