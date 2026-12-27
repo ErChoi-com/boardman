@@ -699,7 +699,7 @@ class Annealer:
         With them: first a wiring-only chain (W), then a chain with the penalties (S) whose apart /
         hot thresholds are raised to what W already achieved; S wins only if its total cost is lower
         AND no soft measure is worse than W's - so a soft constraint only ever moves the board its
-        way. The greedy start is kept unless something beats it."""
+        way. S starts from the greedy state, and again from W where that led nowhere. The greedy start is kept unless something beats it."""
         start = self._state()
         info = {"iterations": 0, "chains": 0}
         if not self.mov or effort <= 0:
@@ -731,16 +731,21 @@ class Annealer:
         self.soft_on = True
         self._restore(w)
         w_cost = self.cost()
-        self._restore(start)
-        self._chain(iters)
-        s_cost = self.cost()
-        s_tog, s_apart, s_hot = self.metrics()
-        ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= b - 1e-6 for a, b in zip(s_apart, w_apart))
-              and (s_hot is None or s_hot >= w_hot - 1e-6))
-        used = ok and s_cost < w_cost - 1e-9
+        # from the greedy start; where that ends no better than W, once more from W itself, which can only improve on it
+        used, chains = False, 1
+        for begin in (start, w):
+            self._restore(begin)
+            self._chain(iters)
+            chains += 1
+            s_tog, s_apart, s_hot = self.metrics()
+            ok = (all(a <= b + 1e-6 for a, b in zip(s_tog, w_tog)) and all(a >= b - 1e-6 for a, b in zip(s_apart, w_apart))
+                  and (s_hot is None or s_hot >= w_hot - 1e-6))
+            used = ok and self.cost() < w_cost - 1e-9
+            if used:
+                break
         if not used:
             self._restore(w)
-        info.update(iterations=2 * iters, chains=2, best_cost=round(self.cost(), 2), soft_chain_used=used)
+        info.update(iterations=chains * iters, chains=chains, best_cost=round(self.cost(), 2), soft_chain_used=used)
         return info
 
 
