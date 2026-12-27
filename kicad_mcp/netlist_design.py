@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 import shlex
 from collections import defaultdict
@@ -57,6 +58,7 @@ SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|V
 SOURCES = re.compile(r"Connector|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
                      r"Device:(?:L|D|Q|Battery|Fuse|FerriteBead|Polyfuse|Solar|Transformer)(?![A-Z])")  # a supply comes in by these
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
+OWN_PROCESS = 8   # parts on a sheet that make drawing it take longer than starting a process
 OWN = "-"  # footprint: the one the symbol names itself
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
 FIXED_FIELDS = {"reference", "value", "footprint"}   # set by the part line itself, not NAME=value
@@ -556,8 +558,59 @@ def _restore(out: Path, before: dict | None):
             q.write_bytes(data)
 
 
+def _draw(sheets: dict[str, dict]) -> dict:
+    """Draw every sheet; {sheet: paper}. The sheets don't depend on each other, and a big one takes minutes: they are
+    drawn side by side, each in a process of its own, when there is more than one worth a process."""
+    from . import explore_core as E
+    big = sum(v["parts"] >= OWN_PROCESS for v in sheets.values())
+    specs = [{"worker": "kicad_mcp.netlist_design:draw_sheet", "name": str(i), **v} for i, v in enumerate(sheets.values())]
+    if big > 1:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="boardman-sheets-") as tmp:
+            # the longest first, so that none is left alone at the end
+            order = sorted(range(len(specs)), key=lambda i: -specs[i]["parts"])
+            got = E.run_all([specs[i] for i in order], min(len(specs), os.cpu_count() or 2), Path(tmp))
+        done = dict(zip(order, got))
+        for i, s in enumerate(sheets):
+            if "error" in done[i]:
+                raise ValueError(f"sheet {s}: {done[i]['error']}")
+        _number_power(v["path"] for v in sheets.values())
+        return {s: done[i]["paper"] for i, s in enumerate(sheets)}
+    return {s: draw_sheet(spec)["paper"] for s, spec in zip(sheets, specs)}
+
+
+def _number_power(paths) -> None:
+    """Sheets drawn apart each count their power symbols (#PWR01) from the first: number them through the design."""
+    n = 0
+    for path in paths:
+        text = Path(path).read_text(encoding="utf-8")
+        new: dict = {}
+        for r in re.findall(r'"Reference" "(#PWR\d+)"', text):
+            if r not in new:
+                n += 1
+                new[r] = f"#PWR0{n}"
+        Path(path).write_text(re.sub(r'"(#PWR\d+)"', lambda m: f'"{new.get(m[1], m[1])}"', text), encoding="utf-8")
+
+
+def draw_sheet(spec: dict) -> dict:
+    """One sheet of a design whose parts stand on it anyhow: its labels to other sheets, the layout, the nets' names."""
+    from . import sch_autoplace, sch_nets
+    from . import schematic as SC
+    path, every, ports = spec["path"], spec["nets"], set(spec["ports"])
+    for n in every:
+        if n in ports:
+            SC.label_pin(path, every[n][0], n, kind="global")
+    nets = {n: ps for n, ps in every.items() if len(ps) > 1}
+    r = sch_autoplace.auto_layout_schematic(path, nets, spec["power"], spec["nc"])
+    _name_nets(path, every)
+    # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
+    sch_nets.name_nets(path, {ps[0]: n for n, ps in nets.items() if n not in ports})
+    sch_autoplace.tidy_fields(path)     # a name label may have landed on a Reference or Value
+    return {"paper": r.get("paper")}
+
+
 def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
-    from . import hierarchy, project, sch_autoplace, sch_nets
+    from . import hierarchy, project
     from . import schematic as SC
     from .cli_tools import run_erc
     if not (out / f"{name}.kicad_pro").exists():
@@ -595,21 +648,9 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     for s, v in per.items():
         for n in v["nets"]:
             spans[n].add(s)
-    lay = {}
-    for s in sheets:
-        v = per[s]
-        nets = {}
-        for n, ps in v["nets"].items():
-            if len(spans[n]) > 1:
-                SC.label_pin(str(files[s]), ps[0], n, kind="global")
-            if len(ps) > 1:
-                nets[n] = ps
-        r = sch_autoplace.auto_layout_schematic(str(files[s]), nets, dict(v["power"]), v["nc"])
-        _name_nets(str(files[s]), dict(v["nets"]))
-        lay[s] = r.get("paper")
-        # a net drawn only as wires would be named after a pin (Net-(D1-A)): label it with its own name
-        sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
-        sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
+    lay = _draw({s: {"path": str(files[s]), "nets": dict(per[s]["nets"]), "power": dict(per[s]["power"]), "nc": per[s]["nc"],
+                                "ports": sorted(n for n in per[s]["nets"] if len(spans[n]) > 1),
+                                "parts": sum(1 for v in sheet_of.values() if v == s)} for s in sheets})
     flags = []
     type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
 

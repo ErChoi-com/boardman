@@ -270,10 +270,17 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
     _only(it, _KEYS, "intent")
     parts, knets = _netlist(schematic_path)
     nets = {n.lstrip("/") for n in knets}
+    by_label: dict = {}         # a net inside one sheet is '/usb/VBUS_HOST' to KiCad and VBUS_HOST to whoever named it
+    for n in sorted(nets):
+        by_label.setdefault(n.rsplit("/", 1)[-1], []).append(n)
 
     gone = []
 
     def net(n, what):
+        if isinstance(n, str) and n.lstrip("/") not in nets and "/" not in n and n in by_label:
+            if len(by_label[n]) > 1:
+                raise KeyError(f"{what}: {n!r} names a net on more than one sheet: {by_label[n]}; give its sheet too")
+            return by_label[n][0]
         if not isinstance(n, str) or n.lstrip("/") not in nets:
             if missing is not None and isinstance(n, str):
                 gone.append((what, n.lstrip("/"), f"intent {what} names net {n!r}, which is not in the schematic "

@@ -452,12 +452,13 @@ def get_stackup_layers(board_path: str) -> dict:
 
 @mcp.tool()
 def set_stackup(board_path: str, copper_layers: int | None = None, dielectrics: list[dict] | None = None,
-                copper_thickness_mm: float | None = None, copper_finish: str | None = None) -> dict:
+                copper_thickness_mm: float | list[float] | None = None, copper_finish: str | None = None) -> dict:
     """Set the physical layer stack. copper_layers (2, 4, ... 32) changes the copper count and lays
     out a fresh 1.6 mm FR4 stack. dielectrics edits the layers between copper, numbered from the top
     (1 = between F.Cu and the next copper): [{"index": 1, "thickness_mm": 0.2, "material": "FR4",
     "epsilon_r": 4.3, "loss_tangent": 0.02, "type": "prepreg"}]. copper_thickness_mm sets every
-    copper layer (0.035 = 1 oz). copper_finish e.g. "ENIG", "HAL lead-free". The board thickness is
+    copper layer (0.035 = 1 oz), or, as a list, each from the top: multilayer boards usually have thinner copper
+    inside ([0.035, 0.0152, 0.0152, 0.035]). copper_finish e.g. "ENIG", "HAL lead-free". The board thickness is
     set to the sum of the stack. Returns the resulting stackup."""
     path = Path(board_path)
     if not path.is_file():
@@ -471,14 +472,19 @@ def set_stackup(board_path: str, copper_layers: int | None = None, dielectrics: 
     if dielectrics is not None and (not isinstance(dielectrics, (list, tuple)) or
                                     not all(isinstance(d, dict) for d in dielectrics)):
         raise ValueError("dielectrics must be a list of {index, thickness_mm, material, epsilon_r, loss_tangent, type}")
-    cu_mm = _num(copper_thickness_mm, "copper_thickness_mm", 0.005, 0.5) if copper_thickness_mm is not None else None
+    each = copper_thickness_mm if isinstance(copper_thickness_mm, (list, tuple)) else None
+    cu_mm = None if copper_thickness_mm is None or each is not None else \
+        _num(copper_thickness_mm, "copper_thickness_mm", 0.005, 0.5)
     if copper_finish is not None:
         _text(copper_finish, "copper_finish", 60)
-    if copper_layers is None and not dielectrics and cu_mm is None and copper_finish is None:
+    if copper_layers is None and not dielectrics and copper_thickness_mm is None and copper_finish is None:
         raise ValueError("nothing to set: give copper_layers, dielectrics, copper_thickness_mm or copper_finish")
     b = load(board_path)
     current = b.GetCopperLayerCount()
     n = copper_layers or current
+    if each is not None and len(each) != n:
+        raise ValueError(f"copper_thickness_mm lists {len(each)} layers, the board has {n}")
+    cu = [_num(v, f"copper_thickness_mm[{i}]", 0.005, 0.5) for i, v in enumerate(each)] if each is not None else [cu_mm] * n
     edits = {}
     for d in dielectrics or []:
         bad = set(d) - _DI_KEYS
@@ -527,11 +533,10 @@ def set_stackup(board_path: str, copper_layers: int | None = None, dielectrics: 
         d.update(e)
         d.pop("_raw", None)
         d.pop("sublayers", None)
-    if cu_mm is not None:
-        for l in layers:
-            if l["type"] == "copper" and l.get("thickness_mm") != cu_mm:
-                l["thickness_mm"] = cu_mm
-                l.pop("_raw", None)
+    for l, mm_ in zip([l for l in layers if l["type"] == "copper"], cu):
+        if mm_ is not None and l.get("thickness_mm") != mm_:
+            l["thickness_mm"] = mm_
+            l.pop("_raw", None)
     if copper_finish is not None:
         finish = copper_finish
     rest = ""
