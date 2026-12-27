@@ -69,7 +69,7 @@ def set_memory(text, specs):
 def main(argv):
     recipe, repl, out = argv[1:4]
     svd_root = os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl"))
-    manual_dir = os.environ.get("MANUALS", "/home/user/dl/st_rm/txt")
+    manual_dir = os.environ.get("MANUALS", os.path.join(HERE, "..", "..", "tests", "data", "modelgen_adc", "manuals"))
     open(out, "w").write(set_memory(build(recipe, open(repl).read(), svd_root, manual_dir), argv[4:]))
     return 0
 

@@ -78,7 +78,8 @@ def main(argv):
     if mode == "recipe":
         text = B.build(recipe_file(chip), text,
                        os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl")),
-                       os.environ.get("MANUALS", "/home/user/dl/st_rm/txt"))
+                       os.environ.get("MANUALS",
+                                      os.path.join(HERE, "..", "..", "tests", "data", "modelgen_adc", "manuals")))
         if fault:
             text = re.sub(rf"(^{adc}: Analog.BoardmanAdc[^\n]*\n)", rf"\1    {fault}: true\n", text, flags=re.M)
         feed = "boardman"

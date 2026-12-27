@@ -1179,7 +1179,7 @@ def test_own_gpdma_is_told_how_to_see_a_transmitter_is_ready(monkeypatch):
     D.links(gen, "DEMO", model)
     assert gen["usart1"]["links"] == [("ReceiveDmaRequest", "gpdma1", [21])], gen
     assert gen["i2c1"]["links"] == [("TxDMARequest", "gpdma1", [13])], gen
-    assert gen["gpdma1"]["props"] == {"transmitters": '"22=0x40013808:0x80,0x4001381c:0x80"'}, gen
+    assert gen["gpdma1"]["props"] == {"transmitters": '"22=0x40013800:0x9,0x40013808:0x80,0x4001381c:0x80"'}, gen
 
 
 def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):

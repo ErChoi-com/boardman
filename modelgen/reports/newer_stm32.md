@@ -1,7 +1,7 @@
 # STM32L151 and newer STM32s: G0, G4, L4, H5, U5 (2026-12-27, Renode 1.17.1)
 
 One part per family, its model generated from its SVD, with ADC1 built from a recipe (`adc/build.py`). The chip's
-other ADCs, and the secure copies of blocks on H5 and U5, keep Renode's classes.
+other ADCs keep Renode's classes; on H5 and U5 the secure copies of blocks have no DMA requests or interrupts.
 
 **STM32L151 is new development, not a pass of the ADC proof.** The proof ended with L151 as a held-out chip that
 needed new module code ([adc_proof.md](adc_proof.md)); that result stands. The code and the recipe were finished
@@ -73,6 +73,8 @@ L151 has no calibration. The manuals forbid a start while the ADC is off, so the
 - **U5's ADC and DMA:** channel offset, gain, writing calibration factors back, the second DMA (LPDMA), and PCSEL (a channel
   converts without being selected first).
 - **L4:** GPIOx_ASCR (a channel converts without its analog switch).
+- **SPI by DMA on U5:** sending works, receiving does not (Renode's class for it raises no request).
+- **Speed of a send by DMA:** one burst each microsecond, whatever the baud rate or SPI clock.
 - **GPDMA:** triggers, 2D addressing, peripheral flow control, byte exchange, trigger overruns. Timers, DACs and other
   blocks Renode raises no request for never start a transfer.
 - **The ADC's one-shot DMA mode** (no request after the last transfer) is not told apart from the circular one.

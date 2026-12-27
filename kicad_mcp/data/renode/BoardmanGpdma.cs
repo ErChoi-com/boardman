@@ -9,8 +9,9 @@
 //     channel selects is lost.
 //   - SWREQ = 1 moves the block at once.
 //   - Renode's USARTs and SPIs have no output for "ready to send". `transmitters` says how to see it for each such
-//     request: "22=0x40013808:0x80,0x4001381C:0x80;..." is request 22, asserted while each address reads with its
-//     mask's bits all set (DMAT and TXE). A waiting channel looks after 1, 2, 4, ... up to 1000 microseconds.
+//     request: "22=0x40013800:0x9,0x40013808:0x80,0x4001381C:0x80;..." is request 22, asserted while each address
+//     reads with its mask's bits all set (UE and TE, DMAT, TXE). A waiting channel looks after 1, 2, 4, ... up to
+//     1000 microseconds. A ready one gets a burst each microsecond, whatever its baud rate.
 //   - Then the next linked-list item is loaded as CxLLR says, or the channel ends.
 //
 // Not modelled, and logged when firmware asks for it: triggers (TRIGPOL), 2D addressing and repeated blocks (BRC,
@@ -271,7 +272,7 @@ namespace Antmicro.Renode.Peripherals.DMA
                 {
                     Move(int.MaxValue, int.MaxValue);
                 }
-                else if(parent.Asserted(RequestSelect))
+                else if(requests == 0 && parent.Asserted(RequestSelect))      // not one already counted when it rose
                 {
                     Request();
                 }
@@ -312,7 +313,7 @@ namespace Antmicro.Renode.Peripherals.DMA
 
             private void LookAgain()
             {
-                if(parent.Asserted(RequestSelect)) Request();
+                if(Running && requests == 0 && parent.Asserted(RequestSelect)) Request();
                 else Serve();
             }
 

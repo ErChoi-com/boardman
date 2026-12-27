@@ -348,9 +348,9 @@ def _gpdma_steps(work, fault=None):
              # one byte for each request, though a word is read
              w(c0 + fcr, 0x7F00), w(c0 + tr2, 7 | 1 << 10), w(c0 + br1, 4), w(c0 + sar, ram), w(c0 + dar, ram + 0x290),
              w(c0 + cr, en), *pulse(7), ("ONE_BYTE", ram + 0x290), *pulse(7), ("TWO_BYTES", ram + 0x290),
-             # a request during a suspension waits for the resume
-             w(c0 + cr, en | 1 << 2), *pulse(7), ("SUSPENDED", ram + 0x290), w(c0 + cr, en), ("RESUMED", ram + 0x290),
-             w(c0 + cr, 1 << 1),
+             # a request during a suspension waits for the resume, and is served once though its line is still high
+             w(c0 + cr, en | 1 << 2), "sysbus.dma OnGPIO 7 true", ("SUSPENDED", ram + 0x290), w(c0 + cr, en),
+             "sysbus.dma OnGPIO 7 false", a_moment, ("RESUMED", ram + 0x290), w(c0 + cr, 1 << 1),
              # no data, and an address with nothing behind it
              w(c0 + fcr, 0x7F00), w(c0 + tr2, 1 << 9), w(c0 + br1, 0), w(c0 + cr, en), ("NO_DATA", c0 + sr),
              w(c0 + fcr, 0x7F00), w(c0 + br1, 4), w(c0 + sar, 0x30000000), w(c0 + cr, en), ("NOTHING_THERE", c0 + sr)]

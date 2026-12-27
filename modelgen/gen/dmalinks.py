@@ -30,9 +30,10 @@ EXAMPLES = 2          # different observations (a signal's channels, the numbers
 AGREE = 0.9           # share of a target class's example links that must fit one numbering to use it
 OWN_OFFSET = {"DMA.BoardmanGpdma": 0}    # our own class: its inputs are ST's request numbers
 # Renode classes with no output for "ready to send": the bits that say it, (offset, mask) all set, which our GPDMA
-# reads. RM0481 (H5; RM0456, U5, has the same): USART CR3.DMAT p.2668, ISR.TXE p.2685; SPI CR1.SPE p.2807,
+# reads. RM0481 (H5; RM0456, U5, has the same): USART CR1.UE and TE (Renode's TXE reads 1 without
+# them, and what is written then is lost), CR3.DMAT p.2668, ISR.TXE p.2685; SPI CR1.SPE p.2807,
 # CFG1.TXDMAEN p.2809, SR.TXP p.2814.
-READY_TO_SEND = {"UART.STM32F7_USART": ((0x08, 1 << 7), (0x1C, 1 << 7)),
+READY_TO_SEND = {"UART.STM32F7_USART": ((0x00, 1 << 0 | 1 << 3), (0x08, 1 << 7), (0x1C, 1 << 7)),
                  **dict.fromkeys(("SPI.STM32WBA_SPI", "SPI.STM32H7_SPI"),
                                  ((0x00, 1 << 0), (0x08, 1 << 15), (0x14, 1 << 1)))}
 CH = re.compile(r"^(.+)_CH(\d+)$")
