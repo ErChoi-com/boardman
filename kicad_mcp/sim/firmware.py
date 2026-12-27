@@ -939,7 +939,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
 
 def _table_models(attached: list, out: Path) -> list[str]:
     """Generate the Renode model of each part attached from a register table into out (once per
-    table); note its file on the part's entry. Returns the files for the scripts to include."""
+    table); note its file on the part's entry. Returns the files for the scripts to include, those of boardman's own models too."""
     from ..datasheets import renode_stub
     from .renode_parts import REGISTER_TABLE
     code: dict = {}
@@ -950,7 +950,7 @@ def _table_models(attached: list, out: Path) -> list[str]:
             path = renode_stub.write_code(renode_stub.load(d["table"]), str(out))
             code[d["table"]] = Path(path).resolve().as_posix()
         d["code"] = code[d["table"]]
-    return list(code.values())
+    return [*code.values(), *sorted({d["code"] for d in attached if "code" in d and d.get("model") != REGISTER_TABLE})]
 
 
 def _chip_models(rp: dict, own: dict, out: Path) -> list[str]:
@@ -1440,7 +1440,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
     bus, returned as the applied input's value: a register the firmware set); {"at": 0.3, "uart":
     "usart1", "text": "ping\r"} typed into one of the board's UARTs (export_renode's uarts and
     uart_connectors); {"at": 0.1, "part": "U3", "set": {"Temperature": 23.5}} for a property of a
-    bus part Renode models (the BME280's Temperature, Pressure, Humidity, ...); {"at": 0.5, "usb":
+    bus part Renode models (the BME280's Temperature in C, Pressure in kPa, Humidity in %, ...); {"at": 0.5, "usb":
     "80"}: a HID output report from the USB host, as hex bytes (the report ID first, if the device uses IDs).
     STM32F042 / F072 with USB in use: a simulated host enumerates the board and polls it, and the
     result has usb: {configured, device, interfaces, strings, reports: [{t, ep, data, fields}] (the last 2000

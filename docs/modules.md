@@ -346,6 +346,7 @@ tests/
                        flash, the boot ROM's arithmetic bit for bit, a Pico board in run_firmware and with ngspice
   test_firmware_pin_rules.py each of 19 wrong pin setups fails by its own check, right ones spelled otherwise pass, what no data knows is named
   test_stm32_clocks.py an STM32's PWM and timer interrupts against (PSC+1)(ARR+1)/f, on six families, on the bench and in the co-simulation
+  test_bme280.py       boardman's BME280 against Bosch's compensation, over its whole range
   test_stm32_setup.py  firmware that works in Renode only is told: a clock never on, a wrong pin mode or function, a fault, a stray interrupt
   test_cosim_rc.py     time on both sides of the co-simulation: a known PWM into an RC filter against its exact solution
   test_bench.py        the gamepad's firmware on the bench sees presses, stick voltages and the stick's push (no
