@@ -777,3 +777,36 @@ def test_a_filter_is_judged_though_a_chip_drives_its_input(work):
     out = _A().check_analog(sch, {"rails": _RAILS, "tolerance": {"R": 0, "C": 0}, "analog": {
         "ac": {"LINE": {"in": "SIG", "out": "OUT", "f3db": [1, 1e9], "passband": 10}}}})
     assert _rel(_one(out, "ac_f3db")["value"], 1 / (2 * math.pi * 1e3 * 1e-9), 0.01), out
+
+
+def test_attenuation_is_measured_from_dc_when_no_passband_is_named(work):
+    """100 ohm and 4.7 uF at 1.5 MHz: 73 dB. The answer was 60 dB beside an item with a corner at 140 kHz and 40 dB
+    alone, both measured against a frequency where the filter was already well down. Catches: the sweep, and with it the
+    reference, starting two decades below the lowest frequency asked for."""
+    sch = _new(work)
+    _filtered_supply(sch)
+    line = {"LINE": {"in": "SIG", "out": "OUT", "f3db": [1.4e5, 1.8e5]}}
+    for more in ({}, line):
+        out = _A().check_analog(sch, {"rails": _RAILS, "tolerance": {"R": 0, "C": 0}, "analog": {
+            "ac": {"PLL": {"in": "+3V3", "out": "VPLL", "atten_db": {"1.5meg": 70}}, **more}}})
+        assert abs(_one(out, "ac_atten")["value"] - 20 * math.log10(2 * math.pi * 1.5e6 * 100 * 4.7e-6)) < 0.05, out
+
+
+def test_a_sockets_own_switch_is_no_chip_pin(work):
+    """A card socket's detect contact, pulled to +5V while the card's +3V3 is still off, feeds nothing; its data pin, pulled
+    the same way, feeds the card. Catches: the contact reported as a pin above its supply; the data pin let through."""
+    sch = _new(work)
+    lib = "Connector:Micro_SD_Card_Det_Hirose_DM3AT"
+    SC.add_symbol(sch, lib, 120, 80, ref="J1", value="microSD", footprint="Connector_Card:microSD_HC_Hirose_DM3AT-SF-PEJM5")
+    for i, (pin, net) in enumerate((("10", "DET"), ("7", "DAT0")), 1):
+        SC.add_symbol(sch, "Device:R", 40 * i, 160, ref=f"R{i}", value="10k", footprint=_RFP)
+        SC.connect_power(sch, f"R{i}.1", "+5V")
+        SC.label_pin(sch, f"R{i}.2", net)
+        SC.label_pin(sch, f"J1.{pin}", net)
+    SC.add_symbol(sch, "Device:C", 160, 160, ref="C1", value="100n", footprint=_CFP)
+    for pin, net in (("J1.4", "+3V3"), ("C1.1", "+3V3"), ("J1.6", "GND"), ("C1.2", "GND")):
+        SC.connect_power(sch, pin, net)
+    out = _A().check_analog(sch, {"rails": {"+5V": 5, "+3V3": 3.3}, "analog": {
+        "models": {"J1": {"kind": "input", "pins": ["7", "10"]}},
+        "startup": {"rails": {"+3V3": {"delay_ms": 5}}, "stop_ms": 10, "margin_v": 0.3}}})
+    assert _one(out, "startup_pin")["item"] == "J1.7", out

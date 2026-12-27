@@ -22,7 +22,7 @@ judged against the intent's "analog" section:
   "monte_carlo": {"runs": 200, "seed": 1},  # optional: spread and yield next to the worst case
   "ac":      {"CH1": {"in": ["AIN1P", "AIN1N"], "out": ["ADC1P", "ADC1N"], "f3db": "1k±20%",
                       "gain_db": "0±0.2", "atten_db": {"16k": 20}, "peak_db": 0.5,
-                      "phase_deg": {"100": [-10, 0]}, "passband": 10, "sweep": [1, "1meg"],
+                      "phase_deg": {"100": [-10, 0]}, "passband": 10, "sweep": [1, "1meg"],     # passband: 1 Hz if not given
                       "hold": {"AGND_IN": 0}, "vcm": 0}},
   "match":   [{"items": ["CH1", "CH2", "CH3", "CH4"], "at": 100, "gain_db": 0.05, "phase_deg": 0.5}],
   "noise":   {"CH1": {"out": ["ADC1P", "ADC1N"], "in": ["AIN1P", "AIN1N"], "band": [0.1, "1k"],
@@ -854,7 +854,8 @@ def _sweep_of(an: dict) -> tuple[float, float]:
             fs += list(a["f3db"])
         fs = [f for f in fs if f > 0]
         if fs:
-            lo, hi = min(lo, min(fs) / 100), max(hi, max(fs) * 100)
+            # with no passband named, everything is measured against the sweep's first frequency: low enough to be DC
+            lo, hi = min(lo, min(fs) / 100, *(() if "passband" in a else (1.0,))), max(hi, max(fs) * 100)
     if not math.isfinite(lo):
         lo, hi = 1.0, 1e6
     return max(lo, 1e-3), max(hi, lo * 10)
@@ -1057,14 +1058,15 @@ def _ac(c: Circuit, an: dict, findings: list, needs: list, temps: list, work: Pa
                              "range": [_sig(lo), _sig(hi)], "want": [_sig(want[0]), _sig(want[1])],
                              "ok": bool(lo is not None and hi is not None and want[0] - 1e-9 <= lo and hi <= want[1] + 1e-9)})
         io = f"{'-'.join(a['in'])} -> {'-'.join(a['out'])}"
+        ref = a.get("passband", a["sweep"][0] if "sweep" in a else f0)
         if "gain_db" in a:
-            add("ac_gain", "gain_db", "dB", a["gain_db"], f"gain at {a.get('passband', f0):g} Hz, {io}")
+            add("ac_gain", "gain_db", "dB", a["gain_db"], f"gain at {ref:g} Hz, {io}")
         if "f3db" in a:
             add("ac_f3db", "f3db", "Hz", a["f3db"], f"-3 dB corner, {io}")
         for f, x in a["atten_db"].items():
-            add("ac_atten", f"atten_db@{f:g}", "dB", (x, math.inf), f"attenuation at {f:g} Hz, {io}")
+            add("ac_atten", f"atten_db@{f:g}", "dB", (x, math.inf), f"attenuation at {f:g} Hz against {ref:g} Hz, {io}")
         if "peak_db" in a:
-            add("ac_peak", "peak_db", "dB", (-math.inf, a["peak_db"]), f"peak above the passband, {io}")
+            add("ac_peak", "peak_db", "dB", (-math.inf, a["peak_db"]), f"peak above the gain at {ref:g} Hz, {io}")
         for f, w in a["phase_deg"].items():
             add("ac_phase", f"phase_deg@{f:g}", "°", w, f"phase at {f:g} Hz, {io}")
     for name in jobs:
@@ -1442,8 +1444,8 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
         bot = [min(col) for col in zip(*sw)]
         worst_hi, worst_lo = (0.0, None), (0.0, None)
         for p, d in sorted(pins.items()):
-            if d.get("type") in ("power_in", "power_out", "no_connect"):
-                continue
+            if d.get("type") in ("power_in", "power_out", "no_connect") or d.get("type") == "passive" and _connector(ref, info):
+                continue        # a socket's own contact (a card's detect switch) hangs on no supply of the socket's
             nd = c.node(d["net"])
             if nd == "0" or nd not in known:
                 continue
@@ -1459,7 +1461,7 @@ def _startup(c: Circuit, an: dict, findings: list, needs: list, work: Path, time
                 if b - v > worst_lo[0]:
                     worst_lo = (b - v, (p, d["net"], ts[j], v, b))
         for over, info2, side in ((worst_hi[0], worst_hi[1], "above its supply"), (worst_lo[0], worst_lo[1], "below its ground")):
-            if info2 is None:
+            if info2 is None or over < 1e-6:        # ngspice's rounding
                 continue
             p, netn, t, v, ref_v = info2
             findings.append({"check": "startup_pin", "item": f"{ref}.{p}", "what": f"{netn} {side} during power-up "
