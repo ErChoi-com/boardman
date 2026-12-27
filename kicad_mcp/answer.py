@@ -153,7 +153,7 @@ class _Cutter:
             if len(node) > room and not keep:
                 self._note(path, room, len(node), "characters")
                 node = f"{node[:room]}... ({len(node) - room} more characters)"
-            return node, len(node) + 2
+            return node, len(dumps(node))       # as it is sent: a quote or a line break takes two
         if not isinstance(node, (list, dict)):
             return node, len(json.dumps(node))
         if isinstance(node, dict) and (len(node) <= (MAP_KEYS // 2 if self.hard else WIDE) if not path else
@@ -315,6 +315,15 @@ def _json(result) -> str:
     return pydantic_core.to_json(result, fallback=str, inf_nan_mode="constants").decode()
 
 
+def fit_error(text: str) -> str:
+    """An error's text within the limit: its start and its end, which say what and where."""
+    limit = limit_chars()
+    if not limit or len(text) <= limit:
+        return text
+    head = limit * 3 // 4
+    return f"{text[:head]}\n... ({len(text) - limit} characters left out) ...\n{text[head - limit:]}"
+
+
 # ----------------------------------------------------------------------------- reading the rest
 def _matches(row, where: dict) -> bool:
     for field, want in where.items():
@@ -326,6 +335,10 @@ def _matches(row, where: dict) -> bool:
                    "not": lambda a, b: a != b, "has": lambda a, b: str(b).lower() in dumps(a).lower()}
             if set(want) - set(ops):
                 raise ValueError(f"where: {field}: {sorted(set(want) - set(ops))} unknown; use {', '.join(ops)}")
+            if set(want) == {"not"}:            # a row without the field isn't that value either
+                if have == want["not"]:
+                    return False
+                continue
             if have is None or not all(ops[o](have, v) for o, v in want.items()):
                 return False
         elif isinstance(want, list):

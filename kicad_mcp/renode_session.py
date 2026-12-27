@@ -10,6 +10,7 @@ from __future__ import annotations
 import atexit
 import itertools
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -39,6 +40,32 @@ FAULTS = {0: "instruction fetched from a forbidden address", 1: "data access to 
 
 _SESSIONS: dict[str, "Session"] = {}
 _IDS = itertools.count(1)
+
+
+def _sweep():
+    """Folders of servers that were killed: nothing else would ever delete them."""
+    for d in Path(tempfile.gettempdir()).glob("boardman-session-*-*"):
+        pid = d.name.split("-")[2]
+        if pid.isdigit() and not _runs(int(pid)):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _runs(pid: int) -> bool:
+    if os.name == "nt":                 # os.kill would end it there
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+        code = ctypes.c_ulong()
+        up = bool(h) and bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259    # STILL_ACTIVE
+        if h:
+            ctypes.windll.kernel32.CloseHandle(h)
+        return up
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
 
 class Machine:
@@ -90,7 +117,8 @@ class Session:
             chips[name] = (read_elf(m["elf"]), m)
         if mips is not None and not 0 < mips <= 10000:
             raise ValueError("mips must be above 0 and at most 10000")
-        self.dir = Path(tempfile.mkdtemp(prefix="boardman-session-"))
+        _sweep()
+        self.dir = Path(tempfile.mkdtemp(prefix=f"boardman-session-{os.getpid()}-"))
         self.machines: dict[str, Machine] = {}
         self._blank()
         try:
@@ -122,11 +150,16 @@ class Session:
     @classmethod
     def attach(cls, renode: Renode, name: str, elf: str, platform: str) -> "Session":
         """A look into a Renode that something else owns and moves: everything but time."""
-        s = cls.__new__(cls)
-        s._blank()
-        s.renode, s.owned, s.machines, s.dir = renode, False, {}, None
-        s.execfile(HELPERS)
-        s.machines[name] = Machine(name, read_elf(elf), platform, s.ask(f"_tw_add('{name}')"))
+        s = getattr(renode, "looked_into", None)        # once for each Renode: every look would add another listener
+        if s is None:
+            s = cls.__new__(cls)
+            s._blank()
+            s.renode, s.owned, s.machines, s.dir = renode, False, {}, None
+            s.execfile(HELPERS)
+            s.machines[name] = Machine(name, read_elf(elf), platform, s.ask(f"_tw_add('{name}')"))
+            renode.looked_into = s
+        elif not s.ask(f"_tw_say(_tw_machines['{name}'] is monitor.Machine)"):         # the bench made a new machine
+            s.machines[name] = Machine(name, read_elf(elf), platform, s.ask(f"_tw_add('{name}')"))
         s.now = s.ask("_tw_state()")
         return s
 
@@ -257,7 +290,7 @@ class Session:
     def run(self, seconds: float, waits: list | None = None, wall: float | None = None) -> dict:
         self._to_run()
         wall = WALL_S if wall is None else wall
-        coded = "[" + ", ".join(f"['{u}', ''.join(map(unichr, {[ord(c) for c in t]}))]" for u, t in waits or []) + "]"
+        coded = "[" + ", ".join(f"['{u}', ''.join(map(unichr, {list(t.encode('utf-8'))}))]" for u, t in waits or []) + "]"
         return self._moved(self.ask(f"_tw_run({seconds!r}, {wall!r}, {coded})", wall + 10))
 
     def step(self, machine: str, cpu: str, count: int) -> dict:

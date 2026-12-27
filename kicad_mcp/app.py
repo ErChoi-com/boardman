@@ -424,7 +424,7 @@ class _Meta:
             return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
         except Exception as e:
             said = str(e)
-            if (now := now_names(said)) != said:
+            if (now := answer.fit_error(now_names(said))) != said:
                 raise ToolError(now) from e
             raise
 

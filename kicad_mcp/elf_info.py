@@ -11,10 +11,10 @@ import subprocess
 from pathlib import Path
 
 ARM, RISCV, XTENSA = 40, 243, 94
-FUNC, OBJECT = 2, 1
+FUNC, OBJECT, FILE = 2, 1, 4
 TOOLS = {ARM: ("arm-none-eabi-", "arm-none-linux-gnueabihf-"), RISCV: ("riscv64-unknown-elf-", "riscv32-unknown-elf-", "riscv-none-elf-"),
          XTENSA: ("xtensa-esp32-elf-",)}
-_AT = re.compile(r"\s*([A-Za-z_.$][\w.$]*)?\s*(?:([+-])?\s*(0x[0-9A-Fa-f]+|\d+))?\s*\Z")
+_AT = re.compile(r"\s*([A-Za-z_.$][\w.$]*(?:@[\w.$\-]+(?::0x[0-9a-f]+)?)?)?\s*(?:([+-])?\s*(0x[0-9A-Fa-f]+|\d+))?\s*\Z")
 
 
 class Symbol:
@@ -44,26 +44,39 @@ class Elf:
         sections = [struct.unpack_from(section, data, shoff + i * size) for i in range(count)] if shoff else []
         taken = [x for x in sections if x[2] & 2]       # those that take memory; type 8 is only zeros, bit 0 of the flags writable
         self.flash, self.ram = sum(x[5] for x in taken if x[1] != 8), sum(x[5] for x in taken if x[2] & 1)
-        self.symbols: dict[str, Symbol] = {}
+        found: dict[str, list] = {}             # name -> [(symbol, the source file it is static in, or "")]
         self.debug = False
         for s in sections:
             if s[1] == 2:                       # a symbol table
-                strings = sections[s[6]]
+                strings, file = sections[s[6]], ""
                 for off in range(s[4], s[4] + s[5], struct.calcsize(symbol)):
                     if self.bits == 32:
                         name, value, length, info, _, where = struct.unpack_from(symbol, data, off)
                     else:
                         name, info, _, where, value, length = struct.unpack_from(symbol, data, off)
-                    if not name or not where or info & 15 > FUNC:
+                    if not name or not where or info & 15 > FUNC and info & 15 != FILE:
                         continue
                     end = data.index(b"\0", strings[4] + name)
                     text = data[strings[4] + name:end].decode("utf-8", "replace")
+                    if info & 15 == FILE:       # the static symbols after it are this file's
+                        file = text.replace("\\", "/").rpartition("/")[2]
+                        continue
                     if text.startswith(("$t", "$d", "$a", "$x", ".L")):
                         continue
                     kind = info & 15
                     if self.machine == ARM and kind == FUNC:
                         value &= ~1             # the Thumb bit
-                    self.symbols.setdefault(text, Symbol(text, value, length, kind))
+                    if all(x.address != value for x, _ in found.get(text, ())):
+                        found.setdefault(text, []).append((Symbol(text, value, length, kind), "" if info >> 4 else file))
+        self.symbols: dict[str, Symbol] = {}
+        self.shared: dict[str, list[str]] = {}  # a name that several have -> the names to tell them apart by
+        for text, same in found.items():
+            if len(same) > 1:
+                files = [f for _, f in same]
+                for x, f in same:
+                    x.name = f"{text}@{f or 'global'}" if files.count(f) == 1 else f"{text}@{f or 'global'}:{x.address:#x}"
+                self.shared[text] = [x.name for x, _ in same]
+            self.symbols.update({x.name: x for x, _ in same})
         self.debug = b".debug_line\0" in data
         by = sorted((s for s in self.symbols.values()), key=lambda s: (s.address, s.kind != FUNC, -s.size))
         self._sorted: list[Symbol] = []
@@ -100,6 +113,8 @@ class Elf:
         if m[3] and not m[2]:
             raise ValueError(f"{at!r}: give a symbol, symbol+4 or an address like 0x20000000")
         s = self.symbols.get(m[1])
+        if s is None and m[1] in self.shared:
+            raise KeyError(f"several are called {m[1]!r} in {self.path.name}: say which, {' or '.join(self.shared[m[1]])}")
         if s is None:
             near = [n for n in self.symbols if m[1].lower() in n.lower()][:8]
             raise KeyError(f"no symbol {m[1]!r} in {self.path.name}" + (f"; there are {', '.join(near)}" if near else ""))

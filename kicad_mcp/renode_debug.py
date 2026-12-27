@@ -64,7 +64,7 @@ def _stopped(s: Session, state: dict) -> dict:
             more["value"] = f"{extra[1]:#x}"
             more["note"] = "stopped just before the access: step once to have it done"
         elif what == "uart":
-            why.append(f"{ident} printed {extra!r}")
+            why.append(f"{ident} printed {extra.encode('latin-1').decode('utf-8', 'replace')!r}")
         elif what == "wall":
             why.append("the wall-clock limit: call run again to go on, or ask for less time")
     if any(x[1] == 0 for x in state["stops"]) or not state["stops"]:
@@ -113,7 +113,7 @@ def _on(s: Session, on: str, machine: str | None) -> dict:
             raise KeyError(f"no handler for {at!r}: give its function's name as a breakpoint")
         return {"machine": m.name, "cpu": cpu, "address": _break_address(m, handler)}
     name, _, register = at.partition(".")
-    if register and name not in m.elf.symbols:
+    if register and at not in m.elf.symbols and name not in m.elf.symbols:
         return {"machine": m.name, "cpu": cpu, "access": what, "width": 4, "address": register_address(s, m, name, register)}
     size = m.elf.symbols[at].size if at in m.elf.symbols else 4
     return {"machine": m.name, "cpu": cpu, "access": what, "width": size if size in (1, 2, 4) else 4, "address": m.elf.address(at)}
@@ -124,6 +124,7 @@ def _arm(s: Session, ident: int, p: dict):
         s.at(p["machine"])
         s.cmd(f"sysbus AddWatchpointHook {p['address']:#x} {p['width']} {p['access'].capitalize()} "
               f"\"import sys; sys.tw_watched({ident}, '{p['machine']}', cpu, address, value)\"")
+        s.py(f"_tw_watching({ident}, '{p['machine']}', '{p['cpu']}')")
     else:
         s.py(f"_tw_break({ident}, '{p['machine']}', '{p['cpu']}', {p['address']})")
 

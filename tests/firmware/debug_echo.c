@@ -11,6 +11,7 @@
 extern uint32_t _estack;
 volatile uint32_t ticks;
 volatile uint32_t answer;
+volatile uint32_t load;     /* turns of a loop in each tick */
 char last[8] = "none";
 
 struct seen { uint32_t count; char c; } st;
@@ -58,7 +59,13 @@ int main(void)
             handle((char)USART_DR);
 }
 
-void SysTick_Handler(void) { ticks++; }
+__attribute__((noinline)) void spin(uint32_t n) { while (n--) __asm volatile("nop"); }
+void SysTick_Handler(void)
+{
+    ticks++;
+    if (load)
+        spin(load);
+}
 void HardFault_Handler(void) { for (;;) { } }
 void Reset_Handler(void) { main(); }
 

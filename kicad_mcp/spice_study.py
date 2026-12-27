@@ -20,12 +20,16 @@ ROWS = 30
 _VALUE = re.compile(r"(?i)^(?:dc\s*=?\s*)?([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:meg|mil|[fpnumkgt])?)[a-z]*$")
 
 
-def values(netlist: list[str]) -> dict[str, float]:
-    """{'R1': 1000.0}: the resistors, capacitors, inductors and DC sources of a netlist, whose value can be changed."""
+_WAVE = re.compile(r"(?i)\b(?:sin|pulse|pwl|exp|sffm|am|trnoise|trrandom)\s*\(")
+
+
+def values(netlist: list[str], analysis: str = "op") -> dict[str, float]:
+    """{'R1': 1000.0}: the resistors, capacitors, inductors and DC sources of a netlist, whose value can be changed. In a
+    transient a source with a waveform isn't one: its DC value does nothing there."""
     out = {}
     for ln in netlist[1:]:
         tok = ln.split()
-        if len(tok) < 4 or tok[0][0].upper() not in "RCLVI":
+        if len(tok) < 4 or tok[0][0].upper() not in "RCLVI" or analysis == "tran" and tok[0][0].upper() in "VI" and _WAVE.search(ln):
             continue
         v = tok[4] if tok[3].lower() == "dc" and len(tok) > 4 else tok[3]
         if _VALUE.match(v):
@@ -36,7 +40,7 @@ def values(netlist: list[str]) -> dict[str, float]:
 def _part(have: dict, ref: str) -> str:
     hit = next((r for r in have if r.lower() == str(ref).lower()), None)
     if hit is None:
-        raise KeyError(f"no part {ref!r} with a value to change; there are {', '.join(sorted(have)) or 'none'} (R, C, L and DC sources)")
+        raise KeyError(f"no part {ref!r} with a value to change; there are {', '.join(sorted(have)) or 'none'} (R, C, L and sources without a waveform)")
     return hit
 
 
@@ -47,7 +51,7 @@ def _change(ref: str, value: float) -> str:
 def plan(vary: dict, have: dict) -> tuple[list[dict], bool]:
     """([{part or 'temp': value} for each run], at random?). have: values(netlist)."""
     if isinstance(vary, dict):          # {'R1': [...]} is short for {'parts': {'R1': [...]}}
-        named = {k: v for k, v in vary.items() if str(k).upper() in {r.upper() for r in have}}
+        named = {k: v for k, v in vary.items() if re.fullmatch(r"[A-Za-z]+\d+", str(k))}
         if named:
             vary = {**{k: v for k, v in vary.items() if k not in named}, "parts": {**named, **(vary.get("parts") or {})}}
     if not isinstance(vary, dict) or not vary or (bad := set(vary) - {"parts", "temp", "tolerance", "runs", "seed"}):
@@ -55,7 +59,8 @@ def plan(vary: dict, have: dict) -> tuple[list[dict], bool]:
                          + (f", without {', '.join(sorted(bad))}" if isinstance(vary, dict) and vary else ""))
     axes: dict[str, list[float]] = {}
     for ref, vs in (vary.get("parts") or {}).items():
-        axes[_part(have, ref)] = [_spice_value(str(v)) for v in (vs if isinstance(vs, list) else [vs])]
+        part = _part(have, ref)
+        axes[part] = [MEAS.number(v, part[0]) for v in (vs if isinstance(vs, list) else [vs])]
     if vary.get("temp") is not None:
         t = vary["temp"]
         axes["temp"] = [float(v) for v in (t if isinstance(t, list) else [t])]
@@ -221,7 +226,7 @@ def run(schematic_path: str, analysis: str, params: dict, cmd: str, probes: list
         if analysis == "op":
             asked = [str(p) for p in probes] if probes else [k.upper() if not k.startswith("I(") else k for k in have if not re.search(r"net-_", k)]
         names = _wanted(list(dict.fromkeys([*asked, *(probes or [])])), have)
-        runs, at_random = plan(vary, values(net)) if vary is not None else ([], False)
+        runs, at_random = plan(vary, values(net, analysis)) if vary is not None else ([], False)
         keep = [*names.values(), *(n.lstrip("/") for n in names.values()), "time", "frequency", "v-sweep", "i-sweep", "temp-sweep", "res-sweep"]
         res = _run_worker(net, cmd, Path(tmp), timeout, {"keep": keep, "runs": [[_change(*c) for c in r.items()] for r in runs]})
     out = {"analysis": analysis, "command": cmd, "skipped": skipped}

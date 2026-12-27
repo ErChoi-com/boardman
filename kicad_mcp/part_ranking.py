@@ -56,6 +56,13 @@ def _snapshots(requirements: dict, folder: Path, store: str | None) -> dict:
     return layers
 
 
+def _code(node, path: str = "") -> list[str]:
+    """Where a config names a Python function or class (partscore loads 'module:name' wherever one stands)."""
+    if isinstance(node, dict):
+        return [p for k, v in node.items() for p in ([f"{path}{k}"] if k in ("adapter", "fn") else _code(v, f"{path}{k}."))]
+    return [p for i, v in enumerate(node) for p in _code(v, f"{path}{i}.")] if isinstance(node, list) else []
+
+
 def _row(c: dict, detail: bool) -> dict:
     row = {"part": c["part"], **({"mpn": c["mpn"]} if c.get("mpn") else {}), "score": round(c["score"], 4) if c["score"] is not None else None}
     if c["pass"]:
@@ -88,8 +95,8 @@ def rank_parts(requirements: dict | str | None = None, boards: int | None = None
     try:
         req = load_requirements(requirements)
         given = json.loads(Path(config).read_text(encoding="utf-8")) if isinstance(config, str) else dict(config or {})
-        if any("adapter" in s for s in (given.get("suppliers") or {}).values() if isinstance(s, dict)):
-            raise ValueError("config: a supplier's adapter is code, which this tool doesn't take")
+        if named := _code(given):
+            raise ValueError(f"config: {', '.join(named)} names code to run, which this tool doesn't take")
         with tempfile.TemporaryDirectory(prefix="kicad_rank_") as tmp:
             layers = [{"suppliers": _snapshots(req, Path(tmp), store)}, config if isinstance(config, str) else given]
             res = run(load_config(*layers), req, boards=boards if boards is not None else None if (given.get("order") or {}).get("boards") else 5,

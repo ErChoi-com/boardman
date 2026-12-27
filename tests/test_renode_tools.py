@@ -130,7 +130,7 @@ def test_memory_registers_and_peripherals_read_and_write(ready):
     assert ask(memory={"id": i, "at": "last", "format": "text"})["text"] == "none"
     assert ask(memory={"id": i, "at": "last", "write": "6f 6b 00", "format": "text"})["text"] == "ok"
     code = ask(memory={"id": i, "at": "SysTick_Handler", "format": "code", "size": 8})["code"]
-    assert code[0]["code"].startswith("ldr")
+    assert code[0]["code"].startswith("push")
     assert "a peripheral" in refused(memory={"id": i, "at": "0x40011000", "size": 4})
     assert ask(registers={"id": i, "names": ["r4"], "set": {"R4": 0x1234}})["registers"] == {"R4": "0x00001234"}
     assert "no register R99" in refused(registers={"id": i, "names": ["R99"]})
@@ -177,6 +177,65 @@ def test_traces_are_summaries_with_the_whole_in_a_file(ready):
     assert "at most 0.005" in refused(trace={"id": i, "what": "instructions", "seconds": 1})
     ask(close={"id": i})
     assert not Path(p["file"]).exists()
+
+
+def test_a_profile_agrees_with_the_instructions_counted(ready):
+    """The same stretch from a snapshot, profiled and then counted instruction by instruction, on both sides of an interrupt that
+    takes a tenth of the time. Catches: the time after the last change of the stack left out (the file has no line for it)."""
+    i = ready
+    ask(memory={"id": i, "at": "load", "write": "80 0c 00 00"})
+    ask(run={"id": i, "seconds": 0.0005})
+    ask(snapshot={"id": i, "save": "here"})
+    for start, seconds in ((0, 0.001), (0.0004, 0.0003), (0, 0.0002)):
+        shares = {}
+        for what in ("profile", "instructions"):
+            ask(snapshot={"id": i, "load": "here"})
+            if start:
+                ask(run={"id": i, "seconds": start})
+            r = ask(trace={"id": i, "what": what, "seconds": seconds})
+            shares[what] = {f["function"]: f.get("own_pct", 100 * f.get("count", 0) / r["instructions"]) for f in r["functions"]}
+            shares[what, "all"] = r["instructions"]
+        assert shares["profile", "all"] == pytest.approx(shares["instructions", "all"], rel=0.02), shares
+        for f in ("main", "spin"):
+            assert shares["profile"].get(f, 0) == pytest.approx(shares["instructions"].get(f, 0), abs=1.5), (start, seconds, f, shares)
+    assert shares["profile"].get("spin", 0) == 0
+
+
+def test_names_that_two_files_share_are_told_apart(tmp_path):
+    """Catches: one of two static functions called init taken without a word, and the other one's address named nothing."""
+    for f, n in (("a", 1), ("b", 2)):
+        (tmp_path / f"{f}.c").write_text(f"static volatile int count = {n}; static __attribute__((noinline)) void init(void) {{ count++; }}\n"
+                                         f"void run_{f}(void) {{ init(); }}\n")
+    (tmp_path / "m.c").write_text("void run_a(void); void run_b(void); int main(void) { run_a(); run_b(); for (;;) { } }\n")
+    elf = str(tmp_path / "two.elf")
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-g", "-Og", "-nostdlib", "-Wl,-emain", "-o", elf, "a.c", "b.c", "m.c"], check=True, cwd=tmp_path)
+    got = {s["name"]: s["address"] for s in ask(symbols={"elf": elf, "find": "init|count"})["symbols"]}
+    assert set(got) == {"init@a.c", "init@b.c", "count@a.c", "count@b.c"} and len(set(got.values())) == 4
+    assert ask(symbols={"elf": elf, "find": got["init@b.c"]})["is"] == "init@b.c"
+    e = read_elf(elf)
+    assert e.address("init@b.c+2") == int(got["init@b.c"], 16) + 2
+    with pytest.raises(KeyError, match="say which, init@a.c or init@b.c"):
+        e.address("init")
+
+
+def test_a_snapshot_taken_on_a_breakpoint_goes_on_from_it(ready):
+    i = ready
+    ask(breakpoints={"id": i, "add": ["SysTick_Handler", "write:ticks"]})
+    ask(run={"id": i, "seconds": 0.01})
+    for act in ({"save": "s"}, {"load": "s"}):
+        ask(snapshot={"id": i, **act})
+        r = ask(run={"id": i, "seconds": 0.01})
+        assert r["stopped"] == "breakpoint 2: write:ticks", (act, r)
+        ask(snapshot={"id": i, "save": "w"})
+        r = ask(run={"id": i, "seconds": 0.01})
+        assert r["stopped"] == "breakpoint 1: SysTick_Handler" and r["t"] > 0.0009, (act, r)
+
+
+def test_text_beyond_ascii_can_be_waited_for(ready):
+    ask(memory={"id": ready, "at": "said", "write": "c2"})      # the first byte of a degree sign: 'got a' becomes that and 'ot a'
+    ask(input={"id": ready, "uart": {"usart1": "A"}})
+    r = ask(run={"id": ready, "until": ["uart:\u00c2"], "seconds": 0.001})
+    assert r["stopped"] == "time" and "ot a" in r["uart"]["usart1"]
 
 
 def test_a_snapshot_goes_back_in_time_with_the_breakpoints(ready):
@@ -316,6 +375,12 @@ def test_summaries_of_a_calls_file(tmp_path):
                               {"function": "f", "calls": 2, "total_us": 15.0, "longest_us": 10.0}]
     cut = T.summarise_calls(text[:text.rfind("{") + 9], 90)         # the size limit cuts in the middle of an event
     assert [f["function"] for f in cut["functions"]] == ["f"] and cut["not_returned"] == ["main"]
+
+
+def test_a_call_inside_itself_is_counted_once():
+    ev = [("B", "f (entry)", 0), ("B", "f (entry)", 2), ("E", "", 5), ("E", "", 10)]
+    r = T.summarise_calls(json.dumps([{"ph": p, "name": n, "ts": t, "tid": 1} for p, n, t in ev]))
+    assert r["functions"] == [{"function": "f", "calls": 2, "total_us": 10.0, "longest_us": 10.0}]
 
 
 def test_summary_of_a_profile_leaves_out_what_came_before(tmp_path):

@@ -71,8 +71,18 @@ def test_a_seed_is_another_board(pad):
     assert ask(id=i, circuit={"seed": 5}, run_s=0.01)["volts"] == r["volts"]        # the same each time
 
 
+def test_a_start_that_fails_leaves_nothing_open(tmp_path):
+    shutil.copytree(GAMEPAD, tmp_path / "pad")
+    board = {"path": str(tmp_path / "pad" / "board"), "elf": str(tmp_path / "pad" / "firmware" / "gamepad.elf")}
+    assert "at most 2" in refused(**board, run_s=9)
+    assert "nothing called" in refused(**board, set={"nope": 1})
+    assert "no part 'R999'" in refused(**board, circuit={"override": {"R999": "1k"}})
+    assert not CT._OPEN
+
+
 def test_what_cant_be_done_is_said(pad):
     i = pad["id"]
+    assert "is not a number" in refused(id=i, circuit={"override": {"R3": "banana"}})
     assert "the sticks STICK_X" in refused(id=i, set={"nope": 1})
     assert "no net" in refused(id=i, circuit={}, watch=["nope"])
     assert "at the start or with circuit" in refused(id=i, watch=["STICK_Y"])

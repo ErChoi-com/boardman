@@ -208,6 +208,8 @@ for _name, (_fn, *_rest) in _ALL.items():
 _SHAPES = "shape: rect (x, y a corner), circle (x, y the centre), obround, polygon"
 _app.HINTS.update({
     "add.zone": "One layer a zone",
+    "add.via": "via_type: through, blind, buried, micro",
+    "get.net_info": "With the net's pads",
     "add.board_cutout": _SHAPES,
     "set.board_shape": _SHAPES,
     "export.fabrication": "format: gerbers, drill, pos, ipc2581, odb, ipcd356, gencad, stats; options: that kicad-cli export's own, as {'no_x2': true}",

@@ -136,6 +136,8 @@ def test_figures_of_a_step_response():
     z, w = 0.3, 2 * math.pi * 1e3                   # a second-order step: overshoot exp(-pi z / sqrt(1 - z^2))
     d = math.sqrt(1 - z * z)
     ring = 1 - np.exp(-z * w * T) * (np.cos(w * d * T) + z / d * np.sin(w * d * T))
+    late = np.flatnonzero(ring >= 0.9)[0], np.flatnonzero(ring >= 0.1)[0]
+    assert fig("rise(X)", ring) == pytest.approx(T[late[0]] - T[late[1]], abs=1e-6)         # to the final value, not to the peak
     assert fig("overshoot(X)", ring) == pytest.approx(100 * math.exp(-math.pi * z / d), rel=1e-3)
     assert fig("overshoot(X)", 5 - ring) == pytest.approx(100 * math.exp(-math.pi * z / d), rel=1e-3)      # downwards too
 
@@ -163,6 +165,33 @@ def test_margins_of_a_loop():
 def test_what_is_no_measurement_is_refused_with_the_list(text):
     with pytest.raises(ValueError, match="measure"):
         MEAS.parse(text, "tran" if "gain" not in text else "ac")
+
+
+def test_values_are_read_as_a_schematic_writes_them(work):
+    """1M is a million ohms on the drawing and in vary. Catches: SPICE's own rule (M is milli) for one of the two, a value cut at
+    the first character it doesn't know ('4,7k' as 4)."""
+    have = {"R1": 1e3, "C1": 1e-6}
+    said = {"1M": 1e6, "1MΩ": 1e6, "10 k": 1e4, "4,7k": 4700, "4k7": 4700, "1meg": 1e6}
+    assert [r["R1"] for r in S.plan({"R1": list(said)}, have)[0]] == list(said.values())
+    assert [r["C1"] for r in S.plan({"C1": ["100 n", "1µ", 2.2e-6]}, have)[0]] == pytest.approx([1e-7, 1e-6, 2.2e-6])
+    for bad in ("abc", "", "1,2,3k", None, float("nan"), True):
+        with pytest.raises(ValueError):
+            S.plan({"R1": [bad]}, have)
+    f = np.logspace(0, 9, 901)
+    h = 1 / (1 + 1j * f / 1e6)
+    for text in ("gain(X, 1M)", "gain(X, 1 MHz)", "gain(X, 1000k)", "gain(X, 1e6)"):
+        assert fig(text, h, "ac", f) == pytest.approx(-3.01, abs=0.01), text
+    assert fig("cross(X, -0.5)", np.linspace(0, -1, 20001)) == pytest.approx(5e-3)
+    with pytest.raises(ValueError, match="is not a number"):
+        MEAS.parse("gain(X, much)", "ac")
+    sch = two_parts(work, "Simulation_SPICE:VDC", "5", "Device:R", "1M", "1M")
+    r = simulate(sch, "op", probes=["OUT"], vary={"parts": {"R1": ["1M", "3M"]}})
+    assert [row["OUT"] for row in r["each"]] == pytest.approx([2.5, 1.25], rel=1e-3) and r["nodes"]["OUT"] == pytest.approx(2.5, rel=1e-3)
+
+
+def test_a_source_with_a_waveform_has_no_value_to_vary_in_a_transient(work):
+    sch = two_parts(work, "Simulation_SPICE:VSIN", "1", "Device:C", "1k", "1u")
+    assert "sources without a waveform" in refused(sch, "tran", {"step": "10u", "stop": "1m"}, measure=["max(OUT)"], vary={"V1": [1, 2]})
 
 
 def test_a_plan_has_limits():

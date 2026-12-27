@@ -385,7 +385,7 @@ keyword per kind, whose value is that kind's arguments, as in `add(track={'board
 still answer, unlisted.
 
 - **Answers are kept short.** One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). A longer one keeps its counts and
-  what failed, says in `cut` what was left out of which list, and `read_answer` pages, filters and counts the rest.
+  what failed (which may take up to four times that), says in `cut` what was left out of which list, and `read_answer` pages, filters and counts the rest.
 - **Fewer tools.** `KICAD_MCP_TOOLS=design` (or groups and names, like `pcb,check`) lists a part of them; `enable_tools` adds
   more later. `KICAD_MCP_SCHEMAS=full` lists every kind with its whole JSON schema in place of a one-line signature, and
   `KICAD_MCP_DOCS=full` the whole texts, for a client that needs them.

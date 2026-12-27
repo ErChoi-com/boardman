@@ -52,6 +52,19 @@ def _any_row(path: str) -> str:
     return re.sub(r'\[(?:"(?:[^"\\]|\\.)*"|\d+)\]', "[*]", path)
 
 
+def test_texts_full_of_quotes_and_errors_keep_the_limit():
+    """Catches: a text measured before it is escaped, and an error that lists thousands of lines."""
+    rows = [{"text": '"quoted"\n' * 40, "n": i} for i in range(200)]
+    assert len(answer.dumps(answer.fit({"rows": rows}))) <= answer.LIMIT
+    said = answer.fit_error("first " + "x" * 50_000 + " last")
+    assert len(said) < answer.LIMIT + 60 and said.startswith("first") and said.endswith("last") and "characters left out" in said
+
+
+def test_not_also_matches_rows_without_the_field():
+    key = answer.STORE.keep(answer.dumps([{"net": None}, {"net": "GND"}, {"net": "SDA"}, {}]))
+    assert answer.read(key, where={"net": {"not": "GND"}})["matching"] == 3
+
+
 @pytest.mark.parametrize("seed", range(60))
 def test_an_answer_fits_and_says_what_it_left_out(work, seed):
     rng = random.Random(seed)

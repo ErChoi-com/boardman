@@ -27,20 +27,24 @@ def _plain(name: str) -> str:
     return re.sub(r" \((?:entry|guessed)\)$", "", name)
 
 
-def summarise_profile(text: str, before: int = 0, start: str = "?") -> dict:
+def summarise_profile(text: str, before: int = 0, start: str = "?", ran: int | None = None, end: str | None = None) -> dict:
     """Collapsed stacks ('main;usb_poll 18', instructions): each function's own share and with what it called. The first
     line also counts the `before` instructions since the chip started; a line without a name is the function that ran
-    when the trace began, `start`."""
+    when the trace began, `start`. A line is only written when the stack changes: of the `ran` instructions, those after
+    the last line belong to the function that ran at the end."""
     own, total = Counter(), Counter()
     for ln in text.splitlines():
         path, _, n = ln.rpartition(" ")
         if not n.isdigit():
             continue
         names = [_plain(p) for p in path.split(";") if p] or [start]
-        ran, before = max(0, int(n) - before), 0
-        own[names[-1]] += ran
+        n, before = max(0, int(n) - before), 0
+        own[names[-1]] += n
         for f in set(names):
-            total[f] += ran
+            total[f] += n
+    if ran is not None and (rest := ran - sum(own.values())) > 0:
+        own[end or start] += rest
+        total[end or start] += rest
     whole = sum(own.values())
     return {"instructions": whole, "functions": first([
         {"function": f, "own_pct": round(100 * n / (whole or 1), 1), "with_calls_pct": round(100 * total[f] / (whole or 1), 1)} for f, n in own.most_common()], ROWS)}
@@ -55,15 +59,19 @@ def summarise_calls(text: str, start_us: float = 0.0) -> dict:
         events = json.loads(text[:text.rfind("}") + 1].rstrip(", \n") + "]")
     events = events.get("traceEvents", []) if isinstance(events, dict) else events
     calls, open_calls, entered = defaultdict(list), defaultdict(list), Counter()
+    total: Counter = Counter()
     for e in events:
         if e.get("ph") == "B":
             open_calls[e.get("tid")].append((e["name"], max(start_us, float(e["ts"]))))
         elif e.get("ph") == "E" and open_calls[e.get("tid")]:
             name, t = open_calls[e.get("tid")].pop()
-            calls[_plain(name)].append(max(0.0, float(e["ts"]) - t))
+            took = max(0.0, float(e["ts"]) - t)
+            calls[_plain(name)].append(took)
+            if all(_plain(n) != _plain(name) for n, _ in open_calls[e.get("tid")]):       # a call inside itself is in that one's time
+                total[_plain(name)] += took
             entered[_plain(name)] += name.endswith("(entry)")
-    rows = [{"function": f, "calls": entered[f], "total_us": round(sum(d), 2), "longest_us": round(max(d), 2)}
-            for f, d in sorted(calls.items(), key=lambda kv: -sum(kv[1]))]
+    rows = [{"function": f, "calls": entered[f], "total_us": round(total[f], 2), "longest_us": round(max(d), 2)}
+            for f, d in sorted(calls.items(), key=lambda kv: -total[kv[0]])]
     still = [_plain(n) for stack in open_calls.values() for n, _ in stack]
     return {"calls": sum(r["calls"] for r in rows), "functions": first(rows, ROWS), **({"not_returned": first(still, 10)} if still else {})}
 
@@ -91,6 +99,10 @@ def summarise_peripherals(text: str, elf: Elf) -> dict:
     out = [{**r, "from": [n for n, _ in r["from"].most_common(3)]} for r in rows.values()]
     out.sort(key=lambda r: -(r["reads"] + r["writes"]))
     return {"accesses": sum(r["reads"] + r["writes"] for r in out), "registers": first(out, 40)}
+
+
+def _executed(s: Session, cpu: str) -> int:
+    return int(s.cmd(f"{cpu} ExecutedInstructions").strip(), 0)
 
 
 def record(s: Session, what: str, seconds: float = 0.005, only: list | None = None, machine: str | None = None) -> dict:
@@ -128,10 +140,12 @@ def record(s: Session, what: str, seconds: float = 0.005, only: list | None = No
     begin, done, before, start = s.now["t"], [], 0, m.elf.near(s.now["pc"][f"{m.name}.{cpu}"][0])
     try:
         if what == "profile":
-            before = int(s.cmd(f"{cpu} ExecutedInstructions").strip(), 0)
+            before = _executed(s, cpu)
         for c in on:
             s.cmd(c)
         done = _stopped(s, s.run(float(seconds)))
+        s.at(m.name)
+        ran, end = (_executed(s, cpu) - before if what == "profile" else 0), m.elf.near(s.now["pc"][f"{m.name}.{cpu}"][0])
     finally:
         for c in off:
             if not s.dead:
@@ -148,7 +162,7 @@ def record(s: Session, what: str, seconds: float = 0.005, only: list | None = No
         raise RuntimeError(f"Renode wrote no {what} trace: the processor may not have run (see state)")
     text = Path(found).read_text(encoding="utf-8", errors="replace")
     summary = (summarise_calls(text, begin * 1e6) if what == "calls" else
-               summarise_profile(text, before, start[0].name if start else "?") if what == "profile" else
+               summarise_profile(text, before, start[0].name if start else "?", ran, end[0].name if end else "?") if what == "profile" else
                {"instructions": summarise_instructions, "peripherals": summarise_peripherals}[what](text, m.elf))
     return {"what": what, "ran_s": seconds, **summary, "stopped": done["stopped"], "t": done["t"], "file": str(found),
             "lines": text.count("\n"), "note": "the file goes when the simulation is closed"}

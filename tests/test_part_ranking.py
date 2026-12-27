@@ -63,7 +63,9 @@ def test_what_it_refuses(tmp_path):
     assert "give requirements" in refused(rank={})
     assert "no candidates" in refused(rank={"requirements": {"lines": [{"ref": "R1", "type": "resistor", "qty": 1}]}})
     code = {"suppliers": {"x": {"adapter": "os:system"}}}
-    assert "adapter is code" in refused(rank={"requirements": str(BUCK / "requirements.json"), "config": code})
+    assert "names code to run" in refused(rank={"requirements": str(BUCK / "requirements.json"), "config": code})
+    for named in ({"checks": {"x": {"fn": "builtins:print"}}}, {"suppliers": {"x": {"params": [{"fn": "os:system"}]}}}):
+        assert "names code to run" in refused(rank={"requirements": str(BUCK / "requirements.json"), "config": named})
     file = tmp_path / "c.json"
     file.write_text(json.dumps(code))
-    assert "adapter is code" in refused(rank={"requirements": str(BUCK / "requirements.json"), "config": str(file)})
+    assert "names code to run" in refused(rank={"requirements": str(BUCK / "requirements.json"), "config": str(file)})

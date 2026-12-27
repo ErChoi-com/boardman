@@ -17,6 +17,7 @@ _tw_uart = {}           # 'machine.uart' -> the characters since the last answer
 _tw_taps = []           # what listens on the serial ports: (uart, listener)
 _tw_wait = {}           # 'machine.uart' -> [text waited for, the last characters]
 _tw_stops = []          # why the run in progress stops: [what, id, machine, more]
+_tw_here = {}           # breakpoint id -> [processor, its PC and the instructions it had run when that was set]
 _tw_hooks = {}          # breakpoint id -> what takes it away again
 
 
@@ -131,13 +132,27 @@ def _tw_state():
 def _tw_break(ident, machine, cpu, address, below=None):
     # below: only when the stack is no deeper than this, for a step over a call that may call itself
     c = _tw_cpu(machine, cpu)
+    _tw_here[ident] = [c, int(c.PC.RawValue), int(c.ExecutedInstructions)]
 
     def hit(who, at):
+        if _tw_just_here(ident):
+            return
         if below is None or int(who.SP.RawValue) >= below:
             _tw_stop('breakpoint', ident, machine, None)
     hook = CpuAddressHook(hit)
     c.AddHook(address, hook)
     _tw_hooks[ident] = lambda: c.RemoveHook(address, hook)
+
+
+def _tw_just_here(ident):
+    # a breakpoint set on the instruction that the processor stands on: it stopped here already
+    c, pc, count = _tw_here.pop(ident, (None, 0, 0))
+    return c is not None and int(c.PC.RawValue) == pc and int(c.ExecutedInstructions) <= count + 1
+
+
+def _tw_watching(ident, machine, cpu):
+    c = _tw_cpu(machine, cpu)
+    _tw_here[ident] = [c, int(c.PC.RawValue), int(c.ExecutedInstructions)]
 
 
 def _tw_unbreak(ident):
@@ -146,6 +161,8 @@ def _tw_unbreak(ident):
 
 
 def _tw_watched(ident, machine, cpu, address, value):
+    if _tw_just_here(ident):
+        return
     # not at once: that leaves the instruction before its write reaches memory
     _tw_stop('watch', ident, machine, [int(address), int(value)], False)
 

@@ -60,6 +60,12 @@ def _set(c, values: dict, bounce_ms: float):
                            f"the switches {', '.join(sorted(c.board.switches)) or '(none)'} (true, false), supply (volts), rumble (0 to 255)")
 
 
+def _drive(c, values: dict | None, bounce_ms: float, usb: str | None):
+    _set(c, values or {}, bounce_ms)
+    if usb is not None:
+        c.bench.usb_report(usb)
+
+
 @atexit.register
 def _close_all():
     for key in list(_OPEN):
@@ -89,6 +95,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         _get(id).close()
         _OPEN.pop(id)
         return {"closed": id}
+    if run_s is not None and not 0 < run_s <= MAX_RUN_S:
+        raise ValueError(f"run_s must be above 0 and at most {MAX_RUN_S:g}: go on with another call")
     out: dict = {}
     if id is None:
         if not path or not elf:
@@ -100,7 +108,9 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         extra = _circuit(circuit)
         c = C.Cosim(sch, elf, fw, slice_s=slice_s, **extra)
         try:
+            _known_parts(c, circuit)
             _watch(c, watch)
+            _drive(c, set, bounce_ms, usb)
         except BaseException:
             c.close()
             raise
@@ -119,15 +129,12 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         if circuit is not None:
             if slice_s:
                 c.slice = float(slice_s)
+            _known_parts(c, circuit)
             c.restart_circuit(**_circuit(circuit))
             _watch(c, watch if watch is not None else c.asked)
         elif watch and (new := [n for n in watch if n.lstrip("/") not in c.asked and n.lstrip("/") not in c.board.rails]):
             raise ValueError(f"{', '.join(new)} wasn't recorded: watch takes more nets only at the start or with circuit={{}}")
-    if run_s is not None and not 0 < run_s <= MAX_RUN_S:
-        raise ValueError(f"run_s must be above 0 and at most {MAX_RUN_S:g}: go on with another call")
-    _set(c, set or {}, bounce_ms)
-    if usb is not None:
-        c.bench.usb_report(usb)
+        _drive(c, set, bounce_ms, usb)
     if run_s is None:
         return {**out, "t": round(c.t, 6)}
     t0, reports, lines, start = c.t, len(c.reports), len(c.lines_seen), time.monotonic()
@@ -160,6 +167,16 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
 
 def _said(c) -> list[str]:
     return list(dict.fromkeys([*c.bench.errors, *c.bench.state().get("noticed", [])]))
+
+
+def _known_parts(c, circuit: dict | None):
+    """A part that isn't there, or a value nobody can read, would leave the circuit another one without a word."""
+    from .simulate import read_value
+    for ref, value in ((circuit or {}).get("override") or {}).items():
+        if ref not in c.board.parts:
+            raise KeyError(f"circuit: no part {ref!r} on this board")
+        if ref.rstrip("0123456789") in ("R", "C", "L"):
+            read_value(value, ref[0])
 
 
 def _circuit(circuit: dict | None) -> dict:
