@@ -618,7 +618,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     points, switches and crystals take their spots first, so the labels left out are plain resistors
     and capacitors where they can be. A part with no label on the board is still on the assembly
     drawing (export_board_plot of the Fab layer): its fab-layer reference is added where the
-    footprint has none (fab_reference_added).
+    footprint has none (fab_reference_added). A part's own lines that run past the board edge, as an edge
+    socket's do, are cut there, where the fab would cut them (cut_at_edge).
     Fixes most silk_overlap / silk_over_copper DRC warnings."""
     if isinstance(gap_mm, bool) or not isinstance(gap_mm, (int, float)) or not 0 <= gap_mm <= 10:
         raise ValueError("gap_mm must be 0..10")
@@ -789,9 +790,11 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         ft.SetPosition(fp.GetPosition())
         fp.Add(ft)
         fab_added.append(ref)
+    from .edge_silk import trim_edge_silk
+    cut = trim_edge_silk(b)
     save(b, board_path)
     def names(ks):
         return sorted({fps[k].GetReference() for k in ks}, key=_natural)
     return {"moved": names(moved), "hidden": names(hidden), "rotated": names(rotated), "shrunk": names(shrunk),
             "shown_again": names(set(was_hidden) - set(hidden)), "left_in_place": names(left),
-            "fab_reference_added": names(fab_added)}
+            "fab_reference_added": names(fab_added), **({"cut_at_edge": cut} if cut else {})}

@@ -7,7 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .app import iu, check_not_open, copper_layer, find_pad, get_or_create_net, layer_id, load, mcp, mm, pt, save, width
+from .app import iu, check_not_open, copper_layer, find_pad, get_or_create_net, known_net, layer_id, load, mcp, \
+    mm, pt, save, width
 from .rules import net_class_widths
 
 
@@ -148,6 +149,7 @@ def add_via(board_path: str, x_mm: float, y_mm: float, net: str | None = None,
 def list_tracks(board_path: str, net: str | None = None) -> list[dict]:
     """List tracks and vias, optionally only those on one net."""
     b = load(board_path)
+    net = known_net(b, net)
     return [_track_info(t) for t in b.GetTracks() if net is None or t.GetNetname() == net]
 
 
@@ -156,7 +158,7 @@ def delete_tracks(board_path: str, net: str | None = None, layer: str | None = N
                   include_vias: bool = True) -> str:
     """Delete tracks (and vias) - all of them, or only those on a net and/or layer."""
     b = load(board_path)
-    lid = layer_id(b, layer) if layer else None
+    net, lid = known_net(b, net), layer_id(b, layer) if layer else None
     n = 0
     for t in list(b.GetTracks()):
         if isinstance(t, pcbnew.PCB_VIA) and not include_vias:
