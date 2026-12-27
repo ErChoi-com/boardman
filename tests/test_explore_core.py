@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import sys
+import zlib
 from pathlib import Path
 
 from quality import properties as P
@@ -150,7 +151,7 @@ def test_constraints_layer_in_order(work):
                 "hard": rng.choice([None, "vias"])}
 
     def f(c):
-        d = work / f"p{hash(json.dumps(c)) & 0xffff}"
+        d = work / f"p{zlib.crc32(json.dumps(c).encode()):x}"
         d.mkdir(exist_ok=True)
         path = _write(d, {"pcb": {"weights": {"vias": c["i"]}}} if c["i"] else None,
                       {"pcb": {"weights": {"vias": c["f"]}, **({"hard": [c["hard"]]} if c["hard"] else {})}}

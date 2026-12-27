@@ -115,11 +115,19 @@ def _short(value: Any, limit: int = 400) -> str:
 
 
 def _judge(verdict: Any) -> None:
-    """Raise unless a check passed. None is "said nothing"; a string says what is wrong."""
+    """Raise unless a check passed. None is "said nothing"; a string says what is wrong.
+    Any other answer that isn't a plain True fails too: `out == want or out` or `return items`
+    is true for almost every input, so such a check could not fail."""
     if isinstance(verdict, str):
         raise AssertionError(verdict or "the check failed")
-    if verdict is not None and not verdict:
+    if verdict is None or verdict is True:
+        return
+    if not verdict:
         raise AssertionError("the check failed")
+    dtype = getattr(verdict, "dtype", None)      # numpy's own True, whichever numpy made it
+    if getattr(dtype, "kind", None) != "b" or getattr(verdict, "shape", None) != ():
+        raise AssertionError(f"the check returned {_short(verdict)}, neither True, None nor a string: "
+                             "return a comparison, or use assert")
 
 
 def for_all(
@@ -132,11 +140,12 @@ def for_all(
 ) -> int:
     """Run `check(case)` on every generated case; returns how many ran.
 
-    `check` fails by raising AssertionError, by returning something false
-    (False, an empty list) or by returning a string that says what is wrong.
-    None is a pass, so wrap a regular expression's match in bool(). A stateful
-    generator may assert its invariant after every step; that failure is
-    reported against its seed too.
+    `check` fails by raising AssertionError or by returning anything but True
+    or None: something false, or a string that says what is wrong. An answer
+    that is merely truthy (a list, a match, `ok or value`) fails too, since it
+    would pass for nearly any case; wrap a regular expression's match in
+    `is not None`. A stateful generator may assert its invariant after every
+    step; that failure is reported against its seed too.
     """
     ran = 0
     offset = _seed_offset()
@@ -320,7 +329,7 @@ def postcondition(f: Callable[[Any], Any], cases: Gen, holds: Callable[[Any, Any
     """holds(x, f(x)) for every case: the answer passes a check that is easier
     than computing it (a piece is found in the text, a share is in range, a
     match on one path is a match on the other). `holds` fails as a `for_all`
-    check does: something false, a string, or an AssertionError."""
+    check does: anything but True or None, or an AssertionError."""
     def check(x: Any) -> None:
         out = f(_own(x))
         try:

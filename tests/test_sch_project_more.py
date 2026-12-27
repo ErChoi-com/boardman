@@ -229,7 +229,7 @@ def test_stock_libraries_validate_and_planted_faults_are_found(project):
         return rng.choice(libs)
 
     P.postcondition(lambda lib: M.validate_symbol_library(lib),
-                    gen, lambda lib, out: out["errors"] == 0 or out["issues"][:3], seeds=range(6))
+                    gen, lambda lib, out: out["errors"] == 0, seeds=range(6))
     pd = Path(project["project"]).parent
     M.copy_library_symbol("Device:R", project["project"], "bad")
     M.copy_library_symbol("Device:C", project["project"], "bad")
@@ -250,7 +250,7 @@ def test_duplicates_are_grouped(project):
 
     def f(case):
         lib_id, names = case
-        lib = "dup" + _name(__import__("random").Random(hash(tuple(names))), 4)
+        lib = "dup" + _name(__import__("random").Random("+".join(names)), 4)
         for n in names:
             M.copy_library_symbol(lib_id, project["project"], lib, new_name=n)
             M.set_library_symbol_field(project["project"], lib, n, "MPN", "PART-1")
@@ -723,7 +723,7 @@ def test_netclass_directive_assigns_the_class(project):
         M.add_netclass_directive(sch, case[1], pin=case[0])
         return classes()
 
-    P.postcondition(f, gen, lambda case, cls: cls[case[0]] == case[1] or cls, seeds=range(4))
+    P.postcondition(f, gen, lambda case, cls: cls[case[0]] == case[1], seeds=range(4))
 
 
 def test_backannotate_copies_board_footprints_and_is_idempotent(board, project):
