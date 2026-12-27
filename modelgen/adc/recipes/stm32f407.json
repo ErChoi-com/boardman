@@ -261,6 +261,37 @@
    "SQR1",
    15,
    5
+  ],
+  "JAUTO": [
+   "CR1",
+   10
+  ],
+  "DISCNUM": [
+   "CR1",
+   13,
+   3
+  ],
+  "JAWDEN": [
+   "CR1",
+   22
+  ],
+  "AWDEN": [
+   "CR1",
+   23
+  ],
+  "JEXTEN": [
+   "CR2",
+   20,
+   2
+  ],
+  "JSWSTART": [
+   "CR2",
+   22
+  ],
+  "EXTEN": [
+   "CR2",
+   28,
+   2
   ]
  },
  "sections": {
@@ -300,7 +331,7 @@
     "SQ15",
     "SQ16"
    ],
-   "source": "RM0090 ADC_CR1 SCAN p.419; ADC_SQR1 L p.424"
+   "source": "RM0090 ADC_CR1 SCAN p.419, DISCNUM p.418; ADC_SQR1 L p.424"
   },
   "flags": {
    "EOC": {
@@ -367,7 +398,23 @@
   "stop": {
    "version": "adon_off",
    "source": "RM0090 §13.3.1 p.392"
+  },
+  "offset": {
+   "version": "none",
+   "source": "RM0090 ADC_CR1 p.417-419, ADC_CR2 p.420-422 (ADC_JOFRx is for the injected group only)"
+  },
+  "wait": {
+   "version": "none",
+   "source": "RM0090 ADC_CR1 p.417-419, ADC_CR2 p.420-422 (no such bit)"
   }
+ },
+ "not_modelled": {
+  "JSWSTART": "the injected group",
+  "JEXTEN": "the injected group",
+  "JAUTO": "the injected group",
+  "EXTEN": "starting on a hardware trigger",
+  "AWDEN": "the analog watchdog",
+  "JAWDEN": "the analog watchdog"
  },
  "dma_request": {
   "to": "dma2",

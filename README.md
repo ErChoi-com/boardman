@@ -213,9 +213,13 @@ tests/
                        order_independent also tries the reversed order, and a numpy False fails like
                        False. test_quality_properties.py checks every template passes a true rule and
                        catches a false one
-  quality/structures.py  DiscordBot's structure templates: behaves_like_set / _map / _queue / _counter run random
-                       histories against Python's own set, dict, deque, heapq and Counter, with an optional
+  quality/structures.py  the structure template: behaves_like(make, a_set / a_map / a_queue / a_counter(...)) runs
+                       random histories against Python's own set, dict, deque, heapq and Counter, with an optional
                        save-and-reopen step; test_quality_structures.py checks the templates themselves
+  quality/failures.py, quality/threads.py  what must hold when a save is cut off, one item fails or a call is made
+                       again and again, and with several threads at once; both from ErChoi-com/agent-harness, like the
+                       current versions of the other two. test_quality_failures.py, test_quality_threads.py check them
+  test_survives.py     a drawing sheet's assignment and the price record survive a kill, a full disk and two servers
   test_store_structures.py  library tables, schematic / board / library-symbol fields and net colours answer as a
                        dict and the router's shape index as a set, over random edits and reloads
   conftest.py          fixtures: work (scratch dir), project, board; autouse cwd isolation + "no files written
@@ -486,7 +490,7 @@ TI's table, and a part that names no maker is refused, saying so.
 A register table is JSON written from the part's datasheet: its registers with offset, width, reset and
 access (`r`, `w`, `rw`; `w1c` / `w1s` / `w1t` and `w0c` / `w0s` / `w0t` for bits a written 1 or 0 clears,
 sets or toggles; `wclr` / `wset` for any write; `rclr` / `rset` for bits a read clears or sets, after
-SystemRDL as PeakRDL-renode maps it; per register or per field), the I2C base address and what each
+SystemRDL as PeakRDL-renode maps it; per register or per field; `reset_bits` for a bit that resets the whole part), the I2C base address and what each
 address pin adds (`straps`), and a `datasheet` link; the full format is in `kicad_mcp/renode_stub.py`.
 A table that would give broken or unreachable code is refused with the reason: a register name that is
 not letters, digits and `_`, a hook property that is not a C# property name, a width past 64 bits, an

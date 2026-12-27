@@ -84,7 +84,9 @@ CHECKS = [
     ("ina219", "calibration_reset", [("w", 5), ("r", 2)], [0x00, 0x00], 18),
     ("ina219", "shunt_p320mv", [("set", "ShuntVoltage", 0.32), ("w", 1), ("r", 2)], [0x7D, 0x00], 21),
     ("ina219", "shunt_m320mv", [("set", "ShuntVoltage", -0.32), ("w", 1), ("r", 2)], [0x83, 0x00], 21),
-    ("ina219", "bus_32v", [("set", "BusVoltage", 32), ("w", 2), ("r", 2)], [0xFA, 0x00], 23),           # 1F40h << 3
+    ("ina219", "bus_32v", [("set", "BusVoltage", 32), ("w", 2), ("r", 2)], [0xFA, 0x02], 23),           # 1F40h << 3 | CNVR
+    ("ina219", "rst_resets_every_register", [("w", 5, 0x10, 0x00), ("w", 0, 0x80, 0x00), ("w", 5), ("r", 2)], [0x00, 0x00], 19),
+    ("ina219", "rst_clears_itself", [("w", 0, 0x80, 0x00), ("w", 0), ("r", 2)], [0x39, 0x9F], 19),
     ("ina219", "shunt_read_only", [("set", "ShuntVoltage", 0), ("w", 1, 0x12, 0x34), ("w", 1), ("r", 2)], [0x00, 0x00], 18),
     ("ina219", "calibration_fs0_void", [("w", 5, 0xFF, 0xFF), ("w", 5), ("r", 2)], [0xFF, 0xFE], 24),
     ("ina219", "pointer_kept", [("w", 0), ("r", 2), ("r", 2)], [0x39, 0x9F], 15),

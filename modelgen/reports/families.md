@@ -3,6 +3,9 @@
 > Written before a3fe4a1. Since then WBA52 is paired with its own SVD (STM32WBA52, ST's cmsis-svd-stm32), so
 > the table's "paired with a U5 SVD" notes describe the run below, not today's pairing; see link_causes.md,
 > "Wiring step 2". The table has not been rerun.
+>
+> Since then G071, G431, L151, L476, H562 and U575 have an ADC written from their manuals, and H5 and U5 a GPDMA of
+> our own: see [newer_stm32.md](newer_stm32.md).
 
 One part per STM32 family, 27 families (`gen/familychips.json`). Ten of them are families Renode ships a file
 for (F0, F1, F4, F7, G0, H7, L0, L1, L5, WBA); here every family's model is generated from its SVD, the
