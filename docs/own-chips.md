@@ -172,7 +172,10 @@ folder.
 - **The kit is a choice:** `kit` in `chip.json`, or `kit=` in the call to try the same chip in another. It is any kit that LibreLane knows and that
   is installed; the examples pass every check in `gf180mcuD` (180 nm, 5 V) and `sky130A` (130 nm, 1.8 V). Left out, it is `gf180mcuD`: its 5 V
   logic joins most boards without a level shifter. Cells, corners and rules come from the kit's own files.
-- The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
+- The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default. If SCK itself clocks
+  registers, it is a second clock with the `hz` of `spi`, and signals between the two are "not checked". So are setup and hold time when a register
+  runs on any other clock, such as one divided inside the chip: the result names it. For such a chip, write the clocks into a constraint file of your
+  own and name it under `layout` (below) as `PNR_SDC_FILE` and `SIGNOFF_SDC_FILE`.
 - LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
   repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
 - The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.
