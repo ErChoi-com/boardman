@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from heapq import heappop, heappush, heapify
 
+from . import native
+
 SQ2 = 1.4142135623730951
 # direction index -> (dx, dy); 8 = "no direction" (start / just changed layer)
 DIRS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
@@ -62,6 +64,11 @@ def search(grid, cm, net, sources, targets, tx, ty, *, moves, turn, via_cost, la
     Returns (path_states | None, expansions, best_state) — best_state is the closed state
     nearest to the target (for "where did it get stuck" reports).
     """
+    done = native.run(grid, cm, net, sources, targets, moves=moves, turn=turn, vias=via_ok and grid.L > 1, via_cost=via_cost,
+                      layers_ok=layers_ok, cmul=cmul, hist=hist, soft=soft, soft_cost=soft_cost, cap=limit, hweight=hweight,
+                      tx=tx, ty=ty)
+    if done is not None:        # the same search, compiled (astar.c); what follows is its reference and its stand-in
+        return (native.path(grid, done.goal), done.expanded, done.goal) if done.goal >= 0 else (None, done.expanded, done.best)
     G, W = grid.G, grid.W
     gs, st, par, pd = grid.gs, grid.st, grid.par, grid.pd
     grid.sid += 1

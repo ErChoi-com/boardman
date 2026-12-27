@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import deque
 from heapq import heapify, heappop, heappush
 
+from ..guided import native
 from ..guided.astar import DIRS, SQ2, layer_moves
 from .types import CHARGE_EXPANSION, CHARGE_SEARCH, Budget
 from .window import MASKED, Window
@@ -24,7 +25,13 @@ H_SAMPLES = 8
 class Heur(list):
     """Per-cell heuristic (grid steps, already times hweight), filled lazily: an entry < 0 is not computed yet
     and ``fill(cell)`` computes, stores and returns it. A plain list of floats >= 0 works in its place."""
-    __slots__ = ("fill", "samples", "weight")
+    __slots__ = ("fill", "samples", "weight", "compiled")
+
+    def estimate(self):
+        """The same numbers for the compiled search (native.Estimate), made once."""
+        if callable(self.compiled):
+            self.compiled = self.compiled()
+        return self.compiled
 
 
 def heuristic(win: Window, targets, tile_dist: dict | None = None, hweight: float = 1.0) -> list[float]:
@@ -49,6 +56,7 @@ def heuristic(win: Window, targets, tile_dist: dict | None = None, hweight: floa
     use_tiles = bool(tile_dist) and col is not None
     slack = T * SQ2
     one = samples[0] if len(samples) == 1 else None
+    h.compiled = lambda: native.Estimate(G, samples, hweight, native.tile_table(col, row, tile_dist, slack, p) if use_tiles else None)
 
     def fill(i):
         y = i // W
@@ -151,8 +159,16 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     if h is None:
         h = [0.0] * G
     fill = getattr(h, "fill", None)
-    args = (win, net_id, sources, targets, h, fill, turn, via_cost if vias else None, lis, cmul, hist, scget, cap, moves)
-    goal, n_exp, best_s, touched, par, heap = (_run_bend if bend_state else _run)(*args)
+    done = None if bend_state else _compiled(win, net_id, sources, targets, h, turn, via_cost if vias else None, lis, cmul, hist,
+                                             soft_cost, cap, moves)
+    if done is not None:
+        goal, n_exp, best_s, touched, par = done.goal if done.goal >= 0 else None, done.expanded, done.best, bool(done.touched), g.par
+        nearest = done.front[:done.n_front]
+    else:
+        args = (win, net_id, sources, targets, h, fill, turn, via_cost if vias else None, lis, cmul, hist, scget, cap, moves)
+        goal, n_exp, best_s, touched, par, heap = (_run_bend if bend_state else _run)(*args)
+        nearest = [] if goal is not None else [
+            s // 9 if bend_state else s for _h, _q, s in sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]]
     budget.charge(CHARGE_SEARCH + CHARGE_EXPANSION * min(n_exp, cap))
     info["expanded"] = min(n_exp, cap)
     info["best"] = best_s
@@ -160,11 +176,7 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     if goal is None:
         if n_exp > cap:
             info["reason"] = "budget" if by_budget else "limit"
-        fr = [best_s] if best_s >= 0 else []
-        if heap:
-            rest = sorted((e[0] - e[1], e[2], e[3]) for e in heap)[:H_SAMPLES - 1]
-            fr += [(s // 9 if bend_state else s) for _h, _q, s in rest]
-        info["frontier"] = fr
+        info["frontier"] = ([best_s] if best_s >= 0 else []) + nearest
         return None, info
     path = [goal]
     s = goal
@@ -185,6 +197,20 @@ def search(win: Window, net_id: int, sources: dict, targets, *, h: list | None, 
     if scget is not None:
         info["crossed"] = crossed(win, net_id, path)
     return path, info
+
+
+def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, soft_cost, cap, moves):
+    """``_run`` by astar.c; None where there is no compiler."""
+    if native.lib() is None:
+        return None
+    each = isinstance(soft_cost, dict)
+    est = hc.estimate() if getattr(hc, "compiled", None) else native.Estimate.given(hc)
+    return native.run(win.grid, win.cm, net, {s: sources[s] for s in sorted(sources)}, targets, moves=moves, turn=turn,
+                      vias=via_cost is not None, via_cost=via_cost, layers_ok=lis, cmul=cmul, hist=hist,
+                      soft=soft_cost is not None, soft_cost=soft_cost.get(None) if each else soft_cost, cap=cap,
+                      owner=win.owner, vowner=win.vowner,
+                      prices={k: v for k, v in soft_cost.items() if k is not None} if each else None, masked=MASKED,
+                      estimate=est)
 
 
 def crossed(win: Window, net_id: int, path) -> dict:
@@ -212,6 +238,7 @@ def crossed(win: Window, net_id: int, path) -> dict:
 
 
 def _run(win, net, sources, targets, hc, fill, turn, via_cost, lis, cmul, hist, scget, cap, moves):
+    """-> (goal | None, expansions, state nearest to the target, touched a MASKED cell, way back, open states)."""
     g = win.grid
     cm = win.cm
     G = g.G
