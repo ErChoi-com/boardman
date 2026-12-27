@@ -641,8 +641,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 wired, notes, why = own.spi_lines(chip, lines_of, ctrl)
                 if why:
                     break
-                not_modelled += [{"ref": ref, "why": w} for w in notes]
-                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
+                control, uncompared = own.spi_control(cpu, ctrl)
+                not_modelled += [{"ref": ref, "why": w} for w in notes + uncompared]
+                d.update(model=OWN_CHIP, chip=table["path"], body=control + wired + chip["lines"])
             elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)

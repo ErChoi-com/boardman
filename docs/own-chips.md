@@ -65,7 +65,7 @@ every change of an output comes back, however short. The microcontroller waits w
 | Covered | Not covered |
 |---|---|
 | Logic, clock by clock | Delays inside the chip, so whether it is fast enough: the layout stage says that |
-| SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
+| SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7; elsewhere `not_modelled` says that it isn't compared) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
 | The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
 | A register that starts unknown: it starts random, the same in each run | I2C, UART and `inout` pins |

@@ -90,9 +90,11 @@ def spec(schematic: str, intent: dict, root: Path) -> dict:
     part = next((n for n in S.part_names if FW.renode_cpu(n)), None)
     cpu = FW.renode_cpu(part) if part else None
     bases = FW.renode_bases(cpu) if cpu else {}
+    no_file = "Renode's CPU file was not found" if cpu and not bases else ""
+    no_ports, no_timer, no_adc = (f"{what} Renode's CPU file" for what in ("no STM32 GPIO ports in", "its timer is not in the pin map or", "no STM32F0-style ADC in"))
     ports = {k[-1]: a for k, (t, a) in bases.items() if re.fullmatch(r"gpioPort[A-K]", k) and "STM32_GPIO" in t}
     if not ports:
-        missing.append(f"register map of {S.part_names[0]}: no STM32 GPIO ports in Renode's CPU file, "
+        missing.append(f"register map of {S.part_names[0]}: {no_file or no_ports}, "
                        "so the pin setup checks can't run")
     hid = fwi.get("hid") or {}
     try:
@@ -109,7 +111,7 @@ def spec(schematic: str, intent: dict, root: Path) -> dict:
         m = TIM_FN.match((pins.get(pin) or {}).get("function", ""))
         t = bases.get(f"timer{m.group(1)}") if m else None
         if not m or not t:
-            missing.append(f"PWM on {pin}: its timer is not in the pin map or Renode's CPU file, so its duty can't be read")
+            missing.append(f"PWM on {pin}: {m and no_file or no_timer}, so its duty can't be read")
             continue
         pwm[pin] = {"cap": float(cap), "arr": t[1] + TIM["ARR"], "ccr": t[1] + TIM_CCR1 + 4 * (int(m.group(2)) - 1),
                     "timer": t[1]}
@@ -119,7 +121,7 @@ def spec(schematic: str, intent: dict, root: Path) -> dict:
         if t and "STM32F0_ADC" in t[0]:
             adc = t[1]
         else:
-            missing.append("ADC configuration registers: no STM32F0-style ADC in Renode's CPU file, so the "
+            missing.append(f"ADC configuration registers: {no_file or no_adc}, so the "
                            "ADC setup is not checked for being set once")
     if not fwi.get("pwm_max"):
         missing.append("intent firmware.pwm_max: no PWM caps given, so no output limit is checked")

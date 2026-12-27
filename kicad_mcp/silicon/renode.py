@@ -174,8 +174,12 @@ def spi_lines(chip: dict, lines_of: dict, controller: str) -> tuple[list[str], l
     return repl, notes, None
 
 
-def spi_control(cpu: str | None, controller: str) -> list[str]:
-    """The .repl line that tells a chip where the firmware's SPI mode is, or none where that isn't known."""
+def spi_control(cpu: str | None, controller: str) -> tuple[list[str], list[str]]:
+    """(the .repl line that tells a chip where the firmware's SPI mode is, none), or (none, the note that the mode isn't compared and why)."""
     from ..sim.firmware import renode_bases
-    kind, base = renode_bases(cpu).get(controller, (None, 0)) if cpu else (None, 0)
-    return [f"    spiControl: {base:#x}"] if kind == STM32_SPI else []
+    bases = renode_bases(cpu) if cpu else {}
+    kind, base = bases.get(controller, (None, 0))
+    if kind == STM32_SPI:
+        return [f"    spiControl: {base:#x}"], []
+    why = f"{controller} of {cpu} is another kind of SPI ({kind}) than the one that can be read" if kind else f"Renode's file for {cpu or 'this chip'} {'has no ' + controller if bases else 'was not found'}"
+    return [], [f"the firmware's SPI mode and bit order are not compared with the chip's: {why}"]

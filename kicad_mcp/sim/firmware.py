@@ -86,6 +86,7 @@ RENODE_FAMILIES = ("STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407
 # running firmware (run_firmware)
 RENODE_ENV = "RENODE"                 # renode executable, or the folder holding it
 RENODE_EXES = ("renode.exe", "renode")
+SCRIPT_BYTES = 64 * 1024                # of a script that starts Renode: all of it
 RENODE_ARGS = ("--disable-gui", "--plain", "--console")
 RUN_SECONDS = 2.0                     # default virtual time to emulate
 MAX_RUN_SECONDS = 600.0
@@ -690,12 +691,10 @@ def _cpu_texts(cpu: str) -> list[str] | None:
     """The text of Renode's platforms/cpus/<cpu>.repl and every file it uses, or None when Renode
     or that file isn't found."""
     try:
-        exe = renode_exe().resolve()
+        root = renode_root()
     except FileNotFoundError:
         return None
-    # platforms/ sits beside the executable (Linux / macOS packages) or one up (Windows: bin\Renode.exe)
-    root = next((d for d in (exe.parent, exe.parent.parent) if (d / "platforms").is_dir()), None)
-    if root is None or not (root / "platforms" / "cpus" / f"{cpu}.repl").is_file():
+    if not (root / "platforms" / "cpus" / f"{cpu}.repl").is_file():
         return None
     texts, todo, seen = [], [root / "platforms" / "cpus" / f"{cpu}.repl"], set()
     while todo:
@@ -741,9 +740,10 @@ def _mon_path(path) -> str:
 
 def _tagged(fw: dict, cpu: str) -> list[str]:
     """The firmware's peripherals that Renode's CPU file only Tags (USB on STM32F0): not simulated."""
-    got = _cpu_file(cpu)
-    if not got or not fw["pins"]:
+    if not fw["pins"]:
         return []
+    if (got := _cpu_file(cpu)) is None:
+        return [f"Renode's {cpu} CPU file was not found, so not checked: which of the firmware's peripherals it has a model of"]
     names, tags = got
     used: dict = {}
     for pin, d in sorted(fw["pins"].items()):
@@ -967,6 +967,24 @@ def renode_exe() -> Path:
         return Path(w)
     raise FileNotFoundError(f"Renode not found: set the {RENODE_ENV} environment variable to the renode "
                             f"executable or its folder, or put renode on PATH")
+
+
+def renode_root(exe: Path | None = None) -> Path:
+    """The folder with Renode's platforms/ (its chip and board files): beside the program, one above it (Windows: bin\\Renode.exe), or,
+    when the program is a script that starts it from elsewhere (/usr/bin/renode of the .deb package), where that script says."""
+    exe = Path(exe or renode_exe())
+    real = exe.resolve()
+    places = [*real.parents[:2], *exe.parents[:2], real.parent / "share" / "renode"]
+    with open(real, "rb") as f:
+        text = f.read(SCRIPT_BYTES)
+    if text.startswith(b"#!") or real.suffix.lower() in (".bat", ".cmd"):
+        for named in re.findall(r"""(?:[A-Za-z]:[\\/]|(?<![\w.])/)[^\s"'%$]+""", text.decode("utf-8", errors="replace")):
+            places += Path(named).parents[:2]
+    places.append(Path("/opt/renode"))
+    for d in places:
+        if (d / "platforms" / "cpus").is_dir():
+            return d
+    raise FileNotFoundError(f"Renode's platforms/cpus folder not found from {exe}: set {RENODE_ENV} to the renode program in Renode's own folder")
 
 
 _IDENT = re.compile(r"[A-Za-z_]\w*")

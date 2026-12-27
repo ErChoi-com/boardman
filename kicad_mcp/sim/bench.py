@@ -43,7 +43,7 @@ from .backend_renode import COMMAND_S, Renode, RenodeBackend, RenodeError, decod
 from .fwsim import chip_for
 from .usb_overlay import Summary, output_report
 from .firmware import (CONNECTOR_PREFIXES, _head, _ident, _renode_port, _Sch, export_renode, p_channel,
-                       pin_name, read_firmware, renode_exe)
+                       pin_name, read_firmware, renode_root)
 
 STEP_MAX_S = 0.05              # run(seconds) steps at most this long, so inputs and pulls apply in time
 SLICE_S = 0.02                  # virtual seconds per step of the run loop (inputs apply between steps)
@@ -76,11 +76,7 @@ _IDS = itertools.count(1)
 
 # ----------------------------------------------------------------------------- Renode's CPU files
 def renode_platform_dir() -> Path:
-    exe = renode_exe()
-    for base in (exe.parent, exe.parent.parent, exe.parent / "share" / "renode", Path("/opt/renode")):
-        if (base / "platforms" / "cpus").is_dir():
-            return base / "platforms" / "cpus"
-    raise FileNotFoundError(f"Renode's platforms/cpus folder not found next to {exe}")
+    return renode_root() / "platforms" / "cpus"
 
 
 _PERIPH = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")

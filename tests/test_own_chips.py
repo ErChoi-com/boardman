@@ -377,6 +377,35 @@ def test_the_encoder_chip_on_a_board_with_its_firmware(work):
     assert "wrong" in r["uart"]["usart1"] and any(m.startswith("U2: no Renode model") for m in r["not_modelled"]), r
 
 
+def test_a_wrong_spi_mode_is_told_or_said_to_be_uncompared(work, monkeypatch):
+    """Catches: with a Renode that a script starts from another folder, as its .deb package has it, where the firmware's SPI mode stands
+    wasn't found, and a wrong mode was neither an error nor among what wasn't checked."""
+    from kicad_mcp.sim import firmware as F
+    sch, pins = _board(work, "mode", {"U2": QDEC16}, _spi_nets("U2"))
+    elf = _elf(QDEC16 / "firmware" / "main.c", work / "mode3.elf", "-DSPI_MODE=3u")
+
+    def told() -> tuple:
+        r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
+        return any("SPI mode 3, the chip mode 0" in e for e in r["errors"]), any("SPI mode and bit order are not compared" in m for m in r["not_modelled"])
+    if os.name != "nt":
+        script = work / "bin" / "renode"
+        script.parent.mkdir()
+        script.write_text(f'#!/bin/sh\nexec "{F.renode_exe().resolve()}" "$@"\n', encoding="utf-8")
+        script.chmod(0o755)
+        monkeypatch.setenv(F.RENODE_ENV, str(script))
+    assert told() == (True, False)
+
+    def nowhere(*_):
+        raise FileNotFoundError("Renode's platforms/cpus folder not found")
+    monkeypatch.setattr(F, "renode_root", nowhere)
+    assert told() == (False, True)
+    monkeypatch.undo()
+    # a kind of SPI that isn't read: the H7's
+    lines, notes = OR.spi_control("stm32h753", "spi1")
+    assert bool(lines) is False and "not compared" in notes[0], (lines, notes)
+    assert OR.spi_control("stm32f072", "spi1") == (["    spiControl: 0x40013000"], [])     # RM0091, table 1: SPI1's first address
+
+
 def test_wires_that_would_not_work_do_not_work_here(work):
     """Catches a chip simulated by what its pins are called and not by where the schematic takes them."""
     from kicad_mcp.sim import firmware as F
