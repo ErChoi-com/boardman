@@ -397,3 +397,12 @@ def test_a_stackup_from_kicads_own_demo_board():
     assert len(lays["dielectric 1"]["sublayers"]) == 2 and math.isclose(lays["dielectric 1"]["thickness_mm"], 0.13626)
     g = layer_geometry(str(demo), "F.Cu")
     assert math.isclose(g["height_mm"], 0.13626) and math.isclose(g["er"], 4.3), g
+
+
+def test_each_copper_layer_can_have_its_own_thickness(board):
+    """Mistake caught: one figure for all copper, where a six-layer board has 0.035 mm outside and 0.0152 inside, so that
+    an inner track's current, resistance and impedance are worked out from twice its copper."""
+    out = M.set_stackup(board, copper_layers=6, copper_thickness_mm=[0.035, 0.0152, 0.0152, 0.0152, 0.0152, 0.035])
+    assert [l["thickness_mm"] for l in out["layers"] if l["type"] == "copper"] == [0.035] + [0.0152] * 4 + [0.035]
+    with pytest.raises(ValueError, match="lists 4 layers, the board has 6"):
+        M.set_stackup(board, copper_thickness_mm=[0.035, 0.0152, 0.0152, 0.035])

@@ -101,6 +101,7 @@ class _Part:
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
         self.anchor = total >= 5 or ref_prefix(self.ref) in ANCHOR_PREFIXES
         self.key = (self.ref, self.unit)
+        self.room: dict = {}        # {pin number: mm a port label at that pin takes, straight out}
 
     def pins(self):
         return [f"{self.ref}.{n}" for n in self.numbers]
@@ -142,7 +143,8 @@ class _Item:
         self.lanes = {}
         run = sp.pin_lane if lanes else sp.sat_lane
         for n, (px, py, (ox, oy)) in self.pins.items():
-            ex, ey = px + ox * run, py + oy * run
+            far = max(run, part.room.get(n, 0.0)) if lanes else run
+            ex, ey = px + ox * far, py + oy * far
             self.lanes[n] = (min(px, ex) - 0.6, min(py, ey) - 0.6, max(px, ex) + 0.6, max(py, ey) + 0.6)
 
     def boxes(self, skip_lane=None, texts=True):
@@ -1075,7 +1077,19 @@ def _port_labels(sch):
 
 
 def _reattach_port(path, kind, name, shape, pin, peers=()):
-    """Put a port label back on its pin after the layout moved the part: straight out when the text clears
+    """Put a port label back on its pin; where that has no room, on another pin of the net (peers), which the sheet's
+    wiring joins to it."""
+    why = None
+    for q in (pin, *(p for p in peers if p != pin)):
+        try:
+            return _port_at(path, kind, name, shape, q, peers)
+        except ValueError as e:
+            why = why or e
+    raise why
+
+
+def _port_at(path, kind, name, shape, pin, peers=()):
+    """Put a port label on this pin after the layout moved the part: straight out when the text clears
     everything, else a dog-leg aside that keeps off the cells straight out of every other pin, else a
     longer straight stub on a run clear of parts, connections, those cells and the label's own text, else
     a dog-leg that may cross another pin's first cells, else any straight stub onto free cells (never on
@@ -1157,6 +1171,11 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     sch, nets, power, no_connect, anchors, parts = _check(schematic_path, nets, power, no_connect, anchors, seed)
     from .sch_power import _wire_power, reserve
     ports = _port_labels(sch)
+    by_ref = {(p.ref, n): p for p in parts for n in p.numbers}
+    for kind, name, _, pin in ports:    # the room is kept while parts are placed, not looked for afterwards
+        ref, n = pin.split(".", 1)
+        box = R._label_box(f"{kind}_label", name, 0.0, 0.0, 0)
+        by_ref[ref, n].room[n] = _snap(box[2] + G)
     plan, paper = _layout(parts, nets, power, anchors, sp)
     text = sch.text
     text, _ = _strip(text, ("wire", "junction", "label", "no_connect", "global_label", "hierarchical_label"))
@@ -1184,7 +1203,8 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
         SC.add_no_connect(path, p)
     if ports:
         for kind, name, shape, pin in ports:
-            _reattach_port(path, kind, name, shape, pin, next((ps for ps in nets.values() if pin in ps), []))
+            peers = next((ps for ps in nets.values() if pin in ps), [])
+            _reattach_port(path, kind, name, shape, pin, peers)
     symbols = 0
     # wires keep off other nets' wires (a net with no other way round is a pair of labels; the
     # router's two exceptions are a short hop and a cap that would else float), and the
