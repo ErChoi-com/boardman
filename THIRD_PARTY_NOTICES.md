@@ -143,3 +143,15 @@ https://github.com/verilator/verilator (LGPL-3.0-only or Artistic-2.0, Copyright
 `kicad_mcp/silicon/build.py` runs the Verilator installed on the machine and compiles its runtime (`verilated.cpp` and others, under
 the same licences) into the library it makes of a user's own chip, on that machine. None of its code is in this repository. The
 chips in `examples/chips/` are boardman's own.
+
+## LibreLane and the programs it runs
+https://github.com/librelane/librelane (Apache-2.0), with Yosys (ISC), OpenROAD (GPL-3.0-or-later in LibreLane's Python packages),
+Magic (MIT-style), Netgen (GPL-1.0) and KLayout (GPL-3.0-or-later)
+
+`kicad_mcp/silicon/layout.py` starts the LibreLane installed on the machine as a program of its own. None of their code is in this
+repository.
+
+## GF180MCU open chip kit
+https://github.com/google/gf180mcu-pdk (Apache-2.0, Copyright GlobalFoundries PDK Authors)
+
+LibreLane's downloader fetches it. A layout made with it contains the kit's cells, and so does its GDS file.

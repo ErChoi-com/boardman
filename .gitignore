@@ -51,3 +51,5 @@ modelgen/run/stub/out/
 examples/*/firmware/out/
 # Waveforms of failed chip tests (silicon/check.py)
 examples/chips/*/waves/
+# Layouts (silicon/layout.py)
+examples/chips/*/layout/

@@ -8,13 +8,14 @@
   reset    optional {pin, active: low | high}: held active for the chip's first clocks
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
+  layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
 from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 PART = re.compile(r"[A-Za-z][A-Za-z0-9]{3,31}")     # 4 characters: what renode_parts takes as a part number
@@ -45,6 +46,7 @@ class Description:
     reset: str | None
     reset_active: int
     spi: Spi | None
+    layout: dict = field(default_factory=dict, hash=False)
 
     @property
     def folder(self) -> Path:
@@ -115,7 +117,7 @@ def load(path) -> Description:
     if not path.is_file():
         raise FileNotFoundError(f"no chip description at {path}")
     try:
-        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi"))
+        d = _object(json.loads(path.read_text(encoding="utf-8-sig")), "a chip.json", ("part", "top", "sources", "clock"), ("reset", "spi", "layout"))
         if not isinstance(d["part"], str) or not PART.fullmatch(d["part"]):
             raise ValueError(f"part must be 4 to 32 letters and digits, a letter first, got {d['part']!r}")
         clock = _object(d["clock"], "clock", ("pin", "hz"))
@@ -126,7 +128,10 @@ def load(path) -> Description:
         out = Description(
             path=path, part=d["part"], top=_name(d["top"], "top"), sources=_sources(d["sources"], path.parent),
             clock=_name(clock["pin"], "clock.pin"), hz=hz, reset=_name(reset["pin"], "reset.pin") if reset else None,
-            reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None)
+            reset_active=int(bool(reset) and reset["active"] == "high"), spi=_spi(d["spi"], hz) if d.get("spi") is not None else None,
+            layout=d.get("layout") or {})
+        if not isinstance(out.layout, dict):
+            raise ValueError(f"layout must be an object of LibreLane's settings, got {out.layout!r}")
         roles = [out.clock, *([out.reset] if out.reset else []), *([getattr(out.spi, k) for k in SPI_PINS] if out.spi else [])]
         if len({pin_key(r) for r in roles}) != len(roles):
             raise ValueError(f"one pin has two jobs among clock, reset and spi: {', '.join(roles)}")

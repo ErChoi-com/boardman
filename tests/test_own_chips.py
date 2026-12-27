@@ -427,6 +427,7 @@ def test_the_mcp_server_offers_it(work):
         ("check", {"own_chip": {"path": str(_chip(work / "bad", "module t(input wire clk);\n wire = ;\nendmodule\n", "t", "BAD1"))}}),
         ("run_firmware", {"schematic": sch, "elf": elf, "firmware": pins, "seconds": 0.01, "chips": [str(QDEC16)]})])
     assert "own_chip" in json.dumps(tools["create"].inputSchema) and "own_chip" in json.dumps(tools["check"].inputSchema)
+    assert "layout" in tools["check"].description + json.dumps(tools["check"].inputSchema)
     assert "chips" in tools["run_firmware"].inputSchema["properties"]
     assert not made[0] and "chip.json" in made[1], made
     assert not checked[0] and json.loads(checked[1])["passed"] is True, checked
@@ -439,6 +440,9 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
     tools, groups, r = _served(work, {"VERILATOR": str(work / "empty")}, [("tool_groups", {}), ("check", {"own_chip": {"path": str(BTN8)}})])
     assert "check" in tools and not groups[0], groups
     assert r[0] and "verilator" in r[1].lower() and "apt install verilator" in r[1] and "pacman" in r[1], r
+    chip = str(shutil.copytree(BTN8, work / "btn8", ignore=shutil.ignore_patterns("waves", "layout")))
+    r = _served(work, {"LIBRELANE": str(work / "empty")}, [("check", {"own_chip": {"path": chip, "stage": "layout"}})])[1]
+    assert r[0] and "pip install librelane" in r[1] and "WSL 2" in r[1], r
 
 
 def test_a_new_chip_from_an_example_works_under_its_own_name(work):

@@ -94,7 +94,8 @@ kicad_mcp/
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
   own_chips.py, silicon/  chips of your own in Verilog: create_own_chip starts one from examples/chips/, check_own_chip compiles
                        it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
-                       a part on the board, on SPI and plain pins, in step with the firmware (docs/own-chips.md)
+                       a part on the board, on SPI and plain pins, in step with the firmware. check_own_chip(stage='layout')
+                       makes gates and a layout of it with LibreLane, checks both, and tests the gates (docs/own-chips.md)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -268,6 +269,7 @@ tests/
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
+  test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
@@ -316,6 +318,7 @@ missing fails and names it.
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | chips of your own (`create_own_chip`, `check_own_chip`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
+| the layout of such a chip (`stage='layout'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU kit (about 2 GB), and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
 Ubuntu 24.04:

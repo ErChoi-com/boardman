@@ -1,6 +1,7 @@
 # Your own chips
 
-Write a chip in Verilog, test it, and run real firmware against it on a boardman board, before anything is made.
+Write a chip in Verilog, test it, run real firmware against it on a boardman board, and make a checked layout of it, before anything
+is made.
 
 What this is for: designs of your own, or blocks written from a public manual. Manufacturers don't publish the Verilog of their
 chips, so an STM32 or a sensor can't be brought in this way; those are models (`run_firmware`'s own, and `register_tables`).
@@ -46,6 +47,8 @@ A chip is a folder. `examples/chips/` has two that work:
 4. `run_firmware(schematic, elf, pins, chips=['chips/mychip1'])`. Inputs nothing on the board drives are set by time:
    `{"at": 0.1, "part": "U2", "set": {"A": 1}}`.
 
+5. `check(own_chip={'path': 'chips/mychip1', 'stage': 'layout'})` makes gates and a layout of it: see Layout below.
+
 **A chip is a program.** Building one runs a compiler on its Verilog, and using it runs the result on your computer; Verilog can
 start other programs. So boardman never builds a chip because it lies in a project's folder, only when `chips` or `path` names
 it. Look into a chip you got from someone else before you do.
@@ -57,7 +60,7 @@ every change of an output comes back, however short. The microcontroller waits w
 
 | Covered | Not covered |
 |---|---|
-| Logic, clock by clock | Delays inside the chip, so whether it is fast enough: that takes synthesis and layout |
+| Logic, clock by clock | Delays inside the chip, so whether it is fast enough: the layout stage says that |
 | SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
 | The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
@@ -75,6 +78,30 @@ every change of an output comes back, however short. The microcontroller waits w
 - The chip isn't reset with the microcontroller, unless its reset pin is wired to it.
 - Only with the microcontrollers Renode runs: not yet beside an ATmega328P or an RP2040, and not on the bench (`bench_open`).
 
+## Layout
+
+`stage: 'layout'` runs the chip's tests and then LibreLane, the open source flow, with the open GF180MCU chip kit (180 nm, 5 V). The two
+examples take about a minute and a half each. The result says which checks passed, which failed with the number of faults and the
+report that lists them, and which gave no result: those are "not checked", and the layout has then not passed.
+
+| Check | Program |
+|---|---|
+| design rules: widths and distances the factory needs | Magic, and KLayout with the kit's own rules |
+| layout against gates: the wires in the layout are the ones that were wanted | Netgen |
+| setup and hold time, at the slowest and the fastest corner the kit gives | OpenSTA in OpenROAD |
+| its own tests on the gates: the chip's `test.py`, on the gates that were laid out | Yosys, Verilator |
+| wiring, overlaps, antenna rules, unconnected pins, power wiring | OpenROAD, Magic |
+
+It also returns the size, the number of cells, the fastest clock, the power, and `above_the_kits_advice`: wires with more load than the
+kit's settings recommend, which is no rule of the factory's. The layout (`.gds`), a picture and the gates are put into `layout/` in the chip's
+folder.
+
+- The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
+- LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room.
+- **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
+  covers it (density) isn't checked. boardman sends nothing to a factory.
+- The tests on the gates have no delays in them. The timing checks cover those.
+
 ## Setup
 
 Verilator and the GNU C++ compiler, both free.
@@ -82,6 +109,20 @@ Verilator and the GNU C++ compiler, both free.
 - **Ubuntu 24.04:** `sudo apt install verilator g++` (Verilator 5.020).
 - **Windows:** [MSYS2](https://www.msys2.org), and in its shell `pacman -S mingw-w64-ucrt-x86_64-verilator
   mingw-w64-ucrt-x86_64-gcc`. Then set `VERILATOR` to `C:\msys64\ucrt64\bin`.
+
+For the layout stage, also free (Linux; macOS should work and wasn't tried):
+
+```bash
+python3.12 -m venv ~/librelane && ~/librelane/bin/pip install librelane==3.1.1     # about 0.7 GB
+~/librelane/bin/librelane --pdk gf180mcuD --smoke-test                             # gets the chip kit too, about 2 GB
+export LIBRELANE=~/librelane/bin                                                  # PDK_ROOT if the kit isn't in ~/.ciel
+```
+
+KLayout's own rule check needs the program from [klayout.org](https://www.klayout.org), 0.30 or newer. Ubuntu 24.04 has 0.28, which stops
+with an error in this kit's rules. Without it that one check is "not checked".
+
+**On Windows** there are no Windows builds of Magic, Netgen and OpenROAD in LibreLane's packages, so the layout stage works only inside
+WSL 2, with boardman set up there as on Linux. That wasn't tried. Everything else on this page runs on Windows itself.
 
 The first chip takes some seconds to compile, a change to it about one or two. Builds are kept in `~/.boardman/tools/silicon`; the
 folder can be deleted at any time.

@@ -12,15 +12,18 @@ import subprocess
 import sys
 import tempfile
 import traceback
+from dataclasses import replace
 from pathlib import Path
 
-from ..verdict import verdict
+from ..verdict import overall, verdict
 from .build import Built, build
 from .description import Description, load
+from .layout import lay_out
 from .sim import ChipSim
 
 TESTS, WAVES = "test.py", "waves"
 TEST_PREFIX = "test_"
+STAGES = ("test", "layout")
 SECONDS = 300.0             # wall seconds for all of a chip's tests
 PIN_TYPES = {True: "output", False: "input"}
 MAX_TEXT = 2000
@@ -64,19 +67,19 @@ def symbol_pins(built: Built) -> list[dict]:
             enumerate([*names, ("VDD", "power_in"), ("GND", "power_in")], 1)]
 
 
-def check(path, seconds: float = SECONDS) -> dict:
-    """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
-    symbol_pins}."""
-    desc = load(path)
-    out = {"part": desc.part, "tests_passed": 0, "tests_failed": [], "symbol_pins": symbol_pins(build(desc))}
+def _tested(desc: Description, seconds: float, gates: Path | None = None) -> dict:
+    """The verdict of the chip's test.py, on its Verilog or on the gates it was laid out as: {status, passed, why?, tests_passed: how
+    many, tests_failed: [{test, why, waves}]}."""
+    out = {"tests_passed": 0, "tests_failed": []}
     if not (desc.folder / TESTS).is_file():
         return {**out, **verdict([], f"it compiles, and nothing tested what it does: there is no {TESTS} beside its chip.json")}
     root = str(Path(__file__).resolve().parents[2])
     with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
         results = Path(tmp) / "results.json"
         try:
-            r = subprocess.run([sys.executable, "-m", __name__, str(desc.path), str(results)], cwd=desc.folder, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=seconds, stdin=subprocess.DEVNULL,
+            r = subprocess.run([sys.executable, "-m", __name__, str(desc.path), str(results), *([str(gates)] if gates else [])],
+                               cwd=desc.folder, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds,
+                               stdin=subprocess.DEVNULL,
                                env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)})
         except subprocess.TimeoutExpired:
             return {**out, **verdict(True, f"its tests were still running after {seconds:g} s: stopped")}
@@ -87,8 +90,30 @@ def check(path, seconds: float = SECONDS) -> dict:
     if not done:
         return {**out, **verdict([], f"{TESTS} has no function whose name starts with {TEST_PREFIX}")}
     failed = [{k: v for k, v in t.items() if k != "passed"} for t in done if not t["passed"]]
-    return {**out, "tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
+    return {"tests_passed": len(done) - len(failed), "tests_failed": failed, **verdict(failed)}
+
+
+def check(path, stage: str = "test", seconds: float = SECONDS) -> dict:
+    """Build the chip and run its tests: {part, status, passed, why?, tests_passed: how many, tests_failed: [{test, why, waves}],
+    symbol_pins}. stage "layout": a chip whose tests don't fail is then laid out and checked too, under `layout` (see
+    layout.lay_out); status and passed are of both."""
+    if stage not in STAGES:
+        raise ValueError(f"stage must be one of {', '.join(STAGES)}, got {stage!r}")
+    desc = load(path)
+    built = build(desc)
+    tests = _tested(desc, seconds)
+    out = {"part": desc.part, **tests, "symbol_pins": symbol_pins(built)}
+    if stage == "test":
+        return out
+    if tests["passed"] is False:
+        return {**out, "layout": verdict([], "not laid out: its own tests fail")}
+    laid = lay_out(built, lambda gates: _tested(desc, seconds, gates))
+    out.pop("why", None)
+    return {**out, "layout": laid, **overall({"its own tests": tests, "layout": laid})}
 
 
 if __name__ == "__main__":
-    Path(sys.argv[2]).write_text(json.dumps(run_tests(load(sys.argv[1]))), encoding="utf-8")
+    chip = load(sys.argv[1])
+    if len(sys.argv) > 3:
+        chip = replace(chip, sources=(Path(sys.argv[3]),))
+    Path(sys.argv[2]).write_text(json.dumps(run_tests(chip)), encoding="utf-8")
