@@ -8,10 +8,10 @@ from pathlib import Path
 from .app import mcp
 from .silicon import check as C
 from .silicon.description import PART, load
-from .silicon.layout import FOLDER
+from .silicon.check import FPGA, LAYOUT
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "chips"
-NOT_COPIED = (C.WAVES, FOLDER, "firmware", "__pycache__")
+NOT_COPIED = (C.WAVES, LAYOUT, FPGA, "firmware", "__pycache__")
 
 
 @mcp.tool()
@@ -50,5 +50,9 @@ def check_own_chip(path: str, stage: str = "test") -> dict:
     stage 'layout': after its tests, make it into gates of the open GF180MCU chip kit, place and wire them, and check
     the result: design rules, layout against gates, timing, and the same tests on the gates (LibreLane; some minutes).
     Adds layout: {status, passed, checks_passed, checks_failed, size_um, cells, fastest_clock_mhz, power_mw, files}. It
-    makes files, and orders nothing."""
+    makes files, and orders nothing.
+    stage 'fpga': after its tests, fit it to a Lattice iCE40 FPGA (chip.json's fpga: {device, pins}; without it an
+    ICE40UP5K-SG48) and check that: it fits, its clock is fast enough, and the same tests pass on the bitstream read back.
+    Adds fpga: {status, passed, checks_passed, checks_failed, clocks, used, pins, files}. files.chip given to
+    run_firmware's chips runs the bitstream with real firmware. It makes files, and loads nothing onto a device."""
     return C.check(path, stage)

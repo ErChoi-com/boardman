@@ -1,7 +1,7 @@
 # Your own chips
 
-Write a chip in Verilog, test it, run real firmware against it on a boardman board, and make a checked layout of it, before anything
-is made.
+Write a chip in Verilog, test it, run real firmware against it on a boardman board, then load it onto an FPGA or make a checked layout
+of it.
 
 What this is for: designs of your own, or blocks written from a public manual. Manufacturers don't publish the Verilog of their
 chips, so an STM32 or a sensor can't be brought in this way; those are models (`run_firmware`'s own, and `register_tables`).
@@ -25,7 +25,7 @@ A chip is a folder. `examples/chips/` has two that work:
    "spi": {"sck": "sck", "mosi": "mosi", "miso": "miso", "cs": "cs_n", "mode": 0, "hz": 1000000}}
   ```
 
-  `reset` and `spi` can be left out. `kicad_mcp/silicon/description.py` lists every field.
+  `reset`, `spi` and the settings for [a layout](#layout) and [an FPGA](#on-an-fpga) can be left out. `kicad_mcp/silicon/description.py` lists every field.
 - **`test.py`:** functions named `test_...`, each given the chip fresh out of its reset.
 
   ```python
@@ -47,7 +47,8 @@ A chip is a folder. `examples/chips/` has two that work:
 4. `run_firmware(schematic, elf, pins, chips=['chips/mychip1'])`. Inputs nothing on the board drives are set by time:
    `{"at": 0.1, "part": "U2", "set": {"A": 1}}`.
 
-5. `check(own_chip={'path': 'chips/mychip1', 'stage': 'layout'})` makes gates and a layout of it: see Layout below.
+5. `check(own_chip={'path': 'chips/mychip1', 'stage': 'fpga'})` fits it to an FPGA, to have it in real hardware: see On an FPGA below.
+   With `'stage': 'layout'` it makes gates and a layout of it: see Layout below.
 
 **A chip is a program.** Building one runs a compiler on its Verilog, and using it runs the result on your computer; Verilog can
 start other programs. So boardman never builds a chip because it lies in a project's folder, only when `chips` or `path` names
@@ -74,9 +75,61 @@ every change of an output comes back, however short. The microcontroller waits w
   (48 MHz without one on an STM32F0), somewhat faster than a real one, so take it as a hint.
 - An input that a resistor on the board holds, on a microcontroller pin that the firmware's pin file doesn't name as an output, stays
   at the resistor's level.
-- Files the Verilog reads (`$readmemh`) are looked for from the chip's folder.
+- Files the Verilog reads (`$readmemh`) are looked for from the chip's folder. End such a file with a line break: without one, Verilator
+  5.020 gets its last value wrong.
 - The chip isn't reset with the microcontroller, unless its reset pin is wired to it.
 - Only with the microcontrollers Renode runs: not yet beside an ATmega328P or an RP2040, and not on the bench (`bench_open`).
+
+## On an FPGA
+
+An FPGA is a chip that can be loaded with a design, and loaded again with another. `stage: 'fpga'` runs the chip's tests, fits it to a
+Lattice iCE40, and writes the file to load. The examples take a few seconds each.
+
+| Check | How |
+|---|---|
+| fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
+| clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
+| its own tests on the bitstream | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
+
+| Example, on the ICE40UP5K | Logic cells | Needs | Reaches |
+|---|---|---|---|
+| `btn8` | 89 of 5280 | 1 MHz | 66 MHz |
+| `qdec16` | 297 of 5280 | 12 MHz | 48 MHz |
+
+(Yosys 0.33 and nextpnr 0.6; other versions give somewhat other numbers.)
+
+- **With firmware:** `run_firmware(schematic, elf, pins, chips=['chips/mychip1/fpga'])` runs the bitstream in place of the Verilog. The part
+  on the board can be your chip's own symbol, or KiCad's `FPGA_Lattice:ICE40UP5K-SG48ITR` wired at the pins the result gives, every unit of it
+  placed. If the Verilog has changed since, it is an error, not an old answer.
+- **Which FPGA, which pins:** in `chip.json`, both optional:
+
+  ```json
+  "fpga": {"device": "ICE40UP5K-SG48", "pins": {"clk": 35, "miso": 6}}
+  ```
+
+  `device` is `ICE40UP5K-SG48` (the default) or `ICE40HX4K-TQ144` (faster, more pins). A pin you don't place gets a free one in order of
+  number; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
+- **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
+  that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
+  asynchronous reset, or one of its own tests.
+
+| Covered | Not covered |
+|---|---|
+| What the finished file does, clock by clock, RAM blocks included | Delays in the simulation: speed is a check of its own, from Project IceStorm's timing figures, not Lattice's |
+| Speed between registers of one clock | Signals between two clocks (told as "not checked"), and the time to and from the pins (in the result's `timing` file) |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheet FPGA-DS-02008 (2.4, table 4.23) gives 140 ms by default, so let the firmware wait |
+| RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. Verilog that names one is refused by Verilator; a `*` is made of logic cells |
+| The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
+
+**Loading it is yours to do**; boardman writes files only. The file is `fpga/<name>.bin`. On a board with an FTDI chip, such as the UPduino
+or the iCEBreaker, `iceprog fpga/<name>.bin` writes it into the board's flash memory (Windows needs the WinUSB driver for that chip, which
+[Zadig](https://zadig.akeo.ie) sets up). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
+chip's `hz` to its clock pin. The UPduino 3.1 has 12 MHz, as `qdec16` wants, on pin 20 once its jumper `OSC` is closed:
+`"pins": {"clk": 20}`.
+
+**Why the iCE40:** Project IceStorm knows its files well enough to read them back, all tools run on Linux and Windows, KiCad has its symbols and
+footprints in packages with legs or pads at the edge, and small boards with it cost about $40. The larger ECP5 is supported by the same
+tools, but KiCad has it only in ball packages of 381 balls and more.
 
 ## Layout
 
@@ -111,6 +164,14 @@ Verilator and the GNU C++ compiler, both free.
 - **Ubuntu 24.04:** `sudo apt install verilator g++` (Verilator 5.020).
 - **Windows:** [MSYS2](https://www.msys2.org), and in its shell `pacman -S mingw-w64-ucrt-x86_64-verilator
   mingw-w64-ucrt-x86_64-gcc`. Then set `VERILATOR` to `C:\msys64\ucrt64\bin`.
+
+For the FPGA stage, also free:
+
+- **Ubuntu 24.04:** `sudo apt install yosys nextpnr-ice40 fpga-icestorm`.
+- **Windows:** in MSYS2's shell, `pacman -S mingw-w64-ucrt-x86_64-yosys mingw-w64-ucrt-x86_64-nextpnr mingw-w64-ucrt-x86_64-icestorm`. They
+  are found beside Verilator; elsewhere, set `FPGA_TOOLS` to their folder.
+- **Newest versions, or macOS (not tried):** unpack [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) and set `FPGA_TOOLS` to
+  its `bin`.
 
 For the layout stage, also free (Linux; macOS should work and wasn't tried):
 
