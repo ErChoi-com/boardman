@@ -17,11 +17,11 @@ import string
 import sys
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import datasheet_tools as D
-from kicad_mcp import pdf_tables as PT
-from kicad_mcp import register_check as RC
-from kicad_mcp import register_draft as RD
-from kicad_mcp import renode_stub as RS
+from kicad_mcp.datasheets import datasheet_tools as D
+from kicad_mcp.datasheets import pdf_tables as PT
+from kicad_mcp.datasheets import register_check as RC
+from kicad_mcp.datasheets import register_draft as RD
+from kicad_mcp.datasheets import renode_stub as RS
 from quality import properties as P
 
 import pdfgen as G

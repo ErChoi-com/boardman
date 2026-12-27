@@ -1,4 +1,4 @@
-"""USB on the simulated STM32F072 (kicad_mcp/usb_overlay.py): two drivers, unmodified, enumerated by the
+"""USB on the simulated STM32F072 (kicad_mcp/sim/usb_overlay.py): two drivers, unmodified, enumerated by the
 simulated host; and the peripheral's own rules, checked register by register.
 
 The drivers: this project's own gamepad example's bare-metal HID one (examples/gamepad-two-stick/firmware/usb.c), run on
@@ -24,9 +24,9 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import usb_overlay as U
-from kicad_mcp.backend_renode import Renode, _mon_path
-from kicad_mcp.firmware import export_renode, run_firmware
+from kicad_mcp.sim import usb_overlay as U
+from kicad_mcp.sim.backend_renode import Renode, _mon_path
+from kicad_mcp.sim.firmware import export_renode, run_firmware
 
 HERE = Path(__file__).resolve().parent
 GAMEPAD = HERE.parent / "examples" / "gamepad-two-stick"

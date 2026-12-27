@@ -12,9 +12,9 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import footprint_editor as M
+from kicad_mcp.lib import footprint_editor as M
 from kicad_mcp.app import FOOTPRINT_DIR, cli
-from kicad_mcp.custom_parts import create_footprint
+from kicad_mcp.lib.custom_parts import create_footprint
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 TOL = 1e-3
@@ -191,7 +191,7 @@ def test_several_deletes_in_a_row_keep_pcbnew_working(project):
     """Delete silk lines, a pad and the courtyard one after another in one process, then load the
     footprint again: each edit lands and pcbnew keeps working. Fails if a removed item is left
     orphaned (pcbnew's later calls then fail with "'SwigPyObject' object has no attribute ...")."""
-    from kicad_mcp.sch_project_more import copy_library_footprint
+    from kicad_mcp.sch.sch_project_more import copy_library_footprint
     fpn = copy_library_footprint("Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", project["project"],
                                  "mine")["footprint"]
     silk = lambda: [g["index"] for g in M.get_library_footprint(fpn, project["project"])["graphics"]  # noqa: E731
@@ -217,7 +217,8 @@ def test_layer_lookups_leave_open_boards_working(board, project, work):
     script = (
         "import sys; sys.path.insert(0, sys.argv[1])\n"
         "from kicad_mcp.app import load\n"
-        "from kicad_mcp import footprint_editor as M, image_convert as I, exports as E\n"
+        "from kicad_mcp.lib import footprint_editor as M, image_convert as I\n"
+        "from kicad_mcp.output import exports as E\n"
         "b, fp, out = sys.argv[2:]\n"
         "load(b).GetBoardEdgesBoundingBox()\n"
         "M.fp_add_graphic(fp, 'line', 'F.SilkS', [[0, 0], [1, 1]])\n"
@@ -226,7 +227,7 @@ def test_layer_lookups_leave_open_boards_working(board, project, work):
         "for _ in range(3):\n"
         "    print(load(b).GetBoardEdgesBoundingBox().GetWidth())\n"
     )
-    r = subprocess.run([sys.executable, "-c", script, str(Path(M.__file__).parent.parent), board, fp, str(work / "svg2")],
+    r = subprocess.run([sys.executable, "-c", script, str(Path(M.__file__).parents[2]), board, fp, str(work / "svg2")],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, (r.returncode, r.stderr[-2000:])
     w = r.stdout.split()

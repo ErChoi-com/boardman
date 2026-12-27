@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import math
 
-from kicad_mcp import board as B, routing as R
+from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import load
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.pcb_extra import list_zones
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.pcb_extra import list_zones
 
 
 def test_holes_are_board_only_with_a_round_keepout(board):

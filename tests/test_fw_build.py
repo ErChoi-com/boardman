@@ -19,9 +19,9 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 import fw_boards as B
-from kicad_mcp import fw_build, fw_tools, fwsim
-from kicad_mcp.firmware import run_firmware
-from kicad_mcp.fw_create import create_firmware
+from kicad_mcp.sim import fw_build, fw_tools, fwsim
+from kicad_mcp.sim.firmware import run_firmware
+from kicad_mcp.sim.fw_create import create_firmware
 
 HERE = Path(__file__).resolve().parent
 AVR_BLINK = '''#include <avr/io.h>

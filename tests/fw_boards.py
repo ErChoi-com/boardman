@@ -7,10 +7,10 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from kicad_mcp import schematic as SC
-from kicad_mcp.firmware import pin_name
-from kicad_mcp.project import create_project
-from kicad_mcp.sch_project_more import get_symbol_info
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sim.firmware import pin_name
+from kicad_mcp.design.project import create_project
+from kicad_mcp.sch.sch_project_more import get_symbol_info
 
 DIR = Path(tempfile.mkdtemp(prefix="boardman-fw-test-"))
 _MADE: dict = {}

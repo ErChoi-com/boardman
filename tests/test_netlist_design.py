@@ -12,8 +12,8 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import netlist_design as ND
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.design import netlist_design as ND
+from kicad_mcp.design.sync import get_netlist
 
 ALLOWED = (ValueError, FileExistsError)
 
@@ -161,8 +161,8 @@ def test_check_only_and_nonempty_dir(work):
 def _scaffold(d: Path) -> dict:
     """What an agent makes before design_from_netlist when a part isn't in KiCad's libraries:
     create.project, then create.symbol / create.footprint in that project."""
-    from kicad_mcp.custom_parts import create_footprint, create_symbol
-    from kicad_mcp.project import create_project
+    from kicad_mcp.lib.custom_parts import create_footprint, create_symbol
+    from kicad_mcp.design.project import create_project
     create_project(str(d), "pad")
     s = create_symbol(str(d), "Stick", [{"number": "1", "name": "X"}, {"number": "2", "name": "Y"},
                                         {"number": "3", "name": "GND", "type": "power_in"}])
@@ -203,7 +203,7 @@ def test_fills_a_create_project_folder_with_its_own_library_parts(work):
 def test_failed_build_leaves_the_folder_as_it_was(work):
     """Catches (F5): a build that fails half way leaving sheets behind, so every retry needs a new
     folder. The failure is put in at the last step (the board sync), after every sheet is written."""
-    from kicad_mcp import sync
+    from kicad_mcp.design import sync
 
     def boom(*a, **k):
         raise RuntimeError("sync failed")

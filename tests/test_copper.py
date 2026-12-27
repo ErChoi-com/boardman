@@ -20,11 +20,11 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.board import move_footprint, set_board_outline
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_track, add_via, add_zone, delete_tracks, fill_zones
-from kicad_mcp.sync import sync_pcb_from_schematic
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.pcb.board import move_footprint, set_board_outline
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import add_track, add_via, add_zone, delete_tracks, fill_zones
+from kicad_mcp.design.sync import sync_pcb_from_schematic
 
 ALLOWED = (ValueError, TypeError, KeyError)
 RHO20, ALPHA = 1.724e-8, 0.00393     # annealed copper (IACS) at 20 C, and its temperature coefficient
@@ -37,7 +37,7 @@ _n = [0]
 
 
 def _C():
-    from kicad_mcp import copper_check  # late: written alongside this test
+    from kicad_mcp.checks import copper_check  # late: written alongside this test
     return copper_check
 
 
@@ -59,13 +59,13 @@ def _ap(a, b, rel=2e-3, abs_=1e-12):
 
 
 def _t(board, layer="F.Cu"):
-    from kicad_mcp.calculators import board_stackup
+    from kicad_mcp.calc.calculators import board_stackup
     return next(s["thickness_mm"] for s in board_stackup(board) if s["name"] == layer)
 
 
 def _between(board, a="F.Cu", b="B.Cu"):
     """Barrel length between two copper layers: everything in the stack strictly between them."""
-    from kicad_mcp.calculators import board_stackup
+    from kicad_mcp.calc.calculators import board_stackup
     st = board_stackup(board)
     i, j = sorted((next(k for k, s in enumerate(st) if s["name"] == n) for n in (a, b)))
     return sum(s["thickness_mm"] for s in st[i + 1:j])
@@ -74,7 +74,7 @@ def _between(board, a="F.Cu", b="B.Cu"):
 def _proj(work, parts, where, footprints=()):
     """parts: [(ref, lib symbol, footprint, value, {pin: net})]; where: {ref: (x, y)};
     footprints: create_footprint arguments, made in the project first. -> (sch, pcb)."""
-    from kicad_mcp.custom_parts import create_footprint
+    from kicad_mcp.lib.custom_parts import create_footprint
     _n[0] += 1
     p = create_project(str(work / f"cu{_n[0]}"), "cu")
     sch, pcb = p["schematic"], p["board"]
@@ -184,7 +184,7 @@ def test_parallel_tracks_halve_and_a_via_adds_its_barrel(work):
     from kicad_mcp.app import load
     b = load(pcb)
     via = next(t for t in b.GetTracks() if t.GetClass() == "PCB_VIA")
-    from kicad_mcp.pcb_more import delete_items
+    from kicad_mcp.pcb.pcb_more import delete_items
     delete_items(pcb, [via.m_Uuid.AsString()])
     res = _C().check_copper(sch, _intent(c, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
     assert not res["passed"]
@@ -258,7 +258,7 @@ def test_a_regulator_feeds_its_output_and_loads_its_input(work):
 # ----------------------------------------------------------------------------- zones
 def _strip(work, L, notch=None, W=2.0, conn="solid", spoke=None, I=1.0):
     """+5V as a W mm wide zone on B.Cu from J1 to J2 (L mm apart); GND a wide F.Cu track."""
-    from kicad_mcp.pcb_more import edit_zone
+    from kicad_mcp.pcb.pcb_more import edit_zone
     sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (110 + L, 110)})
     x0, x1, y0, y1 = 110 - W / 2, 110 + L + W / 2, 110 - W / 2, 110 + W / 2
     poly = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
@@ -311,7 +311,7 @@ def test_a_stale_zone_fill_fails(work):
     _, pcb, res = _strip(work, 20.0, W=2.0)
     assert res["passed"], res["findings"]
     move_footprint(pcb, "J2", 120, 107.46)   # J2's GND pin now sits in the +5V strip: a refill would cut around it
-    from kicad_mcp.design_check import _project  # noqa: F401  (the project still loads)
+    from kicad_mcp.checks.design_check import _project  # noqa: F401  (the project still loads)
     sch = pcb.replace(".kicad_pcb", ".kicad_sch")
     res = _C().check_copper(sch, _intent({"drop_max": 0.05}, {"+5V": {"J2": 1.0}}, feeds={"+5V": "J1"}))
     assert any(f["check"] == "zone_fill" and not f["ok"] for f in res["findings"]), res["findings"]
@@ -319,8 +319,8 @@ def test_a_stale_zone_fill_fails(work):
 
 
 def test_drc_refill_still_compares_with_the_schematic(work):
-    from kicad_mcp.cli_tools import run_drc
-    from kicad_mcp.pcb_more import set_footprint_field
+    from kicad_mcp.checks.cli_tools import run_drc
+    from kicad_mcp.pcb.pcb_more import set_footprint_field
     sch, pcb = _pair(work)
     set_footprint_field(pcb, "J2", "Value", value="NOT_IN_SCHEMATIC")
     for refill in (False, True):
@@ -369,7 +369,7 @@ def test_bad_copper_intent_is_refused(work):
 
 
 def test_check_board_has_a_copper_section(work):
-    from kicad_mcp.design_check import _SECTIONS, check_board
+    from kicad_mcp.checks.design_check import _SECTIONS, check_board
     assert "copper" in _SECTIONS
     sch, pcb = _pair(work, w5=0.1)
     it = _intent({"drop_max": 0.05}, {"+5V": {"J2": 3.0}}, feeds={"+5V": "J1"})
@@ -382,7 +382,7 @@ def test_a_zone_cut_in_two_is_open_even_on_a_coarse_raster(work):
     """A thin GND track across the +5V strip splits its fill in two, 0.3 mm apart. The raster's cells
     are bigger than that gap here (forced coarse, as on a big board); they must still not bridge it.
     The cut is tried at four offsets a quarter cell apart, so cells straddle the gap in some of them."""
-    from kicad_mcp.pcb_more import edit_zone
+    from kicad_mcp.pcb.pcb_more import edit_zone
     C = _C()
     keep = C.ZONE_MAX_CELLS
     for k, cut in enumerate((None, 120.0, 120.18, 120.36, 120.54)):
@@ -410,7 +410,7 @@ def test_a_row_of_vias_through_a_plane_only_necks_it(work):
     Copper either side of a slit is one sheet. A row of six 1 mm antipads across a 10 mm plane
     leaves 4 mm of straight channels 1 mm long; keeping only those channels can only raise R,
     so the row adds at most rs D (1/4 - 1/10)."""
-    from kicad_mcp.pcb_more import edit_zone
+    from kicad_mcp.pcb.pcb_more import edit_zone
     W, D, pitch, n, y = 10.0, 1.0, 1.5, 6, 117.0
     got = {}
     for holes in (False, True):
@@ -439,8 +439,8 @@ def test_a_row_of_vias_through_a_plane_only_necks_it(work):
 def test_a_fill_made_with_the_projects_clearances_is_not_stale(work):
     """Net class clearances live in the .kicad_pro, not the board: a refill of the board file alone
     would cut around a GND via with the default clearance instead and call a fresh fill stale."""
-    from kicad_mcp.pcb_more import edit_zone
-    from kicad_mcp.rules import set_net_class
+    from kicad_mcp.pcb.pcb_more import edit_zone
+    from kicad_mcp.pcb.rules import set_net_class
     sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
     add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[109, 109], [131, 109], [131, 111], [109, 111]],
              clearance_mm=0.3, min_width_mm=0.2, fill=False)
@@ -472,7 +472,7 @@ def test_nothing_checked_is_not_a_pass(work):
     res = _C().check_copper(sch, it)
     assert "VSUPPLY" in res["nets"] and not any(n["check"] == "rails" for n in res["needs"]), res
     # a rail the schematic powers with no pads on the board (not synced) is not checked: it says so
-    from kicad_mcp.board import delete_footprint
+    from kicad_mcp.pcb.board import delete_footprint
     delete_footprint(pcb, "J1")
     delete_footprint(pcb, "J2")
     res = _C().check_copper(sch, it)
@@ -499,7 +499,7 @@ def test_pads_whose_copper_overlaps_are_one_conductor(work):
     ones over it, all number 41) is one piece of copper: a small pad with no track of its own is
     not open. Pads that only share a number are not joined: the same pad off to the side, on
     nothing, is open. Each case also with the part turned 90 degrees, as U33 is on that board."""
-    from kicad_mcp.board import rotate_footprint
+    from kicad_mcp.pcb.board import rotate_footprint
     # the big pad spans -1.5..1.5. "corner": two round pads whose boxes overlap but whose copper is
     # 0.12 mm apart (centres 2.12 mm apart, radii 1.5 + 0.5) - not one conductor
     cases = {"over": (1.8, 0, "rect", False), "apart": (4.5, 0, "rect", True), "corner": (1.5, 1.5, "circle", True)}
@@ -524,7 +524,7 @@ def test_a_via_in_a_pad_joins_it(work):
     stops short of the pad joins nothing, and the pad is open. Catches: vias joined to pads only
     at track ends, a via near a pad taken as in it, a via whose centre lies in another cell of
     the search grid than the pad it reaches (run on a grid finer than the via)."""
-    import kicad_mcp.copper_check as C
+    import kicad_mcp.checks.copper_check as C
     fp = {"name": "EPAD", "pads": [{"number": "1", "x_mm": 0, "y_mm": 0, "w_mm": 3, "h_mm": 3, "shape": "rect"},
                                    {"number": "2", "x_mm": 0, "y_mm": 4, "w_mm": 1, "h_mm": 1, "shape": "rect"}]}
     part = ("U1", "Connector_Generic:Conn_01x02", "cu_lib:EPAD", "U1", {"1": "+5V", "2": "GND"})
@@ -551,7 +551,7 @@ def test_zones_with_no_uuid_are_still_checked_for_stale_fills(work):
     +5V one is not."""
     import re
     from pathlib import Path
-    from kicad_mcp.board import move_footprint
+    from kicad_mcp.pcb.board import move_footprint
     sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
     add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[100, 100], [118, 100], [118, 106], [100, 106]], fill=False)
     add_zone(pcb, "GND", layer="B.Cu", polygon_mm=[[122, 100], [140, 100], [140, 106], [122, 106]], fill=False)
@@ -577,12 +577,12 @@ def test_a_custom_rule_making_pads_solid_is_seen_in_the_fill(work):
     unconnected (copper_open) or as hanging on thermal spokes because the zone's own setting says
     thermal. pcbnew does not read a .kicad_dru, so the fill is the only witness (practice run F24:
     three MCU ground pins reported open on a board with 0 DRC errors)."""
-    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.checks.cli_tools import run_drc
     sch, pcb = _proj(work, [_hdr("J1"), _hdr("J2")], {"J1": (110, 110), "J2": (130, 110)})
     Path(pcb).with_suffix(".kicad_dru").write_text(
         '(version 1)\n(rule "pads solid" (condition "A.Type == \'Pad\'") (constraint zone_connection solid))\n',
         encoding="utf-8")
-    from kicad_mcp.pcb_more import edit_zone
+    from kicad_mcp.pcb.pcb_more import edit_zone
     add_zone(pcb, "+5V", layer="B.Cu", polygon_mm=[[107, 107], [133, 107], [133, 111], [107, 111]],
              clearance_mm=0.3, min_width_mm=0.2, fill=False)
     edit_zone(pcb, net="+5V", pad_connection="thermal", thermal_spoke_mm=0.25, thermal_gap_mm=0.5)

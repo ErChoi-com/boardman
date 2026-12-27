@@ -1,4 +1,4 @@
-"""kicad_mcp/dc_currents.py against ngspice, on netlists written by hand.
+"""kicad_mcp/checks/dc_currents.py against ngspice, on netlists written by hand.
 
 Each circuit is run twice: as written, and with a 0 V source in series with every part whose current is
 wanted (an ammeter: ngspice reports the current through a voltage source exactly). The currents worked out
@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1] / "kicad_mcp"
+_ROOT = Path(__file__).resolve().parents[1] / "kicad_mcp" / "checks"
 
 
 def _load(name):

@@ -19,13 +19,13 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import hierarchy as H
-from kicad_mcp import sch_router as R
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
-from kicad_mcp.cli_tools import run_erc
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import hierarchy as H
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.checks.cli_tools import run_erc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
 _n = itertools.count()

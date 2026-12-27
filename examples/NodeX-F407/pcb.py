@@ -16,9 +16,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kicad_mcp import board, layout, rules, routing, guided_route, fab  # noqa: E402
-from kicad_mcp.pcb_models_stackup import set_stackup  # noqa: E402
-from kicad_mcp.sync import sync_pcb_from_schematic  # noqa: E402
+from kicad_mcp.pcb import board, layout, rules, routing, guided_route  # noqa: E402
+from kicad_mcp.output import fab  # noqa: E402
+from kicad_mcp.pcb.pcb_models_stackup import set_stackup  # noqa: E402
+from kicad_mcp.design.sync import sync_pcb_from_schematic  # noqa: E402
 from kicad_mcp.app import load  # noqa: E402
 
 X0, Y0, W, H = 100.0, 50.0, 110.0, 85.0  # board outline, mm

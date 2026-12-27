@@ -23,12 +23,12 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import bench as B
-from kicad_mcp import cosim as C
-from kicad_mcp import firmware as F
-from kicad_mcp import fwsim
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim import cosim as C
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sim import fwsim
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 FW = Path(__file__).parent / "firmware"
 _DIR = Path(tempfile.mkdtemp(prefix="boardman-rp2040-test-"))
@@ -336,7 +336,7 @@ def test_pwm_through_a_real_rc_filter_and_back():
     ADC: mean and ripple against the exact solution, and the firmware's reading against the mean.
     Catches: time running at different speeds on the two sides, a waveform started afresh at each slice."""
     try:
-        from kicad_mcp.cosim_spice import ngspice_lib
+        from kicad_mcp.sim.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
         raise unittest.SkipTest(f"ngspice: {e}") from None
@@ -363,7 +363,7 @@ def test_a_pico_module_is_in_the_circuit_with_its_own_supplies():
     3V3 through the module's 200 ohm.
     Catches: the module left out as an MCU without a supply pin, with an ADC that reads half scale for ever."""
     try:
-        from kicad_mcp.cosim_spice import ngspice_lib
+        from kicad_mcp.sim.cosim_spice import ngspice_lib
         ngspice_lib()
     except (FileNotFoundError, OSError) as e:
         raise unittest.SkipTest(f"ngspice: {e}") from None

@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import design_check as D
-from kicad_mcp import netlist_design as ND
+from kicad_mcp.checks import design_check as D
+from kicad_mcp.design import netlist_design as ND
 
 NET = """J1 Connector:Conn_01x02_Pin Conn_01x02 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical
 R1-R3 R 10k 0603

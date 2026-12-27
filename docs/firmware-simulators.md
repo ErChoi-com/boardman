@@ -5,7 +5,7 @@ running them, except where it says so. Written December 2026.
 
 What boardman runs today: STM32 and the other chips Renode has a platform for, ATmega328P and ATtiny85 (avr8js), RP2040
 (rp2040js). A new backend has to load firmware, run for an exact time, give and take pin levels, take ADC volts, pass
-UART bytes, and say what it doesn't simulate (`kicad_mcp/fwsim.py`).
+UART bytes, and say what it doesn't simulate (`kicad_mcp/sim/fwsim.py`).
 
 Every simulator below except Renode is under the GPL. It would run as a separate program, fetched at setup, never copied
 into this repository or linked with it.

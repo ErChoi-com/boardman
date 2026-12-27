@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import check_voltages as CV
-from kicad_mcp import simulate as SIM
-from kicad_mcp import stress as ST
+from kicad_mcp.checks import check_voltages as CV
+from kicad_mcp.checks import simulate as SIM
+from kicad_mcp.checks import stress as ST
 
 LED_CIRCUIT = ["VRAIL1 vcc 0 DC 5", "R1 vcc a 100", "D1 a 0 led", ".model led D(IS=1e-19 N=2 RS=5)"]
 

@@ -37,18 +37,14 @@ def _tool_defs(path: Path) -> list[str]:
 
 def _imported_by_init() -> set[str]:
     tree = ast.parse((PKG / "__init__.py").read_text(encoding="utf-8"))
-    mods = set()
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.level == 1:
-            if node.module:
-                mods.add(node.module.split(".")[0])
-            else:
-                mods |= {a.name for a in node.names}
-    return mods
+    return {".".join([*(node.module.split(".") if node.module else []), a.name])
+            for node in tree.body if isinstance(node, ast.ImportFrom) and node.level == 1 for a in node.names}
 
 
 def _tool_modules() -> dict[str, list[str]]:
-    return {p.stem: t for p in sorted(PKG.glob("*.py")) if p.stem != "__init__" and (t := _tool_defs(p))}
+    """{"pcb.board": its tools, ...} for every module but the vendored and archived ones."""
+    return {".".join(p.relative_to(PKG).with_suffix("").parts): t for p in sorted(PKG.rglob("*.py"))
+            if not p.relative_to(PKG).parts[0].startswith(("_", "legacy")) and (t := _tool_defs(p))}
 
 
 def test_every_tool_module_is_imported_by_init(work):
@@ -81,5 +77,5 @@ def test_every_defined_tool_is_registered_once(work):
 def test_scan_catches_an_unimported_module(work):
     """The check must fail for the mistake it exists for: drop a module from the import list."""
     mods = _tool_modules()
-    imported = _imported_by_init() - {"checkpoints"}
-    assert "checkpoints" in set(mods) - imported, "removing an import is not detected"
+    imported = _imported_by_init() - {"design.checkpoints"}
+    assert "design.checkpoints" in set(mods) - imported, "removing an import is not detected"

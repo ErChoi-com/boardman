@@ -25,10 +25,10 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import layout as M
+from kicad_mcp.pcb import layout as M
 from kicad_mcp.app import forget, get_or_create_net, load, load_footprint, pt, save
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.project import create_project
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
 EFFORT = 0.5
@@ -365,7 +365,7 @@ def test_placement_does_not_depend_on_footprint_order_in_the_file(work):
     footprints in an order of its own (new parts get random ids), so a placer that walks them in
     file order gives a different layout for the same board from run to run. Mistake: reading the
     parts in file order (seen as tidy_silkscreen's test passing or failing between runs)."""
-    from kicad_mcp import sexpr as S
+    from kicad_mcp.kicad import sexpr as S
     n = [0]
 
     def f(case):

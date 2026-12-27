@@ -17,9 +17,9 @@ import urllib.request
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import firmware as F
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 # Renode comes from the RENODE env var or PATH, as in the server. The test ELFs are Renode's own,
 # fetched once from Antmicro's server into ELF_DIR; each name carries its size and SHA-1, checked on download.

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pcbnew
 
-from kicad_mcp import schematic as SC
+from kicad_mcp.sch import schematic as SC
 from kicad_mcp.app import FOOTPRINT_DIR
-from kicad_mcp.project import create_project
+from kicad_mcp.design.project import create_project
 
 SYMBOLS = {"R": "Device:R", "C": "Device:C", "L": "Device:L", "D": "Device:LED", "F": "Device:Fuse",
            "FB": "Device:FerriteBead"}
@@ -121,7 +121,7 @@ def cohn_coupled(w: float, s: float, b: float, er: float) -> float:
 def good_board(folder) -> Path:
     """Two headers, a divider and two capacitors, routed on top over a ground pour: ERC, DRC and schematic
     parity are clean. Returns the .kicad_pcb (the schematic is beside it)."""
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     sch = schematic(folder, {"J1": HEADER2, "J2": HEADER2, "R1": "10k", "R2": "1k", "C1": "100n", "C2": "100n"},
                     {"+3V3": ["J1.1", "R1.1", "C1.1", "C2.1"], "GND": ["J1.2", "J2.2", "C1.2", "C2.2", "R2.2"],
                      "SIG": ["J2.1", "R1.2", "R2.1"]})

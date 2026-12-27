@@ -1,7 +1,7 @@
 """A register table written from a datasheet becomes a Renode model whose registers read, write and
 clear exactly as the table says, at the place on the bus the table gives.
 
-The generator (kicad_mcp/renode_stub.py, run as modelgen/gen/stub.py) turns each register's
+The generator (kicad_mcp/datasheets/renode_stub.py, run as modelgen/gen/stub.py) turns each register's
 access, or its fields' accesses, into three masks; a wrong mask is a model that silently lets
 firmware write a read-only register or never clears a status bit. These tests check the masks,
 the table checks that refuse a bad table, the register rows of the generated C# and Python, every
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STUB_SCRIPT = ROOT / "modelgen" / "gen" / "stub.py"
 if str(STUB_SCRIPT.parent) not in sys.path:
     sys.path.insert(0, str(STUB_SCRIPT.parent))
-import stub  # noqa: E402  (the command-line wrapper; it loads kicad_mcp/renode_stub.py by path)
+import stub  # noqa: E402  (the command-line wrapper; it loads kicad_mcp/datasheets/renode_stub.py by path)
 from quality import properties as P  # noqa: E402
 
 URL = "https://example.com/parts/demo.pdf"     # a well-formed link; the tests never open it

@@ -20,9 +20,9 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import sch_project_more as M
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
+from kicad_mcp.sch import sch_project_more as M
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
 from kicad_mcp.app import FOOTPRINT_DIR, KICAD_CLI, SYMBOL_DIR
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError, RuntimeError)
@@ -377,7 +377,7 @@ def test_get_schematic_symbol_agrees_with_kicad(project):
         assert out["fields"]["Reference"]["value"] == ref
 
     P.postcondition(lambda ref: M.get_schematic_symbol(sch, ref), gen, holds, seeds=range(6))
-    comps = {c["ref"]: c for c in __import__("kicad_mcp.sync", fromlist=["x"]).get_netlist(sch)["components"]}
+    comps = {c["ref"]: c for c in __import__("kicad_mcp.design.sync", fromlist=["x"]).get_netlist(sch)["components"]}
     for ref in comps:
         assert M.get_schematic_symbol(sch, ref)["fields"]["Value"]["value"] == comps[ref]["value"]
 
@@ -654,7 +654,7 @@ def test_rename_net_renames_exactly_that_net(project):
 def test_unconnected_pins_match_erc(project):
     """list_unconnected_pins names exactly the pins ERC flags as 'pin not connected'."""
     sch = project["schematic"]
-    from kicad_mcp.cli_tools import run_erc
+    from kicad_mcp.checks.cli_tools import run_erc
 
     def gen(rng):
         r = SC.add_symbol(sch, rng.choice(["Device:R", "Device:C", "Connector:Conn_01x04_Pin"]),
@@ -680,7 +680,7 @@ def test_unconnected_pins_match_erc(project):
 
 
 def test_sheet_property_round_trip(project):
-    from kicad_mcp import hierarchy as HY
+    from kicad_mcp.sch import hierarchy as HY
     sch = project["schematic"]
     HY.add_sheet(sch, "power")
 
@@ -727,7 +727,7 @@ def test_netclass_directive_assigns_the_class(project):
 
 
 def test_backannotate_copies_board_footprints_and_is_idempotent(board, project):
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     from kicad_mcp.app import load, save
     sch = project["schematic"]
     refs = [SC.add_symbol(sch, "Device:R", 50.8 + 12.7 * i, 50.8, footprint="Resistor_SMD:R_0603_1608Metric")["ref"]

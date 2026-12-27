@@ -84,7 +84,7 @@ def flipped(rot: float) -> float:
 # ============================================================================= real system
 class Real:
     def __init__(self, work: Path, n: int):
-        from kicad_mcp.project import create_project
+        from kicad_mcp.design.project import create_project
         d = work / f"b{n}"
         p = create_project(str(d), "t")
         self.path = p["board"]
@@ -754,7 +754,7 @@ def agree(real: Real, m: Model):
                 assert net in by[cls]["nets"], f"net {net!r} should be in class {cls}: {nc}"
     # now and then: DRC runs and a fresh kicad-cli process loads the file
     if real.steps % 15 == 0:
-        from kicad_mcp.cli_tools import run_drc
+        from kicad_mcp.checks.cli_tools import run_drc
         run_drc(real.path, max_items=5)
         svg = Path(real.path).with_suffix(".svg")
         app.cli("pcb", "export", "svg", "--layers", "F.Cu,Edge.Cuts", "--mode-single", "-o", str(svg), real.path)
@@ -778,7 +778,7 @@ def test_board_tools_agree_with_model(work):
 
 # ============================================================================= bugs found (minimal, failing)
 def _board(work, name="m"):
-    from kicad_mcp.project import create_project
+    from kicad_mcp.design.project import create_project
     p = create_project(str(work / name), "t")
     b = p["board"]
     tool("set_board_outline")(b, 100, 100, 50, 40)
@@ -853,7 +853,8 @@ def test_bug_huge_rotation_hangs_server(work):
     the MCP server stops answering. They must refuse non-finite / absurd angles (or reduce them with
     math.fmod first)."""
     pre = (f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); import kicad_mcp; "
-           "from kicad_mcp import app, board as bd, project; import tempfile; "
+           "from kicad_mcp import app; from kicad_mcp.pcb import board as bd; "
+           "from kicad_mcp.design import project; import tempfile; "
            "b = project.create_project(tempfile.mkdtemp(), 't')['board']; "
            "bd.place_footprint(b, 'Resistor_SMD:R_0805_2012Metric', 'R1', '1k', 110, 110); ")
     hung = [c for c in ("bd.rotate_footprint(b, 'R1', 1e20)",

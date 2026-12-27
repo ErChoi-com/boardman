@@ -23,12 +23,12 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import pcb_more as M
+from kicad_mcp.pcb import pcb_more as M
 from kicad_mcp.app import find_fp, find_pad, forget, load, mm
-from kicad_mcp.board import list_footprints, move_footprint, place_footprint
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.routing import add_track, add_via, add_zone, assign_net, list_tracks, route_pads
-from kicad_mcp.sch_project_more import copy_library_footprint
+from kicad_mcp.pcb.board import list_footprints, move_footprint, place_footprint
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.routing import add_track, add_via, add_zone, assign_net, list_tracks, route_pads
+from kicad_mcp.sch.sch_project_more import copy_library_footprint
 
 STOCK_FPS = ["Resistor_SMD:R_0603_1608Metric", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
              "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "Capacitor_THT:C_Disc_D3.0mm_W1.6mm_P2.50mm"]
@@ -98,7 +98,7 @@ def test_layer_config_refuses_bad_edits(board):
 
 def test_disabling_a_layer_with_items_is_refused(board):
     M.configure_layers(board, enable=["User.5"])
-    from kicad_mcp.board_shapes import add_graphic
+    from kicad_mcp.pcb.board_shapes import add_graphic
     add_graphic(board, "line", "User.5", points_mm=[[105, 105], [110, 105]])
     try:
         M.configure_layers(board, disable=["User.5"])
@@ -117,7 +117,7 @@ def test_disabling_a_layer_with_items_is_refused(board):
 
 
 def test_board_origins_round_trip(board):
-    from kicad_mcp.pcb_extra import set_board_origin
+    from kicad_mcp.pcb.pcb_extra import set_board_origin
 
     def enc(c):
         set_board_origin(board, c[0], c[1], "drill")
@@ -161,7 +161,7 @@ def _gen_find(rng):
 
 def test_find_footprints_matches_brute_force(board):
     _parts(board)
-    from kicad_mcp.board import set_footprint_side
+    from kicad_mcp.pcb.board import set_footprint_side
     set_footprint_side(board, "R2", "bottom")
     import re
 
@@ -348,7 +348,7 @@ def test_pad_edits_refuse_impossible_pads(board):
 
 
 def test_library_pad_edit_round_trip(project):
-    from kicad_mcp.custom_parts import create_footprint
+    from kicad_mcp.lib.custom_parts import create_footprint
     res = create_footprint(project["project"], "TESTFP", pads=[
         {"number": "1", "x_mm": -1, "y_mm": 0, "w_mm": 1, "h_mm": 1},
         {"number": "2", "x_mm": 1, "y_mm": 0, "w_mm": 1, "h_mm": 1}])
@@ -415,7 +415,7 @@ def test_library_pad_edit_by_ref_changes_only_that_pad(project):
 def test_library_pad_edit_extra_options_survive_reload(project):
     """Rotation, x/y given separately (the other coordinate kept) and thermal settings all reach
     the file."""
-    from kicad_mcp.custom_parts import create_footprint
+    from kicad_mcp.lib.custom_parts import create_footprint
     path = create_footprint(project["project"], "ROTFP", pads=[
         {"number": "1", "x_mm": -1, "y_mm": 0.5, "w_mm": 1, "h_mm": 0.6},
         {"number": "2", "x_mm": 1, "y_mm": 0.5, "w_mm": 1, "h_mm": 0.6}])["file"]
@@ -456,7 +456,7 @@ def test_library_pad_edit_refuses_stock_and_bad_refs(project):
             continue
         raise AssertionError("accepted a stock-library or malformed edit")
     assert stock.read_bytes() == before
-    from kicad_mcp.custom_parts import create_footprint
+    from kicad_mcp.lib.custom_parts import create_footprint
     path = create_footprint(pj, "AMBIG", pads=[{"number": "1", "x_mm": 0, "y_mm": 0, "w_mm": 1, "h_mm": 1}])["file"]
     b = Path(path).read_bytes()
     try:
@@ -472,7 +472,7 @@ def _routed_state(rng, bp):
     """Route a random subset of the connections; return the routed pad pairs."""
     pairs = [("R1.2", "R2.1"), ("R2.1", "R3.1"), ("R1.1", "J1.1"), ("R2.2", "J1.2"), ("R3.2", "J1.1")]
     chosen = [p for p in pairs if rng.random() < 0.5]
-    from kicad_mcp.routing import delete_tracks
+    from kicad_mcp.pcb.routing import delete_tracks
     delete_tracks(bp)
     for a, b in chosen:
         route_pads(bp, a, b, layer="F.Cu" if a.startswith("R1") or b.endswith("3.1") else "B.Cu")
@@ -612,7 +612,7 @@ def test_delete_track_at_removes_the_nearest(board):
     _parts(board)
 
     def f(c):
-        from kicad_mcp.routing import delete_tracks
+        from kicad_mcp.pcb.routing import delete_tracks
         delete_tracks(board)
         add_track(board, [[105, 120], [145, 120]], net="GND")
         add_track(board, [[105, 125], [145, 125]], net="VCC")
@@ -670,7 +670,7 @@ def test_copy_routing_pattern_connects_the_copy(board):
     add_track(board, [[140, 135], [145, 135]], net="GND")
 
     def f(dy):
-        from kicad_mcp.routing import delete_tracks
+        from kicad_mcp.pcb.routing import delete_tracks
         delete_tracks(board, net="A2")  # the previous seed's copy
         move_footprint(board, "R4", 110, 125 + dy)
         move_footprint(board, "R5", 118, 125 + dy)
@@ -700,7 +700,7 @@ def test_find_track_crossings_finds_exactly_the_planted_ones(board):
     _parts(board)
 
     def f(c):
-        from kicad_mcp.routing import delete_tracks
+        from kicad_mcp.pcb.routing import delete_tracks
         delete_tracks(board)
         add_track(board, [[109.0875, 110], [109.0875, 120], [145, 120]], net="GND", layer="F.Cu")  # from R1.1
         px, py = _ANCHOR[c["net"]]
@@ -828,8 +828,8 @@ def test_edit_zone_selection_must_be_unambiguous(board):
 
 # ----------------------------------------------------------------------------- text / graphics / tables / images
 def test_edit_text_round_trip(board):
-    from kicad_mcp.board import add_text
-    from kicad_mcp.board_shapes import list_graphics
+    from kicad_mcp.pcb.board import add_text
+    from kicad_mcp.pcb.board_shapes import list_graphics
     add_text(board, "REV A", 120, 135)
     uid = [g for g in list_graphics(board) if g.get("text") == "REV A"][0]["uuid"]
 
@@ -909,7 +909,7 @@ def test_table_and_image_refuse_bad_input(board, work):
 
 
 def test_edit_graphic_round_trip(board):
-    from kicad_mcp.board_shapes import add_graphic, list_graphics
+    from kicad_mcp.pcb.board_shapes import add_graphic, list_graphics
     add_graphic(board, "line", "F.SilkS", points_mm=[[105, 105], [115, 105]])
     uid = [g for g in list_graphics(board, "F.SilkS")][0]["uuid"]
 
@@ -929,7 +929,7 @@ def test_edit_graphic_round_trip(board):
 
 
 def test_delete_graphics_removes_only_matches(board):
-    from kicad_mcp.board_shapes import add_graphic, list_graphics
+    from kicad_mcp.pcb.board_shapes import add_graphic, list_graphics
 
     def f(c):
         for g in list_graphics(board):
@@ -1033,7 +1033,7 @@ def test_voltage_rules_pick_the_right_row_and_are_enforced(board):
     P.postcondition(f, gen, holds, seeds=range(30))
 
     _parts(board)
-    from kicad_mcp.rules import set_net_class
+    from kicad_mcp.pcb.rules import set_net_class
     set_net_class(board, "HV", nets=["N1"])
     set_net_class(board, "LV", nets=["GND"])
     move_footprint(board, "R3", 140, 110)

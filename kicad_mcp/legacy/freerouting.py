@@ -24,7 +24,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from ..specctra import _import, export_dsn
+from ..pcb.specctra import _import, export_dsn
 
 DEFAULT_JAR = Path(os.environ.get("FREEROUTING_JAR", Path.home() / ".kicad-mcp" / "freerouting.jar"))
 MIN_JAVA = 21

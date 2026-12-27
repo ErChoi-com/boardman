@@ -13,7 +13,7 @@ from pathlib import Path
 
 def test_default_ground_is_signal_gnd_in_a_batch(project):
     """Fails if the default ground symbol is anything but power:GND, on the sheet or in the answer."""
-    from kicad_mcp.batch import sch_apply
+    from kicad_mcp.design.batch import sch_apply
     sch = project["schematic"]
     ops = [{"op": "place", "lib_id": "Device:R", "at": [101.6 + 7.62 * i, 101.6], "value": "10k", "ref": f"R{i + 1}",
             "rotation_deg": 90} for i in range(3)]

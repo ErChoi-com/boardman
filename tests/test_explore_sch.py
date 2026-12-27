@@ -16,10 +16,10 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 import test_drawing_conventions as TD
-from kicad_mcp import explore_core as E
-from kicad_mcp import explore_sch as XS
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
+from kicad_mcp.explore import explore_core as E
+from kicad_mcp.explore import explore_sch as XS
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
 
 ALLOWED = (ValueError, TypeError, FileNotFoundError)
 
@@ -196,7 +196,7 @@ def test_a_rail_named_here_is_the_same_rail_on_other_sheets(work):
     """Mistake caught (benchmark): a rail given to auto-layout was expected to stay a net of this sheet's pins
     alone, so tying them to the rail, which joins the rail's pins on every other sheet, read as a netlist
     change and every candidate on a real multi-sheet board was rejected."""
-    from kicad_mcp import hierarchy as H
+    from kicad_mcp.sch import hierarchy as H
     x = TD._cross_case(work)(__import__("random").Random(5))
     sch = x["sch"]
     sub = H.add_sheet(sch, "sub", x_mm=30.48, y_mm=30.48, file="sub.kicad_sch")
@@ -227,8 +227,8 @@ def test_the_netlist_cache_follows_the_sheets_in_use(work):
     """Mistake caught (review): the project netlist was cached on every .kicad_sch under the folder, so the
     search's own candidate copies kept throwing it away, while a sheet in a sub-folder is part of the key."""
     import os
-    from kicad_mcp import design_check as DC
-    from kicad_mcp import hierarchy as H
+    from kicad_mcp.checks import design_check as DC
+    from kicad_mcp.sch import hierarchy as H
     sch = TD._cross_case(work)(__import__("random").Random(5))["sch"]
     (Path(sch).parent / "parts").mkdir()
     H.add_sheet(sch, "sub", x_mm=30.48, y_mm=30.48, file="parts/sub.kicad_sch")
