@@ -5,7 +5,7 @@ import atexit
 import itertools
 import time
 
-from .answer import first
+from .answer import first, last
 from .app import mcp
 
 MOST_OPEN = 2
@@ -155,10 +155,10 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         out["milliamps"] = {k: _figure(c.current(k, since=t0), 1e3) for k in c.board.currents}
     changed = [(t, r) for i, (t, r) in enumerate(c.reports[reports:]) if i == 0 or r != c.reports[reports + i - 1][1]]
     if changed:
-        out["reports"] = first([{"t": round(t, 6), "bytes": bytes(r).hex(" ")} for t, r in reversed(changed)], 20)
+        out["reports"] = last([{"t": round(t, 6), "bytes": bytes(r).hex(" ")} for t, r in changed], 20)
         out["reports_seen"] = len(c.reports) - reports
     if new := c.lines_seen[lines:]:
-        out["serial"] = first([{"t": round(t, 6), "line": ln} for t, ln in reversed(new)], 20)
+        out["serial"] = last([{"t": round(t, 6), "line": ln} for t, ln in new], 20)
         out["serial_lines"] = len(new)
     now = _said(c)
     if fresh := [s for s in now if s not in c.told]:

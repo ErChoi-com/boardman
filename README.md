@@ -144,6 +144,7 @@ kicad_mcp/
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
   answer.py            what a tool answers, cut to size with the rest kept for read_answer
+  compact.py           the short forms of an answer's rows and texts
   verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
@@ -394,8 +395,10 @@ keyword per kind, whose value is that kind's arguments, as in `add(track={'board
 'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
 still answer, unlisted.
 
-- **Answers are kept short.** One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). A longer one keeps its counts and
-  what failed (which may take up to four times that), says in `cut` what was left out of which list, and `read_answer` pages, filters and counts the rest.
+- **Answers are kept short and lose nothing.** Like rows are sent as a table and like texts as one pattern with its values, which
+  takes about 40 percent off a long answer. One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). What can't fit is shown
+  in part, what failed first: `cut` says for each list how much of it is there, with counts by kind, and `read_answer` returns
+  the rest, whole, filtered or counted.
 - **Fewer tools.** `KICAD_MCP_TOOLS=design` (or groups and names, like `pcb,check`) lists a part of them; `enable_tools` adds
   more later. `KICAD_MCP_SCHEMAS=full` lists every kind with its whole JSON schema in place of a one-line signature, and
   `KICAD_MCP_DOCS=full` the whole texts, for a client that needs them.

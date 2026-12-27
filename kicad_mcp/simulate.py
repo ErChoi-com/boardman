@@ -613,6 +613,10 @@ def node_names(netlist: list[str]) -> dict:
     return out
 
 
+def _points(shown: int, of: int) -> dict:
+    return {"total_points": of, **({"thinned": f"{shown} of {of} points: max_points={min(of, 100_000)} gives {'them all' if of <= 100_000 else 'more'}"} if shown < of else {})}
+
+
 def _noise_result(res: dict, cmd: str, netlist: list[str], skipped: list, max_points: int, plot_path) -> dict:
     """noise1 (spectral densities, V/sqrt(Hz)) and noise2 (totals over the sweep, V rms)."""
     plots = res.get("plots") or {res["plot"]: res["vectors"]}
@@ -627,7 +631,7 @@ def _noise_result(res: dict, cmd: str, netlist: list[str], skipped: list, max_po
         out["x"] = {"name": "frequency", "values": [_sig(xv[i]) for i in idx]}
         out["vectors"] = {k: [_sig(v["re"][i]) for i in idx] for k, v in spec.items()
                           if k != "frequency" and v.get("re")}
-        out["total_points"] = len(xv)
+        out |= _points(len(idx), len(xv))
         if plot_path:
             _plot_png(Path(plot_path), out["x"]["values"], "frequency",
                       {k: [math.log10(y) if y > 0 else -30 for y in v] for k, v in out["vectors"].items()},
@@ -715,7 +719,7 @@ def simulate(schematic_path: str, analysis: str = "op", params: dict | None = No
     xv = vecs[scale]["re"] if scale in vecs else list(range(len(next(iter(vecs.values()))["re"])))
     idx = _downsample(len(xv), max_points)
     out["x"] = {"name": scale or "index", "values": [_sig(xv[i]) for i in idx]}
-    out["total_points"] = len(xv)
+    out |= _points(len(idx), len(xv))
     series, phases = {}, {}
     for name, v in signals.items():
         if "im" in v:

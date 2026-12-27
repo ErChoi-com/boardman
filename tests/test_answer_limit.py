@@ -149,6 +149,9 @@ def test_a_list_the_tool_shortened_says_so(work):
     assert sent["cut"]["shown"]["hits"] == "3 of 90" and sent["hits"] == [0, 1, 2]
     key = sent["cut"]["rest"].split("id='")[1].split("'")[0]
     assert answer.read(key, "hits", offset=3, limit=99)["items"] == list(range(3, 90))
+    late = answer.fit({"log": answer.last(range(90), 3)})
+    assert late["log"] == [87, 88, 89] and late["cut"]["shown"]["log"] == {"shown": "3 of 90", "next": 0} and "offset=0" in late["cut"]["rest"]
+    assert complete(late, _read) == {"log": list(range(90))}
     bare = answer.fit(answer.first(range(90), 3))
     assert bare["count"] == 90 and bare["items"] == [0, 1, 2]
     long = answer.fit({"rows": answer.first([f"{i}" + "rs"[i % 2] * (30 + i % 50) for i in range(900)], 800)}, 3000)    # cut by the tool, then by the limit
@@ -161,6 +164,9 @@ def test_rows_given_twice_are_sent_once():
     fails = answer.elsewhere(["erc: a", "erc: b"], "sections")
     assert fails == ["erc: a", "erc: b"]
     assert answer.fit({"failures": fails, "sections": {"erc": ["a", "b"]}}) == {"failures": {"count": 2, "in": "sections"}, "sections": {"erc": ["a", "b"]}}
+    many = [f"part {i // 2}: x" for i in range(40)] + ["drawing: y"] * 9
+    sent = answer.fit({"failures": answer.elsewhere(many, "sections")})["failures"]
+    assert sent["count"] == 49 == sum(sent["kind"].values()) and sent["kind"]["drawing"] == 9
     assert answer.fit({"failures": answer.elsewhere([], "sections")}) == {"failures": []}
 
 

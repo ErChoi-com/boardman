@@ -15,6 +15,7 @@ import re
 import shutil
 from pathlib import Path
 
+import pytest
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers and activates every tool)
@@ -145,6 +146,19 @@ def test_bad_family_calls_refused():
             assert a in str(e), e
         else:
             raise AssertionError(f"{fam}({kw}) accepted")
+
+
+def test_every_kind_answers_to_its_name_through_the_server():
+    """Catches: connect(name=...), whose keyword was taken for a parameter of the call's own; no kind may be listed and not run."""
+    missed = {}
+    for fam, kinds in app.FAMILIES.items():
+        for kind, member in kinds.items():
+            with pytest.raises(Exception) as e:
+                asyncio.run(app.mcp.call_tool(fam, {kind: {"no_such_argument": 1}}))
+            if f"{app.kind_name(member) or member} takes no 'no_such_argument'" not in str(e.value):
+                missed[f"{fam}.{kind}"] = str(e.value)[:200]
+    assert not missed, missed
+
 
 
 def test_old_names_hidden_by_default_but_reachable():

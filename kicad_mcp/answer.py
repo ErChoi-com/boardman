@@ -54,13 +54,21 @@ def limit_chars() -> int:
 
 
 class First(list):
-    """The first rows of a longer list, which remembers all of them."""
+    """The first rows of a longer list, or its last ones, which remembers all of them."""
     whole: list = []
+    left = 0                # where the rows begin that aren't in it
 
 
 def first(rows, n: int) -> list:
     """The first n rows of a list for an answer. When there are more, `cut` says so and read_answer has them all."""
     out = First(rows[:n])
+    out.whole, out.left = list(rows), n
+    return out
+
+
+def last(rows, n: int) -> list:
+    """The last n rows, in their order: for what happened, of which the newest matters most."""
+    out = First(rows[-n:])
     out.whole = list(rows)
     return out
 
@@ -158,7 +166,10 @@ def counts_by(rows: list) -> dict:
     """{field: {value: count}} for the fields that sort these rows into a few groups."""
     if rows and all(isinstance(r, str) for r in rows):          # 'wires_cross: the wire from ...'
         kinds = Counter(m[1] if (m := re.match(r"([\w. -]{1,40}): ", r)) else "other" for r in rows)
-        return {"kind": dict(kinds.most_common(GROUPS))} if 1 < len(kinds) and kinds["other"] < len(rows) / 2 else {}
+        top = dict(kinds.most_common(GROUPS))
+        if rest := len(rows) - sum(top.values()):       # so that the counts add up
+            top["other"] = top.get("other", 0) + rest
+        return {"kind": top} if 1 < len(kinds) and kinds["other"] < len(rows) / 2 else {}
     if not rows or not all(isinstance(r, dict) for r in rows):
         return {}
     out = {}
@@ -245,7 +256,7 @@ class _Cutter:
 def _whole(node):
     """The result with every list that a tool shortened itself whole again, and rows given twice only once."""
     if isinstance(node, Elsewhere) and node:
-        return {"count": len(node), "in": node.where}
+        return {"count": len(node), **counts_by(node), "in": node.where}
     if isinstance(node, First):
         node = node.whole
     if isinstance(node, dict):
@@ -258,7 +269,7 @@ def _whole(node):
 def _once(node):
     """The result with rows given twice only once."""
     if isinstance(node, Elsewhere) and node:
-        return {"count": len(node), "in": node.where}
+        return {"count": len(node), **counts_by(node), "in": node.where}
     if isinstance(node, dict):
         return {k: _once(v) if isinstance(v, (dict, list)) else v for k, v in node.items()}
     if type(node) is list:
@@ -270,7 +281,7 @@ def _limits_named(node, path: str = "") -> dict:
     """The lists a tool shortened itself: {path: [shown, of, unit]}."""
     out = {}
     if isinstance(node, First) and len(node.whole) > len(node):
-        out[path] = [len(node), len(node.whole), "shown", len(node), []]
+        out[path] = [len(node), len(node.whole), "shown", node.left, []]
     if isinstance(node, dict):
         for k, v in node.items():
             if isinstance(v, (dict, list)):
@@ -353,7 +364,7 @@ def fit(result, limit: int | None = None):
     for _ in range(4):
         out, cuts, failed_cut = _shorten(sent, max(room, 500))
         for path, (shown, of, unit, following, _) in named.items():    # cut again, or not: it is of the tool's whole list
-            cuts[path] = [cuts[path][0], of, unit, cuts[path][3], []] if path in cuts else [shown, of, unit, following, []]
+            cuts[path] = [cuts[path][0], of, unit, min(following, cuts[path][3]), []] if path in cuts else [shown, of, unit, following, []]
         noted = _with_note(out, cuts, failed_cut, whole, key)
         over = len(dumps(noted)) - limit
         if over <= 0 or len(dumps(out)) > room:     # what failed may take more
