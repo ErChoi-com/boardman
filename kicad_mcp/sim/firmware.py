@@ -20,6 +20,10 @@ check_firmware_pins fails on (each finding names the pin):
 - 'label': the firmware's name for a pin is a net the board wires to another pin (swapped pins);
 - 'role': a bus line meets the wrong line of the part at the far end (SCL on SDA, TX on TXD);
 - 'contention': a firmware output on a net another part drives;
+- 'function': a function that the chip hasn't got on that pin, or a bus line on two pins (fw_pin_rules.py, as the next three);
+- 'direction': an output on a button, on the programmer's line or on a flash chip's answer, an input on an LED;
+- 'pull': against the button's own side, or down on an I2C line;
+- 'clock': a core or an APB faster than the chip takes;
 and warns on 'floating' (an input nothing drives or pulls, firmware pull included), 'unused' (a
 wired GPIO the firmware never sets up) and 'label' (a name differing from the net's).
 
@@ -44,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import stm32_clocks, stm32_setup, usb_overlay
+from . import fw_pin_rules, stm32_clocks, stm32_setup, usb_overlay
 from ..app import mcp
 from .elf_info import read_elf
 from .fw_build import Options as BuildOptions
@@ -68,10 +72,11 @@ LINE_ALIAS = {"TX": "TX", "TXD": "TX", "RX": "RX", "RXD": "RX", "SCL": "SCL", "S
               "MISO": "MISO", "SCK": "SCK", "NSS": "CS", "CS": "CS", "CSN": "CS"}
 # a far-end pin name -> its line, and the far lines a firmware line must not meet
 FAR_LINE = {"SCL": "SCL", "SDA": "SDA", "TX": "TX", "TXD": "TX", "TXO": "TX", "RX": "RX", "RXD": "RX", "RXI": "RX",
-            "MOSI": "MOSI", "SDI": "MOSI", "DIN": "MOSI", "COPI": "MOSI", "MISO": "MISO", "SDO": "MISO",
-            "DOUT": "MISO", "CIPO": "MISO"}
+            **dict.fromkeys(("MOSI", "COPI", "SDI", "DIN", "DI", "SI", "IO0"), "MOSI"),
+            **dict.fromkeys(("MISO", "CIPO", "SDO", "DOUT", "DO", "SO", "IO1"), "MISO"),
+            **dict.fromkeys(("SCK", "SCLK", "SPC", "CLK"), "SCK")}
 CONTRA = {("I2C", "SCL"): {"SDA"}, ("I2C", "SDA"): {"SCL"}, ("UART", "TX"): {"TX"}, ("UART", "RX"): {"RX"},
-          ("SPI", "MOSI"): {"MISO"}, ("SPI", "MISO"): {"MOSI"}}
+          ("SPI", "MOSI"): {"MISO", "SCK"}, ("SPI", "MISO"): {"MOSI", "SCK"}, ("SPI", "SCK"): {"MOSI", "MISO"}}
 DRIVER_TYPES = ("output", "open_collector", "open_emitter", "power_out", "tri_state")
 CONNECTOR_PREFIXES = ("J", "P", "CN", "CON")
 SWITCH_PREFIXES = ("SW", "S", "BTN", "KEY")
@@ -405,9 +410,12 @@ def p_channel(info: dict) -> bool | None:
 class _Sch:
     """fitted: only what is on the built board, for a simulation of it. Parts marked "do not populate" connect nothing there,
     but a connector's or test point's pads are there to be used all the same."""
+    head, ground = staticmethod(_head), staticmethod(_ground)
+
     def __init__(self, schematic: str, mcu: str | None, fitted: bool = False):
         from ..checks.design_check import _netlist
         from ..checks.signals import SUPPLY_NAME
+        self.schematic = schematic
         self.parts, knets = _netlist(schematic)
         if fitted:
             self.parts = {r: info for r, info in self.parts.items() if not info.get("dnp") or _head(r) in (*CONNECTOR_PREFIXES, "TP")}
@@ -510,12 +518,12 @@ def check_pins(S: _Sch, fw: dict) -> dict:
             bad = CONTRA.get((cls, d["role"][1]), set())
             for r, p in others:
                 pd = S.pin(r, p)
-                toks = re.split(r"[/\s()]+", str(pd.get("name", "")).replace("~{", "").replace("}", "").upper())
+                toks = re.split(r"[/\s()]+", re.sub(r"[~_]\{|\}", "", str(pd.get("name", ""))).upper())
                 lines = {FAR_LINE[t] for t in toks if t in FAR_LINE}
                 # a transceiver names its TXD from the MCU's side: the pin's type tells
                 agrees = cls == "UART" and pd.get("type") in {"TX": ("input",), "RX": DRIVER_TYPES}.get(d["role"][1], ())
                 against = cls == "UART" and lines and pd.get("type") in {"TX": DRIVER_TYPES, "RX": ("input",)}.get(d["role"][1], ())
-                if lines & bad and not agrees or against:
+                if lines & bad and d["role"][1] not in lines and not agrees or against:        # "SDA/SDI/SDO" is both
                     findings.append({"check": "role", "pin": pin, "ok": False, "part": f"{r}.{p}",
                                      "why": f"{pin} is {d['role'][0]}_{d['role'][1]} in firmware and meets "
                                             f"{r}.{p} ({pd.get('name')}) on {net}"})
@@ -535,6 +543,10 @@ def check_pins(S: _Sch, fw: dict) -> dict:
     for p, (num, net) in sorted(S.gpio.items()):
         if p not in fw["pins"] and S.wired(net, num) and not S.supply(net):
             warnings.append({"check": "unused", "pin": p, "why": f"{p} is wired to {net} but the firmware never sets it up"})
+    from .renode_parts import _alternates
+    has = fw_pin_rules.functions(S, _alternates(S.schematic, str(S.parts[S.mcu].get("lib", ""))))
+    for all_of, more in zip((findings, warnings, unknown), fw_pin_rules.check(S, fw, has, *_leds_buttons(S, lambda p: p))):
+        all_of += more
     why = None if fw["pins"] else "the firmware's pin file sets up no pins"
     return {**verdict(findings, why), "mcu": S.mcu, "findings": findings, "warnings": warnings, "unknown": unknown}
 
@@ -542,9 +554,11 @@ def check_pins(S: _Sch, fw: dict) -> dict:
 @mcp.tool()
 def check_firmware_pins(schematic: str, firmware: str, mcu: str | None = None) -> dict:
     """Do the firmware's pins match the board? firmware: a CubeMX .ioc, a Zephyr .overlay/.dts, a
-    pins.json ({mcu, pins: {PA5: {function, label, pull}}}) or a folder holding one. Fails on the
+    pins.json ({mcu, sysclk_hz, pins: {PA5: {function, label, pull}}}) or a folder holding one. Fails on the
     wrong chip, a pin the chip lacks, a used pin wired nowhere, swapped pins (firmware's label is a
-    net on another pin), crossed bus lines (SCL-SDA, TX-TXD), an output on a driven net; warns on
+    net on another pin), crossed bus lines (SCL-SDA, TX-TXD, MOSI-DO), an output on a driven net or a button, an LED on an input,
+    a function that the chip hasn't got on that pin (from the maker's data; what that doesn't know is in `unknown` by name) or a bus
+    line on two pins, a pull against the button, a clock above the chip's; warns on
     floating inputs, wired pins never set up, labels unlike the net. passed is None, with why, when the
     file sets up no pins. mcu: the MCU's ref if not
     found by itself."""
