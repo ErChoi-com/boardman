@@ -33,7 +33,7 @@
   "R4": "Each click of an encoder, four steps, is told as an event, up or down.",
   "R5": "Each servo that is on gets a pulse every 20 ms, 500 us long and 8 us more for each step of its width. A servo that is off gets none.",
   "R6": "When the microcontroller has said nothing for 500 ms, no servo gets a pulse until it speaks again. So it is after power-up too, and a register tells of each such silence.",
-  "R7": "Events come out in the order they happened. The interrupt line is low as long as there is one to fetch.",
+  "R7": "Events come out in the order they happened; those within 2 microseconds count as at once. The interrupt line is low as long as there is one to fetch.",
   "R8": "When more than 16 events wait, what has no place is lost, and a register says so until it is read.",
   "R9": "The settings keep what is written to them, and reading a value of two bytes gives both of one moment."
  },

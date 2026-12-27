@@ -370,3 +370,17 @@ def test_r8_what_has_no_place_is_told_once(chip):
     chip.spi([0x80 | chip.registers["queue_next"]["address"] - 1, 0, 0])
     assert chip.read("queue_lost") and not chip.read("queue_lost")
     assert fetched(chip) == ["left_up"] * 16        # one of the 17 went with the transfer above
+
+
+def test_r7_r8_the_order_holds_when_it_was_full(chip):
+    """A button is let go and pressed again while 16 events wait: the press has no place, and it must not come out as the older of the two."""
+    rest(chip)
+    buttons(chip, 1)
+    chip.ms(9)
+    assert fetched(chip) == ["buttons0_on"]
+    turn(chip, "left", 0, 4 * 16)
+    for pressed in (0, 1):
+        buttons(chip, pressed)
+        chip.ms(9)
+    assert chip.read("queue_lost") == 1 and chip.read("buttons_state") == 1
+    assert fetched(chip) == ["left_up"] * 16 + ["buttons0_off"]

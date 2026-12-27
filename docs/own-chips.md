@@ -30,7 +30,7 @@ Without `blocks` the call returns the list of them with their settings:
 | `encoder` | position and clicks of a rotary encoder |
 | `servo` | pulses for hobby servos |
 | `pwm` | levels for lamps and motors |
-| `events` | a queue of what happened, with an interrupt line |
+| `events` | a queue of what happened, with an interrupt line. What comes less than a clock per event apart counts as at once |
 | `guard` | notices that the microcontroller has gone silent |
 
 boardman joins them: a bus (SPI), a register for each value and setting, an event number for each thing that happens. It writes the Verilog, `chip.json`,
@@ -40,7 +40,7 @@ Verilog is of other blocks than its `chip.json` has. The chip has a number made 
 
 - A name under `blocks` is yours; pins and registers get it: `servo_width`, `chip.write("servo_width", 200, 2)`.
 - `use` can also be the folder of a block of your own: a chip like any other, whose `chip.json` has a `block` that says what goes where. The ready ones
-  in `kicad_mcp/data/silicon/blocks` are such folders.
+  in `kicad_mcp/data/silicon/blocks` are such folders. A setting of more than 8 bits reaches the block byte by byte; a value that is read is of one moment.
 - What no block does, you write in Verilog: start from an example with `like`.
 
 ## Are its tests any good?
@@ -53,10 +53,11 @@ line they say nothing about. Below 95 % noticed, the chip is "partly checked", n
 |---|---|---|
 | **Tests with random inputs**, like those of the templates | a wrong answer to an input nobody thought of | that nobody compares some output, or that no random input reaches some state |
 | **Planted faults** | what the tests never look at or never reach | that the tests want the wrong thing: they are checked against themselves, not against you |
-| **A proof** | any difference between two things, for every input and for all time | that both are wrong in the same way |
+| **A proof** | any difference between two things, for every input and for all time, once their registers hold the same | that both are wrong in the same way |
 
 - Some faults change nothing that a pin ever shows: a counter's bit that never moves, stuck. Yosys has to prove that, and only then is it left out
-  of the count (`change_nothing`). One that isn't proven in time counts as missed.
+  of the count (`change_nothing`). One that isn't proven in time counts as missed, and so does every one in a chip with two clocks, a clock made
+  inside, or a start value (`reg r = 1;`), as the proof can't judge those.
 - In a counter only stuck bits are planted: with a bit upside down it often only counts in another order, which no pin shows.
 - In a chip made of ready blocks the faults go into what joins them, as the blocks have tests of their own that notice 95 % of theirs. Those ran with one
   choice of settings each, not with yours, so test what your settings change.
@@ -226,7 +227,7 @@ report that lists them, and which gave no result: those are "not checked", and t
 | layout against gates: the wires in the layout are the ones that were wanted | Netgen |
 | setup and hold time, at the slowest and the fastest corner the kit gives | OpenSTA in OpenROAD |
 | its own tests on the gates: the chip's `test.py`, on the gates that were laid out | Yosys, Verilator |
-| gates equal the Verilog: a proof, for every input and for all time; each register's clock, edge and reset are compared too | Yosys |
+| gates equal the Verilog: a proof, for every input and for all time from the same state; each register's clock, edge and reset are compared too | Yosys |
 | wiring, overlaps, antenna rules, unconnected pins, power wiring | OpenROAD, Magic |
 
 It also returns the size, the number of cells, the fastest clock, the power, and `above_the_kits_advice`: wires with more load than the
@@ -243,7 +244,8 @@ folder.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
   covers it (density) isn't checked. The next stage has those.
 - The proof finds each register of the Verilog among the gates by its name. If the tools renamed or moved one, the result is "not checked" with what is left open:
-  not proven isn't different. LibreLane itself doesn't compare the two.
+  not proven isn't different. The same goes for a clock made by logic, and for a register with a start value and no reset, as a chip has no start
+  values. LibreLane itself doesn't compare the two.
 - The tests on the gates have no delays in them. The timing checks cover those.
 
 ## The whole chip

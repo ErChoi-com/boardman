@@ -1,5 +1,5 @@
 // What happened, in the order it happened: a queue of numbers, so that the microcontroller can look when it has time. Source i is number i + 1,
-// and 0 means that the queue is empty. Of several in one clock, the lowest goes first.
+// and 0 means that the queue is empty. Those less than N clocks apart count as at once: the lowest goes first.
 `default_nettype none
 module events #(
     parameter N = 4,                // sources
@@ -28,14 +28,18 @@ module events #(
             if (waiting[i]) begin first = 8'(i + 1); is_first = 0; is_first[i] = 1'b1; end
     end
     wire push = |waiting && !full;
+    wire [N-1:0] left = waiting & ~(push ? is_first : {N{1'b0}});
+    // Those that wait outside have no order among them. So while one finds no place, nothing newer may join them: it is lost, and told
+    reg  jam;
+    wire stuck = jam || (full && |waiting);
     assign next = empty ? 8'd0 : queue[got[W-1:0]];
     assign irq_n = empty;
     always @(posedge clk or negedge rst_n)
-        if (!rst_n) begin waiting <= 0; put <= 0; got <= 0; lost <= 1'b0; end
+        if (!rst_n) begin waiting <= 0; jam <= 1'b0; put <= 0; got <= 0; lost <= 1'b0; end
         else begin
-            waiting <= (waiting & ~(push ? is_first : {N{1'b0}})) | happened;
-            // the same one again before the first got its place
-            lost <= |(waiting & ~(push ? is_first : {N{1'b0}}) & happened) || (lost && !clear);
+            waiting <= left | (stuck ? {N{1'b0}} : happened);
+            lost <= |(happened & (stuck ? {N{1'b1}} : left)) || (lost && !clear);
+            jam <= stuck && |left;
             if (push) put <= put + 1'b1;
             if (pop && !empty) got <= got + 1'b1;
         end

@@ -2,7 +2,9 @@
 
 Three parts. Each register of the Verilog is found among the gates by its name. Each pair has the same clock, the same edge and the same
 reset: the proof itself takes a register for one that moves when all others do, so gates clocked by the wrong wire would pass it.
-And from the same state, with the same inputs, both come to the same outputs and the same next state.
+And from the same state, with the same inputs, both come to the same outputs and the same next state. So the gates do what the Verilog does
+from whatever state the registers wake up in, which in a chip is any. A start value in the Verilog (`reg r = 1;`) isn't there in a chip:
+for a register that has one and no reset, the answer is "not checked".
 
 "Not proven" isn't "different": a register that the tools moved or renamed has no partner, and then the answer is "not checked".
 """
@@ -24,13 +26,22 @@ REGISTER = re.compile(r"\$_(?:S?DFFE?|DFFSR|DLATCH|ALDFFE?|FF)_(\w*?)_?$")
 NAME = "boardman_register_"
 
 
+def _starts(module: dict) -> set[str]:
+    """The registers without an asynchronous reset whose start value the Verilog gives."""
+    known = {b: n if len(v["bits"]) == 1 else f"{n}[{i}]" for n, v in module["netnames"].items() for i, (b, x) in
+             enumerate(zip(v["bits"], reversed(v["attributes"].get("init", "").rjust(len(v["bits"]), "x")))) if x in "01"}
+    return {known[b] for c in _registers(module).values() if not {"R", "S", "AD", "L"} & set(c["connections"]) for b in c["connections"]["Q"] if b in known}
+
+
 def _module(exe: Path, reads: list[str], top: str, more: list[str], cwd: Path, seconds: float) -> dict:
     """The design as Yosys's JSON, its registers single bits, with all their names."""
     with tempfile.TemporaryDirectory(prefix="boardman-same-", ignore_cleanup_errors=True) as tmp:
-        out = Path(tmp) / "design.json"
-        _said(exe, "\n".join([*reads, f"hierarchy -top {top}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "flatten", *more, "memory_map", "opt -full", "dffunmap", "opt_clean",
+        out, begin = Path(tmp) / "design.json", Path(tmp) / "begin.json"
+        _said(exe, "\n".join([*reads, f"hierarchy -top {top}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "flatten", *more, "memory_map", "design -push-copy", "simplemap t:$*ff* t:$*latch*", f"write_json {_quoted(begin)}", "design -pop",
+                              "setattr -unset init w:*", "opt -full", "dffunmap", "opt_clean",
                               "splitnets -ports", "simplemap t:$*ff* t:$*latch*", "opt_clean", f"write_json {_quoted(out)}"]), cwd, seconds)
-        module = json.loads(out.read_text(encoding="utf-8"))["modules"][top]
+        module, first = (json.loads(f.read_text(encoding="utf-8"))["modules"][top] for f in (out, begin))
+    module["starts"] = _starts(first)
     module["cells"] = {c: v for c, v in module["cells"].items() if v["type"].startswith("$") or v["connections"]}       # a supply's pad has no signal
     if strange := sorted({v["type"] for v in module["cells"].values() if not v["type"].startswith("$")}):
         raise ValueError(f"it isn't known here what {_some(strange)} does")
@@ -74,6 +85,9 @@ def same(design: list[str], gates: list[str], top: str, cwd: Path, more: list[st
             p["direction"] = "input"
     if {n: p["direction"] for n, p in a["ports"].items()} != {n: p["direction"] for n, p in b["ports"].items()}:
         return verdict([], f"their pins differ: {', '.join(sorted(a['ports'].keys() ^ b['ports'].keys())[:SHOWN])}")
+    if starts := sorted(a.pop("starts")):
+        return verdict([], f"{len(starts)} registers have a start value and no reset, and a chip has no start values: {_some(starts)}")
+    b.pop("starts")
     names, ra, rb = (_names(a), _names(b)), _registers(a), _registers(b)
     by_name = {n: c for c, v in rb.items() for n in names[1].get(v["connections"]["Q"][0], ())}
     pairs: dict = {}
@@ -82,17 +96,20 @@ def same(design: list[str], gates: list[str], top: str, cwd: Path, more: list[st
         if len(its) == 1:
             pairs[c] = its.pop()
     told = {c: min(names[0].get(ra[c]["connections"]["Q"][0], {c}), key=len) for c in ra}
-    if left := set(rb) - set(pairs.values()):
-        lost = sorted(told[c] for c in set(ra) - set(pairs))
-        return {**verdict([], f"{len(left)} of the gates' {len(rb)} registers have no partner by name in the Verilog{f' (left there: {_some(lost)})' if lost else ''}"), "registers": len(rb)}
+    left, lost = set(rb) - set(pairs.values()), sorted(told[c] for c in set(ra) - set(pairs))
+    if left or lost:
+        return {**verdict([], f"{len(left)} of the gates' {len(rb)} registers have no partner by name in the Verilog, and {len(lost)} of its {len(ra)} none among the gates"
+                          + (f": {_some(lost)}" if lost else "")), "registers": len(rb)}
     number = {c: i for i, c in enumerate(pairs)}
     to_a = {ra[c]["connections"]["Q"][0]: f"{NAME}{i}" for c, i in number.items()}
     to_b = {rb[pairs[c]]["connections"]["Q"][0]: f"{NAME}{i}" for c, i in number.items()}
     wrong, unknown = [], []
     for c, g in pairs.items():
         x, y = _moves(a, ra[c], to_a), _moves(b, rb[g], to_b)
-        if x != y:
-            (unknown if any(isinstance(v, int) for v in (*x[1].values(), *y[1].values())) else wrong).append(told[c])
+        if any(isinstance(v, int) for v in (*x[1].values(), *y[1].values())):       # Yosys's own number: the two count each for itself
+            unknown.append(told[c])
+        elif x != y:
+            wrong.append(told[c])
     if wrong:
         return {**verdict([{"registers": sorted(wrong)}], f"{len(wrong)} registers have another clock, edge or reset than in the Verilog: {_some(sorted(wrong))}"), "registers": len(rb)}
     if unknown:

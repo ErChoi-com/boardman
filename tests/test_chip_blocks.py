@@ -84,13 +84,37 @@ def test_joined_again_it_keeps_the_tests_and_says_when_it_must_be(work):
 
 
 def test_what_cannot_be_joined_is_refused_with_its_reason(work):
-    for parts, says in (({"a": {"use": "nothing"}}, "nothing"), ({"a": {"use": "pwm", "N": 99}}, "N"), ({"a": {"use": "pwm", "M": 1}}, "M"),
+    for parts, says in (({"a": {"use": "nothing"}}, "nothing"), ({"a": {"use": "pwm", "N": 99}}, "N"), ({"a": {"use": "pwm", "M": 1}}, "M"), ({"a": {"use": "pwm", "RATE": 50_000}}, "needs a clock of 25500000 Hz"),
                         ({"A b": {"use": "pwm"}}, "A b"), ({"host": {"use": "pwm"}}, "host"), ({"a": {"use": "servo", "safe": "b.silent"}}, "b"),
                         ({"a": {"use": "servo"}, "b": {"use": "servo", "safe": "a.pulse"}}, "a")):
         with pytest.raises(ValueError, match=re.escape(says)):
             _made(work, blocks=parts)
         assert not (work / "lamps1").exists() or not any((work / "lamps1").iterdir()), parts
     assert set(create_own_chip(str(work), "LAMPS1")["blocks"]) == set(B.known())
+
+
+def test_what_is_refused_leaves_a_working_chip_as_it_was(work):
+    """Also what only the compiler finds: names that meet, and a part called like a block in it or like a word of Verilog."""
+    _, chip = _made(work)
+    before = {f.relative_to(chip).as_posix(): f.read_bytes() for f in chip.rglob("*") if f.is_file()}
+    for parts in ({"value": {"use": "pwm"}}, {"k": {"use": "inputs"}, "k_state": {"use": "pwm"}}, {"guard": {"use": "guard", "MS": 1}},
+                  {f"m{i}": {"use": "pwm", "N": 8} for i in range(9)}):
+        with pytest.raises(ValueError):
+            _made(work, blocks=parts)
+        assert before == {f.relative_to(chip).as_posix(): f.read_bytes() for f in chip.rglob("*") if f.is_file()}, parts
+    for part in ("SERVO", "TABLE"):
+        with pytest.raises(ValueError):
+            create_own_chip(str(work), part, MUST, {"arm": {"use": "servo"}})
+        assert not (work / part.lower()).exists(), part
+
+
+def test_any_sentence_makes_a_test_that_python_reads(work):
+    said = {"R1": 'The lamp shows "ready"', "R2": 'a \\ and """ and \'\'\' "', "R3": "ends in a backslash \\"}
+    r, chip = _made(work, must=said)
+    assert r["to_write"] == ["R1", "R2", "R3"]
+    space: dict = {}
+    exec((chip / C.TESTS).read_text(encoding="utf-8"), space)
+    assert [f.__doc__ for n, f in space.items() if re.match(r"test_r\d", n)] == list(said.values())
 
 
 # ----------------------------------------------------------------------------- what the tests are worth
@@ -160,6 +184,55 @@ endmodule
     assert same_, "not one of the faults in the bits that never move was proven harmless"
 
 
+def _plain(work: Path, name: str, verilog: str, tests: str = "") -> Path:
+    chip = work / name
+    chip.mkdir()
+    (chip / "chip.v").write_text(verilog, encoding="utf-8")
+    (chip / "chip.json").write_text(json.dumps({"part": "PLAIN1", "top": "plain", "sources": ["chip.v"], "clock": {"pin": "clk", "hz": 1000},
+                                                "reset": {"pin": "rst_n", "active": "low"}}), encoding="utf-8")
+    (chip / C.TESTS).write_text(tests, encoding="utf-8")
+    return chip
+
+
+INSIDE = """module plain(input wire clk, input wire rst_n, input wire en, output reg q);
+    reg [2:0] n;
+    wire [1:0] c = {n[2] & en, 1'b0};
+    always @(posedge clk or negedge rst_n) if (!rst_n) n <= 3'd0; else n <= n + 3'd1;
+    always @(posedge c[1] or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= ~q;
+endmodule
+"""
+TWO = """module plain(input wire clk, input wire rst_n, input wire ck2, output wire y);
+    reg a, b;
+    always @(posedge clk or negedge rst_n) if (!rst_n) a <= 1'b0; else a <= ~a;
+    always @(posedge ck2 or negedge rst_n) if (!rst_n) b <= 1'b0; else b <= ~b;
+    assign y = a ^ b;
+endmodule
+"""
+START = """module plain(input wire clk, input wire rst_n, input wire go, output wire q);
+    reg f = 1'b1;
+    always @(posedge clk) if (go) f <= 1'b0;
+    assign q = f & rst_n;
+endmodule
+"""
+
+
+def test_where_the_proofs_cannot_judge_no_fault_is_left_out(work):
+    """A clock made inside, a second clock, a start value: the proofs would call faults harmless there that a pin shows."""
+    for name, verilog in (("inside", INSIDE), ("two", TWO), ("start", START)):
+        d = load(_plain(work, name, verilog))
+        planted, where = P.plant(d, 200)
+        lines = planted.with_name("chosen.txt").read_text(encoding="utf-8").splitlines()
+        assert lines and not any(P._changes_nothing(P.yosys(), planted, d, ln) for ln in lines), name
+
+
+def test_a_test_that_fails_after_a_while_by_itself_notices_nothing(work):
+    chip = _gutted(work, "test_zeros_after_the_byte")
+    with open(chip / C.TESTS, "a", encoding="utf-8") as f:
+        f.write("\n\nRAN = []\n\n\ndef test_tired(chip):\n    RAN.append(1)\n    chip.get('irq_n')\n    assert len(RAN) < 5\n")
+    r = C.check(chip)
+    assert r["passed"] is None and "fails later on the same chip" in r["why"], r
+
+
 # ----------------------------------------------------------------------------- gates and Verilog
 FLOP = re.compile(r"  always @\(posedge clk, negedge rst_n\)\n    if \(!rst_n\) (\S+|\\\S+ ) <= 1'h(\d);\n    else (.+?);\n")
 
@@ -194,3 +267,26 @@ def test_gates_with_a_fault_are_never_called_equal(work):
     for at in ands[::len(ands) // 5]:
         r = judged(good[:at] + " | " + good[at + 3:])
         assert r["passed"] is None and "not proven for" in r["why"], r
+
+
+def test_what_the_proof_cannot_see_is_not_called_equal(work):
+    """Gates that differ where registers are clocked by something made inside, where they are gone, and in how they start."""
+    def judged(design: str, gates: str) -> dict:
+        for name, text in (("a.v", design), ("b.v", gates)):
+            (work / name).write_text(text, encoding="utf-8")
+        a, b = ([f'read_verilog -sv "{(work / n).as_posix()}"'] for n in ("a.v", "b.v"))
+        return same(a, b, "plain", work)
+    gated = """module plain(input wire clk, input wire rst_n, input wire en, input wire d, output reg q);
+    wire c = clk & en;
+    always @(posedge c or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;
+endmodule
+"""
+    for other in (gated, gated.replace("clk & en", "clk | en"), gated.replace("clk & en", "clk ^ en")):
+        r = judged(gated, other)
+        assert r["passed"] is None and "wasn't compared" in r["why"], r
+    r = judged(TWO, "module plain(input wire clk, input wire rst_n, input wire ck2, output wire y); assign y = 1'b0; endmodule\n")
+    assert r["passed"] is None and "2 of its 2 none among the gates" in r["why"], r
+    for gates in (START, START.replace(" = 1'b1;", ";", 1), "module plain(input wire clk, input wire rst_n, input wire go, output wire q); assign q = 1'b0; endmodule\n"):
+        r = judged(START, gates)
+        assert r["passed"] is None and "start value and no reset" in r["why"], r
+    assert judged(TWO, TWO)["passed"] is True

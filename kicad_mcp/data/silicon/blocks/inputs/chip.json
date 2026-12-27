@@ -63,6 +63,7 @@
     "port": "off",
     "count": "N"
    }
-  ]
+  ],
+  "least_hz": 400000
  }
 }

@@ -24,14 +24,17 @@
   "parameters": {
    "HOLD": {
     "is": 63,
-    "least": 0,
+    "least": 1,
     "most": 65000,
     "says": "clocks that a level must hold, less one"
    },
    "CLICK": {
     "is": 4,
-    "least": 1,
-    "most": 4,
+    "one_of": [
+     1,
+     2,
+     4
+    ],
     "says": "steps from one resting place to the next: 4, 2 or 1"
    }
   },

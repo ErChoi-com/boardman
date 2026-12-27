@@ -13,7 +13,7 @@
   "active": "low"
  },
  "must": {
-  "R1": "The numbers come out in the order in which things happened; of several in one clock, the lowest first.",
+  "R1": "The numbers come out in the order in which things happened, also after the queue was full; those less than N clocks apart count as at once, the lowest number first.",
   "R2": "NEXT is 0, and IRQ_N is high, only while nothing waits.",
   "R3": "Taking one from the queue brings the next; taking from an empty queue does nothing.",
   "R4": "When something had no place, LOST says so until it is cleared, and what was in the queue is unharmed."

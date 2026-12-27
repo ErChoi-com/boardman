@@ -123,6 +123,47 @@ def test_r4_whichever_it_is(chip):
         assert got == [which + 1] * DEPTH + [1, 2, 3, 4]
 
 
+def test_r1_the_order_holds_when_it_was_full(chip):
+    """Each thing well apart from the next. The reference: one more than DEPTH may wait, and what comes then is lost."""
+    rng, there, told = random.Random(7), [], False
+    for _ in range(1500):
+        if rng.random() < 0.55:
+            i = rng.randrange(N)
+            tell(chip, i)
+            if len(there) <= DEPTH:
+                there.append(i + 1)
+            else:
+                told = True
+        elif there:
+            assert pop(chip) == there.pop(0)
+        chip.run(N)
+        assert chip.get("lost") == told
+        if told and rng.random() < 0.3:
+            told = False
+            lost(chip)
+    assert not chip.get("lost") or told
+
+
+def test_r1_nothing_newer_joins_two_that_wait_outside(chip):
+    """Two found no place. One gets it now, and in that very clock something newer happens: it may not overtake the other."""
+    for later in range(4):
+        for _ in range(DEPTH):
+            tell(chip, 3)
+            chip.run(1)
+        tell(chip, 1, 2)
+        chip.run(N)
+        assert pop(chip) == 4
+        chip.run(later)
+        tell(chip, 0)
+        assert lost(chip)
+        chip.run(N)
+        got = []
+        while v := pop(chip):
+            got.append(v)
+            chip.run(3)
+        assert got == [4] * (DEPTH - 1) + [2, 3], later
+
+
 def test_r4_lost_in_the_clock_that_clears_it_is_not_forgotten(chip):
     for _ in range(DEPTH + 1):
         tell(chip, 2)

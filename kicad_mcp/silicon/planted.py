@@ -117,25 +117,36 @@ def _told(desc: Description, line: str) -> dict:
     return {**out, "fault": f"{bit} {SAYS.get(of.get('mode'), of.get('mode'))}"}
 
 
-def _moves_a_clock(rtlil: str, line: str) -> bool:
-    """Whether the fault may reach a register's clock or reset: Yosys's proofs take all registers to move together, so they can't judge it."""
-    ports, found = {"CLK", "ARST"}, True
+def _beyond_proof(rtlil: str, line: str) -> bool:
+    """Whether Yosys's proofs can't judge this fault: they take all registers to move together, from any state that both chips share. So a fault
+    that may reach a clock or a reset counts, and so does any in a chip with two clocks, a clock made inside, or a register with a start value."""
+    if re.search(r"^ +attribute \\init \S*'[01x]*[01]|^  cell \$meminit", rtlil, re.M):
+        return True
+    clocks, resets, found = {"CLK"}, {"ARST"}, True
     while found:                                    # what a block's own clock pin is called, too
-        wires = set(re.findall(rf"^    connect \\(?:{'|'.join(map(re.escape, ports))}) ([\\$]\S+)$", rtlil, re.M))
-        found = {w[1:] for w in wires} - ports
-        ports |= found
-    inputs = {f"\\{n}" for n in re.findall(r"^  wire .*\binput \d+ \\(\S+)$", rtlil, re.M)}
-    return not wires <= inputs or re.search(r"-port \\?(\S+)", line)[1] in ports
+        found = False
+        for ports in (clocks, resets):
+            on = set(re.findall(rf"^    connect \\(?:{'|'.join(map(re.escape, ports))}) ([^\d\s].*)$", rtlil, re.M))
+            if new := {w[1:] for w in on} - ports:
+                ports |= new
+                found = True
+    inputs = set(re.findall(r"^  wire (?:attribute .* )?input \d+ \\(\S+)$", rtlil, re.M))      # of a single bit
+    names = (clocks | resets) - {"CLK", "ARST"}
+    return len(clocks) > 2 or not names <= inputs or re.search(r"-port \\?(\S+)", line)[1] in clocks | resets
 
 
 def _changes_nothing(exe: Path, planted: Path, desc: Description, line: str) -> bool:
     """Whether it is proven that the chip with this one fault (its line of Yosys's) does at every pin, for all time, what it does without: register
-    by register, or, as a counter may only count its own steps in another order, over all that both chips can come to from their reset."""
+    by register, or, as a counter may only count its own steps in another order, over all that both chips can come to from their reset.
+    The ready blocks stay outside: what goes to them counts as a pin, and what comes from them may be anything."""
     il = planted.with_name("base.il").read_text(encoding="utf-8")
-    if _moves_a_clock(il, line):
+    if _beyond_proof(il, line):
         return False
     base = _quoted(planted.with_name("base.il"))
-    made = "\n".join(f"design -reset\nread_rtlil {base}\n{fault}\nsetattr -mod -unset keep_hierarchy *\nflatten\nopt -full\nmemory_map\nasync2sync\nopt -full\nsplitnets -ports\nopt_clean\nrename {desc.top} {m}\ndesign -stash {m}"
+    ready = set(re.findall(r"^attribute \\keep_hierarchy 1\n(?:attribute .*\n)*module (\S+)$", il, re.M))
+    cells = [n for kind, n in re.findall(r"^  cell (\S+) \\(\S+)$", il, re.M) if kind in ready]
+    outside = f"\nexpose -evert {' '.join(f'{desc.top}/{n}' for n in cells)}\nhierarchy -top {desc.top}" if cells else ""
+    made = "\n".join(f"design -reset\nread_rtlil {base}\n{fault}{outside}\nsetattr -mod -unset keep_hierarchy *\nflatten\nopt -full\nmemory_map\nasync2sync\nopt -full\nsplitnets -ports\nopt_clean\nrename {desc.top} {m}\ndesign -stash {m}"
                      for m, fault in (("gold", ""), ("gate", line)))
     both = f"{made}\ndesign -copy-from gold -as gold gold\ndesign -copy-from gate -as gate gate"
     try:
@@ -256,7 +267,7 @@ def _child(path: str, planted: str, job: str) -> None:
         tests.sort(key=lambda t: most[t[0]])        # the quick ones notice most faults already
         for k in of["numbers"]:
             if time.time() > of["end"]:
-                return
+                break
             by = None
             for name, test in tests:
                 try:
@@ -267,4 +278,11 @@ def _child(path: str, planted: str, job: str) -> None:
                     break
             out.write(json.dumps([k, by]) + "\n")
             if by and of["until"]:
+                return
+        for name, test in tests:                    # still without a fault? Else what they noticed was something of their own
+            try:
+                with ChipSim(built) as chip:
+                    test(chip)
+            except Exception as e:
+                out.write(json.dumps({"trouble": f"{name} passes at first and fails later on the same chip, so what it notices says nothing ({type(e).__name__}: {str(e)[:200]})"}) + "\n")
                 return

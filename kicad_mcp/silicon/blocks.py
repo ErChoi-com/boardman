@@ -5,7 +5,7 @@
 
 Each block is a small chip of its own in data/silicon/blocks/<name> (or in any folder of the user's: `use` is then its path), with its
 sentences and tests, and the same check as any chip. Its chip.json says under `block` what of it goes where:
-  parameters  {name: {is, least, most | one_of, says} | "clock" (the chip's hz) | "sources" (how many events there are)}
+  parameters  {name: {is, least, most | one_of, clocks (that many of the clock for each), says} | "clock" (the chip's hz) | "sources" (how many events there are)}
   pins        {port: what the chip's pin is called after the block's own name; "" for only that name}
   registers   [{name, port, bits, count?, write?, reset?, read?: a port that is 1 for one clock when it has been read and was not 0, signed?, says}]
   events      [{name, port, count?}]: ports that are 1 for one clock. A block with `takes_events` (a port) puts them in order
@@ -19,9 +19,11 @@ import hashlib
 import json
 import re
 import shutil
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .build import build
 from .description import Description, IDENTIFIER, load
 
 HERE = Path(__file__).parents[1] / "data" / "silicon" / "blocks"
@@ -33,7 +35,8 @@ FOLDER = "blocks"                   # beside the chip.json: copies of the blocks
 MADE = "// Made by boardman from chip.json's `blocks`. Change those and create it again; your own Verilog goes in a block of your own."
 READ, LAST = 0x80, 0x7F
 FIELDS = {"says", "parameters", "pins", "registers", "events", "takes_events", "joins", "gives", "least_hz", "whole_mhz"}
-RESERVED = {"clk", "rst_n", *HOST_PINS, "host"}
+INSIDE = {"address", "taken_address", "load", "taken", "write", "active", "data", "sent", "value", "held", "unused"}     # what the joined module calls its own wires
+RESERVED = {"clk", "rst_n", *HOST_PINS, "host", *INSIDE}
 
 
 @dataclass
@@ -121,6 +124,9 @@ def _block(name: str, asked: dict, hz: int, beside: Path) -> Block:
             raise ValueError(f"blocks.{name}: {use} has no {k!r}; it has {', '.join([*(n for n, p in can.items() if isinstance(p, dict)), *joined]) or 'nothing to set'}")
     for k, p in can.items():
         values.setdefault(k, hz if p == "clock" else p if p == "sources" else p["is"])
+    for k, p in can.items():
+        if isinstance(p, dict) and hz < p.get("clocks", 0) * values[k]:
+            raise ValueError(f"blocks.{name}.{k} ({p['says']}): {values[k]} needs a clock of {p['clocks'] * values[k]} Hz or more, and it is {hz}")
     return Block(name, folder, d.top, says, values, joined, d.sources)
 
 
@@ -134,6 +140,10 @@ def registers(blocks: list[Block]) -> list[Register]:
         for r in b.says.get("registers", []):
             bits, count = _number(b, r["bits"]), _number(b, r.get("count", 1))
             reg = Register(f"{b.name}_{r['name']}", r.get("says", ""), b.name, r["port"], at, bits, count, bool(r.get("write")), r.get("reset", 0), r.get("read"), bool(r.get("signed")))
+            if reg.read and (bits > 8 or count > 1):
+                raise ValueError(f"{b.folder}: register {r['name']} can't be cleared by reading: only one of 8 bits or fewer can")
+            if reg.signed and bits not in (8, 16, 32):
+                raise ValueError(f"{b.folder}: register {r['name']} is signed, so it must have 8, 16 or 32 bits, got {bits}")
             out.append(reg)
             at += reg.bytes * count
     if at - 1 > LAST:
@@ -310,7 +320,7 @@ def _slug(text: str) -> str:
 
 
 def stub(number: str, sentence: str) -> str:
-    quoted = sentence.replace("\\", "\\\\").replace('"""', "'''")
+    quoted = sentence.replace("\\", "\\\\").replace('"', '\\"')
     return f'\n\ndef test_{number.lower()}_{_slug(sentence)}(chip):\n    """{quoted}"""\n    # not written yet: until it looks at the chip, {number} is not checked\n'
 
 
@@ -361,12 +371,31 @@ def readme(part: str, must: dict, blocks: list[Block], regs: list[Register], eve
 
 def make(folder: Path, part: str, hz: int, asked: dict, must: dict, keep: dict) -> list[str]:
     """Writes the chip's files into folder; returns the names of those written. Its test.py and README.md are only added to, or left as they are.
-    keep: what its chip.json had besides."""
+    keep: what its chip.json had besides. All is made beside it first and compiled, so what can't work leaves the folder as it was."""
+    with tempfile.TemporaryDirectory(prefix="boardman-chip-", ignore_cleanup_errors=True) as tmp:
+        new = Path(tmp) / folder.name
+        new.mkdir()
+        for f in (f"{part.lower()}.v", "test.py", "README.md"):
+            if (folder / f).is_file():
+                shutil.copy2(folder / f, new / f)
+        names = _write(new, folder, part, hz, asked, must, keep)
+        build(load(new))
+        compile((new / "test.py").read_text(encoding="utf-8-sig"), "test.py", "exec")
+        (folder / FOLDER).mkdir(parents=True, exist_ok=True)
+        for f in names:
+            shutil.copy2(new / f, folder / f)
+    return names
+
+
+def _write(folder: Path, beside: Path, part: str, hz: int, asked: dict, must: dict, keep: dict) -> list[str]:
+    """beside: the chip's folder, from which a block of one's own is looked for."""
     top = part.lower()
     frame = folder / f"{top}.v"
     if frame.is_file() and not frame.read_text(encoding="utf-8").startswith(MADE):
         raise FileExistsError(f"{frame} is not one that boardman made, or its first line is gone: the joined blocks would go there. Move it")
-    blocks = plan(asked, hz, folder)
+    blocks = plan(asked, hz, beside)
+    if top in (inside := {HOST, *(b.top for b in blocks)}):
+        raise ValueError(f"part {part.upper()}: a block in it is called {top} too. Give the chip another name than {', '.join(sorted(inside))}")
     regs, events = registers(blocks), sources(blocks)
     text = verilog(top, blocks)         # what is wrong with the blocks shows before a file is written
     files = {f"{FOLDER}/{HOST}.v": HERE / HOST / f"{HOST}.v"}

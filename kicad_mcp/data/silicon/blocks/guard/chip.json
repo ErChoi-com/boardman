@@ -43,6 +43,7 @@
   },
   "gives": [
    "silent"
-  ]
+  ],
+  "least_hz": 100000
  }
 }

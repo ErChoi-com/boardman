@@ -31,6 +31,7 @@
     "is": 1000,
     "least": 20,
     "most": 100000,
+    "clocks": 510,
     "says": "times a second, about"
    },
    "HZ": "clock"

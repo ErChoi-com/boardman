@@ -18,12 +18,12 @@ NOT_COPIED = (C.WAVES, LAYOUT, FPGA, "firmware", "__pycache__")
 
 
 @mcp.tool()
-def create_own_chip(directory: str, part: str, must: dict | None = None, blocks: dict | None = None, hz: int = HZ, like: str | None = None) -> dict:
+def create_own_chip(directory: str, part: str, must: dict | None = None, blocks: dict | None = None, hz: int | None = None, like: str | None = None) -> dict:
     """A chip of your own from what it must do. must: numbered sentences, {"R1": "a press counts once the pin has held for 8 ms", ...}: settle
     them with the person first, they say what is tested. blocks: the ready parts it is made of, each under a name that its pins and registers
     get: {"buttons": {"use": "inputs", "N": 8}, "guard": {"use": "guard", "MS": 500}, "servo": {"use": "servo", "safe": "guard.silent"},
     "queue": {"use": "events"}}. use: inputs, encoder, servo, pwm, events, guard, or the folder of a block of your own; without blocks, returns the list
-    of them with their settings. hz: its clock. Writes directory/<part>: the joined Verilog with registers over SPI, chip.json, a C header
+    of them with their settings. hz: its clock, 12 MHz if not given. Writes directory/<part>: the joined Verilog with registers over SPI, chip.json, a C header
     for the firmware, README.md, and test.py with an empty test for each sentence, which you write. Called again for the same part,
     it joins it anew with what is given now and keeps your tests. like: instead of blocks, copy an example chip in plain Verilog (btn8, qdec16, servo4)
     to rewrite. Then check(own_chip={'path': ...}). Returns {path, files, pins, registers, events, to_write: the tests still empty}."""
@@ -40,8 +40,8 @@ def create_own_chip(directory: str, part: str, must: dict | None = None, blocks:
     if not (blocks or had.get("blocks")):
         return {"blocks": {n: B.about(n) for n in B.known()}, "next": "call again with must and blocks"}
     must = _must(must if must is not None else had.get("must", {}))
-    if had and hz == HZ:
-        hz = had["clock"]["hz"]
+    if hz is None:
+        hz = had["clock"]["hz"] if had else HZ
     if isinstance(hz, bool) or not isinstance(hz, int) or not 1000 <= hz <= MAX_HZ:
         raise ValueError(f"hz must be a whole number of 1000 to {MAX_HZ}, got {hz!r}")
     files = B.make(dest, part, hz, blocks or had["blocks"], must, {k: v for k, v in had.items() if k in ("layout", "fpga", "kit", "cells", "maker")})
