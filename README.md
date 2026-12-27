@@ -149,6 +149,7 @@ kicad_mcp/
   finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                        side, the best kept)
   pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
+  track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it
   power_widths.py      route_board: track widths from the currents the intent states, and thin stretches widened
                        where there is room
   edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
@@ -266,6 +267,9 @@ tests/
                        (kicad-cli netlist), child part placed before or after the copies exist
   test_part_round_trip.py  create_symbol + create_footprint -> registered, kicad-cli loads both, add_symbol,
                        sync puts every pad on its schematic pin's net
+  test_two_sided.py    auto_place(sides='both'): nothing meets on either side, stages and crystals stay on one, refused input
+  test_part_serves.py  which chip a small part belongs to: NEAR= in the netlist, then its sheet
+  test_route_gives_way.py, test_track_ends.py  the run's own copper gives way, crystals and pairs first, ends well seated
   test_diff_pairs.py   measured skew / edge gap match what was routed, a moved half or wrong width is caught,
                        kicad-cli DRC reads the rule and agrees on skew, non-pairs refused
   test_checkpoints.py  restore undoes any mix of edits byte for byte (and is itself undone), damaged checkpoints

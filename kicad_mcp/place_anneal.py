@@ -815,7 +815,7 @@ def report(parts, cons, keepouts, polys, rects=None) -> dict:
             "hot_spacing_mm": cons["hot_spacing"] if hot else None}
 
 
-def principles_report(snapshot, moves, rules) -> dict:
+def principles_report(snapshot, moves, rules, two: bool = False) -> dict:
     """The layout principles measured on the final placement (fresh parts, moves applied): per
     power stage its hot-loop perimeter and switch-node length (MST over the SW-net pads), the
     crystal's worst pad-to-oscillator-pin distance, the worst decap pad-to-pin distance, the
@@ -836,7 +836,7 @@ def principles_report(snapshot, moves, rules) -> dict:
     lims = P.hard_limits(parts, stages, rules)
     broken = []
     for lim in lims:
-        through = rules["side_change_mm"] if lim[5] == "max" and by[lim[1]].side != by[lim[3]].side else 0.0
+        through = rules["side_change_mm"] if two and lim[5] == "max" and by[lim[1]].side != by[lim[3]].side else 0.0
         ex = P.limit_excess(lim, lambda r, i: by[r].pad_pos(by[r].pads[i]), lambda r: by[r].rect(), through)
         if ex > 0.01:
             name, a, _, b, _, kind, v = lim
@@ -982,7 +982,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         roles.setdefault(p.role, []).append(p.ref + (f"→{p.anchor[0].ref}.{p.anchor[1]['num']}" if p.anchor else ""))
     return {"moves": moves, "score_before": before, "score_after": P.ratsnest(parts), "unplaced": unplaced,
             "spacing": pl.spacing, "fill_ratio": round(pl.fill, 3), "roles": roles, "constraints_report": rep,
-            "anneal": info, "principles_report": principles_report(snapshot, moves, rules)}
+            "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two)}
 
 
 def _is_rect_poly(poly, bbox) -> bool:
