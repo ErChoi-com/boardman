@@ -164,7 +164,8 @@ _family("cost", """What a board costs, from a record of prices that you looked u
         {"estimate": "estimate_cost", "lookup": "lookup_price", "record": "record_price", "rank": "rank_parts"})
 _family("live", """Act on the board open in a running KiCad PCB editor (no file edits; changes show at once):
     open_in_kicad opens a file there; status, list_footprints, select / selection, move_footprints, flip_footprint,
-    refill_zones, then save or revert. Example: live(move_footprints={'moves': [{'ref': 'U1', 'x_mm': 20, 'y_mm': 15}]}).""",
+    refill_zones; items (its tracks, vias, zones, text, nets), add (tracks, vias, zones, text) and remove, each one undo
+    step; show (visible layers); then save or revert. Example: live(move_footprints={'moves': [{'ref': 'U1', 'x_mm': 20, 'y_mm': 15}]}).""",
         _kinds("live_", but=("move_footprint",), extra={"open_in_kicad": "open_in_kicad"}),
         retired={"move_footprint": "live_move_footprint"})
 _family("renode", """Debug firmware in Renode as with a probe. open: an ELF on a chip (a name from list(renode_platforms={}),
