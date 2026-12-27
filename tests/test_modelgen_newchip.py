@@ -197,3 +197,31 @@ def test_svd_from_a_reference_manual_reads_the_address_table_headings_and_both_f
     assert modes == {"MODER.MODE#"} and (0, 30, 2) in p["GPIOA"]["shape"] and len(p["GPIOA"]["shape"]) == 16
     assert stats["registers"] == 5 and "<cpu>" in svd and "CM0PLUS" in svd
 
+
+
+def test_what_a_loading_model_cannot_do_is_in_its_notes(tmp_path):
+    """An I2C of the register layout with TIMINGR (every STM32 since the F0: RM0091 26.7) on Renode's F1 class, SysTick without a clock and timers at a
+    borrowed one. Catches: STM32U575's model, whose I2C answers nothing, coming out with a verdict LOADS and no word of it; the F1's own I2C, or the
+    right class, called wrong."""
+    def svd(*regs):
+        f = tmp_path / "chip.svd"
+        one = "".join(f"<register><name>{r}</name><addressOffset>{4 * i:#x}</addressOffset></register>" for i, r in enumerate(regs))
+        f.write_text(f"<device><name>X</name><peripherals><peripheral><name>I2C1</name><baseAddress>0x40005400</baseAddress><registers>{one}</registers>"
+                     "</peripheral></peripherals></device>", encoding="utf-8")
+        return M.read_svd(f)
+    text = ("// systickFrequency not set (no manual): SysTick timing is wrong\nnvic: IRQControllers.NVIC @ sysbus 0xE000E000\n\n{}: {} @ sysbus <0x40005400, +0x400>\n"
+            "    -> nvic@23\n\ntimer2: Timers.STM32_Timer @ sysbus <0x40000000, +0x400>\n    frequency: 10000000\n")
+    old, new = "I2C.STM32F1_I2C", "I2C.STM32F7_I2C"
+    for cls, regs, wrong in ((old, ("I2C_CR1", "I2C_TIMINGR"), True), (old, ("CR1", "TIMINGR"), True), (old, ("CR1", "CCR", "TRISE"), False), (new, ("CR1", "TIMINGR"), False)):
+        notes = N.not_modelled(text.format("i2c1", cls), svd(*regs))
+        assert any(n.startswith("i2c1: not modelled") for n in notes) is wrong, (cls, regs, notes)
+        assert any("systickFrequency not set" in n for n in notes) and any(n.startswith("timer2") and "10 MHz" in n for n in notes), notes
+
+
+def test_a_missing_input_names_its_source(tmp_path):
+    """Catches: a traceback for a file that isn't there, or one told without where to get it."""
+    here = tmp_path / "there.svd"
+    here.write_text("x", encoding="utf-8")
+    assert N.missing_inputs([here]) is None
+    said = N.missing_inputs([here, N.local_path("dl\\svd\\FE310.svd"), N.local_path("dl/cmsis-svd-data/data/STMicro/A.svd"), N.local_path("dl/cmsis-svd-stm32/b.svd")])
+    assert said.startswith("3 input") and all(w in said for w in ("dl/svd/FE310.svd: the line of urls.txt", "cmsis-svd/cmsis-svd-data", "modm-io/cmsis-svd-stm32")), said
