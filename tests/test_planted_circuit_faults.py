@@ -13,6 +13,7 @@ import json
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp.checks import check_voltages as CV
 from kicad_mcp.checks import design_check as D
 from kicad_mcp.checks import stress as ST
 from kicad_mcp.design.netlist_design import design_from_netlist
@@ -152,6 +153,73 @@ GND: J1.2 C1.2 D1.{'AK'[c['reversed']]}
 
 # ----------------------------------------------------------------------------- voltages and parts
 
+def _violations(out: dict) -> list[str]:
+    return [f"{v['check']}: {v.get('pin') or v.get('part')}: {v.get('why', '')}" for v in out["violations"]]
+
+
+_MCU = """J1 Connector_Generic:Conn_01x02 IN {h}
+J2 Connector_Generic:Conn_01x02 IN3 {h}
+{link}
+{link2}
+U2 MCU_Microchip_ATtiny:ATtiny85-20S ATtiny85-20S -
+R1 R 100k 0603
+R2 R 10k 0603
+C1 C "1u 50V" 0805
++12V: J1.1 {a}.1
+{mid}
+VIN: {b}.2 C1.1 R1.1 {pin}
+SENSE: R1.2 R2.1 U2.3
++3V3: J2.1 U2.VCC
+GND: J1.2 J2.2 U2.GND C1.2 R2.2
+NC: U2.1 U2.5 U2.6 U2.7 {nc}
+"""
+
+
+def test_what_a_closed_link_joins_to_a_rail_has_its_voltage(work):
+    """12 V reaches a 3.3 V chip's pin through a fuse, a bead, 0 ohm or two of them in a row. Catches: a two-way pin taken to set
+    that net, so its voltage was unknown and the voltages section passed; a divider from it, which is sound, failed or left unknown."""
+    links = {"fuse": 'F "2A 24V" 1206', "bead": "FB 600R 0805", "jumper": "R 0 0805"}
+
+    def check(c):
+        refs = [{"fuse": "F", "bead": "FB", "jumper": "R"}[k] + str(8 + i) for i, k in enumerate(c["links"])]
+        text = _MCU.format(h=_2, link=f"{refs[0]} {links[c['links'][0]]}", link2=f"{refs[1]} {links[c['links'][1]]}" if len(refs) > 1 else "",
+                           a=refs[0], b=refs[-1], mid=f"MIDDLE: {refs[0]}.2 {refs[-1]}.1" if len(refs) > 1 else "",
+                           pin="U2.2" if c["on_pin"] else "", nc="" if c["on_pin"] else "U2.2")
+        sch = _draw(work, text, {"rails": {"+12V": 12, "+3V3": 3.3}, "loads": {"+12V": 0, "+3V3": 0}})
+        assert not [n for n in ST.check_stress(sch)["needs"] if "is not a resistance" in n["why"]], "0 ohm has no power to judge"
+        out = CV.check_voltages(sch)
+        assert abs(out["nets"]["VIN"] - 12) < 0.01, out["unknown"]
+        assert not out["violations"], _violations(out)
+    P.catches(check, lambda rng: {"links": rng.sample(sorted(links), rng.choice([1, 2])), "on_pin": False}, break_it=lambda c: {**c, "on_pin": True},
+              named=lambda c: ["above_supply: U2.2", "12 V on a chip powered at 3.3 V"], seeds=range(3))
+
+
+def test_a_pin_pulled_above_its_chips_supply_is_named_until_the_intent_says_it_may(work):
+    """An open-drain line pulled up to 5 V on a 3.3 V chip. Catches: passed in silence because the pin could drive the net itself; and a
+    failure, or no way to settle it, where the chip's inputs take 5 V."""
+    def sch(rail):
+        return _draw(work, f"""J1 Connector_Generic:Conn_01x02 IN {_2}
+J2 Connector_Generic:Conn_01x02 IN3 {_2}
+U2 MCU_Microchip_ATtiny:ATtiny85-20S ATtiny85-20S -
+C1 C 100n 0603
+R1 R 10k 0603
++5V: J1.1 C1.1 {"R1.1" if rail == "+5V" else ""}
++3V3: J2.1 U2.VCC {"R1.1" if rail == "+3V3" else ""}
+LINE: R1.2 U2.2
+GND: J1.2 J2.2 U2.GND C1.2
+NC: U2.1 U2.3 U2.5 U2.6 U2.7
+""", {"rails": {"+5V": 5, "+3V3": 3.3}})
+
+    def said(path, **parts):
+        sec = D.check_board(path, {"rails": {"+5V": 5, "+3V3": 3.3}, "parts": parts}, skip=["erc", "design", "worst_case", "stress", "signals", "analog", "drawing"])
+        return sec["sections"]["voltages"]
+    five = sch("+5V")
+    got = said(five)
+    assert got["status"] == "partly checked" and "rises to 5 V" in got["why"] and "parts.U2.vin_max" in got["why"], got
+    assert said(five, U2={"vin_max": 5.5})["status"] == "passed"
+    assert said(sch("+3V3"))["status"] == "passed"
+
+
 _LDO = """J1 Connector_Generic:Conn_01x02 IN {h}
 J2 Connector_Generic:Conn_01x02 OUT {h}
 U1 {sym} {value} -
@@ -168,6 +236,15 @@ def _ldo(c) -> str:
     text = _LDO.format(h=_2, sym=f"Regulator_Linear:{c['symbol']}", value=c["part"], vin=vin, short=out if c["shorted"] else "", rail=c["rail"],
                        out="" if c["shorted"] else out)
     return text + ("NC: U1.NC\n" if c["part"].startswith("AP2112K") else "")
+
+
+def test_a_regulators_output_on_ground_fails(work):
+    """Catches: an output pin tied to ground left out of the voltage rules like a supply pin, so a shorted regulator passed."""
+    def check(c):
+        out = CV.check_voltages(_draw(work, _ldo(c), {"rails": {"+5V": 5, c["rail"]: 3.3}}))
+        assert not out["violations"], _violations(out)
+    P.catches(check, lambda rng: {"part": (p := rng.choice(["AMS1117-3.3", "AP2112K-3.3"])), "symbol": p, "rail": "+3V3", "shorted": False},
+              break_it=lambda c: {**c, "shorted": True}, named=lambda c: ["output_grounded: U1", "shorted"], seeds=range(2))
 
 
 def test_a_fixed_regulator_is_held_against_its_rail(work):

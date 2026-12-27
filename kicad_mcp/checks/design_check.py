@@ -1417,6 +1417,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         res = CV._check_voltages(str(sch), expect={n: list(w) for n, w in it["nets"].items()},
                                  rails={n: v[0] for n, v in it["rails"].items()}, sensed=it["adc"])
         mine = lambda v: v.get("check") not in _STRESS_OWNS  # noqa: E731 - stress judges ratings at the corners
+        # a pin that takes what it is pulled to, by its datasheet: said in the intent
+        res["warnings"] = [v for v in res["warnings"] if v["check"] != "pulled_above" or v["volts"] > it["parts"].get(v["part"], {}).get("vin_max", 0.0)]
         fails += [_fmt(v) for v in res["violations"] if mine(v)]
         warns += [f"{v['net']}: {v['why']}" if v["check"] == "given" else _fmt(v) for v in res["warnings"] if mine(v)]
         if res.get("rails_unknown"):
@@ -1426,7 +1428,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         # one it can't judge and this can: solved with something plugged in, behind a fuse
         ours = [v for v in res["violations"] if not mine(v)]
         fails += [_fmt(v) for v in ours if v["part"] in ((dark_parts("rated") or set()) if ours else ())]
-        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown")
+        gaps += [f"{v.get('part') or v['net']}: {v['why']}" for v in res["warnings"] if v["check"] in ("expected", "supply_unknown", "pulled_above")
                  or (v.get("give") and (v["part"] in dark if dark is not None else "waive" not in it["parts"].get(v["part"], {})))]
         # a part's rating is the stress section's; what is left to this one is chips and the nets named in the intent
         judged = [x for x in res["judged"] if x in it["nets"] or not re.match(r"[CR]\d", x) or res["given"]]

@@ -1139,6 +1139,8 @@ def _passives(self, tree):
             try:
                 R = b.value(ref)
             except ValueError:
+                if SIM.kicad_value(info.get("value", ""), "R") == 0:
+                    continue        # a link: nothing across it, nothing to dissipate
                 self.need("resistor_power", ref, f"value {info.get('value')!r} is not a resistance: unchecked", False, rated=rated)
                 continue
             p = max((x - y) ** 2 / R for x, y in vals)
