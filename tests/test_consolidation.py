@@ -136,3 +136,30 @@ def test_library_footprint_reads_kicads_own(work):
     got = call("get", library_footprint={"footprint": "Resistor_SMD:R_0805_2012Metric"})
     was = call("footprint_info", footprint="Resistor_SMD:R_0805_2012Metric")
     assert len(got["pads"]) == len(was["pads"]) == 2 and got["courtyard_mm"] == was["courtyard_mm"]
+
+
+def test_only_a_design_that_exists_is_opened_in_kicad(work, monkeypatch):
+    """Catches: KiCad started on a name that is no file (it then held the folder it was started in), the program's Windows name
+    on Linux, and an editor that writes into the server's own output, which carries its messages."""
+    from kicad_mcp import project
+    started = []
+
+    class Editor:
+        def __init__(self, cmd, **kw):
+            started.append((Path(cmd[0]), cmd[1:], kw))
+
+        def poll(self):
+            return None
+    monkeypatch.setattr(project.subprocess, "Popen", Editor)
+    (work / "notes.txt").write_text("x", encoding="utf-8")
+    for bad, error in (("external", ValueError), (str(work / "notes.txt"), ValueError), (str(work / "b.kicad_pcb"), FileNotFoundError)):
+        with pytest.raises(error):
+            project.open_in_kicad(bad)
+    assert not started
+    for name, program in (("a.kicad_pcb", "pcbnew"), ("a.kicad_sch", "eeschema"), ("a.kicad_pro", "kicad")):
+        (work / name).write_text("", encoding="utf-8")
+        project.open_in_kicad(str(work / name))
+        exe, args, kw = started.pop()
+        assert exe.stem == program and exe.is_file() and args == [str((work / name).resolve())]
+        assert kw["stdin"] == kw["stdout"] == kw["stderr"] == project.subprocess.DEVNULL
+    project._opened.clear()
