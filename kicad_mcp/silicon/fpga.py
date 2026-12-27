@@ -2,7 +2,7 @@
 
 Yosys makes the FPGA's logic cells of it, nextpnr places and wires them and measures the speed, and the family's own program writes the
 bitstream, the file the FPGA is loaded with. What is simulated then is that file read back into Verilog, or the placed and wired design where
-no program can read it: the chip's own test.py and run_firmware run on that. Nothing here writes to a device.
+no packaged program can read all of it: the chip's own test.py and run_firmware run on that. Nothing here writes to a device.
 """
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ SECONDS = 900                       # for each program
 MADE = "boardman_pins"              # the module around the chip with a port for each pin, p0, p1...: their names suit every program
 FITS, SPEED, TESTS = "fits the FPGA", "clock speed", "its own tests on "    # the last goes on with what they ran on
 SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes between `ifndef SYNTHESIS and `endif"
-LATCH = "That can be a latch, a register without a clock, which this FPGA doesn't have"
+LATCH = "That can be a latch, a register without a clock, which these programs don't make for this FPGA"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
 ENDINGS = (*sorted({d.family.ending for d in DEVICES.values()}), "v", "timing.json", "log")   # of the files made, <top>.fitted.<ending>; no others are deleted
-NO_FAULTS = ("WIDTH", "UNOPTFLAT")  # how Yosys writes some gates, which Verilator would refuse
+NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN")   # how Yosys writes some gates, and a RAM written from two clocks, which Verilator would refuse
 
 
 # ----------------------------------------------------------------------------- pins

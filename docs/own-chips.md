@@ -97,7 +97,7 @@ tests and the firmware stay as they are.
 | fits the FPGA | Yosys makes logic cells of the Verilog, nextpnr places and wires them |
 | clock speed | nextpnr's slowest path between registers, for every clock, against the `hz` of `chip.json` |
 | its own tests on the bitstream (iCE40) | the finished file is read back into Verilog, and the chip's `test.py` runs on that |
-| its own tests on the wired design (ECP5) | no open program can read an ECP5's file back, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
+| its own tests on the wired design (ECP5) | the one program that makes Verilog of an ECP5's file (Project Trellis's `ecp_vlog.py`) leaves RAM blocks out and is in no package, so `test.py` runs on what the file was written from: the cells nextpnr placed and wired. The file itself is then "not checked", and the result is "partly checked" at best, not passed |
 
 | Example | Needs | ICE40UP5K | ICE40HX4K | LFE5U-85F, speed grade 6 |
 |---|---|---|---|---|
@@ -127,7 +127,7 @@ tests and the firmware stay as they are.
 |---|---|
 | What the finished file does, clock by clock, RAM blocks included; for an ECP5 what the wired design does | Delays in the simulation: speed is a check of its own, from the timing figures of Project IceStorm and Project Trellis, not Lattice's |
 | Speed between registers of one clock | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
-| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. by Lattice's figures 140 ms by default, 230 ms for the HX4K and up to 7.7 s for the LFE5U-85F, so let the firmware wait. An iCE40's RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. By Lattice's figures that takes 140 ms by default, 230 ms for the HX4K and up to 7.7 s for the LFE5U-85F, so let the firmware wait. An iCE40's RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
 | RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the iCE40's large RAM (SPRAM), its hard SPI and I2C, the ECP5's fast serial links. A design that uses one is refused; a `*` is made of logic cells |
 | The wires from its pins to the microcontroller | Supplies, the flash memory and the pins that load the FPGA: check those against Lattice's hardware checklist |
 

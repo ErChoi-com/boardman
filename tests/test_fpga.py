@@ -279,6 +279,28 @@ def test_names_of_every_sort_are_kept(work, device):
     assert "move it" in _fails(lambda: _fit(chip), FileExistsError)
 
 
+@FAMILIES
+def test_a_released_output_and_a_ram_with_two_clocks(work, device):
+    """An output that lets go of its wire while the chip isn't selected does so when fitted too. An ECP5's RAM can be written from both edges."""
+    v = ("module free(input wire clk, input wire cs_n, input wire d, output wire miso);\n reg q;\n always @(posedge clk) q <= d;\n"
+         " assign miso = cs_n ? 1'bz : q;\nendmodule\n")
+    chip = _chip(work / "free", v, "free", "FREE1", fpga={"device": device})
+    f = _fit(chip, "def test_free(chip):\n    chip.set('d', 1)\n    for off in (0, 1, 0):\n        chip.set('cs_n', off)\n        chip.run(3)\n"
+                   "        assert chip.get('miso') == 1 - off\n")["fpga"]
+    assert f["checks_failed"] == [] and f["checks_passed"][-1].startswith(F.TESTS), f
+    _alike(chip)
+    if device == ECP5:
+        v = ("module edges(input wire clk, input wire we, input wire [3:0] d, output reg [8:0] q, output reg [8:0] r);\n reg [10:0] a;\n"
+             " /* verilator lint_off MULTIDRIVEN */\n reg [8:0] m[0:2047];\n integer i;\n"
+             " initial begin a = 0; q = 0; r = 0; for (i = 0; i < 2048; i = i + 1) m[i] = i[8:0]; end\n"
+             " always @(posedge clk) begin a <= a + 11'd1; if (we) m[a] <= {d, ~d, we}; else q <= m[a]; end\n"
+             " always @(negedge clk) if (d[0]) m[~a] <= {d, a[4:0]}; else r <= m[~a];\nendmodule\n")
+        chip = _chip(work / "edges", v, "edges", "EDGES1", fpga={"device": device})
+        f = _fit(chip, TESTED)["fpga"]
+        assert f["checks_failed"] == [] and f["checks_passed"][-1].startswith(F.TESTS) and f["used"]["RAM blocks"], f
+        _alike(chip, 6000)
+
+
 def test_a_speed_is_not_rounded_up_nor_beyond_the_clock_line():
     built = build(load(QDEC16))
     dev = F.DEVICES[UP5K]
@@ -389,7 +411,8 @@ def test_the_pin_tables_are_kicads(work):
     from kicad_mcp.sch_units_buses import list_symbol_units
     names = {UP5K: r"IO|RGB", HX4K: r"IO", ECP5: r"P[LRTB]\d"}                         # of the pins a design can use
     jobs = {UP5K: r"SPI|SDO|SDI|SCK|_SS|RGB", HX4K: r"SPI|SDO|SDI|SCK|_SS|CBSEL", ECP5: r"PB\d"}     # an ECP5's lower edge is what it is loaded through
-    assert set(names) == set(F.DEVICES)
+    guide = (Path(kicad_mcp.__file__).parents[1] / "docs" / "own-chips.md").read_text(encoding="utf-8")
+    assert set(names) == set(F.DEVICES) and all(f"| `{n}`" in guide for n in F.DEVICES)
     for name, dev in F.DEVICES.items():
         pins = {p["number"]: p["name"] for u in list_symbol_units(lib_id=f"FPGA_Lattice:{SYMBOLS[name]}")["units"] for p in u["pins"]}
         free, other = ({str(n) for n in pins_} for pins_ in (dev.free, dev.other))

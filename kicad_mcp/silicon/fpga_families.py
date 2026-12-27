@@ -134,9 +134,11 @@ ICE40 = Family(
 def _ecp5_open(cell: dict, driven: set) -> None:
     """Gives every input of a cell that nothing drives the level it has in the FPGA, as nextpnr writes it into the bitstream."""
     kind, on, params = cell["type"], cell["connections"], cell["parameters"]
+    if kind == "TRELLIS_COMB":                                  # an open one of these can be missing
+        cell["port_directions"] |= dict.fromkeys("ABCD", "input")
     for port in [p for p, way in cell["port_directions"].items() if way == "input" and not driven.intersection(on.get(p, []))]:
         level = "0"
-        if kind == "TRELLIS_COMB" and port in ("A", "B", "C", "D"):
+        if params.get("MODE") == "CCU2" and port in ("A", "B", "C", "D"):
             level = "1"
         elif kind == "TRELLIS_FF" and port == "LSR":            # no reset
             level = "1" if params.get("LSRMUX") == "INV" else "0"
@@ -180,7 +182,8 @@ ECP5 = Family(
                                           + [f'FREQUENCY PORT "{p}" {f:.6f} MHZ;\n' for p, f in mhz.items()]),
     fit=lambda options, files: [*options, "--lpf", files["constraints"], "--textcfg", files["fitted"], "--write", files["fitted"].with_name("wired.json")],
     pack=_ecp5_pack, ending="bit", tested="the wired design",
-    untested="no open program reads an ECP5's bitstream back into Verilog. What was tested is the placed and wired design that nextpnr wrote it from")
+    untested="the one program that makes Verilog of an ECP5's bitstream (Project Trellis's ecp_vlog.py) leaves RAM blocks out and is in no package. "
+             "What was tested is the placed and wired design that the bitstream was written from")
 
 
 # ----------------------------------------------------------------------------- the parts

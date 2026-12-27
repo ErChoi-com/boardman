@@ -65,7 +65,7 @@ module TRELLIS_IO #(parameter DIR = "INPUT", DATAMUX_ODDR = "PADDO", DATAMUX_MDD
 );
     generate
         if (DIR == "INPUT") assign O = B;
-        else if (DIR == "OUTPUT") assign B = I;
+        else if (DIR == "OUTPUT") assign B = T ? 1'bz : I;
         else $error("a pin of both ways");
     endgenerate
 endmodule
