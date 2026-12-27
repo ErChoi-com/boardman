@@ -203,7 +203,8 @@ class _Reader:
     def _leds_buttons(self) -> None:
         leds, buttons = _leds_buttons(self.S, lambda pin: pin)
         for ref, d in sorted(leds.items()):
-            if self._open(d["pin"]):
+            shows_another = any(f["type"] in (*DRIVES, *OPEN) for f in self.far[d["pin"]] if not f["connector"])    # that chip's line, not ours
+            if self._open(d["pin"]) and not shows_another:
                 self.take(d["pin"], "GPIO_Output", f"{ref} lights when {d['active']}", on=int(d["active"] == "high"), part=ref, kind="led")
         for ref, d in sorted(buttons.items()):
             pin = d["pin"]
