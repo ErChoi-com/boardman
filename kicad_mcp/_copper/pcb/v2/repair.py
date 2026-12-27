@@ -75,6 +75,7 @@ NEG_MOVES = 8              # connections one chain may move at most (victims and
 NEG_RIP_LIMIT = 3          # a connection moved this often by kept chains (in one repair run) stays where it is
 CONTEST_PRICE = 80.0       # rip-up over the whole board (``contest``): factor on a connection's rip price at first ...
 CONTEST_STEP = 1.3         # ... and what it is multiplied by each time the connection had to move
+CONTEST_PATIENCE = 6       # ... turns without a better board, per connection still open, before it goes back to the best one
 CONTEST_REACH_MM = 5.0     # ... how far beyond its two ends a connection may go round
 CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at these prices it looks everywhere before it rips
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
@@ -1860,6 +1861,23 @@ def negotiate(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> dict:
     return out
 
 
+def _lift_dogbones(ctx: Ctx, pids) -> list | None:
+    """Take out the dog-bones (a supply pad's stub and via) among these crossed pieces -> [(pad, where its vias stood)], or
+    None when one belongs to no pad that could get another."""
+    pmap, out, seen = _piece_map(ctx), [], set()
+    for p in (pmap[i] for i in sorted(pids) if i in pmap):
+        if not p.protected or p.id in seen:
+            continue
+        pad, group = _dogbone_of(ctx, pmap, p) if p.stage == "power" and _dep("power") is not None else (None, ())
+        if pad is None:
+            return None
+        seen.update(g.id for g in group)
+        out.append((pad, frozenset((q(g.x1), q(g.y1)) for g in group if g.kind == "via")))
+        for g in group:
+            ctx.state.remove(g.id)
+    return out
+
+
 def contest(ctx: Ctx, budget: Budget) -> StageReport:
     """Rip-up and re-route over the whole board (Freerouting's batch pass, PathFinder's rising prices).
 
@@ -1868,7 +1886,8 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
     the next one takes the cheapest way, through other nets' copper where going round is dearer, and what it pushed
     aside goes to the end of the queue. Moving a connection gets dearer each time it had to move, so nets with another
     way take it and the crowd thins out. The number of open connections may rise on the way: the best board seen is
-    what stays, so this never ends worse than it began. Fixed copper, pairs, escape stubs and vias into planes are not moved.
+    what stays, so this never ends worse than it began. Fixed copper and pairs are not moved; the escapes
+    of fine-pitch parts are (``fanout.dissolve``), and a supply pad's via is where the pad has another place for one.
     ``data``: {'before', 'after', 'turns', 'moved'}"""
     mem = memory(ctx)
     state = ctx.state
@@ -1881,10 +1900,16 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
         return [c.idx for c in sorted(signals, key=_rank) if state.status(c.idx) != "routed"]
 
     queue = missing()
-    out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0}
+    out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0, "restarts": 0}
     way = {"lateral": CONTEST_REACH_MM, "record": False}
     price: dict = {}                    # connection -> factor on its rip price
-    idle = 0
+    idle = last = 0
+    if _dep("fanout") is not None:
+        _dep("fanout").dissolve(ctx)
+        _dbg("dissolved", len(queue), len(missing()))
+    power = ctx.history.get("power")
+    bones = power.get("dogbones") if isinstance(power, dict) and isinstance(power.get("dogbones"), dict) else {}
+    best_bones, walls = dict(bones), set()
     best = state.score()
     saved: dict = {}
     tok = state.begin()
@@ -1898,35 +1923,63 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
             c = mem.conn(ctx, idx)
             out["turns"] += 1
             _save(ctx, [idx], saved)
-            soft = {pid: v * price.get(state.piece(pid).conn, CONTEST_PRICE) for pid, v in _soft_table(ctx, c, False, pours).items()}
+            soft = {pid: v * price.get(state.piece(pid).conn, CONTEST_PRICE)
+                    for pid, v in _soft_table(ctx, c, True, pours).items() if pid not in walls}
             rs = _route(ctx, c, budget, soft_cost=_pricer(soft), **way)
             crossed = sorted(i for i in rs["crossed"] if i >= 0 and mem.conn(ctx, i) is not None)
-            if not rs["ok"] and not crossed:
+            if not rs["ok"] and not rs["crossed"]:
                 queue.append(idx)
                 idle += 1               # as many of these in a row as wait: nobody finds a way, and nothing would change
                 continue
             idle = 0
-            if crossed:                 # a plan, nothing was laid yet
-                _save(ctx, crossed, saved)
+            if rs["crossed"]:           # a plan, nothing was laid yet
+                step, before, was = state.begin(), _save(ctx, [idx, *crossed]), dict(bones)
+                pads = _lift_dogbones(ctx, rs["crossed_pieces"])
                 for v in crossed:
                     _rip(ctx, v)
-                    price[v] = min(price.get(v, CONTEST_PRICE) * CONTEST_STEP, CONTEST_PRICE * 200)
-                aside = crossed + _cascade(ctx, crossed, saved)
-                out["moved"] += len(aside)
-                if not _route(ctx, c, budget, **way)["ok"]:
+                aside = crossed + _cascade(ctx, crossed, before)
+                laid = pads is not None and _route(ctx, c, budget, **way)["ok"] and \
+                    all(_dep("power").place_dogbone(ctx, pad, exclude=sites) for pad, sites in pads)
+                if not laid and (pads is None or pads):         # a supply pad finds no other place for its via: it keeps this one
+                    state.rollback(step)
+                    _restore(ctx, before)
+                    bones.clear()
+                    bones.update(was)
+                    walls.update(p for p in rs["crossed_pieces"] if state.piece(p).protected)
                     queue.append(idx)
-                queue += [v for v in sorted(aside, key=lambda i: _rank(mem.conn(ctx, i))) if v not in queue]
+                    continue
+                state.commit(step)
+                for i, old in before.items():
+                    saved.setdefault(i, old)
+                for v in crossed:
+                    price[v] = min(price.get(v, CONTEST_PRICE) * CONTEST_STEP, CONTEST_PRICE * 200)
+                out["moved"] += len(aside)
+                queue += [v for v in sorted([*aside, *(() if laid else (idx,))], key=lambda i: _rank(mem.conn(ctx, i))) if v not in queue]
             now = state.score()
             if now < best:
-                best, saved = now, {}
+                best, saved, best_bones, last = now, {}, dict(bones), out["turns"]
                 state.commit(tok)
                 tok = state.begin()
                 out["after"] = len(missing())
+                _dbg("BEST", out["turns"], [(mem.conn(ctx, i).net, mem.conn(ctx, i).a.pad, mem.conn(ctx, i).b.pad) for i in missing()])
+            elif out["turns"] - last > CONTEST_PATIENCE * max(10, out["after"]):
+                state.rollback(tok)         # it wandered off: from the best board again, at the prices learnt on the way
+                _restore(ctx, saved)
+                bones.clear()
+                bones.update(best_bones)
+                saved, last = {}, out["turns"]
+                tok = state.begin()
+                out["restarts"] += 1
+                queue = missing()
+                turn = out["restarts"] % max(1, len(queue))
+                queue = queue[turn:] + queue[:turn]
             _dbg(out, len(missing()), c.net)
     finally:
         ctx.cfg.effort = effort
         state.rollback(tok)
         _restore(ctx, saved)
+        bones.clear()
+        bones.update(best_bones)
     rep.routed, rep.failed = out["before"] - out["after"], out["after"]
     rep.score, rep.work = state.score(), budget.used - used0
     rep.notes.append(f"rip-up at rising prices: {out['before']} open connection(s) became {out['after']} in "

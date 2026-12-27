@@ -436,6 +436,23 @@ def undo(ctx: Ctx) -> int:
     return n
 
 
+def dissolve(ctx: Ctx) -> int:
+    """The escapes become ordinary copper: each stub goes to a connection routed over it, which then ends at its pad again and
+    can be moved like any other, and a stub nobody uses goes away. For a stage that rips up the board: the escapes were
+    drawn before anything else was known, and one that stands in the way would stand there for good. -> pads"""
+    reg, st, conns = registry(ctx), ctx.state, _conn_by_idx(ctx)
+    books = [rec for _key_, rec in sorted(reg["by_pad"].items())]
+    reg["by_pad"].clear()
+    for rec in books:
+        used = [ci for ci, _end in sorted(rec["orig"]) if ci in conns and _status(ctx, conns[ci]) == "routed"]
+        stubs = [st.piece(pid) for pid in rec["pieces"] if ctx.oracle.has_piece(pid)]
+        _drop(ctx, rec)
+        for p in stubs if used else ():
+            st.add(net=p.net, conn=used[0], kind=p.kind, layer=p.layer, x1=p.x1, y1=p.y1, x2=p.x2, y2=p.y2, w=p.w, drill=p.drill,
+                   stage="detail", target_w=p.target_w)
+    return len(books)
+
+
 # ── jobs: one pad that wants an escape ────────────────────────────────────
 class _Job:
     __slots__ = ("pad", "key", "net", "conns", "width", "neck", "cl", "clr", "via", "layer", "partner", "offlayer",

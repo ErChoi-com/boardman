@@ -152,6 +152,20 @@ def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
     assert G._delicate(b, {"diff_pairs": [{"p": "D+", "n": "D-", "gap": 0.2, "width": 0.2}]}) == {"D+": {"D+", "D-"}, "D-": {"D+", "D-"}}
 
 
+def test_a_pair_the_boards_rules_name_goes_first_too(board):
+    """Mistake caught: only the plan's pairs went first. One defined with add(diff_pair) or in the rules file waited until the
+    supply's track beside its pin had shut it in."""
+    from kicad_mcp.diff_pairs import define_diff_pair
+    for ref, x in (("R1", 110), ("R2", 140)):
+        for k, y in enumerate((118, 121)):
+            B.place_footprint(board, R0603, f"{ref}{k}", "x", x, y)
+    for k, n in enumerate(("D+", "D-")):
+        R.assign_net(board, n, [f"R1{k}.2", f"R2{k}.1"])
+    define_diff_pair(board, "D+", "D-", 0.2, 0.2)
+    assert G._delicate_first(board, None, None)["closed"] == 2
+    assert {t.GetNetname() for t in load(board).GetTracks()} == {"D+", "D-"}
+
+
 def _shut(board, layers):
     """R1.2 to R2.1 with a wall of net W between them on each of the layers, over the whole height of the board."""
     b = load(board)
