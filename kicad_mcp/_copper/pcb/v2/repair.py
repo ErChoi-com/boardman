@@ -1954,6 +1954,9 @@ def contest(ctx: Ctx, budget: Budget) -> StageReport:
                 for v in crossed:
                     price[v] = min(price.get(v, CONTEST_PRICE) * CONTEST_STEP, CONTEST_PRICE * 200)
                 out["moved"] += len(aside)
+                for v in sorted(aside, key=lambda i: _rank(mem.conn(ctx, i))):      # at once, while the room it left is still there
+                    _route(ctx, mem.conn(ctx, v), budget, **way)
+                aside = [v for v in aside if state.status(v) != "routed"]
                 queue += [v for v in sorted([*aside, *(() if laid else (idx,))], key=lambda i: _rank(mem.conn(ctx, i))) if v not in queue]
             now = state.score()
             if now < best:

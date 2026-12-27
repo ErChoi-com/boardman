@@ -16,7 +16,6 @@ import pcbnew
 from .app import check_not_open, forget, load, mcp, save
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
-from .diff_pairs import _read_pairs
 from .track_ends import seat_ends, trim_tails
 
 
@@ -169,10 +168,11 @@ def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
     return outer
 
 
-def _delicate(b, plan: dict | None, ruled: list | tuple = ()) -> dict[str, set]:
+def _delicate(b, plan: dict | None) -> dict[str, set]:
     """{net: the nets that stand or fall with it} for what has no second way: a crystal's two nets, which are short, stay on
-    their layer and may take no via, and the differential pairs of the plan and of the board's rules (ruled), which want one
-    lane wide enough for both. An oscillator's supply is no such net, though its footprint is called one: it has more pads."""
+    their layer and may take no via, and the plan's differential pairs, which want one lane wide enough for both. (Pairs only the board's
+    rules name don't go first: laid as fixed copper before the crowd they shut in more than they gained, 55 connections open against 43 on
+    an FPGA board.) An oscillator's supply is no such net, though its footprint is called one: it has more pads."""
     from .netlist_design import GROUND
     from .placer import is_crystal
     names, pads = [str(n) for n in b.GetNetsByName().keys() if str(n)], Counter(p.GetNetname() for p in b.GetPads())
@@ -182,7 +182,7 @@ def _delicate(b, plan: dict | None, ruled: list | tuple = ()) -> dict[str, set]:
             mine = {n for n in (p.GetNetname() for p in f.Pads()) if n and not GROUND.match(n) and pads[n] <= SMALL_NET}
             out.update({n: {n} for n in mine - _poured(b)})
     pairs = (plan if isinstance(plan, dict) else {}).get("diff_pairs")
-    for d in [*(pairs if isinstance(pairs, list) else ()), *ruled]:
+    for d in pairs if isinstance(pairs, list) else ():
         both = [n for n in names for k in "pn" if isinstance(d, dict) and isinstance(d.get(k), str) and _names(d[k], n)]
         out.update({n: set(both) for n in both})
     return out
@@ -192,7 +192,7 @@ def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) 
     """What has no second way goes before anything else (_delicate): a wide track or a ground via laid there first leaves
     it none. {} when that closed nothing."""
     from ._copper.pcb.guided import session
-    mine = sorted(n for n in _delicate(load(board_path), plan, _read_pairs(board_path)) if nets is None or any(_names(p, n) for p in nets))
+    mine = sorted(n for n in _delicate(load(board_path), plan) if nets is None or any(_names(p, n) for p in nets))
     if not mine:
         return {}
     out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
@@ -271,7 +271,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
         still = {n for u in opens for n in u["nets"]}
-        delicate = _delicate(b, plan, _read_pairs(board_path))
+        delicate = _delicate(b, plan)
         if rounds:
             close = int(GIVE_WAY_MM[0] * 1e6)
             still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
