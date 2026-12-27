@@ -41,10 +41,11 @@ class Spacing:
     clearance: gap between part outlines; text_clearance: margin round reference/value text;
     pin_lane: free run in front of each IC/connector pin; sat_lane: the same for small parts;
     block_gap: gap between blocks; margin: page border; label_length: a wire longer than this
-    becomes a pair of net labels (0: never)."""
+    becomes a pair of net labels (0: never); decap_max: how far from its pin the drawing check lets a
+    capacitor to ground stand (0: any)."""
     FIELDS = (("clearance", 5.08, 0, 50.8), ("text_clearance", 1.27, 0, 25.4), ("pin_lane", 5.08, 0, 50.8),
               ("sat_lane", 2.54, 0, 50.8), ("block_gap", 12.7, 0, 101.6), ("margin", 25.4, 0, 101.6),
-              ("label_length", 63.5, 0, 2000))
+              ("label_length", 63.5, 0, 2000), ("decap_max", 38.1, 0, 254))
 
     def __init__(self, **kw):
         for name, default, lo, hi in self.FIELDS:
@@ -63,6 +64,8 @@ class Spacing:
 
 
 DEFAULT = Spacing()
+TRIES = 24      # how often the satellites of a crowded chip go down again while a capacitor stands too far out
+RISES = 1.25, 0.6, 2.0, 0.9, 3.0     # what a step up costs a capacitor over an upward pin, against one across: the first, then the retries'
 PAPERS = [("A4", 297, 210), ("A3", 420, 297), ("A2", 594, 420), ("A1", 841, 594), ("A0", 1189, 841)]
 _GROUND = re.compile(r"GND|VSS|VEE|0V|COM|RTN", re.I)
 
@@ -139,6 +142,9 @@ class _Item:
         self.spots = {k: (x + sx, y + sy) for k, (sx, sy) in spots.items()}
         self.core = [_grow(_shift(outline, x, y), sp.clear)] + [_grow(_shift(t, x, y), sp.text_clearance) for t in texts]
         self.core += [_shift(b, x, y) for b in reserve]
+        # capacitors side by side are one bank: half the gap holds them apart, and more of them stand near their pin
+        self.bank = [_grow(b, -d / 2) for b, d in zip(self.core, [sp.clear] + [sp.text_clearance] * len(texts) + [0] * len(reserve))] \
+            if ref_prefix(part.ref) == "C" else None
         self.ntext = len(texts)
         self.body = _shift(outline, x, y)
         self.lane_gap = min(sp.clear, 1.27)  # a pin run only needs room for a wire
@@ -157,11 +163,11 @@ class _Item:
 
     def clashes(self, other, my_skip=None, their_skip=None, their_texts=True):
         """Body/text against body/text with the full gap; bodies against pin runs with a small one."""
-        mine = self.core
-        theirs = other.core if their_texts else other.core[:1] + other.core[1 + other.ntext:]
+        mine, core = (self.bank, other.bank) if self.bank and other.bank else (self.core, other.core)
+        theirs = core if their_texts else core[:1] + core[1 + other.ntext:]
         if any(_ov(a, b) for a in mine for b in theirs):
             return True
-        my_body = [_grow(self.body, self.lane_gap)] + self.core[1:]
+        my_body = [_grow(self.body, self.lane_gap)] + mine[1:]
         their_body = [_grow(other.body, other.lane_gap)] + theirs[1:]
         if any(_ov(a, b) for a in my_body for n, b in other.lanes.items() if n != their_skip):
             return True
@@ -424,7 +430,7 @@ def _rotations(part):
     return out
 
 
-def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False, wide=1):
+def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser=False, wide=1, rise=1.25):
     sp = sp or DEFAULT
     """(cost, x, y, rot, reserve boxes) spots for a satellite whose pin `near` connects at point P,
     where o is the direction away from what it serves. wide: how many times further out to look."""
@@ -466,7 +472,7 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
                         continue
                     cost = a + 1.2 * (ty - P[1]) + pen
                 elif mode == "decap" and o == (0, -1):
-                    cost = 1.25 * a + abs(b) + pen  # upward supply pin: the rail is up a, across b; lower wins ties
+                    cost = rise * a + abs(b) + pen  # upward supply pin: the rail is up a, across b; lower wins ties
                 else:
                     cost = a + 1.5 * abs(b) + pen
                 ox_, oy_ = _snap(tx - nx), _snap(ty - ny)
@@ -475,7 +481,7 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
         # below the rail may be full of the next pins' parts: the rail can also step out and rise,
         # the cap standing beside the riser as on an upward supply pin (one more bend)
         for c in _sat_candidates(part, mode, near, (P[0] + o[0] * 2.54, P[1]), (0, -1), pin_net, sp, min_a,
-                                 _riser=True, wide=wide):
+                                 _riser=True, wide=wide, rise=rise):
             cands.append((c[0] + 6,) + c[1:])
     cands.sort(key=lambda c: (c[0], c[3], c[1], c[2]))
     return cands
@@ -484,7 +490,8 @@ def _sat_candidates(part, mode, near, P, o, pin_net, sp=None, min_a=5.08, _riser
 def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     """Anchor at its own origin, satellites around it. Returns items keyed by part key.
     Crowded sides depend on who goes first, so a few sibling orders are tried and the one that keeps
-    the satellites closest to their pins wins (an unplaced one counts as very far)."""
+    the satellites closest to their pins wins (an unplaced one counts as very far). Capacitors to ground that still
+    stand further out than decap_max go first in another try, up to TRIES times."""
     def keys(sk):
         a = att[sk]
         return a[0] == "decap", a[2]
@@ -514,18 +521,36 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
     orders = [lambda sk: (keys(sk), 0),                      # in-line parts first, then caps
               lambda sk: ((not keys(sk)[0], keys(sk)[1]), 0),  # caps first
               lambda sk: (keys(sk)[1], keys(sk)[0])]           # by parent pin
+    reach = (sp or DEFAULT).decap_max
+
+    def astray(items, a2, sk):
+        """A capacitor to ground further than decap_max from every pin of the anchor on its net, or left without a place."""
+        a = att[sk]
+        if a[0] != "decap" or not reach or ref_prefix(by_key[sk].ref) != "C":
+            return False
+        if a2.get(sk) is None or sk not in items:
+            return True
+        x, y, _ = items[sk].pins[a[3]]
+        net = pin_net.get(f"{sk[0]}.{a[3]}")
+        at = [p for n, p in items[anchor.key].pins.items() if pin_net.get(f"{anchor.ref}.{n}") == net]
+        return bool(at) and min(abs(x - px) + abs(y - py) for px, py, _ in at) > reach + 0.01
     best = None
     seen = set()
-    for key in orders:
+    off, last, more = set(), [], 0
+    while orders or off and more < TRIES:
+        # after the set orders: those the last try left astray go down before the rest, in rows higher or lower over the chip
+        more += not orders
+        rise = RISES[more % len(RISES)]
+        key = orders.pop(0) if orders else lambda sk: (sk not in off, last.index(sk) if sk in last else 0)
         so = {k: sorted(v, key=key) if k == anchor.key or k in att else list(v) for k, v in sats_of.items()}
         if anchor.key in so:
             so[anchor.key] = lowest_first(so[anchor.key])
-        sig = tuple((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
+        sig = rise, *((k, tuple(v)) for k, v in sorted(so.items(), key=lambda kv: str(kv[0])))
         if sig in seen:
             continue
         seen.add(sig)
         a2 = dict(att)
-        items = _place_block_once(anchor, so, a2, by_key, pin_net, sp)
+        items = _place_block_once(anchor, so, a2, by_key, pin_net, sp, rise)
         score, far = 0.0, 0
         stack, mine = [anchor.key], []
         while stack:
@@ -543,13 +568,15 @@ def _place_block(anchor, sats_of, att, by_key, pin_net, sp=None):
             dist = math.hypot(sx - ppx, sy - ppy)
             far += dist > 12.7 + 0.01  # past a hand's reach of its pin it reads as unrelated
             score += dist
-        score = (far, score)
+        off = {sk for sk in mine if astray(items, a2, sk)}
+        score = (len(off), far, score)
         if best is None or score < best[0]:
             best = (score, items, a2)
+        last = so.get(anchor.key, [])
     return best[1]
 
 
-def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None):
+def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None, rise=1.25):
     items = {anchor.key: _Item(anchor, 0.0, 0.0, anchor.rot, anchor.mirror, sp=sp)}
     order = []
 
@@ -575,7 +602,7 @@ def _place_block_once(anchor, sats_of, att, by_key, pin_net, sp=None):
         # a decap with no room by its pin looks twice as far out along its rail before it is parked
         for wide in (1, 2) if mode == "decap" else (1,):
             for cost, x, y, rot, mir, reserve in _sat_candidates(part, mode, near, (px, py), po, pin_net, sp, min_a,
-                                                                 wide=wide):
+                                                                 wide=wide, rise=rise):
                 it = _Item(part, x, y, rot, mir, lanes=False, reserve=reserve, sp=sp)
                 clash = False
                 for ok, other in items.items():
@@ -1218,7 +1245,7 @@ def auto_layout_schematic(schematic_path: str, nets: dict, power: dict | None = 
     from .style import load as _style
     st = _style(schematic_path) if isinstance(schematic_path, str) and Path(schematic_path).exists() else _style()
     given = dict(clearance=clearance, text_clearance=text_clearance, pin_lane=pin_lane, sat_lane=sat_lane,
-                 block_gap=block_gap, margin=margin, label_length=label_length)
+                 block_gap=block_gap, margin=margin, label_length=label_length, decap_max=None)
     sp = Spacing(**{k: (st[k] if v is None else v) for k, v in given.items()})
     if ground_symbol is None:
         ground_symbol = st["ground_symbol"]

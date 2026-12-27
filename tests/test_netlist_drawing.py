@@ -154,3 +154,24 @@ CLK: U1.6 R4.2
 NC: U1.2 U1.7
 """
     assert not _issues(_design(work, net), "power_upside_down", "floating_cap")
+
+
+def test_a_chip_with_many_capacitors_has_them_all_near_and_wired(work):
+    """Mistake caught: whoever came last found the room by the supply pin taken and stood past decap_max, or was left on its
+    own; nothing tried it again with those first. Six capacitors and two pull-ups at a chip's row of
+    supply pins, and a filter on each of its nearest inputs."""
+    net = f"""U1 MCU_ST_STM32F0:STM32F072CBUx STM32F072CBU6 -
+C1-C6 C "100n 16V" 0402
+C7 C "10n 50V" 0402
+C8 C "1u 16V" 0402
+R1-R4 R 10k 0402
+J1 {CON.format(4)}
++3V3: J1.1 U1.VDD U1.VDDA U1.VDDIO2 U1.VBAT C1.1 C2.1 C3.1 C4.1 C5.1 C6.1 R1.1 R2.1
+GND: J1.2 U1.VSS U1.VSSA C1.2 C2.2 C3.2 C4.2 C5.2 C6.2 C7.2 C8.2 R3.2 R4.2
+A: U1.PC13 R1.2 J1.3
+B: U1.PC14 R2.2 J1.4
+SENSE: U1.PA0 R3.1 C7.1
+SENSE2: U1.PA1 R4.1 C8.1
+NC: U1.*
+"""
+    assert not _issues(_design(work, net), "cap_far_from_pin", "floating_cap")
