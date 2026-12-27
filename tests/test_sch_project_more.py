@@ -131,6 +131,7 @@ def test_copied_symbol_has_the_source_pins_and_places(project):
     pins = lambda info: sorted((p["number"], p["name"], p["type"], p["unit"], p["x_mm"], p["y_mm"]) for p in info["pins"])
     P.matches_reference(f, ref, gen, eq=lambda a, b: pins(a) == pins(b) and a["units"] == b["units"]
                         and a["extends"] is None, seeds=range(10))
+    M.copy_library_symbol("Amplifier_Operational:LM358", project["project"], "copies", overwrite=True)
     info = M.get_symbol_info("copies:LM358", project["project"])
     assert info["units"] == 3
     M.copy_library_symbol("Device:R", project["project"], "copies", overwrite=True)

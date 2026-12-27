@@ -56,7 +56,7 @@ def _sense(c):
 def _gen(rng):
     c = {"rail": rng.choice(list(_RAIL_V)), "r1": rng.choice(["10k", "22k", "47k"]),
          "r2": rng.choice(["10k", "22k", "47k"])}
-    c["r3"] = {"+3V3": "100", "+5V": "330", "+12V": "1k"}[c["rail"]]
+    c["r3"] = {"+3V3": "100", "+5V": "330", "+12V": "2.2k"}[c["rail"]]      # 1k would burn 0.1 W in a 0603
     return c
 
 

@@ -203,7 +203,9 @@ def test_round_corners_keeps_tracks_connected(project):
         assert all(n in (1, 2) for n in after.values()), f"a joint grew (zero-length segment?): {after}"
         assert len(arcs) == r["rounded"], "reported a different number of arcs than were saved"
         for rad, ln in arcs:
-            assert rad <= pcbnew.FromMM(c["r"]) + 1000 and ln > 0, f"arc radius {rad} > {c['r']} mm"
+            # the arc's ends and middle are whole nm: where it hardly bows out, that alone moves its radius
+            bow = rad * (1 - math.cos(ln / rad / 2))
+            assert rad <= pcbnew.FromMM(c["r"]) * (1 + 2 / bow) + 1000 and ln > 0, f"arc radius {rad} > {c['r']} mm"
         return True
 
     P.postcondition(f, _gen_polyline, holds, seeds=range(30), min_cases=15)

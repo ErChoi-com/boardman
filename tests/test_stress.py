@@ -41,10 +41,10 @@ def _new(work, name="s"):
     return create_project(str(work / f"{name}{_n[0]}"), name)["schematic"]
 
 
-def _chain(work, c2="220u 16V", c2_flipped=False, tvs="SMBJ16A"):
+def _chain(work, c2="220u 16V", c2_flipped=False, tvs="SMBJ16A", fuse="2A"):
     sch = _new(work, "chain")
     A = SC.add_symbol
-    A(sch, "Device:Polyfuse", 40, 40, ref="F1", value="2A", footprint="Fuse:Fuse_1812_4532Metric")
+    A(sch, "Device:Polyfuse", 40, 40, ref="F1", value=fuse, footprint="Fuse:Fuse_1812_4532Metric")
     SC.label_pin(sch, "F1.1", "VRAW")
     SC.connect_power(sch, "F1.2", "+12V")
     A(sch, "Device:D_TVS", 40, 90, ref="D2", value=tvs, footprint="Diode_SMD:D_SMB")
@@ -197,13 +197,10 @@ def test_unknown_power_path_rating_fails_unless_waived(work):
     """A power-path part with no rating fails the check (it is not quietly passed); waiving it with a
     reason removes the failure and lists the waiver. Off-path parts with no rating only warn.
     Catches: unknown ratings treated as fine, a waiver ignored, a waiver that hides other parts."""
-    chain = _chain(work)
+    chain = _chain(work, fuse="MF-MSMF200/16")      # a part number: "2A" would be its rating
     S = _S()
     base = {"i5": 0.2, "i3": 0.1, "fsw": 150e3, "eff": 0.8, "iq": 0.005, "th": 60.0, "if_avg": 3.0, "vf": 0.5,
             "isat": 6.0, "irms": 5.0, "rip_in": 2.0, "rip_out": 2.0, "ihold": 2.0}
-
-    def gen(rng):
-        return rng.choice([("L1", "isat"), ("L1", "irms"), ("F1", "ihold"), ("C2", "ripple_a")])
 
     def check(x):
         ref, key = x
@@ -221,7 +218,8 @@ def test_unknown_power_path_rating_fails_unless_waived(work):
         others = [f for f in out["findings"] if f["part"] == "U2"]
         assert others, "waiving one part hid the others"
 
-    P.for_all(gen, check, seeds=range(4))
+    for x in (("L1", "isat"), ("L1", "irms"), ("F1", "ihold"), ("C2", "ripple_a")):
+        check(x)
 
 
 def test_a_rail_with_no_load_fails(work):

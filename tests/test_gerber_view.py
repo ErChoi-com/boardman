@@ -106,11 +106,10 @@ def _board(seed: int, work: Path) -> dict:
 
 def _outline(board_path: str) -> list[float]:
     """The board outline as Gerber sees it: [x0, y0, x1, y1] with Y flipped."""
-    forget(board_path)
-    poly = pcbnew.SHAPE_POLY_SET()
-    load(board_path).GetBoardPolygonOutlines(poly, False)
-    bb = poly.BBox()
-    return [mm(bb.GetLeft()), -mm(bb.GetBottom()), mm(bb.GetRight()), -mm(bb.GetTop())]
+    forget(board_path)      # the drawings themselves: the outline KiCad makes of them has corners where they have arcs
+    at = [(d.GetBoundingBox(), d.GetWidth() / 2) for d in load(board_path).GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts]
+    return [mm(min(b.GetLeft() + w for b, w in at)), -mm(max(b.GetBottom() - w for b, w in at)),
+            mm(max(b.GetRight() - w for b, w in at)), -mm(min(b.GetTop() + w for b, w in at))]
 
 
 def _holes(board_path: str) -> dict:
@@ -165,7 +164,7 @@ def test_outline_extents_are_the_board_outline(work):
         want = _outline(_board(seed, work)["board"])
         assert _close(ext, want, TOL), f"Edge.Cuts extents {ext}, board outline {want}"
 
-    P.postcondition(f, lambda rng: rng.choice(list(BOARD_SEEDS)), holds, seeds=BOARD_SEEDS)
+    P.postcondition(f, lambda rng: rng.randrange(10 ** 6), holds, seeds=BOARD_SEEDS)     # boards of its own, new with every offset
 
 
 def test_drill_file_holds_every_hole(work):
