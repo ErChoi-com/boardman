@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
+G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
 from compare import hybrid
 from common import read_pairs, renode_cmd
 
@@ -21,6 +22,7 @@ def load(R: Path, repl: Path, log: Path) -> str:
     """Load one platform file in headless Renode; the first load error, LOADS, or NO RESULT."""
     with open(log, "w", encoding="utf-8", errors="replace") as fh:
         pr = subprocess.Popen(renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e",       # console: no shared telnet port
+                               "".join(f"include @{n.as_posix()}; " for n in G.needs(repl)) +   # our C# models first
                                f"mach create; machine LoadPlatformDescription @{repl.as_posix()}; echo \"{LOADED}\"; quit"],
                               cwd=R, stdout=fh, stderr=subprocess.STDOUT)
         try:
