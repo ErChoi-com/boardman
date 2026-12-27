@@ -179,6 +179,18 @@ def test_a_connectors_inputs_on_one_net_are_not_tied_inputs(work):
     assert not _has(res, "tied_inputs", where="warnings") and not _has(res, "tied_inputs"), res
 
 
+def test_a_usb_ports_data_lines_do_not_swing_to_its_5_v(work):
+    """Mistake caught: a host port's D+ and D- said to drive the 3.3 V USB chip up to VBUS, 5.25 V."""
+    import _validation as V
+    sch = V.schematic(work / "usb", {"J1": ("Connector:USB_A", "USB_A"), "U1": ("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6")}, {
+        "+5V": ["J1.1"], "GND": ["J1.4", "U1.8"], "DP": ["J1.3", "U1.33"], "DM": ["J1.2", "U1.32"]})
+    it = {"rails": {"+5V": R5}, "parts": {"U1": {"vin_max": 3.6, "vih": 2.0}}}
+    res = _S().check_signals(sch, it)
+    assert not _has(res, "cross_domain") and not res["warnings"], res
+    it["parts"]["U1"]["vin_max"] = 3.3       # a chip that doesn't take what USB allows is still found
+    assert _has(_S().check_signals(sch, it), "cross_domain")
+
+
 def _i2c(work, pull=None):
     sch = _new(work)
     SC.add_symbol(sch, "Sensor_Temperature:LM75B", 60, 60, ref="U1", value="LM75B", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
