@@ -1,12 +1,15 @@
 {
  "ubuntu-24.04": {
-  "tests/test_chip_layout.py": [4, "the job 'chip layout' runs them: it has LibreLane and its 2 GB chip kit"]
+  "tests/test_chip_layout.py": [6, "the job 'chip layout' runs them: it has LibreLane and its 2 GB chip kit"]
  },
  "windows-2022": {
   "tests/test_backends.py": [14, "the RP2040's third of the contract: no Pico SDK on the Windows runner"],
-  "tests/test_chip_layout.py": [5, "the job 'chip layout' runs them: it has LibreLane (which has no Windows build) and its 2 GB chip kit"],
+  "tests/test_chip_layout.py": [7, "the job 'chip layout' runs them: it has LibreLane (which has no Windows build) and its 2 GB chip kit"],
+  "tests/test_chip_makers.py": [5, "LibreLane has no Windows build, so neither has the long check"],
   "tests/test_circuit_props.py": [14, "needs ngspice as a program; KiCad for Windows ships only its DLL"],
   "tests/test_cosim_gamepad.py": [1, "reads the simulator's memory use from /proc"],
+  "tests/test_fw_build.py": [1, "this computer's own programs are ELF files on Linux only"],
+  "tests/test_fw_create.py": [2, "the RP2040's two: no Pico SDK on the Windows runner"],
   "tests/test_fwsim_avr.py": [1, "stops a process with SIGSTOP"],
   "tests/test_fwsim_rp2040.py": [13, "no Pico SDK on the Windows runner"],
   "tests/test_live.py": [5, "no display of its own to give KiCad's editor on the Windows runner"],

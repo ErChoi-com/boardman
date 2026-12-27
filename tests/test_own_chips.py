@@ -291,8 +291,8 @@ SPI_PINS = {"PA4": "CS", "PA5": "SCK", "PA6": "MISO", "PA7": "MOSI", "PA3": "IRQ
 FUNCTIONS = {"PA4": "GPIO_Output", "PA5": "SPI1_SCK", "PA6": "SPI1_MISO", "PA7": "SPI1_MOSI", "PA9": "USART1_TX"}
 
 
-def _board(work: Path, name: str, chips: dict, nets: dict, pulled=()) -> tuple[str, str]:
-    """An STM32F072 with each chip of {ref: folder}, its symbol made from what check returns; nets: {net: [pins]} besides the
+def _board(work: Path, name: str, chips: dict, nets: dict, pulled=(), pins_of=None) -> tuple[str, str]:
+    """An STM32F072 with each chip of {ref: folder}, its symbol made from what check returns, or from pins_of(built); nets: {net: [pins]} besides the
     supply, those in pulled with 10k to +3V3. RST_N is on +3V3 unless in nets. A chip's other pins not in nets are left open. Returns the schematic and the firmware's pin file."""
     from kicad_mcp import schematic as SC
     from kicad_mcp.custom_parts import create_symbol
@@ -303,13 +303,14 @@ def _board(work: Path, name: str, chips: dict, nets: dict, pulled=()) -> tuple[s
     numbers, symbols = {"U1": STM32}, {}
     for i, (ref, folder) in enumerate(chips.items()):
         built = build(load(folder))
-        pins, part = C.symbol_pins(built), built.description.part
+        pins, part = (pins_of or C.symbol_pins)(built), built.description.part
         if part not in symbols:
             symbols[part] = create_symbol(str(d), part, pins)["lib_id"]
         SC.add_symbol(sch, symbols[part], 190, 60 + 70 * i, ref=ref, value=part)
         numbers[ref] = {p["name"]: p["number"] for p in pins}
-        SC.connect_power(sch, f"{ref}.{numbers[ref]['VDD']}", "+3V3")
-        SC.connect_power(sch, f"{ref}.{numbers[ref]['GND']}", "GND")
+        for p in pins:
+            if net := {"VDD": "+3V3", "GND": "GND"}.get(p["name"]):
+                SC.connect_power(sch, f"{ref}.{p['number']}", net)
         if "RST_N" in numbers[ref] and not any(f"{ref}.RST_N" in ends for ends in nets.values()):
             SC.connect_power(sch, f"{ref}.{numbers[ref]['RST_N']}", "+3V3")
     for net, ends in nets.items():
