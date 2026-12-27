@@ -848,6 +848,7 @@ BIG_MM2 = 60.0          # a courtyard this big goes to the other side only when 
 
 # ── the placer ────────────────────────────────────────────────────────────
 NO_ROOM = 1e3       # what a member that finds no room costs its group, in mm of broken limits
+SPREAD_MM = 3.0        # limits a group of parts may miss, added up, before its chip looks over the whole board for a better place
 
 
 class Placer:
@@ -1202,7 +1203,7 @@ class Placer:
                         best = (key, spot, k, fs)
                     self._unplace(placed)
             self._unplace([a])
-            if i + 1 == near and best[0][0] >= NO_ROOM:     # some member found no room at any of them: look farther off
+            if i + 1 == near and best[0][0] > SPREAD_MM:    # torn apart, or no room for one of them, at every spot: look farther off
                 b = self.box
                 if self.two and a.if_no_room:
                     a.sides = ("top", "bottom")
@@ -1417,7 +1418,23 @@ class Placer:
         along_x = edge in ("top", "bottom")
         return 0 if (w >= h) == along_x else 90
 
-    def run(self):
+    def missed(self) -> tuple[float, dict]:
+        """(mm by which the hard limits are missed, all together; {regulator: mm, of its power stage alone})."""
+        pos = lambda ref, i: self.by_ref[ref].pad_pos(self.by_ref[ref].pads[i])  # noqa: E731
+        whole, stage = 0.0, {st["regulator"].ref: 0.0 for st in self.stages}
+        for lim in {id(x): x for lims in self.limits_of.values() for x in lims}.values():
+            on = [self.by_ref[r] for r in limit_refs(lim)]
+            if not all(q.placed for q in on):
+                continue
+            mm_off = limit_excess(lim, pos, lambda r: self.by_ref[r].rect(), self.apart_mm(lim))
+            whole += mm_off
+            of = {q.stage or q.ref for q in on}
+            if len(of) == 1 and of <= set(stage):
+                stage[of.pop()] += mm_off
+        return whole, stage
+
+    def run(self, head=()):
+        """head: the regulators whose power stage goes down before everything else of a board placed on both sides."""
         parts = [p for p in self.parts if not p.fixed]
         mcu = self.mcu
         conns = [p for p in parts if p.role == "connector"]
@@ -1531,7 +1548,8 @@ class Placer:
                 size[group[q.ref]] = size.get(group[q.ref], 0.0) + q.area()
             seq.sort(key=lambda q: q.ref in theirs)         # the chip before its caps
             first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs]
-            first.sort(key=lambda q: -size[group[q.ref]])       # the largest first; sorting keeps a stage's own order
+            turn = {ref: k for k, ref in enumerate(head)}
+            first.sort(key=lambda q: (turn.get(group[q.ref], len(turn)), -size[group[q.ref]]))     # head, then the largest; a stage keeps its order
             seq = first + [q for q in seq if q not in first]
         # generic parts: most-connected-to-placed first
         fixed_seq = [p for p in seq if p.role != "other" and p.role != "switch"]

@@ -954,14 +954,29 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
                                   [q for q in poly2 if q[2] is None], grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")
-    for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
-        by[x].avoid.add(y)
-        by[y].avoid.add(x)
     before = P.ratsnest(parts)
-    pl = ConstrainedPlacer(parts, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
-                           grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
-                           two_sided=two, want=cons["side"])
-    pl.run()
+
+    def start(head):
+        ps = _parts(snapshot, refs, keep, keepouts, two)
+        of = {p.ref: p for p in ps}
+        for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
+            of[x].avoid.add(y)
+            of[y].avoid.add(x)
+        got = ConstrainedPlacer(ps, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
+                                grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
+                                two_sided=two, want=cons["side"])
+        got.run(head)
+        return got
+    pl, head = start(()), []
+    while two and len(head) < TURNS:    # what goes down first takes the good place: a power stage torn apart goes before it next time
+        torn = [r for r, off in sorted(pl.missed()[1].items(), key=lambda x: -x[1]) if off > P.SPREAD_MM and r not in head]
+        if not torn:
+            break
+        head.insert(0, torn[0])
+        other = start(head)
+        rank = lambda q: (len(q.unplaced_refs), q.missed()[0])  # noqa: E731
+        pl = min(pl, other, key=rank)
+    parts = pl.parts
     unplaced = sorted(set(pl.unplaced_refs))
     info = None
     if optimize == "anneal":
@@ -983,6 +998,9 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     return {"moves": moves, "score_before": before, "score_after": P.ratsnest(parts), "unplaced": unplaced,
             "spacing": pl.spacing, "fill_ratio": round(pl.fill, 3), "roles": roles, "constraints_report": rep,
             "anneal": info, "principles_report": principles_report(snapshot, moves, rules, two)}
+
+
+TURNS = 3       # how often a power stage that came out torn is put first and the board placed again
 
 
 def _is_rect_poly(poly, bbox) -> bool:
