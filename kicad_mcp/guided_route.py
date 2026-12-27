@@ -33,6 +33,7 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
+PLACES = 8              # thin power tracks beside which signals make room one by one, at most (_room_for_power)
 ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
@@ -112,6 +113,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if seated:
                 out["ends_seated"] = seated
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
+            grown += _room_for_power(board_path, had, plan, nets, out, wide.get("widths_for_current") or {})
             if n or tails or grown or seated or crossed or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
         elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
@@ -386,6 +388,59 @@ def _widened(board_path: str, had: set, wide: dict) -> int:
             forget(board_path)
             return 0
     return n
+
+
+def _room_for_power(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict, wide: dict) -> int:
+    """A signal can go another way, a supply's current can't: where a power track of this run is still thinner than its
+    current asks because this run's signals stand beside it, those are taken up, it gets its width, and they are laid
+    again. All places at once, then one by one; each kept only when no connection is open that wasn't and DRC finds no
+    error more. Returns how many times that worked."""
+    from ._copper.pcb.guided import session
+    from .power_widths import beside_thin, widen
+    need = {n: w["width_mm"] for n, w in wide.items() if isinstance(w, dict)}
+    if not need:
+        return 0
+    b, made, tried = load(board_path), 0, set()
+    delicate = _delicate(b, plan)
+    spare = set(need) | set(delicate) | _poured(b)
+    mine = lambda b: {t.m_Uuid.AsString() for t in b.GetTracks()} - had  # noqa: E731
+    lack, by = beside_thin(b, need, mine(b), spare)
+    opens, errors = (len(x) if isinstance(x, list) else x for x in _look(board_path, nets, out)) if any(by.values()) else (0, 0)
+    ways = [plan]
+    if cut := [n for n, ground in _plane_layers(b).items() if not ground and n in (out.get("crosses_planes") or {})]:
+        g = (plan or {}).get("global") or {}        # what already goes across the supply's plane may do so again
+        ways.append({**(plan or {}), "global": {**g, "layers": [*(g.get("layers") or ["F.Cu", "B.Cu"]), *cut]}})
+    for k in range(PLACES + 1):
+        places = [set().union(*by.values())] if k == 0 else [v for u, v in sorted(by.items()) if v and u not in tried][:1]
+        if not places or not places[0]:
+            break
+        if k:
+            tried.add(next(u for u, v in sorted(by.items()) if v and u not in tried))
+        b, was = load(board_path), Path(board_path).read_bytes()
+        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in places[0]]:
+            b.Delete(t)
+        save(b, board_path)
+        forget(board_path)
+        drop_islands(board_path, had)
+        widen(board_path, need, mine(load(board_path)))
+        forget(board_path)
+        for way in ways:
+            session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+            forget(board_path)
+            now, bad = _look(board_path, nets, out)
+            if len(now) <= opens:
+                break
+        drop_islands(board_path, had)
+        forget(board_path)
+        b = load(board_path)
+        less, then = beside_thin(b, need, mine(b), spare)
+        if len(now) <= opens and bad <= errors and less < lack * 0.95:
+            lack, by, made = less, then, made + 1
+            tried &= set(by)
+        else:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+    return made
 
 
 def _poured(b) -> set:
