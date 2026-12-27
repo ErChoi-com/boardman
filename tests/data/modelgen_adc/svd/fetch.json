@@ -1,0 +1,22 @@
+[
+ {
+  "path": "cmsis-svd-data/data/STMicro/STM32F103xx.svd",
+  "url": "https://raw.githubusercontent.com/cmsis-svd/cmsis-svd-data/c65f8551e57c770344d229dcaa0bf838fa29aff4/data/STMicro/STM32F103xx.svd",
+  "sha256": "1d92b65aaf397a18a599fb6a840812015ad379cdcc0cc3687f673f63e7445367"
+ },
+ {
+  "path": "cmsis-svd-data/data/STMicro/STM32F407.svd",
+  "url": "https://raw.githubusercontent.com/cmsis-svd/cmsis-svd-data/c65f8551e57c770344d229dcaa0bf838fa29aff4/data/STMicro/STM32F407.svd",
+  "sha256": "e2afca4f03f654225886d8508551cb7ac8f3c95ee28f18953aad466ecb56e6d6"
+ },
+ {
+  "path": "cmsis-svd-data/data/STMicro/STM32L0x3.svd",
+  "url": "https://raw.githubusercontent.com/cmsis-svd/cmsis-svd-data/c65f8551e57c770344d229dcaa0bf838fa29aff4/data/STMicro/STM32L0x3.svd",
+  "sha256": "e01ece3aabc8a3c5a99d69c76db4a3c41054a2345f98b8c2e910c0862b153be0"
+ },
+ {
+  "path": "cmsis-svd-data/data/STMicro/STM32L15xC.svd",
+  "url": "https://raw.githubusercontent.com/cmsis-svd/cmsis-svd-data/c65f8551e57c770344d229dcaa0bf838fa29aff4/data/STMicro/STM32L15xC.svd",
+  "sha256": "0f8e3784a495bcd7f59a7d8a75363ab7e0879c245aa2979fc3d5cd0bdd617792"
+ }
+]

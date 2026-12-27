@@ -6,11 +6,13 @@ separator (the evaluation first ran on Windows): local_path() turns them into pa
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
 MODELGEN = Path(__file__).resolve().parents[1]
+CORE_SUFFIX = re.compile(r"_(?:CM\d+[A-Z]*(?:_CORE\d+)?|CORE\d+)$", re.I)   # one core's view of a chip: STM32H7x5_CM4
 RENODE_ENV = "RENODE"
 LAUNCHERS = ("renode.exe", "renode", "Renode.exe")   # portable Windows / portable Linux packages
 DOTNET_DLL = Path("bin") / "Renode.dll"               # the .deb / dotnet package: no launcher in the folder

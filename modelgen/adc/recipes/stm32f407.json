@@ -1,0 +1,378 @@
+{
+ "chip": "STM32F407",
+ "family": "F4",
+ "layout": "v1_f4",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
+ "manual": "RM0090 Rev 23",
+ "svd_file": "cmsis-svd-data/data/STMicro/STM32F407.svd",
+ "svd_peripheral": "ADC1",
+ "size": "0x100",
+ "size_source": "RM0090 Table 72 p.432 (ADC1 0x000 - 0x04C, ADC2 at 0x100)",
+ "registers": {
+  "SR": {
+   "offset": "0x00",
+   "reset": "0x0"
+  },
+  "CR1": {
+   "offset": "0x04",
+   "reset": "0x0"
+  },
+  "CR2": {
+   "offset": "0x08",
+   "reset": "0x0"
+  },
+  "SMPR1": {
+   "offset": "0x0C",
+   "reset": "0x0"
+  },
+  "SMPR2": {
+   "offset": "0x10",
+   "reset": "0x0"
+  },
+  "JOFR1": {
+   "offset": "0x14",
+   "reset": "0x0"
+  },
+  "JOFR2": {
+   "offset": "0x18",
+   "reset": "0x0"
+  },
+  "JOFR3": {
+   "offset": "0x1C",
+   "reset": "0x0"
+  },
+  "JOFR4": {
+   "offset": "0x20",
+   "reset": "0x0"
+  },
+  "HTR": {
+   "offset": "0x24",
+   "reset": "0xFFF"
+  },
+  "LTR": {
+   "offset": "0x28",
+   "reset": "0x0"
+  },
+  "SQR1": {
+   "offset": "0x2C",
+   "reset": "0x0"
+  },
+  "SQR2": {
+   "offset": "0x30",
+   "reset": "0x0"
+  },
+  "SQR3": {
+   "offset": "0x34",
+   "reset": "0x0"
+  },
+  "JSQR": {
+   "offset": "0x38",
+   "reset": "0x0"
+  },
+  "JDR1": {
+   "offset": "0x3C",
+   "reset": "0x0"
+  },
+  "JDR2": {
+   "offset": "0x40",
+   "reset": "0x0"
+  },
+  "JDR3": {
+   "offset": "0x44",
+   "reset": "0x0"
+  },
+  "JDR4": {
+   "offset": "0x48",
+   "reset": "0x0"
+  },
+  "DR": {
+   "offset": "0x4C",
+   "reset": "0x0"
+  }
+ },
+ "fields": {
+  "AWD": [
+   "SR",
+   0
+  ],
+  "EOC": [
+   "SR",
+   1
+  ],
+  "JEOC": [
+   "SR",
+   2
+  ],
+  "JSTRT": [
+   "SR",
+   3
+  ],
+  "STRT": [
+   "SR",
+   4
+  ],
+  "OVR": [
+   "SR",
+   5
+  ],
+  "EOCIE": [
+   "CR1",
+   5
+  ],
+  "AWDIE": [
+   "CR1",
+   6
+  ],
+  "JEOCIE": [
+   "CR1",
+   7
+  ],
+  "SCAN": [
+   "CR1",
+   8
+  ],
+  "DISCEN": [
+   "CR1",
+   11
+  ],
+  "RES": [
+   "CR1",
+   24,
+   2
+  ],
+  "OVRIE": [
+   "CR1",
+   26
+  ],
+  "ADON": [
+   "CR2",
+   0
+  ],
+  "CONT": [
+   "CR2",
+   1
+  ],
+  "DMA_EN": [
+   "CR2",
+   8
+  ],
+  "DDS": [
+   "CR2",
+   9
+  ],
+  "EOCS": [
+   "CR2",
+   10
+  ],
+  "ALIGN": [
+   "CR2",
+   11
+  ],
+  "SWSTART": [
+   "CR2",
+   30
+  ],
+  "L": [
+   "SQR1",
+   20,
+   4
+  ],
+  "DR_DATA": [
+   "DR",
+   0,
+   16
+  ],
+  "SQ1": [
+   "SQR3",
+   0,
+   5
+  ],
+  "SQ2": [
+   "SQR3",
+   5,
+   5
+  ],
+  "SQ3": [
+   "SQR3",
+   10,
+   5
+  ],
+  "SQ4": [
+   "SQR3",
+   15,
+   5
+  ],
+  "SQ5": [
+   "SQR3",
+   20,
+   5
+  ],
+  "SQ6": [
+   "SQR3",
+   25,
+   5
+  ],
+  "SQ7": [
+   "SQR2",
+   0,
+   5
+  ],
+  "SQ8": [
+   "SQR2",
+   5,
+   5
+  ],
+  "SQ9": [
+   "SQR2",
+   10,
+   5
+  ],
+  "SQ10": [
+   "SQR2",
+   15,
+   5
+  ],
+  "SQ11": [
+   "SQR2",
+   20,
+   5
+  ],
+  "SQ12": [
+   "SQR2",
+   25,
+   5
+  ],
+  "SQ13": [
+   "SQR1",
+   0,
+   5
+  ],
+  "SQ14": [
+   "SQR1",
+   5,
+   5
+  ],
+  "SQ15": [
+   "SQR1",
+   10,
+   5
+  ],
+  "SQ16": [
+   "SQR1",
+   15,
+   5
+  ]
+ },
+ "sections": {
+  "power": {
+   "version": "none",
+   "source": "RM0090 §13.3.1 p.392 (ADON powers on; conversion starts on SWSTART or JSWSTART)"
+  },
+  "calibration": {
+   "version": "none",
+   "source": "RM0090 ADC_CR2 p.420-422 has no calibration bit"
+  },
+  "enable": {
+   "version": "adon",
+   "source": "RM0090 §13.3.1 p.392; ADC_CR2 ADON p.422"
+  },
+  "start": {
+   "version": "swstart",
+   "source": "RM0090 ADC_CR2 SWSTART p.420"
+  },
+  "channels": {
+   "version": "sqr",
+   "slots": [
+    "SQ1",
+    "SQ2",
+    "SQ3",
+    "SQ4",
+    "SQ5",
+    "SQ6",
+    "SQ7",
+    "SQ8",
+    "SQ9",
+    "SQ10",
+    "SQ11",
+    "SQ12",
+    "SQ13",
+    "SQ14",
+    "SQ15",
+    "SQ16"
+   ],
+   "source": "RM0090 ADC_CR1 SCAN p.419; ADC_SQR1 L p.424"
+  },
+  "flags": {
+   "EOC": {
+    "clear": [
+     "write0",
+     "read_dr"
+    ],
+    "when": "eocs",
+    "source": "RM0090 ADC_SR EOC p.417; ADC_CR2 EOCS p.421"
+   },
+   "OVR": {
+    "clear": "write0",
+    "source": "RM0090 ADC_SR OVR p.417"
+   },
+   "STRT": {
+    "clear": "write0",
+    "source": "RM0090 ADC_SR STRT p.417"
+   },
+   "JEOC": {
+    "clear": "write0",
+    "source": "RM0090 ADC_SR p.417"
+   },
+   "JSTRT": {
+    "clear": "write0",
+    "source": "RM0090 ADC_SR p.417"
+   },
+   "AWD": {
+    "clear": "write0",
+    "source": "RM0090 ADC_SR p.417"
+   }
+  },
+  "overrun": {
+   "when": "dma_or_eocs",
+   "keep": "not_known",
+   "stops": "yes",
+   "blocks": "dma_and_starts",
+   "source": "RM0090 ADC_SR OVR p.417; §13.8.1 p.402 (conversion aborted, triggers ignored; DR content not stated)",
+   "on": "dr_unread"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "source": "RM0090 ADC_CR1 RES p.418; ALIGN p.421; RM0090 §13.4 p.398 Fig.50 (6-bit left alignment on a byte basis)",
+   "align6": "byte"
+  },
+  "dma": {
+   "version": "request_per_conversion",
+   "source": "RM0090 §13.8.1 p.402; ADC_CR2 DMA p.421"
+  },
+  "interrupts": {
+   "EOC": "EOCIE",
+   "AWD": "AWDIE",
+   "JEOC": "JEOCIE",
+   "OVR": "OVRIE",
+   "source": "RM0090 §13.12 ADC interrupts p.416; ADC_CR1 OVRIE p.418"
+  },
+  "stop": {
+   "version": "adon_off",
+   "source": "RM0090 §13.3.1 p.392"
+  }
+ },
+ "dma_request": {
+  "to": "dma2",
+  "number": 0,
+  "second": 4,
+  "source": "RM0090 Table 44 p.310 (ADC1 on DMA2 channel 0, streams 0 and 4)"
+ }
+}
