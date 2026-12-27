@@ -84,6 +84,8 @@ def renode_platform_dir() -> Path:
 
 
 _PERIPH = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
+_PERIPH_AT = re.compile(r"^(\w+):\s*([\w.]+)\s*@\s*\{\s*$")            # its addresses on lines of their own, as the H7's
+_AT = re.compile(r"^\s+sysbus\s*<?\s*(0x[0-9A-Fa-f]+|\d+)")
 _EXTEND = re.compile(r"^(\w+):\s*$")
 _PROP = re.compile(r"^\s+(\w+):\s*(.+?)\s*(?://.*)?$")
 _CONN = re.compile(r"^\s+(\d+)\s*->\s*(.+)$")
@@ -100,7 +102,7 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
         if path in seen or not path.is_file():
             return
         seen.add(path)
-        cur = None
+        cur = kind = None
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             m = re.match(r'^using\s+"(.+)"', line)
             if m:
@@ -112,9 +114,18 @@ def repl_info(cpu: str, folder: Path | None = None) -> dict:
                 cur = m.group(1)
                 info["periph"][cur] = {"type": m.group(2), "addr": int(m.group(3), 0), "props": {}}
                 continue
+            m = _PERIPH_AT.match(line)
+            if m:
+                cur, kind = m.groups()
+                continue
+            m = kind and _AT.match(line)
+            if m:
+                info["periph"][cur] = {"type": kind, "addr": int(m.group(1), 0), "props": {}}
+                kind = None
+                continue
             m = _EXTEND.match(line)
             if m:
-                cur = m.group(1)
+                cur, kind = m.group(1), None
                 continue
             if not line.strip() or not line[:1].isspace():
                 cur = None if line.strip() else cur
@@ -256,7 +267,7 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
 
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
-    not_simulated = list(ex["not_modelled"])
+    not_simulated = [*ex["not_modelled"], *ex["clock"]]
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))

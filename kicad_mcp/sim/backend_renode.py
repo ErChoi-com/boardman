@@ -288,7 +288,8 @@ def _snap():
     ev = ','.join(['"%s"' % e for e in _led_ev])
     del _led_ev[:]
     usb = _m['sysbus.' + USB].Drain() if USB else '[]'
-    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s}' % (t, regs, leds, ','.join(uarts), ev, usb))
+    hz = ','.join(['"%s":%d' % (n, int(_m['sysbus.' + n].Frequency)) for n in TIMERS])     # an H7's change with its clock registers
+    print('SNAP{"t":%r,"regs":[%s],"leds":[%s],"uart":{%s},"ev":[%s],"usb":%s,"hz":{%s}}' % (t, regs, leds, ','.join(uarts), ev, usb, hz))
 '''
 
 
@@ -388,7 +389,8 @@ class RenodeBackend(Backend):
             if any(q["port"] == port and q["line"] == line for q in p["pins"].values()):
                 timers.add(timer)
         self._moe = [t for t in sorted(timers) if t in p["timers"] and t in MOE_TIMERS]
-        for timer in sorted(t for t in timers if t in p["timers"]):
+        self._timers = sorted(t for t in timers if t in p["timers"])
+        for timer in self._timers:
             for name, off in TIMER_REGS + ((("BDTR", BDTR),) if timer in self._moe else ()):
                 self._reg_index.append((timer, name))
                 self._addrs.append(p["timers"][timer] + off)
@@ -443,7 +445,7 @@ class RenodeBackend(Backend):
         r.cmd("emulation SetGlobalAdvanceImmediately true")
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\nTIMERS = {self._timers!r}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
@@ -561,6 +563,8 @@ class RenodeBackend(Backend):
         regs: dict = {}
         for (owner, name), v in zip(self._reg_index, s["regs"]):
             regs.setdefault(owner, {})[name] = v
+        for timer, hz in s["hz"].items():
+            regs[timer]["HZ"] = hz              # what it counts at, before its prescaler
         events = []
         for e in s["ev"]:
             t, ref, on = e.split()

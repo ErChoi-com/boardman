@@ -44,7 +44,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 ## From the audit of the simulation code (86d853b)
 The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
-- SysTick on every chip but the STM32F0 runs at Renode's own figure unless the pin file gives the clock, and no result says so
 - a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
 - LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
 - generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)

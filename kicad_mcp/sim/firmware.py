@@ -7,8 +7,8 @@ checks and the export work for any chip:
    "pull": "up"|"down"|None, "dir": "out"|"in"|"analog"|"periph", "role": ("I2C1", "SCL")|None}}}
 Readers: STM32CubeMX .ioc; Zephyr devicetree (.overlay / .dts: gpios = <&gpioa 5 ...>, STM32
 pinctrl &i2c1_scl_pb6, nRF NRF_PSEL(UART_TX, 0, 6)); pins.json in the form above (function, label,
-pull per pin; optional "sysclk_hz", the core clock the simulation's SysTick runs at): the way in for any
-other chip or toolchain.
+pull per pin; optional "sysclk_hz", the core clock, at which SysTick runs, and for an STM32's timers "apb1_prescaler" and
+"apb2_prescaler" or the timers' own "apb1_timer_hz" and "apb2_timer_hz"): the way in for any other chip or toolchain.
 
 Pin names are normalised across vendors (pin_name): PA5 / PA05 / PC13-ANTI_TAMP -> PA5,
 AIN5/P0.29 / P0_29 -> P0.29, GPIO8 / GP8 / IO8 -> GPIO8; power and special pins -> None.
@@ -44,7 +44,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import usb_overlay
+from . import stm32_clocks, usb_overlay
 from ..app import mcp
 from .fw_build import Options as BuildOptions
 from .fw_chips import limits_of
@@ -150,6 +150,9 @@ RENODE_ADC = {cpu: ("adc", 3.3, _F0_ADC) for cpu in ("stm32f0", "stm32f042", "st
 # 72 MHz (an F1 value), but an STM32F0 core runs at 48 MHz at most (DS9826 STM32F072x8/xB section 3.5), so 1 ms
 # of firmware time passed in 0.67 ms. A firmware's own clock (pins.json "sysclk_hz", .ioc RCC.SYSCLKFreq_VALUE) wins.
 RENODE_SYSTICK = {cpu: 48_000_000 for cpu in ("stm32f0", "stm32f042", "stm32f072")}
+# chips whose clock registers Renode follows (STM32H7_RCC: SysTick and the timers, STM32L0_RCC: SysTick), from a crystal that it takes to be
+# of `hse` Hz unless told; pins: where one is fitted
+CLOCK_TREE = {"stm32h7": {"hse": 8_000_000, "pins": ("PH0", "PH1")}, "stm32l0": {"hse": 16_000_000, "pins": ("PH0", "PH1")}}
 EVENT_ACTIONS = ("press", "release", "adc", "pin", "read", "uart", "part", "usb")   # run_firmware inputs
 EVENT_EXTRA = {"adc": ("volts",), "pin": ("level",), "uart": ("text",), "part": ("set",)}   # their other keys
 # a switch inside another part (a thumbstick's push, an encoder's push): its pins' names
@@ -235,9 +238,14 @@ def _read_ioc(text: str) -> dict:
         if pin is None:
             continue                  # virtual pins (VP_SYS_VS_Systick) and shared signals
         pins[pin] = _entry(pin, _ioc_function(v, kv), kv.get(f"{key}.GPIO_Label"), IOC_PULL.get(kv.get(f"{key}.GPIO_PuPd", "")), "ioc")
-    hz = kv.get("RCC.SYSCLKFreq_VALUE")
-    return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins,
-            **({"sysclk_hz": int(float(hz))} if hz and hz.replace(".", "", 1).isdigit() else {})}
+    # the core's clock is behind the AHB's divider, but on an H7, and CubeMX works out the timers' itself
+    clocks = {"sysclk_hz": ("HCLKFreq_Value", "SYSCLKFreq_VALUE"), "apb1_timer_hz": ("APB1TimFreq_Value", "Tim1OutputFreq_Value"),
+              "apb2_timer_hz": ("APB2TimFreq_Value", "Tim2OutputFreq_Value")}
+    if (kv.get("Mcu.Family") or "").upper() == "STM32H7":
+        clocks["sysclk_hz"] = ("SYSCLKFreq_VALUE",)
+    hz = {k: next((int(float(v)) for n in names if re.fullmatch(r"\d+(\.\d*)?", v := kv.get(f"RCC.{n}", ""))), 0) for k, names in clocks.items()}
+    div = {f"apb{n}_prescaler": int(m[1]) for n in (1, 2) if (m := re.search(r"_DIV(\d+)$", kv.get(f"RCC.APB{n}CLKDivider", "")))}
+    return {"mcu": kv.get("Mcu.UserName") or kv.get("Mcu.Name"), "pins": pins, **{k: v for k, v in hz.items() if v}, **div}
 
 
 def _dts_pin(ctrl: str, num: int) -> str | None:
@@ -330,6 +338,10 @@ def _read_json(text: str, name: str) -> dict:
     hz = d.get("sysclk_hz")
     if hz is not None and (isinstance(hz, bool) or not isinstance(hz, int) or not 1_000 <= hz <= 2_000_000_000):
         raise ValueError(f"{name}: sysclk_hz must be the core clock in Hz (a whole number), got {hz!r}")
+    clocks = {k: d[k] for k in sorted(stm32_clocks.KEYS) if d.get(k) is not None}
+    for k, v in clocks.items():
+        if isinstance(v, bool) or not isinstance(v, int) or (v not in stm32_clocks.APB_PRESCALERS if "prescaler" in k else not 1_000 <= v <= 2_000_000_000):
+            raise ValueError(f"{name}: {k} must be {f'one of {stm32_clocks.APB_PRESCALERS}' if 'prescaler' in k else 'the clock of the timers on that bus in Hz'}, got {v!r}")
     pins = {}
     for raw, v in d["pins"].items():
         pin = pin_name(raw)
@@ -341,7 +353,7 @@ def _read_json(text: str, name: str) -> dict:
         if unknown:
             raise KeyError(f"{name}: pin {raw}: unknown keys {sorted(unknown)}")
         pins[pin] = _entry(pin, v.get("function"), v.get("label"), v.get("pull"), name)
-    return {"mcu": mcu, "pins": pins, **({"sysclk_hz": hz} if hz else {})}
+    return {"mcu": mcu, "pins": pins, **({"sysclk_hz": hz} if hz else {}), **clocks}
 
 
 def read_firmware(path: str) -> dict:
@@ -666,6 +678,7 @@ def export_renode(schematic: str, out_dir: str, firmware: str | None = None, elf
     at that level, as Renode applies no pulls; a terminal on each UART the firmware uses).
     Run: renode <out_dir>/board.resc. firmware: its pin file (as check_firmware_pins), for the
     UARTs, pulls and the bus parts and peripherals listed in not_modelled.
+    `clock`: what isn't known of the clocks of an STM32's SysTick and timers, and the rate they run at instead.
     Also returns, from the board alone, uart_connectors {uart: {TX/RX: [connector pins]}}: the
     UARTs whose lines reach a connector (the header a firmware's console must use).
     Chips: STM32F0 (F030/F042/F072), STM32F103, STM32F4 (F401/F405/F407/F411/F412/F429/F439),
@@ -756,6 +769,29 @@ def _tagged(fw: dict, cpu: str) -> list[str]:
             for b, pins in sorted(used.items())]
 
 
+def _clocks(fw: dict, cpu: str, part: str) -> tuple[int | None, dict[str, int], list[str]]:
+    """(SysTick's Hz, {timer: Hz}, what isn't known of them) for the board's file; no Hz: Renode's own stays."""
+    from .bench import repl_info
+    systick = fw.get("sysclk_hz") or RENODE_SYSTICK.get(cpu)
+    if not cpu.startswith("stm32") or cpu.startswith("stm32h7"):        # an H7's follow its clock registers in Renode
+        return systick, {}, []
+    try:
+        has = repl_info(cpu)["periph"]
+    except FileNotFoundError:
+        has = {}
+    timers = {n: d["addr"] for n, d in has.items() if d["type"] == "Timers.STM32_Timer"}
+    if not timers:
+        return systick, {}, ["timers: Renode's file for this chip was not found when this was written, so their clock is not set: they run at Renode's own, mostly 10 MHz"]
+    said = []
+    if not fw.get("sysclk_hz"):
+        systick = systick or int(has.get("nvic", {}).get("props", {}).get("systickFrequency", "0").replace("_", "")) or None
+        if not systick:
+            return None, {}, ["timers and SysTick: the firmware's pin file doesn't give the chip's clock (sysclk_hz), so both run at Renode's own rates"]
+        said = [f"timers and SysTick: the firmware's pin file doesn't give the chip's clock (sysclk_hz): they run as if the core had {systick / 1e6:g} MHz"]
+    hz, assumed = stm32_clocks.of_timers(fw, part, systick, timers)
+    return systick, hz, said or assumed
+
+
 def _held(S: _Sch, fw: dict, driven: set) -> dict:
     """Firmware inputs pulled up or down (in firmware, or by one resistor to a rail) that nothing in
     the model drives: {pin: level}. Renode applies no pulls, so they would read 0 whatever the pull."""
@@ -827,9 +863,18 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
         lines.append(f"{port}:")
         lines += [f"    {n} -> {' | '.join(sorted(t for m, t in conns if m == n))}" for n in sorted({n for n, _ in conns})]
         lines.append("")
-    systick = fw.get("sysclk_hz") or RENODE_SYSTICK.get(cpu)
+    systick, timers, assumed = _clocks(fw, cpu, part)
+    if cpu[:7] in CLOCK_TREE:
+        from .bench_worker import _crystal
+        fitted, hz = _crystal(S, CLOCK_TREE[cpu[:7]]["pins"])
+        if hz:
+            lines += ["rcc:", f"    hseFrequency: {round(hz)}", ""]
+        elif fitted:
+            assumed = [*assumed, f"{fitted}: its value gives no frequency, so it is taken as {CLOCK_TREE[cpu[:7]]['hse'] // 10**6} MHz: write it there (16MHz)"]
     if systick:
         lines += ["nvic:", f"    systickFrequency: {systick}", ""]
+        for t, hz in timers.items():
+            lines += [f"{t}:", f"    frequency: {hz}", ""]
         if own:             # else Renode's processor does 100 million instructions a second, and pins move faster than any chip sees
             lines += ["cpu:", "    init:", f"        PerformanceInMips {max(1, systick // 1_000_000)}", ""]
     uarts = sorted({_renode_uart(d["role"][0], cpu) for d in fw["pins"].values()
@@ -865,7 +910,7 @@ def _export(S: _Sch, schematic: str, out_dir: str, firmware: str | None, elf: st
     resc += [f"showAnalyzer sysbus.{u}" for u in uarts]
     (out / "board.resc").write_text("\n".join(resc) + "\n", encoding="utf-8")
     resc_path = (out / "board.resc").resolve().as_posix()
-    return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu, "systick_hz": systick,
+    return {"repl": str(repl), "resc": str(out / "board.resc"), "cpu": cpu, "mcu": S.mcu, "systick_hz": systick, "clock": assumed,
             "leds": leds, "buttons": buttons, "held": held, "uarts": uarts, "uart_connectors": uart_pins,
             "attached": rp["attached"], "not_modelled": not_modelled, "includes": includes,
             "usb": usb_overlay.HOST if usb else None,
@@ -1045,6 +1090,14 @@ def _led_tap(name):
     return h
 for _name, _path in %(leds)r:
     _m[_path].StateChanged += _led_tap(_name)
+"""
+'''
+# which of SysTick and the timers count at the run's end: what isn't known of their clock is only told of a program that uses them
+_CLOCKS_DONE = '''python """
+_f = open(%(dir)r + '/clocks.txt', 'w')
+from Antmicro.Renode.Peripherals.Timers import STM32_Timer
+_f.write(' '.join(['SysTick'][:_m.SystemBus.ReadDoubleWord(0xE000E010) & 1] + [_m.GetLocalName(t) for t in _m.GetPeripheralsOfType[STM32_Timer]() if t.ReadDoubleWord(0) & 1]))
+_f.close()
 """
 '''
 _USB_DONE = '''python """
@@ -1333,6 +1386,9 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         resc += [*map(_lasting, cmds), f'python "_mark({i})"']
     if seconds > now:
         resc.append(f'emulation RunFor "{seconds - now:.6f}"')
+    (out / "clocks.txt").unlink(missing_ok=True)
+    if ex["cpu"].startswith("stm32"):
+        resc.append(_CLOCKS_DONE % {"dir": d})
     if ex["usb"]:
         resc.append(_USB_DONE % {"path": d + "/usb.json", "host": f"sysbus.{ex['usb']}"})
     resc += [_DONE % {"dir": d}, "quit"]
@@ -1378,7 +1434,9 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
         errors.append(f"Renode stopped before the run ended: see {log}")
     nowhere, unmodelled = _nothing_there(log, next(n for n in S.part_names if renode_cpu(n)))
     errors += nowhere
-    host, not_modelled = {}, [*ex["not_modelled"], *not_compared, *unmodelled]
+    counting = set((out / "clocks.txt").read_text(encoding="utf-8").split()) if (out / "clocks.txt").is_file() else set()
+    clock = [n for n in ex["clock"] if counting - ({"SysTick"} if n.startswith("timers:") else set())]
+    host, not_modelled = {}, [*ex["not_modelled"], *clock, *not_compared, *unmodelled]
     not_modelled += [f"{ref}: {why}" for path, ref in chip_paths.items()
                      for why in dict.fromkeys(re.findall(rf"\[WARNING\] {re.escape(path.removeprefix('sysbus.'))}: (.+)", text))]
     if ex["usb"] and (out / "usb.json").is_file():

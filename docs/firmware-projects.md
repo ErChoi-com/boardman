@@ -53,6 +53,13 @@ Run `create` again after a schematic change: it renews its own files, keeps your
 
 Yours to write: ADC, PWM, timers, DMA, interrupts, USB, CAN, an STM32's LPUART, low power, and an STM32 clock faster than its internal oscillator (8, 16 or 64 MHz).
 
+## The clock of an STM32
+
+The simulated SysTick and timers run at the clock that the pin file gives: `"sysclk_hz"` in `pins.json` (the core's), or a `.ioc` file's
+clock tree. When your program sets an APB prescaler, put it beside: `"apb1_prescaler": 4, "apb2_prescaler": 2`. Or give the timers' own clocks,
+`"apb1_timer_hz"` and `"apb2_timer_hz"`. What is missing there is taken as the least that the chip allows, and `not_modelled` says so. An H7 needs none of
+this: Renode follows the clock registers that the program writes, and takes the crystal's frequency from the schematic.
+
 ## What running it does not show
 
 - The simulators don't check a pin's alternate function, a UART's baud rate or I2C timing. The tests compare those of

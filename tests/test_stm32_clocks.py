@@ -1,0 +1,225 @@
+"""An STM32's timers count at the clock its firmware gives them: the APB's, or twice that when the APB is divided.
+
+Renode's chip files run every timer at 10 MHz whatever the chip's clock: a 1 kHz PWM came out at 208 Hz on an F072 at 48 MHz, next to a
+SysTick that was right, and nothing said so. The firmware here is bare register writes, with addresses, interrupt numbers and enable
+bits from the reference manuals (memory map, vector table, RCC), so nothing of boardman's is on the reference side.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from kicad_mcp.sim import bench as B, firmware as F, stm32_clocks as K
+from kicad_mcp.sim.cosim import Cosim
+from fw_boards import board
+from quality import properties as P
+
+# value: symbol, core, clock settings, Hz of the timers on APB1 and on APB2 by the reference manual's clock tree
+CHIPS = {
+    "STM32F072CBT6": ("MCU_ST_STM32F0:STM32F072CBTx", "cortex-m0", {"sysclk_hz": 48_000_000}, 48e6, 48e6),
+    "STM32F103C8T6": ("MCU_ST_STM32F1:STM32F103C8Tx", "cortex-m3", {"sysclk_hz": 72_000_000, "apb1_prescaler": 2, "apb2_prescaler": 1}, 72e6, 72e6),
+    "STM32F405RGT6": ("MCU_ST_STM32F4:STM32F405RGTx", "cortex-m4", {"sysclk_hz": 168_000_000, "apb1_prescaler": 4, "apb2_prescaler": 2}, 84e6, 168e6),
+    "STM32F746VGT6": ("MCU_ST_STM32F7:STM32F746VGTx", "cortex-m7", {"sysclk_hz": 16_000_000}, 16e6, 16e6),
+    # Renode follows an H7's own clock registers: here its HSI at 64 MHz, D2PPRE1 = 2 and D2PPRE2 = 4, whatever the pin file says
+    "STM32H753VIT6": ("MCU_ST_STM32H7:STM32H753VITx", "cortex-m7", {"sysclk_hz": 64_000_000}, 64e6, 32e6),
+    "STM32L072CBT6": ("MCU_ST_STM32L0:STM32L072CBTx", "cortex-m0plus", {"sysclk_hz": 32_000_000, "apb1_prescaler": 8, "apb2_prescaler": 1}, 8e6, 32e6),
+}
+# family: GPIOA, GPIOB, their clocks (register, bits), APB1ENR, APB2ENR and the bit of the timer there, that timer, its interrupt, TIM2's
+MAP = {
+    "F0": (0x48000000, 0x48000400, 0x40021014, 3 << 17, 0x4002101C, 0x40021018, 11, 0x40012C00, 13, 15),
+    "F1": (0x40010800, 0x40010C00, 0x40021018, 3 << 2, 0x4002101C, 0x40021018, 11, 0x40012C00, 25, 28),
+    "F4": (0x40020000, 0x40020400, 0x40023830, 3, 0x40023840, 0x40023844, 0, 0x40010000, 25, 28),
+    "F7": (0x40020000, 0x40020400, 0x40023830, 3, 0x40023840, 0x40023844, 0, 0x40010000, 25, 28),
+    "H7": (0x58020000, 0x58020400, 0x580244E0, 3, 0x580244E8, 0x580244F0, 0, 0x40010000, 25, 28),
+    "L0": (0x50000000, 0x50000400, 0x4002102C, 3, 0x40021038, 0x40021034, 2, 0x40010800, 20, 15),
+}
+COUNTS = {"D1": (99, 999), "D2": (79, 1249), "D3": (49, 2999)}         # PSC and ARR: TIM3's PWM, TIM2's interrupt, TIM1's (an L0: TIM21's)
+C = """#include <stdint.h>
+#define R(a) (*(volatile uint32_t *)(uintptr_t)(a))
+extern uint32_t _estack;
+static void out(uint32_t port, int n)
+{
+#ifdef OLD_GPIO
+    R(port + n / 8 * 4) = (R(port + n / 8 * 4) & ~(15u << n % 8 * 4)) | 1u << n % 8 * 4;
+#else
+    R(port) = (R(port) & ~(3u << 2 * n)) | 1u << 2 * n;
+#endif
+}
+static void tick(uint32_t t, uint32_t psc, uint32_t arr) { R(t + 0x28) = psc; R(t + 0x2C) = arr; R(t + 0x14) = 1; R(t + 0x10) = 0; R(t + 0x0C) = 1; R(t) = 1; }
+static uint32_t a, b;
+void Irq(void)
+{
+    if (R(0x40000010) & 1) { R(0x40000010) = 0; b ^= 1; R(GPIOB + BSRR) = b ? 2 : 2u << 16; }
+    if (R(TIMX + 0x10) & 1) { R(TIMX + 0x10) = 0; a ^= 1; R(GPIOA + BSRR) = a ? 256 : 256u << 16; }
+}
+void Reset_Handler(void)
+{
+#ifdef H7
+    R(0x5802441C) = 4 << 4 | 5 << 8;
+#ifdef HSE
+    R(0x58024400) |= 1 << 16; while (!(R(0x58024400) & 1 << 17)) { } R(0x58024410) = 2;
+#endif
+#endif
+    R(GPIOEN) |= GPIOBITS; R(APB1ENR) |= 3; R(APB2ENR) |= 1u << TIMXBIT;
+    out(GPIOB, 1); out(GPIOA, 8);
+#ifdef OLD_GPIO
+    R(GPIOB) = (R(GPIOB) & ~15u) | 9;
+#else
+    R(GPIOB + 0x20) = (R(GPIOB + 0x20) & ~15u) | AF; R(GPIOB) = (R(GPIOB) & ~3u) | 2;
+#endif
+    R(0x40000428) = PSC3; R(0x4000042C) = ARR3; R(0x4000043C) = (ARR3 + 1) / 4; R(0x4000041C) = 6 << 4; R(0x40000420) = 1 << 8; R(0x40000414) = 1; R(0x40000400) = 1;
+    tick(0x40000000, PSC2, ARR2); tick(TIMX, PSC1, ARR1);
+    R(0xE000E100) = 1u << TIM2IRQ | 1u << TIMXIRQ;
+    for (;;) __asm__("wfi");
+}
+__attribute__((section(".isr_vector"), used)) const void *vectors[48] = {&_estack, Reset_Handler, [16 + TIM2IRQ] = Irq, [16 + TIMXIRQ] = Irq};
+"""
+IDLE = """extern int _estack; void Reset_Handler(void) { for (;;) { } }
+__attribute__((section(".isr_vector"), used)) const void *vectors[2] = {&_estack, Reset_Handler};
+"""
+LD = """MEMORY { FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 16K RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 6K }
+_estack = 0x20001800; SECTIONS { .text : { KEEP(*(.isr_vector)) *(.text*) *(.rodata*) } > FLASH .bss (NOLOAD) : { *(.bss*) } > RAM }
+"""
+
+
+def _made(work, chip: str, crystal: str = "") -> tuple[str, str, str]:
+    """(schematic, pin file, ELF): the PWM lights D1, each timer's interrupt toggles an LED."""
+    lib, core, clock, *_ = CHIPS[chip]
+    sch = board(lib, chip, {"LED_R": "PB0", "PLUS1": "PB1", "PLUS2": "PA8", **({"XI": "PH0", "XO": "PH1"} if crystal else {})},
+                {"D2x": ("Device:LED", "red"), "D3x": ("Device:LED", "red"), **({"Y1": ("Device:Crystal", crystal)} if crystal else {})},
+                {"PLUS1": "D2x.2", "PLUS2": "D3x.2", "GND": "D2x.1 D3x.1", **({"XI": "Y1.1", "XO": "Y1.2"} if crystal else {})})
+    pins = work / f"{chip}.json"
+    pins.write_text(json.dumps({"mcu": chip, **clock, "pins": {"PB0": {"function": "TIM3_CH3"}, "PB1": {"function": "GPIO_Output"},
+                                                              "PA8": {"function": "GPIO_Output"}}}), encoding="utf-8")
+    names = ("GPIOA", "GPIOB", "GPIOEN", "GPIOBITS", "APB1ENR", "APB2ENR", "TIMXBIT", "TIMX", "TIMXIRQ", "TIM2IRQ")
+    family = chip[5:7]
+    has = {**{n: f"{v:#x}" if v > 99 else v for n, v in zip(names, MAP[family])}, "BSRR": 16 if family == "F1" else 24, "AF": {"F0": 1}.get(family, 2),
+           **{f"{r}{t}": v for t, led in ((3, "D1"), (2, "D2"), (1, "D3")) for r, v in zip(("PSC", "ARR"), COUNTS[led])}}
+    gcc = shutil.which("arm-none-eabi-gcc")
+    assert gcc, "arm-none-eabi-gcc is needed to build the test firmware"
+    (work / "fw.c").write_text(C, encoding="utf-8")
+    (work / "fw.ld").write_text(LD, encoding="utf-8")
+    elf = work / f"{chip}.elf"
+    subprocess.run([gcc, f"-mcpu={core}", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", *(f"-D{k}={v}" for k, v in has.items()),
+                    *{"F1": ["-DOLD_GPIO"], "H7": ["-DH7"] + ["-DHSE"] * bool(crystal)}.get(family, []), "-T", str(work / "fw.ld"), str(work / "fw.c"), "-o", str(elf)], check=True, capture_output=True)
+    return sch, str(pins), str(elf)
+
+
+def _period(changes: list, led: str) -> float:
+    """Seconds between two times that this LED comes on."""
+    on = [x["t"] for x in changes if x["led"] == led and x["on"]][1:]
+    assert len(on) > 3, (led, changes[:5])
+    return (on[-1] - on[0]) / (len(on) - 1)
+
+
+def _expected(chip: str) -> dict:
+    """(PSC + 1)(ARR + 1) / f; an LED that an interrupt toggles comes on every second time."""
+    _, _, _, apb1, apb2 = CHIPS[chip]
+    cycles = {led: (psc + 1) * (arr + 1) for led, (psc, arr) in COUNTS.items()}
+    return {"D1": cycles["D1"] / apb1, "D2x": 2 * cycles["D2"] / apb1, "D3x": 2 * cycles["D3"] / apb2}
+
+
+@pytest.mark.parametrize("chip", CHIPS)
+def test_timers_keep_the_time_the_registers_say(work, chip):
+    """A PWM and two timers' interrupts in run_firmware, on six families. Catches: Renode's 10 MHz left in, the x2 of a divided APB
+    forgotten, APB1's clock given to a timer on APB2, one timer of the file left out."""
+    sch, pins, elf = _made(work, chip)
+    out = F.run_firmware(sch, elf, pins, seconds=0.12, out_dir=str(work / "r"))
+    assert out["errors"] == [] and not [n for n in out["not_modelled"] if n.startswith("timers")], out
+    for led, seconds in _expected(chip).items():
+        if led == "D1" and chip[5:7] == "F1":
+            continue
+        assert _period(out["leds"], led) == pytest.approx(seconds, rel=0.002), (chip, led)
+
+
+def test_an_h7_runs_from_the_crystal_that_is_fitted(work):
+    """Renode follows the H7's clock registers, from a crystal that it takes to be 8 MHz. Catches: a board's 25 MHz crystal left at that."""
+    sch, pins, elf = _made(work, "STM32H753VIT6", "25MHz")
+    out = F.run_firmware(sch, elf, pins, seconds=0.1, out_dir=str(work / "r"))
+    assert out["errors"] == [] and _period(out["leds"], "D1") == pytest.approx(100_000 / 25e6, rel=0.002), out["errors"]
+
+
+def test_the_bench_and_the_cosimulation_have_the_same_clocks(work):
+    """Catches: the clocks set for run_firmware alone, or a PWM's frequency in the circuit worked out from SysTick's clock."""
+    chip = "STM32F405RGT6"
+    sch, pins, elf = _made(work, chip)
+    b = B.make_bench(sch, elf, pins)
+    try:
+        b.run(0.04)
+        want = _expected(chip)
+        assert _period(b.led_events, "D3x") == pytest.approx(want["D3x"], rel=0.002)
+        for given, factor in ((None, 1.0), (42e6, 0.5)):       # a caller's own clock still wins
+            c = SimpleNamespace(bench=b, plan=b.plan, timer_clock=given)
+            assert Cosim._pwm_hz(c, "timer3 ch3") == pytest.approx(factor / want["D1"], rel=1e-6)
+    finally:
+        b.close()
+
+
+def test_the_clock_tree(work):
+    """Against the manuals' rule written out by brute force over every prescaler. Catches: x2 at a prescaler of 1, an assumed prescaler
+    that breaks the bus's limit or isn't told, an F0's second prescaler, and a timer's own clock from the pin file ignored."""
+    most = {"STM32F072CB": (48, 48), "STM32F103C8": (36, 72), "STM32F401CC": (42, 84), "STM32F407VG": (42, 84), "STM32F411CE": (50, 100),
+            "STM32F429ZI": (45, 90), "STM32F746VG": (54, 108), "STM32H753VI": (120, 120), "STM32L072CB": (32, 32)}
+    top = {"STM32F072CB": 48, "STM32F103C8": 72, "STM32F401CC": 84, "STM32F407VG": 168, "STM32F411CE": 100, "STM32F429ZI": 180, "STM32F746VG": 216,
+           "STM32H753VI": 480, "STM32L072CB": 32}
+
+    def gen(rng):
+        part = rng.choice(sorted(most))
+        fw = {f"apb{n}_prescaler": rng.choice((1, 2, 4, 8, 16)) for n in (1, 2) if rng.random() < 0.5}
+        if rng.random() < 0.2:
+            fw["apb1_timer_hz"] = rng.randrange(1, 100) * 1_000_000
+        return part, rng.choice((top[part], top[part] / 2, 8, 16)) * 1e6, fw
+
+    def holds(case, out):
+        (part, core, fw), (hz, said) = case, out
+        ahb = core / 2 if core > 240e6 else core
+        for n, timer in ((1, "timer2"), (2, "timer1")):
+            of = 1 if part.startswith("STM32F0") else n
+            if f"apb{of}_timer_hz" in fw:
+                assert hz[timer] == fw[f"apb{of}_timer_hz"]
+                continue
+            fits = [a for a in (1, 2, 4, 8, 16) if ahb / a <= most[part][n - 1] * 1e6]
+            apb = fw.get(f"apb{of}_prescaler") or fits[0]
+            assert hz[timer] == round(ahb if apb == 1 else 2 * ahb / apb), (n, apb)
+            if f"apb{of}_prescaler" not in fw and apb > 1:
+                assert f"APB{n} divided by {apb}" in said[0], said
+        assert len(said) <= 1
+    P.postcondition(lambda c: K.of_timers(c[2], c[0], c[1], {"timer1": 0x40010000, "timer2": 0x40000000}), gen, holds, seeds=range(200))
+
+
+def test_a_clock_that_nothing_tells_is_said(work):
+    """Catches: SysTick or a timer at Renode's own rate with nothing in not_modelled; a wrong setting taken."""
+    sch = board(CHIPS["STM32F405RGT6"][0], "STM32F405RGT6", {"LED_R": "PB0"})
+    ex = F.export_renode(sch, str(work / "a"))
+    assert len(ex["clock"]) == 1 and "sysclk_hz" in ex["clock"][0] and f"{ex['systick_hz'] / 1e6:g} MHz" in ex["clock"][0], ex["clock"]
+    timers = _made(work, "STM32F405RGT6")[2]
+    (work / "idle.c").write_text(IDLE, encoding="utf-8")
+    subprocess.run([shutil.which("arm-none-eabi-gcc"), "-mcpu=cortex-m4", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", "-T", str(work / "fw.ld"),
+                    str(work / "idle.c"), "-o", str(work / "idle.elf")], check=True, capture_output=True)
+    for elf, told in ((timers, True), (str(work / "idle.elf"), False)):     # a program that uses neither needs no word about them
+        out = F.run_firmware(sch, elf, seconds=0.01, out_dir=str(work / "r"))
+        assert out["errors"] == [] and any("sysclk_hz" in n for n in out["not_modelled"]) is told, (told, out["not_modelled"])
+    pins = work / "pins.json"
+    for bad in ({"apb1_prescaler": 3}, {"apb2_prescaler": True}, {"apb1_timer_hz": "84MHz"}, {"apb2_timer_hz": 5}):
+        pins.write_text(json.dumps({"mcu": None, "pins": {}, **bad}), encoding="utf-8")
+        with pytest.raises(ValueError, match=next(iter(bad))):
+            F.read_firmware(str(pins))
+
+
+def test_cubemx_clocks_are_read(work):
+    """As CubeMX writes them (an F4's tree at 168 MHz and an H7's at 480). Catches: the timers' own clocks in the file ignored, a core behind a
+    divided AHB run at SYSCLK, an H7's core at its AHB's."""
+    head = "Mcu.Family={}\nMcu.UserName={}\nPA5.Signal=GPIO_Output\n"
+    f = work / "a.ioc"
+    f.write_text(head.format("STM32F4", "STM32F407VGTx") + "RCC.SYSCLKFreq_VALUE=168000000\nRCC.HCLKFreq_Value=84000000\nRCC.APB1CLKDivider=RCC_HCLK_DIV4\n"
+                 "RCC.APB1TimFreq_Value=42000000\nRCC.APB2TimFreq_Value=84000000\n", encoding="utf-8")
+    d = F.read_firmware(str(f))
+    assert {k: v for k, v in d.items() if "_" in k} == {"sysclk_hz": 84_000_000, "apb1_prescaler": 4, "apb1_timer_hz": 42_000_000, "apb2_timer_hz": 84_000_000}
+    f.write_text(head.format("STM32H7", "STM32H753VITx") + "RCC.SYSCLKFreq_VALUE=480000000\nRCC.HCLKFreq_Value=240000000\nRCC.Tim1OutputFreq_Value=240000000\n",
+                 encoding="utf-8")
+    d = F.read_firmware(str(f))
+    assert (d["sysclk_hz"], d["apb1_timer_hz"]) == (480_000_000, 240_000_000)
