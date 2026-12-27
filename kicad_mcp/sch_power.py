@@ -119,15 +119,18 @@ def _clusters(cells: dict, reach: int) -> list:
 _CAP = re.compile(r"C\d+\.\d+")
 
 
-def _merge_caps(groups: list, cells: dict) -> list:
+def _merge_caps(groups: list, cells: dict, served=frozenset()) -> list:
     """A group of nothing but capacitor pins (a decoupling bank) is never left on its own: it joins
-    the nearest group with a real load, so every decap is wired in parallel with what it decouples."""
+    the nearest group with a real load, so every decap is wired in parallel with what it decouples.
+    served: the pins a capacitor is there for (the drawing check's); a group with a capacitor and none of them,
+    such as a bank with a pull-up beside it, joins the nearest that has one."""
     def gap(a, b):
         return min(abs(cells[p][0] - cells[q][0]) + abs(cells[p][1] - cells[q][1]) for p in a for q in b)
     groups = [list(g) for g in groups]
+    has = served & set(cells)
     while True:
-        loads = [g for g in groups if not all(_CAP.fullmatch(p) for p in g)]
-        lone = next((g for g in groups if all(_CAP.fullmatch(p) for p in g)), None)
+        loads = [g for g in groups if (has & set(g) if has else not all(_CAP.fullmatch(p) for p in g))]
+        lone = next((g for g in groups if g not in loads and any(_CAP.fullmatch(p) for p in g)), None)
         if lone is None or not loads:
             return groups
         target = min(loads, key=lambda g: gap(lone, g))
@@ -182,16 +185,22 @@ def _wire_power(schematic_path, rail, pins, reach_mm=15.24, ground_symbol=None, 
     value = _rail_value(lib_id, sch.path.parent)
     reach = max(1, int(round(reach_mm / G)))
     groups = _clusters({p: m.pins[p]["cell"] for p in pins}, reach)
-    groups = _merge_caps(groups, {p: m.pins[p]["cell"] for p in pins})
+    from .sch_drawing_check import _serves
+    parts: dict = {}
+    for p in m.pins:
+        parts.setdefault(p.rsplit(".", 1)[0], {"pins": set()})["pins"].add(p)
+    served = frozenset(p for p in pins if _serves(parts, p.rsplit(".", 1)[0]))
+    groups = _merge_caps(groups, {p: m.pins[p]["cell"] for p in pins}, frozenset() if _is_ground(value) else served)
     out = {"rail": value, "groups": [], "symbols": []}
     for i, g in enumerate(groups):
         if len(g) > 1:
+            # a capacitor on a supply is wired to a pin it is there for, across a wire if need be, as on a signal net
+            caps = [] if _is_ground(value) else [p for p in g if _CAP.fullmatch(p)]
             R.route_schematic(schematic_path, {f"{value}_w{i}".replace("+", "P"): g}, fallback="none",
-                              physical=True, max_detour=2.0, max_length=max(2 * reach_mm, 25.4),
-                              crossings=crossings, hop=0)
+                              physical=True, max_detour=2.0, max_length=max(2.5 * reach_mm, 25.4) if caps else max(2 * reach_mm, 25.4),
+                              crossings=crossings, hop=0, must_wire=caps, served_by=served & set(g))
         out["groups"].append(sorted(g))
-        # one symbol per piece of wire that is not on the rail yet: what actually got joined decides,
-        # not the router's report (it stops listing a net's pins at the first one it can not reach)
+        # one symbol per piece of wire that is not on the rail yet: what actually got joined decides
         for _ in range(len(g)):
             sch = SC.Sch(schematic_path)
             m = R._Model(sch)

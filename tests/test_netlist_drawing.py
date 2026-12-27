@@ -102,3 +102,37 @@ def test_a_ground_stub_keeps_off_the_rows_of_the_pins_below(work):
     for n in (2, 3, 4):
         (x, y), (ox, _) = m.pins[f"J1.{n}"]["cell"], m.pins[f"J1.{n}"]["out"]
         assert not (end[1] >= y and 0 < (end[0] - x) * ox <= 8), (n, cells)
+
+
+def test_one_pin_out_of_reach_leaves_the_others_of_its_rail_wired(work):
+    """Mistake caught: with fallback='none' (how rails are wired) the first pin no wire could reach ended its net, and every
+    capacitor still to come was left joined to the chip by name only."""
+    sch = _fresh(work)
+    for i, ref in enumerate(("R1", "R2", "R3", "R4")):
+        SC.add_symbol(sch, "Device:R", 50.8 + 12.7 * i, 101.6, ref=ref)
+    s = SC.Sch(sch)
+    l, t, r, b = 71.12, 91.44, 81.28, 111.76      # another net's wire all round R3
+    for a, c in (((l, t), (r, t)), ((r, t), (r, b)), ((r, b), (l, b)), ((l, b), (l, t))):
+        s.insert(SC._wire([a, c]))
+    s.save()
+    out = R.route_schematic(sch, {"N": ["R1.1", "R2.1", "R3.1", "R4.1"]}, fallback="none", physical=True, crossings=False, hop=0,
+                            max_detour=10)
+    assert out["unrouted"] == ["R3.1"] and out["wired"] == 2, out
+
+
+def test_a_bank_with_a_pull_up_beside_it_is_still_wired_to_the_chip(work):
+    """Mistakes caught: a pull-up on the rail counted as the load of the capacitors by it, which then got a supply symbol
+    of their own and no wire to the chip; and a rail's capacitor, unlike a signal's, was never wired across another wire."""
+    for wall in (False, True):
+        sch = _fresh(work)
+        SC.add_symbol(sch, "Connector_Generic:Conn_01x04", 88.9, 101.6, ref="J1", mirror="y")
+        for i, (lib, ref) in enumerate((("Device:C", "C1"), ("Device:C", "C2"), ("Device:R", "R1"))):
+            SC.add_symbol(sch, lib, 114.3 + 7.62 * i, 101.6, ref=ref)
+        if wall:
+            s = SC.Sch(sch)
+            s.insert(SC._wire([(104.14, 45.72), (104.14, 157.48)]))
+            s.save()
+        SP._wire_power(sch, "+3V3", ["J1.1", "C1.1", "C2.1", "R1.1"], crossings=False)
+        s = SC.Sch(sch)
+        _, _, phys, _ = D._connectivity(s, *D._wires_and_labels(s.tree))
+        assert len({phys.find(("P", p)) for p in ("J1.1", "C1.1", "C2.1")}) == 1, wall

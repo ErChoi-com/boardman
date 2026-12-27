@@ -667,6 +667,7 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
         piece = {p: m.comp(m.pins[p]["node"]) for p in pins}
         owner = {m.pins[p]["cell"]: p for p in pins}
         waited: set = set()
+        aside: set = set()      # fallback='none': pins no wire reached; they are tried among themselves afterwards
 
         # only where the net has a pin to serve it: a cap with none is nobody's decap
         musts = must_wire & set(pins) if served_by & set(pins) else frozenset()
@@ -712,9 +713,14 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                 owner.setdefault(cell, far)
 
         while True:
-            left = [p for p in pins if m.comp(m.pins[p]["node"]) != tree]
+            left = [p for p in pins if p not in aside and m.comp(m.pins[p]["node"]) != tree]
             if not left:
-                break
+                rest = [p for p in pins if p in aside and m.comp(m.pins[p]["node"]) != tree]
+                aside = set()
+                if len({m.comp(m.pins[p]["node"]) for p in rest}) < 2:
+                    break
+                tree, pins, waited = m.comp(m.pins[rest[0]]["node"]), rest, set()
+                continue
             goals = {c for c, items in m.occ.items() if any(m.comp(n) == tree for _, n, _ in items)}
             tree_pins = [m.pins[p]["cell"] for p in pins if p not in left]
 
@@ -788,8 +794,10 @@ def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physic
                     tree = m.comp(tree)
                     out["labelled"] += 1
                 else:
-                    out["unrouted"].append(p)
-                    break
+                    if p not in out["unrouted"]:
+                        out["unrouted"].append(p)
+                    aside.add(p)
+        pins = nets[name]
         out["_floating"] += sum(1 for q in musts if needy(q))
     # junctions where three or more things meet at a new wire end, or a wire ends mid-wire
     have = {c for c, items in m.occ.items() if any(k == "junc" for k, _, _ in items)}
