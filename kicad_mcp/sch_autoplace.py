@@ -823,7 +823,11 @@ def _layout(parts, nets, power, anchors, sp=None):
     if flipped:
         res, name = pack()
     # a chip whose nets leave from the side away from where they go: try it (with its satellites)
-    # mirrored left to right, and keep that if the sheet's wiring comes out shorter
+    # mirrored left to right, and keep that if the sheet's wiring comes out shorter and none of its satellites
+    # lands further from the pin it serves (its texts don't mirror, so there may be less room on the other side)
+    def reach(block):
+        return max((math.dist(it.pins[own][:2], block[parent].pins[num][:2]) for k, it in block.items()
+                    if k in att for _, parent, num, own in (att[k],) if parent in block), default=0.0)
     for i in list(order):
         a = next((k for k in blocks[i] if by_key[k].anchor), None)
         if a is None or a[0] in anchors or _is_conn(by_key[a]) or len(order) < 2:
@@ -832,7 +836,7 @@ def _layout(parts, nets, power, anchors, sp=None):
         old_blk, old_m, old_score = blocks[i], p.mirror, pack.score
         p.mirror = None if p.mirror == "y" else "y"
         new_blk = _place_block(p, sats_of, dict(att), by_key, pin_net, sp)
-        if set(new_blk) == set(old_blk):
+        if set(new_blk) == set(old_blk) and reach(new_blk) <= reach(old_blk) + 0.01:
             blocks[i] = new_blk
             r2, n2 = pack()
             if pack.score < old_score:
