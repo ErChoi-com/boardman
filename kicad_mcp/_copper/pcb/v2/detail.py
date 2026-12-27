@@ -976,7 +976,7 @@ def _route_window(ctx: Ctx, conn: ConnV2, budget: Budget, *, mask, box, width: f
             for pid in sorted(stub_victims):
                 cr.setdefault(pid, 1)
             if cr:
-                res.update(plan=True, crossed=cr, path=path)
+                res.update(plan=True, crossed=cr, path=path, crossed_at=_crossed_at(win, path, nid))
                 return res
         nv = sum(1 for i in range(1, len(path)) if path[i] // win.grid.G != path[i - 1] // win.grid.G)
         if max_vias is not None and nv > max_vias:
@@ -1179,6 +1179,12 @@ _RANK = {"budget": 0, "no_start": 1, "no_target": 1, "enclosed": 2, "exhausted":
          "max_vias": 5, "rejected": 6, "limit": 7}
 
 
+def _crossed_at(win, path, net_id) -> list:
+    """(x, y, board layer) of the cells where a path runs through routed copper of other nets."""
+    g, occ = win.grid, win.cm.occ
+    return [(q(g.mx(s % g.G % g.W)), q(g.my(s % g.G // g.W)), win.layers[s // g.G]) for s in path if occ[s] and occ[s] != net_id]
+
+
 def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_scale: float = 1.0,
                extra_vias: int = 0, soft_cost=None, bridge: dict | None = None, via_limit: int | None = None,
                via_scale: float = 1.0, rungs_max: int | None = None, lateral: float | None = None,
@@ -1348,7 +1354,8 @@ def route_conn(ctx: Ctx, conn: ConnV2, budget: Budget, *, widen: int = 0, pitch_
                 pc = by_id.get(pid)
                 k = pc.conn if pc is not None else -1
                 cr[k] = cr.get(k, 0) + 1
-            out.update(plan=True, crossed=dict(sorted(cr.items())), crossed_pieces=r["crossed"], width=width,
+            out.update(plan=True, crossed=dict(sorted(cr.items())), crossed_pieces=r["crossed"],
+                       crossed_at=r.get("crossed_at") or [], width=width,
                        step=label)
             out["fail"] = {"reason": "blocked by routed copper (soft plan)", "code": "plan",
                            "where": [conn.a.x, conn.a.y], "blocked_by": [], "blockers": [], "static_share": 0.0,

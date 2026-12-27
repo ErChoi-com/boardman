@@ -16,7 +16,7 @@ from heapq import heapify, heappop, heappush
 from ..guided import native
 from ..guided.astar import DIRS, SQ2, layer_moves
 from .types import CHARGE_EXPANSION, CHARGE_SEARCH, Budget
-from .window import MASKED, Window
+from .window import MASKED, Window, on_cells
 
 OCT = SQ2 - 1.0
 H_SAMPLES = 8
@@ -216,24 +216,15 @@ def _compiled(win, net, sources, targets, hc, turn, via_cost, lis, cmul, hist, s
 def crossed(win: Window, net_id: int, path) -> dict:
     """{piece id: cells} of the routed foreign pieces whose halo a path runs through (tracks and via sites)."""
     out = {}
-    occ, owner, multi = win.cm.occ, win.owner, win.multi
-    vowner, vmulti = win.vowner, win.vmulti
+    occ, owner, vowner = win.cm.occ, win.owner, win.vowner
     G = win.grid.G
-    prev = None
-    for s in path:
-        o = occ[s]
-        if o and o != net_id:
-            pid = owner[s]
-            if pid:
-                for q in multi.get(s) or (pid,):
-                    out[q] = out.get(q, 0) + 1
-        if prev is not None and prev // G != s // G:
-            i = s % G
-            pid = vowner[i]
-            if pid:
-                for q in vmulti.get(i) or (pid,):
-                    out[q] = out.get(q, 0) + 1
-        prev = s
+    tracks = [s for s in path if occ[s] and occ[s] != net_id and owner[s]]
+    vias = [s % G for prev, s in zip(path, path[1:]) if prev // G != s // G and vowner[s % G]]
+    for cells, stamps, one in ((tracks, win.stamps, owner), (vias, win.vstamps, vowner)):
+        on = on_cells(stamps, win.grid.W, cells) if stamps else {}
+        for s in cells:
+            for q in on.get(s) or (one[s],):
+                out[q] = out.get(q, 0) + 1
     return dict(sorted(out.items()))
 
 

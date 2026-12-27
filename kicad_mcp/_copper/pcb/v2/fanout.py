@@ -10,7 +10,7 @@ What this stage does, per footprint that needs it (``needs_fanout``):
   escape is legal where a grid search finds nothing. Slots keep the pad order (planar by construction) and
   every connected pad of the row keeps a free outward lane, escaped or not (``_lane_ok``).
 * **Via escape** (``via_escape``): pads whose partner is on another layer, pads the ring could not serve, and
-  grid (BGA) pads get a stub to a through via. Pads are assigned to candidate via sites by min-cost flow
+  grid (BGA) pads get a stub to a through via (its outer two rows leave on their own layer first: ``edge_escape``). Pads are assigned to candidate via sites by min-cost flow
   (``flow.min_cost_flow``): nodes = pads, via columns (capacity 1: vias are through-only) and pad-pair cuts
   (capacity = tracks through the gap); cost = stub length + congestion. The flow proposes, the oracle
   disposes: a proposal that is illegal next to the escapes already placed is dropped and the flow re-solved;
@@ -1240,6 +1240,49 @@ def _blocking_pieces(ctx, job, o):
     return ids
 
 
+def edge_escape(ctx: Ctx, ref: str) -> list:
+    """The outer balls of a grid part leave on their own layer, without a via: the first row straight out, the second
+    row through the gaps of the first, one track to a gap. Every via saved here is one that neither shuts a gap of the
+    first two rows nor a channel of the inner layers, which the balls further in have no other way through. A ball whose
+    gap is taken (a supply's via stands in it) or too narrow is left for ``via_escape``. -> [(job, result)] of the balls escaped"""
+    rows = [r for r in footprint_rows(ctx.board, ref) if r.grid and r.smd]
+    if not rows:
+        return []
+    jobs, taken = _jobs(ctx), registry(ctx)["by_pad"]
+    t, pitch = rows[0].t, min(r.pitch for r in rows)
+    n = (-t[1], t[0])
+    pads = list({id(p): p for r in rows for p in r.pads}.values())
+    box = [f(p.x * a[0] + p.y * a[1] for p in pads) for a in (t, n) for f in (min, max)]
+    todo = []
+    for p in pads:
+        j = jobs.get(_key(p))
+        if j is None or j.has_copper or j.key in taken:
+            continue
+        u, v = p.x * t[0] + p.y * t[1], p.x * n[0] + p.y * n[1]
+        for far, out, along in ((u - box[0], (-t[0], -t[1]), n), (box[1] - u, t, n), (v - box[2], (-n[0], -n[1]), t), (box[3] - v, n, t)):
+            row = round(far / pitch)
+            if row > 1 or abs(far - row * pitch) > LINE_TOL:
+                continue
+            lean = (j.partner[0] - p.x) * out[0] + (j.partner[1] - p.y) * out[1]
+            todo.append((-row, -lean if row == 0 else 0.0, out, p.x * along[0] + p.y * along[1], j, along, -lean))
+    done = []
+    # the second row first: the first row's way straight out is never in its way. Along a side each ball takes the gap
+    # on the same hand, so all of them fit; the other hand is for where that gap is shut
+    for row, _l, out, _at, j, along, _lean in sorted(todo, key=lambda e: (e[0], e[1], e[2], e[3])):
+        if j.key in taken:
+            continue
+        p, h = j.pad, pitch / 2
+        ends = [[(0.0, 0.0), (0.0, pitch)]] if row == 0 else [[(0.0, 0.0), (s * h, h), (s * h, 2 * pitch)] for s in (-1, 1)]
+        for way in ends:
+            at = [(q(p.x + a * along[0] + b * out[0]), q(p.y + a * along[1] + b * out[1])) for a, b in way]
+            o = {"kind": "ring", "segs": [(*a, *b) for a, b in zip(at, at[1:])], "via": None, "w": j.width, "end": at[-1],
+                 "layers": (j.layer,), "desc": {"row": -row, "dir": "out"}, "cost": 0.0, "soft": 0}
+            if _check(ctx, j, o) is None:
+                done.append((j, _place(ctx, j, o)))
+                break
+    return done
+
+
 def _temp_pieces(ctx, job, o, seq) -> list:
     """Oracle-only stand-ins (negative ids, never in the state) for the copper of an option."""
     out = []
@@ -1709,7 +1752,8 @@ def _run(ctx, budget, rep, data, jobs) -> None:
         rows = footprint_rows(board, ref)
         stat = {"escaped": 0, "ring": 0, "via": 0, "unescaped": 0, "boxed": 0}
         in_rows = set()
-        results = []                                        # (job, result)
+        results = edge_escape(ctx, ref) if style in ("auto", "out") else []         # (job, result)
+        charge(len(results))
         for row in rows:
             for p in row.pads:
                 in_rows.add(id(p))

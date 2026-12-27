@@ -50,7 +50,7 @@ _ZERO = array("i", [0])
 
 class Window:
     """One rasterised box. ``state = layer_index * G + iy * W + ix`` (layer_index = position in ``layers``)."""
-    __slots__ = ("grid", "pitch", "layers", "lidx", "box", "cm", "owner", "vowner", "multi", "vmulti", "cmul", "hist",
+    __slots__ = ("grid", "pitch", "layers", "lidx", "box", "cm", "owner", "vowner", "stamps", "vstamps", "cmul", "hist",
                  "net", "net_id", "width", "clearance", "via", "soft", "col_tile", "row_tile", "tile_t", "key",
                  "shapes", "last_reject", "ends", "_undo", "_vundo", "__weakref__")
 
@@ -385,7 +385,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     tiles_mask  corridor tiles (needs ``ctx.tiles``); cells outside are MASKED. None = the whole box.
     box         (x0, y0, x1, y1) mm; clipped to the board.
     pitch       force the pitch (rescue: half pitch); default ``choose_pitch``.
-    soft        also record every piece covering a cell (``multi`` / ``vmulti``) for crossing reports.
+    soft        copper may be crossed: a cell's owner is the first piece on it; ``on_cells`` names them all.
     layers      board layers of the window (default ``allowed_layers``).
     cache       use the 8-entry LRU (a hit returns the same window after ``reset()``; equal to a rebuild).
     """
@@ -564,11 +564,10 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     cm.occ, cm.vocc = occ, vocc
     owner = array("i", [0]) * (nl * G)
     vowner = array("i", [0]) * G
-    multi, vmulti = {}, {}
     for b0, spans, pid in dyn_t:
-        _stamp_owner(occ, owner, multi if soft else None, b0, W, spans, pid, neg_row)
+        _stamp_owner(occ, owner, soft, b0, W, spans, pid, neg_row)
     for spans, pid in dyn_v:
-        _stamp_owner(vocc, vowner, vmulti if soft else None, 0, W, spans, pid, neg_row)
+        _stamp_owner(vocc, vowner, soft, 0, W, spans, pid, neg_row)
 
     # ── prices ────────────────────────────────────────────────────────────
     for li, l in enumerate(lays):
@@ -611,7 +610,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     win = Window()
     win.grid, win.pitch, win.layers, win.box, win.cm = g, p, lays, box, cm
     win.lidx = {l: i for i, l in enumerate(lays)}
-    win.owner, win.vowner, win.multi, win.vmulti = owner, vowner, multi, vmulti
+    win.owner, win.vowner, win.stamps, win.vstamps = owner, vowner, dyn_t if soft else (), [(0, *v) for v in dyn_v] if soft else ()
     win.cmul, win.hist = cmul, hist
     win.net, win.net_id, win.width, win.clearance, win.via = net, nid, width, cl, (vsize, vdrill)
     win.soft = bool(soft)
@@ -628,27 +627,39 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
     return win
 
 
-def _stamp_owner(occ, owner, multi, b0, W, spans, pid, neg_row):
-    if multi is None and isinstance(spans, array):
-        native.mark(occ, b0, W, spans, owner=owner, piece=pid)
+def _stamp_owner(occ, owner, soft, b0, W, spans, pid, neg_row):
+    if isinstance(spans, array):
+        if soft:
+            native.share(occ, b0, W, spans, owner, pid)
+        else:
+            native.mark(occ, b0, W, spans, owner=owner, piece=pid)
         return
     for iy, i0, i1 in _rows(spans):
         a = b0 + iy * W + i0
         n = i1 - i0 + 1
         occ[a:a + n] = neg_row[:n]
-        if multi is not None and owner[a:a + n].count(0) != n:
+        if soft and owner[a:a + n].count(0) != n:
             for i in range(a, a + n):
-                o = owner[i]
-                if o == 0:
+                if owner[i] == 0:
                     owner[i] = pid
-                elif o != pid:
-                    m = multi.get(i)
-                    if m is None:
-                        multi[i] = [o, pid]
-                    elif pid not in m:
-                        m.append(pid)
         else:
             owner[a:a + n] = array("i", [pid]) * n
+
+
+def on_cells(stamps, W: int, cells) -> dict:
+    """{cell: the pieces that stand on it, in the order they were drawn}. Asked for the few cells of a path: writing it
+    down for every cell while the window is built took a third of a rip-up search's time."""
+    rows, out = {}, {}
+    for c in cells:
+        rows.setdefault(c // W, set()).add(c % W)
+    for b0, spans, pid in stamps:
+        for iy, i0, i1 in _rows(spans):
+            for x in rows.get(b0 // W + iy, ()):
+                if i0 <= x <= i1:
+                    on = out.setdefault((b0 // W + iy) * W + x, [])
+                    if pid not in on:
+                        on.append(pid)
+    return out
 
 
 def _plan_fields(ctx, net):

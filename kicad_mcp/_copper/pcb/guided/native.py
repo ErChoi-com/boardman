@@ -67,6 +67,7 @@ def lib():
     so.route_capsule.argtypes, so.route_capsule.restype = [_f64] * 6 + [_i32, _i32, _ptr], _i32
     so.route_box.argtypes, so.route_box.restype = [_f64] * 5 + [_i32, _i32, _ptr], _i32
     so.route_mark.argtypes, so.route_mark.restype = [_ptr, _ptr, _i32, _i32, _ptr, _i32, _i32, _i32], None
+    so.route_share.argtypes, so.route_share.restype = [_ptr, _ptr, _i32, _i32, _ptr, _i32, _i32], None
     return so
 
 
@@ -99,6 +100,11 @@ def rows(grid, shape, grow: float):
 def mark(cells: array, base: int, width: int, spans: array, value: int = -1, owner: array | None = None, piece: int = 0) -> None:
     """Set the cells of ``rows`` to value, and in ``owner`` to the piece they belong to."""
     lib().route_mark(_at(cells), _at(owner), base, width, _at(spans), len(spans) // 3, value, piece)
+
+
+def share(cells: array, base: int, width: int, spans: array, owner: array, piece: int) -> None:
+    """``mark`` where copper may be crossed: a cell keeps the first piece that stands on it."""
+    lib().route_share(_at(cells), _at(owner), base, width, _at(spans), len(spans) // 3, piece)
 
 
 def _at(a):

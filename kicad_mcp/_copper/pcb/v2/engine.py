@@ -65,6 +65,8 @@ RETREE_LEGACY = False        # ... v1's search as well for a re-aimed pair (meas
 RETREE_SHARE = 0.15          # ... with this share of the budget (a floor)
 PLANE_LADDER = True          # ... then the repair ladder for what is still open, planes open to every unpoured net
 PLANE_LADDER_SHARE = 0.10    # ... with this share of the budget (a floor as well)
+CONTEST_MIN = 3              # rip-up over the whole board runs when at least this many connections are open (fewer are
+CONTEST_SHARE = 0.5          # the ladder's work), with this share of the budget, a floor
 LADDER_FLOOR = 0.0           # the repair ladder's guaranteed share on a board without plane layers when the fallback
                              # used the search budget up. Off: measured at 0.10 on the one board it applies to
                              # (2 layers, 164 connections): 0 of 7 rips accepted, 0 repaired, one connection lost
@@ -711,7 +713,14 @@ class _Run:
                     mod = _module("repair")
                     self.stage("repair", lambda b: mod.run(ctx, b), b, "score")
 
-        for step in ((fallback, ladder) if self.fallback_first() else (ladder, fallback)):
+        def contest():
+            # a floor of its own: what is open now is open because the stages before found no way within theirs
+            if "repair" in sel and built["repair"] and searched and \
+                    sum(1 for i in self._failed_ids() if not _is_open_conn(ctx, i)) >= CONTEST_MIN:
+                self.stage("contest", lambda b: _module("repair").contest(ctx, b),
+                           Budget(int(CONTEST_SHARE * total.total), parent=total), "score")
+
+        for step in ((fallback, contest, ladder) if self.fallback_first() else (ladder, contest, fallback)):
             step()
         if searched:
             self.plane_rescue()

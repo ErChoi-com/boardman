@@ -12,7 +12,7 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp._copper.pcb.guided import astar, native
 from kicad_mcp._copper.pcb.guided.grid import Grid
-from kicad_mcp._copper.pcb.v2 import search as S2
+from kicad_mcp._copper.pcb.v2 import search as S2, window
 from kicad_mcp._copper.pcb.v2.types import Budget
 from kicad_mcp._copper.pcb.v2.window import MASKED
 
@@ -52,7 +52,7 @@ def _case(rng, layers=3, side=6.0):
     free = [s for s in range(n_t) if cm.S[s] == 0]
     moves = tuple(astar.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
     win = SimpleNamespace(grid=g, cm=cm, layers=tuple(range(layers)), lidx={l: l for l in range(layers)}, owner=owner, vowner=vowner,
-                          multi={}, vmulti={}, pitch=0.1, tile_t=1.0,
+                          stamps=(), vstamps=(), pitch=0.1, tile_t=1.0,
                           col_tile=[x // 10 for x in range(W)], row_tile=[y // 10 for y in range(H)])
     return win, cmul, hist, free, moves
 
@@ -128,6 +128,24 @@ def test_marking_closes_the_rows_cells_and_names_the_piece():
     cells, owner = array("i", [0]) * 100, array("i", [0]) * 100
     native.mark(cells, 0, 10, array("i", [2, 3, 5, 3, 4, 4]), owner=owner, piece=9)
     assert [i for i, v in enumerate(cells) if v == -1] == [i for i, v in enumerate(owner) if v == 9] == [23, 24, 25, 34]
+
+
+def test_cells_shared_by_two_pieces_are_the_same():
+    """Where copper may be crossed, a cell belongs to the first piece on it, and ``on_cells`` names every one of them."""
+    rng, W, G = random.Random(5), 60, 3600
+    maps, stamps, on = [(array("i", bytes(4 * G)), array("i", bytes(4 * G))) for _ in range(2)], [], {}
+    for piece in range(1, 40):
+        y0, x = rng.randrange(50), rng.randrange(40)
+        flat = array("i", [v for y in range(y0, y0 + rng.randrange(1, 9)) for v in (y, x, x + rng.randrange(19))])
+        rows = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+        for (occ, owner), spans in zip(maps, (flat, rows)):
+            window._stamp_owner(occ, owner, True, 0, W, spans, piece, array("i", [-1]) * W)
+        stamps.append((0, flat, piece))
+        for y, a, b in rows:
+            for i in range(y * W + a, y * W + b + 1):
+                on.setdefault(i, []).append(piece)
+    assert maps[0] == maps[1] and {i: v[0] for i, v in on.items()} == {i: v for i, v in enumerate(maps[0][1]) if v}
+    assert window.on_cells(stamps, W, range(G)) == on and any(len(v) > 2 for v in on.values())
 
 
 def test_a_route_is_the_same_with_and_without_a_compiler(board, monkeypatch):

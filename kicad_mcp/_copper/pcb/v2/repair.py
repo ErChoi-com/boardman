@@ -34,6 +34,7 @@ import importlib
 import math
 import os
 
+from .pieces import is_open
 from .types import (PROTECT_FACTOR, CHARGE_SEARCH, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx, Cut,  # noqa: F401
                     Piece, Score, StageReport, q)
 
@@ -72,9 +73,17 @@ NEG_DEPTH = 3              # a chain of displacements at most this deep (the stu
 NEG_DEPTH_PRICE = 0.5      # rip price x (1 + this x depth): the deeper a victim, the more it detours rather than rips
 NEG_MOVES = 8              # connections one chain may move at most (victims and what hung on them)
 NEG_RIP_LIMIT = 3          # a connection moved this often by kept chains (in one repair run) stays where it is
+CONTEST_PRICE = 80.0       # rip-up over the whole board (``contest``): factor on a connection's rip price at first ...
+CONTEST_STEP = 1.3         # ... and what it is multiplied by each time the connection had to move
+CONTEST_REACH_MM = 5.0     # ... how far beyond its two ends a connection may go round
+CONTEST_EFFORT = 12.0      # ... and how much more a search may look at: at these prices it looks everywhere before it rips
 NEG_TRY_MIN = 400_000      # work units one connection's turn gets at least (a starved soft search finds nothing)
 
 DEPS: dict = {}            # {'detail'|'fanout'|'power'|'globalroute': module-like}: overrides the sibling module
+
+
+def _dbg(*a) -> None:
+    if os.environ.get("CDBG"): print(*a, flush=True)
 
 
 def _env_switches() -> None:
@@ -1849,6 +1858,80 @@ def negotiate(ctx: Ctx, conns: list[ConnV2], budget: Budget) -> dict:
             break
     out["routed"] = [i for i in open0 if state.status(i) == "routed"]
     return out
+
+
+def contest(ctx: Ctx, budget: Budget) -> StageReport:
+    """Rip-up and re-route over the whole board (Freerouting's batch pass, PathFinder's rising prices).
+
+    Every rung above keeps a change only when it leaves no more open than before, so a board where ten connections
+    crowd one channel stays as it is: each single repair opens another. Here the open connections stand in a queue;
+    the next one takes the cheapest way, through other nets' copper where going round is dearer, and what it pushed
+    aside goes to the end of the queue. Moving a connection gets dearer each time it had to move, so nets with another
+    way take it and the crowd thins out. The number of open connections may rise on the way: the best board seen is
+    what stays, so this never ends worse than it began. Fixed copper, pairs, escape stubs and vias into planes are not moved.
+    ``data``: {'before', 'after', 'turns', 'moved'}"""
+    mem = memory(ctx)
+    state = ctx.state
+    rep = StageReport(name="contest")
+    used0 = budget.used
+    signals = [c for c in ctx.conns if not is_open(c.b)]
+    pours = frozenset(c.idx for c in ctx.conns if is_open(c.b))     # a pad's way into its plane: no search lays it again
+
+    def missing():
+        return [c.idx for c in sorted(signals, key=_rank) if state.status(c.idx) != "routed"]
+
+    queue = missing()
+    out = rep.data = {"before": len(queue), "after": len(queue), "turns": 0, "moved": 0}
+    way = {"lateral": CONTEST_REACH_MM, "record": False}
+    price: dict = {}                    # connection -> factor on its rip price
+    idle = 0
+    best = state.score()
+    saved: dict = {}
+    tok = state.begin()
+    effort = getattr(ctx.cfg, "effort", 1.0)
+    try:
+        ctx.cfg.effort = effort * CONTEST_EFFORT
+        while queue and idle <= len(queue) and not budget.spent_out():
+            idx = queue.pop(0)
+            if state.status(idx) == "routed":
+                continue
+            c = mem.conn(ctx, idx)
+            out["turns"] += 1
+            _save(ctx, [idx], saved)
+            soft = {pid: v * price.get(state.piece(pid).conn, CONTEST_PRICE) for pid, v in _soft_table(ctx, c, False, pours).items()}
+            rs = _route(ctx, c, budget, soft_cost=_pricer(soft), **way)
+            crossed = sorted(i for i in rs["crossed"] if i >= 0 and mem.conn(ctx, i) is not None)
+            if not rs["ok"] and not crossed:
+                queue.append(idx)
+                idle += 1               # as many of these in a row as wait: nobody finds a way, and nothing would change
+                continue
+            idle = 0
+            if crossed:                 # a plan, nothing was laid yet
+                _save(ctx, crossed, saved)
+                for v in crossed:
+                    _rip(ctx, v)
+                    price[v] = min(price.get(v, CONTEST_PRICE) * CONTEST_STEP, CONTEST_PRICE * 200)
+                aside = crossed + _cascade(ctx, crossed, saved)
+                out["moved"] += len(aside)
+                if not _route(ctx, c, budget, **way)["ok"]:
+                    queue.append(idx)
+                queue += [v for v in sorted(aside, key=lambda i: _rank(mem.conn(ctx, i))) if v not in queue]
+            now = state.score()
+            if now < best:
+                best, saved = now, {}
+                state.commit(tok)
+                tok = state.begin()
+                out["after"] = len(missing())
+            _dbg(out, len(missing()), c.net)
+    finally:
+        ctx.cfg.effort = effort
+        state.rollback(tok)
+        _restore(ctx, saved)
+    rep.routed, rep.failed = out["before"] - out["after"], out["after"]
+    rep.score, rep.work = state.score(), budget.used - used0
+    rep.notes.append(f"rip-up at rising prices: {out['before']} open connection(s) became {out['after']} in "
+                     f"{out['turns']} turn(s), {out['moved']} moved")
+    return rep
 
 
 def _passes() -> list:

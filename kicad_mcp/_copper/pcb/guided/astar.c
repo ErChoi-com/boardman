@@ -325,3 +325,13 @@ void route_mark(int32_t *map, int32_t *owner, int32_t base, int32_t W, const int
             if (owner) owner[i] = piece;
         }
 }
+
+/* The same for a map in which copper may be crossed: a cell keeps the first piece that stands on it. */
+void route_share(int32_t *map, int32_t *owner, int32_t base, int32_t W, const int32_t *rows, int32_t n, int32_t piece)
+{
+    for (int32_t k = 0; k < n; k++)
+        for (int32_t i = base + rows[3 * k] * W + rows[3 * k + 1], e = base + rows[3 * k] * W + rows[3 * k + 2]; i <= e; i++) {
+            map[i] = -1;
+            if (!owner[i]) owner[i] = piece;
+        }
+}

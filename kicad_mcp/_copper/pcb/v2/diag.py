@@ -975,7 +975,7 @@ def suggest(ctx: Ctx, failed: list[dict], crit: list[dict]) -> list[dict]:
         tb = float(getattr(cfg, "time_budget", 90.0) or 90.0)
         if tb < 600:
             add(f"{len(late)} of {len(failed)} failed connections ran out of search budget",
-                {"global": {"time_budget_s": int(min(600, max(tb * 2, tb + 60)))}})
+                {"global": {"time_budget_s": int(min(3600, max(tb * 2, tb + 60)))}})
         else:
             eff = float(getattr(cfg, "effort", 1.0) or 1.0)
             if eff < 5:
