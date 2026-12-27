@@ -1141,6 +1141,47 @@ def test_own_exti_takes_its_lines_from_the_svd(work):
     assert M.needs(r) == [M.MODELS / "BoardmanExtiG0.cs"] and M.needs(r)[0].exists()
 
 
+def test_own_gpdma_takes_its_channels_and_interrupts_from_the_svd(work):
+    """A GPDMA of the H5/U5 layout gets our BoardmanGpdma (Renode's copies a block without waiting for the
+    peripheral), a channel per control register, and channel k's interrupt on output k, under either name ST
+    uses; a DMA laid out otherwise does not fit. Catches: the interrupts left off, so firmware waits forever."""
+    regs = [C.reg("SECCFGR", 0), C.reg("PRIVCFGR", 4), C.reg("MISR", 0x0C)]
+    regs += [C.reg(f"C{k}{n}", o + 0x80 * k) for k in range(2) for n, o in (
+        ("LBAR", 0x50), ("FCR", 0x5C), ("SR", 0x60), ("CR", 0x64), ("TR1", 0x90), ("TR2", 0x94), ("BR1", 0x98),
+        ("SAR", 0x9C), ("DAR", 0xA0), ("LLR", 0xCC))]
+    f = _write(work, "gp.svd", C.svd_text("DEMO", [{"name": "GPDMA1", "base": 0x40020000, "regs": regs,
+                                                    "irqs": {"GPDMA1_CH0": 27, "GPDMA1_Channel1": 28}}]))
+    sp = M.read_svd(f)["peripherals"]["GPDMA1"]
+    assert M._gpdma(sp) == {"numberOfChannels": "2"}
+    assert M._gpdma(dict(sp, layout=frozenset(x for x in sp["layout"] if x[0] != "MISR"))) is None
+    gen = {"gpdma1": {"type": "DMA.STM32WBA55_GPDMA", "props": {}, "addr": 0x40020000, "size": 0x1000, "irqs": {},
+                      "svd": ("GPDMA1", sp), "copied": [], "from": "wba:gpdma1 (0.9)", "stem": "GPDMA",
+                      "unwired": [("GPDMA1_CH0", 27), ("GPDMA1_Channel1", 28), ("GPDMA1_S", 9)]}}
+    M.own_models(gen, {})
+    g = gen["gpdma1"]
+    assert g["type"] == "DMA.BoardmanGpdma" and g["irqs"] == {"0": [27], "1": [28]}, g
+    assert g["unwired"] == [("GPDMA1_S", 9)], g
+
+
+def test_own_gpdma_is_told_how_to_see_a_transmitter_is_ready(monkeypatch):
+    """Renode's USART raises a DMA request on reception only: for its transmit request our GPDMA gets the registers
+    that say it is ready. A request some output drives (an I2C's here) needs none. Catches: a send by DMA that
+    waits forever, as every one on the H5 did."""
+    import dmalinks as D
+    monkeypatch.setattr(D, "st_dma", lambda device: {
+        0x40013800: {("RX", 0x40020000, 21), ("TX", 0x40020000, 22)}, 0x40005400: {("TX", 0x40020000, 13)}})
+    monkeypatch.setattr(D, "st_mux", lambda device: {})
+    gen = {"gpdma1": {"type": "DMA.BoardmanGpdma", "addr": 0x40020000, "props": {}},
+           "usart1": {"type": "UART.STM32F7_USART", "addr": 0x40013800, "props": {}},
+           "i2c1": {"type": "I2C.Demo", "addr": 0x40005400, "props": {}}}
+    model = {"signals": {("UART.STM32F7_USART", "ReceiveDmaRequest"): {"RX"}, ("I2C.Demo", "TxDMARequest"): {"TX"}},
+             "offset": {}}
+    D.links(gen, "DEMO", model)
+    assert gen["usart1"]["links"] == [("ReceiveDmaRequest", "gpdma1", [21])], gen
+    assert gen["i2c1"]["links"] == [("TxDMARequest", "gpdma1", [13])], gen
+    assert gen["gpdma1"]["props"] == {"transmitters": '"22=0x40013800:0x9,0x40013808:0x80,0x4001381c:0x80"'}, gen
+
+
 def test_learn_keeps_a_link_to_one_of_a_blocks_inputs(work):
     """Renode's F746 file wires its ports to the SYSCFG's per-port inputs (gpioPortB -> syscfg#1): a port
     learned from it links to the SYSCFG, so port_routing can route it. Catches: the link dropped because

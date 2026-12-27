@@ -40,7 +40,10 @@
        "aden_adrdy"
       ]
      },
-     "tell": "DEEPPWD is set at reset and must be cleared, then ADVREGEN set. Writing DEEPPWD = 1 clears ADVREGEN (the version assumes this; a chip where it does not is a different version)."
+     "tell": "DEEPPWD is set at reset and must be cleared, then ADVREGEN set. Writing DEEPPWD = 1 clears ADVREGEN (the version assumes this; a chip where it does not is a different version). Give LDORDY if the status register has a flag for the regulator being up.",
+     "optional": [
+      "LDORDY"
+     ]
     }
    }
   },
@@ -93,9 +96,10 @@
        "yes",
        "no"
       ],
-      "aden_ignored_after_clocks": "int"
+      "aden_ignored_after_clocks": "int",
+      "factor_table": "object"
      },
-     "tell": "ADCAL set with ADEN=0, cleared by hardware at the end. Give EOCAL if the ISR has it. Give CALFACT if the block has a calibration factor field, and factor_writable as the manual's CALFACT description says. Give factor_in_dr yes if the manual says DR holds the calibration factor once calibration ends. If the manual says ADEN is ignored for some ADC clock cycles after ADCAL clears, give that count as aden_ignored_after_clocks."
+     "tell": "ADCAL set with ADEN=0, cleared by hardware at the end. Give EOCAL if the ISR has it. Give CALFACT if the block has a calibration factor field, and factor_writable as the manual's CALFACT description says. Give factor_in_dr yes if the manual says DR holds the calibration factor once calibration ends. If the manual says ADEN is ignored for some ADC clock cycles after ADCAL clears, give that count as aden_ignored_after_clocks. If the factors are read through an index field instead, give factor_table: {register, index, capture, values: {index: value}}, values only where the manual states them."
     }
    }
   },
@@ -107,6 +111,18 @@
       "ADON"
      ],
      "tell": "An ADON bit switches the ADC on and off; no ready flag."
+    },
+    "adon_adons": {
+     "needs": [
+      "ADON",
+      "ADONS"
+     ],
+     "with": {
+      "start": [
+       "swstart"
+      ]
+     },
+     "tell": "An ADON bit switches the ADC on and off, and a read-only flag ADONS says when it is ready to convert; software must wait for it."
     },
     "aden_adrdy": {
      "needs": [
@@ -146,12 +162,17 @@
       "L"
      ],
      "optional": [
-      "SCAN"
+      "SCAN",
+      "RCNR",
+      "DISCNUM"
      ],
      "keys": {
-      "slots": "list"
+      "slots": "list",
+      "write_stops": [
+       "yes"
+      ]
      },
-     "tell": "Sequence registers SQRx with a length field L (count-1) and slots SQ1..SQn. Give 'slots' in order, each slot also as a field. Give SCAN if a scan bit must be set for more than one channel."
+     "tell": "Sequence registers SQRx with a length field L (count-1) and slots SQ1..SQn. Give 'slots' in order, each slot also as a field. Give SCAN if a scan bit must be set for more than one channel. Give write_stops yes if writing a sequence register stops the running conversions, and RCNR if a status bit says the new sequence is not taken yet. Give DISCNUM if a field sets how many channels one trigger converts in discontinuous mode."
     },
     "chselr_mask": {
      "needs": [
@@ -232,7 +253,7 @@
    }
   },
   "data": {
-   "tell": "The resolution: a number, or {field, values: {field value: bits}}. DR_DATA is the data field. align6: where 6-bit left-aligned data sit: byte (bits 7:2) or word (bits 15:10); leave it out when the ADC has no 6-bit mode.",
+   "tell": "The resolution: a number, or {field, values: {field value: bits}}. DR_DATA is the data field. align6: where 6-bit left-aligned data sit: byte (bits 7:2) or word (bits 15:10); leave it out when the ADC has no 6-bit mode. left_shift: the field that shifts the result left, where the chip has one instead of ALIGN. fifo: how many results DR holds while OVRMOD=0, if more than one.",
    "needs": [
     "DR_DATA"
    ],
@@ -240,7 +261,9 @@
     "align6": [
      "byte",
      "word"
-    ]
+    ],
+    "left_shift": "field",
+    "fifo": "int"
    }
   },
   "dma": {
@@ -259,10 +282,11 @@
      "needs": [
       "ADON"
      ],
-     "tell": "Clearing ADON stops the ADC (the enable version adon does this; only with it).",
+     "tell": "Clearing ADON stops the ADC (the enable versions adon and adon_adons do this; only with them).",
      "with": {
       "enable": [
-       "adon"
+       "adon",
+       "adon_adons"
       ]
      },
      "implemented_by": "enable adon"
@@ -274,6 +298,57 @@
      "tell": "An ADSTP bit stops the conversion and is cleared by hardware when stopped."
     }
    }
+  },
+  "offset": {
+   "tell": "Find whether a value can be taken from (or added to) a channel's result before it reaches DR.",
+   "versions": {
+    "none": {
+     "needs": [],
+     "tell": "No offset registers."
+    },
+    "subtract": {
+     "needs": [
+      "OFFSET1",
+      "OFFSET1_CH",
+      "OFFSET1_EN"
+     ],
+     "tell": "Registers OFRy with an enable bit, a channel and an offset that is subtracted; the result is signed. Give OFFSETy, OFFSETy_CH and OFFSETy_EN for each y."
+    },
+    "subtract_or_add": {
+     "needs": [
+      "OFFSET1",
+      "OFFSET1_CH",
+      "OFFSET1_EN",
+      "SATEN1",
+      "OFFSETPOS1"
+     ],
+     "tell": "As subtract, with OFFSETPOS (add instead) and SATEN (unsigned, saturated at 0 and full scale) in each OFRy: also give SATENy and OFFSETPOSy."
+    },
+    "not_modelled": {
+     "needs": [],
+     "tell": "The chip has an offset, but not of these kinds: also list its fields under not_modelled, so that using it is logged.",
+     "implemented_by": "offset none"
+    }
+   }
+  },
+  "wait": {
+   "tell": "Find whether the next conversion can be made to wait until the last result is read (WAIT, AUTDLY, DELS).",
+   "versions": {
+    "none": {
+     "needs": [],
+     "tell": "No such mode."
+    },
+    "until_read": {
+     "needs": [],
+     "keys": {
+      "field": "field",
+      "value": "int"
+     },
+     "tell": "A field that, at a stated value, holds the next conversion until DR is read or EOC is cleared. Give field and value."
+    }
+   }
   }
- }
+ },
+ "not_modelled": "Outside the sections: a recipe names, under not_modelled, each field that switches on something the module does not do, with what it is; the module logs it when software sets it.",
+ "svd_wrong": "Outside the sections: where the SVD is wrong and the manual right, a recipe says so under svd_wrong: {\"CR.reset\" or \"SQR1.L\": source}. The checker then lets that one difference pass, and faults the entry if there is none."
 }
