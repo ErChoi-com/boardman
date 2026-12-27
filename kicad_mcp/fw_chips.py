@@ -68,6 +68,7 @@ def chip_of(names) -> Chip | None:
     """The chip that one of a part's names (its value, its symbol) means, or None for one no project can be created for."""
     for name in names:
         plain = str(name).strip()
+        plain = re.match(r"[\w-]*", plain)[0] if plain.upper().startswith("STM32") else plain      # "STM32F103C8T6, blue pill"
         if sim := chip_for(plain):
             if sim == "rp2040":
                 return Chip("rp2040", "RP2040", None, RP2040_RAM)

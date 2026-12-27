@@ -110,7 +110,8 @@ bool i2c_transfer(int bus, uint8_t address, const uint8_t *out, size_t n_out, ui
             ok = wait(i2c, I2C_SR1_BTF);
         }
     }
-    if (ok && n_in) {
+    bool reads = ok && n_in;
+    if (reads) {
         ok = address_part(i2c, address, 1);
         if (ok && n_in == 1)
             i2c->CR1 &= ~I2C_CR1_ACK;
@@ -121,11 +122,11 @@ bool i2c_transfer(int bus, uint8_t address, const uint8_t *out, size_t n_out, ui
             ok = wait(i2c, I2C_SR1_RXNE);
             in[i] = (uint8_t)i2c->DR;
         }
-        if (ok)
-            return true;
     }
-    i2c->SR1 = 0;                                   /* the error flags */
-    i2c->CR1 |= I2C_CR1_STOP;
+    if (!ok || !reads) {
+        i2c->SR1 = 0;                               /* the error flags */
+        i2c->CR1 |= I2C_CR1_STOP;
+    }                                               /* CR1 is not to be written before the stop is on the bus */
     for (uint32_t from = ticks; i2c->SR2 & I2C_SR2_BUSY && ticks - from <= patience;) {}
     return ok;
 }
@@ -194,6 +195,14 @@ static void i2c_setup(I2C_TypeDef *i2c)             /* 100 kHz: counted in steps
 #if SPI_COUNT
 static SPI_TypeDef *const spis[] = {SPI_TABLE};
 
+static bool spi_wait(SPI_TypeDef *spi, uint32_t flag)     /* a byte takes some 10 us: false when the port stands still */
+{
+    for (uint32_t from = ticks; !(spi->SR & flag);)
+        if (ticks - from > 10)
+            return false;
+    return true;
+}
+
 #ifdef SPI_CFG1_DSIZE                               /* STM32H7 */
 static void spi_setup(SPI_TypeDef *spi)
 {
@@ -202,22 +211,24 @@ static void spi_setup(SPI_TypeDef *spi)
     spi->CFG2 = SPI_CFG2_SSM | SPI_CFG2_AFCNTR | SPI_CFG2_MASTER;
 }
 
-void spi_transfer(int bus, const uint8_t *out, uint8_t *in, size_t n)
+bool spi_transfer(int bus, const uint8_t *out, uint8_t *in, size_t n)
 {
     SPI_TypeDef *spi = spis[bus];
-    for (size_t i = 0; i < n; i++) {
+    bool ok = true;
+    for (size_t i = 0; ok && i < n; i++) {
         spi->CR2 = 1;
         spi->CR1 |= SPI_CR1_SPE;
         spi->CR1 |= SPI_CR1_CSTART;
         *(volatile uint8_t *)&spi->TXDR = out ? out[i] : 0;
-        while (!(spi->SR & SPI_SR_RXP)) {}
+        ok = spi_wait(spi, SPI_SR_RXP);
         uint8_t got = *(volatile uint8_t *)&spi->RXDR;
-        while (!(spi->SR & SPI_SR_EOT)) {}
+        ok = ok && spi_wait(spi, SPI_SR_EOT);
         spi->IFCR = SPI_IFCR_EOTC | SPI_IFCR_TXTFC;
         spi->CR1 &= ~SPI_CR1_SPE;
         if (in)
             in[i] = got;
     }
+    return ok;
 }
 #else
 static void spi_setup(SPI_TypeDef *spi)
@@ -229,17 +240,20 @@ static void spi_setup(SPI_TypeDef *spi)
     spi->CR1 |= SPI_CR1_SPE;
 }
 
-void spi_transfer(int bus, const uint8_t *out, uint8_t *in, size_t n)
+bool spi_transfer(int bus, const uint8_t *out, uint8_t *in, size_t n)
 {
     SPI_TypeDef *spi = spis[bus];
     for (size_t i = 0; i < n; i++) {
-        while (!(spi->SR & SPI_SR_TXE)) {}
+        if (!spi_wait(spi, SPI_SR_TXE))
+            return false;
         *(volatile uint8_t *)&spi->DR = out ? out[i] : 0;
-        while (!(spi->SR & SPI_SR_RXNE)) {}
+        if (!spi_wait(spi, SPI_SR_RXNE))
+            return false;
         uint8_t got = *(volatile uint8_t *)&spi->DR;
         if (in)
             in[i] = got;
     }
+    return true;
 }
 #endif
 #endif
@@ -279,6 +293,9 @@ void board_init(void)
         i2c_setup(i2cs[i]);
 #endif
 #if SPI_COUNT
+#ifdef RCC_D2CCIP1R_SPI123SEL_2                     /* STM32H7: SPI1 to 3 run on PLL1 after reset, which is off: to the oscillator */
+    RCC->D2CCIP1R = (RCC->D2CCIP1R & ~RCC_D2CCIP1R_SPI123SEL) | RCC_D2CCIP1R_SPI123SEL_2;
+#endif
     for (int i = 0; i < SPI_COUNT; i++)
         spi_setup(spis[i]);
 #endif

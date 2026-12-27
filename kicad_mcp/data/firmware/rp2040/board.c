@@ -45,7 +45,7 @@ bool i2c_transfer(int i2c, uint8_t address, const uint8_t *out, size_t n_out, ui
 #if SPI_COUNT
 static spi_inst_t *const spis[] = {SPI_TABLE};
 
-void spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
+bool spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
 {
     if (out && in)
         spi_write_read_blocking(spis[spi], out, in, n);
@@ -53,6 +53,7 @@ void spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
         spi_write_blocking(spis[spi], out, n);
     else if (in)
         spi_read_blocking(spis[spi], 0, in, n);
+    return true;
 }
 #endif
 

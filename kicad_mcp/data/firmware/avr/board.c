@@ -108,21 +108,30 @@ bool i2c_transfer(int i2c, uint8_t address, const uint8_t *out, size_t n_out, ui
         }
     }
     TWCR = 1 << TWINT | 1 << TWEN | 1 << TWSTO;
+    for (uint32_t from = millis(); TWCR & 1 << TWSTO && millis() - from <= 2;) {}      /* a start before the stop is out is lost */
     return ok;
 }
 #endif
 
 #if SPI_COUNT
-void spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
+bool spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
 {
     (void)spi;
     for (size_t i = 0; i < n; i++) {
+        SPCR |= 1 << MSTR;                          /* a low on PB2, where that is an input, has ended the master's work */
+        if (!(SPCR & 1 << MSTR))
+            return false;
         SPDR = out ? out[i] : 0;
-        while (!(SPSR & 1 << SPIF)) {}
+        for (uint32_t from = millis(); !(SPSR & 1 << SPIF);)
+            if (millis() - from > 10)
+                return false;
+        if (!(SPCR & 1 << MSTR))
+            return false;
         uint8_t got = SPDR;
         if (in)
             in[i] = got;
     }
+    return true;
 }
 #endif
 
@@ -132,10 +141,10 @@ void board_init(void)
     TCCR0A = 1 << WGM01;
 #if F_CPU < 2000000
     TCCR0B = 1 << CS01;
-    OCR0A = F_CPU / 8 / 1000 - 1;
+    OCR0A = (F_CPU / 8 + 500) / 1000 - 1;
 #elif F_CPU <= 16384000
     TCCR0B = 1 << CS01 | 1 << CS00;
-    OCR0A = F_CPU / 64 / 1000 - 1;
+    OCR0A = (F_CPU / 64 + 500) / 1000 - 1;
 #else
     TCCR0B = 1 << CS02;
     OCR0A = (F_CPU / 256 + 500) / 1000 - 1;
@@ -165,9 +174,9 @@ void board_init(void)
     TWBR = F_CPU / 100000 > 36 ? (F_CPU / 100000 - 16) / 2 : 10;
     TWCR = 1 << TWEN;
 #endif
-#if SPI_COUNT                                       /* PB2 is an output, or low on it would end the master's work */
-    DDRB |= 1 << PB3 | 1 << PB5 | 1 << PB2;
-    SPCR = 1 << SPE | 1 << MSTR | (F_CPU > 8000000 ? 1 << SPR0 : 0);
+#if SPI_COUNT                                       /* 1 MHz, or the next step below */
+    DDRB |= 1 << PB3 | 1 << PB5 | PB2_IS_FREE << PB2;       /* an output there can't end the master's work */
+    SPCR = 1 << SPE | 1 << MSTR | (F_CPU > 4000000 ? 1 << SPR0 : 0);
 #endif
     sei();
 }

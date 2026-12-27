@@ -27,7 +27,8 @@ bool i2c_transfer(int i2c, uint8_t address, const uint8_t *out, size_t n_out, ui
 #endif
 
 #if SPI_COUNT
-/* Mode 0, highest bit first, about 1 MHz. out or in may be NULL. The chip select is a pin of its own. */
-void spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n);
+/* Mode 0, highest bit first, about 1 MHz. out or in may be NULL. The chip select is a pin of its own.
+   false: the port does not run. */
+bool spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n);
 #endif
 #endif

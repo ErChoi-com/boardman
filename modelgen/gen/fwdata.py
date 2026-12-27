@@ -34,6 +34,7 @@ LINES = {
 RAM = {"STM32F777": (0x20000000, 512), "STM32H753": (0x24000000, 512)}
 CORE = {c: ["cmsis_version.h", "cmsis_compiler.h", "cmsis_gcc.h", f"core_{c}.h"] + ["mpu_armv7.h"] * (c != "cm0")
         + ["cachel1_armv7.h"] * (c == "cm7") for c in ("cm0", "cm0plus", "cm3", "cm4", "cm7")}
+# LPUART is left out: its rate is set another way
 SIGNAL = re.compile(r"((?:USART|UART|I2C|SPI)\d)_(TX|RX|SCL|SDA|SCK|MOSI|MISO)$")
 NS = "{http://dummy.com}"
 
@@ -67,6 +68,27 @@ def pins(f: Path) -> dict:
     return {k: dict(sorted(v.items())) for k, v in sorted(out.items())}
 
 
+def of_chip(mcu, table: dict, f1: bool, name: str) -> dict:
+    """The chip's own signals, {signal: {pin: how}}. The GPIO file is one for several chips: it lists units that this one lacks, may
+    call a unit by its number on another, and for an F1 has only the signals that can move (the others are at their one place)."""
+    out: dict = {}
+    for p in mcu.iter(NS + "Pin"):
+        pin = re.match(r"P[A-K]\d+", p.get("Name"))
+        for sig in {s.get("Name") for s in p.iter(NS + "Signal") if SIGNAL.match(s.get("Name"))} if pin else ():
+            how = table.get(sig, {}).get(pin[0])
+            if how is None and f1:
+                how = 0
+            if how is None:
+                kind, line = re.match(r"([A-Z2]+)\d_(\w+)", sig).groups()
+                like = {t[pin[0]] for n, t in table.items() if re.fullmatch(rf"{kind}\d_{line}", n) and pin[0] in t}
+                how = like.pop() if len(like) == 1 else None
+            if how is None:                         # an F030's I2C on PF6 and PF7: ST doesn't say how it is chosen
+                print(f"left out: {name} {pin[0]} {sig}, no alternate function given")
+                continue
+            out.setdefault(sig, {})[pin[0]] = how
+    return out
+
+
 def main(root: Path, target: Path) -> None:
     for repo, tag in REPOS.items():
         have = subprocess.run(["git", "-C", str(root / repo), "describe", "--tags", "--exact-match"], capture_output=True, text=True).stdout.strip()
@@ -84,18 +106,26 @@ def main(root: Path, target: Path) -> None:
             flash = [int(x.text) for x in mcu.findall(NS + "Flash")]
             ram = [int(x.text) for x in mcu.findall(NS + "Ram")] * (len(flash) if len(mcu.findall(NS + "Ram")) == 1 else 1)
             gpio = next(ip.get("Version") for ip in mcu.findall(NS + "IP") if ip.get("Name") == "GPIO")
+            mine = of_chip(mcu, pins(root / "STM32_open_pin_data" / "mcu" / "IP" / f"GPIO-{gpio}_Modes.xml"), family == "stm32f1", f.stem)
             for code, fl, ra in zip(codes, flash, ram, strict=True):
                 if sizes.setdefault(code, [fl, ra]) != [fl, ra]:
                     sys.exit(f"{line} {code}: {sizes[code]} or {[fl, ra]} KB")
-                used[code] = gpio.removesuffix("_gpio_v1_0")
+                every = used.setdefault(code, {})       # a small package has fewer of the pins
+                for sig, at in mine.items():
+                    if any(every.get(sig, {}).get(p, how) != how for p, how in at.items()):
+                        sys.exit(f"{line} {code}: two alternate functions for {sig}")
+                    every.setdefault(sig, {}).update(at)
         if line in RAM:
             sizes = {c: [fl, RAM[line][1]] for c, (fl, _) in sizes.items()}
         chips = ({"pkg": headers["pkg"]} if isinstance(headers, dict) and "pkg" in headers
                  else {c: headers if isinstance(headers, str) else headers[c] for c in sizes})
-        for gpio in used.values():
-            tables[gpio] = pins(root / "STM32_open_pin_data" / "mcu" / "IP" / f"GPIO-{gpio}_gpio_v1_0_Modes.xml")
+        named = {}
+        for code, table in sorted(used.items()):
+            table = {k: dict(sorted(v.items())) for k, v in sorted(table.items())}
+            named[code] = next((n for n, t in tables.items() if t == table), f"{line}x{code}")
+            tables[named[code]] = table
         lines[line] = {"family": family, "core": core, "ram_at": hex(RAM.get(line, (0x20000000,))[0]), "kb": sizes, "chip": chips,
-                       "pins": used if len(set(used.values())) > 1 else next(iter(used.values()))}
+                       "pins": named if len(set(named.values())) > 1 else next(iter(named.values()))}
         every = [chips["pkg"].format(p) for p in "crvz"] if "pkg" in chips else sorted(set(chips.values()))
         for p in [f"Include/{family}xx.h", f"Include/system_{family}xx.h", f"Source/Templates/system_{family}xx.c",
                   "License.md" if family == "stm32f1" else "LICENSE.md",

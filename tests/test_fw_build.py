@@ -123,6 +123,14 @@ def test_errors_and_warnings_have_their_file_and_line():
     assert b["errors"] == [{"file": "Makefile", "line": 2, "text": "missing separator."}] or "missing separator" in b["errors"][0]["text"], b
 
 
+def test_a_failure_in_words_of_its_own_is_shown():
+    """A script of the project fails and make adds its closing line. Catches: 'Error 1' given as the whole reason."""
+    need("make")
+    d = folder({"Makefile": "all:\n\t@echo the board file is out of date\n\t@exit 3\n"})
+    b = run_firmware(elf=str(d), build={"only": True})["build"]
+    assert not b["ok"] and any("the board file is out of date" in ln for ln in b["output"]), b
+
+
 def test_a_cmake_folder_with_presets_as_cubemx_writes_them():
     """Bare CMake for an STM32F072 with its toolchain in a file, two presets, and a second program for tools. Catches: the host's
     compiler taken, the wrong preset built, a library or the SDK's own program given as the firmware."""
@@ -147,11 +155,23 @@ def test_a_cmake_folder_with_presets_as_cubemx_writes_them():
     assert out["build"]["kind"] == "CMake" and out["uart"] == {"usart1": "D"} and out["build"]["elf"].endswith("hello.elf"), out
     out = run_firmware(sch, str(d), seconds=0.01, build={"target": "Release"})
     assert out["uart"] == {"usart1": "R"} and "Release" in out["build"]["elf"], out
+    b = run_firmware(elf=str(d), build={"only": True, "target": "Relaese"})["build"]
+    assert not b["ok"] and "Relaese" in b["errors"][0]["text"], b
     b = run_firmware(elf=str(d), build={"only": True, "files": {"part.c": "void say(char c) { usart[10] = c; }\n"}})["build"]
     assert not b["ok"] and [(e["file"], e["line"]) for e in b["errors"]] == [("part.c", 1)], b
     (d / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.20)\nproject(hello C)\nadd_executable(x nothere.c)\n", encoding="utf-8")
     b = run_firmware(elf=str(d), build={"only": True})["build"]
     assert not b["ok"] and b["errors"][0]["file"] == "CMakeLists.txt" and b["errors"][0]["line"] == 3 and "nothere.c" in b["errors"][0]["text"], b
+
+
+def test_a_program_for_this_computer_is_not_taken_for_firmware():
+    """CMake without a toolchain file. Catches: the host's program run as the board's, or its size held against the chip's."""
+    need("cmake", "ninja", "gcc")
+    if os.name == "nt":
+        raise unittest.SkipTest("this computer's programs are not ELF files")
+    d = folder({"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(hello C)\nadd_executable(hello main.c)\n", "main.c": "int main(void) { return 0; }\n"})
+    b = run_firmware(elf=str(d), build={"only": True})["build"]
+    assert not b["ok"] and b["elf"] is None and "for this computer, not for a chip" in b["why"], b
 
 
 SKETCH = '''const int led = 7;
@@ -267,10 +287,11 @@ def test_the_forms_that_tools_write_errors_in():
         "/usr/lib/gcc/arm-none-eabi/13.2.1/../../../arm-none-eabi/bin/ld: region `FLASH' overflowed by 1234 bytes",
         "/usr/bin/arm-none-eabi-ld: warning: build/firmware.elf has a LOAD segment with RWX permissions",
         "collect2.exe: error: ld returned 1 exit status", "CMake Error at CMakeLists.txt:7 (find_package):", "  Could not find", "  package X.", "",
-        "make: *** [Makefile:5: all] Error 1"])
-    errors, warnings = fw_build.read_messages(text, Path("C:/fw") if os.name == "nt" else Path("/fw"))
+        "make: *** [Makefile:5: all] Error 1",
+        "/usr/bin/ld: NOTE: This behaviour is deprecated and will be removed", "arm-none-eabi-gcc: error: vendor/x.c: No such file or directory"])
+    errors, warnings, ends = fw_build.read_messages(text, Path("C:/fw") if os.name == "nt" else Path("/fw"))
     assert [(e.get("line"), e["text"]) for e in errors] == [
         (12, "'x' undeclared (first use in this function)"), (4, "bad instruction 'movz r0'"), (20, "undefined reference to 'foo'"),
-        (None, "region 'FLASH' overflowed by 1234 bytes"), (7, "Could not find package X.")], errors
+        (None, "region 'FLASH' overflowed by 1234 bytes"), (7, "Could not find package X."), (None, "vendor/x.c: No such file or directory")], errors
     assert [w["text"] for w in warnings] == ["build/firmware.elf has a LOAD segment with RWX permissions"], warnings
-    assert fw_build.read_messages("make: *** No rule to make target 'x', needed by 'all'.  Stop.", Path("."))[0] == [{"text": "No rule to make target 'x', needed by 'all'."}]
+    assert fw_build.read_messages("make: *** No rule to make target 'x', needed by 'all'.  Stop.", Path("."))[2] == [{"text": "No rule to make target 'x', needed by 'all'."}]

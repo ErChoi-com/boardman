@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -218,6 +219,9 @@ int main(void)
 '''
     out = run_firmware(sch, made["dir"], seconds=0.05, build={"files": {"src/main.c": program}})
     assert not errors_of(out) and out["uart"]["usart1"] == "LIS3DH", out
+    if name == "h753":      # SPI1 to 3 run on PLL1 after reset, which nobody starts: SPI123SEL (RM0433, RCC_D2CCIP1R, offset 0x50, bits 14:12) = 4, the
+        code = subprocess.run([shutil.which("arm-none-eabi-objdump"), "-d", "--disassemble=board_init", out["build"]["elf"]], capture_output=True, text=True, check=True).stdout
+        assert re.search(r"bic\S*\s.*#28672.*\n(?:.*\n)?.*orr\S*\s.*#16384.*\n(?:.*\n)?.*str\S*\s.*#80\]", code), code      # oscillator; Renode keeps no such register
 
 
 def test_a_register_read_over_i2c():
@@ -256,6 +260,9 @@ def test_what_the_schematic_leaves_open_is_named_and_settled_by_the_caller():
     made = create_firmware(sch, out, pins={"PA1": {"function": "GPIO_Input", "pull": "up", "on": 0}, "PB0": "none"})
     got = {p["pin"]: p for p in made["pins"]}
     assert got["PA1"]["pull"] == "up" and "PB0" not in got and made["left"]["PB0"] == "you said so" and made["undecided"] == []
+    kept = {p["pin"]: p for p in create_firmware(sch, out)["pins"]}         # what was settled holds the next time
+    assert kept["PA1"]["pull"] == "up" and "PB0" not in kept
+    assert "PB0" in [p["pin"] for p in create_firmware(sch, out, pins={"PB0": None})["pins"]]
     for bad, why in (({"PA1": "USART1_TX"}, "has no USART1_TX there"), ({"PZ9": "GPIO_Output"}, "not a GPIO pin"), ({"PA1": {"function": "GPIO_Input", "level": 1}}, "unknown keys"),
                      ({"PA1": {"function": "GPIO_Input", "on": 2}}, "0 or 1")):
         with pytest.raises(ValueError, match=why):
@@ -271,6 +278,83 @@ def test_bus_lines_that_do_not_fit_are_named():
     made = create_firmware(sch)
     assert {u["pin"] for u in made["undecided"]} == {"PA1", "PA2"} and all("I2C" in u["why"] for u in made["undecided"]), made["undecided"]
     assert [p["function"] for p in made["pins"]] == ["USART1_TX"]
+
+
+TRICKY = {"U3": ("Interface_UART:SP3485EN", "SP3485"), "U4": ("Interface_CAN_LIN:TJA1051T", "TJA1051T"), "Q2": ("Transistor_FET:AO3401A", "AO3401A"),
+          "Q3": ("Transistor_FET:AO3401A", "AO3401A"), "U5": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3"), "U6": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3"),
+          "U7": ("Amplifier_Operational:MCP6001-OT", "MCP6001"), "U8": ("Sensor_Motion:LIS3DH", "LIS3DH"), "R5": ("Device:R", "10k"), "R6": ("Device:R", "100k"),
+          "J3": ("Connector_Generic:Conn_01x02", "ext"), "U9": ("Regulator_Linear:AP2112K-3.3", "AP2112K-3.3")}
+
+
+def test_a_board_with_traps_is_neither_driven_against_nor_switched_on_at_start():
+    """An STM32F103 with an RS-485 driver, a CAN transceiver, P-channel MOSFETs and regulators with and without a resistor that holds them,
+    I2C2 and SPI2 on their only pins, an LED on the crystal's pin. What each pin must be follows from the parts' datasheets. Catches: a TX
+    set against another part's output, a load that is on after reset, one level for DE and ~{RE} guessed, a 5V_EN net taken for a rail."""
+    need("arm-none-eabi-gcc")
+    sch = B.board("MCU_ST_STM32F1:STM32F103C8Tx", "STM32F103C8T6, spare one", {
+        "LED_R": "PD0", "LED_G": "PC13", "MCU_TX": "PA9", "MCU_RX": "PA10", "SCL": "PB10", "SDA": "PB11", "BTN": "PC14", "RS485_TX": "PA2", "RS485_RX": "PA3", "RS485_DIR": "PB1",
+        "CAN_RX": "PB8", "CAN_TX": "PB9", "GATE_HELD": "PA4", "GATE_BARE": "PA5", "EN_HELD": "PA6", "5V_EN": "PA7", "SENSE": "PB0", "EXT_EN": "PA8",
+        "SCK": "PB13", "MISO": "PB14", "MOSI": "PB15", "ACS": "PB12"}, TRICKY,
+        {"RS485_TX": "U3.4", "RS485_RX": "U3.1", "RS485_DIR": "U3.2 U3.3", "CAN_RX": "U4.4", "CAN_TX": "U4.1", "GATE_HELD": "Q2.1 R5.1", "GATE_BARE": "Q3.1", "EN_HELD": "U5.3 R6.1",
+         "5V_EN": "U6.3", "SENSE": "U7.1", "EXT_EN": "J3.1 U9.3", "SCK": "U8.4", "MOSI": "U8.6", "MISO": "U8.7", "ACS": "U8.8", "+3V3": "R5.2 R6.2 U3.8", "GND": "U3.5 U4.2 U7.2 J3.2 U8.5"})
+    made = create_firmware(sch)
+    use = {p["pin"]: p["function"] for p in made["pins"]}
+    want = {"PD0": "GPIO_Output", "PC13": "GPIO_Output", "PC14": "GPIO_Input", "PA9": "USART1_TX", "PA10": "USART1_RX", "PB10": "I2C2_SCL", "PB11": "I2C2_SDA", "PA2": "USART2_TX",
+            "PA3": "USART2_RX", "PA4": "GPIO_Output", "PA6": "GPIO_Output", "PA7": "GPIO_Output", "PB13": "SPI2_SCK", "PB14": "SPI2_MISO", "PB15": "SPI2_MOSI", "PB12": "GPIO_Output"}
+    assert use == want, made
+    why = {u["pin"]: u["why"] for u in made["undecided"]}
+    assert set(why) == {"PB1", "PB8", "PB9", "PA5", "PB0", "PA8"}, why
+    for pin, word in (("PB1", "opposite"), ("PB8", "CAN"), ("PB9", "CAN"), ("PA5", "switched on by a low"), ("PB0", "amplifier"), ("PA8", "connector")):
+        assert word in why[pin], (pin, why[pin])
+    out = run_firmware(sch, made["dir"], seconds=1.2, inputs=[{"at": 0.1, "read": 0x4001080C}, *INPUTS, {"at": 1.1, "uart": "usart1", "text": "hi"}])
+    does_its_work(out, "usart1", "board", "I2C2")
+    assert out["inputs"][0]["value"] & 0xD0 == 0x50, hex(out["inputs"][0]["value"])            # GPIOA_ODR: PA4 and PA6 high, PA7 low
+    tables = (Path(made["dir"]) / "src" / "board_pins.h").read_text(encoding="utf-8")
+    assert "AFIO_MAPR_PD01_REMAP" in tables and "STM32F103C8T6 */" in (Path(made["dir"]) / "link.ld").read_text(encoding="utf-8").replace(". */", " */")
+
+
+def test_an_atmegas_select_pin_that_another_part_drives_stays_an_input():
+    """On an ATmega328P a low on PB2, while it is an input, ends the SPI master's work. Catches: PB2 driven against the sensor that
+    interrupts on it; an SPI transfer that then waits for ever."""
+    _avr_ready()
+    pins = {"LED_R": "PD7", "MCU_TX": "PD1", "MCU_RX": "PD0", "SCK": "PB5", "MOSI": "PB3", "MISO": "PB4", "FCS": "PB1", "INT": "PB2"}
+    sch = B.board("MCU_Microchip_ATmega:ATmega328P-A", "ATmega328P-AU", pins,
+                  {"U3": ("Memory_Flash:W25Q32JVSS", "W25Q32JVSS"), "U4": ("Sensor_Motion:LIS3DH", "LIS3DH"), "R9": ("Device:R", "10k")},
+                  {"SCK": "U3.6", "MOSI": "U3.5", "MISO": "U3.2", "FCS": "U3.1", "INT": "U4.11 R9.1", "GND": "U3.4 U4.5 R9.2", "+3V3": "U3.8 U4.14"})
+    made = create_firmware(sch)
+    use = {p["pin"]: p["function"] for p in made["pins"]}
+    assert use["PB2"] == "GPIO_Input" and use["PB5"] == "SPI0_SCK" and any("PB2 is on INT" in p for p in made["problems"]), made
+    program = '''#include "board.h"
+int main(void)
+{
+    uint8_t out[1] = {0x9F};
+    board_init();
+    uart_write(CONSOLE, DDRB & 1 << PB2 ? "driven" : "left");
+    uart_write(CONSOLE, spi_transfer(0, out, NULL, 1) ? " sent" : " refused");
+    for (;;) {}
+}
+'''
+    out = run_firmware(sch, made["dir"], seconds=0.1, build={"files": {"src/main.c": program}})
+    assert out["build"]["ok"] and out["uart"]["usart0"] in ("left refused", "left sent"), out       # the simulator doesn't model the low
+
+
+def test_what_each_stm32_pin_can_be_is_what_kicads_symbol_says():
+    """Every serial, I2C and SPI signal of the 15 lines' packages, against the alternate functions of KiCad's own symbols. Catches: a table
+    of the family where the chip differs from it (F103 without I2C2, F030F4 with a USART2)."""
+    from kicad_mcp import schematic as SC
+    from kicad_mcp.firmware import pin_name
+    from kicad_mcp.renode_parts import _alternates
+    sch = B.create_project(str(B.DIR / "symbols"), "s")["schematic"]
+    small = {"f030f4": ("F0:STM32F030F4Px", "STM32F030F4P6"), "f103ze": ("F1:STM32F103ZETx", "STM32F103ZET6"), "l072v": ("L0:STM32L072VBTx", "STM32L072VBT6")}
+    for i, (name, (lib, value, *_)) in enumerate({**STM32, **small}.items()):
+        lib = f"MCU_ST_STM32{lib}"
+        SC.add_symbol(sch, lib, 40 + i % 5 * 80, 60 + i // 5 * 200, ref=f"U{i + 1}", value=value)
+        pins = {p["number"]: pin_name(p["name"]) for p in B.get_symbol_info(lib)["pins"]}
+        want = {(m[1], m[2], pins[n]) for n, names in _alternates(sch, lib).items() for a in names
+                if pins.get(n) and (m := re.fullmatch(r"(US?ART\d|I2C\d|SPI\d)_(TX|RX|SCL|SDA|SCK|MISO|MOSI)", a))}
+        got = {(unit, line, p) for p in set(filter(None, pins.values())) for unit, line, _ in fw_chips.chip_of([value]).functions(p) if not unit.startswith("LP")}
+        no_number = {("I2C2", "SCL", "PF6"), ("I2C2", "SDA", "PF7")} if name == "f030" else set()      # ST's own files give them no function number
+        assert len(want) > 5 and got == want - no_number, (name, sorted(got ^ want))
 
 
 def test_running_it_again_keeps_the_program_and_refuses_to_lose_an_edit():
@@ -293,6 +377,29 @@ def test_running_it_again_keeps_the_program_and_refuses_to_lose_an_edit():
     assert before == {p: p.read_bytes() for p in d.rglob("*") if p.is_file()}
     create_firmware(sch, overwrite=True)
     assert "my change" not in board_c.read_text(encoding="utf-8")
+    (d / "README.md").write_text("mine\n", encoding="utf-8")
+    (d / "src" / "main.c").rename(d / "src" / "app.c")
+    again = create_firmware(sch)
+    assert (d / "README.md").read_text(encoding="utf-8") == "mine\n" and not (d / "src" / "main.c").exists() and "src/app.c (yours" in again["program"]
+
+
+def test_another_chip_leaves_nothing_of_the_first():
+    """From an STM32F072 to an F103 in the same folder, and a folder with a Makefile. Catches: two start-up files in one program; a file
+    of the user's removed, or their own project written into."""
+    need("arm-none-eabi-gcc")
+    first, out = stm32("f072"), B.DIR / "swap"
+    create_firmware(first, str(out))
+    (out / "vendor" / "mine.c").write_text("int mine;\n", encoding="utf-8")
+    second = stm32("f103")
+    made = create_firmware(second, str(out))
+    assert not list(out.glob("vendor/*f0*")) and (out / "vendor" / "mine.c").exists() and list(out.glob("vendor/startup_*.s")) == [out / "vendor" / "startup_stm32f103xb.s"]
+    assert run_firmware(elf=made["dir"], build={"only": True})["build"]["ok"]
+    theirs = B.DIR / "theirs"
+    theirs.mkdir()
+    (theirs / "Makefile").write_text("all:\n", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="a project of your own .Makefile."):
+        create_firmware(first, str(theirs))
+    assert [p.name for p in theirs.iterdir()] == ["Makefile"]
 
 
 # ----------------------------------------------------------------------------- the chips

@@ -31,15 +31,16 @@ for CMake or Makefile. Zephyr and ESP-IDF folders are untried.
 `src/main.c` says it runs, lists the parts that answer on each I2C bus, blinks the LEDs, tells of the buttons and sends back what is typed.
 `src/board.h` is the same on every chip: `pin_write`, `pin_read`, `uart_write`, `uart_read`, `i2c_transfer`, `spi_transfer`, `millis`, `delay_ms`.
 The answer says what each pin was taken for and from what: an LED's or button's level, the name of the pin at the far end, the net's name, the
-electrical type of the far pin. A pin with none of these is in `undecided` and left alone; `pins={"PA3": "GPIO_Output"}` settles it.
-Run `create` again after a schematic change: it renews its own files, keeps `src/main.c`, and stops if you edited one of its files.
+electrical type of the far pin. An output starts at the level where the board's resistor holds it, so a load is off until the program turns
+it on. A pin with none of these is in `undecided` and left alone; `pins={"PA3": "GPIO_Output"}` settles it, also for the next time.
+Run `create` again after a schematic change: it renews its own files, keeps your program, and stops if you edited one of its files.
 
-Yours to write: ADC, PWM, timers, DMA, interrupts, USB, low power, and an STM32 clock faster than its internal oscillator (8, 16 or 64 MHz).
+Yours to write: ADC, PWM, timers, DMA, interrupts, USB, CAN, an STM32's LPUART, low power, and an STM32 clock faster than its internal oscillator (8, 16 or 64 MHz).
 
 ## What running it does not show
 
 - The simulators don't check a pin's alternate function, a UART's baud rate or I2C timing. The tests compare those of
-  USART1 and I2C1 with the reference manuals on every STM32 family here but F1.
+  USART1 and I2C1 with the reference manuals on every STM32 family here but F1, and each chip's pin table with KiCad's symbol.
 - On ATmega, ATtiny and RP2040 no part answers on I2C or SPI.
 - Renode has no F103, F4 or L0 USB, no analog outputs, and on an H753 only SPI4. `not_modelled` in the answer names what the program used.
 - Nothing here writes to a real chip. The project's README has the command for that, for you to run.
@@ -48,6 +49,8 @@ Yours to write: ADC, PWM, timers, DMA, interrupts, USB, low power, and an STM32 
 
 A Makefile, a `CMakeLists.txt`, a `platformio.ini` script: building runs what they say, as you. So only the folder that the call names is
 built, never one found above or below it, and `files` can write program sources (`.c`, `.cpp`, `.h`, `.S`, `.ino`...) but no build script.
+`target` and `args` go to the build program as they are, and a project may have a target that writes to a chip (`flash`, PlatformIO's
+`-t upload`): boardman never names one by itself.
 Look at a folder from someone else before you have it built.
 
 ## The compilers

@@ -31,18 +31,20 @@ from .elf_info import Elf
 from .fwsim import EM_AVR, elf_image
 
 BUILD_S = 300.0                 # wall seconds a build may take
-SOURCES = (".c", ".cc", ".cpp", ".cxx", ".s", ".S", ".h", ".hh", ".hpp", ".inc", ".ino")
+SOURCES = (".c", ".cc", ".cpp", ".cxx", ".s", ".S", ".h", ".hh", ".hpp", ".ino")
 COMPILED = (".c", ".cc", ".cpp", ".cxx", ".s", ".S")
 CPP = (".cc", ".cpp", ".cxx")
 OWN = "boardman.json"
 LOG = "boardman-build.log"      # in the project's folder: all that the last build printed
 TAIL = 25                       # lines of output shown when no error in it was understood
+PC = {3, 6, 62, 183}            # ELF machines of a computer: x86, x86-64, ARM64
 
 _FILE = r"(?P<file>(?:[A-Za-z]:)?[^:\n*?\"<>|]+)"
 _DIAG = re.compile(rf"^{_FILE}:(?P<line>\d+):(?:(?P<col>\d+):)?\s+(?P<kind>fatal error|error|warning):\s+(?P<text>.*?)(?:\s+\[(?P<flag>-W[^\]]+)\])?$", re.I)
 _LINK = re.compile(rf"^(?:\S*?ld(?:\.exe)?:\s+)?{_FILE}:(?:(?P<line>\d+):)?(?:\([^)]*\):)?\s*(?P<text>(?:undefined reference to|multiple definition of|more undefined).*)$")
-_LD = re.compile(r"^\S.*?\bld(?:\.exe)?:\s+(?P<text>(?!.*(?:in function|warning:)).*)$")
+_LD = re.compile(r"^\S.*?\bld(?:\.exe)?:\s+(?P<text>(?!.*(?:in function|warning:|(?i:note:))).*)$")
 _LD_WARN = re.compile(r"^\S.*?\bld(?:\.exe)?:\s+(?:.*?\s)?warning:\s+(?P<text>.*)$")
+_DRIVER = re.compile(r"^\S*?(?:gcc|g\+\+|cc1|cc1plus|avr-size)(?:\.exe)?:\s+(?:fatal )?error:\s+(?P<text>.*)$")
 _CMAKE = re.compile(r"^CMake (?P<kind>Error|Warning)(?: \(dev\))?(?: at (?P<file>.+?):(?P<line>\d+)(?: \([^)]*\))?)?:\s*(?P<text>.*)$")
 _MAKE = re.compile(rf"^(?:{_FILE}:(?P<line>\d+): )?\*\*\* (?P<text>.*?)(?:\s+Stop\.)?$")
 _MAKE_END = re.compile(r"^(?:\S*make(?:\.exe)?(?:\[\d+\])?|ninja): (?:\*\*\* |error: )(?P<text>.*?)(?:\s+Stop\.)?$")
@@ -161,7 +163,7 @@ def _presets(folder: Path) -> list[str]:
 
 def _cmake(run: Run, target: str | None, args: list) -> list[Path]:
     cmake, folder, presets = fw_tools.need("cmake"), run.folder, _presets(run.folder)
-    preset = target if target in presets else presets[0] if presets and not target else None
+    preset = target if target in presets else presets[0] if presets else None
     out = folder / "build" / preset if preset else folder / "build"
     ask = out / ".cmake" / "api" / "v1"
     (ask / "query").mkdir(parents=True, exist_ok=True)
@@ -173,7 +175,7 @@ def _cmake(run: Run, target: str | None, args: list) -> list[Path]:
         how = ["-G", "Ninja"] if fw_tools.find("ninja") else []
     if not run(cmake, "-S", ".", "-B", out, *how, *args):
         return []
-    if not run(cmake, "--build", out, "--parallel", *(["--target", target] if target and not preset else [])):
+    if not run(cmake, "--build", out, "--parallel", *(["--target", target] if target and target != preset else [])):
         return []
     elfs = []
     for index in sorted((ask / "reply").glob("index-*.json"))[-1:]:
@@ -219,8 +221,9 @@ KINDS = [Kind("boardman", (OWN,), _own), Kind("PlatformIO", ("platformio.ini",),
 
 
 # ----------------------------------------------------------------------------- what the compiler said
-def read_messages(text: str, folder: Path) -> tuple[list[dict], list[dict]]:
-    """(errors, warnings) of a compiler's, linker's, CMake's or make's output: {file, line, col, text, flag}, each once."""
+def read_messages(text: str, folder: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    """(errors, warnings, and where make or ninja only says that something failed) of a build's output: {file, line, col, text, flag},
+    each once."""
     errors, warnings, ends = [], [], []
     lines = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).replace("\u2018", "'").replace("\u2019", "'").replace("`", "'").splitlines()
 
@@ -237,7 +240,7 @@ def read_messages(text: str, folder: Path) -> tuple[list[dict], list[dict]]:
             continue
         if m := _DIAG.match(ln):
             add(warnings if m["kind"].lower() == "warning" else errors, m, m["text"])
-        elif m := _LINK.match(ln):
+        elif m := _LINK.match(ln) or _DRIVER.match(ln):
             add(errors, m, m["text"])
         elif m := _CMAKE.match(ln):
             said = [m["text"]]
@@ -252,7 +255,7 @@ def read_messages(text: str, folder: Path) -> tuple[list[dict], list[dict]]:
             add(errors, m, m["text"])
         elif (m := _MAKE_END.match(ln)) or (m := _MAKE.match(ln)):
             add(ends, m, m["text"])
-    return errors or ends, warnings
+    return errors, warnings, ends
 
 
 def _short(name: str, folder: Path) -> str:
@@ -317,17 +320,20 @@ def build(project: str, options: dict | None = None, limits: dict | None = None)
     run, t = Run(folder, options.get("timeout_s", BUILD_S)), time.monotonic()
     elfs = kind.build(run, options.get("target"), options.get("args") or [])
     elfs = [p for p in elfs if p.is_file() and p.read_bytes()[:4] == b"\x7fELF"]
+    chips = [p for p in elfs if Elf(p).machine not in PC]
     log = folder / LOG
     log.write_text(run.output, encoding="utf-8")
-    errors, warnings = read_messages(run.output, folder)
-    out = {"ok": run.failed is None and bool(elfs), "kind": kind.name, "elf": None}
+    errors, warnings, ends = read_messages(run.output, folder)
+    out = {"ok": run.failed is None and bool(chips), "kind": kind.name, "elf": None}
     if out["ok"]:
-        out["elf"] = str(elfs[0]) if len(elfs) == 1 else [str(p) for p in elfs]
-        if len(elfs) == 1:
-            out |= sizes(elfs[0], limits)
+        out["elf"] = str(chips[0]) if len(chips) == 1 else [str(p) for p in chips]
+        if len(chips) == 1:
+            out |= sizes(chips[0], limits)
         errors = []                                 # make -k and the like: it was built all the same
     else:
-        out["why"] = run.failed or "the build ended well, but there is no ELF file in the folder"
+        out["why"] = run.failed or ("it was compiled for this computer, not for a chip: the project needs its cross-compiler named (CMake: a "
+                                    "preset or a toolchain file)" if elfs else "the build ended well, but there is no ELF file in the folder")
         if not errors:
+            errors = ends
             out["output"] = run.output.splitlines()[-TAIL:]
     return {**out, "errors": errors, "warnings": warnings, "log": str(log), "seconds": round(time.monotonic() - t, 1)}

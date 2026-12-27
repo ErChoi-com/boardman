@@ -34,6 +34,7 @@ BAUDS = (115200, 57600, 38400, 19200, 9600)
 BAUD_ERROR = 0.015                      # each side may be this far off
 SPI_HZ = 1_000_000
 STACK = {True: "0x200", False: "0x800"}     # kept free for the stack: with less than 8 KB of RAM, and with more
+SMALL_F1 = "CRTU"           # an STM32F1's packages up to 64 pins, by the letter in its name: PD0 and PD1 are OSC_IN and OSC_OUT there
 MARK = "Written by boardman from {}; create(firmware=...) writes it anew when the schematic changes."
 FLASH_CHIP = re.compile(r"W25Q(\d+)|(?:GD|MX|IS|AT|ZD|P)25[A-Z]*(\d+)", re.I)
 MBIT = {40: 4, 80: 8, 16: 16, 32: 32, 64: 64, 128: 128}     # the number in such a part's name -> its megabits
@@ -125,12 +126,18 @@ def _pins_h(plan: Plan, chip: Chip, name: str, source: str, hz: int, baud: int, 
             remaps = sorted({d["how"] for _, d in bus if d["how"]})
             jtag = {p for p, _ in ordered} & {"PA15", "PB3", "PB4"}       # JTAG's after reset; SWD stays
             clocks.append(_enable(header, "AFIO"))
-            if remaps or jtag:
-                clocks.append(f"AFIO->MAPR = {' | '.join([*remaps, *(['AFIO_MAPR_SWJ_CFG_JTAGDISABLE'] if jtag else [])])};")
+            if jtag:
+                remaps.append("AFIO_MAPR_SWJ_CFG_JTAGDISABLE")
+            if {p for p, _ in ordered} & {"PD0", "PD1"} and chip.name[9:10].upper() in SMALL_F1:
+                remaps.append("AFIO_MAPR_PD01_REMAP")               # they are the crystal's pins until told otherwise
+            if remaps:
+                clocks.append(f"AFIO->MAPR = {' | '.join(remaps)};")
         if clocks:                                  # a peripheral answers two clocks after it is switched on
-            clocks.append(f"(void)RCC->{re.match(r'RCC->(\w+)', next(c for c in reversed(clocks) if c.startswith('RCC')))[1]};")
+            last = next(c for c in reversed(clocks) if c.startswith("RCC"))
+            clocks.append(f"(void){last.split(' ')[0]};")
         out.append("#define BOARD_CLOCKS" + (" \\\n    " + " \\\n    ".join(clocks) if clocks else ""))
     elif chip.family == "avr":
+        out.append(f"#define PB2_IS_FREE {int(plan.select_free)}")
         out.append("#define PIN_TABLE" + _rows([f"{{&PORT{p[1]}, {p[2:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}}}" for p, d in plain]))
     else:
         out.append("#define PIN_TABLE" + _rows([f"{{{p[4:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}}}" for p, d in plain]))
@@ -191,9 +198,16 @@ def _recipe(chip: Chip, S: _Sch, name: str, hz: int, vendor: dict, plan: Plan) -
             f'openocd -f interface/stlink.cfg -f target/{target}.cfg -c "program build/firmware.elf verify reset exit"')
 
 
+def _low_fuse(chip: Chip, hz: float) -> str:
+    """The low fuse for a crystal, started slowly and not divided (datasheets, Clock Sources: CKSEL by frequency)."""
+    if chip.name == "atmega328p" and hz > 16e6:
+        return "0xF7"                       # the full-swing oscillator
+    return "0xFF" if hz >= 8e6 else "0xFD" if hz >= 3e6 else "0xFB"
+
+
 def _readme(name: str, source: str, chip: Chip, flash: str, crystal_hz: float | None) -> str:
     fuses = (f"\nA new {chip.name} runs on its internal oscillator. For the board's {crystal_hz / 1e6:g} MHz crystal set its low fuse once:\n"
-             f"`avrdude -c <programmer> -p {AVR[chip.name]['programmer']} -U lfuse:w:0xFF:m`. Without the crystal working, a chip with this fuse stops answering.\n"
+             f"`avrdude -c <programmer> -p {AVR[chip.name]['programmer']} -U lfuse:w:{_low_fuse(chip, crystal_hz)}:m`. Without the crystal working, a chip with this fuse stops answering.\n"
              if chip.family == "avr" and crystal_hz else "")
     alone = ("`cmake -G Ninja -S . -B build` and `cmake --build build`, with PICO_SDK_PATH set." if chip.family == "rp2040" else
              f"make a folder `build`, then `{'avr-gcc' if chip.family == 'avr' else 'arm-none-eabi-gcc'} @cc.flags src/*.c "
@@ -210,17 +224,32 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()       # git may have changed the line ends
 
 
+def _own_program(folder: Path) -> list[str]:
+    """The sources in src/ that aren't boardman's."""
+    src = folder / "src"
+    return sorted(p.relative_to(folder).as_posix() for p in src.rglob("*") if p.suffix in fw_build.COMPILED and p != src / "board.c")
+
+
 def _write(folder: Path, files: dict, facts: dict, overwrite: bool) -> list[str]:
-    """Write the project; src/main.c only when there is none. Refuses, before anything is written, to replace a file that isn't
-    as boardman left it."""
-    before = fw_build.own_facts(folder).get("written", {})
+    """Write the project; src/main.c only when there is no program yet. Refuses, before anything is written, to replace or remove a
+    file that isn't as boardman left it."""
+    if not (folder / fw_build.OWN).is_file() and (theirs := [p.name for k in fw_build.KINDS[1:] for m in k.marks for p in folder.glob(m)]):
+        raise FileExistsError(f"{folder} holds a project of your own ({', '.join(theirs)}): give out_dir a new folder, or build that one with run_firmware")
+    before = {n: h for n, h in fw_build.own_facts(folder).get("written", {}).items() if (folder / n).resolve().is_relative_to(folder)}
     data = {n: t.encode("utf-8") if isinstance(t, str) else t for n, t in files.items()}
-    if (folder / "src" / "main.c").exists():
+    if _own_program(folder):
         del data["src/main.c"]
-    changed = [n for n, new in data.items() if (folder / n).is_file() and _sha(old := (folder / n).read_bytes()) not in (before.get(n), _sha(new)) and old != new]
+    now = {n: _sha((folder / n).read_bytes()) for n in {*data, *before} if (folder / n).is_file()}
+    changed = [n for n in sorted(now) if now[n] != before.get(n) and (n not in data or now[n] != _sha(data[n]))]
+    for n in {"README.md", ".gitignore"} & {*changed}:          # words of theirs, on which nothing hangs
+        changed.remove(n)
+        data.pop(n, None)
     if changed and not overwrite:
         raise FileExistsError(f"{', '.join(changed)} in {folder} {'is' if len(changed) == 1 else 'are'} not as boardman wrote "
                               f"{'it' if len(changed) == 1 else 'them'}: move your changes to a file of your own, or give overwrite=True to lose them")
+    for n in {*before} & {*now} - {*data}:                       # another chip's start-up code and the like
+        if n not in ("README.md", ".gitignore"):
+            (folder / n).unlink()
     facts["written"] = {n: _sha(b) for n, b in data.items() if n != "src/main.c"}
     data[fw_build.OWN] = (json.dumps(facts, indent=1) + "\n").encode()
     for name, text in data.items():
@@ -249,8 +278,8 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     level, serial ports, I2C and SPI on the pins the board wires, chip selects, outputs and inputs by what is at the far end. A pin that
     the schematic doesn't settle is in `undecided` with why, and left alone; settle it with pins={'PA3': 'GPIO_Output', 'PC10': 'UART4_TX',
     'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks.
-    Called again after the schematic changed, it renews its own files, keeps src/main.c, and refuses to write over one you edited
-    (overwrite=True does). out_dir: default <project>/firmware.
+    Called again after the schematic changed, it renews its own files, keeps your program and the `pins` you settled (None takes one
+    back), and refuses to write over a file you edited (overwrite=True does). out_dir: default <project>/firmware.
     Chips: STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753, L072 (arm-none-eabi-gcc;
     ST's start-up code and register names are fetched once from ST's GitHub and checked), ATmega328P and ATtiny85 (avr-gcc), RP2040
     (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up."""
@@ -260,11 +289,13 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
         raise ValueError(f"no firmware project can be created for {S.mcu} ({S.part_names[0]}), only for {SUPPORTED}. "
                          "A project made elsewhere (CubeMX, PlatformIO, Zephyr...) compiles and runs with run_firmware")
     folder = (Path(out_dir) if out_dir else Path(schematic).parent / "firmware").resolve()
+    before = fw_build.own_facts(folder)
+    settled = {p: w for p, w in {**(before.get("pins") or {} if before.get("mcu") == chip.name else {}), **(pins or {})}.items() if w is not None}
     vendor = vendor_files(chip) if chip.family == "stm32" else {}
-    plan = plan_pins(S, chip, schematic, pins)
+    plan = plan_pins(S, chip, schematic, settled)
     if chip.note:
         plan.problems.insert(0, chip.note)
-    source, name = Path(schematic).name, re.sub(r"\W+", "_", Path(schematic).stem).strip("_") or "firmware"
+    source, name = Path(schematic).name, re.sub(r"\W+", "_", Path(schematic).stem, flags=re.ASCII).strip("_") or "firmware"
     hz, crystal_hz = STM32_HZ.get(chip.facts.get("series"), 125_000_000), None
     if chip.family == "avr":
         clock = CHIPS[chip.name]["clock"]
@@ -278,11 +309,11 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     files = {**{f"src/{n}": t for n, t in text.items()}, "src/board_pins.h": _pins_h(plan, chip, name, source, hz, baud, console, vendor),
              "pins.json": _pins_json(plan, S, chip, hz), "README.md": _readme(name, source, chip, flash, crystal_hz),
              ".gitignore": f"build/\n{fw_build.LOG}\n", **recipe}
-    kept = (folder / "src" / "main.c").exists()
-    written = _write(folder, files, {"mcu": chip.name, **facts}, overwrite)
+    kept = _own_program(folder)
+    written = _write(folder, files, {"mcu": chip.name, **facts, **({"pins": settled} if settled else {})}, overwrite)
     return {"dir": str(folder), "mcu": f"{S.mcu} {S.part_names[0]}", "clock_hz": hz, "console": console and {"uart": console, "baud": baud},
             "pins": [{"pin": p, "name": f"BUS_{d['unit']}" if d.get("unit") else d["name"], "function": d["function"], "net": d["net"], "pull": d["pull"], "why": d["why"]}
                      for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))],
             "undecided": [{"pin": p, **d} for p, d in sorted(plan.undecided.items(), key=lambda x: _order(x[0]))],
             "left": plan.left, "problems": plan.problems, "calls": _calls(text["board.h"], plan), "files": written,
-            "program": "src/main.c" + (" (yours, kept)" if kept else ""), "to_a_real_chip": flash}
+            "program": f"{', '.join(kept)} (yours, kept)" if kept else "src/main.c", "to_a_real_chip": flash}

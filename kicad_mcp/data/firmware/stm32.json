@@ -8,7 +8,7 @@
    "ram_at": "0x20000000",
    "kb": {"6": [32, 4], "8": [64, 8], "C": [256, 32], "4": [16, 4]},
    "chip": {"6": "stm32f030x6", "8": "stm32f030x8", "C": "stm32f030xc", "4": "stm32f030x6"},
-   "pins": {"6": "STM32F031", "8": "STM32F051", "C": "STM32F091", "4": "STM32F031"}
+   "pins": {"4": "STM32F030x4", "6": "STM32F030x6", "8": "STM32F030x8", "C": "STM32F030xC"}
   },
   "STM32F042": {
    "family": "stm32f0",
@@ -16,7 +16,7 @@
    "ram_at": "0x20000000",
    "kb": {"4": [16, 6], "6": [32, 6]},
    "chip": {"4": "stm32f042x6", "6": "stm32f042x6"},
-   "pins": "STM32F042"
+   "pins": "STM32F042x4"
   },
   "STM32F072": {
    "family": "stm32f0",
@@ -24,7 +24,7 @@
    "ram_at": "0x20000000",
    "kb": {"8": [64, 16], "B": [128, 16]},
    "chip": {"8": "stm32f072xb", "B": "stm32f072xb"},
-   "pins": "STM32F052"
+   "pins": "STM32F072x8"
   },
   "STM32F103": {
    "family": "stm32f1",
@@ -32,7 +32,7 @@
    "ram_at": "0x20000000",
    "kb": {"4": [16, 6], "6": [32, 10], "8": [64, 20], "B": [128, 20], "C": [256, 48], "D": [384, 64], "E": [512, 64], "F": [768, 96], "G": [1024, 96]},
    "chip": {"4": "stm32f103x6", "6": "stm32f103x6", "8": "stm32f103xb", "B": "stm32f103xb", "C": "stm32f103xe", "D": "stm32f103xe", "E": "stm32f103xe", "F": "stm32f103xg", "G": "stm32f103xg"},
-   "pins": {"4": "STM32F103x4", "6": "STM32F103x4", "8": "STM32F103x8", "B": "STM32F103x8", "C": "STM32F103xC", "D": "STM32F103xC", "E": "STM32F103xC", "F": "STM32F103xF", "G": "STM32F103xF"}
+   "pins": {"4": "STM32F103x4", "6": "STM32F103x4", "8": "STM32F103x8", "B": "STM32F103x8", "C": "STM32F103xC", "D": "STM32F103xC", "E": "STM32F103xC", "F": "STM32F103xC", "G": "STM32F103xC"}
   },
   "STM32F401": {
    "family": "stm32f4",
@@ -40,7 +40,7 @@
    "ram_at": "0x20000000",
    "kb": {"B": [128, 64], "C": [256, 64], "D": [384, 96], "E": [512, 96]},
    "chip": {"B": "stm32f401xc", "C": "stm32f401xc", "D": "stm32f401xe", "E": "stm32f401xe"},
-   "pins": "STM32F401"
+   "pins": "STM32F401xB"
   },
   "STM32F405": {
    "family": "stm32f4",
@@ -48,7 +48,7 @@
    "ram_at": "0x20000000",
    "kb": {"E": [512, 128], "G": [1024, 128]},
    "chip": {"E": "stm32f405xx", "G": "stm32f405xx"},
-   "pins": "STM32F417"
+   "pins": {"E": "STM32F405xE", "G": "STM32F405xG"}
   },
   "STM32F407": {
    "family": "stm32f4",
@@ -56,7 +56,7 @@
    "ram_at": "0x20000000",
    "kb": {"E": [512, 128], "G": [1024, 128]},
    "chip": {"E": "stm32f407xx", "G": "stm32f407xx"},
-   "pins": "STM32F417"
+   "pins": "STM32F407xE"
   },
   "STM32F411": {
    "family": "stm32f4",
@@ -64,7 +64,7 @@
    "ram_at": "0x20000000",
    "kb": {"C": [256, 128], "E": [512, 128]},
    "chip": {"C": "stm32f411xe", "E": "stm32f411xe"},
-   "pins": "STM32F411"
+   "pins": "STM32F411xC"
   },
   "STM32F412": {
    "family": "stm32f4",
@@ -74,7 +74,7 @@
    "chip": {
     "pkg": "stm32f412{}x"
    },
-   "pins": "STM32F412"
+   "pins": "STM32F412xE"
   },
   "STM32F429": {
    "family": "stm32f4",
@@ -82,7 +82,7 @@
    "ram_at": "0x20000000",
    "kb": {"G": [1024, 192], "I": [2048, 192], "E": [512, 192]},
    "chip": {"G": "stm32f429xx", "I": "stm32f429xx", "E": "stm32f429xx"},
-   "pins": "STM32F427"
+   "pins": "STM32F429xE"
   },
   "STM32F439": {
    "family": "stm32f4",
@@ -90,7 +90,7 @@
    "ram_at": "0x20000000",
    "kb": {"I": [2048, 192], "G": [1024, 192]},
    "chip": {"I": "stm32f439xx", "G": "stm32f439xx"},
-   "pins": "STM32F427"
+   "pins": "STM32F429xE"
   },
   "STM32F746": {
    "family": "stm32f7",
@@ -98,7 +98,7 @@
    "ram_at": "0x20000000",
    "kb": {"E": [512, 320], "G": [1024, 320]},
    "chip": {"E": "stm32f746xx", "G": "stm32f746xx"},
-   "pins": "STM32F746"
+   "pins": "STM32F746xE"
   },
   "STM32F777": {
    "family": "stm32f7",
@@ -106,7 +106,7 @@
    "ram_at": "0x20000000",
    "kb": {"I": [2048, 512]},
    "chip": {"I": "stm32f777xx"},
-   "pins": "STM32F76x"
+   "pins": "STM32F777xI"
   },
   "STM32H753": {
    "family": "stm32h7",
@@ -114,7 +114,7 @@
    "ram_at": "0x24000000",
    "kb": {"I": [2048, 512]},
    "chip": {"I": "stm32h753xx"},
-   "pins": "STM32H747"
+   "pins": "STM32H753xI"
   },
   "STM32L072": {
    "family": "stm32l0",
@@ -122,27 +122,29 @@
    "ram_at": "0x20000000",
    "kb": {"B": [128, 20], "Z": [192, 20], "8": [64, 20]},
    "chip": {"B": "stm32l072xx", "Z": "stm32l072xx", "8": "stm32l072xx"},
-   "pins": "STM32L071"
+   "pins": "STM32L072x8"
   }
  },
  "pins": {
-  "STM32F031": {
+  "STM32F030x4": {
+   "I2C1_SCL": {"PA9": 4},
+   "I2C1_SDA": {"PA10": 4},
+   "SPI1_MISO": {"PA6": 0},
+   "SPI1_MOSI": {"PA7": 0},
+   "SPI1_SCK": {"PA5": 0},
+   "USART1_RX": {"PA10": 1, "PA3": 1},
+   "USART1_TX": {"PA14": 1, "PA2": 1, "PA9": 1}
+  },
+  "STM32F030x6": {
    "I2C1_SCL": {"PA9": 4, "PB10": 1, "PB6": 1, "PB8": 1},
    "I2C1_SDA": {"PA10": 4, "PB11": 1, "PB7": 1, "PB9": 1},
-   "I2C2_SCL": {"PB10": 1},
-   "I2C2_SDA": {"PB11": 1},
    "SPI1_MISO": {"PA6": 0, "PB14": 0, "PB4": 0},
    "SPI1_MOSI": {"PA7": 0, "PB15": 0, "PB5": 0},
    "SPI1_SCK": {"PA5": 0, "PB13": 0, "PB3": 0},
-   "SPI2_MISO": {"PB14": 0},
-   "SPI2_MOSI": {"PB15": 0},
-   "SPI2_SCK": {"PB13": 0},
    "USART1_RX": {"PA10": 1, "PA15": 1, "PA3": 1, "PB7": 0},
-   "USART1_TX": {"PA14": 1, "PA2": 1, "PA9": 1, "PB6": 0},
-   "USART2_RX": {"PA15": 1, "PA3": 1},
-   "USART2_TX": {"PA14": 1, "PA2": 1}
+   "USART1_TX": {"PA14": 1, "PA2": 1, "PA9": 1, "PB6": 0}
   },
-  "STM32F051": {
+  "STM32F030x8": {
    "I2C1_SCL": {"PB6": 1, "PB8": 1},
    "I2C1_SDA": {"PB7": 1, "PB9": 1},
    "I2C2_SCL": {"PB10": 1},
@@ -158,39 +160,33 @@
    "USART2_RX": {"PA15": 1, "PA3": 1},
    "USART2_TX": {"PA14": 1, "PA2": 1}
   },
-  "STM32F091": {
+  "STM32F030xC": {
    "I2C1_SCL": {"PA9": 4, "PB6": 1, "PB8": 1, "PF1": 1},
    "I2C1_SDA": {"PA10": 4, "PB7": 1, "PB9": 1, "PF0": 1},
    "I2C2_SCL": {"PA11": 5, "PB10": 1, "PB13": 5},
    "I2C2_SDA": {"PA12": 5, "PB11": 1, "PB14": 5},
-   "SPI1_MISO": {"PA6": 0, "PB4": 0, "PE14": 1},
-   "SPI1_MOSI": {"PA7": 0, "PB5": 0, "PE15": 1},
-   "SPI1_SCK": {"PA5": 0, "PB3": 0, "PE13": 1},
-   "SPI2_MISO": {"PB14": 0, "PC2": 1, "PD3": 1},
-   "SPI2_MOSI": {"PB15": 0, "PC3": 1, "PD4": 1},
-   "SPI2_SCK": {"PB10": 5, "PB13": 0, "PD1": 1},
+   "SPI1_MISO": {"PA6": 0, "PB4": 0},
+   "SPI1_MOSI": {"PA7": 0, "PB5": 0},
+   "SPI1_SCK": {"PA5": 0, "PB3": 0},
+   "SPI2_MISO": {"PB14": 0, "PC2": 1},
+   "SPI2_MOSI": {"PB15": 0, "PC3": 1},
+   "SPI2_SCK": {"PB10": 5, "PB13": 0},
    "USART1_RX": {"PA10": 1, "PB7": 0},
    "USART1_TX": {"PA9": 1, "PB6": 0},
-   "USART2_RX": {"PA15": 1, "PA3": 1, "PD6": 0},
-   "USART2_TX": {"PA14": 1, "PA2": 1, "PD5": 0},
-   "USART3_RX": {"PB11": 4, "PC11": 1, "PC5": 1, "PD9": 0},
-   "USART3_TX": {"PB10": 4, "PC10": 1, "PC4": 1, "PD8": 0},
-   "USART4_RX": {"PA1": 4, "PC11": 0, "PE9": 1},
-   "USART4_TX": {"PA0": 4, "PC10": 0, "PE8": 1},
-   "USART5_RX": {"PB4": 4, "PD2": 2, "PE11": 1},
-   "USART5_TX": {"PB3": 4, "PC12": 2, "PE10": 1},
-   "USART6_RX": {"PA5": 5, "PC1": 2, "PF10": 1},
-   "USART6_TX": {"PA4": 5, "PC0": 2, "PF9": 1},
-   "USART7_RX": {"PC1": 1, "PC7": 1, "PF3": 1},
-   "USART7_TX": {"PC0": 1, "PC6": 1, "PF2": 1},
-   "USART8_RX": {"PC3": 2, "PC9": 1, "PD14": 0},
-   "USART8_TX": {"PC2": 2, "PC8": 1, "PD13": 0}
+   "USART2_RX": {"PA15": 1, "PA3": 1},
+   "USART2_TX": {"PA14": 1, "PA2": 1},
+   "USART3_RX": {"PB11": 4, "PC11": 1, "PC5": 1},
+   "USART3_TX": {"PB10": 4, "PC10": 1, "PC4": 1},
+   "USART4_RX": {"PA1": 4, "PC11": 0},
+   "USART4_TX": {"PA0": 4, "PC10": 0},
+   "USART5_RX": {"PB4": 4, "PD2": 2},
+   "USART5_TX": {"PB3": 4, "PC12": 2},
+   "USART6_RX": {"PA5": 5, "PC1": 2},
+   "USART6_TX": {"PA4": 5, "PC0": 2}
   },
-  "STM32F042": {
-   "I2C1_SCL": {"PA11": 5, "PA9": 4, "PB10": 1, "PB6": 1, "PB8": 1, "PF1": 1},
-   "I2C1_SDA": {"PA10": 4, "PA12": 5, "PB11": 1, "PB7": 1, "PB9": 1, "PF0": 1},
-   "I2C2_SCL": {"PB13": 5},
-   "I2C2_SDA": {"PB14": 5},
+  "STM32F042x4": {
+   "I2C1_SCL": {"PA11": 5, "PA9": 4, "PB10": 1, "PB13": 5, "PB6": 1, "PB8": 1, "PF1": 1},
+   "I2C1_SDA": {"PA10": 4, "PA12": 5, "PB11": 1, "PB14": 5, "PB7": 1, "PB9": 1, "PF0": 1},
    "SPI1_MISO": {"PA6": 0, "PB4": 0},
    "SPI1_MOSI": {"PA7": 0, "PB5": 0},
    "SPI1_SCK": {"PA5": 0, "PB3": 0},
@@ -202,7 +198,7 @@
    "USART2_RX": {"PA15": 1, "PA3": 1},
    "USART2_TX": {"PA14": 1, "PA2": 1}
   },
-  "STM32F052": {
+  "STM32F072x8": {
    "I2C1_SCL": {"PB6": 1, "PB8": 1},
    "I2C1_SDA": {"PB7": 1, "PB9": 1},
    "I2C2_SCL": {"PB10": 1, "PB13": 5},
@@ -230,15 +226,20 @@
    "SPI1_SCK": {"PA5": 0, "PB3": "AFIO_MAPR_SPI1_REMAP"},
    "USART1_RX": {"PA10": 0, "PB7": "AFIO_MAPR_USART1_REMAP"},
    "USART1_TX": {"PA9": 0, "PB6": "AFIO_MAPR_USART1_REMAP"},
-   "USART2_RX": {"PA3": 0, "PD6": "AFIO_MAPR_USART2_REMAP"},
-   "USART2_TX": {"PA2": 0, "PD5": "AFIO_MAPR_USART2_REMAP"}
+   "USART2_RX": {"PA3": 0},
+   "USART2_TX": {"PA2": 0}
   },
   "STM32F103x8": {
    "I2C1_SCL": {"PB6": 0, "PB8": "AFIO_MAPR_I2C1_REMAP"},
    "I2C1_SDA": {"PB7": 0, "PB9": "AFIO_MAPR_I2C1_REMAP"},
+   "I2C2_SCL": {"PB10": 0},
+   "I2C2_SDA": {"PB11": 0},
    "SPI1_MISO": {"PA6": 0, "PB4": "AFIO_MAPR_SPI1_REMAP"},
    "SPI1_MOSI": {"PA7": 0, "PB5": "AFIO_MAPR_SPI1_REMAP"},
    "SPI1_SCK": {"PA5": 0, "PB3": "AFIO_MAPR_SPI1_REMAP"},
+   "SPI2_MISO": {"PB14": 0},
+   "SPI2_MOSI": {"PB15": 0},
+   "SPI2_SCK": {"PB13": 0},
    "USART1_RX": {"PA10": 0, "PB7": "AFIO_MAPR_USART1_REMAP"},
    "USART1_TX": {"PA9": 0, "PB6": "AFIO_MAPR_USART1_REMAP"},
    "USART2_RX": {"PA3": 0, "PD6": "AFIO_MAPR_USART2_REMAP"},
@@ -249,12 +250,21 @@
   "STM32F103xC": {
    "I2C1_SCL": {"PB6": 0, "PB8": "AFIO_MAPR_I2C1_REMAP"},
    "I2C1_SDA": {"PB7": 0, "PB9": "AFIO_MAPR_I2C1_REMAP"},
+   "I2C2_SCL": {"PB10": 0},
+   "I2C2_SDA": {"PB11": 0},
    "SPI1_MISO": {"PA6": 0, "PB4": "AFIO_MAPR_SPI1_REMAP"},
    "SPI1_MOSI": {"PA7": 0, "PB5": "AFIO_MAPR_SPI1_REMAP"},
    "SPI1_SCK": {"PA5": 0, "PB3": "AFIO_MAPR_SPI1_REMAP"},
-   "SPI3_MISO": {"PB4": 0, "PC11": "AFIO_MAPR_SPI3_REMAP"},
-   "SPI3_MOSI": {"PB5": 0, "PC12": "AFIO_MAPR_SPI3_REMAP"},
-   "SPI3_SCK": {"PB3": 0, "PC10": "AFIO_MAPR_SPI3_REMAP"},
+   "SPI2_MISO": {"PB14": 0},
+   "SPI2_MOSI": {"PB15": 0},
+   "SPI2_SCK": {"PB13": 0},
+   "SPI3_MISO": {"PB4": 0},
+   "SPI3_MOSI": {"PB5": 0},
+   "SPI3_SCK": {"PB3": 0},
+   "UART4_RX": {"PC11": 0},
+   "UART4_TX": {"PC10": 0},
+   "UART5_RX": {"PD2": 0},
+   "UART5_TX": {"PC12": 0},
    "USART1_RX": {"PA10": 0, "PB7": "AFIO_MAPR_USART1_REMAP"},
    "USART1_TX": {"PA9": 0, "PB6": "AFIO_MAPR_USART1_REMAP"},
    "USART2_RX": {"PA3": 0, "PD6": "AFIO_MAPR_USART2_REMAP"},
@@ -262,23 +272,7 @@
    "USART3_RX": {"PB11": 0, "PC11": "AFIO_MAPR_USART3_REMAP_PARTIALREMAP", "PD9": "AFIO_MAPR_USART3_REMAP_FULLREMAP"},
    "USART3_TX": {"PB10": 0, "PC10": "AFIO_MAPR_USART3_REMAP_PARTIALREMAP", "PD8": "AFIO_MAPR_USART3_REMAP_FULLREMAP"}
   },
-  "STM32F103xF": {
-   "I2C1_SCL": {"PB6": 0, "PB8": "AFIO_MAPR_I2C1_REMAP"},
-   "I2C1_SDA": {"PB7": 0, "PB9": "AFIO_MAPR_I2C1_REMAP"},
-   "SPI1_MISO": {"PA6": 0, "PB4": "AFIO_MAPR_SPI1_REMAP"},
-   "SPI1_MOSI": {"PA7": 0, "PB5": "AFIO_MAPR_SPI1_REMAP"},
-   "SPI1_SCK": {"PA5": 0, "PB3": "AFIO_MAPR_SPI1_REMAP"},
-   "SPI3_MISO": {"PB4": 0, "PC11": "AFIO_MAPR_SPI3_REMAP"},
-   "SPI3_MOSI": {"PB5": 0, "PC12": "AFIO_MAPR_SPI3_REMAP"},
-   "SPI3_SCK": {"PB3": 0, "PC10": "AFIO_MAPR_SPI3_REMAP"},
-   "USART1_RX": {"PA10": 0, "PB7": "AFIO_MAPR_USART1_REMAP"},
-   "USART1_TX": {"PA9": 0, "PB6": "AFIO_MAPR_USART1_REMAP"},
-   "USART2_RX": {"PA3": 0, "PD6": "AFIO_MAPR_USART2_REMAP"},
-   "USART2_TX": {"PA2": 0, "PD5": "AFIO_MAPR_USART2_REMAP"},
-   "USART3_RX": {"PB11": 0, "PC11": "AFIO_MAPR_USART3_REMAP_PARTIALREMAP", "PD9": "AFIO_MAPR_USART3_REMAP_FULLREMAP"},
-   "USART3_TX": {"PB10": 0, "PC10": "AFIO_MAPR_USART3_REMAP_PARTIALREMAP", "PD8": "AFIO_MAPR_USART3_REMAP_FULLREMAP"}
-  },
-  "STM32F401": {
+  "STM32F401xB": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4},
@@ -304,7 +298,65 @@
    "USART6_RX": {"PA12": 8, "PC7": 8},
    "USART6_TX": {"PA11": 8, "PC6": 8}
   },
-  "STM32F417": {
+  "STM32F405xE": {
+   "I2C1_SCL": {"PB6": 4, "PB8": 4},
+   "I2C1_SDA": {"PB7": 4, "PB9": 4},
+   "I2C2_SCL": {"PB10": 4},
+   "I2C2_SDA": {"PB11": 4},
+   "I2C3_SCL": {"PA8": 4},
+   "I2C3_SDA": {"PC9": 4},
+   "SPI1_MISO": {"PA6": 5, "PB4": 5},
+   "SPI1_MOSI": {"PA7": 5, "PB5": 5},
+   "SPI1_SCK": {"PA5": 5, "PB3": 5},
+   "SPI2_MISO": {"PB14": 5, "PC2": 5},
+   "SPI2_MOSI": {"PB15": 5, "PC3": 5},
+   "SPI2_SCK": {"PB10": 5, "PB13": 5, "PI1": 5},
+   "SPI3_MISO": {"PB4": 6, "PC11": 6},
+   "SPI3_MOSI": {"PB5": 6, "PC12": 6},
+   "SPI3_SCK": {"PB3": 6, "PC10": 6},
+   "UART4_RX": {"PA1": 8, "PC11": 8},
+   "UART4_TX": {"PA0": 8, "PC10": 8},
+   "UART5_RX": {"PD2": 8},
+   "UART5_TX": {"PC12": 8},
+   "USART1_RX": {"PA10": 7, "PB7": 7},
+   "USART1_TX": {"PA9": 7, "PB6": 7},
+   "USART2_RX": {"PA3": 7, "PD6": 7},
+   "USART2_TX": {"PA2": 7, "PD5": 7},
+   "USART3_RX": {"PB11": 7, "PC11": 7, "PD9": 7},
+   "USART3_TX": {"PB10": 7, "PC10": 7, "PD8": 7},
+   "USART6_RX": {"PC7": 8},
+   "USART6_TX": {"PC6": 8}
+  },
+  "STM32F405xG": {
+   "I2C1_SCL": {"PB6": 4, "PB8": 4},
+   "I2C1_SDA": {"PB7": 4, "PB9": 4},
+   "I2C2_SCL": {"PB10": 4, "PF1": 4},
+   "I2C2_SDA": {"PB11": 4, "PF0": 4},
+   "I2C3_SCL": {"PA8": 4},
+   "I2C3_SDA": {"PC9": 4},
+   "SPI1_MISO": {"PA6": 5, "PB4": 5},
+   "SPI1_MOSI": {"PA7": 5, "PB5": 5},
+   "SPI1_SCK": {"PA5": 5, "PB3": 5},
+   "SPI2_MISO": {"PB14": 5, "PC2": 5},
+   "SPI2_MOSI": {"PB15": 5, "PC3": 5},
+   "SPI2_SCK": {"PB10": 5, "PB13": 5, "PI1": 5},
+   "SPI3_MISO": {"PB4": 6, "PC11": 6},
+   "SPI3_MOSI": {"PB5": 6, "PC12": 6},
+   "SPI3_SCK": {"PB3": 6, "PC10": 6},
+   "UART4_RX": {"PA1": 8, "PC11": 8},
+   "UART4_TX": {"PA0": 8, "PC10": 8},
+   "UART5_RX": {"PD2": 8},
+   "UART5_TX": {"PC12": 8},
+   "USART1_RX": {"PA10": 7, "PB7": 7},
+   "USART1_TX": {"PA9": 7, "PB6": 7},
+   "USART2_RX": {"PA3": 7, "PD6": 7},
+   "USART2_TX": {"PA2": 7, "PD5": 7},
+   "USART3_RX": {"PB11": 7, "PC11": 7, "PD9": 7},
+   "USART3_TX": {"PB10": 7, "PC10": 7, "PD8": 7},
+   "USART6_RX": {"PC7": 8, "PG9": 8},
+   "USART6_TX": {"PC6": 8, "PG14": 8}
+  },
+  "STM32F407xE": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4, "PH4": 4},
@@ -333,7 +385,7 @@
    "USART6_RX": {"PC7": 8, "PG9": 8},
    "USART6_TX": {"PC6": 8, "PG14": 8}
   },
-  "STM32F411": {
+  "STM32F411xC": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4},
@@ -362,7 +414,7 @@
    "USART6_RX": {"PA12": 8, "PC7": 8},
    "USART6_TX": {"PA11": 8, "PC6": 8}
   },
-  "STM32F412": {
+  "STM32F412xE": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4},
@@ -393,7 +445,7 @@
    "USART6_RX": {"PA12": 8, "PC7": 8, "PG9": 8},
    "USART6_TX": {"PA11": 8, "PC6": 8, "PG14": 8}
   },
-  "STM32F427": {
+  "STM32F429xE": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4, "PH4": 4},
@@ -435,7 +487,7 @@
    "USART6_RX": {"PC7": 8, "PG9": 8},
    "USART6_TX": {"PC6": 8, "PG14": 8}
   },
-  "STM32F746": {
+  "STM32F746xE": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4, "PH4": 4},
@@ -479,7 +531,7 @@
    "USART6_RX": {"PC7": 8, "PG9": 8},
    "USART6_TX": {"PC6": 8, "PG14": 8}
   },
-  "STM32F76x": {
+  "STM32F777xI": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4, "PH4": 4},
@@ -523,7 +575,7 @@
    "USART6_RX": {"PC7": 8, "PG9": 8},
    "USART6_TX": {"PC6": 8, "PG14": 8}
   },
-  "STM32H747": {
+  "STM32H753xI": {
    "I2C1_SCL": {"PB6": 4, "PB8": 4},
    "I2C1_SDA": {"PB7": 4, "PB9": 4},
    "I2C2_SCL": {"PB10": 4, "PF1": 4, "PH4": 4},
@@ -567,7 +619,7 @@
    "USART6_RX": {"PC7": 7, "PG9": 7},
    "USART6_TX": {"PC6": 7, "PG14": 7}
   },
-  "STM32L071": {
+  "STM32L072x8": {
    "I2C1_SCL": {"PA9": 6, "PB6": 1, "PB8": 4},
    "I2C1_SDA": {"PA10": 6, "PB7": 1, "PB9": 4},
    "I2C2_SCL": {"PB10": 6, "PB13": 5},
