@@ -105,3 +105,45 @@ def test_the_whole_board_search_is_the_same_and_much_faster(monkeypatch):
         times[0] += ta
         times[1] += tb
     assert times[0] * 5 < times[1], times
+
+
+def test_the_rows_of_cells_under_a_shape_are_the_same():
+    """Tracks at any angle, vias, pads, grown or shrunk, also over the window's edge."""
+    rng, g, seen = random.Random(7), Grid((100.03, 50.01, 108, 57), 0.05, 1), 0
+    import math
+    for n in range(600):
+        a = rng.choice((0, 90, 180, 45, rng.uniform(0, 360))) * math.pi / 180
+        w, h, r = rng.choice(((0, 0, 0.3), (rng.random(), 0, 0.1), (0, rng.random(), 0.1), (0.5, 0.2, 0), (0.4, 0.3, 0.1)))
+        s = SimpleNamespace(kind="box", g=(rng.uniform(99, 109), rng.uniform(49, 58), math.cos(a), math.sin(a), w, h, r))
+        grow = rng.choice((0.0, 0.11, 0.3, -0.05, -0.35))
+        rows = native.rows(g, s, grow)
+        if rows is None:
+            continue
+        seen += 1
+        assert list(zip(rows[::3], rows[1::3], rows[2::3])) == list(g.shape_spans(s, grow)), (s.g, grow)
+    assert seen > 400
+
+
+def test_marking_closes_the_rows_cells_and_names_the_piece():
+    cells, owner = array("i", [0]) * 100, array("i", [0]) * 100
+    native.mark(cells, 0, 10, array("i", [2, 3, 5, 3, 4, 4]), owner=owner, piece=9)
+    assert [i for i, v in enumerate(cells) if v == -1] == [i for i, v in enumerate(owner) if v == 9] == [23, 24, 25, 34]
+
+
+def test_a_route_is_the_same_with_and_without_a_compiler(board, monkeypatch):
+    """The whole of route_board, on a small board: every track and via."""
+    from pathlib import Path
+    from test_ground_vias import PLAN, _parts
+    from kicad_mcp.app import forget, load
+    from kicad_mcp.guided_route import route_board
+    _parts(board)
+    start = Path(board).read_bytes()
+
+    def do():
+        Path(board).write_bytes(start)
+        forget(board)
+        route_board(board, plan=PLAN)
+        return sorted((t.GetNetname(), t.GetLayer(), t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y)
+                      for t in load(board).GetTracks())
+    a, b = _both(monkeypatch, do)
+    assert a == b and len(a) > 20

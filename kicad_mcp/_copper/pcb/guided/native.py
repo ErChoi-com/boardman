@@ -1,4 +1,4 @@
-"""The router's two path searches compiled: astar.c, built once with the C compiler found on this computer (cc, gcc or
+"""The router's two path searches, and the drawing of copper into a search's window, compiled: astar.c, built once with the C compiler found on this computer (cc, gcc or
 clang) and kept in the user's cache folder. The path and the count of visited cells are those of the Python functions,
 bit for bit, so a route is the same with and without it; it only takes a fraction of the time.
 
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ctypes as C
 import hashlib
+import math
 import os
 import shutil
 import subprocess
@@ -56,14 +57,48 @@ def lib():
             made.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=made.parent) as tmp:       # whole or not at all: another process may look
                 out = Path(tmp) / made.name
-                subprocess.run([cc, *FLAGS, "-o", str(out), str(SOURCE)], check=True, capture_output=True,
+                subprocess.run([cc, *FLAGS, "-o", str(out), str(SOURCE), "-lm"], check=True, capture_output=True,
                                stdin=subprocess.DEVNULL, timeout=60)
                 os.replace(out, made)
         so = C.CDLL(str(made))
     except (OSError, subprocess.SubprocessError):       # no working compiler, or nowhere to keep the result
         return None
     so.route_search.argtypes, so.route_search.restype = [C.POINTER(Job)], C.c_int
+    so.route_capsule.argtypes, so.route_capsule.restype = [_f64] * 6 + [_i32, _i32, _ptr], _i32
+    so.route_box.argtypes, so.route_box.restype = [_f64] * 5 + [_i32, _i32, _ptr], _i32
+    so.route_mark.argtypes, so.route_mark.restype = [_ptr, _ptr, _i32, _i32, _ptr, _i32, _i32, _i32], None
     return so
+
+
+def rows(grid, shape, grow: float):
+    """``list(grid.shape_spans(shape, grow))`` for a track, a round or a straight rectangular shape, as one flat array of
+    y, first x, last x; None for the others, and without the library."""
+    so = lib()
+    if so is None or shape.kind != "box":
+        return None
+    cx, cy, ux, uy, ihw, ihh, r = shape.g
+    s, x0, y0, R = grid.step, grid.x0, grid.y0, r + grow
+    out = array("i", bytes(12 * grid.H))
+    if R > 0 and (ihh == 0 or ihw == 0):
+        x1, y1, x2, y2 = (cx - ux * ihw, cy - uy * ihw, cx + ux * ihw, cy + uy * ihw) if ihh == 0 else \
+            (cx + uy * ihh, cy - ux * ihh, cx - uy * ihh, cy + ux * ihh)
+        ax, ay, bx, by = (x1 - x0) / s, (y1 - y0) / s, (x2 - x0) / s, (y2 - y0) / s
+        n = so.route_capsule(ax, ay, bx, by, R / s, math.hypot(bx - ax, by - ay), grid.W, grid.H, _at(out))
+    elif abs(abs(ux) - 1) < 1e-6 or abs(abs(uy) - 1) < 1e-6:
+        ex, ey = (ihw, ihh) if abs(ux) > 0.5 else (ihh, ihw)
+        if R < 0:
+            ex, ey, R = ex + R, ey + R, 0.0
+            if ex < 0 or ey < 0:
+                return out[:0]
+        n = so.route_box((cx - x0) / s, (cy - y0) / s, ex / s, ey / s, R / s, grid.W, grid.H, _at(out))
+    else:
+        return None
+    return out[:3 * n]
+
+
+def mark(cells: array, base: int, width: int, spans: array, value: int = -1, owner: array | None = None, piece: int = 0) -> None:
+    """Set the cells of ``rows`` to value, and in ``owner`` to the piece they belong to."""
+    lib().route_mark(_at(cells), _at(owner), base, width, _at(spans), len(spans) // 3, value, piece)
 
 
 def _at(a):

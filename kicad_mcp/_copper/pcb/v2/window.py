@@ -28,6 +28,7 @@ import weakref
 from array import array
 from collections import OrderedDict
 
+from ..guided import native
 from ..guided.grid import ClassMap, Grid
 from .oracle import NO_NEED, PLAN_FIRST_AUTO, raster_guard
 from .types import GUARD_MM, TOL_MM, ConnV2, Ctx
@@ -355,9 +356,26 @@ def _spans(g, s, grow, cache):
                 and not (abs(abs(b[2]) - 1) < 1e-6 or abs(abs(b[3]) - 1) < 1e-6)):
             v = list(_rbox_spans(g, b, b[6] + grow))
         else:
-            v = list(g.shape_spans(s, grow))
+            v = native.rows(g, s, grow)             # a flat array, or None: see _rows and _block
+            if v is None:
+                v = list(g.shape_spans(s, grow))
         cache[k] = v
     return v
+
+
+def _rows(spans):
+    """``_spans``' answer as (iy, i0, i1), whichever of its two forms it has."""
+    return zip(spans[::3], spans[1::3], spans[2::3]) if isinstance(spans, array) else spans
+
+
+def _block(cells, b0, W, spans, neg_row):
+    """Close the cells of the spans in the layer that starts at ``b0``."""
+    if isinstance(spans, array):
+        native.mark(cells, b0, W, spans)
+        return
+    for iy, i0, i1 in spans:
+        a = b0 + iy * W + i0
+        cells[a:a + i1 - i0 + 1] = neg_row[:i1 - i0 + 1]
 
 
 def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: float, pitch: float | None = None,
@@ -503,13 +521,11 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
             if isinstance(s.tag, int):
                 dyn_t.append((b0, spans, s.tag))
                 continue
-            for iy, i0, i1 in spans:
-                a = b0 + iy * W + i0
-                S[a:a + i1 - i0 + 1] = neg_row[:i1 - i0 + 1]
+            _block(S, b0, W, spans, neg_row)
             if PAD_REPEL and s.cls == "cu" and hasattr(s.tag, "name"):
                 if cmul is None:
                     cmul = array("f", [1.0]) * (nl * G)
-                for iy, i0, i1 in spans:                       # the halo dilated by one cell
+                for iy, i0, i1 in _rows(spans):                # the halo dilated by one cell
                     j0 = i0 - 1 if i0 > 1 else i0
                     n = (i1 + 1 if i1 < W - 2 else i1) - j0 + 1
                     a = b0 + iy * W + j0
@@ -540,9 +556,7 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
                 if isinstance(s.tag, int):
                     dyn_v.append((spans, s.tag))
                     continue
-                for iy, i0, i1 in spans:
-                    a = iy * W + i0
-                    SV[a:a + i1 - i0 + 1] = neg_row[:i1 - i0 + 1]
+                _block(SV, 0, W, spans, neg_row)
 
     # ── routed copper: hard in occ / vocc, remembered by piece id ─────────
     occ = array("i", S)
@@ -615,7 +629,10 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
 
 
 def _stamp_owner(occ, owner, multi, b0, W, spans, pid, neg_row):
-    for iy, i0, i1 in spans:
+    if multi is None and isinstance(spans, array):
+        native.mark(occ, b0, W, spans, owner=owner, piece=pid)
+        return
+    for iy, i0, i1 in _rows(spans):
         a = b0 + iy * W + i0
         n = i1 - i0 + 1
         occ[a:a + n] = neg_row[:n]
