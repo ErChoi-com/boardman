@@ -340,7 +340,8 @@ def _controller(inst: str, cpu: str | None):
     ctrls = catalogue()["cpus"].get(cpu) if cpu else None
     if ctrls is None:
         return f"{kind}{num}", None
-    hit = [n for n, k in ctrls.items() if k == kind and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)]
+    hit = ([n for n in (f"{kind}{num}",) if ctrls.get(n) == kind]        # i2c1 itself before i2cfmp1
+           or [n for n, k in ctrls.items() if k == kind and re.fullmatch(rf"[a-z0-9]*[a-z]{num}", n)])
     if len(hit) == 1:
         return hit[0], None
     return None, f"Renode's {cpu} has no model of {inst} (it has {', '.join(sorted(n for n, k in ctrls.items() if k == kind)) or 'none'})"

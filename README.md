@@ -2,7 +2,7 @@
 
 A KiCad 10 MCP server.
 
-Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a Renode simulation of the board (export(renode={...}); run_firmware runs an ELF on it and returns UART output, LED changes and errors; renode debugs one or more chips step by step; cosimulate runs the circuit and the firmware together), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist), and finish_board lays it out. Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 49 tools (354 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(board_shape={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
+Lets Claude design boards in KiCad 10 end to end: draw a schematic, sync it to a PCB, place and move parts, set net classes and design rules, autoroute with the built-in router (route_board, nothing to install), pour copper, stitch, add keep-outs, build hierarchical schematics with buses and multi-unit parts, make custom symbols and footprints, lint and annotate schematics, edit library tables / symbols / footprint pads, assembly variants, board shapes / cutouts / DXF and SVG import, blind / buried / micro vias, arc tracks, teardrops, differential pairs (net class + DRC rule + coupling / skew check) and length tuning, 3D models and stackup, SPICE simulation, design checks against an intent file (regulator outputs, LED currents, worst case over part tolerances, component stress against derated ratings, signal levels between chips, DC current and IR drop through the copper as drawn), firmware against the board (check_firmware_pins: a CubeMX .ioc, Zephyr devicetree or pins.json checked pin by pin against the schematic) and a simulation of the board (export(renode={...}); create(firmware={...}) starts a C project with the board's own pins, and run_firmware compiles it, or your own Makefile, CMake, PlatformIO or Arduino folder, checks the pins, runs it and returns UART output, LED changes and errors, see [docs/firmware-projects.md](docs/firmware-projects.md); renode debugs one or more chips step by step; cosimulate runs the circuit and the firmware together), trace / via / impedance calculators, panelization and copper thieving, project checkpoints with restore, edit_check (ERC / DRC delta since a checkpoint, optional preview), check, render, export, and build a one-step JLCPCB order package (Gerbers + drill zip, BOM, CPL). A whole design can come in as one compact netlist (design_from_netlist), and finish_board lays it out. Every KiCad launcher app has tools: Gerber viewer, image converter, all calculator panels, drawing-sheet editor, symbol and footprint editors, and the Plugin and Content Manager. Schematic wires are routed around parts (A* on the grid). 49 tools (355 operations): tools that share a verb are one family taking one keyword per thing it acts on, e.g. `add(track={...})`, `list(nets={...})`, `set(board_shape={...})`; each kind keeps its exact arguments, `tool_help('add.track')` explains one, profiles can load single kinds (`KICAD_MCP_TOOLS=design` or `add.zone`), and the old names (`add_track`, `list_nets`...) still answer calls without being listed.
 
 ## Layout
 
@@ -90,12 +90,19 @@ kicad_mcp/
                        connector); run_firmware: run an ELF on it headless (Renode from the RENODE env var or
                        PATH) with timed inputs (button presses, text typed into a UART, a sensor's reading):
                        UART text, LED changes, errors
+  fw_create.py         create(firmware=...): a firmware project from the schematic, for STM32, ATmega328P / ATtiny85 and RP2040;
+                       fw_pins.py decides each pin's use, fw_chips.py has the chips' facts and ST's start-up files
+  fw_build.py          compiles a project's folder, whichever tool builds it, and reads errors, sizes and the ELF; fw_tools.py
+                       finds the compilers; fw_run.py: run_firmware on a folder
   renode_stub.py       register table (JSON from a datasheet) -> Renode model: C# I2C / SPI peripheral compiled by
                        Renode at load, or a Python MMIO block; standard library only (modelgen/gen/stub.py runs it)
   own_chips.py, silicon/  chips of your own in Verilog: create(own_chip) starts one from examples/chips/, check(own_chip) compiles
                        it with Verilator and runs its tests, and run_firmware / export_renode take it as `chips`:
                        a part on the board, on SPI and plain pins, in step with the firmware. Its stage 'layout'
-                       makes gates and a layout of it with LibreLane, checks both, and tests the gates (docs/own-chips.md)
+                       makes gates and a layout of it with LibreLane, checks both, and tests the gates; its stage 'chip' makes the
+                       whole chip as a maker takes it, with pads and the maker's own check, and its module for a board. Kit
+                       (GF180MCU, SkyWater 130) and maker (wafer.space, Tiny Tapeout) are choices. Stage 'fpga' fits it to
+                       an iCE40 or ECP5 FPGA and tests what was fitted, with firmware too (docs/own-chips.md)
   usb_overlay.py       USB on the STM32F042 / F072 in Renode: boardman's own model of the peripheral and of a host
                        (data/renode/*.cs), and what the host saw: descriptors, HID reports by field name, errors.
                        On Linux, `bench_open(usbip=3240)` offers the device to the PC itself instead:
@@ -280,6 +287,10 @@ tests/
                        naming its pin, the clean design passes silently, Renode board wired as drawn; parts
                        from register tables matched by part number, at their strap address / SPI chip select,
                        and (with Renode) the exported board loads and the LM75B model answers
+  test_fw_create.py    boards of 18 chips from schematic to running firmware, through the server too; registers against the
+                       reference manuals; what the schematic leaves open, and edits, kept (fw_boards.py draws the boards)
+  test_fw_build.py     Makefile, CMake, Arduino and PlatformIO folders compiled and run; planted errors by file and line; what is
+                       refused, a missing compiler, a build that hangs
   test_modelgen_stub.py  register-table masks per access type, bad tables refused, generated C# / Python rows,
                        .repl snippets, datasheet link; the MMIO model run as Renode runs it
   test_modelgen_svdrepl.py  modelgen's SVD / .repl readers (derivedFrom, arrays, './' using, multi-address
@@ -293,7 +304,9 @@ tests/
                        input and cdc-acm drivers take them (with BOARDMAN_LINUX, an unpacked Ubuntu kernel);
                        TinyUSB's serial port, disk and composite HID on an RP2040, the same way
   test_own_chips.py    a chip written in Verilog, on a board with real firmware: no pin change lost, SPI's four modes, faults told
+  test_chip_makers.py  the whole chip for each maker: every pin works from pad to pad, the packaged chip on a board with firmware
   test_chip_layout.py  a chip laid out with LibreLane; metal too close, a missing wire and changed gates are found (CI job chip layout)
+  test_fpga.py         a chip fitted to FPGAs of two families: it does what its Verilog does, alone and with firmware; what doesn't fit is told
   test_fwsim_avr.py    ATmega328P and ATtiny85: timers, ADC, sleep, watchdog and pins against the datasheet's formulas, an
                        Arduino sketch on its unmodified core, a board in run_firmware, on the bench and with ngspice
   test_fwsim_rp2040.py RP2040 programs built with the unmodified Pico SDK: clocks, PWM, ADC, PIO, UART, watchdog and
@@ -335,6 +348,8 @@ missing fails and names it.
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
 | `run_firmware`, the end-to-end test | Renode | 1.17.1 |
 | the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| compiling firmware: new projects and your own folders | the compiler for the chip, see [docs/firmware-projects.md](docs/firmware-projects.md) | ARM GCC 13.2, AVR GCC 7.3.0, CMake, make |
+| the tests of other tools' folders (skipped without) | arduino-cli with its `arduino:avr` core, PlatformIO, make, CMake, Ninja | 1.3.1, 6.2.0 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
 | RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
 | a call stack with arguments and values in `renode` (guessed frames without) | the chip's gdb, or `gdb-multiarch` | 15.0 |
@@ -344,7 +359,8 @@ missing fails and names it.
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
 | 3D renders and STEP exports (`check_3d_models` names any part drawn without one) | KiCad's 3D model library: `kicad-packages3d` on Linux, already in the Windows and macOS installers; `KICAD10_3DMODEL_DIR` points at it | 10.0.9 |
 | chips of your own (`create(own_chip=...)`, `check(own_chip=...)`, `chips=`) | Verilator and the GNU C++ compiler: `docs/own-chips.md` | 5.020 on Linux |
-| the layout of such a chip (`stage='layout'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU kit (about 2 GB), and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
+| such a chip on an FPGA (`stage='fpga'`) | Yosys, nextpnr, and IceStorm for an iCE40 or Project Trellis for an ECP5: `docs/own-chips.md` | 0.33, 0.6, 20230218, 1.4 on Linux |
+| the layout of such a chip (`stage='layout'`, `'chip'`); on Windows only inside WSL 2, not tried yet | LibreLane with its GF180MCU or another kit (about 2 GB), git for the makers' files, and KLayout 0.30 or newer: `docs/own-chips.md` | 3.1.1 on Linux |
 | tests | `requirements-test.txt` (pytest, playwright) and `coverage` | |
 
 Ubuntu 24.04:
@@ -352,7 +368,8 @@ Ubuntu 24.04:
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
 sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
-  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++
+  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++ \
+  yosys nextpnr-ice40 fpga-icestorm nextpnr-ecp5 fpga-trellis
 # Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
@@ -404,7 +421,7 @@ Renode run, one stage per test (about 15 minutes).
 
 ## What a client sees
 
-49 tools, about 82,000 characters of names, texts and arguments, standing for some 350 functions. Most are families: one
+49 tools, about 83,000 characters of names, texts and arguments, standing for some 350 functions. Most are families: one
 keyword per kind, whose value is that kind's arguments, as in `add(track={'board_path': ..., 'points_mm': [[10, 10], [20, 10]],
 'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
 still answer, unlisted.

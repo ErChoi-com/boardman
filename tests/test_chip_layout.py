@@ -1,7 +1,7 @@
 """The layout of a chip of the user's own: what LibreLane measured is told as it is, and a fault in a layout is found.
 
 A layout check that says "passed" is only worth something if it fails on a broken layout, so a real layout is broken three ways:
-two pieces of metal too close, a wire taken out, a gate changed. Each must be told by the check that is for it. Those need
+two pieces of metal too close, a wire taken out, a gate changed; and a ring of pads with a gap. Each must be told by the check that is for it. Those need
 LibreLane and its GF180MCU kit (LIBRELANE and PDK_ROOT, docs/own-chips.md) and run in CI's own job "chip layout". The others
 need only Verilator.
 """
@@ -20,8 +20,9 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp.silicon import check as C
 from kicad_mcp.silicon import layout as L
+from kicad_mcp.silicon import makers as M
 from kicad_mcp.silicon.build import _find, build
-from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.description import DEFAULT_KIT, load
 from kicad_mcp.verdict import verdict
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
@@ -42,7 +43,7 @@ ly.write(out)
 
 def _installed() -> bool:
     try:
-        return bool(L._kit() and _find("LIBRELANE", ("librelane",)))
+        return bool(L._kit(DEFAULT_KIT) and _find("LIBRELANE", ("librelane",)))
     except FileNotFoundError:
         return False
 
@@ -75,7 +76,7 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
 
     monkeypatch.setattr(L, "flow", flow)
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
-    monkeypatch.setattr(L, "_kit", lambda: work)
+    monkeypatch.setattr(L, "_kit", lambda _: work)
     monkeypatch.setattr(L, "_gates", lambda *_: None)
     return L.lay_out(build(load(chip)), lambda _: gates or verdict([]))
 
@@ -197,9 +198,9 @@ def _again(laid, work: Path, step: str, last: str, view: str, change) -> tuple:
     change(before, Path(state[view]), bad)
     (work / "state.json").write_text(json.dumps({**state, view: str(bad)}), encoding="utf-8")
     shutil.copy2(laid[1] / "config.json", work)
-    L.flow(work, "--with-initial-state", work / "state.json", "--from", step, "--to", last)
+    L.flow(work, load(CHIPS / "btn8"), "--with-initial-state", work / "state.json", "--from", step, "--to", last)
     run = work / "runs" / "run"
-    return L.faults(json.loads((run / "final" / "metrics.json").read_text(encoding="utf-8")), run)
+    return L.faults((L._metrics(run), run))
 
 
 @real
@@ -236,3 +237,47 @@ def test_a_changed_gate_is_found(laid, work):
     gates.write_text(good, encoding="utf-8")
     assert C._tested(load(gates.parent.parent), 300, gates)["passed"] is True
     assert lost >= 4, f"only {lost} of 6 changed gates were noticed by the chip's tests"
+
+
+@real
+def test_a_gap_in_the_pads_or_the_seal_is_found(work):
+    """A small ring of made-up pads, whole and then broken in each way that would leave a chip without protection."""
+    make = """import sys
+import klayout.db as db
+out, fault = sys.argv[1:]
+ly = db.Layout(); edge = ly.layer(0, 0); top = ly.create_cell("chip_top")
+def cell(name, w, h):
+    c = ly.create_cell(name); c.shapes(edge).insert(db.DBox(0, 0, w, h)); return c
+pad, corner, seal = cell("gf180mcu_fd_io__bi_24t", 100, 100), cell("gf180mcu_fd_io__cor", 100, 100), cell("sealring", 500, 500)
+at = [(x, y) for x in range(50, 450, 100) for y in range(50, 450, 100) if x in (50, 350) or y in (50, 350)]
+for x, y in at:
+    c = corner if x in (50, 350) and y in (50, 350) else pad
+    if (fault, x, y) not in (("gap", 150, 50), ("corner", 350, 350)):
+        top.insert(db.DCellInstArray(c, db.DTrans(float(x), float(y))))
+top.shapes(ly.layer(37, 0)).insert(db.DBox(170, 70, 230, 130))
+if fault != "seal":
+    top.insert(db.DCellInstArray(seal, db.DTrans()))
+ly.write(out)
+"""
+    python = L._python(_find("LIBRELANE", ("librelane",)))
+    said = {}
+    for fault in ("none", "gap", "corner", "seal"):
+        gds = work / f"{fault}.gds"
+        subprocess.run([python, "-c", make, gds, fault], check=True)
+        r = subprocess.run([python, "-c", M.RING, gds, "chip_top", "gf180mcu_fd_io__", "0", "0", "37"], capture_output=True, text=True, check=True)
+        said[fault] = json.loads(r.stdout)
+    assert said["none"] == {"pads": 12, "corners": 4, "gaps": [], "bonds_um": [[170, 70, 230, 130]], "sealed": True}, said
+    assert said["gap"]["gaps"] == ["south: 150 to 250 um"] and said["corner"]["corners"] == 3 and len(said["corner"]["gaps"]) == 2, said
+    assert said["seal"]["sealed"] is False, said
+
+
+@real
+def test_a_tile_is_made_and_passes_the_makers_own_check(work):
+    """Through the call that answers "running" until it is done, as a client uses it."""
+    chip = shutil.copytree(CHIPS / "servo4", work / "servo4")
+    while (r := C.check(chip, "chip", maker="Tiny Tapeout"))["status"] == "running":
+        assert r["minutes"] < 14, r
+    made = r["chip"]
+    assert r["passed"] is True and not made["checks_failed"], r
+    assert L.ON_GATES in made["checks_passed"] and any(c.startswith("Tiny Tapeout's own check, all") for c in made["checks_passed"]), made
+    assert {"gds", "picture", "gates", "log"} == set(made["files"]) and all(Path(f).is_file() for f in made["files"].values()), made
