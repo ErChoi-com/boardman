@@ -27,7 +27,6 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
-- delete_zones, modify_tracks, list_tracks, delete_tracks answer an unknown net with 0 or an empty list
 - update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 

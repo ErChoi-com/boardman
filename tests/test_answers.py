@@ -79,3 +79,20 @@ def test_a_search_with_no_match_says_what_is_near():
             assert want in str(e)
         else:
             raise AssertionError(f"{query} matched")
+
+
+def test_a_net_the_board_does_not_have_is_an_error_not_nothing(board):
+    """list, delete and modify used to answer 'none' for a misspelt net. KiCad's '/SDA' answers to SDA too."""
+    from kicad_mcp import board as B, pcb_extra as X, routing as R
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
+    R.assign_net(board, "/SDA", ["R1.1"])
+    R.add_track(board, [[110, 115], [120, 115]], net="/SDA")
+    assert len(R.list_tracks(board, "SDA")) == len(R.list_tracks(board, "/SDA")) == 1
+    for act in (R.list_tracks, R.delete_tracks, X.delete_zones, lambda b, n: X.modify_tracks(b, n, width_mm=0.5)):
+        try:
+            act(board, "SDAA")
+        except ValueError as e:
+            assert "no net 'SDAA'" in str(e) and "/SDA" in str(e)
+        else:
+            raise AssertionError(act)
+    assert len(R.list_tracks(board)) == 1 and R.delete_tracks(board, "SDA") == "Deleted 1 tracks/vias"
