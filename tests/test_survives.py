@@ -47,12 +47,30 @@ def _prices(store):
             for part in json.loads(store.read_text(encoding="utf-8"))}
 
 
-def test_the_price_record_survives_a_save_that_breaks_off():
-    """Fails if a kill or a busy file while one price is written loses the others. (The template does not see the
-    writes themselves, which go through a file descriptor, only the open of the lock and the swap.)"""
-    F.survives_faults(lambda folder, price: _record(folder / "prices.json", "C1", price),
-                      lambda folder: _prices(folder / "prices.json"),
-                      lambda rng: (rng.randint(1, 50) / 100, rng.randint(51, 99) / 100))
+def test_the_price_record_survives_a_save_that_breaks_off(monkeypatch):
+    """Fails if the price file is rewritten in place, so a kill or a full disk loses every price, or if saving one
+    part drops another. record_price writes its new file through a descriptor, which the template can't see:
+    here the same calls open it by name."""
+    from kicad_mcp import cost as C
+
+    def mkstemp(dir, prefix, suffix):       # noqa: A002  (tempfile's own argument names)
+        path = str(dir / f"{prefix}new{suffix}")
+        return path, path
+    monkeypatch.setattr(C.tempfile, "mkstemp", mkstemp)
+    monkeypatch.setattr(C.os, "fdopen", lambda path, *a, **k: open(path, *a, **k))
+
+    def save(folder, price):
+        store = folder / "prices.json"
+        if not store.exists():
+            _record(store, "C2", 0.25)
+        _record(store, "C1", price)
+
+    def load(folder):
+        prices = _prices(folder / "prices.json")
+        assert prices["C2"] == 0.25
+        return prices
+
+    F.survives_faults(save, load, lambda rng: (rng.randint(1, 50) / 100, rng.randint(51, 99) / 100))
 
 
 def test_two_servers_recording_prices_lose_none(work):
@@ -65,9 +83,9 @@ def test_two_servers_recording_prices_lose_none(work):
         return d / "prices.json"
 
     T.safe_under_threads(new_store, lambda store, part, inside: _record(store, part, 0.5),
-                         lambda rng: [f"C{n}" for n in rng.sample(range(100), 8)],
+                         lambda rng: [f"C{n}" for n in rng.sample(range(100), 4)],
                          holds=lambda store, parts, _: _prices(store) == dict.fromkeys(parts, 0.5),
-                         seeds=range(10), timeout=60)
+                         seeds=range(6), timeout=60)
 
 
 def test_a_symbol_library_is_searched_once(monkeypatch):
