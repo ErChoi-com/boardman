@@ -936,6 +936,12 @@ def renode_args(home: Path) -> list[str]:
     return [*RENODE_ARGS, "--config", str(home / "config")]
 
 
+def watch_owner() -> str:
+    """The monitor command with which a Renode ends when this process is gone, even killed in the middle of a run."""
+    script = [ord(c) for c in str((Path(__file__).parent / "data" / "renode" / "watch.py").resolve())]
+    return f"python \"OWNER = {os.getpid()}; execfile(''.join(map(unichr, {script})))\""
+
+
 def renode_exe() -> Path:
     """The Renode executable: the RENODE environment variable (the executable or its folder),
     else renode on PATH."""
@@ -1144,6 +1150,12 @@ def _is_real(at: int, part: str) -> bool | None:
                                for a, _, z in (r.partition("-") for r in text.split()))
 
 
+def _some(lines, where) -> list[str]:
+    """The first MAX_ERRORS of them, and a line that says how many more there are."""
+    lines = list(lines)
+    return lines[:MAX_ERRORS] + ([f"and {len(lines) - MAX_ERRORS} more: see {where}"] if len(lines) > MAX_ERRORS else [])
+
+
 def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
     """(errors, not modelled) from a run's accesses to addresses where the simulated chip has nothing: an error where
     the real chip has nothing either. One line per block of NOTHING_BLOCK bytes, in the order first met."""
@@ -1265,7 +1277,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     _clear_results(out)
     d = out.resolve().as_posix()
     leds = [(ref, f"sysbus.{v['port']}.{_ident(ref)}") for ref, v in sorted(ex["leds"].items())]
-    resc = [*[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
+    resc = [watch_owner(), *[f"include {_mon_path(c)}" for c in ex["includes"]], f"mach create {json.dumps(Path(schematic).stem)}",
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]
@@ -1295,7 +1307,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
         except subprocess.TimeoutExpired:
             errors.append(f"Renode still running after {limit:g} s wall time: killed")
     text = log.read_text(encoding="utf-8", errors="replace")
-    errors += list(dict.fromkeys(ln.strip() for ln in text.splitlines() if RENODE_ERROR.search(ln)))[:MAX_ERRORS]
+    errors += _some(dict.fromkeys(ln.strip() for ln in text.splitlines() if RENODE_ERROR.search(ln)), str(log))
     raw = {f.stem[len("uart_"):]: f.read_bytes() for f in sorted(out.glob("uart_*.txt"))}
     uart = {k: _uart_text(b) for k, b in raw.items() if b}
     transitions = []
@@ -1330,7 +1342,7 @@ def run_firmware(schematic: str, elf: str, firmware: str | None = None, seconds:
     if ex["usb"] and (out / "usb.json").is_file():
         host = {"usb": usb_overlay.summary(json.loads((out / "usb.json").read_text(encoding="utf-8")))}
         not_modelled += [f"USB: {w}" for w in host["usb"]["not_simulated"]]
-        errors += list(dict.fromkeys("USB: " + e["why"] for e in host["usb"]["errors"]))[:MAX_ERRORS]
+        errors += _some(dict.fromkeys("USB: " + e["why"] for e in host["usb"]["errors"]), str(out / "usb.json"))
     return {"uart": uart, **host, "leds": transitions, "inputs": applied, "held": ex["held"], "errors": errors,
             "not_modelled": not_modelled, "ran_seconds": float(ran.read_text()) if ran.is_file() else 0.0,
             "dir": str(out)}

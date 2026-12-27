@@ -86,7 +86,7 @@ def create_symbol(project: str, name: str, pins: list[dict] | str, library: str 
     output, bidirectional, tri_state, passive, power_in, power_out, open_collector, open_emitter,
     no_connect, unspecified, free (default passive); side left/right/top/bottom (default: power to
     top, ground to bottom, outputs right, the rest left). Pins are spaced 2.54 mm in list order. Or
-    the path of a JSON file with them, such as check_own_chip's files.module.
+    the path of a JSON file with them, such as files.module of check(own_chip=...).
     footprint ('Lib:Name') is stored on the symbol so sync places the right part.
     Returns lib_id for add_symbol."""
     pd = _project_dir(project)
@@ -236,7 +236,7 @@ def create_footprint(project: str, name: str, pads: list[dict] | str | None = No
     """Make a footprint in a project library (default '<project>_lib.pretty').
     datasheet: the drawing the pad positions were taken from (a link or document name); fab_package
     and check_board refuse a project footprint that names none, so a guessed footprint never ships.
-    Either pads (or the path of a JSON file with them, such as check_own_chip's files.module): [{"number":"1","x_mm":0,"y_mm":0,"w_mm":1.5,"h_mm":1.0,"type":"smd"|"tht"|"npth",
+    Either pads (or the path of a JSON file with them, such as files.module of check(own_chip=...)): [{"number":"1","x_mm":0,"y_mm":0,"w_mm":1.5,"h_mm":1.0,"type":"smd"|"tht"|"npth",
     "shape":"roundrect"|"rect"|"circle"|"oval","drill_mm":0.8,"rot":0}, ...]
     or pattern: {"kind":"row"|"dual"|"quad","pins":8,"pitch_mm":1.27,"span_mm":5.4,"pad_mm":[1.5,0.6],
     "drill_mm":null,"thermal_pad_mm":[3,3]} (row = header/connector, dual = SOIC/DIP style numbered

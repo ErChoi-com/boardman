@@ -88,6 +88,7 @@ def test_rc_lowpass_3db(work):
     assert abs(out["phase_deg"]["OUT"][1] + 45) < 0.5, out["phase_deg"]
     tr = M.simulate(sch, "tran", {"step": "10u", "stop": "5m"}, probes=["OUT"], max_points=50)
     assert len(tr["x"]["values"]) <= 50 and tr["total_points"] > 50
+    assert f"max_points={tr['total_points']} gives them all" in tr["thinned"]
     assert max(abs(v) for v in tr["vectors"]["OUT"]) <= 1.0 + 1e-6  # low-pass never gains
 
 

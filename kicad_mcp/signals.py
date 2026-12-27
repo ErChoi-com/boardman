@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 
+from .answer import near
 from .app import mcp
 from .verdict import verdict
 
@@ -55,7 +56,7 @@ def parse_intent(it: dict, net, ref, num, dictv, only, parts_pins) -> dict:
         known = {_pin_label(p, d) for p, d in parts_pins.get(r, {}).items()}
         for x in names:
             if known and x not in known:
-                raise ValueError(f"signals.allow_tied[{r!r}]: {r} has no pin {x!r}; pins: {sorted(known)[:30]}")
+                raise ValueError(f"signals.allow_tied[{r!r}]: {r} has no pin {x!r}; pins: {near(known, x)}")
         out["allow_tied"][r] = sorted(set(names))
     pi = sg.get("pulled_internally", [])
     if not isinstance(pi, list):

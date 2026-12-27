@@ -7,6 +7,7 @@ from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from plain_answer import plain
 
 ROOT = Path(__file__).resolve().parents[1]
 FAIL = []
@@ -38,7 +39,7 @@ async def main():
                 if not isinstance(val, str):
                     return val
             try:
-                parsed = [json.loads(t) for t in texts]
+                parsed = [plain(json.loads(t)) for t in texts]
                 return parsed[0] if len(parsed) == 1 else parsed
             except json.JSONDecodeError:
                 return "\n".join(texts)

@@ -365,16 +365,15 @@ class _Pins:
         near = near_names(x, names) or [n for n in names if n.upper().startswith(x.upper()[:2])][:4]
         if not near and len(names) <= 16:
             near = names
-        return f"try {', '.join(near)}" if near else f"its pins are {self._list(ref, self._numbers(ref))}"
+        return f"try {', '.join(near)} (of {len(names)})" if near else f"its pins are {self._list(ref, self._numbers(ref))}"
 
     def _numbers(self, ref) -> list[str]:
         return sorted({n for v in self.pins_of[ref].values() for n in v},
                       key=lambda n: [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", n)])
 
     def _list(self, ref, numbers) -> str:
-        """'3 GPIO1, 4 GPIO2, … 12 more'."""
-        say = [f"{n} {self.name_of[ref][n]}".strip() if n in self.name_of[ref] else n for n in numbers]
-        return ", ".join(say[:12]) + (f", … {len(say) - 12} more" if len(say) > 12 else "")
+        """'3 GPIO1, 4 GPIO2'."""
+        return ", ".join(f"{n} {self.name_of[ref][n]}".strip() if n in self.name_of[ref] else n for n in numbers)
 
     def use(self, q, net):
         """Mark a pin, and the pins stacked with it (wiring one wires them all)."""
@@ -496,7 +495,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     why = _not_fillable(out, name)
     if errs:
         errs += [why] if why else []
-        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs[:60]) + (" | …" if len(errs) > 60 else ""))
+        raise ValueError(f"{len(errs)} errors: " + " | ".join(errs))
     if why:
         raise FileExistsError(why)
     if check_only:
@@ -648,9 +647,8 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     result = {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"]), "sheets": lay,
               "erc": {"e": len(errs_), "w": len(viol) - len(errs_),
                       "types": sorted({v.get("type") for v in viol}),
-                      **({"errors": [f"{v.get('description')}: " + "; ".join(i.get("description", "") for i in
-                                                                             v.get("items", [])[:3]) for v in errs_[:8]]}
-                         if errs_ else {})},
+                      **({"errors": [f"{v.get('description')}: " + "; ".join(i.get("description", "") for i in v.get("items", []))
+                                     for v in errs_]} if errs_ else {})},
               "flags": flags, "sch": str(root), **_active_low(res)}
     # a flag tells ERC that a net is fed. Where only supply pins and capacitors hang on it, nothing drawn feeds it.
     unfed = [n for n in flags if not GROUND.match(n) and (inner(res["nets"][n]) or not fed(res["nets"][n]))]

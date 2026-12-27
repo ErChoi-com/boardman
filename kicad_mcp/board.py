@@ -7,6 +7,7 @@ from pathlib import Path
 import pcbnew
 
 from .pcb_extra import keepout_zone
+from .answer import first
 from .app import (iu, FOOTPRINT_DIR, angle, find_fp, flip, fp_info, layer_id, load, load_footprint, mcp, mm, movable,
                   offset, pt, resolve_fp_lib, save)
 
@@ -347,7 +348,7 @@ def search_footprints(query: str, library: str | None = None, limit: int = 50) -
         raise ValueError(f"no footprint matches {query!r}"
                          + (f"; nearest names: {', '.join(near)}" if near else
                             "; try fewer words, or make one with create_footprint"))
-    return sorted(hits, key=lambda h: _rank(h, words))[:limit]
+    return first(sorted(hits, key=lambda h: _rank(h, words)), limit)
 
 
 def near_footprints(name: str, library: str | None = None, limit: int = 4) -> list[str]:

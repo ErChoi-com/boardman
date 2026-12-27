@@ -59,7 +59,7 @@ def _worker() -> int:
         out.flush()
 
     def fail(msg):
-        send({"error": msg, "log": log[-60:]})
+        send({"error": msg, "log": log})
 
     try:
         first = json.loads(sys.stdin.readline())
@@ -385,7 +385,7 @@ class Stepper:
         if "error" in r:
             log = [ln for ln in r.get("log", []) if ln.strip()]
             stall = [ln for ln in log if "imestep too small" in ln and "trouble with" in ln]     # it names the node
-            raise SpiceError(f"{r['error']}: " + " | ".join(stall[:1] + log[-10:]))
+            raise SpiceError(f"{r['error']}: " + " | ".join(stall[:1] + log))
         return r
 
     def step(self, until: float, drive: dict | None = None, pulses: dict | None = None,

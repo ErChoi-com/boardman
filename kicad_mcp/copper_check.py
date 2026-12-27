@@ -823,7 +823,7 @@ def _stale_zones(pcb: Path) -> list[dict]:
         r = subprocess.run([sys.executable, str(worker), str(cp)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
         if r.returncode != 0:
-            raise RuntimeError(f"refill for the stale-fill check failed: {(r.stderr or r.stdout)[-400:]}")
+            raise RuntimeError(f"refill for the stale-fill check failed: {r.stderr or r.stdout}")
         after = areas(pcbnew.LoadBoard(str(cp)))
     out = []
     for k, (a0, z) in before.items():
