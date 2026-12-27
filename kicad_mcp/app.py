@@ -117,6 +117,7 @@ DESIGN_TOOLS = {
 DESC_MAX_CHARS = 160        # short docs: whole sentences up to this many characters ...
 DESC_CORE_MAX_CHARS = 900   # ... more for the core group (design_from_netlist's grammar, the flow tools)
                             # and for families, whose one doc stands for all their kinds
+LONG_DOCS = {"simulate", "cosimulate"}      # their texts hold a small language of their own: whole, or it is guessed at
 MORE = " [tool_help]"       # marks a cut description
 _ALL: dict = {}             # name -> (guarded fn, decorator args, kwargs, group)
 _ACTIVE: set = set()
@@ -168,6 +169,12 @@ def short_doc(doc: str, limit: int) -> str:
     return out + MORE
 
 
+def doc_limit(name: str) -> int:
+    if name in LONG_DOCS:
+        return 4000
+    return DESC_CORE_MAX_CHARS if _ALL[name][3] == "core" or name in FAMILIES else DESC_MAX_CHARS
+
+
 def slim_schema(node):
     """JSON schema minus what pydantic adds for humans: titles, Optional's anyOf [X, null], default null."""
     if isinstance(node, list):
@@ -209,8 +216,7 @@ def _register(names):
         t.fn_metadata = _Meta(t.fn_metadata, n)
         t.parameters = slim_schema(t.parameters)
         if docs != "full":
-            lim = DESC_CORE_MAX_CHARS if group == "core" or n in FAMILIES else DESC_MAX_CHARS
-            t.description = short_doc(t.description, lim)
+            t.description = short_doc(t.description, doc_limit(n))
         _ACTIVE.add(n)
     for fam in touched:
         _family_tool(fam)
@@ -250,6 +256,7 @@ FAMILIES: dict = {}          # family name -> {kind: member tool name}
 RETIRED: dict = {}           # family name -> {kind: member}: kinds another one covers; they answer but aren't listed
 REPLACED: dict = {}          # tool that another one covers -> what to call now; it answers but isn't listed
 ARGUMENTS_NOW: dict = {}     # member tool -> {argument its kind took before: what it is called now}
+HINTS: dict = {}             # 'family.kind' -> what a caller would otherwise guess at (families.py)
 _KINDS: dict = {}            # family name -> kinds the active profile advertises
 
 
@@ -316,6 +323,41 @@ def family_schema(name: str, kinds=None) -> dict:
         for k, m in FAMILIES[name].items() if kinds is None or k in kinds}}
 
 
+def _type_word(s: dict) -> str:
+    """A JSON schema's type in a word: 'number', '[[number]]', '{name: string}'."""
+    if "anyOf" in s:
+        return "|".join(dict.fromkeys(_type_word(a) for a in s["anyOf"]))
+    if "enum" in s:
+        return "|".join(json.dumps(e) for e in s["enum"])
+    t = s.get("type")
+    if t == "array":
+        return f"[{_type_word(s['items']) if s.get('items') else 'any'}]"
+    if t == "object":
+        extra = s.get("additionalProperties")
+        return f"{{name: {_type_word(extra)}}}" if isinstance(extra, dict) and extra else "object"
+    return t if isinstance(t, str) else "any"
+
+
+def signature(member: str) -> str:
+    """'board_path: string, layer: string = "F.Cu", net?: string': a kind's arguments the way a program writes them, a third
+    of its JSON schema's length."""
+    s = slim_schema(_member_meta(member).arg_model.model_json_schema())
+    need = set(s.get("required", []))
+    return ", ".join(f"{n}: {_type_word(p)}" if n in need else f"{n}: {_type_word(p)} = {json.dumps(p['default'])}" if "default" in p
+                     else f"{n}?: {_type_word(p)}" for n, p in s.get("properties", {}).items())
+
+
+def family_signatures(name: str, kinds=None) -> dict:
+    """The input schema a family is listed with: each kind an object, its description the arguments and, where their names
+    don't say it all, what goes into them (HINTS). A call is checked against the member's full schema all the same."""
+    out = {}
+    for k, m in FAMILIES[name].items():
+        if kinds is None or k in kinds:
+            text = signature(m) + (f". {HINTS[f'{name}.{k}']}" if f"{name}.{k}" in HINTS else "")
+            out[k] = {"type": "object", **({"description": text} if text else {})}
+    return {"type": "object", "properties": out}
+
+
 def call_family(name: str, **kw):
     """Run family `name` with one kind=arguments keyword, as the MCP tool does."""
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
@@ -357,7 +399,8 @@ def _known(tool: str, model, args: dict) -> dict:
 
 def _family_tool(name: str):
     """Swap the placeholder schema of a family for the real one (_Meta already dispatches it)."""
-    mcp._tool_manager.get_tool(name).parameters = family_schema(name, _KINDS.get(name))
+    listed = family_schema if os.environ.get("KICAD_MCP_SCHEMAS", "short").lower() == "full" else family_signatures
+    mcp._tool_manager.get_tool(name).parameters = listed(name, _KINDS.get(name))
 
 
 class _Meta:

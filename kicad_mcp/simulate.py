@@ -360,6 +360,7 @@ def ngspice_value(tok) -> float | None:
 
 def _sweep(p: dict, what: str) -> str:
     """'dec 20 1 1meg' from params variation, points, fstart, fstop (ac and noise)."""
+    p = {{"start": "fstart", "stop": "fstop"}.get(k, k): v for k, v in p.items()}
     var = str(p.get("variation", "dec")).lower()
     if var not in ("dec", "oct", "lin"):
         raise ValueError(f"{what} variation must be dec, oct or lin")

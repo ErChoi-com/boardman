@@ -17,8 +17,8 @@ import kicad_mcp  # noqa: F401  (registers and activates every tool)
 from kicad_mcp import app
 from kicad_mcp.app import mcp
 
-DESIGN_TOKEN_BUDGET = 6000   # profile "design": ~4.6k today
-ALL_TOKEN_BUDGET = 40000     # everything: ~33k today (64k before slimming)
+DESIGN_TOKEN_BUDGET = 5500   # profile "design": ~4.6k today
+ALL_TOKEN_BUDGET = 23000     # everything: ~20k today (33k with every JSON schema written out, 64k before slimming)
 CHARS_PER_TOKEN = 4
 
 
@@ -36,7 +36,7 @@ def _tokens(names, tools):
         else:
             plain.append(n)
     chars = sum(len(tools[n].description or "") + len(json.dumps(tools[n].inputSchema)) for n in plain)
-    chars += sum(len(tools[f].description or "") + len(json.dumps(app.family_schema(f, ks))) for f, ks in kinds.items())
+    chars += sum(len(tools[f].description or "") + len(json.dumps(app.family_signatures(f, ks))) for f, ks in kinds.items())
     return chars // CHARS_PER_TOKEN
 
 
@@ -98,7 +98,7 @@ def test_short_docs_are_sentences_of_the_full_doc():
         if short.endswith(app.MORE):
             body = short[: -len(app.MORE)].removesuffix("...")
             assert full.startswith(body), f"{n}: short doc is not the start of the full doc"
-            lim = app.DESC_CORE_MAX_CHARS if app._ALL[n][3] == "core" else app.DESC_MAX_CHARS
+            lim = app.doc_limit(n)
             assert len(body) <= lim + 1, f"{n}: {len(body)} > {lim}"
         else:
             assert short == full, f"{n}: changed without the cut marker"

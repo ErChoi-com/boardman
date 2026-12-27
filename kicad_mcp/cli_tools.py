@@ -136,10 +136,12 @@ def _items(items: list) -> dict:
 
 
 @mcp.tool()
-def run_erc(schematic_path: str, max_items: int = 25) -> dict:
+def run_erc(schematic_path: str, max_items: int = 25, severity: str = "all") -> dict:
     """Electrical-rule check on the whole project (root sheet and every sub-sheet), whichever sheet
-    you pass. ignored_by_project lists the kinds of error the project's severities hide."""
+    you pass. severity ('error', 'warning' or 'excluded') picks what details shows; by_severity counts them all.
+    ignored_by_project lists the kinds of error the project's severities hide."""
     from .hierarchy import project_root
+    picked([], severity, None)
     schematic_path = str(project_root(schematic_path))
     out = Path(schematic_path).with_suffix(".erc.json")
     cli("sch", "erc", "--format", "json", "--severity-all", "--units", "mm", "-o", str(out), schematic_path)
@@ -151,8 +153,10 @@ def run_erc(schematic_path: str, max_items: int = 25) -> dict:
     live = {about(v) for v in viol if not v.get("excluded")}
     viol = [{**v, "excluded": True} if about(v) in meant else v for v in viol if not (v.get("excluded") and about(v) in live)]
     off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
-    return {"violations": len(viol), "report": str(out), **({"ignored_by_project": off} if off else {}),
+    kind = lambda v: "excluded" if v.get("excluded") else v.get("severity")      # noqa: E731
+    shown = [v for v in viol if severity in ("all", kind(v))]
+    return {"violations": len(viol), "by_severity": dict(Counter(map(kind, viol))), "report": str(out), **({"ignored_by_project": off} if off else {}),
             "details": first([{"type": v.get("type"), "severity": v.get("severity"),
                                **({"excluded": True} if v.get("excluded") else {}),
                                "description": v.get("description"), **_items(v.get("items", []))}
-                              for v in sorted(viol, key=lambda v: v.get("severity") != "error")], max_items)}
+                              for v in sorted(shown, key=lambda v: v.get("severity") != "error")], max_items)}

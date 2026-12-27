@@ -387,7 +387,11 @@ def peripheral(s: Session, name: str | None = None, register: str | None = None,
     return {**out, "register": register, "address": f"{address:#010x}", "value": f"{value:#010x}", "bits_set": [b for b in range(32) if value >> b & 1]}
 
 
-def symbols(elf, find: str) -> dict:
+def symbols(elf, find: str | None) -> dict:
+    if find is None:
+        by = sorted(elf.symbols.values(), key=lambda x: -x.size)
+        rows = {k: [{"name": x.name, "size": x.size} for x in by if x.kind == kind and x.size][:12] for k, kind in (("functions", 2), ("data", 1))}
+        return {"flash": elf.flash, "ram": elf.ram, "largest": rows, "note": "bytes; RAM without stack and heap, unless the linker script sets them aside"}
     if re.fullmatch(r"0x[0-9A-Fa-f]+", find):
         a = int(find, 16)
         n = elf.near(a & ~1 if elf.machine == ARM else a)

@@ -8,6 +8,7 @@ design_from_netlist to fab_package, and what a client calls all the time.
 This module is imported last, so that a tool of any module falls into its verb's family by its name. When one tool does
 all that another does, the other is retired: it still answers, and the list no longer pays for it.
 """
+from . import app as _app
 from .app import _ALL, ARGUMENTS_NOW, FAMILIES, family, now_names, replaced
 
 
@@ -202,3 +203,25 @@ for _name, _now in {
 for _name, (_fn, *_rest) in _ALL.items():
     if _fn.__doc__ and _name not in FAMILIES:
         _fn.__doc__ = now_names(_fn.__doc__)
+
+# What the names of a kind's arguments leave open, found by giving the bare list to a fresh model and reading what it guessed.
+_SHAPES = "shape: rect (x, y a corner), circle (x, y the centre), obround, polygon"
+_app.HINTS.update({
+    "add.zone": "One layer a zone",
+    "add.board_cutout": _SHAPES,
+    "set.board_shape": _SHAPES,
+    "export.fabrication": "format: gerbers, drill, pos, ipc2581, odb, ipcd356, gencad, stats; options: that kicad-cli export's own, as {'no_x2': true}",
+    "export.3d": "format: step, glb, stl, ply, brep, xao, stpz, u3d, 3dpdf, vrml",
+    "export.board_plot": "format: pdf, svg, dxf, ps; mode: single, separate, multipage",
+    "renode.run": "until: a breakpoint's text, 'uart:ready' or 'uart:usart1:ready' for printed text",
+    "renode.breakpoints": "add: 'main', 'main+0x12', 'write:counter', 'read:usart1.BaudRate', 'irq:SysTick'",
+    "renode.step": "by: instruction, line, over, out",
+    "renode.trace": "what: profile, calls, instructions, peripherals (with only: ['i2c1'])",
+    "renode.memory": "at: a variable or address; format: hex, words, text, code",
+    "renode.input": "uart: {'usart1': 'text'}, pins: {'PA3': true}, set: {'i2c1.bme280': {'Temperature': 21.5}}, link: {'uart1': false}",
+    "live.items": "kind: tracks, vias, zones, text, nets",
+    "live.add": "tracks: {net, layer, width_mm, points}; vias: {net, x_mm, y_mm, size_mm, drill_mm}; zones: {net, layers, outline}; "
+                "text: {text, layer, x_mm, y_mm}",
+    "live.move_footprints": "moves: {ref, x_mm, y_mm, relative?, rotation_deg?}",
+    "cost.rank": "type alone says what requirements hold",
+})

@@ -46,6 +46,10 @@ def _change(ref: str, value: float) -> str:
 
 def plan(vary: dict, have: dict) -> tuple[list[dict], bool]:
     """([{part or 'temp': value} for each run], at random?). have: values(netlist)."""
+    if isinstance(vary, dict):          # {'R1': [...]} is short for {'parts': {'R1': [...]}}
+        named = {k: v for k, v in vary.items() if str(k).upper() in {r.upper() for r in have}}
+        if named:
+            vary = {**{k: v for k, v in vary.items() if k not in named}, "parts": {**named, **(vary.get("parts") or {})}}
     if not isinstance(vary, dict) or not vary or (bad := set(vary) - {"parts", "temp", "tolerance", "runs", "seed"}):
         raise ValueError("vary is {'parts': {'R1': ['1k', '2k']}, 'temp': [-20, 85]} or {'tolerance': {'R*': '1%'}, 'runs': 200, 'seed': 1}"
                          + (f", without {', '.join(sorted(bad))}" if isinstance(vary, dict) and vary else ""))

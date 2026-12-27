@@ -150,6 +150,10 @@ def test_symbols_need_no_renode(tmp_path, monkeypatch):
     assert {(h["name"], h["kind"]) for h in hits} == {("fact", "function"), ("ticks", "data")}
     at = next(h["address"] for h in hits if h["name"] == "fact")
     assert ask(symbols={"elf": elf, "find": at})["is"] == "fact"
+    all_of_it = ask(symbols={"elf": elf})
+    text, data, bss = map(int, subprocess.run(["arm-none-eabi-size", elf], capture_output=True, text=True, check=True).stdout.splitlines()[1].split()[:3])
+    assert (all_of_it["flash"], all_of_it["ram"]) == (text + data, data + bss)
+    assert all_of_it["largest"]["functions"][0]["name"] == "handle"
 
 
 def test_traces_are_summaries_with_the_whole_in_a_file(ready):

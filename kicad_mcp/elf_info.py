@@ -42,6 +42,8 @@ class Elf:
             size, count = struct.unpack_from(e + "HH", data, 58)
             section, symbol = e + "IIQQQQIIQQ", e + "IBBHQQ"
         sections = [struct.unpack_from(section, data, shoff + i * size) for i in range(count)] if shoff else []
+        taken = [x for x in sections if x[2] & 2]       # those that take memory; type 8 is only zeros, bit 0 of the flags writable
+        self.flash, self.ram = sum(x[5] for x in taken if x[1] != 8), sum(x[5] for x in taken if x[2] & 1)
         self.symbols: dict[str, Symbol] = {}
         self.debug = False
         for s in sections:

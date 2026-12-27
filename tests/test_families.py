@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -92,10 +93,25 @@ def test_family_call_matches_member_call():
     P.matches_reference(fam, ref, _gen_call, seeds=range(80))
 
 
-def test_kind_schema_is_the_member_schema():
-    """Catches: a kind advertising fewer arguments, a lost required flag, a changed type, or a kind
-    paired with the wrong member (each kind is named inside its member's name, checked independently
-    of the pairing table)."""
+def _read_signature(text: str) -> dict:
+    """{argument: (required, its type and default as written)} of a listed signature, split at the commas between arguments."""
+    out, depth, part, quoted = {}, 0, "", False
+    for ch in text + ",":
+        quoted ^= ch == '"' and not part.endswith("\\")
+        depth += 0 if quoted else (ch in "[{") - (ch in "]}")
+        if ch == "," and not depth and not quoted:
+            m = re.fullmatch(r"\s*(\w+)(\??): (.*)", part, re.S)
+            if m:
+                out[m[1]] = (not m[2] and " = " not in m[3], m[3])
+            part = ""
+        else:
+            part += ch
+    return out
+
+
+def test_what_is_listed_of_a_kind_is_the_members_own_arguments():
+    """Catches: a kind listed with fewer arguments, a required one that reads as optional, another type or default, or a kind
+    paired with the wrong member (each kind is named inside its member's name, checked independently of the pairing table)."""
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for fam, kinds in app.FAMILIES.items():
         props = tools[fam].inputSchema["properties"]
@@ -103,8 +119,19 @@ def test_kind_schema_is_the_member_schema():
         for kind, member in kinds.items():
             assert kind in member, f"{fam}.{kind} -> {member}: kind is not the member's own name"
             want = app.slim_schema(app._member_meta(member).arg_model.model_json_schema())
-            got = {k: v for k, v in props[kind].items() if k != "description"}
-            assert got == {k: v for k, v in want.items() if k != "description"}, f"{fam}.{kind}"
+            assert app.family_schema(fam, [kind])["properties"][kind] == want           # KICAD_MCP_SCHEMAS=full lists this
+            text = props[kind].get("description", "").removesuffix(". " + app.HINTS.get(f"{fam}.{kind}", "\0"))
+            got = _read_signature(text)
+            assert set(got) == set(want.get("properties", {})), f"{fam}.{kind}: {text}"
+            for name, p in want.get("properties", {}).items():
+                required, rest = got[name]
+                assert required == (name in want.get("required", [])), f"{fam}.{kind}.{name}: {text}"
+                if "default" in p:
+                    assert json.loads(rest.split(" = ", 1)[1]) == p["default"], f"{fam}.{kind}.{name}: {text}"
+                word = {"array": "[", "object": ("{", "object")}.get(p.get("type"), p.get("type") or "")
+                assert rest.startswith(word) or "enum" in p, f"{fam}.{kind}.{name}: {rest} for {p}"
+    unknown = [h for h in app.HINTS if h.split(".", 1)[1] not in app.FAMILIES.get(h.split(".")[0], {})]
+    assert not unknown, f"hints for kinds that don't exist: {unknown}"
 
 
 def test_bad_family_calls_refused():

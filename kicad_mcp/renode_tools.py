@@ -158,9 +158,9 @@ def renode_peripheral(id: str, name: str | None = None, register: str | None = N
 
 
 @mcp.tool()
-def renode_symbols(find: str, id: str | None = None, elf: str | None = None, machine: str | None = None) -> dict:
+def renode_symbols(find: str | None = None, id: str | None = None, elf: str | None = None, machine: str | None = None) -> dict:
     """Functions and variables of an ELF: find is part of a name (a regular expression) or an address, which gives the
-    symbol and source line it is in. From an open simulation (id) or a file (elf); needs no Renode for a file."""
+    symbol and source line it is in; without find, the flash and RAM it takes and the largest of each. From an open simulation (id) or a file (elf); needs no Renode for a file."""
     if (id is None) == (elf is None):
         raise ValueError("give id or elf")
     if elf is not None:

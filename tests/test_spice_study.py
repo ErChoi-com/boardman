@@ -173,3 +173,10 @@ def test_a_plan_has_limits():
         with pytest.raises(ValueError):
             S.plan(bad, have)
     assert S._change("V1", 3.0) == "alter v1 dc = 3.0" and S._change("temp", 85.0) == "set temp=85.0"
+
+
+def test_the_short_forms_mean_the_same():
+    have = {"R1": 1e3, "R2": 2e3}
+    assert S.plan({"r1": ["1k", "2k"], "temp": [0]}, have) == S.plan({"parts": {"R1": ["1k", "2k"]}, "temp": [0]}, have)
+    from kicad_mcp.simulate import _analysis_cmd
+    assert _analysis_cmd("ac", {"start": 10, "stop": "1meg"}) == _analysis_cmd("ac", {"fstart": 10, "fstop": "1meg"})

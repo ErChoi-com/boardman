@@ -9,14 +9,15 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from pathlib import Path
 
 import pytest
 
 import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
 
-MOST_TOOLS = 60             # 46 when the families took the single tools in; 124 before
-MOST_CHARACTERS = 130_000   # of the whole list as a client gets it; 134,000 for less before
+MOST_TOOLS = 52             # 48 today; 124 before the families took the single tools in
+MOST_CHARACTERS = 90_000    # of the whole list as a client gets it: 83,000 today; 134,000 for less before
 
 
 def call(tool, **args):
@@ -67,10 +68,13 @@ def test_run_drc_picks_like_drc_violations(board):
     assert whole["violations"] == sum(whole["by_type"].values()) > 1 and "index" not in whole["details"][0]
     kind = next(iter(whole["by_type"]))
     for pick in ({"types": [kind]}, {"severity": "error"}, {"severity": "warning"}):
-        a, b = run_drc(board, **pick), drc_violations(board, **pick)
+        a = run_drc(board, **pick)
+        report = json.loads(Path(a["report"]).read_text(encoding="utf-8"))["violations"]      # each run lists them in an order of its own
+        key = lambda v: (v["type"], sorted(i["uuid"] for i in v["items"]))  # noqa: E731
+        assert a["details"] and all(key(v) == key(report[v["index"]]) for v in a["details"])
+        b = drc_violations(board, **pick)
         assert a["picked"] == b["count"] and a["violations"] == whole["violations"]
-        key = lambda rows: sorted((v["index"], v["type"], sorted(i["uuid"] for i in v["items"])) for v in rows)  # noqa: E731
-        assert key(a["details"]) == key(b["violations"])
+        assert sorted(map(key, a["details"])) == sorted(map(key, b["violations"]))
     with pytest.raises(ValueError, match="severity"):
         run_drc(board, severity="bad")
 
