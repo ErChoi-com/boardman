@@ -33,6 +33,7 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
+ROUNDS = 6              # of taking copper up and routing again, at most (_give_way)
 GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
 #                                          little, then more, and again with what those rounds left
 SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
@@ -67,8 +68,10 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
     Two things happen by themselves. A net whose current the intent's loads give (a rail, what feeds it through a
     fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
-    (widths_for_current); on four layers and more on the outer ones, unless the plan gives it layers. And each surface-mount pad of a poured net gets a via of its own down to the pour, in
-    place of the tracks this run strung between such pads (pour_vias; false leaves them).
+    (widths_for_current); on four layers and more on the outer ones, unless the plan gives it layers. And each
+    surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
+    between such pads (pour_vias; false leaves them). What stays open is tried again with this run's copper round it
+    taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
@@ -77,6 +80,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     plan, wide = _with_current_widths(board_path, plan)
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
+    given, whole = plan, _kept_whole(load(board_path), plan) if ripup == "none" and not dry_run else None
+    plan = whole or plan        # the planes stay whole for as long as anything else is a way
     try:
         clock = _delicate_first(board_path, plan, nets) if ripup == "none" and not dry_run else {}
         first = _power_first(board_path, plan, wide.get("widths_for_current") or {}, nets) \
@@ -88,9 +93,14 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out["checkpoint"], out["written"] = before["checkpoint"], True
             out["routed"] += before["closed"]
             out["total"] += before["closed"]
+        forget(board_path)
         if out.get("written"):
-            forget(board_path)
             out.update(_give_way(board_path, had, plan, nets, out))
+        if whole and (out.get("failed") or out.get("unrouted_after")):
+            out.update(_across_planes(board_path, given, nets, out))
+        if out.get("written"):
+            if cut := _crossings(board_path, had):
+                out["crosses_planes"] = cut
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
             tails = trim_tails(board_path, had)
@@ -228,26 +238,28 @@ def _spots(b, opens: list[dict], failed: list) -> list:
     return out
 
 
+def _look(board_path: str, nets: list[str] | None, out: dict) -> tuple[list[dict], int]:
+    """(what is open now of what this run is to route, DRC errors), the pours filled."""
+    from .routing import _fill
+    skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
+    _fill(board_path)
+    forget(board_path)
+    d = _drc_json(board_path)
+    return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
+
+
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
     more DRC errors. Not taken up: copper that was there before the run (had), and a crystal's or a pair's nets, unless
-    one is open itself, and then whole. Two rounds without a gain are enough."""
+    one is open itself, and then whole. Over when nothing is open, after two rounds without a gain, or after ROUNDS."""
     from ._copper.pcb.guided import session
-    from .routing import _fill
-    skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
-
-    def look():
-        _fill(board_path)
-        forget(board_path)
-        d = _drc_json(board_path)
-        return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
-    opens, errors = look()
-    for mm in GIVE_WAY_MM:
+    opens, errors = _look(board_path, nets, out)
+    for mm in (GIVE_WAY_MM * ROUNDS)[:ROUNDS]:
         if not opens or idle == 2:
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
@@ -268,7 +280,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         forget(board_path)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
         forget(board_path)
-        now, bad = look()
+        now, bad = _look(board_path, nets, out)
         rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
         if new.get("written") and len(now) < len(opens) and bad <= errors:
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
@@ -279,6 +291,67 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             Path(board_path).write_bytes(was)
             forget(board_path)
     return {**got, **({"gave_way": rounds} if rounds else {})}
+
+
+def _plane_layers(b) -> dict[str, bool]:
+    """{inner layer that a pour covers: whether it is ground's}."""
+    from .netlist_design import GROUND
+    out: dict[str, bool] = {}
+    for z in b.Zones():
+        if not z.GetIsRuleArea() and not z.IsTeardropArea():
+            for lid in z.GetLayerSet().CuStack():
+                if pcbnew.IsInnerCopperLayer(lid):
+                    name = b.GetLayerName(lid)
+                    out[name] = out.get(name, False) or bool(GROUND.match(z.GetNetname()))
+    return out
+
+
+def _kept_whole(b, plan: dict | None) -> dict | None:
+    """The plan with the planes closed to the router's last resort, a track across one. None where there is no plane,
+    or the plan says itself what may be done with them."""
+    if "plane_rescue" in ((plan or {}).get("global") or {}) or not _plane_layers(b):
+        return None
+    return {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "plane_rescue": False}}
+
+
+def _across_planes(board_path: str, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
+    """What found no way on the signal layers may cut a plane after all: a supply's first, then ground's, which carries
+    every signal's return. The answer names what crosses which (crosses_planes)."""
+    from ._copper.pcb.guided import session
+    b = load(board_path)
+    planes, g = _plane_layers(b), dict((plan or {}).get("global") or {})
+    signal = g.get("layers") or [b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack() if b.GetLayerName(x) not in planes]
+    supply = [n for n, ground in planes.items() if not ground and n not in signal]
+    ways = [{**g, "layers": [*signal, *supply], "plane_rescue": False}] if supply else []
+    opens, errors = _look(board_path, nets, out)
+    got: dict = {}
+    for way in [*ways, g]:
+        if not opens:
+            break
+        was = Path(board_path).read_bytes()
+        new = _clean(session.route(_pr(board_path), plan={**(plan or {}), "global": way}, ripup="none", nets=nets))
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        if new.get("written") and len(now) < len(opens) and bad <= errors:
+            opens, errors = now, bad
+            got = {"failed": new.get("failed") or [], "unrouted_after": len(opens), "routed": out["total"] - len(opens),
+                   "written": True, "checkpoint": out.get("checkpoint") or got.get("checkpoint") or new["checkpoint"]}
+        else:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+    return got
+
+
+def _crossings(board_path: str, had: set) -> dict[str, dict]:
+    """{plane layer: {net: mm of this run's track on it}}."""
+    b, out = load(board_path), {}
+    planes = _plane_layers(b)
+    for t in b.GetTracks():
+        name = b.GetLayerName(t.GetLayer())
+        if t.Type() != pcbnew.PCB_VIA_T and name in planes and t.m_Uuid.AsString() not in had:
+            of = out.setdefault(name, {})
+            of[t.GetNetname()] = round(of.get(t.GetNetname(), 0) + t.GetLength() / 1e6, 1)
+    return out
 
 
 def _widened(board_path: str, had: set, wide: dict) -> int:

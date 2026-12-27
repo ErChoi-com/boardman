@@ -465,7 +465,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
             name = f"{'placement' if place else 'routing'}-{i + 1}"
             specs.append({"worker": "kicad_mcp.finish:layout_worker", "name": name, "seed": i, "place": place, "sides": sides,
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
-                          "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
+                          "pcb": str(E.copy_design(base, work / name)), "timeout": 1800})
             if sizing:
                 specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)], sides))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])

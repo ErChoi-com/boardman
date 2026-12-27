@@ -128,3 +128,48 @@ def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
     b = load(board)
     assert "+3V3" not in G._delicate(b, None)
     assert G._delicate(b, {"diff_pairs": [{"p": "D+", "n": "D-", "gap": 0.2, "width": 0.2}]}) == {"D+": {"D+", "D-"}, "D-": {"D+", "D-"}}
+
+
+def _shut(board, layers):
+    """R1.2 to R2.1 with a wall of net W between them on each of the layers, over the whole height of the board."""
+    b = load(board)
+    for ref, x in (("R1", 110), ("R2", 140)):
+        B.place_footprint(board, R0603, ref, "1k", x, 120)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+    R.assign_net(board, "W", ["R1.1", "R2.2"])
+    b = load(board)
+    for name in layers:
+        t = pcbnew.PCB_TRACK(b)
+        t.SetStart(pt(125, 100.6)), t.SetEnd(pt(125, 139.4)), t.SetLayer(b.GetLayerID(name)), t.SetWidth(300000), t.SetNet(b.FindNet("W"))
+        b.Add(t)
+    save(b, board)
+    forget(board)
+
+
+def test_a_plane_is_cut_only_when_nothing_else_is_a_way_and_a_supplys_before_grounds(board):
+    """Four layers, ground on In1 and +3V3 on In2, both outer layers walled off: the way is across the supply, and the
+    answer says so. With one outer layer open neither is touched."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    _shut(board, ["F.Cu", "B.Cu"])
+    B.place_footprint(board, R0603, "R9", "1k", 110, 135)
+    R.assign_net(board, "GND", ["R9.1"])
+    R.assign_net(board, "+3V3", ["R9.2"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    with open(board, "rb") as f:
+        was = f.read()
+    r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
+    assert not r["failed"] and list(r["crosses_planes"]) == ["In2.Cu"], r
+    assert list(r["crosses_planes"]["In2.Cu"]) == ["S"] and r["checkpoint"]
+    with open(board, "wb") as f:
+        f.write(was)
+    forget(board)
+    b = load(board)
+    b.Delete(next(t for t in b.GetTracks() if t.GetLayer() == pcbnew.B_Cu))
+    save(b, board)
+    forget(board)
+    r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 10}})
+    assert not r["failed"] and "crosses_planes" not in r, r
