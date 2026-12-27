@@ -42,6 +42,8 @@ def _local_geom(fp) -> dict:
             d["fn"] = p.GetPinFunction()
         if p.GetPinType():
             d["pt"] = p.GetPinType()
+        if attr != pcbnew.PAD_ATTRIB_NPTH and p.IsOnLayer(pcbnew.B_Cu) and not p.IsOnLayer(pcbnew.F_Cu):
+            d["far"] = True     # copper of its own on the other side, as under a chip with a thermal pad
         pads.append(d)
     out = {"lbbox": bbox, "courtyard": has_cy, "pad_list": pads}
     cut = courtyard_rects_mm(c) if has_cy else []

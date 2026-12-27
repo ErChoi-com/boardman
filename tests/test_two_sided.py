@@ -163,3 +163,21 @@ def test_a_small_part_may_stand_in_a_cut_corner(board):
     assert r[0] < q[2] and r[2] > q[0] and r[1] < q[3] and r[3] > q[1], "not inside its box: the test shows nothing"
     assert not c.meets(u, 0.0, c.x, c.y, 0, "top") and _clashes(board) == []
     assert c.meets(u, 0.0, 115.5, 115.5, 0, "top")
+
+
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+def test_the_copper_a_chip_has_on_the_other_side_keeps_parts_off(board, turn):
+    """A buck's thermal pad has a copper area opposite it, joined by vias. A resistor on that side stood 0.13 mm from
+    it, less than a fab's gap between two pads, and the order was refused: only the vias counted."""
+    snap = _board_of(board, [("U1", "Package_SO:Texas_HSOP-8-1EP_3.9x4.9mm_P1.27mm_ThermalVias", 120, 120, True)])
+    b = load(board)
+    f = b.FindFootprintByReference("U1")
+    f.SetOrientationDegrees(turn)
+    save(b, board)
+    snap = snapshot(load(board), board)
+    box = next(p for p in f.Pads() if p.IsOnLayer(pcbnew.F_Cu) and not p.IsOnLayer(pcbnew.B_Cu)).GetBoundingBox()
+    x0, y0, x1, y1 = mm(box.GetLeft()), mm(box.GetTop()), mm(box.GetRight()), mm(box.GetBottom())
+    u = next(PL.Part(d) for d in snap["footprints"] if d["ref"] == "U1")
+    for gap, hit in ((0.13, True), (0.23, False)):
+        for r in ((x1 + gap, y0, x1 + 2, y1), (x0 - 2, y0, x0 - gap, y1), (x0, y1 + gap, x1, y1 + 2), (x0, y0 - 2, x1, y0 - gap)):
+            assert u.through_hits(r, 0.2) is hit, (turn, gap, r)

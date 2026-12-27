@@ -139,6 +139,10 @@ class Part:
                           if p.get("type") in ("tht", "npth")]
         return self._thru
 
+    def far(self) -> list:
+        """(x, y, half its width, half its height) of each pad on the other side alone: the copper opposite a chip's thermal pad, joined to it by vias."""
+        return [(p["lx"], p["ly"], p.get("w", 0) / 2, p.get("h", 0) / 2) for p in self.pads if p.get("far")]
+
     def leads(self) -> bool:
         """Whether a pin of it goes through the board. The vias under a chip's thermal pad are none: they are drawn as
         pads of its number, and turn over with the chip."""
@@ -164,13 +168,15 @@ class Part:
                    for a in self.shape(x, y, rot, side) for b in o.shape(o.x, o.y, o.rot, o.side))
 
     def through_hits(self, r, gap, x=None, y=None, rot=None, side=None) -> bool:
-        """Whether one of its through pads comes within gap of rect r: what stops a part on the other side."""
+        """Whether one of its through pads, or its copper there, comes within gap of rect r: what stops a part on the other side."""
         x = self.x if x is None else x
         y = self.y if y is None else y
         rot = self.rot if rot is None else rot
-        for lx, ly, h in self.through():
+        lies = rot % 180 == 90
+        for lx, ly, w, h in (*((a, b, c, c) for a, b, c in self.through()), *self.far()):
             dx, dy = self.ltf(lx, ly, rot, side)
-            if x + dx - h < r[2] + gap and r[0] < x + dx + h + gap and y + dy - h < r[3] + gap and r[1] < y + dy + h + gap:
+            w, h = (h, w) if lies else (w, h) if rot % 180 == 0 else (max(w, h),) * 2
+            if x + dx - w < r[2] + gap and r[0] < x + dx + w + gap and y + dy - h < r[3] + gap and r[1] < y + dy + h + gap:
                 return True
         return False
 
