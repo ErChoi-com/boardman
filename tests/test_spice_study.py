@@ -127,6 +127,19 @@ def fig(text: str, y, analysis="tran", x=T) -> float:
     return MEAS.measure(text, analysis, x, {"X": np.asarray(y)})
 
 
+def test_a_run_that_stops_early_gives_no_figures():
+    """One set of values makes ngspice give up at 20 us of 5 ms. Catches: figures of what it got to, among those of whole runs."""
+    from kicad_mcp.simulate import _whole_run
+    whole, cut = {"time": {"re": [0.0, 5e-3]}}, {"time": {"re": [0.0, 2e-5]}}
+    said = ["stderr doAnalyses: TRAN:  Timestep too small"]
+    res = {"runs": [whole, cut, {"error": "no plot"}, whole], "logs": [[], said, said, said]}
+    _whole_run("tran 10u 5m", res)
+    assert res["runs"][0] == res["runs"][3] == whole and res["runs"][2] == {"error": "no plot"}
+    assert "stopped at 2e-05 s of 0.005 s" in res["runs"][1]["error"] and "too small" in res["runs"][1]["error"]
+    with pytest.raises(RuntimeError, match="couldn't converge"):    # the values as drawn
+        _whole_run("tran 10u 5m", {"runs": [cut, whole], "logs": [said, []]})
+
+
 def test_figures_of_a_step_response():
     y = 1 - np.exp(-T / 1e-3)
     assert fig("rise(X)", y) == pytest.approx(1e-3 * math.log(9), rel=1e-3)
