@@ -64,3 +64,8 @@ def test_a_net_the_board_does_not_have_is_named(board):
         assert len(said) == 2 and said[0].startswith("VCC:") and "/VCC" in said[0] and said[1].startswith("typo:"), r
     for r in (rules.set_net_class(board, "PWR", nets=["/VCC", "GND"]), H.add_length_rule(board, "M", ["/VCC", "GND"], max_mm=50)):
         assert "not_on_board" not in r, r
+    r = H.add_length_rule(board, "N", ["/V*", "G?D", "DQ*"], max_mm=1)       # a pattern is no missing net, and KiCad reads it
+    assert r["not_on_board"] == ["DQ*: no net of the board has such a name"], r
+    from kicad_mcp.cli_tools import run_drc
+    long = [v for v in run_drc(board)["details"] if v["type"] == "length_out_of_range"]
+    assert {i[i.index("[") + 1:i.index("]")] for v in long for i in v["items"]} == {"/VCC", "GND"}, long
