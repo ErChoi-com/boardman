@@ -68,3 +68,31 @@ def test_a_spot_gets_dearer_for_everybody_while_it_is_fought_over():
         R.contest(ctx, Budget(1_000))
     assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * R.CONTEST_HEAT_MM
     assert ctx.history["points"] == [(9.0, 9.0, 0.5, 0.3)]
+
+
+def test_a_supply_via_stays_where_another_pad_hangs_on_it():
+    """0 wants the place of a supply pad's via. The via would find another, but the pad of 1 is joined through it: it stays, 0 stays open, and
+    nothing counts as routed that isn't."""
+    ctx, detail = _world({0: [1], 1: [8]}, {1: 8})
+    ctx.cfg = SimpleNamespace(effort=1.0)
+    for c in ctx.conns:
+        c.a = c.b = END
+    state, pad = ctx.state, SimpleNamespace(net="N1")
+    state.add(-1, "N1", 1)
+    via = next(p for p in state.pieces() if p.conn == -1)
+    via.protected, via.stage, via.kind, via.x1, via.y1 = True, "power", "via", 0.0, 0.0
+    del state._status[-1]
+    joined = state.connected
+    state.connected = lambda idx, loose=False: joined(idx) and (idx != 1 or any(p.slot == 1 and p.conn == -1 for p in state.pieces()))
+    plain = detail.route_conn
+
+    def route_conn(ctx, conn, budget, **kw):
+        r = plain(ctx, conn, budget, **kw)
+        return {**r, "crossed_pieces": {p.id: 1 for p in state.pieces() if p.conn in r["crossed"]}}
+
+    detail.route_conn = route_conn
+    power = SimpleNamespace(place_dogbone=lambda ctx, pad, exclude=(): True)
+    with _patched(detail, _dogbone_of=lambda ctx, pmap, p: (pad, [p]), _piece_map=lambda ctx: dict(state._pieces)):
+        R._dep = lambda name: {"detail": detail, "power": power}.get(name)
+        R.contest(ctx, Budget(1_000))
+    assert state.connected(1) and state.status(0) != "routed" and via in state.pieces()
