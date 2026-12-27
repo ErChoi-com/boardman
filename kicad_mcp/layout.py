@@ -13,7 +13,7 @@ import pcbnew
 
 from . import placer as P
 from .app import iu, flip, load, mcp, mm, save
-from .courtyard import courtyard_bbox_mm as _courtyard
+from .courtyard import courtyard_bbox_mm as _courtyard, courtyard_rects_mm
 from .edge_check import _mouth, is_edge_connector
 
 
@@ -44,6 +44,9 @@ def _local_geom(fp) -> dict:
             d["pt"] = p.GetPinType()
         pads.append(d)
     out = {"lbbox": bbox, "courtyard": has_cy, "pad_list": pads}
+    cut = courtyard_rects_mm(c) if has_cy else []
+    if cut:
+        out["lrects"] = cut
     ant = _antenna_region(c, bbox, pads)
     if ant:
         out["antenna"] = ant
@@ -140,6 +143,8 @@ def snapshot(b, board_path: str | None = None) -> dict:
         d = {"ref": fp.GetReference(), "value": fp.GetValue(), "footprint": fp.GetFPIDAsString(),
              "x": mm(pos.x), "y": mm(pos.y), "rot": round(fp.GetOrientationDegrees(), 3) % 360,
              "side": "bottom" if fp.IsFlipped() else "top", "locked": fp.IsLocked()}
+        if fp.HasField(P.NEAR):
+            d["near"] = fp.GetFieldText(P.NEAR)
         d.update(_local_geom(fp))
         if d["ref"] in sch:
             d["sch"] = sch[d["ref"]]
@@ -262,7 +267,8 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     capacitors, inductors, diodes, transistors and chips; a part named in constraints.side goes where that says.
     Connectors, switches, LEDs, the main IC, crystals and through-hole parts stay on the side they are on now, so put a
     connector below first (set_footprint_side or constraints.side). A power stage, a crystal with its capacitors and an
-    ESD array with its connector share a side. A change of side counts as rules.side_change_mm (1.6) of wiring.
+    ESD array with its connector share a side. Parts are then packed by their courtyards' own shapes, so a small one may
+    stand in the corner cut out of a connector's or a chip's. A change of side counts as rules.side_change_mm (1.6) of wiring.
     optimize="anneal" (default): the greedy placement above, then simulated annealing (moves, swaps,
     rotations) for shorter wiring; never worse than greedy; deterministic for a given seed; effort
     scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": greedy only.
@@ -348,7 +354,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
             **({"sides": {s: sum(d.get("side", "top") == s for d in (after or snap)["footprints"]) for s in ("top", "bottom")}}
                if sides == "both" and after else {}),
             "roles": res["roles"], "spacing_mm": res["spacing"], "fill_ratio": res["fill_ratio"],
-            "overlaps_after": P.overlaps(after) if after else None, "optimize": optimize, "seed": seed,
+            "overlaps_after": _shape_overlaps(b, P.overlaps(after)) if after else None, "optimize": optimize, "seed": seed,
             "constraints_report": res["constraints_report"], "anneal": res["anneal"],
             "principles_report": res["principles_report"],
             "fit": ({"width_mm": fit["width"], "height_mm": fit["height"], "moved": sorted(resize["moved"])}

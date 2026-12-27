@@ -30,6 +30,7 @@ from . import schematic as SC
 from . import sexpr as S
 from . import sch_router as R
 from .app import mcp
+from .placer import NEAR
 from .sch_drawing_check import _DRIVES, _GROUND as _CHECK_GROUND, _serves, ANCHOR_PREFIXES, _label_boxes, _wires_and_labels, ref_prefix
 
 G = SC.GRID
@@ -101,6 +102,7 @@ class _Part:
         total = len({p["number"] for u in range(1, 9) for p in SC._lib_pins(self.lib, u)})
         self.anchor = total >= 5 or ref_prefix(self.ref) in ANCHOR_PREFIXES
         self.key = (self.ref, self.unit)
+        self.near = SC._prop(t, NEAR) or ""     # "REF.number" of the pin it belongs at, where the user said so
         self.room: dict = {}        # {pin number: mm a port label at that pin takes, straight out}
 
     def pins(self):
@@ -303,6 +305,18 @@ def _facing(part, want):
     return None
 
 
+def _near(s, by_ref, pin_net):
+    """Satellite s's attachment to the pin its Near field names, when that is an anchor's and on a net with s."""
+    ref, _, num = s.near.partition(".")
+    q, hit = by_ref.get((ref, num)), pin_net.get(s.near)
+    own = next((n for n in s.numbers if hit and pin_net.get(f"{s.ref}.{n}") == hit), None)
+    if q is None or own is None:
+        return None
+    rest = [pin_net.get(f"{s.ref}.{m}") for m in s.numbers if m != own]
+    shunt = len(rest) == 1 and rest[0] and rest[0][1] and _GROUND.search(rest[0][0])
+    return ("decap" if shunt else "series"), q.key, num, own
+
+
 def _attach(parts, nets, power):
     """Who serves whom: satellite key -> (mode, parent key, parent pin number, own pin number)."""
     pin_net = {}
@@ -328,8 +342,13 @@ def _attach(parts, nets, power):
     att = {}
     served: dict = {}  # (anchor key, pin) -> satellites hung on it
     sats = [p for p in parts if not p.anchor]
+    by_ref = {(p.ref, n): p for p in anchors for n in p.numbers}
     for s in sats:
-        best = None
+        best = _near(s, by_ref, pin_net)
+        if best:
+            att[s.key] = best
+            served[best[1:3]] = served.get(best[1:3], 0) + 1
+            continue
         shared: dict = {}
         for n in s.numbers:
             hit = pin_net.get(f"{s.ref}.{n}")

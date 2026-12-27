@@ -398,6 +398,17 @@ class Annealer:
         groups = []
         for st in pl.stages:
             groups.append([st["regulator"].ref] + [q.ref for q in st.get("members", [])])
+        if pl.two:           # and each other chip with its own caps: no cap can leave a tight spot alone
+            of = {}
+            for q in pl.parts:
+                if q.role == "decap" and q.anchor and q.anchor[0] is not pl.mcu:
+                    of.setdefault(q.anchor[0].ref, []).append(q.ref)
+            staged = {g[0]: g for g in groups}
+            for ref, caps in of.items():
+                if ref in staged:
+                    staged[ref] += caps
+                else:
+                    groups.append([ref] + caps)
         for x in pl.parts:   # a crystal with its load caps
             if x.role == "crystal":
                 groups.append([x.ref] + [p.ref for p in pl.parts if p.role == "xtal_cap" and p.anchor and p.anchor[0] is x])

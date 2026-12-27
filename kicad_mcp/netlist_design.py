@@ -13,6 +13,8 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
     +3V3~GND: C10 C11 C12               two-pin parts: pin 1 to the first net, pin 2 to the second
     NC: U1.PA0 U1.GPIO1* U3.*           no connects; * covers the pins left over (never a supply pin)
+    C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin a part belongs at (or NEAR=U1): it is drawn and placed there. Worth saying
+                                        for a capacitor on a rail with several chips; left out, it is worked out
     Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
     one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
     intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
@@ -30,6 +32,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .app import mcp, resolve_fp_lib
+from .placer import NEAR
 
 SYM = {  # symbol aliases
     "R": "Device:R", "C": "Device:C", "CP": "Device:C_Polarized", "L": "Device:L", "FB": "Device:FerriteBead",
@@ -408,6 +411,26 @@ class _Pins:
                    for m in self.stack[ref].get(n, [n])) and self.types[ref].get(n) != "no_connect"
 
 
+def _resolve_near(fields: dict, pins: _Pins, errs: list[str]) -> None:
+    """Each part's NEAR field, as "REF" or "REF.pin", becomes "REF.number" of a pin that is on a net with the part."""
+    for ref, fs in fields.items():
+        key = next((k for k in fs if k.lower() == NEAR.lower()), None)
+        if key is None or ref not in pins.name_of:
+            continue
+        said = fs.pop(key)
+        other = said.split(".", 1)[0]
+        if other not in pins.name_of or other == ref:
+            errs.append(f"{ref}: NEAR={said}: no other part {other}")
+            continue
+        mine = {pins.used.get(f"{ref}.{n}") for n in pins._numbers(ref)} - {None}
+        there = pins.find(said, f"{ref} NEAR") if "." in said else [f"{other}.{n}" for n in pins._numbers(other)]
+        joined = [q for q in there or [] if pins.used.get(q) in mine]
+        if joined:
+            fs[NEAR] = min(joined, key=lambda q: bool(GROUND.match(pins.used[q])))
+        elif there:
+            errs.append(f"{ref}: NEAR={said}: no net of {ref} is on it")
+
+
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
     ref, nets as REF.number lists."""
@@ -463,6 +486,7 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
         left = pins.left(ref)
         if left:
             errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
+    _resolve_near(d["fields"], pins, errs)
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
     return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
             "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
@@ -473,6 +497,7 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
                         check_only: bool = False, pwr_flags: bool = True) -> dict:
     """Whole design from a compact netlist, text with one statement a line ('#' starts a comment):
       U1 MCU_ST_STM32F1:STM32F103C8Tx STM32F103C8T6 - LCSC=C8734   REF symbol value footprint [NAME=value ...]
+      C2 C "100n 50V" 0603 NEAR=U1.VDDA   the pin it belongs at (or NEAR=U1); say it for a cap on a rail of many chips
       R1-R4 R 10k 0603            a range of refs; footprint - (or none) = the symbol's own
       C1 C "100n 50V" 0603        quotes round a value with spaces
       GND: U1.VSS C1.2 J1.4       net: pins by number or name (a name takes every pin of that name)

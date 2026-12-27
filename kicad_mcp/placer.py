@@ -45,6 +45,7 @@ REG_RE = re.compile(r"(1117|LDO|78\d\d|79\d\d|LM317|AP21\d\d|XC62\d\d|MCP17\d\d|
                     r"REG|BUCK|BOOST|MP1584|MP2\d\d\d|TPS\d|LM2596|SY8\d|AP3\d\d\d|LP29\d\d|NCP1\d\d)", re.I)
 
 
+NEAR = "Near"               # a symbol's and footprint's field: "REF.number" of the pin the part belongs at
 SIDES = ("top", "both")     # auto_place's sides: the top only, or both
 
 
@@ -100,12 +101,14 @@ class Part:
         if lb[2] - lb[0] <= 0 or lb[3] - lb[1] <= 0:
             lb = [-0.5, -0.5, 0.5, 0.5]
         self.lbox = lb
+        self.cut = d.get("lrects") or []      # the courtyard as boxes, where it is less than its whole box
         self.pads = [p for p in d.get("pad_list", []) if "lx" in p]
         self.x, self.y, self.rot = d["x"], d["y"], d.get("rot", 0)
         self.side = d.get("side", "top")
         self.fixed = bool(d.get("locked")) or "board_only" in (d.get("flags") or [])
         self.role = "other"
         self.anchor = None          # (Part, pad dict) this part should hug
+        self.near = d.get("near")   # "REF.number" the user gave (field NEAR)
         self.nets = {p["net"] for p in self.pads if p.get("net")}
         self.placed = False
         self.edge_hint = d.get("edge_hint")   # local [x,y] of the footprint's "PCB Edge" marker
@@ -129,6 +132,30 @@ class Part:
             self._thru = [(p["lx"], p["ly"], max(p.get("w", 0), p.get("h", 0)) / 2) for p in self.pads
                           if p.get("type") in ("tht", "npth")]
         return self._thru
+
+    def leads(self) -> bool:
+        """Whether a pin of it goes through the board. The vias under a chip's thermal pad are none: they are drawn as
+        pads of its number, and turn over with the chip."""
+        flat = {p.get("num") for p in self.pads if p.get("type") == "smd"}
+        return any(p.get("type") == "npth" or p.get("type") == "tht" and p.get("num") not in flat for p in self.pads)
+
+    def shape(self, x, y, rot, side) -> list:
+        """The courtyard as boxes on the board, for a part at that place."""
+        key = rot, side, "cut"
+        o = self._boxes.get(key)
+        if o is None:
+            o = self._boxes[key] = []
+            for x0, y0, x1, y1 in self.cut or [self.lbox]:
+                (ax, ay), (bx, by) = self.ltf(x0, y0, rot, side), self.ltf(x1, y1, rot, side)
+                o.append((min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
+        return [(x + a, y + b, x + c, y + d) for a, b, c, d in o]
+
+    def meets(self, o, g, x, y, rot, side) -> bool:
+        """Whether its courtyard, at that place, comes within g of part o's: their own shapes, their boxes being close."""
+        if not self.cut and not o.cut or rot % 90 or o.rot % 90:
+            return True
+        return any(a[0] < b[2] + g and a[2] + g > b[0] and a[1] < b[3] + g and a[3] + g > b[1]
+                   for a in self.shape(x, y, rot, side) for b in o.shape(o.x, o.y, o.rot, o.side))
 
     def through_hits(self, r, gap, x=None, y=None, rot=None, side=None) -> bool:
         """Whether one of its through pads comes within gap of rect r: what stops a part on the other side."""
@@ -358,6 +385,14 @@ def _pad_of(p, net):
     return next((pd for pd in p.pads if pd.get("net") == net), None)
 
 
+def near_pin(p, by_ref):
+    """(part, pad) that p's Near field names, when they are on one net; else None."""
+    ref, _, num = (p.near or "").partition(".")
+    q = by_ref.get(ref)
+    pads = [pd for pd in q.pads if pd.get("net") in p.nets and num in ("", str(pd.get("num")))] if q and q is not p else []
+    return (q, min(pads, key=lambda pd: is_ground(pd["net"]))) if pads else None
+
+
 def power_stages(parts, net_parts) -> list[dict]:
     """Switching regulators found from the netlist, not from names: an IC pin whose net also holds an
     inductor (a value in H - a ferrite bead does not count) is a switch node. A buck built from parts
@@ -436,6 +471,8 @@ def power_stages(parts, net_parts) -> list[dict]:
             here = {_sheet(st["regulator"]) for st in sts}
             # a cap of the rail that is drawn on a sheet with none of these regulators belongs to what is drawn there
             pool = [c for c in sts[0][key] if _sheet(c[0]) in here] or sts[0][key]
+            theirs = {r for st in sts for r in (st["regulator"].ref, st["inductor"].ref)}
+            pool = [c for c in pool if not c[0].near or c[0].near.split(".")[0] in theirs]
             for c in pool:
                 st = min([t for t in sts if _sheet(t["regulator"]) == _sheet(c[0])] or sts, key=lambda t: (len(t[key[1:]]), _sch_cost(c[0], t["regulator"]), t["regulator"].ref))
                 st[key[1:]].append(c)
@@ -449,6 +486,10 @@ def power_stages(parts, net_parts) -> list[dict]:
         ring += [(d[0], d[1]), (d[0], d[2])] if d else [(st["regulator"], st["gnd_pad"])]
         ring += [(c0[0], c0[2])]
         st["ring"] = ring
+        # a bootstrap cap: from the switch node to another pin of the regulator, charged and discharged at each cycle
+        st["boot"] = [(q, own) for q, qp in net_parts.get(st["sw_net"], []) if q.prefix() == "C" and len(q.pads) == 2
+                      for far in q.pads if far is not qp
+                      for own in st["regulator"].pads if own is not st["sw_pad"] and own.get("net") == far.get("net")][:1]
         st["cin"] = [c[0] for c in st["cin"]]
         st["cout"] = [c[0] for c in st["cout"]]
         del st["_cin"], st["_cout"]
@@ -475,6 +516,7 @@ def hard_limits(parts, stages, rules) -> list[tuple]:
         return next((i for i, pd in enumerate(p.pads) if pd.get("net") and pd.get("net") == pad.get("net")), None)
 
     out = []
+    boots = [b for st in stages for b in st["boot"]]
     for p in parts:
         if p.fixed or not p.anchor or p.role not in ("decap", "xtal_cap", "crystal", "stage"):
             continue
@@ -500,6 +542,8 @@ def hard_limits(parts, stages, rules) -> list[tuple]:
         else:
             w, h = p.lbox[2] - p.lbox[0], p.lbox[3] - p.lbox[1]
             lim, name = round(rules["stage_ratio"] * max(w, h), 3), "power stage"
+            if (p, qp) in boots:
+                lim, name = max(lim, rules["decap_max_mm"]), "bootstrap cap"
         out.append((name, p.ref, pi, q.ref, qi, "max", lim))
     for st in stages:   # kind "ring": a = the hot loop [(ref, pad index), ...], closed
         ring = [(q.ref, idx(q, pd)) for q, pd in st["ring"]]
@@ -601,6 +645,7 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
     crystals = [p for p in parts if p.role == "crystal"]
     conns = [p for p in parts if p.role == "connector"]
     caps = []
+    by_ref = {p.ref: p for p in parts}
     # two-terminal parts
     for p in parts:
         if p.role != "other" or len(p.pads) not in (2, 3) or p.fixed:
@@ -609,13 +654,25 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
         pre = p.prefix()
         gnd = [n for n in nets if is_ground(n)]
         oth = [n for n in nets if n and not is_ground(n)]
+        said = near_pin(p, by_ref)
+        if said:
+            p.role = "decap" if pre == "C" and gnd and said[0].role in ("ic", "mcu", "regulator") else "attached"
+            p.anchor = said
+            continue
         if pre == "C" and gnd and oth:
             n = oth[0]
             xt = [c for c in crystals if n in c.nets]
             if xt:
                 p.role, p.anchor = "xtal_cap", (xt[0], next(pd for pd in xt[0].pads if pd.get("net") == n))
                 continue
-            if any(q.role in ("ic", "mcu", "regulator") for q, _ in net_parts.get(n, [])):
+            chips = [q for q, _ in net_parts.get(n, []) if q.role in ("ic", "mcu", "regulator")]
+            if chips and _sheet(p) not in {_sheet(q) for q in chips}:
+                # drawn beside a connector, with none of the rail's chips: it is for what is plugged in there
+                here = next(((q, pd) for q, pd in net_parts[n] if q.role == "connector" and _sheet(q) == _sheet(p)), None)
+                if here:
+                    p.role, p.anchor = "attached", here
+                    continue
+            if chips:
                 caps.append((p, n))
                 continue
         if pre in ("R", "C", "L", "FB", "D") and oth:
@@ -643,6 +700,7 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
             members.append((c, st["vin_pad"]))
         if st["diode"]:
             members.append((st["diode"][0], st["sw_pad"]))
+        members += st["boot"]
         members.append((st["inductor"], st["sw_pad"]))
         for c in st["cout"]:
             members.append((c, None))
@@ -662,8 +720,9 @@ def classify(parts: list[Part], stages_out: list | None = None, rules: dict | No
             shared = [pd for pd in c.pads if pd.get("net") in e.nets and not is_ground(pd["net"]) and not is_power(pd["net"])]
             if shared and (best is None or len(shared) > best[0]):
                 best = (len(shared), c, shared[0])
-        if best:
-            e.anchor = (best[1], best[2])
+        said = near_pin(e, by_ref)
+        if said or best:
+            e.anchor = said or (best[1], best[2])
     # crystals hug the MCU's oscillator pins (a shared GND/TESTEN pin is not an anchor)
     for c in crystals:
         if mcu is not None:
@@ -754,7 +813,7 @@ def assign_sides(parts, want: dict) -> None:
         p.pinned = p.ref in want and not p.fixed
         if p.pinned:
             p.side = want[p.ref]
-        free = not (p.fixed or p.pinned or p.role in STAYS or p.through() or p.antenna or _SEEN.search(p.fpid + p.value)
+        free = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)
                     or p.area() >= BIG_MM2) and p.prefix() in EITHER_SIDE
         if free:
             p.side = "top"      # where it stood before must not matter
@@ -762,6 +821,13 @@ def assign_sides(parts, want: dict) -> None:
 
 
 SAME_SIDE = ("crystal", "xtal_cap", "stage", "esd")     # roles bound to the side of the part they hug
+
+
+def _same_side(p) -> bool:
+    """Whether p belongs on the side of the part it hugs: a regulator's own caps too, as its loop is not to run through vias."""
+    return p.anchor is not None and (p.role in SAME_SIDE or p.role == "decap" and p.anchor[0].role == "regulator")
+
+
 BIG_MM2 = 60.0          # a courtyard this big is not turned to the other side by the search
 
 
@@ -778,7 +844,7 @@ class Placer:
             assign_sides(parts, want or {})
         self.bound = {}     # ref -> the parts that must be on its side
         for q in parts:
-            if q.anchor and q.role in SAME_SIDE:
+            if _same_side(q):
                 for t in {q.anchor[0].ref, _root(q).ref}:
                     self.bound.setdefault(t, []).append(q)
         self.limits = hard_limits(parts, self.stages, self.rules)
@@ -792,6 +858,7 @@ class Placer:
         self.box = (x0 + edge, y0 + edge, x1 - edge, y1 - edge)
         self.poly = outline.get("polygon")
         self.rect_outline = self._is_rect(self.poly, outline["bbox"]) if self.poly else True
+        self._corner_in = {}        # (x, y) -> inside the outline: the same few thousand grid places are asked again and again
         self.grid = grid
         self.edge = edge
         self.gw = self.rules["ground_weight"] if ground_weight is None else ground_weight
@@ -833,7 +900,10 @@ class Placer:
             return False
         if not self.rect_outline and self.poly:
             for (x, y) in ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])):
-                if not _pip(self.poly, x, y):
+                ok = self._corner_in.get((x, y))
+                if ok is None:
+                    ok = self._corner_in[x, y] = _pip(self.poly, x, y)
+                if not ok:
                     return False
         return True
 
@@ -876,7 +946,8 @@ class Placer:
                     return False
                 continue
             g = self._gap(p, o)
-            if r[0] < q[2] + g and r[2] + g > q[0] and r[1] < q[3] + g and r[3] + g > q[1]:
+            if r[0] < q[2] + g and r[2] + g > q[0] and r[1] < q[3] + g and r[3] + g > q[1] \
+                    and (not two or p.meets(o, g, x, y, rot, side)):
                 return False
         if self.tracks:
             tht = any(pd.get("type") in ("tht", "npth") for pd in p.pads)
@@ -1025,7 +1096,7 @@ class Placer:
 
     def sides_of(self, p):
         """The sides p may stand on now: what is bound to a part goes where that one is, and holds it there."""
-        if self.two and p.role in SAME_SIDE and p.anchor and not p.pinned and not p.through():
+        if self.two and _same_side(p) and not p.pinned and not p.leads():
             return (p.anchor[0].side,)
         if self.two and len(p.sides) > 1 and any(q.placed for q in self.bound.get(p.ref, ())):
             return (p.side,)
@@ -1409,9 +1480,21 @@ class Placer:
         for p in rest:
             if p not in seq:
                 seq.append(p)
+        hug = {}        # two sides: a chip's own caps go down with it, before parts that may stand anywhere take the room
         if self.two:    # a dense board: what is big finds room only while the small parts are not down yet
-            first = {q.ref for q in seq if q.area() > self.rules["small_part_mm2"] or q.role in ("stage", "regulator")}
-            seq = [q for q in seq if q.ref in first] + [q for q in seq if q.ref not in first]
+            small = self.rules["small_part_mm2"]
+            for q in seq:
+                if q.role == "decap" and q.anchor[0].role in ("ic", "regulator", "esd"):
+                    hug.setdefault(q.anchor[0].ref, []).append(q)
+            theirs = {c.ref: ref for ref, cs in hug.items() for c in cs}
+            group = {q.ref: q.stage or theirs.get(q.ref, q.ref) for q in seq}      # a power stage goes down whole
+            size = {}
+            for q in seq:
+                size[group[q.ref]] = size.get(group[q.ref], 0.0) + q.area()
+            seq.sort(key=lambda q: q.ref in theirs)         # the chip before its caps
+            first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs]
+            first.sort(key=lambda q: -size[group[q.ref]])       # the largest first; sorting keeps a stage's own order
+            seq = first + [q for q in seq if q not in first]
         # generic parts: most-connected-to-placed first
         fixed_seq = [p for p in seq if p.role != "other" and p.role != "switch"]
         generic = [p for p in seq if p.role in ("other", "switch")]
@@ -1419,8 +1502,8 @@ class Placer:
         for p in fixed_seq:
             if p.placed:
                 continue
-            if p.ref in stage_of:   # a switching regulator with its power stage: lookahead
-                mem = stage_of[p.ref]["members"]
+            if p.ref in stage_of or p.ref in hug:   # a switching regulator with its power stage: lookahead
+                mem = (stage_of[p.ref]["members"] if p.ref in stage_of else []) + hug.get(p.ref, [])
                 if self.place_cluster(p, [mem], self.sites(p)):
                     continue
             r = self.search(p)
