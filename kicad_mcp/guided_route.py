@@ -27,6 +27,9 @@ def _clean(d):
     return d
 
 
+_ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
+
+
 def _pr(board_path: str) -> Project:
     p = Path(board_path)
     if p.suffix != ".kicad_pcb" or not p.exists():
@@ -57,7 +60,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
     (widths_for_current). And each surface-mount pad of a poured net gets a via of its own down to the pour, in
     place of the tracks this run strung between such pads (pour_vias; false leaves them).
-    Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias.
+    Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
+    unrouted, also where the board is too full and what to try.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from ._copper.pcb.guided import session
     check_not_open(board_path)
@@ -87,6 +91,9 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         raise
     finally:
         forget(board_path)
+    if out.get("written") and not out.get("failed"):    # how to do better is for a board that isn't finished
+        for k in _ADVICE:
+            out.pop(k, None)
     return out
 
 

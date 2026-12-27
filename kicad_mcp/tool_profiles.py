@@ -22,6 +22,11 @@ def tool_groups() -> dict:
     return out
 
 
+def _full_doc(fn) -> str:
+    """The whole docstring, naming other tools as they are listed."""
+    return app.listed_names(inspect.cleandoc(fn.__doc__ or ""))
+
+
 @mcp.tool()
 def tool_help(name: str) -> dict:
     """Full description and arguments of a tool (descriptions are cut short to save tokens). For a
@@ -35,14 +40,14 @@ def tool_help(name: str) -> dict:
         raise ValueError(f"no tool {name!r}")
     if name in app.FAMILIES:
         fn, *_, g = app._ALL[name]
-        return {"group": g, "on": name in app._ACTIVE, "doc": inspect.cleandoc(fn.__doc__ or ""),
-                "kinds": {k: app.short_doc(app._ALL[m][0].__doc__ or "", app.DESC_MAX_CHARS)
+        return {"group": g, "on": name in app._ACTIVE, "doc": _full_doc(fn),
+                "kinds": {k: app.short_doc(_full_doc(app._ALL[m][0]), app.DESC_MAX_CHARS)
                           for k, m in app.FAMILIES[name].items()}}
     fn, *_, g = app._ALL[name]
     sig = inspect.signature(fn)
     args = {k: (None if p.default is inspect.Parameter.empty else p.default) for k, p in sig.parameters.items()
             if k != "ctx"}
-    return {"group": g, "on": name in app._ACTIVE, "doc": inspect.cleandoc(fn.__doc__ or ""),
+    return {"group": g, "on": name in app._ACTIVE, "doc": _full_doc(fn),
             "args": {k: repr(v) if v is not None and not isinstance(v, (int, float, str, bool)) else v
                      for k, v in args.items()},
             "required": [k for k, p in sig.parameters.items() if p.default is inspect.Parameter.empty and k != "ctx"],

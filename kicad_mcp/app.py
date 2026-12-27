@@ -64,9 +64,12 @@ mcp = FastMCP(
         "board/schematic in the KiCad GUI first or it will overwrite them. Tools named for a verb (add, set, "
         "list, get, delete, move, check, export...) take one keyword naming what they act on, with its "
         "arguments: add(symbol={...}), list(nets={'board_path': ...}); tool_help('add.symbol') explains one. "
-        "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
-        "add(symbol=...)/label_pin in the schematic -> sync_pcb_from_schematic -> place/move footprints -> "
-        "route_pads/add(zone=...) -> fill_zones -> run_drc -> render_3d(show=True) to look at the result. "
+        "The live tool acts on the board open in a running PCB editor. A new board in three calls: "
+        "design_from_netlist (parts and nets as text; tool_help shows the format, check_only=True tries it) -> "
+        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package; check(board=...) says "
+        "what is wrong with the design itself, render_3d(show=True) shows it. By hand, the same flow is "
+        "create(project=...) -> add(symbol=...)/label_pin -> sync_pcb_from_schematic -> set(board_outline=...) -> "
+        "auto_place -> add(zone=...) -> route_board -> tidy_silkscreen -> run_drc. "
         "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
         "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
         "same name: checkpoint, smallest change, sync, repair_routing, check."
@@ -83,7 +86,7 @@ _orig_tool = mcp.tool
 # Groups loaded later at run time with enable_tools (clients that honour tools/list_changed).
 GROUP_OF_MODULE = {
     "project": "core", "cli_tools": "core", "sync": "core", "batch": "core", "checkpoints": "core",
-    "netlist_design": "core", "tool_profiles": "meta",
+    "netlist_design": "core", "finish": "core", "tool_profiles": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
     "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch",
@@ -132,9 +135,11 @@ def _tool(*args, **kwargs):
         def guarded(*a, **kw):
             try:
                 return fn(*a, **kw)
-            except BaseException:
+            except BaseException as e:
                 if _BATCH["key"] is None:
                     forget()
+                if e.args and isinstance(e.args[0], str):
+                    e.args = (listed_names(e.args[0]), *e.args[1:])
                 raise
         name = kwargs.get("name") or fn.__name__
         _ALL[name] = (guarded, args, kwargs, _group(fn, name))
@@ -204,7 +209,9 @@ def _register(names):
         t.parameters = slim_schema(t.parameters)
         if docs != "full":
             lim = DESC_CORE_MAX_CHARS if group == "core" or n in FAMILIES else DESC_MAX_CHARS
-            t.description = short_doc(t.description, lim)
+            t.description = short_doc(listed_names(t.description), lim)
+        else:
+            t.description = listed_names(t.description or "")
         _ACTIVE.add(n)
     for fam in touched:
         _family_tool(fam)
@@ -276,6 +283,39 @@ def kind_name(member: str) -> str | None:
     return f and f"{f}.{next(k for k, m in FAMILIES[f].items() if m == member)}"
 
 
+_OLD_NAME = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+
+
+def listed_names(text: str) -> str:
+    """text with each tool that is now a kind of a family under the name a client can see and call:
+    'search_symbols' -> 'search.symbols' (tool_help takes that name too)."""
+    return _OLD_NAME.sub(lambda m: (kind_name(m.group(0)) if m.group(0) in _ALL else None) or m.group(0), text)
+
+
+_ADVICE = {"fix", "hint", "note", "notes", "why", "warning", "warnings", "next"}
+
+
+def _advice_named(v, advice: bool = False):
+    """A tool's answer with listed_names applied to its words of advice, and to nothing else."""
+    if isinstance(v, dict):
+        return {k: _advice_named(x, advice or k in _ADVICE) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_advice_named(x, advice) for x in v]
+    return listed_names(v) if advice and isinstance(v, str) else v
+
+
+def no_unknown_arguments(tool: str, model, args) -> None:
+    """Refuse an argument the tool doesn't have: left alone, a misspelt option would be ignored without a word."""
+    known = {f.alias or n for n, f in model.model_fields.items()} | set(model.model_fields)
+    bad = sorted(set(args) - known)
+    if bad:
+        from difflib import get_close_matches
+        near = {b: get_close_matches(b, known, 1, 0.6) for b in bad}
+        raise ValueError(f"{tool} has no argument " + ", ".join(
+            f"{b!r}" + (f" (did you mean {n[0]!r}?)" if n else "") for b, n in near.items())
+            + f"; it takes {', '.join(f.alias or n for n, f in model.model_fields.items()) or 'none'}")
+
+
 def family_schema(name: str, kinds=None) -> dict:
     """The input schema family `name` advertises for these kinds (default: all): each kind's
     exact arguments, named by the kind; the family's description explains them all."""
@@ -305,6 +345,7 @@ def _member_args(member: str, args) -> dict:
     if not isinstance(args, dict):
         raise ValueError(f"arguments for {member} must be an object, got {type(args).__name__}")
     meta = _member_meta(member)
+    no_unknown_arguments(kind_name(member) or member, meta.arg_model, args)
     return meta.arg_model.model_validate(meta.pre_parse_json(args)).model_dump_one_level()
 
 
@@ -315,7 +356,8 @@ def _family_tool(name: str):
 
 class _Meta:
     """FastMCP's own metadata for a tool, plus: a family's call goes to call_family, and a returned
-    list is one text block holding the JSON list. FastMCP sends one block per item, which a client
+    list is one text block holding the JSON list, a dict or list compact JSON, its advice naming tools as they are
+    listed, and an argument the tool doesn't have is refused. FastMCP sends one block per item, which a client
     that joins blocks reads as '{...}\n{...}', not JSON. A list holding a picture (render_3d
     show=True) keeps its blocks."""
     def __init__(self, base, family_name=None):
@@ -330,15 +372,20 @@ class _Meta:
     async def call_fn_with_arg_validation(self, fn, is_async, arguments, direct):
         if self._name:
             return call_family(self._name, **arguments)
+        no_unknown_arguments(getattr(fn, "__name__", "the tool"), self._base.arg_model, arguments)
         return await self._base.call_fn_with_arg_validation(fn, is_async, arguments, direct)
 
     def convert_result(self, result):
         from mcp.server.fastmcp.utilities.types import Audio, Image
         from mcp.types import ContentBlock, TextContent
+        plain = isinstance(result, (dict, list, tuple)) and not (
+            isinstance(result, (list, tuple)) and any(isinstance(i, (ContentBlock, Image, Audio)) for i in result))
+        if not plain:
+            return self._base.convert_result(result)
+        result = _advice_named(result)
         out = self._base.convert_result(result)
-        if not isinstance(result, (list, tuple)) or any(isinstance(i, (ContentBlock, Image, Audio)) for i in result):
-            return out
-        block = [TextContent(type="text", text=pydantic_core.to_json(result, fallback=str, indent=2).decode())]
+        # one line: laid out over indented lines, the same answer costs a client two to three times the tokens
+        block = [TextContent(type="text", text=pydantic_core.to_json(result, fallback=str).decode())]
         return (block, out[1]) if isinstance(out, tuple) else block
 
 

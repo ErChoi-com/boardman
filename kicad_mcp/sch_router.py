@@ -177,7 +177,7 @@ def label_boxes(sch) -> list:
     """(l, t, r, b) of every net / global / hierarchical label's text (and flag), starting just past
     its connection point, so wires keep off the text but can still reach the label's end."""
     out = []
-    tree = S.parse(sch.text)
+    tree = sch.tree
     for head, extra in (("label", 0.0), ("global_label", 2.54), ("hierarchical_label", 1.27)):
         for lb in S.find(tree, head):
             at = S.first(lb, "at")
@@ -401,7 +401,8 @@ def _astar(m: _Model, src: dict, ok_comps: set, tree_comp, goals: set, goal_bbox
         return max(gl - x, 0, x - gr) + max(gt - y, 0, y - gb)
 
     def foreign(cell):
-        return [(k, o) for k, n, o in m.occ.get(cell, []) if m.comp(n) not in ok_comps]
+        items = m.occ.get(cell)     # most cells are empty, and this is asked for a dozen times a step
+        return [(k, o) for k, n, o in items if m.comp(n) not in ok_comps] if items else ()
 
     front = getattr(m, "_front", None)
     if front is None:  # the two cells straight out of every pin: its own wire (or power symbol) goes there
