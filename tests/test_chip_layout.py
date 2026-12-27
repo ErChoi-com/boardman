@@ -51,7 +51,7 @@ def _installed() -> bool:
 real = pytest.mark.skipif(not _installed(), reason="LibreLane or its chip kit isn't here: CI's job 'chip layout' has them")
 
 
-def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None) -> dict:
+def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None, same=None) -> dict:
     """What lay_out says when LibreLane ran these steps, measured this (None: it stopped before it had a layout), wrote `error`
     and ended with this code."""
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"), dirs_exist_ok=True)
@@ -78,6 +78,7 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
     monkeypatch.setattr(L, "_kit", lambda _: work)
     monkeypatch.setattr(L, "_gates", lambda *_: None)
+    monkeypatch.setattr(L, "_same", lambda *_: same or verdict([]))
     return L.lay_out(build(load(chip)), lambda _: gates or verdict([]))
 
 
@@ -105,6 +106,14 @@ def test_the_gates_are_judged_by_the_chips_own_tests(work, monkeypatch):
     assert r["passed"] is False and r["checks_failed"] == [{"check": L.ON_GATES, "faults": 1, "tests_failed": lost["tests_failed"]}], r
     r = _told(monkeypatch, work, CLEAN, gates=verdict([], "there is no test.py"))
     assert r["passed"] is None and "there is no test.py" in r["why"], r
+
+
+def test_the_gates_are_judged_against_the_verilog(work, monkeypatch):
+    r = _told(monkeypatch, work, CLEAN, same=verdict([], "not proven for 1 outputs or registers: out[2]"))
+    assert r["passed"] is None and "out[2]" in r["why"] and L.SAME not in r["checks_passed"], r
+    r = _told(monkeypatch, work, CLEAN, same=verdict(True, "1 registers have another clock"))
+    assert r["passed"] is False and [f["check"] for f in r["checks_failed"]] == [L.SAME], r
+    assert L.SAME in _told(monkeypatch, work, CLEAN)["checks_passed"]
 
 
 def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
@@ -181,7 +190,7 @@ def laid(tmp_path_factory):
 def test_an_example_chip_is_laid_out_and_passes(laid):
     r = laid[0]["layout"]
     assert not r["checks_failed"], r
-    assert set(r["checks_passed"]) >= {*L.CHECKS, L.ON_GATES} - {L.KLAYOUT_RULES}, r
+    assert set(r["checks_passed"]) >= {*L.CHECKS, L.ON_GATES, L.SAME} - {L.KLAYOUT_RULES}, r
     if L._klayout()[0]:
         assert laid[0]["passed"] is True, r
     else:
