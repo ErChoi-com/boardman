@@ -7,7 +7,7 @@ voltage through the pot and the RC on its wiper, and the STM32F072's ADC in Reno
 The firmware debounces, samples and packs its report, and prints it on USART1. A rumble request is
 written into the firmware's RAM the way a USB output report would leave it. The TIM3 PWM on PA6 then
 goes back into ngspice, where it switches Q1 and the motor, and the motor's current pulls on the
-5 V and 3.3 V rails. kicad_mcp/cosim.py says what is modelled and what isn't (NOT_MODELLED).
+5 V and 3.3 V rails. kicad_mcp/sim/cosim.py says what is modelled and what isn't (NOT_MODELLED).
 
 The cases are generated (tests/quality/properties.py), so a failure names the template, the seed
 and the case. COSIM_CASES sets how many seeds each property runs (default 3), and
@@ -34,8 +34,8 @@ import unittest
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import cosim as CS
-from kicad_mcp.cosim_spice import SpiceError, Stepper
+from kicad_mcp.sim import cosim as CS
+from kicad_mcp.sim.cosim_spice import SpiceError, Stepper
 
 from quality.properties import catches, for_all
 

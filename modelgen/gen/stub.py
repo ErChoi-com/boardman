@@ -1,6 +1,6 @@
 """Register-table -> Renode peripheral stub generator: command-line wrapper.
 
-The generator lives in kicad_mcp/renode_stub.py, where the board export (export_renode) uses it for
+The generator lives in kicad_mcp/datasheets/renode_stub.py, where the board export (export_renode) uses it for
 parts Renode has no class for; it is loaded here by path, so this script still needs only the
 standard library (importing the kicad_mcp package would pull in KiCad and the MCP server).
 Table format: that module's docstring. Shipped tables: kicad_mcp/data/register_tables/*.json;

@@ -26,12 +26,12 @@ import kicad_mcp  # noqa: F401
 import test_copper as TC
 import test_explore_pcb as TB
 import test_stress as TS
-from kicad_mcp import explore_core as E
-from kicad_mcp import explore_pcb as X
-from kicad_mcp import layout_checks as L
+from kicad_mcp.explore import explore_core as E
+from kicad_mcp.explore import explore_pcb as X
+from kicad_mcp.explore import layout_checks as L
 from kicad_mcp.app import get_or_create_net, pt
-from kicad_mcp.calculators import differential, impedance, layer_geometry
-from kicad_mcp.sync import sync_pcb_from_schematic
+from kicad_mcp.calc.calculators import differential, impedance, layer_geometry
+from kicad_mcp.design.sync import sync_pcb_from_schematic
 
 ALLOWED = (ValueError, TypeError, FileNotFoundError)
 
@@ -170,7 +170,7 @@ def test_the_planes_are_the_copper_that_is_there(work):
     """Mistake caught: the next layer taken for the plane when its copper stops short, belongs to the track
     itself, or is two layers down; an inner track with a plane on one side given a figure as if on both; the
     opening a plane has round a via's hole read as a missing plane."""
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     x0, x1, y = 104.0, 124.0, 103.0
 
     def run(tag, layer, plant, target=50):
@@ -280,7 +280,7 @@ def test_copper_overload_counts_what_check_copper_fails(work):
 
 def _over_ground(work, tag, w, beside=None, net="GND", tracks=(), h=1.53):
     """SIG, w wide, 25 mm along F.Cu of a 2-layer board with GND under it; beside: a pour of net that far from it."""
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     pcb = TB._board(work, tag)
 
     def plant(b):
@@ -324,7 +324,7 @@ def test_a_pour_of_the_tracks_own_net_or_a_track_beside_it_is_not_passed_over(wo
 
 
 def _pads_free(work, tag, plant, h=1.53):
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     pcb = TB._board(work, tag)
     set_stackup(pcb, dielectrics=[{"index": 1, "thickness_mm": h, "epsilon_r": 4.5}])
 

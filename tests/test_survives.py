@@ -16,7 +16,7 @@ from quality import threads as T
 def test_assigning_a_drawing_sheet_keeps_the_project_file_whole(work):
     """Fails if the .kicad_pro is emptied before its new text is on the disk, or an error is hidden: a project file
     cut short loses the design rules and net classes."""
-    from kicad_mcp import drawing_sheet as DS
+    from kicad_mcp.output import drawing_sheet as DS
 
     sheets = ["a.kicad_wks", "b.kicad_wks"]
     for name in sheets:         # outside the folder where things go wrong: only the project file is under test
@@ -37,12 +37,12 @@ def test_assigning_a_drawing_sheet_keeps_the_project_file_whole(work):
 
 
 def _record(store, part, price):
-    from kicad_mcp import cost as C
+    from kicad_mcp.output import cost as C
     C.record_price(part, "lcsc", [[1, price]], "a product page", store=str(store))
 
 
 def _prices(store):
-    from kicad_mcp import cost as C
+    from kicad_mcp.output import cost as C
     return {part: C.lookup_price(part, store=str(store))["found"][0]["unit_price"]
             for part in json.loads(store.read_text(encoding="utf-8"))}
 
@@ -51,7 +51,7 @@ def test_the_price_record_survives_a_save_that_breaks_off(monkeypatch):
     """Fails if the price file is rewritten in place, so a kill or a full disk loses every price, or if saving one
     part drops another. record_price writes its new file through a descriptor, which the template can't see:
     here the same calls open it by name."""
-    from kicad_mcp import cost as C
+    from kicad_mcp.output import cost as C
 
     def mkstemp(dir, prefix, suffix):       # noqa: A002  (tempfile's own argument names)
         path = str(dir / f"{prefix}new{suffix}")
@@ -91,7 +91,8 @@ def test_two_servers_recording_prices_lose_none(work):
 def test_a_symbol_library_is_searched_once(monkeypatch):
     """Fails if each symbol looked up scans the whole library again, as it did until e4863ab: a test that looks
     up every derived symbol then ran past CI's 10 minutes on Windows."""
-    from kicad_mcp import schematic as SC, sexpr as S
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.kicad import sexpr as S
 
     def use(names, counted):
         lib = "(kicad_symbol_lib\n" + "".join(f'\t(symbol "{n}"\n\t)\n' for n in sorted(set(names))) + ")\n"

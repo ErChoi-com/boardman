@@ -18,13 +18,13 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 import test_fwsim_rp2040 as P
-from kicad_mcp import bench as B
-from kicad_mcp import firmware as F
-from kicad_mcp import fwsim
-from kicad_mcp import schematic as SC
-from kicad_mcp.backend import BackendError
-from kicad_mcp.cosim import elf_symbols
-from kicad_mcp.project import create_project
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sim import fwsim
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sim.backend import BackendError
+from kicad_mcp.sim.cosim import elf_symbols
+from kicad_mcp.design.project import create_project
 
 SOURCE = Path(__file__).resolve().parent / "firmware" / "contract.c"
 _DIR = Path(tempfile.mkdtemp(prefix="boardman-backends-"))
@@ -568,8 +568,8 @@ def test_an_error_renode_logs_reaches_the_bench():
 def test_each_renode_keeps_its_own_history():
     """Two at once write their commands to a file each, and it is gone when they are closed.
     Catches: the one history file of the user, which stops the second Renode on Windows and fills with our commands."""
-    from kicad_mcp.backend_renode import Renode
-    from kicad_mcp.firmware import renode_exe
+    from kicad_mcp.sim.backend_renode import Renode
+    from kicad_mcp.sim.firmware import renode_exe
     try:
         renode_exe()
     except Exception as e:

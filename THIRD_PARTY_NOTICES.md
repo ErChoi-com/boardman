@@ -5,16 +5,16 @@ Parts of this project are adapted from the projects below, used under the MIT Li
 ## mixelpixx/KiCAD-MCP-Server
 https://github.com/mixelpixx/KiCAD-MCP-Server
 
-Used in `kicad_mcp/rules.py` (net-class pattern escaping), `kicad_mcp/specctra.py` (SES placement
+Used in `kicad_mcp/pcb/rules.py` (net-class pattern escaping), `kicad_mcp/pcb/specctra.py` (SES placement
 stripping, track locking around SES import) and the archived `kicad_mcp/legacy/freerouting.py` (Freerouting
 runtime discovery).
-Also informed the subprocess zone fill in `kicad_mcp/routing.py`, the hierarchical-sheet tools in
-`kicad_mcp/hierarchy.py`, and the tool list of `kicad_mcp/pcb_extra.py` (keep-outs, stitching vias,
-point/region queries, footprint arrays and replacement, stackup), `kicad_mcp/schematic_extra.py` and
-`kicad_mcp/custom_parts.py`; that code is written fresh here.
+Also informed the subprocess zone fill in `kicad_mcp/pcb/routing.py`, the hierarchical-sheet tools in
+`kicad_mcp/sch/hierarchy.py`, and the tool list of `kicad_mcp/pcb/pcb_extra.py` (keep-outs, stitching vias,
+point/region queries, footprint arrays and replacement, stackup), `kicad_mcp/sch/schematic_extra.py` and
+`kicad_mcp/lib/custom_parts.py`; that code is written fresh here.
 `kicad_mcp/_mixelpixx/svg_import.py` is its `python/commands/svg_import.py`, copied unchanged; its SVG parser
-feeds `import_svg_logo` in `kicad_mcp/board_shapes.py`, whose outline shapes and graphics edit follow its
-`board/outline.py`. The unit-aware pin lookup in `kicad_mcp/sch_units_buses.py` follows its `pin_locator.py`.
+feeds `import_svg_logo` in `kicad_mcp/pcb/board_shapes.py`, whose outline shapes and graphics edit follow its
+`board/outline.py`. The unit-aware pin lookup in `kicad_mcp/sch/sch_units_buses.py` follows its `pin_locator.py`.
 Its tool list also informed `board_shapes.py`, `pcb_vias_arcs.py`, `sch_graphics_variants.py` and
 `pcb_models_stackup.py` (written fresh).
 
@@ -45,16 +45,16 @@ SOFTWARE.
 ## claynicholson/copper-kicad-mcp
 https://github.com/claynicholson/copper-kicad-mcp
 
-Used in `kicad_mcp/batch.py` (the `sch_apply` batch-of-ops design with a check after each op
+Used in `kicad_mcp/design/batch.py` (the `sch_apply` batch-of-ops design with a check after each op
 and example-shaped error hints).
-`kicad_mcp/placer.py` is copper's `pcb/place.py` (automatic placement) with only its imports changed,
-and `kicad_mcp/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
+`kicad_mcp/pcb/placer.py` is copper's `pcb/place.py` (automatic placement) with only its imports changed,
+and `kicad_mcp/pcb/layout.py` builds the snapshot it reads in the same shape as copper's board worker.
 `kicad_mcp/_copper/pcb/guided`, `_copper/pcb/v2` and `_copper/pcb/workers/{guided_board,_kiguard}.py` are
 copper's built-in autorouter, copied unchanged; the other files in `kicad_mcp/_copper` are shims written
 for this project. The antenna-region and "PCB Edge" detection in `layout.py` follow copper's
 `pcb/workers/board.py`. `kicad_mcp/data/jlc_rotations.json` is copper's JLCPCB rotation table, copied
-unchanged, and `kicad_mcp/fab.py` follows copper's fab-package flow (gate, BOM/CPL columns, corrections).
-`kicad_mcp/highspeed.py` measures pairs with the vendored router's `coupled_stats` and `dp_complement`;
+unchanged, and `kicad_mcp/output/fab.py` follows copper's fab-package flow (gate, BOM/CPL columns, corrections).
+`kicad_mcp/pcb/highspeed.py` measures pairs with the vendored router's `coupled_stats` and `dp_complement`;
 differential-pair coupling and length tuning are that router's.
 
 ```
@@ -87,7 +87,7 @@ https://github.com/ErChoi-com/agent-harness (by the same author; no license file
 
 The test templates began in DiscordBot (`scripts/quality/`) and were audited and extended in agent-harness
 (`templates/python/quality/`, taken at 20a1fcc). `tests/quality/structures.py`, `failures.py` and `threads.py` are
-agent-harness's, copied unchanged. `kicad_mcp/properties.py` is its `properties.py` with DiscordBot's
+agent-harness's, copied unchanged. `kicad_mcp/generated_tests/properties.py` is its `properties.py` with DiscordBot's
 `deterministic` and boardman's own additions kept: `catches`, `shrink` (and `stateful` shrinking what it reports),
 the reversed order in `order_independent`, and `monotonic`'s tolerance and item-by-item comparison.
 `tests/test_quality_properties.py` and `tests/test_quality_structures.py` are DiscordBot's tests of the two,

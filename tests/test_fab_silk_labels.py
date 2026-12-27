@@ -11,11 +11,11 @@ from __future__ import annotations
 import pcbnew
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import fab as F
-from kicad_mcp import layout as L
-from kicad_mcp import rules as RU
+from kicad_mcp.output import fab as F
+from kicad_mcp.pcb import layout as L
+from kicad_mcp.pcb import rules as RU
 from kicad_mcp.app import forget, load_footprint
-from kicad_mcp.project import create_project
+from kicad_mcp.design.project import create_project
 
 
 def _call(tool, *a, **k):

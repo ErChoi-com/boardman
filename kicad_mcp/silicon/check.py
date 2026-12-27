@@ -13,7 +13,7 @@ import traceback
 from dataclasses import replace
 from pathlib import Path
 
-from ..verdict import overall, verdict
+from ..checks.verdict import overall, verdict
 from .build import Built, build
 from .description import Description, load
 from .layout import clear, lay_out

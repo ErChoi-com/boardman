@@ -220,7 +220,7 @@ kicad_mcp/
   sexpr.py             small s-expression reader/splicer
 tests/
   TEMPLATE_test.py     start every new test here: copy to test_<feature>.py, pick a property template, fill it in
-  quality/properties.py  re-exports kicad_mcp/properties.py (DiscordBot's property templates: idempotent,
+  quality/properties.py  re-exports kicad_mcp/generated_tests/properties.py (DiscordBot's property templates: idempotent,
                        round_trip, undoes, postcondition, never_crashes, stateful, ..., plus catches);
                        order_independent also tries the reversed order, and a numpy False fails like
                        False. test_quality_properties.py checks every template passes a true rule and
@@ -530,7 +530,7 @@ A register table is JSON written from the part's datasheet: its registers with o
 access (`r`, `w`, `rw`; `w1c` / `w1s` / `w1t` and `w0c` / `w0s` / `w0t` for bits a written 1 or 0 clears,
 sets or toggles; `wclr` / `wset` for any write; `rclr` / `rset` for bits a read clears or sets, after
 SystemRDL as PeakRDL-renode maps it; per register or per field; `reset_bits` for a bit that resets the whole part), the I2C base address and what each
-address pin adds (`straps`), and a `datasheet` link; the full format is in `kicad_mcp/renode_stub.py`.
+address pin adds (`straps`), and a `datasheet` link; the full format is in `kicad_mcp/datasheets/renode_stub.py`.
 A table that would give broken or unreachable code is refused with the reason: a register name that is
 not letters, digits and `_`, a hook property that is not a C# property name, a width past 64 bits, an
 offset the bus cannot reach (past I2C's one-byte pointer, outside `spi_addr_mask`, past `mmio_size`),

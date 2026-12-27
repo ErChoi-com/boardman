@@ -16,10 +16,10 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import renode_session as R
-from kicad_mcp import renode_trace as T
+from kicad_mcp.sim import renode_session as R
+from kicad_mcp.sim import renode_trace as T
 from kicad_mcp.app import mcp
-from kicad_mcp.elf_info import read_elf
+from kicad_mcp.sim.elf_info import read_elf
 from plain_answer import plain
 
 HERE = Path(__file__).resolve().parent
@@ -236,7 +236,7 @@ def test_names_that_two_files_share_are_told_apart(tmp_path):
 
 
 def test_a_value_to_show_is_only_a_value():
-    from kicad_mcp.gdb_stub import _as_gdb_says as says
+    from kicad_mcp.sim.gdb_stub import _as_gdb_says as says
 
     class elf:
         symbols = dict.fromkeys(("count@a.c", "count@b.c", "st"))
@@ -325,7 +325,7 @@ def test_the_log_counts_what_the_models_said(ready):
 
 def test_a_board_of_a_bench_can_be_looked_into(tmp_path):
     """The bench owns its simulation: looking works there, moving its time is the bench's."""
-    from kicad_mcp import bench as B
+    from kicad_mcp.sim import bench as B
     pad = tmp_path / "gamepad"          # KiCad writes beside the board it opens
     shutil.copytree(GAMEPAD, pad)
     key = B.bench_open(str(pad / "board"), str(pad / "firmware" / "gamepad.elf"), run=False, open_browser=False)["id"]
@@ -363,7 +363,7 @@ import asyncio, json, time
 from kicad_mcp.app import mcp
 import kicad_mcp
 print("".join(b.text for b in asyncio.run(mcp.call_tool("renode", {"open": {"elf": sys.argv[1], "platform": "stm32f4"}}))), flush=True)
-from kicad_mcp import renode_session as R
+from kicad_mcp.sim import renode_session as R
 s = next(iter(R.sessions().values()))
 print(s.renode.p.pid, flush=True)
 if sys.argv[2] == "wait":

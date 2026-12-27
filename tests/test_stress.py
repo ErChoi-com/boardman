@@ -20,8 +20,8 @@ import math
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, TypeError, KeyError)
 TA = 40.0   # stress.AMBIENT_C_MAX, written out: the test must notice it changing
@@ -32,7 +32,7 @@ _n = [0]
 
 
 def _S():
-    from kicad_mcp import stress  # late: written alongside this test
+    from kicad_mcp.checks import stress  # late: written alongside this test
     return stress
 
 
@@ -451,7 +451,7 @@ def test_check_board_has_a_stress_section_that_owns_ratings(work):
     voltages section no longer judges cap voltage or resistor power (one verdict per part).
     Catches: the section not wired in, its failures not reaching check_board, double verdicts."""
     chain = _chain(work)
-    from kicad_mcp.design_check import check_board
+    from kicad_mcp.checks.design_check import check_board
     c = {"i5": 0.2, "i3": 0.9, "fsw": 150e3, "eff": 0.8, "iq": 0.005, "th": 60.0, "if_avg": 3.0, "vf": 0.5,
          "isat": 6.0, "irms": 5.0, "rip_in": 2.0, "rip_out": 2.0, "ihold": 2.0}
     it = _intent(c)
@@ -592,7 +592,7 @@ def test_a_passive_the_dc_run_cannot_solve_is_named_not_skipped(work):
     On the discrete buck the gate-drive pull-up there dissipates most of its 0603 rating while the FET
     is off, and the report said nothing about it. Those parts now come back as one non-blocking need
     per check, naming each one; a resistor between two solved rails is still measured as before."""
-    from kicad_mcp import netlist_design as ND
+    from kicad_mcp.design import netlist_design as ND
     t = ("U1 Comparator:LM393 LM393 SOIC8\nU2 Reference_Voltage:TL432DBZ CJ431 SOT23\n"
          "R1 R 2.7k 0603\nR2 R 3.3k 0603\nR3 R 1k 0603\nC1 C \"10n 50V\" 0603\n"
          "+12V: U1.V+ R1.1 R3.1\nGND: U1.V- U2.A C1.2\nREF: R1.2 U2.REF U2.K U1.3 U1.5\n"

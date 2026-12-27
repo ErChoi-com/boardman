@@ -10,8 +10,10 @@ import json
 import re
 from pathlib import Path
 
-from kicad_mcp import app, board as B, schematic as SC
-from kicad_mcp.cli_tools import run_drc, run_erc
+from kicad_mcp import app
+from kicad_mcp.pcb import board as B
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.checks.cli_tools import run_drc, run_erc
 from kicad_mcp.kicad.lib_config import slim_config_home, used_nicknames
 
 

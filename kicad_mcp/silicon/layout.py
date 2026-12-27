@@ -17,7 +17,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
-from ..verdict import verdict
+from ..checks.verdict import verdict
 from .build import Built, _find, _run, builds_dir, shortened
 from .description import Description
 

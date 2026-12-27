@@ -19,8 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from kicad_mcp import register_check as RC
-from kicad_mcp import renode_stub as RS
+from kicad_mcp.datasheets import register_check as RC
+from kicad_mcp.datasheets import renode_stub as RS
 
 ROOT = Path(__file__).resolve().parents[1]
 GEN = ROOT / "modelgen" / "gen"

@@ -25,7 +25,7 @@ from PIL import Image
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import gerber_view as G
+from kicad_mcp.output import gerber_view as G
 from kicad_mcp.app import forget, load, mm, save
 
 ALLOWED = (ValueError, FileNotFoundError, TypeError)
@@ -38,10 +38,10 @@ BOARD_SEEDS = range(4)
 def _make_board(seed: int, d: Path) -> dict:
     """A board drawn from seed: rectangle, rounded rectangle or circle outline, a THT header, SMD
     parts, vias of two drills, NPTH mounting holes, a track; exported to gerbers and drill files."""
-    from kicad_mcp.board import add_mounting_holes, place_footprint, set_board_outline
-    from kicad_mcp.exports import export_fabrication
-    from kicad_mcp.project import create_project
-    from kicad_mcp.routing import add_track, add_via
+    from kicad_mcp.pcb.board import add_mounting_holes, place_footprint, set_board_outline
+    from kicad_mcp.output.exports import export_fabrication
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.pcb.routing import add_track, add_via
     rng = random.Random(seed)
     p = create_project(str(d), f"g{seed}")
     b = p["board"]

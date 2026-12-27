@@ -21,9 +21,9 @@ from pathlib import Path
 import kicad_mcp  # noqa: F401
 import test_fwsim_rp2040 as R
 import test_usb as T
-from kicad_mcp import bench as B
-from kicad_mcp import fwsim
-from kicad_mcp import usb_overlay as U
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim import fwsim
+from kicad_mcp.sim import usb_overlay as U
 
 HERE = Path(__file__).resolve().parent
 MODULES = ("hid/hid", "hid/hid-generic", "hid/usbhid/usbhid", "usb/usbip/usbip-core", "usb/usbip/vhci-hcd", "usb/class/cdc-acm",

@@ -13,9 +13,9 @@ import pcbnew
 import _validation as V
 from quality import properties as P
 
-from kicad_mcp import calculators as C
-from kicad_mcp.check_voltages import check_voltages
-from kicad_mcp.design_check import check_board, check_design
+from kicad_mcp.calc import calculators as C
+from kicad_mcp.checks.check_voltages import check_voltages
+from kicad_mcp.checks.design_check import check_board, check_design
 
 
 # ------------------------------------------------------------------ part values
@@ -97,8 +97,8 @@ def test_an_inner_track_near_one_plane_is_not_treated_as_centred(work):
     """Catches a wrong OK on a 4-layer board: 0.15 mm on In1, 0.21 mm from one plane and 1.065 mm from the
     other, is reported as 78 ohm. The far plane can only lower Z0, so it is below the same strip over the
     near plane alone in solid FR4: Hammerstad's 60 ln(8 h/w + w/4h) / sqrt(er) = 69 ohm (a field solution: 60)."""
-    from kicad_mcp.layout_checks import check_impedance
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.explore.layout_checks import check_impedance
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     path = work / "b.kicad_pcb"
     b = V.new_board(path, ["SIG"], layers=4)
     V.track(b, "SIG", pcbnew.In1_Cu, (105, 60), (145, 60), 0.15)
@@ -113,7 +113,7 @@ def test_an_inner_track_near_one_plane_is_not_treated_as_centred(work):
 def test_impedance_is_not_judged_with_no_plane(work):
     """Catches a wrong OK: a microstrip on a board with no copper under it has no such impedance, yet
     check_impedance reports 49 ohm against 50 and passes."""
-    from kicad_mcp.layout_checks import check_impedance
+    from kicad_mcp.explore.layout_checks import check_impedance
     path = work / "b.kicad_pcb"
     b = V.new_board(path, ["SIG"])
     V.track(b, "SIG", pcbnew.F_Cu, (105, 60), (145, 60), 2.9)
@@ -146,7 +146,7 @@ def test_trace_width_says_when_it_is_outside_ipc2221():
 def test_electrical_spacing_a5_at_300_v():
     """Catches the A5 column of IPC-2221 table 6-1 off by one band: 251-300 V is 0.4 mm, as in KiCad's
     calculator; 0.8 mm starts at 301 V."""
-    from kicad_mcp.calculators_more import IPC2221B_SPACING_MM, SPACING_BAND_TOP_V
+    from kicad_mcp.calc.calculators_more import IPC2221B_SPACING_MM, SPACING_BAND_TOP_V
     a5 = dict(zip(SPACING_BAND_TOP_V, IPC2221B_SPACING_MM["A5"]))
     assert (a5[250], a5[300], a5[500]) == (0.4, 0.4, 0.8)
 
@@ -155,7 +155,7 @@ def test_electrical_spacing_a5_at_300_v():
 def test_the_reported_pair_gap_is_the_gap(work):
     """Catches net_lengths giving a pair's gap 0.02 mm too small at every width: the tracks here are drawn
     exactly s apart, edge to edge."""
-    from kicad_mcp.highspeed import net_lengths
+    from kicad_mcp.pcb.highspeed import net_lengths
     for i, (w, s) in enumerate(((0.3, 0.2), (0.25, 0.1), (0.8, 0.15), (0.2, 0.6))):
         path = work / f"{i}.kicad_pcb"
         b = V.new_board(path, ["USB_D+", "USB_D-"])
@@ -168,7 +168,7 @@ def test_the_reported_pair_gap_is_the_gap(work):
 
 def test_the_length_of_an_unknown_net_is_an_error(work):
     """Catches a misspelt net name answered with 0 mm, which reads as an unrouted net."""
-    from kicad_mcp.highspeed import net_lengths
+    from kicad_mcp.pcb.highspeed import net_lengths
     path = work / "b.kicad_pcb"
     pcbnew.SaveBoard(str(path), V.new_board(path, ["CLK"]))
     try:
@@ -180,7 +180,7 @@ def test_the_length_of_an_unknown_net_is_an_error(work):
 
 # ------------------------------------------------------------------ order files
 def _package(work, parts):
-    from kicad_mcp.fab import fab_package
+    from kicad_mcp.output.fab import fab_package
     path = work / "b.kicad_pcb"
     b = V.new_board(path)
     for p in parts:
@@ -225,7 +225,7 @@ def test_an_order_needs_the_board_to_match_the_schematic(work):
     schematic has, or carries another resistor value: KiCad's own parity check reports both."""
     import shutil
 
-    from kicad_mcp.fab import fab_package
+    from kicad_mcp.output.fab import fab_package
     good = V.good_board(work / "good")
     assert fab_package(str(good))["ok"], "the unchanged board"
     passed = []

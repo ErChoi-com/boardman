@@ -46,8 +46,8 @@ from pathlib import Path
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import KICAD_CLI, load
-from kicad_mcp.design_check import _SECTIONS
-from kicad_mcp.netlist_design import check, parse
+from kicad_mcp.checks.design_check import _SECTIONS
+from kicad_mcp.design.netlist_design import check, parse
 
 HERE = Path(__file__).parent
 DATA = HERE / "testdata" / "e2e_board"
@@ -105,7 +105,7 @@ def need(tool: str) -> str:
     """The path of an external program, found the way the tools find it (Renode by RENODE, kicad-cli in
     KICAD_BIN or KiCad's own folder, else on PATH), or a failure that names it."""
     if tool == "renode":
-        from kicad_mcp.firmware import renode_exe
+        from kicad_mcp.sim.firmware import renode_exe
         try:
             return str(renode_exe())
         except FileNotFoundError as e:
@@ -138,10 +138,10 @@ def _fit_usb(d: Path) -> None:
     """KiCad's HRO USB-C footprint has no "PCB Edge" marker, so auto_place would keep its mouth inside
     the edge margin. The fit_edge_connector recipe: a project copy with the marker at the mouth and
     the silk past it removed (the fab would clip it), used for J1."""
-    from kicad_mcp.footprint_editor import fp_add_graphic, fp_delete_graphic, get_library_footprint
-    from kicad_mcp.schematic import set_symbol_field
-    from kicad_mcp.sch_project_more import copy_library_footprint
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.lib.footprint_editor import fp_add_graphic, fp_delete_graphic, get_library_footprint
+    from kicad_mcp.sch.schematic import set_symbol_field
+    from kicad_mcp.sch.sch_project_more import copy_library_footprint
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     pro, sch = str(d / f"{NAME}.kicad_pro"), str(d / f"{NAME}.kicad_sch")
     fpn = copy_library_footprint("Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", pro, NAME)["footprint"]
     g = get_library_footprint(fpn, pro)["graphics"]
@@ -157,8 +157,8 @@ def _fit_usb(d: Path) -> None:
 
 def _project() -> dict:
     def build():
-        from kicad_mcp.netlist_design import design_from_netlist
-        from kicad_mcp.style import set_schematic_style
+        from kicad_mcp.design.netlist_design import design_from_netlist
+        from kicad_mcp.sch.style import set_schematic_style
         need("kicad-cli")
         r = design_from_netlist(str(_ROOT / "p"), NAME, (DATA / "board.net").read_text(encoding="utf-8"))
         d = _ROOT / "p"
@@ -173,8 +173,8 @@ def _project() -> dict:
 
 def _placed() -> dict:
     def build():
-        from kicad_mcp.board import set_board_outline
-        from kicad_mcp.layout import auto_place
+        from kicad_mcp.pcb.board import set_board_outline
+        from kicad_mcp.pcb.layout import auto_place
         p = _project()
         set_board_outline(p["pcb"], *OUTLINE, corner_radius_mm=1.0)
         return auto_place(p["pcb"], seed=1)
@@ -183,11 +183,11 @@ def _placed() -> dict:
 
 def _routed() -> dict:
     def build():
-        from kicad_mcp.board_repair import repair_routing
-        from kicad_mcp.cli_tools import run_drc
-        from kicad_mcp.guided_route import route_board
-        from kicad_mcp.layout import tidy_silkscreen
-        from kicad_mcp.routing import add_zone
+        from kicad_mcp.pcb.board_repair import repair_routing
+        from kicad_mcp.checks.cli_tools import run_drc
+        from kicad_mcp.pcb.guided_route import route_board
+        from kicad_mcp.pcb.layout import tidy_silkscreen
+        from kicad_mcp.pcb.routing import add_zone
         _placed()
         pcb = _project()["pcb"]
         add_zone(pcb, "GND", layer="B.Cu", fill=False)
@@ -217,7 +217,7 @@ def _pins_file() -> str:
 
 
 def _run(sch: str, out: Path, defines: tuple = (), inputs: list | None = None) -> dict:
-    from kicad_mcp.firmware import run_firmware
+    from kicad_mcp.sim.firmware import run_firmware
     need("renode")
     return run_firmware(sch, _elf(out, defines), firmware=_pins_file(), seconds=0.5, out_dir=str(out / "renode"),
                         inputs=inputs)
@@ -227,7 +227,7 @@ def _board_sim(sch: str) -> dict:
     """What the board itself says the simulation must show, from export_renode: the LED and button
     on their wired pins, the sensor Renode models on its bus at its strap address, and the UART whose
     TX and RX reach the header."""
-    from kicad_mcp.firmware import export_renode
+    from kicad_mcp.sim.firmware import export_renode
     ex = export_renode(sch, str(_ROOT / "renode_board"), firmware=_pins_file())
     assert ex["not_modelled"] == [], ex["not_modelled"]
     header = [u for u, d in ex["uart_connectors"].items() if d.get("TX") and d.get("RX")]
@@ -267,7 +267,7 @@ def _behaviour(sch: str, out: Path, defines: tuple = ()) -> list[str]:
 
 
 def _package(pcb: str) -> dict:
-    from kicad_mcp.fab import fab_package
+    from kicad_mcp.output.fab import fab_package
     return fab_package(pcb)
 
 
@@ -277,7 +277,7 @@ def _csv(path: str) -> list[dict]:
 
 
 def _netlist(sch: str) -> dict[str, frozenset]:
-    from kicad_mcp.sch_nets import _nets
+    from kicad_mcp.sch.sch_nets import _nets
     return {n.lstrip("/"): ns for n, ns in _nets(sch).items()}
 
 
@@ -288,7 +288,7 @@ def _pad_nets(pcb: str) -> dict[tuple, str]:
 
 
 def _erc_errors(sch: str) -> list:
-    from kicad_mcp.cli_tools import run_erc
+    from kicad_mcp.checks.cli_tools import run_erc
     rep = json.loads(Path(run_erc(sch)["report"]).read_text(encoding="utf-8"))
     return [(v["type"], [i["description"] for i in v["items"]]) for s in rep.get("sheets", [])
             for v in s.get("violations", []) if v.get("severity") == "error"]
@@ -335,7 +335,7 @@ def test_03b_rail_and_strap_voltages_are_in_range():
     the rails and the boot straps sit in VOLTS, no pin is past its chip's supply, no part past
     its rating. The nets it can't solve are exactly NO_MODEL (and unconnected pins), so a net
     that silently drops out of the check fails here."""
-    from kicad_mcp.check_voltages import check_voltages
+    from kicad_mcp.checks.check_voltages import check_voltages
     _request()
     r = check_voltages(_project()["sch"], expect=VOLTS, rails={"VBUS": 5})
     # no fault, and the rated parts whose voltage nothing here gives are named, exactly UNSIMULATED
@@ -366,7 +366,7 @@ def test_05_placement_keeps_every_part_on_the_board_without_overlap():
     and the USB socket's mouth sits on the board edge. An edge connector may pass the edge on its
     mouth side only. Fails on a part off the board, an overlap or a mouth set back from the edge."""
     import pcbnew
-    from kicad_mcp.edge_check import check_edge_connectors
+    from kicad_mcp.pcb.edge_check import check_edge_connectors
     r = _placed()
     assert not r.get("overlaps_after") and not r.get("unplaced"), {k: r.get(k) for k in ("overlaps_after", "unplaced")}
     edge = check_edge_connectors(_project()["pcb"])
@@ -405,8 +405,8 @@ def test_07_board_checks_pass():
     """check_board with the design intent: every section but the drawing passes (ERC, voltages,
     design maths, stress, signals, DRC, edge connectors on the edge, copper). The drawing has its
     own stage, 07c, so a failure there doesn't hide one here. Fails with each section's failures."""
-    from kicad_mcp.design_check import check_board
-    from kicad_mcp.verdict import overall
+    from kicad_mcp.checks.design_check import check_board
+    from kicad_mcp.checks.verdict import overall
     _routed()
     r = check_board(_project()["sch"], skip=["drawing"])
     ran = {n for n, s in r["sections"].items() if not s.get("skipped")}
@@ -423,7 +423,7 @@ def test_07_board_checks_pass():
 def test_07c_schematic_drawing_is_clean():
     """The drawing section of check_board under the STYLE bar (no wire crossings, no floating caps,
     power entering at the start of the flow, no overlapping text) passes. Fails with each problem."""
-    from kicad_mcp.design_check import check_board
+    from kicad_mcp.checks.design_check import check_board
     _routed()
     r = check_board(_project()["sch"], skip=[n for n in _SECTIONS if n != "drawing"])
     assert not r["sections"]["drawing"].get("skipped"), r["sections"]["drawing"]
@@ -436,8 +436,8 @@ def test_07b_design_maths_are_worked_out_and_in_range():
     check that silently stops running fails here. check_stress knows every capacitor's voltage
     rating (from its Voltage field) and each it can simulate sees at most its derated rating; the
     passives it can't simulate are named, exactly UNSIMULATED."""
-    from kicad_mcp.design_check import check_design
-    from kicad_mcp.stress import check_stress
+    from kicad_mcp.checks.design_check import check_design
+    from kicad_mcp.checks.stress import check_stress
     sch = _project()["sch"]
     d = check_design(sch)
     assert d["needs"] == [], d["needs"]
@@ -454,7 +454,7 @@ def test_07b_design_maths_are_worked_out_and_in_range():
 def test_08_firmware_pins_match_the_board():
     """The firmware's pin file (LED on PC13, I2C1 on PB6/PB7, USART1, SWD, USB) matches the
     schematic. Fails on a pin wired elsewhere or a wrong chip."""
-    from kicad_mcp.firmware import check_firmware_pins
+    from kicad_mcp.sim.firmware import check_firmware_pins
     r = check_firmware_pins(_project()["sch"], _pins_file())
     assert r["passed"], r["findings"]
 
@@ -484,7 +484,7 @@ def test_09b_firmware_built_for_other_wiring_fails():
 
 def _check_package(pcb: str) -> dict:
     """fab_package with no waiver, checked against the board itself."""
-    from kicad_mcp.gerber_view import compare_gerbers_to_board
+    from kicad_mcp.output.gerber_view import compare_gerbers_to_board
     r = _package(pcb)
     assert r["ok"] and not r.get("warning") and "parts_without_part_number" not in r, r
     with zipfile.ZipFile(r["zip"]) as z:
@@ -528,11 +528,11 @@ def test_10b_every_part_has_a_3d_model():
     part whose model KiCad's own library doesn't ship (NO_KICAD_MODEL), and that one must be named.
     Fails naming the part (and, when no model resolves at all, KiCad's 3D model library is not
     installed: see the README)."""
-    from kicad_mcp.pcb_models_stackup import check_3d_models
+    from kicad_mcp.pcb.pcb_models_stackup import check_3d_models
     _routed()
     r = check_3d_models(_project()["pcb"])
     assert r["parts"] == len(load(_project()["pcb"]).GetFootprints()), r
-    from kicad_mcp.pcb_models_stackup import _resolve
+    from kicad_mcp.pcb.pcb_models_stackup import _resolve
     lib = Path(_resolve("${KICAD10_3DMODEL_DIR}/x", _project()["pcb"])).parent   # where check_3d_models looked
     assert lib.is_dir() and not any((lib / f).exists() for f in NO_KICAD_MODEL.values()), \
         "KiCad's library has this model now (or isn't installed): update NO_KICAD_MODEL"
@@ -553,7 +553,7 @@ def test_11_cost_of_a_batch_adds_up():
     """Every BOM line priced from a price record (test prices, not real ones): for 10 boards the
     total is the sum of each part's quantity, over all its lines, at its price break plus the PCB
     quote, with nothing missing. Fails on a wrong sum or a line left unpriced."""
-    from kicad_mcp.cost import estimate_cost, record_price
+    from kicad_mcp.output.cost import estimate_cost, record_price
     pkg = _stage("package", lambda: _check_package(_project()["pcb"]))
     store = str(_ROOT / "prices.json")
     need: dict = {}   # SW1 and SW2 are one part on two lines: bought together, at one break
@@ -600,11 +600,11 @@ def test_12_edits_flow_through_to_the_package_and_the_firmware():
     moved from GND to +3V3. After a sync and repair_routing: ERC has no error, DRC is clean, the
     package is complete again, the BOM and CPL show each change, and the firmware no longer finds
     the sensor at 0x76, while firmware built for 0x77 does. Fails on any change that doesn't arrive."""
-    from kicad_mcp.board import move_footprint
-    from kicad_mcp.board_repair import repair_routing
-    from kicad_mcp.schematic import set_symbol_field
-    from kicad_mcp.sch_nets import reconnect_pin
-    from kicad_mcp.sync import sync_pcb_from_schematic
+    from kicad_mcp.pcb.board import move_footprint
+    from kicad_mcp.pcb.board_repair import repair_routing
+    from kicad_mcp.sch.schematic import set_symbol_field
+    from kicad_mcp.sch.sch_nets import reconnect_pin
+    from kicad_mcp.design.sync import sync_pcb_from_schematic
     _routed()
     d = _ROOT / "edit"
     shutil.copytree(_project()["dir"], d)

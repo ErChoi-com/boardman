@@ -6,7 +6,7 @@ from __future__ import annotations
 from types import SimpleNamespace as NS
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import stress as ST
+from kicad_mcp.checks import stress as ST
 
 
 def _setup(findings=(), needs=(), buck_eff=0.85):

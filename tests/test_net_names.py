@@ -10,11 +10,11 @@ from __future__ import annotations
 import pcbnew
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_track, add_via, add_zone
-from kicad_mcp.sync import sync_pcb_from_schematic
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import add_track, add_via, add_zone
+from kicad_mcp.design.sync import sync_pcb_from_schematic
 
 HDR = "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
 
@@ -61,8 +61,8 @@ def test_a_via_keeps_the_net_it_was_given_even_on_other_copper(work):
     short vanished: DRC called it a dangling VSUPPLY via instead of a GND-to-VSUPPLY short. A via
     placed on its own with a net must keep that net (KiCad's own via tool marks such vias free), on
     every tool that places one."""
-    from kicad_mcp.pcb_extra import add_stitching_vias
-    from kicad_mcp.pcb_vias_arcs import add_via_advanced
+    from kicad_mcp.pcb.pcb_extra import add_stitching_vias
+    from kicad_mcp.pcb.pcb_vias_arcs import add_via_advanced
     pcb = _board(work)
     add_track(pcb, [[110, 110], [150, 110]], width_mm=1.0, layer="F.Cu", net="VSUPPLY")
     add_via(pcb, 120, 110, net="GND")

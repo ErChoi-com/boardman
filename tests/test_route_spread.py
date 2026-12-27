@@ -19,9 +19,9 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from kicad_mcp import board as B, routing as R
-from kicad_mcp.guided_route import route_analyze, route_board
-from kicad_mcp.rules import set_net_class
+from kicad_mcp.pcb import board as B, routing as R
+from kicad_mcp.pcb.guided_route import route_analyze, route_board
+from kicad_mcp.pcb.rules import set_net_class
 from kicad_mcp._copper.pcb.v2 import judge, polish
 
 

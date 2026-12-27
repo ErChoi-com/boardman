@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from kicad_mcp.routing import add_zone
+from kicad_mcp.pcb.routing import add_zone
 
 TIMEOUT_S = 120          # a 50 x 40 mm board opens in seconds; a hang never returns
 FONT = "No Such Font For KiCad Tests"
@@ -43,7 +43,7 @@ def _run(code, *args):
 
 def test_a_board_with_a_missing_font_opens_through_the_server(board):
     _with_font(board)
-    out = _run("import sys, kicad_mcp\nfrom kicad_mcp.board import board_info\n"
+    out = _run("import sys, kicad_mcp\nfrom kicad_mcp.pcb.board import board_info\n"
                "print('INFO', sorted(board_info(sys.argv[1])))", board)
     assert "INFO" in out, out
 
@@ -51,6 +51,6 @@ def test_a_board_with_a_missing_font_opens_through_the_server(board):
 def test_a_board_with_a_missing_font_fills_its_zones(board):
     add_zone(board, "", layer="F.Cu", polygon_mm=[[5, 5], [45, 5], [45, 35], [5, 35]], fill=False)
     _with_font(board)
-    out = _run("import sys, kicad_mcp\nfrom kicad_mcp.routing import fill_zones\nprint('FILL', fill_zones(sys.argv[1]))",
+    out = _run("import sys, kicad_mcp\nfrom kicad_mcp.pcb.routing import fill_zones\nprint('FILL', fill_zones(sys.argv[1]))",
                board)
     assert "FILL" in out, out
