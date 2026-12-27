@@ -423,3 +423,29 @@ def test_which_pads_are_joined_solidly_and_which_left_out(board, monkeypatch):
     how = {(f.GetReference(), p.GetNumber()): p.GetLocalZoneConnection() for f in load(board).GetFootprints() for p in f.Pads()}
     assert how["J1", "1"] == pcbnew.ZONE_CONNECTION_FULL and how["R1", "2"] == pcbnew.ZONE_CONNECTION_NONE
     assert how["J1", "2"] == how["R1", "1"] == pcbnew.ZONE_CONNECTION_INHERITED
+
+
+def test_four_layers_give_ground_and_the_busiest_supply_a_layer_each(work):
+    """Asked for four layers: ground whole on the first inside, the supply with the most pads on the second, no signal
+    on either, nothing open; a board with pours of its own gets no others; never fewer layers than it has."""
+    pcb = str(_new(work))
+    did = F._set_up(pcb, None, "jlcpcb", None, 4)
+    forget()
+    assert did["copper_layers"] == 4 and load(pcb).GetCopperLayerCount() == 4
+    assert {z.GetNetname(): z.GetLayerName() for z in load(pcb).Zones()} == {"GND": "In1.Cu", "+3V3": "In2.Cu"} or \
+        {z.GetNetname(): z.GetLayerName() for z in load(pcb).Zones()} == {"GND": "In1.Cu", "VBUS": "In2.Cu"}
+    assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 2)
+    forget()
+    assert load(pcb).GetCopperLayerCount() == 4 and len(load(pcb).Zones()) == 2
+    r = F.finish_board(pcb, tries=2)
+    forget()
+    assert r["ok"], r["left"]
+    assert not [t for t in load(pcb).GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetLayerName().startswith("In")]
+
+
+def test_labels_with_no_room_count_before_the_size():
+    row = lambda name, mm, **done: {"name": name, "open": 0, "errors": 0, "tracks_mm": 100.0, "vias": 1, "board_mm": mm,  # noqa: E731
+                                    "done": {"left": [], **done}}
+    rows = [row("small", [20, 20], labels_with_no_room=["R1"]), row("middle", [22, 22]), row("large", [25, 25]),
+            row("silk", [18, 18], left=["Silkscreen overlap"])]
+    assert [r["name"] for r in sorted(rows, key=F._rank)] == ["middle", "large", "small", "silk"]

@@ -56,6 +56,7 @@ FILL_TIMEOUT_S = 600          # longest wait for the refill of the stale-fill ch
 DENSE_MAX = 2500             # nodes solved directly; above, conjugate gradients
 CG_TOL = 1e-10               # relative residual
 CG_MAX_ITERS = 50_000
+COARSE_CELLS, COARSE_MAX = 40, 1000    # cells to a patch, patches at most, in the solver's coarse copy
 PASSIVE_PREFIXES = ("R", "C", "L", "FB", "F", "D", "TP", "H", "MH", "JP", "NT", "Y", "X")
 COPPER_KEYS = ("temp_rise_c", "drop_max", "feeds")
 NOT_CHECKED = ["switching (AC) current paths and loop areas: DC averages only",
@@ -761,17 +762,29 @@ def _solve(N: _Net, ref_nodes: list, columns: list[dict]):
 
 
 def _pcg(diag, ia, ib, g, B):
+    """Conjugate gradients on the network's matrix. Each step is corrected cell by cell and, for the slow part, on a
+    coarse copy: patches of COARSE_CELLS cells taken as one node each, solved directly."""
+    n = len(diag)
+    rows = np.concatenate([np.arange(n), ia, ib])
+    by_row = np.argsort(rows, kind="stable")
+    at = np.concatenate([np.arange(n), ib, ia])[by_row]
+    val = np.concatenate([diag, -g, -g])[by_row][:, None]
+    starts = np.flatnonzero(np.diff(rows[by_row], prepend=-1))
+
     def A(X):
-        Y = diag[:, None] * X
-        d = g[:, None] * X[ib]
-        np.add.at(Y, ia, -d)
-        d = g[:, None] * X[ia]
-        np.add.at(Y, ib, -d)
-        return Y
+        return np.add.reduceat(val * X[at], starts, axis=0)
+    patch = _patches(n, ia, ib)
+    m = int(patch.max()) + 1
+    coarse = np.bincount(patch[rows[by_row]] * m + patch[at], weights=val[:, 0], minlength=m * m).reshape(m, m)
+    coarse = np.linalg.inv((coarse + coarse.T) / 2)
+    by_patch = np.argsort(patch, kind="stable")
+    p_starts = np.flatnonzero(np.diff(patch[by_patch], prepend=-1))
+
+    def M(R):
+        return R / diag[:, None] + (coarse @ np.add.reduceat(R[by_patch], p_starts, axis=0))[patch]
     X = np.zeros_like(B)
     R = B.copy()
-    Z = R / diag[:, None]
-    P_ = Z.copy()
+    P_ = Z = M(R)
     rz = (R * Z).sum(0)
     bn = np.maximum(np.linalg.norm(B, axis=0), 1e-30)
     for _ in range(CG_MAX_ITERS):
@@ -782,12 +795,28 @@ def _pcg(diag, ia, ib, g, B):
         R -= alpha * AP
         if (np.linalg.norm(R, axis=0) <= CG_TOL * bn).all():
             return X
-        Z = R / diag[:, None]
+        Z = M(R)
         rz2 = (R * Z).sum(0)
         beta = np.where(rz != 0, rz2 / np.where(rz != 0, rz, 1), 0)
         P_ = Z + beta * P_
         rz = rz2
     raise RuntimeError(f"the copper solve did not converge in {CG_MAX_ITERS} iterations")
+
+
+def _patches(n: int, ia, ib) -> np.ndarray:
+    """A patch number (0, 1, ... with none left out) for each node: grown along the resistors from evenly spread nodes."""
+    patch = np.full(n, -1)
+    seeds = np.arange(0, n, max(COARSE_CELLS, -(-n // COARSE_MAX)))
+    patch[seeds] = np.arange(len(seeds))
+    while True:
+        a, b = patch[ia], patch[ib]
+        to, back = (a < 0) & (b >= 0), (b < 0) & (a >= 0)
+        if not to.any() and not back.any():
+            break
+        patch[ia[to]] = b[to]
+        patch[ib[back]] = a[back]
+    patch[patch < 0] = len(seeds)       # joined to the rest by the reference alone
+    return np.unique(patch, return_inverse=True)[1]
 
 
 # ----------------------------------------------------------------------------- the check
@@ -944,6 +973,10 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
         withg = [r for r in roots if any(n in ground for n in pins.get(r, {}).values())]
         gfeed = withg[0] if withg else None
         returns = {n: r for n in power_nets if (r := root(n)) in withg[1:]}     # each supply's current goes back to it
+        if returns:
+            warnings.append({"check": "feed", "why": f"supplies come in by {', '.join(withg)}: each one's ground current is "
+                             "taken to go back by its own connector. If their grounds are joined off the board too, name the "
+                             "way back in copper.feeds and check again"})
 
     # ---- injections: fixed ones per net, and per rail with an unplaced load the candidate consumers
     fixed: dict = {}          # net -> {(ref, pin-tuple): amps in} expressed by part pins later

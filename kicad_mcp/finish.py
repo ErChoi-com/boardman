@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 import pcbnew
@@ -22,7 +23,7 @@ from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
-SIZES = (0.9, 0.8, 1.0)   # of the size picked from the parts: tried side by side, the smallest clean one is kept
+SIZES = (0.9, 0.8, 1.0)   # of the size picked from the parts: tried side by side, the smallest that holds it all is kept
 ASPECT = 4 / 3
 FINE_PITCH_MM = 0.5     # pins this close need the finer class below to be reached
 FINE_CLASS = {"track_width_mm": 0.15, "clearance_mm": 0.15, "via_diameter_mm": 0.5, "via_drill_mm": 0.3}
@@ -58,16 +59,11 @@ def _size_for(b) -> tuple[float, float]:
     return math.ceil(w), math.ceil(h)
 
 
-def _ground_net(b) -> str | None:
-    """The ground net with the most pads."""
-    from .netlist_design import GROUND
-    n = {}
-    for f in b.GetFootprints():
-        for p in f.Pads():
-            name = p.GetNetname()
-            if name and GROUND.match(name.rsplit("/", 1)[-1]):
-                n[name] = n.get(name, 0) + 1
-    return max(n, key=n.get) if n else None
+def _largest_net(b, named) -> str | None:
+    """The net with the most pads among those whose name, without its sheet, the pattern matches."""
+    n = Counter(p.GetNetname() for f in b.GetFootprints() for p in f.Pads()
+                if named.match(p.GetNetname().rsplit("/", 1)[-1]))
+    return max(sorted(n), key=n.get) if n else None
 
 
 def _boxes(b, refs) -> list:
@@ -130,12 +126,17 @@ def _resize(pcb: str, w: float, h: float) -> bool:
     return True
 
 
-def _set_up(pcb: str, size, fab: str, loose=None) -> dict:
+def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None) -> dict:
     """What the board still lacks before it can be laid out: the fab's limits, a net class its finest pins can take,
-    an outline, a ground pour. What the user has set is left alone. loose: the parts not placed yet (None: all).
+    an outline, a ground pour (from four layers on, inside the board, with the supply that has the most pads on the
+    layer below it). What the user has set is left alone. loose: the parts not placed yet (None: all).
     Returns what was set."""
     from . import board, rules, routing
+    from .netlist_design import GROUND, POWER
     did = {}
+    if layers and layers > load(pcb).GetCopperLayerCount():
+        routing.set_copper_layers(pcb, layers)
+        did["copper_layers"] = layers
     b = load(pcb)
     ds = b.GetDesignSettings()
     if all(abs(mm(getattr(ds, rules._RULE_FIELDS[k])) - v) < 1e-6 for k, v in KICAD_RULES.items()):
@@ -167,16 +168,19 @@ def _set_up(pcb: str, size, fab: str, loose=None) -> dict:
         did["board_mm"] = [w, h]
         did["picked"] = not size and not stand
     b = load(pcb)
-    net = _ground_net(b)
-    if net and not any(not z.GetIsRuleArea() for z in b.Zones()):
-        layer = "B.Cu" if b.GetCopperLayerCount() == 2 else "In1.Cu"
-        routing.add_zone(pcb, net, layer=layer, fill=False)
-        did["pour"] = f"{net} on {layer}"
+    if not any(not z.GetIsRuleArea() for z in b.Zones()):
+        inside = b.GetCopperLayerCount() > 2
+        ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER) if inside else None
+        pours = {net: layer for net, layer in ((ground, "In1.Cu" if inside else "B.Cu"), (supply, "In2.Cu")) if net}
+        for net, layer in pours.items():
+            routing.add_zone(pcb, net, layer=layer, fill=False)
+        if pours:
+            did["pour"] = ", ".join(f"{net} on {layer}" for net, layer in pours.items())
     return did
 
 
 def layout_worker(spec: dict) -> dict:
-    """One try: place (spec['place']: all, or the named parts), route, measure. Runs in a process of its own (explore_core.run_all)."""
+    """One try: place (spec['place']: all, or the named parts), route, measure, and finish a clean one. Runs in a process of its own (explore_core.run_all)."""
     from .guided_route import route_board
     from .layout import auto_place
     pcb, t0, out = spec["pcb"], time.time(), {"name": spec["name"]}
@@ -190,7 +194,10 @@ def layout_worker(spec: dict) -> dict:
             out["unplaced"] = r.get("unplaced") or []
     out["place_s"] = round(time.time() - t0, 1)
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
-    return {**out, **_measure(pcb), "seconds": round(time.time() - t0, 1)}
+    out.update(_measure(pcb))
+    if _clean(out):
+        out["done"] = _finishing(pcb, [])
+    return {**out, "seconds": round(time.time() - t0, 1)}
 
 
 def _holes_to_corners(pcb: str, placing: set[str]) -> set[str]:
@@ -249,9 +256,11 @@ def _measure(pcb: str) -> dict:
 
 
 def _rank(r: dict) -> tuple:
-    """Fewest parts left off, then nets left open, then DRC errors, then the smallest board where the tries differ in
-    size, then copper."""
-    return (len(r.get("unplaced") or ()), r["open"], r["errors"], math.prod(r.get("board_mm") or ()),
+    """Fewest parts left off, then nets left open, then DRC errors, then labels with no room, then the smallest board
+    where the tries differ in size, then copper."""
+    done = r.get("done") or {}
+    return (len(r.get("unplaced") or ()), r["open"], r["errors"], len(done.get("left") or ()),
+            len(done.get("labels_with_no_room") or ()), math.prod(r.get("board_mm") or ()),
             r["tracks_mm"] + VIA_AS_MM * r["vias"], r["name"])
 
 
@@ -308,17 +317,18 @@ ROUTES = ({}, {"via_cost": 2}, {"ripup_rounds": 6, "effort": 2}, {"bend_cost": 1
 
 @mcp.tool()
 def finish_board(board_path: str, size_mm: list[float] | None = None, place: bool | None = None, tries: int = 6,
-                 seconds: int = 240, fab: str = "jlcpcb", order_files: bool = False) -> dict:
+                 seconds: int = 240, fab: str = "jlcpcb", order_files: bool = False, layers: int | None = None) -> dict:
     """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Sets what is still
     missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
-    and routes the board in several ways side by side, keeps the one with nothing open, no DRC error and the least
-    copper, pours ground on the top, tidies the labels and runs DRC. What you have set or placed yourself stays;
+    and routes the board in several ways side by side, pours ground on the top, tidies the labels, runs DRC
+    and keeps the one with nothing open, no DRC error, room for every label, and the smallest board or least copper. What you have set or placed yourself stays;
     mounting holes nobody has placed go to its corners. size_mm keeps the top left corner of an outline that is there.
     size_mm: [width, height] of the board; left out, an outline already drawn stays, else one is picked from the parts.
     place: true places every part that isn't locked again; false none; left out, those nobody has placed yet: off the
     board, or where sync_pcb_from_schematic set them down.
     tries: how many ways at most (it stops at the first round with a clean one). seconds: start no more rounds after
     this long. fab: 'jlcpcb' | 'pcbway' | 'oshpark'. order_files=True: fab_package too, when the board is clean.
+    layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside.
     Returns ok, what is left to fix (left), and the board's figures. A checkpoint is taken before the board is written."""
     from .checkpoints import checkpoint
     from .rules import FAB_PRESETS
@@ -329,6 +339,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         raise ValueError("size_mm wants [width, height], each 5 to 500")
     if not 1 <= tries <= 24 or not 10 <= seconds <= 3600:
         raise ValueError("tries wants 1 to 24, seconds 10 to 3600")
+    if layers not in (None, 2, 4, 6, 8):
+        raise ValueError("layers wants 2, 4, 6 or 8")
     pcb = Path(board_path).resolve()
     if pcb.suffix != ".kicad_pcb" or not pcb.exists():
         raise FileNotFoundError(f"{board_path} is not an existing .kicad_pcb")
@@ -340,14 +352,14 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         was = _as_it_is(pcb)
         base = str(E.copy_design(str(pcb), work / "base"))
         loose = _to_place(base) if place is None else None if place else set()
-        did = _set_up(base, size_mm, fab, loose)
+        did = _set_up(base, size_mm, fab, loose, layers)
         place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else sorted(loose)
         rows = _rounds(base, work, did, place, tries, seconds)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
             raise RuntimeError(f"no try finished: {rows[0]['error']}")
         best = good[0]
-        out = _finishing(best["pcb"], best.get("unplaced") or [])
+        out = best.get("done") or _finishing(best["pcb"], best.get("unplaced") or [])
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since
         if _as_it_is(pcb) != was:
             raise RuntimeError(f"{pcb.name} or its project or schematic was changed while finish_board was working: "
@@ -411,7 +423,10 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
             if size and place:
-                specs[-1]["board_mm"] = [math.ceil(v * SIZES[i % len(SIZES)]) for v in size]
+                part = SIZES[i % len(SIZES)]
+                specs[-1]["board_mm"] = [math.ceil(v * part) for v in size]
+                if part == min(SIZES):          # where it fits it is quick; the others don't wait for a board too full
+                    specs[-1]["route_s"] = 45
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]

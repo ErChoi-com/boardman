@@ -47,8 +47,8 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
-- one stretch per power net can stay thinner than its current asks where the copper round it leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper names it
-- the size finish_board picks is a guess from the parts' area (a third of the board); it grows a board that doesn't route and never shrinks one that does with room to spare
-- finish_board lays out one side: parts on the top, two copper layers poured; four layers get a ground plane on In1 and nothing on In2
+- one stretch per power net can stay thinner than its current asks for a long track, where the copper round it or the pin itself leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper works out how warm that stretch gets with the copper at its ends, and fails it when that is over the rise allowed; pads and pours are left out of that sum
+- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and a tenth and a fifth less each way, and grows a board that doesn't route; the shape stays 4 to 3
+- finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so

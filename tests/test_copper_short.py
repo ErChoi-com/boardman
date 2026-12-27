@@ -114,3 +114,40 @@ def test_each_supplys_current_goes_back_to_its_own_connector(work):
     # the way home named by hand still stands: both by J1, 3 A in the first stretch
     res = _C().check_copper(sch, {**it, "copper": {"drop_max": 0.05, "feeds": {"+5V": "J1", "+12V": "J2", "GND": "J1"}}})
     assert _ap(_worst(res, "track_current", "GND")["value"], 3.0)
+
+
+def test_the_solver_for_large_boards_gives_what_solving_directly_gives(monkeypatch):
+    """Over 2,500 nodes the network is solved step by step with a coarse copy to help. Copper is uneven: plane cells beside
+    thin tracks, parts of the net joined by the feed alone, single nodes. Same volts as numpy's direct solution."""
+    from kicad_mcp import copper_check as K
+
+    def gen(rng):
+        return {"w": rng.randint(3, 14), "h": rng.randint(3, 14), "tail": rng.randint(0, 60), "seed": rng.randint(0, 9999)}
+
+    def check(c):
+        r = np.random.default_rng(c["seed"])
+        N, ref = _Net(), None
+        ref = N.node()
+        for _ in range(2):                          # two sheets that only the feed joins, each with a chain of tracks
+            cells = [[N.node() for _ in range(c["w"])] for _ in range(c["h"])]
+            for y in range(c["h"]):
+                for x in range(c["w"]):
+                    if x:
+                        N.add(cells[y][x - 1], cells[y][x], 5e-4)
+                    if y:
+                        N.add(cells[y - 1][x], cells[y][x], 5e-4)
+            N.add(ref, cells[0][0], 10 ** r.uniform(-4, 0))
+            last = cells[-1][-1]
+            for _ in range(c["tail"]):
+                n = N.node()
+                N.add(last, n, 10 ** r.uniform(-4, 0))
+                last = n
+        lone = N.node()
+        N.add(ref, lone, 0.1)
+        cols = [{last: -1.0, lone: 2.0}, {cells[1][1]: 1.0}]
+        want = K._solve(N, [ref], cols)[1]
+        monkeypatch.setattr(K, "DENSE_MAX", 0)
+        got = K._solve(N, [ref], cols)[1]
+        monkeypatch.undo()
+        assert np.abs(got - want).max() <= 1e-7 * np.abs(want).max(), np.abs(got - want).max()
+    P.for_all(gen, check, seeds=range(25))
