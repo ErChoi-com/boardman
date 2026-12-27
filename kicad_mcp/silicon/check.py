@@ -5,6 +5,7 @@ In a process of its own (_child), since the chip's Verilog and its tests can han
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import shutil
 import subprocess
@@ -45,6 +46,18 @@ def _why(e: BaseException) -> str:
     return f"{line}{type(e).__name__}{f': {e}' if str(e) else ''}"
 
 
+def _call(test, chip) -> None:
+    """Runs one test. A test tells by an exception; one that gives something back told nothing, so it hasn't passed."""
+    said = test(chip)
+    if said is None:
+        return
+    if inspect.isgenerator(said) or inspect.iscoroutine(said) or inspect.isasyncgen(said):
+        if not inspect.isasyncgen(said):
+            said.close()
+        raise AssertionError("nothing in it ran, since it has a yield or is an async def: write it as a plain function")
+    raise AssertionError(f"it returned {said!r:.100}, which says nothing here: write what must hold as an assert")
+
+
 def run_tests(desc: Description) -> list[dict]:
     """[{test, passed, why?, waves?}] of the chip's test.py, in the order they stand in it."""
     spec = importlib.util.spec_from_file_location("chip_test", desc.folder / TESTS)
@@ -54,7 +67,7 @@ def run_tests(desc: Description) -> list[dict]:
     for name, test in [(n, f) for n, f in vars(module).items() if n.startswith(TEST_PREFIX) and callable(f)]:
         try:
             with ChipSim(built) as chip:
-                test(chip)
+                _call(test, chip)
             out.append({"test": name, "passed": True})
         except Exception as e:
             waves = desc.folder / WAVES / f"{name}.vcd"
@@ -62,7 +75,7 @@ def run_tests(desc: Description) -> list[dict]:
             traced = traced or build(desc, trace=True)
             try:
                 with ChipSim(traced, trace=waves) as chip:
-                    test(chip)
+                    _call(test, chip)
             except Exception:
                 pass                        # the same failure again: this run is for the file
             out.append({"test": name, "passed": False, "why": _why(e), "waves": str(waves)})

@@ -133,6 +133,32 @@ def test_what_check_says_of_a_chip_that_is_wrong_or_untested(work):
     assert r["passed"] is False and "still running" in r["why"]
 
 
+def test_a_test_that_never_ran_or_only_answers_has_not_passed(work):
+    """Catches: a test with a yield or an async one never runs, and one that returns what it compared tells nothing by it; each read as passed.
+    What each kind must give is written beside it: None passes, else a part of the reason."""
+    kinds = {"def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 0\n": None,
+             "def {}(chip):\n    chip.run(1)\n    return\n": None,
+             "def {}(chip):\n    chip.run(1)\n    assert chip.get('out') == 1\n": "AssertionError",
+             "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 1\n": "returned False",
+             "def {}(chip):\n    chip.run(1)\n    return chip.get('out') == 0\n": "returned True",
+             "def {}(chip):\n    return 0\n": "returned 0",
+             "def {}(chip):\n    assert False\n    yield\n": "nothing in it ran",
+             "async def {}(chip):\n    assert False\n": "nothing in it ran",
+             "async def {}(chip):\n    assert False\n    yield\n": "nothing in it ran"}
+    chip = _chip(work / "pass1", PASS1, "pass1")
+
+    def told(bodies):
+        (chip / C.TESTS).write_text("".join(b.format(f"test_{i}") for i, b in enumerate(bodies)), encoding="utf-8")
+        r = C.check(chip)
+        why = {t["test"]: t["why"] for t in r["tests_failed"]}
+        return r["passed"], r["tests_passed"], [b if (kinds[b] or "?") in why.get(f"test_{i}", "?") else why[f"test_{i}"] for i, b in enumerate(bodies)]
+
+    def by_hand(bodies):
+        good = [b for b in bodies if kinds[b] is None]
+        return len(good) == len(bodies), len(good), bodies
+    P.matches_reference(told, by_hand, lambda rng: rng.sample(list(kinds), rng.randint(1, 4)) if rng.random() < 0.8 else list(kinds)[:2], seeds=range(12))
+
+
 # ----------------------------------------------------------------------------- chip.json and the Verilog
 def test_a_wrong_description_is_refused_and_says_what(work):
     good = {"part": "PASS1", "top": "pass1", "sources": ["pass1.v"], "clock": {"pin": "clk", "hz": 1000}}

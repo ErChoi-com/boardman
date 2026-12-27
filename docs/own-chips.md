@@ -27,7 +27,8 @@ A chip is a folder. `examples/chips/` has three that work:
   ```
 
   `reset`, `spi` and the settings for [a layout](#layout) and [an FPGA](#on-an-fpga) can be left out. `kicad_mcp/silicon/description.py` lists every field.
-- **`test.py`:** functions named `test_...`, each given the chip fresh out of its reset.
+- **`test.py`:** functions named `test_...`, each given the chip fresh out of its reset. What must hold stands in an `assert`; a test that
+  returns something, or that has a `yield` or is `async`, fails and says so.
 
   ```python
   def test_counts_up(chip):
