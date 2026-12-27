@@ -854,6 +854,7 @@ SPREAD_MM = 3.0        # limits a group of parts may miss, added up, before its 
 class Placer:
     def __init__(self, parts, outline, spacing=None, edge=0.5, grid=0.5, ground_weight=None, tracks=None,
                  rules=None, two_sided=False, want=None):
+        self.together: list[list[str]] = []     # groups of refs the user wants close to each other
         self.two = two_sided            # parts on both sides; want: {ref: side} the user gave
         self.parts = parts
         self.rules = validate_rules(rules)
@@ -1543,11 +1544,16 @@ class Placer:
                     hug.setdefault(q.anchor[0].ref, []).append(q)
             theirs = {c.ref: ref for ref, cs in hug.items() for c in cs}
             group = {q.ref: q.stage or theirs.get(q.ref, q.ref) for q in seq}      # a power stage goes down whole
+            wished = set()
+            for flock in self.together:         # and so do parts the user wants together
+                mine = [r for r in flock if group.get(r) == r and r not in hug]
+                group.update({r: mine[0] for r in mine})
+                wished.update(mine)
             size = {}
             for q in seq:
                 size[group[q.ref]] = size.get(group[q.ref], 0.0) + q.area()
             seq.sort(key=lambda q: q.ref in theirs)         # the chip before its caps
-            first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs]
+            first = [q for q in seq if q.area() > small or q.stage or q.ref in stage_of or q.ref in hug or q.ref in theirs or q.ref in wished]
             turn = {ref: k for k, ref in enumerate(head)}
             first.sort(key=lambda q: (turn.get(group[q.ref], len(turn)), -size[group[q.ref]]))     # head, then the largest; a stage keeps its order
             seq = first + [q for q in seq if q not in first]
