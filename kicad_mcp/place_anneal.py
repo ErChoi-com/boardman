@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 
 from . import placer as P
 
@@ -148,18 +149,22 @@ def _centre(p, rects):
     return (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
 
 
-def _mst(pts) -> float:
+def _mst_edges(pts) -> tuple[float, list]:
+    """The shortest tree over the points: its length and its edges [(x1, y1, x2, y2)]."""
     n = len(pts)
     if n < 2:
-        return 0.0
+        return 0.0, []
     if n == 2:
-        return math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1])
+        (ax, ay), (bx, by) = pts
+        return math.hypot(ax - bx, ay - by), [(ax, ay, bx, by)]
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     dist = [math.inf] * n
+    parent = [0] * n
     left = list(range(1, n))
     u = 0
     total = 0.0
+    edges = []
     while left:
         ux, uy = xs[u], ys[u]
         bi, bd = -1, math.inf
@@ -167,11 +172,35 @@ def _mst(pts) -> float:
             d = math.hypot(xs[v] - ux, ys[v] - uy)
             if d < dist[v]:
                 dist[v] = d
+                parent[v] = u
             if dist[v] < bd:
                 bd, bi = dist[v], k
         u = left.pop(bi)
         total += bd
-    return total
+        q = parent[u]
+        edges.append((xs[q], ys[q], xs[u], ys[u]))
+    return total, edges
+
+
+def _mst(pts) -> float:
+    return _mst_edges(pts)[0]
+
+
+def _crossings(some, others) -> int:
+    """How many pairs, one segment from each list, cross (segments that only touch at an end don't)."""
+    n = 0
+    for ax, ay, bx, by in some:
+        dx, dy = bx - ax, by - ay
+        lx, hx = (ax, bx) if ax < bx else (bx, ax)
+        ly, hy = (ay, by) if ay < by else (by, ay)
+        for cx, cy, ex, ey in others:
+            if (cx < lx and ex < lx) or (cx > hx and ex > hx) or (cy < ly and ey < ly) or (cy > hy and ey > hy):
+                continue
+            if (dx * (cy - ay) - dy * (cx - ax)) * (dx * (ey - ay) - dy * (ex - ax)) < 0:
+                fx, fy = ex - cx, ey - cy
+                if (fx * (ay - cy) - fy * (ax - cx)) * (fx * (by - cy) - fy * (bx - cx)) < 0:
+                    n += 1
+    return n
 
 
 # ----------------------------------------------------------------------------- the constrained greedy placer
@@ -196,6 +225,26 @@ class ConstrainedPlacer(P.Placer):
                 if _overlap(r, bb) and _rect_hits_poly(r, poly):
                     return False
         return True
+
+    def edge_pose(self, p, e, frac) -> tuple[float, float, int]:
+        """(x, y, rotation) of connector p on board edge e, facing out, frac (0..1) of the way along it."""
+        b, g = self.box, self.grid
+        rot = self._edge_rot(p, e)
+        r = p.rect(0, 0, rot)
+        if e in ("left", "right"):
+            x = math.ceil((b[0] - r[0]) / g) * g if e == "left" else math.floor((b[2] - r[2]) / g) * g
+            y = P.snap(b[1] - r[1] + frac * max(b[3] - b[1] - (r[3] - r[1]), 0), g)
+        else:
+            x = P.snap(b[0] - r[0] + frac * max(b[2] - b[0] - (r[2] - r[0]), 0), g)
+            y = math.ceil((b[1] - r[1]) / g) * g if e == "top" else math.floor((b[3] - r[3]) / g) * g
+        if p.edge_hint:         # the footprint's "PCB Edge" marker goes on the real board edge
+            hx, hy = P.tf(p.edge_hint[0], p.edge_hint[1], rot)
+            ob = self.ol["bbox"]
+            if e in ("left", "right"):
+                x = (ob[0] if e == "left" else ob[2]) - hx
+            else:
+                y = (ob[1] if e == "top" else ob[3]) - hy
+        return round(x, 4), round(y, 4), rot
 
 
 def _parts(snapshot, refs, keep, obstacles):
@@ -289,7 +338,8 @@ class Annealer:
         self.nets = nets
         self.pnets = {p.ref: sorted({pd["net"] for pd in p.pads if pd.get("net") in nets}) for p in pl.parts}
         self.net_w = {st["sw_net"]: self.rules["sw_weight"] for st in pl.stages}
-        self.nl = {n: self._net_len(n) for n in nets}
+        self.crossable = {n for n in nets if not P.is_ground(n)} if self.rules["cross_weight"] > 0 else set()
+        self._measure_nets()
         for p in pl.parts:
             pl.placed_rects.setdefault(p.ref, p.rect())
         self.soft_refs = set()
@@ -311,7 +361,7 @@ class Annealer:
                 if qi is None or pi is None:
                     continue
                 (ax, ay), (bx, by) = self.pp[p.ref][pi], self.pp[q.ref][qi]
-                cap = self.rules["decap_max_mm"] if p.role == "decap" else self.rules["xtal_cap_max_mm"]
+                cap = P.decap_limit(p, self.rules) if p.role == "decap" else self.rules["xtal_cap_max_mm"]
                 # the rule's limit, tighter where greedy already did better (never looser than the rule)
                 self.leash.append((p.ref, pi, q.ref, qi, min(cap, max(1.5, math.hypot(ax - bx, ay - by) + 1.0)),
                                    p.ref in self.soft_refs))
@@ -344,20 +394,45 @@ class Annealer:
         self.pen_refs = set(self.soft_refs) | {t[0] for t in self.leash} | {t[2] for t in self.leash} | \
             {r for ring in self.loops for r, _ in ring} | set(self.limits_of)
         self.pen = self.penalty()
-        self.rats = sum(self.nl.values())
         # similar-sized partners for swaps (free-moving parts only)
         free = [p for p in self.mov if not self.edge[p.ref]]
         self.partners = {}
         for p in free:
             ap = p.area()
             self.partners[p.ref] = [q for q in free if q is not p and min(ap, q.area()) >= self.rules["swap_area_ratio"] * max(ap, q.area())]
+        self.hoppers = [p for p in self.mov if self.edge[p.ref]]
+        # an upright pin header takes its plug from above, so it may stand either way round; a terminal block may not
+        self.turns = {p.ref: self.pl.either_way(p) and re.search(r"Pin(Header|Socket).*Vertical", p.fpid) is not None
+                      for p in self.mov}
+        self.hop_rate = self.rules["edge_hop_share"] * len(self.hoppers) / max(len(self.mov), 1)
         bw, bh = self.box[2] - self.box[0], self.box[3] - self.box[1]
         self.rmax = self.rules["move_radius_ratio"] * max(bw, bh)
 
     # ---- cost
-    def _net_len(self, n):
+    def _net(self, n) -> tuple[float, list]:
+        """A net's weighted wiring length and its wires."""
         pp = self.pp
-        return self.net_w.get(n, 1.0) * _mst([pp[r][i] for r, i in self.nets[n]])
+        length, wires = _mst_edges([pp[r][i] for r, i in self.nets[n]])
+        return self.net_w.get(n, 1.0) * length, wires
+
+    def _cross(self, nets, wires) -> int:
+        """Crossings between the wires given for nets and those of every other net, and among nets themselves."""
+        nets = [n for n in nets if n in self.crossable]
+        rest = [e for n, es in self.wires.items() if n in self.crossable and n not in wires for e in es]
+        total = 0
+        for k, n in enumerate(nets):
+            total += _crossings(wires[n], rest)
+            for m in nets[k + 1:]:
+                total += _crossings(wires[n], wires[m])
+        return total
+
+    def _measure_nets(self):
+        """Every net's length and wires, and the whole board's crossings, from the parts as they stand."""
+        got = {n: self._net(n) for n in self.nets}
+        self.nl = {n: v[0] for n, v in got.items()}
+        self.wires = {n: v[1] for n, v in got.items()}
+        self.crossed = self._cross(sorted(self.nets), self.wires)
+        self.rats = sum(self.nl.values()) + self.rules["cross_weight"] * self.crossed
 
     def penalty(self) -> float:
         c = self.c_eff
@@ -445,19 +520,52 @@ class Annealer:
             for p, x, y, rot in old:
                 self._set(p, x, y, rot)
             return None
-        new_nl = {n: self._net_len(n) for n in nets}
+        new = {n: self._net(n) for n in nets}
+        new_nl = {n: v[0] for n, v in new.items()}
         d_rats = sum(new_nl[n] - old_nl[n] for n in nets)
         moved_soft = any(p.ref in self.pen_refs for p, *_ in changes)
         new_pen = self.penalty() if moved_soft else old_pen
+        new_wires, d_cross = {n: v[1] for n, v in new.items()}, 0
+        if self.crossable:
+            d_cross = self._cross(nets, new_wires) - self._cross(nets, {n: self.wires[n] for n in nets})
+            d_rats += self.rules["cross_weight"] * d_cross
         delta = d_rats + new_pen - old_pen
         if delta <= -1e-9 or (temp > 0 and (delta <= 0 or self.rng.random() < math.exp(-delta / temp))):
             self.nl.update(new_nl)
+            self.wires.update(new_wires)
+            self.crossed += d_cross
             self.rats += d_rats
             self.pen = new_pen
             return True
         for p, x, y, rot in old:
             self._set(p, x, y, rot)
         return False
+
+    def hop(self, p, temp) -> bool | None:
+        """Try a connector on another board edge, facing out of it, anywhere along it (as attempt)."""
+        was = self.edge[p.ref], p.overhang
+        e = self.rng.choice([x for x in ("left", "right", "top", "bottom") if x != was[0]])
+        x, y, rot = self.pl.edge_pose(p, e, self.rng.random())
+        self.edge[p.ref] = e
+        p.overhang = e if p.edge_hint else None
+        if self.turns[p.ref] and self.rng.random() < 0.5:
+            x, y, rot = self._turned_round(p, x, y, rot)
+        ok = self.attempt([(p, x, y, rot)], temp)
+        if not ok:
+            self.edge[p.ref], p.overhang = was
+        return ok
+
+    def step(self, frac, temp) -> bool | None:
+        """One random move, tried at this temperature."""
+        if self.hoppers and self.rng.random() < self.hop_rate:
+            return self.hop(self.rng.choice(self.hoppers), temp)
+        return self.attempt(self.propose(frac), temp)
+
+    def _turned_round(self, p, x, y, rot):
+        """(x, y, rotation) of a header standing the other way round in the same place."""
+        r, back = p.rect(x, y, rot), (int(round(rot)) + 180) % 360
+        r0 = p.rect(0, 0, back)
+        return round(r[0] - r0[0], 4), round(r[1] - r0[1], 4), back
 
     def _snap(self, v):
         return P.snap(v, self.g)
@@ -473,6 +581,8 @@ class Annealer:
         radius = max(g, self.rmax * (1.0 - frac) ** 2)
         k = max(1, int(radius / g))
         e = self.edge[p.ref]
+        if e and self.turns[p.ref] and rng.random() < self.rules["edge_turn_share"]:
+            return [(p, *self._turned_round(p, p.x, p.y, p.rot))]
         if e:  # an edge connector slides along its edge
             d = rng.randint(-k, k) * g or g * rng.choice((-1, 1))
             if e in ("left", "right"):
@@ -480,6 +590,13 @@ class Annealer:
             return [(p, round(p.x + d, 4), p.y, p.rot)]
         if self.groups and rng.random() < self.rules["group_move_share"]:   # shift a whole cluster: its tight layout survives
             grp = self.groups[rng.randrange(len(self.groups))]
+            if rng.random() < self.rules["group_turn_share"]:   # turn it about its chip, a quarter or a half
+                turn, (cx, cy) = rng.choice((90, 180, 270)), (grp[0].x, grp[0].y)
+                out = []
+                for q in grp:
+                    dx, dy = P.tf(q.x - cx, q.y - cy, turn)
+                    out.append((q, round(cx + dx, 4), round(cy + dy, 4), (q.rot + turn) % 360))
+                return out
             dx, dy = rng.randint(-k, k) * g, rng.randint(-k, k) * g
             if dx == 0 and dy == 0:
                 dx = g * rng.choice((-1, 1))
@@ -507,13 +624,13 @@ class Annealer:
         return [(p, round(p.x + dx, 4), round(p.y + dy, 4), p.rot)]
 
     def _state(self):
-        return {p.ref: (p.x, p.y, p.rot) for p in self.mov}
+        return {p.ref: (p.x, p.y, p.rot, self.edge[p.ref], p.overhang) for p in self.mov}
 
     def _restore(self, st):
         for p in self.mov:
-            self._set(p, *st[p.ref])
-        self.nl = {n: self._net_len(n) for n in self.nets}
-        self.rats = sum(self.nl.values())
+            x, y, rot, self.edge[p.ref], p.overhang = st[p.ref]
+            self._set(p, x, y, rot)
+        self._measure_nets()
         self.pen = self.penalty()
 
     def polish(self, passes=4):
@@ -546,7 +663,7 @@ class Annealer:
         ups = []
         for _ in range(40):
             before = self.cost()
-            if self.attempt(self.propose(0.0), 1e12):
+            if self.step(0.0, 1e12):
                 if self.cost() > before:
                     ups.append(self.cost() - before)
                 self._restore(start)
@@ -555,7 +672,7 @@ class Annealer:
         best, best_cost = start, self.cost()
         for i in range(iters):
             frac = i / iters
-            if self.attempt(self.propose(frac), t0 * (t_end / t0) ** frac):
+            if self.step(frac, t0 * (t_end / t0) ** frac):
                 c = self.cost()
                 if c < best_cost - 1e-9:
                     best, best_cost = self._state(), c
@@ -695,12 +812,18 @@ def principles_report(snapshot, moves, rules) -> dict:
     out["limits_checked"] = len(lims)
     out["limits_broken"] = broken
     for st in sorted(stages, key=lambda s_: s_["regulator"].ref):
-        ring = [pos(q, pd) for q, pd in st["ring"]]
+        loops = []      # through each input cap: the current takes the tightest
+        for c in st["cin"]:
+            mine = {pd.get("net"): pd for pd in c.pads}
+            ring = [(c, mine.get(pd.get("net"))) if q is st["cin"][0] else (q, pd) for q, pd in st["ring"]]
+            if all(pd is not None for _, pd in ring):
+                loops.append((_ring_len([pos(q, pd) for q, pd in ring]), c.ref))
+        loop, cap = min(loops)
         sw = [q.pad_pos(pd) for q in parts for pd in q.pads if pd.get("net") == st["sw_net"]]
         out["power_stages"].append({
             "regulator": st["regulator"].ref, "inductor": st["inductor"].ref,
-            "diode": st["diode"][0].ref if st["diode"] else None, "input_cap": st["cin"][0].ref,
-            "loop_mm": round(_ring_len(ring), 2), "sw_mm": round(_mst(sw), 2)})
+            "diode": st["diode"][0].ref if st["diode"] else None, "input_cap": cap,
+            "loop_mm": round(loop, 2), "sw_mm": round(_mst(sw), 2)})
     xs = [p for p in parts if p.role == "crystal" and p.anchor and p.anchor[0] is mcu]
     if xs:
         worst = 0.0

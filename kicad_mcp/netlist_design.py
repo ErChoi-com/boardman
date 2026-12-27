@@ -12,13 +12,16 @@ Text form (one statement per line, '#' starts a comment, quotes for values with 
     C1 C "100n 50V" 0603
     +12V: J1.1 U2.VIN C1.1              net: pins as REF.number or REF.pinname (all pins of that name)
     +3V3~GND: C10 C11 C12               two-pin parts: pin 1 to the first net, pin 2 to the second
-    NC: U1.PA0 U1.PA1
+    NC: U1.PA0 U1.GPIO1* U3.*           no connects; * covers the pins left over (never a supply pin)
+    Pin names are matched as KiCad spells them, without its overbars and subscripts (~{WP}/IO_{2} is WP/IO2), by
+    one half of a slashed name (IO2), and in any case; a footprint of - (or none) takes the symbol's own.
     intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON, saved as intent.json
 Dict form: {"parts": {ref: [symbol, value, footprint, sheet?]}, "nets": {name: [pins]}, "nc": [pins],
             "intent": {...}, "fields": {ref: {name: value}}}
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
@@ -48,7 +51,13 @@ SIZE = {"Device:R": ("Resistor_SMD", "R"), "Device:C": ("Capacitor_SMD", "C"), "
         "Device:Polyfuse": ("Fuse", "Fuse")}
 METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210": "3225", "1812": "4532",
           "2512": "6332"}
+# pins that feed a part or ground it, whatever type KiCad gave them (a USB-C socket's GND and VBUS are "passive")
+SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|(?:E|EX|POWER|THERMAL)?_?PAD|EARTH)$"
+                        r"|^[+-]?\d+V\d*$", re.I)
+SOURCES = re.compile(r"Connector|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
+                     r"Device:(?:L|D|Q|Battery|Fuse|FerriteBead|Polyfuse|Solar|Transformer)(?![A-Z])")  # a supply comes in by these
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
+OWN = "-"  # footprint: the one the symbol names itself
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
 FIXED_FIELDS = {"reference", "value", "footprint"}   # set by the part line itself, not NAME=value
 POWER = re.compile(r"^(\+.*|-\d.*|VCC\w*|VDD\w*|VBUS|VBAT|VIN|VSYS|VM|VMOT)$", re.I)
@@ -135,10 +144,10 @@ def parse(netlist) -> dict:
             raise ValueError(f"unknown keys {sorted(bad)}")
         parts = {}
         for ref, v in (netlist.get("parts") or {}).items():
-            if not isinstance(v, (list, tuple)) or len(v) not in (3, 4) or not all(isinstance(x, str) for x in v):
-                errs.append(f"{ref}: want [symbol, value, footprint, sheet?]")
+            if not isinstance(v, (list, tuple)) or len(v) not in (2, 3, 4) or not all(isinstance(x, str) for x in v):
+                errs.append(f"{ref}: want [symbol, value, footprint?, sheet?]")
                 continue
-            parts[ref] = (v[0], v[1], v[2], v[3] if len(v) == 4 else "main")
+            parts[ref] = (v[0], v[1], v[2] if len(v) > 2 else OWN, v[3] if len(v) == 4 else "main")
         nets = {}
         for k, v in (netlist.get("nets") or {}).items():
             if not isinstance(v, (list, tuple)) or not all(isinstance(x, str) for x in v):
@@ -181,10 +190,17 @@ def parse(netlist) -> dict:
                         nets[name] += [p for t in pins.split() for p in _expand_pin(t)]
                 else:
                     tok = shlex.split(line)
+                    if len(tok) == 3 or len(tok) > 3 and "=" in tok[3]:
+                        if re.match(r"[A-Za-z][\w.-]*:[A-Za-z]", tok[2]) or tok[2] in FP or tok[2] in METRIC:
+                            errs.append(f"L{i}: {tok[2]!r} is a footprint, where the value belongs: "
+                                        "'REF symbol value footprint'")
+                            continue
+                        tok.insert(3, OWN)
                     extra = [t for t in tok[4:] if "=" in t]
                     if len(tok) < 4 or len(extra) != len(tok) - 4:
                         errs.append(f"L{i}: part line wants 'REF symbol value footprint [NAME=value ...]', "
-                                    f"got {len(tok)} fields")
+                                    f"got {len(tok)} fields" + (f" ({line!r}: put quotes round a value with spaces)"
+                                                                if len(tok) > 4 else ""))
                         continue
                     fs = dict(t.split("=", 1) for t in extra)
                     for r in _expand_refs(tok[0]):
@@ -223,13 +239,40 @@ def _expand_pin(t: str) -> list[str]:
     return [f"{r}.{pin}" for r in _expand_refs(ref)]
 
 
+def _plain(name: str) -> str:
+    """A pin name as a person types it: '~{WP}/IO_{2}' -> 'WP/IO2'."""
+    return re.sub(r"[~_^]\{([^{}]*)\}", r"\1", name)
+
+
+def _spellings(names) -> dict[str, list[str]]:
+    """Each other way to write a symbol's pin names, upper case -> the KiCad names it can mean."""
+    out = defaultdict(list)
+    for n in names:
+        plain = _plain(n)
+        for w in {plain.upper(), *(h.strip().upper() for h in plain.split("/"))} - {""}:
+            out[w].append(n)
+    return out
+
+
+def _symbol_tree(lib_id: str, project_dir: Path | None):
+    from . import schematic as SC
+    from . import sexpr as S
+    t = S.parse(SC._resolve_symbol(lib_id, project_dir))
+    return t[0] if isinstance(t[0], list) else t
+
+
+def _own_footprint(lib_id: str, project_dir: Path | None) -> str:
+    """The footprint a symbol names itself; '' when it leaves the choice open."""
+    from . import sexpr as S
+    return next((p[2] for p in S.find(_symbol_tree(lib_id, project_dir), "property") if p[1] == "Footprint"), "")
+
+
 def _symbol_pins(lib_id: str, project_dir: Path | None):
     """name / number -> [numbers], units, types, and stack: number -> the numbers stacked with it (same
     unit, position and name, like USB-C's hidden VBUS/GND pins), which KiCad joins as one pin."""
     from . import schematic as SC
     from . import sexpr as S
-    t = S.parse(SC._resolve_symbol(lib_id, project_dir))
-    t = t[0] if isinstance(t[0], list) else t
+    t = _symbol_tree(lib_id, project_dir)
     units = {int(m.group(1)) for s in S.find(t, "symbol") if isinstance(s[1], str)
              for m in [re.search(r"_(\d+)_(\d+)$", s[1])] if m} - {0} or {1}
     out, types, at = defaultdict(list), {}, defaultdict(list)
@@ -245,6 +288,123 @@ def _symbol_pins(lib_id: str, project_dir: Path | None):
     return out, sorted(units), types, stack
 
 
+def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
+    """The full footprint name behind what a part line gave; ValueError says what to give instead."""
+    if fp in ("", OWN):
+        fp = _own_footprint(lib, project_dir)
+        if not fp:
+            raise ValueError(f"symbol {lib} names no footprint of its own: give one")
+    try:
+        full = _fp(fp, lib)
+    except KeyError:
+        raise ValueError(f"footprint {fp!r} is not an alias or Lib:Name" + _near_footprints(fp)) from None
+    flib, fname = full.split(":", 1)
+    try:
+        if (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").exists():
+            return full
+    except FileNotFoundError:
+        raise ValueError(f"no footprint library {flib}" + _near_footprints(fname)) from None
+    raise ValueError(f"no footprint {full}" + _near_footprints(fname, flib))
+
+
+def _near_footprints(name: str, lib: str | None = None) -> str:
+    from .board import near_footprints
+    near = near_footprints(name, lib)
+    return f" (near: {', '.join(near)})" if near else ""
+
+
+class _Pins:
+    """The pins of a netlist's parts: what 'REF.pin' means, and which are spoken for."""
+
+    def __init__(self, parts, pins_of, types, stack, errs):
+        self.parts, self.pins_of, self.types, self.stack, self.errs = parts, pins_of, types, stack, errs
+        self.used: dict[str, str | None] = {}
+        self.low: dict[str, str] = {}       # pin -> the name it was given, for active-low pins written without a bar
+        self.other = {ref: _spellings(self._names(ref)) for ref in pins_of}
+        self.name_of = {ref: {n: _plain(k) for k in self._names(ref) for n in ps[k]} for ref, ps in pins_of.items()}
+
+    def _names(self, ref) -> list[str]:
+        """The part's pin names; its other keys are pin numbers, each standing for itself."""
+        return [k for k, ns in self.pins_of[ref].items() if ns != [k]]
+
+    def _split(self, p, where) -> tuple[str, str] | None:
+        """(part, pin) of a REF.pin that can be looked up, or None once the error is noted."""
+        ref, dot, x = p.partition(".")
+        if not dot:
+            self.errs.append(f"{where}: {p!r} is not REF.pin")
+        elif ref not in self.parts:
+            self.errs.append(f"{where}: no part {ref}")
+        elif ref in self.pins_of:
+            return ref, x
+        return None
+
+    def find(self, p, where) -> list[str] | None:
+        """REF.number of every pin p means; None when it means none (the error is noted, unless the part's own
+        symbol error already says it)."""
+        got = self._split(p, where)
+        if not got:
+            return None
+        ref, x = got
+        pins, meant = self.pins_of[ref], self.other[ref].get(_plain(x).upper(), [])
+        if x not in pins and len(meant) == 1:
+            x = meant[0]
+            if x.startswith("~{") and "~" not in got[1] and not x.endswith(got[1]):
+                self.low[f"{ref}.{pins[x][0]}"] = got[1]
+        if x in pins:
+            return [f"{ref}.{n}" for n in pins[x]]
+        if meant:
+            say = f"could be {' or '.join(f'{_plain(k)} (pin {pins[k][0]})' for k in meant)}: give the number"
+        else:
+            say = self._near(ref, x)
+        self.errs.append(f"{where}: {ref} has no pin {x!r}; {say}")
+        return None
+
+    def _near(self, ref, x) -> str:
+        from .schematic import near_names
+        names = sorted(set(self.name_of[ref].values()))
+        near = near_names(x, names) or [n for n in names if n.upper().startswith(x.upper()[:2])][:4]
+        if not near and len(names) <= 16:
+            near = names
+        return f"try {', '.join(near)} (of {len(names)})" if near else f"its pins are {self._list(ref, self._numbers(ref))}"
+
+    def _numbers(self, ref) -> list[str]:
+        return sorted({n for v in self.pins_of[ref].values() for n in v},
+                      key=lambda n: [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", n)])
+
+    def _list(self, ref, numbers) -> str:
+        """'3 GPIO1, 4 GPIO2'."""
+        return ", ".join(f"{n} {self.name_of[ref][n]}".strip() if n in self.name_of[ref] else n for n in numbers)
+
+    def use(self, q, net):
+        """Mark a pin, and the pins stacked with it (wiring one wires them all)."""
+        ref, n = q.split(".", 1)
+        for m in self.stack[ref].get(n, [n]):
+            self.used[f"{ref}.{m}"] = net
+
+    def left(self, ref) -> list[str]:
+        return [n for n in self._numbers(ref) if f"{ref}.{n}" not in self.used]
+
+    def rest(self, p) -> list[str] | None:
+        """The pins still free that a 'REF.GPIO*' or 'REF.*' no-connect covers, supply pins aside: a supply pin
+        left open is a fault, so it stays an error until it is named. None when the pattern fits no pin at all."""
+        got = self._split(p, "NC")
+        if not got:
+            return None
+        ref, pat = got[0], fnmatch.translate(_plain(got[1]).upper())
+        fits = [n for n in self._numbers(ref) if any(re.match(pat, t) for t in (n, self.name_of[ref].get(n, "").upper()))]
+        if not fits:
+            self.errs.append(f"NC: {ref} has no pin like {got[1]!r}; {self._near(ref, got[1].replace('*', ''))}")
+            return None
+        free = set(self.left(ref))
+        return [f"{ref}.{n}" for n in fits if n in free and not self._supply(ref, n)]
+
+    def _supply(self, ref, n) -> bool:
+        """A pin that feeds or grounds the part, by its type or its name, or by those of a pin stacked with it."""
+        return any(self.types[ref].get(m) in ("power_in", "power_out") or
+                   any(SUPPLY_PIN.match(h.strip()) for h in self.name_of[ref].get(m, "").split("/"))
+                   for m in self.stack[ref].get(n, [n])) and self.types[ref].get(n) != "no_connect"
+
+
 def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     """Resolve aliases and pins. Returns (resolved, errors): resolved = parts with full ids, pins per
     ref, nets as REF.number lists."""
@@ -252,7 +412,10 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
     for ref, (sym, value, fp, sheet) in d["parts"].items():
         lib = SYM.get(sym, sym)
         if ":" not in lib:
-            errs.append(f"{ref}: symbol {sym!r} is not an alias or Lib:Name")
+            from .schematic import near_symbols
+            near = near_symbols(sym)
+            errs.append(f"{ref}: symbol {sym!r} is not an alias or Lib:Name"
+                        + (f" (near: {', '.join(near)})" if near else ""))
             continue
         try:
             pins_of[ref], units[ref], types[ref], stack[ref] = _symbol_pins(lib, project_dir)
@@ -260,88 +423,70 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
             errs.append(f"{ref}: {e.args[0] if e.args else e}")
             continue
         try:
-            full = _fp(fp, lib)
-        except KeyError:
-            errs.append(f"{ref}: footprint {fp!r} is not an alias or Lib:Name")
-            continue
-        flib, fname = full.split(":", 1)
-        try:
-            if not (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").exists():
-                errs.append(f"{ref}: no footprint {full}")
-        except FileNotFoundError:
-            errs.append(f"{ref}: no footprint library {flib}")
-        parts[ref] = (lib, value, full, sheet)
-    nets, used = {}, {}
-
-    def resolve(p, where):
-        if "." not in p:
-            errs.append(f"{where}: {p!r} is not REF.pin")
-            return []
-        ref, x = p.split(".", 1)
-        if ref not in d["parts"]:
-            errs.append(f"{where}: no part {ref}")
-            return []
-        if ref not in pins_of:
-            return []
-        nums = pins_of[ref].get(x)
-        if not nums:
-            names = sorted(k for k in pins_of[ref] if not k.isdigit())
-            near = [k for k in names if k.upper().startswith(x.upper()[:2])][:4]
-            errs.append(f"{where}: {ref} has no pin {x!r}" + (f" (try {', '.join(near)})" if near else ""))
-            return []
-        return [f"{ref}.{n}" for n in nums]
-
-    def use(q, net):    # a pin and the pins stacked with it (wiring one wires them all)
-        ref, n = q.split(".", 1)
-        for m in stack[ref].get(n, [n]):
-            used[f"{ref}.{m}"] = net
-
+            parts[ref] = (lib, value, _footprint(fp, lib, project_dir), sheet)
+        except ValueError as e:
+            errs.append(f"{ref}: {e}")
+    pins = _Pins(d["parts"], pins_of, types, stack, errs)
+    nets = {}
     for name, ps in d["nets"].items():
-        out = []
+        out, whole = [], True
         for p in ps:
-            for q in resolve(p, name):
-                if q in used and used[q] != name:
-                    errs.append(f"{q} on {used[q]} and {name}")
-                elif q not in used:
-                    use(q, name)
+            found = pins.find(p, name)
+            whole &= found is not None
+            for q in found or []:
+                if q in pins.used and pins.used[q] != name:
+                    errs.append(f"{q} on {pins.used[q]} and {name}")
+                elif q not in pins.used:
+                    pins.use(q, name)
                     out.append(q)
-        if len(out) < 2:
+        if len(out) < 2 and whole:  # with a pin already reported above, the count says nothing new
             errs.append(f"net {name}: {len(out)} pin")
         nets[name] = out
     nc = []
-    for p in d["nc"]:
-        for q in resolve(p, "NC"):
-            if used.get(q):
-                errs.append(f"{q} NC but on {used[q]}")
-            elif q not in used:
-                use(q, None)
+    for p in sorted(d["nc"], key=lambda p: "*" in p):   # pins named one by one first, then what is left over
+        for q in (pins.rest(p) if "*" in p else pins.find(p, "NC")) or []:
+            if pins.used.get(q):
+                errs.append(f"{q} NC but on {pins.used[q]}")
+            elif q not in pins.used:
+                pins.use(q, None)
                 nc.append(q)
     for ref in pins_of:
         if SYM.get(d["parts"][ref][0], d["parts"][ref][0]).startswith("Mechanical:"):
             continue
-        left = sorted({n for ns in pins_of[ref].values() for n in ns} - {q.split(".", 1)[1] for q in used
-                                                                          if q.split(".")[0] == ref})
+        for n in pins.left(ref):    # a pin the symbol itself calls 'no connect' needs no word from the user
+            if types[ref].get(n) == "no_connect" and f"{ref}.{n}" not in pins.used:
+                pins.use(f"{ref}.{n}", None)
+                nc.append(f"{ref}.{n}")
+        left = pins.left(ref)
         if left:
-            errs.append(f"{ref}: unconnected {','.join(left)} (net or NC)")
+            errs.append(f"{ref}: unconnected {pins._list(ref, left)} (net or NC; 'NC: {ref}.*' for all but supplies)")
     stacked = {f"{ref}.{n}": [f"{ref}.{m}" for m in ms] for ref, st in stack.items() for n, ms in st.items() if len(ms) > 1}
-    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked}, errs
+    return {"parts": parts, "nets": nets, "nc": nc, "units": units, "types": types, "stacked": stacked,
+            "active_low": [f"{q} ({_plain(pins.name_of[q.split('.')[0]].get(q.split('.')[1], ''))})" for q in sorted(pins.low)]}, errs
 
 
 @mcp.tool()
 def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: bool = True,
                         check_only: bool = False, pwr_flags: bool = True) -> dict:
-    """Whole design from a compact netlist (token-cheap; see the module doc for the grammar):
-      @sheet / 'REF symbol value footprint [NAME=value ...]' / 'NET: REF.pin ...' / 'A~B: R1 R2' / 'NC: ...' /
-      intent {json}
-    or {"parts": {ref: [sym, value, fp, sheet?]}, "nets": {...}, "nc": [...], "intent": {...},
+    """Whole design from a compact netlist, text with one statement a line ('#' starts a comment):
+      U1 MCU_ST_STM32F1:STM32F103C8Tx STM32F103C8T6 - LCSC=C8734   REF symbol value footprint [NAME=value ...]
+      R1-R4 R 10k 0603            a range of refs; footprint - (or none) = the symbol's own
+      C1 C "100n 50V" 0603        quotes round a value with spaces
+      GND: U1.VSS C1.2 J1.4       net: pins by number or name (a name takes every pin of that name)
+      +3V3~GND: C1 C2             two-pin parts: pin 1 to the first net, pin 2 to the second
+      NC: U1.PC13 U1.PA* U2.*     no connects; * takes the pins left over, never a supply pin
+      @power                      the parts below go on sheet "power" (none: one flat sheet)
+      intent {"rails": {"+5V": {"nom": 5, "max_a": 3}}}       one line of JSON (check.board's help says what)
+    or {"parts": {ref: [sym, value, fp?, sheet?]}, "nets": {...}, "nc": [...], "intent": {...},
         "fields": {ref: {name: value}}}. Fields (LCSC=C8734, MPN=...) go on the symbol and travel to the board.
     Aliases: symbols R C CP L FB D DS DZ TVS LED Y Y4 F SW TP NMOS PMOS NPN PNP MH; footprints 0402..2512
     (by symbol kind), SOT23(-5/-6) SOT223 TO263-5 SOIC8 SMA SMB SMC SOD123 SOD323 X3225 MH3 TP1, or Lib:Name.
-    Pins: REF.number or REF.pinname. Nets named like GND / +3V3 / VCC* become power symbols.
+    Pin names in any case, overbars and subscripts left out, one half of a slashed name will do. Nets named like GND / +3V3 / VCC* become power symbols.
     Validates everything first and fails with every error (one line each) before writing a file;
     check_only=True stops there. directory: empty, new, or a project create.project made there with
     nothing placed yet (its create.symbol / create.footprint libraries are used); a failed build leaves
-    it as it was. pwr_flags: a PWR_FLAG on each power net no power-output pin drives. Builds <directory>/<name>.kicad_pro with one sub-sheet per @sheet
+    it as it was. pwr_flags: a PWR_FLAG on each power net no power-output pin drives. Builds
+    <directory>/<name>.kicad_pro with one sub-sheet per @sheet
     (flat if none), auto-laid-out sheets, intent.json, ERC, and (pcb=True) the synced board.
     Returns {ok, parts, nets, sheets, erc:{e,w}, pcb:{added, nets}} - terse by design."""
     d = parse(netlist)
@@ -354,13 +499,18 @@ def design_from_netlist(directory: str, name: str, netlist: str | dict, pcb: boo
     if why:
         raise FileExistsError(why)
     if check_only:
-        return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"])}
+        return {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"]), **_active_low(res)}
     before = {q: q.read_bytes() if q.is_file() else None for q in out.rglob("*")} if out.exists() else None
     try:
         return _build(out, name, d, res, pcb, pwr_flags)
     except BaseException:
         _restore(out, before)
         raise
+
+
+def _active_low(res: dict) -> dict:
+    """The pins written without the bar KiCad draws over them: a low level does what the name says."""
+    return {"active_low": res["active_low"]} if res["active_low"] else {}
 
 
 _KEEP = ("sym-lib-table", "fp-lib-table", "fp-info-cache")   # besides *.kicad_sym, *.pretty
@@ -461,10 +611,27 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
         sch_nets.name_nets(str(files[s]), {ps[0]: n for n, ps in nets.items() if len(spans[n]) == 1})
         sch_autoplace.tidy_fields(str(files[s]))  # a name label may have landed on a Reference or Value
     flags = []
+    type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
+
+    def fed(ps) -> bool:
+        """Current can come in on this net by something drawn there (a connector, a coil, a diode, a switch), or it is a
+        supply a chip makes inside itself: only supply pins and capacitors. Any other is left to ERC to complain about."""
+        return any(source(q) for q in ps) or inner(ps)
+
+    def source(q) -> bool:
+        ref = q.split(".")[0]
+        lib = res["parts"][ref][0]
+        if lib == "Device:R":       # a resistor feeds the net if its other end is a rail or comes from outside
+            return any(n for n, ps in res["nets"].items() if q not in ps and any(p.split(".")[0] == ref for p in ps) and (
+                POWER.match(n) or any(SOURCES.match(res["parts"][p.split(".")[0]][0]) for p in ps)))
+        return SOURCES.match(lib) is not None
+
+    def inner(ps) -> bool:
+        return all(type_of(q) == "power_in" or res["parts"][q.split(".")[0]][0] in FLAG_PREFER for q in ps)
     if pwr_flags:  # a power net with no power-output pin on it gets one PWR_FLAG (ERC: input power not driven)
         for n, ps in res["nets"].items():
-            if (GROUND.match(n) or POWER.match(n)) and not any(
-                    res["types"][q.split(".")[0]].get(q.split(".", 1)[1]) == "power_out" for q in ps):
+            types = {type_of(q) for q in ps}
+            if "power_out" not in types and (GROUND.match(n) or POWER.match(n) or "power_in" in types and fed(ps)):
                 # a flag hangs off a lone two-pin part's end (caps first) - connector pins sit a pitch apart
                 kind = lambda q: (0 if res["parts"][q.split(".")[0]][0] in FLAG_PREFER else
                                   1 if len(res["types"][q.split(".")[0]]) == 2 else 2, q)
@@ -479,8 +646,15 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     errs_ = [v for v in viol if v.get("severity") == "error"]
     result = {"ok": 1, "parts": len(res["parts"]), "nets": len(res["nets"]), "sheets": lay,
               "erc": {"e": len(errs_), "w": len(viol) - len(errs_),
-                      "types": sorted({v.get("type") for v in viol})},
-              "flags": flags, "sch": str(root)}
+                      "types": sorted({v.get("type") for v in viol}),
+                      **({"errors": [f"{v.get('description')}: " + "; ".join(i.get("description", "") for i in v.get("items", []))
+                                     for v in errs_]} if errs_ else {})},
+              "flags": flags, "sch": str(root), **_active_low(res)}
+    # a flag tells ERC that a net is fed. Where only supply pins and capacitors hang on it, nothing drawn feeds it.
+    unfed = [n for n in flags if not GROUND.match(n) and (inner(res["nets"][n]) or not fed(res["nets"][n]))]
+    if unfed:
+        result["note"] = (f"{', '.join(unfed)}: nothing drawn there feeds it. Right for a supply a chip makes inside "
+                          "itself (its pin wants just a capacitor), a missing source for any other")
     if pcb:
         from .sync import sync_pcb_from_schematic
         sy = sync_pcb_from_schematic(str(root))

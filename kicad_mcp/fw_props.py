@@ -76,7 +76,7 @@ def spec(schematic: str, intent: dict, root: Path) -> dict:
     if not isinstance(fwi, dict):
         raise Missing("intent has no 'firmware' section (dir, elf, pins, hid, report)")
     d = (root / fwi.get("dir", ".")).resolve()
-    S = FW._Sch(schematic, None)
+    S = FW._Sch(schematic, None, fitted=True)
     pins = FW.read_firmware(str(d / fwi.get("pins", "pins.json")))["pins"]
     _, buttons = FW._leds_buttons(S)
     label = {p: v.get("label") for p, v in pins.items()}
@@ -230,19 +230,20 @@ def host_build(sp: dict) -> ctypes.CDLL:
     cc = next((c for c in ("cc", "gcc", "clang") if shutil.which(c)), None)
     if cc is None:
         raise Missing("no C compiler (cc, gcc or clang) on PATH to build the firmware's logic for this PC")
+    flags, files = ["-DTW_HOST", "-O1", "-w", "-I", str(sp["dir"])], [str(sp["dir"] / s) for s in srcs]
     # one folder per set of sources: rebuilt only when they change, and never deleted while a loaded
-    # library holds it (Windows locks a loaded DLL)
-    h = hashlib.sha1((cc + _MOCK).encode())
-    for f in sorted(Path(sp["dir"]).glob("*.[ch]")):
-        h.update(f.name.encode() + f.read_bytes())
+    # library holds it (Windows locks a loaded DLL). Told by what the compiler reads, headers from anywhere included
+    r = subprocess.run([cc, "-E", *flags, *files], capture_output=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise RuntimeError(f"building the firmware for this PC failed: {r.stderr.decode('utf-8', 'replace')}")
+    h = hashlib.sha1((cc + _MOCK + "\0".join(flags)).encode() + r.stdout)
     work = Path(tempfile.gettempdir()) / "tw_host" / h.hexdigest()[:16]
     lib = work / ("fw.dll" if sys.platform == "win32" else "fw.so")
     if not lib.is_file():
         work.mkdir(parents=True, exist_ok=True)
         (work / "tw_mock.c").write_text(_MOCK, encoding="utf-8")
         tmp = work / f"build{os.getpid()}{lib.suffix}"
-        r = subprocess.run([cc, "-DTW_HOST", "-shared", "-fPIC", "-O1", "-w", "-I", str(sp["dir"]), "-o", str(tmp),
-                            str(work / "tw_mock.c"), *[str(sp["dir"] / s) for s in srcs]],
+        r = subprocess.run([cc, *flags, "-shared", "-fPIC", "-o", str(tmp), str(work / "tw_mock.c"), *files],
                            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         if r.returncode:
             raise RuntimeError(f"building the firmware for this PC failed: {r.stderr}")

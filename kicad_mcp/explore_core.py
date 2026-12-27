@@ -416,7 +416,7 @@ def choose(rows: list[dict], cur: dict, target: Path, file_key: str, apply: bool
 def _main(spec_file: str, out_file: str) -> None:
     spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
     mod, fn = spec["worker"].split(":")
-    if not mod.startswith("kicad_mcp.explore_"):
+    if not mod.startswith("kicad_mcp.explore_") and mod != "kicad_mcp.finish":
         raise ValueError(f"not an explore worker: {spec['worker']}")
     t0 = time.time()
     try:

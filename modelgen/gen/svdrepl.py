@@ -1426,16 +1426,36 @@ def _g0_exti(sp):
     return props
 
 
+CHANNEL_IRQ = re.compile(r"_CH(?:ANNEL)?(\d+)$", re.I)      # GPDMA1_CH3, GPDMA1_Channel3
+
+
+def _gpdma(sp):
+    """Constructor arguments of BoardmanGpdma for an SVD block of its layout, or None: RM0481's (H5) and RM0456's
+    (U5) GPDMA, MISR at 0x0C, then a bank of registers per channel from 0x50 on, 0x80 apart. The channels are the
+    ones the SVD gives a control register."""
+    lay = {}
+    for n, o in sp.get("layout", ()):
+        lay.setdefault(n, set()).add(o)
+    channels = len(lay.get("C#CR", ()))
+    bank = {"C#LBAR": 0x50, "C#FCR": 0x5C, "C#SR": 0x60, "C#CR": 0x64, "C#SAR": 0x9C, "C#DAR": 0xA0, "C#LLR": 0xCC}
+    if not channels or lay.get("MISR") != {0x0C} or \
+            any(lay.get(n) != {o + 0x80 * c for c in range(channels)} for n, o in bank.items()):
+        return None
+    return {"numberOfChannels": str(channels)}
+
+
 # class: (C# file in MODELS, {"takes_ports", "takes_wire"}, constructor arguments for an SVD block or None)
 OWN_MODELS = {
     "IRQControllers.BoardmanExtiG0": ("BoardmanExtiG0.cs", {"takes_ports", "takes_wire"}, _g0_exti),
+    "DMA.BoardmanGpdma": ("BoardmanGpdma.cs", set(), _gpdma),
 }
 
 
 def own_models(gen, S) -> list:
     """Blocks Renode has no right class for, given ours: an EXTI of the C0/G0 layout (Renode's STM32F4_EXTI has
     no EXTICR or IMR1 there; STM32WBA_EXTI files rising edges as falling, keeps RPR1/FPR1 on a write of 1 and
-    drops IMR1: reports/gpio_exti.md). Lines the class does not have lose their interrupt wiring."""
+    drops IMR1: reports/gpio_exti.md), and a GPDMA (Renode's runs a block without waiting for its peripheral's
+    request: reports/newer_stm32.md). Lines the class does not have lose their interrupt wiring."""
     notes = []
     for n, g in gen.items():
         if not g.get("svd"):
@@ -1449,12 +1469,19 @@ def own_models(gen, S) -> list:
             g.update(type=cls, props=props, own=OWN_MODELS[cls][0], links=g.get("links", []), copied=[], assumed=[])
             g["from"] = f"own model, arguments from the SVD (was {g.get('from')})"
             mask = lambda b: int(props.get(f"lines{b}", "0"), 16) | int(props.get(f"configurableLines{b}", "0"), 16)
-            have = {i + 32 * (b - 1) for b in (1, 2) for i in range(32) if mask(b) >> i & 1}
+            if "numberOfChannels" in props:      # output k is channel k's interrupt, which the SVD names so
+                for name, line in g["svd"][1].get("irqs", {}).items():
+                    m = CHANNEL_IRQ.search(name)
+                    if m:
+                        g["irqs"].setdefault(m.group(1), []).append(line)
+                        g["unwired"] = [u for u in g.get("unwired", ()) if u[0] != name]
+            have = set(range(int(props["numberOfChannels"]))) if "numberOfChannels" in props else \
+                {i + 32 * (b - 1) for b in (1, 2) for i in range(32) if mask(b) >> i & 1}
             dropped = sorted(int(c) for c in g["irqs"] if c.isdigit() and int(c) not in have)
             for c in dropped:
                 g["irqs"].pop(str(c))
             if dropped:
-                notes.append(f"{n}: lines {dropped} not in the SVD's IMR fields: their interrupt wiring dropped")
+                notes.append(f"{n}: lines {dropped} are not in the SVD's block: their interrupt wiring dropped")
             break
     return notes
 

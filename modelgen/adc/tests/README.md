@@ -246,7 +246,9 @@ RCNR = 1 on L151 (§12.15.3 p.294); ADCAL or CFGR1/CFGR2 writes with ADEN = 1 on
     FIFO full, but ADC_ISR.OVR (§33.6.1 p.1342) is set when a conversion completes "while EOC was already
     set". `I_FIFO_OVR` is therefore "not known"; `G` is written to pass under either reading (it waits for OVR
     and checks the first DR read, channel 1). Whether EOC stays 1 while the FIFO still holds data is not
-    stated (`I_FIFO_EOC_AFTER_FIRST_READ`, "not known").
+    stated (`I_FIFO_EOC_AFTER_FIRST_READ`, "not known"). `stop()` therefore reads DR eight times: it first read
+    only until EOC = 0, which is the same unstated thing used by the test itself, and left old results in the
+    FIFO of any model where a read clears EOC (as Fig.241 p.1304 draws it).
 29. **U575, calibration factors:** values after calibration are not given (`B_CALFACT2_IDX0`, "not known").
     Index 1001 is said to be "reset" once a calibration completes (note p.1281); the expectation reads that as
     the Table 309 reset value 0x3000 1100. The "extended calibration mode" exists "on some product versions"
@@ -284,3 +286,64 @@ RCNR = 1 on L151 (§12.15.3 p.294); ADCAL or CFGR1/CFGR2 writes with ADEN = 1 on
 40. **PY32F030, overrun flag wording:** ADC_ISR.OVR (§14.10.1 p.149) reads "set when EOC is set, indicating a new
     conversion has completed" in the Chinese text; §14.5.2 p.143 (OVR when a conversion completes while EOC = 1)
     is used.
+
+## Third set: STM32G071, STM32L476, STM32H562
+
+Written the same way, from the reference manuals only, and only compiled.
+
+| chip | firmware | expected results | sources | manual |
+|---|---|---|---|---|
+| STM32G071 | `g071.c` | `g071.expected.json` (72 words, 3 "not known") | `g071.sources.md` | RM0444 Rev 6 |
+| STM32L476 (ADC1) | `l476.c` | `l476.expected.json` (59 words, 4 "not known") | `l476.sources.md` | RM0351 Rev 11 |
+| STM32H562 (ADC1) | `h562.c` | `h562.expected.json` (67 words, 3 "not known") | `h562.sources.md` | RM0481 Rev 6 |
+
+Build as above with `-mcpu=cortex-m0plus` (G071), `-mcpu=cortex-m4` (L476) or `-mcpu=cortex-m33` (H562); no warnings
+with `-Wall -Wextra` (1.9 to 2.8 KiB). `link.ld` is unchanged. H562 uses the non-secure addresses, TrustZone off.
+`one(ch, n)` (L476, H562) uses codes n (EOC) and n + 1 (ADSTART clear); `stop(n)` (H562) uses only n. At reset clocks
+the "must not happen" loops make a run take a few seconds on a real L476 (4 MHz).
+
+Chip-specific (`I`) tests and differences from the closest older chip:
+- G071 (from C011): the calibration → ADEN window of C011 is not in RM0444, so that test is dropped (item 41). Added:
+  WAIT mode; AUTOFF (no ADRDY, conversions still run); DISCEN (one conversion per ADSTART, ADSTART cleared at EOC,
+  EOS only after the last); SCANDIR without effect when CHSELRMOD = 1; SQx after the first 1111 ignored; ADVREGEN
+  off and on again with CALFACT kept. ADEN needs ADVREGEN = 1 (on L0x3 the hardware sets it).
+- L476 (from G431): ALIGN is CFGR bit 5 (G431, H562: bit 15). GPIOx_ASCR must connect each pin to the ADC (L47x/L48x
+  only). SYSCLK is MSI 4 MHz. DMA request by DMA_CSELR, no DMAMUX. Added: AUTDLY; OFR1 offset (signed result);
+  synchronous clock (CKMODE = 10) with ADCSEL = 00; ASCR bit opened (`I_ASCR_OPEN_CH5`, "not known") and closed.
+- H562 (from G431, GPDMA from U575): DR has a three-stage FIFO. With OVRMOD = 0, OVR comes with the *fourth* unread
+  result and the first three are read back in order (`G`); three unread results give no OVR, and one read clears EOC
+  although data are left (`I_FIFO_*`); with OVRMOD = 1 the FIFO is off and OVR comes with the second. No LDORDY
+  flag (unlike U575). Added: AUTDLY; OFR1 with SATEN and OFFSETPOS; synchronous clock (CKMODE = 10).
+- L476 and H562 keep G431's four-ADC-cycle ADEN window, CALFACT write, and DEEPPWD clearing ADVREGEN.
+
+| chip | ADC clock | pins (analog) | DMA |
+|---|---|---|---|
+| G071 | PCLK/2 (CKMODE = 01), HSISYS 16 MHz | PA1, PA3, PA5 (datasheet; MODER = 11, also the reset state) | DMAMUX ch 0 (request 5 = ADC) → DMA1 ch 1 (stated in RM0444 §11.3.2 p.297) |
+| L476 | SYSCLK = MSI 4 MHz (RCC_CCIPR.ADCSEL = 11, CKMODE = 00); /256 and HCLK/2 in I | PC0, PC2, PA0 (datasheet; MODER = 11 and GPIOx_ASCR = 1) | DMA1 channel 1, DMA_CSELR.C1S = 0000 (Table 46 p.341) |
+| H562 | HCLK = HSI 32 MHz (RCC_CCIPR5.ADCDACSEL = 000, the reset value); /256 and HCLK/2 in I | PA1, PA6, PB1 (datasheet; no GPIO write, analog after reset, §13.4.1 p.627) | GPDMA1 channel 0, REQSEL = 0 = adc1_dma (Table 142 p.680), BNDT = 12 bytes |
+
+### What the manuals left unclear (continued)
+
+41. **G071, ADEN right after calibration:** RM0444 has no "four ADC clock cycles" caution (as L0x3, item 27); ADCAL = 0
+    is the only stated condition (§15.12.3 p.384). Not tested; the firmware waits before the first enable. RM0444 does
+    ask for ten ADC clocks between ADEN and ADDIS on a fast bus (note p.348); the firmware never comes near that.
+42. **G071, same as C011:** resolution format (§15.4.2 p.358 "always 12 bits wide" against Fig.44 p.362; the figure is
+    followed, item 16) and CCRDY with the ADC disabled (item 15). That ADSTART is ignored before CCRDY (§15.3.12
+    p.355) is not tested, because the time CCRDY takes is not given.
+43. **G071, AUTOFF:** ADSTART needs ADEN = 1 (§15.3.7 p.352), so ADEN is set first; what ADEN reads after the automatic
+    power-off (§15.6.2 p.366) is not stated and not recorded.
+44. **L476, pin without GPIOx_ASCR:** the bit "must be set" (§8.5.12 p.313); what is converted otherwise is not stated.
+45. **L476, ADCSEL = 00 with CKMODE = 00** (no clock at all): not stated, not tested. ADCSEL is described as the clock
+    of the "ADC interface" (§6.4.28 p.271, as item 12), while §18.4.3 p.507 and Fig.67 p.508 take the synchronous
+    clock straight from HCLK; `I_SYNC_CLOCK_CH5` follows the latter.
+46. **L476 and H562, CALFACT:** the wording conflict of item 10 is here too (RM0351 p.514 / p.608, RM0481 p.1210 /
+    p.1307); only the readback is tested. Deep-power-down loses the calibration (p.512, p.1208), but whether the
+    CALFACT register is cleared is not stated; not tested.
+47. **H562, DR FIFO:** the OVRMOD = 0 paragraph (§28.4.26 p.1240) says both that data are kept "up to ADC_DR FIFO depth"
+    and that the FIFO "is disabled"; ADC_ISR.OVR (§28.6.1 p.1279) is worded as on chips without a FIFO. Fig.272
+    p.1241 shows the FIFO working with OVRMOD = 0 and OVR only at the fourth unread result, and Table 279 p.1198
+    lists three stages, so the expectations follow the figure. Whether ADSTP empties the FIFO is not stated; the
+    firmware reads DR three times after each stop. (RM0456 Fig.241 p.1304 shows the same for U575 with eight stages;
+    `u575.c` does not judge by it: its two `I_FIFO_*` flags are "not known", item 28.)
+48. **H562, not tested:** SMPTRIG / SWTRIG (SWTRIG "starts" a conversion, p.1216, but may be written only with
+    ADSTART = 0, p.1290) and BULB. ADC_OR.OP0 (p.1308) concerns INP0/INN1 only, not channels 1, 3, 5.

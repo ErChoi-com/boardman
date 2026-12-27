@@ -5,7 +5,6 @@ Coordinates are schematic millimetres, Y pointing down, like KiCad shows them. K
 """
 from __future__ import annotations
 
-import copy
 import math
 import re
 import uuid
@@ -105,7 +104,9 @@ def _resolve_symbol(lib_id: str, project_dir: Path | None) -> str:
     try:
         block = _lib_block(text, name)
     except KeyError:
-        raise KeyError(f"No symbol {name!r} in library {lib!r}. Try search_symbols.") from None
+        near = near_symbols(name, lib)
+        raise KeyError(f"No symbol {name!r} in library {lib!r}"
+                       + (f"; near: {', '.join(near)}" if near else ". Try search_symbols.")) from None
     ext = re.search(r'\(extends\s+"([^"]+)"\)', block)
     if ext:  # derived symbol: parent's graphics + parent's properties, the child's overriding by name
         parent = _lib_block(text, ext.group(1))
@@ -161,7 +162,7 @@ class Sch:
 
     @property
     def tree(self):
-        return S.parse(self.text)
+        return S.parse_again(self.text)
 
     def root_uuid(self) -> str:
         return S.first(self.tree, "uuid")[1]
@@ -198,19 +199,19 @@ class Sch:
         # version of the text; callers get a copy, so nothing they change leaks into the cache.
         if getattr(self, "_libs_of", None) is not self.text:
             s = self.text.find("(lib_symbols")
-            ls = S.parse(self.text[s:S.block_end(self.text, s)]) if s >= 0 else []
+            ls = S.parse_again(self.text[s:S.block_end(self.text, s)]) if s >= 0 else []
             self._libs = {}
             for sym in S.find(ls, "symbol"):
                 self._libs.setdefault(str(sym[1]), sym)
             self._libs_of = self.text
         if lib_id not in self._libs:
             raise KeyError(lib_id)
-        return copy.deepcopy(self._libs[lib_id])
+        return S.copy_tree(self._libs[lib_id])
 
     def placed(self):
         """(start, end, tree) for each placed symbol."""
         for s, e in S.top_level_blocks(self.text, "symbol"):
-            yield s, e, S.parse(self.text[s:e])
+            yield s, e, S.parse_again(self.text[s:e])
 
     def find_symbol(self, ref: str):
         for s, e, t in self.placed():
@@ -337,10 +338,9 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
     words = query.lower().split()
     files = [_lib_file(library, None)] if library else installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
     hits = []
-    pat = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
     for f in files:
         text = _lib_text(str(f))
-        for m in pat.finditer(text):
+        for m in _SYMBOL_NAME.finditer(text):
             name = m.group(1)
             head = text[m.start(): m.start() + 4000]
             desc = re.search(r'\(property "Description" "([^"]*)"', head)
@@ -349,6 +349,11 @@ def search_symbols(query: str, library: str | None = None, limit: int = 40) -> l
             if all(w in hay for w in words):
                 hits.append({"lib_id": f"{f.stem}:{name}", "description": desc.group(1) if desc else "",
                              "footprint": fp.group(1) if fp else ""})
+    if not hits and words:
+        near = near_symbols(query.split(":", 1)[-1].replace(" ", ""), library)
+        raise ValueError(f"no symbol matches {query!r}"
+                         + (f"; nearest names: {', '.join(near)}" if near else
+                            "; try fewer words, or make one with create_symbol"))
     return first(sorted(hits, key=lambda h: _rank(h["lib_id"], words)), limit)
 
 
@@ -361,6 +366,39 @@ def _rank(lib_id: str, words: list[str]) -> tuple:
             2 if all(w in name for w in words) else 3)
     common = 0 if lib in ("device", "power", "connector", "connector_generic") else 1
     return tier, common, len(name), lib_id
+
+
+def near_names(name: str, names, limit: int = 4) -> list[str]:
+    """The names most like name, best first: the longest shared start (part numbers differ at the end), then
+    the closest spelling. Case and punctuation don't count."""
+    import os
+    from difflib import SequenceMatcher
+    plain = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    want = plain(name)
+    scored = []
+    for n in names:
+        have = plain(n)
+        shared = len(os.path.commonprefix([want, have]))
+        if shared < min(4, len(want)) and want not in have:
+            m = SequenceMatcher(None, want, have)
+            if m.real_quick_ratio() < 0.75 or m.quick_ratio() < 0.75 or m.ratio() < 0.75:
+                continue
+        scored.append((-shared, abs(len(have) - len(want)), n))
+    return [n for *_, n in sorted(scored)[:limit]]
+
+
+_SYMBOL_NAME = re.compile(r'^\t\(symbol "([^"]+)"', re.M)
+
+
+def near_symbols(name: str, library: str | None = None, limit: int = 4) -> list[str]:
+    """'Lib:Name' of the installed symbols whose names are most like name, those in library first."""
+    ids = [f"{f.stem}:{n}" for f in installed_libs(SYMBOL_DIR, "*.kicad_sym", "symbol")
+           for n in _SYMBOL_NAME.findall(_lib_text(str(f)))]
+    by_name = {}
+    for i in ids:
+        by_name.setdefault(i.split(":", 1)[1], []).append(i)
+    near = [i for n in near_names(name, by_name, 4 * limit) for i in by_name[n]]
+    return sorted(near, key=lambda i: not i.startswith(f"{library}:"))[:limit]
 
 
 @mcp.tool()

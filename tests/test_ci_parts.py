@@ -187,4 +187,5 @@ def test_the_workflow_runs_and_checks_the_same_parts():
     assert set(listed) == asked and {s for s, _ in asked} == set(SYSTEMS), (listed, asked)
     assert all(got == list(range(1, n + 1)) for (_, n), got in listed.items()), listed
     last = text[text.index("\n  all:"):]
-    assert "\n    needs: test\n    if: always()" in last and '[ "${{ needs.test.result }}" = success ]' in last, last
+    assert "\n    needs: [test, layout]\n    if: always()" in last, last
+    assert '[ "${{ needs.test.result }}" = success ] && [ "${{ needs.layout.result }}" = success ]' in last, last

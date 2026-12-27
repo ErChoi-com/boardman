@@ -70,10 +70,13 @@ mcp = FastMCP(
         "Like rows are sent as {same, usual, columns, rows}: `same` holds for every row, `usual` unless the row's last {...} (column \"...\") "
         "says otherwise, null means the row has no such field, a map's rows are a map, groups share the fields beside their rows. Like texts are {text, values}: the "
         "values go in the {}. A long answer is shortened: its `cut` says what is missing, and read_answer returns the rest of every list it names. "
-        "The live tool acts on the board open in a running PCB editor. Typical flow: create(project=...) -> "
-        "add(symbol=...) and connect(label=...) in the schematic -> sync_pcb_from_schematic -> auto_place or "
-        "place/move footprints -> add(zone=...) -> route(board=...) -> fill_zones -> run_drc -> render(3d={..., "
-        "'show': true}) to look at the result -> check(board=...) -> fab_package. "
+        "The live tool acts on the board open in a running PCB editor. A new board in three calls: "
+        "design_from_netlist (parts and nets as text; tool_help shows the format, check_only=True tries it) -> "
+        "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package; check(board=...) says "
+        "what is wrong with the design itself, render(3d={..., 'show': true}) shows it. By hand, the same flow is "
+        "create(project=...) -> add(symbol=...) and connect(label=...) -> sync_pcb_from_schematic -> "
+        "set(board_outline=...) -> auto_place -> add(zone=...) -> route(board=...) -> fill_zones -> "
+        "tidy(silkscreen=...) -> run_drc. "
         "Use pcb_apply / sch_apply to make many edits in one call. To change part of a finished design "
         "(remove a part, move parts into an area, any selective edit), follow the prompts (recipes) of the "
         "same name: checkpoint, smallest change, sync, route(repair=...), check."
@@ -90,7 +93,7 @@ _orig_tool = mcp.tool
 # Groups loaded later at run time with enable_tools (clients that honour tools/list_changed).
 GROUP_OF_MODULE = {
     "project": "core", "cli_tools": "core", "sync": "core", "batch": "core", "checkpoints": "core",
-    "netlist_design": "core", "tool_profiles": "meta",
+    "netlist_design": "core", "finish": "core", "tool_profiles": "meta",
     "schematic": "sch", "schematic_extra": "sch", "hierarchy": "sch", "sch_units_buses": "sch",
     "sch_graphics_variants": "sch", "sch_router": "sch", "sch_power": "sch", "sch_autoplace": "sch",
     "sch_project_more": "sch", "sch_nets": "sch", "sch_tidy": "sch", "style": "sch", "explore_sch": "sch",
@@ -103,7 +106,7 @@ GROUP_OF_MODULE = {
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
     "design_check": "check", "check_voltages": "check", "simulate": "check", "copper_check": "check",
     "signals": "check", "stress": "check", "analog_check": "check", "firmware": "check", "fw_create": "check", "bench": "check", "cosim_tools": "check", "renode_tools": "check", "layout_checks": "check",
-    "datasheet_tools": "check", "property_tests": "check", "families": "meta", "calculators": "calc",
+    "datasheet_tools": "check", "property_tests": "check", "own_chips": "check", "families": "meta", "calculators": "calc",
     "calculators_more": "calc",
 }
 LIB_TOOL = re.compile(r"librar|_library_|^copy_library|^validate_symbol|^find_duplicate_symbols")  # lib tools in sch/pcb modules
@@ -638,6 +641,19 @@ def find_net(board, name: str):
     return net
 
 
+def known_net(board, name: str | None) -> str | None:
+    """The board's own spelling of a net a tool is to act on (None stays None: every net). A net that nothing on the
+    board carries is an error with the near ones: "0 tracks" for a misspelt name reads as if there were none."""
+    if name is None or name == "":
+        return name
+    here = {i.GetNetname() for i in (*board.GetPads(), *board.GetTracks(), *board.Zones())} - {""}
+    if got := next((n for n in (name, f"/{name}") if n in here), None):
+        return got
+    from .schematic import near_names
+    near = near_names(name, here)
+    raise ValueError(f"the board has no net {name!r}" + (f" (near: {', '.join(near)})" if near else ""))
+
+
 def get_or_create_net(board, name: str):
     net = find_net(board, name)
     if net is None:
@@ -712,16 +728,29 @@ def flip(fp):
 
 
 # ----------------------------------------------------------------------------- kicad-cli
+def cli_env(args) -> dict | None:
+    """The environment for a kicad-cli call: for a DRC or ERC, settings that name only the libraries the design
+    uses (same report, a fifth of the time); else None, ours as it is. KICAD_MCP_FULL_LIBS=1 turns it off."""
+    if tuple(args[:2]) not in (("pcb", "drc"), ("sch", "erc")) or os.environ.get("KICAD_MCP_FULL_LIBS") == "1":
+        return None
+    from .kicad.lib_config import slim_config_home
+    home = slim_config_home(Path(args[-1]).resolve(), KICAD_CONFIG,
+                            {"KICAD10_TEMPLATE_DIR": str(KICAD_SHARE / "template"), "KICAD10_FOOTPRINT_DIR": str(FOOTPRINT_DIR),
+                             "KICAD10_SYMBOL_DIR": str(SYMBOL_DIR), **kicad_vars()})
+    return {**os.environ, "KICAD_CONFIG_HOME": str(home)} if home else None
+
+
 def run_cli(*args: str, timeout: int = 300) -> subprocess.CompletedProcess:
     """Run kicad-cli and return what it did, whatever its exit code. A missing kicad-cli is
     named, with where to get it."""
+    env = cli_env(args)
     # its own (hidden) console: kicad-cli can raise a console Ctrl-C event, which would otherwise
     # also stop every process sharing ours (the server, a test run, another kicad-cli: 0xC000013A)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for _ in range(3):
         try:
             r = subprocess.run([str(KICAD_CLI), *args], capture_output=True, text=True, timeout=timeout,
-                               stdin=subprocess.DEVNULL, creationflags=flags)
+                               stdin=subprocess.DEVNULL, creationflags=flags, env=env)
         except FileNotFoundError:
             raise FileNotFoundError(f"kicad-cli not found at {KICAD_CLI}: install KiCad 10 (README, Setup) "
                                     "or set KICAD_BIN to its bin folder") from None

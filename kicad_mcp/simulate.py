@@ -490,7 +490,20 @@ def _run_worker(netlist: list[str], analysis_cmd: str, work: Path, timeout: floa
         log = res.get("log", [])
         errs = [ln for ln in log if ("rror" in ln or "warning" in ln.lower()) and "spinit" not in ln]
         raise RuntimeError(f"{res['error']}: " + " | ".join(errs or log) + _blame(netlist, log))
+    _whole_run(analysis_cmd, res)
     return res
+
+
+def _whole_run(analysis_cmd: str, res: dict) -> None:
+    """Raise when a transient stopped before its end: ngspice keeps the points it got to and calls that a result."""
+    kind, *args = analysis_cmd.split()
+    if kind != "tran":
+        return
+    end, times = ngspice_value(args[1]), (res["vectors"].get("time") or {}).get("re") or [0.0]
+    if end and times[-1] < end * (1 - 1e-6):
+        why = [ln for ln in res.get("log", []) if re.search(r"imestep too small|aborted|singular", ln)]
+        raise RuntimeError(f"ngspice stopped at {times[-1]:.3g} s of {end:g} s (it couldn't converge): "
+                           + (" | ".join(dict.fromkeys(why)) or "no result is better than a cut-short one"))
 
 
 def _blame(netlist: list[str], log: list[str]) -> str:

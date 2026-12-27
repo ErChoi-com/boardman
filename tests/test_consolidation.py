@@ -17,7 +17,7 @@ import kicad_mcp  # noqa: F401  (registers every tool)
 from kicad_mcp import app
 from plain_answer import plain
 
-MOST_TOOLS = 52             # 48 today; 124 before the families took the single tools in
+MOST_TOOLS = 52             # 49 today; 124 before the families took the single tools in
 MOST_CHARACTERS = 90_000    # of the whole list as a client gets it: 83,000 today; 134,000 for less before
 
 

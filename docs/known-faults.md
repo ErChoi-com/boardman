@@ -12,7 +12,27 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 8. Windows CI: Pico SDK on the runner (RP2040 tests), circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. Regulator reference values of MP1584, XL4015/4016, AMS1117, LD1117 are from search results: read the datasheets.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
-13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us.
+13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
+
+## Saving
+- **A save cut off halfway can lose the design.** `Sch.save` (schematic.py) and most other writes of a design file empty
+  the file first and then write it, so a kill, a crash or a full disk in between leaves an empty or half file. Shown with
+  `survives_faults` on `Sch.save` ("with the process killed at step 2 of 3, it loads ''") and on `_write_pro`
+  (pcb_more.py: net colours; the project file is no longer valid JSON). The branch `storage-layer` writes beside the file
+  and then swaps. When it is in, add both to tests/test_survives.py.
+
+  ```python
+  from quality import failures as F
+  from kicad_mcp.schematic import Sch
+
+  def save(folder, text):
+      p = folder / "t.kicad_sch"
+      p.touch()
+      sch = Sch(str(p)); sch.text = text; sch.save()
+
+  F.survives_faults(save, lambda folder: (folder / "t.kicad_sch").read_text(encoding="utf-8"),
+                    lambda rng: ("(kicad_sch (uuid a))", "(kicad_sch (uuid b))"))
+  ```
 
 ## From the whole-version audit of 1684ddf (none worse than main)
 - a 0 ohm link leaves the net and GND unknown in check_voltages
@@ -22,12 +42,37 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
 
+## From the audit of the simulation code (86d853b)
+The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
+- SysTick on every chip but the STM32F0 runs at Renode's own figure unless the pin file gives the clock, and no result says so
+- a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
+- LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
+- generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)
+- `I2C_ADDR` "48" is address 0x30 without a warning
+- a USB input report longer than its endpoint's packet is decoded as several reports; no note of it in LIMITS
+- `usbip` on a port in use leaves the simulated USB host paused, and a restarted bench without USB says nothing
+- MX25R, IS25WP, GD25LQ and P25Q part numbers match no model (a digit follows the family's name); mind GD25LQ255 and MX25R512F when that changes
+- `bench_open(usbip=...)` on a board without USB leaves its web server running, so the port stays taken
+- a Renode that can't be started leaves its temporary folder and log file open
+- L7805 on a net called VDD is simulated at 8.0 V, and the supply check compares with the same guess
+- a rail that collapses after the first slice isn't reported
+- PGND, GND1 and VSSA float in the co-simulation; firmware.py takes the first two as ground
+- a mistyped ref in `override` or name in `standins` is ignored: a planted fault is never planted
+- measure_slices gives 50 ms latency for firmware that never reports
+- an H-bridge's motor shows only the last transistor's drive (read, not run)
+- bench: two switches with the same Value, pressing by label takes the first; a button set to "high" or "closed" counts as released
+- LED events of one step are listed LED by LED, not in time order (AVR, RP2040)
+- "FC-12M 32.768kHz" is read as a 12 MHz crystal
+- the co-simulation's Python hooks on TIM1, 8, 15, 16, 17 and 20 run at every access to those timers: slow for firmware that polls one
+- a restart loads the new ELF but keeps the clock of the old one's fuses (AVR; read, not run)
+- simulate(): nets /OUT and OUT are given as one
+- hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
+
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it
 - all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight
 - sheets used more than once: pins are named by one of the copies
 - set_net_class patterns that match no net are not reported
-- delete_zones, modify_tracks, list_tracks, delete_tracks answer an unknown net with 0 or an empty list
 - update_symbol_from_library calls drawings with a name of their own "missing" and does not refresh them
 - 14 of 15 stock barrel jacks don't tell their mouth: boards stay "partly checked" until the footprint has a PCB Edge marker
 
@@ -45,3 +90,11 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 ## Drawings (branch kicad-polish)
 - NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+
+## Laying out a board (finish_board, route_board, auto_place)
+- widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
+- one stretch per power net can stay thinner than its current asks where the copper round it leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper names it
+- the size finish_board picks is a guess from the parts' area (a third of the board); it grows a board that doesn't route and never shrinks one that does with room to spare
+- finish_board lays out one side: parts on the top, two copper layers poured; four layers get a ground plane on In1 and nothing on In2
+- a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
+- PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so

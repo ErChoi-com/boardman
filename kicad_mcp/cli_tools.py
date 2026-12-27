@@ -135,6 +135,15 @@ def _items(items: list) -> dict:
     return {"items": [i.get("description") for i in items]}
 
 
+def _same_message(a: dict, b: dict) -> bool:
+    """Whether two ERC entries are about the same things. Where several labels carry one name KiCad picks any of them,
+    another on the next run (seen on Windows), so there one item in common and the same names are enough."""
+    if a.get("type") != b.get("type"):
+        return False
+    ids, says = ([{i.get(k) for i in v.get("items", [])} for v in (a, b)] for k in ("uuid", "description"))
+    return ids[0] == ids[1] or (a.get("type") == "multiple_net_names" and bool(ids[0] & ids[1]) and says[0] == says[1])
+
+
 @mcp.tool()
 def run_erc(schematic_path: str, max_items: int = 25, severity: str = "all") -> dict:
     """Electrical-rule check on the whole project (root sheet and every sub-sheet), whichever sheet
@@ -148,10 +157,10 @@ def run_erc(schematic_path: str, max_items: int = 25, severity: str = "all") -> 
     rep = json.loads(out.read_text(encoding="utf-8"))
     viol = [v for s in rep.get("sheets", []) for v in s.get("violations", [])]
     # kicad-cli lists an exclusion as an entry of its own and still reports the violation it excludes beside it
-    about = lambda v: (v.get("type"), frozenset(i.get("uuid") for i in v.get("items", [])))  # noqa: E731
-    meant = {about(v) for v in viol if v.get("excluded")}
-    live = {about(v) for v in viol if not v.get("excluded")}
-    viol = [{**v, "excluded": True} if about(v) in meant else v for v in viol if not (v.get("excluded") and about(v) in live)]
+    meant = [v for v in viol if v.get("excluded")]
+    live = [v for v in viol if not v.get("excluded")]
+    viol = [{**v, "excluded": True} if any(_same_message(v, m) for m in meant) else v
+            for v in viol if not (v.get("excluded") and any(_same_message(v, x) for x in live))]
     off = _ignored(Path(schematic_path), ERC_ERROR_KINDS, "erc")
     kind = lambda v: "excluded" if v.get("excluded") else v.get("severity")      # noqa: E731
     shown = [v for v in viol if severity in ("all", kind(v))]

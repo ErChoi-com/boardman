@@ -11,7 +11,7 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | calibration | rstcal_cal factor_in_dr=yes | RM0008 §11.4 p.223; ADC_CR2 RSTCAL, CAL p.242 |
 | enable | adon | RM0008 §11.3.1 p.218 |
 | start | swstart requires={'EXTSEL': 7, 'EXTTRIG': 1} | RM0008 ADC_CR2 SWSTART, EXTTRIG, EXTSEL=111 p.240-241 |
-| channels | sqr | RM0008 §11.3.8 p.221; ADC_SQR1-3 p.247-249 |
+| channels | sqr | RM0008 §11.3.8 p.221; ADC_SQR1-3 p.247-249; ADC_CR1 DISCNUM p.238 |
 | flag EOC | clear=['write0', 'read_dr'], when=end_of_group | RM0008 ADC_SR EOC p.237 ('end of a group channel conversion'); CR1 SCAN note p.239 |
 | flag STRT | clear=write0 | RM0008 ADC_SR STRT p.237 |
 | flag JEOC | clear=write0 | RM0008 ADC_SR p.237 |
@@ -22,6 +22,8 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | dma | request_per_conversion | RM0008 §11.3.8 p.221; §11.6 p.225 |
 | interrupts | EOC->EOCIE, AWD->AWDIE, JEOC->JEOCIE | RM0008 §11.11 Table 71 p.236 |
 | stop | adon_off | RM0008 §11.3.1 p.218 |
+| offset | none | RM0008 ADC_CR1 p.237-240, ADC_CR2 p.240-243 (ADC_JOFRx is for the injected group only) |
+| wait | none | RM0008 ADC_CR1 p.237-240, ADC_CR2 p.240-243 (no such bit) |
 | DMA request | dma1@1 | RM0008 Table 78 p.282 (ADC1 on DMA1 channel 1) |
 | block size | 0x400 | RM0008 memory map p.51 (ADC1 0x4001 2400 - 0x4001 27FF) |
 
@@ -33,7 +35,7 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | calibration | none | RM0090 ADC_CR2 p.420-422 has no calibration bit |
 | enable | adon | RM0090 §13.3.1 p.392; ADC_CR2 ADON p.422 |
 | start | swstart | RM0090 ADC_CR2 SWSTART p.420 |
-| channels | sqr | RM0090 ADC_CR1 SCAN p.419; ADC_SQR1 L p.424 |
+| channels | sqr | RM0090 ADC_CR1 SCAN p.419, DISCNUM p.418; ADC_SQR1 L p.424 |
 | flag EOC | clear=['write0', 'read_dr'], when=eocs | RM0090 ADC_SR EOC p.417; ADC_CR2 EOCS p.421 |
 | flag OVR | clear=write0 | RM0090 ADC_SR OVR p.417 |
 | flag STRT | clear=write0 | RM0090 ADC_SR STRT p.417 |
@@ -45,6 +47,8 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | dma | request_per_conversion | RM0090 §13.8.1 p.402; ADC_CR2 DMA p.421 |
 | interrupts | EOC->EOCIE, AWD->AWDIE, JEOC->JEOCIE, OVR->OVRIE | RM0090 §13.12 ADC interrupts p.416; ADC_CR1 OVRIE p.418 |
 | stop | adon_off | RM0090 §13.3.1 p.392 |
+| offset | none | RM0090 ADC_CR1 p.417-419, ADC_CR2 p.420-422 (ADC_JOFRx is for the injected group only) |
+| wait | none | RM0090 ADC_CR1 p.417-419, ADC_CR2 p.420-422 (no such bit) |
 | DMA request | dma2@0 and @4 | RM0090 Table 44 p.310 (ADC1 on DMA2 channel 0, streams 0 and 4) |
 | block size | 0x100 | RM0090 Table 72 p.432 (ADC1 0x000 - 0x04C, ADC2 at 0x100) |
 
@@ -56,7 +60,7 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | calibration | adcal factor_writable=enabled_only, aden_ignored_after_clocks=4 | RM0440 §21.4.8 p.604-606; ADC_CR ADCAL p.681; ADC_CALFACT CALFACT_S p.704; RM0440 §21.4.9 p.607 caution |
 | enable | aden_adrdy | RM0440 §21.4.9 p.607; ADC_CR ADEN, ADDIS p.683; ADC_ISR ADRDY p.678 |
 | start | adstart | RM0440 §21.4.15 p.613; ADC_CR ADSTART p.683 |
-| channels | sqr | RM0440 §21.4.11 p.609; ADC_SQR1 L p.695 |
+| channels | sqr | RM0440 §21.4.11 p.609; ADC_SQR1 L p.695; ADC_CFGR DISCNUM p.686 |
 | flag ADRDY | clear=write1 | RM0440 ADC_ISR ADRDY p.678 |
 | flag EOSMP | clear=write1 | RM0440 ADC_ISR EOSMP p.678 |
 | flag EOC | clear=['write1', 'read_dr'], when=each | RM0440 ADC_ISR EOC p.678 |
@@ -73,6 +77,8 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | dma | request_per_conversion | RM0440 §21.4.26 p.641; ADC_CFGR DMAEN p.688 |
 | interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, JEOC->JEOCIE, JEOS->JEOSIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE, JQOVF->JQOVFIE | RM0440 §21.6 p.676; ADC_IER p.679-680 |
 | stop | adstp | RM0440 §21.4.17 p.614; ADC_CR ADSTP p.682 |
+| offset | subtract_or_add | RM0440 §21.4.26 p.636-640; ADC_OFRy OFFSET_EN p.700, OFFSET_CH, SATEN, OFFSETPOS, OFFSET p.701 |
+| wait | until_read field=AUTDLY, value=1 | RM0440 §21.4.27 p.642; ADC_CFGR AUTDLY p.686 |
 | DMA request | dmamux@5 | RM0440 DMAMUX request table p.420 (request 5 is ADC1) |
 | block size | 0x100 | RM0440 Table 180 p.710 (ADC global register map; ADC2 at 0x100) |
 
@@ -100,6 +106,155 @@ an empty cell is "not known". Layout versions are stm32-data's register-layout n
 | dma | request_per_conversion | RM0490 §16.6.5 p.311; ADC_CFGR1 DMAEN p.334 |
 | interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE, EOCAL->EOCALIE, CCRDY->CCRDYIE | RM0490 §16.11 p.324; ADC_IER p.328-329 |
 | stop | adstp | RM0490 §16.4.14 p.304; ADC_CR ADSTP p.330 |
+| offset | none | RM0490 ADC_CFGR1 p.331-334, ADC_CFGR2 p.334-335 (no offset register) |
+| wait | until_read field=WAIT, value=1 | RM0490 §16.7.1 p.312; ADC_CFGR1 WAIT p.332 |
 | DMA request | dmamux@5 | RM0490 DMAMUX request table p.245 (request 5 is ADC) |
 | block size | 0x400 | RM0490 memory map p.50 (ADC 0x4001 2400 - 0x4001 27FF, 1 KB) |
+
+## v1_l1 / L1 (STM32L151, RM0038 Rev 18)
+
+| section | behaviour | source |
+|---|---|---|
+| power | none | RM0038 §12.3.1 p.269; ADC_CR2 ADON p.296 (no regulator or step before ADON; the power-up wait belongs to ADON itself, see enable) |
+| calibration | none | RM0038 §12.15.3 ADC_CR2 p.296 (no calibration bit; the ADC chapter mentions calibration only for factory temperature/VREFINT values, §12.12 p.285) |
+| enable | adon_adons | RM0038 §12.3.1 p.269; ADC_SR ADONS p.289; ADC_CR2 ADON p.296 |
+| start | swstart requires={} | RM0038 ADC_CR2 SWSTART p.294 (cleared by hardware as soon as the conversion starts; needs only ADONS=1 and RCNR=0, no trigger-select value) |
+| channels | sqr write_stops=yes | RM0038 §12.3.3 p.270 (writing ADC_SQRx resets the conversion); §12.7.2 p.279; ADC_SR RCNR p.289; ADC_SQR1 L[4:0] p.301; ADC_CR1 SCAN p.292, DISCNUM p.292 |
+| flag EOC | clear=['write0', 'read_dr'], when=eocs | RM0038 ADC_SR EOC p.290; ADC_CR2 EOCS p.295 |
+| flag OVR | clear=write0 | RM0038 ADC_SR OVR p.290 |
+| flag STRT | clear=write0 | RM0038 ADC_SR STRT p.290 |
+| flag JSTRT | clear=write0 | RM0038 ADC_SR JSTRT p.290 |
+| flag JEOC | clear=write0 | RM0038 ADC_SR JEOC p.290 |
+| flag AWD | clear=write0 | RM0038 ADC_SR AWD p.290 |
+| flag ADONS | clear=hardware | RM0038 ADC_SR ADONS p.289 |
+| flag RCNR | clear=hardware | RM0038 ADC_SR RCNR p.289 |
+| flag JCNR | clear=hardware | RM0038 ADC_SR JCNR p.289 |
+| overrun | when=dma_or_eocs, on=eoc_set, keep=old, stops=yes, blocks=dma_and_starts | RM0038 §12.11.1 p.284 (conversion in progress aborted, further regular triggers ignored, DMA requests blocked); §12.11.2 p.285 (EOCS=1 enables detection); §12.11.4 p.285 (DR keeps the last valid data; DR emptied by reading it or clearing EOC); ADC_SR OVR p.290 |
+| data | resolution={'field': 'RES', 'values': {'0': 12, '1': 10, '2': 8, '3': 6}}, align6=byte | RM0038 ADC_CR1 RES p.291; §12.4 Fig.46 p.276 (6-bit left-aligned on a byte basis) |
+| dma |  | RM0038 §12.11.1 p.284; ADC_CR2 DMA p.295 |
+| interrupts | EOC->EOCIE, JEOC->JEOCIE, AWD->AWDIE, OVR->OVRIE | RM0038 §12.14 Table 63 p.289 |
+| stop | adon_off | RM0038 §12.3.1 p.269 (resetting ADON stops the conversions) |
+| offset | none | RM0038 ADC_CR1 p.291-293, ADC_CR2 p.293-296 (ADC_JOFRx is for the injected group only) |
+| wait | until_read field=DELS, value=1 | RM0038 §12.9 p.279-280; ADC_CR2 DELS p.296 (the other values' fixed delays are not modelled) |
+| DMA request | dma1@1 | RM0038 §11.3.7 Table 55 p.255 (ADC1 on DMA1 channel 1) |
+| block size | 0x300 | RM0038 §12.15.19 p.306 (the common registers, ADC_CSR and ADC_CCR, start at ADC1 base + 0x300: another block in the SVD) |
+
+## v2_g0 / G0 (STM32G071, RM0444 Rev 6)
+
+| section | behaviour | source |
+|---|---|---|
+| power | regulator | RM0444 §15.3.2 p.344-345; ADC_CR ADVREGEN p.383 |
+| calibration | adcal factor_writable=enabled_only, factor_in_dr=yes | RM0444 §15.3.3 p.345-347; ADC_CR ADCAL p.383; ADC_CALFACT CALFACT p.395 (no clock count between ADCAL and ADEN is given) |
+| enable | aden_adrdy | RM0444 §15.3.4 p.347; ADC_CR ADEN, ADDIS p.384; ADC_ISR ADRDY p.380 |
+| start | adstart | RM0444 §15.3.12 p.355; ADC_CR ADSTART p.383 |
+| channels | chselr_mask_or_seq | RM0444 §15.3.8 p.352-353; ADC_CFGR1 CHSELRMOD p.385, SCANDIR p.386; ADC_CHSELR p.390-392 |
+| flag ADRDY | clear=write1 | RM0444 ADC_ISR ADRDY p.380 |
+| flag EOSMP | clear=write1 | RM0444 ADC_ISR EOSMP p.380 |
+| flag EOC | clear=['write1', 'read_dr'], when=each | RM0444 ADC_ISR EOC p.380 |
+| flag EOS | clear=write1 | RM0444 ADC_ISR EOS p.380 |
+| flag OVR | clear=write1 | RM0444 ADC_ISR OVR p.380 |
+| flag AWD1 | clear=write1 | RM0444 ADC_ISR AWD1 p.380 |
+| flag AWD2 | clear=write1 | RM0444 ADC_ISR AWD2 p.379 |
+| flag AWD3 | clear=write1 | RM0444 ADC_ISR AWD3 p.379 |
+| flag EOCAL | clear=write1 | RM0444 ADC_ISR EOCAL p.379 |
+| flag CCRDY | clear=write1 | RM0444 ADC_ISR CCRDY p.379 |
+| overrun | when=always, on=eoc_set, keep=ovrmod, stops=no, blocks=dma | RM0444 §15.5.2 p.362-363; §15.5.5 p.364; ADC_CFGR1 OVRMOD p.386 |
+| data | resolution={'field': 'RES', 'values': {'0': 12, '1': 10, '2': 8, '3': 6}}, align6=byte | RM0444 ADC_CFGR1 RES, ALIGN p.386; RM0444 §15.5.1 Fig.44 p.362 (6-bit left alignment on a byte basis) |
+| dma | request_per_conversion | RM0444 §15.5.5 p.364; ADC_CFGR1 DMAEN p.387 |
+| interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE, EOCAL->EOCALIE, CCRDY->CCRDYIE | RM0444 §15.11 Table 80 p.378; ADC_IER p.381-382 |
+| stop | adstp | RM0444 §15.3.14 p.357; ADC_CR ADSTP p.383 |
+| offset | none | RM0444 ADC_CFGR1 p.384-387, ADC register map Table 81 p.397 (no offset register) |
+| wait | until_read field=WAIT, value=1 | RM0444 §15.6.1 p.365; ADC_CFGR1 WAIT p.385 |
+| DMA request | dmamux@5 | RM0444 §11.3.2 Table 55 p.298 (request 5 is ADC) |
+| block size | 0x400 | RM0444 memory map p.65 (ADC 0x4001 2400 - 0x4001 27FF, 1 KB) |
+
+## v3_l4 / L4 (STM32L476, RM0351 Rev 11)
+
+| section | behaviour | source |
+|---|---|---|
+| power | deeppwd_regulator | RM0351 §18.4.6 p.512; ADC_CR DEEPPWD, ADVREGEN p.586 |
+| calibration | adcal factor_writable=enabled_only, aden_ignored_after_clocks=4 | RM0351 §18.4.8 p.513-515; ADC_CR ADCAL p.586; ADC_CALFACT CALFACT_S p.608; RM0351 §18.4.9 p.516 caution |
+| enable | aden_adrdy | RM0351 §18.4.9 p.516; ADC_CR ADEN, ADDIS p.588; ADC_ISR ADRDY p.583 |
+| start | adstart | RM0351 §18.4.15 p.521; ADC_CR ADSTART p.588 |
+| channels | sqr | RM0351 §18.4.11 p.518; ADC_SQR1 L p.600; ADC_CFGR DISCNUM p.591 |
+| flag ADRDY | clear=write1 | RM0351 ADC_ISR ADRDY p.583 |
+| flag EOSMP | clear=write1 | RM0351 ADC_ISR EOSMP p.583 |
+| flag EOC | clear=['write1', 'read_dr'], when=each | RM0351 ADC_ISR EOC p.583 |
+| flag EOS | clear=write1 | RM0351 ADC_ISR EOS p.583 |
+| flag OVR | clear=write1 | RM0351 ADC_ISR OVR p.583 |
+| flag JEOC | clear=write1 | RM0351 ADC_ISR JEOC p.583 |
+| flag JEOS | clear=write1 | RM0351 ADC_ISR JEOS p.582 |
+| flag AWD1 | clear=write1 | RM0351 ADC_ISR AWD1 p.582 |
+| flag AWD2 | clear=write1 | RM0351 ADC_ISR AWD2 p.582 |
+| flag AWD3 | clear=write1 | RM0351 ADC_ISR AWD3 p.582 |
+| flag JQOVF | clear=write1 | RM0351 ADC_ISR JQOVF p.582 |
+| overrun | when=always, on=eoc_set, keep=ovrmod, stops=no, blocks=dma | RM0351 ADC_ISR OVR p.583; ADC_CFGR OVRMOD p.592; §18.4.26 p.544-545 (overrun, DMA) |
+| data | resolution={'field': 'RES', 'values': {'0': 12, '1': 10, '2': 8, '3': 6}}, align6=byte | RM0351 ADC_CFGR RES, ALIGN p.592; RM0351 §18.4.26 p.541, Fig.98 p.543 (6-bit left alignment on a byte basis) |
+| dma | request_per_conversion | RM0351 §18.4.26 p.545-546; ADC_CFGR DMAEN p.593 |
+| interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, JEOC->JEOCIE, JEOS->JEOSIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE, JQOVF->JQOVFIE | RM0351 §18.6 Table 121 p.581; ADC_IER p.584-585 |
+| stop | adstp | RM0351 §18.4.17 p.522; ADC_CR ADSTP p.587 |
+| offset | subtract | RM0351 §18.4.26 p.541; ADC_OFRy OFFSET_EN, OFFSET_CH, OFFSET p.605; Fig.97 p.543, Fig.99 p.544 (signed) |
+| wait | until_read field=AUTDLY, value=1 | RM0351 §18.4.28 p.547; ADC_CFGR AUTDLY p.591 |
+| DMA request | dma1@1 | RM0351 §11.3.2 Table 46 p.341 (ADC1 on DMA1 channel 1, C1S = 0000; the model does not follow DMA_CSELR) |
+| block size | 0x100 | RM0351 Table 123 p.613 (ADC1 global register map; ADC2 at 0x100) |
+
+## v3_g4 / H5 (STM32H562, RM0481 Rev 6)
+
+| section | behaviour | source |
+|---|---|---|
+| power | deeppwd_regulator | RM0481 §28.4.6 p.1208; ADC_CR DEEPPWD p.1282, ADVREGEN p.1283 |
+| calibration | adcal factor_writable=enabled_only, aden_ignored_after_clocks=4 | RM0481 §28.4.8 p.1209-1211; ADC_CR ADCAL p.1282; ADC_CALFACT CALFACT_S p.1307; RM0481 §28.4.9 p.1212 caution |
+| enable | aden_adrdy | RM0481 §28.4.9 p.1212; ADC_CR ADDIS p.1284, ADEN p.1285; ADC_ISR ADRDY p.1279 |
+| start | adstart | RM0481 §28.4.15 p.1218; ADC_CR ADSTART p.1284 |
+| channels | sqr | RM0481 §28.4.11 p.1214; ADC_SQR1 L p.1297; ADC_CFGR DISCNUM p.1287 |
+| flag ADRDY | clear=write1 | RM0481 ADC_ISR ADRDY p.1279 |
+| flag EOSMP | clear=write1 | RM0481 ADC_ISR EOSMP p.1279 |
+| flag EOC | clear=['write1', 'read_dr'], when=each | RM0481 ADC_ISR EOC p.1279 |
+| flag EOS | clear=write1 | RM0481 ADC_ISR EOS p.1279 |
+| flag OVR | clear=write1 | RM0481 ADC_ISR OVR p.1279 |
+| flag JEOC | clear=write1 | RM0481 ADC_ISR JEOC p.1279 |
+| flag JEOS | clear=write1 | RM0481 ADC_ISR JEOS p.1278 |
+| flag AWD1 | clear=write1 | RM0481 ADC_ISR AWD1 p.1278 |
+| flag AWD2 | clear=write1 | RM0481 ADC_ISR AWD2 p.1278 |
+| flag AWD3 | clear=write1 | RM0481 ADC_ISR AWD3 p.1278 |
+| flag JQOVF | clear=write1 | RM0481 ADC_ISR JQOVF p.1278 |
+| overrun | when=always, on=eoc_set, keep=ovrmod, stops=no, blocks=dma | RM0481 §28.4.26 p.1240-1241 (OVR when the FIFO is full; with OVRMOD = 1 the FIFO is off); ADC_ISR OVR p.1279; ADC_CFGR OVRMOD p.1288; DMA p.1243 |
+| data | resolution={'field': 'RES', 'values': {'0': 12, '1': 10, '2': 8, '3': 6}}, align6=byte, fifo=3 | RM0481 ADC_CFGR RES p.1289, ALIGN p.1288; RM0481 §28.4.26 p.1237, Fig.270 p.1239 (6-bit left alignment on a byte basis); three-stage FIFO p.1240-1241, Fig.272 p.1241 |
+| dma | request_per_conversion | RM0481 §28.4.26 p.1242-1243; ADC_CFGR DMAEN p.1289 |
+| interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, JEOC->JEOCIE, JEOS->JEOSIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE, JQOVF->JQOVFIE | RM0481 §28.5 Table 292 p.1277; ADC_IER p.1280-1281 |
+| stop | adstp | RM0481 §28.4.17 p.1220; ADC_CR ADSTP p.1283 |
+| offset | subtract_or_add | RM0481 §28.4.26 p.1237-1240; ADC_OFRy OFFSET_EN, OFFSET_CH, SATEN p.1303, OFFSETPOS, OFFSET p.1304 |
+| wait | until_read field=AUTDLY, value=1 | RM0481 §28.4.27 p.1243-1244; ADC_CFGR AUTDLY p.1288 |
+| DMA request | gpdma1@0 | RM0481 Table 142 p.680 (request 0 is adc1_dma) |
+| block size | 0x100 | RM0481 Table 294 p.1314 (ADC1 global register map; ADC2 at 0x100) |
+
+## v3_u5 / U5 (STM32U575, RM0456 Rev 7)
+
+| section | behaviour | source |
+|---|---|---|
+| power | deeppwd_regulator | RM0456 §33.4.6 p.1277; ADC_CR DEEPPWD p.1345, ADVREGEN p.1346; ADC_ISR LDORDY p.1342 |
+| calibration | adcal factor_table={'register': 'CALFACT2', 'index': 'CALINDEX', 'capture': 'CAPTURE_COEF', 'values': {'9': '0x30001100'}} | RM0456 §33.4.8 p.1278-1281, Table 309 p.1281 (index 1001 is reset once a calibration ends; the other factors' values are the chip's own); ADC_CR ADCAL p.1345, CALINDEX p.1346; ADC_CALFACT CAPTURE_COEF p.1368 |
+| enable | aden_adrdy | RM0456 §33.4.9 p.1282; ADC_CR ADEN, ADDIS p.1348; ADC_ISR ADRDY p.1343 |
+| start | adstart | RM0456 §33.4.16 p.1288; ADC_CR ADSTART p.1347 |
+| channels | sqr | RM0456 §33.4.11 p.1284; ADC_SQR1 L p.1357; ADC_CFGR1 DISCNUM p.1349 |
+| flag LDORDY | clear=hardware | RM0456 ADC_ISR LDORDY p.1342 |
+| flag ADRDY | clear=write1 | RM0456 ADC_ISR ADRDY p.1343 |
+| flag EOSMP | clear=write1 | RM0456 ADC_ISR EOSMP p.1343 |
+| flag EOC | clear=['write1', 'read_dr'], when=each | RM0456 ADC_ISR EOC p.1343 |
+| flag EOS | clear=write1 | RM0456 ADC_ISR EOS p.1343 |
+| flag OVR | clear=write1 | RM0456 ADC_ISR OVR p.1342 |
+| flag JEOC | clear=write1 | RM0456 ADC_ISR JEOC p.1342 |
+| flag JEOS | clear=write1 | RM0456 ADC_ISR JEOS p.1342 |
+| flag AWD1 | clear=write1 | RM0456 ADC_ISR AWD1 p.1342 |
+| flag AWD2 | clear=write1 | RM0456 ADC_ISR AWD2 p.1342 |
+| flag AWD3 | clear=write1 | RM0456 ADC_ISR AWD3 p.1342 |
+| overrun | when=always, on=eoc_set, keep=ovrmod, stops=no, blocks=dma | RM0456 §33.4.26 p.1303 (OVR when the FIFO is full; with OVRMOD = 1 the FIFO is off); ADC_ISR OVR p.1342; ADC_CFGR1 OVRMOD p.1350; DMA p.1305 |
+| data | resolution={'field': 'RES', 'values': {'0': 14, '1': 12, '2': 10, '3': 8}}, left_shift=LSHIFT, fifo=8 | RM0456 ADC_CFGR1 RES p.1351; ADC_CFGR2 LSHIFT p.1352; RM0456 §33.4.26 p.1299-1301; eight-stage FIFO p.1303, Fig.241 p.1304 (that a read clears EOC with results left is the figure's, not stated) |
+| dma | request_per_conversion | RM0456 §33.4.26 p.1305 (DMNGT = 01 or 11, so its bit 0); ADC_CFGR1 DMNGT p.1351 |
+| interrupts | ADRDY->ADRDYIE, EOSMP->EOSMPIE, EOC->EOCIE, EOS->EOSIE, OVR->OVRIE, JEOC->JEOCIE, JEOS->JEOSIE, AWD1->AWD1IE, AWD2->AWD2IE, AWD3->AWD3IE | RM0456 §33.5 Table 319 p.1341; ADC_IER p.1343-1345 |
+| stop | adstp | RM0456 §33.4.18 p.1289; ADC_CR ADSTP p.1347 |
+| offset | not_modelled | RM0456 ADC_OFRy OFFSET p.1362; Table 313 p.1299 (24-bit offset with SSAT, USAT, POSOFF and no enable bit) |
+| wait | until_read field=AUTDLY, value=1 | RM0456 §33.4.28 p.1306; ADC_CFGR1 AUTDLY p.1350 |
+| DMA request | gpdma1@0 | RM0456 Table 137 p.687 (request 0 is adc1_dma) |
+| block size | 0x100 | RM0456 Table 321 p.1375 (ADC1 global register map; ADC2 at 0x100) |
 

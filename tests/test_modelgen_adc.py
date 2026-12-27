@@ -34,7 +34,8 @@ pytestmark = pytest.mark.skipif(
     not (SVD / "cmsis-svd-data" / "data" / "STMicro" / "STM32F103xx.svd").exists(),
     reason="SVDs not fetched: run tests/fetch_modelgen_svds.py")
 
-CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011"]
+CHIPS = ["stm32f103", "stm32f407", "stm32g431", "stm32c011", "stm32l151", "stm32g071", "stm32l476", "stm32h562",
+         "stm32u575"]
 
 
 def check(recipe, tmp_path):
@@ -73,6 +74,26 @@ def test_wrong_reset_is_caught(tmp_path):
     r["registers"]["CR"]["reset"] = "0x0"
     faults, _ = check(r, tmp_path)
     assert any("register CR: reset" in f for f in faults)
+
+
+def test_svd_wrong_is_no_way_round_the_svd(tmp_path):
+    """A recipe may overrule the SVD only by naming the place, with a source, and only where the two differ."""
+    r = load("stm32l151")                          # its SVD gives SQR1.L four bits; the manual has five
+    said = r.pop("svd_wrong")
+    faults, _ = check(r, tmp_path)
+    assert any("field L" in f for f in faults), faults
+    faults, _ = check(dict(r, svd_wrong=dict(said, **{"CR1.reset": said["SQR1.L"]})), tmp_path)
+    assert "svd_wrong CR1.reset: the SVD does not differ from the recipe there" in faults, faults
+    faults, _ = check(dict(r, svd_wrong={"SQR1.L": "the SVD is wrong"}), tmp_path)
+    assert faults == ["svd_wrong SQR1.L: no page of the manual is cited for it"]
+
+
+def test_not_modelled_names_a_field_and_says_what_it_does(tmp_path):
+    r = load("stm32l151")
+    r["not_modelled"].update(NOSUCH="a thing", AWDEN="")
+    faults, _ = check(r, tmp_path)
+    assert sorted(faults) == ["not_modelled AWDEN: what it switches on is not given",
+                              "not_modelled NOSUCH is not a field"]
 
 
 def test_combination_not_allowed_is_caught(tmp_path):
@@ -144,6 +165,44 @@ def test_every_version_is_in_the_module():
             impl = d.get("implemented_by", f"{name} {v}").split()[1]
             if impl != "none":
                 assert f'"{impl}"' in cs, f"{name} version {v} is not in BoardmanAdc.cs"
+
+
+@pytest.mark.parametrize("fault", ["", "faultConvertWhileOff"])
+def test_l151_adc_converts_in_renode(tmp_path, fault):
+    """The model built from the L151 recipe, driven in the real Renode as RM0038 chapter 12 says: ADONS follows ADON,
+    a start with ADONS = 0 does nothing, EOC and DR after a conversion of the channel in SQR5 (not SQR3, as on F1),
+    a read clears EOC, and
+    (once RCNR = 0 says the new sequence is taken) with DELS = 001 the next channel waits until the data are read. The whole firmware test
+    (modelgen/adc/tests/l151.c) needs a generated chip; this keeps its core in the suite."""
+    out = adc("build").build(str(ADC / "recipes" / "stm32l151.json"),
+                             "adc: Analog.STM32_ADC @ sysbus 0x40012400\n\n"
+                             "dma1: DMA.STM32DMA @ sysbus 0x40026000\n\n"
+                             "nvic: IRQControllers.NVIC @ sysbus 0xE000E000\n", str(SVD), str(MANUALS))
+    if fault:                                       # the module's planted fault: a start is taken while the ADC is off
+        out = out.replace("    recipe:", f"    {fault}: true\n    recipe:")
+    f = tmp_path / "l151.repl"
+    f.write_text(out, encoding="utf-8")
+    from test_modelgen_tools import _monitor
+    sr, cr1, cr2, sqr1, sqr5, dr = (0x40012400 + o for o in (0x00, 0x04, 0x08, 0x30, 0x40, 0x58))
+    adon, dels, swstart, scan = 1, 1 << 4, 1 << 30, 1 << 8
+    eoc, adons = 1 << 1, 1 << 6
+
+    def w(address, value):
+        return f"sysbus WriteDoubleWord {address:#x} {value:#x}"
+    a_moment = 'emulation RunFor "0.001"'
+    got = _monitor("BoardmanAdc.cs", f, [
+        "adc SetChannelVolts 5 1.65", "adc SetChannelVolts 1 0.825",
+        w(sqr5, 5 | 1 << 5), a_moment, w(cr2, dels | swstart), a_moment, ("OFF", sr), w(sr, 0),
+        w(cr2, adon | dels), ("ADONS_AT_ONCE", sr), w(cr2, adon | dels | swstart), a_moment,
+        ("ON", sr), w(cr2, adon | dels | swstart), a_moment, ("CONVERTED", sr), ("CH5", dr), ("READ", sr),
+        w(cr1, scan), w(sqr1, 1 << 20), a_moment, w(cr2, adon | dels | 1 << 10 | swstart), a_moment, ("FIRST", sr),
+        a_moment, ("SCAN_CH5", dr), a_moment, ("SCAN_CH1", dr)])
+    assert bool(got["OFF"] & eoc) == bool(fault), got
+    if fault:
+        return
+    assert got["ADONS_AT_ONCE"] & adons == 0 and got["ON"] & (adons | eoc) == adons, got
+    assert got["CONVERTED"] & eoc and not got["READ"] & eoc, got
+    assert abs(got["CH5"] - 2048) < 4 and abs(got["SCAN_CH5"] - 2048) < 4 and abs(got["SCAN_CH1"] - 1024) < 4, {k: hex(v) for k, v in got.items()}
 
 
 def test_puya_manual_contents_and_figures():

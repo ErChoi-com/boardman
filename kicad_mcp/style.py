@@ -92,10 +92,11 @@ def load(path=None) -> dict:
     f = _folder(path) / FILE
     if not f.exists():
         return out
-    key = (str(f), f.stat().st_mtime_ns)
+    text = f.read_text(encoding="utf-8")
+    key = (str(f), text)            # not its time: two settings in a row can fall into one tick of the clock
     if key not in _CACHE:
         try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
+            raw = json.loads(text)
         except json.JSONDecodeError as e:
             raise ValueError(f"{f} is not valid JSON: {e}") from e
         if not isinstance(raw, dict):

@@ -81,14 +81,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## ErChoi-com/DiscordBot
+## ErChoi-com/DiscordBot and ErChoi-com/agent-harness
 https://github.com/ErChoi-com/DiscordBot (MIT License, Copyright (c) 2026 ErChoi-com)
+https://github.com/ErChoi-com/agent-harness (by the same author; no license file in it as of 20a1fcc)
 
-`kicad_mcp/properties.py` is its `scripts/quality/properties.py` (property templates), with `catches`,
-`shrink` and stricter comparisons added. `tests/quality/structures.py` is its
-`scripts/quality/structures.py` (data-structure templates), copied unchanged.
-`tests/test_quality_properties.py` and `tests/test_quality_structures.py` are its tests of the two,
-adapted to run without pytest. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
+The test templates began in DiscordBot (`scripts/quality/`) and were audited and extended in agent-harness
+(`templates/python/quality/`, taken at 20a1fcc). `tests/quality/structures.py`, `failures.py` and `threads.py` are
+agent-harness's, copied unchanged. `kicad_mcp/properties.py` is its `properties.py` with DiscordBot's
+`deterministic` and boardman's own additions kept: `catches`, `shrink` (and `stateful` shrinking what it reports),
+the reversed order in `order_independent`, and `monotonic`'s tolerance and item-by-item comparison.
+`tests/test_quality_properties.py` and `tests/test_quality_structures.py` are DiscordBot's tests of the two,
+adapted to run without pytest and extended; `tests/test_quality_failures.py` and `tests/test_quality_threads.py`
+are written here, with planted mistakes after agent-harness's `templates/c/test_templates.c`. `tests/conftest.py` (autouse isolation fixtures), `tests/run_tests.py` (ResourceWarning
 as an error, after its pytest.ini) and the seeded "every tool, hostile arguments, must never
 crash" test (`tests/tools_never_crash_test.py`) follow its test suite.
 
@@ -194,3 +198,24 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+# Run as a program, not included
+
+## Verilator
+https://github.com/verilator/verilator (LGPL-3.0-only or Artistic-2.0, Copyright (c) 2003-2024 Wilson Snyder)
+
+`kicad_mcp/silicon/build.py` runs the Verilator installed on the machine and compiles its runtime (`verilated.cpp` and others, under
+the same licences) into the library it makes of a user's own chip, on that machine. None of its code is in this repository. The
+chips in `examples/chips/` are boardman's own.
+
+## LibreLane and the programs it runs
+https://github.com/librelane/librelane (Apache-2.0), with Yosys (ISC), OpenROAD (GPL-3.0-or-later in LibreLane's Python packages),
+Magic (MIT-style), Netgen (GPL-1.0) and KLayout (GPL-3.0-or-later)
+
+`kicad_mcp/silicon/layout.py` starts the LibreLane installed on the machine as a program of its own. None of their code is in this
+repository.
+
+## GF180MCU open chip kit
+https://github.com/google/gf180mcu-pdk (Apache-2.0, Copyright GlobalFoundries PDK Authors)
+
+LibreLane's downloader fetches it. A layout made with it contains the kit's cells, and so does its GDS file.

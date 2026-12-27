@@ -1,0 +1,209 @@
+{
+ "chip": "STM32G071",
+ "family": "G0",
+ "layout": "v2_g0",
+ "layout_source": "stm32-data-generated chips JSON, ADC1 registers.version",
+ "manual": "RM0444 Rev 6",
+ "svd_file": "cmsis-svd-data/data/STMicro/STM32G071.svd",
+ "svd_peripheral": "ADC",
+ "size": "0x400",
+ "size_source": "RM0444 memory map p.65 (ADC 0x4001 2400 - 0x4001 27FF, 1 KB)",
+ "registers": {
+  "ISR": {"offset": "0x00", "reset": "0x0"},
+  "IER": {"offset": "0x04", "reset": "0x0"},
+  "CR": {"offset": "0x08", "reset": "0x0"},
+  "CFGR1": {"offset": "0x0C", "reset": "0x0"},
+  "CFGR2": {"offset": "0x10", "reset": "0x0"},
+  "SMPR": {"offset": "0x14", "reset": "0x0"},
+  "AWD1TR": {"offset": "0x20", "reset": "0xFFF0000"},
+  "AWD2TR": {"offset": "0x24", "reset": "0xFFF0000"},
+  "CHSELR": {"offset": "0x28", "reset": "0x0"},
+  "AWD3TR": {"offset": "0x2C", "reset": "0xFFF0000"},
+  "DR": {"offset": "0x40", "reset": "0x0"},
+  "AWD2CR": {"offset": "0xA0", "reset": "0x0"},
+  "AWD3CR": {"offset": "0xA4", "reset": "0x0"},
+  "CALFACT": {"offset": "0xB4", "reset": "0x0"},
+  "CCR": {"offset": "0x308", "reset": "0x0"}
+ },
+ "fields": {
+  "ADRDY": ["ISR", 0],
+  "EOSMP": ["ISR", 1],
+  "EOC": ["ISR", 2],
+  "EOS": ["ISR", 3],
+  "OVR": ["ISR", 4],
+  "AWD1": ["ISR", 7],
+  "AWD2": ["ISR", 8],
+  "AWD3": ["ISR", 9],
+  "EOCAL": ["ISR", 11],
+  "CCRDY": ["ISR", 13],
+  "ADRDYIE": ["IER", 0],
+  "EOSMPIE": ["IER", 1],
+  "EOCIE": ["IER", 2],
+  "EOSIE": ["IER", 3],
+  "OVRIE": ["IER", 4],
+  "AWD1IE": ["IER", 7],
+  "AWD2IE": ["IER", 8],
+  "AWD3IE": ["IER", 9],
+  "EOCALIE": ["IER", 11],
+  "CCRDYIE": ["IER", 13],
+  "ADEN": ["CR", 0],
+  "ADDIS": ["CR", 1],
+  "ADSTART": ["CR", 2],
+  "ADSTP": ["CR", 4],
+  "ADVREGEN": ["CR", 28],
+  "ADCAL": ["CR", 31],
+  "DMA_EN": ["CFGR1", 0],
+  "DMACFG": ["CFGR1", 1],
+  "SCANDIR": ["CFGR1", 2],
+  "RES": ["CFGR1", 3, 2],
+  "ALIGN": ["CFGR1", 5],
+  "OVRMOD": ["CFGR1", 12],
+  "CONT": ["CFGR1", 13],
+  "AUTOFF": ["CFGR1", 15],
+  "DISCEN": ["CFGR1", 16],
+  "CHSELRMOD": ["CFGR1", 21],
+  "CHSELR": ["CHSELR", 0, 32],
+  "DR_DATA": ["DR", 0, 16],
+  "CALFACT": ["CALFACT", 0, 7],
+  "EXTEN": ["CFGR1", 10, 2],
+  "WAIT": ["CFGR1", 14],
+  "AWD1EN": ["CFGR1", 23],
+  "OVSE": ["CFGR2", 0],
+  "AWD2CH": ["AWD2CR", 0, 19],
+  "AWD3CH": ["AWD3CR", 0, 19]
+ },
+ "sections": {
+  "power": {
+   "version": "regulator",
+   "source": "RM0444 §15.3.2 p.344-345; ADC_CR ADVREGEN p.383"
+  },
+  "calibration": {
+   "version": "adcal",
+   "factor_writable": "enabled_only",
+   "factor_in_dr": "yes",
+   "source": "RM0444 §15.3.3 p.345-347; ADC_CR ADCAL p.383; ADC_CALFACT CALFACT p.395 (no clock count between ADCAL and ADEN is given)"
+  },
+  "enable": {
+   "version": "aden_adrdy",
+   "source": "RM0444 §15.3.4 p.347; ADC_CR ADEN, ADDIS p.384; ADC_ISR ADRDY p.380"
+  },
+  "start": {
+   "version": "adstart",
+   "source": "RM0444 §15.3.12 p.355; ADC_CR ADSTART p.383"
+  },
+  "channels": {
+   "version": "chselr_mask_or_seq",
+   "source": "RM0444 §15.3.8 p.352-353; ADC_CFGR1 CHSELRMOD p.385, SCANDIR p.386; ADC_CHSELR p.390-392"
+  },
+  "flags": {
+   "ADRDY": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR ADRDY p.380"
+   },
+   "EOSMP": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR EOSMP p.380"
+   },
+   "EOC": {
+    "clear": [
+     "write1",
+     "read_dr"
+    ],
+    "when": "each",
+    "source": "RM0444 ADC_ISR EOC p.380"
+   },
+   "EOS": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR EOS p.380"
+   },
+   "OVR": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR OVR p.380"
+   },
+   "AWD1": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR AWD1 p.380"
+   },
+   "AWD2": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR AWD2 p.379"
+   },
+   "AWD3": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR AWD3 p.379"
+   },
+   "EOCAL": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR EOCAL p.379"
+   },
+   "CCRDY": {
+    "clear": "write1",
+    "source": "RM0444 ADC_ISR CCRDY p.379"
+   }
+  },
+  "overrun": {
+   "when": "always",
+   "on": "eoc_set",
+   "keep": "ovrmod",
+   "stops": "no",
+   "blocks": "dma",
+   "source": "RM0444 §15.5.2 p.362-363; §15.5.5 p.364; ADC_CFGR1 OVRMOD p.386"
+  },
+  "data": {
+   "resolution": {
+    "field": "RES",
+    "values": {
+     "0": 12,
+     "1": 10,
+     "2": 8,
+     "3": 6
+    }
+   },
+   "align6": "byte",
+   "source": "RM0444 ADC_CFGR1 RES, ALIGN p.386; RM0444 §15.5.1 Fig.44 p.362 (6-bit left alignment on a byte basis)"
+  },
+  "offset": {
+   "version": "none",
+   "source": "RM0444 ADC_CFGR1 p.384-387, ADC register map Table 81 p.397 (no offset register)"
+  },
+  "wait": {
+   "version": "until_read",
+   "field": "WAIT",
+   "value": 1,
+   "source": "RM0444 §15.6.1 p.365; ADC_CFGR1 WAIT p.385"
+  },
+  "dma": {
+   "version": "request_per_conversion",
+   "source": "RM0444 §15.5.5 p.364; ADC_CFGR1 DMAEN p.387"
+  },
+  "interrupts": {
+   "ADRDY": "ADRDYIE",
+   "EOSMP": "EOSMPIE",
+   "EOC": "EOCIE",
+   "EOS": "EOSIE",
+   "OVR": "OVRIE",
+   "AWD1": "AWD1IE",
+   "AWD2": "AWD2IE",
+   "AWD3": "AWD3IE",
+   "EOCAL": "EOCALIE",
+   "CCRDY": "CCRDYIE",
+   "source": "RM0444 §15.11 Table 80 p.378; ADC_IER p.381-382"
+  },
+  "stop": {
+   "version": "adstp",
+   "source": "RM0444 §15.3.14 p.357; ADC_CR ADSTP p.383"
+  }
+ },
+ "not_modelled": {
+  "EXTEN": "starting on a hardware trigger",
+  "OVSE": "oversampling",
+  "AWD1EN": "analog watchdog 1",
+  "AWD2CH": "analog watchdog 2",
+  "AWD3CH": "analog watchdog 3"
+ },
+ "dma_request": {
+  "to": "dmamux",
+  "number": 5,
+  "source": "RM0444 §11.3.2 Table 55 p.298 (request 5 is ADC)"
+ }
+}

@@ -647,7 +647,9 @@ def _layout(parts, nets, power, anchors, sp=None):
                 for n, (x, y, _) in it.pins.items():
                     d[f"{k[0]}.{n}"] = (x, y)
             pins_of.append(d)
-        links = [pins for pins in nets.values() if len(pins) > 1]
+        # each net's pins by block: {block: [pin positions, relative to the block]}
+        links = [{j: at for j, d in enumerate(pins_of) if (at := [d[p] for p in pins if p in d])}
+                 for pins in nets.values() if len(pins) > 1]
         g = sp.block_gap
         # Manhattan undercounts the routed path (it bends round bodies): leave some slack
         lim = 0.8 * sp.label_length if sp.label_length else None
@@ -669,6 +671,7 @@ def _layout(parts, nets, power, anchors, sp=None):
                 want += [(x, y) for x in xs for y in (f[3] + g, f[1] - g - bh)]
             want = list(dict.fromkeys((round(x, 3), round(y, 3)) for x, y in want))
             out = []
+            taken = [_grow(f, g / 2 - 0.01) for f in boxes.values()]
             for x, y in want:
                 # the grid snap may pull the block into the margin or the gap: try the next grid steps
                 sx, sy = _snap(x - bb[0]), _snap(y - bb[1])
@@ -678,7 +681,8 @@ def _layout(parts, nets, power, anchors, sp=None):
                     cand = _shift(bb, dx, dy)
                     if cand[0] < sp.margin - 0.01 or cand[1] < sp.margin - 0.01 or cand[2] > pw - sp.margin                         or cand[3] > ph - sp.margin:
                         continue
-                    if any(_ov(_grow(cand, g / 2 - 0.01), _grow(f, g / 2 - 0.01)) for f in boxes.values()):
+                    room = _grow(cand, g / 2 - 0.01)
+                    if any(_ov(room, f) for f in taken):
                         continue
                     out.append((dx, dy, cand))
                     break
@@ -688,14 +692,11 @@ def _layout(parts, nets, power, anchors, sp=None):
             """Per net, a spanning tree over its blocks: each block's nearest hop to the others already
             counted (Manhattan, pin to pin). only=i: just the nets that touch block i."""
             tot = 0.0
-            for pins in links:
-                at = {}
-                for j in res:
-                    for p in pins:
-                        if p in pins_of[j]:
-                            px, py = pins_of[j][p]
-                            at.setdefault(j, []).append((px + res[j][0], py + res[j][1]))
-                if len(at) < 2 or (only is not None and only not in at):
+            for link in links:
+                if len(link) < 2 or (only is not None and only not in link):
+                    continue
+                at = {j: [(px + dx, py + dy) for px, py in link[j]] for j, (dx, dy) in res.items() if j in link}
+                if len(at) < 2:
                     continue
                 js = list(at)
                 done = [js[0]]
