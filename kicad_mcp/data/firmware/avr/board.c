@@ -10,7 +10,7 @@ enum { INPUT, OUTPUT, ANALOG };
 enum { NO_PULL, PULL_UP };
 
 #if PIN_COUNT
-static const struct { volatile uint8_t *port; uint8_t n, mode, pull, on; } pins[] = {PIN_TABLE};
+static const struct { volatile uint8_t *port; uint8_t n, mode, pull, on, rest; } pins[] = {PIN_TABLE};
 #define DDR(port) (*((port) - 1))                   /* PINx, DDRx and PORTx follow each other */
 #define PIN(port) (*((port) - 2))
 #endif
@@ -32,16 +32,17 @@ void delay_ms(uint32_t ms)
 }
 
 #if PIN_COUNT
-void pin_write(int pin, bool on)
+static void level(int pin, bool high)
 {
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        if (on == pins[pin].on)
+        if (high)
             *pins[pin].port |= 1 << pins[pin].n;
         else
             *pins[pin].port &= ~(1 << pins[pin].n);
     }
 }
 
+void pin_write(int pin, bool on) { level(pin, on == pins[pin].on); }
 void pin_toggle(int pin) { PIN(pins[pin].port) = 1 << pins[pin].n; }
 bool pin_read(int pin) { return (PIN(pins[pin].port) >> pins[pin].n & 1) == pins[pin].on; }
 #endif
@@ -118,9 +119,11 @@ bool spi_transfer(int spi, const uint8_t *out, uint8_t *in, size_t n)
 {
     (void)spi;
     for (size_t i = 0; i < n; i++) {
-        SPCR |= 1 << MSTR;                          /* a low on PB2, where that is an input, has ended the master's work */
+        SPCR |= 1 << MSTR;                          /* a low on its own select pin, where that is an input, has ended the master's work */
         if (!(SPCR & 1 << MSTR))
             return false;
+        (void)SPSR;                                 /* that low leaves the end-of-byte flag up: read both to clear it */
+        (void)SPDR;
         SPDR = out ? out[i] : 0;
         for (uint32_t from = millis(); !(SPSR & 1 << SPIF);)
             if (millis() - from > 10)
@@ -157,26 +160,26 @@ void board_init(void)
 #if PIN_COUNT
     for (int i = 0; i < PIN_COUNT; i++) {
         if (pins[i].mode == OUTPUT) {
-            pin_write(i, false);                    /* before it drives: no pulse on the way */
+            level(i, pins[i].rest);                 /* before it drives: no pulse on the way */
             DDR(pins[i].port) |= 1 << pins[i].n;
         } else if (pins[i].pull == PULL_UP)
             *pins[i].port |= 1 << pins[i].n;
     }
 #endif
+    BUS_PINS                                        /* pull-ups where the board has none, and what SPI drives */
 #if UART_COUNT
     UBRR0 = (F_CPU / 4 / BAUD - 1) / 2;
     UCSR0A = 1 << U2X0;
     UCSR0C = 1 << UCSZ01 | 1 << UCSZ00;
     UCSR0B = 1 << RXEN0 | 1 << TXEN0;
-    PORTD |= 1 << PD0;                              /* a line with nothing on it reads as idle */
 #endif
 #if I2C_COUNT                                       /* 100 kHz, or as near as a slow clock gets */
     TWBR = F_CPU / 100000 > 36 ? (F_CPU / 100000 - 16) / 2 : 10;
     TWCR = 1 << TWEN;
 #endif
-#if SPI_COUNT                                       /* 1 MHz, or the next step below */
-    DDRB |= 1 << PB3 | 1 << PB5 | PB2_IS_FREE << PB2;       /* an output there can't end the master's work */
-    SPCR = 1 << SPE | 1 << MSTR | (F_CPU > 4000000 ? 1 << SPR0 : 0);
+#if SPI_COUNT
+    SPCR = 1 << SPE | 1 << MSTR | SPI_RATE;
+    SPSR = SPI_TWICE;
 #endif
     sei();
 }

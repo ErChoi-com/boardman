@@ -21,6 +21,7 @@ import kicad_mcp  # noqa: F401
 import fw_boards as B
 from kicad_mcp import fw_build, fw_tools, fwsim
 from kicad_mcp.firmware import run_firmware
+from kicad_mcp.fw_create import create_firmware
 
 HERE = Path(__file__).resolve().parent
 AVR_BLINK = '''#include <avr/io.h>
@@ -172,6 +173,43 @@ def test_a_program_for_this_computer_is_not_taken_for_firmware():
     d = folder({"CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\nproject(hello C)\nadd_executable(hello main.c)\n", "main.c": "int main(void) { return 0; }\n"})
     b = run_firmware(elf=str(d), build={"only": True})["build"]
     assert not b["ok"] and b["elf"] is None and "for this computer, not for a chip" in b["why"], b
+
+
+def test_any_other_build_is_a_command():
+    """A folder that no entry knows, built by the project's own script, as Zephyr's west or ESP-IDF's idf.py would be. Catches: a build
+    system that needs a change here, a failing command told as success, `command` mixed with what it replaces."""
+    need("make", "avr-gcc")
+    fwsim.find_package("avr8js")
+    d = folder({"main.c": AVR_BLINK, "note.h": '#define NOTE "own\\n"\n', "rules.mk": MAKEFILE})
+    with pytest.raises(ValueError, match="holds nothing that says how to build it"):
+        run_firmware(uno(), str(d), seconds=0.45)
+    out = run_firmware(uno(), str(d), seconds=0.45, build={"command": ["make", "-f", "rules.mk"]})
+    blinks_and_says(out, "own\n")
+    assert out["build"]["kind"] == "command"
+    b = run_firmware(elf=str(d), build={"only": True, "command": ["make", "-f", "nothere.mk"]})["build"]
+    assert not b["ok"] and b["errors"], b
+    for bad, kind in (({"command": ["no-such-program"]}, FileNotFoundError), ({"command": ["make"], "target": "x"}, ValueError), ({"command": []}, ValueError)):
+        with pytest.raises(kind, match="command"):
+            run_firmware(elf=str(d), build={"only": True, **bad})
+
+
+def test_another_compiler_is_named_by_the_caller():
+    """The same created project with the avr-gcc that Arduino or PlatformIO brought, beside the one on PATH. Catches: the usual compiler
+    used in silence in place of the one named, by a created project or by a folder that names its own."""
+    need("avr-gcc")
+    others = [w for d in fw_tools._places("avr-gcc") if (w := shutil.which("avr-gcc", path=str(d))) and w != shutil.which("avr-gcc")]
+    if not others:
+        raise unittest.SkipTest("only one avr-gcc on this computer")
+    made = create_firmware(uno())
+    for compiler in (None, others[0]):
+        out = run_firmware(uno(), made["dir"], seconds=0.1, build={"compiler": compiler} if compiler else None)
+        assert out["build"]["ok"] and "ready" in out["uart"]["usart0"], out
+        first = Path(out["build"]["log"]).read_text(encoding="utf-8").splitlines()[0]
+        assert (others[0] in first) == bool(compiler), first
+    with pytest.raises(FileNotFoundError, match="no program nothere-gcc"):
+        run_firmware(elf=made["dir"], build={"only": True, "compiler": "nothere-gcc"})
+    with pytest.raises(ValueError, match="isn't supported for a make folder"):
+        run_firmware(elf=str(folder({"Makefile": "all:\n"})), build={"only": True, "compiler": others[0]})
 
 
 SKETCH = '''const int led = 7;

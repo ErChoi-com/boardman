@@ -19,9 +19,9 @@ from pathlib import Path
 
 from . import fw_build
 from .app import mcp
-from .bench_worker import _crystal
+from .bench_worker import MAIN_CRYSTAL_HZ, _crystal
 from .firmware import CONNECTOR_PREFIXES, _bus_class, _head, _Sch
-from .fw_chips import AVR, DATA, SUPPORTED, Chip, chip_of, vendor_files
+from .fw_chips import AVR, DATA, Chip, chip_of, supported, vendor_files
 from .fw_pins import USB, Plan, _order, _words, plan_pins, units
 from .fwsim import CHIPS
 
@@ -32,6 +32,8 @@ MACHINE = {"cm0": ["-mcpu=cortex-m0"], "cm0plus": ["-mcpu=cortex-m0plus"], "cm3"
 SINGLE_PRECISION = "STM32F746"          # the one Cortex-M7 here whose FPU has no doubles
 BAUDS = (115200, 57600, 38400, 19200, 9600)
 BAUD_ERROR = 0.015                      # each side may be this far off
+SETTINGS = {"baud": "the serial ports' rate; without it 115200, the usual one, or on an AVR the highest of the usual that its clock makes",
+            "spi_hz": "SPI's highest rate; without it 1 MHz, which any part and a breadboard's wires stand"}
 SPI_HZ = 1_000_000
 STACK = {True: "0x200", False: "0x800"}     # kept free for the stack: with less than 8 KB of RAM, and with more
 SMALL_F1 = "CRTU"           # an STM32F1's packages up to 64 pins, by the letter in its name: PD0 and PD1 are OSC_IN and OSC_OUT there
@@ -41,14 +43,21 @@ MBIT = {40: 4, 80: 8, 16: 16, 32: 32, 64: 64, 128: 128}     # the number in such
 PICO = re.compile(r"PICO", re.I)
 
 
-def _baud(chip: Chip, hz: int) -> int:
-    if chip.family != "avr":
-        return BAUDS[0]
-    for b in BAUDS:                     # a slow clock can't be divided down to every rate
-        real = hz / 8 / max(1, round(hz / 8 / b))
-        if abs(real / b - 1) < BAUD_ERROR:
-            return b
-    return BAUDS[-1]
+def _baud(chip: Chip, hz: int, wanted: int | None) -> int:
+    """The rate asked for, or the default; refuses one that the clock, divided by 8 on an AVR and not at all elsewhere, can't make."""
+    def fits(b):
+        real = hz / (step := 8 if chip.family == "avr" else 1) / max(1, round(hz / step / b))
+        return abs(real / b - 1) < BAUD_ERROR
+    if wanted:
+        if not fits(wanted) or chip.family != "avr" and hz / wanted < 16:
+            raise ValueError(f"settings: {chip.name} can't make {wanted} baud from its {hz / 1e6:g} MHz within {BAUD_ERROR:.1%}")
+        return wanted
+    return next((b for b in BAUDS if fits(b)), BAUDS[-1])
+
+
+def _divider(hz: int, wanted: int, first: int, last: int) -> int:
+    """n for the fastest hz / 2**n that is no more than wanted, n within the chip's range."""
+    return next((n for n in range(first, last + 1) if hz / 2 ** n <= wanted), last)
 
 
 def _console(S: _Sch, plan: Plan, reader_far) -> str | None:
@@ -79,7 +88,7 @@ def _enable(header: str, unit: str) -> str:
     return f"RCC->{m[2]} |= {m[1]};"
 
 
-def _pins_h(plan: Plan, chip: Chip, name: str, source: str, hz: int, baud: int, console: str | None, vendor: dict) -> str:
+def _pins_h(plan: Plan, chip: Chip, name: str, source: str, hz: int, baud: int, spi_hz: int, console: str | None, vendor: dict) -> str:
     """board_pins.h: the names for main.c, and under BOARD_TABLES what board.c sets up."""
     ordered = sorted(plan.pins.items(), key=lambda x: _order(x[0]))
     plain = [(p, d) for p, d in ordered if not d.get("unit")]
@@ -112,14 +121,14 @@ def _pins_h(plan: Plan, chip: Chip, name: str, source: str, hz: int, baud: int, 
     if chip.family == "stm32":
         header = vendor[f"{chip.facts['header']}.h"].decode("utf-8", "replace")
         f1 = chip.facts["series"] == "stm32f1"
-        out.append("#define PIN_TABLE" + _rows([f"{{GPIO{p[1]}, {p[2:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}}}" for p, d in plain]))
+        out.append("#define PIN_TABLE" + _rows([f"{{GPIO{p[1]}, {p[2:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}, {d['rest']}}}" for p, d in plain]))
         rows = []
         for p, d in bus:                            # on an F1 a line that the chip listens to is a plain input
             listens = f1 and d["line"] in ("RX", "MISO")
             rows.append(f"{{GPIO{p[1]}, {p[2:]}, {'INPUT' if listens else 'ALTERNATE'}, {pull[d['pull']]}, {0 if f1 else d['how']}, {int(d.get('open_drain', False))}}}")
         out.append("#define BUS_PIN_TABLE" + _rows(rows))
         out += [f"#define {cls}_TABLE {', '.join(us)}" for cls, us in by.items() if us]
-        divider = next(i for i in range(8) if hz >> (i + 1) <= SPI_HZ * 1.1)
+        divider = _divider(hz, spi_hz, 1, 8) - 1
         out.append(f"#define SPI_DIVIDER {divider}u    /* the clock divided by {2 << divider} */")
         clocks = [_enable(header, f"GPIO{port}") for port in sorted({p[1] for p, _ in ordered})] + [_enable(header, u) for us in by.values() for u in us]
         if f1:
@@ -137,12 +146,19 @@ def _pins_h(plan: Plan, chip: Chip, name: str, source: str, hz: int, baud: int, 
             clocks.append(f"(void){last.split(' ')[0]};")
         out.append("#define BOARD_CLOCKS" + (" \\\n    " + " \\\n    ".join(clocks) if clocks else ""))
     elif chip.family == "avr":
-        out.append(f"#define PB2_IS_FREE {int(plan.select_free)}")
-        out.append("#define PIN_TABLE" + _rows([f"{{&PORT{p[1]}, {p[2:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}}}" for p, d in plain]))
+        drives = [p for p, d in bus if d["line"] in ("SCK", "MOSI")]
+        if drives and plan.select_free:
+            drives.append(AVR[chip.name]["select"])                 # an output there can't end the SPI master's work
+        out.append("#define BUS_PINS" + "".join(f" \\\n    {reg}{p[1]} |= 1 << {p[2:]};" for reg, ps in
+                                                (("PORT", [p for p, d in bus if d["pull"]]), ("DDR", drives)) for p in ps))
+        n = _divider(hz, spi_hz, 1, 7)                              # divided by 2, 4, 8... 128: SPR1 and SPR0, and SPI2X halves
+        out.append(f"#define SPI_RATE {(n - 1) // 2 if n < 7 else 3}")
+        out.append(f"#define SPI_TWICE {int(n % 2 and n < 7)}")
+        out.append("#define PIN_TABLE" + _rows([f"{{&PORT{p[1]}, {p[2:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}, {d['rest']}}}" for p, d in plain]))
     else:
-        out.append("#define PIN_TABLE" + _rows([f"{{{p[4:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}}}" for p, d in plain]))
+        out.append("#define PIN_TABLE" + _rows([f"{{{p[4:]}, {mode[d['function']]}, {pull[d['pull']]}, {d['on']}, {d['rest']}}}" for p, d in plain]))
         out.append("#define BUS_PIN_TABLE" + _rows([f"{{{p[4:]}, {d['how']}, {pull[d['pull']]}}}" for p, d in bus]))
-        out += [f"#define {cls}_TABLE {', '.join(u.lower() for u in us)}" for cls, us in by.items() if us]
+        out += [f"#define {cls}_TABLE {', '.join(u.lower() for u in us)}" for cls, us in by.items() if us] + [f"#define SPI_HZ {spi_hz}u"]
     return "\n".join([*out, "#endif", "#endif", ""])
 
 
@@ -198,16 +214,9 @@ def _recipe(chip: Chip, S: _Sch, name: str, hz: int, vendor: dict, plan: Plan) -
             f'openocd -f interface/stlink.cfg -f target/{target}.cfg -c "program build/firmware.elf verify reset exit"')
 
 
-def _low_fuse(chip: Chip, hz: float) -> str:
-    """The low fuse for a crystal, started slowly and not divided (datasheets, Clock Sources: CKSEL by frequency)."""
-    if chip.name == "atmega328p" and hz > 16e6:
-        return "0xF7"                       # the full-swing oscillator
-    return "0xFF" if hz >= 8e6 else "0xFD" if hz >= 3e6 else "0xFB"
-
-
 def _readme(name: str, source: str, chip: Chip, flash: str, crystal_hz: float | None) -> str:
     fuses = (f"\nA new {chip.name} runs on its internal oscillator. For the board's {crystal_hz / 1e6:g} MHz crystal set its low fuse once:\n"
-             f"`avrdude -c <programmer> -p {AVR[chip.name]['programmer']} -U lfuse:w:{_low_fuse(chip, crystal_hz)}:m`. Without the crystal working, a chip with this fuse stops answering.\n"
+             f"`avrdude -c <programmer> -p {AVR[chip.name]['programmer']} -U lfuse:w:{next(f for hz, f in AVR[chip.name]['fuses'] if crystal_hz >= hz)}:m`. Without the crystal working, a chip with this fuse stops answering.\n"
              if chip.family == "avr" and crystal_hz else "")
     alone = ("`cmake -G Ninja -S . -B build` and `cmake --build build`, with PICO_SDK_PATH set." if chip.family == "rp2040" else
              f"make a folder `build`, then `{'avr-gcc' if chip.family == 'avr' else 'arm-none-eabi-gcc'} @cc.flags src/*.c "
@@ -272,25 +281,30 @@ def _calls(h: str, plan: Plan) -> list[str]:
 
 
 @mcp.tool()
-def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | None = None, mcu: str | None = None, overwrite: bool = False) -> dict:
+def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | None = None, mcu: str | None = None, settings: dict | None = None,
+                    overwrite: bool = False) -> dict:
     """Start a firmware project for the board's microcontroller, set up from its schematic, that compiles and runs as it stands:
     run_firmware(schematic, elf=<out_dir>) does both. In C, with the same few functions on every chip (`calls`): LEDs and buttons with their
     level, serial ports, I2C and SPI on the pins the board wires, chip selects, outputs and inputs by what is at the far end. A pin that
     the schematic doesn't settle is in `undecided` with why, and left alone; settle it with pins={'PA3': 'GPIO_Output', 'PC10': 'UART4_TX',
     'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks.
-    Called again after the schematic changed, it renews its own files, keeps your program and the `pins` you settled (None takes one
-    back), and refuses to write over a file you edited (overwrite=True does). out_dir: default <project>/firmware.
+    Called again after the schematic changed, it renews its own files, keeps your program and the `pins` and `settings` you gave (None takes
+    one back), and refuses to write over a file you edited (overwrite=True does). out_dir: default <project>/firmware.
+    settings: {'baud': 115200, 'spi_hz': 1000000}, those being the defaults.
     Chips: STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753, L072 (arm-none-eabi-gcc;
     ST's start-up code and register names are fetched once from ST's GitHub and checked), ATmega328P and ATtiny85 (avr-gcc), RP2040
     (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up."""
     S = _Sch(schematic, mcu)
     chip = chip_of(S.part_names)
     if chip is None:
-        raise ValueError(f"no firmware project can be created for {S.mcu} ({S.part_names[0]}), only for {SUPPORTED}. "
+        raise ValueError(f"no firmware project can be created for {S.mcu} ({S.part_names[0]}), only for {supported()}. "
                          "A project made elsewhere (CubeMX, PlatformIO, Zephyr...) compiles and runs with run_firmware")
     folder = (Path(out_dir) if out_dir else Path(schematic).parent / "firmware").resolve()
     before = fw_build.own_facts(folder)
     settled = {p: w for p, w in {**(before.get("pins") or {} if before.get("mcu") == chip.name else {}), **(pins or {})}.items() if w is not None}
+    settings = {k: v for k, v in {**(before.get("settings") or {}), **(settings or {})}.items() if v is not None}
+    if bad := [k for k, v in settings.items() if k not in SETTINGS or isinstance(v, bool) or not isinstance(v, int) or v <= 0]:
+        raise ValueError(f"settings: {', '.join(bad)}: it takes whole numbers above 0 for " + "; ".join(f"{k} ({v})" for k, v in SETTINGS.items()))
     vendor = vendor_files(chip) if chip.family == "stm32" else {}
     plan = plan_pins(S, chip, schematic, settled)
     if chip.note:
@@ -302,15 +316,18 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
         fitted, crystal_hz = _crystal(S, clock["crystal_pins"])
         if fitted and not crystal_hz:
             plan.problems.append(f"{fitted}'s value gives no frequency: write it there (16MHz). Until then the program is timed for the internal {clock['internal_hz'] / 1e6:g} MHz")
+        if crystal_hz and crystal_hz < MAIN_CRYSTAL_HZ:
+            crystal_hz = None                   # a watch crystal: a timer's, not the program's clock
         hz = int(crystal_hz or clock["internal_hz"])
-    console, baud = _console(S, plan, _refs_on(S)), _baud(chip, hz)
+    console, baud = _console(S, plan, _refs_on(S)), _baud(chip, hz, settings.get("baud"))
     recipe, facts, flash = _recipe(chip, S, name, hz, vendor, plan)
     text = {n: (DATA / d / n).read_text(encoding="utf-8") for n, d in (("main.c", "common"), ("board.h", "common"), ("board.c", chip.family))}
-    files = {**{f"src/{n}": t for n, t in text.items()}, "src/board_pins.h": _pins_h(plan, chip, name, source, hz, baud, console, vendor),
+    files = {**{f"src/{n}": t for n, t in text.items()}, "src/board_pins.h": _pins_h(plan, chip, name, source, hz, baud, settings.get("spi_hz", SPI_HZ), console, vendor),
              "pins.json": _pins_json(plan, S, chip, hz), "README.md": _readme(name, source, chip, flash, crystal_hz),
              ".gitignore": f"build/\n{fw_build.LOG}\n", **recipe}
     kept = _own_program(folder)
-    written = _write(folder, files, {"mcu": chip.name, **facts, **({"pins": settled} if settled else {})}, overwrite)
+    written = _write(folder, files, {"mcu": chip.name, **facts, **({"pins": settled} if settled else {}), **({"settings": settings} if settings else {})},
+                     overwrite)
     return {"dir": str(folder), "mcu": f"{S.mcu} {S.part_names[0]}", "clock_hz": hz, "console": console and {"uart": console, "baud": baud},
             "pins": [{"pin": p, "name": f"BUS_{d['unit']}" if d.get("unit") else d["name"], "function": d["function"], "net": d["net"], "pull": d["pull"], "why": d["why"]}
                      for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))],

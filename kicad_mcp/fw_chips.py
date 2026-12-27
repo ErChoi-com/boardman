@@ -21,20 +21,28 @@ from .fwsim import chip_for, tools_dir
 
 DATA = Path(__file__).parent / "data" / "firmware"
 KB = 1024
-AVR = {     # avr-libc's iom328p.h and iotn85.h: FLASHEND, RAMSTART and RAMEND; the pins from the same files' alternate names
-    "atmega328p": {"flash": 32 * KB, "ram": 2 * KB, "programmer": "m328p", "pins": {
+# Another AVR with the same registers is another entry here, and one in data/chips/ for its clock and simulator. From avr-libc's iom328p.h
+# and iotn85.h: FLASHEND, RAMSTART and RAMEND, the pins from the same files' alternate names. select: a low on this pin, while it is an
+# input, ends the SPI master's work. fuses: (from this frequency on, the low fuse for a crystal, started slowly and not divided); the
+# datasheets' Clock Sources, 0xF7 being the full-swing oscillator
+AVR = {
+    "atmega328p": {"flash": 32 * KB, "ram": 2 * KB, "programmer": "m328p", "select": "PB2",
+                   "fuses": [(16_000_001, "0xF7"), (8_000_000, "0xFF"), (3_000_000, "0xFD"), (0, "0xFB")], "pins": {
         "PD0": ("USART0", "RX"), "PD1": ("USART0", "TX"), "PC4": ("TWI0", "SDA"), "PC5": ("TWI0", "SCL"),
         "PB3": ("SPI0", "MOSI"), "PB4": ("SPI0", "MISO"), "PB5": ("SPI0", "SCK")}},
-    "attiny85": {"flash": 8 * KB, "ram": 512, "programmer": "t85", "pins": {}},
+    "attiny85": {"flash": 8 * KB, "ram": 512, "programmer": "t85", "select": None, "fuses": [(8_000_000, "0xFF"), (3_000_000, "0xFD"), (0, "0xFB")], "pins": {}},
 }
 RP2040_RAM = 264 * KB
 SOURCE = "https://raw.githubusercontent.com/STMicroelectronics/{repo}/{tag}/{path}"
-SUPPORTED = "STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753 and L072; ATmega328P, ATtiny85; RP2040"
 
 
 @functools.lru_cache(maxsize=1)
 def _stm32() -> dict:
     return json.loads((DATA / "stm32.json").read_text(encoding="utf-8"))
+
+
+def supported() -> str:
+    return f"{', '.join(_stm32()['lines'])}; {', '.join(AVR)}; RP2040"
 
 
 class Chip:

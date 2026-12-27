@@ -22,6 +22,7 @@ PORT = re.compile(r"(P[A-Z]|GPIO)(\d+)")
 FLICKER_HZ = 60                         # an LED toggled faster than this is dimmed, not blinking
 CRYSTAL = re.compile(r"CRYSTAL|RESONATOR|OSCILLATOR", re.I)
 FREQ = re.compile(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(k|M)(?:Hz)?(?![a-z0-9])", re.I)
+MAIN_CRYSTAL_HZ = 400e3                 # below it, on an AVR, a watch crystal for a timer (datasheets: the low-power oscillator starts at 0.4 MHz)
 CRYSTAL_HZ = (30e3, 60e6)               # a value outside this isn't a frequency
 
 
@@ -69,7 +70,7 @@ def _avr_clock(chip: dict, fw: dict, crystal: float | None, fuse: bytes | None) 
         if hz:
             return float(hz), div8, f"the fuses in the ELF ({kind})"
         return float(c["internal_hz"]), div8, "a guess: the fuses choose an external clock and the board shows none"
-    if crystal:
+    if crystal and crystal >= MAIN_CRYSTAL_HZ:
         return crystal, False, "the crystal on the board"
     return float(c["internal_hz"]), c["reset_prescaler"] == 8, "a new chip's fuses (nothing on the board or in the ELF says)"
 

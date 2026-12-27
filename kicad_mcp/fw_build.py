@@ -9,6 +9,8 @@ The kind is told by a file at the top of the folder, in this order:
   Makefile         make               target: a target
   *.ino            arduino-cli        target: the board (arduino:avr:uno), unless sketch.yaml has it
 
+Any other build system, or another way to call one of these: `command`. The ELF is then the one that the command left in the folder.
+
 A Makefile, a CMakeLists.txt and the like are programs: building runs what they say, with the user's rights. So only the
 folder that the call names is built, never one found above or below it, and `files` writes program sources alone.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -56,17 +59,19 @@ class Options(TypedDict, total=False):
     files: Annotated[dict[str, str], Field(description="program sources written first: {'src/main.c': its whole new text}")]
     target: Annotated[str, Field(description="make or CMake target, CMake preset, PlatformIO environment, or Arduino board (arduino:avr:uno)")]
     args: Annotated[list[str], Field(description="more arguments for the build program")]
+    command: Annotated[list[str], Field(description="build with this instead, run in the folder: ['west', 'build', '-b', 'nucleo_f411re']")]
+    compiler: Annotated[str, Field(description="for create(firmware=...)'s projects: another GCC, by path or name")]
     only: Annotated[bool, Field(description="compile, don't run")]
     timeout_s: float
 
 
-TYPES = {"files": dict, "target": str, "args": list, "only": bool, "timeout_s": (int, float)}
+TYPES = {"files": dict, "target": str, "args": list, "command": list, "compiler": str, "only": bool, "timeout_s": (int, float)}
 
 
 class Kind:
-    """How one sort of project is built."""
-    def __init__(self, name: str, marks: tuple, build):
-        self.name, self.marks, self.build = name, marks, build
+    """How one sort of project is built: another sort is another entry in KINDS. compiler: where such a project names its compiler."""
+    def __init__(self, name: str, marks: tuple, build, compiler: str | None = None):
+        self.name, self.marks, self.build, self.compiler = name, marks, build, compiler
 
 
 def own_facts(folder: Path) -> dict:
@@ -133,14 +138,14 @@ def _stop(p: subprocess.Popen) -> None:
 
 
 # ----------------------------------------------------------------------------- the kinds
-def _own(run: Run, target: str | None, args: list) -> list[Path]:
+def _own(run: Run, target: str | None, args: list, compiler: str | None) -> list[Path]:
     if target:
         raise ValueError("a project of create(firmware=...) has one target: leave target out")
     folder = run.folder
-    compiler = own_facts(folder)["compiler"]
-    if compiler not in ("arm-none-eabi-gcc", "avr-gcc"):
-        raise ValueError(f"{OWN}: compiler must be arm-none-eabi-gcc or avr-gcc, got {compiler!r}")
-    gcc = fw_tools.need(compiler)
+    usual = own_facts(folder)["compiler"]
+    if usual not in ("arm-none-eabi-gcc", "avr-gcc"):
+        raise ValueError(f"{OWN}: compiler must be arm-none-eabi-gcc or avr-gcc, got {usual!r}. For another give build={{'compiler': ...}}")
+    gcc = fw_tools.need(compiler or usual)
     src = [p.relative_to(folder).as_posix() for top in ("src", "vendor") for p in sorted((folder / top).rglob("*"))
            if p.suffix in COMPILED and p.is_file()]
     if not src:
@@ -148,7 +153,7 @@ def _own(run: Run, target: str | None, args: list) -> list[Path]:
     (folder / "build").mkdir(exist_ok=True)
     elf = folder / "build" / "firmware.elf"
     elf.unlink(missing_ok=True)
-    cpp = ["-lstdc++"] if compiler.startswith("arm") and any(s.endswith(CPP) for s in src) else []
+    cpp = ["-lstdc++"] if usual.startswith("arm") and any(s.endswith(CPP) for s in src) else []
     return [elf] if run(gcc, "@cc.flags", *args, *src, "@ld.flags", *cpp, "-o", "build/firmware.elf") else []
 
 
@@ -216,8 +221,18 @@ def _arduino(run: Run, target: str | None, args: list) -> list[Path]:
     return [p for p in out.glob("*.elf")] if ok else []
 
 
-KINDS = [Kind("boardman", (OWN,), _own), Kind("PlatformIO", ("platformio.ini",), _platformio), Kind("CMake", ("CMakeLists.txt",), _cmake),
-         Kind("make", ("Makefile", "makefile", "GNUmakefile"), _make), Kind("Arduino", ("*.ino",), _arduino)]
+KINDS = [Kind("boardman", (OWN,), _own), Kind("PlatformIO", ("platformio.ini",), _platformio, "platform_packages in platformio.ini"),
+         Kind("CMake", ("CMakeLists.txt",), _cmake, "a preset or args ['-DCMAKE_TOOLCHAIN_FILE=...'], in a build folder of its own"),
+         Kind("make", ("Makefile", "makefile", "GNUmakefile"), _make, "args, where the Makefile has a variable for it: ['CC=/opt/arm/bin/arm-none-eabi-gcc']"),
+         Kind("Arduino", ("*.ino",), _arduino, "the board's core")]
+
+
+def _command(run: Run, cmd: list) -> list[Path]:
+    exe = shutil.which(cmd[0], path=run.env["PATH"]) or shutil.which(str(run.folder / cmd[0]))
+    if not exe:
+        raise FileNotFoundError(f"build: command: no program {cmd[0]} on PATH or in {run.folder}")
+    since = time.time() - 2
+    return _made(run.folder, since) if run(exe, *cmd[1:]) else []
 
 
 # ----------------------------------------------------------------------------- what the compiler said
@@ -304,8 +319,11 @@ def check_options(options: dict | None) -> dict:
             raise TypeError(f"build: {k} is of the wrong type: {v!r}")
     if not 0 < options.get("timeout_s", BUILD_S) <= 3600:
         raise ValueError("build: timeout_s must be in (0, 3600]")
-    if any(not isinstance(a, str) for a in options.get("args", [])):
-        raise TypeError("build: args is a list of texts")
+    for k in ("args", "command"):
+        if any(not isinstance(a, str) for a in options.get(k, [])):
+            raise TypeError(f"build: {k} is a list of texts")
+    if "command" in options and (beside := {"target", "args", "compiler"} & {*options}) or options.get("command") == []:
+        raise ValueError(f"build: command is the whole build: {', '.join(sorted(beside)) or 'nothing'} can't go with it" if options["command"] else "build: command is empty")
     return options
 
 
@@ -315,10 +333,16 @@ def build(project: str, options: dict | None = None, limits: dict | None = None)
     options, folder = check_options(options), Path(project).resolve()
     if not folder.is_dir():
         raise FileNotFoundError(f"No folder {folder}")
-    kind = kind_of(folder)
+    kind = Kind("command", (), None) if "command" in options else kind_of(folder)
+    if kind.compiler and options.get("compiler"):
+        raise ValueError(f"build: compiler isn't supported for a {kind.name} folder, which names its own: {kind.compiler}")
     write_files(folder, options.get("files") or {})
     run, t = Run(folder, options.get("timeout_s", BUILD_S)), time.monotonic()
-    elfs = kind.build(run, options.get("target"), options.get("args") or [])
+    if kind.build is None:
+        elfs = _command(run, options["command"])
+    else:
+        own = {"compiler": options.get("compiler")} if kind is KINDS[0] else {}
+        elfs = kind.build(run, options.get("target"), options.get("args") or [], **own)
     elfs = [p for p in elfs if p.is_file() and p.read_bytes()[:4] == b"\x7fELF"]
     chips = [p for p in elfs if Elf(p).machine not in PC]
     log = folder / LOG
