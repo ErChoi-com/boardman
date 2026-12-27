@@ -13,11 +13,11 @@ import numpy as np
 from quality import properties as P
 from test_copper import _ap, _C, _hdr, _intent, _proj, _R, _t, _worst, TA
 
-from kicad_mcp import calculators as CA
-from kicad_mcp.calculators import MIL, ipc2221_current_a
-from kicad_mcp.copper_check import _Net
-from kicad_mcp.copper_heat import K_CU, MOST_OVER, rises
-from kicad_mcp.routing import add_track, add_via
+from kicad_mcp.calc import calculators as CA
+from kicad_mcp.calc.calculators import MIL, ipc2221_current_a
+from kicad_mcp.checks.copper_check import _Net
+from kicad_mcp.calc.copper_heat import K_CU, MOST_OVER, rises
+from kicad_mcp.pcb.routing import add_track, add_via
 
 RHO, T_MM = 1.9e-8, 0.035
 
@@ -81,7 +81,7 @@ def test_a_long_track_comes_out_at_its_ipc_figure_and_never_below_it_by_wide_end
 def _sheet(neck, L, wide, amps, p=0.05, far=15.0):
     """The hottest point of a neck L mm long, rim to rim between two wide tracks with round ends, solved in two
     dimensions: current and heat in the copper plane, each losing to the board what IPC-2221 implies. Half, by symmetry."""
-    from kicad_mcp.copper_check import _pcg
+    from kicad_mcp.checks.copper_check import _pcg
     gap = wide + L
     x, y = np.meshgrid((np.arange(round((2 * far + gap) / p)) + .5) * p - far, (np.arange(round(wide / 2 / p)) + .5) * p)
 
@@ -200,7 +200,7 @@ def test_each_supplys_current_goes_back_to_its_own_connector(work):
 def test_the_solver_for_large_boards_gives_what_solving_directly_gives(monkeypatch):
     """Over 2,500 nodes the network is solved step by step with a coarse copy to help. Copper is uneven: plane cells beside
     thin tracks, parts of the net joined by the feed alone, single nodes. Same volts as numpy's direct solution."""
-    from kicad_mcp import copper_check as K
+    from kicad_mcp.checks import copper_check as K
 
     def gen(rng):
         return {"w": rng.randint(3, 14), "h": rng.randint(3, 14), "tail": rng.randint(0, 60), "seed": rng.randint(0, 9999)}

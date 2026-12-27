@@ -20,8 +20,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
-from kicad_mcp import project, hierarchy, schematic as SC, sch_autoplace  # noqa: E402
-from kicad_mcp import sexpr as S  # noqa: E402
+from kicad_mcp.design import project  # noqa: E402
+from kicad_mcp.sch import hierarchy, schematic as SC, sch_autoplace  # noqa: E402
+from kicad_mcp.kicad import sexpr as S  # noqa: E402
 
 NAME = "NodeX-F407"
 OUT = HERE / NAME

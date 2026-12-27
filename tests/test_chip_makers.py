@@ -160,7 +160,7 @@ def test_what_a_maker_does_not_take_is_said(work):
 
 
 def test_the_packaged_chip_becomes_a_symbol_and_a_footprint(work, project):
-    from kicad_mcp.custom_parts import create_footprint, create_symbol
+    from kicad_mcp.lib.custom_parts import create_footprint, create_symbol
     maker = M.MAKERS["wafer.space"]
     job = _job(work, _copy(work, "servo4"), maker)
     pads = M.wrap(maker, job)[2]
@@ -183,7 +183,7 @@ def test_the_packaged_chip_becomes_a_symbol_and_a_footprint(work, project):
 
 def test_firmware_runs_against_the_packaged_chip_on_a_board(work):
     """The same encoder firmware as for the bare chip, now with the module's 70 pins between them."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     from test_own_chips import PHASES, QDEC16, _board, _elf, _spi_nets
     maker = M.MAKERS["wafer.space"]
 

@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import netlist_design as ND
-from kicad_mcp import sch_autoplace as A
-from kicad_mcp import sch_drawing_check as D
-from kicad_mcp import sch_power as SP
-from kicad_mcp import sch_router as R
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.design import netlist_design as ND
+from kicad_mcp.sch import sch_autoplace as A
+from kicad_mcp.sch import sch_drawing_check as D
+from kicad_mcp.sch import sch_power as SP
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 CON = "Connector_Generic:Conn_01x{0:02d} X Connector_PinHeader_2.54mm:PinHeader_1x{0:02d}_P2.54mm_Vertical"
 FLASH = "Memory_Flash:W25Q128JVS W25Q128 -"

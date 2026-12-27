@@ -9,7 +9,7 @@ import pytest
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
+from kicad_mcp.sch import schematic as SC
 from test_design_check import _D, _find, _new, _one, _rel, _val
 
 _RFP = "Resistor_SMD:R_0805_2012Metric"
@@ -259,7 +259,7 @@ def test_pull_ups_that_can_not_be_judged_are_said(work):
 
 
 def test_the_side_of_a_usb_pin_is_read_from_its_name():
-    from kicad_mcp.bus_checks import usb_side
+    from kicad_mcp.checks.bus_checks import usb_side
     for name, side in (("D+", "D+"), ("DP1", "D+"), ("USB_OTG_FS_DP", "D+"), ("GPIO19/USB_D-", "D−"), ("UD-", "D−"),
                        ("USBDM", "D−"), ("USB_DN", "D−"), ("USB_DP/USB_DM", None), ("PA12", None), ("SDP", None),
                        ("ADDN", None), ("USB_OTG_FS_ID", None), ("DM3", "D−"), ("VDD", None), ("CMD", None)):
@@ -297,7 +297,7 @@ def test_what_could_not_be_checked_keeps_the_rest_from_passing(work):
     out = _port(work, parts={"R1": "TBD"}, intent=said)
     assert out["status"] == "partly checked" and out["passed"] is None and "TBD" in out["why"], out
     import _validation as V
-    from kicad_mcp.design_check import worst_case
+    from kicad_mcp.checks.design_check import worst_case
     sch = V.schematic(work / "wc", {"R1": "10k", "R2": "10k", "R3": "10k", "SW1": ("Switch:SW_SPST", "SW")},
                       {"+5V": ["R1.1", "R3.1"], "MID": ["R1.2", "R2.1"], "GND": ["R2.2", "SW1.2"], "SEL": ["R3.2", "SW1.1"]})
     out = worst_case(sch, {"rails": {"+5V": 5}, "nets": {"MID": "2.5±5%", "SEL": [0, 5]}})
@@ -341,7 +341,7 @@ def test_hub_ports_stacked_sockets_and_numbered_i2c_lines_are_seen(work):
     """Mistake caught: USBDP_DN1 (D+ of a hub's port 1) read as D−; a stacked socket's D1+ and D1−, and SCL1 / SDA1,
     skipped without a word."""
     import _validation as V
-    from kicad_mcp.bus_checks import usb_side
+    from kicad_mcp.checks.bus_checks import usb_side
     for name, side in (("USBDP_DN1/PRT_DIS_P1", "D+"), ("USBDM_DN1/PRT_DIS_M1", "D−"), ("USBDP_UP", "D+"), ("USBDM_UP", "D−"),
                        ("D1+", "D+"), ("D2-", "D−"), ("D+", "D+"), ("DN1", "D−"), ("USB_OTG_FS_DM", "D−"), ("DP2", "D+")):
         assert usb_side(name) == side, name
@@ -406,7 +406,7 @@ def test_i2c_lines_that_are_right_do_not_fail(work):
     got, need = _order(work, {"U1": _EE, **_PULL}, good)
     assert got == {("I2C_SCL", "U1"): True, ("I2C_SDA", "U1"): True} and not need, got
     names = (("SDA/SDI", "SCL/SCK"), ("SDI/SDA", "SCL/SPC"), ("SDA2", "SCL2"), ("SDAB", "SCLB"), ("I2C1_SDA", "I2C1_SCL"), ("SMBDAT", "SMBCLK"))
-    from kicad_mcp.bus_checks import _i2c_role
+    from kicad_mcp.checks.bus_checks import _i2c_role
     for d, c in names:
         assert (_i2c_role(d)[0], _i2c_role(c)[0]) == ("SDA", "SCL"), (d, c)
     for n in ("PB6", "~{SCLR}", "SYSCLK", "SDO", "MISO", "PA9/SDA/SCL", "GND", ""):

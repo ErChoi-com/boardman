@@ -8,9 +8,9 @@ from unittest import mock
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import design_check as D
-from kicad_mcp import netlist_design as ND
-from kicad_mcp import sch_autoplace as A
+from kicad_mcp.checks import design_check as D
+from kicad_mcp.design import netlist_design as ND
+from kicad_mcp.sch import sch_autoplace as A
 
 CON = "Connector_Generic:Conn_01x{0:02d} X Connector_PinHeader_2.54mm:PinHeader_1x{0:02d}_P2.54mm_Vertical"
 TWO = f"""@one

@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from kicad_mcp import fwsim  # noqa: E402
+from kicad_mcp.sim import fwsim  # noqa: E402
 
 PINS = {"PD6": "D6", "PD5": "D5", "PB3": "B3"}
 EXPECTED = {"PD6": (16e6 / 64 / 256, 64 / 256), "PD5": (0, 1), "PB3": (16e6 / 64 / 510, 128 / 255), "adc": 13 * 128}

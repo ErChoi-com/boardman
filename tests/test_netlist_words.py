@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_mcp import netlist_design as N
+from kicad_mcp.design import netlist_design as N
 from kicad_mcp.app import load
 
 FLASH = "U1 Memory_Flash:W25Q32JVSS W25Q32JVSS SOIC8\n"
@@ -180,7 +180,7 @@ def test_a_source_of_a_simulation_needs_no_footprint(tmp_path):
     text = "V1 Simulation_SPICE:VDC 5\nR1 R 1k 0402\nR2 R 1k 0402\nVIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
     d = N.design_from_netlist(str(tmp_path / "d"), "d", text, pcb=False)
     assert d["ok"] and not d["erc"]["e"] and "note" not in d, d
-    from kicad_mcp.simulate import simulate
+    from kicad_mcp.checks.simulate import simulate
     assert abs(simulate(d["sch"], "op")["nodes"]["OUT"] - 2.5) < 1e-6
 
 

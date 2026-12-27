@@ -14,9 +14,9 @@ from pathlib import Path
 import pcbnew
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import custom_parts as CP
-from kicad_mcp import design_check as DC
-from kicad_mcp import fab as F
+from kicad_mcp.lib import custom_parts as CP
+from kicad_mcp.checks import design_check as DC
+from kicad_mcp.output import fab as F
 from kicad_mcp.app import load, load_footprint
 
 PADS = [{"number": "1", "x_mm": -1.27, "y_mm": 0, "w_mm": 1.6, "h_mm": 1.6, "type": "tht", "drill_mm": 0.9},
@@ -137,8 +137,8 @@ def test_the_package_says_how_check_board_ended_on_this_design(work):
 
 
 def test_an_edited_sub_sheet_is_another_version(work):
-    from kicad_mcp.hierarchy import add_sheet
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.design.project import create_project
     p = create_project(str(work / "h"), "h")
     add_sheet(p["schematic"], "child")
     child, = (f for f in Path(p["schematic"]).parent.glob("*.kicad_sch") if f.name != "h.kicad_sch")
@@ -153,8 +153,8 @@ def test_a_board_reached_by_another_path_is_the_same_board(work):
     files named by one path and the folder by the other, so that every check read as one of another version."""
     import os
     import subprocess
-    from kicad_mcp.hierarchy import add_sheet
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.design.project import create_project
     p = create_project(str(work / "h"), "h")
     add_sheet(p["schematic"], "child")
     link = work / "deep" / "er" / "link"
@@ -173,8 +173,8 @@ def test_a_board_reached_by_another_path_is_the_same_board(work):
 def test_a_sheet_on_another_drive_is_a_file_like_any_other(work, monkeypatch):
     """Windows has no relative path from C: to D:. Catches: check_board and fab_package stopped by it."""
     import os
-    from kicad_mcp.hierarchy import add_sheet
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch.hierarchy import add_sheet
+    from kicad_mcp.design.project import create_project
     p = create_project(str(work / "h"), "h")
     add_sheet(p["schematic"], "child")
     real = os.path.relpath
@@ -264,7 +264,7 @@ def test_a_refusal_names_the_old_package_still_on_disk(work):
 
 
 def test_stock_parts_copied_into_the_project_say_where_they_came_from(work):
-    from kicad_mcp import sch_project_more as SPM
+    from kicad_mcp.sch import sch_project_more as SPM
     pcb = _project(work, datasheet="")
     stock = "Resistor_SMD:R_0603_1608Metric"
     res = _call(SPM.copy_library_footprint, stock, str(work), "p_lib", new_name="R_local")

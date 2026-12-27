@@ -14,7 +14,7 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import diff_pairs as DP
+from kicad_mcp.pcb import diff_pairs as DP
 
 ALLOWED = (ValueError, KeyError, TypeError, FileNotFoundError)
 PAIRS = [("USB_D+", "USB_D-"), ("LVDS_P", "LVDS_N"), ("CLK_P0", "CLK_N0"), ("/eth/TX+", "/eth/TX-")]
@@ -35,7 +35,7 @@ def _gen_pair(rng):
 
 def _route(brd, case, gap=None):
     """P half from (110,115) to the right; N half one width+gap below, `skew` mm longer."""
-    from kicad_mcp import routing as R
+    from kicad_mcp.pcb import routing as R
     w, g, L = case["w"], case["g"] if gap is None else gap, case["L"]
     y = 115.0
     pos = case["p"] if case["p"].rstrip("0123456789_")[-1] in "+P" else case["n"]
@@ -99,7 +99,7 @@ def test_check_catches_a_widened_gap_and_a_wrong_width(board):
         _route_half(brd, "USB_D-", 0.2, 115 + 0.2 + 0.4)
 
     def thin(brd):
-        from kicad_mcp import routing as R
+        from kicad_mcp.pcb import routing as R
         R.add_track(brd, [[120, 115], [125, 115]], width_mm=0.1, net="USB_D+")
 
     P.catches(check, build, break_it=widen, named=lambda _: ["gap"], seeds=range(1))
@@ -107,14 +107,14 @@ def test_check_catches_a_widened_gap_and_a_wrong_width(board):
 
 
 def _route_half(brd, net, w, y):
-    from kicad_mcp import routing as R
+    from kicad_mcp.pcb import routing as R
     R.add_track(brd, [[110, y], [120, y]], width_mm=w, net=net)
 
 
 def test_define_is_idempotent_and_writes_the_net_class(board):
     """Defining the same pair twice leaves one rule; the net class carries the pair's width/gap and
     holds both nets."""
-    from kicad_mcp import rules
+    from kicad_mcp.pcb import rules
     case = {"p": "LVDS_P", "n": "LVDS_N", "w": 0.2, "g": 0.15, "L": 8.0, "skew": 0.0, "max_skew": 1.0}
     _route(board, case)
 
@@ -135,7 +135,7 @@ def test_kicad_drc_agrees_on_skew(board):
     """kicad-cli DRC reads the generated rule: a pair over its max skew gets a skew violation, the
     same pair within it gets none. (A rule KiCad can't parse would give neither.)"""
     from kicad_mcp import app
-    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.checks.cli_tools import run_drc
 
     def skew_violations(skew, max_skew):
         b = app.load(board)
@@ -154,7 +154,7 @@ def test_kicad_drc_agrees_on_skew(board):
 
 
 def test_non_pairs_and_hostile_input_are_refused(board):
-    from kicad_mcp import routing as R
+    from kicad_mcp.pcb import routing as R
     R.add_track(board, [[110, 115], [115, 115]], width_mm=0.2, net="SIG_A")
     R.add_track(board, [[110, 116], [115, 116]], width_mm=0.2, net="SIG_B")
     try:
@@ -193,8 +193,8 @@ def test_the_widest_pair_does_not_set_the_width_of_the_whole_board(tmp_path):
 def test_a_width_a_rule_asks_for_is_not_tried_thinner(board):
     """Mistake caught: a pair that doesn't fit at its rule's width was routed at the Default width, which KiCad's DRC then
     refused: search time spent on copper that is taken away again, and a reason that hides the real one."""
-    from kicad_mcp import board as B, routing as R
-    from kicad_mcp.guided_route import route_board
+    from kicad_mcp.pcb import board as B, routing as R
+    from kicad_mcp.pcb.guided_route import route_board
     B.place_footprint(board, "Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "x", 120, 115)
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 112, 104)
     R.assign_net(board, "USB_D+", ["U1.3", "R1.1"])
@@ -210,8 +210,8 @@ def test_the_halves_may_part_towards_a_wide_connector(board):
     """Side by side at 0.15 mm, then 1 mm apart for the last bit to a connector: KiCad's DRC calls that an error unless the pair says
     how far they may part; what is too close stays one. No gap below the usual upper end is taken for a widest one."""
     import pytest
-    from kicad_mcp import routing as R
-    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.pcb import routing as R
+    from kicad_mcp.checks.cli_tools import run_drc
     R.add_track(board, [[110, 115], [120, 115], [120.5, 114.5], [123, 114.5]], width_mm=0.2, net="USB_D+")
     R.add_track(board, [[110, 115.35], [120, 115.35], [120.5, 115.7], [123, 115.7]], width_mm=0.2, net="USB_D-")
 

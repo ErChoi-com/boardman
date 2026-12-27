@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import cosim_tools as CT
+from kicad_mcp.sim import cosim_tools as CT
 from kicad_mcp.app import mcp
 from plain_answer import plain
 

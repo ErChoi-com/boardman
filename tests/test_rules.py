@@ -23,7 +23,8 @@ def _gen(rng):
 
 
 def test_pattern_and_net_assignment_match_kicad(board):
-    from kicad_mcp import app, routing as R, rules
+    from kicad_mcp import app
+    from kicad_mcp.pcb import routing as R, rules
     x = 110
     for n in NETS:
         R.add_track(board, [[x, 110], [x, 112]], width_mm=0.25, net=n)
@@ -55,7 +56,7 @@ def test_pattern_and_net_assignment_match_kicad(board):
 def test_a_net_the_board_does_not_have_is_named(board):
     """Catches: a class or length rule given 'VCC' where the net is '/VCC' saved without a word, so the tracks keep the
     Default width and the lengths go unchecked."""
-    from kicad_mcp import highspeed as H, routing as R, rules
+    from kicad_mcp.pcb import highspeed as H, routing as R, rules
     for i, n in enumerate(("/VCC", "GND")):
         R.add_track(board, [[110 + 2 * i, 110], [110 + 2 * i, 112]], width_mm=0.25, net=n)
     for r in (rules.set_net_class(board, "PWR", track_width_mm=0.8, nets=["VCC", "GND", "typo"]),
@@ -66,6 +67,6 @@ def test_a_net_the_board_does_not_have_is_named(board):
         assert "not_on_board" not in r, r
     r = H.add_length_rule(board, "N", ["/V*", "G?D", "DQ*"], max_mm=1)       # a pattern is no missing net, and KiCad reads it
     assert r["not_on_board"] == ["DQ*: no net of the board has such a name"], r
-    from kicad_mcp.cli_tools import run_drc
+    from kicad_mcp.checks.cli_tools import run_drc
     long = [v for v in run_drc(board)["details"] if v["type"] == "length_out_of_range"]
     assert {i[i.index("[") + 1:i.index("]")] for v in long for i in v["items"]} == {"/VCC", "GND"}, long

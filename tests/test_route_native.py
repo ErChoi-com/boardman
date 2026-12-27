@@ -153,7 +153,7 @@ def test_a_route_is_the_same_with_and_without_a_compiler(board, monkeypatch):
     from pathlib import Path
     from test_ground_vias import PLAN, _parts
     from kicad_mcp.app import forget, load
-    from kicad_mcp.guided_route import route_board
+    from kicad_mcp.pcb.guided_route import route_board
     _parts(board)
     start = Path(board).read_bytes()
 

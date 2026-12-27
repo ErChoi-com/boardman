@@ -17,8 +17,11 @@ from pathlib import Path
 
 from quality import structures as ST
 
-from kicad_mcp import app, pcb_more as PM, sch_project_more as SPM, sexpr as S
-from kicad_mcp import schematic as SC
+from kicad_mcp import app
+from kicad_mcp.pcb import pcb_more as PM
+from kicad_mcp.sch import sch_project_more as SPM
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.sch import schematic as SC
 from kicad_mcp._copper.pcb.guided.geom import Shape, ShapeIndex
 
 R0805 = "Resistor_SMD:R_0805_2012Metric"
@@ -126,7 +129,7 @@ def test_schematic_fields_are_a_map(project, work):
 def test_board_fields_are_a_map_that_survives_a_reload(board, project, work):
     """Fails if a field lands on the wrong footprint, is added twice, or is right in the cached board
     but wrong or missing in the file (the reopen step drops the cache and loads the file)."""
-    from kicad_mcp.board import place_footprint
+    from kicad_mcp.pcb.board import place_footprint
     for i, ref in enumerate(("R1", "R2")):
         place_footprint(board, R0805, ref, "1k", 110 + 10 * i, 110)
 
@@ -149,7 +152,7 @@ def test_board_fields_are_a_map_that_survives_a_reload(board, project, work):
 def test_library_symbol_fields_are_a_map(project, work):
     """Fails if a field of one library symbol is set on the other (their names share a beginning),
     added twice, or written with its quotes or backslashes changed."""
-    from kicad_mcp import custom_parts as CP
+    from kicad_mcp.lib import custom_parts as CP
     for name in ("PART", "PART2"):
         CP.create_symbol(project["project"], name, [{"number": "1", "name": "A"}], library="mine")
 
@@ -171,7 +174,7 @@ def test_library_symbol_fields_are_a_map(project, work):
 def test_net_colours_are_a_map_that_board_saves_keep(board, project, work):
     """Fails if setting one net's colour drops another's, or if saving the board (which rewrites the
     project file beside it) loses the colours."""
-    from kicad_mcp.board import add_text, place_footprint
+    from kicad_mcp.pcb.board import add_text, place_footprint
     from kicad_mcp.app import load, save
     import pcbnew
     place_footprint(board, R0805, "R1", "1k", 110, 110)

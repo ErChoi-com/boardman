@@ -487,7 +487,7 @@ def test_pins_are_where_the_chip_json_puts_them_and_the_rest_stay_put(work):
 
 def test_the_pin_tables_are_kicads(work):
     """Every pin boardman may choose is one a design can use, by the names in KiCad's symbols, and none has another job."""
-    from kicad_mcp.sch_units_buses import list_symbol_units
+    from kicad_mcp.sch.sch_units_buses import list_symbol_units
     names = {UP5K: r"IO|RGB", HX4K: r"IO", HX8K: r"IO", ECP5: r"P[LRTB]\d"}                         # of the pins a design can use
     jobs = {UP5K: r"SPI|SDO|SDI|SCK|_SS|RGB", **dict.fromkeys((HX4K, HX8K), r"SPI|SDO|SDI|SCK|_SS|CBSEL"), ECP5: r"PB\d"}     # an ECP5's lower edge is what it is loaded through
     guide = (Path(kicad_mcp.__file__).parents[1] / "docs" / "own-chips.md").read_text(encoding="utf-8")
@@ -511,9 +511,9 @@ def test_the_pin_tables_are_kicads(work):
 # ----------------------------------------------------------------------------- on a board, with firmware
 def _board(work: Path, nets: dict, device: str, units=None) -> tuple[str, str]:
     """An STM32F072 and KiCad's own symbol of the FPGA; nets: {net: [U1's pin name, U2's pin number]}."""
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.project import create_project
-    from kicad_mcp.sch_units_buses import list_symbol_units
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.design.project import create_project
+    from kicad_mcp.sch.sch_units_buses import list_symbol_units
     sch = create_project(str(work / "board"), "board")["schematic"]
     SC.add_symbol(sch, "MCU_ST_STM32F0:STM32F072CBTx", 60, 100, ref="U1", value="STM32F072CBTx", footprint="Package_QFP:LQFP-48_7x7mm_P0.5mm")
     lib = f"FPGA_Lattice:{SYMBOLS[device]}"
@@ -533,7 +533,7 @@ def _board(work: Path, nets: dict, device: str, units=None) -> tuple[str, str]:
 def test_firmware_runs_against_what_was_fitted_on_a_board_with_the_fpga(work, device):
     """The encoder firmware on an STM32F072, wired to KiCad's symbol of the FPGA at the pins the fit gave: it prints every position the encoder is
     turned to, and the wheel is read from what was fitted, not from the Verilog it was made of."""
-    from kicad_mcp import firmware as FW
+    from kicad_mcp.sim import firmware as FW
     chip = _copy(QDEC16, work / "qdec16", fpga={"device": device})
     f = _fit(chip)["fpga"]
     other, called, waits, what = {UP5K: (48, "IOB_4a (48)", "140 ms", "the bitstream"), HX8K: ("L7", "IOB_94 (L7)", "230 ms", "the bitstream"),
@@ -580,7 +580,7 @@ def test_the_mcp_server_offers_it_and_says_what_to_install(work):
 
 
 def test_two_fpgas_with_different_designs_are_told_apart_by_their_value(work):
-    from kicad_mcp.renode_parts import match_table
+    from kicad_mcp.sim.renode_parts import match_table
     from kicad_mcp.silicon.renode import load_chips
     pins = {"clk": 35}
     ecp5 = load_chips(_copy(QDEC16, work / "ecp5", fpga={"device": ECP5, "pins": {"clk": "G2"}}))

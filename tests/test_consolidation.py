@@ -43,7 +43,7 @@ def test_retired_tools_answer_and_are_not_listed(work):
 
 
 def test_retired_calls_do_what_they_did(board):
-    from kicad_mcp.board import place_footprint
+    from kicad_mcp.pcb.board import place_footprint
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 110, 120)
     old = call("add_via", board_path=board, x_mm=105, y_mm=105, net="A", size_mm=0.9, drill_mm=0.4)
     assert old["size_mm"] == 0.9
@@ -60,9 +60,9 @@ def test_retired_calls_do_what_they_did(board):
 
 def test_run_drc_picks_like_drc_violations(board):
     """Same count, same places in the report, whichever is asked."""
-    from kicad_mcp.board import place_footprint
-    from kicad_mcp.cli_tools import run_drc
-    from kicad_mcp.pcb_more import drc_violations
+    from kicad_mcp.pcb.board import place_footprint
+    from kicad_mcp.checks.cli_tools import run_drc
+    from kicad_mcp.pcb.pcb_more import drc_violations
     for i, x in enumerate((110, 110.4, 130)):
         place_footprint(board, "Resistor_SMD:R_0805_2012Metric", f"R{i}", "1k", x, 120)
     whole = run_drc(board)
@@ -82,7 +82,7 @@ def test_run_drc_picks_like_drc_violations(board):
 
 def test_schematic_graphic_draws_what_the_four_did(project):
     sch = project["schematic"]
-    from kicad_mcp import sch_graphics_variants as G
+    from kicad_mcp.sch import sch_graphics_variants as G
     style = {"stroke_width_mm": 0.3, "fill": "outline"}
     pairs = [(dict(kind="rectangle", points_mm=[[20, 20], [40, 30]]), G.add_schematic_rectangle(sch, [20, 20], [40, 30], **style)),
              (dict(kind="circle", points_mm=[[50, 50]], radius_mm=5), G.add_schematic_circle(sch, [50, 50], 5, **style)),
@@ -141,7 +141,7 @@ def test_library_footprint_reads_kicads_own(work):
 def test_only_a_design_that_exists_is_opened_in_kicad(work, monkeypatch):
     """Catches: KiCad started on a name that is no file (it then held the folder it was started in), the program's Windows name
     on Linux, and an editor that writes into the server's own output, which carries its messages."""
-    from kicad_mcp import project
+    from kicad_mcp.design import project
     started = []
 
     class Editor:

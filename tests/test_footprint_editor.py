@@ -12,9 +12,9 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import footprint_editor as M
+from kicad_mcp.lib import footprint_editor as M
 from kicad_mcp.app import FOOTPRINT_DIR, cli
-from kicad_mcp.custom_parts import create_footprint
+from kicad_mcp.lib.custom_parts import create_footprint
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 TOL = 1e-3
@@ -191,7 +191,7 @@ def test_several_deletes_in_a_row_keep_pcbnew_working(project):
     """Delete silk lines, a pad and the courtyard one after another in one process, then load the
     footprint again: each edit lands and pcbnew keeps working. Fails if a removed item is left
     orphaned (pcbnew's later calls then fail with "'SwigPyObject' object has no attribute ...")."""
-    from kicad_mcp.sch_project_more import copy_library_footprint
+    from kicad_mcp.sch.sch_project_more import copy_library_footprint
     fpn = copy_library_footprint("Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", project["project"],
                                  "mine")["footprint"]
     silk = lambda: [g["index"] for g in M.get_library_footprint(fpn, project["project"])["graphics"]  # noqa: E731

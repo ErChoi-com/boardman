@@ -15,12 +15,12 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import panelize as M
+from kicad_mcp.pcb import panelize as M
 from kicad_mcp.app import forget, load
-from kicad_mcp.board import place_footprint, set_board_outline
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_zone, assign_net, route_pads
+from kicad_mcp.pcb.board import place_footprint, set_board_outline
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import add_zone, assign_net, route_pads
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, FileExistsError, TypeError)
 R0805 = "Resistor_SMD:R_0805_2012Metric"

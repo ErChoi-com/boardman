@@ -23,7 +23,7 @@ from kicad_mcp.silicon import layout as L
 from kicad_mcp.silicon import makers as M
 from kicad_mcp.silicon.build import _find, build
 from kicad_mcp.silicon.description import DEFAULT_KIT, load
-from kicad_mcp.verdict import verdict
+from kicad_mcp.checks.verdict import verdict
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
 CLEAN = {**{metric: 0 for metric, _, _ in L.CHECKS.values()}, "timing__clock__fmax": 124.5}

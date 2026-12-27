@@ -20,11 +20,11 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import pcb_vias_arcs as M
+from kicad_mcp.pcb import pcb_vias_arcs as M
 from kicad_mcp.app import forget, load
-from kicad_mcp.board import place_footprint
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.routing import add_track, delete_tracks, set_copper_layers
+from kicad_mcp.pcb.board import place_footprint
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.routing import add_track, delete_tracks, set_copper_layers
 
 ALLOWED = (ValueError, KeyError)
 
@@ -178,7 +178,7 @@ def _ends(b, net):
 
 
 def test_round_corners_keeps_tracks_connected(project):
-    from kicad_mcp.board import set_board_outline
+    from kicad_mcp.pcb.board import set_board_outline
     board = project["board"]
     set_board_outline(board, 50, 50, 120, 120)
     k = {"i": 0}
@@ -224,7 +224,7 @@ def test_rounded_corners_pass_drc(board):
 def _teardrop_board(board, rng):
     place_footprint(board, "Resistor_SMD:R_1206_3216Metric", "R1", "1k", 120, 120)
     place_footprint(board, "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "J1", "C", 135, 115)
-    from kicad_mcp.routing import route_pads
+    from kicad_mcp.pcb.routing import route_pads
     route_pads(board, "R1.2", "J1.1", width_mm=0.2, style="straight")
     vx, vy = rng.uniform(108, 112), rng.uniform(125, 132)
     M.add_via_advanced(board, vx, vy, net="TV", diameter_mm=0.8, drill_mm=0.4)

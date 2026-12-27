@@ -23,7 +23,7 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
   ```python
   from quality import failures as F
-  from kicad_mcp.schematic import Sch
+  from kicad_mcp.sch.schematic import Sch
 
   def save(folder, text):
       p = folder / "t.kicad_sch"

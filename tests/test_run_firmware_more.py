@@ -11,9 +11,9 @@ import subprocess
 
 import pytest
 
-from kicad_mcp import firmware as F
-from kicad_mcp.cortex_fault import fault
-from kicad_mcp.netlist_design import design_from_netlist
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.sim.cortex_fault import fault
+from kicad_mcp.design.netlist_design import design_from_netlist
 
 NET = """U1 MCU_ST_STM32F4:STM32F405RGTx STM32F405RGT6
 U2 Memory_Flash:MT25QUxxxxxx1xW7 MT25QL128ABA1EW7-0SIT Package_SON:WSON-8-1EP_8x6mm_P1.27mm_EP3.4x4.3mm Size=128Mbit

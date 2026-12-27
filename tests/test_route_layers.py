@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pcbnew
 
-from kicad_mcp import board as B, routing as R
+from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import load
-from kicad_mcp.guided_route import route_board
+from kicad_mcp.pcb.guided_route import route_board
 
 
 def _inner(board, **plan):

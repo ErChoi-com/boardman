@@ -20,7 +20,7 @@ The walls in the constructed cases are hierarchical sheet boxes: the router bloc
 box, so a wall's cells are exact and it has no pins to stretch the routing area.
 
 Filled from tests/TEMPLATE_test.py with DiscordBot's property templates (quality/properties.py).
-API assumed: kicad_mcp.sch_router.route_schematic(schematic_path, nets, fallback="label",
+API assumed: kicad_mcp.sch.sch_router.route_schematic(schematic_path, nets, fallback="label",
 label_kind="local", physical=False, max_detour=3.0) -> {"wired", "labelled", "connections", ...}.
 """
 from __future__ import annotations
@@ -33,12 +33,12 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import hierarchy as H
-from kicad_mcp import sch_router as R
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import hierarchy as H
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 G = 1.27
 PARTS = [("Device:R", None), ("Device:C", None), ("Device:LED", None), ("Device:R", None),

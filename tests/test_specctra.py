@@ -14,7 +14,7 @@ from pathlib import Path
 import pcbnew
 from quality import properties as P
 
-from kicad_mcp import specctra as A
+from kicad_mcp.pcb import specctra as A
 
 
 def _ses(wires, placement=True) -> str:
@@ -33,7 +33,7 @@ def _ses(wires, placement=True) -> str:
 
 
 def _setup(brd):
-    from kicad_mcp import board as B, routing as R
+    from kicad_mcp.pcb import board as B, routing as R
     B.place_footprint(brd, "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 110, 115)
     B.place_footprint(brd, "Resistor_SMD:R_0805_2012Metric", "R2", "1k", 130, 115)
     R.assign_net(brd, "A", ["R1.1", "R2.1"])
@@ -65,7 +65,8 @@ def test_import_keeps_existing_tracks_and_their_locks(board):
     """Fails if any pre-existing track is lost or moved, its lock flag changes, the session's wire
     is missing, or a part moves (the placement block names R1 twice, a reference that doesn't exist,
     and other positions)."""
-    from kicad_mcp import app, routing as R
+    from kicad_mcp import app
+    from kicad_mcp.pcb import routing as R
     _setup(board)
     ses = Path(board).parent / "t.ses"
     ses.write_text(_ses([("A", "F.Cu", 0.25, [(111.0, 112.0), (129.0, 112.0)])]), encoding="utf-8")
@@ -99,7 +100,8 @@ def test_import_keeps_existing_tracks_and_their_locks(board):
 def test_without_keep_kicad_replaces_unlocked_tracks(board):
     """keep_existing_tracks=False: unlocked hand tracks go (KiCad's replace), locked ones stay. This is
     the behaviour the lock guard exists to prevent; if it ever stops happening the guard is untested."""
-    from kicad_mcp import app, routing as R
+    from kicad_mcp import app
+    from kicad_mcp.pcb import routing as R
     _setup(board)
     R.add_track(board, [[112, 118], [128, 118]], width_mm=0.25, net="B")
     R.add_track(board, [[112, 120], [128, 120]], width_mm=0.25, net="B")

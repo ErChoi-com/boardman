@@ -16,15 +16,15 @@ from pathlib import Path
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import backend_renode as BR
-from kicad_mcp import bench as B
-from kicad_mcp import cosim as C
-from kicad_mcp import design_check as DC
-from kicad_mcp import firmware as F
-from kicad_mcp import fw_props as FP
-from kicad_mcp import renode_parts as RP
-from kicad_mcp import renode_stub as RS
-from kicad_mcp import simulate as SIM
+from kicad_mcp.sim import backend_renode as BR
+from kicad_mcp.sim import bench as B
+from kicad_mcp.sim import cosim as C
+from kicad_mcp.checks import design_check as DC
+from kicad_mcp.sim import firmware as F
+from kicad_mcp.generated_tests import fw_props as FP
+from kicad_mcp.sim import renode_parts as RP
+from kicad_mcp.datasheets import renode_stub as RS
+from kicad_mcp.checks import simulate as SIM
 
 FIRMWARE = Path(__file__).resolve().parent / "firmware"
 MCU = "MCU_ST_STM32F0:STM32F072C8Tx"
@@ -335,8 +335,8 @@ def test_a_changed_source_is_built_again(tmp_path):
 
 # ------------------------------------------------------------------ with KiCad and Renode
 def test_kicads_own_transistors_say_their_channel(work):
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.design.project import create_project
     sch = create_project(str(work / "q"), "q")["schematic"]
     want = {"Q1": ("Transistor_FET:BSS84", True), "Q2": ("Transistor_FET:AO3401A", True), "Q3": ("Transistor_FET:2N7002", False),
             "Q4": ("Transistor_BJT:MMBT3906", True), "Q5": ("Transistor_BJT:MMBT3904", False)}
@@ -349,8 +349,8 @@ def test_kicads_own_transistors_say_their_channel(work):
 def test_main_output_enable_on_the_simulated_chip(work):
     """TIM1 in Renode, which keeps nothing written to BDTR: no pin has a duty until the firmware sets MOE, the complementary
     outputs have theirs, and the firmware reads back what it wrote."""
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.design.project import create_project
     if not shutil.which("arm-none-eabi-gcc"):
         raise unittest.SkipTest("no arm-none-eabi-gcc")
     elf = str(work / "moe.elf")

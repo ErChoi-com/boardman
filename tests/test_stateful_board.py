@@ -84,7 +84,7 @@ def flipped(rot: float) -> float:
 # ============================================================================= real system
 class Real:
     def __init__(self, work: Path, n: int):
-        from kicad_mcp.project import create_project
+        from kicad_mcp.design.project import create_project
         d = work / f"b{n}"
         p = create_project(str(d), "t")
         self.path = p["board"]
@@ -754,7 +754,7 @@ def agree(real: Real, m: Model):
                 assert net in by[cls]["nets"], f"net {net!r} should be in class {cls}: {nc}"
     # now and then: DRC runs and a fresh kicad-cli process loads the file
     if real.steps % 15 == 0:
-        from kicad_mcp.cli_tools import run_drc
+        from kicad_mcp.checks.cli_tools import run_drc
         run_drc(real.path, max_items=5)
         svg = Path(real.path).with_suffix(".svg")
         app.cli("pcb", "export", "svg", "--layers", "F.Cu,Edge.Cuts", "--mode-single", "-o", str(svg), real.path)
@@ -778,7 +778,7 @@ def test_board_tools_agree_with_model(work):
 
 # ============================================================================= bugs found (minimal, failing)
 def _board(work, name="m"):
-    from kicad_mcp.project import create_project
+    from kicad_mcp.design.project import create_project
     p = create_project(str(work / name), "t")
     b = p["board"]
     tool("set_board_outline")(b, 100, 100, 50, 40)

@@ -15,8 +15,8 @@ import pytest
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
 from kicad_mcp._copper.mcp.registry import ours
-from kicad_mcp.board import place_footprint
-from kicad_mcp.guided_route import route_board
+from kicad_mcp.pcb.board import place_footprint
+from kicad_mcp.pcb.guided_route import route_board
 
 COPPER = Path(kicad_mcp.__file__).parent / "_copper"
 _CALL = re.compile(r"\bpcb_\w+\([^)\"']*(?:'[^']*'[^)\"']*)*\)")

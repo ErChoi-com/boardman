@@ -15,10 +15,10 @@ from quality import properties as P
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import forget, load
-from kicad_mcp.board import place_footprint, set_board_outline
-from kicad_mcp.guided_route import _drc_json, remove_dangling
-from kicad_mcp.project import create_project
-from kicad_mcp.routing import add_track, assign_net
+from kicad_mcp.pcb.board import place_footprint, set_board_outline
+from kicad_mcp.pcb.guided_route import _drc_json, remove_dangling
+from kicad_mcp.design.project import create_project
+from kicad_mcp.pcb.routing import add_track, assign_net
 
 R0805 = "Resistor_SMD:R_0805_2012Metric"
 _n = itertools.count()

@@ -15,9 +15,9 @@ import pcbnew
 import pytest
 from test_layout_rules import build, gen_board, measure
 
-from kicad_mcp import placer as PL
+from kicad_mcp.pcb import placer as PL
 from kicad_mcp.app import forget, load, load_footprint, mm, pt, save
-from kicad_mcp.layout import auto_place, snapshot
+from kicad_mcp.pcb.layout import auto_place, snapshot
 
 
 def _shapes(path):

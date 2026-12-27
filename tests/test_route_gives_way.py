@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import pcbnew
 
-from kicad_mcp import board as B
-from kicad_mcp import guided_route as G
-from kicad_mcp import routing as R
+from kicad_mcp.pcb import board as B
+from kicad_mcp.pcb import guided_route as G
+from kicad_mcp.pcb import routing as R
 from kicad_mcp.app import forget, load, pt, save
 
 R0603 = "Resistor_SMD:R_0603_1608Metric"

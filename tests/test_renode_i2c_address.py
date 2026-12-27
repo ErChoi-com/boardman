@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from quality import properties as P
 
-from kicad_mcp import renode_parts as M
+from kicad_mcp.sim import renode_parts as M
 
 GND, VCC = "GND", "+3V3"
 LEVEL_NET = {"GND": GND, "VCC": VCC, "SDA": "SDA", "SCL": "SCL"}

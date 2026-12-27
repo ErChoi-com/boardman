@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..verdict import verdict
+from ..checks.verdict import verdict
 from .build import Built, _run, ports, shortened, width
 from .description import Description
 from .fpga_families import DEFAULT, DEVICES, FITTED, Device, Family, Refused

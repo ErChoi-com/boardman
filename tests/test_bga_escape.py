@@ -2,10 +2,10 @@
 the way out for the balls further in stays open."""
 from __future__ import annotations
 
-from kicad_mcp import board as B, routing as R, rules
+from kicad_mcp.pcb import board as B, routing as R, rules
 from kicad_mcp._copper.pcb.v2 import fanout
 from kicad_mcp.app import load
-from kicad_mcp.guided_route import route_board
+from kicad_mcp.pcb.guided_route import route_board
 
 BGA = "Package_BGA:BGA-121_9.0x9.0mm_Layout11x11_P0.8mm_Ball0.4mm_Pad0.35mm_NSMD"
 

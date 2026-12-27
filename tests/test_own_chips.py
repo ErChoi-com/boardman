@@ -92,7 +92,7 @@ def _elf(source: Path, out: Path, *flags) -> str:
 
 def _renode(work: Path, commands: list[str]) -> str:
     """What Renode's monitor prints for the commands."""
-    from kicad_mcp.firmware import renode_args, renode_exe
+    from kicad_mcp.sim.firmware import renode_args, renode_exe
     script = work / "run.resc"
     script.write_text("\n".join([*commands, "quit"]) + "\n", encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="boardman-renode-", ignore_cleanup_errors=True) as home:
@@ -332,9 +332,9 @@ FUNCTIONS = {"PA4": "GPIO_Output", "PA5": "SPI1_SCK", "PA6": "SPI1_MISO", "PA7":
 def _board(work: Path, name: str, chips: dict, nets: dict, pulled=(), pins_of=None) -> tuple[str, str]:
     """An STM32F072 with each chip of {ref: folder}, its symbol made from what check returns, or from pins_of(built); nets: {net: [pins]} besides the
     supply, those in pulled with 10k to +3V3. RST_N is on +3V3 unless in nets. A chip's other pins not in nets are left open. Returns the schematic and the firmware's pin file."""
-    from kicad_mcp import schematic as SC
-    from kicad_mcp.custom_parts import create_symbol
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch import schematic as SC
+    from kicad_mcp.lib.custom_parts import create_symbol
+    from kicad_mcp.design.project import create_project
     d = work / name
     sch = create_project(str(d), name)["schematic"]
     SC.add_symbol(sch, "MCU_ST_STM32F0:STM32F072CBTx", 100, 100, ref="U1", value="STM32F072CBTx", footprint="Package_QFP:LQFP-48_7x7mm_P0.5mm")
@@ -370,7 +370,7 @@ def _spi_nets(ref: str) -> dict:
 
 def test_the_encoder_chip_on_a_board_with_its_firmware(work):
     """An encoder turned 8 steps up and 12 down: the firmware prints every position, told by the chip's interrupt."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     sch, pins = _board(work, "wheel", {"U2": QDEC16}, _spi_nets("U2"))
     source = QDEC16 / "firmware" / "main.c"
     positions = [*range(1, 9), *range(7, -5, -1)]
@@ -391,7 +391,7 @@ def test_the_encoder_chip_on_a_board_with_its_firmware(work):
 
 def test_wires_that_would_not_work_do_not_work_here(work):
     """Catches a chip simulated by what its pins are called and not by where the schematic takes them."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     nets = _spi_nets("U2")
     elf = _elf(QDEC16 / "firmware" / "main.c", work / "wheel.elf")
     sch, pins = _board(work, "crossed", {"U2": QDEC16}, {**nets, "MISO": ["U1.PA6", "U2.MOSI"], "MOSI": ["U1.PA7", "U2.MISO"]})
@@ -412,7 +412,7 @@ def test_wires_that_would_not_work_do_not_work_here(work):
 
 def test_two_of_one_chip_on_one_bus(work):
     """Each its own registers, and a warning of the MISO both would drive."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     nets = {**_spi_nets("U2"), "SCK": ["U1.PA5", "U2.SCK", "U3.SCK"], "MOSI": ["U1.PA7", "U2.MOSI", "U3.MOSI"],
             "MISO": ["U1.PA6", "U2.MISO", "U3.MISO"], "CS2": ["U1.PB0", "U3.CS_N"]}
     sch, pins = _board(work, "two", {"U2": QDEC16, "U3": QDEC16}, nets)
@@ -438,7 +438,7 @@ def test_two_of_one_chip_on_one_bus(work):
 
 def test_a_second_chip_and_one_without_spi(work):
     """BTN8 and a chip of plain pins need nothing of boardman that is only for them."""
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     plain = _chip(work / "pass1", PASS1, "pass1")
     sch, pins = _board(work, "pad", {"U2": BTN8, "U3": plain}, {**_spi_nets("U2"), "TO": ["U1.PB0", "U3.IN"], "FROM": ["U1.PB1", "U3.OUT"]})
     up = {f"BTNN{i}": 1 for i in range(8)}
@@ -457,7 +457,7 @@ def test_a_second_chip_and_one_without_spi(work):
 
 
 def test_a_chip_that_is_not_on_the_board_is_an_error(work):
-    from kicad_mcp import firmware as F
+    from kicad_mcp.sim import firmware as F
     sch, pins = _board(work, "bare", {"U2": QDEC16}, _spi_nets("U2"))
     why = _fails(lambda: F.export_renode(sch, str(work / "out"), pins, chips=[str(QDEC16), str(BTN8)]), ValueError)
     assert "btn8" in why and "qdec16" not in why.split("Parts left out")[0], why
@@ -509,7 +509,7 @@ def test_without_verilator_the_server_runs_and_says_what_to_install(work):
 
 
 def test_a_new_chip_from_an_example_works_under_its_own_name(work):
-    from kicad_mcp.own_chips import check_own_chip, create_own_chip
+    from kicad_mcp.silicon.own_chips import check_own_chip, create_own_chip
     r = create_own_chip(str(work), "MyPad8")
     assert sorted(r["files"]) == ["README.md", "chip.json", "mypad8.v", "test.py"], r
     assert not re.search("btn8", "".join((work / "mypad8" / f).read_text(encoding="utf-8") for f in r["files"]), re.I)

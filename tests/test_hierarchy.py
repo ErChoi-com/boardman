@@ -25,8 +25,8 @@ def _gen_hier(rng):
 def _build(copies, symbol_first, wiring=None):
     """A fresh project: root with `copies` sheets of ch.kicad_sch (one resistor CHILD, pin 1 on port
     IN), and a ROOTk resistor per copy wired to sheet wiring[k] (default: its own copy k)."""
-    from kicad_mcp import hierarchy as H, schematic as sc
-    from kicad_mcp.project import create_project
+    from kicad_mcp.sch import hierarchy as H, schematic as sc
+    from kicad_mcp.design.project import create_project
     d = Path(tempfile.mkdtemp(prefix="kicad_hier_", dir="."))
     root = create_project(str(d), "h")["schematic"]
     child = str(Path(root).parent / "ch.kicad_sch")
@@ -50,7 +50,7 @@ def _build(copies, symbol_first, wiring=None):
 
 def _check(root, copies):
     """Per copy: one distinct CHILD part, whose pin 1 shares a net with ROOTk.1 and no other copy."""
-    from kicad_mcp.sync import _read_netlist
+    from kicad_mcp.design.sync import _read_netlist
     comps, nets = _read_netlist(root)
     refs = [c["ref"] for c in comps]
     assert len(refs) == len(set(refs)), f"duplicate references across sheet copies: {sorted(refs)}"

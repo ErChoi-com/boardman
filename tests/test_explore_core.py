@@ -22,7 +22,7 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool, both sides' terms)
-from kicad_mcp import explore_core as E
+from kicad_mcp.explore import explore_core as E
 
 SIDES = ("pcb", "schematic")
 
@@ -170,7 +170,7 @@ def test_constraints_layer_in_order(work):
 def test_a_sheet_in_a_sub_folder_gets_the_projects_constraints(work):
     """Mistake caught: constraints read from the file's own folder, so a sheet kept in a sub-folder of the
     project is searched with the defaults instead of the project's own rules."""
-    import kicad_mcp.project as project
+    import kicad_mcp.design.project as project
     proj = project.create_project(str(work), "t")
     pd = Path(proj["project"]).parent
     _write(pd, {"schematic": {"weights": {"wire_length": 7.0}}}, {"schematic": {"weights": {"bends": 9.0}}})
@@ -298,7 +298,7 @@ CLEAN, FAILS, WORSE = ([], []), (["drc_errors"], []), (["drc_errors"], ["drc_err
 def test_choose_writes_only_a_clean_better_candidate(work):
     """Mistake caught: writing a candidate that breaks a hard limit or scores worse than the design as it
     is, writing without a checkpoint, or reporting written when nothing was."""
-    import kicad_mcp.project as project
+    import kicad_mcp.design.project as project
     proj = project.create_project(str(work), "t")
     target = Path(proj["schematic"])
     original = target.read_text(encoding="utf-8")
@@ -381,10 +381,10 @@ def test_scored_rows():
 def test_run_all_reports_failures_and_refuses_other_modules(work):
     """Mistake caught: a crashing or missing worker taking the whole search down, a worker that is not an
     explore worker being run from a spec file, or a timed-out worker hanging the search."""
-    specs = [{"worker": "kicad_mcp.explore_core:no_such_function", "name": "a"},
+    specs = [{"worker": "kicad_mcp.explore.explore_core:no_such_function", "name": "a"},
              {"worker": "os:getcwd", "name": "b"},
-             {"worker": "kicad_mcp.explore_core:describe", "name": "c"},
-             {"worker": "kicad_mcp.explore_core:no_such_function", "name": "d", "timeout": 0}]
+             {"worker": "kicad_mcp.explore.explore_core:describe", "name": "c"},
+             {"worker": "kicad_mcp.explore.explore_core:no_such_function", "name": "d", "timeout": 0}]
     out = E.run_all(specs, 2, work / "runs")
     assert [o["name"] for o in out] == ["a", "b", "c", "d"]
     assert "AttributeError" in out[0]["error"]
@@ -413,7 +413,7 @@ def test_workers_start_where_python_ignores_pythonpath(work, monkeypatch):
 def test_copy_design_copies_the_project_but_not_earlier_copies(work):
     """Mistake caught: a candidate missing the project's rules / libraries / constraints, or each run
     copying every earlier candidate inside the project (copies growing without end)."""
-    import kicad_mcp.project as project
+    import kicad_mcp.design.project as project
     proj = project.create_project(str(work), "t")
     pd = Path(proj["project"]).parent
     (pd / E.FILE).write_text("{}", encoding="utf-8")

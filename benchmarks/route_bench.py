@@ -93,7 +93,7 @@ def drc(pcb: Path) -> dict:
 
 def copper(pcb: Path) -> dict:
     import pcbnew
-    from kicad_mcp import highspeed
+    from kicad_mcp.pcb import highspeed
     b = pcbnew.LoadBoard(str(pcb))
     segs = vias = 0
     length = 0.0
@@ -116,7 +116,7 @@ def copper(pcb: Path) -> dict:
 
 
 def run_builtin(pcb: Path, budget: int) -> dict:
-    from kicad_mcp.guided_route import route_board
+    from kicad_mcp.pcb.guided_route import route_board
     r = route_board(str(pcb), ripup="none", plan={"global": {"time_budget_s": budget}})
     return {"routed": r.get("routed"), "total": r.get("total"), "failed": len(r.get("failed") or []),
             "removed_after_drc": len(r.get("removed_after_drc") or [])}

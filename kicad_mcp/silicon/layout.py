@@ -20,7 +20,7 @@ from dataclasses import replace
 from fnmatch import fnmatch
 from pathlib import Path
 
-from ..verdict import verdict
+from ..checks.verdict import verdict
 from . import makers as M
 from .build import Built, _find, _run, builds_dir, run_all, shortened
 from .description import Description
