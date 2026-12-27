@@ -5,7 +5,7 @@
 
 Each board starts from its netlist (benchmarks/boards/*.net, and the SenseNode of the tests), gets the outline in
 SIZES and goes through the steps. --reuse takes the synced, unplaced project of an earlier run, so only the steps are
-timed; the boards run side by side in their own processes. What is measured, on the saved board file:
+timed; the boards run side by side in their own processes. --steps finish is finish_board in place of the single steps. What is measured, on the saved board file:
 
   open, err      connections left open and DRC errors, zones refilled (kicad-cli)
   signal         track length of the nets with no pour (mm), and x the shortest tree over their pads (Euclidean
@@ -177,7 +177,7 @@ def measure(pcb: Path) -> dict:
 
 
 def run(name: str, out: Path, steps: list[str], reuse: Path | None, size) -> dict:
-    from kicad_mcp import board, guided_route, layout, routing, rules
+    from kicad_mcp import board, finish, guided_route, layout, routing, rules
     from kicad_mcp.netlist_design import design_from_netlist
     d, secs = out / name, {}
     pcb = d / f"{name}.kicad_pcb"
@@ -195,7 +195,8 @@ def run(name: str, out: Path, steps: list[str], reuse: Path | None, size) -> dic
             "zone": lambda: routing.add_zone(str(pcb), "GND", layer="B.Cu", fill=False),
             "zones": lambda: [routing.add_zone(str(pcb), "GND", layer=x, fill=False) for x in ("F.Cu", "B.Cu")],
             "route": lambda: guided_route.route_board(str(pcb)),
-            "silk": lambda: layout.tidy_silkscreen(str(pcb))}
+            "silk": lambda: layout.tidy_silkscreen(str(pcb)),
+            "finish": lambda: finish.finish_board(str(pcb))}
     res = {"board": name}
     for s in steps:
         t = time.time()
@@ -234,7 +235,7 @@ def main():
         if p.returncode:
             return {"board": n, "error": p.stderr[-1500:]}
         return json.loads((out / f"{n}.json").read_text(encoding="utf-8"))
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(1 if "finish" in a.steps else 4) as ex:     # finish_board uses the whole machine itself
         rows = list(ex.map(one, a.boards.split(",")))
     (out / "results.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
     print(f"{'board':9}{'open':>5}{'err':>4}{'signal':>8}{'x low':>6}{'gnd trk':>8}{'gnd far':>8}{'worst':>6}"
