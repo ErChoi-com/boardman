@@ -61,3 +61,16 @@ def test_the_name_of_a_wired_net_goes_where_its_text_is_clear(work):
     labels = D._wires_and_labels(SC.Sch(sch).tree)[1]
     assert [lb[1] for lb in labels] == ["A_LONG_NET_NAME"]
     assert not _issues(sch, "text_overlap")
+
+
+def test_a_ground_stub_keeps_off_the_rows_of_the_pins_below(work):
+    """Mistake caught: the ground of a connector's top pin drawn down across the way out of the pins under it, so that their
+    labels had no room and were crossed by it."""
+    sch = _fresh(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x04", 101.6, 101.6, ref="J1")
+    cells, _, _ = SP.power_spot(sch, "J1.1", "power:GND")
+    m = R._Model(SC.Sch(sch), by_name=False)
+    end = cells[-1]
+    for n in (2, 3, 4):
+        (x, y), (ox, _) = m.pins[f"J1.{n}"]["cell"], m.pins[f"J1.{n}"]["out"]
+        assert not (end[1] >= y and 0 < (end[0] - x) * ox <= 8), (n, cells)

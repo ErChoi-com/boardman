@@ -320,11 +320,12 @@ def _natural(lib_id: str):
 
 
 def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cells_of=None, labels=(),
-                 block=frozenset()):
+                 block=frozenset(), level=None):
     """Cheapest stub out of pin `src` (or out of a wire already on its net, close by) whose end item
     touches nothing. shapes_for(d) -> [(cost, steps)]; place(end_cell, last_step) -> (rot, boxes).
     `keep`: cells the item (not the stub: it may run along them) must leave free; `block`: cells the stub
-    may not cross either. Returns (corner cells, rot, junction)."""
+    may not cross either; `level`: the item's way (0, 1) or (0, -1), when it may not end behind the pin seen
+    that way. Returns (corner cells, rot, junction)."""
     pc = m.comp(src["node"])
     starts = [(src["cell"], tuple(src["out"]), 0)]
     sx, sy = src["cell"]
@@ -349,6 +350,8 @@ def _stub_search(m, src, shapes_for, place, bodies, texts, keep=frozenset(), cel
             if not ok:
                 continue
             end = cells[-1]
+            if level and (end[1] - sy) * level[1] < 0:
+                continue
             if end in keep:  # the item itself would sit in a lane kept free
                 continue
             rot, boxes = place(end, steps[-1])
@@ -391,7 +394,7 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
     val = SC._prop(lib, "Value") or ""
     vat = next((S.first(p, "at") for p in S.find(lib, "property") if p[1] == "Value"), None)
     bodies = [b for bs in R.body_boxes(schematic_path).values() for b in bs]
-    texts = R.text_boxes(sch)
+    texts, labels = R.text_boxes(sch), R.label_boxes(sch)
     nat = _natural(lib_id)
 
     def shapes_for(d):
@@ -425,14 +428,14 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                       for name, q in m.pins.items() if name != pin for i in (1, 2, 3))
     held = _RESERVED.get(str(Path(schematic_path).resolve()), frozenset())
     lanes |= held
-    found = _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts, keep=lanes)
-    if found:
-        return found
+    # the rows further out too, for the wires and labels still to come: kept off while there is another way
+    rows = lanes | {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i) for name, q in m.pins.items()
+                    if name != pin and not any(k in ("wend", "nc") for k, _, _ in m.occ.get(q["cell"], ())) for i in range(4, 9)}
 
     def wider(d):  # crowded pins: longer stubs and longer side-steps, still ending the symbol's way
         perp = [(d[1], d[0]), (-d[1], -d[0])] if d[0] or d[1] else []
         out = [(k, [d] * k) for k in range(1, 11) if d == nat]
-        for k1 in range(1, 15 if held else 9):  # with label room held: far enough to step past it
+        for k1 in range(1, 15 if held else 11):  # with label room held: far enough to step past it
             for p in perp:
                 for j in range(1, 9):
                     if p == nat:  # out, then straight on the symbol's way
@@ -442,9 +445,14 @@ def power_spot(schematic_path: str, pin: str, lib_id: str, stub_cells: int = 2):
                             out.append((k1 + j + k2 + 4, [d] * k1 + [p] * j + [nat] * k2))
         return sorted((t for t in out if t[1][-1] == nat), key=lambda t: t[0])
 
-    return (_stub_search(m, m.pins[pin], wider, place, bodies, texts, keep=lanes)
-            or _stub_search(m, m.pins[pin], shapes_for, place, bodies, texts)
-            or _stub_search(m, m.pins[pin], wider, place, bodies, texts))
+    # least given up first: the symbol on its own side of the pin and everything off the rows of the others; then off the
+    # start of them; a stub across one, which shuts that pin in; a symbol there
+    for keep, block, level in ((rows, rows, nat), (lanes, lanes, nat), (lanes, (), nat), (lanes, (), None), ((), (), None)):
+        for shapes_of in (shapes_for, wider):
+            found = _stub_search(m, m.pins[pin], shapes_of, place, bodies, texts, keep=keep, labels=labels, block=block, level=level)
+            if found:
+                return found
+    return None
 
 
 def label_spot(schematic_path: str, pin: str, kind: str, text: str, stub_cells: int = 2, peers=(),
