@@ -26,9 +26,10 @@ def _looking(id: str):
         return
     from .backend_renode import RenodeBackend
     from .bench import _BENCHES
-    if id not in _BENCHES:
+    from .cosim_tools import _OPEN
+    if id not in _BENCHES and id not in _OPEN:
         R.session(id)           # says what is open
-    b = _BENCHES[id]
+    b = _BENCHES[id] if id in _BENCHES else _OPEN[id].bench
     if not isinstance(b.backend, RenodeBackend):
         raise ValueError(f"{id} runs in {type(b.backend).__name__}, which this can't look into: only Renode's benches")
     with b._turn():
@@ -38,6 +39,9 @@ def _looking(id: str):
 def _mine(id: str) -> R.Session:
     """A simulation whose time this tool moves."""
     from .bench import _BENCHES
+    from .cosim_tools import _OPEN
+    if id in _OPEN:
+        raise ValueError(f"{id} is a co-simulation: cosimulate(id, run_s=...) moves its time; registers, memory, peripheral, stack and symbols work here")
     if id in _BENCHES:
         raise ValueError(f"{id} is a bench: move its time with bench(id, run_s=...); registers, memory, peripheral, stack and symbols work here")
     return R.session(id)
