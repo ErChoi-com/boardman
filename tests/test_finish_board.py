@@ -447,6 +447,19 @@ def test_four_layers_give_ground_and_the_busiest_supply_a_layer_each(work):
     assert not [t for t in load(pcb).GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetLayerName().startswith("In")]
 
 
+def test_from_six_layers_on_ground_lies_under_both_outer_ones(work):
+    """Every track on the bottom has ground beside it too, not only those on the top; the supply lies between. Mistake
+    caught: six layers got one ground, and the bottom's nearest neighbour was a layer of signals."""
+    for n, want in ((6, {"In1.Cu": "GND", "In3.Cu": "+3V3", "In4.Cu": "GND"}), (8, {"In1.Cu": "GND", "In5.Cu": "+3V3", "In6.Cu": "GND"})):
+        pcb = str(_new(work / str(n)))
+        F._set_up(pcb, None, "jlcpcb", None, n)
+        forget()
+        b = load(pcb)
+        pads = Counter(p.GetNetname() for f in b.GetFootprints() for p in f.Pads())
+        busiest = max(("+3V3", "VBUS"), key=lambda k: pads[k])
+        assert {b.GetLayerName(z.GetFirstLayer()): z.GetNetname() for z in b.Zones()} == {k: v.replace("+3V3", busiest) for k, v in want.items()}
+
+
 def test_no_size_tried_is_too_short_for_the_longest_part(work, monkeypatch):
     """A 61 mm header on a board of few parts: a tenth less each way left it off the board. With one try, or one at a
     time, the picked size itself goes first."""

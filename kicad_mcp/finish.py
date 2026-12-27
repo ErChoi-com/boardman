@@ -180,11 +180,13 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, sid
     inside = b.GetCopperLayerCount() > 2
     if not has or (layers and inside and not has & {"In1.Cu", "In2.Cu"}):   # asked for layers: pours outside may stay
         ground, supply = _largest_net(b, GROUND), _largest_net(b, POWER, SUPPLY_NAME) if inside else None
-        pours = {net: layer for net, layer in ((ground, "In1.Cu" if inside else "B.Cu"), (supply, "In2.Cu")) if net}
-        for net, layer in pours.items():
+        last = b.GetCopperLayerCount() - 2      # from six layers on: ground beside both outer layers, the supply between
+        pours = [(ground, "In1.Cu" if inside else "B.Cu"), (supply, f"In{max(2, last - 1)}.Cu")] + [(ground, f"In{last}.Cu")] * (last > 3)
+        pours = [(net, layer) for net, layer in pours if net]
+        for net, layer in pours:
             routing.add_zone(pcb, net, layer=layer, fill=False)
         if pours:
-            did["pour"] = ", ".join(f"{net} on {layer}" for net, layer in pours.items())
+            did["pour"] = ", ".join(f"{net} on {layer}" for net, layer in pours)
     return did
 
 
@@ -361,7 +363,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     board, or where sync_pcb_from_schematic set them down.
     tries: how many ways at most (it stops at the first round with a clean one). seconds: start no more rounds after
     this long. fab: 'jlcpcb' | 'pcbway' | 'oshpark'. order_files=True: fab_package too, when the board is clean.
-    layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside.
+    layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside,
+    ground a second one from six on.
     sides: "both" places parts on the bottom too, for a small or crowded board (auto_place's help says which parts); put
     connectors that belong there on the bottom first (set_footprint_side), as those stay on their side.
     Returns ok, what is left to fix (left), power copper too thin for the intent's loads (power_too_thin), and the board's
