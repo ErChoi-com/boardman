@@ -471,6 +471,35 @@ def test_macro_and_step_repeat(work):
     assert _close(e["ext"], [-1, -1, 11, 43], 1e-3), e["ext"]
 
 
+def test_a_moire_is_rings_and_a_cross(work):
+    """Primitive 6 (Gerber spec, section 4.5.1.8, now deprecated): from the outer diameter inwards, rings th wide with gap between them, at most n, and
+    two bars crossed. Read back as dark or clear at points along a line between the bars, where only the rings are.
+    Catches: a ring's hole larger than the ring, the gap forgotten, one ring too many."""
+    def gen(rng):
+        return {"od": rng.choice([6.0, 8.0]), "th": rng.choice([0.3, 0.5]), "gap": rng.choice([0.3, 0.7]), "n": rng.randint(1, 4)}
+
+    def check(c):
+        shapes = G._macro([f"6,0,0,{c['od']},{c['th']},{c['gap']},{c['n']},0.1,10,0"], [], 1.0)
+
+        def dark(x, y):
+            on = False
+            for poly, d in shapes:      # the last shape that covers a point decides
+                inside = False
+                for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+                    if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                        inside = not inside
+                on = d if inside else on
+            return on
+        rings = [(c["od"] / 2 - k * (c["th"] + c["gap"]), c["od"] / 2 - k * (c["th"] + c["gap"]) - c["th"]) for k in range(c["n"])]
+        for k in range(1, 400):
+            r = k * 0.011
+            if min(abs(r - e) for ring in rings for e in ring) < 0.04 or r < 0.2:      # circles are drawn with corners
+                continue
+            assert dark(r * math.cos(0.7), r * math.sin(0.7)) is any(b < r < a for a, b in rings), (c, r)
+        assert dark(4.7, 0) and dark(0, -4.7) and not dark(4.7, 0.3) and not dark(5.3, 0)
+    P.for_all(gen, check, seeds=range(12))
+
+
 def test_excellon_dialects(work):
     """Inch, integer coordinates with leading zeros kept (trailing omitted), G85 slots and route-mode slots: hole
     count, slot count and diameters in mm. Catches: INCH not scaled, LZ integer coordinates read as

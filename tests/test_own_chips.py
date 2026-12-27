@@ -291,6 +291,21 @@ def test_a_build_is_kept_and_made_anew_only_for_other_verilog(work):
         assert chip.get("out") == 1
 
 
+def test_the_spi_clock_is_the_fastest_that_keeps_to_the_rate_asked():
+    """SCK is high and low for a whole number of the chip's clocks: as few as keep it at or under spi.hz. Catches: a rate that
+    does not divide evenly rounded to a clock faster than the chip was made for."""
+    from dataclasses import replace
+    chip = next(d for d in map(load, sorted(CHIPS.iterdir())) if d.spi)
+
+    def check(c):
+        clock, rate = c
+        half = replace(chip, hz=clock, spi=replace(chip.spi, hz=rate)).spi_half
+        assert half >= 1 and clock / (2 * half) <= rate, (c, half, clock / (2 * half))
+        assert half == 1 or clock / (2 * (half - 1)) > rate, (c, half)
+    P.for_all(lambda rng: (rng.choice([1_000_000, 12_000_000, 48_000_000, rng.randint(10_000, 10 ** 8)]),
+                           rng.choice([1_000_000, 5_000_000, 7_000_000, rng.randint(1_000, 10 ** 8)])), check, seeds=range(200))
+
+
 def test_every_spi_mode_in_python_and_in_renode(work):
     """The two drivers of the pins (sim.py, model.cs) against one chip that samples on SCK's own edges."""
     sent = [0x00, 0xFF, 0xA5, 0x01, 0x80, 0x3C]

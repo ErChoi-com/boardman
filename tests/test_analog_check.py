@@ -181,6 +181,21 @@ def test_response_reads_a_high_pass_corner_below_the_passband():
                         seeds=range(30))
 
 
+def test_response_phase_adds_up_over_all_poles_and_zeros():
+    """n first-order poles turn the phase by -atan(f / fc) each, n zeros by as much the other way: far past 180 degrees, where
+    a complex number alone cannot tell -200 from 160. Catches: a phase not unwrapped downwards or upwards, or by half a turn."""
+    def gen(rng):
+        return {"fc": [10 ** rng.uniform(2, 4) for _ in range(rng.randint(1, 6))], "way": rng.choice([1, -1]), "f": 10 ** rng.uniform(1, 5)}
+
+    def f(c):
+        fs = _grid(1, 1e6)
+        h = [math.prod((1 + 1j * x / fc) ** -c["way"] for fc in c["fc"]) for x in fs]
+        return _A().response(fs, h, {"passband": 1, "phase_deg": {c["f"]: (0, 0)}})[f"phase_deg@{c['f']:g}"]
+
+    P.matches_reference(f, lambda c: -c["way"] * sum(math.degrees(math.atan(c["f"] / fc)) for fc in c["fc"]), gen,
+                        eq=lambda g, w: abs(g - w) < 0.2, seeds=range(40))
+
+
 def test_a_subcircuit_part_keeps_its_ref():
     """kicad-cli names a part with a subcircuit model X<ref> (XU1): it is still U1, and other names
     are their own. Catches: XU1 read as an unknown part, so a vendor-modelled op-amp counts as

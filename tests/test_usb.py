@@ -27,6 +27,7 @@ import kicad_mcp  # noqa: F401
 from kicad_mcp.sim import usb_overlay as U
 from kicad_mcp.sim.backend_renode import Renode, _mon_path
 from kicad_mcp.sim.firmware import export_renode, run_firmware
+from quality import properties as P
 
 HERE = Path(__file__).resolve().parent
 GAMEPAD = HERE.parent / "examples" / "gamepad-two-stick"
@@ -88,6 +89,30 @@ def test_each_interface_has_its_own_report_descriptor():
     assert [x["fields"] for x in s.out["reports"]] == [{"Button 1": 1, "Button 2": 0, "Button 3": 1, "X": -2}, {"X": -2}]
     s.add(e[-1:] * (U.KEEP + 5))
     assert len(s.out["reports"]) == U.KEEP and s.out["reports_total"] == U.KEEP + 7
+
+
+def test_every_value_of_a_report_comes_back_as_it_was_sent():
+    """Descriptors of random fields, of 1 to 32 bits, lying across bytes, some signed; reports packed here, low bit first, as HID
+    1.11 section 8 says. The least value a field can hold (-128 in 8 bits), the largest and the ones by zero come often.
+    Catches: the least value read as positive, a sign taken from the wrong bit, fields shifted by one bit."""
+    def gen(rng):
+        out = []
+        for _ in range(rng.randint(1, 6)):
+            size, signed = rng.choice([4, 8, 8, 10, 12, 16, 16, 32]), rng.random() < 0.6
+            lo, hi = (-(1 << size - 1), (1 << size - 1) - 1) if signed else (0, min((1 << size) - 1, 2 ** 31 - 1))
+            out.append((size, lo, hi, rng.choice([lo, hi, -1 if signed else 1, 0, rng.randint(lo, hi)])))
+        return out
+
+    def check(fields):
+        desc, bits, at = b"\x05\x01\x09\x05\xa1\x01", 0, 0
+        for k, (size, lo, hi, v) in enumerate(fields):
+            desc += bytes([0x09, 0x30 + k, 0x17]) + lo.to_bytes(4, "little", signed=True) + b"\x27" + hi.to_bytes(4, "little", signed=True) \
+                + bytes([0x75, size, 0x95, 1, 0x81, 2])
+            bits |= (v & (1 << size) - 1) << at
+            at += size
+        got = U.hid_report.decode(U.hid_report.parse(desc + b"\xc0")["input"], bits.to_bytes((at + 7) // 8, "little"))
+        assert got == [f[3] for f in fields], (fields, got)
+    P.for_all(gen, check, seeds=range(150))
 
 
 def test_a_repeated_usage_keeps_all_its_values():
