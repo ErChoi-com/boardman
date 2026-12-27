@@ -21,8 +21,10 @@ import pcbnew
 from . import explore_core as E
 from .app import check_not_open, forget, load, mcp, mm
 from .edge_silk import outline_of, stands_on
+from .placer import SIDES
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
+BELOW_TOO = 0.6         # sides='both': room the bottom adds, as a share of the top's (a board that comes out open grows anyway)
 PIN_WIDE = ", as wide as the pad of"    # what _too_thin says of a track that no other layout makes wider
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
 SIZES = (1.0, 0.9, 1.0)   # of the size picked from the parts, tried side by side: labels need the room more often than parts do
@@ -50,14 +52,14 @@ def _finest_pitch(b) -> float:
     return best / 1e6
 
 
-def _size_for(b, part: float = 1.0) -> tuple[float, float]:
+def _size_for(b, part: float = 1.0, sides: str = "top") -> tuple[float, float]:
     """(width, height) mm that hold the parts at FILL of the area, each way times part; never too short for the longest
-    of them along the longer side."""
+    of them along the longer side. sides 'both': the bottom holds BELOW_TOO as much again."""
     from .layout import _courtyard
     boxes = [_courtyard(f)[0] for f in b.GetFootprints()]
-    sides = [(max(r[2] - r[0], r[3] - r[1]), min(r[2] - r[0], r[3] - r[1])) for r in boxes]
-    area = sum(a * c for a, c in sides) / FILL
-    least_w, least_h = max(a for a, _ in sides) + 4, max(c for _, c in sides) + 4
+    long_short = [(max(r[2] - r[0], r[3] - r[1]), min(r[2] - r[0], r[3] - r[1])) for r in boxes]
+    area = sum(a * c for a, c in long_short) / FILL / (1 + BELOW_TOO if sides == "both" else 1)
+    least_w, least_h = max(a for a, _ in long_short) + 4, max(c for _, c in long_short) + 4
     h = max(math.sqrt(area / ASPECT), least_h)
     w = max(area / h, least_w)
     return math.ceil(max(w * part, least_w)), math.ceil(max(h * part, least_h))
@@ -90,7 +92,8 @@ def _to_place(pcb: str) -> set[str]:
     parts, down = list(b.GetFootprints()), {}
     for f in parts:
         x, y = ((mm(v) - 100) / 6 for v in (f.GetPosition().x, f.GetPosition().y))
-        if not f.IsLocked() and not f.GetOrientationDegrees() and abs(x - round(x)) + abs(y - round(y)) < 1e-6 \
+        as_set_down = abs(f.GetOrientationDegrees()) % 360 == (180 if f.IsFlipped() else 0)    # turning over leaves it at 180
+        if not f.IsLocked() and as_set_down and abs(x - round(x)) + abs(y - round(y)) < 1e-6 \
                 and 0 <= round(x) < 5 and y >= 0:
             down[f.GetReference()] = round(x), round(y)
     spots = set(down.values())
@@ -130,7 +133,7 @@ def _resize(pcb: str, w: float, h: float) -> bool:
     return True
 
 
-def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None) -> dict:
+def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, sides: str = "top") -> dict:
     """What the board still lacks before it can be laid out: the fab's limits, a net class its finest pins can take,
     an outline, a ground pour (from four layers on, inside the board, with the supply that has the most pads on the
     layer below it). What the user has set is left alone. loose: the parts not placed yet (None: all).
@@ -162,7 +165,7 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None) -> 
         if size and _resize(pcb, *size):
             did["board_mm"] = list(size)
     else:
-        x, y, (w, h) = 100, 100, size or _size_for(b)
+        x, y, (w, h) = 100, 100, size or _size_for(b, sides=sides)
         stand = _boxes(b, {f.GetReference() for f in b.GetFootprints()} - loose) if loose is not None else []
         if stand:       # round the parts that have their place already
             x, y = math.floor(min(r[0] for r in stand) - AROUND_MM), math.floor(min(r[1] for r in stand) - AROUND_MM)
@@ -196,7 +199,7 @@ def layout_worker(spec: dict) -> dict:
         holes = _holes_to_corners(pcb, placing)
         refs = None if spec["place"] is True else sorted(placing - holes)
         if refs is None or refs:
-            r = auto_place(pcb, seed=spec["seed"], refs=refs)
+            r = auto_place(pcb, seed=spec["seed"], refs=refs, sides=spec["sides"])
             out["unplaced"] = r.get("unplaced") or []
     out["place_s"] = round(time.time() - t0, 1)
     route_board(pcb, plan={"global": {**spec["route"], "time_budget_s": spec["route_s"]}})
@@ -347,7 +350,7 @@ ROUTES = ({}, {"via_cost": 2}, {"ripup_rounds": 6, "effort": 2}, {"bend_cost": 1
 
 @mcp.tool()
 def finish_board(board_path: str, size_mm: list[float] | None = None, place: bool | None = None, tries: int = 6,
-                 seconds: int = 240, fab: str = "jlcpcb", order_files: bool = False, layers: int | None = None) -> dict:
+                 seconds: int = 240, fab: str = "jlcpcb", order_files: bool = False, layers: int | None = None, sides: str = "top") -> dict:
     """Lay a board out in one call: the step after design_from_netlist (or sync_pcb_from_schematic). Sets what is still
     missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
     and routes the board in several ways side by side, pours ground on the top, tidies the labels, runs DRC
@@ -359,6 +362,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     tries: how many ways at most (it stops at the first round with a clean one). seconds: start no more rounds after
     this long. fab: 'jlcpcb' | 'pcbway' | 'oshpark'. order_files=True: fab_package too, when the board is clean.
     layers: 4 (or 6, 8) for a board that two layers can't hold: ground and the busiest supply each get a layer inside.
+    sides: "both" places parts on the bottom too, for a small or crowded board (auto_place's help says which parts); put
+    connectors that belong there on the bottom first (set_footprint_side), as those stay on their side.
     Returns ok, what is left to fix (left), power copper too thin for the intent's loads (power_too_thin), and the board's
     figures. A checkpoint is taken before the board is written."""
     from .checkpoints import checkpoint
@@ -370,6 +375,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         raise ValueError("size_mm wants [width, height], each 5 to 500")
     if not 1 <= tries <= 24 or not 10 <= seconds <= 3600:
         raise ValueError("tries wants 1 to 24, seconds 10 to 3600")
+    if sides not in SIDES:
+        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
     if layers not in (None, 2, 4, 6, 8):
         raise ValueError("layers wants 2, 4, 6 or 8")
     pcb = Path(board_path).resolve()
@@ -383,9 +390,9 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         was = _as_it_is(pcb)
         base = str(E.copy_design(str(pcb), work / "base"))
         loose = _to_place(base) if place is None else None if place else set()
-        did = _set_up(base, size_mm, fab, loose, layers)
+        did = _set_up(base, size_mm, fab, loose, layers, sides)
         place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else sorted(loose)
-        rows = _rounds(base, work, did, place, tries, seconds)
+        rows = _rounds(base, work, did, place, tries, seconds, sides)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
             raise RuntimeError(f"no try finished: {rows[0]['error']}")
@@ -441,7 +448,8 @@ def _write(src: Path, dst: Path) -> None:
         raise
 
 
-def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float) -> list[dict]:
+def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float,
+            sides: str = "top") -> list[dict]:
     """The tries, a round of as many as run at once at a time, until one is clean with its power copper as wide as it can be, the
     tries run out or the time does.
     A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
@@ -452,11 +460,11 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
         specs = []
         for i in range(len(rows), min(tries, len(rows) + at_once)):
             name = f"{'placement' if place else 'routing'}-{i + 1}"
-            specs.append({"worker": "kicad_mcp.finish:layout_worker", "name": name, "seed": i, "place": place,
+            specs.append({"worker": "kicad_mcp.finish:layout_worker", "name": name, "seed": i, "place": place, "sides": sides,
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
             if sizing:
-                specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)]))
+                specs[-1]["board_mm"] = list(_size_for(load(base), grown * SIZES[i % len(SIZES)], sides))
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]

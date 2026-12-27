@@ -7,7 +7,8 @@ Hard constraints (never broken by any accepted state - illegal moves are rejecte
   * courtyards inside the outline (edge clearance), no overlaps (the greedy placer's spacing rules),
   * keep-outs: constraints["keepouts"] rects and the board's footprint rule areas,
   * regions: constraints["regions"] {ref: rect}, the courtyard entirely inside,
-  * locked / keep / bottom-side / out-of-scope parts never move.
+  * sides: constraints["side"] {ref: "top" | "bottom"} (with sides="both"),
+  * locked / keep / out-of-scope parts never move, nor do bottom-side parts unless sides="both".
 Soft constraints (weighted penalties added to the ratsnest):
   * together [[refs]]: small courtyard-centre spread,
   * apart [{"refs":[a,b], "min_mm":d}]: centres at least d apart,
@@ -17,8 +18,8 @@ Soft constraints (weighted penalties added to the ratsnest):
 
 Annealing: cost = ratsnest (placer.ratsnest: sum of per-net Euclidean MSTs) + penalties, updated
 incrementally (only the nets of the moved parts). Moves: grid shifts whose radius shrinks with the
-temperature, relocations anywhere, rotations 0/90/180/270 about the courtyard centre, swaps of
-similar-sized parts; connectors the greedy placer put on an edge only slide along it. Geometric
+temperature, relocations anywhere (with sides="both" on either side a part may stand on), rotations 0/90/180/270 about the
+courtyard centre, swaps of similar-sized parts; connectors the greedy placer put on an edge only slide along it. Geometric
 cooling from a sampled start temperature; the best state seen is kept (so never worse than greedy),
 then a short greedy polish. random.Random(seed) only: the same seed gives the same board.
 """
@@ -30,7 +31,7 @@ import re
 
 from . import placer as P
 
-KEYS = ("keepouts", "regions", "together", "apart", "hot", "hot_spacing_mm")
+KEYS = ("keepouts", "regions", "side", "together", "apart", "hot", "hot_spacing_mm")
 # every weight / share / count is a rule: placer.RULES (auto_place rules=..., kicad_mcp_layout.json)
 TOL = 1e-6
 
@@ -70,7 +71,7 @@ def _ref_list(v, refs, what, min_n=2) -> list[str]:
 
 def validate(constraints, refs, outline_bbox) -> dict:
     """Normalised constraints, or ValueError / KeyError naming what is wrong."""
-    out = {"keepouts": [], "regions": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0}
+    out = {"keepouts": [], "regions": {}, "side": {}, "together": [], "apart": [], "hot": [], "hot_spacing": 5.0}
     if constraints is None:
         return out
     if not isinstance(constraints, dict):
@@ -94,6 +95,14 @@ def validate(constraints, refs, outline_bbox) -> dict:
             if r[0] < x0 - 1e-3 or r[1] < y0 - 1e-3 or r[2] > x1 + 1e-3 or r[3] > y1 + 1e-3:
                 raise ValueError(f"region of {ref} {r} is not inside the board outline {outline_bbox}")
             out["regions"][ref] = r
+    sd = constraints.get("side")
+    if sd is not None:
+        if not isinstance(sd, dict):
+            raise ValueError(f"side must be a dict {{ref: 'top' | 'bottom'}}, got {sd!r}")
+        for ref, s in sd.items():
+            if s not in ("top", "bottom"):
+                raise ValueError(f"side of {ref} must be 'top' or 'bottom', got {s!r}")
+            out["side"][_ref(ref, refs, "side")] = s
     tg = constraints.get("together")
     if tg is not None:
         if not isinstance(tg, (list, tuple)):
@@ -210,19 +219,19 @@ class ConstrainedPlacer(P.Placer):
 
     def __init__(self, parts, outline, regions=None, polys=None, **kw):
         self.regions = regions or {}
-        self.polys = polys or []
+        self.polys = polys or []        # (bbox, polygon, the side it is on or None for both)
         super().__init__(parts, outline, **kw)
 
-    def legal(self, p, x, y, rot, ignore=None):
-        if not super().legal(p, x, y, rot, ignore):
+    def legal(self, p, x, y, rot, side=None):
+        if not super().legal(p, x, y, rot, side):
             return False
         if p.ref in self.regions or self.polys:
-            r = p.rect(x, y, rot)
+            r = p.rect(x, y, rot, side)
             reg = self.regions.get(p.ref)
             if reg is not None and not _inside(r, reg):
                 return False
-            for bb, poly in self.polys:
-                if _overlap(r, bb) and _rect_hits_poly(r, poly):
+            for bb, poly, on in self.polys:
+                if _blocks(on, p, side) and _overlap(r, bb) and _rect_hits_poly(r, poly):
                     return False
         return True
 
@@ -238,7 +247,7 @@ class ConstrainedPlacer(P.Placer):
             x = P.snap(b[0] - r[0] + frac * max(b[2] - b[0] - (r[2] - r[0]), 0), g)
             y = math.ceil((b[1] - r[1]) / g) * g if e == "top" else math.floor((b[3] - r[3]) / g) * g
         if p.edge_hint:         # the footprint's "PCB Edge" marker goes on the real board edge
-            hx, hy = P.tf(p.edge_hint[0], p.edge_hint[1], rot)
+            hx, hy = p.ltf(p.edge_hint[0], p.edge_hint[1], rot)
             ob = self.ol["bbox"]
             if e in ("left", "right"):
                 x = (ob[0] if e == "left" else ob[2]) - hx
@@ -247,8 +256,14 @@ class ConstrainedPlacer(P.Placer):
         return round(x, 4), round(y, 4), rot
 
 
-def _parts(snapshot, refs, keep, obstacles):
-    """Exactly what placer.auto_place builds: Parts, #OBST obstacles, keep / out-of-scope / bottom fixed."""
+def _blocks(on, p, side=None) -> bool:
+    """Whether a keep-out of board side `on` (None: both) concerns p, standing on `side`."""
+    return on is None or p.both or bool(p.through()) or on == (side or p.side)
+
+
+def _parts(snapshot, refs, keep, obstacles, two=False):
+    """Exactly what placer.auto_place builds: Parts, #OBST obstacles, keep / out-of-scope fixed, and bottom ones too
+    unless two."""
     parts = [P.Part(d) for d in snapshot["footprints"]]
     for i, o in enumerate(obstacles):
         x0, y0, x1, y1 = o["bbox"]
@@ -256,6 +271,7 @@ def _parts(snapshot, refs, keep, obstacles):
         ob = P.Part({"ref": f"#OBST{i + 1}", "x": cx, "y": cy, "rot": 0, "locked": True, "pad_list": [],
                      "lbbox": [x0 - cx, y0 - cy, x1 - cx, y1 - cy], "footprint": o.get("kind", "")})
         ob.role = "fixed"
+        ob.both, ob.side = o.get("side") is None, o.get("side") or "top"
         parts.append(ob)
     keep = set(keep or [])
     if refs:
@@ -263,7 +279,7 @@ def _parts(snapshot, refs, keep, obstacles):
     for p in parts:
         if p.ref in keep:
             p.fixed = True
-        if p.side == "bottom" and not p.fixed:
+        if p.side == "bottom" and not p.fixed and not two:
             p.fixed = True
     return parts
 
@@ -285,7 +301,7 @@ def _region_feasible(p, region, box, rects, polys, grid) -> bool:
                 r = (x + r0[0], y + r0[1], x + r0[2], y + r0[3])
                 if any(_overlap(r, k) for k in rects):
                     continue
-                if any(_overlap(r, bb) and _rect_hits_poly(r, poly) for bb, poly in polys):
+                if any(_overlap(r, bb) and _rect_hits_poly(r, poly) for bb, poly, _ in polys):
                     continue
                 return True
     return False
@@ -413,6 +429,10 @@ class Annealer:
         """A net's weighted wiring length and its wires."""
         pp = self.pp
         length, wires = _mst_edges([pp[r][i] for r, i in self.nets[n]])
+        if self.pl.two and n in self.crossable:
+            by = self.by
+            if len({by[r].side for r, _ in self.nets[n] if not by[r].through()}) > 1:
+                length += self.rules["side_change_mm"]
         return self.net_w.get(n, 1.0) * length, wires
 
     def _cross(self, nets, wires) -> int:
@@ -467,7 +487,7 @@ class Annealer:
 
     def _excess(self, lims) -> float:
         pp, rects = self.pp, self.pl.placed_rects
-        return sum(P.limit_excess(l, lambda r, i: pp[r][i], lambda r: rects[r]) for l in lims)
+        return sum(P.limit_excess(l, lambda r, i: pp[r][i], lambda r: rects[r], self.pl.apart_mm(l)) for l in lims)
 
     def principles(self) -> float:
         pp, r = self.pp, self.rules
@@ -480,45 +500,43 @@ class Annealer:
         return self.rats + self.pen
 
     # ---- moves
-    def _set(self, p, x, y, rot):
-        p.x, p.y, p.rot = x, y, rot
+    def _set(self, p, x, y, rot, side=None):
+        p.x, p.y, p.rot, p.side = x, y, rot, side or p.side
         self.pp[p.ref] = [p.pad_pos(pd) for pd in p.pads]
         self.pl.placed_rects[p.ref] = p.rect()
 
     def _legal(self, changes) -> bool:
         pl = self.pl
         if len(changes) == 1:
-            p, x, y, rot = changes[0]
-            return pl.legal(p, x, y, rot)
-        saved = {p.ref: pl.placed_rects.pop(p.ref) for p, *_ in changes}
+            return pl.legal(*changes[0])
+        old = [(p, p.x, p.y, p.rot, p.side, pl.placed_rects.pop(p.ref)) for p, *_ in changes]
         ok = True
-        added = []
-        for p, x, y, rot in changes:
-            if not pl.legal(p, x, y, rot):
+        for p, x, y, rot, *side in changes:
+            if not pl.legal(p, x, y, rot, *side):
                 ok = False
                 break
-            pl.placed_rects[p.ref] = p.rect(x, y, rot)
-            added.append(p.ref)
-        for r in added:
-            del pl.placed_rects[r]
-        pl.placed_rects.update(saved)
+            p.x, p.y, p.rot, p.side = x, y, rot, side[0] if side else p.side
+            pl.placed_rects[p.ref] = p.rect()
+        for p, x, y, rot, side, r in old:
+            p.x, p.y, p.rot, p.side = x, y, rot, side
+            pl.placed_rects[p.ref] = r
         return ok
 
     def attempt(self, changes, temp) -> bool | None:
         """Try a move: None if illegal, else whether it was accepted (temp=0: improvements only)."""
         if not self._legal(changes):
             return None
-        old = [(p, p.x, p.y, p.rot) for p, *_ in changes]
+        old = [(p, p.x, p.y, p.rot, p.side) for p, *_ in changes]
         lims = list({id(l): l for p, *_ in changes for l in self.limits_of.get(p.ref, ())}.values())
         ex0 = self._excess(lims) if lims else 0.0
         nets = sorted({n for p, *_ in changes for n in self.pnets[p.ref]})
         old_nl = {n: self.nl[n] for n in nets}
         old_pen = self.pen
-        for p, x, y, rot in changes:
-            self._set(p, x, y, rot)
+        for c in changes:
+            self._set(*c)
         if lims and self._excess(lims) > ex0 + 1e-9:   # a hard limit got worse: not a legal move
-            for p, x, y, rot in old:
-                self._set(p, x, y, rot)
+            for c in old:
+                self._set(*c)
             return None
         new = {n: self._net(n) for n in nets}
         new_nl = {n: v[0] for n, v in new.items()}
@@ -537,8 +555,8 @@ class Annealer:
             self.rats += d_rats
             self.pen = new_pen
             return True
-        for p, x, y, rot in old:
-            self._set(p, x, y, rot)
+        for c in old:
+            self._set(*c)
         return False
 
     def hop(self, p, temp) -> bool | None:
@@ -570,8 +588,8 @@ class Annealer:
     def _snap(self, v):
         return P.snap(v, self.g)
 
-    def _at_centre(self, p, cx, cy, rot):
-        r0 = p.rect(0, 0, rot)
+    def _at_centre(self, p, cx, cy, rot, side=None):
+        r0 = p.rect(0, 0, rot, side)
         return self._snap(cx - (r0[0] + r0[2]) / 2), self._snap(cy - (r0[1] + r0[3]) / 2)
 
     def propose(self, frac):
@@ -605,10 +623,12 @@ class Annealer:
         sw_, rt_, rl_ = self.rules["swap_share"], self.rules["rotate_share"], self.rules["relocate_share"]
         if u < sw_ and self.partners[p.ref]:
             q = self.partners[p.ref][rng.randrange(len(self.partners[p.ref]))]
+            if p.side != q.side and not (q.side in self.pl.sides_of(p) and p.side in self.pl.sides_of(q)):
+                return [(p, p.x, p.y, p.rot)]
             (ax, ay), (bx, by) = _centre(p, self.pl.placed_rects), _centre(q, self.pl.placed_rects)
-            pa = self._at_centre(p, bx, by, rot)
-            qb = self._at_centre(q, ax, ay, int(round(q.rot)) % 360)
-            return [(p, pa[0], pa[1], rot), (q, qb[0], qb[1], q.rot)]
+            pa = self._at_centre(p, bx, by, rot, q.side)
+            qb = self._at_centre(q, ax, ay, int(round(q.rot)) % 360, p.side)
+            return [(p, *pa, rot, q.side), (q, *qb, q.rot, p.side)]
         if u < sw_ + rt_ and len(p.pads) > 1:
             nrot = rng.choice([r for r in (0, 90, 180, 270) if r != rot])
             cx, cy = _centre(p, self.pl.placed_rects)
@@ -616,20 +636,22 @@ class Annealer:
             return [(p, x, y, nrot)]
         if u < sw_ + rt_ + rl_:
             nrot = rng.choice([0, 90, 180, 270]) if len(p.pads) > 1 else rot
-            x, y = self._at_centre(p, rng.uniform(b[0], b[2]), rng.uniform(b[1], b[3]), nrot)
-            return [(p, x, y, nrot)]
+            on = self.pl.sides_of(p)
+            to = rng.choice(on) if len(on) > 1 else p.side      # no draw for one: a one-sided run keeps its numbers
+            x, y = self._at_centre(p, rng.uniform(b[0], b[2]), rng.uniform(b[1], b[3]), nrot, to)
+            return [(p, x, y, nrot, to)]
         dx, dy = rng.randint(-k, k) * g, rng.randint(-k, k) * g
         if dx == 0 and dy == 0:
             dx = g * rng.choice((-1, 1))
         return [(p, round(p.x + dx, 4), round(p.y + dy, 4), p.rot)]
 
     def _state(self):
-        return {p.ref: (p.x, p.y, p.rot, self.edge[p.ref], p.overhang) for p in self.mov}
+        return {p.ref: (p.x, p.y, p.rot, p.side, self.edge[p.ref], p.overhang) for p in self.mov}
 
     def _restore(self, st):
         for p in self.mov:
-            x, y, rot, self.edge[p.ref], p.overhang = st[p.ref]
-            self._set(p, x, y, rot)
+            x, y, rot, side, self.edge[p.ref], p.overhang = st[p.ref]
+            self._set(p, x, y, rot, side)
         self._measure_nets()
         self.pen = self.penalty()
 
@@ -755,10 +777,10 @@ def report(parts, cons, keepouts, polys, rects=None) -> dict:
             continue  # fixed parts are not ours to move (a hole may sit in its own keep-out)
         r = p.rect()
         for k in keepouts:
-            if _overlap(r, k["bbox"]):
+            if _blocks(k.get("side"), p) and _overlap(r, k["bbox"]):
                 ko_bad.append({"ref": p.ref, "keepout": k.get("name") or [round(v, 3) for v in k["bbox"]]})
-        for bb, poly, name in polys:
-            if _overlap(r, bb) and _rect_hits_poly(r, poly):
+        for bb, poly, name, on in polys:
+            if _blocks(on, p) and _overlap(r, bb) and _rect_hits_poly(r, poly):
                 ko_bad.append({"ref": p.ref, "keepout": name})
     for ref, reg in cons["regions"].items():
         if not _inside(by[ref].rect(), reg):
@@ -791,7 +813,7 @@ def principles_report(snapshot, moves, rules) -> dict:
     mv = {m["ref"]: m for m in moves}
     for p in parts:
         if p.ref in mv:
-            p.x, p.y, p.rot, p.side = mv[p.ref]["x"], mv[p.ref]["y"], mv[p.ref]["rot"], "top"
+            p.x, p.y, p.rot, p.side = (mv[p.ref][k] for k in ("x", "y", "rot", "side"))
     stages = []
     mcu = P.classify(parts, stages, rules)
 
@@ -803,7 +825,8 @@ def principles_report(snapshot, moves, rules) -> dict:
     lims = P.hard_limits(parts, stages, rules)
     broken = []
     for lim in lims:
-        ex = P.limit_excess(lim, lambda r, i: by[r].pad_pos(by[r].pads[i]), lambda r: by[r].rect())
+        through = rules["side_change_mm"] if lim[5] == "max" and by[lim[1]].side != by[lim[3]].side else 0.0
+        ex = P.limit_excess(lim, lambda r, i: by[r].pad_pos(by[r].pads[i]), lambda r: by[r].rect(), through)
         if ex > 0.01:
             name, a, _, b, _, kind, v = lim
             broken.append({"rule": name, "parts": P.limit_refs(lim), "limit_mm": v,
@@ -857,7 +880,7 @@ def principles_report(snapshot, moves, rules) -> dict:
 
 # ----------------------------------------------------------------------------- entry point
 def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5, grid=0.5, constraints=None,
-          optimize="anneal", seed=0, effort=1.0, rules=None) -> dict:
+          optimize="anneal", seed=0, effort=1.0, rules=None, sides="top") -> dict:
     """Validate constraints, place (greedy start, then annealing unless optimize="greedy"), check.
     Returns placer.auto_place's dict plus 'constraints_report' and 'anneal'. Raises ValueError /
     KeyError on bad or infeasible constraints (nothing is written by this module)."""
@@ -868,23 +891,29 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     board_refs = {d["ref"] for d in fps}
     cons = validate(constraints, board_refs, ol["bbox"])
     rules = P.validate_rules(rules)
+    two = sides == "both"
+    if cons["side"] and not two:
+        raise ValueError("constraints.side needs sides='both'")
     x0, y0, x1, y1 = ol["bbox"]
     box = (x0 + edge_clearance, y0 + edge_clearance, x1 - edge_clearance, y1 - edge_clearance)
 
     # hard keep-outs: board footprint rule areas (rect -> #OBST, other polygons -> exact test) + constraints
     keepouts, polys = [], []
     for z in snapshot.get("keepouts") or []:
+        on = z.get("side") if two else None
+        if not two and z.get("side") == "bottom":
+            continue
         if z.get("polygon") and not _is_rect_poly(z["polygon"], z["bbox"]):
-            polys.append((z["bbox"], z["polygon"], z.get("name") or "rule area"))
+            polys.append((z["bbox"], z["polygon"], z.get("name") or "rule area", on))
         else:
-            keepouts.append({"bbox": z["bbox"], "kind": "rule_area", "name": z.get("name") or "rule area"})
+            keepouts.append({"bbox": z["bbox"], "kind": "rule_area", "name": z.get("name") or "rule area", "side": on})
     keepouts += [{"bbox": r, "kind": "keepout"} for r in cons["keepouts"]]
     for k in keepouts:
         b = k["bbox"]
-        if b[0] <= box[0] + TOL and b[1] <= box[1] + TOL and b[2] >= box[2] - TOL and b[3] >= box[3] - TOL:
+        if k.get("side") is None and b[0] <= box[0] + TOL and b[1] <= box[1] + TOL and b[2] >= box[2] - TOL and b[3] >= box[3] - TOL:
             raise ValueError(f"keep-out {b} covers the whole board: nothing can be placed")
     hard = bool(keepouts or polys or cons["regions"])
-    if optimize == "greedy" and not hard:
+    if optimize == "greedy" and not hard and not two:
         res = P.auto_place(snapshot, refs=refs, keep=keep, spacing=spacing, edge_clearance=edge_clearance, grid=grid,
                            rules=rules)
         parts = _parts(snapshot, refs, keep, [])
@@ -897,16 +926,21 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         res["principles_report"] = principles_report(snapshot, res["moves"], rules)
         return res
 
-    parts = _parts(snapshot, refs, keep, keepouts)
+    parts = _parts(snapshot, refs, keep, keepouts, two)
     by = {p.ref: p for p in parts}
-    poly2 = [(bb, poly) for bb, poly, _ in polys]
+    poly2 = [(bb, poly, on) for bb, poly, _, on in polys]
+    for ref, s in cons["side"].items():
+        if by[ref].fixed and by[ref].side != s:
+            raise ValueError(f"{ref} is fixed (locked / keep / a hole / not in refs) on the {by[ref].side} side, "
+                             f"constraints.side wants it on the {s}")
     for ref, reg in cons["regions"].items():
         p = by[ref]
         if p.fixed:
             if not _inside(p.rect(), reg):
                 raise ValueError(f"{ref} is fixed (locked / keep / bottom side / not in refs) and its courtyard "
                                  f"{[round(v, 2) for v in p.rect()]} is outside its region {reg}")
-        elif not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts], poly2, grid):
+        elif not _region_feasible(p, reg, box, [k["bbox"] for k in keepouts if k.get("side") is None],
+                                  [q for q in poly2 if q[2] is None], grid):
             raise ValueError(f"region {reg} cannot hold {ref}: its courtyard does not fit inside the region and the "
                              "board clear of the keep-outs in any rotation")
     for x, y, _ in cons["apart"]:   # an explicit apart pair is never an inferred decap / pull-up hug
@@ -914,7 +948,8 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         by[y].avoid.add(x)
     before = P.ratsnest(parts)
     pl = ConstrainedPlacer(parts, ol, regions=cons["regions"], polys=poly2, spacing=spacing, edge=edge_clearance,
-                           grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules)
+                           grid=grid, tracks=snapshot.get("track_segs") if refs else None, rules=rules,
+                           two_sided=two, want=cons["side"])
     pl.run()
     unplaced = sorted(set(pl.unplaced_refs))
     info = None
@@ -927,7 +962,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
         raise ValueError("hard constraints cannot be met (nothing was changed): "
                          f"keep-out violations {rep['keepout_violations']}, region violations "
                          f"{rep['region_violations']}; unplaced {unplaced}")
-    moves = [{"ref": p.ref, "x": p.x, "y": p.y, "rot": p.rot % 360, "side": "top"}
+    moves = [{"ref": p.ref, "x": p.x, "y": p.y, "rot": p.rot % 360, "side": p.side}
              for p in parts if not p.fixed and p.placed and not p.ref.startswith("#OBST")]
     roles = {}
     for p in parts:

@@ -111,13 +111,13 @@ def _outline(b) -> dict | None:
 
 
 def _sch_positions(board_path: str) -> dict:
+    """Where each part is drawn, {ref: [sheet, x, y]}: a capacitor is taken to serve the chip it is drawn beside."""
     sch = Path(board_path).with_suffix(".kicad_sch")
     if not sch.exists():
         return {}
     try:
-        from .schematic import list_schematic_symbols
-        return {s["ref"]: ["/", s["x_mm"], s["y_mm"]] for s in list_schematic_symbols(str(sch))
-                if not s["ref"].startswith("#")}
+        from .hierarchy import symbol_places
+        return symbol_places(sch)
     except Exception:
         return {}
 
@@ -157,15 +157,17 @@ def _natural(ref: str) -> list:
 
 
 def _footprint_keepouts(b) -> list[dict]:
-    """Rule areas that forbid footprints on the front side: [{name, bbox, polygon?}] (mm). The
-    placer treats them as hard keep-outs."""
+    """Rule areas that forbid footprints: [{name, bbox, side ('top', 'bottom', None: both), polygon?}] (mm). The
+    placer treats them as hard keep-outs of their side."""
     out = []
     for z in b.Zones():
         try:
-            if not (z.GetIsRuleArea() and z.GetDoNotAllowFootprints()) or not z.IsOnLayer(pcbnew.F_Cu):
+            front, back = z.IsOnLayer(pcbnew.F_Cu), z.IsOnLayer(pcbnew.B_Cu)
+            if not (z.GetIsRuleArea() and z.GetDoNotAllowFootprints()) or not (front or back):
                 continue
             ol = z.Outline()
-            d = {"name": z.GetZoneName() or "rule area", "bbox": _bbox_mm(ol.BBox())}
+            d = {"name": z.GetZoneName() or "rule area", "bbox": _bbox_mm(ol.BBox()),
+                 "side": None if front and back else "top" if front else "bottom"}
             if ol.OutlineCount() == 1 and ol.HoleCount(0) == 0:
                 o = ol.Outline(0)
                 pts = [[mm(o.CPoint(i).x), mm(o.CPoint(i).y)] for i in range(o.PointCount())]
@@ -230,8 +232,8 @@ def _shape_overlaps(b, pairs: list, gap: float = 0.0) -> list:
 # ----------------------------------------------------------------------------- tools
 @mcp.tool()
 def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
-    """How good is the placement? Courtyard overlaps (pairs of refs, same side or involving a
-    fixed part; the courtyards' own shapes, as KiCad's DRC compares them, grown by gap_mm), parts sticking out of the board outline, total ratsnest length (sum of per-net
+    """How good is the placement? Courtyard overlaps (pairs of refs on one side, or with a hole of one under the
+    other; the courtyards' own shapes, as KiCad's DRC compares them, grown by gap_mm), parts sticking out of the board outline, total ratsnest length (sum of per-net
     minimum spanning trees, mm: lower = shorter wiring), and unrouted connection count."""
     b = load(board_path)
     snap = snapshot(b, board_path)
@@ -249,13 +251,18 @@ def layout_report(board_path: str, gap_mm: float = 0.0) -> dict:
 def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] | None = None,
                spacing_mm: float | None = None, edge_clearance_mm: float = 0.5, grid_mm: float = 0.5,
                apply: bool = True, constraints: dict | None = None, optimize: str = "anneal", seed: int = 0,
-               effort: float = 1.0, rules: dict | None = None, fit: dict | None = None) -> dict:
+               effort: float = 1.0, rules: dict | None = None, fit: dict | None = None, sides: str = "top") -> dict:
     """Automatic placement inside the board outline, driven by connectivity:
     connectors on the edge, the main IC central, decoupling caps next to the power pins they serve,
     crystal and load caps by the IC, pull-ups and series parts by their pin, the rest by shortest
     wiring; no courtyard overlaps, on a grid, rotations 0/90/180/270.
     refs limits it to those parts (others stay put); keep lists parts to leave where they are.
-    Locked and bottom-side parts and mounting holes are treated as fixed obstacles.
+    Locked parts and mounting holes are treated as fixed obstacles, and so are bottom-side parts unless sides="both".
+    sides="both": parts on both sides, for a board one side can't hold. Which side is up to the search for resistors,
+    capacitors, inductors, diodes, transistors and chips; a part named in constraints.side goes where that says.
+    Connectors, switches, LEDs, the main IC, crystals and through-hole parts stay on the side they are on now, so put a
+    connector below first (set_footprint_side or constraints.side). A power stage, a crystal with its capacitors and an
+    ESD array with its connector share a side. A change of side counts as rules.side_change_mm (1.6) of wiring.
     optimize="anneal" (default): the greedy placement above, then simulated annealing (moves, swaps,
     rotations) for shorter wiring; never worse than greedy; deterministic for a given seed; effort
     scales the run time (0.5 quick, 1 default, 3 thorough). optimize="greedy": greedy only.
@@ -265,6 +272,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
       regions {ref: [x0,y0,x1,y1]}  that part's courtyard stays inside the rect (hard).
       together [[refs],...]         keep each group close (soft).
       apart [{"refs":[a,b],"min_mm":d}]  keep a and b at least d apart (soft).
+      side {ref: "top" | "bottom"}  the board side of that part (hard; needs sides="both").
       hot [refs], hot_spacing_mm (5)  spread heat sources at least that far apart (soft).
     Bad or infeasible constraints raise an error and leave the board unchanged. The result's
     constraints_report gives hard_ok, violations and the soft-constraint distances.
@@ -289,6 +297,8 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     not a rectangle, or the parts do not fit (the file is then left unchanged).
     apply=False only reports the proposed moves. Needs a board outline (set_board_outline)."""
     from . import place_anneal as PA
+    if sides not in P.SIDES:
+        raise ValueError(f"sides must be 'top' or 'both', got {sides!r}")
     if optimize not in ("anneal", "greedy"):
         raise ValueError(f"optimize must be 'anneal' or 'greedy', got {optimize!r}")
     if isinstance(seed, bool) or not isinstance(seed, int):
@@ -303,14 +313,15 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     snap = snapshot(b, board_path)
     if not snap["outline"]:
         raise ValueError("No board outline. Call set_board_outline (or fit_board_outline) first.")
-    resize = _plan_fit(b, snap, fit, rules_in) if fit is not None else None
+    resize = _plan_fit(b, snap, fit, rules_in, sides) if fit is not None else None
     res = PA.place(snap, refs=refs, keep=keep, spacing=spacing_mm, edge_clearance=edge_clearance_mm,
-                   grid=grid_mm, constraints=constraints, optimize=optimize, seed=seed, effort=effort, rules=rules)
+                   grid=grid_mm, constraints=constraints, optimize=optimize, seed=seed, effort=effort, rules=rules,
+                   sides=sides)
     if resize and res["unplaced"]:
         raise ValueError(f"fit {fit['width']} x {fit['height']} mm is too small: no room for {res['unplaced']} "
                          "(nothing was changed)")
     skipped = P.auto_skipped(snap, [m["ref"] for m in res["moves"]], refs=refs, keep=keep,
-                             unplaced=res["unplaced"])
+                             unplaced=res["unplaced"], sides=sides)
     for s in skipped:  # copper's fix hints name its own tools
         s.pop("fix", None)
     if apply and resize:
@@ -326,7 +337,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
         by = {fp.GetReference(): fp for fp in b.GetFootprints()}
         for m in res["moves"]:
             fp = by[m["ref"]]
-            if fp.IsFlipped():
+            if fp.IsFlipped() != (m["side"] == "bottom"):
                 flip(fp)
             fp.SetPosition(pcbnew.VECTOR2I(iu(m["x"]), iu(m["y"])))
             fp.SetOrientationDegrees(m["rot"])
@@ -334,6 +345,8 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
     after = snapshot(b, board_path) if apply else None
     return {"applied": apply, "moves": res["moves"], "ratsnest_before_mm": res["score_before"],
             "ratsnest_after_mm": res["score_after"], "unplaced": res["unplaced"], "skipped": skipped,
+            **({"sides": {s: sum(d.get("side", "top") == s for d in (after or snap)["footprints"]) for s in ("top", "bottom")}}
+               if sides == "both" and after else {}),
             "roles": res["roles"], "spacing_mm": res["spacing"], "fill_ratio": res["fill_ratio"],
             "overlaps_after": P.overlaps(after) if after else None, "optimize": optimize, "seed": seed,
             "constraints_report": res["constraints_report"], "anneal": res["anneal"],
@@ -342,7 +355,7 @@ def auto_place(board_path: str, refs: list[str] | None = None, keep: list[str] |
                     if resize else None)}
 
 
-def _plan_fit(b, snap, fit, rules) -> dict:
+def _plan_fit(b, snap, fit, rules, sides: str = "top") -> dict:
     """Validate `fit`, then rewrite the snapshot's outline (bbox, no polygon) to the new size and
     move locked corner parts in it. The board itself is untouched: auto_place applies the returned
     plan only once the placement is known to fit."""
@@ -367,12 +380,13 @@ def _plan_fit(b, snap, fit, rules) -> dict:
         raise ValueError("fit only resizes a rectangular outline (set_board_outline); this one is another shape")
     x0, y0, x1, y1 = snap["outline"]["bbox"]
     W, H = fit["width"], fit["height"]
+    both = sides == "both"
     area = sum((d["lbbox"][2] - d["lbbox"][0]) * (d["lbbox"][3] - d["lbbox"][1]) for d in snap["footprints"]
-               if d.get("lbbox") and d.get("side", "top") == "top")
-    fill_max = rules["fill_max_ratio"]
-    if area > fill_max * W * H:
-        raise ValueError(f"fit {W} x {H} mm is too small: the top-side courtyards take {area:.0f} mm2, "
-                         f"{area / (W * H):.0%} of {W * H:.0f} mm2; rules fill_max_ratio allows {fill_max:.0%} "
+               if d.get("lbbox") and (both or d.get("side", "top") == "top"))
+    fill_max, room = rules["fill_max_ratio"], W * H * (2 if both else 1)
+    if area > fill_max * room:
+        raise ValueError(f"fit {W} x {H} mm is too small: the {'' if both else 'top-side '}courtyards take {area:.0f} mm2, "
+                         f"{area / room:.0%} of {room:.0f} mm2; rules fill_max_ratio allows {fill_max:.0%} "
                          "(nothing was changed)")
     moved = {}
     zone = rules["corner_zone_ratio"] * min(x1 - x0, y1 - y0)   # old board: what counts as "in a corner"
@@ -514,7 +528,7 @@ def place_near(board_path: str, ref: str, anchor: str, side: str = "right", gap_
         raise ValueError("side must be left, right, above or below")
     # the spot beside the anchor may hold another part: slide along the anchor's side (nearest first),
     # then step outward, until the courtyard is gap_mm clear of every other part
-    others = [_courtyard(o)[0] for o in b.GetFootprints() if o is not fp and o.GetReference() != anchor]
+    others = [q for o in b.GetFootprints() if o is not fp and o.GetReference() != anchor for q in _in_the_way(o, fp)]
     w, h = r[2] - r[0], r[3] - r[1]
     along = (0, 1) if side in ("right", "left") else (1, 0)
     out = {"right": (1, 0), "left": (-1, 0), "above": (0, -1), "top": (0, -1)}.get(side, (0, 1))
@@ -539,6 +553,13 @@ def place_near(board_path: str, ref: str, anchor: str, side: str = "right", gap_
     if shift != (0, 0):
         info["shifted_mm"] = [round(shift[0], 2), round(shift[1], 2)]
     return info
+
+
+def _in_the_way(o, fp) -> list:
+    """The boxes of footprint o that fp can't stand on: its courtyard, or from the other side only its through pads."""
+    if o.IsFlipped() == fp.IsFlipped() or P.is_hole(o.GetFPIDAsString(), o.GetReference()) or any(p.HasHole() for p in fp.Pads()):
+        return [_courtyard(o)[0]]
+    return [_bbox_mm(p.GetBoundingBox()) for p in o.Pads() if p.HasHole()]
 
 
 def _hit(a, b, gap=0.0) -> bool:
