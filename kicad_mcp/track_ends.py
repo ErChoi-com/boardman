@@ -1,5 +1,5 @@
-"""Routed track, seated: an end that only brushes the copper it is to join is carried on into it, and a pad that a track
-only brushes in passing gets a piece of its own.
+"""Routed track, seated: an end that only brushes the copper it is to join is carried on into it, a pad that a track
+only brushes in passing gets a piece of its own, and a tail that joins nothing any more is cut off.
 
 The router works on a grid and stops at the first point whose track touches its own net. Beside a via that can be a
 touch of a few thousandths of a millimetre: joined for KiCad, and open on a board whose etching or drilling is a little off.
@@ -112,3 +112,42 @@ def seat_ends(board_path: str, had: set) -> int:
             forget(board_path)
             return 0
     return len(new)
+
+
+def trim_tails(board_path: str, had: set) -> int:
+    """A track whose end hangs free but whose body joins others (it was the way to a connection since laid another way) is
+    cut back to the last thing it joins. Not the tracks in had. Undone when DRC finds more wrong after it. Returns how many."""
+    from .guided_route import _drc_json
+    d = _drc_json(board_path)
+    loose = {i.get("uuid") for v in d.get("violations", []) if v.get("type") == "track_dangling" for i in v.get("items", [])[:1]} - had
+    if not loose:
+        return 0
+    b, cut = load(board_path), 0
+    (before, _), was = _errors(board_path), Path(board_path).read_bytes()
+    for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in loose and t.GetClass() == "PCB_TRACK"]:
+        a, z, lid, half = t.GetStart(), t.GetEnd(), t.GetLayer(), t.GetWidth() // 2
+        line, long = pcbnew.SEG(a, z), max(t.GetLength(), 1.0)
+        mates = [i for i in [*b.GetTracks(), *b.GetPads()] if i.GetNetCode() == t.GetNetCode() and i.m_Uuid != t.m_Uuid and i.IsOnLayer(lid)]
+        at = []         # where along it something joins, 0 at its start and 1 at its end
+        for i in mates:
+            plain = isinstance(i, pcbnew.PCB_TRACK) and not isinstance(i, pcbnew.PCB_VIA)
+            for p in (i.GetStart(), i.GetEnd()) if plain else (i.GetPosition(),):
+                if t.HitTest(p) or not plain and i.GetEffectiveShape(lid).Collide(line, half):
+                    at.append((line.NearestPoint(p) - a).EuclideanNorm() / long)
+            if plain:
+                at += [k for k, p in ((0.0, a), (1.0, z)) if i.HitTest(p)]
+        if len(at) < 2 or max(at) - min(at) > 0.999 or (max(at) - min(at)) * long < 1000:
+            continue
+        on = lambda k: pcbnew.VECTOR2I(int(a.x + (z.x - a.x) * k), int(a.y + (z.y - a.y) * k))  # noqa: E731
+        lo, hi = on(min(at)), on(max(at))
+        t.SetStart(lo), t.SetEnd(hi)
+        cut += 1
+    if not cut:
+        return 0
+    save(b, board_path)
+    forget(board_path)
+    if _errors(board_path)[0] > before:
+        Path(board_path).write_bytes(was)
+        forget(board_path)
+        return 0
+    return cut

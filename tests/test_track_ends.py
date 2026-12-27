@@ -12,7 +12,7 @@ import pytest
 from kicad_mcp import board as B
 from kicad_mcp import routing as R
 from kicad_mcp.app import forget, load, pt, save
-from kicad_mcp.track_ends import brushing, seat_ends
+from kicad_mcp.track_ends import brushing, seat_ends, trim_tails
 
 
 def _lay(board, items):
@@ -101,3 +101,14 @@ def test_only_the_piece_that_breaks_a_rule_is_taken_back(two, monkeypatch):
     assert seat_ends(two, set()) == 0
     with open(two, "rb") as f:
         assert f.read() == was
+
+
+def test_a_tail_past_the_last_thing_a_track_joins_is_cut_off(two):
+    """The way was laid to somewhere it no longer goes: 5 mm of track past the branch to R2 hung in the air."""
+    _lay(two, [("S", (120.825, 120), (120.825, 125), 0.2), ("S", (120.825, 125), (134, 125), 0.2),
+               ("S", (129.175, 125), (129.175, 120), 0.2)])
+    old = {t.m_Uuid.AsString() for t in load(two).GetTracks()}
+    assert trim_tails(two, old) == 0                    # not when it was there before the run
+    assert trim_tails(two, set()) == 1 and trim_tails(two, set()) == 0
+    ends = sorted((round(p.x / 1e6, 2), round(p.y / 1e6, 2)) for t in load(two).GetTracks() for p in (t.GetStart(), t.GetEnd()))
+    assert ends == [(120.83, 120.0), (120.83, 125.0), (120.83, 125.0), (129.18, 120.0), (129.18, 125.0), (129.18, 125.0)], ends

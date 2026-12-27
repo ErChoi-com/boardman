@@ -17,7 +17,7 @@ import pcbnew
 from .app import check_not_open, forget, load, mcp, save
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
-from .track_ends import seat_ends
+from .track_ends import seat_ends, trim_tails
 
 
 def _clean(d):
@@ -96,6 +96,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out.update(_give_way(board_path, had, plan, nets, out))
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
+            tails = trim_tails(board_path, had)
             n = remove_dangling(board_path, had)
             if n:
                 out["dangling_stubs_removed"] = n
@@ -103,7 +104,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if seated:
                 out["ends_seated"] = seated
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            if n or grown or seated or "pour_vias" in out or "gave_way" in out:
+            if n or tails or grown or seated or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
