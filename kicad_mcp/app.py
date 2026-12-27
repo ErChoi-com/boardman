@@ -519,16 +519,16 @@ def find_net(board, name: str):
 
 
 def known_net(board, name: str | None) -> str | None:
-    """The board's own spelling of a net a tool is to act on (None stays None: every net). A net it doesn't have is an
-    error with the near ones: "0 tracks" for a misspelt name reads as if there were none."""
+    """The board's own spelling of a net a tool is to act on (None stays None: every net). A net that nothing on the
+    board carries is an error with the near ones: "0 tracks" for a misspelt name reads as if there were none."""
     if name is None or name == "":
         return name
-    net = find_net(board, name)
-    if net is None:
-        from .schematic import near_names
-        near = near_names(name, [str(n) for n in board.GetNetsByName().keys() if str(n)])
-        raise ValueError(f"the board has no net {name!r}" + (f" (near: {', '.join(near)})" if near else ""))
-    return net.GetNetname()
+    here = {i.GetNetname() for i in (*board.GetPads(), *board.GetTracks(), *board.Zones())} - {""}
+    if got := next((n for n in (name, f"/{name}") if n in here), None):
+        return got
+    from .schematic import near_names
+    near = near_names(name, here)
+    raise ValueError(f"the board has no net {name!r}" + (f" (near: {', '.join(near)})" if near else ""))
 
 
 def get_or_create_net(board, name: str):
