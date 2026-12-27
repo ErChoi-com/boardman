@@ -118,9 +118,9 @@ def figures(txt):
 
 
 def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "sections.json")):
-    with open(recipe_path) as f:
+    with open(recipe_path, encoding="utf-8") as f:
         rc = json.load(f)
-    with open(sections_path) as f:
+    with open(sections_path, encoding="utf-8") as f:
         spec = json.load(f)["sections"]
     faults, notes = [], []
     svd = svd_block(os.path.join(svd_root, rc["svd_file"]), rc["svd_peripheral"])

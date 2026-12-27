@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -31,7 +32,7 @@ def build(recipe_path, repl_text, svd_root, manual_dir, faults_ok=False):
     faults, _ = check_recipe.check(recipe_path, svd_root, manual_dir)
     if faults and not faults_ok:
         raise SystemExit("the recipe has faults; run check_recipe.py:\n  " + "\n  ".join(faults))
-    with open(recipe_path) as f:
+    with open(recipe_path, encoding="utf-8") as f:
         rc = json.load(f)
     name = rc["svd_peripheral"].lower()
     old = block(repl_text, name)
@@ -44,7 +45,7 @@ def build(recipe_path, repl_text, svd_root, manual_dir, faults_ok=False):
     lines = [f"// needs: kicad_mcp/data/renode/BoardmanAdc.cs",
              f"// The ADC built from {os.path.basename(recipe_path)} (modelgen/adc).",
              f"{name}: Analog.BoardmanAdc @ sysbus {at.group(1)}",
-             f'    recipe: "{os.path.abspath(recipe_path)}"']
+             f'    recipe: "{Path(recipe_path).resolve().as_posix()}"']
     for ln in irqs:
         lines.append("    " + (ln if ln.startswith("IRQ") else "IRQ " + ln))
     dr = rc.get("dma_request")
@@ -70,7 +71,7 @@ def main(argv):
     recipe, repl, out = argv[1:4]
     svd_root = os.environ.get("SVD_ROOT", os.path.join(HERE, "..", "dl"))
     manual_dir = os.environ.get("MANUALS", os.path.join(HERE, "..", "..", "tests", "data", "modelgen_adc", "manuals"))
-    open(out, "w").write(set_memory(build(recipe, open(repl).read(), svd_root, manual_dir), argv[4:]))
+    open(out, "w", encoding="utf-8").write(set_memory(build(recipe, open(repl, encoding="utf-8").read(), svd_root, manual_dir), argv[4:]))
     return 0
 
 
