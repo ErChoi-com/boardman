@@ -2,10 +2,12 @@
 its pins is joined to. renode_parts calls it for the parts that match a chip the caller named."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .build import Built, build
 from .description import SPI_PINS, load, pin_key
+from .fpga import device, fresh, notes as pin_notes
 from .sim import RESET_CLOCKS
 
 MODEL = Path(__file__).parents[1] / "data" / "silicon" / "model.cs"
@@ -15,6 +17,8 @@ FREE_LINE = 100             # a place on a GPIO port that is no pin of it, for a
 STM32_SPI = "SPI.STM32SPI"  # Renode's model of the SPI with CR1 at its first address
 NOT_CHECKED = ("SPI clock rate, set-up and hold times are not checked against the firmware's (the chip is simulated at its chip.json's "
                "{hz} Hz)")
+AN_FPGA = ("it is an FPGA, simulated with {what} in it from the start: a real one's pins do nothing until it has loaded itself from its flash "
+           "memory (Lattice gives {ms} ms by default). That memory, its supplies, CRESET and CDONE are not simulated")
 
 
 def class_name(part: str) -> str:
@@ -23,15 +27,19 @@ def class_name(part: str) -> str:
 
 def load_chips(paths) -> dict:
     """{part: entry} of the chips the caller named (chip.json files or their folders), built, each entry in the shape of
-    renode_parts.load_register_tables' so that match_table finds a board's part for it."""
+    renode_parts.load_register_tables' so that match_table finds a board's part for it. One that is for an FPGA is also found by the
+    FPGA's part number."""
     out = {}
     for p in [paths] if isinstance(paths, (str, Path)) else paths or []:
-        built = build(load(p))
-        d = built.description
+        d = load(p)
+        fresh(d)
+        built = build(d)
         if d.part.upper() in out:
             raise ValueError(f"two chips are called {d.part}: {out[d.part.upper()]['path']} and {d.path}")
-        table = {"part": d.part, "parts": [d.part], "order_codes": [], "bus": "spi" if d.spi else None, "datasheet": ""}
-        out[d.part.upper()] = {"path": str(d.path), "table": table, "rules": {d.part.upper(): "part"}, "maker": None, "chip": built}
+        # an FPGA's name goes on with its speed, temperature and packing (SG48ITR): an ordering code, so its rule is "code"
+        parts = {d.part: "part", **({device(d)[0]: "code"} if d.fpga.get("pins") else {})}
+        table = {"part": d.part, "parts": list(parts), "order_codes": [], "bus": "spi" if d.spi else None, "datasheet": ""}
+        out[d.part.upper()] = {"path": str(d.path), "table": table, "rules": {re.sub(r"\W", "", p.upper()): rule for p, rule in parts.items()}, "maker": None, "chip": built}
     return out
 
 
@@ -65,24 +73,49 @@ def _idle_level(S, net: str) -> int | None:
     return rails.pop() if len(rails) == 1 else None
 
 
+def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
+    """({chip pin: net}, {chip pin: symbol pin}, notes) of a symbol of the FPGA itself, whose pins have the FPGA's names: the chip's
+    are found by their numbers, at."""
+    from ..firmware import _ground
+    from ..renode_parts import _mcu_pins_on
+    symbol = S.parts[ref].get("pins", {})
+    if gone := sorted({n for n in at.values() if n not in symbol}, key=int):
+        raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
+    what = "the bitstream" if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
+    notes = [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
+    nets = {n: p.get("net", "") for n, p in symbol.items()}
+    other = [n for n, net in nets.items() if n not in at.values() and net and not _ground(net) and not S.supply(net) and _mcu_pins_on(S, net)]
+    if other:
+        named = ", ".join(f"{symbol[n].get('name')} ({n})" for n in other)
+        notes.append(f"the design has nothing on {named}, which the board joins to the microcontroller")
+    return {k: nets[n] for k, n in at.items()}, at, notes
+
+
 def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
     """What the schematic joins the pins of the part ref to:
     {"lines": the part's .repl lines, "gpio": {port: [[line, pin number]]} for the microcontroller's outputs, "port": a port
     one of the pins is on (or None), "notes": what the simulation leaves out, "spi": {sck, mosi, miso, cs: symbol pin}}.
-    outputs: the MCU pins (PA5) the firmware's pin file says it drives; None without that file."""
+    outputs: the MCU pins (PA5) the firmware's pin file says it drives; None without that file.
+    A symbol of the FPGA the chip is fitted to has the FPGA's pin names: its pins are found by the numbers of the chip.json."""
     from ..firmware import _ground, _renode_port, pin_name
     from ..renode_parts import _mcu_pins_on
     d, symbol = built.description, S.parts[ref].get("pins", {})
-    nets, nums = {}, {}
-    for num, p in symbol.items():
-        key = pin_key(p.get("name", ""))
-        if key in nets and nets[key] != p.get("net", ""):
-            raise ValueError(f"{ref}: two pins of its symbol are called {p['name']}")
-        nets[key], nums[key] = p.get("net", ""), num
+    nets, nums, notes = {}, {}, []
+    at = {pin_key(n): str(number) for n, number in d.fpga.get("pins", {}).items()}
+    names = {pin_key(p.get("name", "")) for p in symbol.values()}
+    if at and not {p.key for p in built.pins} <= names:
+        nets, nums, notes = _on_fpga(S, ref, at, d)
+    else:
+        for num, p in symbol.items():
+            key = pin_key(p.get("name", ""))
+            if key in nets and nets[key] != p.get("net", ""):
+                raise ValueError(f"{ref}: two pins of its symbol are called {p['name']}")
+            nets[key], nums[key] = p.get("net", ""), num
     if missing := [p.name for p in built.pins if p.key not in nets]:
         raise ValueError(f"the symbol of {ref} has no pin for {', '.join(missing)} of {d.part} ({d.path}); it has "
                          f"{', '.join(sorted(p.get('name', '') for p in symbol.values()))}")
-    out = {"lines": [], "gpio": {}, "port": None, "notes": [], "spi": {k: nums[pin_key(getattr(d.spi, k))] for k in SPI_PINS} if d.spi else {}}
+    out = {"lines": [], "gpio": {}, "port": None, "notes": notes}
+    out["spi"] = {k: nums[pin_key(getattr(d.spi, k))] for k in SPI_PINS} if d.spi else {}
     starts = {"reset": 1 - d.reset_active, "cs": 1}
     levels = []
     for i, p in enumerate(built.pins):
