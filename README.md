@@ -149,8 +149,10 @@ kicad_mcp/
   finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                        side, the best kept)
   pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
-  track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it
-  power_widths.py      route_board: track widths from the currents the intent states, and thin stretches widened
+  track_ends.py        route_board: ends that only brush a pad, via or track are carried on into it, tails and scraps that
+                       join nothing are cleared away
+  power_widths.py      route_board: track widths from the currents the intent states, thin stretches widened, and what
+                       stands beside them
                        where there is room
   edge_silk.py         tidy_silkscreen: a part's silk lines that run past the board edge, cut there
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
