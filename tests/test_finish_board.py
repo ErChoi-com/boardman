@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 import pcbnew
@@ -137,7 +138,7 @@ def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_sm
     """Two sizes side by side, the pour as large as the board in each; the smaller is best unless something is open."""
     base = str(_new(work))
     did = F._set_up(base, None, "jlcpcb")
-    asked = _fake(monkeypatch, [{}, {"tracks_mm": 130}, {}, {"open": 1}])
+    asked = _fake(monkeypatch, [{"tracks_mm": 130}, {}, {"open": 1}, {}])
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     forget()
     w, h = did["board_mm"]
@@ -148,7 +149,7 @@ def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_sm
             == s["board_mm"]
     assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * min(F.SIZES[:2]))
     rows = F._rounds(base, work / "w2", did, True, 6, 999)
-    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * F.SIZES[0])
+    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * F.SIZES[1])
     # parts that stay put are routed on the board as it is
     _fake(monkeypatch, [{}, {}])
     assert not any("board_mm" in r for r in F._rounds(base, work / "w3", did, False, 6, 999))
@@ -246,7 +247,7 @@ def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
     asked = _fake(monkeypatch, [{"open": 1}] * 4)
     F._rounds(base, work / "w", did, True, 4, 999)
     forget()
-    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == [10, 45]
+    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == [10, math.ceil(45 * F.SIZES[2])]
 
 
 def _drop(b, ref, x, y, rot=0):
@@ -432,8 +433,10 @@ def test_four_layers_give_ground_and_the_busiest_supply_a_layer_each(work):
     did = F._set_up(pcb, None, "jlcpcb", None, 4)
     forget()
     assert did["copper_layers"] == 4 and load(pcb).GetCopperLayerCount() == 4
-    assert {z.GetNetname(): z.GetLayerName() for z in load(pcb).Zones()} == {"GND": "In1.Cu", "+3V3": "In2.Cu"} or \
-        {z.GetNetname(): z.GetLayerName() for z in load(pcb).Zones()} == {"GND": "In1.Cu", "VBUS": "In2.Cu"}
+    b = load(pcb)
+    pads = Counter(p.GetNetname() for f in b.GetFootprints() for p in f.Pads())
+    busiest = max(("+3V3", "VBUS"), key=lambda n: pads[n])
+    assert {b.GetLayerName(z.GetFirstLayer()): z.GetNetname() for z in b.Zones()} == {"In1.Cu": "GND", "In2.Cu": busiest}
     assert "pour" not in F._set_up(pcb, None, "jlcpcb", None, 2)
     forget()
     assert load(pcb).GetCopperLayerCount() == 4 and len(load(pcb).Zones()) == 2

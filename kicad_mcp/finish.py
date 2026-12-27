@@ -23,7 +23,7 @@ from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
-SIZES = (0.9, 0.8, 1.0)   # of the size picked from the parts: tried side by side, the smallest that holds it all is kept
+SIZES = (0.9, 1.0, 0.95)  # of the size picked from the parts: tried side by side, the smallest that holds it all is kept
 ASPECT = 4 / 3
 FINE_PITCH_MM = 0.5     # pins this close need the finer class below to be reached
 FINE_CLASS = {"track_width_mm": 0.15, "clearance_mm": 0.15, "via_diameter_mm": 0.5, "via_drill_mm": 0.3}
@@ -423,10 +423,7 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
             if size and place:
-                part = SIZES[i % len(SIZES)]
-                specs[-1]["board_mm"] = [math.ceil(v * part) for v in size]
-                if part == min(SIZES):          # where it fits it is quick; the others don't wait for a board too full
-                    specs[-1]["route_s"] = 45
+                specs[-1]["board_mm"] = [math.ceil(v * SIZES[i % len(SIZES)]) for v in size]
                 _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
         rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
