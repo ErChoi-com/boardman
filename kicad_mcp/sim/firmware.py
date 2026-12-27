@@ -607,19 +607,20 @@ def _ident(ref: str) -> str:
 
 def _switch_far(info: dict, p: str) -> str | None:
     """For pin p of a part with more pins than a switch (a thumbstick with its push switch on SW_A /
-    SW_B, an encoder's S1 / S2): the net on the switch's other pin, when the part has exactly two
-    switch pins and p is one of them; else None."""
+    SW_B, an encoder's S1 / S2): the net on the switch's other side, when the part's switch pins are wired to
+    exactly two nets and p is one of those pins; else None. A real switch often has two terminals to a contact:
+    both wired, or one left open."""
     ps = info.get("pins", {})
     in_switch = "SWITCH" in str(info.get("lib", "")).upper()
 
     def sw(name):
         n = str(name).upper().replace("~{", "").replace("}", "")
         return SWITCH_PIN.match(n) or (in_switch and SWITCH_PIN_IN_SWITCH_PART.match(n))
-    pins = [q for q, d in ps.items() if sw(d.get("name", ""))]
-    if len(pins) != 2 or p not in pins:
+    nets = {q: str(d.get("net") or "").lstrip("/") for q, d in ps.items() if sw(d.get("name", ""))}
+    wired = {n for n in nets.values() if n and not n.startswith("unconnected-(")}
+    if len(wired) != 2 or nets.get(p) not in wired:       # one net: no switch (a buck's SW)
         return None
-    far = ps[next(q for q in pins if q != p)].get("net", "").lstrip("/")
-    return far if far != ps[p].get("net", "").lstrip("/") else None   # two pins on one net: no switch (a buck's SW)
+    return next(n for n in wired if n != nets[p])
 
 
 def _leds_buttons(S: _Sch, place=_renode_port):
