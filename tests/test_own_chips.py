@@ -196,6 +196,30 @@ def test_a_fault_in_the_verilog_is_told_with_its_line(work):
     assert "one pin name" in why("module t(input wire clk, input wire a_b, input wire ab);\nendmodule\n")
 
 
+def test_a_wire_that_nothing_drives_is_told(work):
+    """Catches: such a wire gets one random value, the same in every run, so a test could pass by luck: always. What is drawn: wires of four bits
+    of which some are driven and some are read. By hand: each wire with a bit read and not driven is named, and nothing else is."""
+    from kicad_mcp.silicon.build import _verilate
+
+    def told(wires):
+        body = "".join(f" wire [3:0] w{i};\n" + "".join(f" assign w{i}[{b}] = d ^ {i % 2};\n" for b in sorted(driven)) for i, (driven, _) in enumerate(wires))
+        read = " ^ ".join(["d", "rom[1][2]", *(f"w{i}[{b}]" for i, (_, used) in enumerate(wires) for b in sorted(used))])
+        chip = _chip(work / "wires", "module t(input wire clk, input wire d, output reg q, output wire z);\n reg [3:0] rom [0:1];\n initial begin rom[0] = 5; rom[1] = 9; end\n"
+                     f"{body} assign z = d ? 1'bz : 1'b0;\n always @(posedge clk) q <= {read};\nendmodule\n", "t", "WIRES")
+        try:
+            _verilate(load(chip), work / "cpp", False)
+        except ValueError as e:
+            return set(re.findall(r"%Warning-UNDRIVEN: t\.v:\d+:\d+: .*'(\w+)'", str(e))) or str(e)
+        return set()
+
+    def gen(rng):
+        return [tuple(frozenset(b for b in range(4) if rng.random() < p) for p in (0.85, 0.4)) for _ in range(rng.randint(1, 3))]
+    P.matches_reference(told, lambda wires: {f"w{i}" for i, (driven, used) in enumerate(wires) if used - driven}, gen, seeds=range(40))
+    lucky = _chip(work / "lucky", "module t(input wire clk, input wire d, output reg q);\n wire u;\n always @(posedge clk) q <= d | ~u;\nendmodule\n", "t", "LUCKY")
+    (lucky / C.TESTS).write_text("def test_follows(chip):\n    for v in (1, 1, 1):\n        chip.set('d', v); chip.run(1); assert chip.get('q') == v\n", encoding="utf-8")
+    assert "not driven: 'u'" in _fails(lambda: C.check(lucky), ValueError)
+
+
 def test_a_port_of_several_bits_is_as_many_pins(work):
     v = ("module bus1(input wire clk, input wire [3:0] in, input wire [12:4] high, output wire [3:0] out, output wire [12:4] top);\n"
          " assign out = in; assign top = high;\n wire unused = clk;\nendmodule\n")

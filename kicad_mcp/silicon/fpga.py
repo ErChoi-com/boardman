@@ -30,7 +30,8 @@ SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes bet
 LATCH = "That can be a latch, a register without a clock, which these programs don't make for this FPGA"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
 ENDINGS = (*sorted({d.family.ending for d in DEVICES.values()}), "v", "timing.json", "log")   # of the files made, <top>.fitted.<ending>; no others are deleted
-NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN")   # how Yosys writes some gates, and a RAM written from two clocks, which Verilator would refuse
+# How Yosys writes some gates, and a RAM written from two clocks, which Verilator would refuse. Its own check has looked for undriven wires
+NO_FAULTS = ("WIDTH", "UNOPTFLAT", "MULTIDRIVEN", "UNDRIVEN")
 
 
 # ----------------------------------------------------------------------------- pins

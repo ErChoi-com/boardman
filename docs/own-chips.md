@@ -69,7 +69,7 @@ every change of an output comes back, however short. The microcontroller waits w
 | The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
 | A register that starts unknown: it starts random, the same in each run | I2C, UART and `inout` pins |
-| `$stop`, `$finish`, failed assertions: errors | Two-level logic only: no `x` or `z` |
+| `$stop`, `$finish`, failed assertions, a wire that is read and that nothing drives: errors | Two-level logic only: no `x` or `z` |
 
 - An output is passed on at once when the firmware or a pin made it change, and otherwise within 0.1 ms: a pulse is never lost, but
   its time can be that much late. Don't measure a PWM by it.

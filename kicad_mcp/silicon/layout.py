@@ -268,7 +268,11 @@ def _gates(exe: Path, run: Path, netlist: Path, top: str, out: Path, pads: Path 
     if (python := _python(exe)) is None:
         return f"no Python beside {exe}"
     r = _run([python, "-c", TO_VERILOG, netlist, top, out, pads or "", *_liberties(run)], out.parent, 600, python)
-    return shortened(r.stderr or r.stdout, f"{top}-gates") if r.returncode or not out.is_file() else None
+    if r.returncode or not out.is_file():
+        return shortened(r.stderr or r.stdout, f"{top}-gates")
+    # Yosys's check has looked for undriven wires that matter
+    out.write_text("/* verilator lint_off UNDRIVEN */\n" + out.read_text(encoding="utf-8"), encoding="utf-8")
+    return None
 
 
 def _klayout() -> tuple[Path | None, str]:
