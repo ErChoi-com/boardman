@@ -258,6 +258,7 @@ def test_a_large_board_through_the_server(board):
 
 DESIGN = Path(__file__).resolve().parent / "testdata" / "gamepad" / "board"
 GIVEN = {"board_path": "gamepad.kicad_pcb", "schematic_path": "gamepad.kicad_sch", "path": "gamepad.kicad_sch"}
+CHIP = DESIGN.parents[3] / "examples" / "chips" / "qdec16"      # for a tool whose path is that of a chip
 LEFT_OUT = {"check-property_tests", "check-edit", "check-stress",       # long; stress is a section of check-board
             "list-drawing_sheet_items", "list-symbol_units", "get-schematic_style"}     # these need more than a design
 
@@ -268,11 +269,11 @@ def _readers():
     for tool, kind, member in named:
         need = [p.name for p in inspect.signature(app._ALL[member][0]).parameters.values() if p.default is p.empty]
         if set(need) <= set(GIVEN) and f"{tool}-{kind}" not in LEFT_OUT:
-            yield pytest.param(tool, kind, need, id=f"{tool}-{kind}" if kind else tool)
+            yield pytest.param(tool, kind, member, need, id=f"{tool}-{kind}" if kind else tool)
 
 
-@pytest.mark.parametrize("tool, kind, need", _readers())
-def test_every_fact_is_in_the_answer_or_a_read_away(work, monkeypatch, tool, kind, need):
+@pytest.mark.parametrize("tool, kind, member, need", list(_readers()))
+def test_every_fact_is_in_the_answer_or_a_read_away(work, monkeypatch, tool, kind, member, need):
     """On a real design, with little room: what the tool found, and what a client has once it has read back what `cut` names,
     are the same. Catches: a list shortened in silence, a wrong offset, a row too long for any answer, a value changed on
     the way."""
@@ -281,9 +282,31 @@ def test_every_fact_is_in_the_answer_or_a_read_away(work, monkeypatch, tool, kin
     found, fit = [], answer.fit
     monkeypatch.setattr(answer, "fit", lambda result: (found.append(result), fit(result))[1])
     args = {n: str(work / "p" / GIVEN[n]) for n in need}
+    if member == "check_own_chip":
+        args = {"path": shutil.copytree(CHIP, work / "chip").as_posix()}
     text, sent = _call(tool, **({kind: args} if kind else args))
     monkeypatch.setattr(answer, "fit", fit)
     whole = json.loads(answer._json(answer._whole(found[0])))
     assert len(text) <= 2500, len(text)
     if sent != whole:
         assert sorted_lists(same(complete(sent, _read))) == sorted_lists(same(whole))
+
+
+def test_all_that_finish_board_leaves_open_can_be_read(work, monkeypatch):
+    """A crowded board with hundreds of things left to fix: ok is false in what is sent, and every one of them, every try and its
+    error can be read back."""
+    from kicad_mcp import finish
+    shutil.copytree(DESIGN, work / "p")
+    left = [f"Missing connection between items: Pad {i % 9} [NET{i}] of U{i % 40}; Track [NET{i}] on F.Cu, length {i / 7:.4f} mm" for i in range(400)]
+
+    def rounds(base, *_):
+        return [{"name": f"placement-{i}", "pcb": base, **({"error": f"no room for U{i}"} if i % 3 == 2 else
+                 {"open": 400 + i, "errors": i, "tracks_mm": 900.5 - i, "vias": 80, "seconds": 61.5, "unplaced": [f"C{i}"]})} for i in range(24)]
+    monkeypatch.setattr(finish, "_rounds", rounds)
+    monkeypatch.setattr(finish, "_finishing", lambda pcb, unplaced: {"left": left, "open": 400, "errors": 0, "tracks_mm": 900.5, "vias": 80})
+    found, fit = [], answer.fit
+    monkeypatch.setattr(answer, "fit", lambda result: (found.append(result), fit(result))[1])
+    text, sent = _call("finish_board", board_path=str(work / "p" / GIVEN["board_path"]), tries=24)
+    monkeypatch.setattr(answer, "fit", fit)
+    assert len(text) <= answer.LIMIT and sent["ok"] is False and found[0]["left"] == left
+    assert same(complete(sent, _read)) == same(json.loads(answer._json(found[0])))

@@ -342,7 +342,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         rows = _rounds(base, work, did, place, tries, seconds)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
-            raise RuntimeError(f"no try finished: {rows[0]['error']}")
+            raise RuntimeError("no try finished: " + "; ".join(dict.fromkeys(r["error"] for r in rows)))
         best = good[0]
         out = _finishing(best["pcb"], best.get("unplaced") or [])
         check_not_open(pcb)             # it took a while: KiCad may have opened the board since
