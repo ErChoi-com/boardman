@@ -112,7 +112,7 @@ def test_a_pair_right_at_a_pad_it_walls_in_goes_in_the_second_round(board):
     mine = {i for i, t in _tracks(board).items() if t.GetNetname() in "WX"}
     failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 3}
     out = G._give_way(board, set(), {"diff_pairs": [{"p": "W", "n": "X"}]}, None, failed)
-    assert [r["taken_up"] >= len(mine) for r in out["gave_way"]] == [False, True] and out["unrouted_after"] == 0, out
+    assert [r["taken_up"] >= len(mine) for r in out["gave_way"] if "moved" not in r] == [False, True] and out["unrouted_after"] == 0, out
 
 
 def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
@@ -241,3 +241,27 @@ def test_a_run_that_routes_nothing_writes_nothing(board):
     r = G.route_board(board, nets=["S"], plan={"global": {"time_budget_s": 5}})
     with open(board, "rb") as f:
         assert r["failed"] and not r["written"] and f.read() == was, r
+
+
+def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
+    """ripup='move': a net walled in by older copper gets out, the one that stood in its way is laid another way, and a board that has
+    nothing to gain, or a pair's and a locked track, stays as it is. (An FPGA board: from 5 open to 1 in 90 s where new runs ended at 5 to 7.)"""
+    _walled_in(board)
+    plan = {"global": {"time_budget_s": 10}}
+    out = G.route_board(board, plan=plan)
+    assert G._open(board) == 1 and "gave_way" not in out, out
+    b = load(board)
+    for t in b.GetTracks():
+        t.SetLocked(True)
+    save(b, board), forget(board)
+    G.route_board(board, ripup="move", plan=plan)
+    assert G._open(board) == 1
+    b = load(board)
+    for t in b.GetTracks():
+        t.SetLocked(False)
+    save(b, board), forget(board)
+    out = G.route_board(board, ripup="move", plan=plan)
+    assert out["written"] and G._open(board) == 0 and {t.GetNetname() for t in load(board).GetTracks()} == {"S", "W"}, out
+    done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
+    G.route_board(board, ripup="move", plan=plan)
+    assert G._open(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}

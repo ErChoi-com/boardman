@@ -177,11 +177,16 @@ def route(pr, plan: dict | None = None, *, ripup: str = "none", nets: list[str] 
     cfg = planmod.resolve(b, plan)              # validates the plan before anything is touched
     sel = _select(cfg, b, nets)
     rip_nets = sorted(sel) if (ripup == "nets" and sel) else []
-    ripped = 0
+    ripped, kept = 0, None
+    if ripup == "move":                         # what these nets have leaves the board and comes back as copper the search may move
+        rip = {n for n, nc in cfg.nets.items() if not nc.skip and n in b.nets and not b.nets[n].has_pour}
+        ripup, rip_nets = "nets", sorted(rip)
+        kept = {"tracks": [t for t in ex["tracks"] if t[0] in rip and not t[8]], "vias": [v for v in ex["vias"] if v[0] in rip and not v[8]]}
     if ripup != "none":
         b, ex, _, ripped = load_board(pr, ripup, rip_nets)
         cfg = planmod.resolve(b, plan)
         sel = _select(cfg, b, nets)
+    cfg.x.kept = kept
     warnings = list(b.warnings) + list(cfg.warnings)
 
     def targeted(unc_by_net):

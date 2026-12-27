@@ -214,6 +214,7 @@ class V2Cfg:
         self.overlays = None                 # diag.overlay_set() of the last diagnosis (the tool draws it)
         self.cons_plan = cons_plan_default() # the plan's constraint declarations, validated (design §14.3)
         self.cons = None                     # constraints.Constraints once the engine resolved them (design §14.2)
+        self.kept = None                     # copper of an earlier run that may move (kept.py), set by session.route
         self.cons_env = None                 # {'stack', 'die', 'use_height'} for constraints.net_length
         self._bus_of = {}
 
