@@ -295,7 +295,7 @@ def test_every_fact_is_in_the_answer_or_a_read_away(work, monkeypatch, tool, kin
 def test_all_that_finish_board_leaves_open_can_be_read(work, monkeypatch):
     """A crowded board with hundreds of things left to fix: ok is false in what is sent, and every one of them, every try and its
     error can be read back."""
-    from kicad_mcp import finish
+    from kicad_mcp.explore import finish
     shutil.copytree(DESIGN, work / "p")
     left = [f"Missing connection between items: Pad {i % 9} [NET{i}] of U{i % 40}; Track [NET{i}] on F.Cu, length {i / 7:.4f} mm" for i in range(400)]
 

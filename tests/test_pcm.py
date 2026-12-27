@@ -14,7 +14,7 @@ from pathlib import Path
 
 from quality import properties as P
 
-from kicad_mcp import pcm as M
+from kicad_mcp.lib import pcm as M
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, PermissionError)
 

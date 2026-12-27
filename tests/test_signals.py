@@ -13,8 +13,8 @@ from __future__ import annotations
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, TypeError, KeyError)
 MARGIN, VIH = 0.3, 0.7          # signals.CROSS_MARGIN_V, signals.VIH_RATIO, written out
@@ -24,7 +24,7 @@ _n = [0]
 
 
 def _S():
-    from kicad_mcp import signals
+    from kicad_mcp.checks import signals
     return signals
 
 
@@ -250,7 +250,7 @@ def test_bad_signal_intent_is_refused(work):
 
 
 def test_check_board_has_a_signals_section(work):
-    from kicad_mcp.design_check import _SECTIONS, check_board
+    from kicad_mcp.checks.design_check import _SECTIONS, check_board
     assert "signals" in _SECTIONS
     skip = [s for s in _SECTIONS if s != "signals"]
     res = check_board(_gates(work), _it(), skip=skip)            # 5 V U1 drives 3.3 V U2's input

@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pcbnew
 
-from kicad_mcp import board as B, routing as R
+from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import forget, load
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.guided_route import route_board
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.guided_route import route_board
 
 PLAN = {"global": {"time_budget_s": 20}}
 NEAR = 1.5      # mm from a pad's edge to its via, at most
@@ -124,7 +124,7 @@ def test_a_ground_via_leaves_its_neighbours_a_way_out(board):
     """A plug on the board's edge, ground pads on top and signals between them on the bottom, as a D-sub has: a wide
     via beside each ground pad would close every signal in, so none stands in front of one, and all get wired."""
     from kicad_mcp.app import save
-    from kicad_mcp.rules import set_net_class
+    from kicad_mcp.pcb.rules import set_net_class
     set_net_class(board, "Default", track_width_mm=0.635, clearance_mm=0.254, via_diameter_mm=1.65, via_drill_mm=0.635)
     b = load(board)
     box = b.GetBoardEdgesBoundingBox()

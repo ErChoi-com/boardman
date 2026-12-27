@@ -14,10 +14,10 @@ import pcbnew
 from quality import properties as P
 from test_layout_rules import _place, build, gen_board
 
-from kicad_mcp import layout as M
+from kicad_mcp.pcb import layout as M
 from kicad_mcp.app import forget, load
-from kicad_mcp.cli_tools import run_drc
-from kicad_mcp.courtyard import courtyard_bbox_mm
+from kicad_mcp.checks.cli_tools import run_drc
+from kicad_mcp.pcb.courtyard import courtyard_bbox_mm
 
 MAX_HIDDEN_SHARE = 0.05     # of the visible references, at most this share may be hidden, also on the boards
                             # of _gen, packed 30-40 % tighter than the placer wants. No visible label may be
@@ -247,7 +247,7 @@ def test_a_label_hidden_for_want_of_room_comes_back_once_there_is_room(work):
 def test_a_label_stays_off_the_lines_of_the_silkscreen(board):
     """Lines printed all round the usual spots: the label goes where its letters cross none of them."""
     from kicad_mcp.app import save
-    from kicad_mcp.board import place_footprint
+    from kicad_mcp.pcb.board import place_footprint
     place_footprint(board, "Resistor_SMD:R_0805_2012Metric", "R1", "1k", 120, 110)
     b = load(board)
     for y in (108.3, 111.7):

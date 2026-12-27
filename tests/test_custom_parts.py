@@ -12,7 +12,7 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import custom_parts as CP
+from kicad_mcp.lib import custom_parts as CP
 from kicad_mcp.app import load_footprint
 
 ALLOWED = (ValueError,)
@@ -108,7 +108,7 @@ def _gen_pins(rng):
 
 
 def test_generated_symbols_are_usable(project):
-    from kicad_mcp import schematic as SC
+    from kicad_mcp.sch import schematic as SC
     proj, sch = project["project"], project["schematic"]
     n = [0]
 

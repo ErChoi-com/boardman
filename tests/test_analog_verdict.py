@@ -1,6 +1,6 @@
 """check_analog with nothing asked of it is 'not checked', never passed (verdict.py)."""
 import kicad_mcp  # noqa: F401
-from kicad_mcp import analog_check as A
+from kicad_mcp.checks import analog_check as A
 
 
 def test_an_intent_with_no_analog_items_is_not_checked_not_passed():

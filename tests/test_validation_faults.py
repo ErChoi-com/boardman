@@ -8,8 +8,8 @@ import pcbnew
 
 import _validation as V
 
-from kicad_mcp.design_check import check_board
-from kicad_mcp.fab import fab_package
+from kicad_mcp.checks.design_check import check_board
+from kicad_mcp.output.fab import fab_package
 
 OTHERS = ["erc", "voltages", "design", "worst_case", "stress", "signals", "analog", "drawing", "copper"]
 

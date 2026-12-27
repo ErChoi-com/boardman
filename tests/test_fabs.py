@@ -10,10 +10,11 @@ import pcbnew
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import fabs as FB, finish as F, rules as RU
+from kicad_mcp.pcb import fabs as FB, rules as RU
+from kicad_mcp.explore import finish as F
 from kicad_mcp.app import load
-from kicad_mcp.fab import fab_package
-from kicad_mcp.netlist_design import design_from_netlist
+from kicad_mcp.output.fab import fab_package
+from kicad_mcp.design.netlist_design import design_from_netlist
 
 NET = """R1 R 1k 0805
 C1 C 100n 0805
@@ -102,7 +103,7 @@ def test_what_a_fab_lacks_is_said(board):
 
 def test_no_limits_are_borrowed_from_another_board_kind(board):
     """OSH Park makes four layers in 1 oz only: its 2 oz two-layer row is not what a 2 oz four-layer board is held to."""
-    from kicad_mcp.pcb_models_stackup import set_stackup
+    from kicad_mcp.pcb.pcb_models_stackup import set_stackup
     set_stackup(board, copper_layers=4, copper_thickness_mm=0.07)
     lim, why = RU.fab_limits(board, "oshpark")
     assert lim is None and "no limits on record for oshpark with 4 copper layers, 2 oz" in why

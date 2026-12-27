@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from kicad_mcp import board as B
+from kicad_mcp.pcb import board as B
 from kicad_mcp.app import forget, load, save
-from kicad_mcp.pcb_more import set_net_color
-from kicad_mcp.routing import assign_net
-from kicad_mcp.rules import _class_info, _classes, set_net_class
+from kicad_mcp.pcb.pcb_more import set_net_color
+from kicad_mcp.pcb.routing import assign_net
+from kicad_mcp.pcb.rules import _class_info, _classes, set_net_class
 
 
 def _track(board) -> float:
@@ -104,7 +104,7 @@ def test_every_board_still_held_is_refused(board):
 def test_an_assertion_in_kicad_opens_no_dialog(board):
     """A via's width without a layer is one. On Windows its dialog held the whole server; here the answer comes back."""
     import pcbnew
-    from kicad_mcp.routing import add_via
+    from kicad_mcp.pcb.routing import add_via
     add_via(board, 110, 110, size_mm=0.8, drill_mm=0.4)
     via = next(t for t in load(board).GetTracks() if t.Type() == pcbnew.PCB_VIA_T)
     assert via.GetWidth() == 800000

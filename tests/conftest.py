@@ -92,14 +92,14 @@ def work():
 def project(work):
     """A new empty KiCad project in the scratch folder: {'project','board','schematic'} paths."""
     import kicad_mcp  # noqa: F401  (registers every tool)
-    from kicad_mcp.project import create_project
+    from kicad_mcp.design.project import create_project
     return create_project(str(work), "t")
 
 
 @fixture
 def board(project):
     """A 50 x 40 mm two-layer board with an outline, ready for parts."""
-    from kicad_mcp.board import set_board_outline
+    from kicad_mcp.pcb.board import set_board_outline
     set_board_outline(project["board"], 100, 100, 50, 40)
     return project["board"]
 

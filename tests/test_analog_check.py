@@ -23,8 +23,8 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, TypeError, KeyError, FileNotFoundError)
 _RFP = "Resistor_SMD:R_0805_2012Metric"
@@ -34,12 +34,12 @@ _n = [0]
 
 
 def _A():
-    from kicad_mcp import analog_check as A
+    from kicad_mcp.checks import analog_check as A
     return A
 
 
 def _val(s):
-    from kicad_mcp.simulate import _spice_value
+    from kicad_mcp.checks.simulate import _spice_value
     return _spice_value(s)
 
 
@@ -608,7 +608,7 @@ def test_a_net_name_never_reaches_ngspice_as_a_command(work):
     analog section: it must be unchecked (a failure), never run. A name carrying '; shell ...'
     would otherwise split the noise command and run a shell command. Catches: an unknown net read
     as fine (0 uV of noise, ok), and command injection through a net name."""
-    from kicad_mcp.design_check import _SECTIONS, check_board
+    from kicad_mcp.checks.design_check import _SECTIONS, check_board
     sch = _new(work)
     _diff_rc(sch, "1k", "82n")
     others = [s for s in _SECTIONS if s != "analog"]
@@ -637,7 +637,7 @@ def test_a_linear_window_outside_the_sweep_is_refused(work):
     """clamp.linear must lie inside clamp.range: a window the sweep never reaches has no points and
     would read as 0 mV of error. Catches: the inside-range test written so that a window past the
     sweep is accepted."""
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     sch = _new(work)
     _diff_rc(sch, "1k", "82n")
 
@@ -663,7 +663,7 @@ def test_check_board_reports_the_analog_section(work):
     """check_board runs the analog checks as their own section: a failing corner fails the board
     with the section's name; an intent with no analog part leaves the section not checked, saying why.
     Catches: the section not wired in, its failures dropped, or the intent's analog key refused."""
-    from kicad_mcp.design_check import _SECTIONS, check_board
+    from kicad_mcp.checks.design_check import _SECTIONS, check_board
     sch = _new(work)
     _diff_rc(sch, "1k", "82n")
     others = [s for s in _SECTIONS if s != "analog"]
@@ -708,6 +708,6 @@ def test_hostile_intents_never_crash(work):
     """Wrong shapes, unknown nets and parts, NaN, inf, swapped ranges: refused with a ValueError,
     TypeError or KeyError naming the key, or checked; never a crash inside the simulation."""
     sch, gen = _hostile(work)
-    from kicad_mcp.design_check import load_intent
+    from kicad_mcp.checks.design_check import load_intent
     P.never_crashes(lambda c: load_intent(c, sch), gen, allowed=ALLOWED, seeds=range(150))
 

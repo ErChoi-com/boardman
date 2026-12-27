@@ -15,13 +15,13 @@ import pytest
 from _validation import HEADER2, outline, schematic
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import design_check as D
-from kicad_mcp import fab as F
-from kicad_mcp import rules as RU
-from kicad_mcp import stress as ST
+from kicad_mcp.checks import design_check as D
+from kicad_mcp.output import fab as F
+from kicad_mcp.pcb import rules as RU
+from kicad_mcp.checks import stress as ST
 from kicad_mcp.app import forget
-from kicad_mcp.pcb_models_stackup import set_stackup
-from kicad_mcp.project import create_project
+from kicad_mcp.pcb.pcb_models_stackup import set_stackup
+from kicad_mcp.design.project import create_project
 
 LED = {"R1": ("Device:R", "330", "Resistor_SMD:R_1206_3216Metric"), "D1": ("Device:LED", "RED"), "J1": HEADER2}
 
@@ -160,7 +160,7 @@ def test_a_load_that_is_not_fitted_is_left_out_and_the_copper_is_still_checked(w
     """Catches: the whole copper check stopped with 'loads names J3, which has no pin on +5V'."""
     from test_copper import _hdr, _intent, _proj
 
-    from kicad_mcp.copper_check import check_copper
+    from kicad_mcp.checks.copper_check import check_copper
     sch, _ = _proj(work, [_hdr("J1"), _hdr("J2"), _hdr("J3")], {"J1": (105, 85), "J2": (125, 85), "J3": (145, 85)})
     it = _intent({}, {"+5V": {"J2": 0.1, "J3": 0.2}}, feeds={"+5V": "J1"})
     _unfit(sch, "J3")

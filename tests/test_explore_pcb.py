@@ -23,11 +23,11 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401  (registers every tool)
-from kicad_mcp import explore_core as E
-from kicad_mcp import explore_pcb as X
+from kicad_mcp.explore import explore_core as E
+from kicad_mcp.explore import explore_pcb as X
 from kicad_mcp.app import find_pad, forget, get_or_create_net, load, load_footprint, pt, save
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.project import create_project
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.design.project import create_project
 
 X0, Y0, W, H = 100.0, 100.0, 40.0, 30.0
 PARTS = [  # ref, footprint, x, y
@@ -796,7 +796,7 @@ def test_a_candidate_is_routed_with_the_fab_rules_and_round_the_keepouts(work):
     forget()
     _low_rules(pcb)
     cons = E.load(pcb, "pcb", {"params": {"keepouts": [[115.0, 106.0, 116.2, 118.0]]}})   # between Y1 and U1
-    r = E.run_all([{"worker": "kicad_mcp.explore_pcb:route_worker", "name": "c", "pcb": pcb, "cons": cons,
+    r = E.run_all([{"worker": "kicad_mcp.explore.explore_pcb:route_worker", "name": "c", "pcb": pcb, "cons": cons,
                     "settings": {}, "budget_s": 30}], 1, work / "runs")[0]
     assert r.get("router", {}).get("failed") == 0, r
     assert (r["counts"]["fab_minimums"], r["counts"]["keepout_copper"], r["counts"]["unrouted"]) == (0, 0, 0), r

@@ -8,8 +8,8 @@ from __future__ import annotations
 
 def test_a_search_with_no_match_says_what_is_near():
     """[] read as 'KiCad has no such part'; a name one digit off now comes with its neighbours."""
-    from kicad_mcp.board import search_footprints
-    from kicad_mcp.schematic import search_symbols
+    from kicad_mcp.pcb.board import search_footprints
+    from kicad_mcp.sch.schematic import search_symbols
     for find, query, want in ((search_symbols, "TPS54331", "TPS5430"), (search_footprints, "LQFP48 7x7", "LQFP-48_7x7mm")):
         try:
             find(query)
@@ -21,7 +21,7 @@ def test_a_search_with_no_match_says_what_is_near():
 
 def test_a_net_the_board_does_not_have_is_an_error_not_nothing(board):
     """list, delete and modify used to answer 'none' for a misspelt net. KiCad's '/SDA' answers to SDA too."""
-    from kicad_mcp import board as B, pcb_extra as X, routing as R
+    from kicad_mcp.pcb import board as B, pcb_extra as X, routing as R
     B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 110, 110)
     R.assign_net(board, "/SDA", ["R1.1"])
     R.add_track(board, [[110, 115], [120, 115]], net="/SDA")

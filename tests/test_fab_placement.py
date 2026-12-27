@@ -18,10 +18,10 @@ import pcbnew
 import pytest
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import fab as F
+from kicad_mcp.output import fab as F
 from kicad_mcp.app import FOOTPRINT_DIR, KICAD_CLI, load, load_footprint, save
-from kicad_mcp.board import set_board_outline
-from kicad_mcp.project import create_project
+from kicad_mcp.pcb.board import set_board_outline
+from kicad_mcp.design.project import create_project
 
 HEADER = "Connector_PinHeader_1.27mm:PinHeader_2x05_P1.27mm_Vertical"      # pin 1 is its origin
 LOPSIDED = "Package_TO_SOT_SMD:SOT-23"                                       # its pads are no rectangle
@@ -251,7 +251,7 @@ def test_a_field_answers_only_what_it_is_about(work):
 
 def _poured(work, layers=(pcbnew.F_Cu,)):
     """A ground area over the board on `layers`, with a resistor in it, filled and saved."""
-    from kicad_mcp.routing import fill_zones
+    from kicad_mcp.pcb.routing import fill_zones
     pcb = _board(work, "z")
     b = load(pcb)
     net = pcbnew.NETINFO_ITEM(b, "GND")

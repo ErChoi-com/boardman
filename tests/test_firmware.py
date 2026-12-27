@@ -20,15 +20,15 @@ import subprocess
 from pathlib import Path
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import schematic as SC
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.design.project import create_project
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 _n = [0]
 
 
 def _F():
-    from kicad_mcp import firmware  # late: written alongside this test
+    from kicad_mcp.sim import firmware  # late: written alongside this test
     return firmware
 
 
@@ -521,7 +521,7 @@ def test_lm75b_is_attached_from_its_makers_register_table(work):
 
 def _table_of(tables, name, fields=None):
     """The file name of the table a part called name (value and symbol) gets, or (None, why)."""
-    from kicad_mcp import renode_parts as RP
+    from kicad_mcp.sim import renode_parts as RP
     e, why = RP.match_table({"value": name, "lib": f"x:{name}", "fields": fields or {}}, tables)
     return Path(e["path"]).name if e else (None, why and why.split(":")[0])
 
@@ -534,7 +534,7 @@ def test_register_tables_match_by_part_number_and_maker(work):
     LM75 through the ordering-code rule, NXP's 11-bit LM75A served the 9-bit LM75 (LM75ADP), TI's
     LM75BIM-3 / LM75BIMM-5/NOPB served NXP's 11-bit LM75B, a guess between makers, prefix
     matching (LM751, XLM75B), names that match two tables taken as one."""
-    from kicad_mcp import renode_parts as RP
+    from kicad_mcp.sim import renode_parts as RP
     tables = RP.load_register_tables()
     assert {"LM75", "LM75B"} <= set(tables), sorted(tables)
     ti, nxp = "lm75.json", "lm75b.json"
@@ -562,7 +562,7 @@ def test_class_matching_takes_the_longest_part_number(work):
     shorter token when a longer one starts it (LM75BD read as LM75 + ordering code BD when LM75B
     is known: D alone is a variant letter of LM75B, so no match); a part whose names match two
     classes given one of them; a table whose part number is too short to match safely loaded."""
-    from kicad_mcp import renode_parts as RP
+    from kicad_mcp.sim import renode_parts as RP
     for name, want in (("TMP108AIYFFR", "TMP108"), ("LIS2DW12TR", "LIS2DW12"), ("LM74CIM-3", "LM74"), ("LM741", None),
                        ("SI7021-A20", "SI70xx"), ("LM75B", None)):
         assert RP.match_name(name) == want, (name, RP.match_name(name))
@@ -590,7 +590,7 @@ def test_renode_models_lists_what_the_export_can_simulate(work):
     that the export refuses, or the reverse), a table or class missing from the list, a lookup
     that guesses between two makers' tables instead of saying why."""
     F = _F()
-    from kicad_mcp import renode_parts as RP
+    from kicad_mcp.sim import renode_parts as RP
     out = F.list_renode_models()
     assert [(m["cpu"], m["part_numbers"]) for m in out["mcus"]] == [(f, p) for p, f in F.RENODE_CPUS], out["mcus"]
     f4 = next(m for m in out["mcus"] if m["cpu"] == "stm32f4")
@@ -668,7 +668,7 @@ def test_table_parts_off_the_bus_on_the_wrong_bus_and_sharing_a_table(work):
     Catches: a table part dropped silently when it is off the bus, an SPI-only model attached to an
     I2C controller (Renode would refuse the board), one table's .cs generated and included twice (a
     second definition of the class), an MMIO block taken for a board part."""
-    from kicad_mcp import renode_parts as RP
+    from kicad_mcp.sim import renode_parts as RP
     sch = _bus_parts(_mcu(work))
     A = SC.add_symbol
     A(sch, "Sensor_Motion:LIS3DH", 320, 130, ref="U7", value="LIS3DH", footprint="Package_LGA:LGA-16_3x3mm_P0.5mm_LayoutBorder3x5y")

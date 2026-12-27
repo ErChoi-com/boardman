@@ -10,8 +10,8 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp import app
-from kicad_mcp import board as B
-from kicad_mcp import schematic as SC
+from kicad_mcp.pcb import board as B
+from kicad_mcp.sch import schematic as SC
 
 CALLS = [("search", {"symbols": {"query": "resistor"}}), ("search", {"footprints": {"query": "0805"}}),
          ("list", {"symbol_libraries": {}}), ("list", {"footprint_libraries": {}})]

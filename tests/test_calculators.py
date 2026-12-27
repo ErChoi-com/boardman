@@ -13,7 +13,7 @@ import math
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import calculators as C
+from kicad_mcp.calc import calculators as C
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError, TypeError)
 KINDS = ["microstrip", "stripline", "diff_microstrip", "diff_stripline"]

@@ -24,12 +24,12 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import sch_drawing_check as D
-from kicad_mcp import sch_power as SP
-from kicad_mcp import schematic as SC
-from kicad_mcp import sch_router as R
-from kicad_mcp.design_check import check_board
-from kicad_mcp.project import create_project
+from kicad_mcp.sch import sch_drawing_check as D
+from kicad_mcp.sch import sch_power as SP
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.checks.design_check import check_board
+from kicad_mcp.design.project import create_project
 
 # (lib id, supply pin, ground pin)
 CHIPS = [("Regulator_Linear:AMS1117-3.3", "3", "1"),
@@ -316,8 +316,8 @@ def test_check_board_fails_on_text_overlap(work):
 def test_ground_symbol_follows_the_project_style(work):
     """set_schematic_style picks the ground graphic every tool draws; the net stays GND either way.
     Mistakes: a tool ignoring the config (hard-coded symbol), the setting renaming the net."""
-    from kicad_mcp import style as ST
-    from kicad_mcp.check_voltages import _kicad_netlist
+    from kicad_mcp.sch import style as ST
+    from kicad_mcp.checks.check_voltages import _kicad_netlist
 
     def f(c):
         _n[0] += 1
@@ -339,7 +339,7 @@ def test_ground_symbol_follows_the_project_style(work):
 
 
 def test_explicit_argument_beats_the_style(work):
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
 
     def f(c):
         _n[0] += 1
@@ -354,7 +354,7 @@ def test_explicit_argument_beats_the_style(work):
 
 def test_bad_style_refused_before_writing(work):
     """A bad setting is refused with ValueError and the file is left as it was."""
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
     _n[0] += 1
     sch = create_project(str(work / f"s{_n[0]}"), "brd")["schematic"]
     ST.set_schematic_style(sch, {"clearance": 7.62})
@@ -423,7 +423,7 @@ def test_mostly_forward_flow_passes(work):
 
 def test_flow_direction_is_a_style_setting(work):
     """flow 'right_to_left' accepts the mirrored chain and rejects the normal one; 'none' accepts both."""
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
 
     def f(c):
         fwd = _chain(work, [40.64 + i * 45.72 for i in range(5)])
@@ -526,7 +526,7 @@ def _cross_case(work):
         a, b = sorted((SC._pin_xy(s, "R1.1"), SC._pin_xy(s, "R1.2")), key=lambda q: q["x_mm"])
         c, d = sorted((SC._pin_xy(s, "R2.1"), SC._pin_xy(s, "R2.2")), key=lambda q: q["x_mm"])
         SC.add_wire(sch, [[b["x_mm"], b["y_mm"]], [c["x_mm"], c["y_mm"]]])
-        from kicad_mcp import style as ST
+        from kicad_mcp.sch import style as ST
         ST.set_schematic_style(sch, {"max_crossings": 0})  # the default allows a few; these sheets allow none
         return {"sch": sch, "left": b["pin"], "right": c["pin"]}
     return gen
@@ -567,7 +567,7 @@ def test_wires_joined_at_a_tee_do_not_count(work):
 def test_max_crossings_is_a_style_setting(work):
     """With max_crossings 1 in the project style, one crossing passes; 0 fails it.
     Bad values (negative, a fraction, true) are refused before anything is written."""
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
 
     def f(x):
         _cross_it(x)
@@ -592,7 +592,7 @@ def test_a_setting_changed_within_one_tick_of_the_clock_counts(work):
     """Windows gives two quick writes the same time (15 ms ticks). The style read before must not answer for the new one."""
     import os
 
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
     sch = str(work / "t.kicad_sch")
     Path(sch).write_text("", encoding="utf-8")
     for n in (1, 2):
@@ -620,7 +620,7 @@ def test_power_enters_where_the_flow_starts(work):
     anywhere (the regulator makes that rail); the input connector drawn on the right fails, naming
     J1 and +5V; flow 'none' leaves it unjudged; flow 'right_to_left' turns the verdicts round.
     Mistake: treating every connector on a rail as where power enters, or ignoring the flow."""
-    from kicad_mcp import style as ST
+    from kicad_mcp.sch import style as ST
     good = _entry_case(work, 50.8, 203.2)
     assert not _kinds(good, "power_entry_late")
     bad = _entry_case(work, 203.2, 50.8)

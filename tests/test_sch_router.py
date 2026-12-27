@@ -13,11 +13,11 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import sch_router as R
-from kicad_mcp import schematic as SC
-from kicad_mcp import sexpr as S
-from kicad_mcp.project import create_project
-from kicad_mcp.sync import get_netlist
+from kicad_mcp.sch import sch_router as R
+from kicad_mcp.sch import schematic as SC
+from kicad_mcp.kicad import sexpr as S
+from kicad_mcp.design.project import create_project
+from kicad_mcp.design.sync import get_netlist
 
 ALLOWED = (ValueError, KeyError, FileNotFoundError)
 PARTS = [("Device:R", None), ("Device:C", None), ("Device:LED", None), ("Device:R", None),
@@ -162,7 +162,7 @@ def test_hostile_routes_refused(work):
 def test_wires_cross_buses_but_never_run_along_or_end_on_them(work):
     """A bus across the path: the wire may cross it at right angles, never overlap it or end on it
     (and the netlist is still exactly the requested pair)."""
-    from kicad_mcp import sch_units_buses as B
+    from kicad_mcp.sch import sch_units_buses as B
 
     def run(c):
         sch = _fresh(work)
@@ -204,7 +204,7 @@ def _on_seg(pt, u, v, e=0.01):
 
 def test_nets_tapping_one_bus_stay_separate(work):
     """Two nets each fanned onto the same bus are still two nets to the router: both get routed."""
-    from kicad_mcp import sch_units_buses as B
+    from kicad_mcp.sch import sch_units_buses as B
 
     def run(c):
         sch = _fresh(work)
@@ -268,7 +268,7 @@ def _walled(work, parts, pitch=25.4, wall_x=63.5):
 def _wired_together(sch, a, b) -> bool:
     """Pins a and b are on one piece of wire (a label or power symbol joining them does not count),
     as the drawing check's floating_cap rule sees it."""
-    from kicad_mcp.sch_drawing_check import _connectivity, _wires_and_labels
+    from kicad_mcp.sch.sch_drawing_check import _connectivity, _wires_and_labels
     s = SC.Sch(sch)
     segs, labels = _wires_and_labels(S.parse(s.text))
     _, _, phys, _ = _connectivity(s, segs, labels)
@@ -276,8 +276,8 @@ def _wired_together(sch, a, b) -> bool:
 
 
 def _crossings(sch) -> int:
-    from kicad_mcp.sch_drawing_check import check_drawing
-    from kicad_mcp.style import set_schematic_style
+    from kicad_mcp.sch.sch_drawing_check import check_drawing
+    from kicad_mcp.sch.style import set_schematic_style
     set_schematic_style(sch, {"max_crossings": 0})
     return sum(1 for i in check_drawing(sch)["issues"] if i["kind"] == "wires_cross")
 

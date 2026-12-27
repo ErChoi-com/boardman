@@ -13,9 +13,9 @@ import pcbnew
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
-from kicad_mcp import board_shapes as BS
+from kicad_mcp.pcb import board_shapes as BS
 from kicad_mcp.app import forget, load
-from kicad_mcp.cli_tools import run_drc
+from kicad_mcp.checks.cli_tools import run_drc
 
 CX, CY = 150.0, 150.0
 

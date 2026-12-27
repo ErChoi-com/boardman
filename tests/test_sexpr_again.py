@@ -6,7 +6,7 @@ shows up in the next caller's, or an edited file is answered with what it said b
 """
 from __future__ import annotations
 
-from kicad_mcp import sexpr as S
+from kicad_mcp.kicad import sexpr as S
 
 TEXT = ('(kicad_sch\n\t(version 20250114)\n\t(paper "A4")\n\t(lib_symbols\n\t\t(symbol "a:(b" (pin "x)y"))\n\t)\n'
         '\t(symbol (at 1 2) (property "V" "say \\"(\\" now"))\n\t(wire (pts (xy 0 0) (xy 1 1)))\n\t(symbol (at 3 4))\n)\n')

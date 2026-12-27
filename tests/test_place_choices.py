@@ -10,11 +10,11 @@ from __future__ import annotations
 import math
 import random
 
-from kicad_mcp import board as B, routing as R
-from kicad_mcp import placer as PL
+from kicad_mcp.pcb import board as B, routing as R
+from kicad_mcp.pcb import placer as PL
 from kicad_mcp.app import load, mm
-from kicad_mcp.layout import auto_place
-from kicad_mcp.place_anneal import _crossings, _mst_edges
+from kicad_mcp.pcb.layout import auto_place
+from kicad_mcp.pcb.place_anneal import _crossings, _mst_edges
 
 
 def _cross_slow(s, t) -> bool:
@@ -75,7 +75,7 @@ def _spread_out(brd, seed):
 def test_connectors_end_on_the_edge_their_wires_leave_the_chip_by(work):
     """Pins 1-12 of the chip face left, 13-24 down, 25-36 right, 37-48 up: so do their headers, on the edge itself (one
     of the twelve may miss: a corner can be as near)."""
-    from kicad_mcp.project import create_project
+    from kicad_mcp.design.project import create_project
     right = 0
     for seed in (1, 2, 3):
         brd = create_project(str(work / str(seed)), "t")["board"]
@@ -92,7 +92,7 @@ def test_connectors_end_on_the_edge_their_wires_leave_the_chip_by(work):
 
 def test_the_running_cost_is_the_real_cost(board, monkeypatch):
     """Lengths and crossings are updated move by move: at the end of a run they still equal a count from scratch."""
-    from kicad_mcp import place_anneal as A
+    from kicad_mcp.pcb import place_anneal as A
     step, last, n = A.Annealer.step, [], [0]
 
     def watched(self, *a, **kw):
@@ -136,7 +136,7 @@ def test_a_part_with_no_room_left_chooses_first_the_next_time():
 
 def test_parts_keep_off_copper_texts_and_clear_of_each_others_marks():
     """A text in the copper is in the way of a part, and the K printed beside a diode counts as part of it."""
-    from kicad_mcp.place_anneal import place
+    from kicad_mcp.pcb.place_anneal import place
     parts = [("R1", 4, 2, ("A", "B")), ("R2", 4, 2, ("B", "C"))]
     text = {"bbox": [0, 0, 20, 7], "name": "REV A"}
     s = _snap(parts, 20, 17, copper_texts=[text])
