@@ -1,0 +1,68 @@
+# Firmware: from a schematic to a running program
+
+```
+create(firmware={"schematic": "gadget.kicad_sch"})                      # a C project in <board>/firmware
+run_firmware(schematic="gadget.kicad_sch", elf="<board>/firmware")      # compile, check the pins, run on the simulated board
+```
+
+`run_firmware` is the one step for every edit after that. It takes boardman's project or your own folder; a failed compile stops there,
+with the errors by file and line. `build={...}` has the parts: `files` (new source text, for a client that can't write files itself),
+`target`, `args`, `only` (compile without running), `timeout_s`. A finished ELF works as before.
+
+## Which route a chip takes, and why
+
+| Chips | New project | Simulator |
+|---|---|---|
+| STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753, L072 | `arm-none-eabi-gcc` alone, with ST's own start-up code and register names (CMSIS, Apache-2.0) | Renode |
+| ATmega328P, ATtiny85 | `avr-gcc` alone, which brings avr-libc | avr8js |
+| RP2040, Raspberry Pi Pico and Pico W | the Pico SDK (BSD-3-Clause) with CMake and Ninja: the boot stage and clocks come from it | rp2040js |
+
+A compiler alone is the least to install and the same on Windows and Linux. ST's register names are those of its manuals and of most
+examples. libopencm3 is LGPL and must itself be built with make and Python, so new projects don't use it; a folder that does compiles
+through its Makefile. ST's eight or so files per chip are fetched once from ST's GitHub, checked by hash, kept in `~/.boardman/tools`
+(`BOARDMAN_TOOLS`) and copied into the project. `python -m kicad_mcp.fw_chips` fetches them all at once.
+
+Your own folder is told by a file at its top: `platformio.ini`, `CMakeLists.txt` (with presets, as STM32CubeMX writes them), `Makefile`, or
+an `.ino` for `arduino-cli`. Any chip compiles; it runs if a simulator has it. An STM32CubeIDE, Keil or IAR project has to be generated
+for CMake or Makefile. Zephyr and ESP-IDF folders are untried.
+
+## What a new project does
+
+`src/main.c` says it runs, lists the parts that answer on each I2C bus, blinks the LEDs, tells of the buttons and sends back what is typed.
+`src/board.h` is the same on every chip: `pin_write`, `pin_read`, `uart_write`, `uart_read`, `i2c_transfer`, `spi_transfer`, `millis`, `delay_ms`.
+The answer says what each pin was taken for and from what: an LED's or button's level, the name of the pin at the far end, the net's name, the
+electrical type of the far pin. A pin with none of these is in `undecided` and left alone; `pins={"PA3": "GPIO_Output"}` settles it.
+Run `create` again after a schematic change: it renews its own files, keeps `src/main.c`, and stops if you edited one of its files.
+
+Yours to write: ADC, PWM, timers, DMA, interrupts, USB, low power, and an STM32 clock faster than its internal oscillator (8, 16 or 64 MHz).
+
+## What running it does not show
+
+- The simulators don't check a pin's alternate function, a UART's baud rate or I2C timing. The tests compare those of
+  USART1 and I2C1 with the reference manuals on every STM32 family here but F1.
+- On ATmega, ATtiny and RP2040 no part answers on I2C or SPI.
+- Renode has no F103, F4 or L0 USB, no analog outputs, and on an H753 only SPI4. `not_modelled` in the answer names what the program used.
+- Nothing here writes to a real chip. The project's README has the command for that, for you to run.
+
+## Building runs programs
+
+A Makefile, a `CMakeLists.txt`, a `platformio.ini` script: building runs what they say, as you. So only the folder that the call names is
+built, never one found above or below it, and `files` can write program sources (`.c`, `.cpp`, `.h`, `.S`, `.ino`...) but no build script.
+Look at a folder from someone else before you have it built.
+
+## The compilers
+
+None is needed for boards. When one is missing, the answer says so with these lines. PATH is searched first, then where Arm's installer,
+STM32CubeCLT, the Arduino IDE, PlatformIO and the Pico extension of VS Code put theirs.
+
+| Program | For | Windows | Debian, Ubuntu |
+|---|---|---|---|
+| arm-none-eabi-gcc | STM32, RP2040 | `winget install Arm.GnuArmEmbeddedToolchain` | `sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib` |
+| avr-gcc | ATmega, ATtiny | `winget install ZakKemble.avr-gcc`, or the Arduino IDE with its AVR boards | `sudo apt install gcc-avr avr-libc` |
+| cmake, ninja | Pico SDK, CMake folders | `winget install Kitware.CMake`, `winget install Ninja-build.Ninja` | `sudo apt install cmake ninja-build` |
+| make | Makefile folders | `winget install ezwinports.make` | `sudo apt install make` |
+| pio | PlatformIO folders | `python -m pip install platformio`, or its VS Code extension | `pipx install platformio` |
+| arduino-cli | sketches | `winget install ArduinoSA.CLI`, then `arduino-cli core install arduino:avr` | [its install page](https://arduino.github.io/arduino-cli/latest/installation/), then the same |
+| Pico SDK | RP2040 | VS Code's Raspberry Pi Pico extension, or `git clone --branch 2.1.1 https://github.com/raspberrypi/pico-sdk` and `PICO_SDK_PATH` | the clone |
+
+The winget names are from its catalogue; the tests install these programs from their makers' downloads instead.

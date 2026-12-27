@@ -154,3 +154,43 @@ The same command downloads the npm package `rp2040js` 1.4.4, checks its SHA-512 
 The RP2040's own boot ROM is neither included, downloaded nor run: part of it (the mufplib floating-point code) is
 licensed for use on an RP2040 device only. `kicad_mcp/data/fwsim/rp2040_rom.mjs` is boardman's own stand-in, written
 from the function list in the Pico SDK's headers.
+
+## STMicroelectronics/STM32_open_pin_data
+https://github.com/STMicroelectronics/STM32_open_pin_data (release STM32CubeMX-DB.6.0.190, BSD 3-Clause)
+
+`kicad_mcp/data/firmware/stm32.json` holds facts taken from it by `modelgen/gen/fwdata.py`: which pin carries which serial signal, and
+flash and RAM sizes. The same file holds the hashes of files in STMicroelectronics' `cmsis_core` and `cmsis_device_*` repositories
+(Apache License 2.0). Those files are not in this repository: `create(firmware=...)` fetches the ones a chip needs from ST's GitHub into
+the user's project, with their licences beside them.
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2020, STMicroelectronics
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
