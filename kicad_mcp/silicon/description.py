@@ -9,7 +9,8 @@
   spi      optional {sck, mosi, miso, cs, mode: 0..3, hz}: the pins of an SPI peripheral and the clock rate the chip is
            simulated at (or just below, in whole clocks of the chip). cs is active low
   layout   optional settings for LibreLane, by its own names, such as {"FP_CORE_UTIL": 40}: see layout.py
-  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to, and where its pins go: see fpga.py,
+  fpga     optional {device, pins: {chip pin: package pin}}: the FPGA it is fitted to, and where its pins go (a number, or a
+           ball's name such as "K9"): see fpga.py,
            which adds made_from to the one it writes
 Pin names are compared as the symbol's are: case and punctuation don't count, so RST_N is rst_n.
 """
@@ -21,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PART = re.compile(r"[A-Za-z][A-Za-z0-9]{3,31}")     # 4 characters: what renode_parts takes as a part number
+BALL = re.compile(r"[A-Z]{1,2}[1-9][0-9]?")         # a pin of a ball package: K9
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # names are written into generated code
 SPI_PINS = ("sck", "mosi", "miso", "cs")
 SUFFIXES = (".v", ".sv")
@@ -115,8 +117,9 @@ def _spi(v, hz: int) -> Spi:
 def _fpga(v) -> dict:
     _object(v, "fpga", (), ("device", "pins", "made_from"))
     pins = v.get("pins", {})
-    if not isinstance(pins, dict) or any(isinstance(n, bool) or not isinstance(n, int) for n in pins.values()):
-        raise ValueError(f"fpga.pins must be an object of chip pins and package pin numbers, such as {{\"clk\": 35}}, got {pins!r}")
+    if not isinstance(pins, dict) or any(isinstance(n, bool) or not (isinstance(n, int) or isinstance(n, str) and BALL.fullmatch(n))
+                                         for n in pins.values()):
+        raise ValueError(f"fpga.pins must be an object of chip pins and package pin numbers or ball names, such as {{\"clk\": 35}} or {{\"clk\": \"E10\"}}, got {pins!r}")
     return v
 
 

@@ -7,6 +7,7 @@
 #if VM_TRACE
 #include "verilated_vcd_c.h"
 #endif
+#include <bitset>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -61,6 +62,12 @@ struct Chip {
         }
         return 0;
     }
+    int given(int pin) const {          // what was put on a pin, which on an inout can differ from its level
+        switch (pin) {
+@GIVEN@
+        }
+        return 0;
+    }
     void put(int pin, unsigned v) {
         switch (pin) {
 @SET@
@@ -79,7 +86,7 @@ struct Chip {
     }
     void half(unsigned level) { ctx.timeInc(@HALF_PS@ - moments); moments = 0; put(@CLOCK@, level); eval(); }
     void cycle() { half(1); half(0); }
-    uint64_t outputs() const { uint64_t v = 0; @OUTPUTS@ return v; }
+    std::bitset<@PINS@> outputs() const { std::bitset<@PINS@> v; @OUTPUTS@ return v; }
 };
 
 template <class F> long long guarded(void* h, F f) {
@@ -101,13 +108,14 @@ API void* chip_new(const char* folder) {
 API void chip_free(void* h) { delete static_cast<Chip*>(h); }
 API const char* chip_error(void* h) { return static_cast<Chip*>(h)->error.c_str(); }
 API int chip_get(void* h, int pin) { return static_cast<Chip*>(h)->top ? static_cast<Chip*>(h)->get(pin) : 0; }
+API int chip_given(void* h, int pin) { return static_cast<Chip*>(h)->top ? static_cast<Chip*>(h)->given(pin) : 0; }
 API int chip_set(void* h, int pin, int v) {
     return (int)guarded(h, [&](Chip& c) { c.change(pin, v != 0); return 0; });
 }
 // Runs n clocks, or fewer: it stops at the clock that changes an output. Returns how many are left.
 API long long chip_run(void* h, long long n) {
     return guarded(h, [&](Chip& c) {
-        for (const uint64_t was = c.outputs(); n > 0;) { c.cycle(); n--; if (c.outputs() != was) break; }
+        for (const auto was = c.outputs(); n > 0;) { c.cycle(); n--; if (c.outputs() != was) break; }
         return n;
     });
 }

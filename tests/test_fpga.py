@@ -23,8 +23,8 @@ from kicad_mcp.silicon.build import build
 from kicad_mcp.silicon.description import load
 from kicad_mcp.silicon.sim import ChipSim
 
-UP5K, HX4K = "ICE40UP5K-SG48", "ICE40HX4K-TQ144"
-SYMBOLS = {UP5K: "ICE40UP5K-SG48ITR", HX4K: "ICE40HX4K-TQ144"}
+UP5K, HX4K, HX8K = "ICE40UP5K-SG48", "ICE40HX4K-TQ144", "ICE40HX8K-BG121"
+SYMBOLS = {UP5K: "ICE40UP5K-SG48ITR", HX4K: "ICE40HX4K-TQ144", HX8K: "ICE40HX8K-BG121"}
 TESTED = "def test_runs(chip):\n    chip.run(3)\n"
 # a port of each shape, RAM, a table from a file, a register with a start value, one that is set in reset
 MIXED = """module mixed(input wire clk, input wire rst_n, input wire we, input wire [5:2] a, input wire [3:0] d, input wire [0:0] one,
@@ -69,6 +69,31 @@ RAMS = """module rams(input wire clk, input wire we, input wire [3:0] d, output 
 endmodule
 """
 
+# the pin's cell in the ways it can work: DDR, registered, inverted, plain and enabled outputs, plain, registered, DDR and held inputs
+PADS = """module pads(input wire clk, input wire ce, input wire hold, input wire en, input wire a, input wire b, inout wire [2:0] from,
+            output wire [4:0] out, inout wire [4:0] io, output wire [7:0] seen, output wire [2:0] late);
+    pad #(6'b010000, 0) o0(out[0], clk, ce, hold, en, a, b, , );
+    pad #(6'b010000, 1) o1(out[1], clk, ce, hold, en, a, b, , );
+    pad #(6'b010100, 0) o2(out[2], clk, ce, hold, en, a, b, , );
+    pad #(6'b011100, 0) o3(out[3], clk, ce, hold, en, a, b, , );
+    pad #(6'b011000, 0) o4(out[4], clk, ce, hold, en, a, b, , );
+    pad #(6'b101001, 0) t0(io[0], clk, ce, hold, en, a, b, seen[0], );
+    pad #(6'b110101, 0) t1(io[1], clk, ce, hold, en, a, b, seen[1], );
+    pad #(6'b110000, 0) t2(io[2], clk, ce, hold, en, a, b, seen[2], late[0]);
+    pad #(6'b100101, 1) t3(io[3], clk, ce, hold, en, a, b, seen[3], );
+    pad #(6'b000000, 0) i0(from[0], clk, ce, hold, en, a, b, seen[4], late[1]);
+    pad #(6'b000000, 1) i1(from[1], clk, ce, hold, en, a, b, seen[5], late[2]);
+    pad #(6'b000011, 0) i2(from[2], clk, ce, hold, en, a, b, seen[6], );
+    assign io[4] = en && !a ? 1'b0 : 1'bz;
+    assign seen[7] = io[4];
+endmodule
+module pad #(parameter [5:0] TYPE = 0, parameter [0:0] FALLING = 0)
+            (inout wire p, input wire clk, input wire ce, input wire hold, input wire en, input wire a, input wire b, output wire in0, output wire in1);
+    SB_IO #(.PIN_TYPE(TYPE), .NEG_TRIGGER(FALLING)) c(.PACKAGE_PIN(p), .LATCH_INPUT_VALUE(hold), .CLOCK_ENABLE(ce), .INPUT_CLK(clk),
+        .OUTPUT_CLK(clk), .OUTPUT_ENABLE(en), .D_OUT_0(a), .D_OUT_1(b), .D_IN_0(in0), .D_IN_1(in1));
+endmodule
+"""
+
 
 def _copy(example: Path, dest: Path, **more) -> Path:
     """An example chip in a folder of its own, with these fields of its chip.json changed."""
@@ -101,7 +126,7 @@ def _alike(chip: Path, clocks: int = 1500, before=lambda *_: None) -> None:
             assert [wanted.get(o) for o in outs] == [got.get(o) for o in outs], (i, pin, outs)
 
 
-@pytest.mark.parametrize("example, device", [(QDEC16, UP5K), (BTN8, UP5K), (QDEC16, HX4K)])
+@pytest.mark.parametrize("example, device", [(QDEC16, UP5K), (BTN8, UP5K), (QDEC16, HX4K), (QDEC16, HX8K)])
 def test_the_examples_fit_and_their_bitstreams_pass_their_tests(work, example, device):
     chip = _copy(example, work / "my chip", fpga={"device": device})
     r = _fit(chip)
@@ -136,6 +161,31 @@ def test_ram_tables_and_every_shape_of_port_survive(work):
     text = Path(f["files"]["log"]).read_text(encoding="utf-8")
     assert {f".READ_MODE({m})" for m in range(4)} <= set(re.findall(r"\.READ_MODE\(\d\)", text)) and "SB_RAM40_4KNR" in text
     _alike(chip, 6000)
+
+
+def test_the_cells_of_the_pins_survive(work):
+    """Every way a pin's own cell can work, at both levels of the clock, and what the board puts on a pin that the chip lets go."""
+    chip = _chip(work / "pads", PADS, "pads", "PADS1", fpga={"device": HX8K, "pins": {"out[1]": "L1", "io[3]": "K1", "from[1]": "J2"}})
+    f = _fit(chip, TESTED)["fpga"]
+    assert f["checks_passed"] == [F.FITS, F.TESTS] and f["checks_failed"] == [], f
+    with ChipSim(chip) as wanted, ChipSim(chip / F.FOLDER) as got:
+        names = [p.name for p in wanted.built.pins]
+        ins, shared = [p.name for p in wanted.built.pins if not p.output and p.name != "clk"], [p.name for p in wanted.built.pins if p.inout]
+        assert [p.name for p in got.built.pins] == names and len(shared) == 8
+        for c in (wanted, got):
+            c.set("ce", 1)
+            c.run(2)                    # these registers have no start value
+        rng, driven = random.Random(1), 0
+        for i in range(1500):
+            pin, value = rng.choice(ins), rng.getrandbits(1)
+            for change in ((pin, value), ("clk", 1), ("clk", 0)):
+                for c in (wanted, got):
+                    c.set(*change)
+                assert [wanted.get(n) for n in names] == [got.get(n) for n in names], (i, change)
+            drives = [wanted.drives(n) for n in shared]
+            assert drives == [got.drives(n) for n in shared], (i, pin)
+            driven += any(drives)
+        assert 300 < driven < 1200
 
 
 def test_what_is_simulated_is_the_bitstream(work, monkeypatch):
@@ -192,6 +242,8 @@ def test_a_register_the_family_does_not_have_is_named(work):
     own = ("module osc(input wire clk, output reg q);\n wire c;\n`ifdef VERILATOR\n assign c = clk;\n`else\n"
            " SB_HFOSC u (.CLKHFPU(1'b1), .CLKHFEN(1'b1), .CLKHF(c));\n`endif\n always @(posedge c) q <= !q;\nendmodule\n")
     assert "SB_HFOSC" in (why := _why(work, "osc", own)) and "read back" in why, why
+    pulled = PADS.replace(".PIN_TYPE(TYPE)", ".PIN_TYPE(TYPE), .PULLUP(1'b1)")
+    assert "pull-up" in (why := _why(work, "pads", pulled, fpga={"device": HX8K})) and "read back" in why, why
 
 
 def test_names_of_every_sort_are_kept(work):
@@ -261,6 +313,15 @@ def test_what_the_timing_cannot_say_is_not_passed(work):
     assert f["passed"] is True and list(f["clocks"]) == ["sck"] and f["clocks"]["sck"]["needs_mhz"] == 0.1, f      # no clk in it at all
 
 
+def test_a_pin_that_works_on_both_edges_has_half_a_clock(work):
+    v = ("module edge1(input wire clk, input wire d, output wire q);\n reg [15:0] n, m;\n always @(posedge clk) begin n <= {n[14:0], d}; m <= m ^ n; end\n"
+         " pad #(6'b010000, 0) o(q, clk, 1'b1, 1'b0, 1'b1, ^n, ^(m + n), , );\nendmodule\n" + PADS.partition("endmodule\n")[2])
+    f = _fit(_chip(work / "edge1", v, "edge1", hz=25_000_000, fpga={"device": HX8K}), TESTED)["fpga"]
+    paths = json.loads(Path(f["files"]["timing"]).read_text(encoding="utf-8"))["critical_paths"]
+    ns, = [sum(s["delay"] for s in p["path"]) for p in paths if p["from"].startswith("posedge") and p["to"].startswith("negedge")]
+    assert f["passed"] is True and 450 < f["clocks"]["clk"]["reaches_mhz"] * ns <= 500.5, f
+
+
 def test_an_earlier_fit_never_stands_beside_other_verilog(work):
     from kicad_mcp.silicon.renode import load_chips
     chip = _copy(BTN8, work / "btn8")
@@ -304,6 +365,12 @@ def test_pins_are_where_the_chip_json_puts_them_and_the_rest_stay_put(work):
     for wrong, says in (({"pins": {"a": 5}}, "pin 5"), ({"pins": {"a": 9, "b": 9}}, "twice"), ({"pins": {"nowhere": 9}}, "no pin"),
                         ({"pins": {"a": "9"}}, "numbers"), ({"device": "XC7A35T"}, HX4K), ({"speed": 1}, "unknown speed")):
         assert says in _fails(lambda: placed(**wrong), ValueError), wrong
+    pins, given = placed(device=HX8K, pins={"A": "K9", "clk": "E10"})
+    assert pins["a"] == "K9" and pins["clk"] == "E10" and list(pins.values())[1:4] == ["A1", "A2", "A3"] and given == ["clk", "a"], pins
+    assert placed(device=HX8K)[0]["clk"] == F.DEVICES[HX8K].clock
+    for wrong, says in (({"device": HX8K, "pins": {"a": "C5"}}, "pin C5"), ({"device": HX8K, "pins": {"a": 9}}, "pin 9"), ({"pins": {"a": "K9"}}, "pin K9"),
+                        ({"device": HX8K, "pins": {"a": "K9", "b": "K9"}}, "twice"), ({"device": HX8K, "pins": {"a": "k9"}}, "ball names")):
+        assert says in _fails(lambda: placed(**wrong), ValueError), wrong
     f = _fit(_copy(QDEC16, work / "led", fpga={"pins": {"irq_n": 39, "sck": 15}}))["fpga"]
     assert f["passed"] is True and [n.split(" (")[0] for n in f["notes"]] == ["pin 15", "pin 39"] and "open drain" in f["notes"][1], f
 
@@ -312,7 +379,7 @@ def test_the_pin_tables_are_kicads(work):
     """Every pin boardman may choose is one a design can use, by the names in KiCad's symbols, and none has another job."""
     from kicad_mcp.sch_units_buses import list_symbol_units
     for name, dev in F.DEVICES.items():
-        pins = {int(p["number"]): p for u in list_symbol_units(lib_id=f"FPGA_Lattice:{SYMBOLS[name]}")["units"] for p in u["pins"]}
+        pins = {int(p["number"]) if p["number"].isdigit() else p["number"]: p for u in list_symbol_units(lib_id=f"FPGA_Lattice:{SYMBOLS[name]}")["units"] for p in u["pins"]}
         assert len(set(dev.free)) == len(dev.free) and not set(dev.free) & set(dev.other)
         usable = {n for n, p in pins.items() if p["name"].startswith(("IO", "RGB"))}
         assert usable == {*dev.free, *dev.other}, (name, usable ^ {*dev.free, *dev.other})
@@ -322,14 +389,14 @@ def test_the_pin_tables_are_kicads(work):
 
 
 # ----------------------------------------------------------------------------- on a board, with firmware
-def _board(work: Path, nets: dict, units=None) -> tuple[str, str]:
-    """An STM32F072 and KiCad's own ICE40UP5K; nets: {net: [U1's pin name, U2's pin number]}."""
+def _board(work: Path, nets: dict, device: str, units=None) -> tuple[str, str]:
+    """An STM32F072 and KiCad's own FPGA; nets: {net: [U1's pin name, U2's pin number]}."""
     from kicad_mcp import schematic as SC
     from kicad_mcp.project import create_project
     from kicad_mcp.sch_units_buses import list_symbol_units
     sch = create_project(str(work / "board"), "board")["schematic"]
     SC.add_symbol(sch, "MCU_ST_STM32F0:STM32F072CBTx", 60, 100, ref="U1", value="STM32F072CBTx", footprint="Package_QFP:LQFP-48_7x7mm_P0.5mm")
-    lib = f"FPGA_Lattice:{SYMBOLS[UP5K]}"
+    lib = f"FPGA_Lattice:{SYMBOLS[device]}"
     for i, u in enumerate(list_symbol_units(lib_id=lib)["units"]):
         if units is None or u["unit"] in units:
             SC.add_symbol(sch, lib, 160 + 70 * (i % 2), 50 + 70 * (i // 2), ref="U2", unit=u["unit"])
@@ -342,15 +409,16 @@ def _board(work: Path, nets: dict, units=None) -> tuple[str, str]:
     return sch, str(pins)
 
 
-def test_firmware_runs_against_the_bitstream_on_a_board_with_the_fpga(work):
-    """The encoder firmware on an STM32F072, wired to KiCad's ICE40UP5K at the pins the fit gave: it prints every position the encoder is
+@pytest.mark.parametrize("device, free, name, ms", [(UP5K, 48, "IOB_4a", 140), (HX8K, "L7", "IOB_94", 230)])
+def test_firmware_runs_against_the_bitstream_on_a_board_with_the_fpga(work, device, free, name, ms):
+    """The encoder firmware on an STM32F072, wired to KiCad's FPGA at the pins the fit gave: it prints every position the encoder is
     turned to, and the wheel is read from the bitstream, not from the Verilog it was made of."""
     from kicad_mcp import firmware as FW
-    chip = _copy(QDEC16, work / "qdec16")
+    chip = _copy(QDEC16, work / "qdec16", fpga={"device": device})
     f = _fit(chip)["fpga"]
     at = {"CS": "cs_n", "SCK": "sck", "MISO": "miso", "MOSI": "mosi", "IRQ": "irq_n"}
     nets = {net: [mcu, f["pins"][at[net]]] for mcu, net in SPI_PINS.items()}
-    sch, pins = _board(work, {**nets, "OTHER": ["PB0", 48]})
+    sch, pins = _board(work, {**nets, "OTHER": ["PB0", free]}, device)
     positions = [*range(1, 9), *range(7, -5, -1)]
     inputs = [{"at": 0, "part": "U2", "set": {"RSTN": 1}},
               *[{"at": 0.02 + 0.002 * i, "part": "U2", "set": dict(zip("AB", PHASES[p % 4]))} for i, p in enumerate(positions)]]
@@ -358,14 +426,17 @@ def test_firmware_runs_against_the_bitstream_on_a_board_with_the_fpga(work):
     r = FW.run_firmware(sch, elf, pins, seconds=0.08, inputs=inputs, chips=f["files"]["chip"])
     assert r["uart"] == {"usart1": "id 81 ok\n" + "".join(f"position {p}\n" for p in positions)} and r["errors"] == [], r
     said = "\n".join(r["not_modelled"])
-    assert "140 ms" in said and "simulated with the bitstream in it" in said and "the design has nothing on IOB_4a (48)" in said, said
+    assert f"{ms} ms" in said and "simulated with the bitstream in it" in said and f"the design has nothing on {name} ({free})" in said, said
     model = next((work / "board" / "renode").glob("*Chip.cs")).read_text(encoding="utf-8")
     assert str(build(load(f["files"]["chip"])).library) in model.replace('""', '"') and build(load(chip)).library != build(load(f["files"]["chip"])).library
 
     # the same design with two pins swapped on the board is not simulated as if they were right
     (work / "swap").mkdir()
-    sch, pins = _board(work / "swap", {**nets, "MISO": nets["MOSI"][:0] + ["PA6", nets["MOSI"][1]], "MOSI": ["PA7", nets["MISO"][1]]})
+    sch, pins = _board(work / "swap", {**nets, "MISO": nets["MOSI"][:0] + ["PA6", nets["MOSI"][1]], "MOSI": ["PA7", nets["MISO"][1]]}, device)
     assert "MOSI pin" in _fails(lambda: FW.run_firmware(sch, elf, pins, seconds=0.01, chips=f["files"]["chip"]), ValueError)
+    (work / "part").mkdir()
+    sch, pins = _board(work / "part", {}, device, units=[1])
+    assert "every unit" in _fails(lambda: FW.run_firmware(sch, elf, pins, seconds=0.01, chips=f["files"]["chip"]), ValueError)
 
 
 def test_the_mcp_server_offers_it_and_says_what_to_install(work):

@@ -15,7 +15,7 @@ A chip is a folder. `examples/chips/` has two that work:
 | [`btn8`](../examples/chips/btn8/README.md) | eight buttons on three wires, without bounce | the smallest useful chip: SPI, an interrupt, a port of eight pins |
 | [`qdec16`](../examples/chips/qdec16/README.md) | counts a rotary encoder | registers to read and write, a filter, flags; firmware for an STM32F072 |
 
-- **The Verilog:** one module is the whole chip and its ports are the pins. Inputs and outputs only, no `inout`.
+- **The Verilog:** one module is the whole chip and its ports are the pins. A pin that works both ways is an `inout`, `assign dq = on ? out : 1'bz;`.
 - **`chip.json`:** what the Verilog doesn't say.
 
   ```json
@@ -36,6 +36,9 @@ A chip is a folder. `examples/chips/` has two that work:
       assert chip.spi([0x84, 0])[1] == 1
       assert chip.get("irq_n") == 1
   ```
+
+  On an `inout`, `set` is what the board puts there, `get` the level that results, and `chip.drives("dq[0]")` says whether the chip
+  drives it. For what happens between the clock's two edges, move the clock yourself: `chip.set("clk", 1)`, look, `chip.set("clk", 0)`.
 
 ## From an idea to firmware
 
@@ -63,9 +66,9 @@ every change of an output comes back, however short. The microcontroller waits w
 |---|---|
 | Logic, clock by clock | Delays inside the chip, so whether it is fast enough: the layout stage says that |
 | SPI in all four modes; a wrong mode or bit order in the firmware is an error (STM32 except H7) | The firmware's SPI clock rate: the chip sees the `hz` of its `chip.json` |
-| The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer (this is told) |
+| The wires: SPI pins crossed on the schematic, or not on the bus, are told and not simulated away | Two parts of your own on one bus both drive MISO on a real board: it needs a tri-state buffer, or `miso` as an `inout` that the chip lets go (this is told) |
 | Plain pins to and from the microcontroller | Pins to other parts: LEDs, buttons and other chips on the board. Set such inputs with `inputs` |
-| A register that starts unknown: it starts random, the same in each run | I2C, UART and `inout` pins |
+| A register that starts unknown: it starts random, the same in each run | I2C and UART. What the chip puts on an `inout` other than `miso` doesn't reach the microcontroller (this is told) |
 | `$stop`, `$finish`, failed assertions: errors | Two-level logic only: no `x` or `z` |
 
 - An output is passed on at once when the firmware or a pin made it change, and otherwise within 0.1 ms: a pulse is never lost, but
@@ -108,19 +111,24 @@ Lattice iCE40, and writes the file to load. The examples take a few seconds each
   "fpga": {"device": "ICE40UP5K-SG48", "pins": {"clk": 35, "miso": 6}}
   ```
 
-  `device` is `ICE40UP5K-SG48` (the default) or `ICE40HX4K-TQ144` (faster, more pins). A pin you don't place gets a free one in order of
-  number; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
+  `device` is `ICE40UP5K-SG48` (the default), `ICE40HX4K-TQ144` (faster, 107 pins in place of 39) or `ICE40HX8K-BG121` (twice as large as
+  that, 93 pins). The last one has balls, whose names take the place of the numbers: `"clk": "G1"`. A pin you don't place gets a free one in
+  order of number; copy the result's `pins` into `chip.json` once a board is wired, so that a later change of ports can't move them.
 - **A design that can't work fails and leaves no file to load:** too large or too many pins (the result says how many it needs and how many there are), a clock
   that is too fast (what it needs and what it reaches), a register the iCE40 doesn't have, such as one with both an asynchronous set and an
   asynchronous reset, or one of its own tests.
+- **The FPGA's own cells:** `SB_IO` and `SB_LUT4` can be named in the Verilog; boardman has them for the simulation too. Write out all their
+  pins (`.CLOCK_ENABLE(1'b1)`, `.D_IN_1()`), and make a port that is read through an `SB_IO` an `inout`: Verilator asks for both. Cells of
+  neighbouring pins share `INPUT_CLK`, `OUTPUT_CLK` and `CLOCK_ENABLE`: give all of them the same, used or not, or nextpnr may refuse the pins.
 - **Yosys reads somewhat less SystemVerilog than Verilator**, and takes no `$stop`, `$finish`, `assert ... else`, `assert property` or `` `include <file> ``: put what only the simulation needs, but for a plain `assert` or `$display`,
   between `` `ifndef SYNTHESIS `` and `` `endif ``. It finds no `` `include `` in a folder with a space in its name, other than beside the file that asks.
 
 | Covered | Not covered |
 |---|---|
 | What the finished file does, clock by clock, RAM blocks included | Delays in the simulation: speed is a check of its own, from Project IceStorm's timing figures, not Lattice's |
-| Speed between registers of one clock | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
-| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheets give 140 ms by default, 230 ms for the HX4K, so let the firmware wait. RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| Speed between registers of one clock, those in the pins' own cells included | Signals between two clocks (told as "not checked"), hold times, and the time to and from the pins (in the result's `timing` file) |
+| Registers that start at 0 or at their `initial` value, as in the FPGA | The time until it works: a real one loads itself from its flash memory first. Lattice's data sheets give 140 ms by default, 230 ms for the HX4K and HX8K, so let the firmware wait. RAM blocks were [seen to read as 0](https://github.com/cliffordwolf/icotools/issues/2) for about 3 µs more |
+| A pin's own cell, `SB_IO`: outputs on both clock edges (DDR), registers in the pin, an output that lets go | Its pull-up and differential inputs: refused |
 | RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the large RAM (SPRAM), its hard SPI and I2C. A design that uses one is refused; a `*` is made of logic cells |
 | The wires from its pins to the microcontroller | Supplies, the flash memory, `CRESET` and `CDONE`: check those against Lattice's hardware checklist |
 
@@ -156,6 +164,7 @@ folder.
 - LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
   repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
 - The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.
+- No `inout`: the cells for it belong to the pads, which a block doesn't have.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
   covers it (density) isn't checked. boardman sends nothing to a factory.
 - The tests on the gates have no delays in them. The timing checks cover those.

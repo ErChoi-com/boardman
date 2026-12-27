@@ -35,7 +35,7 @@ class ChipSim:
         lib.chip_error.restype = ctypes.c_char_p
         lib.chip_run.restype = ctypes.c_longlong
         h, i, n = ctypes.c_void_p, ctypes.c_int, ctypes.c_longlong
-        for name, args in (("free", [h]), ("error", [h]), ("get", [h, i]), ("set", [h, i, i]), ("run", [h, n]), ("trace", [h, ctypes.c_char_p])):
+        for name, args in (("free", [h]), ("error", [h]), ("get", [h, i]), ("given", [h, i]), ("set", [h, i, i]), ("run", [h, n]), ("trace", [h, ctypes.c_char_p])):
             getattr(lib, f"chip_{name}").argtypes = args
         self._lib, self._h = lib, lib.chip_new(str(d.folder).encode())
         if trace is not None:
@@ -79,7 +79,19 @@ class ChipSim:
         self._put(n, level)
 
     def get(self, pin: str) -> int:
+        """The level on a pin. On an inout it is the chip's own while it drives it, and otherwise what set put there."""
         return self._lib.chip_get(self._h, self.built.number(pin))
+
+    def drives(self, pin: str) -> bool:
+        """Whether the chip drives an inout now: then the pin doesn't follow what is put there from outside."""
+        n = self.built.number(pin)
+        if not self.built.pins[n].inout:
+            raise ValueError(f"{pin} is no inout of {self.description.part}")
+        given, follows = self._lib.chip_given(self._h, n), []
+        for level in (1 - given, given):
+            self._put(n, level)
+            follows.append(self._lib.chip_get(self._h, n) == level)
+        return not all(follows)
 
     def run(self, clocks: int):
         while clocks > 0:

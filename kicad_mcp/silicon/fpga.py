@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..verdict import verdict
-from .build import Built, Pin, _find, _run, shortened
+from .build import Built, _find, _run, ports, shortened, width
 from .description import Description
 
 RAM = Path(__file__).parents[1] / "data" / "silicon" / "ice40_ram.v"
@@ -33,8 +33,9 @@ MADE = "boardman_pins"              # the module around the chip with a port for
 READ_BACK = "boardman_bitstream"
 FITS, SPEED, TESTS = "fits the FPGA", "clock speed", "its own tests on the bitstream"
 CELLS = {"ICESTORM_LC": "logic cells", "ICESTORM_RAM": "RAM blocks"}
-READ_BACK_CELLS = re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*)")      # what of an FPGA the bitstream is read back with: no PLL, multiplier or pull-up
-CLOCK_PORTS = ("C", "RCLK", "WCLK", "RCLKN", "WCLKN")           # of those cells
+READ_BACK_CELLS = re.compile(r"SB_(LUT4|CARRY|DFF\w*|RAM40_4K\w*|IO)")   # what of an FPGA the bitstream is read back with: no PLL or multiplier
+CLOCK_PORTS = ("C", "RCLK", "WCLK", "RCLKN", "WCLKN", "INPUT_CLK", "OUTPUT_CLK")      # of those cells
+IO_STANDARDS = ("SB_LVCMOS", "SB_LVTTL")    # what a pin's cell can be set to and read back: neither a pull-up nor a differential input is in the Verilog
 SIMULATION_ONLY = "What only a simulation needs, like $stop and assert, goes between `ifndef SYNTHESIS and `endif"
 LATCH = "That can be a latch, a register without a clock, which this FPGA doesn't have"
 WATCHERS = ("assert", "assume", "cover", "check", "print")      # Yosys's cells for assertions and $display: no logic of the chip's
@@ -44,18 +45,19 @@ ENDINGS = ("bin", "v", "timing.json", "log")        # of the files made, <top>.f
 EDGES_FAULT = 'if ic.device == "8k":\n        negclk_rd ='
 RAM_START = ("a real iCE40's RAM blocks were seen to read as 0 for about 3 us after loading, whatever they start with: hold the chip in reset "
              "longer than that")
-NO_FAULTS = ("WIDTH", "UNOPTFLAT")  # how Yosys writes some gates, which Verilator would refuse
+NO_FAULTS = ("WIDTH", "UNOPTFLAT", "LATCH")      # how Yosys writes some gates, and the latch in a pin's cell, which Verilator would refuse
 
 
 @dataclass(frozen=True)
 class Device:
-    """arch, package: nextpnr's names; back: IceStorm's name of the package. clock: the pin a clock goes to unless told otherwise, on a global
-    line, which carries max_mhz at most. cells, rams: how many the part is sold with. loads_ms: from power to working,
-    from its flash at the slowest rate, which is the default. free: the pins that have no other job; other: {pin: the job it has too}, never chosen by boardman."""
+    """A pin is its number, or in a ball package its name (K9). arch, package: nextpnr's names; back: IceStorm's name of the package. clock: the
+    pin a clock goes to unless told otherwise, on a global line, which carries max_mhz at most. cells, rams: how many the part is sold with.
+    loads_ms: from power to working, from its flash at the slowest rate, which is the default. free: the pins that have no other job;
+    other: {pin: the job it has too}, never chosen by boardman."""
     arch: str
     package: str
     back: str
-    clock: int
+    clock: int | str
     max_mhz: float
     cells: int
     rams: int
@@ -77,6 +79,12 @@ DEVICES = {
          *range(73, 77), *range(78, 86), 87, 88, 90, 91, *range(93, 100), 101, 102, *range(104, 108), 110, *range(112, 123), 124, 125, 128, 129,
          130, *range(134, 140), *range(141, 145)),
         {**dict.fromkeys((67, 68, 70, 71), FLASH), **dict.fromkeys((63, 64), "also chooses the design to load, on a board that uses that")}),
+    "ICE40HX8K-BG121": Device(          # the HX4K's die, sold whole
+        "hx8k", "bg121", "bg121", "G1", 275, 7680, 32, 230,
+        (*"A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 B1 B2 B3 B4 B5 B6 B7 B8 B9 B11 C1 C2 C3 C4 C7 C8 C9 C11 D1 D2 D3 D5 D7 D9 D10 D11 E1 E2 E3 E8 E9 "
+          "E10 E11 F1 F2 F3 F4 F9 F10 F11 G1 G2 G3 G8 G9 G10 G11 H1 H2 H3 H7 H10 H11 J1 J2 J3 J4 J5 J7 J8 J10 J11 K1 K2 K3 K4 K5 K6 K7 K11 "
+          "L1 L2 L3 L4 L5 L7".split(),),
+        {**dict.fromkeys(("J9", "K9", "K10", "L10"), FLASH), **dict.fromkeys(("H9", "L8"), "also chooses the design to load, on a board that uses that")}),
 }
 DEFAULT = "ICE40UP5K-SG48"
 
@@ -144,19 +152,11 @@ def notes(desc: Description, pins: dict) -> list[str]:
     return [f"pin {n} ({p}) {dev.other[n]}" for p, n in pins.items() if n in dev.other]
 
 
-def _ports(pins: tuple[Pin, ...]) -> dict:
-    """{port: [the numbers of its pins, highest bit first]}."""
-    out: dict = {}
-    for i, p in enumerate(pins):
-        out.setdefault(p.port, []).append(i)
-    return out
-
-
 def around(built: Built) -> str:
     """Verilog: the chip with a port of one bit for each pin."""
-    ports = ", ".join(f"{'output' if p.output else 'input'} wire p{i}" for i, p in enumerate(built.pins))
-    joined = ", ".join(f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in _ports(built.pins).items())
-    return f"module {MADE} ({ports});\n {built.description.top} chip ({joined});\nendmodule\n"
+    heads = ", ".join(f"{p.way} wire p{i}" for i, p in enumerate(built.pins))
+    joined = ", ".join(f".{port}({{{', '.join(f'p{i}' for i in on)}}})" for port, on in ports(built.pins).items())
+    return f"module {MADE} ({heads});\n {built.description.top} chip ({joined});\nendmodule\n"
 
 
 def as_before(built: Built, bitstream: str) -> str:
@@ -165,12 +165,9 @@ def as_before(built: Built, bitstream: str) -> str:
     there = set(re.findall(r"\bp\d+\b", header[1])) if header else set()
     if lost := [p.name for i, p in enumerate(built.pins) if p.output and f"p{i}" not in there]:
         raise Refused(f"the bitstream has no output {', '.join(lost)}")
-    ports = []
-    for port, on in _ports(built.pins).items():
-        ends = [re.search(r"\[(\d+)\]$", built.pins[i].name) for i in (on[0], on[-1])]
-        ports.append(f"{'output' if built.pins[on[0]].output else 'input'} wire {f'[{ends[0][1]}:{ends[1][1]}] ' if ends[0] else ''}{port}")
+    heads = [f"{built.pins[on[0]].way} wire {width(built.pins, on)}{port}" for port, on in ports(built.pins).items()]
     joined = [f".p{i}({p.name})" for i, p in enumerate(built.pins) if f"p{i}" in there]
-    return f"module {built.description.top} ({', '.join(ports)});\n {READ_BACK} {READ_BACK}_ ({', '.join(joined)});\nendmodule\n"
+    return f"module {built.description.top} ({', '.join(heads)});\n {READ_BACK} {READ_BACK}_ ({', '.join(joined)});\nendmodule\n"
 
 
 def _ram_edges(bitstream: str, swapped: bool) -> str:
@@ -234,6 +231,9 @@ def _cells(gates: dict, built: Built) -> tuple[set, int]:
     module = gates["modules"][MADE]
     if other := sorted({c["type"] for c in module["cells"].values() if not READ_BACK_CELLS.fullmatch(c["type"]) and c["type"][0] != "$"}):
         raise Refused(f"it uses the FPGA's own {', '.join(other)}, which can't be read back from the bitstream, so not be tested here")
+    for c in [c["parameters"] for c in module["cells"].values() if c["type"] == "SB_IO"]:
+        if "1" in c.get("PULLUP", "0") or c.get("IO_STANDARD", IO_STANDARDS[0]) not in IO_STANDARDS:
+            raise Refused("it uses an SB_IO with a pull-up or a differential input, which can't be read back from the bitstream, so not be tested here")
     clocks = {c["connections"][p][0] for c in module["cells"].values() for p in CLOCK_PORTS if c["connections"].get(p)}
     clocks = {bit for bit in clocks if isinstance(bit, int)}            # the others are constants
     inputs = {module["ports"][f"p{i}"]["bits"][0]: p.name for i, p in enumerate(built.pins) if not p.output}

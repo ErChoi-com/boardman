@@ -25,6 +25,7 @@ from kicad_mcp.silicon import check as C
 from kicad_mcp.silicon import renode as OR
 from kicad_mcp.silicon.build import build
 from kicad_mcp.silicon.description import load
+from kicad_mcp.silicon.layout import lay_out
 from kicad_mcp.silicon.sim import ChipError, ChipSim
 from quality import properties as P
 
@@ -162,12 +163,49 @@ def test_a_fault_in_the_verilog_is_told_with_its_line(work):
     whole = [ln for ln in Path(log).read_text(encoding="utf-8").splitlines() if ln.strip()]
     assert len(many.splitlines()) == 22 and len(whole) == int(lines) > 20, many
     assert "WIDTH" in why("module t(input wire clk, output reg q);\n always @(posedge clk) q <= 2'b10;\nendmodule\n")
-    assert "inout" in why("module t(input wire clk, inout wire q);\nendmodule\n")
+    assert "alone has more than 64 pins" in why("module t(input wire clk, input wire [64:0] wide);\nendmodule\n")
     assert "clock.pin" in why("module t(input wire ck);\nendmodule\n")
     assert "spi.miso" in why("module t(input wire clk, input wire sck, input wire mosi, input wire miso, input wire cs_n);\nendmodule\n", spi_mode=0)
     assert "another name" in why("module t(input wire clk, input wire eval);\nendmodule\n")
     assert "a__b" in why("module t(input wire clk, input wire a__b);\nendmodule\n")
     assert "one pin name" in why("module t(input wire clk, input wire a_b, input wire ab);\nendmodule\n")
+
+
+def test_an_inout_is_the_chips_while_it_drives_it_and_the_boards_otherwise(work):
+    v = ("module both(input wire clk, input wire on, input wire [3:0] d, inout wire [4:1] dq, output reg [3:0] q, output wire [63:0] many,\n"
+         " input wire sck, input wire mosi, inout wire miso, input wire cs_n);\n assign dq = on ? d : 4'bz;\n always @(posedge clk) q <= dq;\n"
+         " assign miso = cs_n ? 1'bz : mosi;\n assign many = {16{q}};\n wire unused = sck;\nendmodule\n")
+    folder = _chip(work / "both", v, "both", spi_mode=0)
+    with ChipSim(folder) as chip:                       # with more than 64 pins in all
+        def level(name, first=0):
+            return [chip.get(f"{name}[{i + first}]") for i in range(4)]
+        for on, inside, outside in ((0, 5, 9), (1, 5, 9), (1, 12, 9), (0, 12, 9), (0, 12, 6)):
+            chip.set("on", on)
+            for i in range(4):
+                chip.set(f"d[{i}]", inside >> i & 1)
+                chip.set(f"dq[{i + 1}]", outside >> i & 1)
+            wanted = [(inside if on else outside) >> i & 1 for i in range(4)]
+            assert level("dq", 1) == wanted and [chip.drives(f"dq[{i}]") for i in range(1, 5)] == [bool(on)] * 4 and level("dq", 1) == wanted
+            chip.run(1)
+            assert level("q") == wanted and chip.get("many[63]") == wanted[3]
+        chip.set("miso", 1)
+        assert not chip.drives("miso") and chip.get("miso") == 1 and chip.spi([0xA5, 0x3C]) == bytes([0xA5, 0x3C])
+        assert chip.get("dq[1]") == 0 and chip.get("dq[2]") == 1        # what was put there is there again after each question
+        assert "no inout" in _fails(lambda: chip.drives("q[0]"), ValueError)
+    types = {p["name"]: p["type"] for p in C.check(folder)["symbol_pins"]}
+    assert (types["DQ1"], types["MISO"], types["Q0"], types["ON"]) == ("bidirectional", "bidirectional", "output", "input")
+    assert "dq, miso is an inout" in _fails(lambda: lay_out(build(load(folder)), None), ValueError)
+
+
+def test_an_fpgas_cell_is_there_unless_the_chip_has_its_own(work):
+    v = "module cell1(input wire clk, input wire d, output wire q);\n SB_LUT4 #(.LUT_INIT(16'h{})) u(.O(q), .I0(d), .I1(1'b0), .I2(1'b0), .I3(clk));\nendmodule\n"
+    own = ("module SB_LUT4 #(parameter [15:0] LUT_INIT = 0) (output wire O, input wire I0, input wire I1, input wire I2, input wire I3);\n"
+           " assign O = !(I0 | I1 | I2 | I3 | LUT_INIT[0]);\nendmodule\n")
+    for name, verilog in (("theirs", v.format("5555")), ("own", v.format("AAAA") + own)):
+        with ChipSim(_chip(work / name, verilog, "cell1")) as chip:
+            for d in (0, 1):
+                chip.set("d", d)
+                assert chip.get("q") == 1 - d, name
 
 
 def test_a_port_of_several_bits_is_as_many_pins(work):
@@ -382,6 +420,19 @@ def test_two_of_one_chip_on_one_bus(work):
     assert r["errors"] == [] and r["uart"]["usart1"] == "id 81 ok\nposition 1\n", r
     assert r["inputs"][1]["uart"] == {"usart1": ""}, r["inputs"]
     assert sum("tri-state buffer" in m for m in r["not_modelled"]) == 2, r["not_modelled"]
+    # the same chip, which lets go of MISO while the other is selected, with an A that works both ways
+    shared = work / "shared"
+    shutil.copytree(QDEC16, shared, ignore=shutil.ignore_patterns("waves", "layout", "fpga", "__pycache__"))
+    v = (shared / "qdec16.v").read_text(encoding="utf-8")
+    for old, new in (("output wire miso", "inout  wire miso"), ("assign miso = out[7]", "assign miso = cs_n ? 1'bz : out[7]"), ("input  wire a,", "inout  wire a,")):
+        assert v.count(old) == 1
+        v = v.replace(old, new)
+    (shared / "qdec16.v").write_text(v, encoding="utf-8")
+    sch, pins = _board(work, "both", {"U2": shared, "U3": shared}, {**nets, "TURN": ["U1.PB1", "U2.A"]})
+    r = F.run_firmware(sch, str(work / "wheel.elf"), pins, seconds=0.03, chips=str(shared),
+                       inputs=[{"at": 0, "pin": "PB0", "level": 1}, {"at": 0.025, "pin": "PB1", "level": 1}])
+    assert r["errors"] == [] and r["uart"]["usart1"] == "id 81 ok\nposition 1\n", r
+    assert not any("tri-state" in m for m in r["not_modelled"]) and any("inout a: the firmware's level reaches" in m for m in r["not_modelled"]), r["not_modelled"]
 
 
 def test_a_second_chip_and_one_without_spi(work):

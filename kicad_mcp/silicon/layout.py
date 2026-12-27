@@ -188,6 +188,9 @@ def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     {status, passed, why?, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
     size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}"""
     desc = built.description
+    if inouts := sorted({p.port for p in built.pins if p.inout}):
+        raise ValueError(f"{desc.part}: port {', '.join(inouts)} is an inout, which can't be laid out here: the kit's cells for it belong to the pads. "
+                         "Use an input, an output and one that says when it drives")
     exe, kit = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit()
     made = clear(desc)
     work = _work(desc)

@@ -642,7 +642,7 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
                 if why:
                     break
                 not_modelled += [{"ref": ref, "why": w} for w in notes]
-                d.update(model=OWN_CHIP, chip=table["path"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
+                d.update(model=OWN_CHIP, chip=table["path"], releases=chip["releases"], body=own.spi_control(cpu, ctrl) + wired + chip["lines"])
             elif table:
                 d.update(model=REGISTER_TABLE, table=table["path"], datasheet=table["table"]["datasheet"])
             part_out.append(d)
@@ -673,8 +673,9 @@ def renode_parts(schematic: str, mcu: str | None = None, firmware: str | None = 
     gpio: dict = {}
     for ctrl, devs in sorted(spi.items()):
         if len(devs) > 1:
-            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (a chip of your own "
-                              "has no released output): on a real board that needs a tri-state buffer"} for d in devs if d.get("model") == OWN_CHIP]
+            not_modelled += [{"ref": d["ref"], "why": f"it drives MISO of {ctrl} also while another part is selected (its miso is an output): "
+                              "on a real board that needs a tri-state buffer, or an inout that the chip releases"}
+                             for d in devs if d.get("model") == OWN_CHIP and not d["releases"]]
         if len(devs) == 1 and devs[0]["cs"] == "GND":
             attached.append(devs[0])
             continue

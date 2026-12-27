@@ -79,7 +79,7 @@ def _on_fpga(S, ref: str, at: dict, d) -> tuple[dict, dict, list]:
     from ..firmware import _ground
     from ..renode_parts import _mcu_pins_on
     symbol = S.parts[ref].get("pins", {})
-    if gone := sorted({n for n in at.values() if n not in symbol}, key=int):
+    if gone := sorted({n for n in at.values() if n not in symbol}, key=lambda n: (len(n), n)):
         raise ValueError(f"{ref} has no pin {', '.join(gone)}, where the design has pins: every unit of its symbol must be on the schematic")
     what = "the bitstream" if d.fpga.get("made_from") else "the Verilog as written, not its bitstream,"
     notes = [AN_FPGA.format(what=what, ms=device(d)[1].loads_ms), *pin_notes(d, d.fpga["pins"])]
@@ -114,7 +114,7 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
     if missing := [p.name for p in built.pins if p.key not in nets]:
         raise ValueError(f"the symbol of {ref} has no pin for {', '.join(missing)} of {d.part} ({d.path}); it has "
                          f"{', '.join(sorted(p.get('name', '') for p in symbol.values()))}")
-    out = {"lines": [], "gpio": {}, "port": None, "notes": notes}
+    out = {"lines": [], "gpio": {}, "port": None, "notes": notes, "releases": bool(d.spi) and built.pins[built.number(d.spi.miso)].inout}
     out["spi"] = {k: nums[pin_key(getattr(d.spi, k))] for k in SPI_PINS} if d.spi else {}
     starts = {"reset": 1 - d.reset_active, "cs": 1}
     levels = []
@@ -143,12 +143,14 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
             out["port"] = port
             if not p.output:
                 out["gpio"].setdefault(port, []).append([line, i])
+        if p.inout and gpios:
+            out["notes"].append(f"inout {p.name}: the firmware's level reaches the chip, what the chip puts on it doesn't reach the firmware")
         if p.output and gpios:
             out["lines"].append(f"    {i} -> {' | '.join(f'{port}@{line}' for port, line in map(_renode_port, gpios))}")
         if level is not None and level != starts.get(role, 0):
             levels.append(f"        {p.key} {level}")
         elif level is None and not gpios and role is None:
-            out["notes"].append(f"{'output' if p.output else 'input'} {p.name} on {net}: what is there isn't simulated"
+            out["notes"].append(f"{p.way} {p.name} on {net}: what is there isn't simulated"
                                 + ("" if p.output else f"; it was 0 (run_firmware's inputs can set it: {{\"part\": \"{ref}\", \"set\": {{\"{p.key}\": 1}}}})"))
     if levels:
         out["lines"] += ["    init:", *levels]
