@@ -632,3 +632,43 @@ def test_power_enters_where_the_flow_starts(work):
     assert not _kinds(bad, "power_entry_late")
     ST.set_schematic_style(good, {"flow": "right_to_left"})
     assert [x["what"][:13] for x in _kinds(good, "power_entry_late")] == ["J1 brings +5V"]
+
+
+def test_a_rail_made_on_the_board_does_not_enter_it(work):
+    """A buck's 5 V output runs to a connector on the right: the rail comes out of the inductor, not in at the connector. Nor does a rail that
+    enters on the left and goes on to a second connector, a motor's. Catches: 'J2 brings +5V onto the board' for both; a rail that really
+    comes in on the right is still named."""
+    _n[0] += 1
+    sch = create_project(str(work / f"b{_n[0]}"), "brd")["schematic"]
+    SC.add_symbol(sch, "Regulator_Switching:LM2596S-5", 101.6, 101.6, ref="U1", value="LM2596S-5")
+    SC.add_symbol(sch, "Device:L", 139.7, 101.6, ref="L1", value="33u")
+    for ref, x in (("J1", 50.8), ("J2", 203.2), ("J3", 190.5), ("J4", 215.9)):
+        SC.add_symbol(sch, "Connector:Conn_01x02_Pin", x, 101.6, ref=ref, value="Conn")
+    for pin, net in (("J1.1", "+12V"), ("U1.1", "+12V"), ("U1.4", "+5V"), ("L1.2", "+5V"), ("J2.1", "+5V"), ("J3.1", "+12V"), ("J4.1", "+3V3"),
+                     *((p, "GND") for p in ("J1.2", "U1.3", "U1.5", "J2.2", "J3.2", "J4.2"))):
+        SC.connect_power(sch, pin, net)
+    SC.label_pin(sch, "U1.2", "SW")
+    SC.label_pin(sch, "L1.1", "SW")
+    assert [i["what"][:14] for i in _kinds(sch, "power_entry_late")] == ["J4 brings +3V3"]
+
+
+def test_looks_fail_the_drawing_and_not_the_board(work):
+    """Text on text says nothing about whether the board works. Catches: the whole verdict failed by a sheet's looks, and the opposite: looks no
+    longer named, or a wire through a part, which reads as another circuit, counted as looks."""
+    from kicad_mcp.checks import design_check as D
+    skip = [s for s in D._SECTIONS if s not in ("erc", "drawing")]
+
+    def run(kind):
+        found = {"passed": False, "issues": [{"kind": k, "sheet": "a", "what": f"what {k} is about"} for k in kind]} if kind else {"passed": True, "issues": []}
+        old, SD.check_drawing = SD.check_drawing, lambda path: found
+        try:
+            return D.check_board(sch, {}, skip=skip)
+        finally:
+            SD.check_drawing = old
+    from kicad_mcp.sch import sch_drawing_check as SD
+    sch = _entry_case(work, 50.8, 203.2)
+    erc = run([])["sections"]["erc"]["failures"]
+    looks, wrong = run(["text_overlap", "power_entry_late"]), run(["text_overlap", "wire_through_part"])
+    assert looks["sections"]["drawing"]["passed"] is False and len(looks["looks"]) == 2 and "2 rules of looks" in looks["why"], looks
+    assert looks["failures"] == [f"erc: {f}" for f in erc] and looks["passed"] is (False if erc else None), looks
+    assert wrong["passed"] is False and "looks" not in wrong and "drawing: wire_through_part: what wire_through_part is about" in wrong["failures"], wrong

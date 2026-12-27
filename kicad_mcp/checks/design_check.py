@@ -1151,7 +1151,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     (skipped, no board, nothing in the intent to check it against), partly checked, or doesn't apply (the design
     has no such part). The whole is passed only when every section that applies passed; with no failure and
     something not checked it is 'partly checked', passed is None and why says in one sentence what was and
-    wasn't checked: tell the user that sentence. not_looked_at is a fixed list of what no section covers. The
+    wasn't checked: tell the user that sentence. A drawing that only looks bad (text on text, a cap drawn far from its pin)
+    fails its own section and is listed in looks, not in failures: it does not turn the whole. not_looked_at is a fixed list of what no section covers. The
     result is kept in <project>/.kicad-mcp for fab_package.
 
     intent (every key optional; a range is '2.5±2%', '12±5%', [min, max] or a number ±1 %; in text M is mega,
@@ -1355,10 +1356,11 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
         return {"findings": res["findings"], **({"monte_carlo": res["monte_carlo"]} if "monte_carlo" in res else {})}
 
     def drawing(fails, warns):
-        from ..sch.sch_drawing_check import check_drawing
+        from ..sch.sch_drawing_check import MISREAD, check_drawing
         res = check_drawing(str(sch))
         for i in res["issues"]:
             fails.append(f"{i['kind']}: {i['what']}")
+        return {"looks_only": bool(res["issues"]) and not any(i["kind"] in MISREAD for i in res["issues"])}
 
     def board(fails, warns):
         if not pcb.exists() or "(footprint " not in pcb.read_text(encoding="utf-8", errors="replace"):
@@ -1410,9 +1412,17 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     for name, fn in (("erc", erc), ("voltages", voltages), ("design", design), ("worst_case", worst),
                      ("stress", stress_), ("signals", signals_), ("analog", analog), ("drawing", drawing), ("pcb", board), ("copper", copper)):
         section(name, fn)
-    failures = [f"{n}: {f}" for n in _SECTIONS for f in secs[n]["failures"]]
+    # how a sheet looks does not say whether the board works: told apart, and no part of the whole's verdict
+    looks = [f"drawing: {f}" for f in secs["drawing"]["failures"]] if secs["drawing"].pop("looks_only", False) else []
+    counts = [n for n in _SECTIONS if n != "drawing" or not looks]
+    said = f"The drawing breaks {len(looks)} rule{'s' if len(looks) > 1 else ''} of looks, which this verdict leaves out (looks)." if looks else None
+
+    def whole(of: dict) -> dict:
+        got = overall({n: of[n] for n in counts})
+        return {**got, "why": " ".join(filter(None, (got.get("why"), said)))} if said else got
+    failures = [f"{n}: {f}" for n in counts for f in secs[n]["failures"]]
     blind = sorted({n["part"] for n in stress_res.get("needs", ()) if n.get("rated") and not n.get("gap")})
-    res = {**overall({n: secs[n] for n in _SECTIONS}), "sections": secs, "failures": elsewhere(failures, "the failures of each of the sections"),
+    res = {**whole(secs), "sections": secs, "failures": elsewhere(failures, "the failures of each of the sections"), **({"looks": looks} if looks else {}),
            "not_checked": elsewhere(unchecked({n: secs[n] for n in _SECTIONS}), "the why of each of the sections"),
            "not_applicable": [f"{n}: {secs[n]['why']}" for n in _SECTIONS if secs[n]["status"] == NO_SUCH_THING],
            "not_looked_at": [n + (f": {', '.join(blind)}" if blind and n == NOT_LOOKED_AT[_NO_VOLTS] else "") for n in NOT_LOOKED_AT]}
@@ -1421,8 +1431,8 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     if old := secs["pcb"].get("old_packages"):
         left = [f for f in secs["pcb"]["failures"] if f not in old]
         kept["pcb"] = {**verdict(left, secs["pcb"].get("why"), partly=True), "failures": left}
-    record = {**overall({n: kept[n] for n in _SECTIONS}), "not_checked": res["not_checked"],
-              "failures": [f"{n}: {f}" for n in _SECTIONS for f in kept[n]["failures"]]}
+    record = {**whole(kept), "not_checked": res["not_checked"],
+              "failures": [f"{n}: {f}" for n in counts for f in kept[n]["failures"]]}
     try:
         (sch.parent / _RECORD).parent.mkdir(exist_ok=True)
         (sch.parent / _RECORD).write_text(json.dumps({"checked": checked, **record}, indent=1), encoding="utf-8")
