@@ -144,7 +144,7 @@ create(symbol={'project': ..., 'name': 'MYCHIP1', 'pins': files.module})
 create(footprint={'project': ..., 'name': 'MYCHIP1_module', 'pads': files.module})
 ```
 
-`run_firmware(..., chips=[...])` then works with it as with the bare chip. What is soldered is the connector that `solder` names; the module fits
+`run_firmware(..., chips=[...])` then works with it as with the bare chip. What is soldered is the socket that `solder` names; the module fits
 into it both ways round, so mind the mark at pin 1. A Tiny Tapeout tile comes on the maker's board, so there is no part to place.
 
 **What no check here can tell** before real silicon is there: how many of the chips work, how the pads take static and how the outputs

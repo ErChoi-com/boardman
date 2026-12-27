@@ -174,6 +174,7 @@ def test_the_packaged_chip_becomes_a_symbol_and_a_footprint(work, project):
     # the module seen from above, with its plug underneath: 1 bottom left, 35 top left, 36 top right, 70 bottom right
     where = {p["number"]: (p["x_mm"], p["y_mm"]) for p in module["pads"]}
     assert (where["1"], where["35"], where["36"], where["70"]) == ((-1.54, 6.8), (-1.54, -6.8), (1.54, -6.8), (1.54, 6.8)), where
+    assert "70DS" in module["solder"].split(",")[0], "the socket is soldered, and the module has the plug"
     s = create_symbol(project["project"], "SERVO4", str(at))
     f = create_footprint(project["project"], "SERVO4_module", str(at))
     assert s["pins"] == 70 and f["pads"] == 70, (s, f)
