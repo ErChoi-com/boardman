@@ -164,9 +164,13 @@ class Layout:
             d = json.loads(self.file.read_text(encoding="utf-8-sig"))
             if not isinstance(d, dict) or not isinstance(d.get("layouts"), dict):
                 raise ValueError("no layouts in it")
+            if type(d.setdefault("boardman_bench", 0)) is not int:
+                raise ValueError("boardman_bench is a whole number")
+            if any(not isinstance(x, dict) or not isinstance(x.get("elements") or [], list) for x in d["layouts"].values()):
+                raise ValueError('a layout is {"elements": [...]}')
         except ValueError as e:
             raise ValueError(f"{self.file} can't be read, and was left as it is: {e}") from None
-        if d.get("boardman_bench", 0) > VERSION:
+        if d["boardman_bench"] > VERSION:
             raise ValueError(f"{self.file} was written by a newer boardman, and was left as it is")
         return d
 
@@ -182,13 +186,13 @@ class Layout:
             if not isinstance(e, dict):
                 continue
             e = copy.deepcopy(e)
-            if not ID.fullmatch(str(e.get("id"))) or e["id"] in ids:
+            if not (isinstance(e.get("id"), str) and ID.fullmatch(e["id"])) or e["id"] in ids:
                 e["id"] = self._new_id("element", ids)
             ids.add(e["id"])
             try:
                 self.elements.append(checked(e, self.kinds))
-            except (KeyError, ValueError, TypeError) as err:
-                self.unread[e["id"]] = str(err.args[0] if err.args else err)
+            except (KeyError, ValueError, TypeError, AttributeError) as err:     # by hand, anything can be in there
+                self.unread[e["id"]] = f"it has no {err}" if isinstance(err, KeyError) and err.args[0] in KEYS else str(err.args[0] if err.args else err)
                 at = e.get("at")
                 if not (isinstance(at, list) and len(at) == 4 and all(isinstance(n, int) and n >= 0 for n in at) and at[0] + at[2] <= COLUMNS and min(at[2:]) > 0):
                     at = free_place([x["at"] for x in on_page(self.elements)], 4, 3)
@@ -226,6 +230,7 @@ class Layout:
 
     def fill(self, elements: list[dict]):
         """Start from these (the suggested ones). The file is only written when it has an arrangement already."""
+        self.reload()                       # someone else's newer arrangement too stays there to undo to
         if self.elements:
             self._remember()
         self.elements, self.unread = [], {}
@@ -340,5 +345,7 @@ class Layout:
 
     def page(self) -> list[dict]:
         """The elements with both places, and why one can't be shown."""
-        narrow = phone_places(self.elements, self.kinds)
-        return [{**e, "phone": narrow.get(e["id"], [0, 0, 1, 1]), **({"wrong": self.unread[e["id"]]} if e["id"] in self.unread else {})} for e in self.elements]
+        shown = [{"id": e["id"], "kind": str(e.get("kind")), "title": str(e.get("title") or ""), "at": e["at"], "wrong": self.unread[e["id"]]} if e["id"] in self.unread else e
+                 for e in self.elements]    # of one that can't be read only its place, whatever else is in it
+        narrow = phone_places(shown, self.kinds)
+        return [{**e, "phone": narrow.get(e["id"], [0, 0, 1, 1])} for e in shown]

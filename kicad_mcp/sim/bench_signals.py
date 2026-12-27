@@ -20,6 +20,7 @@ its description: what is an ideal input, what the firmware does, what the circui
 """
 from __future__ import annotations
 
+import math
 import re
 import struct
 
@@ -79,7 +80,7 @@ class Printed:
                 self._keep(f"{uart}/{name}", n, UNITS.get(unit.lower(), unit))
 
     def _keep(self, key: str, number: str, unit: str):
-        if key in self.values or len(self.values) < MOST_PRINTED:
+        if (key in self.values or len(self.values) < MOST_PRINTED) and math.isfinite(float(number)):
             self.values[key] = (float(number), unit)
 
 
@@ -293,7 +294,8 @@ class Signals:
         current is [last, least, most] over the slice, since it moves within one."""
         s, out, memory = self.bench.last, {}, []
         pins, report = s.get("pins", {}), None
-        slice_ = self.circuit.trace[-1]["v"] if self.circuit and self.circuit.trace else {}
+        latest = self.circuit.trace[-1:] if self.circuit else []       # one look: the circuit's own thread goes on meanwhile
+        slice_ = latest[0]["v"] if latest else {}
         for a in addrs:
             head, _, name = a.partition(":")
             try:

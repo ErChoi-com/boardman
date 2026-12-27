@@ -108,6 +108,7 @@ namespace Antmicro.Renode.Peripherals.I2C
                 case 0xAE: case 0xAF: on = b == 0xAF; break;
                 case 0xC0: case 0xC8: flipped = b == 0xC8; break;
                 case 0x20: case 0x81: case 0x8D: case 0xA8: case 0xD3: case 0xD5: case 0xD9: case 0xDA: case 0xDB: wanted = 1; break;
+                case 0x23: case 0xD6: wanted = 1; Tell("fading and zooming"); break;
                 case 0x21: case 0x22: case 0xA3: wanted = 2; break;
                 case 0x26: case 0x27: wanted = 6; Tell("scrolling"); break;
                 case 0x29: case 0x2A: wanted = 5; Tell("scrolling"); break;

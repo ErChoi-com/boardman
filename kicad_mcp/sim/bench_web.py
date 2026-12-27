@@ -159,11 +159,11 @@ def _cursors(query: str) -> dict:
     return cur
 
 
-def _desk(bench):
+def _desk(bench, look: bool = True):
     """The bench's desk, made when it is first asked for."""
     with _MAKING:
         if getattr(bench, "desk", None) is None:
-            bench.desk = Desk(bench)
+            bench.desk = Desk(bench, look)
         return bench.desk
 
 
@@ -191,13 +191,14 @@ def _act(bench, a: dict) -> dict:
         else:
             {"run": desk.play, "pause": desk.pause, "restart": desk.restart}[do]()
         return {"ok": True}
+    here = getattr(bench, "desk", None) or bench    # through the desk, so that the other run hears of it too
     if do == "press":
-        bench.press(a["name"], True)
+        here.press(a["name"], True)
     elif do == "release":
-        bench.press(a["name"], False)
+        here.press(a["name"], False)
     elif do == "set":
         for k, v in (a.get("values") or {a["name"]: a["value"]}).items():
-            bench.set(k, v)
+            here.set(k, v)
     elif do == "uart":
         bench.uart_write(a["uart"], str(a.get("text", "")))
     elif do == "pause":
@@ -319,13 +320,15 @@ def _handler(bench):
     return H
 
 
-def serve(bench, port: int = 0) -> str:
-    """Start the page for a bench (a thread in this process); returns its url."""
+def serve(bench, port: int = 0, look: bool | None = None) -> str:
+    """Start the page for a bench (a thread in this process); returns its url. look (see Desk): make its desk first, before anyone asks."""
     if bench.pcb and not getattr(bench, "picture", None):
         try:
             bench.picture = board_picture(bench.pcb, str(bench.dir))
         except Exception as e:          # noqa: BLE001  (the page still works without the board drawing)
             bench.picture, bench.picture_error = None, f"no board picture: {e}"
+    if look is not None:
+        _desk(bench, look)
     srv = ThreadingHTTPServer((HOST, port), _handler(bench))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, name="bench-web", daemon=True).start()

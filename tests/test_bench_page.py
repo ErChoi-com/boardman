@@ -108,12 +108,29 @@ def test_a_file_this_version_cannot_read_is_left_alone(work):
         f.write_text(text)
         assert "left as it is" in _fails(lambda: _layout(work), ValueError) or "left as it was" in _fails(lambda: _layout(work), ValueError)
         assert f.read_text() == text
+    for text in ('{"boardman_bench": "1", "layouts": {}}', '{"layouts": {"fw": []}}'):
+        f.write_text(text)
+        assert "left as it is" in _fails(lambda: _layout(work), ValueError)
+    # whatever is wrong with one element, the others and the page go on
+    bad = [{"kind": "led", "at": [0, 0, 4, 3]}, {"id": 5, "kind": ["led"], "at": 7}, {"id": "a", "kind": "led", "at": [0, 0, 4, 3], "bind": ["x"]},
+           {"id": "b", "kind": "led", "at": [0, 0, 4, 3], "phone": 5}, {"id": "c"}, {"id": "d", "kind": "led", "at": [0, 0, 4, 3], "props": 3}, "text"]
+    f.write_text(json.dumps({"boardman_bench": 1, "layouts": {"fw": {"elements": bad}}}))
+    a = _layout(work)
+    assert len(a.elements) == 6 and len(a.unread) == 5 and [bool(e.get("wrong")) for e in a.page()].count(True) == 5, a.unread
     # an element of an unknown kind stays in the file, and says so on the page
     f.write_text(json.dumps({"boardman_bench": 1, "layouts": {"fw": {"elements": [{"id": "x1", "kind": "hologram", "at": [0, 0, 4, 4], "deep": 1}]}}}))
     a = _layout(work)
     assert "x1" in a.unread and a.page()[0]["wrong"]
     a.edit([{"add": {"kind": "led"}}])
     assert json.loads(f.read_text())["layouts"]["fw"]["elements"][0] == {"id": "x1", "kind": "hologram", "at": [0, 0, 4, 4], "deep": 1}
+
+
+def test_another_sessions_arrangement_is_there_to_undo_to(work):
+    a, b = _layout(work), _layout(work)
+    a.edit([{"add": {"kind": "note", "title": "mine"}}])
+    b.fill([{"kind": "led", "title": "", "at": [0, 0, 4, 3], "bind": {}, "props": {}}])
+    b.edit([{"undo": True}])
+    assert [e["title"] for e in b.elements] == ["mine"]
 
 
 def test_a_tab_takes_no_room_on_the_page(work):
@@ -159,6 +176,7 @@ def test_pages_have_no_overlaps_and_no_gaps_between_the_sides():
     (["position 4", "position 5"], {"position": (5.0, "")}),
     (["GAMEPAD fw 0.1", "id 81 ok"], {}),
     (["addr=0x3C"], {}),
+    (["x=1e999 y=2"], {"y": (2.0, "")}),
 ])
 def test_numbers_are_found_in_what_is_printed(lines, want):
     p = Printed()
@@ -166,6 +184,16 @@ def test_numbers_are_found_in_what_is_printed(lines, want):
     for k in range(0, len(text), 5):                # as it comes: in pieces
         p.feed("u", text[k:k + 5])
     assert p.values == {f"u/{n}": v for n, v in want.items()}
+
+
+def test_figures_keep_their_size():
+    """The page's own way of writing a number, run by Node. Catches: 1200.4 written as 12."""
+    code = (Path(kicad_mcp.__file__).parent / "sim" / "bench_ui" / "bench.js").read_text(encoding="utf-8")
+    at = code.index("  function figure(")
+    code = code[at:code.index("\n  }\n", at) + 5]
+    asked = [(1200.4, "rpm"), (1500.25, "us"), (1000, "Hz"), (0.25, "V"), (100.04, ""), (12.5, "%"), (-2000.6, ""), (0, "V"), (3.3, "V")]
+    got = subprocess.run(["node", "-e", f"{code}; console.log(JSON.stringify({json.dumps(asked)}.map(([x, u]) => figure(x, u))))"], capture_output=True, text=True, check=True).stdout
+    assert json.loads(got) == ["1200 rpm", "1500 us", "1000 Hz", "250 mV", "100", "12.5%", "-2001", "0 V", "3.3 V"]
 
 
 def test_names_read_like_words():
@@ -305,6 +333,55 @@ def test_the_circuit_behind_the_same_page(work):
         r = T.bench(b.id, run_s=0.01)
         assert abs(r["volts"]["SET_POINT"][0] - 2.5) < 0.1, r["volts"]
         assert r["elements_show"]["button:SW1"] is True
+        # by its bare name too, a pin held low, and one given while the circuit begins anew
+        T.bench(b.id, mode="live")
+        T.bench(b.id, set={"SET_POINT": 0.6, "UART_RX": "low"})
+        T.bench(b.id, mode="circuit", restart=True)
+        T.bench(b.id, set={"BTN_OK": True})
+        settle()
+        r = T.bench(b.id, run_s=0.01)
+        assert abs(r["volts"]["SET_POINT"][0] - 0.6) < 0.05, r["volts"]
+        read = b.desk.signals["circuit"].read(["button:SW2", "volts:UART_RX"])
+        assert read["button:SW2"] is True and abs(read["volts:UART_RX"][0]) < 0.3, read
+        assert b.desk.status()["given"]["pin:PA10"] is False
+        T.bench(b.id, set={"UART_RX": "auto"})
+        assert "pin:PA10" not in b.desk.status()["given"]
+    finally:
+        T.bench_close(b.id)
+
+
+def test_a_circuit_that_cannot_start_says_so(work, monkeypatch):
+    from kicad_mcp.sim import bench_circuit
+    board, elf = _copy(work)
+    b = _open(board, elf)
+
+    def no(*_, **__):
+        raise RuntimeError("no ngspice here")
+    monkeypatch.setattr(bench_circuit, "Cosim", no)
+    try:
+        assert "no ngspice" in _fails(lambda: T.bench(b.id, mode="circuit", run_s=0.01), RuntimeError)
+        s = _get(b.url, "api/samples?after=0&mode=live")
+        assert s["mode"] == "circuit" and s["state"] == "failed" and "no ngspice" in s["failed"] and "error" not in s
+        assert T.bench(b.id, mode="live", run_s=0.01)["t"] > 0
+    finally:
+        T.bench_close(b.id)
+
+
+def test_a_running_board_is_arranged_and_restarted(work):
+    """Catches: the page's change and the running board waiting for each other for ever; old values after a restart."""
+    board, elf = _copy(work)
+    b = _open(board, elf, run=True)
+    try:
+        for i in range(12):
+            T.bench(b.id, elements=[{"add": {"kind": "number", "bind": {"value": "var:ms_ticks"}}}])
+            _post(b.url, "api/act", {"do": "give", "values": {"button:SW5": bool(i % 2)}})
+            seen = _get(b.url, "api/samples?after=0&mode=live")
+        assert seen["samples"][0][1]["var:ms_ticks"] > 100
+        T.bench(b.id, pause=True)
+        _post(b.url, "api/act", {"do": "restart"})
+        now = _get(b.url, f"api/samples?after={seen['seq']}&mode=live")
+        assert now["whole"] and now["t"] == 0 and now["samples"][0][1]["var:ms_ticks"] == 0 and "print:usart1/x" not in now["samples"][0][1], now
+        assert now["samples"][0][1]["button:SW5"] is True and now["given"] == {"button:SW5": True}
     finally:
         T.bench_close(b.id)
 
@@ -321,6 +398,11 @@ def test_an_encoder_on_a_chip_of_ones_own(work):
         T.bench(b.id, set={"turn:U2": 3}, run_s=0.01)
         T.bench(b.id, set={"turn:U2": -1}, run_s=0.01)
         assert b.desk.bench.uart_text["usart1"].splitlines()[-1] == "position 8"
+        # held by hand, and let go: the chip's line has its say again
+        T.bench(b.id, set={"PA3": "high"}, run_s=0.01)
+        T.bench(b.id, set={"PA3": "auto"}, run_s=0.01)
+        T.bench(b.id, set={"turn:U2": 1}, run_s=0.01)
+        assert b.desk.bench.uart_text["usart1"].splitlines()[-1] == "position 12"
         assert "print:usart1/position" in [a for e in b.desk.layout.elements for a in L.addresses(e)]
     finally:
         T.bench_close(b.id)

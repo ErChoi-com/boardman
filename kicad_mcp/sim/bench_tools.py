@@ -45,8 +45,7 @@ def bench_open(path: str, elf: str, firmware: str | None = None, pcb: str | None
     bid = f"b{next(_IDS)}"
     _BENCHES[bid] = b
     try:
-        url = serve(b, port=port)
-        b.desk = Desk(b, look=run)
+        url = serve(b, port=port, look=run)
         if usbip is not None:
             b.usbip(usbip)
     except Exception:
@@ -121,17 +120,12 @@ def bench(id: str, press: list[str] | None = None, release: list[str] | None = N
         return _show(desk, show)
     for names, down in ((press, True), (release, False)):
         for n in names or []:
-            if desk.mode == CIRCUIT or any(n in (x["id"], x["net"], x["label"]) for x in b.plan["buttons"]):
-                desk.give({f"button:{n}": down})
-            else:
-                b.press(n, down)
+            desk.press(n, down)
     for k, v in (set or {}).items():
         if k == "supply" or ":" in k:
             desk.give({k: v})
-        elif desk.mode == CIRCUIT:
-            desk.give({desk.here.address_of(k): {"high": True, "low": False, "auto": None}.get(v, v) if isinstance(v, str) else v})
         else:
-            b.set(k, v)
+            desk.set(k, v)
     here = desk.here.bench
     for u, text in (uart or {}).items():
         here.uart_write(u, str(text))

@@ -276,6 +276,10 @@ def _free(port, n, ext, f1):
         q = (int(p.ReadDoubleWord(12)) >> 2 * n) & 3
         up = q == 1 or q == 0 and ext == 'up'
     p.OnGPIO(n, bool(up))
+def _back(port, n, part, out):                  # a pin someone held, to the simulated part that drives it
+    _board.pop((port, n), None)
+    line = _m[part].Connections[int(out)] if out.isdigit() else getattr(_m[part], out)
+    _m['sysbus.' + port].OnGPIO(n, line.IsSet)
 def _uin(name, codes):
     u = _m['sysbus.' + name]
     for c in codes:
@@ -487,17 +491,20 @@ class RenodeBackend(Backend):
             if self._buttons.get(b["id"]) != want:
                 py.append(f"_btn('{b['path']}', {want})")
                 self._buttons[b["id"]] = want
-        own = set(p.get("driven", ()))          # a simulated part's to say, until someone holds one
+        own = p.get("driven") or {}             # a simulated part's to say, unless someone holds one
+        paths = {d["path"].rsplit(".", 1)[-1]: d["path"] for d in p.get("parts", ())} if own else {}
         for d in p["digital"]:
             pin = p["pins"][d["pin"]]
             level = pins.get(d["pin"])
-            if level is None and d["pin"] in own and d["pin"] not in self._levels:
+            if level is None and d["pin"] in own:
+                if self._levels.pop(d["pin"], None) is not None and own[d["pin"]][0] in paths:
+                    py.append(f"_back('{pin['port']}', {pin['line']}, '{paths[own[d['pin']][0]]}', '{own[d['pin']][1]}')")
                 continue
             if self._levels.get(d["pin"], "") != level:
                 py.append(f"_free('{pin['port']}', {pin['line']}, {pin['pull_external']!r}, {p['gpio_layout'] == 'f1'})"
                           if level is None else f"_pin('{pin['port']}', {pin['line']}, {bool(level)})")
                 self._levels[d["pin"]] = level
-        held = {pin for pin, v in pins.items() if v is not None} | own - set(self._levels)
+        held = {pin for pin, v in pins.items() if v is not None} | set(own)
         for when, scripts in (("AfterPeripheralRead", self._pull_hooks(held)), ("BeforePeripheralWrite", self._pull_edges(held))):
             for port, script in scripts.items():
                 if self._hooks.get((when, port)) != script:

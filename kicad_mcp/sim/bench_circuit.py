@@ -28,6 +28,7 @@ class CircuitRun:
         self.pace: float | None = None
         self.t = 0.0
         self.left = 0.0                         # circuit time still to run
+        self._counting = threading.Lock()       # a pause that comes as a slice ends still counts
         self.starts = 0                         # how often the circuit began again at 0
         self._todo: queue.Queue = queue.Queue()
         self._times: deque = deque(maxlen=PACE_OVER)
@@ -41,11 +42,13 @@ class CircuitRun:
         if seconds is not None and not 0 < seconds <= MOST_S:
             raise ValueError(f"seconds must be above 0 and at most {MOST_S:g}")
         self._up()
-        self.left = float("inf") if seconds is None else float(seconds)
+        with self._counting:
+            self.left = float("inf") if seconds is None else float(seconds)
         self._todo.put(None)
 
     def pause(self):
-        self.left = 0.0
+        with self._counting:
+            self.left = 0.0
 
     def do(self, what):
         """Have what(cosim) done between two slices; an error of it is raised here."""
@@ -131,7 +134,8 @@ class CircuitRun:
                         job(c)
                 self.state = "running"
                 self.advance(c.slice)
-                self.left -= c.slice
+                with self._counting:
+                    self.left = max(self.left - c.slice, 0.0)
         except Exception as e:          # noqa: BLE001  (shown on the page; the live bench goes on)
             self.error, self.state = f"{type(e).__name__}: {e}"[:1500], "failed"
         finally:

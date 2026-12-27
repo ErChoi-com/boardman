@@ -252,15 +252,20 @@ def plan_bench(schematic: str, out_dir: str, firmware: str | None = None, mcu: s
         STM32_ADC_CH.get(pin) if ex["cpu"] in ADC_TABLE_CPUS else None) if adc else None, bool(adc))
 
     # pins that a simulated part drives (an interrupt line, a chip's output): their level is that part's, no pull's
-    wired = {(m[0], int(m[1])) for line in Path(ex["repl"]).read_text(encoding="utf-8").splitlines() if "->" in line
-             for m in re.findall(r"(gpioPort\w)@(\d+)", line.split("->", 1)[1])}
+    wired, of = {}, ""                  # (port, line) -> (the part, its output)
+    for line in Path(ex["repl"]).read_text(encoding="utf-8").splitlines():
+        if m := re.match(r"(\w+):", line):
+            of = m[1]
+        elif "->" in line:
+            out, _, to = line.partition("->")
+            wired.update({(m[0], int(m[1])): (of, out.strip()) for m in re.findall(r"(gpioPort\w)@(\d+)", to)})
     has_usb_model = any("USB" in d["type"].upper() for d in periph.values())
     not_simulated = list(ex["not_modelled"])
     if board["usb_parts"] and not has_usb_model and not ex["usb"]:
         not_simulated.append(NOT_SIMULATED_USB + f" ({', '.join(board['usb_parts'])})")
     uarts = sorted(n for n, d in periph.items() if d["type"].startswith("UART."))
     return {"schematic": str(schematic), "cpu": ex["cpu"], "mcu": S.mcu, "mcu_part": S.part_names[0],
-            "repl": ex["repl"], "driven": [d["pin"] for d in board["digital"] if _renode_port(d["pin"]) in wired], "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
+            "repl": ex["repl"], "driven": {d["pin"]: wired[_renode_port(d["pin"])] for d in board["digital"] if _renode_port(d["pin"]) in wired}, "includes": ex["includes"], "usb": ex["usb"], "gpio_layout": gpio_layout,
             "ports": ports, "adc": adc, "vref": vref,
             "timers": {n: d["addr"] for n, d in periph.items() if n.startswith("timer") and "Timer" in d["type"]},
             "timer_af": {f"{k[0]}#{k[1]}@{k[2]}": list(v) for k, v in info["timer_af"].items()},
@@ -568,6 +573,10 @@ class Bench:
             yield
         finally:
             self._lock.release()
+
+    def hold(self):
+        """The machine for the caller alone, between two steps: `with bench.hold():`. Who also takes a lock of its own takes this one first."""
+        return self._turn()
 
     def _step(self, seconds: float):
         with self._lock:

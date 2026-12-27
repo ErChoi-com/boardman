@@ -31,7 +31,7 @@ const Bench = (() => {
     if ((u === "V" || u === "A") && a > 0 && a < 1) { n = x * 1000; u = "m" + u; }
     if ((u === "V" || u === "A") && a > 0 && a < 1e-3) { n = x * 1e6; u = "µ" + unit; }
     const b = Math.abs(n);
-    const text = Number.isInteger(n) ? String(n) : n.toFixed(b >= 1000 ? 0 : b >= 100 ? 1 : b >= 10 ? 2 : 3).replace(/\.?0+$/, "");
+    const text = Number.isInteger(n) ? String(n) : String(+n.toFixed(b >= 1000 ? 0 : b >= 100 ? 1 : b >= 10 ? 2 : 3));
     return text + (u ? (u === "%" || u.startsWith("°") ? "" : " ") + u : "");
   }
   // the least a curve's height stands for: a hundredth of the signal's range, so that a hair's breadth isn't drawn as a cliff
@@ -47,13 +47,13 @@ const Bench = (() => {
   async function call(path, body) {
     const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
     const j = await r.json();
-    if (j.error) throw new Error(j.error);
+    if (!r.ok || j.error) throw new Error(j.error || r.statusText);
     return j;
   }
   let trouble = "", troubleAt = 0;
   function complain(e) { trouble = e && e.message || String(e); troubleAt = Date.now(); paintTrouble(); }
   function paintTrouble() {
-    const all = [...(Date.now() - troubleAt < 8000 && trouble ? [trouble] : []), ...(run.error ? [run.error] : []), ...(run.errors || [])];
+    const all = [...(Date.now() - troubleAt < 8000 && trouble ? [trouble] : []), ...(run.failed ? [`The circuit can't run: ${run.failed}`] : []), ...(run.errors || [])];
     const text = all.join("\n");
     if ($("trouble").textContent !== text) $("trouble").textContent = text;
   }
@@ -99,7 +99,7 @@ const Bench = (() => {
   const moment = () => head.follow ? lastT : head.t, end = () => head.follow ? lastT : head.end;
   function look(t) { if (head.follow) head.end = lastT; head.follow = head.playing = false; head.t = clamp(t, 0, head.end); changed = true; paintRun(); }
   function read(to) {
-    if (head.follow && typeof given.get(to)?.value !== "object" && given.has(to)) return given.get(to).value;
+    if (head.follow && !to.startsWith("pin:") && typeof given.get(to)?.value !== "object" && given.has(to)) return given.get(to).value;
     const q = series.get(to);
     if (!q || !q.t.length) return undefined;
     const i = head.follow ? q.t.length - 1 : index(q, head.t);
@@ -126,6 +126,7 @@ const Bench = (() => {
       const r = await call(`/api/samples?after=${after}&mode=${mode}`);
       const was = run;
       run = r;
+      if (JSON.stringify(was.given) !== JSON.stringify(r.given)) changed = true;
       take(r);
       if (desk && r.rev !== desk.rev && !Bench.arranging?.busy()) await load();
       else if (was.mode !== r.mode || was.state !== r.state && r.mode === CIRCUIT) { await load(); }
@@ -159,7 +160,7 @@ const Bench = (() => {
     for (const [n, p] of Object.entries(k.props)) props[n] = cfg.props?.[n] ?? p.default;
     return {
       cfg, props, plan, wires: (slot) => wires(cfg, slot), wire: (slot) => wires(cfg, slot)[0],
-      send, read, last: (to) => last(read(to)), series: (to) => series.get(to), index, now: moment, end, look, follow: () => head.follow, mode: () => mode, running: () => run.running,
+      send, read, given: (to) => given.has(to) ? given.get(to).value : run.given?.[to], last: (to) => last(read(to)), series: (to) => series.get(to), index, now: moment, end, look, follow: () => head.follow, mode: () => mode, running: () => run.running,
       // a slot's range and unit: what is set on the element, else what the signal says
       range: (slot = "value") => {
         const is = wires(cfg, slot)[0]?.is || {};
@@ -335,6 +336,7 @@ const Bench = (() => {
     $("run").classList.toggle("main", !run.running); document.body.classList.toggle("running", !!run.running);
     $("how").textContent = !c ? `${plan.mcu_part} · firmware only, ideal inputs`
       : run.state === "starting" ? "Starting the circuit and the firmware…"
+      : run.state === "failed" ? "The circuit can't run; why stands above. Live still works."
       : pace ? `Firmware and circuit: 1 s takes ${pace >= 90 ? Math.round(pace / 60) + " min" : Math.round(pace) + " s"}.` : "Firmware and circuit. Press Run 50 ms, then work the inputs.";
     $("clock").classList.toggle("past", !head.follow);
     $("clock").textContent = !head.follow ? `Looking back at ${seconds(head.t)} s`
