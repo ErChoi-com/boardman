@@ -36,7 +36,7 @@ from ..checks import design_check as DC
 from ..checks.check_voltages import _rail_volts
 from ..bake.bake import NotBaked
 from .cosim_live import Live, Rows
-from .cosim_spice import SpiceError, Stepper
+from .cosim_spice import SpiceError, Stepper, pulse_shape
 from .firmware import p_channel
 from ..checks import simulate as SIM
 
@@ -82,6 +82,7 @@ RIPPLE_MOVES = 15               # slices of them it has to move in: a level that
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
+MIPS = 48                       # what a chip of a faster clock or an unknown one computes at: more takes longer and seldom shows
 ENGINES = ("exact", "live")      # ngspice in lockstep; the circuit baked, inside the firmware's simulator
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
@@ -568,17 +569,20 @@ class Cosim:
 
     The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
 
+    asked = engine = "exact"
+    _began = False                  # with its first slice the circuit starts, on the engine asked for
+    live = None                     # cosim_live.Live, while the baked circuit runs
+
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
-                 mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
+                 mips: float | None = None, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
                  intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2,
                  engine: str = "exact"):
         if engine not in ENGINES:
             raise ValueError(f"engine is one of {', '.join(ENGINES)}, got {engine!r}")
         self.asked, self.engine, self.why_exact = engine, "exact", []
-        self.live = None                # cosim_live.Live, while the baked circuit runs
         self.schematic, self.elf = str(schematic), str(elf)
-        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips)
+        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips or MIPS)
         try:
             self.plan = self.bench.plan
             self.intent = intent if intent is not None else _intent(self.schematic)
@@ -586,6 +590,8 @@ class Cosim:
             self.report_re = re.compile(report)
             self.report_uart = report_uart
             self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
+            if mips is None and (clock := _repl_clock(self.plan)) and clock < MIPS * 1e6:
+                self.bench.set_mips(max(clock / 1e6, 1))        # a core does no more than an instruction a clock
             self.tick = self._warm_up(warm_up_s)
             # reports come from the USB host when it has the board configured as a HID device, unless a UART is
             # asked for; what stopped an enumeration is in bench.errors
@@ -658,7 +664,7 @@ class Cosim:
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
         self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
-        self._began = False             # with its first slice the circuit starts, on the engine asked for
+        self._began = False
 
     def _stop_circuit(self):
         if self.spice:
@@ -709,6 +715,8 @@ class Cosim:
             if k is not None and len(rows):
                 self.bench.volts[an["pin"]] = round(float(rows[-1, k, 0]), 4)
                 if rows[:, k, 2].max() - rows[:, k, 1].min() > RIPPLE_STEP * self.plan["vref"]:
+                    if len(rows) > RIPPLE_SPAN:         # the last call's rows don't lead up to these
+                        self._ripple[an["pin"]] = [float(rows[-RIPPLE_SPAN - 1, k, 0]), 0, []]
                     for r in rows[-RIPPLE_SPAN:]:
                         self._watch_ripple({f"v({b['node']})": dict(zip(("last", "min", "max", "mean"), map(float, r[k])))})
         for btn in self.plan["buttons"]:
@@ -716,6 +724,8 @@ class Cosim:
             k = at.get(f"v({b['node']})") if b else None
             if k is not None and len(rows):
                 self.bench.pressed[btn["id"]] = (rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
+        for o in self.live.outside():
+            self.bench.add_note(f"Co-simulation: outside what the live circuit was compared with ngspice for: {o}. engine 'exact' runs it as it is.")
         self._read_uart()
         self._read_usb()
         return self
@@ -731,13 +741,6 @@ class Cosim:
     @staticmethod
     def _level_shape(v: float) -> tuple:
         return ("level", float(v))
-
-    @staticmethod
-    def _shape(want: tuple) -> tuple:
-        """The PULSE shape for what a source should do: a PWM, or a flat level (a step at the slice's start)."""
-        if want[0] == "pwm":
-            return (0.0, 1.0, want[1], want[2], 20e-9)
-        return (want[1], want[1], 1e3, 1.0, 1e-9)
 
     def _start_spice(self):
         tmax = self.slice / 10
@@ -888,7 +891,7 @@ class Cosim:
                     if k in self.board.pwl:
                         pwl[k] = v
                     else:
-                        pulses[k] = self._shape(v)
+                        pulses[k] = pulse_shape(v)
                     self._sent[k] = v
             vec = self.spice.step(until, pulses=pulses, pwl=pwl)
             self.t = self.spice.t

@@ -831,6 +831,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             double[] _d1 = this.d1;
             double m = Math.Floor((at - this.leapAt) / this.period + 1e-9);
             double phase = at - this.leapAt - m * this.period;
+            if(phase < 1e-9 * this.period) phase = 0;           // just before the edge there
             int k = 1;
             while(k < this.orbitN - 1 && _orbitT[k] < phase) k++;
             double t0 = _orbitT[k - 1];
@@ -986,7 +987,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 if(_mem[i] < this.period / 2)                       // set anew in every period: its mean says how it moves
                 {
                     _d2[i] = _d1[i];
-                    if(this.seen[i] == 1) ratio = Math.Max(ratio, turn / (3 * unit));
+                    if(this.seen[i] == 1)
+                    {
+                        ratio = Math.Max(ratio, turn / (3 * unit));
+                        if(turn > unit) most = Math.Max(most, turn / unit);
+                    }
                     continue;
                 }
                 _d1[i] = _x[i] - _xs[i];
@@ -1020,7 +1025,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.leaps++;
             this.leapAt = this.t;
             this.leapM = m;
-            for(int i = 0; i < this.n; i++) _predicted[i] = _d1[i] + (m + 2) * (_d1[i] - _d2[i]);
+            for(int i = 0; i < this.n; i++)
+            {
+                _predicted[i] = _d1[i] + (m + 2) * (_d1[i] - _d2[i]);
+                this.w[i] = _x[i];
+            }
         }
     }
 
@@ -1047,6 +1056,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public int evN;
         public int noLeaps;             // 1: this circuit's PWM periods are all followed
         public bool leapsAllowed;
+        public bool afresh;             // a changed PWM starts at a rising edge, as cosim_spice.py's do: for comparisons
         public double round;            // the next round's length
 
         public void Prepare()
@@ -1062,7 +1072,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.t = 0;
             this.leapTol = 0.5;
             this.leapsAllowed = this.noLeaps == 0;
-            this.round = 1e-5;
+            this.round = 2e-6;
             for(int b = 0; b < this.blocks.Length; b++) this.blocks[b].Prepare();
         }
 
@@ -1159,8 +1169,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             if(this.hz[i] == f && this.duty[i] == d) return;
             double start = this.t;
-            if(this.hz[i] == f) start = this.since[i] + Math.Floor((this.t - this.since[i]) * f) / f;      // the counter runs on
-            for(int j = 0; j < this.nIn && this.hz[i] != f; j++)            // channels of one timer count together
+            if(this.hz[i] == f && !this.afresh) start = this.since[i] + Math.Floor((this.t - this.since[i]) * f) / f;      // the counter runs on
+            for(int j = 0; j < this.nIn && this.hz[i] != f && !this.afresh; j++)   // channels of one timer count together
             {
                 if(j != i && this.hz[j] == f) start = this.since[j] + Math.Floor((this.t - this.since[j]) * f) / f;
             }
@@ -1190,7 +1200,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public void Changed(int i)
         {
-            this.round = 1e-5;
+            this.round = 2e-6;
             for(int b = 0; b < this.blocks.Length; b++)
             {
                 BakedBlock k = this.blocks[b];
@@ -1210,8 +1220,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     {
                         double g = this.hz[k.inputs[m]];
                         if(g <= 0) continue;
-                        if(f > 0 && f != g) same = false;
                         f = Math.Max(f, g);
+                    }
+                    for(int m = 0; m < k.nu; m++)               // one much slower is no part of the period: its edges end a leap
+                    {
+                        double g = this.hz[k.inputs[m]];
+                        if(g > f / 20 && g != f) same = false;
                     }
                     if(f > 0) k.period = 1 / f;
                     if(f > 0 && !same) k.period = -1 / f;               // several, not in step: no leaps
@@ -1219,6 +1233,18 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     break;
                 }
             }
+        }
+
+        // the next edge, from `at` on, of a PWM much slower than the block's period
+        public double SlowEdge(BakedBlock k, double at)
+        {
+            double next = 1e300;
+            for(int j = 0; j < k.nu; j++)
+            {
+                double f = this.hz[k.inputs[j]];
+                if(f > 0 && f * k.period < 0.5) next = Math.Min(next, this.Edge(k.inputs[j], at));
+            }
+            return next;
         }
 
         // The block's inputs as they are just after its time; settled if one stepped.
@@ -1330,10 +1356,18 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 if(k.leaping)
                 {
                     double end = k.leapAt + k.leapM * k.period;
-                    double to = Math.Min(until, end);
+                    double slow = this.SlowEdge(k, k.t);
+                    double to = Math.Min(until, Math.Min(end, slow));
                     k.LeapStats(k.t, to);
                     k.t = to;
-                    if(end <= until)
+                    if(slow <= to && slow < end)
+                    {
+                        k.EndLeap();
+                        this.Inputs(k);
+                        k.dSeen = 0;
+                        k.checkLeap = false;
+                    }
+                    else if(end <= until)
                     {
                         k.EndLeap();
                         this.Inputs(k);
@@ -1353,12 +1387,18 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     if(k.orbitOn) stop = Math.Min(stop, k.pStart + k.period);
                 }
                 stop = Math.Min(stop, edge);
+                bool slows = k.orbitOn && this.SlowEdge(k, k.t) <= stop;
                 double most = k.orbitOn ? k.period / 16 : 1e300;
                 while(k.t < stop && !k.failed && !k.asleep)
                 {
                     k.Step(stop, most);
                     if(k.orbitOn && k.squared) k.Record(k.t - k.lastStep - k.pStart);
                     if(k.orbitOn) k.Record(k.t - k.pStart);
+                }
+                if(slows)
+                {
+                    k.orbitOn = false;                                  // the period with this edge in it is like no other
+                    k.dSeen = 0;
                 }
                 if(k.asleep || pwm == 0) continue;
                 bool ends = k.orbitOn && k.t >= k.pStart + k.period - 1e-11;

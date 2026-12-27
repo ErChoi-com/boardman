@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "kicad_mcp"
-ORDER = ("kicad", "calc", "sch", "pcb", "lib", "checks", "datasheets", "silicon", "sim", "generated_tests", "output", "design", "explore")
+ORDER = ("kicad", "calc", "bake", "sch", "pcb", "lib", "checks", "datasheets", "silicon", "sim", "generated_tests", "output", "design", "explore")
 STILL_UPWARD = {
     ("sch.sch_nets", "design.sync"), ("sch.sch_project_more", "design.sync"), ("sch.sch_tidy", "design.sync"),
     ("sch.sch_project_more", "output.fab"),

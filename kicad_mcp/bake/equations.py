@@ -450,6 +450,16 @@ class Block:
             out.append(({k: v for k, v in m.items() if k[1] < self.n}, {r: v for (r, c), v in m.items() if c == col}))
         return out
 
+    def stores(self) -> int:
+        """How many numbers it remembers: capacitors and inductors that aren't tied to each other."""
+        a = np.zeros((self.n, self.n))
+        for r, c, v in self.store:
+            if c < self.n:
+                a[r, c] += v
+        big = np.sqrt(np.abs(np.diag(a)))
+        big[big == 0] = 1
+        return int(np.linalg.matrix_rank(a / big / big[:, None], tol=1e-9)) if self.n else 0
+
     def memory(self) -> list:
         """How long each unknown remembers: the time after which half of a push on it alone is gone, the longest over the states of
         the parts. Seconds; 0 for one that stores nothing."""
@@ -465,14 +475,14 @@ class Block:
             a = np.zeros((n, n))
             for (r, c), v in m.items():
                 a[r, c] = v
-            for h in 10.0 ** np.arange(-8, 3.1, 0.5):           # what is left after a backward Euler step of h
+            for h in 10.0 ** np.arange(-8, 3.1, 0.25):           # what is left after a backward Euler step of h
                 try:
                     left = np.linalg.solve(a + store / h, store / h)
                 except np.linalg.LinAlgError:
                     continue
                 for i in own:
-                    if abs(left[i, i]) > 0.5 and h > out[i]:
-                        out[i] = h
+                    if abs(left[i, i]) > 0.5:
+                        out[i] = max(out[i], h * 10 ** 0.25)        # the next one tried: rather too long than too short
         return out.tolist()
 
     def _order(self, seed: int):

@@ -56,6 +56,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var q = JObject.Parse(File.ReadAllText(path));
             var m = Load((JObject)q["model"]);
             if(!((bool?)q["leaps"] ?? true)) m.leapsAllowed = false;
+            m.afresh = true;
             var ok = m.Start(q["start"].ToObject<double[]>());
             var changes = ((JArray)q["changes"]).Select(c => c.ToObject<double[]>()).OrderBy(c => c[0]).ToList();
             foreach(var l in (q["later"] as JArray) ?? new JArray()) m.Later((double)l[0], (int)l[1], (double)l[2]);

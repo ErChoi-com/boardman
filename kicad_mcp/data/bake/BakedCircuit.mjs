@@ -817,6 +817,7 @@ export class BakedBlock
         let _d1 = this.d1;
         let m = Math.floor((at - this.leapAt) / this.period + 1e-9);
         let phase = at - this.leapAt - m * this.period;
+        if(phase < 1e-9 * this.period) phase = 0;           // just before the edge there
         let k = 1;
         while(k < this.orbitN - 1 && _orbitT[k] < phase) k++;
         let t0 = _orbitT[k - 1];
@@ -972,7 +973,11 @@ export class BakedBlock
             if(_mem[i] < this.period / 2)                       // set anew in every period: its mean says how it moves
             {
                 _d2[i] = _d1[i];
-                if(this.seen[i] === 1) ratio = Math.max(ratio, turn / (3 * unit));
+                if(this.seen[i] === 1)
+                {
+                    ratio = Math.max(ratio, turn / (3 * unit));
+                    if(turn > unit) most = Math.max(most, turn / unit);
+                }
                 continue;
             }
             _d1[i] = _x[i] - _xs[i];
@@ -1006,7 +1011,11 @@ export class BakedBlock
         this.leaps++;
         this.leapAt = this.t;
         this.leapM = m;
-        for(let i = 0; i < this.n; i++) _predicted[i] = _d1[i] + (m + 2) * (_d1[i] - _d2[i]);
+        for(let i = 0; i < this.n; i++)
+        {
+            _predicted[i] = _d1[i] + (m + 2) * (_d1[i] - _d2[i]);
+            this.w[i] = _x[i];
+        }
     }
 }
 
@@ -1033,6 +1042,7 @@ export class BakedModel
     evN;
     noLeaps;             // 1: this circuit's PWM periods are all followed
     leapsAllowed;
+    afresh;             // a changed PWM starts at a rising edge, as cosim_spice.py's do: for comparisons
     round;            // the next round's length
 
     Prepare()
@@ -1048,7 +1058,7 @@ export class BakedModel
         this.t = 0;
         this.leapTol = 0.5;
         this.leapsAllowed = this.noLeaps === 0;
-        this.round = 1e-5;
+        this.round = 2e-6;
         for(let b = 0; b < this.blocks.length; b++) this.blocks[b].Prepare();
     }
 
@@ -1145,8 +1155,8 @@ export class BakedModel
         }
         if(this.hz[i] === f && this.duty[i] === d) return;
         let start = this.t;
-        if(this.hz[i] === f) start = this.since[i] + Math.floor((this.t - this.since[i]) * f) / f;      // the counter runs on
-        for(let j = 0; j < this.nIn && this.hz[i] !== f; j++)            // channels of one timer count together
+        if(this.hz[i] === f && !this.afresh) start = this.since[i] + Math.floor((this.t - this.since[i]) * f) / f;      // the counter runs on
+        for(let j = 0; j < this.nIn && this.hz[i] !== f && !this.afresh; j++)   // channels of one timer count together
         {
             if(j !== i && this.hz[j] === f) start = this.since[j] + Math.floor((this.t - this.since[j]) * f) / f;
         }
@@ -1176,7 +1186,7 @@ export class BakedModel
 
     Changed(i)
     {
-        this.round = 1e-5;
+        this.round = 2e-6;
         for(let b = 0; b < this.blocks.length; b++)
         {
             let k = this.blocks[b];
@@ -1196,8 +1206,12 @@ export class BakedModel
                 {
                     let g = this.hz[k.inputs[m]];
                     if(g <= 0) continue;
-                    if(f > 0 && f !== g) same = false;
                     f = Math.max(f, g);
+                }
+                for(let m = 0; m < k.nu; m++)               // one much slower is no part of the period: its edges end a leap
+                {
+                    let g = this.hz[k.inputs[m]];
+                    if(g > f / 20 && g !== f) same = false;
                 }
                 if(f > 0) k.period = 1 / f;
                 if(f > 0 && !same) k.period = -1 / f;               // several, not in step: no leaps
@@ -1205,6 +1219,18 @@ export class BakedModel
                 break;
             }
         }
+    }
+
+    // the next edge, from `at` on, of a PWM much slower than the block's period
+    SlowEdge(k, at)
+    {
+        let next = 1e300;
+        for(let j = 0; j < k.nu; j++)
+        {
+            let f = this.hz[k.inputs[j]];
+            if(f > 0 && f * k.period < 0.5) next = Math.min(next, this.Edge(k.inputs[j], at));
+        }
+        return next;
     }
 
     // The block's inputs as they are just after its time; settled if one stepped.
@@ -1316,10 +1342,18 @@ export class BakedModel
             if(k.leaping)
             {
                 let end = k.leapAt + k.leapM * k.period;
-                let to = Math.min(until, end);
+                let slow = this.SlowEdge(k, k.t);
+                let to = Math.min(until, Math.min(end, slow));
                 k.LeapStats(k.t, to);
                 k.t = to;
-                if(end <= until)
+                if(slow <= to && slow < end)
+                {
+                    k.EndLeap();
+                    this.Inputs(k);
+                    k.dSeen = 0;
+                    k.checkLeap = false;
+                }
+                else if(end <= until)
                 {
                     k.EndLeap();
                     this.Inputs(k);
@@ -1339,12 +1373,18 @@ export class BakedModel
                 if(k.orbitOn) stop = Math.min(stop, k.pStart + k.period);
             }
             stop = Math.min(stop, edge);
+            let slows = k.orbitOn && this.SlowEdge(k, k.t) <= stop;
             let most = k.orbitOn ? k.period / 16 : 1e300;
             while(k.t < stop && !k.failed && !k.asleep)
             {
                 k.Step(stop, most);
                 if(k.orbitOn && k.squared) k.Record(k.t - k.lastStep - k.pStart);
                 if(k.orbitOn) k.Record(k.t - k.pStart);
+            }
+            if(slows)
+            {
+                k.orbitOn = false;                                  // the period with this edge in it is like no other
+                k.dSeen = 0;
             }
             if(k.asleep || pwm === 0) continue;
             let ends = k.orbitOn && k.t >= k.pStart + k.period - 1e-11;

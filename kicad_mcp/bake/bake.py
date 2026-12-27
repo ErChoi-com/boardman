@@ -6,7 +6,7 @@ the model, run and measured, got faster and stayed within the error asked for.
 What it knows is the equations (equations.py). Which parts belong together, what they remember and how finely time has to be
 followed, it finds out: a cut goes through a net where little of what the parts beyond do comes back, measured on the equations;
 the time a block costs and the error a change makes are measured by running it. It knows no kind of circuit. Shortcuts for known ones
-may be passed in as `hints` (known.py has some): they only choose what is tried first."""
+may be passed in as `hints` (known.py has some): they only choose what is tried, and in which order."""
 from __future__ import annotations
 
 import hashlib
@@ -22,6 +22,7 @@ from .equations import Block, Circuit, NotBaked, names_in, read
 FLOORS = (1e-7, 3e-7, 1e-6)     # shortest steps tried: what is over sooner is not followed, only its end
 WORTH = 0.9                     # a change has to bring the cost below this share of what it was
 STILL = 0.01                    # V or A in a slice
+LATE = 0.01                     # of a slice: how far a cut may move an edge in time, for blocks see each other a round late
 CORE = Path(__file__).resolve().parents[1] / "data" / "bake" / "BakedCircuit.cs"
 
 
@@ -208,14 +209,15 @@ def tried(model: dict, save: list, ck: Circuit, probe: Probe, runner, leaps: boo
     return r
 
 
-def distance(a: list, b: list, watch: list) -> dict:
+def distance(a: list, b: list, watch: list, late: float = 0.0) -> dict:
     """The largest difference of two runs' rows ([last, min, max, mean] for each watched vector in each slice), for voltages and
     for currents: {"v": (size, vector, slice), "i": ...}. The means of slices are compared, and the values at their ends where the
-    vector holds still by then: of one that a PWM shakes, the end is any point of its period."""
+    vector holds still by then: of one that a PWM shakes, the end is any point of its period. late: the share of a slice by which a
+    move may come earlier or later without counting."""
     worst = {"v": (0.0, "", 0), "i": (0.0, "", 0)}
     for s, (x, y) in enumerate(zip(a, b)):
         for w, p, q in zip(watch, x, y):
-            d = abs(p[3] - q[3])
+            d = max(abs(p[3] - q[3]) - late * (max(p[2], q[2]) - min(p[1], q[1])), 0.0)
             if max(p[2] - p[1], q[2] - q[1]) < STILL:
                 d = max(d, abs(p[0] - q[0]))
             if not d <= worst[w[0]][0]:
@@ -257,7 +259,7 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
             path.append({"tried": what, "kept": False, "why": str(e)})
             return False
         r = tried(mo, sv, ck, probe, runner, most_s=2 * best * span + 0.2)
-        off = distance(r["rows"], rows, watch) if r["good"] else {"v": (math.inf, "", 0), "i": (math.inf, "", 0)}
+        off = distance(r["rows"], rows, watch, LATE) if r["good"] else {"v": (math.inf, "", 0), "i": (math.inf, "", 0)}
         row = {"tried": what, "cost": cost(r), "blocks": len(bl)}
         if r["good"]:
             row |= {"volts": off["v"][0], "amps": off["i"][0]}
@@ -333,6 +335,6 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
             break
     out = Baked(model, save, list(watch), list(ck.inputs), path, cost=best, error=error, notes=list(ck.notes))
     out.blocks = [{"parts": sorted({e.name.split(".")[0] for e in b.elements}), "unknowns": b.n, "ports": b.ports, "holds": b.feeds,
-                   "inputs": b.inputs, "stores": len({r for r, c, _ in b.store if r == c}), "floor": b.floor} for b in blocks]
+                   "inputs": b.inputs, "stores": b.stores(), "floor": b.floor} for b in blocks]
     out.seconds = time.monotonic() - t0
     return out

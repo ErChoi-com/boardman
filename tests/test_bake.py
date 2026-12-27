@@ -1,0 +1,222 @@
+"""kicad_mcp/bake on circuits it was never told about: their lines or gates in, a small model out, held against ngspice, a formula
+or the gates themselves. No shortcuts: known.py isn't imported here, and the last test checks that nothing in the core does."""
+from __future__ import annotations
+
+import ast
+import json
+import math
+import random
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import kicad_mcp
+from kicad_mcp.bake import bake as K
+from kicad_mcp.bake import logic as G
+from kicad_mcp.bake.to_js import SOURCE, TARGET, to_js
+
+DATA = Path(kicad_mcp.__file__).parent / "data" / "bake"
+
+
+# ----------------------------------------------------------------------------- logic
+def _jk(p, j, k, clk, q, nq, reset=None):
+    """An edge-triggered JK flip-flop from NAND and NOT gates only."""
+    r = [reset] if reset else []
+
+    def g(n, kind, ins, out=None):
+        return G.gate(p + n, kind, ins, out or p + n)
+    return [g("a", "nand", [j, nq]), g("b", "not", [k]), g("c", "nand", [p + "b", q]), g("d", "nand", [p + "a", p + "c"]),
+            g("1", "nand", [p + "4", p + "2"]), g("2", "nand", [p + "1", clk, *r]), g("3", "nand", [p + "2", clk, p + "4"]),
+            g("4", "nand", [p + "3", p + "d", *r]), g("5", "nand", [p + "2", nq], q), g("6", "nand", [q, p + "3", *r], nq)]
+
+
+def _counter(n):
+    cells, t = [], "T"
+    for i in range(n):
+        if i:
+            cells.append(G.gate(f"t{i}", "and", [t, f"q{i - 1}"], f"t{i}"))
+            t = f"t{i}"
+        cells += _jk(f"f{i}", t, t, "C", f"q{i}", f"n{i}", "R")
+    return cells, ["T", "C", "R"], [f"q{i}" for i in range(n)]
+
+
+def _pulse(net, v, s, name, turns=1):
+    for _ in range(turns):
+        for y in (1, 0):
+            v, s, _ = net.run(v, s, {name: y})
+    return v, s
+
+
+def test_a_jk_flip_flop_given_as_gates_keeps_one_bit():
+    """Ten gates, of which 1 bit is left; the machine does J, K, both and neither at a rising clock.
+    Catches: states that nobody can tell apart kept, a state lost, the bit not found."""
+    b = G.bake_logic(_jk("", "J", "K", "C", "Q", "nQ"), ["J", "K", "C"], ["Q"])
+    m, = b.machines
+    assert m.bits == 1 and len(m.shows) == 4 and not b.checked["wrong"] and b.checked["moves"] > 1000, (m.bits, b.checked)
+    at = next(k for k in range(4) if m.shows[k] == (0,) and m.next[k][0] == k)
+    said = []
+    for j, k in ((1, 0), (0, 0), (0, 1), (1, 1), (1, 1), (1, 0)):
+        for c in (0, 1, 0):
+            at = m.next[at][j | k << 1 | c << 2]
+        said.append(m.shows[at][0])
+    assert said == [1, 1, 0, 1, 0, 1], said
+
+
+@pytest.mark.parametrize("bits", [2, 4])
+def test_a_counter_of_such_flip_flops_is_its_count(bits):
+    """Catches: the whole split where it needn't be, gates of the inside left, a count that skips or doesn't wrap."""
+    b = G.bake_logic(*_counter(bits))
+    m, = b.machines
+    assert m.bits == bits and len(m.shows) == 2 * 2 ** bits and not b.checked["wrong"], (m.bits, len(m.shows), b.checked)
+    assert b.checked["work_baked"] == 1 and b.checked["work_gates"] > 20, b.checked
+    x = {"T": 1, "C": 0, "R": 0}
+    at = m.next[0][sum(x[n] << i for i, n in enumerate(m.ins))]
+    got = []
+    for c in range(2 ** bits + 2):
+        for y in (0, 1):
+            at = m.next[at][sum({**x, "R": 1, "C": y}[n] << i for i, n in enumerate(m.ins))]
+        got.append(sum(v << i for i, v in enumerate(m.shows[at])))
+    assert got == [(c + 1) % 2 ** bits for c in range(2 ** bits + 2)], got
+
+
+def test_something_odd_keeps_its_hidden_memory_and_its_glitch():
+    """A pulse maker sets a latch that shows only while K is high, beside a C-element: two bits, one of them hidden, and a pulse on
+    the way that the next block may notice. Catches: memory dropped because nothing shows it now, glitches dropped."""
+    g = G.gate
+    cells = [g("i1", "not", ["A"], "a1"), g("i2", "not", ["a1"], "a2"), g("i3", "not", ["a2"], "a3"), g("p", "and", ["A", "a3"], "pulse"),
+             g("m1", "and", ["A", "B"], "m1"), g("m2", "and", ["A", "c"], "m2"), g("m3", "and", ["B", "c"], "m3"),
+             g("m4", "or", ["m1", "m2", "m3"], "c"), g("s1", "nand", ["pulse", "B"], "s_"), g("s2", "nand", ["s_", "hn"], "h"),
+             g("r1", "not", ["Z"], "z_"), g("s3", "nand", ["z_", "h"], "hn"), g("k", "and", ["h", "K"], "o1"), g("x", "xor", ["pulse", "c"], "o2")]
+    b = G.bake_logic(cells, ["A", "B", "Z", "K"], ["o1", "o2"])
+    m, = b.machines
+    assert m.bits == 2 and m.waves and not b.checked["wrong"], (m.bits, len(m.waves), b.checked)
+
+
+def test_too_many_states_are_split_and_what_swings_for_ever_stays_gates():
+    """A 13-bit counter goes past the limit and comes out in two machines that count together; a ring of three inverters has no rest
+    to be found. Catches: no end, a limit passed over in silence, a machine for something that never settles."""
+    b = G.bake_logic(*_counter(13))
+    assert [p["did"] for p in b.path] == ["split", "kept", "kept", "apart"] and "reactions" in b.path[0]["why"], b.path
+    assert len(b.machines) == 2 and sum(len(m.made_of) for m in b.machines) == 142 and not b.checked["wrong"], b.checked
+    ring = [G.gate("a", "nand", ["E", "c"], "a"), G.gate("b", "not", ["a"], "b"), G.gate("c", "not", ["b"], "c")]
+    b = G.bake_logic(ring, ["E"], ["c"])
+    assert "swings for ever" in b.path[0]["why"] and len(b.machines) == 2, b.path
+
+
+# ----------------------------------------------------------------------------- circuits
+@pytest.fixture(scope="module")
+def node():
+    exe = shutil.which("node")
+    if not exe:
+        pytest.skip("no node")
+    p = subprocess.Popen([exe, str(DATA / "runner.mjs")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+
+    def run(q):
+        p.stdin.write(json.dumps(q) + "\n")
+        p.stdin.flush()
+        return json.loads(p.stdout.readline())
+    yield run
+    p.stdin.close()
+    p.wait(20)
+    p.stdout.close()
+
+
+def _line(name, node, level=0.0):
+    return f"V{name} {node} 0 PULSE({level} {level} 0 1n 1n 1 1000)"
+
+
+def _against_ngspice(lines, watch, can, run, slice_s=1e-4, rows=None, **k):
+    from kicad_mcp.sim.cosim_live import spice_rows
+    from kicad_mcp.sim.cosim_spice import ngspice_lib
+    try:
+        ngspice_lib()
+    except (FileNotFoundError, OSError) as e:
+        pytest.skip(f"ngspice: {e}")
+    b = K.bake(lines, watch, K.random_probe(can, slice_s, 60, 1), run, **k)
+    p = K.random_probe(can, slice_s, 40, 2)
+    r = K.tried(b.model, b.save, K.read(lines), p, run)
+    exact, _ = spice_rows(lines, watch, set(), p, set(can))
+    if rows is not None:
+        rows += [r["rows"], exact]
+    return b, K.distance(r["rows"], exact, watch)
+
+
+FILTER = [".options method=gear rshunt=1e9 reltol=1e-3", _line("in", "in", 0), "R1 in a 1k", "C1 a 0 100n", "R2 a b 4.7k", "C2 b 0 47n",
+          "R3 b c 10k", "C3 c 0 10n"]
+
+
+def test_a_chain_of_filters_matches_ngspice_and_its_formula(node):
+    """Three RC stages with levels and a PWM: within 5 mV of ngspice at every slice's end, three things stored; a step ends at its level.
+    Catches: a stage that doesn't load the one before, a wrong time constant, a PWM averaged where it shows."""
+    rows = []
+    b, off = _against_ngspice(FILTER, ["v(a)", "v(b)", "v(c)"], {"vin": {"levels": (0, 3.3), "pwm": [2e4]}}, node, 5e-4, rows)
+    ends = max(abs(x[0] - y[0]) for r, e in zip(*rows) for x, y in zip(r, e))
+    assert off["v"][0] < 1e-2 and ends < 5e-3 and sum(x["stores"] for x in b.blocks) == 3, (off, ends, b.blocks)
+    ck = K.read(FILTER[:4])                       # one stage: 3 V x (1 - exp(-t / RC))
+    p = K.Probe({"vin": 0.0}, [[1, "vin", 3.0]], 5e-5, 9)
+    one = K.bake(FILTER[:4], ["v(a)"], p, node)
+    got = [r[0][0] for r in K.tried(one.model, one.save, ck, p, node)["rows"]]
+    want = [3 * (1 - math.exp(-max(s, 0) * 5e-5 / 1e-4)) for s in range(9)]
+    assert max(abs(x - y) for x, y in zip(got, want)) < 2e-3, list(zip(got, want))
+
+
+def test_a_mosfet_amplifier_matches_ngspice(node):
+    """A common-source stage with its bias divider and coupling capacitors, driven over all of its range, into its limits.
+    Catches: a wrong slope of the transistor, its two regions mixed up, an operating point that isn't found."""
+    lines = [".options method=gear rshunt=1e9 reltol=1e-3", ".model nfet nmos (level=1 vto=1.2 kp=20m)", "Vdd vdd 0 dc 5", _line("in", "in", 0),
+             "R0 in s 1k", "C1 s g 1u", "R1 vdd g 300k", "R2 g 0 150k", "M1 d g e e nfet", "R3 e 0 100", "R4 vdd d 1k", "C2 d o 1u", "R5 o 0 10k", "C3 d 0 1n"]
+    rows = []
+    b, _ = _against_ngspice(lines, ["v(d)", "v(e)", "v(o)", "v(g)"], {"vin": {"levels": (-1.5, 1.5)}}, node, 5e-4, rows)
+    worst = max(abs(x[0] - y[0]) for r, e in zip(*rows) for x, y in zip(r, e))      # at the slices' ends: ngspice's means are coarse after a step
+    assert worst < 2e-3 and b.blocks[0]["stores"] == 3, (worst, b.blocks)
+
+
+def test_every_slice_ends_where_a_pwm_has_left_the_filter(node):
+    """35 % of 1 kHz into 10k / 100n in 0.1 ms slices, 2 s of it: each slice's last value is the exact one at its phase.
+    Catches: the value at the start of a leap over periods taken from an older one, a leap that drifts."""
+    lines = [FILTER[0], _line("in", "in", 0), "R1 in a 10k", "C1 a 0 100n"]
+    p = K.Probe({"vin": 0.0}, [[0, "vin", 1e3, 0.35]], 1e-4, 20000)
+    b = K.bake(lines, ["v(a)"], K.Probe({"vin": 0.0}, [[0, "vin", 1e3, 0.35]], 1e-4, 60), node, steady=[p])
+    rows = K.tried(b.model, b.save, K.read(lines), p, node)["rows"]
+    on, off = math.exp(-0.35), math.exp(-0.65)
+    top = (1 - on) / (1 - on * off)
+    want = [(1 - (1 - top * off) * math.exp(-t)) if t <= 0.35 else top * math.exp(0.35 - t) for t in [x / 10 for x in range(1, 11)]]
+    wrong = max(abs(r[0][0] - want[s % 10]) for s, r in enumerate(rows) if s >= 200)
+    assert b.model["noLeaps"] == 0 and wrong < 3e-3, wrong
+
+
+def test_a_line_it_has_no_equation_for_is_named():
+    """Catches: a part left out in silence."""
+    for line, why in (("T1 a 0 b 0 z0=50 td=1n", "no equation for a T line"), ("Q1 a b 0 npn", "no equation for a Q line")):
+        with pytest.raises(K.NotBaked) as e:
+            K.read([*FILTER, line])
+        assert why in str(e.value) and line.split()[0] in str(e.value), e.value
+
+
+def test_one_solver_in_two_languages_and_no_shortcut_in_the_core():
+    """Catches: BakedCircuit.mjs out of date (python -m kicad_mcp.bake.to_js), the general procedure leaning on known circuits."""
+    assert TARGET.read_text(encoding="utf-8") == to_js(SOURCE.read_text(encoding="utf-8"))
+    for f in ("bake", "equations", "logic"):
+        tree = ast.parse((Path(K.__file__).parent / f"{f}.py").read_text(encoding="utf-8"))
+        used = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        assert "known" not in used, f
+
+
+def test_a_shortcut_finds_the_same_model_sooner(node):
+    """Twelve filters on one supply: with the hint fewer cuts are tried, and what comes out is as close.
+    Catches: a hint that changes what is kept, or that hides the circuit's other cuts when it knows none of its nets."""
+    from kicad_mcp.bake.known import rails
+    todo = [("cut", "a"), ("cut", "n__3v3_236b372e"), ("floor", 1e-6)]
+    assert rails(None, todo) == todo[1:] and rails(None, todo[::2]) == todo[::2]
+    lines = [FILTER[0], "V1 raw 0 dc 5", "B1 vr 0 V=min(3.3, v(raw))", "R0 vr n_3v3 0.1", "C0 n_3v3 0 1u"]
+    for i in range(12):
+        lines += [_line(f"i{i}", f"i{i}", 0), f"B{i}h n_3v3 a{i} I=(v(n_3v3)-v(a{i}))*v(i{i})/40", f"B{i}l a{i} 0 I=v(a{i})*(1-v(i{i}))/40",
+                  f"R{i} a{i} b{i} 1k", f"C{i} b{i} 0 100n"]
+    rng = random.Random(3)
+    p = K.Probe({f"vi{i}": 0.0 for i in range(12)}, [[s, f"vi{rng.randrange(12)}", rng.choice([0.0, 1.0])] for s in range(1, 50, 2)], 5e-4, 50)
+    watch = ["v(n_3v3)", *(f"v(b{i})" for i in range(12))]
+    slow, quick = K.bake(lines, watch, p, node), K.bake(lines, watch, p, node, hints=rails)
+    a, b = (K.tried(x.model, x.save, K.read(lines), p, node)["rows"] for x in (slow, quick))
+    assert K.distance(a, b, watch)["v"][0] < 5e-3 and len(quick.path) <= len(slow.path), (len(quick.path), len(slow.path))

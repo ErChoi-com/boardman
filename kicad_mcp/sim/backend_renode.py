@@ -37,6 +37,11 @@ MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
 QUANTUM_S = 0.001                # virtual time between two meetings of the processor and Renode's clock when no timer needs one:
                                 # each costs about as much as 100 us of running (Renode's own default), and timers fire on time anyway
+POLL_KEPT = 4                   # live: a register the firmware reads over and over, with no other access between, is really read every 4th time
+USB_ISTR = 0x44                 # of BoardmanStm32Usb, the only USB model with a host
+# .NET's compiler: methods called often get their fast form at once, not after seconds of watching a slower one. Half the time of a
+# run's first seconds; a user's own settings win
+DOTNET = {"DOTNET_TieredPGO": "0", "DOTNET_TC_CallCountingDelayMs": "0"}
 COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
 
 
@@ -67,7 +72,7 @@ class Renode:
         self._home = Path(tempfile.mkdtemp(prefix=f"boardman-renode-{os.getpid()}-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, env={**DOTNET, **os.environ}, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
         self.wall_s = COMMAND_S
@@ -699,6 +704,18 @@ class RenodeBackend(Backend):
         if "ok" not in self._live("Attach", self._file("bake_live.json", spec)):
             raise RenodeError("the baked circuit has no operating point")
         self._rows = self._file("bake_rows.bin")
+        for at in self._polled():
+            self._r.cmd(f"cpu EnableReadCache {at} 1 {POLL_KEPT}")
+
+    def _polled(self) -> list:
+        """Registers firmware waits on and whose reading changes nothing: the pins' levels and the USB's events. Each real read
+        leaves the simulated processor and costs as much as some 50 instructions."""
+        out = [at for (_, name), at in zip(self._reg_index, self._addrs) if name == "IDR"]
+        if self.plan["usb"]:
+            got = self._r.py("print([int(q.RegistrationPoint.Range.StartAddress) for q in _bus.GetRegisteredPeripherals() "
+                             "if q.Peripheral.GetType().Name == 'BoardmanStm32Usb'])")
+            out += [int(at) + USB_ISTR for at in re.findall(r"\d+", got)]
+        return out
 
     def stop_circuit(self):
         self._rows = None

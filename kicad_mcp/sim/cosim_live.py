@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 
 from ..bake.bake import Baked, Limits, NotBaked, Probe, bake, distance, fingerprint, random_probe
-from .cosim_spice import SpiceError, Stepper
+from ..bake.known import rails
+from .cosim_spice import SpiceError, Stepper, pulse_shape
 
 SUPPLY = 0.12                   # the supply is tried this share up and down from its nominal
 PWM_HZ = (1e3, 20e3)            # tried on a pin that has a timer, beside the frequency it has now
@@ -64,7 +65,6 @@ def pin_levels(board, want: dict) -> dict:
 
 def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, stop=lambda: False) -> tuple[list, float]:
     """The same inputs through ngspice: rows as the solver's runner gives them, and the wall seconds."""
-    from .cosim import Cosim
     t0, st = time.monotonic(), Stepper(lines, watch, tstop=1e4, tmax=probe.slice_s / 10, grid=probe.slice_s, waves=waves)
     rows, level = [], {n: 0.0 for n in pwl}
     todo: dict = {n: (v,) for n, v in probe.start.items()}
@@ -81,7 +81,7 @@ def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, sto
                 if n in pwl:
                     bounce[n], level[n] = [(st.t, level[n]), (st.t + 1e-7, v[0])], v[0]
                 else:
-                    pulses[n] = Cosim._shape(("level", v[0]) if len(v) == 1 else ("pwm", *v))
+                    pulses[n] = pulse_shape(("level", v[0]) if len(v) == 1 else ("pwm", *v))
             todo = {}
             r = st.step((s + 1) * probe.slice_s, pulses=pulses, pwl=bounce)
             rows.append([[r[w][k] for k in ("last", "min", "max", "mean")] for w in watch])
@@ -159,7 +159,7 @@ class Live:
         else:
             probe = random_probe(self.can, cosim.slice, 60, 1, start)
             steady = [Probe(start, [[0, n, r["pwm"][-1], 0.5]], cosim.slice, STEADY) for n, r in sorted(self.can.items()) if r.get("pwm")][:2]
-            self.baked = bake(lines, self.watch, probe, run, limits, steady=steady)
+            self.baked = bake(lines, self.watch, probe, run, limits, steady=steady, hints=rails)
             _save(self.file, vars(self.baked))
         self.error = kept.get("checked") if kept else None
         if check and self.error is None:

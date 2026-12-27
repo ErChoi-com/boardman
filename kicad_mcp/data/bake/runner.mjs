@@ -10,6 +10,7 @@ import { load } from './load.mjs';
 export function tryModel(m) {
   const b = load(m.model), rows = [], changes = [...m.changes].sort((x, y) => x[0] - y[0]);
   if (m.leaps === false) b.leapsAllowed = false;
+  b.afresh = true;
   const started = b.Start(m.start);
   let k = 0, bad = false;
   for (const [t, i, v] of m.later ?? []) b.Later(t, i, v);
