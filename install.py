@@ -113,9 +113,10 @@ class Dependencies:
     def _from_env(self, path: str) -> str | None:
         """The path with its $NAMES filled in, or None if one of them isn't set."""
         names = re.findall(r"\$(?:\{([^}]+)\}|(\w+))", path)
-        if any(not self.env.get(a or b) for a, b in names):
+        values = {a or b: self.env.get(a or b) or self.env.get((a or b).upper()) for a, b in names}      # Windows writes them in capitals here
+        if not all(values.values()):
             return None
-        path = re.sub(r"\$(?:\{([^}]+)\}|(\w+))", lambda m: self.env[m[1] or m[2]].replace("\\", "/"), path)
+        path = re.sub(r"\$(?:\{([^}]+)\}|(\w+))", lambda m: values[m[1] or m[2]].replace("\\", "/"), path)
         return os.path.expanduser(path).replace("\\", "/") if path.startswith("~") else path
 
     def _added(self) -> dict:
@@ -625,7 +626,7 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
         if deps.env.get(i.get("env")):
             left[i["name"]] = f"{i['env']} is set to {deps.env[i['env']]}. {states[i['name']].note}"
         elif not way:
-            left[i["name"]] = f"it comes with {i['comes_with']}, which has to be installed again" if "comes_with" in i else \
+            left[i["name"]] = f"it comes with {short(deps.items[i['comes_with']])}, but isn't in the one on this computer" if "comes_with" in i else \
                 f"none of {', '.join(sorted({installer.by(g) for g in i.get('get', [])}))} is on this computer"
         elif a.no_admin and installer.needs_admin(way):
             left[i["name"]] = "needs administrator rights"
@@ -642,6 +643,11 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
         return 1
     if ways:
         carry_out(deps, [i for i in todo if i["name"] in ways], ways, installer, states, left)
+        for i in todo:
+            if "comes_with" in i:               # its other half has only now been installed
+                states[i["name"]] = check(deps, i)
+                if states[i["name"]].ok:
+                    left.pop(i["name"])
     new = settings(deps, items)
     at = write_settings(deps, new)
     if a.github:
@@ -650,8 +656,9 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
 
 
 def command(what: str = "") -> str:
-    name = Path(sys.executable).stem
-    return f"{name if shutil.which(name) == sys.executable else sys.executable} {Path(__file__).name} {what}".strip()
+    here = os.path.realpath(sys.executable)
+    name = next((n for n in ("python3", "python") if (w := shutil.which(n)) and os.path.normcase(os.path.realpath(w)) == os.path.normcase(here)), sys.executable)
+    return f"{name} {Path(__file__).name} {what}".strip()
 
 
 def plan(deps: Dependencies, items: list[dict], ways: dict, installer: Installer):
@@ -685,6 +692,7 @@ def agreed(ways: dict, installer: Installer, left: dict) -> bool:
 
 def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Installer, states: dict, left: dict):
     print(f"\nWhat the installers say goes to {installer.log}")
+    deps.tools.mkdir(parents=True, exist_ok=True)
     items = together(items, ways, installer, states, deps)
     for n, i in enumerate(items, 1):
         name = i["name"]
@@ -694,9 +702,12 @@ def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Inst
             left[name] = f"needs {', '.join(short(deps.items[d]) for d in lacks)} first"
             continue
         print(f"[{n}/{len(items)}] {short(i)} ...", flush=True)
+        free = shutil.disk_usage(deps.tools).free
         try:
             if not check(deps, i).ok:           # another item may have brought it
                 installer.install(i, ways[name])
+                with open(installer.log, "a", encoding="utf-8") as log:
+                    log.write(f"\n{name} took {(free - shutil.disk_usage(deps.tools).free) / 1e6:.0f} MB\n")
         except Failed as e:
             left[name] = str(e)
         states[name] = check(deps, i)
@@ -734,6 +745,8 @@ def tell(deps: Dependencies, items: list[dict], states: dict, left: dict, at: Pa
             print("\n".join(f"  {ln}" for ln in left[i["name"]].splitlines()))
             if "site" in i:
                 print(f"  By hand: {i['site']}")
+    if other := [short(i) for i in items if states[i["name"]].how == "unsupported"]:
+        print(f"\nNOT HERE: {', '.join(other)}. No way to install these on this system is known: see above what that blocks.")
     if left:
         print(f"\nRun it again when that is put right: what is done stays done. All of the installers' output: {deps.tools / 'install.log'}")
     if deps.found.get("packages"):

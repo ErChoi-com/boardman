@@ -32,7 +32,7 @@ LED: U1.PA4 R1.1
 LA: R1.2 D1.2
 NC: U1.*"""
 BLINK = "void setup() { pinMode(13, OUTPUT); }\nvoid loop() { digitalWrite(13, HIGH); delay(100); digitalWrite(13, LOW); delay(100); }\n"
-DIVIDER = "V1 Simulation_SPICE:VDC 3\nR1 R 1k\nR2 R 2k\nIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
+DIVIDER = "V1 Simulation_SPICE:VDC 3 Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nR1 R 1k 0603\nR2 R 2k 0603\nIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
 
 
 async def boards(call, work: Path):

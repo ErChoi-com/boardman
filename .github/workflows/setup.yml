@@ -46,6 +46,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install
         run: python install.py --yes boards simulation firmware projects chips fpga
+      - name: How large each is
+        if: always()
+        run: Select-String " took " "$HOME\.boardman\tools\install.log" | ForEach-Object Line
       - name: A second time changes nothing
         run: python install.py --yes boards simulation firmware projects chips fpga | Select-String -CaseSensitive "Nothing to install" | ForEach-Object { $found = $true }; if (-not $found) { exit 1 }
       - name: The server and a job for each group

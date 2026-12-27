@@ -254,6 +254,20 @@ def test_a_variable_of_the_users_wins_and_a_wrong_one_is_told(desk, monkeypatch)
     assert code == 1 and "TOOL" in said.split("NOT DONE")[1] and not (desk.tools / "tool-1").exists()
 
 
+def test_what_comes_with_another_is_found_once_that_is_there(desk):
+    """KiCad for Windows brings ngspice: both are missing at the start and there at the end."""
+    desk.item("whole", get=[desk.archive("whole-1", {"part.txt": "x"})], folder=["{tools}/whole-1"])
+    desk.item("part", needs=["whole"], comes_with="whole", file=["{whole}/part.txt"])
+    desk.item("lost", needs=["whole"], comes_with="whole", file=["{whole}/lost.txt"])
+    code, said = desk.run("--yes")
+    assert code == 1 and "2 of 3 are there" in said and "NOT DONE: The lost" in said and "comes with The whole" in said, said
+
+
+def test_windows_folders_are_found_whatever_the_case_of_their_variables():
+    d = I.Dependencies(LIST, SYSTEMS["windows"], {"PROGRAMFILES": "C:\\Program Files", "LOCALAPPDATA": "C:\\L"})
+    assert d.folders["files"] == ["C:/Program Files", "C:/L/Programs"]
+
+
 def test_a_name_that_is_not_on_the_list_is_refused(desk):
     desk.item("sdk", get=[], folder=["{tools}/sdk"])
     with pytest.raises(SystemExit, match="no group or item skd"):
