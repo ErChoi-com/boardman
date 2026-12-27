@@ -169,3 +169,13 @@ def test_what_a_supply_can_come_in_through():
 def test_the_active_low_note_reaches_the_answer(work):
     text = FLASH + "R1-R2 R 1k 0603\nVCC: U1.VCC R1.1\nA: U1.CS R1.2\nGND: U1.GND R2.1\nB: U1.CLK R2.2\nNC: U1.*\n"
     assert N.design_from_netlist(str(work / "a"), "a", text, check_only=True)["active_low"] == ["U1.1 (CS)"]
+
+
+def test_a_source_of_a_simulation_needs_no_footprint(tmp_path):
+    """A small circuit for simulate, drawn from a netlist: KiCad's SPICE sources have no footprint to name, and what one
+    feeds is fed: no note about a missing source."""
+    text = "V1 Simulation_SPICE:VDC 5\nR1 R 1k 0402\nR2 R 1k 0402\nVIN: V1.1 R1.1\nOUT: R1.2 R2.1\nGND: V1.2 R2.2"
+    d = N.design_from_netlist(str(tmp_path / "d"), "d", text, pcb=False)
+    assert d["ok"] and not d["erc"]["e"] and "note" not in d, d
+    from kicad_mcp.simulate import simulate
+    assert abs(simulate(d["sch"], "op")["nodes"]["OUT"] - 2.5) < 1e-6

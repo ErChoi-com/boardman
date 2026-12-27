@@ -55,7 +55,7 @@ METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210"
 # pins that feed a part or ground it, whatever type KiCad gave them (a USB-C socket's GND and VBUS are "passive")
 SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|(?:E|EX|POWER|THERMAL)?_?PAD|EARTH)$"
                         r"|^[+-]?\d+V\d*$", re.I)
-SOURCES = re.compile(r"Connector|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
+SOURCES = re.compile(r"Connector|Simulation_SPICE:|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
                      r"Device:(?:L|D|Q|Battery|Fuse|FerriteBead|Polyfuse|Solar|Transformer)(?![A-Z])")  # a supply comes in by these
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
 OWN_PROCESS = 8   # parts on a sheet that make drawing it take longer than starting a process
@@ -294,6 +294,8 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     """The full footprint name behind what a part line gave; ValueError says what to give instead."""
     if fp in ("", OWN):
         fp = _own_footprint(lib, project_dir)
+        if not fp and lib.startswith("Simulation_SPICE:"):      # a source or a load of the simulation: nothing to solder
+            return ""
         if not fp:
             raise ValueError(f"symbol {lib} names no footprint of its own: give one")
     try:
