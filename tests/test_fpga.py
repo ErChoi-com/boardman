@@ -259,6 +259,18 @@ def test_what_the_family_does_not_have_is_named(work, device):
 
 
 @FAMILIES
+def test_a_register_with_two_drivers_is_named_and_a_bus_is_not(work, device):
+    v = ("/* verilator lint_off MULTIDRIVEN */\nmodule twice(input wire clk, input wire s, input wire d, output reg z);\n"
+         " always @(posedge clk) if (s) z <= d;\n always @(negedge clk) if (!s) z <= !d;\nendmodule\n")
+    assert "drive" in _why(work, "twice", v, fpga={"device": device})
+    bus = ("module bus(input wire clk, input wire s, input wire d, input wire e, output reg q);\n wire b;\n assign b = s ? d : 1'bz;\n"
+           " assign b = s ? 1'bz : e;\n always @(posedge clk) q <= b;\nendmodule\n")
+    chip = _chip(work / "bus", bus, "bus", "BUS1", fpga={"device": device})
+    assert _fit(chip, TESTED)["fpga"]["checks_failed"] == []            # a bus inside that one of two drives is no fault
+    _alike(chip)
+
+
+@FAMILIES
 def test_names_of_every_sort_are_kept(work, device):
     """Ports and clocks called what boardman's own wires are, SystemVerilog in a .v file, an included file, a folder of the user's called fpga."""
     v = ("`include \"width.inc\"\nmodule names(input wire clk, input logic [`W-1:0] chip, input wire p1, input wire p0, output logic p7, output wire top);\n"

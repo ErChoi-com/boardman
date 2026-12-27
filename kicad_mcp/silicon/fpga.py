@@ -266,10 +266,13 @@ def _fitted(built: Built, tests, tools: dict, head: dict, files: dict, out: Path
                                         f"hierarchy -top {MADE}", "proc", f"delete {' '.join(f't:${c}' for c in WATCHERS)}", "opt_clean",
                                         f"{family.gates} -top {MADE} -json {_quoted(work / 'gates.json')}"])
     try:
-        _step([tools["yosys"], "-Q", "-T", "-E", work / "read", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
+        said = _step([tools["yosys"], "-Q", "-T", "-E", work / "read", "-s", script], desc.folder, log, refuses=True)      # in the chip's folder: $readmemh
     except Refused as e:
         hint = SIMULATION_ONLY if re.search(r"\$stop|\$finish|assert|outside initial|syntax error", str(e)) else ""
         raise Refused(f"{e} {hint}".strip()) from None
+    # newer versions make a constant of it and go on. Before the step for 1'bz they also say it of a bus with several drivers, which is fine
+    if double := re.findall(r"multiple conflicting drivers for (\S+?):?\s", said.partition("Executing TRIBUF")[2]):
+        raise Refused(f"two places in the Verilog drive {', '.join(sorted({d.split('.')[-1].strip(chr(92)) for d in double}))}")
     files_read = [desc.path.name, *_files_read(work / "read", desc.folder, (work.resolve(), tools["yosys"].resolve().parent.parent / "share"))]
     made_from = {"files": files_read, "mark": mark(desc.folder, files_read)}
     clocked = _cells(json.loads((work / "gates.json").read_text(encoding="utf-8")), built, family)

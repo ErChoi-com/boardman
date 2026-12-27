@@ -131,6 +131,9 @@ tests and the firmware stay as they are.
 | RAM and tables written as plain Verilog | The FPGA's own blocks: PLL, internal oscillators, multipliers, the iCE40's large RAM (SPRAM), its hard SPI and I2C, the ECP5's fast serial links. A design that uses one is refused; a `*` is made of logic cells |
 | The wires from its pins to the microcontroller | Supplies, the flash memory and the pins that load the FPGA: check those against Lattice's hardware checklist |
 
+- **An output that is `1'bz` some of the time** lets go of its wire then, in the simulation and in the FPGA. One that is always `1'bz` is driven low by
+  the FPGA, and nothing tells it: leave such a port out.
+
 **Loading it is yours to do**; boardman writes files only. For an iCE40 the file is `fpga/<name>.fitted.bin`. On a board with an FTDI chip, such as the UPduino
 or the iCEBreaker, `iceprog fpga/<name>.fitted.bin` writes it into the board's flash memory (on Windows, the UPduino's
 [first steps](https://upduino.readthedocs.io/en/latest/getting_started/first_steps.html) say how to give that chip the driver `iceprog` needs). The iCESugar shows up as a USB drive: copy the file onto it. The board must bring a clock of the
