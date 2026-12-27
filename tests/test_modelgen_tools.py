@@ -246,10 +246,28 @@ gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>
 """
 
 
+def _monitor(model, repl, steps):
+    """Load a platform with one of our models in the real Renode, run the monitor commands, and return the
+    words the (name, address) steps read."""
+    import subprocess
+    cmds = [f"include @{(G.MODELS / model).as_posix()}", "mach create",
+            f"machine LoadPlatformDescription @{repl.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
+    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
+    R = CM.renode_root()
+    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
+                       capture_output=True, text=True, timeout=120, cwd=R)
+    lines = p.stdout.splitlines()
+    got = {}
+    for i, ln in enumerate(lines):
+        if ln.strip() in {s[0] for s in steps if not isinstance(s, str)}:
+            got[ln.strip()] = int(next(x for x in lines[i + 1:] if x.strip().startswith("0x")).strip(), 16)
+    assert len(got) == sum(not isinstance(s, str) for s in steps), p.stdout[-3000:]
+    return got
+
+
 def _exti_steps(work, fault=None):
     """Drive our BoardmanExtiG0 from the monitor as RM0490 (C0) describes it: EXTICR1 gives line 1 to port
     B, rising triggers on lines 0-1; the EXTI's outputs 1 and 19 drive port C's pins 1 and 3 (read in IDR)."""
-    R = CM.renode_root()
     f = work / f"exti_{fault}.repl"
     f.write_text(EXTI_REPL.format(faults=f"    {fault}: true\n" if fault else ""), encoding="utf-8")
     E, out = 0x40021800, 0x50000810
@@ -264,19 +282,7 @@ def _exti_steps(work, fault=None):
              "sysbus.exti OnGPIO 19 false", "sysbus.exti OnGPIO 19 true", ("RESET_L19_RAISED", out), ("RESET_EXTICR", E + 0x60),
              f"sysbus WriteDoubleWord {E} 0x3", "sysbus.gpioPortA OnGPIO 1 false",
              "sysbus.gpioPortA OnGPIO 1 true", ("RESET_RPR", E + 0xC)]
-    cmds = [f"include @{(G.MODELS / 'BoardmanExtiG0.cs').as_posix()}", "mach create",
-            f"machine LoadPlatformDescription @{f.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
-    cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus ReadDoubleWord {s[1]}' for s in steps] + ["quit"]
-    import subprocess
-    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
-                       capture_output=True, text=True, timeout=120, cwd=R)
-    lines = p.stdout.splitlines()
-    got = {}
-    for i, ln in enumerate(lines):
-        if ln.strip() in {s[0] for s in steps if not isinstance(s, str)}:
-            got[ln.strip()] = int(next(x for x in lines[i + 1:] if x.strip().startswith("0x")).strip(), 16)
-    assert len(got) == sum(not isinstance(s, str) for s in steps), p.stdout[-3000:]
-    return got
+    return _monitor("BoardmanExtiG0.cs", f, steps)
 
 
 def test_our_exti_behaves_as_the_reference_manual_says(work):
@@ -295,6 +301,60 @@ def test_our_exti_behaves_as_the_reference_manual_says(work):
     assert _exti_steps(work, "faultPendingNotCleared")["CLEARED_RPR"] == 2
     assert _exti_steps(work, "faultBothEdges")["FALL_RPR"] == 2
     assert _exti_steps(work, "faultMaskIgnored")["MASKED_OUT"] == 2
+
+
+def _gpdma_steps(work, fault=None):
+    """Drive our BoardmanGpdma from the monitor as RM0481 chapter 16 (H5) describes it. Channel 1 copies two words
+    at request 5. Channel 0 then runs a list of two items by software: four bytes packed into a word, then a
+    half-word zero-padded into a word, with one event at the end of the list. Outputs 0 and 1 drive port C."""
+    f = work / f"gpdma_{fault}.repl"
+    f.write_text("dma: DMA.BoardmanGpdma @ sysbus <0x40020000, +0x1000>\n    numberOfChannels: 2\n"
+                 + (f"    {fault}: true\n" if fault else "") + "    [0-1] -> gpioPortC@[0-1]\n\n"
+                 "ram: Memory.MappedMemory @ sysbus 0x20000000\n    size: 0x1000\n\n"
+                 "gpioPortC: GPIOPort.STM32_GPIOPort @ sysbus <0x50000800, +0x400>\n    numberOfAFs: 8\n",
+                 encoding="utf-8")
+    c0, c1, ram, pins = 0x40020050, 0x400200D0, 0x20000000, 0x50000810
+    fcr, sr, cr, tr1, tr2, br1, sar, dar, llr = 0x0C, 0x10, 0x14, 0x40, 0x44, 0x48, 0x4C, 0x50, 0x7C
+    tcie, en, sinc, dinc, word = 1 << 8, 1, 1 << 3, 1 << 19, 2
+
+    def w(address, value):
+        return f"sysbus WriteDoubleWord {address:#x} {value:#x}"
+
+    def pulse(line):
+        return [f"sysbus.dma OnGPIO {line} true", f"sysbus.dma OnGPIO {line} false"]
+    a_moment = 'emulation RunFor "0.0001"'
+    steps = [w(ram, 0x44332211), w(ram + 4, 0x88776655), w(ram + 8, 0xFFFF9ABC),
+             ("IDLE_AT_RESET", c1 + sr),
+             w(c1 + tr1, word | sinc | word << 16 | dinc), w(c1 + tr2, 5), w(c1 + br1, 8), w(c1 + sar, ram),
+             w(c1 + dar, ram + 0x100), w(c1 + cr, tcie | en), a_moment,
+             ("NO_REQUEST_YET", ram + 0x100), ("RUNNING", c1 + sr), *pulse(6), ("OTHER_REQUEST", ram + 0x100),
+             *pulse(5), ("FIRST", ram + 0x100), ("SECOND_WAITS", ram + 0x104), ("LEFT", c1 + br1),
+             ("NO_IRQ_YET", pins), *pulse(5), a_moment, ("SECOND", ram + 0x104), ("DONE", c1 + sr),
+             ("DISABLED", c1 + cr), ("IRQ", pins), w(c1 + fcr, 0x100), ("IRQ_CLEARED", pins),
+             # the second item, in memory: TR1 (half-word to word, zero padded), BR1, SAR, DAR, LLR = 0
+             w(ram + 0x40, 1 | sinc | word << 16 | dinc), w(ram + 0x44, 2), w(ram + 0x48, ram + 8),
+             w(ram + 0x4C, ram + 0x204), w(ram + 0x50, 0),
+             w(c0, ram), w(c0 + tr1, 0 | sinc | 2 << 11 | word << 16 | dinc), w(c0 + tr2, 1 << 9 | 3 << 30),
+             w(c0 + br1, 4), w(c0 + sar, ram), w(c0 + dar, ram + 0x200),
+             w(c0 + llr, 1 << 31 | 1 << 29 | 1 << 28 | 1 << 27 | 1 << 16 | 0x40), w(c0 + cr, tcie | en),
+             ("PACKED", ram + 0x200), ("LIST_NOT_DONE", pins), a_moment, ("PADDED", ram + 0x204),
+             ("LIST_DONE", pins), ("LIST_IDLE", c0 + sr)]
+    return _monitor("BoardmanGpdma.cs", f, steps)
+
+
+def test_our_gpdma_behaves_as_the_reference_manual_says(work):
+    """Our GPDMA in the real Renode: an enabled channel waits for the request its REQSEL names, one word per
+    request (single bursts), then ends with TCF, IDLEF, EN = 0 and its interrupt; a linked list loads the registers
+    CxLLR names, packs and pads, and gives its one event at the list's end. Catches: what Renode's
+    STM32WBA55_GPDMA does (the block copied when the channel is enabled, before the peripheral has data)."""
+    tcf, htf, idle = 1 << 8, 1 << 9, 1
+    good = {"IDLE_AT_RESET": idle, "NO_REQUEST_YET": 0, "RUNNING": 0, "OTHER_REQUEST": 0, "FIRST": 0x44332211,
+            "SECOND_WAITS": 0, "LEFT": 4, "NO_IRQ_YET": 0, "SECOND": 0x88776655, "DONE": tcf | htf | idle,
+            "DISABLED": tcf, "IRQ": 2, "IRQ_CLEARED": 0, "PACKED": 0x44332211, "LIST_NOT_DONE": 0,
+            "PADDED": 0x9ABC, "LIST_DONE": 1, "LIST_IDLE": tcf | htf | idle}
+    got = _gpdma_steps(work)
+    assert got == good, {k: (hex(got[k]), hex(v)) for k, v in good.items() if got[k] != v}
+    assert _gpdma_steps(work, "faultIgnoresRequests")["NO_REQUEST_YET"] == 0x44332211
 
 
 def test_family_run_reads_the_firmware_facts_from_the_svd():

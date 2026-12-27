@@ -9,6 +9,8 @@ Checks, each reported in plain words:
               by SVD fields), and no SVD field of the same name sits elsewhere in the block;
   sections    every section names a version that sections.json lists, has the fields that version needs,
               goes with the other sections' versions, and uses only the keys and values listed;
+  not_modelled  each is a field, with what it switches on;
+  svd_wrong   where the recipe says the SVD is wrong, it is given a source, and the SVD does differ there;
   sources     every section and flag has a source; each cited manual page mentions a field or bit the
               section uses.
 Exit code 0 when nothing is wrong, 1 otherwise. Notes are not faults.
@@ -123,6 +125,16 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
     faults, notes = [], []
     svd = svd_block(os.path.join(svd_root, rc["svd_file"]), rc["svd_peripheral"])
 
+    wrong = rc.get("svd_wrong", {})             # "REG.reset" or "REG.FIELD": the manual's word against the SVD's
+    differs = set()
+
+    def svd_fault(key, text):
+        differs.add(key)
+        if key in wrong:
+            notes.append(f"{text}; the recipe follows {wrong[key]}")
+        else:
+            faults.append(text)
+
     # registers
     named = {}
     for n, r in rc["registers"].items():
@@ -136,8 +148,8 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
             notes.append(f"register {n} at 0x{off:X}: the SVD names it {'/'.join(names)}")
         resets = {x["reset"] for x in svd[off] if x["reset"] is not None}
         if resets and num(r.get("reset", 0)) not in resets:
-            faults.append(f"register {n}: reset 0x{num(r.get('reset', 0)):X}, the SVD says "
-                          f"{'/'.join(f'0x{v:X}' for v in sorted(resets))}")
+            svd_fault(f"{n}.reset", f"register {n}: reset 0x{num(r.get('reset', 0)):X}, the SVD says "
+                                    f"{'/'.join(f'0x{v:X}' for v in sorted(resets))}")
     for off, rs in sorted(svd.items()):
         if off not in named.values():
             faults.append(f"the SVD has {'/'.join(x['name'] for x in rs)} at 0x{off:X}, which the recipe does not name")
@@ -169,12 +181,21 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 if inside:
                     notes.append(f"field {role} ({reg} bits {lo}..{lo + w - 1}) is part of the SVD's field {inside[0]}")
                 else:
-                    faults.append(f"field {role}: the SVD has no field at {reg} bits {lo}..{lo + w - 1}")
+                    svd_fault(f"{reg}.{role}", f"field {role}: the SVD has no field at {reg} bits {lo}..{lo + w - 1}")
         same = allf.get(role.upper(), [])
         if same and not any(o == off and l == lo for o, l, _ in same):
             o, l, _ = same[0]
             faults.append(f"field {role}: the recipe puts it at {reg} bit {lo}, the SVD has {role} at "
                           f"offset 0x{o:X} bit {l}")
+
+    for key in wrong:
+        if key not in differs:
+            faults.append(f"svd_wrong {key}: the SVD does not differ from the recipe there")
+    for role, what in rc.get("not_modelled", {}).items():
+        if role not in rc["fields"]:
+            faults.append(f"not_modelled {role} is not a field")
+        if not what:
+            faults.append(f"not_modelled {role}: what it switches on is not given")
 
     # sections
     secs = rc.get("sections", {})
@@ -207,6 +228,19 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
             for k, allowed in vs.get("keys", {}).items():
                 if k in s and isinstance(allowed, list) and s[k] not in allowed:
                     faults.append(f"section {name}: {k} '{s[k]}' is not one of {', '.join(allowed)}")
+                if k in s and allowed == "field" and s[k] not in rc["fields"]:
+                    faults.append(f"section {name}: {k} {s[k]} is not a field")
+            if v == "until_read":
+                for k in ("field", "value"):
+                    if k not in s:
+                        faults.append(f"section {name}: {k} is not given")
+            if v == "adcal" and "factor_table" in s:
+                t = s["factor_table"]
+                if t.get("register") not in rc["registers"]:
+                    faults.append(f"section calibration: factor_table register {t.get('register')} is not a register")
+                for k in ("index", "capture"):
+                    if t.get(k) not in rc["fields"]:
+                        faults.append(f"section calibration: factor_table {k} {t.get(k)} is not a field")
             if v == "sqr":
                 for slot in s.get("slots", []):
                     if slot not in rc["fields"]:
@@ -254,6 +288,10 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 if k not in s:
                     faults.append(f"section overrun: {k} is not given")
         if name == "data":
+            if "left_shift" in s and s["left_shift"] not in rc["fields"]:
+                faults.append(f"section data: left_shift {s['left_shift']} is not a field")
+            if "fifo" in s and "OVRMOD" not in rc["fields"]:
+                faults.append("section data: a fifo needs field OVRMOD, which switches it off")
             res = s.get("resolution")
             if res is None:
                 faults.append("section data: resolution is not given")
@@ -289,7 +327,8 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
     if "size_source" not in rc:
         faults.append("the block size has no source (size_source)")
     checked = list(secs.items()) + ([("dma_request", dict(dr, words="ADC"))] if dr and "source" in dr else []) \
-        + ([("size", {"source": rc["size_source"]})] if "size_source" in rc else [])
+        + ([("size", {"source": rc["size_source"]})] if "size_source" in rc else []) \
+        + [(f"svd_wrong {k}", {"source": v}) for k, v in wrong.items()]
     for name, s in checked:
         if not isinstance(s, dict):
             continue
@@ -305,6 +344,8 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 words.add(what[5:])
             if what in ("dma_request", "size"):
                 words = {"ADC", "ADC1", "adc1_dma"}
+            if what.startswith("svd_wrong "):           # the register, by itself: its page is cited for it
+                words = {"ADC_" + what[10:].split(".")[0]}
             if "versions" in spec.get(name, {}) and d.get("version") in spec[name]["versions"]:
                 vs = spec[name]["versions"][d["version"]]
                 words |= set(vs.get("needs", [])) | {f for f in vs.get("optional", []) if f in rc["fields"]}
@@ -351,6 +392,8 @@ def check(recipe_path, svd_root, manual_dir, sections_path=os.path.join(HERE, "s
                 elif words and not any(re.search(rf"\b{re.escape(w)}\b", text) for w in words):
                     faults.append(f"{what}: {rm} p.{a}{'-' + str(b) if b != a else ''} mentions none of "
                                   f"{', '.join(sorted(words))}")
+            if what.startswith("svd_wrong ") and not cites:
+                faults.append(f"{what}: no page of the manual is cited for it")
             if src and not re.search(rf"{DOC}|ES\d{{4}}|AN\d{{4}}", src):
                 notes.append(f"{what}: source names no maker's document: {src}")
     return faults, notes

@@ -10,17 +10,21 @@
 //   power        none            nothing to do before enabling
 //                adon_wakeup     the first ADON=1 wakes the ADC; a later ADON=1 while on starts a conversion (F1)
 //                regulator       ADVREGEN must be set before calibration or enable
-//                deeppwd_regulator  DEEPPWD (set at reset) must be cleared, then ADVREGEN set
+//                deeppwd_regulator  DEEPPWD (set at reset) must be cleared, then ADVREGEN set; where the chip has
+//                                LDORDY, it says when the regulator is up
 //   calibration  none
 //                rstcal_cal      RSTCAL, then CAL; both set by software and cleared by hardware when done (F1)
 //                adcal           ADCAL set while disabled, cleared by hardware when done; optional EOCAL flag;
-//                                optional calibration factor field, writable as 'factor_writable' says
+//                                optional calibration factor field, writable as 'factor_writable' says, or a table
+//                                of them read through an index field ('factor_table')
 //   enable       adon            ADON=1 is on (with power: adon_wakeup above); ADON=0 is off
+//                adon_adons      ADON as above, and the read-only flag ADONS follows it once the ADC is on or off (L1)
 //                aden_adrdy      ADEN=1 sets ADRDY once on; ADDIS=1 turns off, cleared by hardware when off
 //   start        swstart         SWSTART starts the regular group (cleared by hardware when it starts); 'requires'
 //                                lists field values that must hold for it to count
 //                adstart         ADSTART starts; cleared by hardware at the end of the group unless continuous
-//   channels     sqr             a sequence: L (count-1) and SQ1.. slots of 'slot_width' bits
+//   channels     sqr             a sequence: L (count-1) and SQ1.. slots; with 'write_stops', writing one of its
+//                                registers stops the conversions, and RCNR is 1 until the new sequence is taken (L1)
 //                chselr_mask     a channel mask, converted lowest first (highest first with SCANDIR=1)
 //                chselr_mask_or_seq  CHSELRMOD=0: the mask; =1: up to 8 slots of 4 bits, 0xF ends the list;
 //                                a write to CHSELR sets CCRDY
@@ -33,11 +37,16 @@
 //                'stops': the conversion in progress is aborted; 'blocks': dma (DMA requests stop until OVR is
 //                cleared) | dma_and_starts (starts are ignored too) | no. With keep=ovrmod and OVRMOD=0, results are
 //                discarded while OVR stays set
-//   data         DR, resolution (a field and its values, or fixed), ALIGN
+//   data         DR, resolution (a field and its values, or fixed), ALIGN or a left shift ('left_shift'), and 'fifo':
+//                how many results DR holds while OVRMOD=0; a read of DR takes the oldest and clears EOC, whatever is left
+//   offset       none | not_modelled | subtract | subtract_or_add: up to four channels' results are changed by OFFSETy
+//   wait         none | until_read: with 'field' at 'value', the next conversion waits until DR is read or EOC cleared
 //   dma          the enable field; a DMA request per conversion through dmaPeripheral/dmaChannel (Renode's IDMA)
 //                and on the DMARequest GPIO
 //   interrupts   pairs of flag and enable field; IRQ = any flag set with its enable set
 //   stop         adon_off (ADON=0) | adstp (ADSTP stops, cleared by hardware when stopped)
+//
+// What the recipe lists under not_modelled (the injected group, oversampling, ...) is logged when software sets it.
 //
 // Planted faults, for checking that the tests catch a wrong model (never set in a generated chip):
 // faultFlagNotCleared (EOC stays set), faultCalibrationNeverEnds, faultWrongChannelOrder, faultConvertWhileOff.
@@ -90,6 +99,13 @@ namespace Antmicro.Renode.Peripherals.Analog
                 fields[p.Key] = Tuple.Create((string)a[0], (int)a[1], a.Count > 2 ? (int)a[2] : 1);
             }
             sections = (JObject)r["sections"];
+            notModelled = (r["not_modelled"] as JObject)?.Properties().Where(p => IsField(p.Name))
+                .ToDictionary(p => p.Name, p => (string)p.Value) ?? new Dictionary<string, string>();
+            foreach(var p in (sections["calibration"]?["factor_table"]?["values"] as JObject)?.Properties()
+                ?? Enumerable.Empty<JProperty>())
+            {
+                factorTable[uint.Parse(p.Name)] = (uint)Num(p.Value, 0);
+            }
             IRQ = new GPIO();
             DMARequest = new GPIO();
             DMARequest2 = new GPIO();
@@ -106,10 +122,9 @@ namespace Antmicro.Renode.Peripherals.Analog
             powered = false;
             channelConfigPending = false;
             calibrationEnd = double.MinValue / 2;
-            sequence = null;
-            position = 0;
-            converting = false;
+            StopConverting();
             pendingData = false;
+            results.Clear();
             UpdateIrq();
         }
 
@@ -127,9 +142,17 @@ namespace Antmicro.Renode.Peripherals.Analog
                 this.Log(LogLevel.Warning, "Read of offset 0x{0:X}, which the recipe does not name", offset);
                 return 0;
             }
+            if(FactorTableAt(offset))
+            {
+                return FactorFromTable();
+            }
             if(IsField("DR_DATA") && offset == RegOf("DR_DATA"))
             {
-                pendingData = false;
+                if(results.Count > 0)
+                {
+                    results.Dequeue();
+                    if(results.Count > 0) values[offset] = results.Peek();      // else DR keeps what it showed
+                }
                 foreach(var f in FlagsClearedBy("read_dr"))
                 {
                     if(!(faultFlagNotCleared && f == "EOC"))
@@ -137,6 +160,7 @@ namespace Antmicro.Renode.Peripherals.Analog
                         Set(f, 0);
                     }
                 }
+                DataTreated();
                 UpdateIrq();
             }
             return v;
@@ -219,6 +243,30 @@ namespace Antmicro.Renode.Peripherals.Analog
                 }
             }
             values[offset] = neu;
+            foreach(var f in notModelled.Keys)
+            {
+                if(RegOf(f) == offset && (neu & Mask(f)) != 0 && (old & Mask(f)) == 0)
+                {
+                    Log($"{f} set: {notModelled[f]} is not modelled");
+                }
+            }
+            if(IsField("EOC") && RegOf("EOC") == offset && (old & Mask("EOC")) != 0 && (neu & Mask("EOC")) == 0)
+            {
+                DataTreated();
+            }
+            if(SequenceRegister(offset))
+            {
+                if(!converting) position = 0;                   // a discontinuous sequence starts over
+                if(Str(sections["channels"]["write_stops"]) == "yes")
+                {
+                    StopConverting();
+                    RegularNotReady();
+                }
+            }
+            if(IsField("RCNR") && IsField("OVR") && RegOf("OVR") == offset && (old & Mask("OVR")) != 0 && (neu & Mask("OVR")) == 0)
+            {
+                RegularNotReady();
+            }
             Commands(offset, old, neu, value);
             if(Section("channels") == "chselr_mask_or_seq" && IsField("CCRDY"))
             {
@@ -247,10 +295,16 @@ namespace Antmicro.Renode.Peripherals.Analog
             if(Section("power") == "deeppwd_regulator" && Rose("DEEPPWD"))
             {
                 Set("ADVREGEN", 0);                             // writing DEEPPWD = 1 clears ADVREGEN
+                Set("LDORDY", 0);
             }
             else if(Section("power") == "deeppwd_regulator" && Get("DEEPPWD") == 1 && Get("ADVREGEN") == 1)
             {
                 Log("ADVREGEN set while DEEPPWD is still set: the regulator does not start (deep power-down)");
+            }
+            else if(IsField("LDORDY") && RegOf("ADVREGEN") == offset && ((old ^ neu) & Mask("ADVREGEN")) != 0)
+            {
+                if(Get("ADVREGEN") == 0) Set("LDORDY", 0);
+                else Later(() => { if(RegulatorSwitchedOn()) Set("LDORDY", 1); UpdateIrq(); });
             }
             // calibration
             var cal = Section("calibration");
@@ -287,7 +341,23 @@ namespace Antmicro.Renode.Peripherals.Analog
             }
             // enable
             var en = Section("enable");
-            if(en == "adon" && IsField("ADON") && RegOf("ADON") == offset)
+            if(en == "adon_adons" && RegOf("ADON") == offset && ((old ^ neu) & Mask("ADON")) != 0)
+            {
+                var on = Get("ADON") == 1;
+                if((Get("ADONS") == 1) == on)
+                {
+                    Log($"ADON written {(on ? 1 : 0)} while ADONS is still {Get("ADONS")}: the manual forbids it");
+                }
+                powered = false;                                // ready only once ADONS says so; off at once
+                StopConverting();
+                Later(() =>
+                {
+                    if((Get("ADON") == 1) != on) return;        // written again since
+                    powered = on;
+                    Set("ADONS", on ? 1u : 0u);
+                });
+            }
+            else if(en == "adon" && IsField("ADON") && RegOf("ADON") == offset)
             {
                 var on = (neu & Mask("ADON")) != 0;
                 var wasOn = (old & Mask("ADON")) != 0;
@@ -299,7 +369,7 @@ namespace Antmicro.Renode.Peripherals.Analog
                     else Log("ADON written 1 again with other bits changed: no conversion");
                 }
                 powered = on;
-                if(!on) { converting = false; }
+                if(!on) { StopConverting(); }
             }
             else if(en == "aden_adrdy")
             {
@@ -319,7 +389,7 @@ namespace Antmicro.Renode.Peripherals.Analog
                 }
                 if(Rose("ADDIS") && powered)
                 {
-                    Later(() => { powered = false; converting = false; Set("ADEN", 0); Set("ADDIS", 0); if(IsField("ADSTART")) Set("ADSTART", 0); UpdateIrq(); });
+                    Later(() => { powered = false; StopConverting(); Set("ADEN", 0); Set("ADDIS", 0); if(IsField("ADSTART")) Set("ADSTART", 0); UpdateIrq(); });
                 }
                 else if(Rose("ADDIS"))
                 {
@@ -333,14 +403,14 @@ namespace Antmicro.Renode.Peripherals.Analog
                 Set("SWSTART", 0);
                 if(StartAllowed()) StartGroup();
             }
-            if(st == "adstart" && Rose("ADSTART"))
+            if(st == "adstart" && Rose("ADSTART") && (old & Mask("ADSTART")) == 0)      // set already: no effect
             {
                 StartGroup();
             }
             // stop
             if(Section("stop") == "adstp" && Rose("ADSTP"))
             {
-                Later(() => { converting = false; sequence = null; Set("ADSTP", 0); if(IsField("ADSTART")) Set("ADSTART", 0); UpdateIrq(); });
+                Later(() => { StopConverting(); Set("ADSTP", 0); if(IsField("ADSTART")) Set("ADSTART", 0); UpdateIrq(); });
             }
         }
 
@@ -389,6 +459,11 @@ namespace Antmicro.Renode.Peripherals.Analog
                 if(Section("start") == "adstart") Set("ADSTART", 0);
                 return;
             }
+            if(IsField("RCNR") && Get("RCNR") == 1)
+            {
+                Log("conversion start while RCNR = 1 (the new sequence is not taken yet): ignored");
+                return;
+            }
             if(Blocked())
             {
                 Log("conversion start ignored: overrun flag set");
@@ -401,10 +476,62 @@ namespace Antmicro.Renode.Peripherals.Analog
                 Log("conversion start with no channel selected: ignored");
                 return;
             }
-            position = 0;
+            if(!Discontinuous() || position >= sequence.Count)
+            {
+                position = 0;                                   // else: the next part of a discontinuous sequence
+            }
+            leftInPart = IsField("DISCNUM") ? (int)Get("DISCNUM") + 1 : 1;
+            held = false;
             converting = true;
-            if(IsField("STRT")) Set("STRT", 1);
-            AfterConversionTime(ConvertOne);
+            StartConversion();
+        }
+
+        // Each conversion takes conversionMicroseconds of virtual time. The model does not work the time out from
+        // the ADC clock and the sampling time: that is a stated limit.
+        private void StartConversion()
+        {
+            if(position == 0 && IsField("STRT")) Set("STRT", 1);
+            var mine = ++run;
+            machine.ScheduleAction(TimeInterval.FromMicroseconds(conversionMicroseconds), _ =>
+            {
+                if(mine == run) ConvertOne();                   // else stopped or started anew since
+            });
+        }
+
+        // The next conversion of a running group: now, or once the last result is dealt with (section wait).
+        private void NextConversion()
+        {
+            held = pendingData && Waits();
+            if(!held) StartConversion();
+        }
+
+        // DR was read, or EOC cleared.
+        private void DataTreated()
+        {
+            pendingData = false;
+            if(held && converting)
+            {
+                held = false;
+                StartConversion();
+            }
+        }
+
+        private void StopConverting()
+        {
+            converting = false;
+            held = false;
+            sequence = null;
+            position = 0;
+            run++;
+        }
+
+        // RCNR is 1 from a write to the sequence, or the clearing of OVR, until the ADC has taken it.
+        private void RegularNotReady()
+        {
+            if(!IsField("RCNR")) return;
+            Set("RCNR", 1);
+            var mine = ++notReadyRun;
+            Later(() => { if(mine == notReadyRun) Set("RCNR", 0); });
         }
 
         private void ConvertOne()
@@ -417,12 +544,13 @@ namespace Antmicro.Renode.Peripherals.Analog
             var bits = Resolution();
             var volts = channelVolts.TryGetValue(ch, out var v) ? v : 0.0;
             var raw = (uint)Math.Max(0, Math.Min((1 << bits) - 1, Math.Round(volts / referenceVoltage * ((1 << bits) - 1))));
-            var byteAlign6 = bits == 6 && Str(sections["data"]?["align6"]) == "byte";
-            var aligned = IsField("ALIGN") && Get("ALIGN") == 1 ? raw << (byteAlign6 ? 2 : 16 - bits) : raw;
+            var aligned = Format(ch, raw, bits);
             var drOff = RegOf("DR_DATA");
             var ov = sections["overrun"];
             var on = Str(ov?["on"]) ?? "dr_unread";
-            var overrun = OverrunCounts() && (on == "eoc_set" ? Get("EOC") == 1 : pendingData);
+            var depth = FifoDepth();
+            var overrun = OverrunCounts() && (depth > 0 ? results.Count == depth
+                : on == "eoc_set" ? Get("EOC") == 1 : pendingData);
             if(overrun)
             {
                 Set("OVR", 1);
@@ -431,7 +559,16 @@ namespace Antmicro.Renode.Peripherals.Analog
             var keep = Str(ov?["keep"]);
             var ovrSet = IsField("OVR") && Get("OVR") == 1;
             var discard = (overrun && keep == "old") || (ovrSet && keep == "ovrmod" && Get("OVRMOD") == 0);
-            if(!discard)
+            if(depth == 0)
+            {
+                results.Clear();
+            }
+            else if(!discard)
+            {
+                results.Enqueue(aligned & Mask("DR_DATA"));
+                values[drOff] = results.Peek();
+            }
+            if(!discard && depth == 0)
             {
                 values[drOff] = (values[drOff] & ~Mask("DR_DATA")) | (aligned & Mask("DR_DATA"));
             }
@@ -458,19 +595,98 @@ namespace Antmicro.Renode.Peripherals.Analog
             if(!last)
             {
                 position++;
-                if(Discontinuous()) { converting = false; return; }
-                AfterConversionTime(ConvertOne);
+                if(Discontinuous() && --leftInPart == 0)
+                {
+                    converting = false;
+                    if(Section("start") == "adstart") Set("ADSTART", 0);
+                    return;
+                }
+                NextConversion();
                 return;
             }
+            position = 0;
             if(IsField("CONT") && Get("CONT") == 1)
             {
-                position = 0;
-                AfterConversionTime(ConvertOne);
+                NextConversion();
                 return;
             }
             converting = false;
             if(Section("start") == "adstart") Set("ADSTART", 0);
             if(IsField("STRT") && Str(sections["flags"]?["STRT"]?["cleared_at_end"]) == "yes") Set("STRT", 0);
+        }
+
+        // The result as DR shows it: the channel's offset, then the alignment.
+        private uint Format(int channel, uint raw, int bits)
+        {
+            var left = IsField("ALIGN") && Get("ALIGN") == 1;
+            var byteAlign6 = bits == 6 && Str(sections["data"]?["align6"]) == "byte";
+            var y = OffsetFor(channel);
+            long value = raw;
+            var signed = false;
+            if(y != 0)
+            {
+                var add = IsField($"OFFSETPOS{y}") && Get($"OFFSETPOS{y}") == 1;
+                var saturate = IsField($"SATEN{y}") && Get($"SATEN{y}") == 1;
+                var width = fields[$"OFFSET{y}"].Item3;         // the offset applies to the result as left-aligned in this width
+                value = ((long)raw << (width - bits)) + (add ? 1 : -1) * (long)Get($"OFFSET{y}");
+                if(saturate) value = Math.Max(0, Math.Min((1L << width) - 1, value));
+                value >>= width - bits;
+                signed = !saturate;
+            }
+            if(left)
+            {
+                value <<= (byteAlign6 ? 2 : 16 - bits) - (signed ? 1 : 0);      // a signed result keeps its sign bit
+            }
+            var shift = (string)sections["data"]?["left_shift"];
+            if(shift != null) value <<= (int)Get(shift);
+            return (uint)value;
+        }
+
+        // The offset register that is on for this channel, 1 to 4, the lowest first; 0 for none.
+        private int OffsetFor(int channel)
+        {
+            var version = Section("offset");
+            if(version != "subtract" && version != "subtract_or_add") return 0;
+            return Enumerable.Range(1, 4).FirstOrDefault(y => IsField($"OFFSET{y}_EN") && Get($"OFFSET{y}_EN") == 1
+                && Get($"OFFSET{y}_CH") == channel);
+        }
+
+        private int FifoDepth()
+        {
+            var depth = sections["data"]?["fifo"];
+            return depth == null || Get("OVRMOD") == 1 ? 0 : (int)depth;
+        }
+
+        private bool Waits()
+        {
+            return Section("wait") == "until_read" && Get((string)sections["wait"]["field"]) == (uint)Num(sections["wait"]["value"], 1);
+        }
+
+        // A register that holds the sequence: L and the slots, or CHSELR.
+        private bool SequenceRegister(long offset)
+        {
+            if(Section("channels") != "sqr") return IsField("CHSELR") && RegOf("CHSELR") == offset;
+            return RegOf("L") == offset || ((JArray)sections["channels"]["slots"]).Any(x => RegOf((string)x) == offset);
+        }
+
+        private bool FactorTableAt(long offset)
+        {
+            var register = Str(sections["calibration"]?["factor_table"]?["register"]);
+            return register != null && regOffset[register] == offset;
+        }
+
+        // The calibration factor the index selects. Readable only while enabled and with the capture bit set.
+        private uint FactorFromTable()
+        {
+            var table = sections["calibration"]["factor_table"];
+            if(!Enabled() || Get((string)table["capture"]) == 0)
+            {
+                Log("calibration factor read while disabled or without its capture bit: reads 0");
+                return 0;
+            }
+            if(factorTable.TryGetValue(Get((string)table["index"]), out var v)) return v;
+            Log($"calibration factor {Get((string)table["index"])}: not known from the manual, reads 0");
+            return 0;
         }
 
         private List<int> Sequence()
@@ -552,16 +768,18 @@ namespace Antmicro.Renode.Peripherals.Analog
 
         private bool Enabled()
         {
-            return Section("enable") == "adon" ? powered : (IsField("ADEN") && Get("ADEN") == 1) || powered;
+            return Section("enable") != "aden_adrdy" ? powered : (IsField("ADEN") && Get("ADEN") == 1) || powered;
         }
 
         private bool RegulatorOn()
         {
             var p = Section("power");
             if(p == "regulator") return Get("ADVREGEN") == 1;
-            if(p == "deeppwd_regulator") return Get("ADVREGEN") == 1 && Get("DEEPPWD") == 0;
+            if(p == "deeppwd_regulator") return RegulatorSwitchedOn() && (!IsField("LDORDY") || Get("LDORDY") == 1);
             return true;
         }
+
+        private bool RegulatorSwitchedOn() => Get("ADVREGEN") == 1 && Get("DEEPPWD") == 0;
 
         private void UpdateIrq()
         {
@@ -614,13 +832,6 @@ namespace Antmicro.Renode.Peripherals.Analog
             if(c == null) return "hardware";
             if(c.Type == JTokenType.Array) return c.Select(x => (string)x).FirstOrDefault(x => x == "write0" || x == "write1") ?? "hardware";
             return (string)c;
-        }
-
-        // Each conversion takes conversionMicroseconds of virtual time. The model does not work the time out from
-        // the ADC clock and the sampling time: that is a stated limit.
-        private void AfterConversionTime(Action a)
-        {
-            machine.ScheduleAction(TimeInterval.FromMicroseconds(conversionMicroseconds), _ => a());
         }
 
         // What the manual says hardware does "when done" (calibration, ready, stop) happens stepMicroseconds later
@@ -692,8 +903,14 @@ namespace Antmicro.Renode.Peripherals.Analog
         private readonly Dictionary<long, uint> values = new Dictionary<long, uint>();
         private readonly Dictionary<string, Tuple<string, int, int>> fields = new Dictionary<string, Tuple<string, int, int>>();
         private readonly Dictionary<int, double> channelVolts = new Dictionary<int, double>();
+        private readonly Dictionary<string, string> notModelled;
+        private readonly Dictionary<uint, uint> factorTable = new Dictionary<uint, uint>();
+        private readonly Queue<uint> results = new Queue<uint>();    // DR's FIFO, the oldest first
         private bool powered, converting, pendingData;
+        private bool held;              // the next conversion waits for the last result to be dealt with
         private List<int> sequence;
-        private int position;
+        private int position;           // the next conversion's place in the sequence
+        private int leftInPart;         // conversions left before a discontinuous group pauses
+        private int run, notReadyRun;   // a scheduled end counts only for the latest start
     }
 }

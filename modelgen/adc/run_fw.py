@@ -41,7 +41,8 @@ def run(repl, elf, adc, addr, words, seconds, volts, renode=None, feed="boardman
         resc = f.name
     try:
         out = subprocess.run([renode, "--disable-gui", "--plain", "--console", resc], capture_output=True,
-                             text=True, timeout=float(os.environ.get('RUN_TIMEOUT', 600))).stdout
+                             input="quit\n", text=True,       # a script that fails leaves Renode at its prompt
+                             timeout=float(os.environ.get('RUN_TIMEOUT', 600))).stdout
     finally:
         os.unlink(resc)
     vals = re.findall(r"^(0x[0-9A-Fa-f]{8})\s*$", out, re.M)

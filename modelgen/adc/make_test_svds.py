@@ -3,9 +3,9 @@
     python3 -I make_test_svds.py <svd root> <out dir>
 
 An SVD under a licence that lets it be shared (ST's Apache-2.0 files, whose header says so) is cut to the
-recipe's ADC block, its header with the licence notice kept as it is. One under ST's end-user licence
-(cmsis-svd-data's STMicro files) is not copied: tests/fetch_modelgen_svds.py fetches it at a pinned commit and
-checks its hash, from the list this writes (fetch.json).
+recipe's ADC block, its header with the licence notice kept as it is. cmsis-svd-data's STMicro files, most of
+them under ST's end-user licence, are not copied: tests/fetch_modelgen_svds.py fetches them at a pinned commit
+and checks their hash, from the list this writes (fetch.json).
 """
 import glob
 import hashlib
@@ -37,14 +37,14 @@ def main(root, out):
         rc = json.load(open(path))
         src = os.path.join(root, rc["svd_file"])
         text = open(src, encoding="utf-8").read()
-        if "SPDX-License-Identifier: Apache-2.0" in text[:2000]:
+        repo, rel = rc["svd_file"].split("/", 1)
+        if "SPDX-License-Identifier: Apache-2.0" in text[:2000] and repo != "cmsis-svd-data":
             dst = os.path.join(out, rc["svd_file"])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, "w", encoding="utf-8") as f:
                 f.write(cut(text, [rc["svd_peripheral"]]))
             print(f"{rc['svd_file']}: cut to {rc['svd_peripheral']}")
             continue
-        repo, rel = rc["svd_file"].split("/", 1)
         commit = subprocess.run(["git", "-C", os.path.join(root, repo), "rev-parse", "HEAD"],
                                 capture_output=True, text=True, check=True).stdout.strip()
         url = subprocess.run(["git", "-C", os.path.join(root, repo), "remote", "get-url", "origin"],

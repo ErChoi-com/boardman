@@ -55,6 +55,7 @@ and interrupts.
 | `gen/newchip.py` | generate and load chips Renode does not ship (`gen/newchips.json`: SVD, core and memory from the datasheet) |
 | `gen/stdata.py` | a chip's interrupts from ST's own per-chip tables (stm32-data-generated) instead of its SVD's |
 | `gen/pdfsvd.py` | a minimal SVD from a reference manual's text (`pdftotext -layout`), for a chip with no SVD |
+| `adc/build.py` | puts a chip's own ADC in its generated model, from a recipe written from its reference manual (`adc/recipes/`; how to write one: `adc/PROCEDURE.md`; the tests: `adc/tests/`) |
 | `fw/` | a bring-up firmware (GPIO, timer, ADC, UART) and `run.py`, which boots it on each new chip's model |
 | `svdx/` | extra SVD sources (vendor packs) |
 | `run/` | one-off analysis and debug scripts from the evaluation |
@@ -74,6 +75,9 @@ work as well from their reference manual's text alone.
 Interrupts (2026-12-22, same pair set, fresh inputs, 738 shipped blocks): the right lines on 554, from 494 at
 2ad8e4d; with ST's tables read where they exist, the SVD's own declarations otherwise, and names only for blocks
 nothing gives a line (`reports/irq_wiring.md`).
+STM32L151, G0, G4, L4, H5 and U5, one chip each: ADC, DMA and interrupts pass firmware tests written from ST's
+manuals (`reports/newer_stm32.md`, with what is not modelled). `adc/build.py` is a step of its own: without it a
+generated model has the ADC class Renode's own files suggest.
 Details: `reports/local_fixes.md`. Known gaps: `reports/merge_report.md`, `reports/svd_audited.md`.
 
 ## Inputs (not in the repo)

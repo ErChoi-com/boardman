@@ -28,6 +28,7 @@ import stdata
 EXAMPLES = 2          # different observations (a signal's channels, the numbers wired) that must show a (class,
                       # output) signal before it is used; two chips with one table and one wiring are one
 AGREE = 0.9           # share of a target class's example links that must fit one numbering to use it
+OWN_OFFSET = {"DMA.BoardmanGpdma": 0}    # our own class: its inputs are ST's request numbers
 CH = re.compile(r"^(.+)_CH(\d+)$")
 
 
@@ -300,7 +301,7 @@ def links(gen: dict, device: str, model: dict, catalogue=None) -> list:
                 if t is None:
                     skipped.add(f"{n} {c} (target at {ta:#x} not generated)")
                     continue
-                off = model["offset"].get(gen[t]["type"])
+                off = model["offset"].get(gen[t]["type"], OWN_OFFSET.get(gen[t]["type"]))
                 if off is None:
                     skipped.add(f"{n} {c} ({gen[t]['type']}: numbering not learned)")
                     continue
