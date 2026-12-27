@@ -13,7 +13,7 @@ import importlib.util
 import os
 import sys
 
-CORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "kicad_mcp", "renode_stub.py")
+CORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "kicad_mcp", "datasheets", "renode_stub.py")
 
 _spec = importlib.util.spec_from_file_location("renode_stub", CORE)
 _core = importlib.util.module_from_spec(_spec)

@@ -1,0 +1,40 @@
+# Map
+
+An arrow means "uses", also through the folders between. A link that would point up is not allowed.
+`tests/test_folders.py` checks this and lists the few old upward links, and the circles inside a folder, that are
+still to go. [docs/modules.md](docs/modules.md) says what each module does.
+
+```mermaid
+graph TD
+  server[server.py] --> top[kicad_mcp: families, tool_profiles, recipes]
+  top --> explore --> design --> output --> generated_tests --> sim --> silicon --> datasheets --> checks
+  checks --> lib --> pcb --> sch --> calc --> kicad
+  sim --> renode[data/renode]
+  explore & pcb --> vendored[_copper, _mixelpixx]
+  every[every folder] --> app[app.py]
+  modelgen -. one file, by path .-> datasheets
+  modelgen --> renode
+  partscore
+```
+
+In `kicad_mcp/`, highest first:
+
+- `explore/`: many layouts or drawings tried and scored, the best one written.
+- `design/`: the project as a whole: create, batch edits, schematic to board, checkpoints, a design from one netlist.
+- `output/`: what leaves the project: exports, the order package, prices, Gerber viewer, drawing sheets.
+- `generated_tests/`: the tests the tools write for a design, and the property templates they use.
+- `sim/`: firmware running on the board as drawn: Renode, avr8js, rp2040js, USB, the test bench, with ngspice.
+- `silicon/`: chips of your own, in Verilog: described, compiled, tested, laid out; the chips themselves are outside the package.
+- `datasheets/`: register tables read from datasheets, and the Renode models made from them.
+- `checks/`: is the design right: ERC and DRC, voltages, stress, signals, copper, the project's intent.
+- `lib/`: symbol and footprint libraries, their editors, plugins.
+- `pcb/`: everything on a board: parts, tracks, zones, rules, placement, routing.
+- `sch/`: everything on a schematic: symbols, wires, sheets, drawing and tidying it.
+- `calc/`: calculators; they know nothing of a design.
+- `kicad/`: KiCad itself: where it is, kicad-cli, the file format.
+- `app.py`: the MCP server object, tool groups and families, and the open board. `answer.py`, `compact.py`: how much of an
+  answer is sent, and its short form.
+- `_copper/`, `_mixelpixx/`: other projects' code, unchanged (THIRD_PARTY_NOTICES.md). `legacy/`: the archived Freerouting runner.
+- `bench.py`, `fwsim.py`, `design_check.py`: addresses that people's commands and files use; they only forward.
+
+Beside it: `modelgen/` makes Renode models of whole chips, as plain scripts. `partscore/` scores parts, on its own.

@@ -10,7 +10,7 @@ from . import check as C
 from .description import PART, load
 from .layout import FOLDER
 
-EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "chips"
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "chips"
 NOT_COPIED = (C.WAVES, FOLDER, "firmware", "__pycache__")
 
 

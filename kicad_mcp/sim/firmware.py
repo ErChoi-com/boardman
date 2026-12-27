@@ -938,7 +938,7 @@ def renode_args(home: Path) -> list[str]:
 
 def watch_owner() -> str:
     """The monitor command with which a Renode ends when this process is gone, even killed in the middle of a run."""
-    script = [ord(c) for c in str((Path(__file__).parent / "data" / "renode" / "watch.py").resolve())]
+    script = [ord(c) for c in str((Path(__file__).parents[1] / "data" / "renode" / "watch.py").resolve())]
     return f"python \"OWNER = {os.getpid()}; execfile(''.join(map(unichr, {script})))\""
 
 

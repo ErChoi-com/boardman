@@ -819,7 +819,7 @@ def _stale_zones(pcb: Path) -> list[dict]:
             side = pcb.with_suffix(ext)
             if side.is_file():
                 shutil.copy2(side, cp.with_suffix(ext))
-        worker = Path(__file__).with_name("_fill_worker.py")
+        worker = Path(__file__).parents[1] / "kicad" / "_fill_worker.py"
         r = subprocess.run([sys.executable, str(worker), str(cp)], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, timeout=FILL_TIMEOUT_S, env={**os.environ})
         if r.returncode != 0:

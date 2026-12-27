@@ -57,8 +57,8 @@ from pathlib import Path
 from ..datasheets import register_check as RC
 from ..datasheets import renode_stub as RS
 
-DATA = Path(__file__).parent / "data" / "renode_classes.json"
-TABLES_DIR = Path(__file__).parent / "data" / "register_tables"
+DATA = Path(__file__).parents[1] / "data" / "renode_classes.json"
+TABLES_DIR = Path(__file__).parents[1] / "data" / "register_tables"
 PROJECT_TABLES = "register_tables"   # folder next to the project's root schematic for the user's own tables
 REGISTER_TABLE = "register_table"    # `model` of an attached part whose Renode model is generated from a table
 OWN_CHIP = "own_chip"                # `model` of one that is a chip of the user's own (silicon/)

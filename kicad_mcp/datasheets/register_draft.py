@@ -19,7 +19,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-VOCAB = Path(__file__).parent / "data" / "register_vocab.json"
+VOCAB = Path(__file__).parents[1] / "data" / "register_vocab.json"
 REGISTER_MAP, BIT_LAYOUT = "register_map", "bit_layout"
 BITS_PER_BYTE = 8
 DEFAULT_WIDTH = 8
