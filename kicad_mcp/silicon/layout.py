@@ -11,35 +11,40 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
+import tempfile
 from pathlib import Path
 
 from ..verdict import verdict
 from .build import Built, _find, _run, builds_dir, shortened
+from .description import Description
 
 KIT = "gf180mcuD"
 CELLS = "gf180mcu_fd_sc_mcu7t5v0"
 LIBERTY = f"libs.ref/{CELLS}/lib/{CELLS}__tt_025C_5v00.lib"
 FOLDER = "layout"                   # beside the chip.json
 SECONDS = 7200.0
-LOG = "librelane.log"
+ERROR_LINES = 12
+LOG, ENDED = "librelane.log", "ended"
 KLAYOUT_MIN = (0, 30)             # 0.28 stops with an error in this kit's rules
 HOW_TO_GET = ("Linux and macOS: pip install librelane in a Python environment of its own, then LIBRELANE=<that environment>/bin. "
               "Windows: only in WSL 2, with boardman in it too")
-# name: (LibreLane's metric, which counts the faults; the report that lists them, in the run's folder)
 KLAYOUT_RULES, ON_GATES = "design rules (KLayout)", "its own tests on the gates"
+# name: (LibreLane's metric, which counts the faults; the step that counts them, by its folder in the run; the report in there).
+# Earlier steps give some of these numbers too, before the layout is finished: without that step's folder a number doesn't count
 CHECKS = {
-    "design rules (Magic)": ("magic__drc_error__count", "*-magic-drc/reports/drc.magic.rpt"),
-    KLAYOUT_RULES: ("klayout__drc_error__count", "*-klayout-drc/reports/*.lyrdb"),
-    "layout against gates": ("design__lvs_error__count", "*-netgen-lvs/reports/*.rpt"),
-    "wiring rules": ("route__drc_errors", "*-openroad-detailedrouting/*.drc"),
-    "overlapping cells": ("magic__illegal_overlap__count", "*-magic-spiceextraction/*.log"),
-    "antenna rules": ("route__antenna_violation__count", "*-openroad-checkantennas*/reports/*.rpt"),
-    "unconnected pins": ("design__critical_disconnected_pin__count", "*-odb-reportdisconnectedpins/*.log"),
-    "power wiring": ("design__power_grid_violation__count", "*-openroad-generatepdn/*.log"),
-    "two layout writers agree": ("design__xor_difference__count", "*-klayout-xor/xor.xml"),
-    "setup time": ("timing__setup_vio__count", "*-openroad-stapostpnr/summary.rpt"),
-    "hold time": ("timing__hold_vio__count", "*-openroad-stapostpnr/summary.rpt"),
+    "design rules (Magic)": ("magic__drc_error__count", "magic-drc", "reports/drc.magic.rpt"),
+    KLAYOUT_RULES: ("klayout__drc_error__count", "klayout-drc", "reports/*.lyrdb"),
+    "layout against gates": ("design__lvs_error__count", "netgen-lvs", "reports/*.rpt"),
+    "wiring rules": ("route__drc_errors", "openroad-detailedrouting", "*.drc"),
+    "overlapping cells": ("magic__illegal_overlap__count", "magic-spiceextraction", "feedback.txt"),
+    "antenna rules": ("route__antenna_violation__count", "openroad-checkantennas", "reports/antenna_summary.rpt"),
+    "unconnected pins": ("design__critical_disconnected_pin__count", "odb-reportdisconnectedpins", "*.log"),
+    "power wiring": ("design__power_grid_violation__count", "openroad-generatepdn", "*-errors.rpt"),
+    "two layout writers agree": ("design__xor_difference__count", "klayout-xor", "xor.xml"),
+    "setup time": ("timing__setup_vio__count", "openroad-stapostpnr", "summary.rpt"),
+    "hold time": ("timing__hold_vio__count", "openroad-stapostpnr", "summary.rpt"),
 }
 # Above what the kit's settings recommend, which is not a rule of the factory's
 ADVICE = {"wires with a higher load": "design__max_cap_violation__count", "wires to more inputs": "design__max_fanout_violation__count",
@@ -49,8 +54,8 @@ TO_VERILOG = """import sys
 from pyosys import libyosys as ys
 liberty, netlist, top, out = sys.argv[1:]
 design = ys.Design()
-for c in (f"read_liberty -ignore_miss_func -ignore_miss_dir -ignore_miss_data_latch {liberty}", f"read_verilog {netlist}",
-          f"hierarchy -check -top {top}", "flatten", "proc", "opt_clean", "check -assert", f"write_verilog -noattr {out}"):
+for c in (f'read_liberty -ignore_miss_func -ignore_miss_dir -ignore_miss_data_latch "{liberty}"', f'read_verilog "{netlist}"',
+          f"hierarchy -check -top {top}", "flatten", "proc", "opt_clean", "check -assert", f'write_verilog -noattr "{out}"'):
     ys.run_pass(c, design)
 """
 
@@ -72,17 +77,25 @@ def _config(built: Built) -> dict:
             "CLOCK_PORT": built.pins[built.number(d.clock)].name, "CLOCK_PERIOD": round(1e9 / d.hz, 3)}
 
 
+def _last(run: Path, step: str) -> Path | None:
+    """The folder of the last time LibreLane ran the step to its end (47-openroad-checkantennas-1), or None."""
+    done = [(int(m[1]), p.parent) for p in run.glob(f"*-{step}*/state_out.json") if (m := re.fullmatch(rf"(\d+)-{step}(-\d+)?", p.parent.name))]
+    return max(done)[1] if done else None
+
+
 def faults(metrics: dict, run: Path) -> tuple[list, list, dict]:
     """(names that passed, [{check, faults, report}] that failed, {name: why} of those that gave no number)."""
     passed, failed, unknown = [], [], {}
-    for name, (metric, report) in CHECKS.items():
-        n = metrics.get(metric)
-        if isinstance(n, bool) or not isinstance(n, (int, float)):
+    for name, (metric, step, report) in CHECKS.items():
+        n, ran = metrics.get(metric), _last(run, step)
+        if ran is None:
+            unknown[name] = "LibreLane didn't run it"
+        elif isinstance(n, bool) or not isinstance(n, (int, float)):
             unknown[name] = "LibreLane gave no result"
         elif n == 0:
             passed.append(name)
         else:
-            at = next(iter(sorted(run.glob(report))), None)
+            at = next(iter(sorted(ran.glob(report))), None)
             failed.append({"check": name, "faults": int(n), **({"report": str(at)} if at else {})})
     return passed, failed, unknown
 
@@ -123,50 +136,75 @@ def _klayout() -> tuple[Path | None, str]:
     return Path(w), ""
 
 
-def flow(work: Path, *more, seconds: float = SECONDS) -> subprocess.CompletedProcess:
-    """LibreLane with the settings of work/config.json; what it makes is in work/runs/run, what it says in work/librelane.log."""
-    exe, kit = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit()
-    klayout, _ = _klayout()
-    path = os.pathsep.join([*([str(klayout.parent)] if klayout else []), os.environ.get("PATH", "")])
-    r = _run([exe, "--manual-pdk", "--pdk-root", kit.parent, "--pdk", KIT, "--scl", CELLS, "--design-dir", work, "--run-tag", "run",
-              "--overwrite", "--hide-progress-bar", *([] if klayout else ["--skip", "KLayout.DRC"]), *more, work / "config.json"],
-             work, seconds, exe, {"PATH": path})
-    (work / LOG).write_text(r.stdout + r.stderr, encoding="utf-8")
-    return r
+def flow(work: Path, *more, seconds: float = SECONDS) -> int:
+    """LibreLane with the settings of work/config.json; what it makes is in work/runs/run, what it says in work/librelane.log.
+    Returns its exit code: not 0 also when it finished and one of its checks failed."""
+    exe, kit, (klayout, _) = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit(), _klayout()
+    path = os.pathsep.join(str(p) for p in (exe.parent, klayout and klayout.parent, os.environ.get("PATH")) if p)
+    cmd = [exe, "--manual-pdk", "--pdk-root", kit.parent, "--pdk", KIT, "--scl", CELLS, "--design-dir", work, "--run-tag", "run",
+           "--hide-progress-bar", *([] if klayout else ["--skip", "KLayout.DRC"]), *more, work / "config.json"]
+    with open(work / LOG, "wb") as log:
+        # a session of its own: at the end of the time the programs it started must stop with it
+        p = subprocess.Popen([str(c) for c in cmd], cwd=work, env={**os.environ, "PATH": path}, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            return p.wait(seconds)
+        except subprocess.TimeoutExpired:
+            if hasattr(os, "killpg"):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.kill()
+            p.wait()
+            raise
+
+
+def _work(desc: Description) -> Path:
+    """A new folder for one run, so that nothing in it is an earlier run's. The chip's finished ones (100 MB each) are deleted."""
+    name = f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
+    all_runs = builds_dir() / FOLDER
+    all_runs.mkdir(parents=True, exist_ok=True)
+    for old in all_runs.glob(f"{name}-*"):
+        if (old / ENDED).exists():
+            shutil.rmtree(old, ignore_errors=True)
+    return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=all_runs))
 
 
 def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     """Lay the chip out and check it. tests(gates.v) runs the chip's own tests on the gates and returns their verdict.
-    {status, passed, why?, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, size_um, cells,
-    fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}"""
+    {status, passed, why?, checks_passed: [names], checks_failed: [{check, faults, report?}], above_the_kits_advice?, own_settings?,
+    size_um, cells, fastest_clock_mhz, power_mw, files: {log, gds, picture, gates}}"""
     desc = built.description
     exe, kit = _find("LIBRELANE", ("librelane",), how=HOW_TO_GET), _kit()
     out = desc.folder / FOLDER
     out.mkdir(exist_ok=True)
-    work = builds_dir() / FOLDER / f"{desc.part.lower()}-{hashlib.sha256(str(desc.path).encode()).hexdigest()[:12]}"
-    work.mkdir(parents=True, exist_ok=True)
+    made = {k: out / f"{desc.top}.{end}" for k, end in (("gds", "gds"), ("picture", "png"), ("gates", "gates.v"))}
+    for f in made.values():
+        f.unlink(missing_ok=True)       # an earlier layout isn't this Verilog's
+    work = _work(desc)
     (work / "config.json").write_text(json.dumps(_config(built), indent=1), encoding="utf-8")
     try:
-        r = flow(work, seconds=seconds)
+        code = flow(work, seconds=seconds)
     except subprocess.TimeoutExpired:
-        return verdict([], f"the layout was still being made after {seconds:g} s: stopped")
+        return {**verdict([], f"no layout: it was still being made after {seconds:g} s and was stopped"), "files": {"log": str(work / LOG)}}
+    finally:
+        (work / ENDED).touch()
     run, files = work / "runs" / "run", {"log": str(work / LOG)}
     final = run / "final"
+    said = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in (run / "error.log",) if f.is_file()).strip()
+    said = said or (work / LOG).read_text(encoding="utf-8", errors="replace")
+    said = "\n".join([ln.rstrip() for ln in said.splitlines() if ln.strip()][-ERROR_LINES:])       # the rest is in files' log
     if not (final / "metrics.json").is_file():
-        said = run / "error.log"
-        why = said.read_text(encoding="utf-8", errors="replace") if said.is_file() else r.stderr or r.stdout[-4000:]
-        return {**verdict(True, f"LibreLane stopped before the layout was finished: {shortened(why, f'{desc.part}-layout')}"), "files": files}
+        return {**verdict([], f"no layout: LibreLane stopped before it was finished: {said}"), "files": files}
     metrics = json.loads((final / "metrics.json").read_text(encoding="utf-8"))
     passed, failed, unknown = faults(metrics, run)
+    if code and not failed:
+        unknown["the rest of LibreLane's checks"] = f"it ended with an error: {said}"
     for key, at in (("gds", f"gds/{desc.top}.gds"), ("picture", f"render/{desc.top}.png")):
         if (final / at).is_file():
-            files[key] = str(shutil.copy2(final / at, out))
-    gates = out / f"{desc.top}.gates.v"
-    gates.unlink(missing_ok=True)
-    trouble = _gates(exe, kit, final / "nl" / f"{desc.top}.nl.v", desc.top, gates)
-    on_gates = verdict([], f"the gates could not be turned into Verilog: {trouble}") if trouble else tests(gates)
+            files[key] = str(shutil.copy2(final / at, made[key]))
+    trouble = _gates(exe, kit, final / "nl" / f"{desc.top}.nl.v", desc.top, made["gates"])
+    on_gates = verdict([], f"the gates could not be turned into Verilog: {trouble}") if trouble else tests(made["gates"])
     if not trouble:
-        files["gates"] = str(gates)
+        files["gates"] = str(made["gates"])
     if on_gates["passed"]:
         passed.append(ON_GATES)
     elif on_gates["passed"] is None:
@@ -179,4 +217,5 @@ def lay_out(built: Built, tests, seconds: float = SECONDS) -> dict:
     why = "Not checked: " + "; ".join(f"{n}: {w}" for n, w in unknown.items()) if unknown else None
     above = {what: n for what, m in ADVICE.items() if (n := metrics.get(m))}
     return {**verdict(failed, why, partly=bool(passed)), "checks_passed": passed, "checks_failed": failed,
-            **({"above_the_kits_advice": above} if above else {}), **_measured(metrics), "files": files}
+            **({"above_the_kits_advice": above} if above else {}), **({"own_settings": desc.layout} if desc.layout else {}),
+            **_measured(metrics), "files": files}

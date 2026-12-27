@@ -70,7 +70,7 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
     {"lines": the part's .repl lines, "gpio": {port: [[line, pin number]]} for the microcontroller's outputs, "port": a port
     one of the pins is on (or None), "notes": what the simulation leaves out, "spi": {sck, mosi, miso, cs: symbol pin}}.
     outputs: the MCU pins (PA5) the firmware's pin file says it drives; None without that file."""
-    from ..firmware import _renode_port, pin_name
+    from ..firmware import _ground, _renode_port, pin_name
     from ..renode_parts import _mcu_pins_on
     d, symbol = built.description, S.parts[ref].get("pins", {})
     nets, nums = {}, {}
@@ -96,7 +96,8 @@ def wire(S, ref: str, built: Built, outputs: set | None) -> dict:
             if role is None and not p.output:
                 out["notes"].append(f"input {p.name} is joined to nothing and was simulated as 0")
             continue
-        gpios = [g for n in _mcu_pins_on(S, net) if (g := pin_name(S.pin(S.mcu, n).get("name"))) and _renode_port(g)]
+        rail = _ground(net) or S.supply(net)        # a pull-up elsewhere on the rail doesn't bring its MCU pin here
+        gpios = [] if rail else [g for n in _mcu_pins_on(S, net) if (g := pin_name(S.pin(S.mcu, n).get("name"))) and _renode_port(g)]
         level = None if p.output else _idle_level(S, net)
         if level is not None and gpios and role != "cs" and not set(gpios) & (outputs or set()):
             # Renode would give the pin the 0 of an MCU pin that nobody drives

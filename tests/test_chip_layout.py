@@ -8,9 +8,11 @@ need only Verilator.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -23,7 +25,8 @@ from kicad_mcp.silicon.description import load
 from kicad_mcp.verdict import verdict
 
 CHIPS = Path(__file__).resolve().parent.parent / "examples" / "chips"
-CLEAN = {metric: 0 for metric, _ in L.CHECKS.values()}
+CLEAN = {metric: 0 for metric, _, _ in L.CHECKS.values()}
+STEPS = [step for _, step, _ in L.CHECKS.values()]
 PLANT = """import json, sys
 import klayout.db as db
 state, out = json.load(open(sys.argv[1])), sys.argv[2]
@@ -47,20 +50,28 @@ def _installed() -> bool:
 real = pytest.mark.skipif(not _installed(), reason="LibreLane or its chip kit isn't here: CI's job 'chip layout' has them")
 
 
-def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "") -> dict:
-    """What lay_out says when LibreLane measured this (None: it stopped with `error` before it had a layout)."""
+def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = None, error: str = "", code: int = 0, steps=STEPS, settings=None) -> dict:
+    """What lay_out says when LibreLane ran these steps, measured this (None: it stopped before it had a layout), wrote `error`
+    and ended with this code."""
     chip = shutil.copytree(CHIPS / "btn8", work / "btn8", ignore=shutil.ignore_patterns("waves", "layout"), dirs_exist_ok=True)
+    if settings:
+        f = chip / "chip.json"
+        f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "layout": settings}), encoding="utf-8")
 
     def flow(folder, *_, **__):
+        (folder / L.LOG).write_text(error, encoding="utf-8")
+        if metrics is None:
+            return code
         run = folder / "runs" / "run"
-        shutil.rmtree(run, ignore_errors=True)
-        (run / "final").mkdir(parents=True)
-        (run / "error.log").write_text(error, encoding="utf-8")
-        (run / "65-magic-drc" / "reports").mkdir(parents=True)
-        (run / "65-magic-drc" / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
-        if metrics is not None:
-            (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
-        return subprocess.CompletedProcess([], 0, "", "")
+        for i, step in enumerate(steps):
+            (run / f"{i}-{step}" / "reports").mkdir(parents=True, exist_ok=True)
+            (run / f"{i}-{step}" / "state_out.json").write_text("{}", encoding="utf-8")
+        for f in run.glob("*-magic-drc"):
+            (f / "reports" / "drc.magic.rpt").write_text("", encoding="utf-8")
+        (run / "final" / "gds").mkdir(parents=True)
+        (run / "final" / "gds" / "btn8.gds").write_text("", encoding="utf-8")
+        (run / "final" / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
+        return code
 
     monkeypatch.setattr(L, "flow", flow)
     monkeypatch.setattr(L, "_find", lambda *_, **__: Path("librelane"))
@@ -72,12 +83,15 @@ def _told(monkeypatch, work: Path, metrics: dict | None, gates: dict | None = No
 def test_a_check_that_gave_no_result_is_not_passed(work, monkeypatch):
     """Each check in turn: a fault counted fails the layout, and a number that is missing never reads as passed."""
     assert _told(monkeypatch, work, CLEAN)["passed"] is True
-    for name, (metric, _) in L.CHECKS.items():
+    for name, (metric, step, _) in L.CHECKS.items():
         r = _told(monkeypatch, work, {**CLEAN, metric: 3})
         assert r["passed"] is False and [(f["check"], f["faults"]) for f in r["checks_failed"]] == [(name, 3)], (name, r)
         for gone in ({k: v for k, v in CLEAN.items() if k != metric}, {**CLEAN, metric: None}, {**CLEAN, metric: "Infinity"}):
             r = _told(monkeypatch, work, gone)
             assert r["passed"] is None and name in r["why"] and name not in r["checks_passed"], (name, r)
+        # an earlier step's number for it, and the step that has the last word was switched off
+        r = _told(monkeypatch, work, CLEAN, steps=[s for s in STEPS if s != step])
+        assert r["passed"] is None and name in r["why"] and name not in r["checks_passed"], (name, r)
     r = _told(monkeypatch, work, {})
     assert r["passed"] is None and len(r["why"].split("; ")) == len(L.CHECKS), r
     assert _told(monkeypatch, work, {**CLEAN, "magic__drc_error__count": 1})["checks_failed"][0]["report"].endswith("drc.magic.rpt")
@@ -91,10 +105,39 @@ def test_the_gates_are_judged_by_the_chips_own_tests(work, monkeypatch):
     assert r["passed"] is None and "there is no test.py" in r["why"], r
 
 
-def test_a_layout_that_was_not_finished_says_where_it_stopped(work, monkeypatch):
-    r = _told(monkeypatch, work, None, error="\n".join(f"line {i}" for i in range(500)))
-    assert r["passed"] is False and "line 0" in r["why"] and r["why"].count("\n") < 30, r
-    assert re.search(r"all of them: (.*)\]", r["why"]) and "log" in r["files"], r
+def test_an_earlier_layout_is_never_this_ones_result(work, monkeypatch):
+    """Catches: LibreLane stops before it starts a run, and the last run's numbers and files are taken for this one's."""
+    good = _told(monkeypatch, work, CLEAN)
+    assert good["passed"] is True and Path(good["files"]["gds"]).is_file(), good
+    r = _told(monkeypatch, work, None, error="\n".join(f"line {i}" for i in range(500)), code=1)
+    assert r["passed"] is None and "checks_passed" not in r and not Path(good["files"]["gds"]).exists(), r
+    assert "line 499" in r["why"] and r["why"].count("\n") < 30 and Path(r["files"]["log"]).is_file(), r
+    assert not Path(good["files"]["log"]).exists(), "an ended run of 100 MB was left behind"
+
+
+def test_an_error_that_no_check_counts_is_not_passed(work, monkeypatch):
+    r = _told(monkeypatch, work, CLEAN, error="something else went wrong", code=2, settings={"FP_CORE_UTIL": 40})
+    assert r["passed"] is None and "something else went wrong" in r["why"] and r["own_settings"] == {"FP_CORE_UTIL": 40}, r
+
+
+@pytest.mark.skipif(os.name == "nt", reason="LibreLane has no Windows build")
+def test_a_layout_that_takes_too_long_is_stopped_with_all_it_started(work, monkeypatch):
+    fake = work / "librelane"
+    fake.write_text("#!/bin/sh\nsleep 600 & echo $! > child\nwait\n", encoding="utf-8")
+    fake.chmod(0o755)
+    flow = L.flow
+    _told(monkeypatch, work, CLEAN)
+    monkeypatch.setattr(L, "flow", flow)
+    monkeypatch.setattr(L, "_find", lambda *_, **__: fake)
+    r = L.lay_out(build(load(work / "btn8")), None, seconds=2)
+    assert r["passed"] is None and "after 2 s" in r["why"], r
+    child = Path(r["files"]["log"]).with_name("child").read_text(encoding="utf-8").strip()
+    for _ in range(50):
+        state = subprocess.run(["ps", "-o", "stat=", "-p", child], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"process {child} still runs: {state}")
 
 
 def test_a_chip_that_fails_its_tests_is_not_laid_out(work, monkeypatch):
@@ -118,8 +161,8 @@ def test_an_old_or_missing_klayout_is_named(work, monkeypatch):
 
 @pytest.fixture(scope="module")
 def laid(tmp_path_factory):
-    """BTN8 laid out for real, once: (check()'s result, the folder LibreLane worked in)."""
-    chip = shutil.copytree(CHIPS / "btn8", tmp_path_factory.mktemp("chip") / "btn8", ignore=shutil.ignore_patterns("waves", "layout"))
+    """BTN8 laid out for real, once, in a folder with a space in its name: (check()'s result, the folder LibreLane worked in)."""
+    chip = shutil.copytree(CHIPS / "btn8", tmp_path_factory.mktemp("chip") / "my chip", ignore=shutil.ignore_patterns("waves", "layout"))
     r = C.check(chip, "layout")
     return r, Path(r["layout"]["files"]["log"]).parent
 

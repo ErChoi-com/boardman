@@ -124,8 +124,7 @@ def _verilator_root(exe: Path) -> Path:
 
 def _run(cmd: list, cwd: Path, seconds: float, exe: Path, env: dict | None = None) -> subprocess.CompletedProcess:
     # on Windows a compiler finds its own DLLs through PATH
-    env = {**os.environ, **(env or {})}
-    env["PATH"] = os.pathsep.join([str(exe.parent), env.get("PATH", "")])
+    env = {**os.environ, **(env or {}), "PATH": f"{exe.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     return subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=seconds, stdin=subprocess.DEVNULL)
 

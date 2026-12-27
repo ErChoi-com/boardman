@@ -97,7 +97,9 @@ kit's settings recommend, which is no rule of the factory's. The layout (`.gds`)
 folder.
 
 - The clock is the `hz` of `chip.json`. Pins are taken to change within a fifth of a clock period of it, LibreLane's default.
-- LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room.
+- LibreLane's own settings go under `layout` in `chip.json`, for example `"layout": {"FP_CORE_UTIL": 40}` for more room. The result
+  repeats them as `own_settings`, since some change what is checked; a check that one of them switches off is "not checked".
+- The layout and its files are always this run's: the last ones are deleted first. boardman answers nothing else while it runs.
 - **It is a block, not a chip to order.** It has no pads, no protection against static, no seal ring and no package, and how evenly metal
   covers it (density) isn't checked. boardman sends nothing to a factory.
 - The tests on the gates have no delays in them. The timing checks cover those.

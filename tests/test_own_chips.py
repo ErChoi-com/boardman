@@ -365,6 +365,10 @@ def test_wires_that_would_not_work_do_not_work_here(work):
     sch, pins = _board(work, "pulled", {"U2": QDEC16}, {**nets, "RST": ["U1.PB0", "U2.RST_N"]}, pulled=["RST"])
     r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
     assert "id 81 ok" in r["uart"]["usart1"] and any("rst_n is held at 1" in m for m in r["not_modelled"]), r
+    # the same rail holds RST_N itself and, over a resistor, CS: the firmware's CS pin must not move RST_N with it
+    sch, pins = _board(work, "cspull", {"U2": QDEC16}, nets, pulled=["CS"])
+    r = F.run_firmware(sch, elf, pins, seconds=0.01, chips=str(QDEC16))
+    assert "id 81 ok" in r["uart"]["usart1"] and not any("rst_n" in m for m in r["not_modelled"]), r
 
 
 def test_two_of_one_chip_on_one_bus(work):
