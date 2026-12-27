@@ -645,3 +645,16 @@ def test_a_capacitors_type_is_read_from_what_states_it():
                 kind("10u/16V/Tant"), kind(Material="Tantalum", lib=alu), kind(lib=alu, Description="CAP TANT 10UF 10% 16V"),
                 kind(lib=alu, CapacitorType="Tantalum"), kind(lib=alu, Category="Tantalum Capacitors")):
         assert got == "tantalum", got
+
+
+def test_the_tables_ratings_are_the_datasheets_limits():
+    """Each regulator's figures as its datasheet guarantees them over temperature: TI SNVS124 and SNVS107 (switch saturation at 3 A, lowest
+    oscillator frequency), SLVS561 and SNOS412 (800 mA; dropout at 800 mA for the commercial and the I grade), ST LD1117 and AMS1117 (800 mA).
+    Catches: a typical figure, or a neighbour's (TLV1117 at 1 A, LM2576 at 1.5 V) called a maximum."""
+    from types import SimpleNamespace as NS
+    for value, want in {"LM2596S-ADJ": {"i_max": 3.0, "vdo": 1.5, "fsw": 110e3}, "LM2576T-5": {"i_max": 3.0, "vdo": 2.0, "fsw": 42e3},
+                        "TLV1117-33": {"i_max": 0.8, "vdo": 1.3}, "TLV1117IDCYR": {"i_max": 0.8, "vdo": 1.4}, "LM1117MP-3.3": {"i_max": 0.8, "vdo": 1.3},
+                        "LM1117IMP-ADJ": {"i_max": 0.8, "vdo": 1.4}, "LD1117S33TR": {"i_max": 0.8, "vdo": 1.3}, "AMS1117-3.3": {"i_max": 0.8, "vdo": 1.3},
+                        "LM317T": {"i_max": 1.5, "vdo": 3.0}}.items():
+        d, src = _S()._data(NS(parts={"U1": {"value": value}}, it={"parts": {}}), "U1")
+        assert {k: d[k] for k in want} == want and "table" in src["i_max"], (value, d)

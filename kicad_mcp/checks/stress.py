@@ -103,13 +103,14 @@ NOT_CHECKED = ["inrush and hot-plug (needs a transient run)", "polyfuse trip tim
                "track and via current on the PCB copper", "switching-regulator dissipation",
                "discontinuous-mode bucks at light load"]
 
-# datasheet facts (maximum or worst-case figures), matched on the part's Value
+# datasheet facts (maximum or worst-case figures, over temperature), matched on the part's Value; the first that fits counts.
+# fsw: the lowest, where an inductor's ripple is largest. vdo of a buck: what its switch drops at full current.
 _TABLE = [
-    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 150e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 52e3, "eff": 0.75, "vdo": 1.5, "tj_max": 125.0}),
-    (r"AMS1117|LD1117|TLV1117", {"kind": "linear", "i_max": 1.0, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.2, "iq": 0.01, "tj_max": 125.0}),
-    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 2.5, "iq": 0.01, "tj_max": 125.0}),
+    (r"LM2596", {"kind": "buck", "i_max": 3.0, "fsw": 110e3, "eff": 0.73, "vdo": 1.5, "tj_max": 125.0}),                # TI SNVS124
+    (r"LM2576", {"kind": "buck", "i_max": 3.0, "fsw": 42e3, "eff": 0.75, "vdo": 2.0, "tj_max": 125.0}),                 # TI SNVS107
+    (r"(TLV|LM)1117I", {"kind": "linear", "i_max": 0.8, "vdo": 1.4, "iq": 0.015, "tj_max": 125.0}),                     # TI SLVS561, SNOS412
+    (r"AMS1117|LD1117|TLV1117|LM1117", {"kind": "linear", "i_max": 0.8, "vdo": 1.3, "iq": 0.01, "tj_max": 125.0}),      # and AMS, ST
+    (r"LM317", {"kind": "linear", "i_max": 1.5, "vdo": 3.0, "iq": 0.01, "tj_max": 125.0}),
     (r"AO3401", {"vds_max": 30.0, "vgs_max": 12.0, "i_max": 4.0, "rds_on": 0.085, "tj_max": 150.0}),
 ]
 # whether a buck's low side is a diode outside the chip (the datasheets' own typical circuits: TI SNVS124, SNVS107, SLVS632, SLVS757,
