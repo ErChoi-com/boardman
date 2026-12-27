@@ -52,11 +52,26 @@ it on. A pin with none of these is in `undecided` and left alone; `pins={"PA3": 
 Run `create` again after a schematic change: it renews its own files, keeps your program, and stops if you edited one of its files.
 
 Yours to write: ADC, PWM, timers, DMA, interrupts, USB, CAN, an STM32's LPUART, low power, and an STM32 clock faster than its internal oscillator (8, 16 or 64 MHz).
+Give such a pin its function all the same, `pins={"PB0": "TIM3_CH3", "PA1": "ADC_IN1"}`: it goes into `pins.json`, where the pin check, the bench and
+the simulation read it. On an STM32F103 `run_firmware` needs it to show a PWM on an LED.
+
+## The clock of an STM32
+
+The simulated SysTick and timers run at the clock that the pin file gives: `"sysclk_hz"` in `pins.json` (the core's), or a `.ioc` file's
+clock tree. When your program sets an APB prescaler, put it beside: `"apb1_prescaler": 4, "apb2_prescaler": 2`. Or give the timers' own clocks,
+`"apb1_timer_hz"` and `"apb2_timer_hz"`. What is missing there is taken as the least that the chip allows, and `not_modelled` says so. An H7 needs none of
+this: Renode follows the clock registers that the program writes, and takes the crystal's frequency from the schematic.
 
 ## What running it does not show
 
-- The simulators don't check a pin's alternate function, a UART's baud rate or I2C timing. The tests compare those of
-  USART1 and I2C1 with the reference manuals on every STM32 family here but F1, and each chip's pin table with KiCad's symbol.
+- The simulators themselves run on with a clock that was never turned on, a wrong alternate function or an impossible baud rate. On an STM32
+  `run_firmware` therefore looks at the registers when the run ends. `errors` has what can't work on the chip: a peripheral or port in use
+  whose clock never came on, a bus pin that isn't set to its peripheral or to another's alternate function, a baud rate register below its
+  least. `set_up_otherwise` lists what only differs from the pin file: a pin in another mode, a clock that is off again, a rate that is none of the
+  usual ones. Not looked at: I2C and SPI timing, and pins that the pin file doesn't have. The bench and the co-simulation don't look at all.
+- The tests compare the registers of USART1 and I2C1 with the reference manuals on every STM32 family here but F1, and each chip's pin table with KiCad's symbol.
+- An ELF built for another STM32 is told by the start-up file or header that its debug information (`-g`) names, or by a stack above the chip's
+  RAM; without either it runs with no word, as many programs for a sister chip do on the real one too.
 - On ATmega, ATtiny and RP2040 no part answers on I2C or SPI.
 - Renode has no F103, F4 or L0 USB, no analog outputs, and on an H753 only SPI4. `not_modelled` in the answer names what the program used.
 - Nothing here writes to a real chip. The project's README has the command for that, for you to run.
@@ -71,7 +86,7 @@ Look at a folder from someone else before you have it built.
 
 ## The compilers
 
-None is needed for boards. When one is missing, the answer says so with these lines. PATH is searched first, then where Arm's installer,
+None is needed for boards. When one is missing, the answer says so with these lines, and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer,
 STM32CubeCLT, the Arduino IDE, PlatformIO and the Pico extension of VS Code put theirs.
 
 | Program | For | Windows | Debian, Ubuntu |

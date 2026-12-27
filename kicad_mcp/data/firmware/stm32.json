@@ -642,6 +642,55 @@
    "USART5_TX": {"PB3": 6, "PC12": 2, "PE10": 6}
   }
  },
+ "clocks": {
+  "stm32f0": {
+   "rcc": "0x40021000",
+   "AHBENR": {"at": "0x14", "DMA": 0, "SRAM": 2, "FLITF": 4, "CRC": 6, "GPIOA": 17, "GPIOB": 18, "GPIOC": 19, "GPIOD": 20, "GPIOF": 22, "TSC": 24, "GPIOE": 21},
+   "APB2ENR": {"at": "0x18", "SYSCFGCOMP": 0, "ADC": 9, "TIM1": 11, "SPI1": 12, "USART1": 14, "TIM16": 17, "TIM17": 18, "DBGMCU": 22, "TIM15": 16, "USART6": 5},
+   "APB1ENR": {"at": "0x1c", "TIM3": 1, "TIM14": 8, "WWDG": 11, "I2C1": 21, "PWR": 28, "TIM6": 4, "SPI2": 14, "USART2": 17, "I2C2": 22, "TIM7": 5, "USART3": 18, "USART4": 19, "USART5": 20, "TIM2": 0, "USB": 23, "CAN": 25, "CRS": 27, "CEC": 30, "DAC": 29}
+  },
+  "stm32f1": {
+   "rcc": "0x40021000",
+   "AHBENR": {"at": "0x14", "DMA1": 0, "SRAM": 2, "FLITF": 4, "CRC": 6, "DMA2": 1, "FSMC": 8, "SDIO": 10},
+   "APB2ENR": {"at": "0x18", "AFIO": 0, "GPIOA": 2, "GPIOB": 3, "GPIOC": 4, "GPIOD": 5, "ADC1": 9, "ADC2": 10, "TIM1": 11, "SPI1": 12, "USART1": 14, "GPIOE": 6, "GPIOF": 7, "GPIOG": 8, "TIM8": 13, "ADC3": 15, "TIM9": 19, "TIM10": 20, "TIM11": 21},
+   "APB1ENR": {"at": "0x1c", "TIM2": 0, "TIM3": 1, "WWDG": 11, "USART2": 17, "I2C1": 21, "CAN1": 25, "BKP": 27, "PWR": 28, "USB": 23, "TIM4": 2, "SPI2": 14, "USART3": 18, "I2C2": 22, "TIM5": 3, "TIM6": 4, "TIM7": 5, "SPI3": 15, "UART4": 19, "UART5": 20, "DAC": 29, "TIM12": 6, "TIM13": 7, "TIM14": 8}
+  },
+  "stm32f4": {
+   "rcc": "0x40023800",
+   "AHB1ENR": {"at": "0x30", "GPIOA": 0, "GPIOB": 1, "GPIOC": 2, "GPIOD": 3, "GPIOE": 4, "GPIOH": 7, "CRC": 12, "DMA1": 21, "DMA2": 22, "GPIOF": 5, "GPIOG": 6, "GPIOI": 8, "BKPSRAM": 18, "CCMDATARAM": 20, "OTGHS": 29, "OTGHSULPI": 30, "ETHMAC": 25, "ETHMACTX": 26, "ETHMACRX": 27, "ETHMACPTP": 28, "GPIOJ": 9, "GPIOK": 10, "DMA2D": 23},
+   "AHB2ENR": {"at": "0x34", "OTGFS": 7, "RNG": 6, "DCMI": 0, "CRYP": 4, "HASH": 5},
+   "AHB3ENR": {"at": "0x38", "FSMC": 0, "QSPI": 1, "FMC": 0},
+   "APB1ENR": {"at": "0x40", "TIM2": 0, "TIM3": 1, "TIM4": 2, "TIM5": 3, "WWDG": 11, "SPI2": 14, "SPI3": 15, "USART2": 17, "I2C1": 21, "I2C2": 22, "I2C3": 23, "PWR": 28, "TIM6": 4, "TIM7": 5, "TIM12": 6, "TIM13": 7, "TIM14": 8, "USART3": 18, "UART4": 19, "UART5": 20, "CAN1": 25, "CAN2": 26, "DAC": 29, "RTCAPB": 10, "FMPI2C1": 24, "UART7": 30, "UART8": 31},
+   "APB2ENR": {"at": "0x44", "TIM1": 0, "USART1": 4, "USART6": 5, "ADC1": 8, "SDIO": 11, "SPI1": 12, "SPI4": 13, "SYSCFG": 14, "TIM9": 16, "TIM10": 17, "TIM11": 18, "TIM8": 1, "ADC2": 9, "ADC3": 10, "SPI5": 20, "EXTIT": 15, "DFSDM1": 24, "SPI6": 21, "SAI1": 22, "LTDC": 26}
+  },
+  "stm32f7": {
+   "rcc": "0x40023800",
+   "AHB1ENR": {"at": "0x30", "GPIOA": 0, "GPIOB": 1, "GPIOC": 2, "GPIOD": 3, "GPIOE": 4, "GPIOF": 5, "GPIOG": 6, "GPIOH": 7, "GPIOI": 8, "GPIOJ": 9, "GPIOK": 10, "CRC": 12, "BKPSRAM": 18, "DTCMRAM": 20, "DMA1": 21, "DMA2": 22, "DMA2D": 23, "ETHMAC": 25, "ETHMACTX": 26, "ETHMACRX": 27, "ETHMACPTP": 28, "OTGHS": 29, "OTGHSULPI": 30},
+   "AHB2ENR": {"at": "0x34", "DCMI": 0, "RNG": 6, "OTGFS": 7, "JPEG": 1, "CRYP": 4, "HASH": 5},
+   "AHB3ENR": {"at": "0x38", "FMC": 0, "QSPI": 1},
+   "APB1ENR": {"at": "0x40", "TIM2": 0, "TIM3": 1, "TIM4": 2, "TIM5": 3, "TIM6": 4, "TIM7": 5, "TIM12": 6, "TIM13": 7, "TIM14": 8, "LPTIM1": 9, "WWDG": 11, "SPI2": 14, "SPI3": 15, "SPDIFRX": 16, "USART2": 17, "USART3": 18, "UART4": 19, "UART5": 20, "I2C1": 21, "I2C2": 22, "I2C3": 23, "I2C4": 24, "CAN1": 25, "CAN2": 26, "CEC": 27, "PWR": 28, "DAC": 29, "UART7": 30, "UART8": 31, "RTC": 10, "CAN3": 13},
+   "APB2ENR": {"at": "0x44", "TIM1": 0, "TIM8": 1, "USART1": 4, "USART6": 5, "ADC1": 8, "ADC2": 9, "ADC3": 10, "SDMMC1": 11, "SPI1": 12, "SPI4": 13, "SYSCFG": 14, "TIM9": 16, "TIM10": 17, "TIM11": 18, "SPI5": 20, "SPI6": 21, "SAI1": 22, "SAI2": 23, "LTDC": 26, "SDMMC2": 7, "DFSDM1": 29, "MDIO": 30}
+  },
+  "stm32h7": {
+   "rcc": "0x58024400",
+   "AHB3ENR": {"at": "0xd4", "MDMA": 0, "DMA2D": 4, "JPGDEC": 5, "FMC": 12, "QSPI": 14, "SDMMC1": 16},
+   "AHB1ENR": {"at": "0xd8", "DMA1": 0, "DMA2": 1, "ADC12": 5, "ETH1MAC": 15, "ETH1TX": 16, "ETH1RX": 17, "USB1OTGHS": 25, "USB1OTGHSULPI": 26, "USB2OTGFS": 27, "USB2OTGFSULPI": 28},
+   "AHB2ENR": {"at": "0xdc", "DCMI": 0, "CRYP": 4, "HASH": 5, "RNG": 6, "SDMMC2": 9, "SRAM1": 29, "SRAM2": 30, "SRAM3": 31},
+   "AHB4ENR": {"at": "0xe0", "GPIOA": 0, "GPIOB": 1, "GPIOC": 2, "GPIOD": 3, "GPIOE": 4, "GPIOF": 5, "GPIOG": 6, "GPIOH": 7, "GPIOI": 8, "GPIOJ": 9, "GPIOK": 10, "CRC": 19, "BDMA": 21, "ADC3": 24, "HSEM": 25, "BKPRAM": 28},
+   "APB3ENR": {"at": "0xe4", "LTDC": 3, "WWDG1": 6},
+   "APB1LENR": {"at": "0xe8", "TIM2": 0, "TIM3": 1, "TIM4": 2, "TIM5": 3, "TIM6": 4, "TIM7": 5, "TIM12": 6, "TIM13": 7, "TIM14": 8, "LPTIM1": 9, "SPI2": 14, "SPI3": 15, "SPDIFRX": 16, "USART2": 17, "USART3": 18, "UART4": 19, "UART5": 20, "I2C1": 21, "I2C2": 22, "I2C3": 23, "CEC": 27, "DAC12": 29, "UART7": 30, "UART8": 31},
+   "APB1HENR": {"at": "0xec", "CRS": 1, "SWPMI": 2, "OPAMP": 4, "MDIOS": 5, "FDCAN": 8},
+   "APB2ENR": {"at": "0xf0", "TIM1": 0, "TIM8": 1, "USART1": 4, "USART6": 5, "SPI1": 12, "SPI4": 13, "TIM15": 16, "TIM16": 17, "TIM17": 18, "SPI5": 20, "SAI1": 22, "SAI2": 23, "SAI3": 24, "DFSDM1": 28, "HRTIM": 29},
+   "APB4ENR": {"at": "0xf4", "SYSCFG": 1, "LPUART1": 3, "SPI6": 5, "I2C4": 7, "LPTIM2": 9, "LPTIM3": 10, "LPTIM4": 11, "LPTIM5": 12, "COMP12": 14, "VREF": 15, "RTCAPB": 16, "SAI4": 21}
+  },
+  "stm32l0": {
+   "rcc": "0x40021000",
+   "IOPENR": {"at": "0x2c", "GPIOA": 0, "GPIOB": 1, "GPIOC": 2, "GPIOD": 3, "GPIOE": 4, "GPIOH": 7},
+   "AHBENR": {"at": "0x30", "DMA": 0, "MIF": 8, "CRC": 12, "TSC": 16, "RNG": 20},
+   "APB2ENR": {"at": "0x34", "SYSCFG": 0, "TIM21": 2, "TIM22": 5, "FW": 7, "ADC": 9, "SPI1": 12, "USART1": 14, "DBG": 22},
+   "APB1ENR": {"at": "0x38", "TIM2": 0, "TIM3": 1, "TIM6": 4, "TIM7": 5, "WWDG": 11, "SPI2": 14, "USART2": 17, "LPUART1": 18, "USART4": 19, "USART5": 20, "I2C1": 21, "I2C2": 22, "USB": 23, "CRS": 27, "PWR": 28, "DAC": 29, "I2C3": 30, "LPTIM1": 31}
+  }
+ },
  "files": {
   "cmsis_core": {
    "Include/cachel1_armv7.h": "b211a8bbcfd62c9f0b3b3f1674927c9b58a0d95b02e449a0866ad2c99cb64232",

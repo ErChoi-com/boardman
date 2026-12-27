@@ -17,10 +17,10 @@ import json
 import re
 from pathlib import Path
 
-from . import fw_build
+from . import fw_build, fw_tools
 from ..app import mcp
 from .bench_worker import MAIN_CRYSTAL_HZ, _crystal
-from .firmware import CONNECTOR_PREFIXES, _bus_class, _head, _Sch
+from .firmware import CONNECTOR_PREFIXES, RENODE_FAMILIES, _bus_class, _head, _Sch, renode_cpu
 from .fw_chips import AVR, DATA, Chip, chip_of, supported, vendor_files
 from .fw_pins import USB, Plan, _order, _words, plan_pins, units
 from .fwsim import CHIPS
@@ -166,7 +166,7 @@ def _pins_json(plan: Plan, S: _Sch, chip: Chip, hz: int) -> str:
     """The pin map in the form that check(firmware_pins=...) and run_firmware read."""
     part = next(n for n in S.part_names if chip_of([n]))
     pins = {p: {"function": d["function"], **({"label": d["label"]} if d["label"] else {}), **({"pull": d["pull"]} if d["pull"] else {})}
-            for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))}
+            for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))} | plan.yours
     head = {"mcu": part, **({"sysclk_hz": hz} if chip.family == "stm32" else {})}
     rows = ",\n".join(f"  {json.dumps(p)}: {json.dumps(d, ensure_ascii=False)}" for p, d in pins.items())
     return json.dumps(head, ensure_ascii=False)[:-1] + ',\n "pins": {\n' + rows + "\n }}\n"
@@ -287,18 +287,21 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     run_firmware(schematic, elf=<out_dir>) does both. In C, with the same few functions on every chip (`calls`): LEDs and buttons with their
     level, serial ports, I2C and SPI on the pins the board wires, chip selects, outputs and inputs by what is at the far end. A pin that
     the schematic doesn't settle is in `undecided` with why, and left alone; settle it with pins={'PA3': 'GPIO_Output', 'PC10': 'UART4_TX',
-    'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks.
+    'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks; `to_install`: what this
+    computer lacks to compile it.
     Called again after the schematic changed, it renews its own files, keeps your program and the `pins` and `settings` you gave (None takes
     one back), and refuses to write over a file you edited (overwrite=True does). out_dir: default <project>/firmware.
     settings: {'baud': 115200, 'spi_hz': 1000000}, those being the defaults.
     Chips: STM32 F030, F042, F072, F103, F401, F405, F407, F411, F412, F429, F439, F746, F777, H753, L072 (arm-none-eabi-gcc;
     ST's start-up code and register names are fetched once from ST's GitHub and checked), ATmega328P and ATtiny85 (avr-gcc), RP2040
-    (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up."""
+    (Pico SDK). ADC, PWM, USB and a faster clock than the internal oscillator are the program's to set up; such a pin given in `pins`
+    ('PB0': 'TIM3_CH3', 'PA1': 'ADC_IN1') goes into the pin file, so that the check, the bench and the simulator know it."""
     S = _Sch(schematic, mcu)
     chip = chip_of(S.part_names)
     if chip is None:
         raise ValueError(f"no firmware project can be created for {S.mcu} ({S.part_names[0]}), only for {supported()}. "
-                         "A project made elsewhere (CubeMX, PlatformIO, Zephyr...) compiles and runs with run_firmware")
+                         "A project made elsewhere (CubeMX, PlatformIO, Zephyr...) compiles with run_firmware(build={'only': True})"
+                         + (", and it runs on this board as well" if any(map(renode_cpu, S.part_names)) else f"; no simulator here has the chip (Renode: {RENODE_FAMILIES})"))
     folder = (Path(out_dir) if out_dir else Path(schematic).parent / "firmware").resolve()
     before = fw_build.own_facts(folder)
     settled = {p: w for p, w in {**(before.get("pins") or {} if before.get("mcu") == chip.name else {}), **(pins or {})}.items() if w is not None}
@@ -325,12 +328,12 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     files = {**{f"src/{n}": t for n, t in text.items()}, "src/board_pins.h": _pins_h(plan, chip, name, source, hz, baud, settings.get("spi_hz", SPI_HZ), console, vendor),
              "pins.json": _pins_json(plan, S, chip, hz), "README.md": _readme(name, source, chip, flash, crystal_hz),
              ".gitignore": f"build/\n{fw_build.LOG}\n", **recipe}
-    kept = _own_program(folder)
+    kept, missing = _own_program(folder), fw_tools.missing_for(chip.family)
     written = _write(folder, files, {"mcu": chip.name, **facts, **({"pins": settled} if settled else {}), **({"settings": settings} if settings else {})},
                      overwrite)
     return {"dir": str(folder), "mcu": f"{S.mcu} {S.part_names[0]}", "clock_hz": hz, "console": console and {"uart": console, "baud": baud},
             "pins": [{"pin": p, "name": f"BUS_{d['unit']}" if d.get("unit") else d["name"], "function": d["function"], "net": d["net"], "pull": d["pull"], "why": d["why"]}
                      for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))],
             "undecided": [{"pin": p, **d} for p, d in sorted(plan.undecided.items(), key=lambda x: _order(x[0]))],
-            "left": plan.left, "problems": plan.problems, "calls": _calls(text["board.h"], plan), "files": written,
+            "left": plan.left, "problems": plan.problems, **({"to_install": missing} if missing else {}), "calls": _calls(text["board.h"], plan), "files": written,
             "program": f"{', '.join(kept)} (yours, kept)" if kept else "src/main.c", "to_a_real_chip": flash}
