@@ -123,6 +123,8 @@ def _seg_in_box(seg, box, e=0.1) -> bool:
     if l >= r or t >= b:
         return False
     (x1, y1), (x2, y2) = seg
+    if max(x1, x2) <= l or min(x1, x2) >= r or max(y1, y2) <= t or min(y1, y2) >= b:
+        return False
     n = max(2, int(math.dist(seg[0], seg[1]) / 0.1))
     return any(l < x1 + (x2 - x1) * i / n < r and t < y1 + (y2 - y1) * i / n < b for i in range(n + 1))
 

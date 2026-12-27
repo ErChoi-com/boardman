@@ -88,11 +88,14 @@ def _name_nets(path: str, nets: dict) -> int:
     """Write each netlist net's own name onto the sheet. Auto layout draws the wires but names only
     nets it had to label, so VSENSE or LED_A would come out as Net-(R1-Pad2), and intent, checks and
     the board that name them would not find them. A local label goes on a plain mid-run cell of one
-    of the net's wires (no junction or crossing there), the one whose text runs over the least."""
+    of the net's wires (no junction or crossing there), the first whose text is clear of all the drawing check looks at,
+    along the wire before across it; with none, the one whose text runs over the least."""
     from . import schematic as SC
     from . import sch_router as R
+    from .sch_drawing_check import label_claimer
     sch = SC.Sch(path)
     m = R._Model(sch, by_name=False)
+    claim = label_claimer(sch)
     named = {t for _, t, _ in m._labels}
     added = 0
     for name, pins in nets.items():
@@ -100,11 +103,12 @@ def _name_nets(path: str, nets: dict) -> int:
         if name in named or not here:
             continue
         comp = m.comp(m.pins[here[0]]["node"])
-        best = None
+        best, cells = None, []
         for cell, items in m.occ.items():
             if len(items) != 1 or items[0][0] != "wint" or m.comp(items[0][1]) != comp:
                 continue
             orient = items[0][2]
+            cells.append((orient != "H", cell[1], cell[0]))
             dx, dy = (1, 0) if orient == "H" else (0, -1)
             span = [(cell[0] + dx * k, cell[1] + dy * k) for k in range(1, len(name) + 3)]
             clash = sum(1 for c in span if c in m.geo or any(m.comp(n) != comp for _, n, _ in m.occ.get(c, [])))
@@ -114,10 +118,14 @@ def _name_nets(path: str, nets: dict) -> int:
         if best is None:  # pins joined end to end with no wire: a stub off the first pin
             SC.label_pin(path, here[0], name)
         else:
-            _, cell, orient = best
+            clear = next(((x, y, ang) for turn in (0, 90) for v, y, x in sorted(cells) for ang in ((90, 270) if v == (turn == 0) else (0, 180))
+                          if claim("label", name, (R._mm(x), R._mm(y)), ang)), None)
+            (x, y), ang = (clear[:2], clear[2]) if clear else (best[1], 0 if best[2] == "H" else 90)
             sch = SC.Sch(path)
-            sch.insert(SC._label_block("local", name, R._mm(cell[0]), R._mm(cell[1]), 0 if orient == "H" else 90))
+            sch.insert(SC._label_block("local", name, R._mm(x), R._mm(y), ang))
             sch.save()
+            if not clear:
+                claim = label_claimer(sch)
         added += 1
     return added
 
@@ -689,7 +697,7 @@ def draw_sheet(spec: dict) -> dict:
 
 
 def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool) -> dict:
-    from . import hierarchy, project
+    from . import hierarchy, project, sch_autoplace
     from . import schematic as SC
     from .cli_tools import run_erc
     if not (out / f"{name}.kicad_pro").exists():
@@ -730,7 +738,7 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     lay = _draw({s: {"path": str(files[s]), "nets": dict(per[s]["nets"]), "power": dict(per[s]["power"]), "nc": per[s]["nc"],
                                 "ports": sorted(n for n in per[s]["nets"] if len(spans[n]) > 1),
                                 "parts": sum(1 for v in sheet_of.values() if v == s)} for s in sheets})
-    flags = []
+    flags, flagged = [], set()
     type_of = lambda q: res["types"][q.split(".")[0]].get(q.split(".", 1)[1])  # noqa: E731
 
     def fed(ps) -> bool:
@@ -758,6 +766,9 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                 q = min(ps, key=kind)
                 SC.add_power_flag(str(files[sheet_of[q.split(".")[0]]]), q)
                 flags.append(n)
+                flagged.add(sheet_of[q.split(".")[0]])
+        for s in sorted(flagged):       # a flag's text may stand where a part's does
+            sch_autoplace.tidy_fields(str(files[s]))
     if d["intent"]:
         (out / "intent.json").write_text(json.dumps(d["intent"], indent=1), encoding="utf-8")
     erc = run_erc(str(root))

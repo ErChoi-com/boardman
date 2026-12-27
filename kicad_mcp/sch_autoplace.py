@@ -1141,9 +1141,9 @@ def _port_at(path, kind, name, shape, pin, peers=(), clear_only=False) -> bool:
                   for n, q in m.pins.items() if n != pin for i in (1, 2)}
 
         def clear(r):
-            text = R._label_cells(R._label_box(head, name, R._mm(r[-1][0]), R._mm(r[-1][1]), ang))
-            return not any(c in m.occ or c in m.geo or c in fronts for c in r) and \
-                not any(c in m.occ or c in m.geo for c in text)
+            box = R._label_box(head, name, R._mm(r[-1][0]), R._mm(r[-1][1]), ang)
+            return not any(c in m.occ or c in m.geo or c in fronts for c in r) and m.label_clear(box) and \
+                not any(c in m.occ or c in m.geo for c in R._label_cells(box))
         runs = [[(c0[0] + ox * i, c0[1] + oy * i) for i in range(1, k + 1)] for k in range(2, 21)]
         run = next((r for r in runs if clear(r)), None)
         if run is None and clear_only:

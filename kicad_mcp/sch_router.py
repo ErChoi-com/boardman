@@ -192,7 +192,7 @@ def _label_box(head, text, x, y, ang):
     extra = {"label": 0.0, "global_label": 2.54, "hierarchical_label": 1.27}.get(head, 0.0)
     n = len(text) * 1.27 * 0.8 + extra
     half = 1.0 if head != "label" else 0.3
-    lo = 1.4 if head == "label" else 1.0  # local text sits above its line
+    lo = 1.7 if head == "label" else 1.0  # local text sits above its line, as high as the drawing check takes it to be
     if ang == 0:
         return (x + 0.6, y - lo, x + n + 0.6, y + half)
     if ang == 180:
@@ -287,7 +287,8 @@ class _Model:
         # reference / value text: no wire runs through it
         for box in text_boxes(sch):
             self.geo.update(_box_cells(box))
-        for box in label_boxes(sch):
+        self.label_boxes = label_boxes(sch)     # to the hundredth: a cell is too coarse to tell a label just above another
+        for box in self.label_boxes:
             self.geo.update(_label_cells(box))
         # sheets: box blocked, pins are connection points
         for sh in S.find(tree, "sheet"):
@@ -351,6 +352,14 @@ class _Model:
                     self.geo_edges.add(((cx, cy), (cx + 1, cy)))
                 if l - eps <= X <= r + eps and t < Y + G - eps and b > Y + eps:   # step to (cx, cy+1)
                     self.geo_edges.add(((cx, cy), (cx, cy + 1)))
+
+    def label_clear(self, box) -> bool:
+        """No label drawn so far reaches into this one's text box."""
+        return not any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in self.label_boxes)
+
+    def add_label_box(self, box):
+        self.label_boxes.append(box)
+        self.geo.update(_label_cells(box))      # later wires keep off
 
     def _node(self, kind):
         self.n += 1
@@ -839,8 +848,20 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
             return _free(m, c) and all(m.comp(n) == comp for n in front1.get(c, ()))
         pins = [p] + [q for q in m.pins.values() if q is not p and m.comp(q["node"]) == comp]
         tries = [(q, j, None) for q in pins for j in (2, 3, 4, 1, 6, 8)]
-        tries += [(q, j, d) for q in pins for j in (1, 2, 3) for d in DIRS
+        # the rows other nets' pins leave by (no-connects leave nothing): a text or a branch across one walls that pin in
+        lanes = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
+                 for q in m.pins.values() if m.comp(q["node"]) != comp
+                 and not any(kk == "nc" for kk, _, _ in m.occ.get(q["cell"], ())) for i in range(1, 9)}
+        turned = [(q, j, d) for q in pins for j in (1, 2, 3) for d in DIRS
                   if d not in (tuple(q["out"]), (-q["out"][0], -q["out"][1]))]
+
+        def shuts(q, j, d):
+            end = (q["cell"][0] + q["out"][0] * j, q["cell"][1] + q["out"][1] * j)
+            box = _label_box(head, lname, _mm(end[0]), _mm(end[1]), SC._DIR_ANGLE.get(d, 0))
+            return any(c in lanes for c in _label_cells(box))
+        # between the longer labels of its neighbours (a local label's text stands above its line, in their way): past them,
+        # before it is turned across their rows
+        tries += [t for t in turned if not shuts(*t)] + [(q, j, None) for q in pins for j in range(10, 25, 2)] + turned
         least = None
         for q, j, d in tries:
             qc, (ox, oy) = q["cell"], q["out"]
@@ -849,8 +870,8 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
             if not all(ok(c) for c in stub):
                 continue
             end = stub[-1]
-            text = _label_cells(_label_box(head, lname, _mm(end[0]), _mm(end[1]), a_))
-            bad = sum(1 for c in text if not ok(c))
+            box = _label_box(head, lname, _mm(end[0]), _mm(end[1]), a_)
+            bad = sum(1 for c in _label_cells(box) if not ok(c)) + (not m.label_clear(box))
             if least is None or bad < least[0]:
                 least = (bad, end, q, qc, a_)
             if bad == 0:
@@ -874,8 +895,8 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
                         if td == (-d[0], -d[1]):
                             continue
                         a_ = SC._DIR_ANGLE.get(td, 0)
-                        text = _label_cells(_label_box(head, lname, _mm(c[0]), _mm(c[1]), a_))
-                        if n >= 2 and all(ok(t) and t not in path_set for t in text):
+                        box = _label_box(head, lname, _mm(c[0]), _mm(c[1]), a_)
+                        if n >= 2 and all(ok(t) and t not in path_set for t in _label_cells(box)) and m.label_clear(box):
                             found = (list(reversed(path)), a_)
                             break
                     if found or n >= 12:
@@ -905,18 +926,13 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
                 m.uf.union(lnode, q["node"])
                 m.uf.union(lnode, (k, lname))
                 blocks.append(SC._label_block(kind, lname, _mm(at[0]), _mm(at[1]), ang))
-                m.geo.update(_label_cells(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang)))
+                m.add_label_box(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang))
                 continue
         if least is None or least[0] > 0:  # tap the net's own wire with a short branch instead
             wires = sorted((abs(c[0] - p["cell"][0]) + abs(c[1] - p["cell"][1]), c) for c, items in m.occ.items()
                            if any(k in ("wint", "wend") and m.comp(n) == comp for k, n, _ in items))
-            # the rows other nets' pins leave by (no-connects leave nothing): a branch across one
-            # walls that pin in, so a spot clear of them is taken first
-            lanes = {(q["cell"][0] + q["out"][0] * i, q["cell"][1] + q["out"][1] * i)
-                     for q in m.pins.values() if m.comp(q["node"]) != comp
-                     and not any(kk == "nc" for kk, _, _ in m.occ.get(q["cell"], ())) for i in range(1, 9)}
             hit = None
-            for clear in (True, False):
+            for clear in (True, False):     # a spot clear of the other pins' rows first
                 for _, w in wires[:40]:
                     for d in DIRS:
                         for j in (2, 3):
@@ -924,8 +940,9 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
                             if not all(ok(c) for c in stub):
                                 continue
                             a_ = SC._DIR_ANGLE.get(d, 0)
-                            text = _label_cells(_label_box(head, lname, _mm(stub[-1][0]), _mm(stub[-1][1]), a_))
-                            if all(ok(c) for c in text) and not (clear and lanes & (set(stub) | set(text))):
+                            box = _label_box(head, lname, _mm(stub[-1][0]), _mm(stub[-1][1]), a_)
+                            text = _label_cells(box)
+                            if all(ok(c) for c in text) and m.label_clear(box) and not (clear and lanes & (set(stub) | set(text))):
                                 hit = (stub[-1], a_)
                                 break
                         if hit:
@@ -951,7 +968,7 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
                 m.uf.union(lnode, node)
                 m.uf.union(lnode, (k, lname))
                 blocks.append(SC._label_block(kind, lname, _mm(at[0]), _mm(at[1]), ang))
-                m.geo.update(_label_cells(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang)))
+                m.add_label_box(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang))
             if at is not None:
                 continue
         if least is not None and least[0] > 0 or least is None:
@@ -975,7 +992,7 @@ def _label(m: _Model, sch, name, kind, src, tree, blocks):
         m.uf.union(lnode, p["node"])
         m.uf.union(lnode, (k, lname))
         blocks.append(SC._label_block(kind, lname, _mm(at[0]), _mm(at[1]), ang))
-        m.geo.update(_label_cells(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang)))  # later wires keep off
+        m.add_label_box(_label_box(head, lname, _mm(at[0]), _mm(at[1]), ang))
     m.uf.union(src["node"], tree)
 
 
