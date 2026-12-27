@@ -56,7 +56,7 @@ def _driven_currents(tree) -> dict[str, float]:
         shares = b.it.get("load_parts") or {}
         amps = max((shares.get(n, {}).get(ref, tree.loads.get(n, 0.0)) for n in fed), default=0.0)
         driven = {p["net"].lstrip("/") for p in pins if p["type"] == "power_out"} - fed
-        if not amps or not driven or ref in tree.regs:
+        if not amps or not driven or ref in tree.regs or ref in tree.links:
             continue
         for net in driven | {p["net"].lstrip("/") for p in pins if _senses(b, p["net"].lstrip("/"))}:
             out[net] = max(out.get(net, 0.0), amps)

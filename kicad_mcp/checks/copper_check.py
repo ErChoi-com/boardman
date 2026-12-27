@@ -1006,6 +1006,8 @@ def check_copper_board(sch: Path, pcb: Path, it: dict) -> dict:
 
     def inj(net, ref, amps, pinlist=None):
         ps = pinlist if pinlist is not None else pins_on(ref, net)
+        # a chip takes its supply by its supply pins, not by an enable tied to the same rail
+        ps = [p for p in ps if (b.parts.get(ref, {}).get("pins", {}).get(p) or {}).get("type") in ST.POWER_PIN_TYPES] or ps
         if not ps or amps == 0:
             return
         d = fixed.setdefault(net, {})

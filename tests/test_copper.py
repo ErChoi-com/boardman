@@ -20,6 +20,7 @@ from pathlib import Path
 from quality import properties as P
 
 import kicad_mcp  # noqa: F401
+from kicad_mcp.app import load
 from kicad_mcp.sch import schematic as SC
 from kicad_mcp.pcb.board import move_footprint, set_board_outline
 from kicad_mcp.design.project import create_project
@@ -385,6 +386,27 @@ def test_what_a_power_switch_hands_on_does_not_come_back_at_its_own_ground_pin(w
         gnd = _worst(res, "track_current", "GND")       # the worst for its width: the thin one as soon as it carries much
         thin = [f for f in res["findings"] if f["check"] == "track_current" and f["net"] == "GND" and "0.2 mm" in f["formula"]]
         assert abs(max((f["value"] for f in thin), default=0) - abs(back)) < 1e-6 and gnd, (v, thin, res["needs"])
+
+
+def test_a_power_switch_brings_its_ports_current_from_the_rail_before_it(work):
+    """J1 feeds U1, a USB port's switch, and that J2 with 0.5 A; only J2's load is stated. J2, alone on its net, was taken for where
+    that net is fed and the switch for its load, so the supply before the switch was laid and checked for nothing (0.87 A for 1.43)."""
+    sot = "Package_TO_SOT_SMD:SOT-23-5"
+    pins = {"1": "VSW", "2": "GND", "4": "+5V", "5": "+5V"}
+    sch, pcb = _proj(work, [_hdr("J1"), ("U1", "Power_Management:TPS2051CDBV", sot, "TPS2051C", pins), _hdr("J2", a="VSW")],
+                     {"J1": (110, 110), "U1": (125, 110), "J2": (140, 110)})
+    at = {n: [p.GetPosition().x / 1e6, p.GetPosition().y / 1e6] for p in load(pcb).FindFootprintByReference("U1").Pads() for n in [p.GetNumber()]}
+    add_track(pcb, [[110, 110], [110, 104], [at["5"][0], 104], at["5"]], width_mm=0.5, layer="F.Cu", net="+5V")
+    add_track(pcb, [at["1"], [at["1"][0], 102], [140, 102], [140, 110]], width_mm=0.5, layer="F.Cu", net="VSW")
+    add_track(pcb, [[110, 112.54], [110, 125], [140, 125], [140, 112.54]], width_mm=1, layer="B.Cu", net="GND")
+    five = {"nom": 5, "min": 4.75, "max": 5.25}
+    said = _intent({"drop_max": 0.05}, {"VSW": 0.5}, rails={"+5V": five, "VSW": five})
+    res = _C().check_copper(sch, said)
+    assert {n: _worst(res, "track_current", n)["value"] for n in ("+5V", "VSW", "GND")} == {"+5V": 0.5, "VSW": 0.5, "GND": 0.5}, res["findings"]
+    assert not [n for n in res["needs"] if n["check"] == "feed"], res["needs"]
+    said["loads"]["+5V"] = {"U1": 0.6}         # the chip's own figure on the rail before it stands: nothing is added to it
+    said["copper"]["feeds"] = {"VSW": "U1", "GND": "J1"}
+    assert _worst(_C().check_copper(sch, said), "track_current", "+5V")["value"] == 0.6
 
 
 def test_check_board_has_a_copper_section(work):

@@ -509,7 +509,9 @@ class _Tree:
                 return (d, s, "fet")
             return None
         ns = b.two_pin(ref)
-        if not ns or ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
+        if not ns:
+            return self._switched(ref, info)
+        if ns[0] == ns[1] or any(b.ground(n) for n in ns) or any(n in sw_nets for n in ns):
             return None
         if _is_fuse(info):
             return (ns[0], ns[1], "fuse")
@@ -535,6 +537,21 @@ class _Tree:
             if a and k and not (self._signal_net(a) or self._signal_net(k)):
                 return (a, k, "diode")
         return None
+
+    def _switched(self, ref, info):
+        """A chip that hands a rail on, as a USB port's power switch does: one supply output, to a net with a load, and one
+        supply input at that voltage. Without this the port's current was on no net before the switch. Not where the intent
+        already gives the chip a load on the net before it: then what it hands on is in that figure."""
+        b, nets = self.b, {t: {p["net"].lstrip("/") for p in (info.get("pins") or {}).values() if p.get("type") == t and p.get("net")}
+                           for t in POWER_PIN_TYPES}
+        outs = [n for n in nets["power_out"] if self.loads.get(n) or b.it.get("load_parts", {}).get(n)]
+        if len(outs) != 1 or b.ground(outs[0]) or not b.rail(outs[0]):
+            return None
+        v = b.rail(outs[0])[0]
+        ins = [n for n in nets["power_in"] - nets["power_out"] if not b.ground(n) and b.rail(n) and v and abs(b.rail(n)[0] - v) <= 0.1 * abs(v)]
+        if len(ins) != 1 or ref in b.it.get("load_parts", {}).get(ins[0], {}):
+            return None
+        return (ins[0], outs[0], "switch")
 
     def _signal_net(self, n):
         """A net of chip signal pins and no supply pin (SCL, a GPIO): a diode to it is a clamp, not a
@@ -819,7 +836,7 @@ def check_stress_board(b) -> dict:
             if ih is not None:
                 run.find("link_current", ref, i, ih * pol["fuse_hold"], "A",
                          f"{i:.4g} A through {a} → {c} ≤ hold {ih:g} A · {pol['fuse_hold']:g}", s)
-        elif kind in ("ferrite", "jumper", "inductor"):
+        elif kind in ("ferrite", "jumper", "inductor", "switch"):
             key = "irms" if kind == "inductor" else "i_max"
             im, s = run.rating(ref, key, "link_current")
             if im is not None:
