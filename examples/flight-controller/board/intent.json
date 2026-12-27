@@ -1,0 +1,428 @@
+{
+ "rails": {
+  "VBAT_IN": {
+   "nom": 16.8,
+   "min": 13.2,
+   "max": 25.2
+  },
+  "+BATT": {
+   "nom": 16.8,
+   "min": 13.2,
+   "max": 25.2
+  },
+  "+5V_BEC": {
+   "nom": 5.0,
+   "min": 4.85,
+   "max": 5.2
+  },
+  "+5V": {
+   "nom": 5.0,
+   "min": 4.5,
+   "max": 5.25
+  },
+  "VBUS": {
+   "nom": 5,
+   "min": 4.4,
+   "max": 5.5
+  },
+  "+10V": {
+   "nom": 10.1,
+   "min": 9.7,
+   "max": 10.5
+  },
+  "+3V3": {
+   "nom": 3.3,
+   "min": 3.2,
+   "max": 3.4
+  },
+  "+3V3A": {
+   "nom": 3.3,
+   "min": 3.2,
+   "max": 3.4
+  },
+  "+3V3_IMU": {
+   "nom": 3.3,
+   "min": 3.23,
+   "max": 3.37
+  }
+ },
+ "sources": [
+  "VBAT_IN"
+ ],
+ "regulators": {
+  "U2": {
+   "vref": 1.0,
+   "vref_tol": "1.5%",
+   "want": "5\u00b14%"
+  },
+  "U3": {
+   "vref": 1.0,
+   "vref_tol": "1.5%",
+   "want": "10.1\u00b14%"
+  }
+ },
+ "loads": {
+  "+10V": {
+   "J5": 1.0
+  },
+  "+5V": {
+   "J2": 0.2,
+   "J3": 0.1,
+   "J4": 0.15,
+   "TP10": 0.7,
+   "TP8": 0.08
+  },
+  "+3V3": {
+   "U7": 0.15,
+   "U11": 0.03,
+   "U13": 0.05,
+   "U1": 0.001,
+   "U10": 0.001
+  },
+  "+3V3A": {
+   "U7": 0.002
+  },
+  "+3V3_IMU": {
+   "U8": 0.001,
+   "U9": 0.002
+  },
+  "+5V_BEC": {
+   "U4": 1.47
+  },
+  "VBUS": {
+   "U4": 0.45
+  }
+ },
+ "crystals": {
+  "Y1": {
+   "load_pf": 9,
+   "stray_pf": 4,
+   "want": "\u00b115%"
+  }
+ },
+ "adc": {
+  "VBAT_ADC": {
+   "full_scale": 3.3
+  },
+  "V10_ADC": {
+   "full_scale": 3.3
+  },
+  "VBUS_ADC": {
+   "full_scale": 3.3
+  },
+  "CURR_ADC": {
+   "full_scale": 3.3
+  }
+ },
+ "i2c": {
+  "I2C1_SCL": {
+   "mode": "fast",
+   "cb_pf": 50
+  },
+  "I2C1_SDA": {
+   "mode": "fast",
+   "cb_pf": 50
+  },
+  "GPS_SCL": {
+   "mode": "fast",
+   "cb_pf": 120
+  },
+  "GPS_SDA": {
+   "mode": "fast",
+   "cb_pf": 120
+  }
+ },
+ "leds": {
+  "default": {
+   "vf": 2.0,
+   "vf_tol": 0.2,
+   "min_ma": 0.2,
+   "max_ma": 10
+  },
+  "D3": {
+   "vf": 2.0,
+   "cathode_v": [
+    0,
+    0.4
+   ]
+  },
+  "D4": {
+   "vf": 2.0,
+   "cathode_v": [
+    0,
+    0.4
+   ]
+  }
+ },
+ "ambient_c_max": 50,
+ "copper": {
+  "temp_rise_c": 20,
+  "drop_max": 0.03,
+  "feeds": {
+   "GND": "TP2",
+   "+5V": "U4"
+  }
+ },
+ "parts": {
+  "U2": {
+   "kind": "buck",
+   "i_max": 2.0,
+   "fsw": 400000.0,
+   "eff": 0.88,
+   "vdo": 0.5,
+   "tj_max": 125,
+   "theta_ja": 42.9
+  },
+  "U3": {
+   "kind": "buck",
+   "i_max": 2.0,
+   "fsw": 400000.0,
+   "eff": 0.9,
+   "vdo": 0.5,
+   "tj_max": 125,
+   "theta_ja": 42.9,
+   "vih": 1.3
+  },
+  "U5": {
+   "kind": "linear",
+   "i_max": 0.5,
+   "vdo": 0.238,
+   "tj_max": 125,
+   "theta_ja": 100.2,
+   "iq": 4e-05
+  },
+  "U6": {
+   "kind": "linear",
+   "i_max": 0.3,
+   "vdo": 0.145,
+   "tj_max": 125,
+   "theta_ja": 187.1,
+   "iq": 2e-05
+  },
+  "L1": {
+   "isat": 2.8,
+   "irms": 2.8
+  },
+  "L2": {
+   "isat": 2.4,
+   "irms": 2.0
+  },
+  "FB1": {
+   "i_max": 0.9
+  },
+  "D6": {
+   "if_avg": 0.15,
+   "vrrm": 75,
+   "vf": 1.25,
+   "tj_max": 150,
+   "theta_ja": 625
+  },
+  "U19": {
+   "vih": 2.0
+  },
+  "C8": {
+   "waive": "sits between BOOT and SW: the chip charges it to its own 5 V supply, a tenth of its 50 V"
+  },
+  "C15": {
+   "waive": "sits between BOOT and SW: the chip charges it to its own 5 V supply, a tenth of its 50 V"
+  },
+  "R33": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R34": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R35": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R36": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R37": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R38": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R39": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R40": {
+   "waive": "drives an ESC's high-impedance input: no steady current"
+  },
+  "R27": {
+   "waive": "half of the CAN split termination: 1.5 V at most across 60 ohm is 37 mW"
+  },
+  "R28": {
+   "waive": "half of the CAN split termination: 1.5 V at most across 60 ohm is 37 mW"
+  },
+  "R42": {
+   "waive": "into a UART input: no steady current"
+  },
+  "R43": {
+   "waive": "into the LED strip's data input: no steady current"
+  },
+  "R44": {
+   "waive": "into a MOSFET gate: no steady current"
+  },
+  "U1": {
+   "vin_max": 85
+  },
+  "U17": {
+   "vin_max": 5.5
+  }
+ },
+ "usb": {
+  "pullup": "internal"
+ },
+ "nets": {
+  "ESC_CURR": [
+   0,
+   3.4
+  ],
+  "ESC_TLM": [
+   0,
+   3.4
+  ],
+  "GPS_SDA": [
+   0,
+   3.4
+  ],
+  "GPS_SCL": [
+   0,
+   3.4
+  ],
+  "I2C1_SDA": [
+   0,
+   3.4
+  ],
+  "I2C1_SCL": [
+   0,
+   3.4
+  ],
+  "FLASH_CS": [
+   0,
+   3.4
+  ],
+  "BEC10_EN": [
+   0,
+   3.4
+  ],
+  "RX_INV": [
+   0,
+   3.4
+  ],
+  "LED_R_N": [
+   0,
+   3.4
+  ],
+  "LED_Y_N": [
+   0,
+   3.4
+  ],
+  "LED_R": [
+   0,
+   3.4
+  ],
+  "LED_Y": [
+   0,
+   3.4
+  ],
+  "OSC_IN": [
+   0,
+   3.4
+  ],
+  "OSC_OUT": [
+   0,
+   3.4
+  ],
+  "NRST": [
+   0,
+   3.4
+  ],
+  "BUZZ": [
+   0,
+   3.4
+  ],
+  "BUZZ_G": [
+   0,
+   3.4
+  ],
+  "CANH": [
+   0,
+   3.4
+  ],
+  "CANL": [
+   0,
+   3.4
+  ],
+  "M1_OUT": [
+   0,
+   3.4
+  ],
+  "M2_OUT": [
+   0,
+   3.4
+  ],
+  "M3_OUT": [
+   0,
+   3.4
+  ],
+  "M4_OUT": [
+   0,
+   3.4
+  ],
+  "M5_OUT": [
+   0,
+   3.4
+  ],
+  "M6_OUT": [
+   0,
+   3.4
+  ],
+  "M7_OUT": [
+   0,
+   3.4
+  ],
+  "M8_OUT": [
+   0,
+   3.4
+  ],
+  "RC_IN": [
+   0,
+   5.25
+  ],
+  "CC1": [
+   0,
+   3.4
+  ],
+  "CC2": [
+   0,
+   3.4
+  ],
+  "LED_DRV": [
+   0,
+   5.25
+  ],
+  "LED_DATA": [
+   0,
+   5.25
+  ],
+  "VCC5": [
+   4.5,
+   5.5
+  ],
+  "VCC10": [
+   4.5,
+   5.5
+  ],
+  "VCAP1": [
+   1.1,
+   1.4
+  ],
+  "VCAP2": [
+   1.1,
+   1.4
+  ]
+ }
+}

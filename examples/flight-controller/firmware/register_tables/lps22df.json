@@ -1,0 +1,109 @@
+{
+ "part": "LPS22DF",
+ "note": "ST LPS22DF (DS13316 Rev 3) over I2C: address 1011100 with SA0 at ground, 1011101 with it at the supply. The pressure is fed as one 24-bit register, 4096 counts to a hectopascal.",
+ "datasheet": "https://www.st.com/resource/en/datasheet/lps22df.pdf",
+ "bus": "i2c",
+ "i2c_address": "0x5C",
+ "straps": [
+  {
+   "pin": "SA0",
+   "add": {
+    "GND": 0,
+    "VCC": 1
+   }
+  }
+ ],
+ "auto_increment": true,
+ "byte_order": "little",
+ "registers": [
+  {
+   "name": "INTERRUPT_CFG",
+   "offset": 11,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "IF_CTRL",
+   "offset": 14,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "WHO_AM_I",
+   "offset": 15,
+   "width_bits": 8,
+   "reset": "0xB4",
+   "access": "r",
+   "page": 29
+  },
+  {
+   "name": "CTRL_REG1",
+   "offset": 16,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "CTRL_REG2",
+   "offset": 17,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "CTRL_REG3",
+   "offset": 18,
+   "width_bits": 8,
+   "reset": 1,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "CTRL_REG4",
+   "offset": 19,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "FIFO_CTRL",
+   "offset": 20,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 29
+  },
+  {
+   "name": "STATUS",
+   "offset": 39,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 29
+  },
+  {
+   "name": "PRESSURE_OUT",
+   "offset": 40,
+   "width_bits": 24,
+   "reset": 0,
+   "access": "r",
+   "page": 29
+  }
+ ],
+ "hooks": [
+  {
+   "kind": "value_source",
+   "register": "PRESSURE_OUT",
+   "property": "Pressure",
+   "counts_per_unit": 4096,
+   "default": 1013.25
+  }
+ ]
+}

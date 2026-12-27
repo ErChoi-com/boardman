@@ -1,0 +1,245 @@
+{
+ "part": "ISM330DHCX",
+ "note": "ST ISM330DHCX (DS13012 Rev 7), main SPI. Command byte: bit 7 reads, bits 6:0 are the address; with IF_INC (CTRL3_C bit 2, set at reset) the address steps in a multi-byte transfer, which this model always does. The output registers are not fed and read 0: the sensor lies still.",
+ "datasheet": "https://www.st.com/resource/en/datasheet/ism330dhcx.pdf",
+ "bus": "spi",
+ "spi_read_bit": 128,
+ "spi_addr_mask": 127,
+ "auto_increment": true,
+ "byte_order": "little",
+ "registers": [
+  {
+   "name": "FUNC_CFG_ACCESS",
+   "offset": 1,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "INT1_CTRL",
+   "offset": 13,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "INT2_CTRL",
+   "offset": 14,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "WHO_AM_I",
+   "offset": 15,
+   "width_bits": 8,
+   "reset": "0x6B",
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "CTRL1_XL",
+   "offset": 16,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL2_G",
+   "offset": 17,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL3_C",
+   "offset": 18,
+   "width_bits": 8,
+   "reset": "0x04",
+   "access": "rw",
+   "page": 39,
+   "reset_bits": "0x01"
+  },
+  {
+   "name": "CTRL4_C",
+   "offset": 19,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL5_C",
+   "offset": 20,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL6_C",
+   "offset": 21,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL7_G",
+   "offset": 22,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL8_XL",
+   "offset": 23,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL9_XL",
+   "offset": 24,
+   "width_bits": 8,
+   "reset": "0xE0",
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "CTRL10_C",
+   "offset": 25,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "rw",
+   "page": 39
+  },
+  {
+   "name": "STATUS_REG",
+   "offset": 30,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUT_TEMP_L",
+   "offset": 32,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUT_TEMP_H",
+   "offset": 33,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUTX_L_G",
+   "offset": 34,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUTX_H_G",
+   "offset": 35,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUTY_L_G",
+   "offset": 36,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 39
+  },
+  {
+   "name": "OUTY_H_G",
+   "offset": 37,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTZ_L_G",
+   "offset": 38,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTZ_H_G",
+   "offset": 39,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTX_L_A",
+   "offset": 40,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTX_H_A",
+   "offset": 41,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTY_L_A",
+   "offset": 42,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTY_H_A",
+   "offset": 43,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTZ_L_A",
+   "offset": 44,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  },
+  {
+   "name": "OUTZ_H_A",
+   "offset": 45,
+   "width_bits": 8,
+   "reset": 0,
+   "access": "r",
+   "page": 40
+  }
+ ]
+}
