@@ -39,7 +39,7 @@ SYM = {  # symbol aliases
     "D": "Device:D", "DS": "Device:D_Schottky", "DZ": "Device:D_Zener", "TVS": "Device:D_TVS", "LED": "Device:LED",
     "Y": "Device:Crystal", "Y4": "Device:Crystal_GND24", "F": "Device:Polyfuse", "SW": "Switch:SW_Push",
     "TP": "Connector:TestPoint", "NMOS": "Transistor_FET:Q_NMOS_GSD", "PMOS": "Transistor_FET:Q_PMOS_GSD",
-    "NPN": "Transistor_BJT:Q_NPN_BEC",
+    "NPN": "Transistor_BJT:Q_NPN_BEC",      # these four on SOT-23 and its like; on others: _transistor
     "PNP": "Transistor_BJT:Q_PNP_BEC", "MH": "Mechanical:MountingHole", "MHP": "Mechanical:MountingHole_Pad",
 }
 FP = {  # footprint aliases
@@ -313,6 +313,34 @@ def _footprint(fp: str, lib: str, project_dir: Path | None) -> str:
     raise ValueError(f"no footprint {full}" + _near_footprints(fname, flib))
 
 
+SMALL_SOT = re.compile(r"SOT-(?:23|323|346|416|523|723|883)(?![-\d])|SC-(?:59|70|75|89|101)(?![-\d])")
+TAB_IN_THE_MIDDLE = re.compile(r"TO-(?:220|247|251|252|263|3P)-[23](?!\d)|SOT-223(?:-3)?(?![-\d])")
+
+
+def _transistor(word: str, footprint: str) -> str:
+    """The symbol NMOS, PMOS, NPN or PNP means on a footprint: SOT-23 and smaller have the source (emitter) on pin 2, the
+    packages with a tab the drain (collector). ValueError where makers differ: a swapped pair is worse than no answer."""
+    lib, name = SYM[word], footprint.split(":")[-1]
+    if SMALL_SOT.search(name):
+        return lib
+    if TAB_IN_THE_MIDDLE.search(name):
+        return lib.replace("_GSD", "_GDS").replace("_BEC", "_BCE")
+    kind = lib.split(":")[1].rsplit("_", 1)[0]
+    raise ValueError(f"{word} on {name}: which pin is which differs from part to part there; give the part's own symbol, "
+                     f"or {lib.split(':')[0]}:{kind}_ and its pins' letters in order")
+
+
+def _one_by_one(number: str) -> list[str]:
+    """The pads behind a pin number: KiCad 10 writes pins that stand in one place as one, [1,15,38-39]."""
+    if not re.fullmatch(r"\[.+\]", number):
+        return [number]
+    out = []
+    for x in number[1:-1].split(","):
+        m = re.fullmatch(r"\s*([A-Za-z]*)(\d+)-\1?(\d+)\s*", x)
+        out += [f"{m[1]}{k}" for k in range(int(m[2]), int(m[3]) + 1)] if m else [x.strip()]
+    return out
+
+
 def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path | None) -> str:
     """What to say when a pin on a net has no pad on the part's footprint, as the lettered pins of Device:Q_NMOS (G, D, S)
     on SOT-23's 1, 2, 3: the net would end in the drawing and nothing on the board would be joined. '' when all have."""
@@ -320,8 +348,8 @@ def _no_pad(ref: str, part: tuple, pins: _Pins, stack: dict, project_dir: Path |
     flib, fname = full.split(":", 1)
     text = (resolve_fp_lib(flib, project_dir) / f"{fname}.kicad_mod").read_text(encoding="utf-8")
     pads = set(re.findall(r'\(pad\s+"?([^"\s)]+)"?\s', text))
-    lost = [n for q, net in pins.used.items() if net for r, _, n in [q.rpartition(".")]
-            if r == ref and n not in pads and not pads & set(stack.get(n, ()))]
+    lost = [n for q, net in pins.used.items() if net for r, _, n in [q.partition(".")]
+            if r == ref and not pads & {m for x in (n, *stack.get(n, ())) for m in _one_by_one(x)}]
     if not lost or not pads:
         return ""
     return (f"{ref}: {lib} pin {', '.join(sorted(lost))} has no pad on {full} (pads: {', '.join(sorted(pads)[:8])}"
@@ -460,8 +488,10 @@ def check(d: dict, project_dir: Path | None = None) -> tuple[dict, list[str]]:
                         + (f" (near: {', '.join(near)})" if near else ""))
             continue
         try:
+            if sym in ("NMOS", "PMOS", "NPN", "PNP"):
+                lib = _transistor(sym, FP.get(fp, fp))
             pins_of[ref], units[ref], types[ref], stack[ref] = _symbol_pins(lib, project_dir)
-        except (KeyError, FileNotFoundError) as e:
+        except (KeyError, FileNotFoundError, ValueError) as e:
             errs.append(f"{ref}: {e.args[0] if e.args else e}")
             continue
         try:
