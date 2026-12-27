@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import svdrepl as G
 G.ENUMS = json.loads((Path(__file__).parent / "enums.json").read_text())
+G.PROBE = json.loads((Path(__file__).parent / "class_probe.json").read_text())["chips"]  # noqa: E402
 from common import local_path, read_pairs
 from loadcheck import load
 
@@ -42,7 +43,8 @@ def model_for(spec: dict, known, catalogue, svd: Path | None = None) -> tuple[di
     """(model, SVD peripherals left out, repl text) for one chip spec."""
     svd = Path(svd) if svd else local_path(spec["svd"])
     reserved = {m["name"]: "Memory.MappedMemory" for m in spec["memory"]}
-    model, missing = G.generate(svd, known, catalogue, reserved=reserved, core=spec.get("core"))
+    model, missing = G.generate(svd, known, catalogue, reserved=reserved, core=spec.get("core"),
+                                manual=spec.get("reference_manual"))
     riscv = bool(G.RISCV_NAME.match((spec.get("core") or "").strip()))
     mem, model["memory_notes"] = memory_text(spec["memory"], RISCV_PAGE if riscv else 1)
     text = mem + "\n" + G.repl_text(model)
@@ -61,7 +63,8 @@ def block_at(text: str, line_no: int) -> str | None:
 
 
 def drop_block(text: str, name: str) -> str:
-    blocks = [b for b in re.split(r"\n\s*\n", text) if b.strip() and not re.match(rf"^{name}\s*:", b)]
+    blocks = [b for b in re.split(r"\n\s*\n", text)    # a block's text may start with its comment lines
+              if b.strip() and not re.match(rf"^(?:[ \t]*//[^\n]*\n)*{name}\s*:", b)]
     out, _ = G.prune_dangling("\n\n".join(blocks) + "\n")
     return out
 

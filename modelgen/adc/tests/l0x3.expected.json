@@ -1,0 +1,415 @@
+{
+ "chip": "STM32L053 (L0x3)",
+ "vref_volts": 3.3,
+ "inputs": {
+  "1": 0.5,
+  "3": 1.5,
+  "5": 2.5
+ },
+ "resolution_bits": 12,
+ "result_base": "RAM_BASE + 0x100",
+ "results": [
+  {
+   "word": 0,
+   "name": "DONE",
+   "expect": 2915094736,
+   "source": "firmware: written last; absent if the run did not reach the end"
+  },
+  {
+   "word": 1,
+   "name": "ERR_FIRST",
+   "expect": 0,
+   "source": "firmware: first timeout code (README.md); every wait here ends per the manual sections cited in the .c"
+  },
+  {
+   "word": 2,
+   "name": "ERR_COUNT",
+   "expect": 0,
+   "source": "firmware: number of timeouts"
+  },
+  {
+   "word": 3,
+   "name": "ERR_LAST",
+   "expect": 0,
+   "source": "firmware: last timeout code"
+  },
+  {
+   "word": 4,
+   "name": "A_CR_RESET",
+   "expect": 0,
+   "source": "RM0367 \u00a714.12.3 p.339 (reset value 0x0000 0000)"
+  },
+  {
+   "word": 5,
+   "name": "A_CR_AFTER_REGULATOR",
+   "expect": 268435456,
+   "source": "RM0367 \u00a714.3.2 p.305 (ADVREG enable sequence, ADVREGEN = 1; start-up handled by hardware, no flag)"
+  },
+  {
+   "word": 6,
+   "name": "B_CR_AFTER_CAL",
+   "expect": 268435456,
+   "source": "RM0367 \u00a714.3.3 p.306 (ADCAL cleared by hardware; the regulator remains enabled)"
+  },
+  {
+   "word": 7,
+   "name": "B_EOCAL",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.3 p.306 step 3, \u00a714.12.1 p.336"
+  },
+  {
+   "word": 8,
+   "name": "B_CALFACT",
+   "expect": "not known",
+   "source": "RM0367 \u00a714.3.3 p.306 (calibration factor; value not given)"
+  },
+  {
+   "word": 9,
+   "name": "B_DR_EQ_CALFACT",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.3 p.306 step 4 and Fig.32 (factor in DR[6:0] and CALFACT[6:0]), \u00a714.12.10 p.348-349"
+  },
+  {
+   "word": 10,
+   "name": "B_CALFACT_WRITTEN",
+   "expect": "not known",
+   "source": "RM0367 (factor + 1, or 0x7E if the factor is 0x7F; depends on B_CALFACT) \u00a714.3.3 p.307"
+  },
+  {
+   "word": 11,
+   "name": "B_CALFACT_READBACK_EQ",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.3 p.306-307 (CALFACT written with ADEN = 1, ADSTART = 0), \u00a714.12.10 p.349"
+  },
+  {
+   "word": 12,
+   "name": "C_ADRDY",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.4 p.307 step 3"
+  },
+  {
+   "word": 13,
+   "name": "C_ADEN",
+   "expect": 1,
+   "source": "RM0367 \u00a714.12.3 p.340"
+  },
+  {
+   "word": 14,
+   "name": "D_EOC",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.10 p.312"
+  },
+  {
+   "word": 15,
+   "name": "D_EOS",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.10 p.312"
+  },
+  {
+   "word": 16,
+   "name": "D_ADSTART_AFTER",
+   "expect": 0,
+   "source": "RM0367 \u00a714.3.12 p.313, \u00a714.12.3 p.340 (cleared at EOS in single mode, software trigger)"
+  },
+  {
+   "word": 17,
+   "name": "D_DATA_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0367 \u00a714.5.1 Fig.44 p.320"
+  },
+  {
+   "word": 18,
+   "name": "D_EOC_AFTER_READ",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.3 p.317 (EOC cleared by reading ADC_DR)"
+  },
+  {
+   "word": 19,
+   "name": "D_EOS_AFTER_READ",
+   "expect": 1,
+   "source": "RM0367 \u00a714.4.4 p.317 (EOS cleared by writing 1 only)"
+  },
+  {
+   "word": 20,
+   "name": "D_EOS_AFTER_W1",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.4 p.317, \u00a714.12.1 p.336"
+  },
+  {
+   "word": 21,
+   "name": "E_DATA0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0367 \u00a714.3.8 p.311 (CHSEL1|3|5 with SCANDIR = 1: backward, 5 first; no other order is possible)"
+  },
+  {
+   "word": 22,
+   "name": "E_EOC0_AFTER_READ",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.3 p.317"
+  },
+  {
+   "word": 23,
+   "name": "E_DATA1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0367 \u00a714.3.8 p.311"
+  },
+  {
+   "word": 24,
+   "name": "E_EOC1_AFTER_READ",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.3 p.317"
+  },
+  {
+   "word": 25,
+   "name": "E_DATA2_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.3.8 p.311"
+  },
+  {
+   "word": 26,
+   "name": "E_EOC2_AFTER_READ",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.3 p.317"
+  },
+  {
+   "word": 27,
+   "name": "E_EOS",
+   "expect": 1,
+   "source": "RM0367 \u00a714.4.4 p.317"
+  },
+  {
+   "word": 28,
+   "name": "E_OVR",
+   "expect": 0,
+   "source": "RM0367 \u00a714.5.2 p.320, \u00a714.5.3 p.321"
+  },
+  {
+   "word": 29,
+   "name": "E_EOC_AFTER_W1",
+   "expect": 0,
+   "source": "RM0367 \u00a714.4.3 p.317 (EOC cleared by writing 1)"
+  },
+  {
+   "word": 30,
+   "name": "E_DATA_AFTER_W1_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.4.3 p.317, \u00a714.12.9 p.348"
+  },
+  {
+   "word": 31,
+   "name": "F_TCIF1",
+   "expect": 1,
+   "source": "RM0367 \u00a711.6.1 p.276-278, \u00a711.3.2 Table 51 p.266 (CxS = 0000: ADC on channel 1)"
+  },
+  {
+   "word": 32,
+   "name": "F_CNDTR",
+   "expect": 0,
+   "source": "RM0367 \u00a711.4.4 p.270-271, \u00a711.6.4 p.282"
+  },
+  {
+   "word": 33,
+   "name": "F_BUF0_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0367 \u00a714.5.5 p.321 (a DMA request after each conversion); order 5, 3, 1 (SCANDIR = 1)"
+  },
+  {
+   "word": 34,
+   "name": "F_BUF1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0367 \u00a714.5.5 p.321"
+  },
+  {
+   "word": 35,
+   "name": "F_BUF2_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.5.5 p.321"
+  },
+  {
+   "word": 36,
+   "name": "F_OVR",
+   "expect": 0,
+   "source": "RM0367 \u00a714.5.5 p.321-322 (one-shot: no request after the last transfer)"
+  },
+  {
+   "word": 37,
+   "name": "G_OVR",
+   "expect": 1,
+   "source": "RM0367 \u00a714.5.2 p.320, \u00a714.12.1 p.336"
+  },
+  {
+   "word": 38,
+   "name": "G_EOC",
+   "expect": 1,
+   "source": "RM0367 \u00a714.12.1 p.337 (DR not read)"
+  },
+  {
+   "word": 39,
+   "name": "G_DR_OVRMOD0",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.5.2 p.320, \u00a714.12.4 p.342 (OVRMOD = 0: old data kept)"
+  },
+  {
+   "word": 40,
+   "name": "H_ADSTP_ADSTART_AFTER",
+   "expect": 0,
+   "source": "RM0367 \u00a714.3.14 p.315"
+  },
+  {
+   "word": 41,
+   "name": "H_ADEN_AFTER_ADSTP",
+   "expect": 1,
+   "source": "RM0367 \u00a714.3.14 p.315 (the ADC stays enabled, ready for a new start)"
+  },
+  {
+   "word": 42,
+   "name": "H_CR_AFTER_ADDIS",
+   "expect": 268435456,
+   "source": "RM0367 \u00a714.3.4 p.307-308, \u00a714.12.3 p.340 (ADEN, ADDIS cleared by hardware; ADVREGEN stays 1, \u00a714.3.2 p.305)"
+  },
+  {
+   "word": 43,
+   "name": "H_ADRDY_AFTER_ADDIS",
+   "expect": "not known",
+   "source": "RM0367 \u00a714.3.4 p.308 step 4 (clearing ADRDY after disable is 'optional'; its state is not stated)"
+  },
+  {
+   "word": 44,
+   "name": "I_FORWARD0_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.3.8 p.311 (SCANDIR = 0: lowest channel first)"
+  },
+  {
+   "word": 45,
+   "name": "I_FORWARD1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0367 \u00a714.3.8 p.311"
+  },
+  {
+   "word": 46,
+   "name": "I_FORWARD2_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0367 \u00a714.3.8 p.311"
+  },
+  {
+   "word": 47,
+   "name": "I_RES8_CH3",
+   "expect": {
+    "min": 114,
+    "max": 118
+   },
+   "source": "RM0367 \u00a714.4.2 p.316, \u00a714.12.4 p.343 (RES = 10), \u00a714.5.1 Fig.44 p.320 (8-bit right aligned in bits 7:0); see README: \u00a714.4.2 also says the result is always 12 bits wide"
+  },
+  {
+   "word": 48,
+   "name": "I_RES6_LEFT_CH5",
+   "expect": {
+    "min": 184,
+    "max": 200
+   },
+   "source": "RM0367 \u00a714.5.1 Fig.44 p.320 (ALIGN = 1, RES = 11: DR[5:0] in bits 7:2)"
+  },
+  {
+   "word": 49,
+   "name": "I_OVR_OVRMOD1",
+   "expect": 1,
+   "source": "RM0367 \u00a714.5.2 p.320"
+  },
+  {
+   "word": 50,
+   "name": "I_DR_OVRMOD1",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0367 \u00a714.5.2 p.320, \u00a714.12.4 p.342 (OVRMOD = 1: DR holds the latest result)"
+  },
+  {
+   "word": 51,
+   "name": "I_WAIT_OVR",
+   "expect": 0,
+   "source": "RM0367 \u00a714.6.1 p.323 (WAIT = 1: no new conversion until DR is read, so no overrun)"
+  },
+  {
+   "word": 52,
+   "name": "I_WAIT_DATA0_CH1",
+   "expect": {
+    "min": 618,
+    "max": 622
+   },
+   "source": "RM0367 \u00a714.6.1 p.323, Fig.46 p.323"
+  },
+  {
+   "word": 53,
+   "name": "I_WAIT_DATA1_CH3",
+   "expect": {
+    "min": 1859,
+    "max": 1863
+   },
+   "source": "RM0367 \u00a714.6.1 p.323 (reading DR starts the next conversion)"
+  },
+  {
+   "word": 54,
+   "name": "I_AUTOFF_ADRDY",
+   "expect": 0,
+   "source": "RM0367 \u00a714.3.4 note p.308 (AUTOFF = 1: the ADRDY flag is not set)"
+  },
+  {
+   "word": 55,
+   "name": "I_AUTOFF_DATA_CH5",
+   "expect": {
+    "min": 3100,
+    "max": 3104
+   },
+   "source": "RM0367 \u00a714.6.2 p.324 (the ADC wakes up when a conversion is started)"
+  },
+  {
+   "word": 56,
+   "name": "I_CR_AFTER_ADVREGEN0",
+   "expect": 0,
+   "source": "RM0367 \u00a714.3.2 p.305 (ADVREG disable sequence: ADEN = 0, then ADVREGEN = 0)"
+  },
+  {
+   "word": 57,
+   "name": "I_CR_AFTER_ADEN",
+   "expect": 268435457,
+   "source": "RM0367 \u00a714.3.4 p.307, \u00a714.3.2 p.305 (setting ADEN sets ADVREGEN by hardware)"
+  }
+ ]
+}
