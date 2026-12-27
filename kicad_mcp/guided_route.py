@@ -122,13 +122,14 @@ def _vias_first(board_path: str, nets: list[str] | None) -> dict:
     b.BuildConnectivity()
     if not want or not b.GetConnectivity().GetUnconnectedCount(False):
         return {}
-    cp = projmod.checkpoint(_pr(board_path), "before-guided-route")
+    was, cp = Path(board_path).read_bytes(), projmod.checkpoint(_pr(board_path), "before-guided-route")
     _fill(board_path)           # so that what the pours reach by themselves isn't counted as closed here
     forget(board_path)
     open0 = _open(board_path)
     new = add_pad_vias(board_path, want, untouched=True)
     forget(board_path)
     if not new["uuids"]:
+        Path(board_path).write_bytes(was)       # not even its fill has changed
         return {}
     _fill(board_path)
     forget(board_path)

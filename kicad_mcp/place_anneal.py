@@ -798,12 +798,18 @@ def principles_report(snapshot, moves, rules) -> dict:
     out["limits_checked"] = len(lims)
     out["limits_broken"] = broken
     for st in sorted(stages, key=lambda s_: s_["regulator"].ref):
-        ring = [pos(q, pd) for q, pd in st["ring"]]
+        loops = []      # through each input cap: the current takes the tightest
+        for c in st["cin"]:
+            mine = {pd.get("net"): pd for pd in c.pads}
+            ring = [(c, mine.get(pd.get("net"))) if q is st["cin"][0] else (q, pd) for q, pd in st["ring"]]
+            if all(pd is not None for _, pd in ring):
+                loops.append((_ring_len([pos(q, pd) for q, pd in ring]), c.ref))
+        loop, cap = min(loops)
         sw = [q.pad_pos(pd) for q in parts for pd in q.pads if pd.get("net") == st["sw_net"]]
         out["power_stages"].append({
             "regulator": st["regulator"].ref, "inductor": st["inductor"].ref,
-            "diode": st["diode"][0].ref if st["diode"] else None, "input_cap": st["cin"][0].ref,
-            "loop_mm": round(_ring_len(ring), 2), "sw_mm": round(_mst(sw), 2)})
+            "diode": st["diode"][0].ref if st["diode"] else None, "input_cap": cap,
+            "loop_mm": round(loop, 2), "sw_mm": round(_mst(sw), 2)})
     xs = [p for p in parts if p.role == "crystal" and p.anchor and p.anchor[0] is mcu]
     if xs:
         worst = 0.0

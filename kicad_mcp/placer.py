@@ -754,8 +754,11 @@ class Placer:
 
     def _gap(self, a, b):
         if (a.anchor and a.anchor[0] is b) or (b.anchor and b.anchor[0] is a):
-            chip = b if a.anchor and a.anchor[0] is b else a
-            return self.rules["fine_gap_mm" if chip.fine_pitch() else "anchor_gap_mm"]
+            part, chip = (a, b) if a.anchor and a.anchor[0] is b else (b, a)
+            r = self.rules
+            if chip.fine_pitch() and part.role in ("decap", "attached"):    # but never at the cost of decap_max_mm
+                return max(r["anchor_gap_mm"], min(r["fine_gap_mm"], r["decap_max_mm"] - 2.2))
+            return r["anchor_gap_mm"]
         if a.role in ("decap", "xtal_cap", "attached", "esd") and b.role in ("decap", "xtal_cap", "attached", "esd"):
             return min(self.spacing, self.rules["cluster_gap_mm"])
         if a.stage and (a.stage == b.stage or a.stage == b.ref) or b.stage and b.stage == a.ref:

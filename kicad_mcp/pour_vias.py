@@ -139,15 +139,19 @@ def _sites(pad, lid: int, width: int, via: int):
 
 
 def _pads(b, nets: set):
-    """(pad, layer) of each surface-mount pad on one of nets whose pour lies on another layer too."""
+    """(pad, layer) of each surface-mount pad on one of nets whose pour lies on another layer and does not reach the
+    pad on its own."""
     pours: dict = {}
     for z in b.Zones():
         if not z.GetIsRuleArea() and not z.IsTeardropArea() and z.GetNetname() in nets:
-            pours.setdefault(z.GetNetname(), set()).update(z.GetLayerSet().CuStack())
+            for lid in z.GetLayerSet().CuStack():
+                pours.setdefault(z.GetNetname(), {}).setdefault(lid, []).append(z)
     for f in b.GetFootprints():
         for p in f.Pads():
             on = [x for x in b.GetEnabledLayers().CuStack() if p.IsOnLayer(x)]
-            if len(on) == 1 and pours.get(p.GetNetname(), set()) - set(on):
+            mine = pours.get(p.GetNetname(), {})
+            if len(on) == 1 and set(mine) - set(on) and not any(
+                    z.GetFilledPolysList(on[0]).Collide(p.GetEffectiveShape(on[0]), 1000) for z in mine.get(on[0], ())):
                 yield p, on[0]
 
 
