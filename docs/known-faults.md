@@ -93,8 +93,9 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
-- a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). finish_board names such a stretch under power_too_thin and check_copper fails it; 2 oz copper, or copper.temp_rise_c of 13 or more in the intent, settles it
-- check_copper says of a short thin stretch how warm it may get with the copper at its ends, and fails it all the same: that is a calculation, and no standard or measurement of one was found. A via passes on the same sum, up to twice its IPC-2221 current: that was measured (Brooks and Adam, Signal Integrity Journal, Nov 2019) and the sum puts all four of their vias warmer than they were
+- a stretch of track thinner than IPC-2221 asks passes where the copper at its ends keeps it within the rise allowed, up to twice its own IPC-2221 current, as a via does (sources in kicad_mcp/calc/copper_heat.py). A pour it ends in is not counted, though it cools it: such a stretch can fail and be fine
+- nobody was found who measured such a stretch: what backs it is a driver maker's word and product, the four vias Brooks and Adam measured, and a three-dimensional sum of the board (tests/test_copper_short.py)
+- each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
   other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
