@@ -9,6 +9,8 @@ from __future__ import annotations
 from fnmatch import fnmatch
 from pathlib import Path
 
+import pcbnew
+
 from .app import check_not_open, forget, load, mcp
 from ._copper.mcp.registry import ours
 from ._copper.project import Project
@@ -59,7 +61,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
     Two things happen by themselves. A net whose current the intent's loads give (a rail, what feeds it through a
     fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
-    (widths_for_current). And each surface-mount pad of a poured net gets a via of its own down to the pour, in
+    (widths_for_current); on four layers and more on the outer ones, unless the plan gives it layers. And each surface-mount pad of a poured net gets a via of its own down to the pour, in
     place of the tracks this run strung between such pads (pour_vias; false leaves them).
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
     unrouted, also where the board is too full and what to try.
@@ -122,7 +124,23 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
            for n, w in wide.items() if "width" not in said[n]}
     if not add:
         return plan, {}
+    outer = _outer_only(board_path, plan)
+    for n in add:
+        if outer and "layers" not in said[n] and "widths" not in said[n]:
+            add[n]["layers"] = outer
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
+
+
+def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
+    """The outer layers, where the widths for a current are worked out, for a board that may also route inside: an inner
+    track cools worse and is usually of thinner copper, so the same current would want 2.6 times the width or more.
+    None when there is no choice to make: two layers, or a plan that names its layers and leaves an outer one out."""
+    b = load(board_path)
+    outer = [b.GetLayerName(pcbnew.F_Cu), b.GetLayerName(pcbnew.B_Cu)]
+    may = ((plan or {}).get("global") or {}).get("layers")
+    if b.GetCopperLayerCount() < 4 or may and not set(outer) <= set(may):
+        return None
+    return outer
 
 
 def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:

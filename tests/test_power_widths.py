@@ -194,3 +194,17 @@ def test_power_is_routed_first_at_full_width(work, monkeypatch):
     calls.clear()
     G.route_board(pcb, nets=["IN1"], ripup="nets")        # a run of one signal: no power step
     assert len(calls) == 1
+
+
+def test_inside_a_board_the_width_for_a_current_is_not_enough_so_the_net_stays_outside(work):
+    """Mistake caught: on four layers and more, the width worked out for an outer track laid on an inner layer, where the
+    same current wants 2.6 times as much: check_copper then failed what route_board had just made."""
+    from kicad_mcp.routing import set_copper_layers
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    layers = lambda plan: {n.lstrip("/"): f.get("layers") for n, f in _with_current_widths(pcb, plan)[0]["nets"].items()}  # noqa: E731
+    assert set(layers(None).values()) == {None}
+    set_copper_layers(pcb, 6)
+    assert layers(None)["VMOT"] == ["F.Cu", "B.Cu"]
+    mine = layers({"nets": {"*VMOT": {"layers": ["In2.Cu"]}}})
+    assert mine["*VMOT"] == ["In2.Cu"] and mine["VMOT"] is None and mine["MA1"] == ["F.Cu", "B.Cu"]
+    assert set(layers({"global": {"layers": ["F.Cu", "In2.Cu"]}}).values()) == {None}
