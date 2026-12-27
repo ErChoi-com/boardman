@@ -44,13 +44,13 @@ PC = {3, 6, 62, 183}            # ELF machines of a computer: x86, x86-64, ARM64
 
 _FILE = r"(?P<file>(?:[A-Za-z]:)?[^:\n*?\"<>|]+)"
 _DIAG = re.compile(rf"^{_FILE}:(?P<line>\d+):(?:(?P<col>\d+):)?\s+(?P<kind>fatal error|error|warning):\s+(?P<text>.*?)(?:\s+\[(?P<flag>-W[^\]]+)\])?$", re.I)
-_LINK = re.compile(rf"^(?:\S*?ld(?:\.exe)?:\s+)?{_FILE}:(?:(?P<line>\d+):)?(?:\([^)]*\):)?\s*(?P<text>(?:undefined reference to|multiple definition of|more undefined).*)$")
+_LINK = re.compile(rf"^(?:.*?\bld(?:\.exe)?:\s+)?{_FILE}:(?:(?P<line>\d+):)?(?:\([^)]*\):)?\s*(?P<text>(?:undefined reference to|multiple definition of|more undefined).*)$")
 _LD = re.compile(r"^\S.*?\bld(?:\.exe)?:\s+(?P<text>(?!.*(?:in function|warning:|(?i:note:))).*)$")
 _LD_WARN = re.compile(r"^\S.*?\bld(?:\.exe)?:\s+(?:.*?\s)?warning:\s+(?P<text>.*)$")
-_DRIVER = re.compile(r"^\S*?(?:gcc|g\+\+|cc1|cc1plus|avr-size)(?:\.exe)?:\s+(?:fatal )?error:\s+(?P<text>.*)$")
+_DRIVER = re.compile(r"^(?:.*?[-\\/])?(?:gcc|g\+\+|cc1|cc1plus)(?:\.exe)?:\s+(?:fatal )?error:\s+(?P<text>.*)$", re.I)
 _CMAKE = re.compile(r"^CMake (?P<kind>Error|Warning)(?: \(dev\))?(?: at (?P<file>.+?):(?P<line>\d+)(?: \([^)]*\))?)?:\s*(?P<text>.*)$")
 _MAKE = re.compile(rf"^(?:{_FILE}:(?P<line>\d+): )?\*\*\* (?P<text>.*?)(?:\s+Stop\.)?$")
-_MAKE_END = re.compile(r"^(?:\S*make(?:\.exe)?(?:\[\d+\])?|ninja): (?:\*\*\* |error: )(?P<text>.*?)(?:\s+Stop\.)?$")
+_MAKE_END = re.compile(r"^(?:.*?make(?:\.exe)?(?:\[\d+\])?|ninja): (?:\*\*\* |error: )(?P<text>.*?)(?:\s+Stop\.)?$", re.I)     # C:\...\make.EXE
 
 
 class Options(TypedDict, total=False):
