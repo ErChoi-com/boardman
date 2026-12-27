@@ -315,6 +315,35 @@ def test_what_is_off_the_board_or_drilled_over_its_edge_is_left_to_fix(work):
     assert left[:3] == ["C1 found no place on the board", "H1 has a hole that runs over the board edge", "R1 lies off the board"]
 
 
+def test_a_board_made_for_one_fab_is_held_to_the_next_ones_limits(work):
+    """Finished for JLCPCB, then asked for OSH Park: it said ok with the first fab's 0.5 mm vias, which the second refuses.
+    Now they are drawn to the second one's rules, as it lies or laid out again, and the order goes out. What no rule of
+    the project covers, here a part's own ring, is told, and the answer isn't ok. A rule of the user's own stays."""
+    from kicad_mcp.output.fab import below_fab_limits, fab_package
+    from kicad_mcp.pcb.rules import set_design_rules
+    pcb = str(_new(work))
+    assert F.finish_board(pcb, tries=1)["ok"]
+    for how in ({}, {"place": True, "tries": 3}):
+        r = F.finish_board(pcb, **{"tries": 1, "fab": "oshpark", **how})
+        assert r["ok"] and "below_fab" not in r and not below_fab_limits(pcb, "oshpark"), r
+        assert how or ("jlcpcb" in r["set"]["rules"] and r["set"]["net_class"]["via_diameter_mm"] >= 0.508), r["set"]
+    order = fab_package(pcb, fab="oshpark")
+    assert order["ok"] and order["board"]["size_mm"] == r["board_mm"], order
+    ring = {"ring": {"preset": {"min_track_width_mm": 0.15}, "limits": [{"layers": 2, "oz": 1, "part_ring_mm": 2.0}]}}
+    (Path(pcb).parent / "boardman_fabs.json").write_text(json.dumps(ring), encoding="utf-8")
+    r = F.finish_board(pcb, tries=1, fab="ring")
+    assert not r["ok"] and r["left"] == [] and "ring can't make" in r["below_fab"] and "J1" in r["below_fab"], r
+    set_design_rules(pcb, min_clearance_mm=0.16)
+    assert "rules" not in F._set_up(pcb, None, "jlcpcb")
+
+
+def test_layers_already_there_are_not_taken_away_unasked(work):
+    pcb = str(_new(work))
+    F._set_up(pcb, None, "jlcpcb", None, 4)
+    with pytest.raises(ValueError, match="4 copper layers"):
+        F.finish_board(pcb, layers=2)
+
+
 def test_which_parts_count_as_not_placed_yet(work):
     """Those off the board and those as sync set them down; not a part over the edge, nor a grid of the user's own."""
     from kicad_mcp.app import save
@@ -500,10 +529,15 @@ def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, 
     intent = Path(base).parent / "intent.json"
     it = {"rails": {"VBUS": {"nom": 5, "min": 4.75, "max": 5.25}, "+3V3": {"nom": 3.3, "min": 3.2, "max": 3.4}}}
     intent.write_text(json.dumps(it), encoding="utf-8")
-    assert F._too_thin(base) == []
+    assert F._power_copper(base) == ([], [])
     intent.write_text(json.dumps({**it, "loads": {"+3V3": 1.5}}), encoding="utf-8")
-    told = F._too_thin(base)
+    told, unknown = F._power_copper(base)
     assert told and all(t.startswith("VBUS: track") for t in told) and "allowed" in told[0], told
+    assert unknown == ["1.5 A on +3V3 and no part on it to draw it: name it in loads"]
+    for loads, says in (({"+3V": 1.5}, "no net '+3V'"), ({"+3V3": "much"}, "loads")):         # why not, instead of a silence that reads as fine
+        intent.write_text(json.dumps({**it, "loads": loads}), encoding="utf-8")
+        told, unknown = F._power_copper(base)
+        assert not told and says in " ".join(unknown), (loads, unknown)
 
 
 def test_labels_with_no_room_count_before_the_size():

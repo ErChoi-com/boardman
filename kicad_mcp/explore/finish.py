@@ -22,7 +22,7 @@ from . import explore_core as E, explore_pcb as X
 from ..app import check_not_open, forget, load, mcp, mm
 from ..calc.choices import chosen
 from ..pcb.edge_silk import outline_of, stands_on
-from ..pcb.fabs import DEFAULT, fab as fab_entry
+from ..pcb.fabs import DEFAULT, fab as fab_entry, fabs
 
 # What finish_board decides by when nothing else tells: {name: (default, least, most, what it is and why that)}. The
 # caller's options change any of them. How parts are placed has its own rules (layout_rules), changed the same way.
@@ -41,7 +41,7 @@ OPTIONS = {
                                "through a 1.6 mm board"),
 }
 WANDER_MM = 0.025       # a drilled hole off its middle by this much still has the ring the fab asks for
-PIN_WIDE = ", as wide as the pad of"    # what _too_thin says of a track that no other layout makes wider
+PIN_WIDE = ", as wide as the pad of"    # what _power_copper says of a track that no other layout makes wider
 KICAD_RULES = {"min_clearance_mm": 0.0, "min_track_width_mm": 0.2, "min_via_diameter_mm": 0.5,
                "min_via_annular_width_mm": 0.1, "min_through_hole_mm": 0.3, "min_hole_clearance_mm": 0.25}
 KICAD_CLASS = {"track_width_mm": 0.2, "clearance_mm": 0.2, "via_diameter_mm": 0.6, "via_drill_mm": 0.3}
@@ -209,11 +209,24 @@ def _set_up(pcb: str, size, fab: str, loose=None, layers: int | None = None, opt
         did["copper_layers"] = layers
     b = load(pcb)
     ds = b.GetDesignSettings()
-    if all(abs(mm(getattr(ds, rules._RULE_FIELDS[k])) - v) < 1e-6 for k, v in KICAD_RULES.items()):
-        rules.set_design_rules(pcb, preset=fab)
-        did["rules"] = fab
-    now = rules._class_info(rules._classes(load(pcb))["Default"])
     least = {**KICAD_RULES, **fab_entry(fab, pcb, needs="preset")["preset"]}    # KiCad's own where the fab names none
+
+    def stand_at(want):
+        return all(abs(mm(getattr(ds, rules._RULE_FIELDS[k])) - v) < 1e-6 for k, v in want.items())
+    other = None if stand_at(KICAD_RULES) or stand_at(rules.preset_rules(pcb, fab)) else \
+        next((n for n in fabs(pcb) if (p := rules.preset_rules(pcb, n)) and stand_at({**KICAD_RULES, **p})), None)
+    if other or stand_at(KICAD_RULES):          # nobody's own choice: KiCad's, or another fab's from an earlier run
+        rules.set_design_rules(pcb, preset=fab)
+        did["rules"] = fab if not other else f"{fab}, where {other}'s stood"
+    now = rules._class_info(rules._classes(load(pcb))["Default"])
+    if other:
+        up = {k: max(now[k], least[m]) for k, m in (("track_width_mm", "min_track_width_mm"), ("clearance_mm", "min_clearance_mm"),
+                                                      ("via_diameter_mm", "min_via_diameter_mm"), ("via_drill_mm", "min_through_hole_mm"))}
+        up["via_diameter_mm"] = round(max(up["via_diameter_mm"], up["via_drill_mm"] + 2 * least["min_via_annular_width_mm"]), 4)
+        if up != {k: now[k] for k in up}:
+            rules.set_net_class(pcb, "Default", **up)
+            did["net_class"] = {**up, "why": f"no less than {fab} makes"}
+            now = rules._class_info(rules._classes(load(pcb))["Default"])
     pitch = _finest_pitch(b)
     fine = _fine_class(pitch, now, least, opt["fine_share"]) \
         if all(abs(now[k] - v) < 1e-6 for k, v in KICAD_CLASS.items()) else {}
@@ -333,16 +346,20 @@ def _measure(pcb: str) -> dict:
             "vias": len(vias)}
 
 
-def _too_thin(pcb: str) -> list[str]:
-    """The power tracks and vias that check_copper finds too thin for the currents in the intent; [] when it gives none
-    or the check can't be made: check_board says why."""
+def _power_copper(pcb: str) -> tuple[list[str], list[str]]:
+    """The power tracks and vias that check_copper finds too thin for the currents in the intent, and why it couldn't
+    judge some or any. ([], []) when the intent gives no loads: then there is nothing to judge."""
     from ..checks.copper_check import check_copper
+    f = Path(pcb).parent / "intent.json"
+    if not f.exists():
+        return [], []
     try:
-        if not json.loads((Path(pcb).parent / "intent.json").read_text(encoding="utf-8")).get("loads"):
-            return []
-        found = check_copper(pcb)["findings"]
-    except (OSError, ValueError, KeyError, RuntimeError):
-        return []
+        if not json.loads(f.read_text(encoding="utf-8")).get("loads"):
+            return [], []
+        res = check_copper(pcb)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
+        return [], [str(e.args[0] if isinstance(e, KeyError) and e.args else e)]
+    found, unknown = res["findings"], [n["why"] for n in res["needs"] if n["power_path"]]
     tracks, pads = {t.m_Uuid.AsString()[:8]: t for t in load(pcb).GetTracks()}, list(load(pcb).GetPads())
 
     def why(f):
@@ -354,7 +371,7 @@ def _too_thin(pcb: str) -> list[str]:
         return f"{PIN_WIDE} {pin.GetParentFootprint().GetReference()}.{pin.GetNumber()}: thicker copper or a higher " \
                "copper.temp_rise_c in the intent settles it" if pin else ""
     return [f"{f['net']}: {f['item']} at {f['at']} carries {f['value']:g} A, {f['limit']:g} A allowed{why(f)}" for f in found
-            if f["check"] in ("track_current", "via_current") and not f["ok"]]
+            if f["check"] in ("track_current", "via_current") and not f["ok"]], unknown
 
 
 def _copper_errors(r: dict) -> int:
@@ -439,7 +456,8 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     fine_share, route_s, via_as_mm, placement {rule: value} (see layout_rules), route {a route_board plan's global field:
     value}, net_class {track_width_mm, clearance_mm, via_diameter_mm, via_drill_mm} for the whole board. The answer's "decided" gives the values used.
     Returns ok, what is left to fix (left), what to change when connections stay open (try), power copper too thin for the
-    intent's loads (power_too_thin), and the board's figures. A checkpoint is taken before the board is written."""
+    intent's loads (power_too_thin), what kept those currents from being judged (currents_not_judged: ok says nothing of
+    them then), spots the fab can't make (below_fab), and the board's figures. A checkpoint is taken before the board is written."""
     from ..design.checkpoints import checkpoint
     fab_entry(fab, board_path, needs="preset")
     fab, opt = fab.lower(), _options(options)
@@ -456,6 +474,9 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     check_not_open(pcb)
     if not list(load(str(pcb)).GetFootprints()):
         raise ValueError("the board has no parts yet: design_from_netlist or sync_pcb_from_schematic puts them there")
+    if layers and layers < (has := load(str(pcb)).GetCopperLayerCount()):
+        raise ValueError(f"the board has {has} copper layers and layers={layers} would take some away with what is on them: do "
+                         "that with set_copper_layers, then run this again")
     work = Path(tempfile.mkdtemp(prefix="boardman-finish-"))
     try:
         was = _as_it_is(pcb)
@@ -479,14 +500,22 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
         forget()
         shutil.rmtree(work, ignore_errors=True)
     x0, y0, x1, y1 = _board_box(load(str(pcb)))
-    res = {"ok": not out["left"], **out, "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],
+    from ..output.fab import _limit_spots, _spots_text, below_fab_limits
+    from ..pcb.rules import fab_limits
+    limits, _ = fab_limits(str(pcb), fab)
+    below = _limit_spots(load(str(pcb)), limits, below_fab_limits(str(pcb), fab)) if limits else []
+    res = {"ok": not out["left"] and not below, **out,
+           **({"below_fab": f"{len(below)} spot(s) {fab} can't make: {_spots_text(below)}. place=true lays the board out again "
+                            "within its limits; fab_package's waive orders it as it is"} if below else {}), "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],
            "set": {k: v for k, v in did.items() if k not in ("board_mm", "picked")}, "kept": best["name"],
            "fab": fab, "decided": opt,
            "placed": "every part" if place is True else
                      place or "nothing: the parts stay where they stood (place=true places them again)",
            "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "label_errors", "tracks_mm", "vias", "unplaced",
                                      "seconds", "error")
-                      if r.get(k) not in (None, [])} for r in rows],
+                      if r.get(k) not in (None, [])}
+                     | ({"labels_with_no_room": len(no)} if (no := (r.get("done") or {}).get("labels_with_no_room")) else {})
+                     for r in rows],
            "checkpoint": cp["id"]}
     if res["open"]:
         res["try"] = _more_room(load(str(pcb)), fab_entry(fab, board_path)["preset"])
@@ -587,7 +616,9 @@ def _finishing(pcb: str, unplaced: list[str], fab: str = DEFAULT) -> dict:
     out = {"left": left, **m, **both}
     if silk["hidden"]:
         out["labels_with_no_room"] = silk["hidden"]
-    thin = _too_thin(pcb)
+    thin, unknown = _power_copper(pcb)
     if thin:
         out["power_too_thin"] = thin
+    if unknown:
+        out["currents_not_judged"] = unknown
     return out

@@ -521,7 +521,7 @@ def _limit_spots(b, limits: dict, found: list[dict]) -> list[dict]:
         if d["type"] == "annular_width" and parts:
             m = re.search(r"actual ([\d.e+-]+) mm", str(d["description"]))
             rings.setdefault(parts[0], []).append(float(m[1]) if m else -1.0)
-    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits["min_clearance_mm"], got) for ref, got in rings.items()}
+    advice = {ref: _ring_advice(fps[ref][0], limits["part_ring_mm"], limits.get("min_clearance_mm", 0.0), got) for ref, got in rings.items()}
     out = [{"name": str(fps[ref][0].GetFPID().GetLibItemName()) or "no footprint name", "text": text, "parts": [ref]}
            for ref, text in advice.items() if text]
     for d, items, parts in seen:
@@ -581,7 +581,9 @@ def _gate(board_path: str, fab: str) -> tuple[list[dict], dict, dict[str, dict]]
     gaps: dict[str, str] = {}   # check -> why it could not be made
     b = load(board_path)
     bb = b.GetBoardEdgesBoundingBox()
-    facts["size_mm"] = [mm(bb.GetWidth()), mm(bb.GetHeight())]
+    from ..pcb.layout import _outline
+    x0, y0, x1, y1 = (_outline(b) or {}).get("bbox") or [mm(v) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())]
+    facts["size_mm"] = [round(x1 - x0, 3), round(y1 - y0, 3)]       # the edge itself: no half line width each side
     facts["layers"] = b.GetCopperLayerCount()
     facts["footprints"] = len(b.GetFootprints())
     if bb.GetWidth() <= 0:

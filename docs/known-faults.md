@@ -96,6 +96,10 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a stretch of track thinner than IPC-2221 asks passes where the copper at its ends keeps it within the rise allowed, up to twice its own IPC-2221 current, as a via does (sources in kicad_mcp/calc/copper_heat.py). A pour it ends in is not counted, though it cools it: such a stretch can fail and be fine
 - nobody was found who measured such a stretch: what backs it is a driver maker's word and product, the four vias Brooks and Adam measured, and a three-dimensional sum of the board (tests/test_copper_short.py)
 - each output of a motor driver is laid out for the whole current of its supply, though a chip with two bridges shares it: the tracks to the motors come out wider than they need be
+- a narrow way through a pour is not held to a current: its volts are counted, its warmth isn't. check_copper names each supply net that has a pour (needs, "pour_current"); for ground it only says so in not_checked
+- a load that a transistor to ground switches is followed through one transistor and its sense resistor; a net a chip drives (a motor driver's output) is laid wide enough and named as not judged
+- a fresh sheet of twenty parts can have texts on top of each other, which check_board calls errors; tidy_schematic doesn't cure them all
+- a two-pin LED on a three-pad footprint is taken without a word
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
 - place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
   other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out

@@ -244,6 +244,12 @@ def fab_limits(board_path: str, fab: str) -> tuple[dict | None, str]:
     return limits, what
 
 
+def preset_rules(board_path: str, fab: str) -> dict[str, float]:
+    """The rules set_design_rules gives this board for a fab; {} when the fab has none on record."""
+    needs = fab_limits(board_path, fab.lower())[0] or {}
+    return {k: max(v, needs.get(k, 0)) for k, v in fab_entry(fab, board_path).get("preset", {}).items()}
+
+
 @mcp.tool()
 def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
                      min_track_width_mm: float | None = None, min_via_diameter_mm: float | None = None,
@@ -259,8 +265,7 @@ def set_design_rules(board_path: str, min_clearance_mm: float | None = None,
     values = {}
     if preset:
         entry = fab_entry(preset, board_path, needs="preset")
-        needs = fab_limits(board_path, preset.lower())[0] or {}
-        values.update({k: max(v, needs.get(k, 0)) for k, v in entry["preset"].items()})
+        values.update(preset_rules(board_path, preset))
     args = locals()
     values.update({k: args[k] for k in _RULE_FIELDS if args[k] is not None})
     if not values:
