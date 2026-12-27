@@ -47,3 +47,24 @@ def test_what_cannot_be_solved_ends_no_worse_and_in_time():
     ctx, out = _contest({0: [1, 2], 1: [1, 2], 2: [1, 2]}, {1: 1, 2: 2}, units=3_000)
     assert (out["before"], out["after"]) == (1, 1) and out["restarts"] and ctx.state.score() == (1,)
     assert len(ctx.state.layout()) == 2 and ctx.cfg.effort == 1.0
+
+
+def test_a_spot_gets_dearer_for_everybody_while_it_is_fought_over():
+    """Three for two places, each place a spot 1 mm further: its price, which every search sees, rises with each turn that ran through it, and
+    the stages after this one get the prices they had before. (An FPGA board: 12 open after 1200 turns without this, 5 with it.)"""
+    ctx, detail = _world({0: [1, 2], 1: [1, 2], 2: [1, 2]}, {1: 1, 2: 2})
+    ctx.cfg, ctx.history["points"] = SimpleNamespace(effort=1.0), [(9.0, 9.0, 0.5, 0.3)]
+    for c in ctx.conns:
+        c.a = c.b = END
+    plain, seen = detail.route_conn, []
+
+    def route_conn(ctx, conn, budget, **kw):
+        seen.append(sum(p[3] for p in ctx.history["points"] if p[:2] == (1.0, 0.0)))
+        r = plain(ctx, conn, budget, **kw)
+        return {**r, "crossed_at": [(p.slot * 1.0, 0.02, 0) for p in ctx.state.pieces() if p.conn in r["crossed"]]}
+
+    detail.route_conn = route_conn
+    with _patched(detail):
+        R.contest(ctx, Budget(1_000))
+    assert seen[0] == 0 and seen == sorted(seen) and seen[-1] > 3 * R.CONTEST_HEAT_MM
+    assert ctx.history["points"] == [(9.0, 9.0, 0.5, 0.3)]
