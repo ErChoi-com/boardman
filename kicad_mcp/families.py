@@ -60,7 +60,8 @@ _family("edit", """Change an existing item in place, keeping its identity: pad, 
 _family("check", """Check a design and report problems without changing it. board / copper / courtyard_overlaps /
     diff_pairs / signals / stress: the board; design / voltages / analog / schematic_layout: the schematic and its
     circuit; firmware_pins: the firmware's pin setup against the schematic; register_table: a register
-    table written from a datasheet (format, cited pages, link, against a reference); edit: re-run ERC or
+    table written from a datasheet (format, cited pages, link, against a reference); own_chip: a chip of your own
+    in Verilog, compiled and tested, and with stage 'layout' laid out and checked; edit: re-run ERC or
     DRC and compare with a checkpoint, to see what an edit broke. Example: check(board={'path': 'b.kicad_pcb'}).""",
         _kinds("check_", extra={"edit": "edit_check"}))
 _family("export", """Write files from a design: fabrication (gerbers, drill, positions), board_plot (PDF/SVG),
@@ -68,7 +69,7 @@ _family("export", """Write files from a design: fabrication (gerbers, drill, pos
     library_svg, board_checks, and renode (a Renode simulation of the board; run_firmware runs it).
     Example: export(bom={'schematic_path': ..., 'output': 'bom.csv'}).""", _kinds("export_"))
 _family("create", """Create something new: project, symbol / footprint / library, variant (an assembly
-    variant of a schematic), drawing_sheet. Example: create(project={'directory': 'boards', 'name': 'blinky'}).""",
+    variant of a schematic), drawing_sheet, own_chip (a chip of your own in Verilog, from an example). Example: create(project={'directory': 'boards', 'name': 'blinky'}).""",
         _kinds("create_"))
 _family("move", """Move things that exist: footprint (board_path, ref, x_mm, y_mm), footprints (many at once),
     footprint_text, schematic_symbol and label (schematic_path). Locked footprints refuse to move.

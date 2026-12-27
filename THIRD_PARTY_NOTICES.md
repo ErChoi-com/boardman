@@ -158,3 +158,24 @@ The same command downloads the npm package `rp2040js` 1.4.4, checks its SHA-512 
 The RP2040's own boot ROM is neither included, downloaded nor run: part of it (the mufplib floating-point code) is
 licensed for use on an RP2040 device only. `kicad_mcp/data/fwsim/rp2040_rom.mjs` is boardman's own stand-in, written
 from the function list in the Pico SDK's headers.
+
+# Run as a program, not included
+
+## Verilator
+https://github.com/verilator/verilator (LGPL-3.0-only or Artistic-2.0, Copyright (c) 2003-2024 Wilson Snyder)
+
+`kicad_mcp/silicon/build.py` runs the Verilator installed on the machine and compiles its runtime (`verilated.cpp` and others, under
+the same licences) into the library it makes of a user's own chip, on that machine. None of its code is in this repository. The
+chips in `examples/chips/` are boardman's own.
+
+## LibreLane and the programs it runs
+https://github.com/librelane/librelane (Apache-2.0), with Yosys (ISC), OpenROAD (GPL-3.0-or-later in LibreLane's Python packages),
+Magic (MIT-style), Netgen (GPL-1.0) and KLayout (GPL-3.0-or-later)
+
+`kicad_mcp/silicon/layout.py` starts the LibreLane installed on the machine as a program of its own. None of their code is in this
+repository.
+
+## GF180MCU open chip kit
+https://github.com/google/gf180mcu-pdk (Apache-2.0, Copyright GlobalFoundries PDK Authors)
+
+LibreLane's downloader fetches it. A layout made with it contains the kit's cells, and so does its GDS file.
