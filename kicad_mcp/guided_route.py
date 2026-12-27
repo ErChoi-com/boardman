@@ -101,6 +101,10 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current")))
         crossed = _across_planes(board_path, had, given, nets, out, wide.get("widths_for_current")) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
         out.update(crossed)
+        if crossed:
+            for _ in range(2):
+                if not _back_from_planes(board_path, had, plan, given, nets, out):
+                    break
         if out.get("written"):
             if cut := _crossings(board_path, had):
                 out["crosses_planes"] = cut
@@ -364,6 +368,41 @@ def _across_planes(board_path: str, had: set, plan: dict | None, nets: list[str]
             rounds.extend(got.pop("gave_way", []))
             opens, errors = _look(board_path, nets, out)
     return {**got, **({"gave_way": rounds} if rounds else {})}
+
+
+def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict | None, nets: list[str] | None, out: dict) -> bool:
+    """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
+    what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down, and only
+    what finds no way there goes back. Kept when less crosses and nothing more is open or wrong. Whether it was."""
+    from ._copper.pcb.guided import session
+    cut = _crossings(board_path, had)
+    length = lambda c: sum(sum(x.values()) for x in c.values())  # noqa: E731
+    if length(cut) < 1:
+        return False
+    opens, errors = _look(board_path, nets, out)
+    b, was = load(board_path), Path(board_path).read_bytes()
+    delicate, g = _delicate(b, given), dict((given or {}).get("global") or {})
+    for t in list(b.GetTracks()):
+        if t.Type() != pcbnew.PCB_VIA_T and b.GetLayerName(t.GetLayer()) in cut and t.m_Uuid.AsString() not in had \
+                and t.GetNetname() not in delicate:
+            b.Delete(t)
+    save(b, board_path)
+    forget(board_path)
+    drop_islands(board_path, had)
+    remove_dangling(board_path, had)
+    signal = g.get("layers") or [n for n in (b.GetLayerName(x) for x in b.GetEnabledLayers().CuStack()) if n not in _plane_layers(b)]
+    for way in (plan, {**(given or {}), "global": {**g, "layers": [*signal, *(n for n in cut if n not in signal)], "plane_rescue": False}}):
+        forget(board_path)
+        session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
+        forget(board_path)
+        now, bad = _look(board_path, nets, out)
+        if len(now) <= len(opens):
+            break
+    if len(now) <= len(opens) and bad <= errors and length(_crossings(board_path, had)) < length(cut) - 1:
+        return True
+    Path(board_path).write_bytes(was)
+    forget(board_path)
+    return False
 
 
 def _crossings(board_path: str, had: set) -> dict[str, dict]:

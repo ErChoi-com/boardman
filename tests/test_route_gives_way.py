@@ -275,3 +275,35 @@ def test_a_supply_near_by_stays_where_it_is_and_one_in_the_way_goes(board):
         assert out["unrouted_after"] == 0, out
         seen[name] = uid in _tracks(board)
     assert seen == {"said": True, "not said": False}
+
+
+def test_what_crosses_a_plane_without_need_is_brought_back(board):
+    """Laid across the supply while the way outside was shut, and open again since: S goes back to the signal layers."""
+    b = load(board)
+    b.SetCopperLayerCount(4)
+    save(b, board)
+    forget(board)
+    for ref, x, y in (("R1", 110, 120), ("R2", 140, 120), ("R9", 110, 135)):
+        B.place_footprint(board, R0603, ref, "1k", x, y)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+    R.assign_net(board, "GND", ["R9.1"])
+    R.assign_net(board, "+3V3", ["R9.2"])
+    R.add_zone(board, "GND", layer="In1.Cu", fill=False)
+    b = load(board)
+    p, q = (b.FindFootprintByReference(r).FindPadByNumber(n).GetPosition() for r, n in (("R1", "2"), ("R2", "1")))
+    for at in (p, q):
+        v = pcbnew.PCB_VIA(b)
+        v.SetPosition(at), v.SetWidth(600000), v.SetDrill(300000), v.SetNet(b.FindNet("S"))
+        b.Add(v)
+    t = pcbnew.PCB_TRACK(b)
+    t.SetStart(p), t.SetEnd(q), t.SetLayer(b.GetLayerID("In2.Cu")), t.SetWidth(200000), t.SetNet(b.FindNet("S"))
+    b.Add(t)
+    save(b, board)
+    forget(board)
+    R.add_zone(board, "+3V3", layer="In2.Cu", fill=True)
+    given = {"global": {"time_budget_s": 10}}
+    whole = G._kept_whole(load(board), given)
+    uid = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
+    assert G._back_from_planes(board, set(), whole, given, None, {}) and G._open(board) == 0
+    assert not G._crossings(board, set())
