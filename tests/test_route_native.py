@@ -1,0 +1,107 @@
+"""The router's compiled search (guided/astar.c) is the Python search, only faster: the same path, the same count of visited
+cells, the same answer where there is no way. A difference would make a board depend on whether its computer has a C compiler."""
+from __future__ import annotations
+
+import random
+import time
+from array import array
+from types import SimpleNamespace
+
+import pytest
+
+import kicad_mcp  # noqa: F401
+from kicad_mcp._copper.pcb.guided import astar, native
+from kicad_mcp._copper.pcb.guided.grid import Grid
+from kicad_mcp._copper.pcb.v2 import search as S2
+from kicad_mcp._copper.pcb.v2.types import Budget
+from kicad_mcp._copper.pcb.v2.window import MASKED
+
+pytestmark = pytest.mark.skipif(native.lib() is None, reason="no C compiler here")
+TURN = astar.turn_table(0.7)
+
+
+def _case(rng, layers=3, side=6.0):
+    """A window of random obstacles: static ones, routed pieces of other nets with prices, a cost field, a masked corner."""
+    g = Grid((0, 0, side, side), 0.1, layers)
+    G, W, H = g.G, g.W, g.H
+    n_t = G * layers
+    cm = SimpleNamespace(S=array("i", [0]) * n_t, SV=array("i", [0]) * G)
+    owner, vowner = array("i", [0]) * n_t, array("i", [0]) * G
+    for l in range(layers):
+        for i in range(G):
+            x, y = i % W, i // W
+            if x in (0, W - 1) or y in (0, H - 1):
+                cm.S[l * G + i] = MASKED if rng.random() < 0.3 else -1
+                cm.SV[i] = -1
+    cm.occ, cm.vocc = array("i", cm.S), array("i", cm.SV)
+    for k in range(70):
+        l, x, y = rng.randrange(layers), rng.randrange(1, W - 8), rng.randrange(1, H - 8)
+        net = rng.choice((-1, 1, 2, 3, 4, 5))
+        for dy in range(rng.randrange(1, 7)):
+            for dx in range(rng.randrange(1, 7)):
+                i = (y + dy) * W + x + dx
+                if net < 0 or k % 7 == 0:
+                    cm.S[l * G + i] = net
+                    cm.SV[i] = net
+                else:
+                    owner[l * G + i] = vowner[i] = k + 1
+                cm.occ[l * G + i] = net
+                cm.vocc[i] = net if cm.vocc[i] in (0, net) else -1
+    cmul = array("f", [rng.choice((1.0, 1.0, 1.3, 3.0, -1.0 if rng.random() < 0.05 else 1.0)) for _ in range(n_t)])
+    hist = array("f", [rng.choice((0.0, 0.0, 0.8)) for _ in range(n_t)])
+    free = [s for s in range(n_t) if cm.S[s] == 0]
+    moves = tuple(astar.layer_moves(W, G, l, 1.0, 1.0 + 0.2 * l, 1.1) for l in range(layers))
+    win = SimpleNamespace(grid=g, cm=cm, layers=tuple(range(layers)), lidx={l: l for l in range(layers)}, owner=owner, vowner=vowner,
+                          multi={}, vmulti={}, pitch=0.1, tile_t=1.0,
+                          col_tile=[x // 10 for x in range(W)], row_tile=[y // 10 for y in range(H)])
+    return win, cmul, hist, free, moves
+
+
+def _both(monkeypatch, do):
+    out = [do()]
+    with monkeypatch.context() as m:
+        m.setattr(native, "lib", lambda: None)
+        out.append(do())
+    return out
+
+
+def test_the_window_search_is_the_same(monkeypatch):
+    rng, ok = random.Random(3), 0
+    for n in range(60):
+        win, cmul, hist, free, moves = _case(rng)
+        src = {s: rng.random() for s in rng.sample(free, 3)}
+        tgt = set(rng.sample(free, rng.choice((1, 4, 20))))
+        dist = {(x, y): 0.3 * (x + y) for x in range(8) for y in range(8) if rng.random() < 0.9} if n % 3 == 0 else None
+        soft = (None, 6.0, {k: 0.5 * k for k in range(1, 60)}, {None: 9.0, 3: None, 4: 1.0})[n % 4]
+        kw = dict(turn=TURN, via_cost=None if n % 10 == 0 else 7.0, layers_ok=(0, 1, 2), cmul=cmul if n % 2 else None,
+                  hist=hist if n % 5 else None, soft_cost=soft, limit=rng.choice((300, 10 ** 6)), moves=moves)
+
+        def do():
+            h = None if n % 7 == 0 else S2.heuristic(win, tgt, dist, 1.05)
+            return S2.search(win, 1, src, tgt, h=h, budget=Budget(10 ** 7), **kw)
+        a, b = _both(monkeypatch, do)
+        assert a == b, n
+        ok += a[0] is not None
+    assert 15 < ok < 55
+
+
+def test_the_whole_board_search_is_the_same_and_much_faster(monkeypatch):
+    rng, times = random.Random(5), [0.0, 0.0]
+    for n in range(20):
+        win, cmul, hist, free, moves = _case(rng, side=12.0)
+        g, cm = win.grid, win.cm
+        src, tgt = {rng.choice(free): 0.0}, {rng.choice(free)}
+        t = next(iter(tgt)) % g.G
+
+        def do():
+            t0 = time.perf_counter()
+            r = astar.search(g, cm, 1, src, tgt, t % g.W, t // g.W, moves=moves, turn=TURN, via_cost=9.0, layers_ok=(0, 1, 2),
+                             cmul=cmul if n % 2 else None, hist=hist if n % 3 else None, soft=bool(n % 4), hweight=0.9,
+                             limit=rng_limit)
+            return r, time.perf_counter() - t0
+        rng_limit = rng.choice((2000, 10 ** 6))
+        (a, ta), (b, tb) = _both(monkeypatch, do)
+        assert a == b, n
+        times[0] += ta
+        times[1] += tb
+    assert times[0] * 5 < times[1], times
