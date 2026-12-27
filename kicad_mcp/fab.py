@@ -431,6 +431,17 @@ def _is_via(pad) -> bool:
         for p in pad.GetParentFootprint().Pads())
 
 
+def _clear_of_hole(a, c, need: float) -> bool:
+    """Whether the hole of the part's lead (one of a, c) is `need` mm from the other's copper. KiCad's hole_clearance rule
+    measures the other way round too: from a via's hole to the pad's copper, for which the limit for vias counts."""
+    pad, other = (a, c) if isinstance(a, pcbnew.PAD) and a.GetAttribute() == pcbnew.PAD_ATTRIB_PTH and not _is_via(a) else (c, a)
+    if not isinstance(pad, pcbnew.PAD) or not pad.HasHole():
+        return False
+    hole = pad.GetEffectiveHoleShape()
+    return not any(other.IsOnLayer(x) and other.GetEffectiveShape(x).Collide(hole, iu(need - 0.0005))
+                   for x in pad.GetBoard().GetEnabledLayers().CuStack())
+
+
 def below_fab_limits(board_path: str, fab: str) -> list[dict]:
     """DRC errors on a copy of the board held to the fab's own limits (rules.FAB_LIMITS), without the
     project's custom rules file and with KiCad's default severities: the spacing, width and hole
@@ -473,10 +484,21 @@ def below_fab_limits(board_path: str, fab: str) -> list[dict]:
         for k in ("rule_severities", "drc_exclusions"):  # a lowered severity or a GUI exclusion hides a spot too
             ds_json.pop(k, None)
         cpro.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        rep = run_drc(str(copy), max_items=None, refill_zones=False)
+        rep = run_drc(str(copy), max_items=None, severity="error", refill_zones=False)
+        by = {i.m_Uuid.AsString(): i for i in [*b.GetPads(), *b.GetTracks()]}
     ring = limits.get("part_ring_mm", 0)
+    seen, details = set(), []
+    for d in rep["details"]:
+        ids, items = [i.get("uuid") for i in d["items"]], [i.get("description") for i in d["items"]]
+        need = next((limits[k] for k in ("part_hole_to_track_mm", "part_hole_to_inner_mm") if k[:-3] in str(d["description"])), None)
+        once = (d["description"], *sorted(map(str, ids)))       # KiCad says it once a layer
+        if once in seen or need and len(ids) == 2 and all(i in by for i in ids) and _clear_of_hole(by[ids[0]], by[ids[1]], need):
+            continue
+        seen.add(once)
+        details.append({"type": d["type"], "severity": d["severity"], "description": d["description"], "items": items,
+                        "at_mm": next((i["at_mm"] for i in d["items"] if i.get("at_mm")), None)})
     return [{**d, "description": str(d["description"]).replace(f"{_slack('part_ring_mm', ring)} mm", f"{ring} mm")}
-            for d in rep["details"] if d.get("severity") == "error" and d.get("type") in FAB_LIMIT_CHECKS]
+            for d in details if d.get("type") in FAB_LIMIT_CHECKS]
 
 
 def _gap(p, q, upto: float) -> float:

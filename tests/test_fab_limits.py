@@ -258,6 +258,19 @@ def test_a_track_beside_a_part_hole_and_pads_side_by_side(work):
     assert len(got) == 1 and got[0][0] == "hole_clearance" and "of J0" in got[0][1], got
 
 
+def test_a_vias_own_hole_beside_a_part_is_held_to_the_vias_limit(work):
+    """0.42 mm from the lead's hole to the via's copper is room enough; KiCad's rule also held the 0.27 from the via's
+    hole to the pad's copper to the lead's 0.3, and an order was refused. A via 0.29 from the lead's hole still is."""
+    pcb, b = _bare(work, 4)
+    _pads(b, "J0", 20, 20, [(PTH, 1.5, 1.0, 0, "N0")])
+    _via(b, 20 + 0.5 + 0.42 + 0.2, 20, 0.4, 0.2, "V")
+    assert _below(pcb, b) == []
+    _pads(b, "J1", 40, 20, [(PTH, 1.3, 1.0, 0, "N1")])
+    _via(b, 40 + 0.5 + 0.29 + 0.2, 20, 0.4, 0.2, "V")
+    got = _below(pcb, b)
+    assert len(got) == 1 and got[0][0] == "hole_clearance" and "of J1" in got[0][1], got
+
+
 def test_the_smallest_via(work):
     """Catches: a 0.2 mm via hole refused, which JLCPCB makes at no extra cost; a via it can't make passed."""
     for layers, good, bad in ((2, (0.45, 0.2), (0.45, 0.15)), (4, (0.25, 0.15), (0.2, 0.1))):
