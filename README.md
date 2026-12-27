@@ -139,6 +139,7 @@ kicad_mcp/
                        rotations) on ratsnest + soft penalties (together / apart / hot); hard keep-outs (also
                        the board's footprint rule areas) and per-part regions are never violated
   cli_tools.py         run_drc, run_erc
+  answer.py            what a tool answers, cut to size with the rest kept for read_answer
   verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                        validated hierarchical schematic + ERC + synced board; every error reported at once
@@ -171,10 +172,16 @@ kicad_mcp/
   cost.py              record_price / lookup_price (a price file the agent keeps: KICAD_MCP_PRICES, default
                        ~/.kicad-mcp/prices.json; vendors.json suggests where to look), estimate_cost (a board's
                        BOM at a quantity, naming every part with no number, no or stale price, too little stock)
+  part_ranking.py      cost(rank=...): partscore/ with prices from that record
   board_repair.py      repair_routing: after an edit, take up the copper DRC finds colliding and route it again
   batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
   sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
   live.py              the live tool: drive a running PCB editor over KiCad's IPC API
+  live_edit.py         its items, add, remove and show: copper and text on the open board
+  spice_study.py, spice_measure.py  simulate's figures, varied values, tolerances, tf / sens / pz
+  cosim_tools.py       cosimulate: cosim.py's circuit and firmware together, kept open between calls
+  renode_tools.py      the renode tool; renode_session.py owns its Renode, renode_debug.py looks and steps, renode_trace.py
+                       records and sums up, gdb_stub.py answers the toolchain's gdb (127.0.0.1 only), elf_info.py reads the ELF
   families.py          tool families (add, set, list, get, delete, check, export, ...) and their instructions
   exports.py           export_ (any kicad-cli export), export_fabrication, export_board_plot, export_schematic,
                        export_netlist, export_bom, export_library_svg, upgrade_files, run_jobset, render_3d,
@@ -307,6 +314,8 @@ missing fails and names it.
 | the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
 | RP2040 / Raspberry Pi Pico firmware | Node.js, and rp2040js: the same command fetches it | 22, 1.4.4 |
+| a call stack with arguments and values in `renode` (guessed frames without) | the chip's gdb, or `gdb-multiarch` | 15.0 |
+| the tests of `live` (skipped without; Linux only) | `xvfb` | 21.1 |
 | the AVR tests (skipped without) | `gcc-avr avr-libc arduino-core-avr` | 7.3.0, 2.0.0, 1.8.6 |
 | the RP2040 tests (skipped without; so far run on Linux only) | ARM GCC, CMake, Ninja, and `PICO_SDK_PATH`, `PICO_EXAMPLES_PATH`: checkouts of both; for its USB `TINYUSB_PATH`, a TinyUSB checkout | 2.1.1, 7b6a802 |
 | optional: the Freerouting column of `benchmarks/route_bench.py` (archived runner) | Freerouting: Java 21+ and its JAR at `~/.kicad-mcp/freerouting.jar` (or `FREEROUTING_JAR`), or Docker | OpenJDK 21 |
@@ -368,6 +377,25 @@ Renode's own test ELFs (about 1.7 MB) into `~/.kicad-mcp/elf` (or `KICAD_MCP_ELF
 run. `test_board_e2e` takes the SenseNode-F103 board from its netlist to an order package and a
 Renode run, one stage per test (about 15 minutes).
 
+## What a client sees
+
+48 tools, about 83,000 characters of names, texts and arguments, standing for some 350 functions. Most are families: one
+keyword per kind, whose value is that kind's arguments, as in `add(track={'board_path': ..., 'points_mm': [[10, 10], [20, 10]],
+'net': 'GND'})`. `tool_help('add.track')` gives a kind's whole text. Names from before the families (`add_track`, `list_nets`)
+still answer, unlisted.
+
+- **Answers are kept short.** One is at most 12,000 characters (`KICAD_MCP_ANSWER_CHARS`). A longer one keeps its counts and
+  what failed, says in `cut` what was left out of which list, and `read_answer` pages, filters and counts the rest.
+- **Fewer tools.** `KICAD_MCP_TOOLS=design` (or groups and names, like `pcb,check`) lists a part of them; `enable_tools` adds
+  more later. `KICAD_MCP_SCHEMAS=full` lists every kind with its whole JSON schema in place of a one-line signature, and
+  `KICAD_MCP_DOCS=full` the whole texts, for a client that needs them.
+- **Firmware.** `renode` is a debugger on simulated chips that stay open between calls: breakpoints on code, variables,
+  registers and interrupts, single steps, the call stack, memory, profiles and access traces, snapshots, several chips on one
+  link. `bench_open` runs a board to play with, `run_firmware` runs one test from start to end, and `cosimulate` runs the
+  board's real circuit in ngspice against its firmware.
+- **Simulation.** `simulate` answers with figures when asked (`measure=['rise(OUT)', 'phase_margin(LOOP)']`), over other part
+  values, temperatures or many boards within tolerance (`vary`), and does transfer, sensitivity and poles.
+
 ## Typical flow
 
 1. `create_project`
@@ -391,7 +419,7 @@ Renode run, one stage per test (about 15 minutes).
 - Millimetres everywhere. KiCad's Y axis points down.
 - Pads and pins are written `REF.PAD`, for example `R1.2`.
 - Schematic positions snap to the 1.27 mm grid.
-- File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live_*` tools on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
+- File tools refuse to write a file KiCad has open (they check for KiCad's `~name.lck` file); use the `live` tool on an open board. Set `KICAD_MCP_ALLOW_OPEN=1` to override.
 - Live tools need **Preferences > Plugins > Enable KiCad API** (already switched on here) and the board open in the PCB editor. They time out after 5 s if KiCad doesn't answer.
 
 ## Speed
@@ -413,12 +441,15 @@ Renode run, one stage per test (about 15 minutes).
 - Schematic re-layout (`tidy_schematic`, `arrange_symbols`, `untangle_labels`, `auto_layout_schematic`) moves whole parts and redraws; it is not copper-kicad-mcp's `sch_tidy` engine, which was not ported.
 - Board coordinates and sizes are limited to +-2000 mm (KiCad's 32-bit nanometre range); larger values are refused rather than crashing pcbnew.
 - `add_stitching_vias` places nothing unless the net is poured on at least two copper layers.
+- `renode`: after a trace of instructions Renode 1.17.1 can't save a snapshot. A chip's part that Renode has no model of is named
+  in `not_simulated`, not simulated. A Cortex-M0 has no fault registers, so a crash there shows only where it is.
+- `cosimulate` takes many minutes per simulated second while a PWM drives a motor.
 - Parts search by LCSC / Digikey stock and price is not included (it needs network access and API keys).
 - KiCad's IPC-2581 export can draw an outline of a turned part with width and height swapped, and not the same way each
   time. Seen on courtyard outlines (NodeX with a third of its parts moved to the back), not on pads.
 - Teardrops are built by KiCad's own zone refill (kicad-cli DRC with refill), which also refills every other zone;
   track-to-track teardrops are not available from Python.
-- V-score panels need rectangular boards. Simulation covers op / tran / ac / dc / noise; no pole-zero analysis.
+- V-score panels need rectangular boards. Simulation has no S-parameters.
 - `explore_layouts` scores pours but doesn't redraw them, and has no candidate that moves silkscreen off pads
   (`tidy_silkscreen` does that); a pour in a keep-out stays until it is edited.
 - `explore_schematic` with nets (auto-layout) refuses a sheet placed more than once; tidying it still works.
