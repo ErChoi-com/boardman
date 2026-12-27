@@ -68,7 +68,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     (run_drc(refill_zones=True) lists the rest as unconnected). A pad
     the run's own tracks close in from its pour is routed once more together with those nets
     (pour_rescue in the answer); with ripup='none' copper already on the board is never moved.
-    Two things happen by themselves. A net whose current the intent's loads give (a rail, what feeds it through a
+    Three things happen by themselves. No track goes under a screw's head: the courtyard of a MountingHole footprint is closed
+    outside, unless a region of the plan covers the hole. A net whose current the intent's loads give (a rail, what feeds it through a
     fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
     (widths_for_current); on four layers and more on the outer ones, unless the plan gives it layers. And each
     surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
@@ -80,7 +81,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from .._copper.pcb.guided import session
     check_not_open(board_path)
-    plan, wide = _with_current_widths(board_path, plan)
+    plan, wide = _with_current_widths(board_path, _clear_of_screws(load(board_path), plan))
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     given, whole = plan, _kept_whole(load(board_path), plan) if ripup == "none" and not dry_run else None
@@ -162,6 +163,30 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
         if outer and "layers" not in said[n] and "widths" not in said[n]:
             add[n]["layers"] = outer
     return {**(plan or {}), "nets": {**mine, **add}}, {"widths_for_current": {n: wide[n] for n in add}}
+
+
+def _clear_of_screws(b, plan: dict | None) -> dict | None:
+    """The plan with what a screw's head covers, the courtyard of a mounting hole, closed on both outsides: a head turned down
+    on a track cuts through the solder mask. Not where a region of the plan already says what the place is for; a net with
+    a pad in there may pass."""
+    if not isinstance(plan or {}, dict) or not isinstance((plan or {}).get("regions") or [], list):
+        return plan
+    given = [r["rect"] for r in (plan or {}).get("regions") or [] if isinstance(r, dict) and isinstance(r.get("rect"), list) and len(r["rect"]) == 4]
+    add = []
+    for f in b.GetFootprints():
+        if not str(f.GetFPID().GetLibItemName()).startswith("MountingHole"):
+            continue
+        c, box = f.GetPosition(), f.GetCourtyard(pcbnew.F_CrtYd).BBox()
+        x, y, r = c.x / 1e6, c.y / 1e6, min(box.GetWidth(), box.GetHeight()) / 2e6
+        if r <= 0 or any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in given):
+            continue
+        for w, h in ((1, 0.38), (0.92, 0.71), (0.71, 0.92), (0.38, 1)):       # a circle, as the four rectangles in it
+            rect = [round(v, 3) for v in (x - w * r, y - h * r, x + w * r, y + h * r)]
+            near = pcbnew.BOX2I(pcbnew.VECTOR2I(int(rect[0] * 1e6), int(rect[1] * 1e6)), pcbnew.VECTOR2L(int(2e6 * w * r), int(2e6 * h * r)))
+            inside = sorted({p.GetNetname() for p in b.GetPads() if p.GetNetname() and near.Intersects(p.GetBoundingBox())})
+            add.append({"rect": rect, "forbid": True, "layers": [b.GetLayerName(pcbnew.F_Cu), b.GetLayerName(pcbnew.B_Cu)],
+                        "name": f"screw head of {f.GetReference()}", **({"except": inside} if inside else {})})
+    return {**(plan or {}), "regions": [*((plan or {}).get("regions") or []), *add]} if add else plan
 
 
 def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
@@ -375,7 +400,7 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
                       wide: dict | None = None) -> bool:
     """With a plane's layer open the search takes it where it is short, not only where nothing else is a way. So at the end
     what this run laid there is taken up and tried on the signal layers alone, now that all the rest is down; the few that
-    find no way have the copper round them give way, and only what is open then goes back. Kept when less crosses and
+    find no way have the copper round them give way, and only what is open then goes across again. Kept when less crosses and
     nothing more is open or wrong. Whether it was."""
     from .._copper.pcb.guided import session
     cut = _crossings(board_path, had)
@@ -400,9 +425,9 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
         r = session.route(_pr(board_path), plan=way, ripup="none", nets=nets)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
-        if way is plan and len(now) > len(opens):
+        if len(now) > len(opens):
             left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
-            _give_way(board_path, had, plan, nets, left, wide)
+            _give_way(board_path, had, way, nets, left, wide)
             now, bad = _look(board_path, nets, out)
         if len(now) <= len(opens):
             break

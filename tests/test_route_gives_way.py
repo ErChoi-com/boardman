@@ -6,6 +6,8 @@ made at all ("no path even with every other connection ripped up"). Taken up and
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pcbnew
 
 from kicad_mcp.pcb import board as B
@@ -307,3 +309,24 @@ def test_what_crosses_a_plane_without_need_is_brought_back(board):
     assert G._crossings(board, set()) and not G._back_from_planes(board, uid, whole, given, None, {})     # copper from before the run
     assert G._back_from_planes(board, set(), whole, given, None, {}) and G._open(board) == 0
     assert not G._crossings(board, set())
+
+
+def test_no_track_goes_under_a_screws_head(board):
+    """A track passed an M3 hole at 0.3 mm, under the screw's head: it goes round the hole's courtyard now, on both outsides. A
+    region of the plan that covers the hole says itself what may be there."""
+    B.place_footprint(board, "MountingHole:MountingHole_3.2mm_M3", "H1", "M3", 120, 120)
+    for ref, x in (("R1", 112), ("R2", 128)):
+        B.place_footprint(board, R0603, ref, "1k", x, 122)
+    R.assign_net(board, "S", ["R1.2", "R2.1"])
+
+    def nearest():
+        c = pcbnew.SHAPE_CIRCLE(pt(120, 120), 1)
+        return min(t.GetEffectiveShape(t.GetLayer()).GetClearance(c) for t in load(board).GetTracks()) / 1e6
+    own = {"regions": [{"rect": [116, 116, 124, 124], "cost": 1.0}]}
+    before = Path(board).read_bytes()
+    out = G.route_board(board, plan=own)
+    assert out["routed"] == 1 and nearest() < 2.5, nearest()
+    Path(board).write_bytes(before)
+    forget(board)
+    out = G.route_board(board)
+    assert out["routed"] == 1 and nearest() > 3.2, (nearest(), out["failed"])
