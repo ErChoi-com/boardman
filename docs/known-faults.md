@@ -12,7 +12,7 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 8. Windows CI: Pico SDK on the runner (RP2040 tests), circuit_props through ngspice.dll; then shrink tests/ci_skips.json.
 11. Regulator reference values of MP1584, XL4015/4016, AMS1117, LD1117 are from search results: read the datasheets.
 12. PWM changed while running: the new shape gets no corners until the old one's next has passed. One slice's mean up to 147 mV of 3.3 V off (165 before), 1.09 V in a 70 Hz -> 81 kHz change; 44.2 too. cosim_spice.py step().
-13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us.
+13. A slice ends late (0.26 % on ngspice 42) when an edge falls on its end; at most 3 us. The firmware now runs as long, so it no longer adds up.
 
 ## Saving
 - **A save cut off halfway can lose the design.** `Sch.save` (schematic.py) and most other writes of a design file empty
@@ -41,6 +41,32 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 - value parsing, ground lists and MOSFET handling exist twice
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
+
+## From the audit of the simulation code (86d853b)
+The 14 serious ones are repaired, each with a test in tests/test_simulation_audit.py. None of these was seen on a real board.
+- SysTick on every chip but the STM32F0 runs at Renode's own figure unless the pin file gives the clock, and no result says so
+- a register table's `note` (what it doesn't model: LIS3DH acceleration, INA219 current, TCA9555 inputs) never reaches the user
+- LIS3DH BOOT and MCP9808 interrupt clear read back 1 instead of clearing themselves
+- generated I2C models: a second register pointer after a repeated START without a STOP is taken as data (read, not run)
+- `I2C_ADDR` "48" is address 0x30 without a warning
+- a USB input report longer than its endpoint's packet is decoded as several reports; no note of it in LIMITS
+- `usbip` on a port in use leaves the simulated USB host paused, and a restarted bench without USB says nothing
+- MX25R, IS25WP, GD25LQ and P25Q part numbers match no model (a digit follows the family's name); mind GD25LQ255 and MX25R512F when that changes
+- `bench_open(usbip=...)` on a board without USB leaves its web server running, so the port stays taken
+- a Renode that can't be started leaves its temporary folder and log file open
+- L7805 on a net called VDD is simulated at 8.0 V, and the supply check compares with the same guess
+- a rail that collapses after the first slice isn't reported
+- PGND, GND1 and VSSA float in the co-simulation; firmware.py takes the first two as ground
+- a mistyped ref in `override` or name in `standins` is ignored: a planted fault is never planted
+- measure_slices gives 50 ms latency for firmware that never reports
+- an H-bridge's motor shows only the last transistor's drive (read, not run)
+- bench: two switches with the same Value, pressing by label takes the first; a button set to "high" or "closed" counts as released
+- LED events of one step are listed LED by LED, not in time order (AVR, RP2040)
+- "FC-12M 32.768kHz" is read as a 12 MHz crystal
+- the co-simulation's Python hooks on TIM1, 8, 15, 16, 17 and 20 run at every access to those timers: slow for firmware that polls one
+- a restart loads the new ELF but keeps the clock of the old one's fuses (AVR; read, not run)
+- simulate(): nets /OUT and OUT are given as one
+- hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
 
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it

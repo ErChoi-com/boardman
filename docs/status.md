@@ -4,8 +4,8 @@ Boardman (called tracewright until today) lets Claude design KiCad boards, check
 firmware and make the order files.
 
 ## In short
-- **Nothing is merged yet.** `main` is still the old version.
-- **PR 18, the main version, is the closest.** One audit is missing.
+- **PR 18 is merged** (27 December): `main` is the version described here.
+- **The simulation code is audited.** 14 serious faults, repaired in a pull request of their own; the rest are in known-faults.md.
 - **NodeX must not be ordered.** Its example files join nets that belong apart.
 
 ## What was done

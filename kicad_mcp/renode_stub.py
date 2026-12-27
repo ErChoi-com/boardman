@@ -22,7 +22,9 @@ A register table is JSON written from a part's datasheet:
             byte_order (big|little), auto_increment (bool), spi_read_bit, spi_addr_mask, spi_cs,
             unmapped_read, hooks: [{kind: value_source, register, property (a C# property name: A-Z first,
             then letters, digits, _; not a name the generated class uses, RESERVED, nor its class name),
-            counts_per_unit, shift, default}]
+            counts_per_unit, shift, default, constant: bits below shift that always read 1 beside the value}],
+            reset_bits (on a register: a mask; writing 1 to one of these puts every register back to its reset
+            value, so the bit itself reads as its reset value again)
     fields: lsb and width inside the register (lsb + width <= width_bits), no two overlapping.
 Output: <part>_stub.py (mmio, Python.PythonPeripheral) or <Part>Stub.cs (i2c/spi, compiled by Renode at
         load with `include @<Part>Stub.cs`), plus a <part>.repl snippet.
@@ -64,7 +66,7 @@ DEFAULTS = {
     "mmio_size": 0x100,
 }
 DEFAULT_PARENT = {"i2c": "i2c1", "spi": "spi1"}  # controller name in most shipped platforms
-HOOK_DEFAULTS = {"counts_per_unit": 1.0, "shift": 0, "default": 0.0}
+HOOK_DEFAULTS = {"counts_per_unit": 1.0, "shift": 0, "default": 0.0, "constant": 0}
 STRAP_LEVELS = ("GND", "VCC", "SDA", "SCL")
 MAX_I2C_ADDR = 0x7F                             # 7-bit addressing
 DATASHEET_URL = re.compile(r"https?://\S+")   # one token: it is written into a code comment
@@ -192,6 +194,7 @@ def load(path):
             raise ValueError("%s: page must be a page number from 1, got %r" % (r["name"], page))
         _check_fields(r)
         r["masks"] = masks(r)
+        r["reset_bits"] = _int(r.get("reset_bits", 0), r["name"] + ": reset_bits", 0, (1 << r["width_bits"]) - 1)
     t["registers"].sort(key=lambda r: r["offset"])
     regs = {r["name"]: r for r in t["registers"]}
     props = set()
@@ -209,6 +212,7 @@ def load(path):
         _finite(h["counts_per_unit"], p + ": counts_per_unit")
         _finite(h["default"], p + ": default")
         h["shift"] = _int(h["shift"], p + ": shift", 0, regs[h["register"]]["width_bits"] - 1)
+        h["constant"] = _int(h["constant"], p + ": constant (bits below shift)", 0, (1 << h["shift"]) - 1)
     return t
 
 
@@ -284,7 +288,8 @@ def _py_masks(m):
 def gen_mmio(t):
     if t.get("hooks"):
         print("warning: hooks are not supported for mmio stubs (Python peripheral has no properties)", file=sys.stderr)
-    rows = "\n".join("    0x%X: (%r, %d, 0x%X, %s)," % (r["offset"], r["name"], r["width_bits"], r["reset"], _py_masks(r["masks"]))
+    rows = "\n".join("    0x%X: (%r, %d, 0x%X, %s)," % (r["offset"], r["name"], r["width_bits"], r["reset"],
+                                                       _py_masks({**r["masks"], **({"reset": r["reset_bits"]} if r["reset_bits"] else {})}))
                      for r in t["registers"])
     return '''%(header)s# offset: (name, width_bits, reset, {action: mask}); actions as kicad_mcp/renode_stub.py's MASKS
 REGS = {
@@ -312,6 +317,8 @@ elif request.IsWrite:
         x = (x & ~(v & g('w1c')) & ~(nv & g('w0c'))) | (v & g('w1s')) | (nv & g('w0s'))
         x ^= (v & g('w1t')) | (nv & g('w0t'))
         state[o] = (x & ~g('wclr')) | g('wset')
+        if v & g('reset'):
+            state = dict((k, REGS[k][2]) for k in REGS)
 ''' % {"header": _header(t, "#"), "rows": rows, "unm": t["unmapped_read"]}
 
 
@@ -338,6 +345,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
         {
             public string Name; public long Offset; public int Bytes; public ulong Reset, Value;
             public ulong %(maskfields)s;
+            public ulong ResetBits;
             public Func<ulong> Source;
         }
 
@@ -413,6 +421,7 @@ namespace Antmicro.Renode.Peripherals.%(ns)s
             x = (x & ~(v & r.W1cMask) & ~(nv & r.W0cMask)) | (v & r.W1sMask) | (nv & r.W0sMask);
             x ^= (v & r.W1tMask) | (nv & r.W0tMask);
             r.Value = (x & ~r.WclrMask) | r.WsetMask;
+            if((v & r.ResetBits) != 0) { foreach(var each in regs) { each.Value = each.Reset; } }
             Advance();
         }
 
@@ -457,8 +466,8 @@ SPI_API = r'''        // first byte of a transfer is the command: address | read
 
 
 # a value_source hook: a settable property, and the register's read taken from it
-HOOK_PROP = "        // %s raw = round(%s * %s) << %d\n        public double %s { get; set; } = %r;\n"
-HOOK_INIT = "            Find(0x%X).Source = () => (ulong)(((long)Math.Round(%s * %r)) << %d) & 0x%XUL;\n"
+HOOK_PROP = "        // %s raw = round(%s * %s) << %d%s\n        public double %s { get; set; } = %r;\n"
+HOOK_INIT = "            Find(0x%X).Source = () => (ulong)(((long)Math.Round(%s * %r)) << %d) & 0x%XUL%s;\n"
 IFACE = {"i2c": "II2CPeripheral", "spi": "ISPIPeripheral"}  # the Renode interface per serial bus
 
 
@@ -484,14 +493,16 @@ def gen_cs(t, cls):
     regs = ",\n".join(
         '                new Reg { Name = "%s", Offset = 0x%X, Bytes = %d, Reset = 0x%X%s }'
         % (r["name"], r["offset"], r["width_bits"] // BITS_PER_BYTE, r["reset"],
-           "".join(", %s = 0x%X" % (_cs_mask(a), m) for a, m in r["masks"].items())) for r in t["registers"])
+           "".join(", %s = 0x%X" % (_cs_mask(a), m) for a, m in r["masks"].items())
+           + (", ResetBits = 0x%X" % r["reset_bits"] if r["reset_bits"] else "")) for r in t["registers"])
     byname = {r["name"]: r for r in t["registers"]}
     props, hookinit = [], []
     for h in t["hooks"]:
         r, p = byname[h["register"]], ident(h["property"])
         wmask = (1 << r["width_bits"]) - 1
-        props.append(HOOK_PROP % (r["name"], p, h["counts_per_unit"], h["shift"], p, float(h["default"])))
-        hookinit.append(HOOK_INIT % (r["offset"], p, float(h["counts_per_unit"]), h["shift"], wmask))
+        always = " | 0x%XUL" % h["constant"] if h["constant"] else ""
+        props.append(HOOK_PROP % (r["name"], p, h["counts_per_unit"], h["shift"], always, p, float(h["default"])))
+        hookinit.append(HOOK_INIT % (r["offset"], p, float(h["counts_per_unit"]), h["shift"], wmask, always))
     return CS % {
         "header": _header(t, "//"), "cls": cls, "ns": NAMESPACE[bus],
         "iface": IFACE[bus],
