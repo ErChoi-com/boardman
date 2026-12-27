@@ -7,6 +7,7 @@ in-memory settings and save. Net-name escaping follows mixelpixx/KiCAD-MCP-Serve
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pcbnew
@@ -101,20 +102,41 @@ def list_net_classes(board_path: str) -> dict:
     b = load(board_path)
     b.SynchronizeNetsAndNetClasses(False)
     classes = [_class_info(nc) for nc in _classes(b).values()]
-    members: dict[str, list[str]] = {}
-    for name, net in b.GetNetsByName().items():
-        name = str(name)
-        if name:
-            members.setdefault(str(net.GetNetClassName()), []).append(name)
+    ns = _net_settings(b)
+    # KiCad gives a net that is in several classes a class of its own named "Power,Sig": it belongs to each of them
+    held = [(str(name), ns.GetEffectiveNetClass(name)) for name in b.GetNetsByName() if str(name)]
     for c in classes:
-        c["nets"] = sorted(members.get(c["name"], []))
-    import json
+        c["nets"] = sorted(n for n, nc in held if nc.ContainsNetclassWithName(c["name"]) or str(nc.GetName()) == c["name"])
+    return {"classes": classes, "patterns": _saved_patterns(board_path)}
+
+
+def _saved_patterns(board_path: str) -> list[dict]:
+    """The [{pattern, netclass}] of the .kicad_pro; pcbnew has no way to read them from the loaded project."""
     pro = _pro_path(board_path)
-    patterns = []
-    if pro.exists():
-        ns = json.loads(pro.read_text(encoding="utf-8")).get("net_settings", {})
-        patterns = ns.get("netclass_patterns") or []
-    return {"classes": classes, "patterns": patterns}
+    if not pro.exists():
+        return []
+    return json.loads(pro.read_text(encoding="utf-8")).get("net_settings", {}).get("netclass_patterns") or []
+
+
+def _set_patterns(ns, patterns: list[dict]) -> None:
+    ns.ClearNetclassPatternAssignments()
+    for p in patterns:
+        ns.SetNetclassPatternAssignment(p["pattern"], p["netclass"])
+
+
+def _other_class_first(b, name: str, nets, given: list[str]) -> dict:
+    """{'other_class_first': [...]} for the nets whose value of a given field KiCad takes from another class they are in too
+    (by a wildcard, or a net class flag in the schematic); {} when this class's hold everywhere."""
+    out = []
+    for n in nets or []:
+        nc = _net_settings(b).GetEffectiveNetClass(n)
+        by: dict[str, list[str]] = {}
+        for arg in given:
+            other = str(getattr(nc, _CLASS_FIELDS[arg][0] + "Parent")().GetName())
+            if other != name:
+                by.setdefault(other, []).append(arg)
+        out += [f"{n}: {', '.join(args)} from class {other}, which this net is in too" for other, args in by.items()]
+    return {"other_class_first": out} if out else {}
 
 
 def nets_not_on_board(board, nets) -> dict:
@@ -136,7 +158,8 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
                   patterns: list[str] | None = None) -> dict:
     """Create or update a net class (name 'Default' edits the default class), and optionally
     assign nets to it. nets are exact net names (e.g. ['VCC', '+5V']); patterns are KiCad
-    wildcard/regex patterns (e.g. ['/PWR_*']). not_on_board lists the nets the board doesn't have (a local
+    wildcard/regex patterns (e.g. ['/PWR_*']). A net named here leaves the class it was named in before; one that a pattern puts
+    in another class too is in both, and other_class_first says which of its values KiCad takes from there. not_on_board lists the nets the board doesn't have (a local
     label VCC is the net '/VCC'): the class holds for them only once it does. Saved in the .kicad_pro; DRC, route_pads, add_track,
     add_via and route_board use these widths."""
     _require_project(board_path)
@@ -158,6 +181,11 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
             getattr(nc, setter)(iu(args[arg]))
     if name != "Default":
         ns.SetNetclass(name, nc)
+    own = {p for n in nets or [] for p in (n, netclass_pattern_for_net(n))}
+    saved = [p for p in _saved_patterns(board_path) if "pattern" in p]
+    keep = [p for p in saved if p["pattern"] not in own]
+    if len(keep) != len(saved):     # left in both, KiCad takes the values of the class that comes first in the alphabet
+        _set_patterns(ns, keep)
     for n in nets or []:
         ns.SetNetclassPatternAssignment(netclass_pattern_for_net(n), name)
     for p in patterns or []:
@@ -166,13 +194,13 @@ def set_net_class(board_path: str, name: str, track_width_mm: float | None = Non
         ns.ClearAllCaches()
     b.SynchronizeNetsAndNetClasses(True)
     save(b, board_path)
-    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []} | nets_not_on_board(b, nets)
+    return _class_info(nc) | {"assigned_nets": nets or [], "patterns": patterns or []} | nets_not_on_board(b, nets) \
+        | _other_class_first(b, name, nets, [a for a in _CLASS_FIELDS if args[a] is not None])
 
 
 @mcp.tool()
 def delete_net_class(board_path: str, name: str) -> str:
     """Remove a net class and the patterns that assign nets to it (its nets fall back to Default)."""
-    import json
     _require_project(board_path)
     if name == "Default":
         raise ValueError("The Default class can't be deleted")
@@ -180,20 +208,16 @@ def delete_net_class(board_path: str, name: str) -> str:
     # would be written back over by the next board save (the deleted class's nets came back with
     # the next set_net_class). Read the remaining patterns from the file, then change the loaded
     # settings and save through pcbnew, which rewrites the .kicad_pro from memory.
-    pro = _pro_path(board_path)
     b = load(board_path)
     ns = _net_settings(b)
     if name not in _classes(b):
         raise KeyError(f"No net class {name!r}")
-    saved = json.loads(pro.read_text(encoding="utf-8")).get("net_settings", {}).get("netclass_patterns") or []
-    keep = [(p["pattern"], p["netclass"]) for p in saved if p.get("netclass") != name and "pattern" in p]
+    keep = [p for p in _saved_patterns(board_path) if p.get("netclass") != name and "pattern" in p]
     others = {k: v for k, v in _classes(b).items() if k not in ("Default", name)}
     ns.ClearNetclasses()
     for k, v in others.items():
         ns.SetNetclass(k, v)
-    ns.ClearNetclassPatternAssignments()
-    for pat, cls in keep:
-        ns.SetNetclassPatternAssignment(pat, cls)
+    _set_patterns(ns, keep)
     if hasattr(ns, "ClearAllCaches"):
         ns.ClearAllCaches()
     b.SynchronizeNetsAndNetClasses(True)
