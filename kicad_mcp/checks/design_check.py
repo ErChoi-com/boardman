@@ -41,20 +41,19 @@ check_board runs everything (ERC, voltages, design, worst case, drawing, PCB) in
 """
 from __future__ import annotations
 
-import copy
 import hashlib
 import itertools
 import json
 import math
 import os
 import re
-import tempfile
 from pathlib import Path
 
 from ..answer import elsewhere, near
 from . import check_voltages as CV
 from . import simulate as SIM
 from ..app import mcp
+from ..sch.netlist import parts_and_nets
 from .verdict import NO_SUCH_THING, not_there, overall, unchecked, verdict
 
 _KEYS = ("rails", "nets", "regulators", "leds", "crystals", "filters", "adc", "tolerance", "i2c", "usb",
@@ -227,28 +226,6 @@ def _only(d: dict, keys: tuple, what: str):
         raise ValueError(f"{what}: unknown key(s) {bad}; allowed: {list(keys)}")
 
 
-_NL_CACHE: dict = {}
-
-
-def _netlist(schematic_path: str):
-    """parts, nets from kicad-cli, cached on the project's sheet files and their change times. Each
-    caller gets its own copy: a check that adds or edits a part must not change the next check's board."""
-    from ..sch.hierarchy import project_root, tree
-    root = Path(project_root(schematic_path))
-    if not root.exists():
-        raise FileNotFoundError(f"No schematic at {schematic_path}")
-    try:
-        files = {s["file"] for s in tree(root)}
-    except ValueError:   # a hand-written sheet with no uuid: every sheet file beside the root instead
-        files = set(root.parent.glob("*.kicad_sch"))
-    key = (str(root), tuple(sorted({(str(f), f.stat().st_mtime_ns if f.exists() else 0) for f in files})))
-    if key not in _NL_CACHE:
-        with tempfile.TemporaryDirectory(prefix="kicad_dchk_") as tmp:
-            _NL_CACHE.clear()
-            _NL_CACHE[key] = CV._kicad_netlist(str(root), Path(tmp))
-    return copy.deepcopy(_NL_CACHE[key])
-
-
 def load_intent(intent, schematic_path: str, missing: list | None = None) -> dict:
     """Read and check an intent: a dict, a path to a JSON file, or None for <project>/intent.json
     (an empty intent when there is none). Refs and nets must exist in the schematic; with a
@@ -268,7 +245,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
             raise ValueError(f"{f.name} is not valid JSON: {e}") from None
     it = _dict(intent, "intent")
     _only(it, _KEYS, "intent")
-    parts, knets = _netlist(schematic_path)
+    parts, knets = parts_and_nets(schematic_path)
     nets = {n.lstrip("/") for n in knets}
 
     gone = []
@@ -393,7 +370,7 @@ def load_intent(intent, schematic_path: str, missing: list | None = None) -> dic
 class _Board:
     def __init__(self, schematic_path: str, it: dict):
         self.path = schematic_path
-        parts, knets = _netlist(schematic_path)
+        parts, knets = parts_and_nets(schematic_path)
         self.parts = {r: info for r, info in parts.items() if not info.get("dnp")}      # one not fitted connects nothing and carries nothing
         self.not_fitted = set(parts) - set(self.parts)
         fitted = {n: {r: a for r, a in per.items() if r in self.parts} for n, per in it.get("load_parts", {}).items()}
@@ -1073,7 +1050,7 @@ def design_files(sch: Path, pcb: Path) -> dict[str, str]:
     sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
     try:
         files = {Path(s["file"]) for s in tree(sch)}
-    except ValueError:   # as in _netlist
+    except ValueError:   # as in sch/netlist.py
         files = set(sch.parent.glob("*.kicad_sch"))
     real = lambda f: f.parent.resolve() / f.name  # noqa: E731 - tree() gives resolved paths, the caller any: one folder, one name
     def name(f):
@@ -1205,7 +1182,7 @@ def check_board(path: str, intent: dict | str | None = None, skip: list[str] | N
     def no_parts() -> str | None:
         """Why a schematic section says nothing: a sheet with no parts has nothing to be wrong."""
         try:
-            parts, _ = _netlist(str(sch))
+            parts, _ = parts_and_nets(str(sch))
         except Exception:  # noqa: BLE001 - the sections that need the netlist report this themselves
             return None
         return None if any(not r.startswith("#") for r in parts) else "the schematic has no parts"
