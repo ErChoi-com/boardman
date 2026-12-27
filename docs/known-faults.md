@@ -44,3 +44,11 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 
 ## Drawings (branch kicad-polish)
 - NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+
+## Laying out a board (finish_board, route_board, auto_place)
+- widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so
+- one stretch per power net can stay thinner than its current asks where the copper round it leaves no room (+12V on benchmarks/boards/buck.net, VMOT on rover.net): check_copper names it
+- the size finish_board picks is a guess from the parts' area (a third of the board); it grows a board that doesn't route and never shrinks one that does with room to spare
+- finish_board lays out one side: parts on the top, two copper layers poured; four layers get a ground plane on In1 and nothing on In2
+- a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
+- PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so
