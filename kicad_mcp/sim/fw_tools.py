@@ -104,6 +104,35 @@ def need_pico_sdk() -> Path:
     return sdk
 
 
+# what a compiler says when Debian's or Ubuntu's package of a library beside it isn't installed -> what is missing, the package. Arm's own
+# toolchain for Windows, macOS and Linux has them all
+LIBRARIES = [
+    (r"fatal error: (?:c(?:std\w+|assert|math|errno|limits|ctype|time|float)|algorithm|array|atomic|functional|memory|new|string|type_traits|utility|vector): No such file",
+     "the C++ library for arm-none-eabi-gcc", APT + "libstdc++-arm-none-eabi-newlib"),
+    (r"cannot read spec file '?(?:nano|nosys)\.specs|fatal error: (?:std\w+|string|math)\.h: No such file|cannot find -l(?:c|m|c_nano|nosys)\b",
+     "the C library for arm-none-eabi-gcc", APT + "libnewlib-arm-none-eabi"),
+]
+
+
+def missing_library(output: str) -> str | None:
+    """What to install when a build's output says that the ARM compiler has no C or C++ library, else None."""
+    if "arm-none-eabi" not in output:
+        return None
+    return next((f"{what} isn't on this computer. Debian or Ubuntu: {how}" for pattern, what, how in LIBRARIES if re.search(pattern, output)), None)
+
+
+def missing_for(family: str) -> list[str]:
+    """What a new project for this family of chips can't be compiled without and isn't here, each with how to install it."""
+    names = {"stm32": ("arm-none-eabi-gcc",), "avr": ("avr-gcc",), "rp2040": ("arm-none-eabi-gcc", "cmake")}[family]
+    out = [how_to_install(n) for n in names if not find(n)]
+    if family == "rp2040" and pico_sdk() is None:
+        try:
+            need_pico_sdk()
+        except FileNotFoundError as e:
+            out.append(str(e))
+    return out
+
+
 def environment() -> dict:
     """What a build sees: our environment, with the programs found elsewhere on PATH too, and messages in English."""
     on_path = os.environ.get("PATH", "")

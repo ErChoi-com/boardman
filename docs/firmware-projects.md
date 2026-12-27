@@ -84,7 +84,7 @@ Look at a folder from someone else before you have it built.
 
 ## The compilers
 
-None is needed for boards. When one is missing, the answer says so with these lines. PATH is searched first, then where Arm's installer,
+None is needed for boards. When one is missing, the answer says so with these lines, and `create` lists it in `to_install`. PATH is searched first, then where Arm's installer,
 STM32CubeCLT, the Arduino IDE, PlatformIO and the Pico extension of VS Code put theirs.
 
 | Program | For | Windows | Debian, Ubuntu |

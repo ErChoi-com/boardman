@@ -21,7 +21,7 @@ missing fails and names it.
 | everything | Python matching KiCad's build (`pcbnew` is compiled for it) | 3.12 on Linux, KiCad's bundled Python on Windows |
 | voltage, stress and design checks | ngspice as a shared library (`libngspice`) | 42 |
 | `run_firmware`, the end-to-end test | Renode | 1.17.1 |
-| the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`) and newlib | 13.2 |
+| the end-to-end, co-simulation and firmware tests (they build their firmware) | ARM GCC (`arm-none-eabi-gcc`), newlib and, for the RP2040, its C++ library | 13.2 |
 | compiling firmware: new projects and your own folders | the compiler for the chip, see [docs/firmware-projects.md](docs/firmware-projects.md) | ARM GCC 13.2, AVR GCC 7.3.0, CMake, make |
 | the tests of other tools' folders (skipped without) | arduino-cli with its `arduino:avr` core, PlatformIO, make, CMake, Ninja | 1.3.1, 6.2.0 |
 | ATmega328P / ATtiny85 firmware | Node.js, and avr8js: `python -m kicad_mcp.fwsim` fetches it | 22, 0.21.1 |
@@ -42,12 +42,15 @@ Ubuntu 24.04:
 ```bash
 sudo add-apt-repository ppa:kicad/kicad-10.0-releases && sudo apt update
 sudo apt install kicad kicad-symbols kicad-footprints kicad-templates kicad-demos kicad-packages3d ngspice libngspice0 \
-  gcc-arm-none-eabi libnewlib-arm-none-eabi python3.12-venv verilator g++ \
+  gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib gcc-avr avr-libc cmake ninja-build \
+  python3.12-venv verilator g++ \
   yosys nextpnr-ice40 fpga-icestorm nextpnr-ecp5 fpga-trellis
 # Renode: the .deb from https://github.com/renode/renode/releases (renode_1.17.1_amd64.deb)
 sudo apt install ./renode_1.17.1_amd64.deb
 export KICAD10_3DMODEL_DIR=/usr/share/kicad/3dmodels   # where kicad-packages3d puts the models
 # optional: sudo apt install openjdk-21-jre
+# to run ATmega and RP2040 firmware: Node.js (https://nodejs.org), then once `.venv/bin/python -m kicad_mcp.fwsim`; to compile for
+# an RP2040 the Pico SDK: git clone --recurse-submodules --branch 2.1.1 https://github.com/raspberrypi/pico-sdk && export PICO_SDK_PATH="$PWD/pico-sdk"
 git clone https://github.com/ErChoi-com/boardman && cd boardman
 python3.12 -m venv --system-site-packages .venv          # system-site-packages: so pcbnew imports
 .venv/bin/python -m pip install -r requirements.txt -r requirements-test.txt coverage

@@ -17,7 +17,7 @@ import json
 import re
 from pathlib import Path
 
-from . import fw_build
+from . import fw_build, fw_tools
 from ..app import mcp
 from .bench_worker import MAIN_CRYSTAL_HZ, _crystal
 from .firmware import CONNECTOR_PREFIXES, _bus_class, _head, _Sch
@@ -287,7 +287,8 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     run_firmware(schematic, elf=<out_dir>) does both. In C, with the same few functions on every chip (`calls`): LEDs and buttons with their
     level, serial ports, I2C and SPI on the pins the board wires, chip selects, outputs and inputs by what is at the far end. A pin that
     the schematic doesn't settle is in `undecided` with why, and left alone; settle it with pins={'PA3': 'GPIO_Output', 'PC10': 'UART4_TX',
-    'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks.
+    'PB1': {'function': 'GPIO_Input', 'pull': 'up', 'on': 0}, 'PA8': 'none'}. `problems`: what the board or the chip lacks; `to_install`: what this
+    computer lacks to compile it.
     Called again after the schematic changed, it renews its own files, keeps your program and the `pins` and `settings` you gave (None takes
     one back), and refuses to write over a file you edited (overwrite=True does). out_dir: default <project>/firmware.
     settings: {'baud': 115200, 'spi_hz': 1000000}, those being the defaults.
@@ -326,12 +327,12 @@ def create_firmware(schematic: str, out_dir: str | None = None, pins: dict | Non
     files = {**{f"src/{n}": t for n, t in text.items()}, "src/board_pins.h": _pins_h(plan, chip, name, source, hz, baud, settings.get("spi_hz", SPI_HZ), console, vendor),
              "pins.json": _pins_json(plan, S, chip, hz), "README.md": _readme(name, source, chip, flash, crystal_hz),
              ".gitignore": f"build/\n{fw_build.LOG}\n", **recipe}
-    kept = _own_program(folder)
+    kept, missing = _own_program(folder), fw_tools.missing_for(chip.family)
     written = _write(folder, files, {"mcu": chip.name, **facts, **({"pins": settled} if settled else {}), **({"settings": settings} if settings else {})},
                      overwrite)
     return {"dir": str(folder), "mcu": f"{S.mcu} {S.part_names[0]}", "clock_hz": hz, "console": console and {"uart": console, "baud": baud},
             "pins": [{"pin": p, "name": f"BUS_{d['unit']}" if d.get("unit") else d["name"], "function": d["function"], "net": d["net"], "pull": d["pull"], "why": d["why"]}
                      for p, d in sorted(plan.pins.items(), key=lambda x: _order(x[0]))],
             "undecided": [{"pin": p, **d} for p, d in sorted(plan.undecided.items(), key=lambda x: _order(x[0]))],
-            "left": plan.left, "problems": plan.problems, "calls": _calls(text["board.h"], plan), "files": written,
+            "left": plan.left, "problems": plan.problems, **({"to_install": missing} if missing else {}), "calls": _calls(text["board.h"], plan), "files": written,
             "program": f"{', '.join(kept)} (yours, kept)" if kept else "src/main.c", "to_a_real_chip": flash}
