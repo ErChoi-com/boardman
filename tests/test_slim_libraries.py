@@ -67,9 +67,9 @@ def test_a_sheet_that_lies_elsewhere_is_followed_and_an_old_copy_is_not(project,
     here = root.parent / "sub"
     here.mkdir(exist_ok=True)
     root.write_text(root.read_text(encoding="utf-8").rstrip()[:-1] + sheet.format("sub/a.kicad_sch") + "\n)\n", encoding="utf-8")
-    (here / "a.kicad_sch").write_text(f'(kicad_sch (lib_id "LibA:x") {sheet.format("../../shared/b.kicad_sch")} {sheet.format("a.kicad_sch")})',
+    (here / "a.kicad_sch").write_text(f'(kicad_sch (lib_id "LibA:x") {sheet.format("${KIPRJMOD}/../shared/b.kicad_sch")} {sheet.format("a.kicad_sch")})',
                                       encoding="utf-8")
-    other = here / "../../shared/b.kicad_sch"
+    other = root.parent / "../shared/b.kicad_sch"
     other.parent.resolve().mkdir(parents=True, exist_ok=True)
     other.write_text('(kicad_sch (lib_id "LibB:y"))', encoding="utf-8")
     old = root.parent / ".checkpoints" / "1"

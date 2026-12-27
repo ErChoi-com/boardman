@@ -141,3 +141,28 @@ def test_the_routed_board_has_them(work):
         ts = [t for t in load(pcb).GetTracks() if t.GetNetname() == net and t.Type() != pcbnew.PCB_VIA_T]
         wide = sum(t.GetLength() for t in ts if t.GetWidth() >= 500000)
         assert ts and wide > 0.5 * sum(t.GetLength() for t in ts), net
+
+
+def test_route_board_widens_what_it_routed(board, monkeypatch):
+    """The step is part of route_board: it gets the widths and only this run's tracks."""
+    from kicad_mcp import board as B, guided_route as G, power_widths as W, routing as R
+    for ref, x in (("R1", 110), ("R2", 130)):
+        B.place_footprint(board, "Resistor_SMD:R_1206_3216Metric", ref, "1", x, 120)
+    R.assign_net(board, "P", ["R1.2", "R2.1"])
+    R.add_track(board, [[110, 135], [120, 135]], width_mm=0.2, net="P")
+    old = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    seen = []
+    monkeypatch.setattr(W, "needed_widths", lambda p: {"P": {"amps": 2, "width_mm": 0.9}})
+    monkeypatch.setattr(W, "widen", lambda p, need, mine: seen.append((need, mine)) or 0)
+    G.route_board(board, plan={"global": {"time_budget_s": 10}})
+    assert seen and seen[0][0] == {"P": 0.9} and seen[0][1] and not seen[0][1] & old
+
+
+def test_a_regulators_output_is_not_taken_for_its_inputs_load(work):
+    """2 A stated on VIN and nothing on +3V3: the regulator passes on what +3V3 draws, which nobody has said."""
+    net = ("U1 Regulator_Linear:AMS1117-3.3 AMS1117-3.3\nJ1-J2 Connector_Generic:Conn_01x02 x "
+           "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical\nVIN: J1.1 U1.VI\nGND: J1.2 J2.2 U1.GND\n"
+           '+3V3: U1.VO J2.1\nintent {"rails": {"VIN": {"nom": 5}, "+3V3": {"nom": 3.3}}, "loads": {"VIN": 2}}\n')
+    design_from_netlist(str(work / "r"), "r", net)
+    got = {n.lstrip("/") for n in needed_widths(str(work / "r" / "r.kicad_pcb"))}
+    assert "VIN" in got and "+3V3" not in got

@@ -103,3 +103,18 @@ def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
         raise AssertionError("no error")
     assert seen == [True], "the vias were not there yet: the test shows nothing"
     assert Path(board).read_bytes() == before
+
+
+def test_a_pad_at_the_board_edge_gets_its_via_on_the_inner_side(board):
+    """The nearest spot is outside, or on the edge: the via goes where the fab can drill it."""
+    for i, (x, y, rot) in enumerate(((101.6, 110, 180), (148.4, 110, 0), (125, 101.6, 90), (125, 138.4, 270))):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", f"R{i + 1}", "1k", x, y, rotation_deg=rot)
+        R.assign_net(board, "GND", [f"R{i + 1}.2"])
+        R.assign_net(board, f"S{i}", [f"R{i + 1}.1"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    route_board(board, plan=PLAN)
+    pads, vias = _ground(board)
+    assert len(vias) >= 4 and all(min(_gap(p, v) for v in vias) < NEAR for p in pads)
+    for v in vias:
+        x, y, r = v.GetPosition().x / 1e6, v.GetPosition().y / 1e6, v.GetWidth(pcbnew.F_Cu) / 2e6
+        assert min(x - 100, 150 - x, y - 100, 140 - y) - r > 0.19, (x, y)

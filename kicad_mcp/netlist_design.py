@@ -52,10 +52,10 @@ SIZE = {"Device:R": ("Resistor_SMD", "R"), "Device:C": ("Capacitor_SMD", "C"), "
 METRIC = {"0402": "1005", "0603": "1608", "0805": "2012", "1206": "3216", "1210": "3225", "1812": "4532",
           "2512": "6332"}
 # pins that feed a part or ground it, whatever type KiCad gave them (a USB-C socket's GND and VBUS are "passive")
-SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|PAD|EARTH)$"
+SUPPLY_PIN = re.compile(r"^(?:[A-Z]{0,5}[_-]?)(?:GND|VSS|VCC|VDD|VEE|VBUS|VBAT|VSYS|VMOT|VIN)\w*$|^(?:VM|VP|VS|0V|EP|(?:E|EX|POWER|THERMAL)?_?PAD|EARTH)$"
                         r"|^[+-]?\d+V\d*$", re.I)
-SOURCES = ("Connector", "Device:L", "Device:D", "Device:F", "Device:Battery", "Device:Q", "Transistor_", "Diode",
-           "Device:Polyfuse", "Device:Solar")     # what a supply can come in through
+SOURCES = re.compile(r"Connector|Switch:|Jumper:|Transistor_|Diode|Relay|Transformer:|Battery|"
+                     r"Device:(?:L|D|Q|Battery|Fuse|FerriteBead|Polyfuse|Solar|Transformer)(?![A-Z])")  # a supply comes in by these
 FLAG_PREFER = ("Device:C", "Device:C_Polarized")  # where PWR_FLAGs go first
 OWN = "-"  # footprint: the one the symbol names itself
 GROUND = re.compile(r"^(GND\w*|\w*GND|VSS\w*|0V|EARTH)$", re.I)
@@ -191,7 +191,7 @@ def parse(netlist) -> dict:
                 else:
                     tok = shlex.split(line)
                     if len(tok) == 3 or len(tok) > 3 and "=" in tok[3]:
-                        if ":" in tok[2] or tok[2] in FP or tok[2] in METRIC:
+                        if re.match(r"[A-Za-z][\w.-]*:[A-Za-z]", tok[2]) or tok[2] in FP or tok[2] in METRIC:
                             errs.append(f"L{i}: {tok[2]!r} is a footprint, where the value belongs: "
                                         "'REF symbol value footprint'")
                             continue
@@ -617,7 +617,15 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
     def fed(ps) -> bool:
         """Current can come in on this net by something drawn there (a connector, a coil, a diode, a switch), or it is a
         supply a chip makes inside itself: only supply pins and capacitors. Any other is left to ERC to complain about."""
-        return any(res["parts"][q.split(".")[0]][0].startswith(SOURCES) for q in ps) or inner(ps)
+        return any(source(q) for q in ps) or inner(ps)
+
+    def source(q) -> bool:
+        ref = q.split(".")[0]
+        lib = res["parts"][ref][0]
+        if lib == "Device:R":       # a resistor feeds the net if its other end is a rail or comes from outside
+            return any(n for n, ps in res["nets"].items() if q not in ps and any(p.split(".")[0] == ref for p in ps) and (
+                POWER.match(n) or any(SOURCES.match(res["parts"][p.split(".")[0]][0]) for p in ps)))
+        return SOURCES.match(lib) is not None
 
     def inner(ps) -> bool:
         return all(type_of(q) == "power_in" or res["parts"][q.split(".")[0]][0] in FLAG_PREFER for q in ps)
@@ -645,10 +653,10 @@ def _build(out: Path, name: str, d: dict, res: dict, pcb: bool, pwr_flags: bool)
                          if errs_ else {})},
               "flags": flags, "sch": str(root), **_active_low(res)}
     # a flag tells ERC that a net is fed. Where only supply pins and capacitors hang on it, nothing drawn feeds it.
-    unfed = [n for n in flags if not GROUND.match(n) and inner(res["nets"][n])]
+    unfed = [n for n in flags if not GROUND.match(n) and (inner(res["nets"][n]) or not fed(res["nets"][n]))]
     if unfed:
-        result["note"] = (f"{', '.join(unfed)}: only supply pins and capacitors on it. Right for a supply a chip makes "
-                          "inside itself (its pin wants just a capacitor), a missing source for any other")
+        result["note"] = (f"{', '.join(unfed)}: nothing drawn there feeds it. Right for a supply a chip makes inside "
+                          "itself (its pin wants just a capacitor), a missing source for any other")
     if pcb:
         from .sync import sync_pcb_from_schematic
         sy = sync_pcb_from_schematic(str(root))

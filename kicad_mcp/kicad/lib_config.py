@@ -57,7 +57,7 @@ def used_nicknames(design: Path) -> set[str]:
         text = f.read_text(encoding="utf-8", errors="replace")
         out.update(_NICK.findall(text))
         if f.suffix == ".kicad_sch":        # a sheet's path starts at the sheet that shows it, or at the project
-            todo += [d / s for s in _SHEET.findall(text) for d in (f.parent, design.parent)]
+            todo += [d / s.replace("${KIPRJMOD}/", "") for s in _SHEET.findall(text) for d in (f.parent, design.parent)]
     return out
 
 

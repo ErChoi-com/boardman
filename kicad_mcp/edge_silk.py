@@ -9,11 +9,22 @@ STEP_MM = 0.05      # a line is followed in steps this long to find where it lea
 KEEP_MM = 0.3       # a stub of a line shorter than this is dropped
 
 
+def outline_of(b):
+    """The board's area as a SHAPE_POLY_SET, or None when it has no closed outline."""
+    edge = pcbnew.SHAPE_POLY_SET()
+    return edge if b.GetBoardPolygonOutlines(edge, False) and edge.OutlineCount() else None
+
+
+def stands_on(edge, fp) -> bool:
+    """The part has a pad (or, with none, its own middle) on the board: it may hang over the edge, it isn't parked."""
+    return any(edge.Contains(p) for p in [q.GetPosition() for q in fp.Pads()] or [fp.GetPosition()])
+
+
 def trim_edge_silk(b) -> list[str]:
     """Cut the parts' silkscreen lines to the board, and drop the shapes wholly outside it. Returns the parts changed;
     a curved or filled shape that crosses the edge is left as it is, and so is a part parked beside the board."""
-    edge = pcbnew.SHAPE_POLY_SET()
-    if not b.GetBoardPolygonOutlines(edge, False) or not edge.OutlineCount():
+    edge = outline_of(b)
+    if edge is None:
         return []
     gap = b.GetDesignSettings().m_SilkClearance + pcbnew.FromMM(0.01)
     inside = {}     # line width -> the board less the room such a line needs to its edge
@@ -26,7 +37,7 @@ def trim_edge_silk(b) -> list[str]:
         return inside[width]
     changed = set()
     for fp in b.GetFootprints():
-        if not any(edge.Contains(p.GetPosition()) for p in fp.Pads()):
+        if not stands_on(edge, fp):
             continue
         for g in [g for g in fp.GraphicalItems() if g.GetClass() == "PCB_SHAPE"
                   and g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS)]:

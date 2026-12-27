@@ -18,6 +18,7 @@ import pcbnew
 
 from . import explore_core as E
 from .app import check_not_open, forget, load, mcp, mm
+from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
@@ -73,20 +74,59 @@ def _boxes(b, refs) -> list:
     return [_courtyard(f)[0] for f in b.GetFootprints() if f.GetReference() in refs]
 
 
-def _to_place(pcb: str) -> list[str]:
-    """The parts nobody has placed yet: those that lie off the board, and those still on the spots where
-    sync_pcb_from_schematic sets new parts down. None once there are tracks."""
-    from .layout import layout_report
+def _off_board(b) -> set[str]:
+    """The parts with no pad on the board. One that hangs over the edge (an antenna, a socket) stands on it."""
+    edge = outline_of(b)
+    return set() if edge is None else {f.GetReference() for f in b.GetFootprints() if not stands_on(edge, f)}
+
+
+def _to_place(pcb: str) -> set[str]:
+    """The parts nobody has placed yet: those off the board, and those still where sync_pcb_from_schematic sets new
+    parts down (rows of five, 6 mm apart, from its first spot). None once there are tracks."""
     b = load(pcb)
     if len(b.GetTracks()):
-        return []
-    parts = list(b.GetFootprints())
-    spot = lambda f: (mm(f.GetPosition().x) - 100, mm(f.GetPosition().y) - 100)  # noqa: E731
-    down = {f.GetReference() for f in parts if not f.IsLocked() and not f.GetOrientationDegrees()
-            and all(abs(v / 6 - round(v / 6)) < 1e-6 and v >= 0 for v in spot(f)) and spot(f)[0] < 30}
-    if len(down) < max(2, len(parts) / 4):      # one part in 36 stands on such a spot by chance
-        down = set()
-    return sorted(down | set(layout_report(pcb)["outside_outline"]))
+        return set()
+    parts, down = list(b.GetFootprints()), {}
+    for f in parts:
+        x, y = ((mm(v) - 100) / 6 for v in (f.GetPosition().x, f.GetPosition().y))
+        if not f.IsLocked() and not f.GetOrientationDegrees() and abs(x - round(x)) + abs(y - round(y)) < 1e-6 \
+                and 0 <= round(x) < 5 and y >= 0:
+            down[f.GetReference()] = round(x), round(y)
+    spots = set(down.values())
+    if (0, 0) not in spots and not (len(down) >= len(parts) / 4 and any((x + 1, y) in spots for x, y in spots)):
+        down = {}       # a part or two on such a spot by chance, or a grid of the user's own
+    return set(down) | _off_board(b)
+
+
+def _board_box(b) -> list[float] | None:
+    """[left, top, right, bottom] mm of the outline, without the width of its line; None when none is drawn."""
+    from .layout import _outline
+    ol = _outline(b)
+    return ol and ol["bbox"]
+
+
+def _resize(pcb: str, w: float, h: float) -> bool:
+    """Give the board a new size, its top left corner staying put; a pour over the whole board follows. False: it had
+    that size."""
+    from .app import save
+    from .board import set_board_outline
+    x0, y0, x1, y1 = _board_box(load(pcb))
+    if abs(x1 - x0 - w) < 0.05 and abs(y1 - y0 - h) < 0.05:
+        return False
+    set_board_outline(pcb, x0, y0, w, h)
+    b = load(pcb)
+    for z in b.Zones():
+        r = z.Outline().BBox()
+        near = (mm(r.GetLeft()) - x0, mm(r.GetTop()) - y0, mm(r.GetRight()) - x1, mm(r.GetBottom()) - y1)
+        if not z.GetIsRuleArea() and max(map(abs, near)) < 0.5:
+            line = z.Outline()
+            line.RemoveAllContours()
+            line.NewOutline()
+            for x, y in ((x0, y0), (x0 + w, y0), (x0 + w, y0 + h), (x0, y0 + h)):
+                line.Append(pcbnew.FromMM(x), pcbnew.FromMM(y))
+            z.UnFill()
+    save(b, pcb)
+    return True
 
 
 def _set_up(pcb: str, size, fab: str, loose=None) -> dict:
@@ -110,10 +150,13 @@ def _set_up(pcb: str, size, fab: str, loose=None) -> dict:
                 "via_drill_mm": max(FINE_CLASS["via_drill_mm"], least["min_through_hole_mm"])}
         rules.set_net_class(pcb, "Default", **fine)
         did["net_class"] = {**fine, "why": f"pins {pitch:.2f} mm apart"}
-    if size or load(pcb).GetBoardEdgesBoundingBox().GetWidth() <= 0:
-        b = load(pcb)
-        stand = _boxes(b, {f.GetReference() for f in b.GetFootprints()} - set(loose)) if loose is not None else []
+    b = load(pcb)
+    if _board_box(b):
+        if size and _resize(pcb, *size):
+            did["board_mm"] = list(size)
+    else:
         x, y, (w, h) = 100, 100, size or _size_for(b)
+        stand = _boxes(b, {f.GetReference() for f in b.GetFootprints()} - loose) if loose is not None else []
         if stand:       # round the parts that have their place already
             x, y = math.floor(min(r[0] for r in stand) - AROUND_MM), math.floor(min(r[1] for r in stand) - AROUND_MM)
             if not size:
@@ -137,8 +180,10 @@ def layout_worker(spec: dict) -> dict:
     from .layout import auto_place
     pcb, t0, out = spec["pcb"], time.time(), {"name": spec["name"]}
     if spec["place"]:
-        holes = _holes_to_corners(pcb)
-        refs = None if spec["place"] is True else sorted(set(spec["place"]) - holes)
+        every = {f.GetReference() for f in load(pcb).GetFootprints() if not f.IsLocked()}
+        placing = every if spec["place"] is True else set(spec["place"])
+        holes = _holes_to_corners(pcb, placing)
+        refs = None if spec["place"] is True else sorted(placing - holes)
         if refs is None or refs:
             r = auto_place(pcb, seed=spec["seed"], refs=refs)
             out["unplaced"] = r.get("unplaced") or []
@@ -147,22 +192,25 @@ def layout_worker(spec: dict) -> dict:
     return {**out, **_measure(pcb), "seconds": round(time.time() - t0, 1)}
 
 
-def _holes_to_corners(pcb: str) -> set[str]:
-    """Mounting holes that lie off the board or across its edge go to its corners, the free ones in turn; the placer
-    takes holes as they stand. Returns the holes moved."""
+def _holes_to_corners(pcb: str, placing: set[str]) -> set[str]:
+    """The mounting holes nobody has placed go to the board's corners, then to the middles of its sides, clear of what
+    stands there already; the placer takes holes as they stand. placing: the parts that will move, so they are in
+    nobody's way. Returns the holes moved."""
     from .app import save
-    from .layout import _courtyard, layout_report
-    off = set(layout_report(pcb)["outside_outline"])
-    b = load(pcb)
-    bb = b.GetBoardEdgesBoundingBox()
-    holes = [f for f in b.GetFootprints() if str(f.GetFPID().GetLibItemName()).startswith("MountingHole")]
-    stay = [_courtyard(f)[0] for f in holes if f.GetReference() not in off]
+    from .layout import _courtyard
+    b, loose = load(pcb), _to_place(pcb)
+    x0, y0, x1, y1 = _board_box(b)
+    is_hole = lambda f: str(f.GetFPID().GetLibItemName()).startswith("MountingHole")  # noqa: E731
+    holes = sorted((f for f in b.GetFootprints() if is_hole(f) and f.GetReference() in loose and not f.IsLocked()),
+                   key=lambda f: f.GetReference())
+    moving = {f.GetReference() for f in holes}
+    stay = [_courtyard(f)[0] for f in b.GetFootprints() if f.GetReference() not in moving | placing]
     moved = set()
-    for f in sorted((f for f in holes if f.GetReference() in off and not f.IsLocked()), key=lambda f: f.GetReference()):
+    for f in holes:
         r = _courtyard(f)[0]
         half = max(r[2] - r[0], r[3] - r[1]) / 2 + HOLE_IN_MM
-        xs, ys = (mm(bb.GetLeft()) + half, mm(bb.GetRight()) - half), (mm(bb.GetTop()) + half, mm(bb.GetBottom()) - half)
-        for x, y in ((xs[0], ys[0]), (xs[1], ys[1]), (xs[1], ys[0]), (xs[0], ys[1])):
+        (l, t), (r, u), (cx, cy) = (x0 + half, y0 + half), (x1 - half, y1 - half), ((x0 + x1) / 2, (y0 + y1) / 2)
+        for x, y in ((l, t), (r, u), (r, t), (l, u), (cx, t), (cx, u), (l, cy), (r, cy)):
             box = (x - half, y - half, x + half, y + half)
             if any(box[0] < s[2] and s[0] < box[2] and box[1] < s[3] and s[1] < box[3] for s in stay):
                 continue
@@ -173,6 +221,18 @@ def _holes_to_corners(pcb: str) -> set[str]:
     if moved:
         save(b, pcb)
     return moved
+
+
+def _across_edge(b) -> set[str]:
+    """Parts with a hole that isn't wholly on the board: the fab would mill into it, and DRC says nothing."""
+    edge = outline_of(b)
+    if edge is None:
+        return set()
+    lines = [pcbnew.SEG(c.CPoint(k), c.CPoint((k + 1) % c.PointCount())) for i in range(edge.OutlineCount())
+             for c in [edge.COutline(i)] for k in range(c.PointCount())]
+    return {f.GetReference() for f in b.GetFootprints() if stands_on(edge, f) for p in f.Pads() if p.HasHole() and (
+        not edge.Contains(p.GetPosition())
+        or min(s.Distance(p.GetPosition()) for s in lines) < max(p.GetDrillSize().x, p.GetDrillSize().y) // 2)}
 
 
 def _measure(pcb: str) -> dict:
@@ -250,7 +310,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     missing (the fab's limits, a net class fine enough for the closest pins, a board size, a ground pour), then places
     and routes the board in several ways side by side, keeps the one with nothing open, no DRC error and the least
     copper, pours ground on the top, tidies the labels and runs DRC. What you have set or placed yourself stays;
-    mounting holes that lie off the board go to its corners.
+    mounting holes nobody has placed go to its corners. size_mm keeps the top left corner of an outline that is there.
     size_mm: [width, height] of the board; left out, an outline already drawn stays, else one is picked from the parts.
     place: true places every part that isn't locked again; false none; left out, those nobody has placed yet: off the
     board, or where sync_pcb_from_schematic set them down.
@@ -276,9 +336,9 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     try:
         was = _as_it_is(pcb)
         base = str(E.copy_design(str(pcb), work / "base"))
-        loose = _to_place(base) if place is None else None if place else []
+        loose = _to_place(base) if place is None else None if place else set()
         did = _set_up(base, size_mm, fab, loose)
-        place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else loose
+        place = True if loose is None or len(loose) == len(list(load(base).GetFootprints())) else sorted(loose)
         rows = _rounds(base, work, did, place, tries, seconds)
         good = sorted((r for r in rows if "error" not in r), key=_rank)
         if not good:
@@ -294,8 +354,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
     finally:
         forget()
         shutil.rmtree(work, ignore_errors=True)
-    from .layout import _outline
-    x0, y0, x1, y1 = _outline(load(str(pcb)))["bbox"]
+    x0, y0, x1, y1 = _board_box(load(str(pcb)))
     res = {"ok": not out["left"], **out, "board_mm": [round(x1 - x0, 1), round(y1 - y0, 1)],
            "set": {k: v for k, v in did.items() if k not in ("board_mm", "picked")}, "kept": best["name"],
            "placed": "every part" if place is True else
@@ -339,7 +398,6 @@ def _write(src: Path, dst: Path) -> None:
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float) -> list[dict]:
     """The tries, a round of as many as run at once at a time, until one is clean, the tries run out or the time does.
     A board whose size was picked here grows after a round with nothing clean."""
-    from .board import set_board_outline
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
     t0, rows, size = time.time(), [], did["board_mm"] if did.get("picked") else None
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
@@ -355,33 +413,15 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
             break
         if size and place and len(rows) < tries:
             size = [math.ceil(v * GROW) for v in size]
-            set_board_outline(base, 100, 100, *size)
-            if "pour" in did:
-                _refit_pour(base)
+            _resize(base, *size)
     return rows
-
-
-def _refit_pour(pcb: str):
-    """The pour drawn here over the whole board (the board had none) follows its new outline."""
-    from .app import save
-    b = load(pcb)
-    bb = b.GetBoardEdgesBoundingBox()
-    for z in b.Zones():
-        if not z.GetIsRuleArea():
-            line = z.Outline()
-            line.RemoveAllContours()
-            line.NewOutline()
-            for x, y in ((bb.GetX(), bb.GetY()), (bb.GetRight(), bb.GetY()), (bb.GetRight(), bb.GetBottom()),
-                         (bb.GetX(), bb.GetBottom())):
-                line.Append(x, y)
-    save(b, pcb)
 
 
 def _finishing(pcb: str, unplaced: list[str]) -> dict:
     """The top pour, a second go at what is open or wrong, the labels, and the board's figures with what is left."""
     from .board_repair import _trim_stubs, repair_routing
     from .cli_tools import SILK_KINDS, run_drc
-    from .layout import layout_report, tidy_silkscreen
+    from .layout import tidy_silkscreen
     forget(pcb)
     m = _measure(pcb)
     if m["open"] or m["errors"]:
@@ -394,8 +434,10 @@ def _finishing(pcb: str, unplaced: list[str]) -> dict:
     say = lambda v: f"{v['description']}: " + "; ".join(v["items"][:2])  # noqa: E731
     left = [say(v) for v in d["unconnected_details"]] + [say(v) for v in d["details"] if v["severity"] == "error"
                                                          or v["type"] in SILK_KINDS]
-    left = [f"{r} found no place on the board" if r in unplaced else f"{r} lies off the board or across its edge"
-            for r in sorted({*unplaced, *layout_report(pcb)["outside_outline"]})] + left
+    b = load(pcb)
+    off = {**{r: "has a hole that runs over the board edge" for r in _across_edge(b)},
+           **{r: "lies off the board" for r in _off_board(b)}, **{r: "found no place on the board" for r in unplaced}}
+    left = [f"{r} {why}" for r, why in sorted(off.items())] + left
     out = {"left": left[:12], **m, **both}
     if len(left) > 12:
         out["left_more"] = len(left) - 12

@@ -95,7 +95,7 @@ def test_a_board_someone_has_placed_is_routed_where_it_stands(work):
     b = load(pcb)
     b.FindFootprintByReference("R3").SetPosition(b.FindFootprintByReference("R1").GetPosition() + pcbnew.VECTOR2I(0, 1000000))
     save(b, pcb)
-    assert F._to_place(pcb) == []
+    assert F._to_place(pcb) == set()
     where = lambda: {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in load(pcb).GetFootprints()}  # noqa: E731
     was = where()
     r = F.finish_board(pcb, tries=1)
@@ -202,44 +202,129 @@ def test_parts_placed_without_an_outline_get_one_round_them(work):
         f.SetPosition(pcbnew.VECTOR2I(int((61.3 + 12 * (i % 4)) * 1e6), int((50.7 + 12 * (i // 4)) * 1e6)))
     save(b, pcb)
     loose = F._to_place(pcb)
-    assert loose == []
-    F._set_up(pcb, None, "jlcpcb", loose)
+    assert loose == set()
+    was = {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in b.GetFootprints()}
+    r = F.finish_board(pcb, tries=1)
+    forget()
     from kicad_mcp.layout import layout_report
-    assert layout_report(pcb)["outside_outline"] == []
+    assert layout_report(pcb)["outside_outline"] == [] and "nothing" in r["placed"]
+    assert {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in load(pcb).GetFootprints()} == was
 
 
 def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
-    """A board with a pour of its own gets no other, and growing the board leaves that pour alone."""
+    """A board with pours of its own gets no other; when it grows, one drawn to a shape keeps it and one over the whole
+    board still covers the whole."""
     from kicad_mcp.routing import add_zone
     base = str(_new(work))
     set_board_outline(base, 100, 100, 40, 30)
     add_zone(base, "VBUS", layer="F.Cu", polygon_mm=[[105, 105], [115, 105], [115, 112], [105, 112]], fill=False)
+    add_zone(base, "GND", layer="B.Cu", fill=False)
     did = {**F._set_up(base, None, "jlcpcb"), "picked": True, "board_mm": [40, 30]}
     assert "pour" not in did
     asked = _fake(monkeypatch, [{"open": 1}] * 4)
     F._rounds(base, work / "w", did, True, 4, 999)
     forget()
-    z = [z.GetBoundingBox() for z in load(asked[1][0]["pcb"]).Zones()]
-    assert len(z) == 1 and round(z[0].GetWidth() / 1e6) == 10
+    assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == [10, 45]
 
 
-def test_mounting_holes_go_to_the_corners_and_a_part_off_the_board_is_not_ok(work):
-    """Four holes, one corner each, inside the edge; a fifth has nowhere to go, and the answer says so."""
+def _drop(b, ref, x, y, rot=0):
+    f = b.FindFootprintByReference(ref)
+    f.SetPosition(pcbnew.VECTOR2I(int(x * 1e6), int(y * 1e6)))
+    f.SetOrientationDegrees(rot)
+
+
+def test_mounting_holes_from_the_netlist_go_to_the_corners(work):
+    """The whole way: four holes in the netlist, one call, a hole in each corner, nothing left to fix."""
+    pcb = str(work / "h" / "h.kicad_pcb")
+    design_from_netlist(str(work / "h"), "h", NET + "".join(f"H{i} MH hole MH3\n" for i in range(1, 5)))
+    r = F.finish_board(pcb, tries=2)
+    assert r["ok"] and r["placed"] == "every part", r
+    forget()
+    b, (x0, y0, x1, y1) = load(pcb), F._board_box(load(pcb))
+    at = [b.FindFootprintByReference(f"H{i}").GetPosition() for i in range(1, 5)]
+    where = {(round((p.x / 1e6 - x0) / (x1 - x0)), round((p.y / 1e6 - y0) / (y1 - y0))) for p in at}
+    assert where == {(0, 0), (1, 1), (1, 0), (0, 1)}
+    assert all(min(p.x / 1e6 - x0, x1 - p.x / 1e6, p.y / 1e6 - y0, y1 - p.y / 1e6) < 5 for p in at)
+    # a second call: the same board, not one part or edge moved
+    was = {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in b.GetFootprints()}
+    F.finish_board(pcb, tries=1, size_mm=[round(x1 - x0, 1), round(y1 - y0, 1)])
+    forget()
+    b = load(pcb)
+    assert F._board_box(b) == [x0, y0, x1, y1]
+    assert {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in b.GetFootprints()} == was
+
+
+def test_a_hole_keeps_off_a_part_that_stands_in_the_corner(work):
+    """R1 stays where the user put it, so the first hole takes another corner; a ninth hole finds no place."""
     from kicad_mcp.app import save
-    from kicad_mcp.layout import layout_report
-    pcb = work / "h" / "h.kicad_pcb"
-    design_from_netlist(str(work / "h"), "h", NET + "".join(f"H{i} MH hole MH3\n" for i in range(1, 6)))
-    set_board_outline(str(pcb), 100, 100, 50, 40)
-    b = load(str(pcb))
+    pcb = str(work / "h" / "h.kicad_pcb")
+    design_from_netlist(str(work / "h"), "h", NET + "".join(f"H{i} MH hole MH3\n" for i in range(1, 10)))
+    set_board_outline(pcb, 100, 100, 50, 40)
+    b = load(pcb)
     for f in b.GetFootprints():
-        f.SetPosition(pcbnew.VECTOR2I(200000000, 100000000 + 1000000 * len(f.GetReference())))
-    save(b, str(pcb))
-    assert F._holes_to_corners(str(pcb)) == {"H1", "H2", "H3", "H4"}
-    off = layout_report(str(pcb))["outside_outline"]
-    assert not {"H1", "H2", "H3", "H4"} & set(off) and "H5" in off
-    out = F._finishing(str(pcb), ["C1"])
-    assert "H5 lies off the board or across its edge" in out["left"] or out.get("left_more")
-    assert out["left"][0] == "C1 found no place on the board"
+        _drop(b, f.GetReference(), 200, 100)
+    _drop(b, "R1", 104, 104, 90)
+    save(b, pcb)
+    rest = {f.GetReference() for f in b.GetFootprints()} - {"R1"}
+    assert F._holes_to_corners(pcb, rest) == {f"H{i}" for i in range(1, 8)}
+    b = load(pcb)
+    assert (b.FindFootprintByReference("H1").GetPosition().x > 140e6) and F._off_board(b) >= {"H8", "H9"}
+
+
+def test_what_is_off_the_board_or_drilled_over_its_edge_is_left_to_fix(work):
+    """Each named, with what is wrong; an antenna's keep-clear zone past the edge is no fault."""
+    from kicad_mcp.app import save
+    pcb = str(_new(work))
+    set_board_outline(pcb, 100, 100, 60, 50)
+    b = load(pcb)
+    for i, f in enumerate(sorted(b.GetFootprints(), key=lambda f: f.GetReference())):
+        _drop(b, f.GetReference(), 106 + 12 * (i % 4), 112 + 12 * (i // 4))
+    _drop(b, "R1", 300, 300)
+    save(b, pcb)
+    from kicad_mcp.board import place_footprint
+    place_footprint(pcb, "MountingHole:MountingHole_3.2mm_M3", "H1", "hole", 130, 101)
+    left = F._finishing(pcb, ["C1"])["left"]
+    assert left[:3] == ["C1 found no place on the board", "H1 has a hole that runs over the board edge", "R1 lies off the board"]
+
+
+def test_which_parts_count_as_not_placed_yet(work):
+    """Those off the board and those as sync set them down; not a part over the edge, nor a grid of the user's own."""
+    from kicad_mcp.app import save
+    pcb = str(_new(work))
+    b = load(pcb)
+    refs = sorted(f.GetReference() for f in b.GetFootprints())
+    assert F._to_place(pcb) == set(refs)                    # nothing drawn, nothing moved
+    set_board_outline(pcb, 100, 100, 60, 50)
+    assert F._to_place(pcb) == set(refs)                    # an outline drawn over them places nobody
+    b = load(pcb)
+    for i, r_ in enumerate(refs):
+        _drop(b, r_, 106 + 12 * (i % 4), 112 + 12 * (i // 4))
+    save(b, pcb)
+    assert F._to_place(pcb) == set()                        # on a 12 mm grid of their own
+    b = load(pcb)
+    _drop(b, "J1", 100.5, 125, 90)                          # hangs over the left edge
+    _drop(b, "R2", 170, 100)                                # parked
+    save(b, pcb)
+    assert F._to_place(pcb) == {"R2"}
+
+
+def test_only_the_new_parts_are_placed(work):
+    """Two parts parked beside a board that is laid out: those two find a place, the others stay."""
+    from kicad_mcp.app import save
+    from kicad_mcp.layout import auto_place
+    pcb = str(_new(work))
+    set_board_outline(pcb, 100, 100, 40, 32)
+    auto_place(pcb, seed=3, effort=0.2)
+    b = load(pcb)
+    _drop(b, "R3", 170, 100)
+    _drop(b, "D1", 180, 100)
+    save(b, pcb)
+    where = lambda: {f.GetReference(): (f.GetPosition().x, f.GetPosition().y) for f in load(pcb).GetFootprints()  # noqa: E731
+                     if f.GetReference() not in ("R3", "D1")}
+    was = where()
+    r = F.finish_board(pcb, tries=1)
+    forget()
+    assert r["placed"] == ["D1", "R3"] and where() == was and not F._off_board(load(pcb)), r
 
 
 def test_a_change_made_meanwhile_is_not_lost(work, monkeypatch):

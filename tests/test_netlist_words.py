@@ -113,7 +113,7 @@ def test_a_wildcard_never_hides_an_open_ground_or_supply():
 
 
 def test_supply_pin_names_are_told_from_signals():
-    supply = "GND VSS VSSA AVDD VDDIO IOVDD USB_VDD VCC VBUS VBAT VIN VM 3V3 +5V PGND AGND GNDA EP".split()
+    supply = "GND VSS VSSA AVDD VDDIO IOVDD USB_VDD VCC VBUS VBAT VIN VM 3V3 +5V PGND AGND GNDA EP EPAD PowerPAD".split()
     signal = "PA0 GPIO12 EN SWCLK IN+ VREF VOUT FB SHIELD OUT1 VINT_OK TXD CC1 D+ BOOT0 INVERT".split()
     assert [n for n in supply if not N.SUPPLY_PIN.match(n)] == []
     assert [n for n in signal if N.SUPPLY_PIN.match(n)] == ["VINT_OK"]     # asked about once too often: harmless
@@ -132,6 +132,7 @@ def test_an_active_low_pin_written_without_its_bar_is_said_back():
 
 
 def test_a_footprint_where_the_value_belongs_is_refused():
+    assert N.parse("T1 Device:Transformer_1P_1S 1:10")["parts"]["T1"][1] == "1:10"     # a ratio is a value
     for line in ("U1 Regulator_Linear:AMS1117-3.3 SOT223", "R1 R 0603", "U1 A:B Package_SO:X LCSC=C1"):
         try:
             N.parse(line)
@@ -150,4 +151,21 @@ def test_a_supply_nothing_feeds_is_still_an_erc_error(work):
     r = N.design_from_netlist(str(work / "a"), "a", net.format("", " J1.1"), pcb=False)
     assert r["erc"]["e"] == 1 and "CHIP_V" not in r["flags"] and "U1 Pin 8" in r["erc"]["errors"][0], r
     r = N.design_from_netlist(str(work / "b"), "b", net.format(" J1.1", ""), pcb=False)
-    assert r["erc"]["e"] == 0 and "CHIP_V" in r["flags"], r
+    assert r["erc"]["e"] == 0 and "CHIP_V" in r["flags"] and "note" not in r, r
+    # the same under a rail's usual name: flagged as ever, but the answer says nothing feeds it
+    r = N.design_from_netlist(str(work / "c"), "c", net.format("", " J1.1").replace("CHIP_V", "VCC"), pcb=False)
+    assert "VCC" in r["flags"] and "VCC: nothing drawn there feeds it" in r["note"], r
+
+
+def test_what_a_supply_can_come_in_through():
+    """Connectors, coils, diodes, switches, jumpers, fuses, cells; not an LED or a capacitor."""
+    for lib in ("Connector_Generic:Conn_01x02", "Connector:Barrel_Jack", "Switch:SW_SPST", "Jumper:SolderJumper_2_Open",
+                "Device:L", "Device:D_Schottky", "Device:Fuse", "Device:FerriteBead", "Device:Q_PMOS", "Device:Battery_Cell"):
+        assert N.SOURCES.match(lib), lib
+    for lib in ("Device:LED", "Device:C", "Device:C_Polarized", "Device:Crystal", "Device:R", "Timer:NE555P"):
+        assert not N.SOURCES.match(lib), lib
+
+
+def test_the_active_low_note_reaches_the_answer(work):
+    text = FLASH + "R1-R2 R 1k 0603\nVCC: U1.VCC R1.1\nA: U1.CS R1.2\nGND: U1.GND R2.1\nB: U1.CLK R2.2\nNC: U1.*\n"
+    assert N.design_from_netlist(str(work / "a"), "a", text, check_only=True)["active_low"] == ["U1.1 (CS)"]
