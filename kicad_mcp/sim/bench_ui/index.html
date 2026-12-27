@@ -3,33 +3,25 @@
 <head>
 <meta charset="utf-8">
 <title>Test bench</title>
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/bench.css">
 </head>
 <body>
 <header id="top">
-  <div class="name"><h1 id="title">Test bench</h1><span id="mcu"></span></div>
+  <div class="name"><h1 id="title">Test bench</h1><span id="how"></span></div>
+  <span id="clock"></span>
   <div class="modes" role="group" aria-label="What is simulated">
-    <button id="live" aria-pressed="true">Live</button><button id="circuit" aria-pressed="false">Circuit</button>
+    <button id="live" aria-pressed="true" title="Firmware at about real speed, on ideal inputs">Live</button><button id="circuit" aria-pressed="false" title="Firmware and circuit together: real voltages, much slower">Circuit</button>
   </div>
   <div class="run">
     <button id="run" class="main">Pause</button>
     <button id="step">Step 0.1 s</button>
-    <button id="restart" title="Power off and on: the firmware starts again, your inputs stay">Restart</button>
-    <label id="speedbox">Speed <select id="speed"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="0">fastest</option></select></label>
+    <button id="restart" title="Power off and on. Your inputs stay.">Restart</button>
+    <select id="speed" aria-label="Speed" title="Speed"><option value="0.1">0.1× speed</option><option value="0.25">0.25× speed</option><option value="0.5">0.5× speed</option><option value="1" selected>1× speed</option><option value="0">Fastest</option></select>
   </div>
   <button id="arrange" aria-pressed="false">Arrange</button>
 </header>
-<div id="strip">
-  <span id="what"></span>
-  <span id="replay" hidden>
-    <button id="play">Replay</button>
-    <input id="when" type="range" min="0" max="1" step="any" value="1" aria-label="Moment shown">
-    <select id="slow" aria-label="Replay speed"><option value="1">real time</option><option value="0.3">1/3</option><option value="0.1" selected>1/10</option><option value="0.03">1/30</option><option value="0.01">1/100</option></select>
-    <button id="now" title="Show what is being computed">Latest</button>
-  </span>
-  <span id="clock"></span>
-</div>
 <div id="tools" hidden>
   <button id="add" class="main">Add</button><button id="undo">Undo</button><button id="redo">Redo</button>
   <button id="again" title="Start over with the elements that suit this board and program">Suggest again</button>
@@ -37,7 +29,20 @@
 </div>
 <div id="trouble" role="status"></div>
 <div id="stage"><main id="desk"></main><aside id="side" hidden></aside></div>
-<footer id="notes"></footer>
+<section id="dock" aria-label="Read at length">
+  <div id="grip" title="Drag to make this strip higher"></div>
+  <div id="dockbar">
+    <div id="tabs" role="tablist"></div>
+    <div id="replay" hidden>
+      <button id="now" class="main" title="Show what the board does now">Back to now</button>
+      <button id="play">Replay</button>
+      <select id="slow" aria-label="Replay speed"><option value="1">at 1×</option><option value="0.3">at 1/3</option><option value="0.1">at 1/10</option><option value="0.03">at 1/30</option><option value="0.01">at 1/100</option></select>
+      <input id="when" type="range" min="0" max="1" step="any" value="1" aria-label="Moment shown">
+    </div>
+    <button id="fold">Fold</button>
+  </div>
+  <div id="shelf"></div>
+</section>
 <script src="/bench.js"></script>
 <script src="/arrange.js"></script>
 </body>

@@ -42,6 +42,16 @@ Bench.element("board", {
       if (push) key(push.id, "push", Math.min(p.cx + p.w / 2 + 3.5, pic.width - 3), p.cy - p.h / 4, 2.6);
     }
     body.append(svg);
-    return { show() { for (const paint of painters) paint(); } };
+    const mark = s("rect", { fill: "none", stroke: "#fff", "stroke-width": .7, "stroke-dasharray": "2 1.2", rx: 1.5, "pointer-events": "none", visibility: "hidden" }); svg.append(mark);
+    const whose = (to) => { const [head, name] = to.split(/:(.*)/); return head === "button" ? plan.buttons.find((b) => b.id === name)?.ref : head === "led" ? [...plan.leds, ...plan.rail_leds.map((r) => ({ ...r, id: r.ref }))].find((l) => l.id === name)?.ref
+      : head === "load" || head === "screen" || head === "turn" ? name : head === "part" ? name.split("/")[0] : head === "input" ? (plan.sticks.find((x) => x.x === name || x.y === name)?.part || plan.analog.find((x) => x.net === name)?.part) : null; };
+    return { show() { for (const paint of painters) paint(); },
+      mark(all) {
+        const p = all.map(whose).map((r) => r && part(r)).filter(Boolean);
+        mark.setAttribute("visibility", p.length ? "visible" : "hidden");
+        if (!p.length) return;
+        const box = [Math.min(...p.map((q) => q.cx - q.w / 2)), Math.min(...p.map((q) => q.cy - q.h / 2)), Math.max(...p.map((q) => q.cx + q.w / 2)), Math.max(...p.map((q) => q.cy + q.h / 2))];
+        for (const [k, v] of Object.entries({ x: box[0] - 1.5, y: box[1] - 1.5, width: box[2] - box[0] + 3, height: box[3] - box[1] + 3 })) mark.setAttribute(k, v);
+      } };
   },
 });

@@ -8,15 +8,15 @@ Bench.element("joystick", {
     const { s, h, figure, clamp } = Bench, x = me.wire("x"), y = me.wire("y"), push = me.wire("press"), R = 46;
     const rx = me.range("x"), ry = me.range("y"), sign = me.props.up === "raises" ? -1 : 1;
     const cap = s("g", { "pointer-events": "none" }, s("circle", { r: 26, fill: "#0004", cy: 3 }), s("circle", { r: 25, fill: me.props.colour }), s("circle", { r: 17, fill: "none", stroke: "#fff3", "stroke-width": 2 }));
-    const pad = s("g", { tabindex: 0, role: "application", "aria-label": `${me.cfg.title}: drag, or use the arrow keys` }, s("circle", { r: 72, fill: "#b9b19d" }), s("circle", { r: 66, fill: "#1d2224" }), s("path", { d: "M-60 0H60M0 -60V60", stroke: "#ffffff1f" }), cap);
+    const pad = s("g", { tabindex: 0, role: "application", "aria-label": `${me.cfg.title}: drag, or use the arrow keys` }, s("circle", { r: 72, fill: "var(--ring)" }), s("circle", { r: 66, fill: "#1d2224" }), s("path", { d: "M-60 0H60M0 -60V60", stroke: "#ffffff1f" }), cap);
     const svg = s("svg", { viewBox: "-74 -74 148 148" }, pad);
-    const text = h("div", { class: "num", style: "font-size:12px;color:var(--ink-dim);text-align:center" });
-    const box = h("div", { style: "display:flex;flex-direction:column;flex:1;min-width:0" }, h("div", { style: "flex:1;min-height:0;display:flex" }, svg), text);
+    const text = h("div", { class: "num", style: "font-size:12px;color:var(--ink-dim);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }), foot = h("div", { style: "display:flex;align-items:center;gap:6px;padding-top:4px" }, text);
+    const box = h("div", { style: "display:flex;flex-direction:column;flex:1;min-width:0" }, h("div", { style: "flex:1;min-height:0;display:flex" }, svg), foot);
     svg.style.cssText = "width:100%;height:100%"; body.append(box);
     let press = null, pushNode = null;
     if (push) {
-      pushNode = h("div", { text: "push", "aria-label": "Push the stick", style: "position:absolute;right:8px;top:0;padding:5px 9px;border-radius:14px;background:var(--cap,#4b5558);color:#fff;font-size:12px;font-weight:600" });
-      press = me.press(pushNode, push.to); body.append(pushNode);
+      pushNode = h("div", { text: "Push", "aria-label": "Push the stick", style: "padding:5px 10px;border-radius:14px;background:var(--cap,#4b5558);color:#fff;font-size:12px;font-weight:600" });
+      press = me.press(pushNode, push.to); foot.append(pushNode);
     }
     const share = (v, r) => clamp((v - r.min) / (r.max - r.min || 1), 0, 1) * 2 - 1;
     const place = (a, b) => cap.setAttribute("transform", `translate(${a * R} ${b * R})`);
@@ -31,7 +31,7 @@ Bench.element("joystick", {
       const a = me.last(x.to), b = me.last(y.to);
       if (a == null || b == null) return;
       if (!pad.dataset.dragged && !held.size) place(share(a, rx), sign * share(b, ry));
-      text.textContent = `${figure(a, rx.unit)}  ·  ${figure(b, ry.unit)}`;
+      text.textContent = rx.unit === ry.unit ? `${(+a).toFixed(2)}, ${(+b).toFixed(2)} ${rx.unit}` : `${figure(a, rx.unit)}, ${figure(b, ry.unit)}`;
       if (press) press.show(me.last(push.to));
     } };
   },

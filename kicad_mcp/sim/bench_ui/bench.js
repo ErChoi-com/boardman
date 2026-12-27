@@ -9,7 +9,8 @@ const Bench = (() => {
   const shown = new Map();              // element's id -> what is on the page for it
   const series = new Map();             // address -> {t: [], v: []}, each change
   let desk = null, plan = null, run = { mode: LIVE, t: 0 }, after = 0, mode = LIVE, starts = 0, lastT = 0, changed = true;
-  const head = { follow: true, playing: false, t: 0 };         // the moment on show, when it isn't the latest
+  const head = { follow: true, playing: false, t: 0, end: 0 };         // the moment on show, when it isn't the latest; end: the latest there was when one began to look back
+  const strip = Object.assign({ open: true, tab: "", high: 0 }, stored());   // the strip at the bottom, as this browser left it
 
   // ---- small helpers the elements use too
   function h(tag, attrs, ...children) {
@@ -89,7 +90,8 @@ const Bench = (() => {
     while (a < b) { const m = (a + b) >> 1; if (q.t[m] <= t + 1e-12) a = m + 1; else b = m; }
     return a - 1;
   }
-  const moment = () => head.follow ? lastT : head.t;
+  const moment = () => head.follow ? lastT : head.t, end = () => head.follow ? lastT : head.end;
+  function look(t) { if (head.follow) head.end = lastT; head.follow = head.playing = false; head.t = clamp(t, 0, head.end); changed = true; paintRun(); }
   function read(to) {
     const q = series.get(to);
     if (!q || !q.t.length) return undefined;
@@ -150,7 +152,7 @@ const Bench = (() => {
     for (const [n, p] of Object.entries(k.props)) props[n] = cfg.props?.[n] ?? p.default;
     return {
       cfg, props, plan, wires: (slot) => wires(cfg, slot), wire: (slot) => wires(cfg, slot)[0],
-      send, read, last: (to) => last(read(to)), series: (to) => series.get(to), index, now: moment, mode: () => mode, running: () => run.running,
+      send, read, last: (to) => last(read(to)), series: (to) => series.get(to), index, now: moment, end, look, follow: () => head.follow, mode: () => mode, running: () => run.running,
       // a slot's range and unit: what is set on the element, else what the signal says
       range: (slot = "value") => {
         const is = wires(cfg, slot)[0]?.is || {};
@@ -158,23 +160,24 @@ const Bench = (() => {
       },
       // presses that work with mouse, touch and keyboard, several at a time
       press(node, to, { latch = false, key = "" } = {}) {
-        let down = false;
-        const set = (on) => { if (on === down) return; down = on; node.classList.toggle("down", on); node.setAttribute("aria-pressed", on); send(to, on); };
+        let down = false, seen = false, since = 0, finger = false;  // down: by us; seen: what the board says, which comes a moment later
+        const paint = () => { node.classList.toggle("down", down || seen); node.setAttribute("aria-pressed", down || seen); };
+        const set = (on) => { if (on === down) return; down = on; since = performance.now(); if (!on) seen = false; paint(); send(to, on); };
         node.classList.add("press"); node.setAttribute("role", "button"); node.setAttribute("tabindex", "0");
         node.addEventListener("pointerdown", (e) => {
           if (e.button) return;
           e.preventDefault(); node.classList.add("by-hand"); node.focus({ preventScroll: true });
           if (latch || e.shiftKey || node.dataset.held) { const on = !down; set(on); node.dataset.held = on && !latch ? "1" : ""; if (!node.dataset.held) delete node.dataset.held; return; }
-          node.setPointerCapture(e.pointerId); set(true);
-          const up = () => { node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); set(false); };
+          node.setPointerCapture(e.pointerId); finger = true; set(true);
+          const up = () => { finger = false; node.removeEventListener("pointerup", up); node.removeEventListener("pointercancel", up); set(false); };
           node.addEventListener("pointerup", up); node.addEventListener("pointercancel", up);
         });
         const mine = (e) => e.key === " " || e.key === "Enter";
         node.addEventListener("keydown", (e) => { node.classList.remove("by-hand"); if (mine(e) && !e.repeat) { e.preventDefault(); latch ? set(!down) : set(true); } });
         node.addEventListener("keyup", (e) => { if (mine(e) && !latch) set(false); });
-        node.addEventListener("blur", () => { if (!latch && !node.dataset.held) set(false); });
+        node.addEventListener("blur", () => { if (!latch && !finger && !node.dataset.held) set(false); });      // a second finger on another key takes the focus, not the press
         if (key) keys.push({ key: key.toLowerCase(), node, set, latch, down: () => down });
-        return { show: (on) => { if (document.activeElement !== node || !down) { down = !!on; node.classList.toggle("down", down); node.setAttribute("aria-pressed", down); } } };
+        return { show: (on) => { seen = !!on; if (latch && performance.now() - since > 400) down = seen; paint(); } };
       },
       // a drag from anywhere on the node: move(x, y) in its own pixels, end() at the end
       drag(node, move, end) {
@@ -201,8 +204,9 @@ const Bench = (() => {
   function tag(cfg) {                   // where an element's volts and amperes come from: the thing not to mistake
     const all = Object.keys(cfg.bind || {}).flatMap((slot) => wires(cfg, slot));
     const electric = all.filter((w) => /^(input|volts|amps|supply)/.test(w.to));
-    return electric.length ? (mode === CIRCUIT ? "circuit" : electric.some((w) => w.is.live) ? "ideal input" : "") : "";
+    return electric.length && mode === CIRCUIT ? "circuit" : "";      // live, all of them are ideal: the line at the top says so
   }
+  const LATER = "Shown in Circuit";
   function missing(cfg) {               // why an element has nothing to show here, if so
     if (cfg.wrong) return cfg.wrong;
     const slots = desk.kinds[cfg.kind].bind;
@@ -211,7 +215,7 @@ const Bench = (() => {
     const all = need.flatMap((n) => wires(cfg, n));
     if (!all.length) return "Joined to nothing yet: choose Arrange, then this element.";
     if (all.every((w) => w.is.wrong)) return all[0].is.wrong;
-    if (mode === LIVE && all.every((w) => w.is.wrong || !w.is.live)) return "Known only in Circuit";
+    if (mode === LIVE && all.every((w) => w.is.wrong || !w.is.live)) return LATER;
     return "";
   }
   async function build(cfg) {
@@ -221,16 +225,64 @@ const Bench = (() => {
     const body = h("div", { class: "body" });
     const el = h("section", { class: "el" + (how?.bare ? " bare" : ""), "data-id": cfg.id, "data-kind": cfg.kind, "aria-label": cfg.title || k?.title },
       h("header", {}, h("h2", { text: cfg.title ?? "", title: cfg.title ?? "" }), h("span", { class: "tag", text: k ? tag(cfg) : "" })), body);
-    const e = { cfg, el, body, view: null };
+    const e = { cfg, el, body, view: null, later: false };
     const why = !k ? cfg.wrong || `no kind of element called ${cfg.kind}` : !how ? `elements/${k.draws}.js didn't load` : missing(cfg);
+    e.later = why === LATER;
+    if (k && cfg.kind !== "board") {                // pointing at an element marks its part on the board
+      const to = Object.keys(cfg.bind || {}).flatMap((slot) => k.bind[slot]?.many ? [] : wires(cfg, slot).map((w) => w.to));
+      for (const [ev, on] of [["pointerenter", true], ["pointerleave", false]]) el.addEventListener(ev, () => { for (const o of shown.values()) o.view?.mark?.(on ? to : []); });
+    }
     try { if (how && !why) e.view = how.draw(body, e.me = handle(cfg)) || {}; } catch (err) { console.error(err); body.replaceChildren(h("div", { class: "nothing", text: `This element failed: ${err.message}` })); }
     if (why) body.append(h("div", { class: "nothing", text: why }));
     return e;
   }
+  const place = (e) => narrow() ? e.cfg.phone : e.cfg.at;
   function put(e) {
-    const [x, y, w, hh] = narrow() ? e.cfg.phone : e.cfg.at;
-    e.el.style.gridArea = `${y + 1}/${x + 1}/span ${hh}/span ${w}`;
+    const home = e.cfg.dock ? $("shelf") : $("desk");
+    if (e.el.parentNode !== home) home.append(e.el);
+    if (e.cfg.dock) { e.el.style.gridArea = ""; e.el.hidden = !strip.open || tab() !== e.cfg.id; return; }
+    const [x, y, w, hh] = place(e);
+    e.el.hidden = e.later && !document.body.classList.contains("arranging");
+    e.el.style.gridArea = `${y + 1 - (put.gone || []).filter((r) => r < y).length}/${x + 1}/span ${hh}/span ${w}`;
   }
+  function putAll() {                   // what only Circuit knows isn't there in Live, and the rows it leaves empty close up
+    const used = new Set(), left = new Set(), arranging = document.body.classList.contains("arranging");
+    for (const e of shown.values()) { if (e.cfg.dock) continue; const [, y, , hh] = place(e); for (let r = y; r < y + hh; r++) (e.later && !arranging ? left : used).add(r); }
+    put.gone = [...left].filter((r) => !used.has(r));
+    paintStrip();
+    for (const e of shown.values()) put(e);
+  }
+
+  // ---- the strip at the bottom: a tab for each element that is read at length, and what isn't simulated
+  const LIMITS = " limits";
+  function stored() { try { return JSON.parse(localStorage.getItem("boardman-bench-strip")) || {}; } catch { return {}; } }
+  function store() { try { localStorage.setItem("boardman-bench-strip", JSON.stringify(strip)); } catch { /* a private window: it holds until the page is closed */ } }
+  const limits = h("div", { class: "limits", tabindex: 0 });
+  const tabs = () => [...(desk?.elements || []).filter((c) => c.dock && !shown.get(c.id)?.later).map((c) => [c.id, c.title || desk.kinds[c.kind]?.title || c.kind]), ...(limits.childElementCount ? [[LIMITS, `Not simulated (${limits.childElementCount})`]] : [])];
+  function tab() { const all = tabs(); return all.some(([id]) => id === strip.tab) ? strip.tab : all[0]?.[0]; }
+  function show(id, open = true) { strip.tab = id; strip.open = open; store(); putAll(); changed = true; Bench.arranging?.tab?.(id); }
+  function paintStrip() {
+    const now = tab(), all = tabs(), root = $("tabs"), had = root.contains(document.activeElement);
+    $("dock").hidden = !all.length; $("dock").classList.toggle("folded", !strip.open);
+    const low = $("desk").getBoundingClientRect().bottom + scrollY, bar = $("dockbar").offsetHeight;       // by itself it takes what the page leaves free
+    $("dock").style.setProperty("--dock", `${strip.high || clamp(innerHeight - low - bar, 184, 300)}px`);
+    $("fold").hidden = !strip.open;
+    root.replaceChildren(...all.map(([id, title]) => h("button", { role: "tab", text: title, "aria-selected": String(strip.open && id === now), tabindex: id === now ? 0 : -1, onclick: () => show(id, !(strip.open && id === tab()) || document.body.classList.contains("arranging")) })));
+    if (had) root.querySelector("[tabindex='0']")?.focus();
+    if (limits.parentNode !== $("shelf")) $("shelf").append(limits);
+    limits.hidden = !strip.open || now !== LIMITS;
+  }
+  $("tabs").addEventListener("keydown", (e) => {
+    const all = tabs(), d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (d) { e.preventDefault(); show(all[(all.findIndex(([id]) => id === tab()) + d + all.length) % all.length][0], strip.open); }
+  });
+  $("fold").onclick = () => show(tab(), !strip.open);
+  $("grip").addEventListener("pointerdown", (e) => {
+    e.preventDefault(); $("grip").setPointerCapture(e.pointerId);
+    const from = $("shelf").clientHeight, y = e.clientY, move = (ev) => { strip.high = clamp(from + y - ev.clientY, 80, innerHeight * .7); $("dock").style.setProperty("--dock", `${strip.high}px`); changed = true; };
+    const up = () => { $("grip").removeEventListener("pointermove", move); store(); };
+    $("grip").addEventListener("pointermove", move); $("grip").addEventListener("pointerup", up, { once: true }); $("grip").addEventListener("pointercancel", up, { once: true });
+  });
   let loading = null;
   async function load(given) {
     if (loading) await loading;
@@ -249,12 +301,13 @@ const Bench = (() => {
         let e = shown.get(cfg.id);
         if (!e || !same(e.cfg, cfg) || !joinedSame) {
           const fresh = await build(cfg);
-          if (e) { e.view?.gone?.(); e.el.replaceWith(fresh.el); } else root.append(fresh.el);
+          if (e) { e.view?.gone?.(); e.el.replaceWith(fresh.el); }
           shown.set(cfg.id, e = fresh);
           keys = keys.filter((x) => x.node.isConnected);
         }
-        e.cfg = cfg; put(e);
+        e.cfg = cfg;
       }
+      putAll();
       changed = true;
       Bench.arranging?.loaded();
     })();
@@ -262,7 +315,7 @@ const Bench = (() => {
   }
 
   // ---- the run
-  const seconds = (t) => t >= 100 ? t.toFixed(1) : t.toFixed(3);
+  const seconds = (t) => t.toFixed(mode === CIRCUIT ? 4 : head.follow ? 1 : 2);
   function paintRun() {
     if (!desk) return;
     const c = mode === CIRCUIT;
@@ -270,21 +323,23 @@ const Bench = (() => {
     $("run").textContent = run.running ? "Pause" : c ? "Run on" : "Run";
     $("run").disabled = $("step").disabled = run.state === "starting" || run.state === "failed";
     $("step").textContent = c ? "Run 50 ms" : "Step 0.1 s";
-    $("speedbox").hidden = c; $("replay").hidden = !c || lastT <= 0;
+    $("speed").hidden = c; $("replay").hidden = head.follow && !(c && lastT > 0);
     const pace = run.pace;
-    $("what").textContent = !c ? "Firmware live, on ideal inputs. The circuit isn't simulated here."
+    $("run").classList.toggle("main", !run.running); document.body.classList.toggle("running", !!run.running);
+    $("how").textContent = !c ? `${plan.mcu_part} · firmware only, ideal inputs`
       : run.state === "starting" ? "Starting the circuit and the firmware…"
-      : "Firmware and circuit together" + (pace ? `: one second of the board takes ${pace >= 90 ? Math.round(pace / 60) + " min" : Math.round(pace) + " s"} here.` : ". Press Run 50 ms, then work the inputs.");
-    $("clock").textContent = c && !head.follow ? `showing ${seconds(head.t)} s of ${seconds(lastT)} s`
+      : pace ? `Firmware and circuit: 1 s takes ${pace >= 90 ? Math.round(pace / 60) + " min" : Math.round(pace) + " s"}.` : "Firmware and circuit. Press Run 50 ms, then work the inputs.";
+    $("clock").classList.toggle("past", !head.follow);
+    $("clock").textContent = !head.follow ? `Looking back at ${seconds(head.t)} s`
       : `${seconds(lastT)} s` + (!c && run.running && pace ? (pace > 1.15 ? ` · ${(1 / pace).toFixed(2)}× real time` : " · real time") : "");
-    if (head.follow || head.playing) { $("when").max = lastT || 1; $("when").value = moment(); }
+    $("when").max = end() || 1; if (document.activeElement !== $("when") || head.playing) $("when").value = moment();
     $("play").textContent = head.playing ? "Stop" : "Replay";
-    $("now").disabled = head.follow;
+    $("now").hidden = head.follow;
     const said = JSON.stringify([plan.not_simulated, run.noticed, desk.wrong_kinds]);
-    if ($("notes").dataset.said !== said) {
-      $("notes").dataset.said = said;
-      const all = [...new Set([...(run.noticed || []), ...plan.not_simulated, ...desk.wrong_kinds])];
-      $("notes").replaceChildren(...(all.length ? [h("details", {}, h("summary", { text: `What isn't simulated (${all.length})` }), all.map((t) => h("p", { text: t })))] : []));
+    if (limits.dataset.said !== said) {
+      limits.dataset.said = said;
+      limits.replaceChildren(...[...new Set([...(run.noticed || []), ...plan.not_simulated, ...desk.wrong_kinds])].map((t) => h("p", { text: t })));
+      paintStrip();
     }
   }
   function latest() { head.follow = true; head.playing = false; changed = true; }
@@ -293,13 +348,13 @@ const Bench = (() => {
     frame.was = now;
     if (head.playing) {
       head.t += dt * +$("slow").value;
-      if (head.t >= lastT) { head.t = lastT; head.playing = false; }
+      if (head.t >= head.end) { head.t = head.end; head.playing = false; }
       changed = true;
       paintRun();
     }
     if (changed) {
       changed = false;
-      for (const e of shown.values()) if (e.view?.show) { try { e.view.show(); } catch (err) { console.error(e.cfg.id, err); e.view.show = null; } }
+      for (const e of shown.values()) if (e.view?.show && !e.el.hidden) { try { e.view.show(); } catch (err) { console.error(e.cfg.id, err); e.view.show = null; } }
     }
     requestAnimationFrame(frame);
   }
@@ -312,29 +367,29 @@ const Bench = (() => {
   $("speed").onchange = (e) => act({ do: "speed", value: +e.target.value });
   $("play").onclick = () => {
     if (head.playing) { head.playing = false; paintRun(); return; }
-    if (head.follow || head.t >= lastT - 1e-9) head.t = 0;
+    if (head.follow) { head.end = lastT; head.t = 0; } else if (head.t >= head.end - 1e-9) head.t = 0;
     head.follow = false; head.playing = true;
   };
-  $("when").oninput = (e) => { head.follow = false; head.playing = false; head.t = +e.target.value; changed = true; paintRun(); };
+  $("when").oninput = (e) => look(+e.target.value);
   $("now").onclick = latest;
   let wide = !narrow();
   addEventListener("resize", () => {
-    changed = true;
+    changed = true; if (desk) paintStrip();
     if (wide === !narrow()) return;
     wide = !narrow();
     $("desk").style.setProperty("--columns", narrow() ? desk.phone_columns : desk.columns);
-    for (const e of shown.values()) put(e);
+    putAll();
   });
 
   async function start() {
     plan = await call("/api/plan");
     $("title").textContent = document.title = plan.board;
-    $("mcu").textContent = `${plan.mcu_part} · ${plan.mcu}`;
+    if (!("open" in stored())) strip.open = innerHeight > 620 && !narrow();
     await load();
     poll();
     requestAnimationFrame(frame);
   }
-  const api = { element, h, s, clamp, figure, last, turn, arc, call, complain, load, send, shown, narrow, put, touch: () => { changed = true; }, get desk() { return desk; }, get plan() { return plan; }, get mode() { return mode; }, arranging: null };
+  const api = { element, h, s, clamp, figure, last, turn, arc, call, complain, load, send, shown, narrow, put, putAll, showTab: show, touch: () => { changed = true; }, get desk() { return desk; }, get plan() { return plan; }, get mode() { return mode; }, arranging: null };
   addEventListener("DOMContentLoaded", () => start().catch(complain));
   return api;
 })();

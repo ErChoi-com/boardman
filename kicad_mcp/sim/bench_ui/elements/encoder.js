@@ -7,7 +7,7 @@ Bench.element("encoder", {
   draw(body, me) {
     const { s, h } = Bench, w = me.wire("turn"), push = me.wire("press"), per = 360 / Math.max(1, me.props.steps);
     const dial = s("g", { "pointer-events": "none" }, s("circle", { cx: 60, cy: 60, r: 40, fill: me.props.colour }), Array.from({ length: 24 }, (_, i) => s("line", { x1: 60, y1: 20, x2: 60, y2: 25, stroke: "#fff3", "stroke-width": 2, transform: `rotate(${i * 15} 60 60)` })), s("circle", { cx: 60, cy: 32, r: 4, fill: "#fff" }));
-    const node = s("g", { tabindex: 0, role: "spinbutton", "aria-label": me.cfg.title }, s("circle", { cx: 60, cy: 60, r: 54, fill: "#b9b19d" }), dial);
+    const node = s("g", { tabindex: 0, role: "spinbutton", "aria-label": me.cfg.title }, s("circle", { cx: 60, cy: 60, r: 54, fill: "var(--ring)" }), dial);
     const text = h("span", { class: "num", style: "font-weight:600" });
     let count = 0, sent = 0, from = null, rest = 0;
     const step = (n) => { if (!n) return; count += n; me.send(w.to, n); sent = Date.now(); paint(); };

@@ -172,7 +172,7 @@ def _page_desk(desk) -> dict:
 
 
 def _offered(desk) -> dict:
-    fitting = suggest(desk.here, desk.kinds, getattr(desk.bench, "picture", None))
+    fitting = suggest(desk.here, desk.kinds, getattr(desk.bench, "picture", None), spare=True)
     return {"offered": desk.here.offered(), "fitting": [{k: v for k, v in e.items() if k != "at"} | {"size": e["at"][2:]} for e in fitting]}
 
 

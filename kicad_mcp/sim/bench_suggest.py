@@ -1,5 +1,5 @@
 """The first arrangement of a bench page: what the board has and what its program does, each given the kind of element
-that suits it best (the points in a kind's `fits`), and put where it is free.
+that suits it best (the points in a kind's `fits`), the controls in the order they lie on the board. bench_flow places them.
 
 things() lists them, each with a role: a stick, a group of buttons that sit together on the board, a servo, what the
 firmware prints. An element's slots are named by the role, so a new kind that fits a role takes over by its points alone.
@@ -10,7 +10,7 @@ import math
 import re
 
 from .bench_elements import Kinds
-from .bench_layout import COLUMNS, free_place
+from .bench_flow import HALF, page
 from .bench_signals import Signals, pretty
 
 DEBUG_NET = re.compile(r"(?:^|[/_])(SWDIO|SWCLK|SWO|TCK|TMS|TDI|TDO|N?RST|RESET|N?JRST|BOOT\d?)$", re.I)
@@ -19,7 +19,8 @@ SERVO_HZ = (30, 400)                    # what servos and motor controllers are 
 PADS = (("UP", "DOWN", "LEFT", "RIGHT"), ("A", "B", "X", "Y"))     # buttons that belong together by their names
 NEAR_MM = 26.0                          # buttons closer than this to one another are one group
 MOST_IN_READOUT, MOST_IN_LAMPS, MOST_SENSOR_VALUES = 8, 16, 6
-LEFT = 13                               # columns of the page's left side: the board and what one works it with
+MOST_LIGHTS = 6                         # more lights than this are one element
+SAME_HEIGHT = .15                       # of the board's height: controls no further apart than this lie side by side
 BUS = re.compile(r"I2C|SPI|TWI|USART|UART|USB|CAN|SDIO|SAI|I2S|QUADSPI|OCTOSPI|ETH", re.I)
 LED_COLOURS = {"red": "#ff3b30", "green": "#2fbf4f", "blue": "#2f7bff", "yellow": "#ffd60a", "orange": "#ff9f0a", "white": "#f4f4f0", "amber": "#ffb000",
                "pink": "#ff6fb5", "purple": "#b36bff", "cyan": "#30d5e8"}
@@ -55,6 +56,23 @@ def _cells(places: dict) -> dict:
     return {k: [x[k], y[k]] for k in places}
 
 
+def _spread(places: dict) -> dict:
+    """Names in one row, left to right, with gaps where the board has them: L and R stay at the shoulders."""
+    order = sorted(places, key=lambda k: places[k][0])
+    first, wide = places[order[0]][0], (places[order[-1]][0] - places[order[0]][0]) or 1
+    out, last, cells = {}, -1, min(2 * len(order), 8)
+    for n, k in enumerate(order):
+        last = min(max(last + 1, round((places[k][0] - first) / wide * (cells - 1))), cells - len(order) + n)
+        out[k] = [last, 0]
+    return out
+
+
+def _light(net: str) -> str:
+    """LED_STATUS -> Status light."""
+    name = pretty(re.sub(r"(?:^|(?<=[/_\W]))LED(?=$|[_\W\d])[_\W]*", "", net, flags=re.I).strip("_/ ") or "")
+    return f"{name} light".strip().capitalize() if not name.isdigit() else f"Light {name}"
+
+
 def _buttons(s: Signals, picture: dict | None) -> list[dict]:
     p, out = s.plan, []
     taken = {b["id"] for b in p["buttons"] for st in p["sticks"] if b["ref"] == st["part"]} | set(s.encoders_pushes())
@@ -64,34 +82,42 @@ def _buttons(s: Signals, picture: dict | None) -> list[dict]:
     groups = [[known[x] for x in pad] for pad in PADS if set(pad) <= set(known)]
     rest = [i for i in names if not any(i in g for g in groups)]
     groups += (_groups({i: at[i] for i in rest if i in at}) + [[i] for i in rest if i not in at]) if at else [rest] if rest else []
+    loose = [g[0] for g in groups if len(g) == 1 and g[0] in at]
+    row = loose if 2 <= len(loose) <= 8 else []           # single buttons all over the board make one row of keys
+    groups = [g for g in groups if g[0] not in row or len(g) > 1] + ([row] if row else [])
     for g in groups:
         label = {i: str(names[i]["label"] or "").strip() if 0 < len(str(names[i]["label"] or "").strip()) <= 8 and "SW" not in str(names[i]["label"]).upper() else pretty(names[i]["net"] or i) for i in g}
         if len(g) == 1:
-            out.append({"role": "button", "title": label[g[0]], "bind": {"press": f"button:{g[0]}"}, "part": names[g[0]]["ref"]})
+            out.append({"role": "button", "title": label[g[0]], "bind": {"press": f"button:{g[0]}"}, "parts": [names[g[0]]["ref"]]})
             continue
-        cells = _cells({i: at[i] for i in g}) if at else {i: [n % 4, n // 4] for n, i in enumerate(g)}
+        cells = _spread({i: at[i] for i in g}) if g is row else _cells({i: at[i] for i in g}) if at else {i: [n % 4, n // 4] for n, i in enumerate(g)}
         w, h = (max(c[a] for c in cells.values()) + 1 for a in (0, 1))
-        out.append({"role": "buttons", "title": "D-pad" if {x.upper() for x in label.values()} == {"UP", "DOWN", "LEFT", "RIGHT"} else "Buttons",
-                    "bind": {"keys": [{"to": f"button:{i}", "label": label[i], "at": cells[i]} for i in g]}, "size": [max(3, math.ceil(1.6 * w)), max(3, math.ceil(1.6 * h))]})
+        out.append({"role": "buttons", "title": "D-pad" if {x.upper() for x in label.values()} == set(PADS[0]) else " ".join(sorted(label.values())) if len(g) > 1 and all(len(x) == 1 for x in label.values()) else "Buttons",
+                    "bind": {"keys": [{"to": f"button:{i}", "label": label[i], "at": cells[i]} for i in g]}, "parts": [names[i]["ref"] for i in g],
+                    "size": [min(HALF, max(3, math.ceil(1.5 * w))), math.ceil(h + .9)]})
     return out
 
 
 def things(s: Signals, picture: dict | None = None) -> list[dict]:
-    """What is worth an element: [{role, title, bind, props?, size?, part?}], the most telling first."""
+    """What is worth an element: [{role, title, bind, props?, size?, part?, spare?}], the most telling first.
+    spare: it says what another one says already, so it is offered under Add but not put on the page."""
     p, state = s.plan, s.bench.last
     pins, out, used = state.get("pins", {}), [], set()
 
     def add(role: str, title: str, bind: dict, **more):
         out.append({"role": role, "title": title, "bind": bind, **more})
     if picture:
-        w = LEFT
-        add("board", "Board", {}, size=[w, min(max(4, round(w * 52 * picture["height"] / picture["width"] / 44)) + 1, 14)])
+        add("board", "Board", {}, size=[HALF, min(max(4, round(HALF * 55 * picture["height"] / picture["width"] / 44)), 12)])
     for d in p.get("screens", []):
         add("screen", d["value"] or d["ref"], {"screen": f"screen:{d['ref']}"}, part=d["ref"])
     # what one works it with
+    x = {st["part"]: picture["parts"][st["part"]]["cx"] for st in p["sticks"] if picture and st["part"] in picture["parts"]}
+    sides = dict(zip(sorted(x, key=x.get), ("Left stick", "Right stick"))) if len(x) == len(p["sticks"]) == 2 else {}
     for st in p["sticks"]:
         push = next((f"button:{b['id']}" for b in p["buttons"] if b["ref"] == st["part"]), None)
         name = pretty(re.sub(r"[_\-]?(X|HOR\w*|VRX)$", "", st["x"], flags=re.I)) or st["part"]
+        if re.fullmatch(r"(?:Thumb|Joy)?\s*stick\s*\d*", name, re.I):
+            name = sides.get(st["part"], name)
         add("stick", name, {"x": f"input:{st['x']}", "y": f"input:{st['y']}", **({"press": push} if push else {})}, part=st["part"])
         used |= {st["x"], st["y"]}
     for e in s.encoders():
@@ -117,6 +143,7 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
         add("motion" if re.search(r"PIR|MOTION", d["net"], re.I) else "level", pretty(d["net"]), {"level": f"pin:{d['pin']}"}, part=(d["parts"] or [None])[0])
     # what it does
     colours: dict = {}
+    lights = []
     for d in p["leds"]:
         m = re.fullmatch(r"(.*?)[_\-]?(R|G|B|RED|GREEN|BLUE)", p["pins"][d["pin"]]["net"], re.I)
         colours.setdefault((m[1].upper() if m else d["id"]), {})[m[2][0].lower() if m else ""] = d
@@ -125,7 +152,12 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
             add("rgb", pretty(name) or "RGB light", {k: f"led:{by[c]['id']}" for k, c in (("red", "r"), ("green", "g"), ("blue", "b"))})
             continue
         for d in by.values():
-            add("led", pretty(p["pins"][d["pin"]]["net"]), {"light": f"led:{d['id']}"}, props={"colour": LED_COLOURS.get(d["colour"], "#ff3b30")}, part=d["ref"])
+            lights.append((_light(p["pins"][d["pin"]]["net"]), f"led:{d['id']}", LED_COLOURS.get(d["colour"], "#ff3b30"), d["ref"]))
+    if len(lights) > MOST_LIGHTS:
+        add("levels", "Lights", {"levels": [{"to": to, "label": name.removesuffix(" light"), "colour": c} for name, to, c, _ in lights[:MOST_IN_LAMPS]]}, size=[6, 1 + math.ceil(min(len(lights), MOST_IN_LAMPS) / 3)])
+    else:
+        for name, to, c, ref in lights:
+            add("led", name, {"light": to}, props={"colour": c}, part=ref)
     driven = set()
     for d in p["loads"]:
         driven.add(d["pin"])
@@ -151,45 +183,64 @@ def things(s: Signals, picture: dict | None = None) -> list[dict]:
         add("levels", "Output pins", {"levels": lamps[:MOST_IN_LAMPS]}, size=[5, 2 + math.ceil(min(len(lamps), MOST_IN_LAMPS) / 2)])
     numbers = list(s.printed.values)[:MOST_IN_READOUT]
     if numbers:
-        add("numbers", "Printed values", {"values": [f"print:{n}" for n in numbers]}, size=[5, 1 + math.ceil(len(numbers) * 0.7)])
-        add("curves", "Printed values over time", {"values": [f"print:{n}" for n in numbers[:4]]})
+        add("numbers", "Printed values", {"values": [f"print:{n}" for n in numbers]}, size=[6, math.ceil(1 + len(numbers) * .65)])
+        add("curves", "Printed values over time", {"values": [f"print:{n}" for n in numbers[:4]]}, spare=True)
     said = [u for u in (p["firmware_uarts"] or p["uarts"]) if u != p["usb"]]
     said = [u for u in said if s.bench.uart_total.get(u)] or (said[:1] if p["firmware_uarts"] else [])
     for u in said[:2]:
-        add("serial", f"Serial ({u})", {"text": f"text:{u}"})
+        add("serial", f"Serial text ({u.upper()})" if len(said) > 1 else "Serial text", {"text": f"text:{u}"})
     if p["usb"]:
-        add("usb", "USB host", {})
+        add("usb", "USB, seen by the computer", {})
     rails = [n for n in s.nets() if re.fullmatch(r"\+?\d+V\d*|VBUS|VCC|VDD|\+?BATT?|VMOT\w*|VSYS", n, re.I)][:4]
     if s.can_circuit:
-        add("rails", "Voltages in the circuit", {"values": [f"volts:{n}" for n in rails]})
-        add("supply", "Supply", {"value": "supply"})
+        add("rails", "Circuit voltages", {"values": [f"volts:{n}" for n in rails]})
+        add("supply", "Supply voltage", {"value": "supply"})
     add("pins", "All pins", {})
+    add("happened", "What happened", {})
     return out
 
 
-def suggest(s: Signals, kinds: Kinds, picture: dict | None = None) -> list[dict]:
-    """The elements to start with, placed: the board and the inputs on the left, what comes out on the right."""
-    out, left, right, circuit_only = [], [], [], []
+def _by_board(controls: list[dict], picture: dict | None) -> list[dict]:
+    """The controls as they lie on the board: from the top down, those of one height left to right; the rest after them."""
+    def middle(t: dict):
+        at = [picture["parts"][r] for r in t.get("parts") or [t.get("part")] if r in picture["parts"]] if picture else []
+        return (sum(p["cx"] for p in at) / len(at), sum(p["cy"] for p in at) / len(at)) if at else None
+    placed = sorted(((middle(t), n) for n, t in enumerate(controls) if middle(t)), key=lambda m: m[0][1])
+    lines, last = [], None
+    for (x, y), n in placed:
+        if last is None or y - last > SAME_HEIGHT * picture["height"]:
+            lines.append([])
+            last = y
+        lines[-1].append((x, n))
+        controls[n]["x"] = x
+    order = [(n, level) for level, line in enumerate(lines) for _, n in sorted(line)]
+    return [{**controls[n], "level": level} for n, level in order] + [t for n, t in enumerate(controls) if n not in dict(order)]
+
+
+def suggest(s: Signals, kinds: Kinds, picture: dict | None = None, spare: bool = False) -> list[dict]:
+    """The elements to start with, placed by bench_flow.page. spare: with those that say what another one says already."""
+    controls, shows, circuit_only, board, strip = [], [], [], [], []
     for t in things(s, picture):
         kind = kinds.best(t["role"])
-        if kind is None:
+        if kind is None or t.get("spare") and not spare:
             continue
         k = kinds.get(kind)
         bind = {slot: v for slot, v in t["bind"].items() if slot in k["bind"]}
         if any(not b["optional"] and slot not in bind for slot, b in k["bind"].items()):
             continue
         w, h = (max(a, b) for a, b in zip(t.get("size") or k["size"], k["least"]))
-        works_it = kind == "board" or any(b["way"] == "in" and slot in bind for slot, b in k["bind"].items())
-        side = circuit_only if t["role"] in ("rails", "supply") else left if works_it else right
-        side.append(({"kind": kind, "title": t["title"][:80], "bind": bind, "props": t.get("props") or {}}, w, h))
-    taken: list = []
-    # what only the circuit run can tell goes below the rest: the page opens on the live one
-    for side, a, b in ((left, 0, LEFT), (right, LEFT, COLUMNS), (circuit_only, 0, COLUMNS)):
-        if side is circuit_only and taken:
-            taken = [[0, 0, COLUMNS, max(t[1] + t[3] for t in taken)]]
-        for e, w, h in side:
-            at = free_place(taken, min(w, b - a), h, a, b)
-            taken.append(at)
-            out.append({**e, "at": at})
+        e = {"kind": kind, "title": t["title"][:80], "bind": bind, "props": t.get("props") or {}}
+        item = {"e": e, "w": w, "h": h, "least": k["least"][0], "least_h": k["least"][1], "alone": kind == "board", "parts": t.get("parts") or [t.get("part")],
+                "grows": k["whole"] in ("pins", "usb") or any(b["many"] and b["way"] == "out" or set(b["takes"]) & {"text", "screen"} for b in k["bind"].values())}
+        if k["dock"]:
+            strip.append({**e, "dock": True, "size": [w, h]})
+            continue
+        works_it = any(b["way"] == "in" and slot in bind for slot, b in k["bind"].items())
+        (board if kind == "board" else circuit_only if t["role"] in ("rails", "supply") else controls if works_it else shows).append(item)
+    out = [{**e, "at": at} for e, at in page(board + _by_board(controls, picture), shows, [circuit_only])]
+    end = max((e["at"][1] + e["at"][3] for e in out), default=0)
+    for e in sorted(strip, key=lambda e: e["kind"] != kinds.best("happened")):        # what happened is the first tab
+        w, h = e.pop("size")
+        out.append({**e, "at": [0, end, w, h]})
+        end += h
     return out
-

@@ -8,11 +8,11 @@ Bench.element("readout", {
     const { h, s, figure } = Bench;
     const rows = me.wires("values").map((w) => {
       const path = s("path", { fill: "none", stroke: w.colour || "#7ee0a6", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke" }), text = h("span", { class: "num", style: "font-weight:600;text-align:right" });
-      const el = h("div", { title: w.to, style: "display:grid;grid-template-columns:minmax(48px,1fr) minmax(0,64px) minmax(54px,auto);gap:8px;align-items:center;padding:4px 10px;border-top:1px solid var(--screen-line)" },
+      const el = h("div", { title: w.to, style: "display:grid;grid-template-columns:minmax(48px,1fr) minmax(0,2fr) 64px;gap:12px;align-items:center;padding:2px 10px;flex:1 0 27px;max-height:44px;border-bottom:1px solid var(--screen-line)" },
         h("span", { text: w.label, style: "color:var(--screen-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }), s("svg", { viewBox: "0 0 100 20", preserveAspectRatio: "none", style: "width:100%;height:18px", "aria-hidden": true }, path), text);
       return { w, path, text, el };
     });
-    body.append(h("div", { class: "screen fill", style: "overflow:auto;font-size:13px" }, rows.map((r) => r.el)));
+    body.append(h("div", { class: "screen fill", style: "overflow:auto;font-size:13px;display:flex;flex-direction:column" }, rows.map((r) => r.el)));
     return { show() {
       const now = me.now(), from = now - me.props.seconds;
       for (const r of rows) {

@@ -22,7 +22,7 @@ Bench.arranging = (() => {
   function dress() {
     for (const { el, cfg } of Bench.shown.values()) {
       el.querySelector(".cover")?.remove(); el.querySelector(".corner")?.remove(); el.classList.toggle("chosen", ON() && cfg.id === chosen);
-      if (!ON()) continue;
+      if (!ON() || cfg.dock) continue;
       const cover = h("button", { class: "cover", "aria-label": `${cfg.title || cfg.kind}: choose, drag to move`, "aria-pressed": cfg.id === chosen });
       const corner = h("div", { class: "corner", title: "Drag to size" });
       cover.addEventListener("click", () => choose(cfg.id));
@@ -81,7 +81,10 @@ Bench.arranging = (() => {
   function open(what) { panel = what; $("side").hidden = !what; if (!what) $("side").replaceChildren(); }
   function shut() { chosen = null; dress(); if (ON() && !Bench.narrow()) return palette(); open(null); }      // on a wide page the panel stays, so that nothing jumps
   const close = () => panel === "add" && !Bench.narrow() ? null : h("button", { class: "shut", text: "Close", onclick: shut });
-  function choose(id) { chosen = id; dress(); open("element"); inspect(); }
+  function choose(id) {
+    chosen = id; dress(); open("element"); inspect();
+    if (Bench.narrow() && !find(id)?.dock) Bench.shown.get(id)?.el.scrollIntoView({ block: "start", behavior: "smooth" });      // the panel covers the lower half
+  }
   async function offers(fresh) { if (!offered || fresh) offered = await call("/api/offered"); return offered; }
 
   function picker(slot, b, now, change) {        // what a slot can be joined to, in groups; anything else can be typed
@@ -129,8 +132,9 @@ Bench.arranging = (() => {
       const props = Object.entries(k.props);
       if (props.length) parts.push(h("h3", { text: "Settings" }), h("div", { class: "pair" }, props.map(([n, p]) => field(n, p, cfg.props[n], (v) => step({ props: { [n]: v } })))));
     }
-    const [x, y, w, hh] = place(cfg), sized = (dx, dy) => h("button", { text: { "1,0": "Wider", "-1,0": "Narrower", "0,1": "Taller", "0,-1": "Lower" }[`${dx},${dy}`], onclick: () => nudge(id, [dx, dy], true) });
-    parts.push(h("h3", { text: `Size: ${w} × ${hh}` }), h("div", { class: "buttons", style: "margin-top:0" }, sized(1, 0), sized(-1, 0), sized(0, 1), sized(0, -1)));
+    parts.push(h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!cfg.dock, onchange: (e) => { const dock = e.target.checked; if (dock) Bench.showTab(id); step({ dock }).then(() => dock && Bench.showTab(id)); } }), "A tab in the strip at the bottom"));
+    const [x, y, w, hh] = place(cfg), sized = (dx, dy) => h("button", { text: { "1,0": "Wider", "-1,0": "Narrower", "0,1": "Taller", "0,-1": "Shorter" }[`${dx},${dy}`], onclick: () => nudge(id, [dx, dy], true) });
+    if (!cfg.dock) parts.push(h("h3", { text: `Size: ${w} × ${hh}` }), h("div", { class: "sizes" }, sized(1, 0), sized(-1, 0), sized(0, 1), sized(0, -1)));
     parts.push(h("div", { class: "buttons" }, h("button", { text: "Copy", onclick: () => { const { id: _, at, phone, wrong, ...rest } = cfg; edit({ add: { ...rest, at: [at[0], at[1] + at[3], at[2], at[3]] } }).then((t) => t[0] && choose(t[0])); } }), h("button", { class: "danger", text: "Delete", onclick: () => remove(id) })));
     side.replaceChildren(...parts); side.scrollTop = top;
   }
@@ -142,27 +146,27 @@ Bench.arranging = (() => {
     if (!again) side.replaceChildren(close() || "", h("h2", { text: "Add" }), h("p", { text: "Looking at the board and its firmware…" }));
     let o; try { o = await offers(true); } catch (e) { complain(e); return; }
     if (panel !== "add") return;
-    const used = new Set(Bench.desk.elements.flatMap((e) => [e.kind + "/", ...Object.values(e.bind).flat().map((w) => typeof w === "string" ? w : w.to)]));
     const all = (e) => Object.values(e.bind).flat().map((w) => typeof w === "string" ? w : w.to);
-    const fresh = o.fitting.filter((e) => all(e).length ? all(e).some((a) => !used.has(a)) : !used.has(e.kind + "/"));
-    const add = (e) => async () => { const t = await edit({ add: e }); if (t[0]) { choose(t[0]); Bench.shown.get(t[0])?.el.scrollIntoView({ block: "center", behavior: "smooth" }); } };
+    const there = (e) => Bench.desk.elements.some((x) => x.kind === e.kind && (!all(e).length || all(x).some((a) => all(e).includes(a))));
+    const fresh = o.fitting.filter((e) => !there(e));
+    const add = (e) => async () => { const t = await edit({ add: e }); if (t[0]) { if (find(t[0]).dock) return Bench.showTab(t[0]); choose(t[0]); Bench.shown.get(t[0])?.el.scrollIntoView({ block: "center", behavior: "smooth" }); } };
     const pick = (title, about, e) => h("button", { class: "pick", onclick: add(e) }, h("b", { text: title }), h("span", { text: about }));
     const parts = [close(), h("h2", { text: "Add" })];
-    if (fresh.length) parts.push(h("h3", { text: "For this board and program" }), ...fresh.map(({ size, ...e }) => pick(e.title, Bench.desk.kinds[e.kind].title + (all(e)[0] ? ` on ${all(e).slice(0, 3).join(", ")}` : ""), e)));
-    const groups = {};
+    if (fresh.length) parts.push(h("h3", { text: "Also fits this board and program" }), ...fresh.map(({ size, ...e }) => pick(e.title, Bench.desk.kinds[e.kind].title + (all(e)[0] ? ` on ${all(e).slice(0, 3).join(", ")}` : ""), e)));
+    const groups = {}, unfolded = new Set([...side.querySelectorAll("details[open]")].map((d) => d.dataset.group));
     for (const k of Object.values(Bench.desk.kinds)) (groups[k.group] ||= []).push(k);
-    for (const [g, list] of Object.entries(groups).sort((a, b) => ["Inputs", "Displays", "Tools"].indexOf(a[0]) - ["Inputs", "Displays", "Tools"].indexOf(b[0]))) parts.push(h("h3", { text: g }), ...list.sort((a, b) => a.title < b.title ? -1 : 1).map((k) => pick(k.title, k.about, { kind: k.kind })));
+    for (const [g, list] of Object.entries(groups).sort((a, b) => ["Inputs", "Displays", "Tools"].indexOf(a[0]) - ["Inputs", "Displays", "Tools"].indexOf(b[0]))) parts.push(h("details", { "data-group": g, open: unfolded.has(g) || !fresh.length && g === "Inputs" }, h("summary", { text: `${g} (${list.length})` }), list.sort((a, b) => a.title < b.title ? -1 : 1).map((k) => pick(k.title, k.about, { kind: k.kind }))));
     const top = again ? side.scrollTop : 0;
     side.replaceChildren(...parts.filter(Boolean)); side.scrollTop = top;
   }
 
   // ---- the buttons
   function toggle(on) {
-    document.body.classList.toggle("arranging", on); $("arrange").setAttribute("aria-pressed", on); $("arrange").textContent = on ? "Done" : "Arrange"; $("tools").hidden = !on;
+    document.body.classList.toggle("arranging", on); $("arrange").setAttribute("aria-pressed", on); $("arrange").textContent = on ? "Done" : "Arrange"; $("tools").hidden = !on; Bench.putAll();
     if (on) { offered = null; dress(); paintSaved(); }
     shut();
   }
-  function paintSaved() { $("saved").textContent = Bench.desk.saved ? `Saved in ${Bench.desk.file}` : "Suggested for this board and program; saved with your first change."; }
+  function paintSaved() { $("saved").textContent = Bench.desk.saved ? `Saved in ${Bench.desk.file}` : "Not changed yet. Your first change is saved beside the board."; }
   $("arrange").onclick = () => toggle(!ON());
   $("add").onclick = palette;
   $("undo").onclick = () => edit({ undo: true }); $("redo").onclick = () => edit({ redo: true });
@@ -174,6 +178,7 @@ Bench.arranging = (() => {
   });
   return {
     busy: () => moving,
+    tab(id) { if (ON() && find(id)) choose(id); },
     loaded() { if (!ON()) return; dress(); paintSaved(); if (panel === "element") inspect(); else if (panel === "add") palette(); },
   };
 })();

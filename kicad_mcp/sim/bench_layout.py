@@ -5,7 +5,7 @@ in bench.json beside the board, one arrangement for each firmware (by its file n
         {"id": "motor", "kind": "motor", "title": "Rumble", "at": [0, 8, 4, 4], "bind": {"drive": "load:M1"}, "props": {}}]}}}
 
 at: [column, row, columns, rows] on a page COLUMNS wide; phone: the same on a narrow one, PHONE wide, worked out from `at`
-until someone moves it there. bind: a slot's address (bench_signals), or {"to": address, "label", "colour", "at"}, or a list.
+until someone moves it there. dock: true: a tab in the strip at the bottom instead, `at` is where it goes when it leaves that. bind: a slot's address (bench_signals), or {"to": address, "label", "colour", "at"}, or a list.
 Nothing is written before the first change. An element this version can't read stays in the file and shows why.
 """
 from __future__ import annotations
@@ -17,13 +17,14 @@ import re
 from pathlib import Path
 
 from .bench_elements import COLOUR, Kinds, value
+from .bench_flow import narrow
 
 FILE, VERSION = "bench.json", 1
 COLUMNS, PHONE = 24, 8
 MOST_ROWS, MOST_ELEMENTS, MOST_WIRES = 2000, 200, 40
 UNDO_KEPT = 100
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
-KEYS = {"id", "kind", "title", "at", "phone", "bind", "props"}
+KEYS = {"id", "kind", "title", "at", "phone", "dock", "bind", "props"}
 WIRE_KEYS = {"to", "label", "colour", "at"}
 
 
@@ -52,16 +53,20 @@ def push_down(places: dict, first: str) -> None:
                 todo.append(k)
 
 
+def on_page(elements: list) -> list:
+    """Those that aren't tabs in the strip at the bottom."""
+    return [e for e in elements if not e.get("dock")]
+
+
 def phone_places(elements: list, kinds: Kinds) -> dict:
-    """{id: place} on a narrow page: those someone put there, the others in reading order in what is free."""
+    """{id: place} on a narrow page: worked out for all (bench_flow), or where someone put them, a new one in what is free."""
+    elements = on_page(elements)
     out = {e["id"]: list(e["phone"]) for e in elements if e.get("phone")}
-    for e in sorted(elements, key=lambda e: (e["at"][1], e["at"][0])):
-        if e["id"] in out:
-            continue
-        w, h = min(e["at"][2], PHONE), e["at"][3]
-        if e["at"][2] > PHONE and e["kind"] == "board":         # a picture keeps its shape
-            h = max(3, round(h * PHONE / e["at"][2]) + 1)
-        out[e["id"]] = free_place(list(out.values()), w, h, 0, PHONE)
+    if not out:
+        return narrow(elements, kinds.all, PHONE)
+    for e in elements:
+        if e["id"] not in out:
+            out[e["id"]] = free_place(list(out.values()), min(e["at"][2], PHONE), e["at"][3], 0, PHONE)
     return out
 
 
@@ -108,6 +113,10 @@ def checked(e: dict, kinds: Kinds) -> dict:
            "at": _place(e["at"], COLUMNS, k["least"], f"{ident}: at"), "bind": {}, "props": {}}
     if e.get("phone") is not None:
         out["phone"] = _place(e["phone"], PHONE, k["least"], f"{ident}: phone")
+    if e.get("dock") not in (None, True, False):
+        raise ValueError(f"{ident}: dock is true or false")
+    if e.get("dock"):
+        out["dock"] = True
     for slot, v in (e.get("bind") or {}).items():
         if slot not in k["bind"]:
             raise KeyError(f"{ident}: a {k['kind']} has no {slot!r} to join; it has {', '.join(k['bind']) or 'none'}")
@@ -182,7 +191,7 @@ class Layout:
                 self.unread[e["id"]] = str(err.args[0] if err.args else err)
                 at = e.get("at")
                 if not (isinstance(at, list) and len(at) == 4 and all(isinstance(n, int) and n >= 0 for n in at) and at[0] + at[2] <= COLUMNS and min(at[2:]) > 0):
-                    at = free_place([x["at"] for x in self.elements], 4, 3)
+                    at = free_place([x["at"] for x in on_page(self.elements)], 4, 3)
                 self.elements.append({**e, "at": at})
         self.rev += 1
         self.saved = True
@@ -228,7 +237,7 @@ class Layout:
             self.save()
 
     def edit(self, steps: list[dict]) -> list[str]:
-        """Do the steps, all or none, and save: {add: {kind, ...}}, {change: id, title, at, phone, bind, props}, {remove: id},
+        """Do the steps, all or none, and save: {add: {kind, ...}}, {change: id, title, at, phone, dock, bind, props}, {remove: id},
         {undo: true}, {redo: true}. bind and props change only what they name; None takes one away. Returns the ids touched."""
         if not isinstance(steps, list) or not steps:
             raise ValueError("give a list of steps: add, change, remove, undo or redo")
@@ -278,24 +287,32 @@ class Layout:
             if any(x["id"] == e["id"] for x in self.elements):
                 raise ValueError(f"there is an element {e['id']!r} already")
             if e.get("at") is None:
-                e["at"] = free_place([x["at"] for x in self.elements], *k["size"])
+                e.setdefault("dock", k["dock"])
+                e["at"] = free_place([x["at"] for x in on_page(self.elements)], *k["size"])
             elif len(e["at"]) == 2:
                 e["at"] = [*e["at"], *k["size"]]
             self.elements.append(checked(e, self.kinds))
-            self._settle(e["id"], "at")
+            if not self.elements[-1].get("dock"):
+                self._settle(e["id"], "at")
             return e["id"]
         ident, i = s["change"], self._find(s["change"])
         if extra := set(s) - KEYS - {"change"} | set(s) & {"id", "kind"}:
-            raise ValueError(f"{ident}: title, at, phone, bind and props can change, not {', '.join(sorted(extra))}")
+            raise ValueError(f"{ident}: title, at, phone, dock, bind and props can change, not {', '.join(sorted(extra))}")
         e = copy.deepcopy(self.elements[i])
         for key in ("bind", "props"):
             if key in s:
                 e[key] = {k: v for k, v in {**(e.get(key) or {}), **(s[key] or {})}.items() if v is not None}
-        for key in ("title", "at", "phone"):
+        for key in ("title", "at", "phone", "dock"):
             if key in s:
                 e[key] = s[key]
         self.elements[i] = checked(e, self.kinds)
         self.unread.pop(ident, None)
+        if self.elements[i].get("dock"):
+            return ident
+        if s.get("dock") is False and "at" not in s:        # out of the strip: where it was, if that is free
+            others = [x["at"] for x in on_page(self.elements) if x["id"] != ident]
+            if any(overlap(e["at"], t) for t in others):
+                self.elements[i]["at"] = free_place(others, *e["at"][2:])
         for key in ("at", "phone"):
             if key in s and s[key] is not None:
                 self._settle(ident, key)
@@ -303,14 +320,15 @@ class Layout:
 
     def _settle(self, ident: str, key: str):
         if key == "at":
-            places = {e["id"]: e["at"] for e in self.elements}
+            places = {e["id"]: e["at"] for e in on_page(self.elements)}
         else:                               # once one is moved on a narrow page, all have their place there
-            places = phone_places(self.elements, self.kinds)
-            for e in self.elements:
+            mine = self.elements[self._find(ident)].pop("phone")
+            places = {**phone_places(self.elements, self.kinds), ident: mine}
+            for e in on_page(self.elements):
                 e["phone"] = places[e["id"]]
         push_down(places, ident)
 
     def page(self) -> list[dict]:
         """The elements with both places, and why one can't be shown."""
         narrow = phone_places(self.elements, self.kinds)
-        return [{**e, "phone": narrow[e["id"]], **({"wrong": self.unread[e["id"]]} if e["id"] in self.unread else {})} for e in self.elements]
+        return [{**e, "phone": narrow.get(e["id"], [0, 0, 1, 1]), **({"wrong": self.unread[e["id"]]} if e["id"] in self.unread else {})} for e in self.elements]
