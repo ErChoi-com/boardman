@@ -57,6 +57,42 @@ def test_the_runs_own_copper_gives_way_and_older_copper_does_not(board):
                                         and v["type"] in ("clearance", "shorting_items", "tracks_crossing")]
 
 
+def test_older_copper_that_loses_its_partner_stays_and_only_the_chosen_nets_count(board):
+    """A stub from before the run joined only a track that is taken up: it is not cleared away as dangling. With nets=
+    given, what other nets leave open neither starts a round nor goes into the count."""
+    _walled_in(board)
+    b = load(board)
+    for ref, x in (("R5", 110), ("R6", 140)):
+        B.place_footprint(board, R0603, ref, "1k", x, 137)
+    R.assign_net(board, "FAR", ["R5.1", "R6.1"])
+    b = load(board)
+    stub = pcbnew.PCB_TRACK(b)
+    stub.SetStart(pt(123, 119)), stub.SetEnd(pt(125, 119)), stub.SetLayer(pcbnew.F_Cu), stub.SetWidth(300000), stub.SetNet(b.FindNet("W"))
+    b.Add(stub)
+    old = stub.m_Uuid.AsString()
+    save(b, board)
+    forget(board)
+    assert G._give_way(board, {old}, None, ["W"], {"failed": [], "unrouted_after": 1, "total": 1}) == {}
+    out = G._give_way(board, {old}, None, ["S"], {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 1})
+    assert out["gave_way"][0]["open_before"] == 1 and out["routed"] == 1 and out["unrouted_after"] == 0, out
+    assert old in _tracks(board)
+
+
+def test_a_pair_is_not_taken_up_by_halves(board):
+    """Half a differential pair laid again is a pair no more. Its tracks stay where they are, however near; when one half
+    is open itself both go."""
+    _walled_in(board)
+    plan = {"diff_pairs": [{"p": "W", "n": "X"}]}
+    mine = set(_tracks(board))
+    failed = {"failed": [{"net": "S", "from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 2}
+    G._give_way(board, set(), plan, None, failed)
+    assert set(_tracks(board)) >= mine
+    assert G._delicate(load(board), plan) == {"W": {"W"}} and G._delicate(load(board), {"diff_pairs": 5}) == {}
+    assert G._delicate(load(board), {"diff_pairs": [{"p": "W", "n": "S"}]}) == {"W": {"W", "S"}, "S": {"W", "S"}}
+    out = G._give_way(board, set(), {"diff_pairs": [{"p": "W", "n": "S"}]}, None, failed)
+    assert out["gave_way"][0]["taken_up"] == len(mine) and out["unrouted_after"] == 0, out
+
+
 def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
     """The search finds nothing the second time: the board is as it was, track by track."""
     from kicad_mcp._copper.pcb.guided import session
@@ -64,8 +100,8 @@ def test_a_round_that_opens_as_much_as_it_closes_is_undone(board, monkeypatch):
     mine = set(_tracks(board))
     monkeypatch.setattr(session, "route", lambda *a, **kw: {"written": False, "routed": 0, "failed": [], "checkpoint": "x"})
     out = G._give_way(board, set(), None, None, {"failed": [{"from": "R1.2", "to": "R2.1"}], "unrouted_after": 1, "total": 2})
-    assert "failed" not in out and all(r["open_after"] >= r["open_before"] for r in out["gave_way"]) and out["gave_way"]
-    assert set(_tracks(board)) == mine
+    assert "failed" not in out and all(r["open_after"] >= r["open_before"] for r in out["gave_way"])
+    assert 1 <= len(out["gave_way"]) <= 2 and set(_tracks(board)) == mine       # two rounds with no gain are enough
 
 
 def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
@@ -79,3 +115,16 @@ def test_a_crystals_nets_go_first_and_nothing_else_with_them(board):
     assert G._delicate_first(board, None, None)["closed"] == 2
     assert {t.GetNetname() for t in load(board).GetTracks()} == {"XI", "XO"}
     assert G._delicate_first(board, None, ["RAIL"]) == {}
+
+
+def test_an_oscillators_supply_is_no_delicate_net_and_a_pair_is(board):
+    """The oscillator's footprint has "crystal" kin in its name; its supply runs to many parts and waits its turn."""
+    B.place_footprint(board, "Oscillator:Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm", "Y1", "25MHz", 120, 120)
+    for k in range(5):
+        B.place_footprint(board, R0603, f"R{k}", "x", 105 + 8 * k, 132)
+    R.assign_net(board, "+3V3", ["Y1.4", *(f"R{k}.1" for k in range(5))])
+    R.assign_net(board, "D+", ["R0.2", "Y1.3"])
+    R.assign_net(board, "D-", ["R1.2", "Y1.1"])
+    b = load(board)
+    assert "+3V3" not in G._delicate(b, None)
+    assert G._delicate(b, {"diff_pairs": [{"p": "D+", "n": "D-", "gap": 0.2, "width": 0.2}]}) == {"D+": {"D+", "D-"}, "D-": {"D+", "D-"}}

@@ -6,6 +6,9 @@ board gives the same copper.
 """
 from __future__ import annotations
 
+import re
+import time
+from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -31,7 +34,11 @@ def _clean(d):
 
 
 WIDE_FIRST = 55         # route_board's priority (0..100) for a net that carries a stated current
-GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way)
+GIVE_WAY_MM = (1.0, 2.0, 1.5, 3.0)       # how far round what failed copper is taken up again, a round each (_give_way): first
+#                                          little, then more, and again with what those rounds left
+LEAST_ROUND_S = 10      # a round with less time than this isn't worth starting
+BUDGET_S = 90           # the router's own time_budget_s when the plan gives none
+SMALL_NET = 4           # pads at most on a crystal's net: the chip, the crystal, a capacitor, perhaps a resistor
 _ADVICE = ("congestion", "cuts", "critique", "suggest", "portfolio", "judge", "stages", "passes")
 
 
@@ -89,14 +96,14 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             out.update(_give_way(board_path, had, plan, nets, out))
             if pour_vias:
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {}), early.get("pads", 0)))
-            n = remove_dangling(board_path)
+            n = remove_dangling(board_path, had)
             if n:
                 out["dangling_stubs_removed"] = n
             seated = seat_ends(board_path, had)
             if seated:
                 out["ends_seated"] = seated
             grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            if n or grown or seated or "pour_vias" in out:
+            if n or grown or seated or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
     except BaseException:
         if not dry_run and Path(board_path).read_bytes() != was:    # all or nothing
@@ -150,19 +157,30 @@ def _outer_only(board_path: str, plan: dict | None) -> list[str] | None:
     return outer
 
 
-def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
-    """What has no second way goes before anything else: a crystal's nets, which are short, stay on their layer and may
-    take no via, and a differential pair, which wants one lane wide enough for both. A wide track or a ground via laid
-    there first leaves them none. {} when that closed nothing."""
-    from ._copper.pcb.guided import session
+def _delicate(b, plan: dict | None) -> dict[str, set]:
+    """{net: the nets that stand or fall with it} for what has no second way: a crystal's two nets, which are short, stay on
+    their layer and may take no via, and the plan's differential pairs, which want one lane wide enough for both. An
+    oscillator's supply is no such net, though its footprint is called one: it has more pads."""
     from .netlist_design import GROUND
     from .placer import is_crystal
-    b = load(board_path)
-    mine = sorted({p.GetNetname() for f in b.GetFootprints() if is_crystal(f.GetReference(), f.GetFPIDAsString()) for p in f.Pads()
-                   if p.GetNetname() and not GROUND.match(p.GetNetname())})
-    pairs = [d.get(k) for d in (plan or {}).get("diff_pairs") or [] if isinstance(d, dict) for k in "pn"]
-    mine += [n for n in map(str, b.GetNetsByName().keys()) if n and any(x and _names(x, n) for x in pairs)]
-    mine = [n for n in mine if nets is None or any(_names(p, n) for p in nets)]
+    names, pads = [str(n) for n in b.GetNetsByName().keys() if str(n)], Counter(p.GetNetname() for p in b.GetPads())
+    out = {}
+    for f in b.GetFootprints():
+        if is_crystal(f.GetReference(), f.GetFPIDAsString()):
+            mine = {n for n in (p.GetNetname() for p in f.Pads()) if n and not GROUND.match(n) and pads[n] <= SMALL_NET}
+            out.update({n: {n} for n in mine - _poured(b)})
+    pairs = (plan if isinstance(plan, dict) else {}).get("diff_pairs")
+    for d in pairs if isinstance(pairs, list) else ():
+        both = [n for n in names for k in "pn" if isinstance(d, dict) and isinstance(d.get(k), str) and _names(d[k], n)]
+        out.update({n: set(both) for n in both})
+    return out
+
+
+def _delicate_first(board_path: str, plan: dict | None, nets: list[str] | None) -> dict:
+    """What has no second way goes before anything else (_delicate): a wide track or a ground via laid there first leaves
+    it none. {} when that closed nothing."""
+    from ._copper.pcb.guided import session
+    mine = sorted(n for n in _delicate(load(board_path), plan) if nets is None or any(_names(p, n) for p in nets))
     if not mine:
         return {}
     out = session.route(_pr(board_path), plan=plan, ripup="none", nets=mine)
@@ -183,13 +201,23 @@ def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str]
     return {"checkpoint": out["checkpoint"], "closed": out["routed"]} if out.get("written") else {}
 
 
-def _spots(board_path: str, b, failed: list) -> list:
-    """Where the connections that failed begin and end, where the search said it got stuck, and what KiCad finds open."""
-    ends = [i for u in _drc_json(board_path).get("unconnected_items", []) for i in u.get("items", []) if i.get("pos")]
-    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for i in ends]
-    still = " ".join(i.get("description", "") for i in ends)
+def _still_open(d: dict, nets: list[str] | None, skipped: set) -> list[dict]:
+    """The unconnected items of a DRC report on the nets this run is to route: the ones named, less those the router leaves
+    out on purpose (a ground net with no pour)."""
+    out = []
+    for u in d.get("unconnected_items", []):
+        on = {m for i in u.get("items", []) for m in re.findall(r"\[([^\]]+)\]", i.get("description", ""))}
+        if not on & skipped and (nets is None or any(_names(p, n) for p in nets for n in on)):
+            out.append({"nets": on, "items": u.get("items", [])})
+    return out
+
+
+def _spots(b, opens: list[dict], failed: list) -> list:
+    """Where the connections still open begin and end, and where the search said it got stuck on them."""
+    out = [pcbnew.VECTOR2I(int(i["pos"]["x"] * 1e6), int(i["pos"]["y"] * 1e6)) for u in opens for i in u["items"] if i.get("pos")]
+    still = {n for u in opens for n in u["nets"]}
     for f in failed:
-        if f.get("net") and f"[{f['net']}]" not in still:
+        if f.get("net") and f["net"] not in still:
             continue        # joined since
         for end in (f.get("from"), f.get("to")):
             ref, _, num = str(end or "").rpartition(".")
@@ -205,39 +233,55 @@ def _spots(board_path: str, b, failed: list) -> list:
 def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | None, out: dict) -> dict:
     """What a run lays first (wide power track, the vias of the poured nets) stands fixed for the rest of it, and on a
     crowded board it can take a pad's only way out. So, while something is open: this run's copper round the ends of
-    what failed is taken up, whatever its net, and all that is open then is routed again together; kept when that leaves
-    fewer open. Copper that was there before the run (had) is not touched."""
+    what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
+    more DRC errors. Not taken up: copper that was there before the run (had), and a crystal's or a pair's nets, unless
+    one is open itself, and then whole. All rounds together get the run's time budget once more."""
     from ._copper.pcb.guided import session
     from .routing import _fill
-    got, failed, rounds = {}, out.get("failed") or [], []
-    for mm in GIVE_WAY_MM if out.get("unrouted_after") or failed else ():
+    skipped = {s["net"] for s in out.get("skipped") or [] if isinstance(s, dict) and s.get("net")}
+
+    def look():
         _fill(board_path)
         forget(board_path)
-        was, open0, b, r = Path(board_path).read_bytes(), _open(board_path), load(board_path), int(mm * 1e6)
-        spots = _spots(board_path, b, failed)
-        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and any(t.HitTest(p, r) for p in spots)]
-        if not open0:
+        d = _drc_json(board_path)
+        return _still_open(d, nets, skipped), sum(v.get("severity") == "error" for v in d.get("violations", []))
+    if not (out.get("unrouted_after") or out.get("failed")):
+        return {}
+    given = ((plan or {}).get("global") or {}).get("time_budget_s", BUDGET_S)
+    ends = time.monotonic() + given
+    got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
+    opens, errors = look()
+    for mm in GIVE_WAY_MM:
+        left = ends - time.monotonic()
+        if not opens or rounds and left < LEAST_ROUND_S or idle == 2:
             break
+        was, b = Path(board_path).read_bytes(), load(board_path)
+        spots, r = _spots(b, opens, failed), int(mm * 1e6)
+        still = {n for u in opens for n in u["nets"]}
+        delicate = _delicate(b, plan)
+        whole = {n for n, mates in delicate.items() if mates & still}
+        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and (
+            t.GetNetname() in whole or t.GetNetname() not in delicate and any(t.HitTest(p, r) for p in spots))]
         if not gone:
             continue
+        n_gone = len(gone)
         for t in gone:
             b.Delete(t)
         save(b, board_path)
         forget(board_path)
-        remove_dangling(board_path)
+        remove_dangling(board_path, had)
         forget(board_path)
-        new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
+        timed = {**(plan or {}), "global": {**((plan or {}).get("global") or {}), "time_budget_s": max(5, int(min(left, given)))}}
+        new = _clean(session.route(_pr(board_path), plan=timed, ripup="none", nets=nets))
         forget(board_path)
-        _fill(board_path)
-        forget(board_path)
-        left = _open(board_path)
-        rounds.append({"within_mm": mm, "taken_up": len(gone), "open_before": open0, "open_after": left})
-        if new.get("written") and left < open0:
-            failed = new.get("failed") or []
-            got = {"failed": failed, "unrouted_after": left, "routed": out["total"] - left}
-            if not left:
-                break
+        now, bad = look()
+        rounds.append({"within_mm": mm, "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
+        if new.get("written") and len(now) < len(opens) and bad <= errors:
+            opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
+            got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
+                   **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
         else:
+            idle += 1
             Path(board_path).write_bytes(was)
             forget(board_path)
     return {**got, **({"gave_way": rounds} if rounds else {})}
@@ -343,8 +387,8 @@ def _drc_json(board_path: str) -> dict:
     return json.loads(rep.read_text(encoding="utf-8"))
 
 
-def remove_dangling(board_path: str, rounds: int = 4) -> int:
-    """Delete the track/via stubs DRC calls dangling that join nothing. Each one is tried on its own
+def remove_dangling(board_path: str, had: set = frozenset(), rounds: int = 4) -> int:
+    """Delete the track/via stubs DRC calls dangling that join nothing, but none in had (uuids). Each one is tried on its own
     against the board's connectivity and kept if taking it away opens a connection (a stub with a
     free end whose body still bridges two pieces of its net). Returns how many were removed."""
 
@@ -354,7 +398,7 @@ def remove_dangling(board_path: str, rounds: int = 4) -> int:
 
     original = Path(board_path).read_bytes()
     start = len(_drc_json(board_path).get("unconnected_items", []))
-    removed, kept = 0, set()
+    removed, kept = 0, set(had)
     for _ in range(rounds):
         d = _drc_json(board_path)
         uu = {i["uuid"] for v in d.get("violations", []) if v.get("type") in ("track_dangling", "via_dangling")

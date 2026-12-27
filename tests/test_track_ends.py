@@ -76,13 +76,28 @@ def test_what_joins_well_or_was_there_before_is_left_alone(two):
     assert len(list(load(two).GetTracks())) == n and old
 
 
-def test_undone_when_it_would_break_a_rule(two, monkeypatch):
+def test_only_the_piece_that_breaks_a_rule_is_taken_back(two, monkeypatch):
+    """Two ends to seat; the piece of one would come within 0.1 mm of net T. The other one stays. When the count is up
+    and no piece is named, all go."""
     from kicad_mcp import track_ends as T
-    _lay(two, [("S", (121.31, 120), (129.175, 120), 0.2)])
-    counts = iter((0, 1))
-    monkeypatch.setattr(T, "_errors", lambda p: next(counts))
+    _lay(two, [("S", (125, 120)), ("S", (121.31, 120), (124.603, 120), 0.2), ("T", (125.2, 122), (125.2, 120.5), 0.2),
+               ("S", (125, 120), (129.175, 120), 0.2)])
+    b = load(two)
+    keep = {t.m_Uuid.AsString() for t in b.GetTracks()}
+    real = T._errors
+    seen = []
+
+    def one_bad(p):
+        n, named = real(p)
+        new = [t for t in load(p).GetTracks() if t.m_Uuid.AsString() not in keep]
+        seen.append(len(new))
+        return (1, {new[0].m_Uuid.AsString()}) if len(new) == 2 else (0, set())
+    monkeypatch.setattr(T, "_errors", one_bad)
+    assert seat_ends(two, set()) == 1 and seen == [0, 2, 1]
     with open(two, "rb") as f:
         was = f.read()
+    counts = iter(((0, set()), (1, set())))
+    monkeypatch.setattr(T, "_errors", lambda p: next(counts))
     assert seat_ends(two, set()) == 0
     with open(two, "rb") as f:
         assert f.read() == was

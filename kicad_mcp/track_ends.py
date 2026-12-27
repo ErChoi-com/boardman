@@ -15,10 +15,12 @@ from .app import forget, load, save
 STEP = 25000    # nm: how finely a pad's edge is looked for
 
 
-def _errors(board_path: str) -> int:
+def _errors(board_path: str) -> tuple[int, set]:
+    """(DRC errors and open connections, the uuids the errors name)."""
     from .guided_route import _drc_json
     d = _drc_json(board_path)
-    return sum(v.get("severity") == "error" for v in d.get("violations", [])) + len(d.get("unconnected_items", []))
+    bad = [v for v in d.get("violations", []) if v.get("severity") == "error"]
+    return len(bad) + len(d.get("unconnected_items", [])), {i.get("uuid") for v in bad for i in v.get("items", [])}
 
 
 def _inside(item, end, half: int):
@@ -81,22 +83,32 @@ def _passed_by(i, mates: list, only) -> list[tuple]:
 
 
 def seat_ends(board_path: str, had: set) -> int:
-    """Carry the ends of the tracks that were not on the board before (had) on into what they only touch. Undone when
-    DRC finds more wrong after it. Returns how many."""
+    """Carry the ends of the tracks that were not on the board before (had) on into what they only touch. A piece DRC
+    objects to is taken away again, and all of them when that is not enough. Returns how many stayed."""
     b = load(board_path)
     touch = brushing(b, {t.m_Uuid.AsString() for t in b.GetTracks()} - had)
     if not touch:
         return 0
-    before, was = _errors(board_path), Path(board_path).read_bytes()
+    (before, _), was, new = _errors(board_path), Path(board_path).read_bytes(), set()
     for t, end, item in touch:
         s = pcbnew.PCB_TRACK(b)
         s.SetStart(end), s.SetEnd(_inside(item, end, t.GetWidth() // 2))
         s.SetWidth(t.GetWidth()), s.SetLayer(t.GetLayer()), s.SetNetCode(t.GetNetCode())
         b.Add(s)
+        new.add(s.m_Uuid.AsString())
     save(b, board_path)
     forget(board_path)
-    if _errors(board_path) > before:
-        Path(board_path).write_bytes(was)
+    after, named = _errors(board_path)
+    if after > before:
+        bad = new & named
+        b = load(board_path)
+        for t in [t for t in b.GetTracks() if t.m_Uuid.AsString() in bad]:
+            b.Delete(t)
+        save(b, board_path)
         forget(board_path)
-        return 0
-    return len(touch)
+        new -= bad
+        if not bad or _errors(board_path)[0] > before:
+            Path(board_path).write_bytes(was)
+            forget(board_path)
+            return 0
+    return len(new)
