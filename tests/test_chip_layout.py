@@ -164,6 +164,9 @@ def laid(tmp_path_factory):
     """BTN8 laid out for real, once, in a folder with a space in its name: (check()'s result, the folder LibreLane worked in)."""
     chip = shutil.copytree(CHIPS / "btn8", tmp_path_factory.mktemp("chip") / "my chip", ignore=shutil.ignore_patterns("waves", "layout"))
     r = C.check(chip, "layout")
+    if "gates" not in r["layout"]["files"]:
+        log = Path(r["layout"]["files"]["log"]).read_text(encoding="utf-8", errors="replace").splitlines()
+        pytest.fail("\n".join([r["layout"]["why"], "The end of LibreLane's log:", *log[-60:]]))
     return r, Path(r["layout"]["files"]["log"]).parent
 
 
