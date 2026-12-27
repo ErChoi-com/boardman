@@ -204,3 +204,26 @@ def test_a_width_a_rule_asks_for_is_not_tried_thinner(board):
     DP.define_diff_pair(board, "USB_D+", "USB_D-", width_mm=0.5, gap_mm=0.2)      # wider than the pads' pitch allows
     out = route_board(board, plan={"global": {"time_budget_s": 10}})
     assert out["failed"] and not any("track_width" in f["reason"] for f in out["failed"]), out["failed"]
+
+
+def test_the_halves_may_part_towards_a_wide_connector(board):
+    """Side by side at 0.15 mm, then 1 mm apart for the last bit to a connector: KiCad's DRC calls that an error unless the pair says
+    how far they may part; what is too close stays one. No gap below the usual upper end is taken for a widest one."""
+    import pytest
+    from kicad_mcp import routing as R
+    from kicad_mcp.cli_tools import run_drc
+    R.add_track(board, [[110, 115], [120, 115], [120.5, 114.5], [123, 114.5]], width_mm=0.2, net="USB_D+")
+    R.add_track(board, [[110, 115.35], [120, 115.35], [120.5, 115.7], [123, 115.7]], width_mm=0.2, net="USB_D-")
+
+    def wrong():
+        rep = json.loads(Path(run_drc(board, max_items=0)["report"]).read_text(encoding="utf-8"))
+        return [v for v in rep["violations"] if v["type"] == "diff_pair_gap_out_of_range"]
+
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15)
+    assert wrong()
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, gap_max_mm=1.2)
+    assert not wrong() and DP.check_diff_pairs(board)["ok"]
+    DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.3, gap_max_mm=1.2)
+    assert wrong()
+    with pytest.raises(ValueError):
+        DP.define_diff_pair(board, "USB_D+", "USB_D-", 0.2, 0.15, gap_max_mm=0.1)
