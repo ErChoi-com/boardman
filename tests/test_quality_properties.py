@@ -363,7 +363,7 @@ def test_stateful_without_compare_still_checks_that_both_refuse_alike():
             raise IndexError("empty")
         return m.pop(0)
     lax = P.Step("pop", lambda rng: (), lambda q: q.pop(), model_pop, compare=False)
-    message = _broken(P.stateful, _BoundedQueue, list, [lax], length=(1, 3))
+    message = _broken(P.stateful, _BoundedQueue, list, [lax], length=(1, 3), agree=lambda q, m: None)
     assert "pop: real None, model raised IndexError" in message, message
 
 
@@ -401,3 +401,59 @@ def test_the_runner_fails_a_test_that_leaves_a_file_open():
     ok, msg = run_tests.run_one(leaks)
     assert not ok and "ResourceWarning" in msg, msg
     assert run_tests.run_one(closes) == (True, "")
+
+
+# ------------------------------------------------------------------ from ErChoi-com/agent-harness
+def test_equivalence_relation():
+    """Passes "same last digit"; catches a likeness that doesn't chain, one that works only one way round,
+    one that isn't true of a thing itself, and a generator that never makes a chain."""
+    triples = lambda rng: tuple(rng.randint(0, 30) for _ in range(3))  # noqa: E731
+    P.equivalence_relation(lambda a, b: a % 5 == b % 5, triples)
+    near = lambda a, b: abs(a - b) <= 5  # noqa: E731
+    assert "but the first and last differ" in _broken(P.equivalence_relation, near, triples)
+    P.equivalence_relation(near, triples, transitive=False)
+    assert "the other way round" in _broken(P.equivalence_relation, lambda a, b: a <= b, triples)
+    assert "not the same as itself" in _broken(P.equivalence_relation, lambda a, b: a != b, triples)
+    assert "never tested" in _broken(P.equivalence_relation, lambda a, b: a == b, triples)
+
+
+def test_a_function_that_changes_its_input_is_not_compared_with_its_own_change():
+    """The function gets a copy of the case and its answer is copied: without that, one that edits the list in
+    place, or hands out the same live object each time, agrees with itself whatever it does."""
+    lists = lambda rng: [rng.randint(0, 9) for _ in range(3)]  # noqa: E731
+
+    def grows(x):
+        x.append(1)
+        return x
+    assert "idempotent broken" in _broken(P.idempotent, grows, lists)
+    assert "matches_reference broken" in _broken(P.matches_reference, grows, lambda x: x, lists)
+    live = []
+
+    def hands_out_its_state(x):
+        live.append(x)
+        return live
+    assert "deterministic broken" in _broken(P.deterministic, hands_out_its_state, ints)
+
+
+def test_a_rule_that_compared_nothing_fails():
+    """Each of these used to pass without having tested anything."""
+    with _raises(ValueError, "nothing to compare"):
+        P.idempotent_in_place(lambda x: None, ints, same_result=False)
+    assert "pass observe" in _broken(P.idempotent_in_place, lambda x: None, ints)
+    with _raises(ValueError, "pass lo, hi or both"):
+        P.bounded(abs, ints)
+    with _raises(ValueError, "nothing would be tested"):
+        P.stateful(list, list, [P.Step("noop", lambda rng: (), len, len, compare=False)])
+    assert "nothing was tested" in _broken(P.in_order, lambda rng: {"walk": ([], [1, 2])}, ints)
+
+    async def coroutine(x):
+        return x
+    assert "ran none of it" in _broken(P.never_crashes, coroutine, ints)
+
+
+def test_a_check_may_say_what_is_wrong():
+    """A returned string or an empty result is a failure; both used to count as a pass."""
+    assert "R1 is missing" in _broken(P.for_all, ints, lambda x: "R1 is missing")
+    assert "the check failed" in _broken(P.for_all, ints, lambda x: [])
+    assert "fails the postcondition: too big" in _broken(P.postcondition, abs, ints, lambda x, out: "too big")
+    assert "neither yes nor no" in _broken(P.metamorphic, abs, ints, change=lambda x: x, expect=lambda a, b: None)
