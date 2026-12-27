@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import subprocess
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 
@@ -546,6 +547,7 @@ def movable(fp):
 # worker force a reload.
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
+_PROJECTS: dict[str, list] = {}     # board -> [its .kicad_pro's stamp when pcbnew last read or wrote it, weak boards...]
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
 
 
@@ -558,6 +560,32 @@ def _stamp(p: Path) -> tuple:
     pro = p.with_suffix(".kicad_pro")
     ps = pro.stat() if pro.exists() else None
     return (st.st_mtime_ns, st.st_size, ps.st_mtime_ns if ps else 0, ps.st_size if ps else 0)
+
+
+def _reread_project(k: str, p: Path) -> None:
+    """pcbnew keeps a project's settings for as long as it runs: reloading the board gives the old ones again, and the
+    next save writes them over what is on disk. Where the .kicad_pro has changed since, drop them."""
+    known = _PROJECTS.get(k)        # None: only a tool that reads boards by itself has met it, some time ago
+    if known and known[0] == _stamp(p)[2:]:
+        return
+    sm = pcbnew.GetSettingsManager()
+    project = sm.GetProject(_real(p.with_suffix(".kicad_pro")))
+    if project is not None:
+        for board in filter(None, (b() for b in _PROJECTS.pop(k, [None])[1:])):
+            board.lost_project = True       # saving a board whose project is gone ends the program
+        sm.UnloadProject(project, False)
+
+
+def _real(p: Path) -> str:
+    """The one spelling pcbnew is given for a file: it keeps a project per spelling (a link, another case)."""
+    return str(p.parent.resolve() / p.name)
+
+
+def _remember(k: str, p: Path, board) -> None:
+    stamp = _stamp(p)
+    _CACHE[k] = (stamp, board)
+    held = [b for b in _PROJECTS.get(k, [None])[1:] if b() is not None and b() is not board]
+    _PROJECTS[k] = [stamp[2:], *held, weakref.ref(board)]
 
 
 def forget(board_path: str | None = None):
@@ -579,8 +607,9 @@ def load(board_path: str):
     if hit and hit[0] == _stamp(p):
         _CACHE.move_to_end(k)
         return hit[1]
-    b = pcbnew.LoadBoard(str(p))
-    _CACHE[k] = (_stamp(p), b)
+    _reread_project(k, p)
+    b = pcbnew.LoadBoard(_real(p))
+    _remember(k, p, b)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
     if _BATCH["key"] == k:
@@ -609,8 +638,10 @@ def save(board, board_path: str):
         _BATCH["dirty"] = True
         return
     check_not_open(board_path)
-    pcbnew.SaveBoard(str(board_path), board)
-    _CACHE[k] = (_stamp(p), board)
+    if getattr(board, "lost_project", False):
+        raise RuntimeError(f"{p.name}'s project file changed on disk while this edit was made: nothing was saved, run it again")
+    pcbnew.SaveBoard(_real(p), board)
+    _remember(k, p, board)
 
 
 def find_fp(board, ref: str):

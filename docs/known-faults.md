@@ -37,7 +37,7 @@ Found by audits. None is known to be worse than `main`. Line numbers may have mo
 ## From the whole-version audit of 1684ddf (none worse than main)
 - a 0 ohm link leaves the net and GND unknown in check_voltages
 - stale copper is judged twice, with different tolerances
-- set_design_rules gives 0.2 mm hole clearance, FAB_LIMITS 0.28; JLC limits stand in three tables; 1 oz is 0.0347 or 0.035 mm
+- set_design_rules gives JLCPCB boards 0.2 mm hole clearance where its limits ask 0.28 for part holes (data/fabs.json); 1 oz is 0.0347 or 0.035 mm
 - value parsing, ground lists and MOSFET handling exist twice
 - excluded ERC errors still count (same on main)
 - release notes: passed may be None; sublayers is a list; net_lengths raises on unknown nets; "1M" is mega; run_firmware refuses another chip's pin file
@@ -96,7 +96,12 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - a power track can't be wider than the room at the pin it goes to: the 0.45 mm pads of a DRV8833 (HTSSOP-16) leave 0.45 mm, and 1.5 A over 10 C wants 0.53 mm (benchmarks/boards/rover.net). finish_board names such a stretch under power_too_thin and check_copper fails it; 2 oz copper, or copper.temp_rise_c of 13 or more in the intent, settles it
 - check_copper says of a short thin stretch how warm it may get with the copper at its ends, and fails it all the same: that is a calculation, and no standard or measurement of one was found. A via passes on the same sum, up to twice its IPC-2221 current: that was measured (Brooks and Adam, Signal Integrity Journal, Nov 2019) and the sum puts all four of their vias warmer than they were
 - with two supplies on a board check_copper asks for their nets in the intent's sources (or for copper.feeds): a connector alone on a net can as well be an output
-- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3. The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
+- place=true on a board with texts printed in the copper: parts go round them, and stand on one only when they find no
+  other room; DRC then names the text to move. On KiCad's pic_programmer and sonde demos that happens; both come out
+  clean with their parts left in place
+- KiCad's interf_u demo (174 nets, two layers, tracks 0.4 mm) keeps 12 connections open at its own track width, where
+  the original has none; the net class the answer's `try` suggests (0.2 mm tracks) routes all of it with less track than the original
+- the size finish_board picks is a guess from the parts' area (a third of the board); it tries that and up to a tenth less each way, and grows a board that doesn't route; the shape stays 4 to 3 (options fill, smaller, grow and aspect change all of these). The parts often fit on a fifth less each way (0.8), but then labels lose their room: give size_mm for that
 - finish_board lays out one side: parts on the top. It adds copper layers only when asked (layers=4): ground on In1, the supply with the most pads on In2, the other supplies as tracks
 - a ferrite, a sense resistor or a transistor in a supply is taken as a source for ERC's flag without asking what is behind it
 - PWR_FLAG: a rail with a usual name (VCC) that nothing feeds is still flagged; the answer's note says so

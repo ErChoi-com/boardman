@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pcbnew
 
+import pytest
+
 from kicad_mcp import finish as F
 from kicad_mcp.app import forget, load, mm
 from kicad_mcp.board import set_board_outline
@@ -36,6 +38,8 @@ CC2: J1.CC2 R2.1
 NC: J1.*
 """.replace("Connector_USB:PLACEHOLDER", "Connector:USB_C_Receptacle_USB2.0_16P")
 
+OPT = F._options(None)
+
 
 def _new(work, name="b") -> Path:
     design_from_netlist(str(work / name), name, NET)
@@ -48,7 +52,7 @@ def _files(pcb: Path) -> dict:
 
 def test_a_new_board_is_finished_and_its_answer_is_true(work):
     """KiCad's own DRC agrees with ok; both pours are there, the socket's mouth is on the edge with no silk past it, the
-    fine pins got a finer class, and the checkpoint holds the board as it was."""
+    socket's pins 0.5 mm apart got a class of 3/8 of that, and the checkpoint holds the board as it was."""
     from kicad_mcp.checkpoints import restore_checkpoint
     from kicad_mcp.edge_check import check_edge_connectors
     pcb = _new(work)
@@ -60,7 +64,7 @@ def test_a_new_board_is_finished_and_its_answer_is_true(work):
     b = load(str(pcb))
     assert {b.GetLayerName(z.GetFirstLayer()) for z in b.Zones()} == {"F.Cu", "B.Cu"} and r["ground_pour"] == "both sides"
     assert check_edge_connectors(str(pcb))["passed"] is not False
-    assert r["set"]["net_class"]["clearance_mm"] == 0.15 and len(json.dumps(r)) < 2000
+    assert r["set"]["net_class"]["clearance_mm"] == 0.18 and len(json.dumps(r)) < 2000
     assert set(r["tries"][0]) >= {"name", "open", "errors", "tracks_mm", "vias"} and r["kept"] in [t["name"] for t in r["tries"]]
     restore_checkpoint(str(pcb), r["checkpoint"])
     assert _files(pcb)["b.kicad_pcb"] == before["b.kicad_pcb"]
@@ -141,7 +145,7 @@ def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_sm
     asked = _fake(monkeypatch, [{}, {"tracks_mm": 130}, {}, {"open": 1}])
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     forget()
-    full, small = (list(F._size_for(load(base), k)) for k in F.SIZES[:2])
+    full, small = (list(F._size_for(load(base), OPT, k)) for k in (1, OPT["smaller"]))
     assert [r["board_mm"] for r in rows] == [full, small] and full == list(did["board_mm"]) and small[0] < full[0]
     for s in asked[0]:
         b = load(s["pcb"])
@@ -183,7 +187,7 @@ def test_a_run_that_breaks_changes_nothing(work, monkeypatch):
         if broken == "the labels":
             _fake(monkeypatch, [{}] * 2)
 
-            def bad(p, unplaced):
+            def bad(*_):
                 raise RuntimeError(broken)
             monkeypatch.setattr(F, "_finishing", bad)
         try:
@@ -248,7 +252,7 @@ def test_the_users_own_pour_keeps_its_shape(work, monkeypatch):
     F._rounds(base, work / "w", did, True, 4, 999)
     forget()
     assert sorted(round(z.GetBoundingBox().GetWidth() / 1e6) for z in load(asked[1][0]["pcb"]).Zones()) == \
-        [10, F._size_for(load(base), F.GROW * F.SIZES[2])[0]]
+        [10, F._size_for(load(base), OPT, OPT["grow"])[0]]
 
 
 def _drop(b, ref, x, y, rot=0):
@@ -356,7 +360,7 @@ def test_a_change_made_meanwhile_is_not_lost(work, monkeypatch):
     pcb = _new(work)
     _fake(monkeypatch, [{}] * 2)
 
-    def meanwhile(p, unplaced):
+    def meanwhile(p, unplaced, *more):
         set_board_outline(str(pcb), 0, 0, 77, 33)
         return {"left": [], "open": 0, "errors": 0}
     monkeypatch.setattr(F, "_finishing", meanwhile)
@@ -454,8 +458,8 @@ def test_no_size_tried_is_too_short_for_the_longest_part(work, monkeypatch):
     design_from_netlist(str(work / "l"), "l", "J1 Connector_Generic:Conn_01x24 LONG Connector_PinHeader_2.54mm:PinHeader_1x24_P2.54mm_Vertical\n"
                         "R1 R 1k 0603\nA: J1.1 R1.1\nB: J1.2 R1.2\nNC: J1.*\n")
     did = F._set_up(pcb, None, "jlcpcb")
-    for k in F.SIZES:
-        assert F._size_for(load(pcb), k)[0] >= 61 + 4
+    for k in (1, 0.9, 0.5):
+        assert F._size_for(load(pcb), OPT, k)[0] >= 61 + 4
     asked = _fake(monkeypatch, [{}, {}])
     assert F._rounds(pcb, work / "w", did, True, 1, 99)[0]["board_mm"] == list(did["board_mm"]) and len(asked[0]) == 1
 
@@ -483,7 +487,7 @@ def test_a_clean_board_with_power_copper_too_thin_is_tried_again_and_told(work, 
     asked = _fake(monkeypatch, [thin, thin, {"tracks_mm": 500}, {"open": 1}])
     rows = F._rounds(base, work / "w", did, True, 6, 999)
     assert len(asked) == 2 and min(rows, key=F._rank)["name"] == "placement-3"
-    assert asked[1][0]["board_mm"] == list(F._size_for(load(base), F.SIZES[2]))       # not grown
+    assert asked[1][0]["board_mm"] == list(F._size_for(load(base), OPT))       # not grown
     # as wide as the pin's own pad: another layout can't do better, so no other round
     asked = _fake(monkeypatch, [{"done": {"left": [], "power_too_thin": [f"VM: track 1{F.PIN_WIDE} U1.2: ..."]}}] * 2)
     F._rounds(base, work / "w2", did, True, 6, 999)
@@ -507,3 +511,69 @@ def test_labels_with_no_room_count_before_the_size():
     rows = [row("small", [20, 20], labels_with_no_room=["R1"]), row("middle", [22, 22]), row("large", [25, 25]),
             row("silk", [18, 18], left=["Silkscreen overlap"])]
     assert [r["name"] for r in sorted(rows, key=F._rank)] == ["middle", "large", "small", "silk"]
+
+
+def test_every_value_it_decides_by_can_be_changed(work, monkeypatch):
+    """options reach the size, the placer and the router, the answer tells them, and a slip is refused by name."""
+    for bad, say in (({"fil": 1}, "options wants an object"), ({"fill": 2}, "options.fill wants a number"),
+                     ({"fill": True}, "options.fill"), ({"route": 3}, "options.route wants an object"), ([], "options wants")):
+        try:
+            F._options(bad)
+        except ValueError as e:
+            assert say in str(e), (bad, e)
+        else:
+            raise AssertionError(bad)
+    pcb = _new(work)
+    size = lambda **o: F._size_for(load(str(pcb)), F._options(o))  # noqa: E731
+    (w, h), (w2, h2) = size(), size(fill=0.1, aspect=1)
+    assert w * h * 3 < w2 * h2 and abs(w2 - h2) <= 1 and w > h
+    asked = _fake(monkeypatch, [{}])
+    monkeypatch.setattr(F, "_finishing", lambda *a: {"left": [], "open": 0, "errors": 0})
+    r = F.finish_board(str(pcb), tries=1, options={"fill": 0.2, "route_s": 7, "route": {"via_cost": 3},
+                                                   "placement": {"decap_max_mm": 2}})
+    spec = asked[0][0]
+    assert (spec["route_s"], spec["route"]["via_cost"], spec["placement"]) == (7, 3, {"decap_max_mm": 2}), spec
+    assert spec["board_mm"] == list(size(fill=0.2)) and r["decided"]["fill"] == 0.2 and r["decided"]["grow"] == OPT["grow"]
+
+
+def test_the_class_for_fine_pins_comes_from_their_pitch_and_the_fab():
+    """3/8 of the pitch each for track and gap; the fab's least where that is wider; the board's own where it does."""
+    from kicad_mcp.fabs import fab
+    for name in ("jlcpcb", "oshpark"):
+        least = next(x for x in fab(name)["limits"] if (x["layers"], x["oz"]) == (2, 1))
+        c = F._fine_class(0.4, F.KICAD_CLASS, least, OPT["fine_share"])
+        assert c["track_width_mm"] == c["clearance_mm"] == max(0.15, least["min_track_width_mm"]), name
+        assert c["via_diameter_mm"] - c["via_drill_mm"] >= 2 * least["min_via_annular_width_mm"]
+        assert F._fine_class(0.8, F.KICAD_CLASS, least, OPT["fine_share"]) == {}
+
+
+def test_errors_in_the_print_dont_choose_the_layout():
+    """The labels are tidied after the choice: a board with many crossed ones and less copper still wins, one with a
+    copper error doesn't."""
+    row = lambda name, **kw: {"name": name, "open": 0, "errors": 0, "label_errors": 0, "tracks_mm": 100.0, "vias": 0, **kw}  # noqa: E731
+    rows = [row("print", errors=9, label_errors=9, tracks_mm=80.0), row("copper", errors=1, tracks_mm=1.0), row("plain")]
+    assert [r["name"] for r in sorted(rows, key=F._rank)] == ["print", "plain", "copper"]
+    assert [F._clean(r) for r in rows] == [True, False, True]
+
+
+def test_what_can_change_is_told_when_connections_stay_open(work, monkeypatch):
+    """The next call's words are in the answer: a class half as wide, never below the fab or the board, given as numbers,
+    so that the same call twice gives the same board. A class under those limits is refused."""
+    from kicad_mcp.rules import _class_info, _classes, set_design_rules, set_net_class
+    pcb = _new(work)
+    set_design_rules(str(pcb), preset="jlcpcb", min_track_width_mm=0.15)
+    set_net_class(str(pcb), "Default", track_width_mm=0.4, clearance_mm=0.25, via_diameter_mm=1.4, via_drill_mm=0.6)
+    _fake(monkeypatch, [{"open": 2}] * 4)
+    monkeypatch.setattr(F, "_finishing", lambda *a: {"left": ["x"], "open": 2, "errors": 0})
+    now = lambda: _class_info(_classes(load(str(pcb)))["Default"])  # noqa: E731
+    r = F.finish_board(str(pcb), tries=1)
+    half = {"track_width_mm": 0.2, "clearance_mm": 0.127, "via_drill_mm": 0.3, "via_diameter_mm": 0.7}
+    assert r["try"][0].startswith(f"options={{'net_class': {half}}}") and "layers=4" in r["try"][1], r
+    assert now()["track_width_mm"] == 0.4                # the user's own class stays
+    for _ in range(2):
+        r = F.finish_board(str(pcb), tries=1, options={"net_class": half})
+        assert {k: now()[k] for k in half} == half and r["set"]["net_class"]["track_width_mm"] == 0.2
+    assert "'track_width_mm': 0.15" in r["try"][0]
+    for bad, say in (({"track_width_mm": 0.1}, "from 0.15 .the least"), ({"width": 1}, "wants some of")):
+        with pytest.raises(ValueError, match=say):
+            F.finish_board(str(pcb), tries=1, options={"net_class": bad})

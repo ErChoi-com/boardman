@@ -15,6 +15,7 @@ from . import placer as P
 from .app import iu, flip, load, mcp, mm, save
 from .courtyard import courtyard_bbox_mm as _courtyard
 from .edge_check import _mouth, is_edge_connector
+from .fabs import DEFAULT, fab as fab_entry
 
 
 # ----------------------------------------------------------------------------- snapshot
@@ -44,6 +45,10 @@ def _local_geom(fp) -> dict:
             d["pt"] = p.GetPinType()
         pads.append(d)
     out = {"lbbox": bbox, "courtyard": has_cy, "pad_list": pads}
+    texts = [_bbox_mm(g.GetBoundingBox()) for g in c.GraphicalItems()
+             if g.GetClass() == "PCB_TEXT" and g.GetLayer() == pcbnew.F_SilkS and g.IsVisible()]
+    if texts:   # a diode's K, a "+": printed beside the courtyard, and a neighbour would cover it
+        out["room"] = [f(v) for f, v in zip((min, min, max, max), zip(bbox, *texts))]
     ant = _antenna_region(c, bbox, pads)
     if ant:
         out["antenna"] = ant
@@ -148,7 +153,12 @@ def snapshot(b, board_path: str | None = None) -> dict:
     # the same board then places the same every time.
     fps.sort(key=lambda d: (_natural(d["ref"]), d["footprint"], d["x"], d["y"]))
     keep = sorted(_footprint_keepouts(b), key=lambda d: (d["name"], d["bbox"]))
-    return {"footprints": fps, "outline": _outline(b), "keepouts": keep}
+    # texts in the copper: on the back they only matter to parts whose pins come through
+    through = any(p["type"] in ("tht", "npth") for d in fps for p in d["pad_list"])
+    texts = sorted(([_bbox_mm(g.GetBoundingBox()), g.GetText()] for g in b.GetDrawings() if "TEXT" in g.GetClass() and
+                    g.GetLayer() in ((pcbnew.F_Cu, pcbnew.B_Cu) if through else (pcbnew.F_Cu,))))
+    return {"footprints": fps, "outline": _outline(b), "keepouts": keep,
+            "copper_texts": [{"bbox": r, "name": t} for r, t in texts]}
 
 
 def _natural(ref: str) -> list:
@@ -562,8 +572,7 @@ TIDY_FAR_STEPS = 4             # total steps outward before shrinking
 TIDY_SCAN_REACH = 2.5          # last, before a label is left out: every place within this x its height of the part
 TIDY_SCAN_STEP_MM = 0.25       # ... on this grid
 TIDY_SHRINK = (0.8,)           # text size ratios tried when nothing fits at full size
-SILK_MIN_TEXT_MM = 1.0         # never shrink below this text height (JLCPCB's standard process: 1.0 mm)
-SILK_MIN_STROKE_MM = 0.15      # ... nor this stroke (JLCPCB: 0.15 mm, about 1:6 of the height)
+SILK_TEXT_MM, SILK_STROKE_MM = 1.0, 0.15   # a label's least height and stroke where the fab gives none: KiCad's own default
 
 
 def _label_spots(cy, w, h, gap, steps, outward):
@@ -606,12 +615,13 @@ def _fab_reference(fp) -> bool:
 
 
 @mcp.tool()
-def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool = True) -> dict:
+def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool = True, fab: str = DEFAULT) -> dict:
     """Move each footprint's reference label to a free spot next to its courtyard: above, below,
     left or right, sliding along the side and stepping out a little, then on the part's own body,
-    then turned 90 degrees, then anywhere within 2.5 label heights of the part, then at a smaller size (not below 1.0 mm high, 0.15 mm
-    stroke: JLCPCB's standard process) - clear of every pad, other parts, other labels and the board
-    edge, and always nearer its own part than any other, so nobody reads it as a neighbour's.
+    then turned 90 degrees, then anywhere within 2.5 label heights of the part, then at a smaller size (not below what
+    fab prints: 1.0 mm high and 0.15 mm stroke at JLCPCB, and where a fab names no height) - clear of every pad, other
+    parts, other labels, the lines of the silkscreen and the board edge, and always nearer its own part than any other, so
+    nobody reads it as a neighbour's.
     A label with no such spot is hidden and named in `hidden` (hide_if_no_room; with False it stays
     where it was and is named in `left_in_place`: look at each); one an earlier run hid is tried
     again (shown_again) unless its part is off the BOM. Connectors, ICs, polarised parts, test
@@ -623,6 +633,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     Fixes most silk_overlap / silk_over_copper DRC warnings."""
     if isinstance(gap_mm, bool) or not isinstance(gap_mm, (int, float)) or not 0 <= gap_mm <= 10:
         raise ValueError("gap_mm must be 0..10")
+    silk = fab_entry(fab, board_path).get("silk", {})
+    text_mm, stroke_mm = silk.get("text_mm", SILK_TEXT_MM), silk.get("stroke_mm", SILK_STROKE_MM)
     b = load(board_path)
     fps = _by_ref(b)
     ol = _outline(b)
@@ -635,6 +647,24 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
     side = {i: fp.GetLayer() for i, fp in enumerate(fps)}
     moved, hidden, shrunk, was_hidden, left = [], [], [], [], []
 
+    drawn: dict = {}    # side -> [(box, shape)] of the silk no label may cross: lines, marks, texts
+    for i, fp in [*enumerate(fps), (None, b)]:
+        for g in [*fp.GetDrawings()] if fp is b else [*fp.GraphicalItems(), *(f for f in fp.GetFields() if f.IsVisible())]:
+            if g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS) and (fp is b or g.m_Uuid != labels[i].m_Uuid):
+                drawn.setdefault(g.GetLayer(), []).append((_bbox_mm(g.GetBoundingBox()), g.GetEffectiveShape(g.GetLayer())))
+
+    def on_silk(r, ref):
+        """The label meets a line, a mark or another text of the silkscreen, its own part's included."""
+        near = [s for box, s in drawn.get(labels[ref].GetLayer(), ()) if _hit(r, box, 0)]
+        if not near:
+            return False
+        t = labels[ref]
+        was, box = t.GetPosition(), _bbox_mm(t.GetBoundingBox())
+        t.Move(pcbnew.VECTOR2I(iu(r[0] - box[0]), iu(r[1] - box[1])))
+        me = t.GetEffectiveTextShape()     # the letters themselves: their box alone would refuse good spots
+        t.SetPosition(was)
+        return any(s.Collide(me, 0) for s in near)
+
     def free(r, ref):
         if edge and (r[0] < edge[0] + SILK_EDGE_MM or r[1] < edge[1] + SILK_EDGE_MM
                      or r[2] > edge[2] - SILK_EDGE_MM or r[3] > edge[3] - SILK_EDGE_MM):
@@ -644,7 +674,7 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
                                  or any(_hit(r, p, SILK_OBSTACLE_GAP_MM) for p in pads[other])):
                 return False
         return not (any(_hit(r, p, SILK_OWN_PAD_GAP_MM) for p in pads[ref])
-                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for k, o in placed.items() if k != ref))
+                    or any(_hit(r, o, SILK_LABEL_GAP_MM) for k, o in placed.items() if k != ref) or on_silk(r, ref))
 
     def measure(t, angle):
         t.SetTextAngleDegrees(angle)
@@ -739,10 +769,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
                 continue
             t.SetVisible(True)
             was_hidden.append(ref)
-        if mm(t.GetTextSize().y) < SILK_MIN_TEXT_MM or mm(t.GetTextThickness()) < SILK_MIN_STROKE_MM:
-            k = max(1.0, SILK_MIN_TEXT_MM / max(mm(t.GetTextSize().y), 1e-3))   # a label shrunk below the fab's minimum
+        if mm(t.GetTextSize().y) < text_mm or mm(t.GetTextThickness()) < stroke_mm:
+            k = max(1.0, text_mm / max(mm(t.GetTextSize().y), 1e-3))   # a label shrunk below the fab's minimum
             t.SetTextSize(pcbnew.VECTOR2I(round(t.GetTextSize().x * k), round(t.GetTextSize().y * k)))  # (an older tidy, a footprint)
-            t.SetTextThickness(max(round(t.GetTextThickness() * k), iu(SILK_MIN_STROKE_MM)))
+            t.SetTextThickness(max(round(t.GetTextThickness() * k), iu(stroke_mm)))
         size, thick, pos0 = t.GetTextSize(), t.GetTextThickness(), t.GetPosition()
         # only a spot that reads as this part's (nearer it than any other part), even by moving one
         # label or going further out: a label beside the wrong part misleads whoever assembles or
@@ -753,10 +783,10 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         for ratio in TIDY_SHRINK:
             if angle is not None:
                 break
-            if mm(size.y) * ratio < SILK_MIN_TEXT_MM:
+            if mm(size.y) * ratio < text_mm:
                 break
             t.SetTextSize(pcbnew.VECTOR2I(int(size.x * ratio), int(size.y * ratio)))
-            t.SetTextThickness(max(int(thick * ratio), iu(SILK_MIN_STROKE_MM)))
+            t.SetTextThickness(max(int(thick * ratio), iu(stroke_mm)))
             angle = try_place(t, ref, True)
             if angle is not None:
                 shrunk.append(ref)
@@ -785,8 +815,8 @@ def tidy_silkscreen(board_path: str, gap_mm: float = 0.25, hide_if_no_room: bool
         ft.SetText("${REFERENCE}")
         ft.SetLayer(pcbnew.B_Fab if fp.IsFlipped() else pcbnew.F_Fab)
         ft.SetMirrored(fp.IsFlipped())
-        ft.SetTextSize(pcbnew.VECTOR2I(iu(SILK_MIN_TEXT_MM), iu(SILK_MIN_TEXT_MM)))
-        ft.SetTextThickness(iu(SILK_MIN_STROKE_MM))
+        ft.SetTextSize(pcbnew.VECTOR2I(iu(text_mm), iu(text_mm)))
+        ft.SetTextThickness(iu(stroke_mm))
         ft.SetPosition(fp.GetPosition())
         fp.Add(ft)
         fab_added.append(ref)

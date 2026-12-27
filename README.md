@@ -148,6 +148,10 @@ kicad_mcp/
   verdict.py           how a check ends: passed, failed, or not checked with the reason (never a silent pass)
   finish.py            finish_board: a synced board to one that can be ordered, in one call (placements routed side by
                        side, the best kept)
+  fabs.py              the board fabs as data (data/fabs.json): limits, preset, order formats; a project's own
+                       boardman_fabs.json beside the board adds one or changes one field by field
+  choices.py           what a tool decides by itself as a table of defaults, each changed by name
+                       (finish_board options, route_board pour_vias)
   pour_vias.py         route_board: a via of its own for each surface-mount ground pad, down to its pour
   power_widths.py      route_board: track widths from the currents the intent states, and thin stretches widened
                        where there is room
@@ -429,8 +433,9 @@ A new board in three calls:
    pour, then several placements placed and routed side by side; ground is poured on the top too, the labels are
    tidied, DRC is run and the best is kept: nothing open, power copper wide enough for the loads in `intent`, room
    for the labels, then the smallest board (when the size is left to it).
-   `layers=4` gives ground and the busiest supply a layer each. `left` lists what still needs you. What you have
-   set or placed stays.
+   `layers=4` gives ground and the busiest supply a layer each. `left` lists what still needs you, `try` what to change
+   when connections stay open (a net class of thinner tracks, closer together, or four layers). What you have set or placed
+   stays. `fab` takes another board fab, and every value it goes by can be changed in `options` (`decided` lists them).
 3. `fab_package` (or `order_files=True` on `finish_board`). `check_board` before it: it judges the design against the
    currents and voltages you put in `intent`.
 

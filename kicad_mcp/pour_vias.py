@@ -12,14 +12,19 @@ from pathlib import Path
 import pcbnew
 
 from .app import forget, load, save
+from .choices import chosen
 
-GAP = 0.1               # mm between a via's ring and the pad it serves, so solder isn't drawn into the hole
-REACH = 2.0             # mm from the pad's edge to the furthest via tried
-STEP = 0.1
-BIG_PADS = ((1.5, 1), (4.0, 2), (float("inf"), 3))   # pad area up to (mm2) -> vias beside it
-CENTRE_PAD = 3.0        # mm2: an exposed pad under a chip gets its vias inside, in a grid
-CENTRE_PITCH, CENTRE_MAX = 1.2, 3
-FINE_GAP = 0.45         # mm between neighbouring pads: below it a via on the outer side walls the neighbours in
+OPTIONS = {
+    "gap_mm": (0.1, 0, 5, "between a via's ring and the pad it serves, so solder isn't drawn into the hole: the least "
+                          "strip of solder mask between two openings that fabs keep"),
+    "reach_mm": (2.0, 0.1, 50, "from the pad's edge to the furthest via tried: each mm of track adds about 1 nH"),
+    "step_mm": (0.1, 0.01, 5, "between the places tried"),
+    "two_from_mm2": (1.5, 0, 1000, "a pad this large gets two vias beside it: it carries a part's power, not a signal's return"),
+    "three_from_mm2": (4.0, 0, 1000, "a pad this large gets three"),
+    "centre_pad_mm2": (3.0, 0.1, 1000, "an exposed pad under a chip at least this large gets its vias inside, in a grid"),
+    "centre_pitch_mm": (1.2, 0.3, 10, "between the vias of that grid: what chip makers' notes on such pads ask for"),
+    "centre_most": (3, 1, 20, "vias along each side of that grid at most"),
+}
 
 
 def _iu(v: float) -> int:
@@ -29,8 +34,8 @@ def _iu(v: float) -> int:
 class _Space:
     """What a new via or stub of one net has to keep clear of."""
 
-    def __init__(self, b, code: int, via: int, drill: int):
-        self.b, self.code, self.via, self.drill = b, code, via, drill
+    def __init__(self, b, code: int, via: int, drill: int, gap_mm: float = OPTIONS["gap_mm"][0]):
+        self.b, self.code, self.via, self.drill, self.gap = b, code, via, drill, _iu(gap_mm)
         ds = b.GetDesignSettings()
         self.hole_clear, self.hole_hole = ds.m_HoleClearance, ds.m_HoleToHoleMin
         self.edge = max(ds.m_CopperEdgeClearance, _iu(0.2))
@@ -91,7 +96,7 @@ class _Space:
                     shape = it.GetEffectiveShape(lid)
                     if foreign and (shape.Collide(ring, clear) or shape.Collide(hole, self.hole_clear)):
                         return False
-                    if own is not None and it.Type() == pcbnew.PCB_PAD_T and shape.Collide(ring, _iu(GAP) - 1000):
+                    if own is not None and it.Type() == pcbnew.PCB_PAD_T and shape.Collide(ring, self.gap - 1000):
                         return False        # touching any pad of the net would draw its solder off
             if it.HasHole() and it.GetEffectiveHoleShape().Collide(hole, self.hole_hole):
                 return False
@@ -113,17 +118,17 @@ def _turned(x: float, y: float, rot, at):
     return pcbnew.VECTOR2I(int(round(at.x + x * c + y * s)), int(round(at.y - x * s + y * c)))
 
 
-def _sites(pad, lid: int, width: int, via: int):
+def _sites(pad, lid: int, width: int, via: int, opt: dict):
     """(start on the pad, via centre) pairs, nearest first: straight out of each side of the pad and at 45 degrees
     off its corners, in the pad's own frame."""
     size, at, rot = pad.GetSize(lid), pad.ShapePos(lid), pad.GetOrientation()
     hx, hy = size.x / 2, size.y / 2
     out = []
-    first = _iu(GAP) + via / 2
-    n = int(_iu(REACH) / _iu(STEP)) + 1
+    first, step = _iu(opt["gap_mm"]) + via / 2, _iu(opt["step_mm"])
+    n = int(_iu(opt["reach_mm"]) / step) + 1
     ix, iy = max(hx - width / 2, 0), max(hy - width / 2, 0)
     for k in range(n):
-        d = first + k * _iu(STEP)
+        d = first + k * step
         for f in (0, 0.5, -0.5, 1, -1):
             out += [(d, (sx * ix, f * iy), (sx * (hx + d), f * iy)) for sx in (1, -1)]
             out += [(d, (f * ix, sy * iy), (f * ix, sy * (hy + d))) for sy in (1, -1)]
@@ -155,7 +160,7 @@ def _pads(b, nets: set):
                 yield p, on[0]
 
 
-def _served(b, pad, lid: int) -> bool:
+def _served(b, pad, lid: int, opt: dict) -> bool:
     """A via or plated hole of the pad's net stands in the pad, or at the end of a short track out of it."""
     net, shape = pad.GetNetCode(), pad.GetEffectiveShape(lid)
     mine = [t for t in b.GetTracks() if t.GetNetCode() == net]
@@ -166,27 +171,28 @@ def _served(b, pad, lid: int) -> bool:
         return True
     ends = [(t.GetStart(), t.GetEnd()) for t in mine if t.Type() != pcbnew.PCB_VIA_T and t.IsOnLayer(lid)]
     centre = [q.GetEffectiveShape(lid) for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net
-              and q.GetPosition() != pad.GetPosition() and q.IsOnLayer(lid) and _centre_pad(q, lid)]
+              and q.GetPosition() != pad.GetPosition() and q.IsOnLayer(lid) and _centre_pad(q, lid, opt)]
     if any(c.Collide(x, 0) and shape.Collide(y, 0) for c in centre for a, z in ends for x, y in ((a, z), (z, a))):
         return True
     return any((shape.Collide(a, 0) and (c - v).EuclideanNorm() < 2000) or
                (shape.Collide(c, 0) and (a - v).EuclideanNorm() < 2000) for v in near for a, c in ends)
 
 
-def _centre_pad(pad, lid: int) -> bool:
+def _centre_pad(pad, lid: int, opt: dict) -> bool:
     """The exposed pad under a chip: large, and with other pads on both sides of it."""
-    if pad.GetEffectivePolygon(lid).Area() / 1e12 < CENTRE_PAD:
+    if pad.GetEffectivePolygon(lid).Area() / 1e12 < opt["centre_pad_mm2"]:
         return False
     at = pad.GetPosition()
     others = [p.GetPosition() - at for p in pad.GetParentFootprint().Pads() if p.GetNumber() != pad.GetNumber()]
     return any(v.x > 0 for v in others) and any(v.x < 0 for v in others) and len(others) >= 6
 
 
-def _inward(pad, lid: int):
-    """For a pad in a fine-pitch row, the direction from it to the middle of its part; None for any other pad."""
+def _inward(pad, lid: int, passes: int):
+    """For a pad in a row so fine that no track passes between two of them (passes: the gap one needs), the direction
+    from it to the middle of its part: a via on the outer side would wall its neighbours in. None for any other pad."""
     fp, shape = pad.GetParentFootprint(), pad.GetEffectiveShape(lid)
     others = [p for p in fp.Pads() if p.IsOnLayer(lid) and p.GetPosition() != pad.GetPosition()]
-    if len(others) < 5 or not any(shape.Collide(p.GetEffectiveShape(lid), _iu(FINE_GAP)) for p in others):
+    if len(others) < 5 or not any(shape.Collide(p.GetEffectiveShape(lid), passes) for p in others):
         return None
     pts = [p.GetPosition() for p in others]
     mid = pcbnew.VECTOR2I(sum(q.x for q in pts) // len(pts), sum(q.y for q in pts) // len(pts))
@@ -196,10 +202,10 @@ def _inward(pad, lid: int):
     return (math.copysign(1, v.x), 0) if long_x else (0, math.copysign(1, v.y))
 
 
-def _to_centre_pad(sp, pad, lid: int, width: int, inward, near):
+def _to_centre_pad(sp, pad, lid: int, width: int, inward, near, opt: dict):
     """The end of a straight track from the pad to its part's exposed pad on the same net, if one fits."""
     for q in pad.GetParentFootprint().Pads():
-        if q.GetNetCode() == pad.GetNetCode() and q.IsOnLayer(lid) and _centre_pad(q, lid):
+        if q.GetNetCode() == pad.GetNetCode() and q.IsOnLayer(lid) and _centre_pad(q, lid, opt):
             a, box = pad.GetPosition(), q.GetBoundingBox()
             end = pcbnew.VECTOR2I(box.GetCenter().x, a.y) if inward[0] else pcbnew.VECTOR2I(a.x, box.GetCenter().y)
             if q.GetEffectiveShape(lid).Collide(end, 0) and sp.track_ok(a, end, width, lid, near):
@@ -210,6 +216,46 @@ def _to_centre_pad(sp, pad, lid: int, width: int, inward, near):
                     end.y = edge.GetTop() + width if inward[1] > 0 else edge.GetBottom() - width
                 return end
     return None
+
+
+def _ways_out(sp, pad, lid: int, width: int, near, reach: int) -> list:
+    """The straight tracks that could still leave a pad: off its two ends, off all four sides of a squat one, each
+    long enough to be past the furthest via that may be set (reach), or where none is, past one beside the pad."""
+    return _ways(sp, pad, lid, width, near, reach + sp.via + sp.clear) or \
+        _ways(sp, pad, lid, width, near, sp.via + 2 * sp.clear)
+
+
+def _ways(sp, pad, lid: int, width: int, near, past: int) -> list:
+    size, at, rot = pad.GetSize(lid), pad.ShapePos(lid), pad.GetOrientation()
+    hx, hy = size.x / 2, size.y / 2
+    ends = [(s * (hx + past), 0) for s in (1, -1) if hx * 1.5 >= hy]
+    ends += [(0, s * (hy + past)) for s in (1, -1) if hy * 1.5 >= hx]
+    out = []
+    for x, y in ends:
+        line = pcbnew.SEG(at, _turned(x, y, rot, at))
+        track = pcbnew.SHAPE_SEGMENT(line.A, line.B, width)
+        if any(e.Distance(line) < width // 2 + sp.edge for e in sp.edges):
+            continue
+        if not any(it.IsOnLayer(lid) and it.GetNetCode() != pad.GetNetCode() and
+                   it.GetEffectiveShape(lid).Collide(track, sp.clear) for _, it, *_ in near if hasattr(it, "GetNetCode")):
+            out.append(track)
+    return out
+
+
+def _neighbours(b, pad, box) -> list:
+    """(pad, layer, track width) of each surface-mount pad of another net in box that no copper has reached yet."""
+    from .rules import net_class_widths
+    out = []
+    for f in b.GetFootprints():
+        if not f.GetBoundingBox(False).Intersects(box):
+            continue
+        for q in f.Pads():
+            if q.GetNetCode() > 0 and q.GetNetCode() != pad.GetNetCode() and not q.HasHole() and \
+                    box.Intersects(q.GetBoundingBox()) and not q.GetNetname().startswith("unconnected-"):
+                lid = next((x for x in b.GetEnabledLayers().CuStack() if q.IsOnLayer(x)), None)
+                if lid is not None and not _touched(b, q, lid):
+                    out.append((q, lid, net_class_widths(b, q.GetNetname())["track"]))
+    return out
 
 
 def _opens(b) -> int:
@@ -242,22 +288,23 @@ def _via_size(b, net: str) -> tuple[int, int]:
     return max(w["via"], ds.m_ViasMinSize, drill + 2 * ds.m_ViasMinAnnularWidth), drill
 
 
-def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
+def add_pad_vias(board_path: str, nets: set, untouched: bool = False, options: dict | None = None) -> dict:
     """The vias (and their stubs) for every pad of nets that lacks one; untouched: only for pads no copper reaches
-    yet. {"uuids", "pads", "no_room": [pads]}."""
+    yet; options: see OPTIONS. {"uuids", "pads", "no_room": [pads]}."""
     from .rules import net_class_widths
-    b = load(board_path)
+    b, opt = load(board_path), chosen(OPTIONS, options, "pour_vias")
     out = {"uuids": set(), "pads": 0, "no_room": []}
-    todo = [(p, lid) for p, lid in _pads(b, nets) if not _served(b, p, lid) and not (untouched and _touched(b, p, lid))]
+    todo = [(p, lid) for p, lid in _pads(b, nets) if not _served(b, p, lid, opt) and not (untouched and _touched(b, p, lid))]
     spaces: dict = {}
     for pad, lid in todo:
         code = pad.GetNetCode()
         via, drill = _via_size(b, pad.GetNetname())
         if code not in spaces:
-            spaces[code] = _Space(b, code, via, drill)
+            spaces[code] = _Space(b, code, via, drill, opt["gap_mm"])
         sp = spaces[code]
         size = pad.GetSize(lid)
-        width = max(net_class_widths(b, pad.GetNetname())["track"], min(size.x, size.y, via))
+        thin = net_class_widths(b, pad.GetNetname())["track"]
+        width = max(thin, min(size.x, size.y, via))
         area = pad.GetEffectivePolygon(lid).Area() / 1e12
         name = f"{pad.GetParentFootprint().GetReference()}.{pad.GetNumber()}"
         new = []
@@ -279,34 +326,43 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
                 for i in new[n:]:
                     x._add(i, i.GetNetCode() != x.code)
         box = pad.GetBoundingBox()
-        box.Inflate(_iu(REACH) + via)
-        if _centre_pad(pad, lid):
+        box.Inflate(2 * _iu(opt["reach_mm"]) + via)
+        if _centre_pad(pad, lid, opt):
             near = sp.near(box)
-            nx, ny = (min(int((s / 1e6 - via / 1e6) / CENTRE_PITCH) + 1, CENTRE_MAX) for s in (size.x, size.y))
+            pitch = opt["centre_pitch_mm"]
+            nx, ny = (min(int((s / 1e6 - via / 1e6) / pitch) + 1, int(opt["centre_most"])) for s in (size.x, size.y))
             for i in range(nx):
                 for j in range(ny):
-                    at = _turned(_iu((i - (nx - 1) / 2) * CENTRE_PITCH), _iu((j - (ny - 1) / 2) * CENTRE_PITCH),
+                    at = _turned(_iu((i - (nx - 1) / 2) * pitch), _iu((j - (ny - 1) / 2) * pitch),
                                  pad.GetOrientation(), pad.ShapePos(lid))
                     if sp.via_ok(at, near):
                         keep(at)
                         near = sp.near(box)
         else:
-            want = next(n for a, n in BIG_PADS if area <= a)
+            beside, ways = _neighbours(b, pad, box), None
+
+            def walls_in(at):
+                """A via there would take the last straight way out of a neighbour that still has to be wired."""
+                ring = pcbnew.SHAPE_CIRCLE(at, via // 2)
+                return any(w and all(t.Collide(ring, sp.clear) for t in w) for w in ways)
+            want = 1 + (area > opt["two_from_mm2"]) + (area > opt["three_from_mm2"])
             near = sp.near(box)
-            inward = _inward(pad, lid)
-            end = _to_centre_pad(sp, pad, lid, min(size.x, size.y), inward, near) if inward else None
+            inward = _inward(pad, lid, thin + 2 * sp.clear)
+            end = _to_centre_pad(sp, pad, lid, min(size.x, size.y), inward, near, opt) if inward else None
             if end is not None:
                 keep(end, pad.GetPosition(), hole=False)
                 want = 0
-            for start, at in _sites(pad, lid, width, via):
+            for start, at in _sites(pad, lid, width, via, opt):
                 if len(new) >= 2 * want:
                     break
                 if inward and ((at - start).x * inward[0] + (at - start).y * inward[1] <= 0
                                or abs((at - start).x * inward[1]) + abs((at - start).y * inward[0]) > 1000):
                     continue
-                if sp.via_ok(at, near, own=pad) and sp.track_ok(start, at, width, lid, near):
+                if ways is None:
+                    ways = [_ways_out(sp, q, on, w, near, _iu(opt["reach_mm"])) for q, on, w in beside]
+                if sp.via_ok(at, near, own=pad) and not walls_in(at) and sp.track_ok(start, at, width, lid, near):
                     keep(at, start)
-                    near = sp.near(box)
+                    near, ways = sp.near(box), None
         if new:
             out["pads"] += 1
             out["uuids"] |= {x.m_Uuid.AsString() for x in new}
@@ -343,7 +399,7 @@ def drop_needless(board_path: str, nets: set, mine: set, keep: set) -> int:
     return gone
 
 
-def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
+def join_pour_pads(board_path: str, nets: set, mine: set, options: dict | None = None) -> dict:
     """The whole step after a routing run: nets, the poured nets it routed; mine, the uuids of what it laid. Vias
     beside the pads, KiCad's DRC on them, then the run's tracks that are needless now. The board is unchanged when
     the result would have more DRC errors or open connections than before."""
@@ -355,7 +411,7 @@ def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
                 sum(1 for v in d.get("violations", []) if v.get("severity") == "error"))
     before = Path(board_path).read_bytes()
     was = score(_drc_json(board_path))
-    new = add_pad_vias(board_path, nets)
+    new = add_pad_vias(board_path, nets, options=options)
     if not new["uuids"]:
         return {"pads_joined": 0, "no_room": new["no_room"]}
     forget(board_path)
@@ -366,9 +422,13 @@ def join_pour_pads(board_path: str, nets: set, mine: set) -> dict:
         forget(board_path)
     _fill(board_path)
     forget(board_path)
-    gone = drop_needless(board_path, nets, mine, new["uuids"])
+    joined, gone = Path(board_path).read_bytes(), drop_needless(board_path, nets, mine, new["uuids"])
     forget(board_path)
     now = score(_drc_json(board_path))
+    if gone and (now[0] > was[0] or now[1] > was[1]):       # a pad may need the track that went as one of its spokes
+        Path(board_path).write_bytes(joined)
+        forget(board_path)
+        gone, now = 0, score(_drc_json(board_path))
     if now[0] > was[0] or now[1] > was[1]:
         Path(board_path).write_bytes(before)
         forget(board_path)

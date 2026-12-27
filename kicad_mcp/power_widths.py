@@ -99,9 +99,11 @@ def needed_widths(board_path: str) -> dict[str, dict]:
         if not i:
             continue
         w = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL * MARGIN
-        w = min(math.ceil(w * 100) / 100, MAX_WIDTH_MM)     # no wider: 0.54 mm still reaches a pin where 0.6 does not
+        w = math.ceil(w * 100) / 100     # no wider: 0.54 mm still reaches a pin where 0.6 does not
         if w > net_class_widths(board, name)["track"] / 1e6:
-            out[name] = {"amps": round(i, 3), "width_mm": round(w, 2)}
+            out[name] = {"amps": round(i, 3), "width_mm": round(min(w, MAX_WIDTH_MM), 2)}
+            if w > MAX_WIDTH_MM:
+                out[name]["note"] = f"wants {w:g} mm: give this net a copper area (add_zone), or its width in the plan"
     return out
 
 
