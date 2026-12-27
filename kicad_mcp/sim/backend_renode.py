@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from .backend import Backend, BackendError, Snapshot
-from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, renode_args, renode_exe, watch_owner
+from .firmware import BOARD_PY, RESET_VECTORS, _mon_path, nothing_at, renode_args, renode_exe, watch_owner
 from .usb_overlay import USBIP
 
 # the monitor's prompt at the start of a line; log lines Renode prints after it may follow, so not anchored at the end
@@ -40,8 +40,6 @@ COMMAND_S = 60.0                # wall-clock allowance for one monitor command (
 
 EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
-NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?(?:\(tag: '([^']+)'\) )?\w+ (?:from|to) non existing "
-                           r"peripheral at (0x[0-9A-Fa-f]+)")
 
 
 class RenodeError(BackendError):
@@ -584,15 +582,14 @@ class RenodeBackend(Backend):
         seen, self._r.warned = self._r.warned, []
         notes = []
         for line in seen if self._unknown is not None else ():
-            m = NO_PERIPHERAL.search(line)
-            if not m:
+            if not (hit := nothing_at(line)):
                 continue
-            pc, tag, at = m[1], m[2], m[3]
-            what = tag or f"{int(at, 16) & ~0x3FF:#010x}"
-            if pc and int(pc, 16) == int(at, 16):
-                what = f"{pc} as code"
+            pc, tag, at = hit
+            what = tag or f"{at & ~0x3FF:#010x}"
+            if pc == at:
+                what = f"{pc:#x} as code"
                 if what not in self._unknown:
-                    errors.append(f"The firmware jumped to {pc}, where there is no memory: a real chip stops at a HardFault.")
+                    errors.append(f"The firmware jumped to {pc:#x}, where there is no memory: a real chip stops at a HardFault.")
                     self._unknown.add(what)
             elif what not in self._unknown:
                 self._unknown.add(what)

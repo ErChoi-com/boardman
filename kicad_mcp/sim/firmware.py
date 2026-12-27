@@ -94,10 +94,12 @@ WALL_PER_VIRTUAL = 30.0               # wall seconds allowed per virtual second 
 RENODE_LOG_LEVEL = 3                  # Renode's Error: warnings stay out of the log, but for sysbus (NOTHING_THERE)
 RENODE_ERROR = re.compile(r"\[ERROR\]|There was an error|CPU abort|No such command")
 MAX_ERRORS = 20
-# an access to an address with nothing behind it. Renode logs it as a warning, on sysbus; for a real
-# register its chip file names but doesn't model it adds (tag: '<name>'), and that is no fault of the firmware
-NOTHING_THERE = re.compile(r"\[WARNING\] sysbus: (?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-f]+)[^\]]*\] )?(?P<how>Read|Write)\w+ (?:from|to) "
-                           r"non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)")
+# an access to an address with nothing behind it. Renode logs it as a warning, on sysbus, in three forms: a bare address; one that
+# its chip file names but doesn't model, (tag: '<name>'); and on a chip with an SVD file a register by its name, which reads as
+# after a reset. The last two are real peripherals: no fault of the firmware, which runs as if they were dead
+NOTHING_THERE = re.compile(r"(?:\[cpu\d*: (?P<pc>0x[0-9A-Fa-f]+)[^\]]*\] )?(?:\(tag: '(?P<tag>[^']+)'\) )?(?P<how>Read|Write)\w+ "
+                           r"(?:of value (?P<value>0x[0-9A-Fa-f]+) )?(?:from|to) (?:non existing peripheral at (?P<at>0x[0-9A-Fa-f]+)|"
+                           r"an unimplemented register (?P<name>[^:]+):(?P<reg>\S+) \((?P<svd>0x[0-9A-Fa-f]+)\))")
 NOTHING_BLOCK = 0x400                 # accesses this close are one peripheral: ST lays them out on 1 KB steps
 # where each family has something, in 1 KB steps (address / 0x400, hex): the peripheral blocks of the makers' SVD files
 # (cmsis-svd-data, STMicro and Nordic; one family's files together, so what only another line of it has is not told
@@ -1165,29 +1167,41 @@ def _some(lines, where) -> list[str]:
     return lines[:MAX_ERRORS] + ([f"and {len(lines) - MAX_ERRORS} more: see {where}"] if len(lines) > MAX_ERRORS else [])
 
 
+def nothing_at(line: str) -> tuple[int | None, str | None, int] | None:
+    """(the code's address, the peripheral's name, the address) of a warning about an access to what Renode hasn't got, else None.
+    The first two are None where Renode doesn't say them."""
+    m = NOTHING_THERE.search(line)
+    return m and (int(m["pc"], 16) if m["pc"] else None, (m["tag"] or m["name"] or "").strip("_").replace("_", " ") or None, int(m["at"] or m["svd"], 16))
+
+
 def _nothing_there(log: Path, part: str) -> tuple[list[str], list[str]]:
-    """(errors, not modelled) from a run's accesses to addresses where the simulated chip has nothing: an error where
-    the real chip has nothing either. One line per block of NOTHING_BLOCK bytes, in the order first met."""
-    blocks: dict[int, dict] = {}
+    """(errors, not modelled) from a run's accesses to what the simulated chip hasn't got: an error where the real chip has
+    nothing either. One line per peripheral that Renode can name, else per block of NOTHING_BLOCK bytes, in the order first met."""
+    blocks: dict[int | str, dict] = {}
     with open(log, encoding="utf-8", errors="replace") as fh:      # line by line: the log can be long
         for ln in fh:
-            if m := NOTHING_THERE.search(ln):
-                at = int(m["at"], 16)
-                b = blocks.setdefault(at // NOTHING_BLOCK, {"at": set(), "how": set(), "pc": m["pc"]})
+            if "[WARNING] sysbus: " in ln and (m := NOTHING_THERE.search(ln)):
+                _, name, at = nothing_at(ln)
+                b = blocks.setdefault(name or at // NOTHING_BLOCK, {"at": set(), "how": set(), "reg": {}, "pc": m["pc"]})
                 b["at"].add(at)
                 b["how"].add(m["how"].lower())
+                if m["reg"]:
+                    b["reg"][m["reg"]] = None
     errors, unmodelled = [], []
     for n, b in blocks.items():
         lo, hi = min(b["at"]), max(b["at"])
-        what = (f"{' and '.join(sorted(b['how']))} at 0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
-                + (f", first from code at {b['pc']}" if b["pc"] else ""))
-        if b["at"] == {4} and b["how"] == {"read"} and re.match(r"STM32F0", part, re.I):
+        where = ", ".join(b["reg"]) or f"0x{lo:08X}" + (f" to 0x{hi:08X}" if hi != lo else "")
+        what = f"{' and '.join(sorted(b['how']))} at {where}" + (f", first from code at {b['pc']}" if b["pc"] else "")
+        if lo // NOTHING_BLOCK * NOTHING_BLOCK in DEBUG_UNIT:
+            continue
+        if isinstance(n, str):
+            unmodelled.append(f"{n}: Renode has no model of it; {what}: writes were lost, and reads gave "
+                              f"{'the value after reset' if b['reg'] else '0'}")
+        elif b["at"] == {4} and b["how"] == {"read"} and re.match(r"STM32F0", part, re.I):
             unmodelled.append(f"{what}: ST's start-up code for some F0 looks there which memory the chip started from; Renode has "
                               "no second address for the flash there and gives 0, which it takes for a normal start")
         elif (real := _is_real(lo, part)) is None:
             unmodelled.append(f"{what}: not checked whether that is an error, as the addresses a {part} has are not known here")
-        elif n * NOTHING_BLOCK in DEBUG_UNIT:
-            continue
         elif real:
             unmodelled.append(f"{what}: Renode has nothing there, so writes were lost and reads gave 0")
         else:
