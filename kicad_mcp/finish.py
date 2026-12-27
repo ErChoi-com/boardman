@@ -22,6 +22,7 @@ from .edge_silk import outline_of, stands_on
 
 FILL = 0.34             # share of the board its parts' courtyards take when finish_board picks the size
 GROW = 1.12             # each way, when no placement of a board it sized came out clean
+SIZES = (0.9, 0.8, 1.0)   # of the size picked from the parts: tried side by side, the smallest clean one is kept
 ASPECT = 4 / 3
 FINE_PITCH_MM = 0.5     # pins this close need the finer class below to be reached
 FINE_CLASS = {"track_width_mm": 0.15, "clearance_mm": 0.15, "via_diameter_mm": 0.5, "via_drill_mm": 0.3}
@@ -248,8 +249,10 @@ def _measure(pcb: str) -> dict:
 
 
 def _rank(r: dict) -> tuple:
-    """Fewest parts left off, then nets left open, then DRC errors, then copper."""
-    return len(r.get("unplaced") or ()), r["open"], r["errors"], r["tracks_mm"] + VIA_AS_MM * r["vias"], r["name"]
+    """Fewest parts left off, then nets left open, then DRC errors, then the smallest board where the tries differ in
+    size, then copper."""
+    return (len(r.get("unplaced") or ()), r["open"], r["errors"], math.prod(r.get("board_mm") or ()),
+            r["tracks_mm"] + VIA_AS_MM * r["vias"], r["name"])
 
 
 def _clean(r: dict) -> bool:
@@ -359,7 +362,7 @@ def finish_board(board_path: str, size_mm: list[float] | None = None, place: boo
            "set": {k: v for k, v in did.items() if k not in ("board_mm", "picked")}, "kept": best["name"],
            "placed": "every part" if place is True else
                      place or "nothing: the parts stay where they stood (place=true places them again)",
-           "tries": [{k: r[k] for k in ("name", "open", "errors", "tracks_mm", "vias", "unplaced", "seconds", "error")
+           "tries": [{k: r[k] for k in ("name", "board_mm", "open", "errors", "tracks_mm", "vias", "unplaced", "seconds", "error")
                       if r.get(k) not in (None, [])} for r in rows],
            "checkpoint": cp["id"]}
     if order_files and res["ok"]:
@@ -397,7 +400,7 @@ def _write(src: Path, dst: Path) -> None:
 
 def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: int, seconds: float) -> list[dict]:
     """The tries, a round of as many as run at once at a time, until one is clean, the tries run out or the time does.
-    A board whose size was picked here grows after a round with nothing clean."""
+    A board whose size was picked here is tried in several sizes, and grows after a round with nothing clean."""
     at_once = min(tries, max(1, (os.cpu_count() or 2) - 1))
     t0, rows, size = time.time(), [], did["board_mm"] if did.get("picked") else None
     while len(rows) < tries and (not rows or time.time() - t0 < seconds):
@@ -407,13 +410,15 @@ def _rounds(base: str, work: Path, did: dict, place: bool | list[str], tries: in
             specs.append({"worker": "kicad_mcp.finish:layout_worker", "name": name, "seed": i, "place": place,
                           "route": {} if place else ROUTES[i % len(ROUTES)], "route_s": 90,
                           "pcb": str(E.copy_design(base, work / name)), "timeout": 900})
+            if size and place:
+                specs[-1]["board_mm"] = [math.ceil(v * SIZES[i % len(SIZES)]) for v in size]
+                _resize(specs[-1]["pcb"], *specs[-1]["board_mm"])
         got = E.run_all(specs, at_once, work / "runs")
-        rows += [{**r, "pcb": s["pcb"]} for s, r in zip(specs, got)]
+        rows += [{**r, **{k: s[k] for k in ("pcb", "board_mm") if k in s}} for s, r in zip(specs, got)]
         if any(_clean(r) for r in rows):
             break
         if size and place and len(rows) < tries:
             size = [math.ceil(v * GROW) for v in size]
-            _resize(base, *size)
     return rows
 
 

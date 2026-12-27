@@ -9,6 +9,7 @@ is called ok with something left, or if a run that breaks leaves the project cha
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pcbnew
@@ -130,6 +131,27 @@ def test_rounds_stop_at_a_clean_board_and_a_board_it_sized_grows(work, monkeypat
     assert second > first * 1.08
     z = [z for z in load(asked[1][0]["pcb"]).Zones()][0].GetBoundingBox().GetWidth() / 1e6
     assert abs(z - second) < 0.3
+
+
+def test_the_smallest_clean_size_is_kept_and_only_a_size_picked_here_is_tried_smaller(work, monkeypatch):
+    """Two sizes side by side, the pour as large as the board in each; the smaller is best unless something is open."""
+    base = str(_new(work))
+    did = F._set_up(base, None, "jlcpcb")
+    asked = _fake(monkeypatch, [{}, {"tracks_mm": 130}, {}, {"open": 1}])
+    rows = F._rounds(base, work / "w", did, True, 6, 999)
+    forget()
+    w, h = did["board_mm"]
+    assert [r["board_mm"] for r in rows] == [[math.ceil(w * k), math.ceil(h * k)] for k in F.SIZES[:2]]
+    for s in asked[0]:
+        b = load(s["pcb"])
+        assert [round(v / 1e6) for v in (b.Zones()[0].GetBoundingBox().GetWidth(), b.Zones()[0].GetBoundingBox().GetHeight())] \
+            == s["board_mm"]
+    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * min(F.SIZES[:2]))
+    rows = F._rounds(base, work / "w2", did, True, 6, 999)
+    assert min(rows, key=F._rank)["board_mm"][0] == math.ceil(w * F.SIZES[0])
+    # parts that stay put are routed on the board as it is
+    _fake(monkeypatch, [{}, {}])
+    assert not any("board_mm" in r for r in F._rounds(base, work / "w3", did, False, 6, 999))
 
 
 def test_an_outline_the_user_drew_never_grows(work, monkeypatch):
