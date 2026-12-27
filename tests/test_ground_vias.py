@@ -118,3 +118,16 @@ def test_a_pad_at_the_board_edge_gets_its_via_on_the_inner_side(board):
     for v in vias:
         x, y, r = v.GetPosition().x / 1e6, v.GetPosition().y / 1e6, v.GetWidth(pcbnew.F_Cu) / 2e6
         assert min(x - 100, 150 - x, y - 100, 140 - y) - r > 0.19, (x, y)
+
+
+def test_a_large_pad_keeps_as_many_vias_as_its_size_asks_for(board):
+    """A battery's solder pad takes the whole board's current. One via joins it as far as KiCad is concerned, so the
+    others were taken away again as needless and 1.8 A went through one 0.2 mm hole."""
+    B.place_footprint(board, "TestPoint:TestPoint_Pad_3.0x3.0mm", "TP1", "GND", 110, 115)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 135, 115)
+    R.assign_net(board, "GND", ["TP1.1", "R1.2"])
+    R.add_zone(board, "GND", layer="B.Cu", fill=True)
+    route_board(board, plan=PLAN)
+    pads, vias = _ground(board)
+    near = {p.GetParentFootprint().GetReference(): sum(_gap(p, v) < NEAR for v in vias) for p in pads}
+    assert near == {"TP1": 3, "R1": 1}
