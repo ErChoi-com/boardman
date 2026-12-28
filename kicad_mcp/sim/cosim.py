@@ -745,6 +745,10 @@ class Cosim:
         """Keep these nets' voltages too; ngspice takes them only before the circuit's first step."""
         self.board.save |= {f"v({_node(n)})" for n in nets if _node(n) != "0"}
 
+    def fed(self) -> float | None:
+        """The volts supply() moves, as they are set now."""
+        return self._want[self.board.host][1] if self.board.host else None
+
     def supply(self, volts: float):
         """The USB host's voltage at its connector."""
         if not self.board.host:

@@ -313,6 +313,8 @@ class Signals:
                 elif head == "led":
                     d = s.get("leds", {}).get(name) or {}
                     v = float(d.get("duty", 1.0 if d.get("on") else 0.0))
+                elif head == "supply":
+                    v = self.circuit.fed() if self.circuit else None
                 elif head == "turn":
                     v = self.turned.get(name, 0)
                 elif head == "load":

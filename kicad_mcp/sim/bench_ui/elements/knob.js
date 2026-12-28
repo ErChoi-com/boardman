@@ -9,7 +9,7 @@ Bench.element("knob", {
     const way = s("path", { fill: "none", stroke: "var(--hot)", "stroke-width": 5, "stroke-linecap": "round" });
     const mark = s("line", { x1: 60, y1: 26, x2: 60, y2: 42, stroke: "#fff", "stroke-width": 4, "stroke-linecap": "round" });
     const dial = s("g", { "pointer-events": "none" }, s("circle", { cx: 60, cy: 60, r: 38, fill: me.props.colour }), mark);
-    const text = s("text", { x: 60, y: 118, "text-anchor": "middle", "font-size": 14, "font-weight": 600, fill: "var(--ink)", class: "num" });
+    const text = s("text", { x: 60, y: 118, "text-anchor": "middle", "font-size": 14, "font-weight": 600, fill: "var(--ink)", class: "num", text: "–" });
     const node = s("g", { tabindex: 0, role: "slider", "aria-label": me.cfg.title, "aria-valuemin": min, "aria-valuemax": max }, s("circle", { cx: 60, cy: 60, r: 56, fill: "transparent" }),
       s("path", { d: arc(60, 60, 48, -A, A), fill: "none", stroke: "var(--well)", "stroke-width": 5, "stroke-linecap": "round" }), way, dial);
     let value = min, mine = 0;

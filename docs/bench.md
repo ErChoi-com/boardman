@@ -11,6 +11,11 @@ python -m kicad_mcp.bench examples/room-station/board examples/room-station/firm
 Or ask Claude to open a bench: `bench_open` does the same, and `bench` works and changes the page that is open. The page
 answers only on this computer (127.0.0.1) and loads nothing from elsewhere.
 
+![The gamepad's bench: the board, its buttons and sticks on the left, what the firmware does on the right](bench/gamepad.png)
+
+Another board and program, another page: [a thermostat with a display](bench/room-station.png),
+[the gamepad with its circuit](bench/gamepad-circuit.png), [on a phone](bench/gamepad-phone.png).
+
 ## Live and Circuit
 
 - **Live** runs the firmware in its simulator at about the board's own pace, or slower when the computer can't keep up (the

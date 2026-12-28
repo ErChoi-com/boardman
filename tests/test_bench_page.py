@@ -330,6 +330,7 @@ def test_the_circuit_behind_the_same_page(work):
         assert settle()["mode"] == "circuit"
         r = T.bench(b.id, run_s=0.004)
         (volts, lo, hi), supply = r["volts"]["SET_POINT"], r["elements_show"]["volts:+3V3"][0]
+        assert r["elements_show"]["supply"] == 5, r
         assert lo <= volts <= hi and abs(volts - 1.0) < 0.05 and 3.2 < supply < 3.4, r
         T.bench(b.id, mode="live")
         T.bench(b.id, set={"input:SET_POINT": 2.5}, press=["BTN_MENU"])
