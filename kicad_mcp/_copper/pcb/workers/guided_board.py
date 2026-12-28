@@ -23,6 +23,7 @@ import math
 import os
 import sys
 import traceback
+import zlib
 
 MARK = "@@COPPER_RESULT@@"
 
@@ -670,6 +671,8 @@ def handle(req):
     b = P.LoadBoard(path)
     if b is None:
         raise WorkerError("pcbnew could not load %s" % path, "LOAD_FAILED")
+    with open(path, "rb") as f:         # new tracks are labelled by what is asked of which board, not at random: a saved board's order hangs on it
+        P.KIID.SeedGenerator(zlib.crc32(json.dumps(req.get("ops"), sort_keys=True).encode(), zlib.crc32(f.read())))
     ctx = {"modified": False, "needs_fill": False}
     results = []
     for o in req.get("ops", []):

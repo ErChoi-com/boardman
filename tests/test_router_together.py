@@ -241,8 +241,9 @@ def test_the_vias_of_other_supply_pads_move_over_for_one_that_has_no_place(board
     R.assign_net(board, "GND", [f"R{i}.1" for i in range(3)])
     R.assign_net(board, "A", [f"R{i}.2" for i in range(3)])
     R.add_zone(board, "GND", layer="In1.Cu", fill=True)
-    places = [(115.0 + 3 * i, 117.0) for i in range(3)]
+    places = [(113.0, 117.0), (116.4, 117.0), (119.2, 117.0)]       # each nearest to the pad before its own
     may = {"R0.1": (1, 0), "R1.1": (2, 1), "R2.1": (2,)}
+    monkeypatch.setattr(power, "_share_via", lambda *a: None)
     monkeypatch.setattr(power, "dogbone_candidates", lambda pad, via, clearance: [(places[i], places[i]) for i in may[pad.name]])
     assert _at(board, monkeypatch, "detail", lambda ctx: {k: r["site"] for k, r in ctx.history["power"]["dogbones"].items()}) == {
         f"R{i}.1": places[i] for i in range(3)}
@@ -293,3 +294,18 @@ def test_a_long_way_round_is_laid_again_through_a_gap_the_usual_grid_misses(boar
     assert data["laid_again"] >= 1 and data["saved_mm"] > 20 and mm < 20, (data, mm)
     monkeypatch.setattr(room, "FINER", 1.0)
     assert _at(board, monkeypatch, "detail", do)[1] > 40
+
+
+def test_the_same_board_gives_the_same_file(crowded, tmp_path):
+    """Two processes, each with its own order of Python's sets: the saved boards are the same byte for byte, the tracks' labels too. KiCad draws
+    those at random and orders a saved board's tracks by them, so the next step met them in another order each time."""
+    import os
+    import subprocess
+    import sys
+    was, got = Path(crowded).read_bytes(), []
+    for order in ("1", "2"):
+        Path(crowded).write_bytes(was)
+        subprocess.run([sys.executable, "-c", f"from kicad_mcp.pcb.guided_route import route_board as r; r({str(crowded)!r}, plan={PLAN!r})"],
+                       check=True, capture_output=True, env={**os.environ, "PYTHONHASHSEED": order, "PYTHONPATH": str(Path(together.__file__).parents[4])})
+        got.append(Path(crowded).read_bytes())
+    assert got[0] == got[1] and got[0].count(b"(segment") > 30

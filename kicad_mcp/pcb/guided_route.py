@@ -6,6 +6,9 @@ board gives the same copper.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
 from collections import Counter
 from fnmatch import fnmatch
@@ -93,6 +96,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     need = _least(plan, wide)
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
+    _labels(was, json.dumps(plan, sort_keys=True, default=str))
     given, whole = plan, _kept_whole(load(board_path), plan) if ripup in ("none", "move") and not dry_run else None
     plan = whole or plan        # the planes stay whole for as long as anything else is a way
     try:
@@ -164,10 +168,17 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         raise
     finally:
         forget(board_path)
+        _labels(os.urandom(16))
     if out.get("written") and not out.get("failed"):    # how to do better is for a board that isn't finished
         for k in _ADVICE:
             out.pop(k, None)
     return out
+
+
+def _labels(*of) -> None:
+    """KiCad names every new track with a random label, and orders the tracks of a saved board by it: the next step then meets them in another
+    order each time. From here on the labels follow from what is given: the same board and plan, the same labels."""
+    pcbnew.KIID.SeedGenerator(int.from_bytes(hashlib.sha256(repr(of).encode()).digest()[:4], "big"))
 
 
 def _work(answer: dict) -> int:
