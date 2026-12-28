@@ -708,7 +708,8 @@ def finish(deps: Dependencies, items: list[dict], states: dict[str, State], a) -
     ways, left = {}, {}
     for i in todo:
         way = {"pip": i["packages"]} if "packages" in i else installer.way(i)
-        never = [d for d in i["needs"] if d in left or d in states and states[d].how == "unsupported"]
+        # one that comes with another is not there yet either, but will be
+        never = [d for d in i["needs"] if d in left and deps.items[d].get("comes_with") not in ways or d in states and states[d].how == "unsupported"]
         if never and "comes_with" not in i:
             left[i["name"]] = f"needs {', '.join(short(deps.items[d]) for d in never)} first"
         elif states[i["name"]].hidden:
@@ -790,6 +791,9 @@ def carry_out(deps: Dependencies, items: list[dict], ways: dict, installer: Inst
         name = i["name"]
         if states[name].ok:
             continue
+        for d in i["needs"]:
+            if d in states and not states[d].ok and "comes_with" in deps.items[d]:
+                states[d] = check(deps, deps.items[d])      # what it comes with may have been installed by now
         if lacks := [d for d in i["needs"] if d in states and not states[d].ok]:
             left[name] = f"needs {', '.join(short(deps.items[d]) for d in lacks)} first"
             continue

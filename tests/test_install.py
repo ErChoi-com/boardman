@@ -266,6 +266,18 @@ def test_what_comes_with_another_is_found_once_that_is_there(desk):
     assert code == 1 and "2 of 3 are there" in said and "NOT DONE: The lost" in said and "comes with The whole" in said, said
 
 
+def test_one_that_needs_what_comes_with_another_is_installed_in_the_same_run(desk):
+    """The Pico SDK's examples on Windows: they need the C++ library, which comes with the compiler."""
+    desk.item("whole", get=[desk.archive("whole-1", {"part.txt": "x"})], folder=["{tools}/whole-1"])
+    desk.item("part", needs=["whole"], comes_with="whole", file=["{whole}/part.txt"])
+    desk.item("lost", needs=["whole"], comes_with="whole", file=["{whole}/lost.txt"])
+    desk.item("on-part", needs=["part"], get=[desk.archive("on-1", {"a": "x"})], folder=["{tools}/on-1"])
+    desk.item("on-lost", needs=["lost"], get=[desk.archive("on-2", {"a": "x"})], folder=["{tools}/on-2"])
+    code, said = desk.run("--yes")
+    assert code == 1 and "3 of 5 are there" in said and (desk.tools / "on-1" / "a").is_file(), said
+    assert "needs The lost first" in said and not (desk.tools / "on-2").exists()
+
+
 def test_one_that_was_left_out_does_not_break_the_one_that_comes_with_it(desk):
     desk.item("whole", get=[desk.archive("whole-1", {"part.txt": "x"})], folder=["{tools}/whole-1"])
     desk.item("part", needs=["whole"], comes_with="whole", file=["{whole}/part.txt"])
