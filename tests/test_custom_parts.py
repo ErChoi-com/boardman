@@ -122,6 +122,10 @@ def test_generated_symbols_are_usable(project):
         got = placed["pins"]
         assert len(got) == len(pins), f"{len(got)} pins placed, {len(pins)} defined"
         spots = set()
+        at = {p["pin"].split(".", 1)[1]: (p["x_mm"], p["y_mm"]) for p in got}
+        for side, along in (("left", 1), ("right", 1), ("top", 0), ("bottom", 0)):      # as listed: downwards, rightwards
+            row = [at[p["number"]][along] for p in pins if p.get("side") == side]
+            assert row == sorted(row), f"{side} pins out of order: {row}"
         for p in got:
             for v in (p["x_mm"], p["y_mm"]):
                 assert abs(v / 1.27 - round(v / 1.27)) < 1e-6, f"pin {p['pin']} off grid at {v}"

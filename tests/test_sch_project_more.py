@@ -723,7 +723,8 @@ def test_netclass_directive_assigns_the_class(project):
         M.add_netclass_directive(sch, case[1], pin=case[0])
         return classes()
 
-    P.postcondition(f, gen, lambda case, cls: cls[case[0]] == case[1] or cls, seeds=range(4))
+    # a net flagged twice has both classes; the flag beside the pin and not on it gives none
+    P.postcondition(f, gen, lambda case, cls: case[1] in (cls[case[0]] or "").split(","), seeds=range(4))
 
 
 def test_backannotate_copies_board_footprints_and_is_idempotent(board, project):
