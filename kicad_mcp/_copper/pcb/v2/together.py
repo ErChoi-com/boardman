@@ -20,6 +20,7 @@ TOP = 60.0              # ... and never more: beyond it a track goes round half 
 HEAT, HEAT_GROWS = 0.1, 0.01    # mm a spot gets dearer for good each time two lay across there, and how much more per mm a crossing costs by then
 SPOT = 0.25             # mm: crossings this close are one spot
 REACH, FARTHEST = 5.0, 40.0     # mm a search may look to the side of the direct way; doubled for a connection that finds none, up to this
+LONGER = 8              # rounds in which it still lies across something before a connection looks twice as far to the side
 EFFORT = 12.0           # these searches may look at this many times as much as the first ones did
 ROUNDS = 60
 PATIENCE = 20           # rounds without a better board, once a crossing costs TOP, until it's over
@@ -167,7 +168,7 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
 def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
     """The rounds of one try, how many; the state is then the best legal board they came by."""
     state, mem = ctx.state, rp.memory(ctx)
-    may, reach, heat, cold = set(signals), {}, {}, list(ctx.history.get("points") or ())
+    may, reach, heat, cold, stuck = set(signals), {}, {}, list(ctx.history.get("points") or ()), {}
 
     def missing() -> list[int]:
         return [i for i in signals if state.status(i) != "routed"]
@@ -212,6 +213,10 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                     k = round(x / SPOT), round(y / SPOT), layer
                     heat[k] = heat.get(k, 0) + HEAT + HEAT_GROWS * price
             ctx.history["points"] = [*cold, *((x * SPOT, y * SPOT, SPOT, mm, layer) for (x, y, layer), mm in heat.items())]
+            for i in clashes:               # what no way close by is free for looks further out: there may be room there
+                stuck[i] = stuck.get(i, 0) + 1
+                if stuck[i] >= LONGER and reach.get(i, REACH) < FARTHEST:
+                    reach[i], stuck[i] = 2 * reach.get(i, REACH), 0
             price = min(TOP, price * grow)
             todo = [i for i in signals if i in clashes or state.status(i) != "routed"]
     finally:

@@ -66,6 +66,27 @@ def _open(ctx) -> int:
 
 
 
+def test_a_connection_that_stays_stuck_looks_further_to_the_side(board, monkeypatch):
+    """A wall with a gap for two of eight tracks straight ahead and a wide one 22 mm to the side. The search looked 5 mm to the side and further only
+    when it found no way at all; but here a way across the others is always found. An old interface card with room along its edge ended with 16 of
+    153 connections open for that, and 0 with this."""
+    for i in range(4):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", f"R{i}", "1k", 110 + 2 * i, 108, rotation_deg=90)
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", f"C{i}", "1k", 110 + 2 * i, 132, rotation_deg=90)
+        R.assign_net(board, f"N{i}", [f"R{i}.1", f"C{i}.2"])
+        R.assign_net(board, f"M{i}", [f"R{i}.2", f"C{i}.1"])
+    for x0, x1 in ((101, 112.7), (113.7, 135), (141, 149)):
+        pcb_extra.add_keepout(board, [[x0, 119], [x1, 119], [x1, 121], [x0, 121]], layers=["F.Cu", "B.Cu"])
+
+    def do(ctx):
+        rep = together.run(ctx, Budget(6_000_000))
+        assert not [p for p in ctx.state.pieces() if ctx.oracle.piece_ok(p)]
+        return rep.data["after"]
+    assert _at(board, monkeypatch, "detail", do) == 0
+    monkeypatch.setattr(together, "LONGER", 999)
+    assert _at(board, monkeypatch, "detail", do) >= 2
+
+
 def test_tracks_that_cross_sort_themselves_out(crowded, monkeypatch):
     """From nothing: all sixteen planned at once. What is left at the end is legal, copper that is fixed has not moved, and twice is the same twice."""
     def do(ctx):
