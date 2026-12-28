@@ -34,7 +34,8 @@ HOW_TO_GET = ("Linux: apt install verilator g++. Windows: in MSYS2, pacman -S mi
               "mingw-w64-ucrt-x86_64-gcc, then VERILATOR=C:\\msys64\\ucrt64\\bin")
 LIBRARY = "chip.dll" if sys.platform == "win32" else "chip.so"
 # --x-initial unique: a register starts random until something sets it (the harness gives the seed). A wire that is read and that nothing
-# drives would get such a value too, the same in every run, and a test can pass by it: so that is an error
+# drives would get such a value too, the same in every run, and a test can pass by it: so that is an error.
+# An output of a module inside the chip that nothing drives is one too, also where nobody reads it: drive it, or lint_off UNDRIVEN around it
 # --no-skip-identical: always read the Verilog. By itself Verilator leaves a folder as it is when the files' sizes and times are the ones it knows,
 # which on Windows is also so for a file saved again within the same moment
 VERILATE = ["--cc", "--prefix", "Vchip", "--no-timing", "--assert", "--x-initial", "unique", "--x-assign", "unique", "-Wwarn-UNDRIVEN",

@@ -45,6 +45,11 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - simulate(): nets /OUT and OUT are given as one
 - hid_report.py: a usage range followed by a single usage, a second range, and 4-byte usages give wrong names; a 16-bit maximum written 0x25 0xFF reads 65535
 
+## From the audit of draft pull request 43
+- own chips: an output of a module inside the chip that nothing drives and nobody reads stops the build as an undriven wire
+- a design file that has a second name (a hard link): the other name keeps the old text
+- an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
+
 ## Left out of the connection fixes (0e40d2b)
 - router, autoplace and moving a part with its wires pass over a part whose drawing is missing, without naming it
 - all other schematic tools go by the Reference field: on a copied sheet (smps-com) "R9" is not found, "R2" gets the first of eight

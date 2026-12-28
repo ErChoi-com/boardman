@@ -674,3 +674,14 @@ def test_the_tables_ratings_are_the_datasheets_limits():
                         "LM317T": {"i_max": 1.5, "vdo": 3.0}}.items():
         d, src = _S()._data(NS(parts={"U1": {"value": value}}, it={"parts": {}}), "U1")
         assert {k: d[k] for k in want} == want and "table" in src["i_max"], (value, d)
+
+
+def test_whether_a_buck_needs_a_catch_diode_is_read_however_it_is_written():
+    """Descriptions in the words that KiCad's libraries and makers use. Catches: 'non synchronous' with a space read as synchronous, so a missing catch
+    diode isn't named; 'a synchronous buck' read as asynchronous."""
+    def gen(rng):
+        need = rng.random() < 0.5
+        word = rng.choice(["non-synchronous", "nonsynchronous", "non synchronous", "Non-Synchronous", "asynchronous", "not synchronous"] if need else ["synchronous", "a synchronous", "Synchronous"])
+        return {"need": need, "text": f"{rng.choice(['3A', '2MHz', '', '4.5 to 28V input,'])} {word} {rng.choice(['step-down', 'buck converter', 'Step Down Regulator'])}, SOT-23"}
+    P.matches_reference(lambda c: _S()._needs_catch({"value": "XYZ1", "description": c["text"]}), lambda c: c["need"], gen, seeds=range(60))
+    assert _S()._needs_catch({"value": "XYZ1", "description": "3A buck converter"}) is None

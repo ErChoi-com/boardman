@@ -944,7 +944,7 @@ def _needs_catch(info) -> bool | None:
     for p, need in _CATCH:
         if p.match(str(info.get("value", "")).strip()):
             return need
-    m = re.search(r"(non-?|a)?synchronous", str(info.get("description", "")), re.I)
+    m = re.search(r"(no[nt][-\s]*|a)?synchronous", str(info.get("description", "")), re.I)
     return bool(m[1]) if m else None
 
 
