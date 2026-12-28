@@ -253,3 +253,15 @@ def test_pushed_settings_of_a_report_come_back_with_pop():
                 now[what] = n
         return out
     P.matches_reference(fields, ref, gen, seeds=range(150))
+
+
+# ----------------------------------------------------------------------------- the circuit checks
+def test_a_part_added_to_one_check_is_not_on_the_next():
+    """Catches: the cached netlist shared between checks, so a part one check adds (as test_circuit_props does, or a what-if) quietly sits on every
+    board built after it. No ngspice, so it is here."""
+    import test_circuit_props as T
+    from kicad_mcp.checks.design_check import load_intent
+    T._clamp_board(vbr=5.6, clamp=[[5.0, 6.3]])
+    sch = str(T.BOARD / "gamepad.kicad_sch")
+    B = T.C.Board(sch, load_intent(T._intent(), sch))
+    assert "D99" not in B.parts and "D99" not in B.models

@@ -251,13 +251,3 @@ def test_a_two_pin_clamp_on_a_data_line_counts_for_the_strike(monkeypatch):
     monkeypatch.setattr(C, "Board", lambda *_: B)
     rows = {r["name"]: r for r in C.circuit_layer(sch, it, seeds=range(1))[0]}
     assert "has no ESD rating" in rows["esd_on_data_lines"]["failure"], rows["esd_on_data_lines"]
-
-
-def test_a_part_added_to_one_check_is_not_on_the_next():
-    """Catches: the cached netlist shared between checks, so a part one check adds (as the clamp
-    tests do, or a what-if) quietly sits on every board built after it."""
-    _clamp_board(vbr=5.6, clamp=[[5.0, 6.3]])
-    from kicad_mcp.checks.design_check import load_intent
-    sch = str(BOARD / "gamepad.kicad_sch")
-    B = C.Board(sch, load_intent(_intent(), sch))
-    assert "D99" not in B.parts and "D99" not in B.models
