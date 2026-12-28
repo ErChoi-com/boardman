@@ -47,6 +47,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 
 ## From the audit of draft pull request 43
 - own chips: an output of a module inside the chip that nothing drives and nobody reads stops the build as an undriven wire
+- the clock that a program sets (PLL) is held against the pin file's sysclk_hz in run_firmware on F0, F4, F7 and L0; not on an F1 (Renode doesn't give its RCC back) and not on the bench or in cosimulate
 - a design file that has a second name (a hard link): the other name keeps the old text
 - an STM32F1 as SPI slave with its inputs floating is judged as three dead lines (not reachable while Renode has no SPI for it), and a timer's input capture on an F1 is listed as set up otherwise
 

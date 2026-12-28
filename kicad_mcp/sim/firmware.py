@@ -1261,7 +1261,7 @@ def _event_lines(inputs, S: _Sch | None, ex: dict, seconds: float) -> list:
 NO_FAULT_REGISTERS = ("stm32f0", "stm32l0")        # Cortex-M0 and M0+: that they stopped in a fault is all they tell
 
 
-def _looked_at(cpu: str, part: str, firmware: str | None, leds: dict) -> dict:
+def _looked_at(cpu: str, part: str, firmware: str | None, leds: dict, S=None) -> dict:
     """What run_firmware reads of an STM32 when the run ends: {registers: {name: address}, chip, pins, periph}. Empty for other chips."""
     from .bench import repl_info
     if not cpu.startswith("stm32"):
@@ -1269,8 +1269,14 @@ def _looked_at(cpu: str, part: str, firmware: str | None, leds: dict) -> dict:
     periph, chip = repl_info(cpu)["periph"], chip_of([part])
     fw = read_firmware(firmware) if firmware else {"pins": {}}
     counting = {n: d["addr"] for n, d in periph.items() if d["type"] == "Timers.STM32_Timer"}
-    return {"registers": {"SysTick": 0xE000E010, **{f"{n}.CR1": at for n, at in counting.items()}, **stm32_setup.probe({*fw["pins"], *(d["pin"] for d in leds.values())}, chip, periph)},
-            "rcc": rcc_address(chip.facts["series"]) if chip else 0, "enables": stm32_setup.watch(chip), "chip": chip, "fw": fw, "periph": periph, "part": part, "leds": leds}
+    series = chip.facts["series"] if chip else ""
+    settings = {f"RCC.{r}": rcc_address(series) + o for r, o in stm32_clocks.SETTINGS[series][0].items()} if series in stm32_clocks.SETTINGS else {}
+    hse = None
+    if settings and S is not None:
+        from .bench_worker import _crystal
+        hse = _crystal(S, stm32_clocks.HSE_PINS[series])[1]
+    return {"registers": {"SysTick": 0xE000E010, **settings, **{f"{n}.CR1": at for n, at in counting.items()}, **stm32_setup.probe({*fw["pins"], *(d["pin"] for d in leds.values())}, chip, periph)},
+            "rcc": rcc_address(chip.facts["series"]) if chip else 0, "enables": [*stm32_setup.watch(chip), *(rcc_address(series) + o for o in stm32_clocks.WRITTEN.get(series, ()))], "hse": hse, "chip": chip, "fw": fw, "periph": periph, "part": part, "leds": leds}
 
 
 def _after_run(look: dict, end: dict, elf: str) -> tuple[list, list, list, set]:
@@ -1293,7 +1299,10 @@ def _after_run(look: dict, end: dict, elf: str) -> tuple[list, list, list, set]:
         unchecked += [f"{ref} on {d['pin']}: a peripheral drives the pin, and Renode's STM32F1 ports pass nothing of that on, so the LED shows nothing. For a "
                       f"timer's channel give the pin's function in the pin file ({d['pin']}: TIM3_CH1, say)"
                       for ref, d in sorted(look["leds"].items()) if "timer" not in d and stm32_setup.mode("stm32f1", regs, d["pin"])[0] == "af"]
-    return errors + e, other, unchecked, counting
+    series = chip.facts["series"]
+    clock = stm32_clocks.core_clock(series, {r: regs[f"RCC.{r}"] for r in stm32_clocks.SETTINGS[series][0]}, switched_on, look["hse"]) if series in stm32_clocks.SETTINGS else None
+    wrong, unknown = stm32_clocks.disagrees(look["fw"], look["part"], clock)
+    return errors + e + [wrong] * bool(wrong), other, unchecked + [unknown] * bool(unknown), counting
 
 
 def _is_real(at: int, part: str) -> bool | None:
@@ -1493,7 +1502,7 @@ def run_firmware(schematic: str | None = None, elf: str | None = None, firmware:
             f"machine LoadPlatformDescription {_mon_path(ex['repl'])}",
             f"sysbus LoadELF {_mon_path(elf)}", RESET_VECTORS, f"logLevel {RENODE_LOG_LEVEL}", "logLevel 2 sysbus",   # its warnings: see NOTHING_THERE
             _TAP % {"dir": d, "leds": leds}, *map(_lasting, _hold_lines(ex["held"])), "emulation SetGlobalAdvanceImmediately true"]
-    look = _looked_at(ex["cpu"], next(n for n in S.part_names if renode_cpu(n)), firmware, ex["leds"])
+    look = _looked_at(ex["cpu"], next(n for n in S.part_names if renode_cpu(n)), firmware, ex["leds"], S)
     if look:
         resc.append(_RCC_TAP % {"rcc": look["rcc"], "registers": look["enables"]})
     chip_paths = {d["path"]: d["ref"] for d in ex["attached"] if "chip" in d}

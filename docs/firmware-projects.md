@@ -59,7 +59,8 @@ the simulation read it. On an STM32F103 `run_firmware` needs it to show a PWM on
 
 The simulated SysTick and timers run at the clock that the pin file gives: `"sysclk_hz"` in `pins.json` (the core's), or a `.ioc` file's
 clock tree. When your program sets an APB prescaler, put it beside: `"apb1_prescaler": 4, "apb2_prescaler": 2`. Or give the timers' own clocks,
-`"apb1_timer_hz"` and `"apb2_timer_hz"`. What is missing there is taken as the least that the chip allows, and `not_modelled` says so. An H7 needs none of
+`"apb1_timer_hz"` and `"apb2_timer_hz"`. What is missing there is taken as the least that the chip allows, and `not_modelled` says so. On an F0, F4, F7 or L0
+`run_firmware` also reads which clock the program itself set, and says when that isn't the pin file's `sysclk_hz`. An H7 needs none of
 this: Renode follows the clock registers that the program writes, and takes the crystal's frequency from the schematic.
 
 ## What running it does not show

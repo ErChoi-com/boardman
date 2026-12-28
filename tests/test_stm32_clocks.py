@@ -66,6 +66,13 @@ void Reset_Handler(void)
     R(0x58024400) |= 1 << 16; while (!(R(0x58024400) & 1 << 17)) { } R(0x58024410) = 2;
 #endif
 #endif
+#ifdef PLL_F0
+    R(0x40021004) = 10 << 18; R(0x40021000) |= 1 << 24; while (!(R(0x40021000) & 1 << 25)) { } R(0x40021004) |= 2;   /* HSI / 2 x 12 */
+#endif
+#ifdef PLL_F4
+    R(0x40023804) = 16 | 336 << 6 | 1 << 16 | 7 << 24; R(0x40023800) |= 1 << 24; while (!(R(0x40023800) & 1 << 25)) { }     /* HSI / 16 x 336 / 4 */
+    R(0x40023808) = 4 << 10; R(0x40023808) |= 2;
+#endif
 #ifndef FORGET
     R(GPIOEN) |= GPIOBITS; R(APB1ENR) |= 3;
 #endif
@@ -283,3 +290,45 @@ def test_the_clocks_of_a_right_program_pass(part, mhz, apb1, apb2, slow):
     findings, unknown = R._clock_rules(S, {"sysclk_hz": mhz * 1_000_000, "apb1_prescaler": apb1, "apb2_prescaler": apb2})
     assert [f["why"][:4] for f in findings] == (slow or []), findings
     assert [part in u["why"] and "apb2_prescaler" in u["why"] for u in unknown] == [True] * (slow is None), unknown
+
+
+def test_the_clock_a_program_sets_is_read_from_its_registers():
+    """Settings written into the registers by the reference manuals' layouts (RM0091, RM0090, RM0376), and their Hz by the clock tree's formula. Catches: a
+    field at a neighbour's bits, PLLP's code taken for the divisor, the fixed HSI/2 of an F0 forgotten, HPRE's gap (no 32) missed, an L0's MSI range."""
+    dividers = [1, 2, 4, 8, 16, 64, 128, 256, 512]
+
+    def gen(rng):
+        series, hse, ahb = rng.choice(["stm32f0", "stm32f4", "stm32f7", "stm32l0"]), rng.choice([None, 8e6, 12e6, 25e6]), rng.choice(dividers)
+        hpre = dividers.index(ahb) + 7 if ahb > 1 else rng.randrange(8)
+        wrote = {}
+        if series == "stm32f0":
+            mul, div, sw, src = rng.randint(2, 16), rng.randint(1, 16), rng.randrange(4), rng.randrange(4)
+            pll = (8e6 / 2, 8e6 / div, hse and hse / div, 48e6 / div)[src]
+            hz = (8e6, hse, pll and pll * mul, 48e6)[sw]
+            regs, wrote = {"CFGR": sw | sw << 2}, {0x04: hpre << 4 | src << 15 | mul - 2 << 18 | sw, 0x2C: div - 1}
+        elif series == "stm32l0":
+            (code, mul), div, sw, high, by4, msi = rng.choice(list(enumerate((3, 4, 6, 8, 12, 16, 24, 32, 48)))), rng.randint(2, 4), rng.randrange(4), rng.random() < 0.5, rng.random() < 0.3, rng.randrange(7)
+            hsi = 4e6 if by4 else 16e6
+            hz = (65536 * 2 ** msi, hsi, hse, (hse if high else hsi) and (hse if high else hsi) * mul / div)[sw]
+            regs = {"CR": by4 << 3 | 1, "ICSCR": msi << 13 | 0x10, "CFGR": sw | hpre << 4 | high << 16 | code << 18 | div - 1 << 22}
+        else:
+            m, n, p, r, sw, high = rng.randint(2, 63), rng.randint(50, 432), rng.choice([2, 4, 6, 8]), rng.randint(2, 7), rng.randrange(4), rng.random() < 0.5
+            vco = (hse if high else 16e6) and (hse if high else 16e6) / m * n
+            hz = (16e6, hse, vco and vco / p, vco and vco / r)[sw]
+            regs = {"PLLCFGR": m | n << 6 | p // 2 - 1 << 16 | high << 22 | 7 << 24 | r << 28, "CFGR": sw | sw << 2 | hpre << 4 | 5 << 10}
+        return series, regs, wrote, hse, hz and hz / ahb
+    P.matches_reference(lambda c: K.core_clock(*c[:4])[0], lambda c: c[4], gen, eq=lambda a, b: a == b or None not in (a, b) and a == pytest.approx(b, rel=1e-9), seeds=range(400))
+    assert K.core_clock("stm32h7", {}, {}, None) is None
+
+
+@pytest.mark.parametrize("chip, flag, mhz", [("STM32F072CBT6", "-DPLL_F0", 48), ("STM32F405RGT6", "-DPLL_F4", 84)])
+def test_a_pll_that_the_pin_file_does_not_know_is_told(work, chip, flag, mhz):
+    """The program raises the clock, the pin file still has the old one: PWM and ticks ran six times too slow with errors []. Catches: that silence, and
+    a complaint where the two agree or the crystal's frequency isn't known."""
+    sch, pins, elf = _made(work, chip, "", flag)
+    said = json.loads((work / f"{chip}.json").read_text(encoding="utf-8"))
+    for hz, wrong in ((mhz, False), (8, True)):
+        (work / "p.json").write_text(json.dumps({**said, "sysclk_hz": hz * 1_000_000}), encoding="utf-8")
+        out = F.run_firmware(sch, elf, str(work / "p.json"), seconds=0.01, out_dir=str(work / "r"))
+        assert [f"core at {mhz} MHz (PLL from HSI)" in e and "sysclk_hz 8 MHz" in e for e in out["errors"]] == [True] * wrong, out["errors"]
+        assert not [n for n in out["not_modelled"] if n.startswith("clock:")], out["not_modelled"]
