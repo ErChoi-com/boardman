@@ -27,6 +27,7 @@ import time
 
 from ..guided import astar, geom
 from . import search as srch
+from . import power as _power
 from . import window as wnd
 from .types import (CHARGE_PATTERN, CHARGE_SEARCH, CHARGE_WINDOW, ORACLE_CHECKS_PER_UNIT, Blocker, Budget, ConnV2, Ctx,
                     StageReport, Terminal, q)
@@ -41,6 +42,9 @@ WIDE_GROW, WIDE_PAD = 0.25, 5.0
 BOX_MARGIN = 1.0              # mm added round the corridor tiles
 RING_MM = 1.0                 # one "ring" when there is no tile graph
 STUB_REACH = 1.6              # mm beyond the pad a start / end stub may reach for a free cell
+THIN_REACH = 2.0              # mm beyond the pad a thinner stub may reach for a place where the full width fits (_thin_starts)
+THIN_COST = 4.0               # what a mm of it counts for
+THIN_SPAN = 0.2               # mm: it is widened in pieces this short
 TEE_RADIUS = 0.75             # x pitch: cells this close to same-net copper are tee targets
 TOUCH = 2e-6                  # mm: two points this close are the same point
 BEND_STATE_CELLS = 0          # windows with at most this many states search with bend_state (0 = never)
@@ -410,7 +414,59 @@ def _term_cells(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, s
                         break
                 last = c
                 t += p
+    return out or _thin_starts(ctx, conn, win, term, width, lays, soft, victims)
+
+
+def _thin_starts(ctx: Ctx, conn: ConnV2, win: Window, term, width: float, lays, soft: bool, victims=None) -> dict:
+    """``_term_cells`` for a pad the track can't leave at its width: the cells along 8 rays, up to ``THIN_REACH`` beyond the
+    pad, that are free at full width and reached by a thinner stub (``conn.pin_neck`` at least). The pads of a fine-pitch
+    part leave no more than that, and they stay where they are; a track in the way could go, so it is no reason.
+    Each mm of thin stub counts ``THIN_COST`` times: the shortest that will do."""
+    pad = _pad_extent(ctx, term.pad) / 2
+    if not 0 < conn.pin_neck < width - 1e-9 or not pad:
+        return {}
+    g, p, orc = win.grid, win.pitch, ctx.oracle
+    arr, cmul, nid = (win.cm.S if soft else win.cm.occ), win.cmul, win.net_id
+    px, py, cl, out = q(term.x), q(term.y), conn.clearance or None, {}
+    for l in term.layers:
+        if l not in lays or l not in win.lidx or _leaves(ctx, conn, term, l, width, pad):
+            continue
+        base = win.lidx[l] * g.G
+        for dx, dy in astar.DIRS:
+            k = p * (1.0 if (dx == 0 or dy == 0) else SQ)
+            at, last, mine = (px, py), None, set()
+            for n in range(1, int((pad + THIN_REACH) / p) + 1):
+                x, y = px + dx * k * n, py + dy * k * n
+                if not (win.box[0] <= x <= win.box[2] and win.box[1] <= y <= win.box[3]):
+                    break
+                b = orc.seg_ok(l, *at, x, y, conn.pin_neck, conn.net, cl)
+                if b is not None:
+                    if not soft or b.static or b.piece is None:
+                        break
+                    mine.add(b.piece)
+                at = (x, y)
+                ix, iy = g.cell(x, y)
+                c = base + iy * g.W + ix
+                if c == last or arr[c] not in (0, nid) or cmul is not None and cmul[c] < 0:
+                    continue
+                last, end = c, (g.mx(ix), g.my(iy))
+                g0 = math.hypot(end[0] - px, end[1] - py) / p * THIN_COST
+                if (c not in out or g0 < out[c][0]) and (soft or orc.seg_legal(l, px, py, *end, conn.pin_neck, conn.net, cl)):
+                    out[c] = (g0, ("thin", px, py, *end))
+                    if victims is not None:
+                        victims |= mine
     return out
+
+
+def _leaves(ctx: Ctx, conn: ConnV2, term, layer: int, width: float, pad: float) -> bool:
+    """Whether a track of this width could leave the pad straight on this layer, were it not for tracks that could move."""
+    orc, blind = ctx.oracle, ctx.oracle.blind
+    orc.blind = True
+    try:
+        return any(orc.seg_legal(layer, term.x, term.y, term.x + dx * k * (pad + width), term.y + dy * k * (pad + width), width, conn.net, conn.clearance or None)
+                   for dx, dy in astar.DIRS for k in (1.0 if (dx == 0 or dy == 0) else SQ,))
+    finally:
+        orc.blind = blind
 
 
 def _tee_cells(win: Window, lays, soft: bool, segs, vias, out: dict) -> None:
@@ -648,10 +704,20 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
             runs[-1][1].append(xy)
     win.last_reject = None
     src, tgt = win.ends or ({}, {})
+    tw, thin = max(conn.width, width), ([], [])
     for which, anchor in ((0, src.get(path[0])), (-1, tgt.get(path[-1]))):
         if anchor is None:
             continue
         lay = runs[which][0]
+        if anchor[0] == "thin":             # from the pad to where the width fits, as wide as goes; then on from there
+            _k, px, py, x, y = anchor
+            spans = _power.neck_split(orc, lay, px, py, x, y, width, conn.pin_neck, net, cl, min_span=THIN_SPAN)
+            if spans is None:
+                win.last_reject = ("end", lay, path[which])
+                return orc.seg_ok(lay, px, py, x, y, conn.pin_neck, net, cl) or _generic_blocker(lay, (x, y))
+            thin[which].extend({"kind": "seg", "net": net, "conn": conn.idx, "layer": lay, "x1": a, "y1": b, "x2": c, "y2": d,
+                             "w": w, "stage": "detail", "target_w": tw} for a, b, c, d, w in spans)
+            anchor = ("pt", x, y)
         pts = _simplify(runs[which][1])
         if which:
             pts.reverse()
@@ -678,7 +744,6 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
         runs[which][1] = chosen
     out = []
     via_at = {k: xy for k, xy in vias}
-    tw = max(conn.width, width)
     for k, (lay, pts) in enumerate(runs):
         if k in via_at:
             x, y = via_at[k]
@@ -696,7 +761,7 @@ def emit(ctx: Ctx, conn: ConnV2, win: Window, path: list[int], width: float) -> 
             wl = layer_width(ctx, conn, lay, width)
             out.append({"kind": "seg", "net": net, "conn": conn.idx, "layer": lay, "x1": x1, "y1": y1, "x2": x2,
                         "y2": y2, "w": wl, "stage": "detail", "target_w": tw if wl == width else wl})
-    return out
+    return thin[0] + out + thin[-1]
 
 
 def layer_width(ctx: Ctx, conn: ConnV2, layer: int, width: float) -> float:

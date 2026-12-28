@@ -94,6 +94,7 @@ class ConnV2:
     role: str = "signal"                     # 'plane'|'power'|'pair'|'bus'|'critical'|'signal'
     width: float = 0.0
     neck: float = 0.0
+    pin_neck: float = 0.0                    # the least width of the stub out of a pad that ``width`` can't leave; 0 = none
     clearance: float = 0.0
     via: tuple[float, float] = (0.0, 0.0)    # (size, drill)
     rank: tuple = ()                         # canonical order key

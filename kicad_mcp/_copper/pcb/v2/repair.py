@@ -561,7 +561,7 @@ def probe(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
     ("enclosed" means no straight exit; a search may still find a bent one, so repair only uses it to explain)."""
     o = ctx.oracle
     c0 = o.checks
-    w = conn.neck if 0 < conn.neck < conn.width else (conn.width or memory(ctx).wmin(ctx))
+    w = conn.pin_neck or (conn.neck if 0 < conn.neck < conn.width else (conn.width or memory(ctx).wmin(ctx)))
     cl = _clearance(ctx, conn)
     clr = conn.clearance if conn.clearance > 0 else None
     out = {"enclosed": "none", "ends": {}, "static_share": 0.0, "blockers": []}
@@ -1396,7 +1396,7 @@ def _exit_cut(ctx: Ctx, conn: ConnV2, end: str):
     """A boxed-in terminal: the widest gap between two neighbouring pieces of fixed copper around it (the exit
     that needs the smallest change). -> Cut | None"""
     t = conn.a if end == "a" else conn.b
-    w = conn.neck if 0 < conn.neck < conn.width else conn.width
+    w = conn.pin_neck or (conn.neck if 0 < conn.neck < conn.width else conn.width)
     cl = _clearance(ctx, conn)
     reach = _pad_radius(ctx, t) + 3.0 * (w + cl)
     best = None
@@ -1599,7 +1599,7 @@ def certificate(ctx: Ctx, conn: ConnV2, budget: Budget | None = None) -> dict:
                 reason += (f" ({cut.capacity_mm} mm between {cut.a} and {cut.b} on {cut.layer} for "
                            f"{cut.demand_mm} mm of track + clearance)")
         elif enclosed in ("a", "b") and share >= 0.999:
-            w = conn.neck if 0 < conn.neck < conn.width else conn.width
+            w = conn.pin_neck or (conn.neck if 0 < conn.neck < conn.width else conn.width)
             reason = (f"pad {t.pad or 'terminal'} at ({round(t.x, 2)}, {round(t.y, 2)}) is boxed in: no exit for a "
                       f"{w} mm track between fixed copper")
         elif mincut_nets:

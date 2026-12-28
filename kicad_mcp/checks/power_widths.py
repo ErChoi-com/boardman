@@ -74,41 +74,93 @@ def _senses(b, net: str) -> bool:
     return False
 
 
-def needed_widths(board_path: str) -> dict[str, dict]:
-    """{board net: {"amps", "width_mm"}} for the nets that need a track wider than their net class to stay within
-    the intent's temperature rise (copper.temp_rise_c, 10 C) on an outer layer. On four layers and more also those whose
-    class is wide enough outside but not on the thinner copper inside, at that width (but not one with a pour): they are
-    to stay outside. Empty
-    with no schematic or no loads in the intent: then no current is known."""
+def _carried(board_path: str) -> list[tuple]:
+    """(net, amps, width in mm its current asks for outside, whether its class width carries it inside too) of every
+    net of the board whose current is known."""
     from . import stress
     from ..calc.calculators import board_stackup
     from .copper_check import DT_DEFAULT
     from .design_check import _Board, load_intent
     sch = Path(board_path).with_suffix(".kicad_sch")
     if not sch.exists():
-        return {}
+        return []
     it = load_intent(None, str(sch), missing=[])
     if not it.get("loads"):
-        return {}
+        return []
     amps = net_currents(stress._Tree(_Board(str(sch), it)))
     rise = (it.get("copper") or {}).get("temp_rise_c", DT_DEFAULT)
     copper = {x["name"]: x["thickness_mm"] for x in board_stackup(board_path) if x.get("type") == "copper" and x.get("thickness_mm")}
     outer = min((t for n, t in copper.items() if n in ("F.Cu", "B.Cu")), default=0.035)
     inner = min((t for n, t in copper.items() if n not in ("F.Cu", "B.Cu")), default=None)
     board = load(board_path)
-    out, poured = {}, {z.GetNetname() for z in board.Zones()}
+    out, poured = [], {z.GetNetname() for z in board.Zones()}
     for name in (str(n) for n in board.GetNetsByName().keys()):
         i = amps.get(name.lstrip("/"))
         if not i:
             continue
         w = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL * MARGIN
-        w = min(math.ceil(w * 100) / 100, MAX_WIDTH_MM)     # no wider: 0.54 mm still reaches a pin where 0.6 does not
+        own = net_class_widths(board, name)["track"] / 1e6
+        inside = not inner or name in poured or ipc2221_area_mil2(i, rise, "internal") / (inner / MIL) * MIL <= own
+        out.append((name, i, min(math.ceil(w * 100) / 100, MAX_WIDTH_MM), inside))    # no wider: 0.54 mm still reaches a pin where 0.6 does not
+    return out
+
+
+def needed_widths(board_path: str) -> dict[str, dict]:
+    """{board net: {"amps", "width_mm"}} for the nets that need a track wider than their net class to stay within
+    the intent's temperature rise (copper.temp_rise_c, 10 C) on an outer layer. On four layers and more also those whose
+    class is wide enough outside but not on the thinner copper inside, at that width (but not one with a pour): they are
+    to stay outside. Empty
+    with no schematic or no loads in the intent: then no current is known."""
+    out, board = {}, load(board_path)
+    for name, i, w, inside in _carried(board_path):
         own = net_class_widths(board, name)["track"] / 1e6
         if w > own:
             out[name] = {"amps": round(i, 3), "width_mm": round(w, 2)}
-        elif inner and name not in poured and ipc2221_area_mil2(i, rise, "internal") / (inner / MIL) * MIL > own:
+        elif not inside:
             out[name] = {"amps": round(i, 3), "width_mm": round(own, 3)}
     return out
+
+
+def least_widths(board_path: str) -> dict[str, float]:
+    """{board net: mm} below which no track of the net may go, whatever width it is laid at: what its current asks for
+    outside, for every net whose current is known and asks for more than the thinnest track the board allows."""
+    thinnest = load(board_path).GetDesignSettings().m_TrackMinWidth / 1e6
+    return {name: round(w, 2) for name, _, w, _ in _carried(board_path) if w > thinnest}
+
+
+def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
+    """The tracks (of mine, uuids) thinner than the current in them asks for, worst first: net, layer, middle, length, amps,
+    width, the width it takes, and the pin it runs into where that is narrower still. The current is the one check_copper finds in that very piece, so a branch to a small
+    load may be thin; a net that check doesn't follow (a switch node) counts with its whole current in every piece. It
+    is that check's own verdict: none here means none fails there."""
+    from .copper_check import check_copper_board
+    from .design_check import load_intent
+    whole = {n: (i, w) for n, i, w, _ in _carried(board_path)}
+    if not whole:
+        return []
+    sch = Path(board_path).with_suffix(".kicad_sch")
+    r = check_copper_board(sch, Path(board_path), load_intent(None, str(sch), missing=[]))
+    followed = {n.lstrip("/") for n in r["nets"]}
+    over = {f["item"].split()[-1]: f for f in r["findings"] if f["check"] == "track_current" and not f["ok"]}
+    b, out = load(board_path), []
+    for t in b.GetTracks():
+        uuid, net, w = t.m_Uuid.AsString(), t.GetNetname(), t.GetWidth() / 1e6 if t.Type() != pcbnew.PCB_VIA_T else 0
+        if not w or mine is not None and uuid not in mine:
+            continue
+        if f := over.get(uuid[:8]):
+            amps, need = f["value"], w * (f["value"] / f["limit"]) ** (1 / 0.725)       # I = k dT^0.44 A^0.725
+        elif net in whole and net.lstrip("/") not in followed and w < whole[net][1] / MARGIN - 0.01:
+            amps, need = whole[net]
+        else:
+            continue
+        mid = (t.GetStart() + t.GetEnd()) / 2
+        need = math.ceil(need * 100) / 100
+        pin = next((p for p in b.GetPads() if p.GetNetCode() == t.GetNetCode() and p.IsOnLayer(t.GetLayer())
+                    and min(p.GetSize()) < iu(need) and (p.HitTest(t.GetStart()) or p.HitTest(t.GetEnd()))), None)
+        out.append({"net": net, "layer": b.GetLayerName(t.GetLayer()), "at": [round(mid.x / 1e6, 2), round(mid.y / 1e6, 2)],
+                    "length_mm": round(t.GetLength() / 1e6, 2), "amps": round(amps, 3), "width_mm": round(w, 3), "needs_mm": need,
+                    **({"pin": f"{pin.GetParentFootprint().GetReference()}.{pin.GetNumber()}"} if pin else {})})
+    return sorted(out, key=lambda x: (x["width_mm"] / x["needs_mm"], x["net"], x["at"]))
 
 
 def beside_thin(b, need: dict[str, float], mine: set, spare: set) -> tuple[float, dict]:

@@ -508,7 +508,7 @@ def _jobs(ctx: Ctx) -> dict:
                 net = board.net_by_id[pad.net]
                 j.pad, j.key, j.net, j.conns = pad, key, net.name, []
                 j.width = c.width or net.width
-                j.neck = min(c.neck or net.width, j.width)
+                j.neck = min(c.pin_neck or c.neck or net.width, j.width)
                 j.cl = c.clearance or 0.0
                 j.clr = max(orc.clearance(net.name), j.cl)
                 j.via = tuple(c.via) if c.via and c.via[0] > 0 else (net.via, net.drill)
@@ -1640,7 +1640,7 @@ def re_escape(ctx: Ctx, conn: ConnV2, end: str, avoid_side: str) -> bool:
     j.pad, j.key, j.net = pad, _key(pad), net.name
     j.conns = users
     j.width = conn.width or net.width
-    j.neck = min(conn.neck or net.width, j.width)
+    j.neck = min(conn.pin_neck or conn.neck or net.width, j.width)
     j.cl = conn.clearance or 0.0
     j.clr = max(ctx.oracle.clearance(net.name), j.cl)
     j.via = tuple(conn.via) if conn.via and conn.via[0] > 0 else (net.via, net.drill)

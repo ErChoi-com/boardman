@@ -324,7 +324,8 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
     pad minor dimension on the net, 1.0 mm), floored to 0.01 mm and never below the class width; everything
     else: the class (or pair) width. ``neck`` is the narrowest width a segment of the net may fall back to where
     the full width does not fit: min(width, class width, Default-class width) — v1's ``neck_widths`` rule, so a
-    0.4 mm power class can still leave a 0.5 mm-pitch pad; == width for pairs and with plan ``neck: false``."""
+    0.4 mm power class can still leave a 0.5 mm-pitch pad; == width for pairs and with plan ``neck: false``; a plan
+    ``neck`` in mm is that narrowest width itself."""
     try:
         factor = float(_hint(x, "power_width_factor", POWER_WIDTH_FACTOR) or POWER_WIDTH_FACTOR)
     except (TypeError, ValueError):
@@ -352,7 +353,13 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
             w = nc.width                                 # class width, or the pair width of a declared pair
         else:
             w = class_w
-        neck = w if (role == "pair" or d.get("neck", True) is False) else max(min(w, class_w, df_w), floor_w)
+        least = d.get("neck", True)
+        if role == "pair" or least is False:
+            neck = w
+        elif least is True or least is None:
+            neck = max(min(w, class_w, df_w), floor_w)
+        else:
+            neck = max(min(w, float(least)), floor_w)
         rule = rules.get(n)
         if rule is not None and not rule.neck:
             # a width rule (plan nets[..].widths / z, a KiCad track_width rule): the search runs at the widest
@@ -680,7 +687,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             tb = Terminal(x=q(b.x), y=q(b.y), layers=()) if open_b else _terminal(b)
             c = ConnV2(idx=len(conns), net=name, a=_terminal(a), b=tb, est=round(est, 6), role=t["role"],
                        width=t["width"], neck=t["neck"], clearance=t["clearance"], via=tuple(t["via"]),
-                       tree_target=tree_target)
+                       tree_target=tree_target, pin_neck=getattr(cfg.nets.get(name), "pin_neck", 0.0) if cfg is not None else 0.0)
             conns.append(c)
             if forced:
                 decaps.append(c.idx)

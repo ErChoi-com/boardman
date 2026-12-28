@@ -49,7 +49,10 @@ NET_FIELDS = {
     "corridor": "[[x,y], ...] guide path (mm) the route should follow between its pads",
     "corridor_width": "mm, full width of the corridor (default 3)",
     "corridor_strict": "true = leaving the corridor is forbidden (default false: it only costs 3x)",
-    "neck": "true (default) = a wide track may fall back to the default width where it does not fit",
+    "neck": "true (default) = a wide track may fall back to the default width where it does not fit; false = never; "
+            "a number = not below that many mm",
+    "neck_at_pins": "true = where neighbouring pads leave no room for the net's width, its track starts thinner and "
+                    "is at its width as soon as that fits (default false; neck then says what holds away from the pins)",
     "skip": "true = do not route (e.g. leave GND for the pour)",
 }
 PAIR_FIELDS = {"p": "positive net", "n": "negative net", "gap": "mm between the two tracks", "width": "track width mm"}
@@ -78,7 +81,7 @@ SCHEMA_TEXT = """plan = {
  nets: {"<name|glob>": {priority:0..100, width, clearance, layers:[..], prefer:[..], layer_cost:{..},
           direction:{layer:"h"|"v"|"any"}, via_cost, max_vias, max_length, keep_short:true,
           avoid:[[x0,y0,x1,y1]], corridor:[[x,y],..], corridor_width:3, corridor_strict:false,
-          neck:true, skip:true}},
+          neck:true|false|mm, neck_at_pins:true, skip:true}},
  diff_pairs: [{p:"/USB_DP", n:"/USB_DN", gap:0.2, width:0.2}],
  regions: [{rect:[x0,y0,x1,y1], cost:4 | forbid:true, layers:[..], nets:[..], except:[..], name:"antenna"}]
 }  // every field optional; mm; exact net names win over globs; later globs win over earlier ones"""
@@ -237,7 +240,7 @@ def default_plan(board, facts=None) -> dict:
 # ── resolved configuration ────────────────────────────────────────────────
 class NetCfg:
     __slots__ = ("name", "rank", "priority", "skip", "skip_reason", "width", "clearance", "via", "drill",
-                 "neck_widths", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "max_length",
+                 "neck_widths", "pin_neck", "layers_ok", "layer_cost", "layer_dir", "via_cost", "max_vias", "max_length",
                  "keep_short", "avoid", "corridor", "dp_partner", "dp_role", "dp_gap", "moves_key", "explicit")
 
 
@@ -545,8 +548,12 @@ def resolve(board, plan: dict | None) -> Config:
             nc.clearance = max(c, net.clearance)
         nc.via, nc.drill = net.via, net.drill
         nc.neck_widths = []
-        if d.get("neck", True) and df_w < nc.width - 1e-9:
-            nc.neck_widths = [df_w]
+        least = d.get("neck", True)
+        if least is not False and least is not None:
+            least = df_w if least is True else max(_num(least, f"{where}.neck", 0.01, 20.0), board.rules["track_width"])
+            if least < nc.width - 1e-9:
+                nc.neck_widths = [least]
+        nc.pin_neck = df_w if d.get("neck_at_pins") and df_w < nc.width - 1e-9 else 0.0
         nc.layers_ok = _layers(board, d["layers"], f"{where}.layers") if d.get("layers") else glayers
         nc.layer_cost = dict(gcost)
         if d.get("prefer"):
