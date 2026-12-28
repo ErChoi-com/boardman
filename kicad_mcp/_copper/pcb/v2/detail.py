@@ -777,7 +777,7 @@ def _stitch(ctx: Ctx, conn: ConnV2, win: Window, sources: dict, sanc: dict, tgt:
         if any(t // G != s // G and abs(tgt[t][1] - x) <= 1e-6 and abs(tgt[t][2] - y) <= 1e-6 for t in by2d[i]):
             cands.add(i)
     # not in a pad of the net, as everywhere else: the middle of one is the deepest place of all, and an open hole there drains its solder
-    for s in ctx.board.smd_pad_shapes if cands else ():
+    for s in ctx.board.pad_shapes if cands else ():
         if s.net == win.net_id:
             for iy, i0, i1 in wnd._rows(g.shape_spans(s, max(vs / 2 * wnd.VIA_IN_PAD, vd / 2 + wnd.HOLE_TO_PAD))):
                 cands.difference_update(range(iy * W + i0, iy * W + i1 + 1))

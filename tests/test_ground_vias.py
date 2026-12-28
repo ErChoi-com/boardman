@@ -179,3 +179,44 @@ def test_a_chips_thermal_vias_join_the_plane_solidly(board):
     kinds = lambda ref: {p.GetLocalZoneConnection() for p in b.FindFootprintByReference(ref).Pads()        # noqa: E731
                          if p.GetNetname() == "GND" and p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH}
     assert kinds("U1") == {pcbnew.ZONE_CONNECTION_FULL} and kinds("J1") == {pcbnew.ZONE_CONNECTION_INHERITED}
+
+
+def test_an_exposed_pad_whose_grid_is_taken_gets_its_vias_beside_it(board):
+    """Tracks on another layer ran under the middle of each row of the fixed grid of vias, and the chip was left with one via at the
+    end of a thin track. There is room beside the tracks."""
+    from kicad_mcp.pcb.pour_vias import add_pad_vias
+    B.place_footprint(board, "Package_DFN_QFN:QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm", "U1", "x", 120, 119)
+    R.assign_net(board, "GND", ["U1.25"])
+    R.assign_net(board, "A", ["U1.1"])
+    R.add_zone(board, "GND", layer="B.Cu")
+    for dy in (-0.6, 0.6):
+        R.add_track(board, [[116, 119 + dy], [124, 119 + dy]], layer="B.Cu", width_mm=0.15, net="A")
+    R.fill_zones(board)
+    assert add_pad_vias(board, {"GND"})["no_room"] == []
+    pads, vias = _ground(board)
+    assert sum(1 for v in vias if pads[0].HitTest(v.GetPosition())) >= 2
+    forget(board)
+    n = len(vias)
+    add_pad_vias(board, {"GND"})
+    assert len(_ground(board)[1]) == n
+
+
+def test_no_via_in_the_shell_pad_of_a_plug(board, monkeypatch):
+    """A ground via stood in the end of a USB-C shell's plated slot, 0.18 mm from the slot itself: KiCad's rule check compares round
+    holes only, and the router asked of surface-mount pads alone whether its via comes into one."""
+    from kicad_mcp._copper.pcb.v2 import fanout
+    seen, finish = {}, fanout._finish
+
+    def watch(ctx, rep, budget, used0):
+        seen.update({where: ctx.oracle.via_legal(x, y, 0.45, 0.2, "GND") for where, (x, y) in spots.items()})
+        return finish(ctx, rep, budget, used0)
+    monkeypatch.setattr(fanout, "_finish", watch)
+    B.place_footprint(board, "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12", "J1", "usb", 120, 119)
+    B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", "R1", "1k", 135, 119)
+    R.assign_net(board, "GND", ["J1.SH", "R1.1"])
+    R.assign_net(board, "A", ["J1.A5", "R1.2"])
+    p = max((p for p in load(board).FindFootprintByReference("J1").Pads() if p.GetNumber() == "SH"), key=lambda p: p.GetSize(0).y)
+    x, y, end = p.GetPosition().x / 1e6, p.GetPosition().y / 1e6, p.GetBoundingBox().GetHeight() / 2e6
+    spots = {"in its end": (x, y + end - 0.05), "clear of it": (x, y + end + 0.6)}
+    route_board(board)
+    assert seen == {"in its end": False, "clear of it": True}

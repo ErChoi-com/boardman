@@ -156,6 +156,7 @@ class Board:
         self.index = ShapeIndex()
         self.pads = []
         self.smd_pad_shapes = []
+        self.pad_shapes = []      # copper of every pad: surface-mount and plated holes
         self.clusters = {}        # net name -> {cid: {'pads': [...], 'tracks': [...], 'vias': [...], 'islands': [...]}}
         self._build_pads(ex)
         self._build_copper(ex)
@@ -204,6 +205,7 @@ class Board:
                         p.shapes.setdefault(l, []).append(s)
                     if p.kind in ("smd", "conn"):
                         self.smd_pad_shapes.append(s)
+                    self.pad_shapes.append(s)
             h = d.get("hole")
             if h:
                 cx, cy, ux, uy, hx, hy = h

@@ -112,3 +112,5 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - differential pairs the board's rules name are not laid first by themselves: lay them alone on the empty board (nets=), then the rest
 - check(voltages) and check(signals) can't judge nets that an FPGA, a memory or a card drives: no such model
 - design_from_netlist still draws a big chip's sheet with labels over labels: 14 remarks on seven sheets of the FPGA computer
+- under a ball grid with a 0.8 mm pitch a via's hole can cut the edge of a ball's mask opening (0.05 mm clear of the ball, 0.075 mm of opening): order filled and capped vias
+- check(copper) holds one via to the current it carries; that a whole supply hangs on that one via, it doesn't say: look at the vias from a converter's output to its plane

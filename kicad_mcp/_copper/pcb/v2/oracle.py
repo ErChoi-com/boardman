@@ -247,7 +247,7 @@ class Oracle:
         self._override = {}                 # id(shape) -> local clearance, mm
         self._hole_override = {}            # id(pad) -> local clearance: KiCad applies it to the pad's hole as well
         #                                     ("hole_clearance (pad clearance 1.7 mm ...)" next to an NPTH pad)
-        self._own_smd = None                # {net: its small surface-mount pads}, once asked for
+        self._own_pads = None               # {net: its pads, but for the exposed ones}, once asked for
         self._padmask = {}                  # id(shape) -> required gap from the mask rule, mm
         self._pads_by_name = {}
         pad_dicts = (getattr(board, "ex", None) or {}).get("pads") or []
@@ -670,16 +670,16 @@ class Oracle:
         return self.inside(x1, y1) and self.inside(x2, y2)
 
     def _in_own_pad(self, x, y, drill, nid):
-        """The surface-mount pad of the via's own net that its hole would come into, if there is one: open, it draws the pad's solder off.
-        Not an exposed pad, whose vias belong inside."""
-        if self._own_smd is None:
-            self._own_smd = {}
-            for s in self.b.smd_pad_shapes:
+        """The pad of the via's own net that its hole would come into, if there is one: open, it draws the pad's solder off, and beside a
+        plated hole or slot the two drills meet. Not an exposed pad, whose vias belong inside."""
+        if self._own_pads is None:
+            self._own_pads = {}
+            for s in self.b.pad_shapes:
                 x0, y0, x1, y1 = s.bbox
-                if s.net and (x1 - x0) * (y1 - y0) < EXPOSED_MM2:
-                    self._own_smd.setdefault(s.net, []).append(s)
+                if s.net and (s.tag.kind not in ("smd", "conn") or (x1 - x0) * (y1 - y0) < EXPOSED_MM2):
+                    self._own_pads.setdefault(s.net, []).append(s)
         r = drill / 2 + HOLE_TO_PAD - 1e-4
-        return next((s for s in self._own_smd.get(nid, ()) if s.bbox[0] - r < x < s.bbox[2] + r and s.bbox[1] - r < y < s.bbox[3] + r
+        return next((s for s in self._own_pads.get(nid, ()) if s.bbox[0] - r < x < s.bbox[2] + r and s.bbox[1] - r < y < s.bbox[3] + r
                      and s.dist_pt(x, y) < r), None)
 
     def via_ok(self, x, y, size: float, drill: float, net: str, ignore: frozenset = frozenset(),

@@ -162,6 +162,9 @@ def _own(b, pad, lid: int) -> tuple[int, list]:
     mine = [t for t in b.GetTracks() if t.GetNetCode() == net]
     vias = [(t.GetPosition(), t) for t in mine if t.Type() == pcbnew.PCB_VIA_T] + \
            [(q.GetPosition(), None) for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net and q.HasHole()]
+    if _centre_pad(pad, lid):       # its vias are inside: one at the end of a track out of it carries no heat
+        inside = [(v, t) for v, t in vias if shape.Collide(v, 0)]
+        return len(inside), [t for _, t in inside if t]
     near = [(v, t) for v, t in vias if shape.Collide(v, _iu(1.0))]
     ends = [(t.GetStart(), t.GetEnd(), t) for t in mine if t.Type() != pcbnew.PCB_VIA_T and t.IsOnLayer(lid)]
     centre = [q.GetEffectiveShape(lid) for q in pad.GetParentFootprint().Pads() if q.GetNetCode() == net
@@ -180,9 +183,36 @@ def _own(b, pad, lid: int) -> tuple[int, list]:
 
 
 def _want(pad, lid: int) -> int:
-    """How many vias beside it a pad of its size is to have. One is enough under a chip: its grid is laid as a whole."""
+    """How many vias a pad of its size is to have: beside it, or inside it when it is the exposed one under a chip."""
+    if _centre_pad(pad, lid):
+        return math.prod(_grid(pad, lid))
     area = pad.GetEffectivePolygon(lid).Area() / 1e12
-    return 1 if _centre_pad(pad, lid) or _inward(pad, lid) else next(n for a, n in BIG_PADS if area <= a)
+    return 1 if _inward(pad, lid) else next(n for a, n in BIG_PADS if area <= a)
+
+
+def _grid(pad, lid: int, via: int = 450000) -> tuple[int, int]:
+    size = pad.GetSize(lid)
+    return tuple(min(int((s - via) / 1e6 / CENTRE_PITCH) + 1, CENTRE_MAX) for s in (size.x, size.y))
+
+
+def _inside(sp, pad, lid: int, via: int, box, want: int, have: list):
+    """The places for the vias of an exposed pad, one at a time (each is laid before the next is looked for): its grid,
+    and for each of those that is taken, by a track on another layer for one, the free place nearest the middle that
+    keeps two thirds of the grid's pitch from the vias it has."""
+    size, rot, at = pad.GetSize(lid), pad.GetOrientation(), pad.ShapePos(lid)
+    nx, ny = _grid(pad, lid)
+    grid = [((i - (nx - 1) / 2) * CENTRE_PITCH, (j - (ny - 1) / 2) * CENTRE_PITCH) for i in range(nx) for j in range(ny)]
+    hx, hy = ((s - via) / 2e6 for s in (size.x, size.y))
+    mx, my = int(hx / STEP), int(hy / STEP)
+    rest = sorted(((i * STEP, j * STEP) for i in range(-mx, mx + 1) for j in range(-my, my + 1)), key=lambda p: p[0] ** 2 + p[1] ** 2)
+    apart = _iu(CENTRE_PITCH * 2 / 3)
+    for x, y in grid + rest:
+        if len(have) >= want:
+            return
+        p = _turned(_iu(x), _iu(y), rot, at)
+        if all((p - v).EuclideanNorm() >= apart for v in have) and sp.via_ok(p, sp.near(box)):
+            have.append(p)
+            yield p
 
 
 def _centre_pad(pad, lid: int) -> bool:
@@ -292,15 +322,11 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
         box = pad.GetBoundingBox()
         box.Inflate(_iu(REACH) + via)
         if _centre_pad(pad, lid):
-            near = sp.near(box)
-            nx, ny = (min(int((s / 1e6 - via / 1e6) / CENTRE_PITCH) + 1, CENTRE_MAX) for s in (size.x, size.y))
-            for i in range(nx):
-                for j in range(ny):
-                    at = _turned(_iu((i - (nx - 1) / 2) * CENTRE_PITCH), _iu((j - (ny - 1) / 2) * CENTRE_PITCH),
-                                 pad.GetOrientation(), pad.ShapePos(lid))
-                    if sp.via_ok(at, near):
-                        keep(at)
-                        near = sp.near(box)
+            have = [t.GetPosition() for t in _own(b, pad, lid)[1]]
+            had = len(have)
+            for at in _inside(sp, pad, lid, via, box, _want(pad, lid), have):
+                keep(at)
+            have = had
         else:
             have = _own(b, pad, lid)[0]
             want = _want(pad, lid) - have
@@ -322,7 +348,7 @@ def add_pad_vias(board_path: str, nets: set, untouched: bool = False) -> dict:
         if new:
             out["pads"] += 1
             out["uuids"] |= {x.m_Uuid.AsString() for x in new}
-        elif _centre_pad(pad, lid) or not have:
+        elif not have:
             out["no_room"].append(name)
     if out["uuids"]:
         save(b, board_path)

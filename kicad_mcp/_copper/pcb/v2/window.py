@@ -40,7 +40,7 @@ FINE_PITCH = 1.3                  # mm: footprints whose pad pitch is at most th
 MASKED = -2
 SOFT_PRICE = {"thermal": 6.0, "reserve": 6.0}     # cost multiplier inside a soft shape of another net
 PAD_REPEL = 1.25                  # cost multiplier within one cell of a foreign pad's halo (0 = off)
-VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from an SMD pad of its own net (v1 policy),
+VIA_IN_PAD = 0.6                  # a via centre keeps 0.6 x its radius away from a pad of its own net (v1 policy),
 #                                   and its hole HOLE_TO_PAD
 TERMINAL_OPEN = 1.0               # mm round both terminals that the corridor mask never closes
 LRU_SIZE = 8
@@ -540,14 +540,14 @@ def build(ctx: Ctx, conn: ConnV2, tiles_mask: frozenset | None, box, *, width: f
         for l in range(board.L):
             for s in near[l]:
                 n = need(net, vr, s, l, "via", vdrill, cl)
-                own_smd = (s.cls == "cu" and s.net == nid and nid and getattr(s.tag, "kind", None) in ("smd", "conn"))
+                own_pad = (s.cls == "cu" and s.net == nid and nid and getattr(s.tag, "kind", None))
                 if n == NO_NEED:
-                    if not own_smd:
+                    if not own_pad:
                         continue
                     grow = in_pad
                 else:
                     grow = n + vr - TOL_MM + GUARD_MM
-                    if own_smd and in_pad > grow:
+                    if own_pad and in_pad > grow:
                         grow = in_pad
                 k = (id(s), round(grow, 7))
                 if k in seen:
