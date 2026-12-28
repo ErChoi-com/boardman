@@ -224,6 +224,11 @@ def _centre_pad(pad, lid: int) -> bool:
     return any(v.x > 0 for v in others) and any(v.x < 0 for v in others) and len(others) >= 6
 
 
+def cooling(b, nets: set) -> set:
+    """The uuids of the vias in the exposed pads of nets."""
+    return {t.m_Uuid.AsString() for p, lid in _pads(b, nets) if _centre_pad(p, lid) for t in _own(b, p, lid)[1]}
+
+
 def _inward(pad, lid: int):
     """For a pad in a fine-pitch row, the direction from it to the middle of its part; None for any other pad."""
     fp, shape = pad.GetParentFootprint(), pad.GetEffectiveShape(lid)

@@ -16,6 +16,7 @@ from kicad_mcp.pcb import board as B, routing as R
 from kicad_mcp.app import forget, load, save
 from kicad_mcp.checks.cli_tools import run_drc
 from kicad_mcp.pcb.guided_route import route_board
+from kicad_mcp.pcb.pour_vias import cooling
 
 PLAN = {"global": {"time_budget_s": 20}}
 NEAR = 1.5      # mm from a pad's edge to its via, at most
@@ -69,7 +70,8 @@ def test_an_exposed_pad_is_joined_by_vias_inside_it(board):
     route_board(board, plan=PLAN)
     pads, vias = _ground(board)
     ep = next(p for p in pads if p.GetParentFootprint().GetReference() == "U1" and p.GetNumber() == "17")
-    assert sum(1 for v in vias if ep.HitTest(v.GetPosition())) >= 4
+    inside = {v.m_Uuid.AsString() for v in vias if ep.HitTest(v.GetPosition())}
+    assert len(inside) >= 4 and cooling(load(board), {"GND"}) == inside         # (what a crowded board's clean-up leaves alone)
 
 
 def test_no_via_where_the_pour_is_on_the_pads_own_layer(board):

@@ -355,13 +355,14 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     crowded board it can take a pad's only way out. So, while something is open, the router first goes on with all that this run laid,
     but for the nets with a stated current, movable (MOVES). Then: this run's copper round the ends of
     what failed is taken up, and all that is open then is routed again together; kept when that leaves fewer open and no
-    more DRC errors. Not taken up: copper that was there before the run (had), and in the first round a crystal's or a
+    more DRC errors. Not taken up: copper that was there before the run (had), the vias in a chip's exposed pad, and in the first round a crystal's or a
     pair's nets, unless one is open itself; later also those that stand right at an open end, and always whole: a pair
     laid first can wall in its own connector's other pads. Of the nets with a stated current (wide) only what stands right
     at an open end goes, and unless the round before gained nothing they are laid again first and at full width: a
     supply taken up with the crowd came back thin. Over when nothing is open, after two rounds without a gain, or
     after ROUNDS."""
     from .._copper.pcb.guided import session
+    from .pour_vias import cooling
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
@@ -392,7 +393,8 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         if any("taken_up" in r for r in rounds):
             still |= {t.GetNetname() for t in b.GetTracks() if t.GetNetname() in delicate and any(t.HitTest(p, close) for p in spots)}
         whole = {n for n, mates in delicate.items() if mates & still}
-        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in had and (
+        stay = had | cooling(b, _poured(b))
+        gone = [t for t in b.GetTracks() if t.m_Uuid.AsString() not in stay and (
             t.GetNetname() in whole or t.GetNetname() not in delicate
             and any(t.HitTest(p, min(r, close) if t.GetNetname() in (wide or {}) else r) for p in spots))]
         power = {t.GetNetname() for t in gone} & set(wide or {})

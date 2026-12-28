@@ -101,8 +101,9 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - auto_place(sides='both') keeps a part of 60 mm2 or more on top unless it finds no room there; a coil's height on the other side of a sensor is not looked at, only the distance in the plane
 - a crowded two-sided board (parts over 75 % of both sides, 158 parts on 36 x 36 mm) takes 2 to 4 minutes to place and 2 to 10 to route, as the router takes copper up and lays it again for as long as that gains; time_budget_s bounds each search, not the whole. Most of its silkscreen labels find no room: the assembly drawing (Fab layer) has them all
 - a differential pair laid first keeps its layers and lane, but the router's own figure for its coupling can be low where it leaves a connector with two rows of pins (USB-C); full speed doesn't mind, high speed does: look at diff_pairs in the answer
-- which of a crowded board's last few connections the router finds hangs on small things: up to three tries, and the best stands. The same plan and board always give
-  the same copper, but a small change of either can leave one open that was closed, or the other way round
+- which of a crowded board's last few connections the router finds hangs on small things: up to three tries, and the best stands. A small
+  change of the plan or the board can leave one open that was closed, or the other way round. The same plan and board give the same copper, but for a short
+  ground track now and then: KiCad's DRC names another place of the same short from run to run, and the mending starts there
 - the room between tracks comes from the height over the plane alone (5 % of a signal seen by the neighbour): not from how long two run side by side, how fast their
   edges are, or what the plan says a net carries
 - on a board where nothing else is a way a few signals cross the supply's plane (crosses_planes): a signal on the layer next to it then loses its return for that stretch
