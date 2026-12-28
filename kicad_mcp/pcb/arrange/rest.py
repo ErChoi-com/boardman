@@ -117,6 +117,7 @@ def settle(pb: Problem, places: list[Places]) -> list[Places]:
         half = f.half[body, turn]
         d = at[:, :, None] - at[:, None]
         over = np.maximum(half[:, :, None] + half[:, None] + f.reach[None, :, :, None] - np.abs(d), 0) * (f.meet[None, ..., None] > 0)
+        over = over * (over.min(-1, keepdims=True) > 0)
         area = over.prod(-1) * f.meet
         full = area.sum((1, 2)) / 2 / own
         sign = np.where(d > 0, 1.0, np.where(d < 0, -1.0, np.sign(body[:, None] - body[None])[None, ..., None]))

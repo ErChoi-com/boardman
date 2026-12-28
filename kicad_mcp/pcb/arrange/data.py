@@ -50,7 +50,8 @@ class Problem:
     border: list | None = None      # corners of the area to stay in, where that is no rectangle
     step: float = 0.5               # origins lie on a grid this fine
     crossing: float = 0.0           # what two wires crossing cost, in mm of wire,
-    through: float = 0.0            # ... and a net that is on both sides
+    through: float = 0.0            # ... a net that is on both sides
+    tight: float = 1.0              # ... and each mm that is missing of a wished gap
 
 
 def turned(xy, turn: int, side: int = 0) -> np.ndarray:
@@ -106,10 +107,11 @@ def order(pb: Problem) -> list[int]:
         seen = [(rank[k], tuple(nets.get(n, ()) for n, *_ in b.pins), tuple(sorted(tied[k]))) for k, b in enumerate(pb.bodies)]
 
 
-def arrange(pb: Problem, seed: int = 0) -> dict:
+def arrange(pb: Problem, seed: int = 0, places: dict | None = None) -> dict:
     """{"at": {name: (x, y, turn, side)}, "left": [names that found no place], "off": [(rule, value, how far outside)], "wire", "crossings"}.
     The same problem and seed give the same answer, whatever the bodies are called and whichever comes first. Seed 0 starts from the
-    nets' own picture (rest.starts); any other from random places."""
+    nets' own picture (rest.starts); any other from random places. places, {name: (x, y, turn, side)}: nothing is made anew, that layout is
+    worked on."""
     from .layout import Layout
     from .refit import refit
     from .rest import settle, starts
@@ -117,6 +119,6 @@ def arrange(pb: Problem, seed: int = 0) -> dict:
     to = order(pb)
     ix = np.ix_(to, to)
     pb = replace(pb, bodies=[pb.bodies[k] for k in to], need=None if pb.need is None else pb.need[ix], want=None if pb.want is None else pb.want[ix])
-    down = [set_down(pb, at) for at in settle(pb, starts(pb, seed))]
+    down = [set_down(pb, at) for at in ([[places[b.name] for b in pb.bodies]] if places else settle(pb, starts(pb, seed)))]
     best = min(down, key=lambda at: Layout(pb, at).rank())
     return Layout(pb, refit(pb, best)).answer()

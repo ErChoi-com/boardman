@@ -128,3 +128,16 @@ def test_heat_in_kelvin_becomes_a_gap_in_mm():
     row = rule.tag.row(BC.Board(snap), rule.lower)
     assert rule.lower > 0 and math.isclose(row["value"], 5, rel_tol=.02) and row["ok"]
     assert not rule.tag.row(BC.Board(snap), rule.lower / 2)["ok"]
+
+
+def test_room_asked_for_round_a_part_is_a_wish_against_all_others():
+    snap = _snap(_board(4))
+    pb = BC.problem(snap, C.read([{"quantity": "gap", "of": ["C0", "*"], "lower": 5, "hard": False}]))
+    a = [b.name for b in pb.bodies].index("C0")
+    assert pb.want[a].max() == 5 and pb.need[a].max() < 5
+
+
+def test_a_layout_can_be_worked_on_from_where_it_stands():
+    pb = _boxes()
+    got = arrange(pb)
+    assert arrange(_boxes(), places=got["at"])["at"].keys() == got["at"].keys()

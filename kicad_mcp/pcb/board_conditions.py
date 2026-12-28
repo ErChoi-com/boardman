@@ -22,6 +22,8 @@ from .arrange.data import Body, Problem, Rule, box_at
 from .pairs import lines
 from .place_rules import RULES
 
+import os
+TIGHT = float(os.environ.get('TIGHT', 1))
 GUARD = re.compile(r"ESD|TVS|USBLC|PRTR\d|TPD\d|SRV05|SP05\d|IP42\d\d|RCLAMP|SM[FBA]J?\d|NUP\d", re.I)     # what clamps a plug's lines
 EDGES = {"left": (0, 0, (-1, 0)), "right": (0, 2, (1, 0)), "top": (1, 1, (0, -1)), "bottom": (1, 3, (0, 1))}      # axis, corner of the box, way out
 
@@ -371,7 +373,7 @@ def rules(bd, conditions) -> tuple[list, list]:
     out, held = [], []
     for g in C.overlap(conditions):
         c, q = g.first, C.QUANTITIES[g.first.quantity]
-        if q.on not in ("distance", "gap"):
+        if q.on not in ("distance", "gap") or "*" in c.of:        # what holds against all other parts goes into the gaps between every two
             continue
         lo, hi = (q.mm(bd, c.of, v) if v is not None and v < math.inf else None for v in (g.lower if g.low else None, g.upper))
         lo, hi = (hi, lo) if q.falls else (lo, hi)
@@ -432,8 +434,16 @@ def problem(snapshot: dict, conditions=(), both: bool = False, edge: float = .5,
             use = 0.0 if not i.pads or not j.pads else min(even, bd.beside(i, j)) if own else min(even, B.of_use(pins[a], pins[b], tech, bd.fig["label_mm"]))
             want[a, b] = want[b, a] = max(need[a, b], use)
     shut = [(None if k.get("side") is None else int(k["side"] == "bottom"), tuple(k["bbox"])) for k in snapshot.get("keepouts") or ()] + [(None if c.side is None else int(c.side == "bottom"), c.outside) for c in areas if c.outside]
+    for g in C.overlap(conditions):
+        if g.first.quantity == "gap" and "*" in g.first.of:
+            a = next(k for k, i in enumerate(bd.items) if i.ref in g.first.of)
+            for b, j in enumerate(bd.items):
+                if b != a and j.pads and bd.items[a].ref not in (bd.served.get(j.ref, (j,))[0].ref, j.ref) and bd.served.get(bd.items[a].ref, (None,))[0] is not j:
+                    m = need if g.first.hard else want
+                    m[a, b] = m[b, a] = max(m[a, b], g.lower)
     via = B.copper_room(True, tech)
     poly = ol.get("polygon")
     if poly and all(min(abs(x - out[0]), abs(x - out[2])) < .01 and min(abs(y - out[1]), abs(y - out[3])) < .01 for x, y in poly):
         poly = None
-    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via)
+    # a track that finds no room between two parts has to change sides to get past, as one that meets another does
+    return Problem(box, bodies, row, need, want, shut, poly, step, crossing=2 * via, through=2 * via, tight=TIGHT * 2 * via / (tech["track"] + tech["clearance"]))

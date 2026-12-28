@@ -117,11 +117,10 @@ class Layout:
         return np.concatenate([self.wires[k] for k in sorted(nets)] or [np.zeros((0, 4))])
 
     def _tight(self, i, boxes, side, others) -> np.ndarray:
-        """What the wished gaps to the others cost body i in each of `boxes`: nothing when they are there, as many mm as they are wide when
-        nothing is."""
+        """What the wished gaps to the others cost body i in each of `boxes`: nothing when they are there, all their mm when nothing is."""
         js = np.array([j for j in others if self.want[i, j] > 0 and self.at[j][3] == side], int)
         w = self.want[i, js]
-        return ((w - np.minimum(gap(boxes[:, :, None], self.around[js].T[:, None]), w)) ** 2 / w).sum(1)
+        return ((w - np.minimum(gap(boxes[:, :, None], self.around[js].T[:, None]), w)) ** 2 / w).sum(1) * self.pb.tight
 
     # ---- the best free place
     def best(self, i, others, goal=None) -> tuple | None:
