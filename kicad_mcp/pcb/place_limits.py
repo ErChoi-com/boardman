@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from . import bounds as B
 from . import part as P
 from . import part_gaps as SP
+from .place_rules import RULES
 
 UPPER: dict = {}        # name -> (function, where its number comes from)
 LOWER: dict = {}
@@ -40,7 +41,7 @@ class Board:
 
     def least(self, p, q) -> float:
         """The gap between p and what it serves that the assembler and the copper between them ask for."""
-        return max(SP.table_gap(self.rules["part_gaps"], SP.kind(p.fpid), SP.kind(q.fpid)) or 0.0, self.rules["min_gap_mm"], B.copper_room(via_beside(p, q), self.tech))
+        return max(SP.table_gap(self.rules["part_gaps"], SP.kind(p.fpid), SP.kind(q.fpid)) or 0.0, self.rules["min_gap_mm"], B.copper_room(via_beside(p, q, self.rules), self.tech))
 
 
     def cool(self, p, source) -> float:
@@ -49,11 +50,11 @@ class Board:
         return max(0.0, B.cooler_than(self.rules["heat_rise_k"], got[0], self.rules, self.tech) - SP.half(source) - SP.half(p)) if got else 0.0
 
 
-def via_beside(a, b) -> bool:
+def via_beside(a, b, rules) -> bool:
     """Whether a via has to fit between the two: beside a chip, so that its other pins get out. What belongs at its pin stands in their
-    way only where the pins are close together."""
+    way only where the pins are close together, and not where the caller asks for capacitors nearer than the makers do."""
     chips = [p for p in (a, b) if len(p.pads) >= B.CHIP_PADS]
-    return bool(chips) and (not SP.serves(a, b) or any(p.fine_pitch() for p in chips))
+    return bool(chips) and (not SP.serves(a, b) or rules["decap_max_mm"] >= RULES["decap_max_mm"][0] and any(p.fine_pitch() for p in chips))
 
 
 def upper(name: str, source: str, *what: str):
@@ -201,12 +202,26 @@ def hot_loops(bd):
         yield ("hot loop", ring, None, None, None, "ring", mm), why
 
 
-@upper("inductance", "a switch node's copper: sw_ratio x the coil's larger side", "switch node")
+def _closest(bd, pads) -> float:
+    """The shortest tree over those pads if every two of them could stand at their least distance at once."""
+    far = lambda a, b: 0.0 if a[0] is b[0] else B._apart(*a, *b, max(bd.least(a[0], b[0]), bd.cool(a[0], b[0])), grid=B.PART_GRID)  # noqa: E731
+    reach, total = {i: far(pads[0], pads[i]) for i in range(1, len(pads))}, 0.0
+    while reach:
+        i = min(reach, key=reach.get)
+        total += reach.pop(i)
+        reach = {j: min(d, far(pads[i], pads[j])) for j, d in reach.items()}
+    return total
+
+
+@upper("inductance", "a switch node's copper: sw_ratio x the coil's larger side, and what its parts need to stand round it", "switch node")
 def switch_nodes(bd):
     for st in bd.stages:
         pads = tuple((q.ref, i) for q in bd.parts for i, pd in enumerate(q.pads) if pd.get("net") == st["sw_net"])
         if len(pads) >= 2 and not all(bd.by[r].fixed for r, _ in pads):
-            yield ("switch node", pads, None, None, None, "mst", round(bd.rules["sw_ratio"] * _side(st["inductor"]), 3)), None
+            mm = bd.rules["sw_ratio"] * _side(st["inductor"])
+            if bd.formula:
+                mm = max(mm, bd.rules["crowd_ratio"] * _closest(bd, [(bd.by[r], bd.by[r].pads[i]) for r, i in pads]))
+            yield ("switch node", pads, None, None, None, "mst", round(mm, 3)), None
 
 
 @upper("drop", "V = rho l I / (w t) from the regulator to the chip; the intent's current", "voltage drop")
@@ -323,7 +338,7 @@ def voltage(room, a, b) -> float:
 
 @lower("copper", "one track and its clearances between them; a via's beside a chip, or only beside one with fine pins for what belongs there")
 def copper(room, a, b) -> float:
-    return min(B.copper_room(via_beside(a, b), room.tech), room.even) if room.formula else 0.0
+    return min(B.copper_room(via_beside(a, b, room.rules), room.tech), room.even) if room.formula else 0.0
 
 
 @lower("heat", "where a part's warmth has fallen to heat_rise_k / heat_drift_k in the board's copper", through=True)

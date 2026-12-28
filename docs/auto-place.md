@@ -44,7 +44,8 @@ All in mm of wire, so the weights say what a thing is worth in wire.
 is where `sum of (sqrt(group's area) + g)^2 = 0.8 x free area`.
 
 **Tracks.** The board in tiles. Each net is drawn along both its L-shaped ways, half on each. Room = layers x area / (track + clearance),
-less the pads. It is an estimate, so it is a cost and not a limit.
+less the pads. It is an estimate, so it is a cost and not a limit. On 16 routed boards the places where the router gave up lay in tiles
+fuller than 87% of their board, which is why it is there.
 
 ## The limits
 
@@ -56,7 +57,7 @@ a 1.6 mm two-layer board, 0.44 nH and 0.075 pF where a plane lies close under it
 | Limit | Formula | Where it comes from |
 | --- | --- | --- |
 | factory | a table by kind of part | JLCPCB's or NextPCB's published table (`data/part_gaps.json`) |
-| copper | track + 2 clearances; via + 2 clearances beside a chip (for a part at its own pin only where the pins are 0.65 mm apart or closer) | the board's net class |
+| copper | track + 2 clearances; via + 2 clearances beside a chip (for a part at its own pin only where the pins are 0.65 mm apart or closer, and you haven't asked for capacitors nearer than 3 mm) | the board's net class |
 | volts | IPC-2221 spacing, uncoated outer layer | IPC-2221; the volts from the intent. Nets whose volts it doesn't give are listed under `volts_not_known` |
 | heat | where T(r) = P K0(r / l) / (2 pi G) has fallen to 10 C (wet capacitors, other warm parts) or 5 C (crystal, thermistor), on either side of the board; l = sqrt(G / 2h), G = sum of k t | a thin sheet that loses heat to air: general knowledge, checked here against a finite-difference sheet; watts from the intent |
 | coils | (V / (4 pi k))^(1/3) between middles, k = 1% | two dipoles: general knowledge |
@@ -71,6 +72,7 @@ a 1.6 mm two-layer board, 0.44 nH and 0.075 pF where a plane lies close under it
 | reservoir | the same with t = C_small ripple V / I | 15 mm |
 | crystal, load capacitors | 2 dC / C' ; dC from the load and the gain margin | 5 mm, 3 mm |
 | hot loop | ring Vin t / (I L') | 2 x its parts' sizes |
+| switch node | no formula | the coil's longer side, our default; never under 1.3 x the shortest tree its pads allow, so that four parts fit round it |
 | regulator to chip | drop V w t / (rho I) | |
 | feedback and filtered inputs | v t / (Z Cc U) or v C / (Cc U) | 10 mm, our default |
 | what belongs to a pin | t / (10 sqrt(L' C')) | 10 mm, our default |
@@ -112,6 +114,12 @@ Each can be left out: `start` "grown", `decap_blocks` "off", `spread` "even", `t
 They were set by hand on small test boards, not fitted. On the sensor board, five seeds each, halving or doubling any one of them changes
 the wire by at most 4%, where two seeds differ by 3%. Crossings react more: half their weight gives 15 instead of 9. So none
 is delicate, and none is tied to one board.
+
+## How close it comes to the best
+
+On 24 tiny boards (four free parts, every layout on a 1 mm grid tried) one run ends on average 4% above the least cost there is, half of them
+within 2%. Twice the steps halve that, so the default is 10000 steps and 1200 more for each part. On real boards nobody knows the least; three seeds of
+one board differ by about 3% in wire.
 
 ## What it does not do
 

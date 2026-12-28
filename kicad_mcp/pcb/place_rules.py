@@ -28,6 +28,8 @@ RULES = {
                                                "at least (0 = off)"),
     "stage_ratio": (1.0, "ratio", 0, 20, "a power-stage part's pad to its regulator pin (Cin -> VIN, diode / inductor "
                                          "-> SW), at most this x the part's larger courtyard side"),
+    "crowd_ratio": (1.3, "ratio", 1, 10, "bounds formula: a switch node's limit is never under this x the shortest tree over its pads if every two stood at "
+                    "their least distance; more than two can't all do that at once"),
     "sw_ratio": (1.0, "ratio", 0, 20, "a switch node's wiring (MST over its pads) at most this x the inductor's larger "
                                       "courtyard side"),
     "loop_ratio": (2.0, "ratio", 0, 20, "a hot-loop perimeter (through the pads) at most this x (input cap's + catch "

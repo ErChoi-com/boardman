@@ -231,3 +231,20 @@ def test_only_capacitors_to_place():
     snap = {"footprints": _board(3), "outline": {"bbox": [0, 0, 40, 40]}, "tech": B.TECH, "facts": {}}
     got = PA.place(snap, refs=["C0", "C1", "C2"], effort=0.2)
     assert not got["unplaced"] and {m["ref"] for m in got["moves"]} == {"C0", "C1", "C2"} and got["principles_report"]["limits_missed"] == []
+
+
+def test_a_switch_nodes_limit_leaves_room_for_all_its_parts():
+    """Four pads round a small coil: never under crowd_ratio x the shortest tree if every two stood at their least distance."""
+    parts = [P.Part(_two(r, 9 * i, 5, "SW", "X", size=(4, 2))) for i, r in enumerate(("U1", "D1", "L1", "C4"))]
+    stage = {"regulator": parts[0], "inductor": parts[2], "sw_net": "SW"}
+    of = {k: L.Board(parts, [stage], P.validate_rules({"sw_ratio": 0.1, "crowd_ratio": k}), B.TECH) for k in (1, 1.3)}
+    got = {k: next(L.switch_nodes(bd))[0][-1] for k, bd in of.items()}
+    p, q = parts[:2]
+    two = B._apart(p, p.pads[0], q, q.pads[0], of[1].least(p, q), grid=B.PART_GRID)
+    assert math.isclose(got[1], 3 * two, abs_tol=2e-3) and math.isclose(got[1.3], 1.3 * 3 * two, abs_tol=2e-3)
+
+
+def test_capacitors_asked_for_nearer_than_the_makers_do_win_over_room_for_a_via():
+    chip, cap = P.Part(_chip([f"N{k}" for k in range(32)], pitch=0.5)), P.Part(_two("C1", 5, 5, "N0", "GND"))
+    cap.anchor = chip, chip.pads[0]
+    assert [L.via_beside(chip, cap, P.validate_rules(r)) for r in (None, {"decap_max_mm": 2.0})] == [True, False]

@@ -908,9 +908,9 @@ class Annealer:
     def _draw_in(self, passes=8):
         """Small steps, finer than the grid, for the parts that miss a limit to another: the grid may keep them off it."""
         for _ in range(passes):
-            near = [p for p in self.mov if not self.edge[p.ref] and any(lim[5] != "gap" and self._excess([lim]) > 1e-6 for lim in self.limits_of.get(p.ref, ()))]
+            near = [p for p in self.mov if not self.edge[p.ref] and any(self._excess([lim]) > 1e-6 for lim in self.limits_of.get(p.ref, ()))]
             moved = [self.attempt([(p, round(p.x + a * d, 4), round(p.y + b * d, 4), p.rot)], 0)
-                     for p in near for d in (0.2, 0.1) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
+                     for p in near for d in (0.2, 0.1, 0.05) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
             if not any(moved):
                 break
 
