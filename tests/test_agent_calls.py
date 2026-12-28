@@ -227,3 +227,30 @@ def test_a_picture_shows_the_parts_and_what_is_still_open(tmp_path):
     add_track(pcb, points_mm=[[118.5, 114.25], [118.5, 113], [129.2, 113], [129.2, 115]], width_mm=0.2, net="SIG")
     assert render_board(pcb, output=str(tmp_path / "q.png"), show=False)["open"] == 1
     assert len(asyncio.run(app.mcp.call_tool("render", {"board": {"board_path": pcb, "output": str(tmp_path / "r.png")}}))) == 2
+
+
+@pytest.mark.parametrize("now, worse", [({"tracks_mm": 635, "vias": 72}, None), ({"tracks_mm": 700, "vias": 94}, None), ({"tracks_mm": 900}, "900 mm"),
+                                        ({"open": 1, "tracks_mm": 400}, "open 1, 0 before")])
+def test_a_layout_that_is_as_good_is_kept_and_a_worse_one_says_what_lost(now, worse):
+    """Catches: a layout with less track and fewer vias thrown away because nothing failed before either, without a word why."""
+    from kicad_mcp.explore import told as T
+    old = {"unplaced": 0, "open": 0, "errors": 0, "limits_missed": 0, "tracks_mm": 675, "vias": 94}
+    said = T.why_worse(old, {**old, **now})
+    assert said is None if worse is None else worse in said
+
+
+def test_a_version_that_isnt_written_can_be_restored(board, tmp_path):
+    from kicad_mcp.design.checkpoints import keep_copy
+    was = Path(board).read_bytes()
+    other = tmp_path / "other.kicad_pcb"
+    other.write_bytes(was + b"\n")
+    cid = keep_copy(board, "not-written", {Path(board).resolve(): other})["id"]
+    assert Path(board).read_bytes() == was
+    restore_checkpoint(board, cid)
+    assert Path(board).read_bytes() == was + b"\n"
+
+
+def test_parts_that_find_no_place_name_the_regions_that_overlap():
+    from kicad_mcp.pcb import choices
+    assert "J3 and J4 overlap" in choices.crowded({"J3": [0, 0, 8, 12], "J4": [0, 10, 8, 25], "U1": [20, 0, 40, 30]}, ["J3"])
+    assert choices.crowded({"J3": [0, 0, 8, 10], "J4": [0, 10, 8, 25]}, ["J3"]) == ""

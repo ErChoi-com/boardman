@@ -113,6 +113,11 @@ def checkpoint(project: str, label: str | None = None) -> dict:
     <project>/.checkpoints/<id>/. project: the project folder or any file in it. label: a short
     name (letters, digits, - _ ., not ending in .). Use before a risky edit; restore_checkpoint
     undoes it and edit_check(path, since=id) shows what the edit changed in ERC/DRC."""
+    return keep_copy(project, label)
+
+
+def keep_copy(project: str, label: str | None = None, instead: dict[Path, Path] | None = None) -> dict:
+    """checkpoint, with some of the project's files taken from elsewhere: a version that isn't written to the project but can be restored."""
     pd = project_dir(project)
     # no trailing '.': Windows drops it from folder names, so the id would not match its folder
     if label is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{0,39}[A-Za-z0-9_-]", label):
@@ -137,7 +142,7 @@ def checkpoint(project: str, label: str | None = None) -> dict:
     for rel in files:
         dst = cp / "files" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(pd / rel, dst)
+        shutil.copyfile((instead or {}).get(pd / rel, pd / rel), dst)
         man["files"][rel.as_posix()] = _sha(dst)
     (cp / "manifest.json").write_text(json.dumps(man, indent=1), encoding="utf-8")
     return {"id": cid, "project": str(pd), "files": len(files), "path": str(cp)}

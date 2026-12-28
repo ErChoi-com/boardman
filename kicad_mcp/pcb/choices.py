@@ -78,3 +78,13 @@ def over_the_edge(p, region, bbox) -> list[float]:
         return list(region)
     long = max(p.lbox[2] - p.lbox[0], p.lbox[3] - p.lbox[1])
     return [v - long if k < 2 and v <= bbox[k] + TOUCH else v + long if k > 1 and v >= bbox[k] - TOUCH else v for k, v in enumerate(region)]
+
+
+def crowded(regions: dict, stuck: list[str]) -> str:
+    """'; the regions of J3 and J4 overlap ...' for parts that found no place in their regions: what whoever gave them can change."""
+    pairs = sorted({tuple(sorted((a, b))) for a in stuck for b in regions if a in regions and a != b
+                    and min(regions[a][2], regions[b][2]) - max(regions[a][0], regions[b][0]) > TOUCH
+                    and min(regions[a][3], regions[b][3]) - max(regions[a][1], regions[b][1]) > TOUCH})
+    if not pairs:
+        return ""
+    return "; the regions of " + ", ".join(f"{a} and {b}" for a, b in pairs[:5]) + " overlap: give each its own, or larger ones"

@@ -1408,7 +1408,7 @@ def place(snapshot: dict, refs=None, keep=None, spacing=None, edge_clearance=0.5
     if not rep["hard_ok"]:
         raise ValueError("hard constraints cannot be met (nothing was changed): "
                          f"keep-out violations {rep['keepout_violations']}, region violations "
-                         f"{rep['region_violations']}; unplaced {unplaced}")
+                         f"{rep['region_violations']}; unplaced {unplaced}{CH.crowded(cons['regions'], [v['ref'] for v in rep['region_violations']] + unplaced)}")
     moves = [{"ref": p.ref, "x": p.x, "y": p.y, "rot": p.rot % 360, "side": p.side}
              for p in parts if not p.fixed and p.placed and not p.ref.startswith("#OBST")]
     roles = {}

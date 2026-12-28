@@ -39,9 +39,22 @@ def judged(best: dict, out: dict) -> dict:
 
 
 def rank(j: dict) -> tuple:
-    """Whether a board is better: by what fails, in the order in which it matters. Track length decides nothing: a change that was made
-    for a reason is kept where nothing fails either way."""
+    """Whether a board is better: by what fails, in the order in which it matters."""
     return j["unplaced"], j["open"], j["errors"], j["limits_missed"]
+
+
+LONGER = 1.1            # so much more copper is allowed for a change that somebody had a reason for, where nothing fails either way
+
+
+def why_worse(old: dict, now: dict) -> str | None:
+    """Why a new board isn't written over the one that was there: the figure that lost, or None when it is as good or better."""
+    if rank(now) != rank(old):
+        lost = next(k for k in ("unplaced", "open", "errors", "limits_missed") if now[k] != old[k])
+        return f"{lost.replace('_', ' ')} {now[lost]}, {old[lost]} before" if rank(now) > rank(old) else None
+    cost = lambda j: (j["tracks_mm"] or 0) + 2 * (j["vias"] or 0)  # noqa: E731 - a via as 2 mm of track, as finish_board counts it
+    if any(rank(now)) and cost(now) >= cost(old):
+        return "as much still fails, with no less track and vias"
+    return f"nothing fails either way, and it takes {now['tracks_mm']:g} mm of track and {now['vias']} vias, {old['tracks_mm']:g} and {old['vias']} before" if cost(now) > LONGER * cost(old) else None
 
 
 def try_out(pcb: str, steer: dict, sides: str) -> None:
@@ -72,7 +85,7 @@ def next_step(now: dict, told: dict, steer: dict, sides: str, worse) -> dict:
                                    (now["limits_missed"], "placement limits missed")) if n]
     verdict = ", ".join(bad) or f"every part placed, {'nothing routed yet' if now.get('not_routed') else 'every connection routed'}, every limit kept"
     if worse:
-        verdict += "; not better than the board that was there, which was left as it is"
+        verdict += f"; not written over the board that was there ({worse}): it is kept as a checkpoint, compared.kept_as_checkpoint"
     t, say = told.get("trouble") or {}, []
     if now["unplaced"]:
         say.append("no room for every part: a larger size_mm" + (", sides='both'" if sides != "both" else "") + " or wider regions")
