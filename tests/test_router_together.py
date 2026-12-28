@@ -247,3 +247,33 @@ def test_a_gap_wider_than_every_rule_is_seen_wherever_it_lies(board, monkeypatch
             ctx.state.remove(p.id)
         return out
     assert _at(board, monkeypatch, "detail", do) == [[True, False]] * 10
+
+
+def test_a_long_way_round_is_laid_again_through_a_gap_the_usual_grid_misses(board, monkeypatch):
+    """What had to go round while others were in the way kept its way when they had gone: a drone's 0.1 mm line was 64 mm long with four vias, where
+    38 mm with two would do. Most such gaps have no line of the usual grid in them, so on that one it stayed at 62. What hangs on the old way comes along."""
+    for ref, x, y in (("R1", 110, 120), ("R2", 130, 120), ("R3", 128, 133)):
+        B.place_footprint(board, "Resistor_SMD:R_0402_1005Metric", ref, "1k", x, y)
+    R.assign_net(board, "N", ["R1.2", "R2.1", "R3.1"])
+    at = {r: tuple(c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition()) for r, n in (("R1", "2"), ("R2", "1"), ("R3", "1"))}
+    y = at["R1"][1] + 1.1              # a gap just wide enough for a 0.2 mm track, between two lines of the 0.1 mm grid
+    for y0, y1 in ((101, y - 0.14), (y + 0.14, 136)):
+        pcb_extra.add_keepout(board, [[119, y0], [119.5, y0], [119.5, y1], [119, y1]], layers=["F.Cu", "B.Cu"])
+
+    def do(ctx):
+        st = ctx.state
+        far = next(c for c in ctx.conns if {c.a.pad, c.b.pad} == {"R1.2", "R2.1"})
+        other = next(c for c in ctx.conns if c is not far)
+        (x1, y1), (x2, y2), (x3, y3) = at["R1"], at["R2"], at["R3"]
+        for c, pts in ((far, [(x1, y1), (x1 + 2, y1), (x1 + 2, 137), (125, 137), (125, y2), (x2, y2)]), (other, [(125, y3 - 2), (x3, y3 - 2), (x3, y3)])):
+            for a, z in zip(pts, pts[1:]):
+                st.add(net="N", conn=c.idx, kind="seg", layer=0, x1=a[0], y1=a[1], x2=z[0], y2=z[1], w=0.2, stage="detail")
+            st.set_status(c.idx, "routed")
+        assert st.connected(far.idx) and st.connected(other.idx)
+        rep = room.shorter(ctx, Budget(20_000_000))
+        assert not [p for p in st.pieces() if ctx.oracle.piece_ok(p)] and _open(ctx) == 0 and all(st.connected(c.idx) for c in ctx.conns)
+        return rep.data, sum(p.length for p in st.pieces(conn=far.idx))
+    data, mm = _at(board, monkeypatch, "detail", do)
+    assert data["laid_again"] >= 1 and data["saved_mm"] > 20 and mm < 20, (data, mm)
+    monkeypatch.setattr(room, "FINER", 1.0)
+    assert _at(board, monkeypatch, "detail", do)[1] > 40

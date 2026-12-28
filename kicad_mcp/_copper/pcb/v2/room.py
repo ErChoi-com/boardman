@@ -8,7 +8,9 @@ beyond that. The search weighs this against length: it goes aside where there is
 this size: in a board without copper it spreads over sqrt(k t / 2h) = 5 mm, over a plane several times that, so what keeps a track cool is
 its width.
 
-The same pass straightens what a crowded moment had bent: what stood in the way then has often gone since."""
+The same pass straightens what a crowded moment had bent: what stood in the way then has often gone since. And before it, a connection that
+is much longer than the way between its ends is laid again for its length alone (``shorter``), with another via where that saves more
+than a via costs: this pass may not add one."""
 from __future__ import annotations
 
 from . import repair as rp
@@ -22,6 +24,10 @@ WORTH = 3.0             # mm of detour that are worth one mm of track sharing al
 FARTHEST = 1.0          # mm: no gap beyond this is asked for (a board without a plane would ask for centimetres)
 LONGER = 1.1            # a connection may get this many times as long
 SWEEPS = 2
+DETOUR = 3.0            # mm beyond the direct way, vias counted at their price, from which a connection is tried again for length (shorter) ...
+SAVES = 1.0             # ... and what that has to save, in mm
+FINER = 0.5             # ... on a grid this much finer: a track between two others fits where the usual one has no line
+EFFORT = 12.0           # these searches may look at this many times as much as the first ones did: the way is long
 
 
 def _between(stack, a: int, b: int) -> float:
@@ -83,4 +89,54 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
         ctx.history.pop("aim", None)
     rep.routed, rep.score, rep.work = again, state.score(), budget.used - used0
     rep.data = {"laid_again": again, "tried": tried, "spread_mm": max(0.0, rep.score.length_mm - before)}
+    return rep
+
+
+def shorter(ctx: Ctx, budget: Budget) -> StageReport:
+    """Each connection that goes a long way round, the longest detour first, laid again where everything else now lies: the way it took was the
+    free one, or the cheap one, while others were still being moved. Kept when it is shorter, its vias counted at the plan's price each, is
+    whole, nowhere thinner, and what hung on it still is. ``data``: {'laid_again', 'tried', 'saved_mm', 'vias'}."""
+    from .polish import _coupled
+    state, mem, rep, used0 = ctx.state, rp.memory(ctx), StageReport(name="shorter"), budget.used
+    coupled, price = _coupled(ctx), float(getattr(ctx.cfg, "via_cost", 5.0) or 0.0)
+
+    def cost(*idxs) -> float:
+        return sum(price if p.kind == "via" else p.length for i in idxs for p in state.pieces(conn=i) if not p.protected)
+
+    def detour(c) -> float:
+        dx, dy = abs(c.a.x - c.b.x), abs(c.a.y - c.b.y)
+        return cost(c.idx) - max(dx, dy) - 0.41421356 * min(dx, dy)
+
+    may = [c.idx for c in ctx.conns if not is_open(c.b) and c.role != "pair" and c.idx not in coupled and state.status(c.idx) == "routed"
+           and not rp._net_protected(ctx, c.net) and not ctx.board.nets[c.net].has_pour
+           and not any(p.stage == "tune" for p in state.pieces(conn=c.idx))]
+    before, tried, again, effort = state.score(), 0, 0, getattr(ctx.cfg, "effort", 1.0)
+    ctx.cfg.effort = effort * EFFORT
+    try:
+        for i in sorted(may, key=lambda i: (-detour(mem.conn(ctx, i)), i)):
+            c = mem.conn(ctx, i)
+            away = detour(c)
+            if away < DETOUR or budget.spent_out() or state.status(i) != "routed":
+                continue
+            mates = [m.idx for m in ctx.conns if m.net == c.net and m.idx != i and rp._still_connected(ctx, m.idx)]
+            was, old, long, mark = state.score(), cost(i, *mates), cost(i), state.begin()
+            state.rip_conn(i)
+            tried += 1
+            lateral = max(FARTHEST, 0.5 * (long ** 2 - (long - away) ** 2) ** 0.5)       # (the ellipse of that length)
+            ok = rp._route(ctx, c, budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+            for m in mates if ok else ():           # what hung on the old way goes to the new one, or where it likes
+                if not rp._still_connected(ctx, m):
+                    state.rip_conn(m)
+                    ok = ok and m in may and rp._route(ctx, mem.conn(ctx, m), budget, record=False, lateral=lateral, pitch_scale=FINER)["ok"]
+            now = state.score()
+            if ok and cost(i, *mates) < old - SAVES and now.opens <= was.opens and now.necked_mm < was.necked_mm + SUM_NOISE \
+                    and all(rp._still_connected(ctx, m) for m in (i, *mates)):
+                state.commit(mark)
+                again += 1
+            else:
+                state.rollback(mark)
+    finally:
+        ctx.cfg.effort = effort
+    rep.routed, rep.score, rep.work = again, state.score(), budget.used - used0
+    rep.data = {"laid_again": again, "tried": tried, "saved_mm": round(before.length_mm - rep.score.length_mm, 3), "vias": rep.score.vias - before.vias}
     return rep
