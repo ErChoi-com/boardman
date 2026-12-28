@@ -24,7 +24,7 @@ from pathlib import Path
 import pcbnew
 
 from ..kicad.files import save_board, write_bytes, write_text
-from ..app import check_not_open, forget, iu, layer_id, load, mcp, mm, save
+from ..app import check_not_open, forget, iu, layer_id, load, mcp, mm, read_board, save
 
 MAXERR = pcbnew.FromMM(0.005)
 PANEL_PREFIX = "PNL_"
@@ -211,8 +211,8 @@ def panelize(board_path: str, out_path: str, rows: int = 2, cols: int = 2, spaci
             raise ValueError(f"{n} must be true or false")
     check_not_open(out)
 
-    sb = pcbnew.LoadBoard(str(src))  # private copies: the cached source board is never touched
-    pb = pcbnew.LoadBoard(str(src))
+    sb = read_board(str(src))  # private copies: the cached source board is never touched
+    pb = read_board(str(src))
     so = _outline(sb)
     bb = so.BBox()
     bx0, by0, bw, bh = bb.GetLeft(), bb.GetTop(), bb.GetWidth(), bb.GetHeight()

@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import subprocess
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 
@@ -18,6 +19,11 @@ import wx  # noqa: E402  (before pcbnew: its first wx log must not become a dial
 wx.Log.SetActiveTarget(wx.LogStderr())
 
 import pcbnew  # noqa: E402
+
+# The same for KiCad's assertions (a via asked for its width without a layer): on Windows each opened a dialog, and the
+# server stood still until somebody closed it. KiCad goes on after one either way.
+wx.DisableAsserts()
+
 import pydantic_core  # noqa: E402
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -547,6 +553,8 @@ def movable(fp):
 # worker force a reload.
 _CACHE: "OrderedDict[str, tuple[tuple, object]]" = OrderedDict()
 _CACHE_MAX = 4
+# board as spelled -> [its .kicad_pro's stamp when pcbnew last read or wrote it, weak boards...]
+_PROJECTS: dict[str, list] = {}
 _BATCH: dict = {"key": None, "board": None, "dirty": False}
 
 
@@ -559,6 +567,42 @@ def _stamp(p: Path) -> tuple:
     pro = p.with_suffix(".kicad_pro")
     ps = pro.stat() if pro.exists() else None
     return (st.st_mtime_ns, st.st_size, ps.st_mtime_ns if ps else 0, ps.st_size if ps else 0)
+
+
+def _spelled(p: Path) -> str:
+    """The path pcbnew is given: it keeps a project for each way of writing it (a link, another case, a short name)."""
+    return os.path.abspath(p)
+
+
+def _reread_project(p: Path) -> None:
+    """pcbnew keeps a project's settings for as long as it runs: reloading the board gives the old ones again, and the
+    next save writes them over what is on disk. Where the .kicad_pro has changed since, drop them."""
+    name = _spelled(p)
+    known = _PROJECTS.get(name)     # None: only a tool that reads boards by itself has met it, some time ago
+    if known and known[0] == _stamp(p)[2:]:
+        return
+    sm = pcbnew.GetSettingsManager()
+    project = sm.GetProject(_spelled(p.with_suffix(".kicad_pro")))
+    if project is not None:
+        for board in filter(None, (b() for b in _PROJECTS.pop(name, [None])[1:])):
+            board.lost_project = True       # saving a board whose project is gone ends the program
+        sm.UnloadProject(project, False)
+
+
+def _remember(name: str, p: Path, board) -> None:
+    """board and its project, under the path it was loaded by, are now as they are on disk."""
+    held = [b for b in _PROJECTS.get(name, [None])[1:] if b() is not None and b() is not board]
+    _PROJECTS[name] = [_stamp(p)[2:], *held, weakref.ref(board)]
+
+
+def read_board(board_path: str):
+    """A copy of the board as it is on disk, for a tool's own use: not the cached one."""
+    p = Path(board_path)
+    _reread_project(p)
+    b = pcbnew.LoadBoard(_spelled(p))
+    b.spelled = _spelled(p)
+    _remember(b.spelled, p, b)
+    return b
 
 
 def forget(board_path: str | None = None):
@@ -580,7 +624,7 @@ def load(board_path: str):
     if hit and hit[0] == _stamp(p):
         _CACHE.move_to_end(k)
         return hit[1]
-    b = pcbnew.LoadBoard(str(p))
+    b = read_board(p)
     _CACHE[k] = (_stamp(p), b)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -610,8 +654,14 @@ def save(board, board_path: str):
         _BATCH["dirty"] = True
         return
     check_not_open(board_path)
-    save_board(board, board_path)
+    if getattr(board, "lost_project", False):
+        raise RuntimeError(f"{p.name}'s project file changed on disk while this edit was made: nothing was saved, run it again")
+    name = getattr(board, "spelled", "")        # where its project is: another spelling would get a project of its own
+    if not name or _ckey(Path(name)) != k:
+        name = _spelled(p)
+    save_board(board, name)
     _CACHE[k] = (_stamp(p), board)
+    _remember(name, p, board)
 
 
 def find_fp(board, ref: str):

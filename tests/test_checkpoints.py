@@ -9,6 +9,7 @@ and a delta that reports noise (or nothing) teaches the caller to ignore it.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 from quality import properties as P
@@ -69,6 +70,52 @@ def test_restore_undoes_edits_and_restore_is_undoable(board, project):
         CK.restore_checkpoint(str(pd), cid)  # next case starts from the clean project again
 
     P.for_all(_gen_edits, check, seeds=range(10))
+
+
+def test_net_classes_are_the_files_whoever_changed_them_last(board, project):
+    """Net classes set by the tool, by hand in the project file (as KiCad's own window does) and by restore_checkpoint, in random order, with board edits
+    between; the file and what the board sees against a plain dict. Catches: the next board edit writing back the project that KiCad kept in memory, over
+    a restored checkpoint (PWR at 1.0 mm became 2.0 again) or over a class changed in KiCad; a net's colour lost the same way."""
+    from kicad_mcp.pcb import board as B, pcb_more as M, rules
+    pd, pro = Path(project["project"]).parent, Path(project["project"])
+    _routed_pair(board)
+    net = "A"
+
+    def read():
+        d = json.loads(pro.read_text(encoding="utf-8"))["net_settings"]
+        return {c["name"]: c["track_width"] for c in d["classes"] if c["name"] in ("PWR", "SIG")}, (d.get("net_colors") or {}).get(net)
+
+    def gen(rng):
+        return [(rng.choice(["tool", "hand", "edit", "edit", "colour", "keep", "back"]), rng.choice(["PWR", "SIG"]), rng.randint(2, 30) / 10,
+                 f"#{rng.randrange(256 ** 3):06X}") for _ in range(8)]
+    clean = CK.checkpoint(str(pd))["id"]
+
+    def run(steps):
+        CK.restore_checkpoint(str(pd), clean)
+        classes, colour, kept = {}, read()[1], None
+        for what, name, width, css in [*steps, ("edit", "", 0, "")]:
+            if what == "tool":
+                rules.set_net_class(board, name, track_width_mm=width)
+                classes[name] = width
+            elif what == "hand" and name in classes:
+                d = json.loads(pro.read_text(encoding="utf-8"))
+                next(c for c in d["net_settings"]["classes"] if c["name"] == name)["track_width"] = width
+                pro.write_text(json.dumps(d, indent=2), encoding="utf-8")
+                classes[name] = width
+            elif what == "edit":
+                B.add_text(board, "x", 100, 100)
+            elif what == "colour":
+                M.set_net_color(board, net, css)
+                colour = M._css(css)
+            elif what == "keep":
+                kept = CK.checkpoint(str(pd))["id"], dict(classes), colour
+            elif what == "back" and kept:
+                CK.restore_checkpoint(str(pd), kept[0])
+                classes, colour = dict(kept[1]), kept[2]
+            assert read() == (classes, colour), (what, name, width)
+            seen = {n: rules._class_info(c)["track_width_mm"] for n, c in rules._classes(B.load(board)).items() if n in ("PWR", "SIG")}
+            assert seen == classes, (what, name, width)
+    P.for_all(gen, run, seeds=range(12))
 
 
 def test_last_is_the_one_taken_last_whatever_the_clock_does(board, project, monkeypatch):
