@@ -7,6 +7,7 @@ of the old file.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 import stat
@@ -133,10 +134,71 @@ def test_a_file_another_program_holds_is_left_alone_and_said(work, monkeypatch):
     def held(src, dst):
         raise PermissionError(13, "Access is denied", str(src))
     monkeypatch.setattr(files, "_WAIT_S", 0)
+    monkeypatch.setattr(files, "_OPEN_REFUSES", True)
     monkeypatch.setattr(files.os, "replace", held)
     with pytest.raises(PermissionError, match="another program has the file open"):
         files.write_text(p, "(kicad_sch new)")
     assert p.read_text(encoding="utf-8") == "(kicad_sch old)" and [q.name for q in work.iterdir()] == [p.name]
+
+
+def test_a_place_that_refuses_the_swap_is_written_in_place(work, monkeypatch):
+    """A file mounted by itself into a container (EBUSY), another's file in a shared folder with the sticky bit (EPERM), a mount that refuses chmod, a
+    folder that takes no new file; with a disk that fills up while it is written. Catches: 'Device or resource busy' or 'KiCad?' where writing in place
+    works, a longer old text's end left behind, half a file left after a full disk, the temporary file left lying about."""
+    import errno
+    swap, change, start, sync = os.replace, os.chmod, open, os.fsync
+    p = work / "t.kicad_sch"
+
+    def write(c):
+        p.write_bytes(c["old"])
+        full = [c["full"]]
+
+        def refuse(*a, **k):
+            raise OSError(c["errno"], os.strerror(c["errno"]))
+
+        def opened(f, mode="r", *a, **k):
+            return refuse() if "x" in mode and c["what"] == "folder" else start(f, mode, *a, **k)
+
+        def synced(fd):
+            if full[0] and os.path.sameopenfile(fd, other.fileno()):
+                full[0] = False
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return sync(fd)
+        with start(p, "rb") as other, monkeypatch.context() as m:
+            m.setattr(files, "_OPEN_REFUSES", False)
+            m.setattr(files, "open", opened, raising=False)
+            m.setattr(files.os, "fsync", synced)
+            m.setattr(files.os, "replace", refuse if c["what"] == "swap" else swap)
+            m.setattr(files.os, "chmod", refuse if c["what"] == "chmod" else change)
+            try:
+                files.write_bytes(p, c["new"])
+                said = None
+            except OSError as e:
+                said = e.errno
+        return said, p.read_bytes(), [q.name for q in work.iterdir()]
+
+    def gen(rng):
+        what = rng.choice(["swap", "chmod", "folder"])
+        return {"what": what, "errno": rng.choice([errno.EBUSY, errno.EPERM, errno.EACCES] if what == "swap" else [errno.EPERM] if what == "chmod" else [errno.EACCES]),
+                "full": what != "chmod" and rng.random() < 0.3, "old": rng.randbytes(rng.randint(0, 5000)), "new": rng.randbytes(rng.randint(0, 5000))}
+    P.postcondition(write, gen, lambda c, out: out == ((errno.ENOSPC, c["old"], [p.name]) if c["full"] else (None, c["new"], [p.name])), seeds=range(120))
+
+
+def test_a_long_name_in_any_script_and_text_with_its_line_ends(work):
+    """Catches: a name of 78 Japanese characters refused as too long, since the temporary one was cut by characters; CR CR LF where the text already
+    ends its lines as the file does."""
+    def save(c):
+        p = work / c["name"]
+        p.write_bytes(("a" + c["end"]).encode())
+        files.write_text(p, c["text"])
+        got = p.read_bytes()
+        p.unlink()
+        return got.decode()
+
+    def gen(rng):
+        name = "".join(rng.choice(["a", "é", "板", "基"]) for _ in range(300)).encode()[:rng.randint(1, 245)].decode("utf-8", "ignore") or "x"
+        return {"name": name + ".kicad_sch"[:255 - len(name.encode())], "end": rng.choice(["\n", "\r\n"]), "text": "".join(rng.choice(["x", "\n", "\r\n"]) for _ in range(20))}
+    P.matches_reference(save, lambda c: c["text"].replace("\r\n", "\n").replace("\n", "\r\n") if c["end"] == "\r\n" else c["text"], gen, seeds=range(80))
 
 
 def test_a_file_keeps_its_permissions_line_ends_and_link(work):
@@ -177,6 +239,69 @@ def test_held_back_writes_come_all_at_the_end_or_not_at_all(work):
             files.write_text(p, "c")
         assert p.read_text(encoding="utf-8") == "a"
     assert p.read_text(encoding="utf-8") == "c"
+
+
+def test_blocks_of_held_back_writes_behave_like_a_ledger(work, monkeypatch):
+    """Random writes to three files in blocks inside blocks, some of which fail and are caught, with a disk that may refuse the n-th swap at the end; against
+    a plain model with dicts. Catches: the half-done writes of an inner block kept after its error, the first of several files left changed when a later
+    one can't be written, a file made by a failed block left behind."""
+    names = ("a", "b", "c")
+
+    def steps(rng, depth=0):
+        return [("block", steps(rng, depth + 1), rng.random() < 0.4) if depth < 3 and rng.random() < 0.4 else ("write", rng.choice(names), rng.randbytes(4)) for _ in range(rng.randint(1, 4))]
+
+    def run(todo, write, block):
+        for step in todo:
+            if step[0] == "write":
+                write(step[1], step[2])
+            else:
+                try:
+                    with block():
+                        run(step[1], write, block)
+                        if step[2]:
+                            raise KeyError("half way")
+                except KeyError:
+                    pass
+
+    def real(c):
+        for n in names:
+            (work / n).unlink(missing_ok=True)
+        for n, data in c["there"].items():
+            (work / n).write_bytes(data)
+        left, swap = [c["refused"]], files._swap
+
+        def counted(path, data):
+            left[0] -= 1
+            if left[0] == 0:
+                raise OSError(28, "No space left on device")
+            swap(path, data)
+        with monkeypatch.context() as m:
+            m.setattr(files, "_swap", counted)
+            try:
+                with files.held_back():
+                    run(c["steps"], lambda n, d: files.write_bytes(work / n, d), files.held_back)
+                failed = False
+            except OSError:
+                failed = True
+        return failed, {p.name: p.read_bytes() for p in work.iterdir()}
+
+    def model(c):
+        stack = [{}]
+
+        @contextlib.contextmanager
+        def block():
+            stack.append(dict(stack[-1]))
+            try:
+                yield
+            except KeyError:
+                stack.pop()
+                raise
+            top = stack.pop()
+            stack[-1] = top
+        run(c["steps"], lambda n, d: stack[-1].__setitem__(n, d), block)
+        failed = 0 < c["refused"] <= len(stack[0])
+        return failed, c["there"] if failed else {**c["there"], **stack[0]}
+    P.matches_reference(real, model, lambda rng: {"there": {n: rng.randbytes(3) for n in names if rng.random() < 0.6}, "steps": steps(rng), "refused": rng.choice([0, 0, 1, 2, 3])}, seeds=range(150))
 
 
 def test_assigning_a_drawing_sheet_keeps_the_project_file_whole(work):
