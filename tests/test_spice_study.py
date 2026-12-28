@@ -265,6 +265,36 @@ def test_a_run_that_ends_too_early_has_no_final_value():
     assert f({"end": 7.0, "way": 1, "of": "rise"}) is not None and f({"end": 0.06, "way": 1, "of": "rise"}) is None
 
 
+def test_a_creep_too_small_to_matter_is_not_waited_for():
+    """A fast edge with a slow remainder under it, both ways and of any size and speed: the figures of the edge as long as the remainder moves by less than
+    0.1 % of the step in ten more runs, a refusal when it would move by more than 2 %. Catches: 'simulate longer' for a bias filter's drift of 1 nV in 5 V
+    (1 Mohm and 10 uF beside 1 kohm and 10 nF), which no longer run gets rid of."""
+    def gen(rng):
+        return {"creep": rng.choice([0, 1, 1, 1]) * 10 ** rng.uniform(-10, -0.7) * rng.choice([1, -1]), "slow": 10 ** rng.uniform(1.5, 6), "way": rng.choice([1, -1]),
+                "of": rng.choice(["rise", "settle", "overshoot"])}
+
+    def ahead(c):
+        """How much more it moves in ten more runs, of the step."""
+        return abs(c["creep"]) * (math.exp(-20 / c["slow"]) - math.exp(-220 / c["slow"]))
+
+    def f(c):
+        t = np.linspace(0, 20, 8001)
+        y = 1 - np.exp(-t) + c["creep"] * (1 - np.exp(-t / c["slow"]))
+        try:
+            return fig({"rise": "rise(X)" if c["way"] > 0 else "fall(X)", "settle": "settle(X, 1%)", "overshoot": "overshoot(X)"}[c["of"]], c["way"] * y, x=t)
+        except ValueError as e:
+            assert "simulate longer" in str(e), e
+            return None
+
+    def holds(c, got):
+        if ahead(c) < 0.0009:
+            assert got is not None and got == pytest.approx({"rise": math.log(9), "settle": math.log(100), "overshoot": 0}[c["of"]], rel=0.06, abs=0.3 if c["of"] == "overshoot" else 0), c
+        elif ahead(c) > 0.02 and c["creep"] > 0:
+            assert got is None, (c, got)
+    P.postcondition(f, gen, holds, seeds=range(300))
+    assert f({"creep": 0.001, "slow": 1e6, "way": 1, "of": "rise"}) == pytest.approx(math.log(9), rel=0.005)
+
+
 def test_one_swing_is_no_frequency():
     """The step of a ringing RLC passes its half-way level twice upwards, one uneven period apart. Catches: 181.9 kHz given for 155.9."""
     w, z = 2 * math.pi * 1e3, 0.2

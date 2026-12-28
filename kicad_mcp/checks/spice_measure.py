@@ -82,11 +82,13 @@ def _fail(why: str):
 
 
 SETTLED = 0.005     # of the step: how much may still be to come when a figure takes the last value for the final one
+AHEAD = 100         # tenths of the run that are looked ahead, ten more runs: what creeps too slowly to matter by then (a bias filter of seconds under
+                    # an edge of microseconds) is not waited for, since only the slow part's own end would settle it
 
 
 def _still_going(x, y, within: float) -> str | None:
-    """Why the last value is not the final one, when the end of the run is one smooth approach with more than `within` of the
-    step still to come: what is left of an exponential, d·q/(1 - q), from its last two tenths of the run (d, and q times the one before)."""
+    """Why the last value is not the final one, when the end of the run is one smooth approach with more than `within` of the step still to
+    come in the next AHEAD tenths: d(q + q² + ...) of an exponential, from its last two tenths of the run (d, and q times the one before)."""
     import numpy as np
     span, step = float(x[-1] - x[0]), abs(float(y[-1] - y[0]))
     if not span or not step:
@@ -98,11 +100,11 @@ def _still_going(x, y, within: float) -> str | None:
     if d1 * d2 <= 0 or not (np.all(moves >= 0) or np.all(moves <= 0)):
         return None                             # it rings or repeats: no approach to follow
     q = d2 / d1
-    left = abs(d2) * q / (1 - q) if q < 0.999 else math.inf
+    left = abs(d2) * (AHEAD if q >= 1 else q * (1 - q ** AHEAD) / (1 - q))
     if left <= within * step:
         return None
     return "it is still moving at the end of the run" + (
-        f", with about {100 * left / (step + left):.2g} % of its way to go" if left < math.inf else "") + ": simulate longer"
+        f", with about {100 * left / (step + left):.2g} % of its way to go" if q < 0.99 else "") + ": simulate longer"
 
 
 def _edge(x, y, way: int, name: str) -> float:
