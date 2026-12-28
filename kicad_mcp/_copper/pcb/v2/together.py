@@ -91,37 +91,71 @@ def _again(ctx: Ctx, book: dict) -> None:
         power._gc(ctx)
 
 
-def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
-    """The supply vias among these pieces, each to the place where it lies across the fewest tracks and spots fought over."""
-    state, power, orc, warm, done = ctx.state, rp._dep("power"), ctx.oracle, {}, set()
+def _place(ctx: Ctx, pad, price: float, warm: dict) -> list:
+    """A via for this supply pad where it lies across the fewest tracks and spots fought over, and on no other supply's: its pieces, or []."""
+    state, power, orc = ctx.state, rp._dep("power"), ctx.oracle
+    net, spot = ctx.board.net_by_id[pad.net].name, rp.SPOT * rp.lane(ctx)
+    (size, drill), layer = power._net_info(ctx, net)["via"], power._layer_of(pad)
+
+    def across(shapes) -> set:
+        blind, orc.blind = orc.blind, False
+        try:
+            return {state.piece(h[4].tag).conn for s in shapes for h in _foreign(ctx, net, *s)}
+        finally:
+            orc.blind = blind
+
+    def cost(v, stub) -> float:
+        over, cx, cy = across([(0, *v, *v, size, drill), *((layer, *s, 0.0) for s in stub)]), round(v[0] / spot), round(v[1] / spot)
+        return (1e9 if -1 in over else price * len(over)) + max(warm.get((cx + i, cy + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1))
+
+    mark, orc.blind = state.begin(), True
+    try:
+        got = power.place_dogbone(ctx, pad, lanes=False, price=cost) or []
+    finally:
+        orc.blind = False
+    if -1 in across((p.layer, p.x1, p.y1, p.x2, p.y2, p.w, p.drill if p.kind == "via" else 0.0) for p in got):
+        state.rollback(mark)            # two supplies' vias: neither would ever give way
+        power._gc(ctx)
+        return []
+    state.commit(mark)
+    return got
+
+
+def _cut_off(ctx: Ctx) -> int:
+    """How many supply pads have no way to their pour."""
+    return sum(is_open(c.b) and ctx.state.status(c.idx) != "routed" for c in ctx.conns)
+
+
+def _warm(heat: dict) -> dict:
+    warm: dict = {}
     for (x, y, _l), mm in heat.items():
         warm[x, y] = warm.get((x, y), 0) + mm
+    return warm
+
+
+def _new_vias(ctx: Ctx, price: float, heat: dict) -> None:
+    """A supply pad that found no place for a via while everything stood still, one now: tracks give way to it as they do to each other."""
+    state, power, warm = ctx.state, rp._dep("power"), _warm(heat)
+    for c in ctx.conns:
+        if is_open(c.b) and state.status(c.idx) != "routed":
+            pad = next((p for p in ctx.board.pads if p.name == c.a.pad and abs(p.x - c.a.x) + abs(p.y - c.a.y) < 1e-3), None)
+            if pad is not None and power.needs_dogbone(ctx.board, pad) and power.pad_key(ctx.board, pad) not in _book(ctx) \
+                    and _place(ctx, pad, price, warm) and state.connected(c.idx):
+                state.set_status(c.idx, "routed")
+
+
+def _move_vias(ctx: Ctx, pids, price: float, heat: dict) -> None:
+    """The supply vias among these pieces, each to the place where it lies across the fewest tracks and spots fought over."""
+    state, warm, done = ctx.state, _warm(heat), set()
     for pid in sorted(pids):
         if state.piece(pid) is None or pid in done:
             continue
         was, mark = _kept(ctx), state.begin()
         pads, ok = rp._lift_dogbones(ctx, [pid]) or [], True
         for pad, _sites in pads:
-            net, spot = ctx.board.net_by_id[pad.net].name, rp.SPOT * rp.lane(ctx)
-            (size, drill), layer = power._net_info(ctx, net)["via"], power._layer_of(pad)
-
-            def cost(v, stub) -> float:
-                shapes = [(0, *v, *v, size, drill), *((layer, *s, 0.0) for s in stub)]
-                orc.blind = False
-                try:
-                    across = {state.piece(h[4].tag).conn for s in shapes for h in _foreign(ctx, net, *s)}
-                finally:
-                    orc.blind = True
-                cx, cy = round(v[0] / spot), round(v[1] / spot)
-                return price * len(across) + max(warm.get((cx + i, cy + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1))
-
-            orc.blind = True
-            try:
-                got = power.place_dogbone(ctx, pad, lanes=False, price=cost)
-            finally:
-                orc.blind = False
+            got = _place(ctx, pad, price, warm)
             ok = ok and bool(got)
-            done.update(p.id for p in got or ())
+            done.update(p.id for p in got)
         nets = {ctx.board.net_by_id[pad.net].name for pad, _ in pads}
         if pads and ok and all(rp._still_connected(ctx, c.idx) for c in ctx.conns if c.net in nets and state.status(c.idx) == "routed"):
             state.commit(mark)
@@ -138,28 +172,28 @@ def run(ctx: Ctx, budget: Budget, finish: float = 0.0) -> StageReport:
     conns = [c for c in ctx.conns if not is_open(c.b)]
     signals = [c.idx for c in sorted(conns, key=rp._rank) if not rp._net_protected(ctx, c.net)]
 
-    def left() -> int:
-        return sum(state.status(c.idx) != "routed" for c in conns)
+    def left() -> tuple[int, int]:
+        return sum(state.status(c.idx) != "routed" for c in conns), _cut_off(ctx)
 
     start = best = state.snapshot(), _kept(ctx)
     before = low = left()
-    rep.data = {"before": before, "tries": []}
+    rep.data = {"before": before[0], "tries": []}
     for grow in GROW:
-        if not low or budget.spent_out():
+        if not low[0] or budget.spent_out():
             break
         rounds = _rounds(ctx, budget, signals, grow)
-        rep.data["tries"].append([left(), rounds])
-        if left() and finish:
+        rep.data["tries"].append([left()[0], rounds])
+        if left()[0] and finish:
             rp.contest(ctx, budget.sub(0.0, floor=int(finish)))
-            rep.data["tries"][-1].append(left())
+            rep.data["tries"][-1].append(left()[0])
         if left() < low:
             low, best = left(), (state.snapshot(), _kept(ctx))
         state.restore(start[0])
         _again(ctx, start[1])
     state.restore(best[0])
     _again(ctx, best[1])
-    rep.data["after"] = low
-    rep.routed, rep.failed, rep.score, rep.work = before - low, low, state.score(), budget.used - used0
+    rep.data["after"] = low[0]
+    rep.routed, rep.failed, rep.score, rep.work = before[0] - low[0], low[0], state.score(), budget.used - used0
     return rep
 
 
@@ -178,13 +212,14 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
         return price if (p.conn in may and not p.protected) or (p.conn < 0 and p.stage == "power") else None
 
     todo = missing()
-    low = len(todo)
+    low = len(todo), _cut_off(ctx)
     best, price, effort, since, wider, at = (state.snapshot(), _kept(ctx)), FIRST * near, getattr(ctx.cfg, "effort", 1.0), 0, 0, 0
     ctx.cfg.effort = effort * EFFORT
     try:
         while todo and at < ROUNDS and not budget.spent_out():
             _move_vias(ctx, {h[4].tag for i in signals for p in state.pieces(conn=i) for h in _of_piece(ctx, p) if state.piece(h[4].tag).conn < 0},
                        price, heat)
+            _new_vias(ctx, price, heat)
             queue = list(todo)
             while queue and not budget.spent_out():
                 i = queue.pop(0)
@@ -198,16 +233,16 @@ def _rounds(ctx: Ctx, budget: Budget, signals: list[int], grow: float) -> int:
                     reach[i] *= 2               # the way round something fixed is further out
             clashes = _clashes(ctx, signals)
             off = _too_many(clashes)
-            still = len(missing()) + len(off)
+            still = len(missing()) + len(off), _cut_off(ctx)
             at += 1
             if still < low:
                 now = state.snapshot()
                 for i in off:
                     rp._rip(ctx, i)
                 rp._cascade(ctx, off, {})
-                low, since, best = len(missing()), at, (state.snapshot(), _kept(ctx))
+                low, since, best = (len(missing()), _cut_off(ctx)), at, (state.snapshot(), _kept(ctx))
                 state.restore(now)
-            if not still or (price >= top and at - max(since, wider) > PATIENCE):
+            if not still[0] or (price >= top and at - max(since, wider) > PATIENCE):
                 break
             for others in clashes.values():
                 for x, y, layer in (s for spots in others.values() for s in spots):

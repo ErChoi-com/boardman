@@ -83,7 +83,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
     time_budget_s is one search's; a full board with something open takes several (six rounds, and as many again).
     Returns routed/total, failed connections with the reason, DRC counts and per-net length/vias; while something is
-    unrouted, also where the board is too full and what to try.
+    unrouted, also where the board is too full and what to try. A net whose track goes a long way round is named (long_way_round: net, track_mm,
+    direct_mm): with ripup='none' what stands on the board can leave only such a way, and ripup='move' lets it make room.
     A snapshot of the board is kept in <project>/.kicad-mcp/snapshots before writing."""
     from .._copper.pcb.guided import session
     check_not_open(board_path)
@@ -153,6 +154,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
             if n or tails or grown or seated or crossed or "pour_vias" in out or "gave_way" in out:
                 _recount(board_path, had, out)
             out.update(_too_thin(board_path, had))
+            if long := _long_ways(board_path, had, plan):
+                out["long_way_round"] = long
         elif not dry_run and Path(board_path).read_bytes() != was:      # looking fills the pours; nothing routed is nothing written
             Path(board_path).write_bytes(was)
     except BaseException:
@@ -165,6 +168,11 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         for k in _ADVICE:
             out.pop(k, None)
     return out
+
+
+def _work(answer: dict) -> int:
+    """The search work in a session.route answer: counted steps, no clock, so the same on every machine."""
+    return sum(p.get("work") or 0 for p in answer.get("passes") or [])
 
 
 def _lane(b) -> float:
@@ -431,6 +439,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
     if not (out.get("unrouted_after") or out.get("failed")):
         return {}
     got, failed, rounds, idle = {}, out.get("failed") or [], [], 0
+    most, since = _work(out) or float("inf"), 0     # as much work again as the run itself took, with nothing gained, is enough
     opens, errors = _look(board_path, nets, out)
     for _ in range(MOVES):                  # first all that this run laid may move, with prices begun anew
         may = _movable(board_path, plan, nets, had)
@@ -438,6 +447,7 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             break
         was = Path(board_path).read_bytes()
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="move", nets=may))
+        since += _work(new)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         rounds.append({"moved": True, "open_before": len(opens), "open_after": len(now)})
@@ -445,11 +455,11 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
             Path(board_path).write_bytes(was)
             forget(board_path)
             break
-        opens, errors, failed = now, bad, new.get("failed") or []
+        opens, errors, failed, since = now, bad, new.get("failed") or [], 0
         got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens)}
     lane = _lane(load(board_path))
     for mm in (n * lane for n in (GIVE_WAY * ROUNDS)[:ROUNDS]):
-        if not opens or idle == 2:
+        if not opens or idle == 2 or since >= most:
             break
         was, b = Path(board_path).read_bytes(), load(board_path)
         spots, r = _spots(b, opens, failed), int(mm * 1e6)
@@ -480,11 +490,13 @@ def _give_way(board_path: str, had: set, plan: dict | None, nets: list[str] | No
         if power and not idle:
             _power_first(board_path, plan, {n: wide[n] for n in power}, nets)
         new = _clean(session.route(_pr(board_path), plan=plan, ripup="none", nets=nets))
+        since += _work(new)
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         rounds.append({"within_mm": round(mm, 2), "taken_up": n_gone, "open_before": len(opens), "open_after": len(now)})
         if len(now) < len(opens) and bad <= errors:
             opens, errors, failed, idle = now, bad, new.get("failed") or [], 0
+            since = 0
             got = {"failed": failed, "unrouted_after": len(opens), "routed": out["total"] - len(opens),
                    **({"diff_pairs": new["diff_pairs"]} if new.get("diff_pairs") and whole else {})}
         else:
@@ -607,7 +619,7 @@ def _back_from_planes(board_path: str, had: set, plan: dict | None, given: dict 
         if way is across:
             r, now, bad = laid(across)
         if len(now) > len(opens):
-            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0)}
+            left = {"failed": r.get("failed"), "unrouted_after": len(now), "total": out.get("total", 0), "passes": out.get("passes")}
             _give_way(board_path, had, way, nets, left, wide)
             now, bad = _look(board_path, nets, out)
     if good():
@@ -745,6 +757,36 @@ def _too_thin(board_path: str, had: set) -> dict:
     except Exception as e:  # noqa: BLE001  (as with the widths: what can't be read must not stop routing, but it is said)
         return {"power_too_thin": {"not_known": f"{type(e).__name__}: {e}"}}
     return {"power_too_thin": thin} if thin else {}
+
+
+def _long_ways(board_path: str, had: set, plan: dict | None) -> list[dict]:
+    """The nets this run laid track on that go a long way round, worst first: net, track_mm (all of the net's), direct_mm (the shortest tree
+    over its pads, at 45 degrees). Long is what the router's own report calls a detour (diag.DETOUR_LIMIT), and by more than a via is worth.
+    Not a poured net, whose way the copper area is."""
+    from .._copper.pcb.v2.diag import DETOUR_LIMIT
+    b, g = load(board_path), (plan or {}).get("global") or {}
+    worth, poured = float(g.get("via_cost") or 5.0), _poured(b)
+    pads, track, mine = {}, {}, set()
+    for p in b.GetPads():
+        pads.setdefault(p.GetNetname(), []).append((p.GetPosition().x / 1e6, p.GetPosition().y / 1e6))
+    for t in b.GetTracks():
+        if t.Type() != pcbnew.PCB_VIA_T:
+            track[t.GetNetname()] = track.get(t.GetNetname(), 0.0) + t.GetLength() / 1e6
+            mine |= {t.GetNetname()} if t.m_Uuid.AsString() not in had else set()
+    out = []
+    for n in sorted(mine - poured - {""}):
+        rest, near = pads.get(n, [])[1:], {}
+        last, direct = pads.get(n, [(0, 0)])[0], 0.0
+        while rest:             # (Prim: always the pad nearest to what is joined)
+            for i, (x, y) in enumerate(rest):
+                dx, dy = abs(x - last[0]), abs(y - last[1])
+                near[x, y] = min(near.get((x, y), 1e9), max(dx, dy) + (2 ** 0.5 - 1) * min(dx, dy))
+            last = min(rest, key=lambda q: (near[q], q))
+            rest.remove(last)
+            direct += near[last]
+        if track[n] > DETOUR_LIMIT * direct and track[n] - direct > worth:
+            out.append({"net": n, "track_mm": round(track[n], 1), "direct_mm": round(direct, 1)})
+    return sorted(out, key=lambda x: (x["direct_mm"] - x["track_mm"], x["net"]))
 
 
 def _recount(board_path: str, had: set, out: dict) -> None:

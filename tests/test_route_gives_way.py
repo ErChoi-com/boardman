@@ -418,3 +418,16 @@ def test_a_bus_line_not_whole_yet_is_open_and_no_error_besides(board):
     assert "skew_out_of_range" in said, said
     opens, errors = G._look(board, None, {})
     assert len(opens) == 1 and errors == len(said) - said.count("skew_out_of_range"), (opens, errors, said)
+
+
+def test_a_track_that_goes_round_half_the_board_is_named(board):
+    """One connection routed on a finished board, a track of the user's between its ends: it went all the way round, and the answer said 100 %."""
+    for ref, x in (("R1", 110), ("R2", 120), ("R3", 125), ("R4", 135)):
+        B.place_footprint(board, R0603, ref, "1k", x, 120)
+    for net, pads in (("S", ["R1.2", "R2.1"]), ("T", ["R3.2", "R4.1"]), ("W", ["R1.1"])):
+        R.assign_net(board, net, pads)
+    bb = load(board).GetBoardEdgesBoundingBox()
+    R.add_track(board, [[115, bb.GetTop() / 1e6 + 0.6], [115, bb.GetBottom() / 1e6 - 3]], width_mm=0.3, net="W")
+    out = G.route_board(board, nets=["S", "T"], plan={"global": {"time_budget_s": 10, "layers": ["F.Cu"]}})
+    assert not out["failed"] and [x["net"] for x in out["long_way_round"]] == ["S"], out
+    assert out["long_way_round"][0]["track_mm"] > 35 and out["long_way_round"][0]["direct_mm"] < 10, out["long_way_round"]

@@ -921,6 +921,46 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     return pieces
 
 
+def make_room(ctx: Ctx, pad, tried: set, pay=lambda: None, **how) -> list[Piece] | None:
+    """A via for a pad whose places are all taken by other supply pads' vias: one of those moves to another place, and where it finds none,
+    one of its own neighbours does first, and so on (augmenting paths, the way a bipartite matching of pads and places is made as
+    large as it can be: Kuhn 1955). Each pad is asked once (tried). -> the pieces, or None with everything as it was."""
+    st, h = ctx.state, _book(ctx)
+    net = ctx.board.net_by_id[pad.net]
+    info, key = _net_info(ctx, net.name), pad_key(ctx.board, pad)
+    tried.add(key)
+    size, clr = info["via"][0], info["clearance"]
+    want = [v for _c, v in dogbone_candidates(pad, info["via"], clr)]
+    owners = {rec["shares"] for rec in h["dogbones"].values() if rec.get("shares")}
+    near = sorted((min(math.hypot(v[0] - rec["site"][0], v[1] - rec["site"][1]) for v in want), k) for k, rec in h["dogbones"].items()
+                  if not rec.get("shares") and k not in owners and k not in tried and len(want))
+    for d, k in near:
+        rec = h["dogbones"].get(k)
+        other = pad_by_key(ctx.board, k)
+        if d > size + rec["size"] + clr:            # (what stands further off takes no place of this pad's, stub and all)
+            break
+        if k in tried or other is None or any(st.piece(i) is None or st.piece(i).stage != "power" for i in rec["pieces"]):
+            continue
+        book, mark = dict(h["dogbones"]), st.begin()
+        for i in rec["pieces"]:
+            st.remove(i)
+        _gc(ctx)
+        got = place_dogbone(ctx, pad, **how)
+        pay()
+        if got and (place_dogbone(ctx, other, **how) or make_room(ctx, other, tried, pay, **how)):
+            pay()
+            st.commit(mark)
+            return got
+        st.rollback(mark)
+        for q_ in [q_ for q_ in h["dogbones"] if q_ not in book or h["dogbones"][q_] is not book[q_]]:
+            _drop_spokes(ctx, h["dogbones"].pop(q_))
+        h["dogbones"].clear()
+        h["dogbones"].update(book)
+        _gc(ctx)
+        tried.add(k)
+    return None
+
+
 def _via_spokes(ctx: Ctx, pad, net, v, size: float) -> list[int]:
     """The way from a dog-bone via into its pour, kept open the same way as a pad's: 4 soft 'thermal' corridors
     (+x, +y, -x, -y) on every layer where the via stands in the net's pour. Without them signals routed on the
@@ -1264,7 +1304,7 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
             st.rollback(tok)
             failed.append(idx)
     # 4. dog-bones: one per cluster of SMD pads the pour does not reach, pads in canonical order
-    served, unreserved, late = set(), [], 0
+    served, unreserved, crowded, late = set(), [], [], 0
     by_cluster = {}
     for pad in board.pads:
         if needs_dogbone(board, pad) and not _net_info(ctx, board.net_by_id[pad.net].name).get("skip"):
@@ -1292,6 +1332,20 @@ def run(ctx: Ctx, budget: Budget) -> StageReport:
                     ok = True
                     break
         if not ok:
+            crowded.append(pads)
+    # 4a. the pads left without one: the vias in their way move aside, as long as each finds a place
+    for pads in crowded:
+        got, tried = None, set()
+        for lanes in (True, False):         # another pad's way out is kept free if it can be; a pad cut off from its supply is worse
+            for pad in pads if not budget.spent_out() and got is None else ():
+                got = (None if lanes else place_dogbone(ctx, pad, lanes=False)) or make_room(ctx, pad, tried, pay, lanes=lanes)
+                if got:
+                    if got[-1].kind == "via":
+                        h["book"]["vias"].append((got[-1].x1, got[-1].y1))
+                    served.add((pad.name, q(pad.x), q(pad.y)))
+                    break
+            tried = set()
+        if not got:
             k0 = pad_key(board, pads[0])
             unreserved.append(k0)
             if budget.spent_out() and k0 not in h["why"]:
