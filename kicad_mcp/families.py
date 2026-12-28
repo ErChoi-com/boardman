@@ -157,9 +157,9 @@ _family("explore", """Make many candidates, score each against the constraints a
     of a board), schematic (a sheet's drawing). Nothing is written unless apply is true.
     Example: explore(layouts={'board_path': ..., 'candidates': 4}).""",
         {"layouts": "explore_layouts", "schematic": "explore_schematic"})
-_family("render", """Pictures: 3d (the board raytraced; show=true returns it to look at), gerbers (the layers as a fab
-    sees them). Example: render(3d={'board_path': ..., 'output': 'top.png', 'show': True}).""",
-        {"3d": "render_3d", "gerbers": "render_gerbers"})
+_family("render", """Pictures: board (its copper, pads and labels on each side, to look at a layout), 3d (raytraced; show=true returns it
+    to look at), gerbers (a fab's files). Example: render(board={'board_path': ...}).""",
+        {"board": "render_board", "3d": "render_3d", "gerbers": "render_gerbers"})
 _family("library", """Work on symbol and footprint libraries and the parts that use them: register (an existing library in a
     project), rename (a symbol, in the library and on the sheets), replace (the library part behind placed symbols),
     update (placed symbols from their library), upgrade_files (to KiCad 10's format). To make parts use create, sym
@@ -229,6 +229,14 @@ def _placed(r: dict) -> dict:
     return out
 
 
+def _pictured(r: dict) -> dict:
+    """render_3d's answer: the picture is what was asked for. Which parts have no body on it is a line, not a row each with its paths."""
+    bare = sorted({m["ref"] for m in r.get("missing_3d_models") or ()} | set(r.get("no_3d_model") or ()))
+    return {**{k: r[k] for k in ("file", "width", "height")},
+            **({"drawn_as_bare_pads": f"{len(bare)} parts whose 3D model isn't here: {', '.join(bare[:12])}{' ...' if len(bare) > 12 else ''}"} if bare else {})}
+
+
+_app.BRIEF["render_3d"] = _pictured
 _app.BRIEF["auto_place"] = _app.BRIEF["place_board"] = _placed
 
 # what a tool says of other tools uses the names it is listed under

@@ -213,3 +213,17 @@ def test_a_plug_takes_an_edge_and_a_part_of_the_board(tmp_path):
     assert choices.both("J1", "left", [0, 0, 5, 30], [0, 0, 20, 15]) == [0, 0, 5, 15]
     with pytest.raises(ValueError, match="doesn't reach the left edge"):
         choices.both("J1", "left", [0, 0, 5, 30], [20, 0, 40, 30])
+
+
+def test_a_picture_shows_the_parts_and_what_is_still_open(tmp_path):
+    """Catches: a picture with nothing on it, or one that leaves out the open connection that the caller wants to see."""
+    from PIL import Image
+    from kicad_mcp.pcb.picture import TOP, render_board
+    pcb = _chip_board(tmp_path)
+    said = render_board(pcb, output=str(tmp_path / "p.png"), show=False)
+    seen = {c for _, c in Image.open(said["file"]).getcolors(1 << 20)}
+    yellow = lambda: sum(c[0] > 200 and c[1] > 200 and c[2] < 90 and c != (236, 214, 92) for c in seen)  # noqa: E731
+    assert said["open"] == 2 and TOP in seen and yellow()
+    add_track(pcb, points_mm=[[118.5, 114.25], [118.5, 113], [129.2, 113], [129.2, 115]], width_mm=0.2, net="SIG")
+    assert render_board(pcb, output=str(tmp_path / "q.png"), show=False)["open"] == 1
+    assert len(asyncio.run(app.mcp.call_tool("render", {"board": {"board_path": pcb, "output": str(tmp_path / "r.png")}}))) == 2

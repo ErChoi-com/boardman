@@ -10,7 +10,7 @@ _OURS = (  # (copper's words, this server's), most specific first
     (r"\bpcb_setup\(width=\.\.\., height=\.\.\.\)", "set.board_shape(shape='rect', x_mm, y_mm, width_mm, height_mm)"),
     (r"\bpcb_setup\(\)", "set.board_shape(...)"),
     (r"\bpcb_place\(auto=true\)", "auto_place()"),
-    (r"\bpcb_place\(moves=\[\.\.\.\]\)", "move.footprints(moves=[...])"),
+    (r"\bpcb_place\(moves=\[\.\.\.\]\)", "move.footprint([...])"),
     (r"\bpcb_pour\(net=", "add.zone(net="),
     (r"\bcheckpoint\(action='restore', id=", "restore_checkpoint(checkpoint_id="),
 )

@@ -86,7 +86,7 @@ mcp = FastMCP(
         "finish_board (size, placement, routing, ground pours, labels, DRC) -> fab_package. To lay out a board that is there: "
         "placement_guide(board_path) once, then finish_board with your big choices as `constraints`, and again with one of them changed until "
         "it says ok; that takes minutes a call. check(board=...) says "
-        "what is wrong with the design itself, render(3d={..., 'show': true}) shows it. By hand, the same flow is "
+        "what is wrong with the design itself, check(layout=...) how the layout stands, render(board=...) shows it. By hand, the same flow is "
         "create(project=...) -> add(symbol=...) and connect(label=...) -> sync_pcb_from_schematic -> "
         "set(board_shape=...) -> place(board=...) -> add(zone=...) -> route(board=...) -> fill_zones -> "
         "tidy(silkscreen=...) -> run_drc. "
@@ -113,7 +113,7 @@ GROUP_OF_MODULE = {
     "board": "pcb", "board_shapes": "pcb", "layout": "pcb", "pcb_extra": "pcb", "pcb_more": "pcb",
     "pcb_vias_arcs": "pcb", "pcb_models_stackup": "pcb", "routing": "pcb", "rules": "pcb", "specctra": "pcb",
     "guided_route": "pcb", "place_route": "pcb", "board_repair": "pcb", "edge_check": "pcb", "diff_pairs": "pcb", "highspeed": "pcb",
-    "panelize": "pcb", "explore_pcb": "pcb", "stands": "pcb",
+    "panelize": "pcb", "explore_pcb": "pcb", "stands": "pcb", "picture": "pcb",
     "live": "live", "live_edit": "live",
     "custom_parts": "lib", "symbol_editor": "lib", "footprint_editor": "lib", "image_convert": "lib", "pcm": "lib",
     "fab": "fab", "exports": "fab", "cost": "fab", "part_ranking": "fab", "gerber_view": "fab", "drawing_sheet": "fab", "circuit_tests": "fab",
@@ -388,8 +388,10 @@ def call_family(name: str, /, **kw):       # a kind may be called name, too
     kinds = FAMILIES.get(name, {}) | RETIRED[name]
     unknown, jobs = sorted(set(kw) - set(kinds)), several.jobs_of(kw)
     if unknown or not jobs:
-        raise ValueError(f"{name}: give one or more of {sorted(FAMILIES.get(name) or kinds)}, each with its arguments or a list of them; "
-                         f"got {unknown or 'none'}")
+        listed = sorted(FAMILIES.get(name) or kinds)
+        near = [k for k in listed if any(u.rstrip("s") in k or k.rstrip("s") in u for u in unknown)]
+        raise ValueError(f"{name}: give one or more of {listed}, each with its arguments or a list of them; got {unknown or 'none'}"
+                         + (f". Near: {', '.join(near)}" if near else ""))
     if len(jobs) > 1:
         return several.run(name, kinds, jobs)
     kind, args = jobs[0]
@@ -508,6 +510,8 @@ BRIEF: dict = {}             # tool -> f(result): what a client is sent of it; t
 
 
 def _briefly(tool: str, result):
+    if tool in BRIEF and isinstance(result, list):      # a picture and what is said of it
+        return [_briefly(tool, r) for r in result]
     if tool not in BRIEF or not isinstance(result, dict):
         return result
     out = BRIEF[tool](result)

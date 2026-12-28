@@ -104,6 +104,7 @@ kicad_mcp/
     trouble.py           what is wrong with a board as it stands: what is open or missed, what is in the way, how much room is missing
     place_route.py       place_and_route: place, route, make room where the router got stuck, place again
     choices.py           the big choices in words (the edge a plug goes to, the pin a part is for), turned into what the search keeps
+    picture.py           a flat picture of a layout to look at (render_board)
     placement_guide.py   the placement rules in words, for whoever steers auto_place
     decaps.py            a chip's decoupling capacitors as one block, laid out exactly: which serves which pin, where
     track_room.py        whether the tracks a placement asks for find room, tile by tile, before any is drawn
