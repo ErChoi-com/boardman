@@ -45,6 +45,7 @@ from ..kicad import sexpr as S
 from . import sch_router as R
 from . import sch_scene as SS
 from . import text_size as T
+from .symbol_stretch import origin
 
 GRID = 1.27
 
@@ -123,7 +124,7 @@ def _connectivity(s, segs, labels):
         pw = str(info.get("value")) if lib.startswith("power:") else None
         for p in SC._pin_positions(s, t):
             pins.append((ref, p["pin"], _k(p["x_mm"], p["y_mm"]), pw, lib, p.get("type", "")))
-            parts.setdefault(ref, {"lib": lib, "pins": set()})["pins"].add(p["pin"])
+            parts.setdefault(ref, {"lib": origin(s, lib), "pins": set()})["pins"].add(p["pin"])
     phys, full = _UF(), _UF()
     for uf in (phys, full):
         for i, seg in enumerate(segs):
@@ -426,12 +427,11 @@ def _crowding(scene, segs, conn, st) -> list[tuple[str, str]]:
 
     def rows(a, b_row) -> bool:
         """The label's own row and another level (or upright) line are a pin's pitch or more apart."""
-        flat = a.box[2] - a.box[0] > a.box[3] - a.box[1]
-        return b_row is not None and b_row[0] == flat and abs(b_row[1] - (a.at[1] if flat else a.at[0])) >= PITCH - 0.01
+        return b_row is not None and b_row[0] == a.flat and abs(b_row[1] - (a.at[1] if a.flat else a.at[0])) >= PITCH - 0.01
 
     def row(o):
         if o.kind == "label":
-            flat = o.box[2] - o.box[0] > o.box[3] - o.box[1]
+            flat = o.flat
         elif o.kind == "pin":
             flat = o.box[1] == o.box[3]
         else:

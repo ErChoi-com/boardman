@@ -20,6 +20,7 @@ class Thing:
     box: tuple
     at: tuple = ()       # a label's or pin's connection point
     power: bool = False  # belongs to a power symbol
+    flat: bool = True    # a label that reads level, not upwards (one letter is taller than it is wide)
 
 
 def pin_things(s, sym, lib, ref: str, power: bool = False) -> list[Thing]:
@@ -60,6 +61,7 @@ def things(s: SC.Sch, bodies: dict) -> list[Thing]:
             at = S.first(lb, "at")
             x, y = float(at[1]), float(at[2])
             text = str(lb[1])
+            turn = round(float(at[3]) if len(at) > 3 else 0)
             out.append(Thing("label", f"{head} {text}", f"label {text}",
-                             T.label_box(head, text, x, y, round(float(at[3]) if len(at) > 3 else 0), T.font_size(lb)), (x, y)))
+                             T.label_box(head, text, x, y, turn, T.font_size(lb)), (x, y), flat=turn % 180 == 0))
     return out

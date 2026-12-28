@@ -26,6 +26,7 @@ from ..kicad import sexpr as S
 from ..app import check_not_open, mcp
 from . import schematic as SC
 from . import sch_router as R
+from .symbol_stretch import MADE_FROM
 
 GRID = 1.27
 STUB = 2.54           # pin stub length (label_pin's default)
@@ -638,7 +639,7 @@ class Planner:
     def _kind(self, p: Part) -> str:
         ref = p.ref.lstrip("#")
         pre = re.match(r"[A-Za-z_]*", ref).group(0).upper()
-        if pre in ("J", "P", "CN", "CON", "X") or p.lib_id.split(":")[0].startswith("Connector"):
+        if pre in ("J", "P", "CN", "CON", "X") or (SC._prop(p.lib, MADE_FROM) or p.lib_id).startswith("Connector"):
             return "conn"
         if pre in ("U", "IC", "A", "M") or len({q["number"] for q in p.pins}) > 4:
             return "ic"

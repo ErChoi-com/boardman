@@ -383,7 +383,7 @@ def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, s
                 x, y = anchors[k[0]]
                 fixed[k] = (round(_snap(x) - d.parts[k][0], 4), round(_snap(y) - d.parts[k][1], 4))
         entries = {p.key for p in plugs if feeds(p)} | ({("row", 0)} if any(
-            feeds(by_key[k]) and by_key[k].lib_id.startswith("Connector") for k in alone) else set())
+            feeds(by_key[k]) and by_key[k].made_from.startswith("Connector") for k in alone) else set())
         entries &= set(drawn)
         return C.Packing(drawn, nets, sp, hops, entries, fixed, FLOWS.get(st["flow"])).pack()
     at, paper = pack()

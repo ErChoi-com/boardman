@@ -12,6 +12,7 @@ import pytest
 
 import kicad_mcp  # noqa: F401
 from kicad_mcp.app import cli
+from kicad_mcp.checks.check_voltages import _kicad_netlist
 from kicad_mcp.checks.cli_tools import run_erc
 from kicad_mcp.design.netlist_design import design_from_netlist
 from kicad_mcp.design.project import create_project
@@ -25,6 +26,7 @@ from kicad_mcp.sch import symbol_stretch as L
 from kicad_mcp.sch import text_size as T
 from kicad_mcp.sch.sch_drawing_check import _sheet
 from kicad_mcp.sch.style import FIELDS
+from kicad_mcp.sim.renode_parts import _alternates
 
 
 def _new(work, name="t"):
@@ -128,6 +130,15 @@ def test_a_label_over_a_pins_number_and_a_wire_along_a_pin_are_found(work):
     assert "wire_through_part" in _kinds(sch)
 
 
+def test_one_letter_names_on_neighbouring_pins_are_no_fault(work):
+    """Catches: a level label of one letter, taller than wide, taken for one that reads upwards."""
+    sch = _new(work)
+    SC.add_symbol(sch, "Connector_Generic:Conn_01x02", 60.96, 60.96, ref="J1")
+    for pin, net in (("J1.1", "A"), ("J1.2", "C")):
+        SC.label_pin(sch, pin, net)
+    assert "text_tight" not in _kinds(sch)
+
+
 def test_a_dot_joins_wires_that_cross(work):
     """Catches: two crossing wires with a joint on them counted as two nets by the check."""
     sch = _new(work)
@@ -191,6 +202,9 @@ def test_a_crowded_chip_is_drawn_longer_and_kicad_agrees(work):
     assert not {"lib_symbol_issues", "lib_symbol_mismatch"} & kinds, kinds
     chip = next(c for c in get_netlist(sch)["components"] if c["ref"] == "U1")
     assert chip["footprint"] == "Package_QFP:LQFP-48_7x7mm_P0.5mm"
+    # the other checks still know it for the chip it is
+    parts, _ = _kicad_netlist(sch, Path(work))
+    assert parts["U1"]["lib"] == CHIP and _alternates(sch, CHIP), parts["U1"]["lib"]
 
 
 def test_room_is_put_in_only_where_it_is_wanted():

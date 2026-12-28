@@ -97,16 +97,22 @@ def _range(spec, net: str) -> tuple[float, float]:
 def _kicad_netlist(schematic_path: str, work: Path):
     """Parts {ref: {value, footprint, fields}} and nets {name: [(ref, pin, type)]} from kicad-cli."""
     from ..sch.hierarchy import project_root
+    from ..sch.symbol_stretch import MADE_FROM
     out = work / "net.net"
     cli("sch", "export", "netlist", "--format", "kicadsexpr", "-o", str(out), str(project_root(schematic_path)))
     tree = S.parse(out.read_text(encoding="utf-8"))
+    longer = {}     # a chip drawn longer is still the chip it was made from
+    for p in S.walk(S.first(tree, "libparts") or [], "libpart"):
+        for f in S.walk(S.first(p, "fields") or [], "field"):
+            if len(f) > 2 and S.first(f, "name")[1] == MADE_FROM:
+                longer[f"{S.first(p, 'lib')[1]}:{S.first(p, 'part')[1]}"] = f[2]
     parts = {}
     for c in S.walk(S.first(tree, "components"), "comp"):
         f = {S.first(x, "name")[1]: (x[2] if len(x) > 2 else "")
              for x in S.walk(S.first(c, "fields") or [], "field") if S.first(x, "name")}
         ls = S.first(c, "libsource")
-        parts[S.first(c, "ref")[1]] = {"lib": f"{S.first(ls, 'lib')[1]}:{S.first(ls, 'part')[1]}"
-                                       if ls and S.first(ls, "lib") and S.first(ls, "part") else "",
+        lib = f"{S.first(ls, 'lib')[1]}:{S.first(ls, 'part')[1]}" if ls and S.first(ls, "lib") and S.first(ls, "part") else ""
+        parts[S.first(c, "ref")[1]] = {"lib": longer.get(lib, lib),
                                        "value": S.first(c, "value")[1] if S.first(c, "value") else "",
                                        "footprint": S.first(c, "footprint")[1] if S.first(c, "footprint") else "",
                                        "fields": f, "description": (S.first(ls, "description") or ["", ""])[1] if ls else "",
@@ -202,6 +208,8 @@ _MAIN_SUPPLY = re.compile(r"[ADP]?(V(DD|CC|SS|EE)(IO|A|D)?|GND[AD]?)\d*(_\d+(V\d
 def _joined_inside(schematic_path: str) -> dict:
     """{lib id: [sets of pin numbers]} that a symbol says are joined inside the part (KiCad's jumper pin groups)."""
     from ..sch.hierarchy import project_root
+    from ..sch.schematic import _prop
+    from ..sch.symbol_stretch import MADE_FROM
     out: dict = {}
     for f in Path(project_root(schematic_path)).parent.glob("*.kicad_sch"):
         text = f.read_text(encoding="utf-8", errors="replace")
@@ -211,6 +219,8 @@ def _joined_inside(schematic_path: str) -> dict:
         for sym in S.find(S.first(tree, "lib_symbols") or [], "symbol"):
             if groups := S.first(sym, "jumper_pin_groups"):
                 out[str(sym[1])] = [{str(p) for p in g} for g in groups[1:] if isinstance(g, list)]
+                if short := _prop(sym, MADE_FROM):
+                    out.setdefault(short, out[str(sym[1])])
         for t in S.find(tree, "symbol"):        # KiCad's netlist names the library's symbol, not the sheet's drawing of it
             if S.first(t, "lib_name") and (g := out.get(str(S.first(t, "lib_name")[1]))):
                 out.setdefault(str(S.first(t, "lib_id")[1]), g)

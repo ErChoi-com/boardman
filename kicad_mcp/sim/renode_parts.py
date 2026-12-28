@@ -291,10 +291,13 @@ def _alternates(schematic: str, lib_id: str) -> dict:
     """pin number -> alternate function names of lib_id's embedded symbol in the project."""
     from ..kicad import sexpr as S
     from ..sch.hierarchy import project_root
+    from ..sch.symbol_stretch import MADE_FROM
     out: dict = {}
     for f in sorted(Path(project_root(schematic)).parent.glob("*.kicad_sch")):
         text = f.read_text(encoding="utf-8", errors="replace")
         i = text.find(f'(symbol "{lib_id}"')
+        if i < 0 and (note := text.find(f'(property "{MADE_FROM}" "{lib_id}"')) >= 0:     # drawn longer
+            i = text.rfind("(symbol ", 0, note)
         if i < 0:
             continue
         node = S.parse(text[i:S.block_end(text, i)])
