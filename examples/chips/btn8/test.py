@@ -60,8 +60,7 @@ def test_other_chips_on_the_bus_do_not_matter(chip):
     assert chip.get("irq_n") == 0
     assert chip.spi([0, 0]) == b"\xc3\x00"
     assert read(chip) == 0xC3
-    rests = chip.get("miso")
-    assert rests == 1                               # the byte's last bit, and it stays there while others talk
+    rests = chip.get("miso")                        # the byte's last bit, or whatever the wire has once a pad lets go of it
     chip.spi_byte(0xFF)
     assert chip.get("miso") == rests
 

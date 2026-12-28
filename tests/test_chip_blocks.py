@@ -126,6 +126,11 @@ def test_a_block_of_ones_own_may_include_a_file(work):
             before = sim.get("active_led")
             sim.run(10)
             assert sim.get("active_led") != before
+    other = shutil.copytree(own, work / "blink2")
+    for f, was, now in (("k.vh", "8'd9", "8'd19"), ("blink.v", "module blink(", "module blink2("), ("chip.json", '"blink', '"blink2')):
+        (other / f.replace("blink.v", "blink2.v")).write_text((other / f).read_text(encoding="utf-8").replace(was, now), encoding="utf-8")
+    with pytest.raises(ValueError, match="k.vh, and they differ"):
+        _made(work, blocks={"a": {"use": str(own)}, "b": {"use": str(other)}})
     (chip / C.TESTS).write_text("def test_r1(:\n", encoding="utf-8")
     with pytest.raises(ValueError, match="line 1"):
         _made(work, blocks={"active": {"use": str(own)}})
@@ -240,6 +245,13 @@ EDGES = """module plain(input wire clk, input wire rst_n, input wire d, output w
     assign held = {a, b, e};
 endmodule
 """
+OTHERS = """module plain(input wire clk, input wire rst_n, input wire en, input wire clr, output wire over, output wire [2:0] y);
+    reg [2:0] n;
+    always @(posedge clk or posedge clr) if (clr) n <= 3'd0; else if (en) n <= n == 3'd4 ? 3'd0 : n + 3'd1;
+    assign over = n > 3'd4;
+    assign y = n & {3{rst_n}};
+endmodule
+"""
 WAKES = """module plain(input wire clk, input wire rst_n, input wire en, output wire ok);
     reg [2:0] s;
     always @(posedge clk) if (en) s <= {s[1:0], 1'b1};
@@ -255,9 +267,9 @@ endmodule
 
 
 def test_what_a_pin_shows_is_never_called_harmless(work):
-    """A clock made inside, a second clock or edge, no reset, a start value: a proof that takes all registers to move together from their
+    """A clock made inside, a second clock or edge, no reset, one of another pin, a start value: a proof that takes all registers to move together from their
     reset would call faults harmless there that a pin shows. So each fault called harmless is run beside the chip without it."""
-    for name, verilog in (("inside", INSIDE), ("two", TWO), ("start", START), ("edges", EDGES), ("wakes", WAKES)):
+    for name, verilog in (("inside", INSIDE), ("two", TWO), ("start", START), ("edges", EDGES), ("wakes", WAKES), ("others", OTHERS)):
         d = load(_plain(work, name, verilog))
         planted, where = P.plant(d, 200)
         lines = planted.with_name("chosen.txt").read_text(encoding="utf-8").splitlines()
@@ -270,7 +282,7 @@ def test_what_a_pin_shows_is_never_called_harmless(work):
             rng, out = random.Random(seed), []
             with ChipSim(built, seed=seed, fault=fault) as chip:
                 for _ in range(120):
-                    for pin in ("en", "ck2", "go", "d"):
+                    for pin in ("en", "ck2", "go", "d", "clr"):
                         if re.search(rf"\b{pin}\b", verilog) and rng.random() < 0.4:
                             chip.set(pin, rng.randrange(2))
                     out.append([chip.get(p) for p in outs])
@@ -278,7 +290,7 @@ def test_what_a_pin_shows_is_never_called_harmless(work):
                     out.append([chip.get(p) for p in outs])
             return out
         outs = re.findall(r"output (?:wire|reg) (?:\[.*?\] )?(\w+)", verilog)
-        for seed in (1, 2, 3):
+        for seed in range(1, 7):
             right = shown(0, seed)
             for k in harmless:
                 assert shown(k, seed) == right, (name, lines[k - 1])
@@ -334,7 +346,7 @@ def test_what_the_proof_cannot_see_is_not_called_equal(work):
         for name, text in (("a.v", design), ("b.v", gates)):
             (work / name).write_text(text, encoding="utf-8")
         a, b = ([f'read_verilog -sv "{(work / n).as_posix()}"'] for n in ("a.v", "b.v"))
-        return same(a, b, "plain", work, reset="rst_n")
+        return same(a, b, "plain", work, clock="clk", reset="rst_n")
     gated = """module plain(input wire clk, input wire rst_n, input wire en, input wire d, output reg q);
     wire c = clk & en;
     always @(posedge c or negedge rst_n) if (!rst_n) q <= 1'b0; else q <= d;
@@ -347,7 +359,7 @@ endmodule
     assert r["passed"] is None and "2 of its 2 none among the gates" in r["why"], r
     for gates in (START, START.replace(" = 1'b1;", ";", 1), "module plain(input wire clk, input wire rst_n, input wire go, output wire q); assign q = 1'b0; endmodule\n"):
         r = judged(START, gates)
-        assert r["passed"] is None and "start value and no reset" in r["why"], r
+        assert r["passed"] is None and "start value that the reset" in r["why"], r
     for verilog, was in ((TWO, "a ^ b"), (EDGES, "b ^ e")):          # equal only if all registers moved together
         assert judged(verilog, verilog)["passed"] is True
         r = judged(verilog, verilog.replace(was, "1'b0 & " + was))
@@ -356,3 +368,31 @@ endmodule
     for body in ("always @(posedge clk) if (!rst_n) f <= 1'b1; else if (go) f <= 1'b0;", "reg [2:0] dbg = 0; always @(posedge clk) dbg <= dbg + go; always @(posedge clk or negedge rst_n) if (!rst_n) f <= 1'b1; else if (go) f <= 1'b0;"):
         same_ = START.replace("always @(posedge clk) if (go) f <= 1'b0;", body)
         assert judged(same_, same_)["passed"] is True, judged(same_, same_)
+
+
+HEAD = "module plain(input wire clk, input wire rst_n, input wire en, input wire d, output wire y);\n"
+
+
+def test_what_the_gates_leave_open_or_a_start_value_loses_is_not_called_equal(work):
+    def judged(design: str, gates: str, **pins) -> dict:
+        for name, text in (("a.v", design), ("b.v", gates)):
+            (work / name).write_text(HEAD + text + "\nendmodule\n", encoding="utf-8")
+        a, b = ([f'read_verilog -sv "{(work / n).as_posix()}"'] for n in ("a.v", "b.v"))
+        return same(a, b, "plain", work, **{"clock": "clk", "reset": "rst_n", **pins})
+    begins = "reg f = 1; assign y = f; "
+    for body in ("always @(posedge clk) if (en) begin if (!rst_n) f <= 1; else f <= f & d; end",                   # a reset that waits for en
+                 "reg q; always @(posedge clk or negedge rst_n) if (!rst_n) q <= 0; else q <= !q; always @(posedge q) if (!rst_n) f <= 1; else f <= f & d;",
+                 "always @(posedge clk or posedge en) if (en) f <= 1; else f <= f & d;",                           # another pin's
+                 "always @(posedge clk) if (en) f <= 1; else f <= f & d;"):
+        r = judged(begins + body, begins + body)
+        assert r["passed"] is None and "start value" in r["why"], (body, r)
+    brought = begins + "always @(posedge clk) if (!rst_n) f <= 1; else f <= f & d;"
+    assert judged(brought, brought)["passed"] is True
+    for pins in ({"reset": None}, {"reset": "resetn"}, {"clock": "ck"}):
+        assert judged(brought, brought, **pins)["passed"] is None, pins
+    for design, gates, why in (("assign y = 1'b0;", "", "nothing in the gates drives y"), ("assign y = d;", "wire open; assign y = en ? open : d;", "drives open"),
+                               ("assign y = 1'b1;", "reg f; always @(posedge clk) f <= 1; assign y = f;", "no partner"),
+                               ("assign y = en ? d : 1'bz;", "assign y = d;", "lets go of its wire")):
+        r = judged(design, gates)
+        assert r["passed"] is None and why in r["why"], (design, gates, r)
+    assert judged("assign y = d & en;", "assign y = ~(~d | ~en);")["passed"] is True

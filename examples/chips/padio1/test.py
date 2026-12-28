@@ -146,7 +146,7 @@ def test_r3_r7_r8_what_comes_during_the_reading_is_told_next(chip):
     chip.read("guard_was_silent")
     for name in CLEARS:
         if name == "guard_was_silent":
-            continue                            # it takes 500 ms: test_r6_a_silence_is_told_afterwards
+            continue                            # it takes 500 ms: test_r6_servos_stop_...
         if name == "queue_lost":
             turn(chip, "left", 0, 4 * 17)
         chip.select(True)
@@ -296,31 +296,25 @@ def test_r5_off_means_no_pulse(chip):
 
 
 def test_r6_silent_until_the_first_word(chip):
+    chip.select(True)                           # no byte, so no word
+    chip.select(False)
     assert pulses(chip, 45 * MS) == []
     chip.write("servo_on", 0b0100)
     assert {i for _, i, _ in pulses(chip, 25 * MS)} == {2}
 
 
-def test_r6_servos_stop_with_the_microcontroller(chip):
-    chip.write("servo_on", 0xF)
-    did = pulses(chip, 600 * MS)
-    last = max(t for t, _, _ in did) / MS
-    assert 480 < last < 502, last
-    chip.select(True)                           # no byte, so no word
-    chip.select(False)
-    assert pulses(chip, 45 * MS) == []
-    chip.read("buttons_state")
-    assert len(pulses(chip, 21 * MS)) >= 8
-
-
-def test_r6_a_silence_is_told_afterwards(chip):
-    """So the firmware knows that the chip woke up anew, or let go of the servos."""
+def test_r6_servos_stop_with_the_microcontroller_and_it_is_told(chip):
+    """So the firmware knows that the chip woke up anew, or let go of the servos. The silence comes in the middle of reading that: 0 is sent,
+    so it is told the next time."""
     assert chip.read("guard_was_silent") and not chip.read("guard_was_silent")
-    chip.select(True)                           # the silence comes in the middle of reading it: 0 is sent, so it is told the next time
+    chip.write("servo_on", 0xF)
+    chip.select(True)
     chip.spi_byte(0x80 | chip.registers["guard_was_silent"]["address"])
-    chip.ms(501)
+    last = max(t for t, _, _ in pulses(chip, 560 * MS)) / MS
+    assert 480 < last < 502, last
     assert chip.spi_byte(0) == 0
     chip.select(False)
+    assert len(pulses(chip, 25 * MS)) >= 8
     assert chip.read("guard_was_silent") and not chip.read("guard_was_silent")
 
 

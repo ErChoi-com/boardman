@@ -118,14 +118,15 @@ def _told(desc: Description, line: str) -> dict:
     return {**out, "fault": f"{bit} {SAYS.get(of.get('mode'), of.get('mode'))}"}
 
 
-def _in_step(module: dict) -> set[str]:
-    """The registers of a module of Yosys's JSON that move together, from a reset: they have the same edge of one pin for a clock, and one pin for
-    their reset. A proof over several clocks takes all registers for such."""
+def _in_step(module: dict, desc: Description) -> set[str]:
+    """The registers of a module of Yosys's JSON that move together, from the chip's own reset: they have it, and the same edge of one pin for a
+    clock. A proof over several clocks takes all registers for such."""
     pins = {b for p in module["ports"].values() if p["direction"] == "input" for b in p["bits"]}
+    reset = module["ports"].get(desc.reset, {}).get("bits")
     groups: dict = {}
     for n, c in module["cells"].items():
-        if c["type"] in ("$adff", "$adffe") and {*c["connections"]["CLK"], *c["connections"]["ARST"]} <= pins:
-            groups.setdefault((*c["connections"]["CLK"], int(c["parameters"]["CLK_POLARITY"], 2), *c["connections"]["ARST"]), set()).add(n)
+        if c["type"] in ("$adff", "$adffe") and c["connections"]["ARST"] == reset and int(c["parameters"]["ARST_POLARITY"], 2) == desc.reset_active and set(c["connections"]["CLK"]) <= pins:
+            groups.setdefault((*c["connections"]["CLK"], int(c["parameters"]["CLK_POLARITY"], 2)), set()).add(n)
     return max(groups.values(), key=len, default=set())
 
 
@@ -145,7 +146,7 @@ def _changes_nothing(exe: Path, planted: Path, desc: Description, line: str) -> 
     ready = [n for n, c in cells.items() if int(design.get(c["type"], {}).get("attributes", {}).get("keep_hierarchy", "0"), 2)]
     # a register is made a block whose inside nobody knows, and then goes outside like the ready ones
     holds = {n: f"boardman_holds_{i}" for i, (n, c) in enumerate(cells.items()) if HOLDS.fullmatch(c["type"])}
-    inside = _in_step(design[desc.top])
+    inside = _in_step(design[desc.top], desc)
 
     def both(steps: str, out: set[str]) -> str:
         outside = [*ready, *(holds[n] for n in out)]
@@ -234,7 +235,7 @@ def _run_on(desc: Description, planted: Path, numbers: list[int], tests: list[st
         jobs = []
         for i in range(hands):
             f = Path(tmp) / f"{i}.json"
-            f.write_text(json.dumps({"numbers": numbers[i::hands], "tests": tests, "end": end, "until": until}), encoding="utf-8")
+            f.write_text(json.dumps({"numbers": numbers, "hand": i, "hands": hands, "tests": tests, "end": end, "until": until}), encoding="utf-8")
             jobs.append((f, open(f.with_suffix(".log"), "wb")))
         started = [subprocess.Popen([sys.executable, "-c", CHILD, root, str(desc.path), str(planted), str(f)], cwd=desc.folder, stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT) for f, log in jobs]
@@ -268,20 +269,41 @@ def _child(path: str, planted: str, job: str) -> None:
     desc, of = load(path), json.loads(Path(job).read_text(encoding="utf-8"))
     built = build(replace(desc, sources=(Path(planted),)), planted=True)
     tests = [(n, t) for n, t in tests_of(desc) if n in of["tests"]]
-    most = {}
+    most, caught = {}, set()
+
+    def goes(name: str, test, when: str) -> bool:
+        """Whether a test passes without a fault, and how much work it is."""
+        try:
+            with ChipSim(built) as chip:
+                test(chip)
+                most[name] = chip.done * PATIENCE + 1000
+        except Exception as e:
+            out.write(json.dumps({"trouble": f"{name} passes {when} ({type(e).__name__}: {str(e)[:200]})"}) + "\n")
+            return False
+        return True
     with open(Path(job).with_suffix(".out"), "w", encoding="utf-8", buffering=1) as out:
-        for name, test in tests:
-            try:
-                with ChipSim(built) as chip:
-                    test(chip)
-                    most[name] = chip.done * PATIENCE + 1000
-            except Exception as e:
-                out.write(json.dumps({"trouble": f"{name} passes on the Verilog and not on what Yosys makes of it, so no fault could be planted ({type(e).__name__}: {str(e)[:200]})"}) + "\n")
+        # each hand tries its share of the tests, and hears of the others'
+        fine = all([goes(n, t, "on the Verilog and not on what Yosys makes of it, so no fault could be planted") for n, t in tests[of["hand"]::of["hands"]]])
+        mine = Path(job).with_suffix(".new")
+        mine.write_text(json.dumps(most if fine else None), encoding="utf-8")
+        mine.replace(Path(job).with_suffix(".most"))
+        for i in range(of["hands"]):
+            other = Path(job).with_name(f"{i}.most")
+            while not other.is_file():
+                if time.time() > of["end"]:
+                    return
+                time.sleep(0.02)
+            if (its := json.loads(other.read_text(encoding="utf-8"))) is None:
                 return
+            most.update(its)
         tests.sort(key=lambda t: most[t[0]])        # the quick ones notice most faults already
         for k in of["numbers"]:
             if time.time() > of["end"]:
                 break
+            try:                                    # whoever is free takes the next: some take a hundred times as long as others
+                Path(job).with_name(f"{k}.taken").touch(exist_ok=False)
+            except OSError:
+                continue
             by = None
             for name, test in tests:
                 try:
@@ -289,14 +311,11 @@ def _child(path: str, planted: str, job: str) -> None:
                         test(chip)
                 except Exception:
                     by = name
+                    caught.add(name)
                     break
             out.write(json.dumps([k, by]) + "\n")
             if by and of["until"]:
                 return
         for name, test in tests:                    # still without a fault? Else what they noticed was something of their own
-            try:
-                with ChipSim(built) as chip:
-                    test(chip)
-            except Exception as e:
-                out.write(json.dumps({"trouble": f"{name} passes at first and fails later on the same chip, so what it notices says nothing ({type(e).__name__}: {str(e)[:200]})"}) + "\n")
+            if name in caught and not goes(name, test, "at first and fails later on the same chip, so what it notices says nothing"):
                 return

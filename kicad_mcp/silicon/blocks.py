@@ -406,13 +406,10 @@ def _write(folder: Path, beside: Path, part: str, hz: int, asked: dict, must: di
     text = verilog(top, blocks)         # what is wrong with the blocks shows before a file is written
     files = {f"{FOLDER}/{HOST}.v": HERE / HOST / f"{HOST}.v"}
     for b in blocks:
-        for s in b.sources:
-            name = f"{FOLDER}/{s.name}"
+        for name, s in (*((f"{FOLDER}/{s.name}", s) for s in b.sources), *((f"{FOLDER}/{s.relative_to(b.folder).as_posix()}", s) for s in sorted(b.folder.rglob("*.*vh")))):
             if name in files and files[name].read_bytes() != s.read_bytes():
                 raise ValueError(f"two blocks have a file {s.name}, and they differ")
             files[name] = s
-        for s in b.folder.rglob("*.*vh"):
-            files[f"{FOLDER}/{s.relative_to(b.folder).as_posix()}"] = s
     d = {"part": part.upper(), "top": top, "sources": [frame.name, *(f for f in files if Path(f).suffix in (".v", ".sv"))], "clock": {"pin": "clk", "hz": hz}, "reset": {"pin": "rst_n", "active": "low"},
          "spi": {**SPI, "hz": hz // SPI_PART}, **({"must": must} if must else {}), "blocks": asked,
          "registers": {r.name: {"address": r.address, "bits": r.bits, "count": r.count, "write": r.write, "reset": r.reset, "signed": r.signed} for r in regs},
