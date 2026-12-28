@@ -29,6 +29,12 @@ kicad_mcp/
                          IPC-2221 spacing, fusing current, cable size, wavelength, galvanic corrosion, board classes
   sch/                 schematics
     sch_autoplace.py     auto_layout_schematic: places every part, then draws power, wires and labels
+    sch_compose.py       how auto-layout draws: each many-pinned part with all that hangs on its pins as one block, every
+                         box and wire a set gap from the rest, blocks packed by wire length and flow, near names made wires
+    symbol_stretch.py    a longer copy of a symbol, with more room between its pins and nothing else changed, kept in
+                         the project's own library
+    text_size.py         how much room text takes, letter by letter, and where labels, names and pin numbers lie
+    sch_scene.py         everything drawn on a sheet with its box, for the drawing check
     sch_power.py         connect_power, wire_power, decouple: power wiring that reads like a hand-drawn sheet
     style.py             the project's drawing choices (kicad_mcp_style.json), which every drawing tool follows
     sch_drawing_check.py drawing rules for check_board: wires through parts, diagonal wires, overlapping parts,
@@ -245,6 +251,8 @@ kicad_mcp/
     project.py           create_project, list_projects, open_in_kicad
     netlist_design.py    design_from_netlist: compact text / JSON netlist (aliases, ranges, @sheets, NC, intent) ->
                          validated hierarchical schematic + ERC + synced board; every error reported at once
+    redraw.py            redraw_schematic: draws a project's sheets afresh by the drawing rules; every net stays as it was,
+                         or nothing is changed
     batch.py             sch_apply / pcb_apply: many schematic or board edits in one call, all-or-nothing
     sync.py              sync_pcb_from_schematic (headless "Update PCB"), get_netlist
     checkpoints.py       checkpoint / list_checkpoints / restore_checkpoint (copies of every design file under

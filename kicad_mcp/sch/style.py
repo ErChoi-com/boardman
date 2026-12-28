@@ -32,7 +32,7 @@ FIELDS = {
     "block_gap": (12.7, "mm", 0.0, 101.6, "gap between blocks of parts"),
     "margin": (25.4, "mm", 0.0, 101.6, "border kept free at the page edge"),
     "label_length": (63.5, "mm", 0.0, 2000.0, "a wire longer than this becomes a pair of net labels (0: never)"),
-    "min_clearance": (1.27, "mm", 0.0, 50.8, "the drawing check: part bodies closer than this fail"),
+    "min_clearance": (2.54, "mm", 0.0, 50.8, "the least gap between two parts' bodies, on every sheet"),
     "decap_max": (38.1, "mm", 0.0, 254.0,
                   "the drawing check: a cap with a ground side may be at most this far (across plus down) "
                   "on the sheet from the nearest chip, crystal or connector pin on its net (0: not checked)"),
@@ -42,8 +42,19 @@ FIELDS = {
     "flow_share": (0.75, "share", 0.0, 1.0,
                    "least share of driver-to-input hops between parts that must run the flow's way "
                    "(feedback and odd nets make up the rest)"),
-    "max_crossings": (10, "count", 0, 1000,
+    "max_crossings": (0, "count", 0, 1000,
                       "the drawing check: most places per sheet where wires of different nets may cross"),
+    "text_gap": (1.27, "mm", 0.0, 25.4,
+                 "the least gap between a text and anything that isn't its own, on every sheet: another text, part, pin or "
+                 "wire (names on neighbouring pins may stand in rows 2.54 mm apart)"),
+    "text_reach": (5.08, "mm", 0.0, 50.8, "the drawing check: a part's name and value stay this near its symbol"),
+    "wire_gap": (2.54, "mm", 0.0, 25.4,
+                 "the least gap between wires of two nets that run side by side, on every sheet (neighbouring pins' pitch)"),
+    "wire_reach": (12.7, "mm", 0.0, 254.0,
+                   "the drawing check: pins of two parts this near (across plus down) are joined by a wire, not a name"),
+    "max_detour": (1.5, "times", 1.0, 100.0,
+                   "the drawing check: how many times the length its ends need a wire may take"),
+    "max_bends": (2, "count", 0, 100, "the drawing check: most turns of a wire for each end it joins"),
 }
 FLOWS = {"left_to_right": (1, 0), "right_to_left": (-1, 0), "top_to_bottom": (0, 1), "bottom_to_top": (0, -1),
          "none": None}
@@ -77,7 +88,7 @@ def _check(name, v):
         if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
             raise ValueError(f"{name} must be a whole number from {lo} to {hi}, got {v!r}")
         return v
-    unit = "a share" if kind == "share" else "a number of mm"
+    unit = {"share": "a share", "times": "a number"}.get(kind, "a number of mm")
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
         raise ValueError(f"{name} must be {unit} from {lo} to {hi}, got {v!r}")
     return float(v)
@@ -125,7 +136,7 @@ def get_schematic_style(path: str | None = None, schematic_path: str | None = No
     cur = load(path)
     return {"file": str(_folder(path) / FILE), "settings": cur,
             "about": {k: {"default": f[0], "means": f[4], **({"range_mm": [f[2], f[3]]} if f[1] == "mm" else {}),
-                         **({"range": [f[2], f[3]]} if f[1] == "share" else {}),
+                         **({"range": [f[2], f[3]]} if f[1] in ("share", "times") else {}),
                          **({"choices": sorted(FLOWS)} if f[1] == "choice" else {})}
                       for k, f in FIELDS.items()}}
 

@@ -87,12 +87,15 @@ def instance_paths(sch_file) -> tuple[str, list[str]]:
     return root.stem, paths
 
 
-def used_refs(start) -> set[str]:
-    """Every reference used anywhere in the project (all sheets, all instances)."""
+def used_refs(start, text: str | None = None) -> set[str]:
+    """Every reference used anywhere in the project (all sheets, all instances). text: what the sheet `start` holds now,
+    where it isn't on disk yet."""
     refs = set()
     files = {n["file"] for n in tree(start=start)} | {Path(start).resolve()}
     for f in files:
-        if f.exists():
+        if text is not None and f == Path(start).resolve():
+            refs.update(re.findall(r'\(reference "([^"]+)"\)', text))
+        elif f.exists():
             refs.update(re.findall(r'\(reference "([^"]+)"\)', f.read_text(encoding="utf-8")))
     return refs
 

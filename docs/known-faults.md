@@ -88,8 +88,10 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 - circuit_props.py:348 reads the intent's loads directly: unfitted parts still count there
 - a load given as a number on a rail whose only consumer is unfitted: the message should say so
 
-## Drawings (branch kicad-polish)
-- NodeX has 17 overlaps at 3705a66 (mcu 12, analog 2, motor 2, usb_can 1). Likely cause: the placer estimates text width, the check measures it.
+## Drawings
+- a chip of several units is not drawn longer: on the FPGA computer design (not in this repository, redrawn on a copy) five capacitors of one FPGA pin stay further than decap_max from it
+- examples/NodeX-F407 and examples/gamepad-two-stick still hold their old drawings, which the check now fails; redraw_schematic takes both to 0 faults with the same netlist
+- about a fifth of the nets between two pins are named on dense random sheets, because no wire within the gaps was found
 
 ## Laying out a board (finish_board, route_board, auto_place)
 - widths for a stated current are worked out for outer copper; a track on an inner layer needs about 2.6 times that (IPC-2221), and check_copper is what says so

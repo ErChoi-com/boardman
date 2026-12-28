@@ -28,10 +28,14 @@ from pathlib import Path
 from . import schematic as SC
 from ..kicad import sexpr as S
 from ..app import mcp
+from . import text_size as T
+from .style import FIELDS
 
+TEXT_GAP = FIELDS["text_gap"][0]
 G = SC.GRID
 DIRS = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 BEND, CROSS, SIDEWAYS, STEP, HUG, PAR, FRONT = 4, 3, 2, 1, 1, 3, 4  # HUG: per step beside a body or another net; PAR: alongside another net's wire
+CLOSE = 4  # per step nearer to a reference or value than the style's text_gap
 SHORT_HOP = 12.7  # mm: with crossings=False, the longest wire that may still cross a power rail's wire
 SIGNAL_HOP = 10.16  # mm: and the longest that may cross any other wire
 MAX_EXPAND = 250_000
@@ -142,64 +146,28 @@ def symbol_boxes(schematic_path: str) -> dict:
 
 
 def text_boxes(sch, owners: bool = False) -> list:
-    """(l, t, r, b) of every visible Reference / Value as KiCad draws it (horizontal or vertical,
-    centred unless justified), a little generous. owners=True gives (ref, field, box) instead."""
-    out = []
-    for _, _, sym in sch.placed():
-        at = S.first(sym, "at")
-        rot = round(float(at[3]) if len(at) > 3 else 0) % 360
-        ref = SC._prop(sym, "Reference") or "?"
-        for p in S.find(sym, "property"):
-            if p[1] not in ("Reference", "Value") or not str(p[2]):
-                continue
-            eff = S.first(p, "effects")
-            h = S.first(eff, "hide") if eff else None
-            if (h and (len(h) == 1 or str(h[1]) == "yes")) or S.first(p, "hide"):
-                continue
-            pat = S.first(p, "at")
-            x, y = float(pat[1]), float(pat[2])
-            ang = round(float(pat[3]) if len(pat) > 3 else 0) % 180
-            if rot in (90, 270):
-                ang = 90 - ang
-            w, hh = len(str(p[2])) * 1.27 * 0.8, 1.27
-            just = {str(t) for j in (S.find(eff, "justify") if eff else []) for t in j[1:]}
-            if ang == 0:
-                x0 = x if "left" in just else x - w if "right" in just else x - w / 2
-                y0 = y - hh if "bottom" in just else y if "top" in just else y - hh / 2
-                box = (x0, y0, x0 + w, y0 + hh)
-            else:
-                box = (x - hh / 2, y - w / 2, x + hh / 2, y + w / 2)
-            out.append((ref, p[1], box) if owners else box)
-    return out
+    """(l, t, r, b) of every visible Reference / Value as KiCad draws it. owners=True gives (ref, field, box) instead."""
+    out = [(SC._prop(sym, "Reference") or "?", name, box) for _, _, sym in sch.placed() for name, _, box in T.fields(sym)]
+    return out if owners else [box for _, _, box in out]
 
 
 def label_boxes(sch) -> list:
     """(l, t, r, b) of every net / global / hierarchical label's text (and flag), starting just past
     its connection point, so wires keep off the text but can still reach the label's end."""
     out = []
-    tree = sch.tree
-    for head, extra in (("label", 0.0), ("global_label", 2.54), ("hierarchical_label", 1.27)):
-        for lb in S.find(tree, head):
+    for head in ("label", "global_label", "hierarchical_label"):
+        for lb in S.find(sch.tree, head):
             at = S.first(lb, "at")
-            if not at:
-                continue
-            out.append(_label_box(head, str(lb[1]), float(at[1]), float(at[2]),
-                                  round(float(at[3]) if len(at) > 3 else 0) % 360))
+            if at:
+                out.append(_label_box(head, str(lb[1]), float(at[1]), float(at[2]),
+                                      round(float(at[3]) if len(at) > 3 else 0) % 360))
     return out
 
 
 def _label_box(head, text, x, y, ang):
-    extra = {"label": 0.0, "global_label": 2.54, "hierarchical_label": 1.27}.get(head, 0.0)
-    n = len(text) * 1.27 * 0.8 + extra
-    half = 1.0 if head != "label" else 0.3
-    lo = 1.4 if head == "label" else 1.0  # local text sits above its line
-    if ang == 0:
-        return (x + 0.6, y - lo, x + n + 0.6, y + half)
-    if ang == 180:
-        return (x - n - 0.6, y - lo, x - 0.6, y + half)
-    if ang == 90:
-        return (x - lo, y - n - 0.6, x + half, y - 0.6)
-    return (x - lo, y + 0.6, x + half, y + n + 0.6)
+    l, t, r, b = T.label_box(head, text, x, y, ang)
+    d = 0.6             # just past the connection point
+    return {0: (x + d, t, r, b), 90: (l, t, r, y - d), 180: (l, t, x - d, b)}.get(round(ang) % 360, (l, y + d, r, b))
 
 
 def _box_cells(box):
@@ -232,6 +200,7 @@ class _Model:
         self.sch = sch
         self.uf = _UF()
         self.geo: set = set()           # cells no wire may touch (bodies, pin lines, sheet boxes)
+        self.close: set = set()         # cells nearer to a reference or value than TEXT_GAP
         self.geo_edges: set = set()     # grid steps that would cross a drawn shape
         self.occ: dict = {}             # cell -> list of (kind, node, orient)
         self.pins: dict = {}            # 'R1.1' -> {'cell', 'out', 'node'}
@@ -277,6 +246,10 @@ class _Model:
                 for k in range(1, length + 1):
                     self.geo.add((cell[0] - ox * k, cell[1] - oy * k))
                 node = self._node("P")
+                line = T.lead(p, libpins.get(p["pin"].rsplit(".", 1)[1], {}))
+                if line and not (info["ref"] or "").startswith("#"):
+                    for _, box in T.pin_texts(lib, line, p["pin"].rsplit(".", 1)[1], p["name"]):
+                        self.geo.update(_box_cells(box))
                 if (info["ref"] or "").startswith("#"):  # power symbol: a net by its value
                     if by_name and info["value"] != "PWR_FLAG":  # a flag marks a rail, it isn't one
                         self.uf.union(node, ("PWR", info["value"]))
@@ -285,8 +258,10 @@ class _Model:
                 self._put(cell, "pin", node)
                 attach.add(cell)
         # reference / value text: no wire runs through it
+        d = TEXT_GAP - 0.01
         for box in text_boxes(sch):
             self.geo.update(_box_cells(box))
+            self.close.update(_box_cells((box[0] - d, box[1] - d, box[2] + d, box[3] + d)))
         for box in label_boxes(sch):
             self.geo.update(_label_cells(box))
         # sheets: box blocked, pins are connection points
@@ -475,6 +450,8 @@ def _astar(m: _Model, src: dict, ok_comps: set, tree_comp, goals: set, goal_bbox
                     cost += CROSS  # a crossing next to a branch or pin of that net reads as a joint
             if any((nx + ax, ny + ay) in m.geo or foreign((nx + ax, ny + ay)) for ax, ay in DIRS):
                 cost += HUG
+            if cell in m.close:
+                cost += CLOSE
             near = [k for n, k in front.get(cell, ()) if m.comp(n) not in ok_comps]
             if 1 in near:  # right on another net's pin end: it would have no room for its own stub or label
                 continue
@@ -602,30 +579,6 @@ def route_schematic(schematic_path: str, nets: dict, fallback: str = "label", la
             sch.insert(blk)
         sch.save()
     return out
-
-
-def label_room(schematic_path: str, nets: dict, max_length: float | None, label_kind: str = "local") -> set:
-    """Grid cells in front of the pins route_schematic will surely label (their nearest pin on the net
-    is further than max_length away): a two-cell stub straight out and the label's text. Whoever draws
-    before the router (power symbols) can leave them free."""
-    if not max_length:
-        return set()
-    sch = SC.Sch(schematic_path)
-    m = _Model(sch)
-    head = {"local": "label", "global": "global_label"}.get(label_kind, "hierarchical_label")
-    cells: set = set()
-    for name, pins in nets.items():
-        at = [m.pins[p] for p in pins if p in m.pins]
-        for q in at:
-            near = min((abs(q["cell"][0] - o["cell"][0]) + abs(q["cell"][1] - o["cell"][1]) for o in at if o is not q),
-                       default=0)
-            if near * G <= max_length:
-                continue
-            (x, y), (ox, oy) = q["cell"], q["out"]
-            end = (x + 2 * ox, y + 2 * oy)
-            cells |= {(x + ox, y + oy), end}
-            cells |= set(_label_cells(_label_box(head, name, _mm(end[0]), _mm(end[1]), SC._DIR_ANGLE.get((ox, oy), 0))))
-    return cells
 
 
 def _route_pass(schematic_path, text0, nets, order, fallback, label_kind, physical, max_detour, max_length=None,
