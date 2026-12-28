@@ -45,13 +45,6 @@ MOST_STEPS = 1e6              # the longest run, in steps of tmax: ngspice reser
 LIB_ENV = "NGSPICE_LIB"         # libngspice's full path, when it isn't where KiCad or the system keeps it
 
 
-def pulse_shape(want: tuple) -> tuple:
-    """The PULSE shape for what a source should do: ("pwm", hz, duty), or ("level", v): flat, a step at the slice's start."""
-    if want[0] == "pwm":
-        return (0.0, 1.0, want[1], want[2], 20e-9)
-    return (want[1], want[1], 1e3, 1.0, 1e-9)
-
-
 # ============================================================================= worker (subprocess)
 def _worker() -> int:
     import ctypes as C

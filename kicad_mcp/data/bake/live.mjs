@@ -1,12 +1,30 @@
 // A baked circuit beside the firmware in the same worker, as LiveCircuit.cs is in Renode: every slice it takes the pins as the
 // firmware left them, runs the circuit on, and gives the chip its levels, volts and supply.
 import { load } from './load.mjs';
+import { tryModel } from './runner.mjs';
 
 const SLICE_WORK = 1e8;                       // operations, 5 to 20 ns each: a slice that needs a second has gone wrong
 
-export class Live {
+let live = null;
+
+// one request of the worker: start, stop, set, rows of the circuit on this chip's pins, or try a model on its own. While it is
+// on, the chip object's own run() goes through the circuit; stop takes that off again
+export function answer(chip, m) {
+  if (m.do === 'try') return tryModel(m.q);
+  if (m.do === 'set') { live.set(m.changes); return {}; }
+  if (m.do === 'rows') return live.drain();
+  delete chip.run;
+  live = null;
+  if (m.do === 'stop') return {};
+  live = new Live(chip, m);
+  if (live.ok) chip.run = s => live.run(s);
+  return { ok: live.ok };
+}
+
+class Live {
   constructor(chip, q) {
-    Object.assign(this, { chip, slice: q.slice, pins: q.pins.map(p => ({ ...p, level: -1, volts: NaN, pwm: null })), save: q.save,
+    const run = chip.run.bind(chip);
+    Object.assign(this, { chip, runChip: run, slice: q.slice, pins: q.pins.map(p => ({ ...p, level: -1, volts: NaN, pwm: null })), save: q.save,
                           vdd: q.vdd, vdda: q.vdda, io: q.io, vref: q.vref, supply: 0, count: 0, spent: 0, rows: [], left: q.slice });
     this.circuit = load(q.model);
     this.circuit.ResetWork(20 * SLICE_WORK);
@@ -21,7 +39,7 @@ export class Live {
   run(seconds) {
     while (seconds > 1e-10) {
       const s = Math.min(this.left, seconds);
-      this.chip.run(s);
+      this.runChip(s);
       seconds -= s;
       this.left -= s;
       if (this.left < 1e-10) { this.left = this.slice; this.tick(); }

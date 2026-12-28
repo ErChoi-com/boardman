@@ -32,11 +32,11 @@ def _watch(c, nets: list[str] | None):
         if n.lstrip("/") not in known:
             raise KeyError(f"no net {n!r}; there are {', '.join(sorted(known))}")
         c.board.save.add(f"v({_node(known[n.lstrip('/')])})")
-    c.watched = [n.lstrip("/") for n in nets or []]
+    c.asked = [n.lstrip("/") for n in nets or []]
     if c.board.vdd:                 # the chip's own supply is always of interest
         c.board.save.add(f"v({c.board.vdd})")
-        if (vdd := str(c.board.vdd_net).lstrip("/")) not in c.watched:
-            c.watched.append(vdd)
+        if (vdd := str(c.board.vdd_net).lstrip("/")) not in c.asked:
+            c.asked.append(vdd)
 
 
 def _figure(r: dict, scale: float = 1.0) -> dict:
@@ -85,11 +85,11 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
     filters, debounce, a motor pulling a rail down, a wrong pull-up. Start with path (the board's folder or .kicad_sch),
     elf and firmware (its pin file): returns an id for the next calls, and what can be set and watched.
     set, before the run: {'STICK_X': 0.3 (of its track), 'SW5': true, 'supply': 4.6, 'rumble': 128}; bounce_ms: how long those
-    switches bounce; usb: an output report from the host in hex. run_s: circuit time to run (at most 2).
-    engine, given at the start: 'exact' (ngspice: a second takes about half a minute to compute, and many minutes while a PWM
-    drives a motor) or 'live' (about real time: the circuit is first baked into a small model, some seconds once per circuit,
-    and compared with ngspice; `circuit` in the answer says how far its values can be off, or why this circuit runs in
-    ngspice after all). Returns min, mean and max over this run of the supply rails, the nets in watch and the load
+    switches bounce; usb: an output report from the host in hex. run_s: circuit time to run (at most 2; a second takes
+    about half a minute to compute, and many minutes while a PWM drives a motor).
+    engine='live', at the start: about real time instead. The circuit is first baked into a small model, some seconds once per
+    circuit, and compared with ngspice; `circuit` in the answer says how far its values can be off, or why this circuit runs
+    in ngspice ('exact') after all. Returns min, mean and max over this run of the supply rails, the nets in watch and the load
     currents, the firmware's new reports and serial lines, and what can't be trusted.
     circuit={'seed': 7, 'override': {'R3': '100k'}} starts the circuit afresh with other values while the firmware runs on: a
     seed draws every part within its tolerance. watch: more nets to record, given at the start or with circuit. slice_s: how
@@ -101,6 +101,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         return {"closed": id}
     if run_s is not None and not 0 < run_s <= MAX_RUN_S:
         raise ValueError(f"run_s must be above 0 and at most {MAX_RUN_S:g}: go on with another call")
+    if engine not in ("exact", "live"):
+        raise ValueError(f"engine is 'exact' or 'live', not {engine!r}")
     out: dict = {}
     if id is None:
         if not path or not elf:
@@ -110,7 +112,10 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         from .bench import _find_files
         sch, _, fw = _find_files(path, elf, firmware, None)
         extra = _circuit(circuit)
-        c = C.Cosim(sch, elf, fw, slice_s=slice_s, engine=engine, **extra)
+        kind = C.Cosim
+        if engine == "live":
+            from .cosim_live import LiveCosim as kind
+        c = kind(sch, elf, fw, slice_s=slice_s, **extra)
         try:
             _known_parts(c, circuit)
             _watch(c, watch)
@@ -128,8 +133,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         c = _get(id)
         if path or elf or firmware:
             raise ValueError("an open co-simulation keeps its board and firmware: close it and start another")
-        if engine not in ("exact", c.asked):
-            raise ValueError("engine is chosen at the start: close it and start another")
+        if engine == "live" and not hasattr(c, "live"):
+            raise ValueError("engine is chosen at the start: close this one and start another")
         if slice_s is not None and circuit is None:
             raise ValueError("slice_s changes only with a fresh circuit: circuit={}")
         if circuit is not None:
@@ -137,8 +142,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
                 c.slice = float(slice_s)
             _known_parts(c, circuit)
             c.restart_circuit(**_circuit(circuit))
-            _watch(c, watch if watch is not None else c.watched)
-        elif watch and (new := [n for n in watch if n.lstrip("/") not in c.watched and n.lstrip("/") not in c.board.rails]):
+            _watch(c, watch if watch is not None else c.asked)
+        elif watch and (new := [n for n in watch if n.lstrip("/") not in c.asked and n.lstrip("/") not in c.board.rails]):
             raise ValueError(f"{', '.join(new)} wasn't recorded: watch takes more nets only at the start or with circuit={{}}")
         _drive(c, set, bounce_ms, usb)
     if gone := [f"{ref}: {why}" for ref, why in c.board.skipped if ref in ((circuit or {}).get("override") or {})]:
@@ -147,17 +152,17 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
         return {**out, "t": round(c.t, 6)}
     t0, reports, lines, start = c.t, len(c.reports), len(c.lines_seen), time.monotonic()
     while c.t < t0 + run_s - c.slice / 2 and time.monotonic() - start < WALL_S:
-        c.run(min(LIVE_S, t0 + run_s - c.t) if c.live else c.slice)
+        c.run(min(LIVE_S, t0 + run_s - c.t) if getattr(c, "live", None) else c.slice)
     if c.t < t0 + run_s - c.slice / 2:
         out["stopped_early"] = f"{WALL_S:g} s of computing gave {c.t - t0:.4g} s of {run_s:g}: call again to go on"
     volts = {}
-    for net in dict.fromkeys([*c.board.rails, *c.watched]):
+    for net in dict.fromkeys([*c.board.rails, *c.asked]):
         try:
             volts[net] = _figure(c.rail(net, since=t0))
         except KeyError:
             continue
     out |= {"t": round(c.t, 6), "volts": volts}
-    if c.asked == "live":
+    if hasattr(c, "live"):
         out["circuit"] = {k: v for k, v in c.live_info().items() if k in ("engine", "why_exact", "error", "compile_s", "outside") and v}
     if c.board.currents:
         out["milliamps"] = {k: _figure(c.current(k, since=t0), 1e3) for k in c.board.currents}

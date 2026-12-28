@@ -185,7 +185,8 @@ kicad_mcp/
     backend_renode.py    Renode as that backend, through its monitor
     cosim.py             the whole board in step: the circuit in ngspice, the firmware in its simulator
     cosim_spice.py       ngspice stepped a slice at a time, for cosim
-    cosim_live.py        the other engine of cosim: the circuit baked, run inside the firmware's simulator, compared with ngspice
+    cosim_live.py        LiveCosim: cosim with its circuit baked, compared with ngspice; cosim.py knows nothing of it
+    cosim_live_chips.py  that circuit beside the chip, in Renode and in the JavaScript simulators
     firmware.py          check_firmware_pins: firmware pin map (CubeMX .ioc, Zephyr .overlay / .dts pinctrl and gpios,
                          pins.json) against the schematic: wrong chip, missing / unwired pins, swapped labels, bus
                          roles (SCL on SDA, TX on TX), output contention, floating inputs, unused wired GPIOs;

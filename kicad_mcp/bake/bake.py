@@ -22,6 +22,8 @@ from .equations import Block, Circuit, NotBaked, names_in, read
 FLOORS = (1e-7, 3e-7, 1e-6)     # shortest steps tried: what is over sooner is not followed, only its end
 WORTH = 0.9                     # a change has to bring the cost below this share of what it was
 STILL = 0.01                    # V or A in a slice
+PROVEN = 2                      # times the limits: how far the finished model may be off on inputs that nothing was chosen by
+TOLS = (1e-3, 1e-4, 1e-5)       # the solver's error in a step, V: the first one that is close enough, held against the last one
 LATE = 0.01                     # of a slice: how far a cut may move an edge in time, for blocks see each other a round late
 MOST_WORK = 2e9                 # operations of one run of a model, 5 to 20 ns each: past it the model is taken for one that doesn't settle
 CORE = Path(__file__).resolve().parents[1] / "data" / "bake" / "BakedCircuit.cs"
@@ -247,29 +249,53 @@ def peaks(a: list, b: list, watch: list) -> dict:
 
 
 # ----------------------------------------------------------------------------- the loop
-def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None = None, tol: float = 1e-3, hints=None,
-         steady: list | None = None) -> Baked:
+def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None = None, hints=None,
+         steady: list | None = None, proof: list | None = None) -> Baked:
     """watch: the vectors that have to stay right, "v(node)" or "i(source)". runner: runs a model on a probe (data/bake/runner.mjs).
-    steady: probes with a PWM that runs on, for the leaps over its periods: they are used only if these come out right."""
+    steady: probes with a PWM that runs on, for the leaps over its periods: they are used only if these come out right.
+    proof: probes with other inputs, on which the model has to stay near the uncut one too: a cut can settle in one state and not in
+    another; the last changes are taken back until it does."""
     t0, limits, path = time.monotonic(), limits or Limits(), []
     ck = read(lines)
     step = probe.slice_s
     now = Plan(frozenset(), pieces(ck.elements, frozenset()), {}, {})
     floors = [FLOORS[0]] * len(now.groups)
-    blocks, model, save = build(ck, now, tol, floors, watch)
-    exact = tried(model, save, ck, probe, runner, leaps=False)      # every period of a PWM followed: what the others are held against
-    base = tried(model, save, ck, probe, runner)
-    if not base["good"] or not exact["good"]:
-        raise NotBaked("the circuit", "its equations could not be solved" + (" at the start" if not base["started"] else ""))
+
+    def far(m: dict, sv: list, p: Probe, want: list, most: float = MOST_WORK, late: float = LATE) -> tuple[dict, dict]:
+        """A model's run of a probe, and how far that is from `want`."""
+        r = tried(m, sv, ck, p, runner, most=most)
+        return r, distance(r["rows"], want, watch, late) if r["good"] else {"v": (math.inf, "", 0), "i": (math.inf, "", 0)}
+
+    def within(off: dict, times: float = 1.0) -> bool:
+        return off["v"][0] <= times * limits.volts and off["i"][0] <= times * limits.amps
+
+    def proven(m: dict, sv: list) -> tuple[bool, dict]:
+        """How far a model is off on the other inputs, at most."""
+        off = {"v": (0.0, "", 0), "i": (0.0, "", 0)}
+        for p, w, most in others:
+            off = {k: max(off[k], x, key=lambda x: x[0]) for k, x in far(m, sv, p, w, most)[1].items()}
+        return within(off, PROVEN), off
+    # what the others are held against: one block, the finest steps, every period of a PWM followed
+    _, *finest = build(ck, now, TOLS[-1], floors, watch)
+    exact = tried(*finest, ck, probe, runner, leaps=False)
+    if not exact["good"]:
+        raise NotBaked("the circuit", "its equations could not be solved" + (" at the start" if not exact["started"] else ""))
+    others = [(p, r["rows"], 3 * r["work"] + 1e7) for p in proof or [] if (r := tried(*finest, ck, p, runner, leaps=False))["good"]]
     rows, span = exact["rows"], probe.slices * probe.slice_s
+    for tol in TOLS:
+        blocks, model, save = build(ck, now, tol, floors, watch)
+        base, error = far(model, save, probe, rows, late=0.0)
+        if base["good"] and within(error) and proven(model, save)[0]:
+            break
+    if not base["good"]:
+        raise NotBaked("the circuit", "its equations could not be solved with longer steps")
 
     def cost(r: dict) -> float:
         return r["wall"] / span
     best, count, work = cost(base), 0, base["work"]
+    before: list = []               # the model as it was before each change that was kept
     path.append({"tried": "nothing cut: one block for all that is connected", "kept": True, "cost": best, "blocks": len(blocks), "unknowns": max(b.n for b in blocks),
-                 "why": "the start; every change is compared with it"})
-    error = distance(base["rows"], rows, watch)
-    path[0] |= {"volts": error["v"][0], "amps": error["i"][0]}
+                 "volts": error["v"][0], "amps": error["i"][0], "why": f"the start: steps with an error of {tol:g} V; this and every change are compared with {TOLS[-1]:g} V"})
 
     def attempt(what: str, p: Plan, fl: list, extra: str = "") -> bool:
         nonlocal now, floors, blocks, model, save, best, error, count, work
@@ -279,19 +305,19 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
         except NotBaked as e:
             path.append({"tried": what, "kept": False, "why": str(e)})
             return False
-        r = tried(mo, sv, ck, probe, runner, most=3 * work + 1e7)       # one that needs more doesn't settle, or isn't worth it
-        off = distance(r["rows"], rows, watch, LATE) if r["good"] else {"v": (math.inf, "", 0), "i": (math.inf, "", 0)}
+        r, off = far(mo, sv, probe, rows, 3 * work + 1e7)               # one that needs more doesn't settle, or isn't worth it
         row = {"tried": what, "cost": cost(r), "blocks": len(bl)}
         if r["good"]:
             row |= {"volts": off["v"][0], "amps": off["i"][0]}
         if not r["good"]:
             why = "slower, or the pieces don't settle together"
-        elif off["v"][0] > limits.volts or off["i"][0] > limits.amps:
+        elif not within(off):
             w = off["v"] if off["v"][0] > limits.volts else off["i"]
             why = f"{w[1]} moves by {w[0]:.2g} {'V' if w[1][0] == 'v' else 'A'} in slice {w[2]}: too far"
         elif cost(r) > WORTH * best:
             why = "no faster"
         else:
+            before.append((now, floors, blocks, model, save, best, error, work))
             now, floors, blocks, model, save, best, error, work = p, fl, bl, mo, sv, cost(r), off, r["work"]
             path.append({**row, "kept": True, "why": f"faster, and within the error asked for{extra}"})
             return True
@@ -339,15 +365,22 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
             attempt(f"cut at {what}", p, [FLOORS[0]] * len(p.groups), f"; {p.back[what]:.2%} comes back there")
         else:
             attempt(f"nothing followed that is over in {what * 1e9:g} ns", now, [what] * len(now.groups))
+    while others and before:
+        fine, off = proven(model, save)
+        path.append({"tried": f"{len(others)} runs with other inputs, {len(blocks)} blocks", "kept": fine, "volts": off["v"][0], "amps": off["i"][0],
+                     "why": "still close" if fine else "too far: the last change is taken back"})
+        if fine:
+            break
+        now, floors, blocks, model, save, best, error, work = before.pop()
     path.append({"tried": "", "kept": True, "why": "stopped: " + (over() or "nothing left to try"), "cost": best, "blocks": len(blocks)})
     for p in steady or []:
-        far = tried(model, save, ck, p, runner)
+        leapt = tried(model, save, ck, p, runner)
         near = tried(model, save, ck, p, runner, leaps=False, most_s=limits.seconds)
-        n = min(len(far["rows"]), len(near["rows"]))
-        off = distance(far["rows"][:n], near["rows"][:n], watch)
-        fine = far["good"] and n > 1 and off["v"][0] <= limits.volts and off["i"][0] <= limits.amps
+        n = min(len(leapt["rows"]), len(near["rows"]))
+        off = distance(leapt["rows"][:n], near["rows"][:n], watch)
+        fine = leapt["good"] and n > 1 and within(off)
         span = max(n, 1) * p.slice_s
-        path.append({"tried": f"leaps over a PWM's periods, {n} slices of one that runs on", "kept": fine, "cost": far["wall"] / span,
+        path.append({"tried": f"leaps over a PWM's periods, {n} slices of one that runs on", "kept": fine, "cost": leapt["wall"] / span,
                      "volts": off["v"][0], "amps": off["i"][0],
                      "why": f"against every period followed, which takes {near['wall'] / span:.3g} s for a second" if fine else
                      "too far from every period followed: this circuit's are all followed"})

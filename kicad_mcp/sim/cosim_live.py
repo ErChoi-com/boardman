@@ -1,8 +1,8 @@
-"""A co-simulation's circuit, baked (kicad_mcp/bake) and run inside the firmware's simulator: fast enough to play with.
+"""The co-simulation with its circuit baked (kicad_mcp/bake) and run inside the firmware's simulator: fast enough to play with.
 
-cosim.Cosim uses it for engine="live". Here: which inputs a board's circuit has and what they can do (`ranges`), the baking with
+`LiveCosim` is a cosim.Cosim with another circuit engine; cosim.py knows nothing of it. Here too: which inputs a board's circuit has and what they can do (`ranges`), the baking with
 the simulator itself as the runner, the comparison with ngspice on the same random inputs (`Checked`), the saved models, and what a
-backend is told to run one (`spec`). A model belongs to one circuit: its file is named after the netlist's lines, the watched
+chip's simulator is told to run one (cosim_live_chips.py). A model belongs to one circuit: its file is named after the netlist's lines, the watched
 vectors and the solver, so a changed value, part or seed is another model."""
 from __future__ import annotations
 
@@ -17,12 +17,18 @@ import numpy as np
 
 from ..bake.bake import MOST_WORK, Baked, Limits, NotBaked, Probe, bake, distance, fingerprint, peaks, random_probe
 from ..bake.known import rails
-from .cosim_spice import SpiceError, Stepper, pulse_shape
+from .backend import BackendError
+from .cosim import RIPPLE_SPAN, RIPPLE_STEP, Cosim, _node, _repl_clock
+from .cosim_live_chips import chip_of
+from .cosim_spice import SpiceError, Stepper
 
 SUPPLY = 0.12                   # the supply is tried this share up and down from its nominal
 PWM_HZ = (1e3, 20e3)            # tried on a pin that has a timer, beside the frequency it has now
 CHECK_SLICES = (40, 16)         # ngspice runs this many slices without a PWM, and this many with one
 STEADY = 160                    # slices a PWM runs on in the bake's own check of its leaps
+MIPS = 48                       # what a chip of a faster clock or an unknown one computes at: more takes longer and seldom shows
+FAR = 0.02                      # of the supply: a net that is further from ngspice than this in the comparison is said in the notes
+PROOFS = 6                      # runs with other random inputs that a finished model has to come through
 SAVED_ENV = "BOARDMAN_BAKED"    # the folder of saved models
 
 
@@ -81,7 +87,7 @@ def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, sto
                 if n in pwl:
                     bounce[n], level[n] = [(st.t, level[n]), (st.t + 1e-7, v[0])], v[0]
                 else:
-                    pulses[n] = pulse_shape(("level", v[0]) if len(v) == 1 else ("pwm", *v))
+                    pulses[n] = Cosim._shape(("level", v[0]) if len(v) == 1 else ("pwm", *v))
             todo = {}
             r = st.step((s + 1) * probe.slice_s, pulses=pulses, pwl=bounce)
             rows.append([[r[w][k] for k in ("last", "min", "max", "mean")] for w in watch])
@@ -139,11 +145,11 @@ def _save(file: Path, what: dict):
 
 
 class Live:
-    """The baked circuit of one co-simulation: made or loaded, given to the backend, its results read back."""
+    """The baked circuit of one co-simulation: made or loaded, given to the chip's simulator, its results read back."""
 
-    def __init__(self, cosim, limits: Limits | None = None, check: bool = True):
+    def __init__(self, cosim, chip, limits: Limits | None = None, check: bool = True):
         self.c, bd = cosim, cosim.board
-        self.backend = cosim.bench.backend
+        self.chip = chip
         self.watch = sorted(bd.save)
         lines = bd.netlist()
         self.waves = {b["drv"] for b in bd.pins.values()}
@@ -157,13 +163,14 @@ class Live:
         t0 = time.monotonic()
         kept = json.loads(self.file.read_text(encoding="utf-8")) if self.file.is_file() else None
         self.from_file = kept is not None
-        run = self.backend.try_circuit
+        run = self.chip.run_model
         if kept:
             self.baked = Baked(**{k: kept[k] for k in ("model", "save", "watch", "inputs", "path", "blocks", "cost", "error", "notes", "seconds")})
         else:
             probe = random_probe(self.can, cosim.slice, 60, 1, start)
             steady = [Probe(start, [[0, n, r["pwm"][-1], 0.5]], cosim.slice, STEADY) for n, r in sorted(self.can.items()) if r.get("pwm")][:2]
-            self.baked = bake(lines, self.watch, probe, run, limits, steady=steady, hints=rails)
+            proof = [random_probe(self.can, cosim.slice, 40, 100 + k, start if k % 2 else None) for k in range(PROOFS)]
+            self.baked = bake(lines, self.watch, probe, run, limits, steady=steady, hints=rails, proof=proof)
             _save(self.file, vars(self.baked))
         self.error = kept.get("checked") if kept else None
         if check and self.error is None:
@@ -182,7 +189,7 @@ class Live:
         self.ready_s = time.monotonic() - t0
         self.ix = {n: i for i, n in enumerate(self.baked.inputs)}
         try:
-            self.backend.start_circuit(self._spec(start))
+            self.chip.start(self._spec(start))
         except Exception:
             self.close()
             raise
@@ -196,7 +203,7 @@ class Live:
                 "changes": [[c[0], ix[c[1]], *c[2:]] for c in p.changes], "save": b.save, "most": MOST_WORK}
 
     def _spec(self, start: dict) -> dict:
-        """What a backend needs: the model, and which of its unknowns and inputs each pin is."""
+        """What the chip's simulator needs: the model, and which of its unknowns and inputs each pin is."""
         c, plan = self.c, self.c.plan
         at = dict(zip(self.baked.watch, self.baked.save))
         buttons, digital = {b["pin"] for b in plan["buttons"]}, {d["pin"] for d in plan["digital"]}
@@ -225,13 +232,13 @@ class Live:
             else:
                 changes.append([self.ix[n], v[1]])
         if changes:
-            self.backend.set_circuit(changes)
+            self.chip.set(changes)
 
     def take(self) -> np.ndarray:
         """The slices since the last call: [slice][vector][last, min, max, mean]."""
-        got = self.backend.circuit_rows()
+        got = self.chip.rows()
         if got["failed"]:
-            raise SpiceError("the baked circuit stopped: its equations could not be solved on. Start it again, or use engine='exact'.")
+            raise SpiceError("the baked circuit stopped: its equations could not be solved on. Start it again, or use engine='exact' (cosim.Cosim).")
         self.spent += got["spent"]
         self.slices += got["n"]
         return np.frombuffer(got["rows"], dtype="<f4").reshape(got["n"], len(self.watch), 4)
@@ -268,8 +275,7 @@ class Live:
     def close(self):
         if self.checked:
             self.checked.stop()
-        if self.backend.process is not None:
-            self.backend.stop_circuit()
+        self.chip.stop()
 
 
 class Rows:
@@ -299,3 +305,109 @@ class Rows:
             raise IndexError(i)
         row = self.all()[k]
         return {"t": (k + 1) * self.slice, "v": {w: dict(zip(("last", "min", "max", "mean"), map(float, r))) for w, r in zip(self.watch, row)}}
+
+
+class LiveCosim(Cosim):
+    """cosim.Cosim, the same calls, with its circuit baked at the first run(). A circuit that can't be runs in ngspice as Cosim does, and
+    `why_exact` and the bench's notes say why. mips None: the chip's own clock, at most MIPS."""
+
+    live: Live | None = None        # while the baked circuit runs
+    engine = "live"                 # after the first run(): the one that really runs, "live" or "exact"
+    why_exact: list = []
+    _chip = None                    # the firmware's simulator, as the circuit uses it: one for all circuits of this run
+
+    def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, mips: float | None = None, **how):
+        self._own_clock = mips is None
+        super().__init__(schematic, elf, firmware, mips=mips or MIPS, **how)
+
+    def _warm_up(self, limit):
+        clock = _repl_clock(self.plan)
+        if self._own_clock and clock and clock < MIPS * 1e6:
+            self.bench.set_mips(max(clock / 1e6, 1))        # a core does no more than an instruction a clock
+        return super()._warm_up(limit)
+
+    def restart_circuit(self, *a, **how):
+        self._stop_live()
+        super().restart_circuit(*a, **how)
+        self._began = False
+        self._outside: list = []        # what the last run found beyond the live circuit's checked range
+
+    def _stop_live(self):
+        live, self.live = self.live, None
+        if live:
+            live.close()
+
+    def close(self):
+        self._stop_live()
+        super().close()
+
+    def _begin(self):
+        """At the first slice, when what to watch is known: the baked circuit, or ngspice and why."""
+        self._began, self.engine, self.why_exact = True, "exact", []
+        self._chip = self._chip or chip_of(self.bench.backend)
+        try:
+            if self._chip is None:
+                raise NotBaked("the circuit", "this chip's simulator can't run one beside the firmware")
+            self.live = Live(self, self._chip)
+            self.engine, self.trace = "live", Rows(self.live.watch, self.slice)
+        except (NotBaked, BackendError) as e:
+            self.why_exact = [str(e)[:300]]
+            self.bench.add_note(f"Co-simulation: this circuit can't run live ({self.why_exact[0]}): it runs in ngspice, exact and slow.")
+
+    def live_info(self) -> dict:
+        """Which engine runs the circuit and, live, how far its values can be off: {engine, why_exact, error, compile_s, blocks, path, outside}."""
+        return self.live.info() if self.live else {"engine": self.engine, "why_exact": list(self.why_exact), "error": None}
+
+    def run(self, seconds: float):
+        if not self._began:
+            self._begin()
+        return self._run_live(seconds) if self.live else super().run(seconds)
+
+    def _run_live(self, seconds: float):
+        """The same slices with the baked circuit inside the firmware's simulator: one call however long. Serial lines get the time at its end."""
+        n = max(1, round(float(seconds) / self.slice))
+        self.live.push(self._want, self.t)
+        now, was = self.live.outside(), self._outside
+        for o in set(now) & set(was):           # twice in a row: a PWM that is being set up has odd frequencies for a moment
+            self.bench.add_note(f"Co-simulation: outside what the live circuit was compared with ngspice for: {o}. engine 'exact' runs it as it is.")
+        self._outside = now
+        err = self.live.error or (self.live.checked and self.live.checked.error) or {}
+        if err.get("volts", 0) > FAR * self.plan["vref"]:
+            self.bench.add_note(f"Co-simulation: with random inputs the live circuit was {err['volts']:.2g} V away from ngspice at {err['where_volts']} (a circuit with "
+                                "two states to rest in may start in the other one): don't rely on this one live; engine 'exact' runs it as it is.")
+        self.bench.run(n * self.slice)
+        rows = self.live.take()
+        first = len(self.trace) == 0
+        self.trace.add(rows)
+        self.t = len(self.trace) * self.slice
+        if first and len(rows):
+            self._check_supply(self.trace[0]["v"])
+        at = {w: k for k, w in enumerate(self.live.watch)}
+        for an in self.plan["analog"]:
+            b = self.board.pins.get(an["pin"])
+            k = at.get(f"v({b['node']})") if b else None
+            if k is not None and len(rows):
+                self.bench.volts[an["pin"]] = round(float(rows[-1, k, 0]), 4)
+                if rows[:, k, 2].max() - rows[:, k, 1].min() > RIPPLE_STEP * self.plan["vref"]:
+                    if len(rows) > RIPPLE_SPAN:         # the last call's rows don't lead up to these
+                        self._ripple[an["pin"]] = [float(rows[-RIPPLE_SPAN - 1, k, 0]), 0, []]
+                    for r in rows[-RIPPLE_SPAN:]:
+                        self._watch_ripple({f"v({b['node']})": dict(zip(("last", "min", "max", "mean"), map(float, r[k])))})
+        for btn in self.plan["buttons"]:
+            b = self.board.pins.get(btn["pin"])
+            k = at.get(f"v({b['node']})") if b else None
+            if k is not None and len(rows):
+                self.bench.pressed[btn["id"]] = bool(rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
+        self._read_uart()
+        self._read_usb()
+        return self
+
+    def rail(self, net: str, since: float = 0.0, until: float | None = None) -> dict:
+        if not self.live:
+            return super().rail(net, since, until)
+        key = net if net.startswith(("v(", "i(")) else f"v({_node(net)})"
+        a, z = round(since / self.slice), len(self.trace) if until is None else round(until / self.slice)
+        got = self.trace.all()[a:z, self.live.watch.index(key)] if key in self.live.watch else ()
+        if not len(got):
+            raise KeyError(f"nothing recorded for {net} ({key}) in that span")
+        return {"min": float(got[:, 1].min()), "max": float(got[:, 2].max()), "mean": float(got[:, 3].mean()), "last": float(got[-1, 0])}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +32,8 @@ def saved(tmp_path, monkeypatch):
 
 
 def _avr(engine, **k):
-    return C.Cosim(AVR._board(), AVR._elf("avr_loop", "atmega328p", 16_000_000), warm_up_s=0.01, engine=engine, **k)
+    kind = {"live": L.LiveCosim, "exact": C.Cosim}[engine]
+    return kind(AVR._board(), AVR._elf("avr_loop", "atmega328p", 16_000_000), warm_up_s=0.01, **k)
 
 
 def _play(c):
@@ -55,7 +57,6 @@ def test_live_and_exact_give_the_firmware_the_same_board(saved):
         assert info["error"]["against"] == "ngspice" and info["error"]["volts"] < 0.02 and info["outside"] == [], info["error"]
     with _avr("exact") as c:
         exact, was = _play(c)
-        assert c.engine == "exact"
     assert all(abs(live[n] - exact[n]) < 0.01 for n in live), (live, exact)
     assert [w for i, w in enumerate(line.split()) if i != 3] == [w for i, w in enumerate(was.split()) if i != 3], (line, was)
 
@@ -81,8 +82,6 @@ def test_a_part_without_an_equation_runs_in_ngspice_and_is_named(saved, monkeypa
         c.run(2e-3)
         assert c.engine == "exact" and c.live is None and "Gleak" in c.why_exact[0], (c.engine, c.why_exact)
         assert c.live_info()["engine"] == "exact" and any("can't run live" in n and "Gleak" in n for n in c.bench.state()["noticed"])
-    with pytest.raises(ValueError, match="exact, live"):
-        _avr("fast")
 
 
 def test_what_the_comparison_did_not_cover_is_said(saved):
@@ -145,7 +144,7 @@ def test_an_stm32_reads_a_filtered_pwm(tmp_path, monkeypatch):
                     "-o", str(elf)], check=True, capture_output=True)
     (tmp_path / "pins.json").write_text(json.dumps({"mcu": "STM32F072C8T6", "sysclk_hz": 8000000, "pins": {
         "PA6": {"function": "TIM3_CH1", "label": "PWM"}, "PA0": {"function": "ADC_IN0", "label": "RC"}}}))
-    with C.Cosim(RC._board(tmp_path), str(elf), str(tmp_path / "pins.json"), slice_s=1e-4, warm_up_s=0.01, engine="live") as c:
+    with L.LiveCosim(RC._board(tmp_path), str(elf), str(tmp_path / "pins.json"), slice_s=1e-4, warm_up_s=0.01) as c:
         def adc():
             raw = c.bench.peek(c.symbols["adc"][0], 8)
             return int.from_bytes(raw[:4], "little"), int.from_bytes(raw[4:], "little")
@@ -155,7 +154,37 @@ def test_an_stm32_reads_a_filtered_pwm(tmp_path, monkeypatch):
         c.run(0.1)
         now, got = adc(), c.rail("RC", since=t0)
         ends = c.trace.all()[200:, c.live.watch.index("v(n_rc)"), 0].reshape(-1, 10)
+        c.restart_circuit(override={"R1": "20k"})           # in the same Renode, which has the first circuit's object
+        c.run(0.05)
+        slow = c.rail("RC", since=0.04)
+        assert c.engine == "live" and abs(slow["max"] - slow["min"] - (got["max"] - got["min"]) / 2) < 0.04, (c.why_exact, slow, got)
     lo, hi = RC._ideal(0.35, 3.3, 1e-3, 1e-3)
     assert abs(got["mean"] - 0.35 * 3.3) < 0.01 and abs(got["min"] - lo) < 0.02 and abs(got["max"] - hi) < 0.02, (got, lo, hi)
     assert np.ptp(ends, axis=0).max() < 0.01, np.ptp(ends, axis=0)
     assert abs((now[0] - was[0]) / (now[1] - was[1]) / 4096 * 3.3 - 0.35 * 3.3) < 0.03, (was, now)
+
+
+# of the run below, on the code before the live engine
+WAS_MEANS = [[3.48, 3.1025, 0.1526], [3.4799, 3.4958, 0.0], [3.4801, 3.4894, 4.9992]]
+WAS_READ = [[512, 476, 10], [712, 656, 10], [712, 725, 10], [712, 713, 10], [712, 705, 10], [712, 736, 10], [712, 690, 0], [712, 735, 0], [712, 708, 0]]
+
+
+def test_an_exact_run_is_what_it_was_without_any_of_this(saved):
+    """cosim.Cosim in a process of its own: the volts, serial lines and chip speed that it had before there was a live engine (recorded
+    at 221ea64), and nothing of the baking is loaded. Catches: a change for the live engine that reaches the exact one."""
+    code = f"""
+import json, sys
+sys.path[:0] = {[str(Path(kicad_mcp.__file__).parents[1]), str(Path(__file__).parent)]!r}
+import kicad_mcp, test_fwsim_avr as AVR
+from kicad_mcp.sim import cosim as C
+with C.Cosim(AVR._board(), AVR._elf("avr_loop", "atmega328p", 16_000_000), warm_up_s=0.01) as c:
+    c.stick("POT", 0.7); c.press("SW1", bounce_s=2e-3); c.run(0.05); c.press("SW1", False); c.run(0.03)
+    means = [[sum(r["v"][n]["mean"] for r in c.trace[a:z]) / (z - a) for n in ("v(n_pot)", "v(n_rc)", "v(n_btn)")] for a, z in ((0, 60), (60, 100), (120, 160))]
+    print(json.dumps([means, [x for _, x in c.lines_seen], c.bench.mips, [m for m in sys.modules if m.startswith(("kicad_mcp.bake", "kicad_mcp.sim.cosim_live"))]]))
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr[-2000:]
+    means, lines, mips, loaded = json.loads(out.stdout.splitlines()[-1])
+    assert loaded == [] and mips == 48
+    assert np.allclose(means, WAS_MEANS, atol=2e-3), means
+    assert np.allclose([[int(x) for x in ln.split()[1::2]] for ln in lines], WAS_READ, atol=4), lines    # pot, filter, switches

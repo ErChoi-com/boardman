@@ -375,7 +375,6 @@ class Bench:
         self.speed = 1.0                # free run: virtual seconds per wall second (0 = as fast as it goes)
         self.errors: list = []
         self._closed = False
-        self.fed = False                # a circuit inside the simulator (cosim_live) gives the chip its inputs
         self._ulock = threading.Lock()  # serial text and its counts change together
         self._reset_inputs()
         self.uart_text = {u: "" for u in self.plan["uarts"]}
@@ -525,8 +524,7 @@ class Bench:
 
     def _step(self, seconds: float):
         with self._lock:
-            if not self.fed:
-                self._push()
+            self._push()
             self._take(self.backend.advance(seconds))
 
     # -- public

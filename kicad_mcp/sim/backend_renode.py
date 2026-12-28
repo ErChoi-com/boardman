@@ -35,13 +35,6 @@ CCER, BDTR = 0x20, 0x44
 MOE = 1 << 15 | 1 << 14         # set by the firmware, or with AOE by the timer itself at its next update
 MODES = {0: "in", 1: "out", 2: "af", 3: "analog"}
 RENODE_START_S = 90.0           # wall-clock allowance for Renode to start and load the machine
-QUANTUM_S = 0.001                # virtual time between two meetings of the processor and Renode's clock when no timer needs one:
-                                # each costs about as much as 100 us of running (Renode's own default), and timers fire on time anyway
-POLL_KEPT = 4                   # live: a register the firmware reads over and over, with no other access between, is really read every 4th time
-USB_ISTR = 0x44                 # of BoardmanStm32Usb, the only USB model with a host
-# .NET's compiler: methods called often get their fast form at once, not after seconds of watching a slower one. Half the time of a
-# run's first seconds; a user's own settings win
-DOTNET = {"DOTNET_TieredPGO": "0", "DOTNET_TC_CallCountingDelayMs": "0"}
 COMMAND_S = 60.0                # wall-clock allowance for one monitor command (a long step is split)
 
 
@@ -49,10 +42,6 @@ EM_ARM = 40
 UNKNOWN_LINES = 2000            # warnings in one step after which Renode is told to stop giving them
 NO_PERIPHERAL = re.compile(r"(?:\[cpu: (0x[0-9A-Fa-f]+)\] )?(?:\(tag: '([^']+)'\) )?\w+ (?:from|to) non existing "
                            r"peripheral at (0x[0-9A-Fa-f]+)")
-
-
-BAKE = Path(__file__).resolve().parents[1] / "data" / "bake"
-LIVE = "liveCircuit"            # its name in Renode
 
 
 class RenodeError(BackendError):
@@ -72,7 +61,7 @@ class Renode:
         self._home = Path(tempfile.mkdtemp(prefix=f"boardman-renode-{os.getpid()}-"))
         # its own hidden console on Windows, as app.cli: no window for the session, no shared Ctrl+C
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, env={**DOTNET, **os.environ}, stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([str(exe), *renode_args(self._home)], cwd=exe.parent, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=flags)
         self._buf = b""
         self.wall_s = COMMAND_S
@@ -288,12 +277,6 @@ def _uin(name, codes):
     u = _m['sysbus.' + name]
     for c in codes:
         u.WriteChar(c)
-from Antmicro.Renode.Core import EmulationManager
-from Antmicro.Renode.Time import TimeInterval
-def _go(ns, rows):
-    EmulationManager.Instance.CurrentEmulation.RunFor(TimeInterval.FromNanoseconds(ns))
-    _snap()
-    print('ROWS ' + _m['sysbus.' + LIVE].Drain(rows))
 def _snap():
     t = _m.ElapsedVirtualTime.TimeElapsed.TotalSeconds
     regs = ','.join(['%d' % int(_bus.ReadDoubleWord(a)) for a in ADDRS])
@@ -388,7 +371,6 @@ class RenodeBackend(Backend):
             raise ValueError(f"the bench reads STM32 GPIO registers, and {plan['cpu']} "
                              f"({plan['mcu_part']}) isn't one it can read yet; run_firmware still runs it")
         self.plan, self.elf, self.dir, self.mips = plan, str(elf), Path(folder), mips
-        self._kept = False              # live: polled registers are kept for a few reads
         self.renode: Renode | None = None
         self._addr_list()
 
@@ -419,9 +401,6 @@ class RenodeBackend(Backend):
         self._levels: dict = {}
         self._volts: dict = {}
         self._hooks: dict = {}
-        self._circuit = False           # LiveCircuit is loaded
-        self._rows: str | None = None   # the file its results go to
-        self._drained: list = []        # what came in it since circuit_rows()
         machine = elf_machine(self.elf)
         if machine != EM_ARM:
             raise ValueError(f"{self.elf} is not ARM firmware (ELF machine {machine}), and the board's chip is {self.plan['mcu_part']}")
@@ -464,10 +443,9 @@ class RenodeBackend(Backend):
         r.cmd(RESET_VECTORS)
         r.cmd(f"cpu PerformanceInMips {int(self.mips)}")
         r.cmd("emulation SetGlobalAdvanceImmediately true")
-        r.cmd(f'emulation SetGlobalQuantum "{QUANTUM_S}"')
         setup = self.dir / "bench_setup.py"
         leds = [(d["id"], d["path"]) for d in self.plan["leds"]]
-        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nLIVE = {LIVE!r}\nKEPT = {(CCER, BDTR)}\n"
+        setup.write_text(f"LEDS = {leds!r}\nADDRS = {self._addrs!r}\nUSB = {self.plan['usb']!r}\nKEPT = {(CCER, BDTR)}\n"
                          f"F1_PORTS = {sorted(self.plan['ports']) if self.plan['gpio_layout'] == 'f1' else []!r}\n" + _SETUP_PY, encoding="utf-8")
         codes = [ord(c) for c in str(setup.resolve())]     # any path: quotes, spaces, non-ASCII
         r.py(f"execfile(''.join(map(unichr, {codes})))")
@@ -499,8 +477,8 @@ class RenodeBackend(Backend):
                     self._hooks[when, port] = script
         if p["adc"]:
             for a in p["analog"]:
-                v = volts.get(a["pin"])
-                if v is not None and self._volts.get(a["pin"]) != v:
+                v = volts[a["pin"]]
+                if self._volts.get(a["pin"]) != v:
                     py.append(f"_volts('{p['adc']}', {int(round(v * 1e6))}, {a['channel']})")
                     self._volts[a["pin"]] = v
         for do, lines in ((self._r.py, py), (self._r.cmd, hooks)):
@@ -570,19 +548,11 @@ class RenodeBackend(Backend):
         self._r.wall_s = self.wall_s
         self._due += seconds * 1e9              # Renode counts whole nanoseconds: what a step leaves over goes to the next
         ns, self._ran = round(self._due) - self._ran, round(self._due)
-        limit = self.wall_s + 30 * seconds
-        if self._rows is not None:      # with a circuit: one command for what follows each other anyway, for each costs a millisecond
-            out = self._r.py(f"_go({ns}, '{self._rows}')", limit)
-            n, spent, state = re.search(r"ROWS (\d+) (\S+) (\w+)", out).groups()
-            self._drained.append((int(n), float(spent), state != "ok", Path(self._rows).read_bytes()))
-            return self._read_snapshot(out)
-        self._r.cmd(f'emulation RunFor "{ns // 10**9}.{ns % 10**9:09d}5"', limit)    # it cuts off, so half a ns more
+        self._r.cmd(f'emulation RunFor "{ns // 10**9}.{ns % 10**9:09d}5"', self.wall_s + 30 * seconds)    # it cuts off, so half a ns more
         return self.snapshot()
 
     def snapshot(self):
-        return self._read_snapshot(self._r.py("_snap()"))
-
-    def _read_snapshot(self, out: str) -> Snapshot:
+        out = self._r.py("_snap()")
         line = next((ln for ln in out.splitlines() if ln.startswith("SNAP")), None)
         if line is None:
             raise RenodeError(f"no snapshot from Renode: {out[-500:]}")
@@ -651,89 +621,6 @@ class RenodeBackend(Backend):
                     d["off"] = f"{timer[0]}'s main output enable (BDTR.MOE) isn't set: the chip drives none of its outputs"
             pins[pin] = d
         return pins
-
-    # -- a baked circuit beside the chip (data/bake/LiveCircuit.cs)
-    runs_circuits = True
-
-    def _live(self, do: str, *text) -> str:
-        """One call of the object in Renode that has the circuit; it is made at the first one."""
-        if not self._circuit:
-            for f in ("BakedCircuit.cs", "LiveCircuit.cs"):
-                self._r.cmd(f"include {_mon_path(BAKE / f)}", RENODE_START_S)
-            self._r.cmd(f'machine LoadPlatformDescriptionFromString "{LIVE}: Miscellaneous.LiveCircuit @ sysbus"', RENODE_START_S)
-            self._circuit = True
-        return self._r.cmd(" ".join([f"sysbus.{LIVE} {do}", *(f'"{t}"' for t in text)])).strip()
-
-    def _file(self, name: str, what: dict | None = None) -> str:
-        f = self.dir.resolve() / name
-        if what is not None:
-            f.write_text(json.dumps(what), encoding="utf-8")
-        return f.as_posix()
-
-    def try_circuit(self, question):
-        f = self._file("bake_try.json", question)
-        self._live("Try", f)
-        return json.loads(Path(f).read_text(encoding="utf-8"))
-
-    def start_circuit(self, spec):
-        p, timers = self.plan, {}
-        n_af = p.get("timer_n_af") or ()
-        for q in spec["pins"]:
-            own, q["timers"] = p["pins"][q["name"]], {}
-            if own["timer"]:
-                q["timers"]["-1"] = [*own["timer"], bool(own.get("timer_n"))]
-            for key, t in p["timer_af"].items():
-                at, af = key.split("@")
-                if at == f"{q['port']}#{q['line']}":
-                    q["timers"][af] = [*t, key in n_af]
-            timers.update({t[0]: {"at": p["timers"][t[0]], "moe": t[0] in self._moe} for t in q["timers"].values() if t[0] in p["timers"]})
-        # every pin of the circuit is held from now on: the hooks for pulls see to the others only
-        mine, held = {q["name"] for q in spec["pins"]}, {}
-        for d in p["digital"]:
-            if d["pin"] in mine:
-                held[d["pin"]] = self._levels.get(d["pin"]) or 0
-        self.set_inputs(held, {}, frozenset())
-        if p["gpio_layout"] == "v2":
-            free: dict = {q["port"]: [] for q in p["pins"].values()}
-            for d in p["digital"] + p["analog"]:
-                q = p["pins"][d["pin"]]
-                if d["pin"] not in mine:
-                    free[q["port"]].append(f"{q['line']} {({'up': 1, 'down': 2}).get(q['pull_external'], 0)}")
-            for port, lines in free.items():
-                self._live("Pulls", port, ";".join(lines))
-        spec |= {"timers": timers, "layout": p["gpio_layout"], "adc": p["adc"] or None, "schmitt": [0.3, 0.45, 0.398]}
-        if "ok" not in self._live("Attach", self._file("bake_live.json", spec)):
-            raise RenodeError("the baked circuit has no operating point")
-        self._rows = self._file("bake_rows.bin")
-        for at in self._polled():
-            self._r.cmd(f"cpu EnableReadCache {at} 1 {POLL_KEPT}")
-        self._kept = True
-
-    def _polled(self) -> list:
-        """Registers firmware waits on and whose reading changes nothing: the pins' levels and the USB's events. Each real read
-        leaves the simulated processor and costs as much as some 50 instructions."""
-        out = [at for (_, name), at in zip(self._reg_index, self._addrs) if name == "IDR"]
-        if self.plan["usb"]:
-            got = self._r.py("print([int(q.RegistrationPoint.Range.StartAddress) for q in _bus.GetRegisteredPeripherals() "
-                             "if q.Peripheral.GetType().Name == 'BoardmanStm32Usb'])")
-            out += [int(at) + USB_ISTR for at in re.findall(r"\d+", got)]
-        return out
-
-    def stop_circuit(self):
-        self._rows = None
-        self._live("Detach")
-        if self._kept:                          # Renode has no way to end it: from a count no run reaches
-            self._kept = False
-            for at in self._polled():
-                self._r.cmd(f"cpu EnableReadCache {at} {2 ** 62} {2 ** 62 + 1}")
-        self._hooks.clear()             # Pulls() took their place
-
-    def set_circuit(self, changes):
-        self._live("Set", ";".join(" ".join(repr(float(x)) for x in c) for c in changes))
-
-    def circuit_rows(self):
-        got, self._drained = self._drained, []
-        return {"n": sum(g[0] for g in got), "spent": sum(g[1] for g in got), "failed": any(g[2] for g in got), "rows": b"".join(g[3] for g in got)}
 
     # -- the rest
     def uart_write(self, uart, codes):

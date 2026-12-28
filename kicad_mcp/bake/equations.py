@@ -255,6 +255,9 @@ def read(lines: list[str]) -> Circuit:
                 raise NotBaked(w[0], "a MOSFET with body effect")
             pol = 1.0 if m["kind"] == "nmos" else -1.0
             add(Element(name, "g", end(d), end(s), ("mos", across(g, s), across(d, s), (pol * m.get("vto", 0.0), m.get("kp", 2e-5), pol))))
+            for x in {d, s} - {bulk}:                   # the junctions to its bulk, as level 1 has them
+                p, n = (bulk, x) if pol > 0 else (x, bulk)
+                add(Element(f"{name}.b{'d' if x == d else 's'}", "g", end(p), end(n), ("diode", across(p, n), (m.get("is", 1e-14), VT, 0.0, 1e-3))))
         elif k == "s":
             m = model(w, 5, ("sw",))
             ctrl = source.get(w[3].lower())

@@ -261,6 +261,47 @@ def test_a_model_that_never_settles_is_given_up(node):
     assert not few["good"] and not few["rows"], few         # out of work already at the start
 
 
+def _random_circuit(seed):
+    """Resistors reach every net from two inputs and a supply; capacitors, coils, diodes and MOSFETs lie anywhere, either way round."""
+    r = random.Random(seed)
+    n = r.randint(3, 14)
+    nets, have = [f"n{i}" for i in range(n)], ["ina", "inb", "vcc"]
+    lines = [FILTER[0], ".model nf nmos (level=1 vto=1.5 kp=0.5)", ".model pf pmos (level=1 vto=-1.5 kp=0.3)", ".model dd d (is=1e-12 n=1.5 rs=0.5 cjo=5p)",
+             ".model sch d (is=1e-7 n=1.05 rs=0.1 cjo=50p)", "Vs vs 0 dc 5", "Rs vs vcc 0.2", "Cs vcc 0 10u", _line("a", "ina"), _line("b", "inb")]
+
+    def some(a, b):
+        return f"{10 ** r.uniform(a, b):.4g}"
+    for i, x in enumerate(nets):
+        lines += [f"R{i} {r.choice(have if i > 2 else [have[i]])} {x} {some(1.5, 5)}"]
+        have.append(x)
+        lines += [f"C{i} {x} 0 {some(-10, -5.3)}"]
+    for j in range(r.randint(2, n + 3)):
+        kind = r.choice("RRCCDDZMMPL")
+        a, b = r.sample([*nets, "vcc", "0"], 2)
+        g = r.choice(nets)
+        if kind in "RC":
+            lines.append(f"{kind}x{j} {a} {b} {some(1.5, 5) if kind == 'R' else some(-10, -6)}")
+        elif kind in "DZ":
+            lines.append(f"D{j} {a} {b} {'dd' if kind == 'D' else 'sch'}")
+        elif kind in "MP" and a != "0":
+            lines.append(f"M{j} {a} {g} {b} {b} nf" if kind == "M" else f"M{j} {a} {g} vcc vcc pf")
+        elif kind == "L":
+            lines += [f"L{j} {a} l{j} {some(-5, -2)}", f"Rl{j} l{j} {b} {some(0, 2)}"]
+    return lines, [f"v({x})" for x in [*nets, "vcc"]], {"va": {"levels": (0, 3.3)}, "vb": {"states": [0.0, 3.3], "pwm": [r.choice([500.0, 2e3, 2e4])]}}
+
+
+@pytest.mark.parametrize("seed,why", [(13, "a MOSFET conducts backwards"), (1257, "a cut that settles only while a diode is off"), (2216, "long steps are too coarse")])
+def test_random_circuits_match_ngspice(node, seed, why, monkeypatch):
+    """Three of the random circuits that an earlier bake got wrong by 0.1 to 22 V, on inputs that nothing was chosen by, against ngspice with fine steps.
+    Every change that seems close enough is kept here, faster or not: which ones are must not depend on this machine's speed."""
+    monkeypatch.setattr(K, "WORTH", 1e9)
+    lines, watch, can = _random_circuit(seed)
+    lines[0] = lines[0].replace("reltol=1e-3", "reltol=1e-5 abstol=1e-14 vntol=1e-9 chgtol=1e-17")
+    b, off = _against_ngspice(lines, watch, can, node, 5e-4, limits=K.Limits(fast=0.0), proof=[K.random_probe(can, 5e-4, 40, 100 + k) for k in range(6)])
+    assert off["v"][0] < 0.02, (why, off, b.path)
+    assert seed != 1257 or any("taken back" in x["why"] for x in b.path), b.path
+
+
 def test_a_line_it_has_no_equation_for_is_named():
     """Catches: a part left out in silence."""
     for line, why in (("T1 a 0 b 0 z0=50 td=1n", "no equation for a T line"), ("Q1 a b 0 npn", "no equation for a Q line")):

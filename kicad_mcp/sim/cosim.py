@@ -34,10 +34,7 @@ from pathlib import Path
 from . import bench as B
 from ..checks import design_check as DC
 from ..checks.check_voltages import _rail_volts
-from ..bake.bake import NotBaked
-from .backend import BackendError
-from .cosim_live import Live, Rows
-from .cosim_spice import SpiceError, Stepper, pulse_shape
+from .cosim_spice import SpiceError, Stepper
 from .firmware import p_channel
 from ..checks import simulate as SIM
 
@@ -83,8 +80,6 @@ RIPPLE_MOVES = 15               # slices of them it has to move in: a level that
 RIPPLE_TURNS = 5                # turns up or down in them from which it is too fast: 8 slices a period (4 is ten)
 RIPPLE_STEP = 1 / 1024          # of the reference: swings smaller than this don't count
 PWM_SAME = (0.002, 0.0015)      # a measured PWM within this (share of its frequency, duty) of the last one is that one
-MIPS = 48                       # what a chip of a faster clock or an unknown one computes at: more takes longer and seldom shows
-ENGINES = ("exact", "live")      # ngspice in lockstep; the circuit baked, inside the firmware's simulator
 GROUND = {"GND", "GNDA", "AGND", "DGND", "VSS", "0", "GNDPWR"}
 
 NOT_MODELLED = [
@@ -570,20 +565,12 @@ class Cosim:
 
     The circuit can be restarted (new seed, new part values) while the firmware keeps running."""
 
-    asked = engine = "exact"
-    _began = False                  # with its first slice the circuit starts, on the engine asked for
-    live = None                     # cosim_live.Live, while the baked circuit runs
-
     def __init__(self, schematic: str, elf: str, firmware: str | None = None, *, seed: int | None = None,
                  override: dict | None = None, standins: dict | None = None, slice_s: float | None = None,
-                 mips: float | None = None, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
-                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2,
-                 engine: str = "exact"):
-        if engine not in ENGINES:
-            raise ValueError(f"engine is one of {', '.join(ENGINES)}, got {engine!r}")
-        self.asked, self.engine, self.why_exact = engine, "exact", []
+                 mips: float = 48, report: str = r"HID ((?:[0-9A-Fa-f]{2}(?: |$))+)", report_uart: str | None = None,
+                 intent: dict | None = None, timer_clock_hz: float | None = None, warm_up_s: float = 0.2):
         self.schematic, self.elf = str(schematic), str(elf)
-        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips or MIPS)
+        self.bench = B.make_bench(self.schematic, self.elf, firmware, mips=mips)
         try:
             self.plan = self.bench.plan
             self.intent = intent if intent is not None else _intent(self.schematic)
@@ -591,8 +578,6 @@ class Cosim:
             self.report_re = re.compile(report)
             self.report_uart = report_uart
             self.timer_clock = timer_clock_hz or _repl_clock(self.plan) or 8e6
-            if mips is None and (clock := _repl_clock(self.plan)) and clock < MIPS * 1e6:
-                self.bench.set_mips(max(clock / 1e6, 1))        # a core does no more than an instruction a clock
             self.tick = self._warm_up(warm_up_s)
             # reports come from the USB host when it has the board configured as a HID device, unless a UART is
             # asked for; what stopped an enumeration is in bench.errors
@@ -640,7 +625,9 @@ class Cosim:
     def restart_circuit(self, seed: int | None = None, override: dict | None = None,
                         standins: dict | None = None):
         """A fresh circuit (seeded values, overrides) from now on; the firmware runs on."""
-        self._stop_circuit()
+        if self.spice:
+            self.spice.close()
+            self.spice = None
         self.board = Board(self.schematic, self.plan, self.intent, seed, override, standins)
         if self.board.vdd is None:
             self.bench.add_error("Co-simulation: the MCU isn't in the circuit (no supply pin found on it), so the firmware sees "
@@ -665,74 +652,6 @@ class Cosim:
         self._sent: dict = {}
         self._levels: dict = {}         # pin -> last level handed to Renode
         self._ripple: dict = {}         # analog pin -> [last volts, direction, turns in each of the last slices]
-        self._began = False
-        self._outside: list = []        # what the last run found beyond the live circuit's checked range
-
-    def _stop_circuit(self):
-        if self.spice:
-            self.spice.close()
-        if self.live:
-            self.live.close()
-            self.bench.fed = False
-        self.spice = self.live = None
-
-    def _begin(self):
-        """At the first slice, when what to watch is known: the engine asked for, or ngspice and why."""
-        self._began, self.engine, self.why_exact = True, "exact", []
-        if self.asked != "live":
-            return
-        if not self.bench.backend.runs_circuits:
-            self.why_exact = ["this chip's simulator can't run a circuit beside the firmware"]
-        else:
-            try:
-                self.live = Live(self)
-                self.engine, self.bench.fed = "live", True
-                self.trace = Rows(self.live.watch, self.slice)
-            except (NotBaked, BackendError) as e:
-                self.why_exact = [str(e)[:300]]
-        if self.why_exact:
-            self.bench.add_note(f"Co-simulation: this circuit can't run live ({'; '.join(self.why_exact)}): it runs in ngspice, exact and slow.")
-
-    def live_info(self) -> dict:
-        """Which engine runs the circuit and, live, how far its values can be off: {engine, why_exact, error, compile_s, blocks, path, outside}."""
-        if self.live:
-            return self.live.info()
-        return {"engine": self.engine if self._began else self.asked, "why_exact": list(self.why_exact), "error": None}
-
-    def _run_live(self, seconds: float):
-        """The same slices with the baked circuit inside the firmware's simulator: one call however long. Serial lines get the time at its end."""
-        n = max(1, round(float(seconds) / self.slice))
-        self.live.push(self._want, self.t)
-        now, was = self.live.outside(), self._outside
-        for o in set(now) & set(was):           # twice in a row: a PWM that is being set up has odd frequencies for a moment
-            self.bench.add_note(f"Co-simulation: outside what the live circuit was compared with ngspice for: {o}. engine 'exact' runs it as it is.")
-        self._outside = now
-        self.bench.run(n * self.slice)
-        rows = self.live.take()
-        first = len(self.trace) == 0
-        self.trace.add(rows)
-        self.t = len(self.trace) * self.slice
-        if first and len(rows):
-            self._check_supply(self.trace[0]["v"])
-        at = {w: k for k, w in enumerate(self.live.watch)}
-        for an in self.plan["analog"]:
-            b = self.board.pins.get(an["pin"])
-            k = at.get(f"v({b['node']})") if b else None
-            if k is not None and len(rows):
-                self.bench.volts[an["pin"]] = round(float(rows[-1, k, 0]), 4)
-                if rows[:, k, 2].max() - rows[:, k, 1].min() > RIPPLE_STEP * self.plan["vref"]:
-                    if len(rows) > RIPPLE_SPAN:         # the last call's rows don't lead up to these
-                        self._ripple[an["pin"]] = [float(rows[-RIPPLE_SPAN - 1, k, 0]), 0, []]
-                    for r in rows[-RIPPLE_SPAN:]:
-                        self._watch_ripple({f"v({b['node']})": dict(zip(("last", "min", "max", "mean"), map(float, r[k])))})
-        for btn in self.plan["buttons"]:
-            b = self.board.pins.get(btn["pin"])
-            k = at.get(f"v({b['node']})") if b else None
-            if k is not None and len(rows):
-                self.bench.pressed[btn["id"]] = bool(rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
-        self._read_uart()
-        self._read_usb()
-        return self
 
     def _say_left_out(self):
         """What the circuit lacks or guesses, where the user sees it: a part that isn't there conducts nothing."""
@@ -745,6 +664,13 @@ class Cosim:
     @staticmethod
     def _level_shape(v: float) -> tuple:
         return ("level", float(v))
+
+    @staticmethod
+    def _shape(want: tuple) -> tuple:
+        """The PULSE shape for what a source should do: a PWM, or a flat level (a step at the slice's start)."""
+        if want[0] == "pwm":
+            return (0.0, 1.0, want[1], want[2], 20e-9)
+        return (want[1], want[1], 1e3, 1.0, 1e-9)
 
     def _start_spice(self):
         tmax = self.slice / 10
@@ -880,10 +806,6 @@ class Cosim:
         """Advance both sides by `seconds`, rounded to whole slices (at least one): slices stay on one grid,
         so every change starts on a breakpoint ngspice already has. A co-simulation can go on for 100000 slices
         (50 s at 0.5 ms each), or until ngspice's memory runs out, which it says."""
-        if not self._began:
-            self._begin()
-        if self.live:
-            return self._run_live(seconds)
         for _ in range(max(1, round(float(seconds) / self.slice))):
             was, until = self.t, (round(self.t / self.slice) + 1) * self.slice
             self._mcu_outputs()
@@ -895,7 +817,7 @@ class Cosim:
                     if k in self.board.pwl:
                         pwl[k] = v
                     else:
-                        pulses[k] = pulse_shape(v)
+                        pulses[k] = self._shape(v)
                     self._sent[k] = v
             vec = self.spice.step(until, pulses=pulses, pwl=pwl)
             self.t = self.spice.t
@@ -990,12 +912,6 @@ class Cosim:
     def rail(self, net: str, since: float = 0.0, until: float | None = None) -> dict:
         """min / max / mean of a node's voltage (or a measured current) over the slices in [since, until]."""
         key = net if net.startswith(("v(", "i(")) else f"v({_node(net)})"
-        if self.live:
-            a, z = round(since / self.slice), len(self.trace) if until is None else round(until / self.slice)
-            got = self.trace.all()[a:z, self.live.watch.index(key)] if key in self.live.watch else ()
-            if not len(got):
-                raise KeyError(f"nothing recorded for {net} ({key}) in that span")
-            return {"min": float(got[:, 1].min()), "max": float(got[:, 2].max()), "mean": float(got[:, 3].mean()), "last": float(got[-1, 0])}
         rows = [r["v"].get(key) for r in self.trace if r["t"] > since + 1e-12 and (until is None or r["t"] <= until + 1e-12)]
         rows = [r for r in rows if r]
         if not rows:
@@ -1010,7 +926,9 @@ class Cosim:
         return self.rail(f"i({src})", **span)
 
     def close(self):
-        self._stop_circuit()
+        if self.spice:
+            self.spice.close()
+            self.spice = None
         self.bench.close()
 
     def __enter__(self):
