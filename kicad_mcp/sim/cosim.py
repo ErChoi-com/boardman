@@ -35,6 +35,7 @@ from . import bench as B
 from ..checks import design_check as DC
 from ..checks.check_voltages import _rail_volts
 from ..bake.bake import NotBaked
+from .backend import BackendError
 from .cosim_live import Live, Rows
 from .cosim_spice import SpiceError, Stepper, pulse_shape
 from .firmware import p_channel
@@ -687,8 +688,8 @@ class Cosim:
                 self.live = Live(self)
                 self.engine, self.bench.fed = "live", True
                 self.trace = Rows(self.live.watch, self.slice)
-            except NotBaked as e:
-                self.why_exact = [str(e)]
+            except (NotBaked, BackendError) as e:
+                self.why_exact = [str(e)[:300]]
         if self.why_exact:
             self.bench.add_note(f"Co-simulation: this circuit can't run live ({'; '.join(self.why_exact)}): it runs in ngspice, exact and slow.")
 
@@ -728,7 +729,7 @@ class Cosim:
             b = self.board.pins.get(btn["pin"])
             k = at.get(f"v({b['node']})") if b else None
             if k is not None and len(rows):
-                self.bench.pressed[btn["id"]] = (rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
+                self.bench.pressed[btn["id"]] = bool(rows[-1, k, 0] > self.plan["vref"] / 2) == (btn["pressed_level"] == "high")
         self._read_uart()
         self._read_usb()
         return self

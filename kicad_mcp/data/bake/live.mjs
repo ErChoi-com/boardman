@@ -2,11 +2,14 @@
 // firmware left them, runs the circuit on, and gives the chip its levels, volts and supply.
 import { load } from './load.mjs';
 
+const SLICE_WORK = 5e8;                       // operations: a slice that needs half a second has gone wrong
+
 export class Live {
   constructor(chip, q) {
     Object.assign(this, { chip, slice: q.slice, pins: q.pins.map(p => ({ ...p, level: -1, volts: NaN, pwm: null })), save: q.save,
                           vdd: q.vdd, vdda: q.vdda, io: q.io, vref: q.vref, supply: 0, count: 0, spent: 0, rows: [], left: q.slice });
     this.circuit = load(q.model);
+    this.circuit.ResetWork(20 * SLICE_WORK);
     this.ok = this.circuit.Start(q.start);
     for (const b of this.circuit.blocks) b.ResetStats();
     this.outputs();
@@ -27,6 +30,7 @@ export class Live {
 
   tick() {
     const from = performance.now(), c = this.circuit;
+    c.ResetWork(SLICE_WORK);
     c.Advance(c.t + this.slice);
     this.inputs();
     for (const [b, i] of this.save) this.rows.push(...c.Take(b, i));
@@ -72,10 +76,13 @@ export class Live {
   }
 
   // [input, level] or [input, at, level], from the user
-  set(changes) { for (const c of changes) if (c.length === 2) this.circuit.SetLevel(...c); else this.circuit.Later(c[1], c[0], c[2]); }
+  set(changes) {
+    for (const i of new Set(changes.map(c => c[0]))) this.circuit.Cancel(i);
+    for (const c of changes) if (c.length === 2) this.circuit.SetLevel(...c); else this.circuit.Later(c[1], c[0], c[2]);
+  }
 
   drain() {
-    const out = { n: this.count, spent: this.spent, failed: this.circuit.blocks.some(b => b.failed),
+    const out = { n: this.count, spent: this.spent, failed: this.circuit.Failed(),
                   rows: Buffer.from(Float32Array.from(this.rows).buffer).toString('base64') };
     this.rows = []; this.count = 0; this.spent = 0;
     return out;

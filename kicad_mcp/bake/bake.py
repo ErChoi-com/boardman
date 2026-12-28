@@ -23,6 +23,7 @@ FLOORS = (1e-7, 3e-7, 1e-6)     # shortest steps tried: what is over sooner is n
 WORTH = 0.9                     # a change has to bring the cost below this share of what it was
 STILL = 0.01                    # V or A in a slice
 LATE = 0.01                     # of a slice: how far a cut may move an edge in time, for blocks see each other a round late
+MOST_WORK = 1e10                # operations of one run of a model, some ten seconds: past it the model is taken for one that doesn't settle
 CORE = Path(__file__).resolve().parents[1] / "data" / "bake" / "BakedCircuit.cs"
 
 
@@ -181,16 +182,20 @@ class Probe:
 
 def random_probe(ranges: dict, slice_s: float, slices: int = 60, seed: int = 0, start: dict | None = None) -> Probe:
     """Random inputs within `ranges`: input -> {"levels": (low, high)} (anywhere between), {"states": [..]} (one of them), or
-    {"pwm": [hz, ..]} beside either: also a PWM of one of these frequencies, of any duty."""
+    {"pwm": [hz, ..]} beside either: also a PWM of one of these frequencies, of any duty. Every other change is of a level, and all
+    levels get their turn before one comes again: a board has few (its supply, its sticks) among many pins."""
     rng = random.Random(seed)
     first = {n: (rng.choice(r["states"]) if "states" in r else rng.uniform(*r["levels"])) for n, r in ranges.items()}
     first.update(start or {})
     changes, names = [], sorted(ranges)
     pwms = [n for n in names if ranges[n].get("pwm")]
-    for s in range(2, slices, 3):
-        n = rng.choice(pwms) if pwms and rng.random() < 0.25 else rng.choice(names) if names else None
-        if n is None:
-            break
+    turns = [[n for n in names if "levels" in ranges[n]], [n for n in names if "states" in ranges[n]]]
+    for group in turns:
+        rng.shuffle(group)
+    turns = [g for g in turns if g]
+    for k, s in enumerate(range(2, slices, 3) if names else ()):
+        group = turns[k % len(turns)]
+        n = rng.choice(pwms) if pwms and rng.random() < 0.25 else group[k // len(turns) % len(group)]
         r = ranges[n]
         if r.get("pwm") and rng.random() < 0.8:
             changes.append([s, n, float(rng.choice(r["pwm"])), round(rng.uniform(0.02, 0.98), 4)])
@@ -199,12 +204,12 @@ def random_probe(ranges: dict, slice_s: float, slices: int = 60, seed: int = 0, 
     return Probe(first, changes, slice_s, slices)
 
 
-def tried(model: dict, save: list, ck: Circuit, probe: Probe, runner, leaps: bool = True, most_s: float = 30.0) -> dict:
+def tried(model: dict, save: list, ck: Circuit, probe: Probe, runner, leaps: bool = True, most_s: float = 30.0, most: float = MOST_WORK) -> dict:
     ix = {n: i for i, n in enumerate(ck.inputs)}
     r = runner({"model": model, "start": [probe.start.get(n, 0.0) for n in ck.inputs], "slice": probe.slice_s, "n": probe.slices,
-                "changes": [[c[0], ix[c[1]], *c[2:]] for c in probe.changes], "save": save, "leaps": leaps, "most_s": most_s})
+                "changes": [[c[0], ix[c[1]], *c[2:]] for c in probe.changes], "save": save, "leaps": leaps, "most": most, "most_s": most_s})
     if r.get("error"):
-        raise RuntimeError(f"the solver stopped: {r['error']}")
+        raise NotBaked("the circuit", f"the solver stopped: {r['error']}"[:300])
     r["good"] = r["started"] and not r["failed"]
     return r
 
@@ -225,6 +230,17 @@ def distance(a: list, b: list, watch: list, late: float = 0.0) -> dict:
     return worst
 
 
+def peaks(a: list, b: list, watch: list) -> dict:
+    """As distance(), of the slices' lowest and highest values. A slice reaches from where the one before it ended."""
+    worst = {"v": (0.0, "", 0), "i": (0.0, "", 0)}
+    for s in range(1, min(len(a), len(b))):
+        for w, p, q, p0, q0 in zip(watch, a[s], b[s], a[s - 1], b[s - 1]):
+            d = max(abs(min(p[1], p0[0]) - min(q[1], q0[0])), abs(max(p[2], p0[0]) - max(q[2], q0[0])))
+            if d > worst[w[0]][0]:
+                worst[w[0]] = (d, w, s)
+    return worst
+
+
 # ----------------------------------------------------------------------------- the loop
 def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None = None, tol: float = 1e-3, hints=None,
          steady: list | None = None) -> Baked:
@@ -238,27 +254,27 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
     blocks, model, save = build(ck, now, tol, floors, watch)
     exact = tried(model, save, ck, probe, runner, leaps=False)      # every period of a PWM followed: what the others are held against
     base = tried(model, save, ck, probe, runner)
-    if not base["good"]:
+    if not base["good"] or not exact["good"]:
         raise NotBaked("the circuit", "its equations could not be solved" + (" at the start" if not base["started"] else ""))
     rows, span = exact["rows"], probe.slices * probe.slice_s
 
     def cost(r: dict) -> float:
         return r["wall"] / span
-    best, count = cost(base), 0
+    best, count, work = cost(base), 0, base["work"]
     path.append({"tried": "nothing cut: one block for all that is connected", "kept": True, "cost": best, "blocks": len(blocks), "unknowns": max(b.n for b in blocks),
                  "why": "the start; every change is compared with it"})
     error = distance(base["rows"], rows, watch)
     path[0] |= {"volts": error["v"][0], "amps": error["i"][0]}
 
     def attempt(what: str, p: Plan, fl: list, extra: str = "") -> bool:
-        nonlocal now, floors, blocks, model, save, best, error, count
+        nonlocal now, floors, blocks, model, save, best, error, count, work
         count += 1
         try:
             bl, mo, sv = build(ck, p, tol, fl, watch)
         except NotBaked as e:
             path.append({"tried": what, "kept": False, "why": str(e)})
             return False
-        r = tried(mo, sv, ck, probe, runner, most_s=2 * best * span + 0.2)
+        r = tried(mo, sv, ck, probe, runner, most=3 * work + 1e7)       # one that needs more doesn't settle, or isn't worth it
         off = distance(r["rows"], rows, watch, LATE) if r["good"] else {"v": (math.inf, "", 0), "i": (math.inf, "", 0)}
         row = {"tried": what, "cost": cost(r), "blocks": len(bl)}
         if r["good"]:
@@ -271,7 +287,7 @@ def bake(lines: list, watch: list, probe: Probe, runner, limits: Limits | None =
         elif cost(r) > WORTH * best:
             why = "no faster"
         else:
-            now, floors, blocks, model, save, best, error = p, fl, bl, mo, sv, cost(r), off
+            now, floors, blocks, model, save, best, error, work = p, fl, bl, mo, sv, cost(r), off, r["work"]
             path.append({**row, "kept": True, "why": f"faster, and within the error asked for{extra}"})
             return True
         path.append({**row, "kept": False, "why": why})

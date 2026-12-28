@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..bake.bake import Baked, Limits, NotBaked, Probe, bake, distance, fingerprint, random_probe
+from ..bake.bake import MOST_WORK, Baked, Limits, NotBaked, Probe, bake, distance, fingerprint, peaks, random_probe
 from ..bake.known import rails
 from .cosim_spice import SpiceError, Stepper, pulse_shape
 
@@ -59,8 +59,8 @@ def ranges(board, plan: dict, pins: dict, hz_now) -> dict:
 
 
 def pin_levels(board, want: dict) -> dict:
-    """Input -> level, as the circuit has them at the start (a PWM: off)."""
-    return {k: (v[-1][1] if k in board.pwl else v[1] if v[0] == "level" else 0.0) for k, v in want.items()}
+    """Input -> level, as the circuit has them at the start (a PWM: off; a switch: before it bounces)."""
+    return {k: (v[0][1] if k in board.pwl else v[1] if v[0] == "level" else 0.0) for k, v in want.items()}
 
 
 def spice_rows(lines: list, watch: list, pwl: set, probe: Probe, waves: set, stop=lambda: False) -> tuple[list, float]:
@@ -100,7 +100,7 @@ class Checked:
         self._thread.start()
 
     def _run(self, lines, pwl, runs, waves):
-        worst = {"v": (0.0, "", 0), "i": (0.0, "", 0)}
+        worst, far = {"v": (0.0, "", 0), "i": (0.0, "", 0)}, {"v": (0.0, "", 0), "i": (0.0, "", 0)}
         slices, wall = 0, 0.0
         try:
             for probe, rows in runs:
@@ -110,10 +110,14 @@ class Checked:
                 slices, wall = slices + len(exact), wall + took
                 off = distance(rows, exact, self.baked.watch)
                 worst = {k: max(worst[k], off[k], key=lambda x: x[0]) for k in worst}
+                off = peaks(rows, exact, self.baked.watch)
+                far = {k: max(far[k], off[k], key=lambda x: x[0]) for k in far}
         except (SpiceError, OSError) as e:
             self.failed = f"ngspice did not finish the comparison: {e}"[:300]
             return
+        # volts, amps: of a slice's mean, and of its end where it holds still. peak_: of its lowest and highest value
         got = {"volts": round(worst["v"][0], 5), "where_volts": worst["v"][1], "amps": round(worst["i"][0], 6), "where_amps": worst["i"][1],
+               "peak_volts": round(far["v"][0], 4), "where_peak_volts": far["v"][1], "peak_amps": round(far["i"][0], 5), "where_peak_amps": far["i"][1],
                "against": "ngspice", "slices": slices, "ngspice_s": round(wall, 1)}
         keep = json.loads(self.file.read_text(encoding="utf-8"))
         _save(self.file, {**keep, "checked": got})
@@ -177,15 +181,19 @@ class Live:
             self.checked = Checked(self.baked, lines, set(bd.pwl), runs, self.file, self.waves)
         self.ready_s = time.monotonic() - t0
         self.ix = {n: i for i, n in enumerate(self.baked.inputs)}
-        self.backend.start_circuit(self._spec(start))
-        self.sent = dict(cosim._want)
+        try:
+            self.backend.start_circuit(self._spec(start))
+        except Exception:
+            self.close()
+            raise
+        self.sent = {k: v for k, v in cosim._want.items() if k not in bd.pwl or len(v) == 1}       # a bounce is still to come
         self.spent, self.slices = 0.0, 0
         self.seen: dict = {}
 
     def _question(self, p: Probe) -> dict:
         b, ix = self.baked, {n: i for i, n in enumerate(self.baked.inputs)}
         return {"model": b.model, "start": [p.start.get(n, 0.0) for n in b.inputs], "slice": p.slice_s, "n": p.slices,
-                "changes": [[c[0], ix[c[1]], *c[2:]] for c in p.changes], "save": b.save}
+                "changes": [[c[0], ix[c[1]], *c[2:]] for c in p.changes], "save": b.save, "most": MOST_WORK}
 
     def _spec(self, start: dict) -> dict:
         """What a backend needs: the model, and which of its unknowns and inputs each pin is."""
@@ -210,13 +218,10 @@ class Live:
                 continue
             self.sent[n] = v
             if n in self.c.board.pwl:
-                last = None
+                changes.append([self.ix[n], next((lvl for t, lvl in reversed(v) if t <= now), v[0][1])])    # this takes back what was to come
                 for (t0, a), (t1, b) in zip(v, v[1:]):
-                    if a != b:
-                        last = b
+                    if a != b and t1 > now:
                         changes.append([self.ix[n], max(t0 + 0.6 * (t1 - t0), now), b])     # where the switch's hysteresis lets go
-                if last is None:
-                    changes.append([self.ix[n], v[-1][1]])
             else:
                 changes.append([self.ix[n], v[1]])
         if changes:

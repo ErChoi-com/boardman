@@ -5,15 +5,18 @@ firmware's simulator, in place of ngspice in step with it. `engine="exact"`, the
 `circuit` in the answer (`Cosim.live_info()`) gives the largest difference from ngspice that was found, and on which net. Only the co-simulation
 uses baked models; every other simulation and check stays on ngspice.
 
-| One 2.8 GHz cloud core, 28 December 2026 | ngspice | live | largest difference | baking |
-|---|---|---|---|---|
-| Example gamepad, motor off | 25 to 29 s a second | 0.8 to 1.2 s | | 3 s |
-| the same, motor on PWM | 820 to 1080 s | 0.9 to 1.2 s | 7 mV, 2 mA | |
-| ATmega328P with a pot, an RC filter, an LED and a motor | 23 s | 0.6 to 0.7 s | 1 mV, 4 mA | 3 s |
-| Tiny Tapeout's demo board (KiCad's demos, 150 parts, RP2040), 192 kHz PWM | 966 s | 0.4 s | 2 mV | 4 s |
+| One 2.8 GHz cloud core, 28 December 2026 | ngspice | live | largest difference | short peaks | baking |
+|---|---|---|---|---|---|
+| Example gamepad, motor off | 25 to 29 s a second | 0.8 to 1.0 s | 5 mV, 1 mA | 0.16 V, 32 mA | 4 s |
+| the same, motor on PWM | 820 to 1080 s | 0.9 to 1.2 s | | | |
+| ATmega328P with a pot, an RC filter, an LED and a motor | 23 s | 0.5 to 0.7 s | 16 mV, 4 mA | 2.7 V, 0.14 A | 2 s |
+| Tiny Tapeout's demo board (KiCad's demos, RP2040; 150 parts on the sheet, about 90 passive ones and LEDs in the circuit), 192 kHz PWM | 966 s | 0.4 s | 4 mV | 0.25 V | 4 s |
 
-The differences are over 56 slices of 0.5 ms with random inputs: levels, switches, a supply 12 % low to 6 % high, PWMs of any duty. With the motor
-held on without a PWM ngspice takes 360 to 550 s a second.
+Largest difference: of a slice's mean, and of the value at its end where the net holds still, over 56 slices of 0.5 ms with random inputs: levels, switches, a
+supply 12 % low to 6 % high, PWMs of any duty (`volts`, `amps`). Short peaks: of a slice's lowest and highest value (`peak_volts`, `peak_amps`). What is over within about a
+microsecond isn't followed, only its end: the 2.7 V is a spike of some nanoseconds on a MOSFET's gate, and a jump of the gamepad's supply from 4.4 to 5.2 V draws a peak of
+495 mA live and 591 mA in ngspice. Over 23 random draws of the gamepad's part values the difference stayed under 9 mV and 1.2 mA. With the motor held on without a PWM ngspice
+takes 360 to 550 s a second.
 
 ## How a circuit is baked
 
@@ -24,16 +27,18 @@ held on without a PWM ngspice takes 360 to 550 s a second.
 2. Changes go on a list: cuts at the nets where most parts meet, the ones where least comes back first, and coarser shortest times. Each is built,
    run on the same random inputs and timed on this machine. It stays if it is at least 10 % faster and no watched value moves by more than 5 mV or 3 mA from
    the uncut model. `path` in `live_info()` has a line for each, with its cost and why it stayed or went.
+   A model that needs more than three times the work of the best one so far is dropped: blocks cut in the wrong place can drive each other apart.
 3. It stops when a simulated second costs under 50 ms, after 40 changes or after 20 s.
 4. Where a PWM runs on, periods that repeat are leapt over: the last one simulated stands for the next, shifted by what each adds. Leaps are used only
    if they give what following every period gives.
 5. The model is saved under a name made from the circuit's lines, values and the solver. A changed value, part or seed is another model.
    ngspice then runs random inputs of its own in the background, and the largest difference is kept with the model.
 
-`known.py` has shortcuts, passed in as `hints`: on a board only cuts at supplies are tried. The gamepad bakes in 3 s with it, in 10 to 11 s without, to the same 28 blocks.
+`known.py` has shortcuts, passed in as `hints`: on a board only cuts at supplies are tried. It halves the gamepad's baking or better, to the same 28 blocks.
 
 `logic.py` does the same for gates: it visits every state a block can reach from power-up, joins the states nobody can tell apart from outside
 (partition refinement, as in Moore's and Hopcroft's state minimisation), splits what has too many between its feedback loops, and joins machines again where the result stays small.
+The machines then run beside the gates on random inputs; where they differ, which happens with some random gates whose delays race, the gates stay.
 A JK flip-flop from 10 gates comes out as 1 bit, an 8-bit counter from 87 gates as 8 bits, a 13-bit one as two machines. No board uses it yet: the co-simulation
 has no logic chips in its circuits.
 
@@ -45,6 +50,7 @@ has no logic chips in its circuits.
 - Several PWMs with periods that don't fit each other in one block: every period is followed. That is right but slower; the AVR board above is one.
 - Firmware that never sleeps on a fast core: the chip's own simulator is then the slow part. The RP2040 above, polling at 125 MHz, takes 5.4 s a second, the circuit half
   a second of it. Of the gamepad's time about four fifths went into reading one USB register in a loop.
+- Peaks and spikes of a microsecond or less (above).
 - Exact timing. The firmware sees the circuit at its last slice, as with ngspice, and the blocks see each other up to a few microseconds late.
   A register that firmware polls (USB events, pin levels) may be up to three reads old.
 - What ngspice's model of the board leaves out (`cosim.NOT_MODELLED`) is left out here too.

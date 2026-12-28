@@ -1,7 +1,7 @@
 // The solver a baked circuit runs in: small blocks, each with its own time steps, its equations sorted ahead of time
 // (kicad_mcp/bake writes the arrays), so that a step is a fixed list of multiplications and additions.
 //
-// This file is the only source. Renode compiles it as it is; scripts/bake_js.py turns it into BakedCircuit.mjs for the
+// This file is the only source. Renode compiles it as it is; kicad_mcp/bake/to_js.py turns it into BakedCircuit.mjs for the
 // JavaScript simulators, which is why it keeps to a small part of C#: `this.` before every member, one declaration a line, no
 // integer division, casts written (int)(x), arrays of double and int only, Math.Sqrt, Exp, Log, Abs, Min, Max, Floor.
 //
@@ -117,6 +117,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public double lastStep;
         public bool squared;        // that step went by Newton: what jumped did so at its start
         public bool takenAll;
+        public double work;         // operations done, about a nanosecond each
         public double floor;        // the shortest step: what is over sooner is not followed, only its end (set by the loader)
         public bool jump;           // an input stepped: the next step starts with Newton
 
@@ -328,9 +329,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             double c = 0;
             if(bv > 0 && at < -bv + 3 * nvt)
             {
-                double z = Math.Exp(Math.Min(-(at + bv) / 0.025852, 60.0));
+                double z = Math.Exp(Math.Min(-(at + bv) / nvt, 60.0));
                 c = -ibv * z;
-                g = ibv * z / 0.025852;
+                g = ibv * z / nvt;
             }
             else if(at > -40 * nvt)
             {
@@ -628,6 +629,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             bool first = true;
             for(int it = 0; it < 200; it++)
             {
+                this.work += this.lu.Length + this.op.Length;
                 this.limited = false;
                 if(first)                                   // diodes start from where they are
                 {
@@ -671,6 +673,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             double[] _xn = this.xn;
             double[] _lp = this.lp;
             int nn = this.n;
+            this.work += this.lu.Length + 3 * this.op.Length;
             double si = 1 / s;
             double[] xx = this.x;
             double[] kk1 = this.k1;
@@ -767,7 +770,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     this.squared = newton;
                     this.lastStep = s;
                     double half = s / 2;
-                    double big = 0;
+                    double big = 0;             // what is still to come at this rate, in tolerances
                     for(int i = 0; i < nn; i++)
                     {
                         double v = _xn[i];
@@ -775,7 +778,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                         if(v < _lo[i]) _lo[i] = v;
                         if(v > _hi[i]) _hi[i] = v;
                         _area[i] += newton ? s * v : half * (v + was);
-                        big = Math.Max(big, Math.Abs(v - was) / _atol[i]);
+                        big = Math.Max(big, Math.Abs(v - was) / _atol[i] * Math.Max(this.mem[i], 1.0));
+                        if(!(Math.Abs(v) < 1e9)) this.failed = true;        // blocks that drive each other apart
                         _x[i] = v;
                     }
                     this.tArea += s;
@@ -783,7 +787,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     this.t = cut ? until : this.t + s;
                     if(cut && !newton) grow = Math.Min(1e3, 0.85 / Math.Exp(Math.Log(Math.Max(err, 1e-9)) / 3));     // cut short: as far as its error allows
                     this.h = grow * s;
-                    if(this.period == 0 && !this.Moving() && this.h > 0.05 && big < 0.1 * s) this.asleep = true;       // under a tenth of the tolerance a second
+                    if(this.period == 0 && !this.Moving() && this.h > 0.05 && big < 0.1 * s) this.asleep = true;
                     return;
                 }
                 this.refused++;
@@ -1050,6 +1054,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public int[] lkCurrent;         // 1: a current, 0: a voltage. Links to one port stand together: they add up
         public double t;
         public double leapTol;
+        public double mostWork;         // of the blocks since ResetWork: a model that needs more has gone wrong, and stops
         public double[] evT;            // changes given ahead: when, which input, its level
         public int[] evIn;
         public double[] evV;
@@ -1071,6 +1076,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.evN = 0;
             this.t = 0;
             this.leapTol = 0.5;
+            this.mostWork = 1e300;
             this.leapsAllowed = this.noLeaps == 0;
             this.round = 2e-6;
             for(int b = 0; b < this.blocks.Length; b++) this.blocks[b].Prepare();
@@ -1099,6 +1105,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     if(round == 0) good = good && k.Settle();
                 }
                 this.Advance(end);
+                if(this.Failed()) return false;
                 span = Math.Min(span * 2, 20.0);
                 bool still = true;
                 for(int b = 0; b < this.blocks.Length; b++)
@@ -1196,6 +1203,20 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.evIn[k] = i;
             this.evV[k] = v;
             this.evN++;
+        }
+
+        public void Cancel(int i)       // what was given ahead for input i
+        {
+            int left = 0;
+            for(int k = 0; k < this.evN; k++)
+            {
+                if(this.evIn[k] == i) continue;
+                this.evT[left] = this.evT[k];
+                this.evIn[left] = this.evIn[k];
+                this.evV[left] = this.evV[k];
+                left++;
+            }
+            this.evN = left;
         }
 
         public void Changed(int i)
@@ -1299,9 +1320,33 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        public void ResetWork(double most)
+        {
+            this.mostWork = most;
+            for(int b = 0; b < this.blocks.Length; b++) this.blocks[b].work = 0;
+        }
+
+        public bool Failed()
+        {
+            double sum = 0;
+            bool bad = false;
+            for(int b = 0; b < this.blocks.Length; b++)
+            {
+                sum += this.blocks[b].work;
+                if(this.blocks[b].failed) bad = true;
+            }
+            if(sum > this.mostWork) for(int b = 0; b < this.blocks.Length; b++) this.blocks[b].failed = true;
+            return bad || sum > this.mostWork;
+        }
+
         public void Blocks(double until)
         {
             double span = until - this.t;
+            if(this.Failed())
+            {
+                this.t = until;
+                return;
+            }
             for(int b = 0; b < this.blocks.Length; b++)
             {
                 BakedBlock k = this.blocks[b];

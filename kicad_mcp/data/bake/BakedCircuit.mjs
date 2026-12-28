@@ -103,6 +103,7 @@ export class BakedBlock
     lastStep;
     squared;        // that step went by Newton: what jumped did so at its start
     takenAll;
+    work;         // operations done, about a nanosecond each
     floor;        // the shortest step: what is over sooner is not followed, only its end (set by the loader)
     jump;           // an input stepped: the next step starts with Newton
 
@@ -314,9 +315,9 @@ export class BakedBlock
         let c = 0;
         if(bv > 0 && at < -bv + 3 * nvt)
         {
-            let z = Math.exp(Math.min(-(at + bv) / 0.025852, 60.0));
+            let z = Math.exp(Math.min(-(at + bv) / nvt, 60.0));
             c = -ibv * z;
-            g = ibv * z / 0.025852;
+            g = ibv * z / nvt;
         }
         else if(at > -40 * nvt)
         {
@@ -614,6 +615,7 @@ export class BakedBlock
         let first = true;
         for(let it = 0; it < 200; it++)
         {
+            this.work += this.lu.length + this.op.length;
             this.limited = false;
             if(first)                                   // diodes start from where they are
             {
@@ -657,6 +659,7 @@ export class BakedBlock
         let _xn = this.xn;
         let _lp = this.lp;
         let nn = this.n;
+        this.work += this.lu.length + 3 * this.op.length;
         let si = 1 / s;
         let xx = this.x;
         let kk1 = this.k1;
@@ -753,7 +756,7 @@ export class BakedBlock
                 this.squared = newton;
                 this.lastStep = s;
                 let half = s / 2;
-                let big = 0;
+                let big = 0;             // what is still to come at this rate, in tolerances
                 for(let i = 0; i < nn; i++)
                 {
                     let v = _xn[i];
@@ -761,7 +764,8 @@ export class BakedBlock
                     if(v < _lo[i]) _lo[i] = v;
                     if(v > _hi[i]) _hi[i] = v;
                     _area[i] += newton ? s * v : half * (v + was);
-                    big = Math.max(big, Math.abs(v - was) / _atol[i]);
+                    big = Math.max(big, Math.abs(v - was) / _atol[i] * Math.max(this.mem[i], 1.0));
+                    if(!(Math.abs(v) < 1e9)) this.failed = true;        // blocks that drive each other apart
                     _x[i] = v;
                 }
                 this.tArea += s;
@@ -769,7 +773,7 @@ export class BakedBlock
                 this.t = cut ? until : this.t + s;
                 if(cut && !newton) grow = Math.min(1e3, 0.85 / Math.exp(Math.log(Math.max(err, 1e-9)) / 3));     // cut short: as far as its error allows
                 this.h = grow * s;
-                if(this.period === 0 && !this.Moving() && this.h > 0.05 && big < 0.1 * s) this.asleep = true;       // under a tenth of the tolerance a second
+                if(this.period === 0 && !this.Moving() && this.h > 0.05 && big < 0.1 * s) this.asleep = true;
                 return;
             }
             this.refused++;
@@ -1036,6 +1040,7 @@ export class BakedModel
     lkCurrent;         // 1: a current, 0: a voltage. Links to one port stand together: they add up
     t;
     leapTol;
+    mostWork;         // of the blocks since ResetWork: a model that needs more has gone wrong, and stops
     evT;            // changes given ahead: when, which input, its level
     evIn;
     evV;
@@ -1057,6 +1062,7 @@ export class BakedModel
         this.evN = 0;
         this.t = 0;
         this.leapTol = 0.5;
+        this.mostWork = 1e300;
         this.leapsAllowed = this.noLeaps === 0;
         this.round = 2e-6;
         for(let b = 0; b < this.blocks.length; b++) this.blocks[b].Prepare();
@@ -1085,6 +1091,7 @@ export class BakedModel
                 if(round === 0) good = good && k.Settle();
             }
             this.Advance(end);
+            if(this.Failed()) return false;
             span = Math.min(span * 2, 20.0);
             let still = true;
             for(let b = 0; b < this.blocks.length; b++)
@@ -1182,6 +1189,20 @@ export class BakedModel
         this.evIn[k] = i;
         this.evV[k] = v;
         this.evN++;
+    }
+
+    Cancel(i)       // what was given ahead for input i
+    {
+        let left = 0;
+        for(let k = 0; k < this.evN; k++)
+        {
+            if(this.evIn[k] === i) continue;
+            this.evT[left] = this.evT[k];
+            this.evIn[left] = this.evIn[k];
+            this.evV[left] = this.evV[k];
+            left++;
+        }
+        this.evN = left;
     }
 
     Changed(i)
@@ -1285,9 +1306,33 @@ export class BakedModel
         }
     }
 
+    ResetWork(most)
+    {
+        this.mostWork = most;
+        for(let b = 0; b < this.blocks.length; b++) this.blocks[b].work = 0;
+    }
+
+    Failed()
+    {
+        let sum = 0;
+        let bad = false;
+        for(let b = 0; b < this.blocks.length; b++)
+        {
+            sum += this.blocks[b].work;
+            if(this.blocks[b].failed) bad = true;
+        }
+        if(sum > this.mostWork) for(let b = 0; b < this.blocks.length; b++) this.blocks[b].failed = true;
+        return bad || sum > this.mostWork;
+    }
+
     Blocks(until)
     {
         let span = until - this.t;
+        if(this.Failed())
+        {
+            this.t = until;
+            return;
+        }
         for(let b = 0; b < this.blocks.length; b++)
         {
             let k = this.blocks[b];

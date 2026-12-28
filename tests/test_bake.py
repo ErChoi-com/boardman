@@ -3,11 +3,13 @@ or the gates themselves. No shortcuts: known.py isn't imported here, and the las
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import math
 import random
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -105,6 +107,45 @@ def test_too_many_states_are_split_and_what_swings_for_ever_stays_gates():
     assert "swings for ever" in b.path[0]["why"] and len(b.machines) == 2, b.path
 
 
+def test_every_state_random_gates_can_rest_in_is_one_they_wake_up_in():
+    """Random gates with feedback: each resting state, found by trying every value of every net, is among the machine's power-up
+    states with the same outputs. Catches: a state only reached at power-up left out, a gate that feeds itself ending in an error."""
+    checked = 0
+    for seed in range(14):
+        r = random.Random(seed)
+        ins, outs, cells = ["i0", "i1", "i2"], [f"n{k}" for k in range(7)], []
+        for k in range(7):
+            kind = r.choice(["not", "nand", "nand", "nor", "and", "or", "xor"])
+            pool = ins + (outs if r.random() < 0.5 else outs[:k])
+            cells.append(G.gate(f"g{k}", kind, r.sample(pool, 1 if kind == "not" else r.choice([2, 2, 3])), outs[k], r.choice([7, 10, 13, 20])))
+        b = G.bake_logic(cells, ins, r.sample(outs, 3))
+        assert not b.checked["wrong"], (seed, b.checked)
+        m = b.machines[0]
+        if len(b.machines) != 1 or isinstance(m, G.Gate):
+            continue
+        for v in itertools.product((0, 1), repeat=10):
+            w = dict(zip(ins + outs, v))
+            if all(w[c.out] == c.table[sum(w[i] << j for j, i in enumerate(c.ins))] for c in cells):
+                x, shown = sum(w[i] << j for j, i in enumerate(m.ins)), tuple(w[o] for o in m.outs)
+                assert any(y == x and m.shows[a] == shown for a, y in m.wakes), (seed, w)
+                checked += 1
+    assert checked > 30, checked
+
+
+def test_ten_inputs_are_explored_one_at_a_time_and_say_so():
+    """Catches: an error when two of them change at once, a limit nobody is told of."""
+    cells = [G.gate("a", "and", [f"i{k}" for k in range(5)], "a"), G.gate("o", "or", [f"i{k}" for k in range(5, 10)], "o"),
+             G.gate("s", "nand", ["a", "r"], "q"), G.gate("t", "nand", ["o", "q"], "r")]
+    b = G.bake_logic(cells, [f"i{k}" for k in range(10)], ["q"])
+    assert "one at a time" in b.path[0]["why"] and not b.checked["wrong"], b.path
+    m, = b.machines
+    net = G.Net([m], m.ins, m.outs)
+    for a, x in m.wakes[:8]:
+        start = [x >> k & 1 for k in range(10)]
+        _, (s,), _ = net.run([*start, m.shows[a][0]], [a], {f"i{k}": 1 for k in range(5)} | {f"i{k}": 0 for k in range(5, 10)})
+        assert m.shows[s] == (0,), (a, x)           # `a` high and `o` low: r is high, so q is low
+
+
 # ----------------------------------------------------------------------------- circuits
 @pytest.fixture(scope="module")
 def node():
@@ -185,6 +226,38 @@ def test_every_slice_ends_where_a_pwm_has_left_the_filter(node):
     want = [(1 - (1 - top * off) * math.exp(-t)) if t <= 0.35 else top * math.exp(0.35 - t) for t in [x / 10 for x in range(1, 11)]]
     wrong = max(abs(r[0][0] - want[s % 10]) for s, r in enumerate(rows) if s >= 200)
     assert b.model["noLeaps"] == 0 and wrong < 3e-3, wrong
+
+
+def test_slow_nodes_and_zeners_follow_their_equations(node):
+    """A 100 s RC given 9 mV gets 1 - exp(-2) of it in 200 s; a Zener with N = 2 breaks down along N Vt, as in ngspice.
+    Catches: a slow node put to sleep before it has got there, the breakdown's slope taken without N."""
+    slow = [FILTER[0], _line("in", "in", 0), "R1 in a 100k", "C1 a 0 1m"]
+    p = K.Probe({"vin": 0.0}, [[1, "vin", 0.009]], 10.0, 21)
+    b = K.bake(slow, ["v(a)"], p, node)
+    got = K.tried(b.model, b.save, K.read(slow), p, node)["rows"][-1][0][0]
+    assert abs(got - 0.009 * (1 - math.exp(-2))) < 3e-4, got
+    rows = []
+    _against_ngspice([FILTER[0], ".model z d (is=1e-14 n=2 rs=1 bv=5.1 ibv=1m cjo=1p)", _line("in", "in", 0), "R1 in a 100", "D1 0 a z"], ["v(a)"],
+                     {"vin": {"levels": (0, 12)}}, node, 5e-4, rows)
+    assert max(abs(x[0][0] - y[0][0]) for x, y in zip(*rows)) < 5e-3
+
+
+def test_a_model_that_never_settles_is_given_up(node):
+    """Two blocks that drive each other the wrong way: the cut between them is refused after a set amount of work, and a circuit
+    that has no operating point is refused with a reason. Catches: a bake that hangs its simulator, which has no other way out."""
+    lines = [FILTER[0], "V1 s 0 dc 1", "R0 s a 1k", "C1 a 0 1n", "R2 a d 1", "R3 d 0 1"]
+    ck = K.read(lines)
+    p = K.Probe({}, [], 5e-4, 20)
+    groups = K.pieces(ck.elements, frozenset({"a"}))
+    far = K.Plan(frozenset({"a"}), groups, {"a": next(i for i, g in enumerate(groups) if any(e.name == "r0" for e in g))}, {"a": 100.0})
+    _, model, save = K.build(ck, far, 1e-3, [1e-7] * len(groups), ["v(a)"])
+    t0 = time.monotonic()
+    r = K.tried(model, save, ck, p, node, most=2e7)
+    assert not r["good"] and time.monotonic() - t0 < 5, r
+    b = K.bake(lines, ["v(a)"], p, node)
+    assert K.tried(b.model, b.save, ck, p, node)["rows"][-1][0][0] == pytest.approx(2 / 1002, rel=1e-2), b.path
+    few = K.tried(b.model, b.save, ck, p, node, most=1.0)
+    assert not few["good"] and not few["rows"], few         # out of work already at the start
 
 
 def test_a_line_it_has_no_equation_for_is_named():

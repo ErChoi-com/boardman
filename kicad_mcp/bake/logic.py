@@ -119,6 +119,7 @@ class Net:
         count, taken = 0, {k[1] for k in q}
         self.raced = False
         made = self.made
+        first, last = {k: self.index(k, v) for k, m in enumerate(self.machine) if m}, {}
         while q:
             t = q[0][0]
             touched = set()
@@ -143,7 +144,14 @@ class Net:
                 if not self.machine[k]:
                     later(t + p.ns * f, self.outs[k][0], p.table[x])
                     continue
-                was = s[k]
+                was, before = s[k], last.get(k, first[k])
+                last[k] = x
+                while before != x and p.next[was][x] is None:      # explored one input at a time: so it is here
+                    low = (before ^ x) & -(before ^ x)
+                    before ^= low
+                    was = p.next[was][before]
+                    if was is None:
+                        raise Unsettled(f"{p.name}: a state and inputs that don't go together")
                 s[k] = to = p.next[was][x]
                 self.raced = self.raced or (was, x) in p.races
                 wave = p.waves.get((was, x))
@@ -229,6 +237,13 @@ def _wakes(net: Net, vectors: list, rng: random.Random, uneven: list) -> dict:
                     v[net.outs[k][j]] = y
             for n, y in zip(net.inputs, x):
                 v[net.at[n]] = y
+            for _ in net.parts:         # the rest follows from these: nothing else is in a loop
+                was = list(v)
+                for k, p in enumerate(net.parts):
+                    if not net.machine[k] and net.outs[k][0] not in cut:
+                        v[net.outs[k][0]] = p.table[net.index(k, v)]
+                if v == was:
+                    break
             try:                        # every part looks at its inputs once
                 got = _awake(net, v, s, uneven)
             except Unsettled:
@@ -259,6 +274,8 @@ def _awake(net: Net, v: list, s: list, stretch) -> tuple:
             x = net.index(k, v)
             if net.machine[k]:
                 after[k] = p.next[s[k]][x]
+                if after[k] is None:            # a state it can't be in with these inputs
+                    raise Unsettled
                 changes.update({net.names[o]: y for o, y in zip(net.outs[k], p.shows[after[k]]) if v[o] != y})
             elif v[net.outs[k][0]] != p.table[x]:
                 changes[net.names[net.outs[k][0]]] = p.table[x]
@@ -443,6 +460,7 @@ def bake_logic(cells: list, inputs, outputs, most: int = 4000) -> BakedLogic:
     inputs, outputs, path = tuple(inputs), tuple(outputs), []
     todo = [("all", list(cells))]
     done: list = []
+    loose_gates: list = []
     seen: dict = {}
     while todo:
         name, parts = todo.pop(0)
@@ -462,7 +480,9 @@ def bake_logic(cells: list, inputs, outputs, most: int = 4000) -> BakedLogic:
             m = explore(parts, ins, outs, name)
         except (TooBig, Unsettled) as e:
             if len(parts) == 1:
-                raise
+                loose_gates += parts
+                path.append({"block": name, "gates": 1, "did": "left as it is", "why": str(e)})
+                continue
             loose = isinstance(e, Unsettled)
             a, b, between = _halves(parts, ins)
             path.append({"block": name, "gates": len(parts), "did": "split", "nets_between": between,
@@ -474,7 +494,8 @@ def bake_logic(cells: list, inputs, outputs, most: int = 4000) -> BakedLogic:
         done.append(m)
         path.append({"block": name, "gates": len(parts), "inputs": len(ins), "outputs": len(outs), "did": "kept", "explored": m.explored, "states": len(m.shows),
                      "bits": round(m.bits, 2), "glitches": len(m.waves), "races": len(m.races),
-                     "why": f"{m.explored} states inside, {len(m.shows)} that can be told apart from outside"})
+                     "why": f"{m.explored} states inside, {len(m.shows)} that can be told apart from outside" +
+                     ("; its inputs were changed one at a time only" if len(ins) > ALL_CHANGES else "")})
     # joining: the pair with most nets between them first, while the joined block stays small
     tried = set()
     while len(done) > 1:
@@ -489,7 +510,7 @@ def bake_logic(cells: list, inputs, outputs, most: int = 4000) -> BakedLogic:
         a, b = max(links, key=lambda k: (links[k], -len(done[k[0]].shows) * len(done[k[1]].shows)))
         x, y = done[a], done[b]
         tried.add((x.name, y.name))
-        ins, outs = _ends([x, y], done, inputs, outputs)
+        ins, outs = _ends([x, y], done + loose_gates, inputs, outputs)
         what = {"block": f"{x.name}+{y.name}", "gates": len(x.made_of) + len(y.made_of), "nets_between": links[a, b]}
         if not outs or (1 << len(ins)) * 2 > most:
             path.append({**what, "did": "apart", "why": f"together it has {len(ins)} inputs: too many moves to be worth it"})
@@ -506,7 +527,7 @@ def bake_logic(cells: list, inputs, outputs, most: int = 4000) -> BakedLogic:
         done = [d for k, d in enumerate(done) if k not in (a, b)] + [m]
         path.append({**what, "did": "joined", "states": len(m.shows), "bits": round(m.bits, 2), "glitches": len(m.waves), "races": len(m.races),
                      "why": f"one look-up for two, {len(m.shows)} states that can be told apart"})
-    out = BakedLogic(done, inputs, outputs, path)
+    out = BakedLogic(done + loose_gates, inputs, outputs, path)
     out.checked = compare(cells, out)
     if out.checked["wrong"]:
         path.append({"block": "all", "gates": len(cells), "did": "given up", "why": f"not what the gates do, at {out.checked['wrong'][0]}: the gates stay"})
@@ -538,6 +559,9 @@ def compare(cells: list, baked: BakedLogic, moves: int = 2000, seed: int = 0) ->
         return {"moves": 0, "races_left_out": 0, "wrong": [], "why": "the gates never come to rest"}
     states = []
     for m in baked.machines:
+        if isinstance(m, Gate):
+            states.append(0)
+            continue
         ins = sum(v[flat.at[n]] << j for j, n in enumerate(m.ins))
         now = tuple(v[flat.at[n]] for n in m.outs)
         fits = [k for k in range(len(m.shows)) if m.shows[k] == now and m.next[k][ins] == k]

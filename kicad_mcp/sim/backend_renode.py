@@ -388,6 +388,7 @@ class RenodeBackend(Backend):
             raise ValueError(f"the bench reads STM32 GPIO registers, and {plan['cpu']} "
                              f"({plan['mcu_part']}) isn't one it can read yet; run_firmware still runs it")
         self.plan, self.elf, self.dir, self.mips = plan, str(elf), Path(folder), mips
+        self._kept = False              # live: polled registers are kept for a few reads
         self.renode: Renode | None = None
         self._addr_list()
 
@@ -706,6 +707,7 @@ class RenodeBackend(Backend):
         self._rows = self._file("bake_rows.bin")
         for at in self._polled():
             self._r.cmd(f"cpu EnableReadCache {at} 1 {POLL_KEPT}")
+        self._kept = True
 
     def _polled(self) -> list:
         """Registers firmware waits on and whose reading changes nothing: the pins' levels and the USB's events. Each real read
@@ -720,6 +722,10 @@ class RenodeBackend(Backend):
     def stop_circuit(self):
         self._rows = None
         self._live("Detach")
+        if self._kept:                          # Renode has no way to end it: from a count no run reaches
+            self._kept = False
+            for at in self._polled():
+                self._r.cmd(f"cpu EnableReadCache {at} {2 ** 62} {2 ** 62 + 1}")
         self._hooks.clear()             # Pulls() took their place
 
     def set_circuit(self, changes):

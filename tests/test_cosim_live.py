@@ -96,6 +96,39 @@ def test_what_the_comparison_did_not_cover_is_said(saved):
         assert c.live_info()["outside"] and [n for n in c.bench.state()["noticed"] if "outside" in n and "3" in n]
 
 
+def test_a_bouncing_switch_is_the_same_on_both_engines(saved):
+    """Set before the first run, it bounces and settles; released while it still bounces, it is released. Catches: a bounce that is
+    over before the circuit starts, contacts still to come of a press that was taken back."""
+    low = {}
+    for engine in ("live", "exact"):
+        with _avr(engine) as c:
+            c.press("SW1", bounce_s=0.02)
+            c.run(0.03)
+            first = [r["v"]["v(n_btn)"]["max"] > 4 for r in c.trace][:50]
+            c.press("SW1", False)
+            c.run(0.01)
+            c.press("SW1", bounce_s=0.01)
+            c.run(0.002)
+            c.press("SW1", False)
+            c.run(0.03)
+            low[engine] = (sum(first), first[-1], c.trace[-1]["v"]["v(n_btn)"]["last"])
+    assert abs(low["live"][0] - low["exact"][0]) <= 2 and low["live"][0] > 5, low
+    assert not low["live"][1] and min(low["live"][2], low["exact"][2]) > 4, low
+
+
+def test_the_tool_runs_live_and_says_so(saved):
+    """cosimulate(engine='live'), watched nets included. Catches: the engine asked for dropped on the way, no word of what ran."""
+    from test_cosim_tools import ask
+    r = ask(path=AVR._board(), elf=AVR._elf("avr_loop", "atmega328p", 16_000_000), engine="live", watch=["RC", "POT"], set={"POT": 0.7}, run_s=0.1)
+    try:
+        assert r["circuit"]["engine"] == "live" and "RC" in r["volts"] and abs(r["volts"]["POT"]["last"] - 3.48) < 0.02, r
+        json.dumps(ask(id=r["id"], run_s=0.05))
+        r2 = ask(id=r["id"], circuit={"override": {"R3": "100k"}}, run_s=0.05)
+        assert r2["circuit"]["engine"] == "live" and r2["t"] < 0.06, r2
+    finally:
+        ask(id=r["id"], close=True)
+
+
 def test_an_stm32_reads_a_filtered_pwm(tmp_path, monkeypatch):
     """test_cosim_rc's board live: the ADC's mean and every slice's end against the exact solution, over a chip reset too.
     Catches: LiveCircuit.cs reading the timer or the pin's mode otherwise than decode_pin and timer_duty, the ADC not fed."""

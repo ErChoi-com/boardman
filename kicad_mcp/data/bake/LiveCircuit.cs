@@ -28,6 +28,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             machine.MachineReset += _ => Again();
         }
 
+        private const double SliceWork = 5e8;   // operations: a slice that needs half a second has gone wrong
+
         public void Reset() { }                 // the circuit goes on when the chip is reset
 
         // ------------------------------------------------------------------ the baked model
@@ -57,6 +59,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var m = Load((JObject)q["model"]);
             if(!((bool?)q["leaps"] ?? true)) m.leapsAllowed = false;
             m.afresh = true;
+            m.ResetWork((double?)q["most"] ?? 1e300);
             var ok = m.Start(q["start"].ToObject<double[]>());
             var changes = ((JArray)q["changes"]).Select(c => c.ToObject<double[]>()).OrderBy(c => c[0]).ToList();
             foreach(var l in (q["later"] as JArray) ?? new JArray()) m.Later((double)l[0], (int)l[1], (double)l[2]);
@@ -68,7 +71,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var rows = new List<double[][]>();
             var k = 0;
-            for(var s = 0; s < n && watch.Elapsed.TotalSeconds < most && !m.blocks.Any(b => b.failed); s++)
+            for(var s = 0; ok && s < n && watch.Elapsed.TotalSeconds < most && !m.Failed(); s++)
             {
                 for(; k < changes.Count && changes[k][0] <= s; k++)
                 {
@@ -83,7 +86,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var wall = watch.Elapsed.TotalSeconds;
             File.WriteAllText(path, Newtonsoft.Json.JsonConvert.SerializeObject(new
             {
-                rows, wall, started = ok, failed = rows.Count < n || m.blocks.Any(b => b.failed),
+                rows, wall, started = ok, failed = rows.Count < n || m.Failed(), work = m.blocks.Sum(b => b.work),
                 blocks = m.blocks.Select(b => new { b.steps, b.refused, b.evals, b.leaps, b.leapErr }).ToArray()
             }));
             return "done";
@@ -127,6 +130,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 vdda = q["vdda"].ToObject<int[]>();
                 schmitt = q["schmitt"].ToObject<double[]>();
                 save = q["save"].ToObject<int[][]>();
+                circuit.ResetWork(20 * SliceWork);
                 ok = circuit.Start(q["start"].ToObject<double[]>());
                 foreach(var b in circuit.blocks) b.ResetStats();
                 rows = new MemoryStream();
@@ -178,9 +182,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             lock(sync)
             {
+                var told = new HashSet<int>();
                 foreach(var c in changes.Split(';'))
                 {
                     var w = c.Split(' ').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                    if(told.Add((int)w[0])) circuit.Cancel((int)w[0]);
                     if(w.Length == 2) circuit.SetLevel((int)w[0], w[1]);
                     else circuit.Later(w[1], (int)w[0], w[2]);
                 }
@@ -195,7 +201,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 File.WriteAllBytes(path, rows.ToArray());
                 rows.SetLength(0);
-                var s = System.FormattableString.Invariant($"{count} {spent:R} {(circuit.blocks.Any(b => b.failed) ? "failed" : "ok")}");
+                var s = System.FormattableString.Invariant($"{count} {spent:R} {(circuit.Failed() ? "failed" : "ok")}");
                 count = 0;
                 spent = 0;
                 return s;
@@ -209,6 +215,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             lock(sync)
             {
                 var from = System.Diagnostics.Stopwatch.GetTimestamp();
+                circuit.ResetWork(SliceWork);
                 circuit.Advance(circuit.t + slice);
                 Inputs();
                 var w = new BinaryWriter(rows);

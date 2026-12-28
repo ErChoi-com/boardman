@@ -32,11 +32,11 @@ def _watch(c, nets: list[str] | None):
         if n.lstrip("/") not in known:
             raise KeyError(f"no net {n!r}; there are {', '.join(sorted(known))}")
         c.board.save.add(f"v({_node(known[n.lstrip('/')])})")
-    c.asked = [n.lstrip("/") for n in nets or []]
+    c.watched = [n.lstrip("/") for n in nets or []]
     if c.board.vdd:                 # the chip's own supply is always of interest
         c.board.save.add(f"v({c.board.vdd})")
-        if (vdd := str(c.board.vdd_net).lstrip("/")) not in c.asked:
-            c.asked.append(vdd)
+        if (vdd := str(c.board.vdd_net).lstrip("/")) not in c.watched:
+            c.watched.append(vdd)
 
 
 def _figure(r: dict, scale: float = 1.0) -> dict:
@@ -137,8 +137,8 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
                 c.slice = float(slice_s)
             _known_parts(c, circuit)
             c.restart_circuit(**_circuit(circuit))
-            _watch(c, watch if watch is not None else c.asked)
-        elif watch and (new := [n for n in watch if n.lstrip("/") not in c.asked and n.lstrip("/") not in c.board.rails]):
+            _watch(c, watch if watch is not None else c.watched)
+        elif watch and (new := [n for n in watch if n.lstrip("/") not in c.watched and n.lstrip("/") not in c.board.rails]):
             raise ValueError(f"{', '.join(new)} wasn't recorded: watch takes more nets only at the start or with circuit={{}}")
         _drive(c, set, bounce_ms, usb)
     if gone := [f"{ref}: {why}" for ref, why in c.board.skipped if ref in ((circuit or {}).get("override") or {})]:
@@ -151,7 +151,7 @@ def cosimulate(id: str | None = None, path: str | None = None, elf: str | None =
     if c.t < t0 + run_s - c.slice / 2:
         out["stopped_early"] = f"{WALL_S:g} s of computing gave {c.t - t0:.4g} s of {run_s:g}: call again to go on"
     volts = {}
-    for net in dict.fromkeys([*c.board.rails, *c.asked]):
+    for net in dict.fromkeys([*c.board.rails, *c.watched]):
         try:
             volts[net] = _figure(c.rail(net, since=t0))
         except KeyError:
