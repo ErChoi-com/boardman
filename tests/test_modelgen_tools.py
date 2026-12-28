@@ -253,8 +253,10 @@ def _monitor(model, repl, steps):
     cmds = [f"include @{(G.MODELS / model).as_posix()}", "mach create",
             f"machine LoadPlatformDescription @{repl.as_posix()}", "logLevel 3"]   # an INFO line can split an echo
     cmds += [s if isinstance(s, str) else f'echo "{s[0]}"; sysbus Read{(*s, "DoubleWord")[2]} {s[1]}' for s in steps] + ["quit"]
+    script = repl.with_suffix(".resc")      # a file: Windows takes 32 767 characters of a command line at most
+    script.write_text("\n".join(cmds) + "\n", encoding="utf-8")
     R = CM.renode_root()
-    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", "; ".join(cmds)],
+    p = subprocess.run(CM.renode_cmd(R) + ["--disable-gui", "--plain", "--console", "-e", f"include @{script.as_posix()}"],
                        capture_output=True, text=True, timeout=120, cwd=R)
     lines = p.stdout.splitlines()
     got = {}
