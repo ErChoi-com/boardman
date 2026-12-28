@@ -22,13 +22,12 @@ import math
 
 import numpy as np
 
+from . import pairs as PR
 from . import part as P
 
-STARTS, STEPS = 12, 320
 TURN_EVERY = 40
 MOST, SETTLED = 2000, 0.05      # steps at most, a safeguard; an overlap at which turns and sides are left as they are
 BATCH, MOST_STARTS = 6, 60
-SIDE_EVERY, CROSS_EVERY, TREE_EVERY = 10, 2, 8
 
 
 def _turned(xy, k):
@@ -51,14 +50,9 @@ class Field:
         self.off = np.array([p.ltf(*mid(p.lbox), 0) for p in parts])       # from a part's origin to its middle, unturned, as it lies on its side
         size = np.array([(p.lbox[2] - p.lbox[0], p.lbox[3] - p.lbox[1]) for p in parts])
         room, fair = pl.room, pl.room.fair
-        tech = pl.tech or {}
-        cell = pl.rules["settle_room"] * (tech.get("via", 0.6) + tech.get("clearance", 0.2)) ** 2
         for i, p in enumerate(parts):
             for c in (pl.blocks.of.get(p.ref, ()) if pl.blocks else ()):
                 size[i] *= math.sqrt(1 + (c.area() + fair) / (size[i][0] * size[i][1]))
-            joined = sum(1 for pd in p.pads if pd.get("net") and not pd["net"].startswith("unconnected-") and not P.is_ground(pd["net"]))
-            if joined > 2 and cell:         # a via and its clearance for each pin that has to get away
-                size[i] *= math.sqrt(1 + joined * cell / (size[i][0] * size[i][1]))
         self.size = size
         self.fixed_at = np.array([mid(p.rect()) for p in parts])
         self.fixed_turn = np.array([int(round(p.rot / 90)) % 4 for p in parts])
@@ -88,7 +82,6 @@ class Field:
         if pl.sided:
             apart = (self.side[:, None] != self.side[None, :]) & ~(self.through[:, None] | self.through[None, :])
             self.pair[apart & ~(self.either[:, None] | self.either[None, :])] = 0
-        self.below = np.array([pl.rules["below_weight"] * (p.lbox[2] - p.lbox[0]) * (p.lbox[3] - p.lbox[1]) for p in parts])
         nets: dict = {}
         for p in parts:
             for pd in p.pads:
@@ -96,6 +89,8 @@ class Field:
                 if net and not net.startswith("unconnected-") and not P.is_ground(net):
                     x, y = p.ltf(pd["lx"], pd["ly"], 0)
                     nets.setdefault(net, []).append((self.at[p.ref], x - self.off[self.at[p.ref]][0], y - self.off[self.at[p.ref]][1]))
+        for a, i, b, j in PR.mates(parts, PR.lines(nets, pl.facts.get("pairs") or ())):      # like parts in the two lines of a pair stand side by side
+            nets[f"\0{a}:{i}"] = [(self.at[r], *(np.array(pl.by_ref[r].ltf(*(pl.by_ref[r].pads[k][c] for c in ("lx", "ly")), 0)) - self.off[self.at[r]])) for r, k in ((a, i), (b, j))]
         sw = {st["sw_net"] for st in pl.stages}
         rows = [(k, v) for k, v in sorted(nets.items()) if len({b for b, *_ in v}) > 1]
         self.pin_body = np.array([b for _, v in rows for b, *_ in v], int)
@@ -168,37 +163,16 @@ class Field:
                 near[starts, j] = np.inf
         return np.concatenate(out, 1)
 
-    def cross(self, at, turn, wires, soft):
-        """(how many pairs of wires cross in each start, the slope at every part of what it takes to undo them). A crossing ends when the
-        nearest of the four wire ends has been drawn back over the other wire: that end is pulled back and the other wire pushed the
-        same way, the harder the less is missing (soft, mm), for what is far across is not undone by a small step."""
-        xy = at[:, self.pin_body] + _turned(self.pin_off[None], turn[:, self.pin_body])
-        many, slope, net = np.zeros(len(at)), np.zeros_like(at), self.pin_net
-        for b in range(len(at)):
-            w = wires[b]
-            p, q = xy[b, w[:, 0]], xy[b, w[:, 1]]
-            d = q - p
-            size = np.sqrt((d ** 2).sum(-1)) + 1e-9
-            normal = np.stack([-d[:, 1], d[:, 0]], -1) / size[:, None]
-            # height of every wire's two ends over every other wire's line
-            base = (normal * p).sum(-1)
-            hp, hq = p @ normal.T - base, q @ normal.T - base
-            i, j = np.nonzero((hp * hq < 0) & (hp * hq < 0).T & (net[w[:, 0]][:, None] < net[w[:, 0]][None, :]))
-            many[b] = len(i)
-            if not len(i):
-                continue
-            deep = np.stack([np.abs(hp[i, j]), np.abs(hq[i, j]), np.abs(hp[j, i]), np.abs(hq[j, i])])
-            k = deep.argmin(0)
-            mover, other = np.where(k < 2, i, j), np.where(k < 2, j, i)
-            first = k % 2 == 0
-            end = np.where(first, w[mover, 0], w[mover, 1])
-            h = np.where(first, hp[mover, other], hq[mover, other])
-            g = np.exp(-deep.min(0) / soft)[:, None] / soft * np.sign(h)[:, None] * normal[other]
-            s = np.abs(hp[other, mover]) / (np.abs(hp[other, mover]) + np.abs(hq[other, mover]) + 1e-9)       # where along the other wire it is
-            np.add.at(slope[b], self.pin_body[end], g)
-            np.add.at(slope[b], self.pin_body[w[other, 0]], -g * (1 - s)[:, None])
-            np.add.at(slope[b], self.pin_body[w[other, 1]], -g * s[:, None])
-        return many, slope
+    def crossings(self, at, turn) -> np.ndarray:
+        """How many pairs of wires of different nets cross in each start: every pair is looked at, wires x wires."""
+        xy, wires, net = at[:, self.pin_body] + _turned(self.pin_off[None], turn[:, self.pin_body]), self.trees(at, turn), self.pin_net
+        out = np.zeros(len(at), int)
+        for b, w in enumerate(wires):
+            p, q, of = xy[b, w[:, 0]], xy[b, w[:, 1]], net[w[:, 0]]
+            normal = np.stack([p[:, 1] - q[:, 1], q[:, 0] - p[:, 0]], -1)
+            apart = (p @ normal.T - (normal * p).sum(-1)) * (q @ normal.T - (normal * p).sum(-1)) < 0       # [i, j]: the ends of i on either side of j
+            out[b] = (apart & apart.T & (of[:, None] < of[None, :])).sum()
+        return out
 
     def meets(self, down):
         """The weight of each pair's push with the parts on these sides: none across the board, unless one goes through it."""
@@ -206,12 +180,12 @@ class Field:
         return self.pair[None] * (same | self.through[None, :, None] | self.through[None, None, :])
 
     def change_sides(self, at, half, down, force, rng):
-        """Each part that may stand on either side goes where it overlaps less, once that saves more than it costs to stand below."""
+        """Each part that may stand on either side goes where it overlaps less."""
         d = at[:, :, None] - at[:, None]
         over = np.maximum(half[:, :, None] + half[:, None] + self.need[None, :, :, None] - np.abs(d), 0)
         area = over[..., 0] * over[..., 1] * self.pair[None]
         here = lambda side: (area * ((down == side)[:, None, :] | self.through[None, None, :])).sum(-1) * force  # noqa: E731
-        top, bottom = here(False), here(True) + self.below
+        top, bottom = here(False), here(True)
         want = np.where(np.abs(top - bottom) < 1e-9, down, bottom < top)
         return np.where(self.either[None] & (rng.random(down.shape) < 0.5), want, down)
 
@@ -227,17 +201,28 @@ class Field:
         slope = np.stack([-way[..., 0] * o[..., 1] * both, -way[..., 1] * o[..., 0] * both], -1).sum(2)
         return area.sum((1, 2)) / 2, slope
 
-    def better_turns(self, turn, slope):
-        """Each part turned the way round whose pins lie the way they are pulled."""
+    def better_turns(self, turn, slope, at, held):
+        """Each part turned the way round whose pins lie the way they are pulled, by the nets and by the limits."""
         want = np.zeros((4, *turn.shape))
         for r in range(4):
             o = _turned(self.pin_off, np.full(len(self.pin_body), r))
             for b in range(len(turn)):
                 np.add.at(want[r, b], self.pin_body, (slope[b] * o).sum(-1))
+        if len(self.tie):
+            a, b = self.tie.T
+            d = at[:, a] + _turned(self.tie_off[None, :, 0], turn[:, a]) - at[:, b] - _turned(self.tie_off[None, :, 1], turn[:, b])
+            r_ = np.sqrt((d ** 2).sum(-1)) + 1e-6
+            g = d / r_[..., None] * ((held + 1) * (r_ > self.tie_most))[..., None]
+            for r in range(4):
+                for side, who, sign in ((0, a, 1), (1, b, -1)):
+                    o = _turned(self.tie_off[:, side], np.full(len(who), r))
+                    for s in range(len(turn)):
+                        np.add.at(want[r, s], who, sign * (g[s] * o).sum(-1))
         return np.where(self.free & ~self.flat, want.argmin(0), turn)
 
-    def ties(self, at, turn, held=None, cell=1.0):
-        """(mm the limits are missed by, slope at every part). held: each limit's own weight, which grows here by what it is missed by."""
+    def ties(self, at, turn, held=None, cell=1.0, push=0.0):
+        """(mm the limits are missed by, slope at every part). held: each limit's own weight, which grows here by what it is missed by,
+        in the measure of the push (mm of force for each mm2 of overlap) that it has to hold against."""
         slope = np.zeros_like(at)
         if not len(self.tie):
             return np.zeros(len(at)), slope
@@ -248,7 +233,7 @@ class Field:
         if held is None:
             g = d / r[..., None] * np.minimum(off, 1)[..., None]
         else:
-            held += off / cell * 0.1
+            held += off / cell * 0.1 * np.maximum(1.0, push * cell)[:, None]
             g = d / r[..., None] * (np.where(off > 0, held, 0) + np.minimum(off / cell, 1))[..., None]
         for k in range(len(a)):
             slope[:, a[k]] += g[:, k]
@@ -256,7 +241,7 @@ class Field:
         return off.sum(1), slope
 
 
-def relax(f, rng, starts: int, cross: float):
+def relax(f, rng, starts: int):
     """One batch of random starts brought to rest. Every weight and length follows the board and the state it is in:
 
         length    `cell`, the side of the square each part would have if the area were dealt out evenly
@@ -276,7 +261,7 @@ def relax(f, rng, starts: int, cross: float):
     down = np.where(f.either & f.choose, rng.random((starts, n)) < 0.3, f.side)
     at = f.held(at, f.halves(turn), False)
     m, v = np.zeros_like(at), np.zeros_like(at)
-    force, held, before, wires, back = None, np.zeros((starts, len(f.tie))), None, None, 0.0
+    force, held, before = None, np.zeros((starts, len(f.tie))), None
     best, since, k = np.full(starts, np.inf), 0, 0
     over = np.ones(starts)
     while k < MOST:
@@ -290,24 +275,20 @@ def relax(f, rng, starts: int, cross: float):
             down = f.change_sides(at, half, down, force[:, None], rng)
         area, away = f.push(at, half, f.meets(down) if f.choose else None)
         over = area / own
-        missed, near = f.ties(at, turn, held, cell)
+        missed, near = f.ties(at, turn, held, cell, np.zeros(starts) if force is None else force)
         if force is None:
             force = 0.05 * np.abs(g).sum((1, 2)) / np.maximum(np.abs(away).sum((1, 2)), 1e-9)
         else:           # ePlace: up by a tenth while the wires hold, hardly when they grow by as much as a part's cell for each net
             worse = (wire - before) / (cell * max(len(f.starts), 1) * 0.01)
             force = force * np.clip(1.05 ** (1 - worse), 0.98, 1.05)
         before = wire
-        if cross and k % CROSS_EVERY == 0:
-            if wires is None or k % TREE_EVERY == 0:
-                wires = f.trees(at, turn)
-            back = cross * cell * f.cross(at, turn, wires, cell * (0.3 + loose))[1]
-        g += force[:, None, None] * away + near + back
+        g += force[:, None, None] * away + near
         m, v = 0.9 * m + 0.1 * g, 0.99 * v + 0.01 * g ** 2
         step = cell * (0.02 + 0.3 * loose)
         at = at - np.where(f.free[None, :, None], step * (m / (1 - 0.9 ** (k + 1))) / (np.sqrt(v / (1 - 0.99 ** (k + 1))) + 1e-9), 0)
         at = f.held(at, half, loose < 0.5)
         if k % TURN_EVERY == TURN_EVERY - 1 and loose > SETTLED:
-            turn = f.better_turns(turn, slope)
+            turn = f.better_turns(turn, slope, at, held)
         k += 1
         now = over + missed / (cell * max(len(f.tie), 1))
         gained = now < best * 0.98 - 1e-4
@@ -318,23 +299,21 @@ def relax(f, rng, starts: int, cross: float):
     return at, turn, down, k
 
 
-def settle(pl, cons: dict, seed: int, starts: int = STARTS, steps: int = STEPS) -> list[dict]:
+def settle(pl, cons: dict, seed: int) -> list[dict]:
     """[{"at": {ref: (x, y) of its courtyard's middle}, "turn", "side", "wire", "crossings", "overlap", "missed", "steps"}], the best start
     first. Batches of random starts, until one brings nothing better than those before it."""
-    if pl.rules["settle"] == "fixed":
-        return settle_fixed(pl, cons, seed, starts, steps)
     f, rng = Field(pl, cons), np.random.default_rng(seed)
     if not f.free.any() or not len(f.pin_net):
         return []
-    cross, out, last = pl.rules["settle_cross"], [], np.inf
+    out, last = [], np.inf
     cell = math.sqrt(float(np.prod(f.box[2:] - f.box[:2])) / len(f.parts))
     while len(out) < MOST_STARTS:
-        at, turn, down, steps = relax(f, rng, BATCH, cross)
+        at, turn, down, steps = relax(f, rng, BATCH)
         wire, _, _ = f.pull(at, turn, cell * 0.01)
         over, _ = f.push(at, f.halves(turn), f.meets(down) if f.choose else None)
         missed, _ = f.ties(at, turn)
-        many = f.cross(at, turn, f.trees(at, turn), cell)[0]
-        score = wire + pl.rules["cross_weight"] * many + (f.below * down).sum(1) * f.choose + pl.rules["limit_weight_loose"] * missed + over / cell
+        many = f.crossings(at, turn)
+        score = wire + pl.rules["cross_weight"] * many + pl.rules["limit_weight_loose"] * missed + over / cell
         out += [{"at": {p.ref: tuple(float(c) for c in at[b, i]) for i, p in enumerate(f.parts) if f.free[i]},
                  "side": {p.ref: "bottom" if down[b, i] else "top" for i, p in enumerate(f.parts) if f.either[i]} if f.choose else {},
                  "turn": {p.ref: int(turn[b, i]) * 90 for i, p in enumerate(f.parts) if f.free[i]}, "crossings": int(many[b]), "score": round(float(score[b]), 1),
@@ -343,63 +322,3 @@ def settle(pl, cons: dict, seed: int, starts: int = STARTS, steps: int = STEPS) 
             break
         last = min(last, score.min())
     return sorted(out, key=lambda r: r["score"])
-
-
-def settle_fixed(pl, cons: dict, seed: int, starts: int = STARTS, steps: int = STEPS) -> list[dict]:
-    """[{"at": {ref: (x, y) of its courtyard's middle}, "turn": {ref: degrees}, "wire", "overlap", "missed"}], the best start first."""
-    f, rng = Field(pl, cons), np.random.default_rng(seed)
-    n = len(f.parts)
-    if not f.free.any() or not len(f.pin_net):
-        return []
-    lo, hi = f.box[:2], f.box[2:]
-    span = float(max(hi - lo))
-    at = lo + (hi - lo) * rng.random((starts, n, 2))
-    turn = np.where(f.free, rng.integers(0, 4, (starts, n)), f.fixed_turn)
-    turn[:, f.flat & f.free] = 0
-    at = f.held(at, f.halves(turn), False)
-    m, v, force, hold = np.zeros_like(at), np.zeros_like(at), None, 4.0
-    down = np.where(f.either & f.choose, rng.random((starts, n)) < 0.3, f.side)
-    crossing, wires, pull_back = pl.rules["settle_cross"], None, 0.0
-    for k in range(steps):
-        t = k / steps
-        half = f.halves(turn)
-        gamma = span * (0.08 * (1 - t) ** 2 + 0.003)
-        wire, slope, off = f.pull(at, turn, gamma)
-        g = np.zeros_like(at)
-        for b in range(starts):
-            np.add.at(g[b], f.pin_body, slope[b])
-        if f.choose and force is not None and k % SIDE_EVERY == 0 and t < 0.85:
-            down = f.change_sides(at, half, down, force, rng)
-        over, away = f.push(at, half, f.meets(down) if f.choose else None)
-        missed, near = f.ties(at, turn)
-        if crossing and t > 0.1 and k % CROSS_EVERY == 0:
-            if wires is None or k % TREE_EVERY == 0:
-                wires = f.trees(at, turn)
-            pull_back = crossing * f.cross(at, turn, wires, 1.0 + 0.1 * span * (1 - t))[1]
-        g += pull_back
-        if force is None:
-            force = 0.05 * np.abs(g).sum() / max(np.abs(away).sum(), 1e-9)
-        force *= 1.02 if t < 0.9 else 1.04
-        g += force * away + hold * near
-        m = 0.9 * m + 0.1 * g
-        v = 0.99 * v + 0.01 * g ** 2
-        step = span * (0.03 * (1 - t) + 0.001)
-        at = at - np.where(f.free[None, :, None], step * (m / (1 - 0.9 ** (k + 1))) / (np.sqrt(v / (1 - 0.99 ** (k + 1))) + 1e-9), 0)
-        at = f.held(at, half, t > 0.4)
-        if k % TURN_EVERY == TURN_EVERY - 1 and t < 0.85:
-            want = np.zeros((4, starts, n))
-            for r in range(4):          # the way round whose pins lie the way they are pulled
-                o = _turned(f.pin_off[None], np.full((1, len(f.pin_body)), r))
-                for b in range(starts):
-                    np.add.at(want[r, b], f.pin_body, (slope[b] * o[0]).sum(-1))
-            best = want.argmin(0)
-            turn = np.where(f.free & ~f.flat, best, turn)
-    wire, _, _ = f.pull(at, turn, span * 0.003)
-    over, _ = f.push(at, f.halves(turn), f.meets(down) if f.choose else None)
-    many = f.cross(at, turn, f.trees(at, turn), 1.0)[0]
-    missed, _ = f.ties(at, turn)
-    order = np.argsort(wire + pl.rules["cross_weight"] * many * (crossing > 0) + (f.below * down).sum(1) * f.choose + pl.rules["limit_weight"] * missed + over / max(pl.room.fair, 1.0))
-    return [{"at": {p.ref: tuple(float(c) for c in at[b, i]) for i, p in enumerate(f.parts) if f.free[i]},
-             "side": {p.ref: "bottom" if down[b, i] else "top" for i, p in enumerate(f.parts) if f.either[i]} if f.choose else {}, "crossings": int(many[b]),
-             "turn": {p.ref: int(turn[b, i]) * 90 for i, p in enumerate(f.parts) if f.free[i]},
-             "wire": round(float(wire[b]), 1), "overlap": round(float(over[b]), 1), "missed": round(float(missed[b]), 1)} for b in order]

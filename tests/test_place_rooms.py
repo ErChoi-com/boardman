@@ -246,3 +246,36 @@ def test_a_limit_that_was_loosened_shows_in_the_answer():
     got = says({"decap_max_mm": 90, "without": ["inductance"]})["loosened"]
     assert {g["rule"]: (g["default"], g["used"]) for g in got["rules"]} == {"decap_max_mm": (3.0, 90.0), "without": ([], ["inductance"])}
     assert any("C0" in m["parts"] for m in got["limits_missed_with_the_defaults"])
+
+
+def test_a_regulators_output_gets_the_bulk_capacitor_and_not_a_small_one():
+    """The outside boards showed it: the 100 nF went to the regulator, and the 1 uF it is only stable with stood 13 mm away at the chip."""
+    reg = {"ref": "U2", "x": 5, "y": 30, "rot": 0, "value": "AP2112K-3.3", "footprint": "Package_TO_SOT_SMD:SOT-23-5", "lbbox": [-2, -2, 2, 2], "lsolids": [[-1.5, -1.5, 1.5, 1.5]],
+           "pad_list": [{"num": str(k + 1), "net": net, "fn": fn, "lx": x, "ly": y, "w": .6, "h": .6, "type": "smd"}
+                        for k, (net, fn, x, y) in enumerate((("VBUS", "VIN_1", -1, -1), ("GND", "GND_2", -1, 0), ("VBUS", "EN_3", -1, 1), ("S9", "NC_4", 1, 1), ("+3V3", "VOUT_5", 1, -1)))]}
+    fps = [*_board(4), reg, _two("C20", 9, 9, "+3V3", "GND", "1u"), _two("C21", 9, 9, "VBUS", "GND", "1u"), _two("C22", 9, 9, "VBUS", "GND", "100n")]
+    of = {p.ref: p.anchor for p in _placer(fps).parts if p.anchor}
+    assert (of["C20"][0].ref, of["C20"][1]["num"]) == ("U2", "5") and of["C21"][0].ref == "U2"
+    assert all(of[f"C{i}"][0].ref == "U1" for i in range(4))
+
+
+# ---- the two lines of a pair
+def test_pairs_are_named_as_kicad_names_them_and_supplies_are_none():
+    from kicad_mcp.pcb import pairs as PR
+    got = PR.lines(["/D+", "/D-", "USB_DP", "USB_DN", "CAN_H", "CAN_L", "LVDS_P1", "LVDS_N1", "BTN_A", "BTN_B", "+5V", "-5V", "SDA", "SCL"], [("SDA", "SCL")])
+    assert got["/D+"] == "/D-" and got["USB_DN"] == "USB_DP" and got["CAN_H"] == "CAN_L" and got["LVDS_P1"] == "LVDS_N1"
+    assert got["SDA"] == "SCL"          # the board's own rule said so
+    assert not {"BTN_A", "BTN_B", "+5V", "-5V"} & set(got)
+
+
+def test_like_parts_in_the_two_lines_come_side_by_side_and_the_lines_out_equal():
+    from kicad_mcp.pcb import pairs as PR
+    plug = _two("J1", 5, 15, "D+", "D-", fp="X:Plug")
+    ic = _two("U1", 25, 15, "A+", "A-", fp="X:Chip")
+    fps = [plug, ic, _two("R1", 12, 5, "D+", "A+"), _two("R2", 18, 25, "D-", "A-"), _two("R3", 9, 9, "D+", "VBUS", value="1M")]
+    parts = [P.Part(d) for d in fps]
+    pairs = PR.Pairs(parts, {"D+", "D-", "A+", "A-", "VBUS"})
+    assert {(a, b) for a, _, b, _ in pairs.mates} == {("R1", "R2")}
+    out = PA.place({"outline": {"bbox": [0, 0, 30, 30]}, "footprints": fps, "tech": TECH, "facts": {}}, effort=0.3, keep=["J1", "U1"])
+    at = {m["ref"]: (m["x"], m["y"]) for m in out["moves"]}
+    assert math.dist(at["R1"], at["R2"]) < 4

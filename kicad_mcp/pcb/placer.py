@@ -30,6 +30,7 @@ import math
 import re
 
 from ..kicad.sexpr import NEAR
+from . import bounds as B
 from . import decaps as D
 from . import place_limits as L
 from .place_limits import hard_limits, limit_excess, limit_refs  # noqa: F401  (others look for them here)
@@ -325,7 +326,32 @@ def _assign_decaps(caps, net_parts, rules):
     bulk, unknown = rules["bulk_cap_uf"] * 1e-6, rules["unknown_cap_uf"] * 1e-6
     load, reg_bulk, pin_load = {}, set(), {}
     caps = sorted(caps, key=lambda cn: (cap_farads(cn[0].value) or unknown, cn[0].ref))
+
+    def give(p, n, q, pins, f):
+        pin = min(pins, key=lambda pd: (pin_load.get((q.ref, pd.get("num")), 0), str(pd.get("num"))))
+        pin_load[(q.ref, pin.get("num"))] = pin_load.get((q.ref, pin.get("num")), 0) + 1
+        load[(q.ref, n)] = load.get((q.ref, n), 0) + 1
+        if q.role == "regulator" and f >= bulk:
+            reg_bulk.add((q.ref, n))
+        p.role, p.anchor = "decap", (q, pin)
+    # a regulator's output is only stable with the bulk capacitor its datasheet asks for, and its input wants one too: they choose first
+    ends = {}
+    for n in {n for _, n in caps}:
+        for q in {q.ref: q for q, _ in net_parts.get(n, [])}.values():
+            if q.role == "regulator":
+                pads = [pd for pd in q.pads if pd.get("net") == n]
+                ends[q.ref, n] = q, pads, any(re.match(r"V?O(UT)?(_|\d|$)", (pd.get("fn") or "").upper()) or pd.get("pt") == "power_out" for pd in pads)
+    given = set()
+    for (_, n), (q, pads, feeds) in sorted(ends.items(), key=lambda e: (not e[1][2], e[0])):
+        some = [p for p, m in caps if m == n and p.ref not in given and q.ref not in p.avoid and (cap_farads(p.value) or unknown) >= bulk]
+        own = [p for p in some if _sheet(p) == _sheet(q)] or some
+        if own:
+            p = min(own, key=lambda p: (_sch_cost(p, q), cap_farads(p.value), p.ref))
+            given.add(p.ref)
+            give(p, n, q, pads, cap_farads(p.value))
     for p, n in caps:
+        if p.ref in given:
+            continue
         f = cap_farads(p.value) or unknown
         best = None
         on_net = {q for q, _ in net_parts.get(n, []) if q.role in ("ic", "mcu", "regulator") and q.ref not in p.avoid}
@@ -345,12 +371,7 @@ def _assign_decaps(caps, net_parts, rules):
         if best is None:
             continue
         _, q, pins = best
-        pin = min(pins, key=lambda pd: (pin_load.get((q.ref, pd.get("num")), 0), str(pd.get("num"))))
-        pin_load[(q.ref, pin.get("num"))] = pin_load.get((q.ref, pin.get("num")), 0) + 1
-        load[(q.ref, n)] = load.get((q.ref, n), 0) + 1
-        if q.role == "regulator" and f >= bulk:
-            reg_bulk.add((q.ref, n))
-        p.role, p.anchor = "decap", (q, pin)
+        give(p, n, q, pins, f)
 
 
 def _sch_cost(a: Part, b: Part) -> float:
@@ -379,8 +400,8 @@ STAYS = ("mcu", "connector", "switch", "crystal", "fixed")       # roles that ke
 _SEEN = re.compile(r"LED", re.I)                                 # a part someone looks at
 
 
-def assign_sides(parts, want: dict) -> None:
-    """The sides each part may stand on. want: {ref: side} the user gave. What is meant to be reached or seen stays on
+def assign_sides(parts, want: dict, big: float) -> None:
+    """The sides each part may stand on. want: {ref: side} the user gave; big: what has at least so large a courtyard stays on top while there is room for it. What is meant to be reached or seen stays on
     the side it is on, and so does a part whose pads go through the board: that takes room on both sides anyway."""
     for p in parts:
         p.pinned = p.ref in want and not p.fixed
@@ -388,7 +409,7 @@ def assign_sides(parts, want: dict) -> None:
             p.side = want[p.ref]
         may = not (p.fixed or p.pinned or p.role in STAYS or p.leads() or p.antenna or _SEEN.search(p.fpid + p.value)) \
             and p.prefix() in EITHER_SIDE
-        free = may and p.area() < BIG_MM2
+        free = may and p.area() < big
         p.if_no_room = may and not free or p.role == "mcu" and not (p.fixed or p.pinned or p.leads() or p.antenna)
         if free:
             p.side = "top"      # where it stood before must not matter
@@ -403,7 +424,6 @@ def _same_side(p) -> bool:
     return p.anchor is not None and (p.role in SAME_SIDE or p.role == "decap" and p.anchor[0].role == "regulator")
 
 
-BIG_MM2 = 60.0          # a courtyard this big goes to the other side only when its own has no room for it
 
 
 # ── the placer ────────────────────────────────────────────────────────────
@@ -421,7 +441,7 @@ class Placer:
         self.stages = []
         self.mcu = classify(parts, self.stages, self.rules)   # also marks mounting holes etc. as fixed obstacles
         if two_sided:
-            assign_sides(parts, want or {})
+            assign_sides(parts, want or {}, self._big(parts, outline, keepouts, tech))
         self.bound = {}     # ref -> the parts that must be on its side
         for q in parts:
             if _same_side(q):
@@ -475,6 +495,20 @@ class Placer:
             if p.fixed:
                 p.placed = True
                 self.placed_rects[p.ref] = p.rect()
+
+    def _big(self, parts, outline, keepouts, tech) -> float:
+        """The courtyard (mm2) from which on a part belongs on top: the small ones may go below, as many as it takes, the smallest first,
+        until what stays can stand with a via's room between every two (the gap that fair_gap deals out)."""
+        area = SP.free_area(outline, keepouts)
+        real = sorted((p for p in parts if p.pads and not p.ref.startswith("#")), key=lambda p: p.area())
+        need = B.copper_room(True, tech or B.TECH)
+        fits = lambda big: SP.fair_gap([p for p in real if p.area() >= big or p.fixed or p.leads()], area, self.rules["room_fill_ratio"], self.rules["room_max_mm"]) >= need  # noqa: E731
+        sizes = sorted({p.area() + 1e-6 for p in real})
+        lo, hi = 0, len(sizes) - 1
+        while lo < hi:          # the first size that is enough, by halving
+            mid = (lo + hi) // 2
+            lo, hi = (lo, mid) if fits(sizes[mid]) else (mid + 1, hi)
+        return max(sizes[lo], self.rules["small_part_mm2"]) if sizes else 0.0
 
     @staticmethod
     def _is_rect(poly, bbox):
@@ -593,11 +627,7 @@ class Placer:
             else:
                 px, py = x, y
             c += self.rules["anchor_weight"] * (math.hypot(qx - px, qy - py) + (via if via and q.side != side else 0.0))
-        return c + self.vias.beside(p, x, y, rot, side) + self.below(p, side)
-
-    def below(self, p, side=None) -> float:
-        """What it costs that p stands on the bottom though it could stand on top."""
-        return self.rules["below_weight"] * p.area() if self.two and (side or p.side) == "bottom" and len(p.sides) > 1 else 0.0
+        return c + self.vias.beside(p, x, y, rot, side)
 
     def _held(self, p) -> bool:
         """Whether a limit ties p to a part that is down: that, not where it came to rest, then says where it goes."""
