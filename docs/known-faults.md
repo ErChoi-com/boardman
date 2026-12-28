@@ -91,6 +91,7 @@ The 14 serious ones are repaired, each with a test in tests/test_simulation_audi
 ## Drawings
 - a chip of several units is not drawn longer: on the FPGA computer design (not in this repository, redrawn on a copy) five capacitors of one FPGA pin stay further than decap_max from it
 - examples/NodeX-F407 and examples/gamepad-two-stick still hold their old drawings, which the check now fails; redraw_schematic takes both to 0 faults with the same netlist
+- a chip with many supply pins is drawn wide (the STM32F405: 140 mm), as each pin has its own capacitor over it at the style's gaps; one bus over all of them would be narrower but puts some capacitors past decap_max
 - about a fifth of the nets between two pins are named on dense random sheets, because no wire within the gaps was found
 
 ## Laying out a board (finish_board, route_board, auto_place)

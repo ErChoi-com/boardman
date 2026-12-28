@@ -322,6 +322,29 @@ def _heads(parts, nets, power) -> tuple[dict, list]:
     return att, [p for p in parts if p.anchor]
 
 
+def _ties(sheet, heads, anchors):
+    """The crystals that can be drawn right at their chip: both its nets go to neighbouring pins on one side of it, which
+    carry nothing else. (chip key, (crystal key, {chip pin: crystal pin}))."""
+    for c in heads:
+        if ref_prefix(c.ref) not in _CRYSTALS or c.ref in anchors:
+            continue
+        ends = {n: sheet.on[q] for n, q in zip(c.numbers, c.pins()) if q in sheet.on}
+        if len(ends) != 2 or len(set(ends.values())) != 2 or any(net in sheet.port for net in ends.values()) or any(
+                sheet.role(k, q) != "down" for n in c.numbers for k, q in sheet.hung.get((c.key, n), ())):
+            continue
+        for chip in heads:
+            here = {n: m for n, q in zip(chip.numbers, chip.pins()) for m, net in ends.items() if sheet.on.get(q) == net}
+            if chip is c or _is_conn(chip) or len(here) != 2 or len(set(here.values())) != 2 or any(
+                    sheet.hung.get((chip.key, n)) for n in here):
+                continue
+            row = [st["pins"] for st in sheet.stems(sheet.shape(chip, chip.rot, chip.mirror)) if st["out"][1] == 0]
+            at = [i for i, ps in enumerate(row) if set(ps) & set(here)]
+            outs = {sheet.shape(chip, chip.rot, chip.mirror).pins[n][2] for n in here}
+            if len(at) == 2 and at[1] == at[0] + 1 and len(outs) == 1 and all(len(row[i]) == 1 for i in at):
+                yield chip.key, (c.key, here)
+                break
+
+
 def _face(sheet, p, want) -> bool:
     """Turn a one-sided part so its pins point `want`; whether that changed it."""
     f = _facing(p, want)
@@ -352,6 +375,9 @@ def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, s
         if s.key in att and not s.anchor:
             _, parent, num, own = att[s.key]
             sheet.hung.setdefault((parent, num), []).append((s.key, own))
+    for chip, tied in _ties(sheet, heads, anchors):
+        sheet.ties.setdefault(chip, []).append(tied)
+    kept = {tied[0] for v in sheet.ties.values() for tied in v}      # drawn at their chips
     flow = FLOWS.get(st["flow"]) or (1, 0)
     plugs = [p for p in heads if _is_conn(p) and p.ref not in anchors]
     made = {sheet.rail[f"{p.ref}.{lp['number']}"] for p in parts if not _is_conn(p) for lp in p.libpins
@@ -363,6 +389,8 @@ def _arrange(parts, nets, power, no_connect, ports, names, sp, signs, anchors, s
         _face(sheet, p, flow if flow[0] else (1, 0))
     drawn = {}
     for p in heads:
+        if p.key in kept:
+            continue
         drawn[p.key], lost = C.best_block(sheet, p)
         for n, d in enumerate(lost):
             drawn[(*p.key, n)] = d

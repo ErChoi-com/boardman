@@ -275,6 +275,9 @@ class Sheet:
         self.pin_min = max(2, round(sp.pin_lane / (2 * G)))
         self.lane = max(1, round(sp.sat_lane / G))
         self.hung: dict = {}        # (part key, pin number) -> [(satellite key, its pin number)]
+        self.ties: dict = {}        # chip key -> [(crystal key, {the chip's pin number: the crystal's})] to be drawn at it
+        self._ties: dict = {}
+        self._alone: dict = {}
         self._shapes: dict = {}
         self._lines: dict = {}
         self._signs: dict = {}
@@ -657,6 +660,169 @@ class Sheet:
                 raise NoRoom(f"no room for {net} at {q}")
         return out, (d, 0), 0, root
 
+    def between(self, key, pa, pb, d) -> list:
+        """A crystal standing between two lines that go away along d, its pin `pa` on the upper one and `pb` on the lower,
+        with what hangs on it: [(drawing with the upper line's start at the root, how far below it the lower one starts)],
+        the narrowest first. The lower line's parts hang nearer than the upper one's, so that nothing crosses."""
+        k = (key, pa, pb, d)
+        if k not in self._ties:
+            part = self.by_key[key]
+            out = []
+            for rot in (0, 90, 180, 270):
+                for mirror in (None, "y"):
+                    sh = self.shape(part, rot, mirror)
+                    if sh.pins[pa][2] == (0, -1) and sh.pins[pb][2] == (0, 1) and sh.pins[pa][0] == sh.pins[pb][0]:
+                        span = round((sh.pins[pb][1] - sh.pins[pa][1]) / G)
+                        for extra in range(0, 25):      # the least room between the lines that will do
+                            got = self.stood_between(sh, pa, pb, d, span, extra)
+                            if got:
+                                l, t, r, b = got.extent()
+                                out.append((r - l + b - t, len(out), got, round((span + extra) * G, 4)))
+                                break
+            self._ties[k] = [x[2:] for x in sorted(out)]
+        return self._ties[k]
+
+    def stood_between(self, sh, pa, pb, d, span, extra) -> Drawing | None:
+        part = sh.part
+        low = (span + extra) * G
+        nets = [self.on[f"{part.ref}.{n}"] for n in (pa, pb)]
+        core = Drawing()                # the crystal, its legs to both lines and what its other pins carry; root on the upper line
+        x0, y0, _ = sh.pins[pa]
+        top = extra // 2 * G
+        own = sh.draw(core, -x0, top - y0, {n: (round(x - x0, 4), round(y + top - y0, 4)) for n, (x, y) in self.head_texts(sh).items()})
+        legs = [core.wire((0.0, 0.0), (0.0, top), nets[0])] if top else own[pa][-2:]
+        feet = [core.wire((0.0, round(top + span * G, 4)), (0.0, low), nets[1])] if top + span * G < low - 0.01 else own[pb][-2:]
+        try:
+            for st in self.stems(sh):
+                if set(st["pins"]) & {pa, pb}:
+                    continue
+                at = [(round(x - x0, 4), round(y + top - y0, 4)) for x, y in st["at"]]
+                if st["net"] is None:
+                    self.cross(core, at[0])
+                    continue
+                touch = [i for n in st["pins"] for i in own.get(n, ())]
+                if st["rail"]:
+                    self.sign_it(core, {**st, "at": at}, at, touch, [])
+                else:
+                    self.name_it(core, {**st, "at": at}, at, touch)
+        except NoRoom:
+            return None
+        l, t, r, b = core.extent()
+        if t < -G or b > low + G:       # it reaches over the lines
+            return None
+        rows = (0.0, low)
+        out = Drawing()
+        first = 2                       # a wire comes to a line's start: that keeps clear of the pins further on
+        for net, y in zip(nets, rows):
+            whole = {q for q in self.nets[net] if q.rsplit(".", 1)[0] in {part.ref, *(self.by_key[s].ref for (h, _), v in
+                                                                                    self.hung.items() if h == part.key for s, _ in v)}}
+            if net in self.names or len(self.nets[net]) - len(whole) > 1:
+                out.label("local", net, 0.0, y, 0 if d > 0 else 180, "", net)
+                first = max(first, math.ceil((T.width(net) + 0.2 + self.sp.text_clearance) / G))
+        for c in range(first, first + 12):
+            x = round(d * c * G, 4)
+            if not self.tight(out, core, (x, 0.0)) and self.clear(core, [(-x, 0.0), (0.0, 0.0)], nets[0], legs) and \
+                    self.clear(core, [(-x, low), (0.0, low)], nets[1], feet):
+                break
+        else:
+            return None
+        for net, y in zip(nets, rows):
+            out.wire((0.0, y), (x, y), net)
+        out.add(core, x, 0.0)
+        for net, y, n in ((nets[1], low, pb), (nets[0], 0.0, pa)):
+            end = c
+            for k, q in self.hung.get((part.key, n), ()):
+                try:
+                    ways = self.upright(k, q, "down")
+                except NoRoom:
+                    return None
+                for u in range(end + (end > c), end + 40):
+                    pt, last = (round(d * u * G, 4), y), (round(d * end * G, 4), y)
+                    piece = next((w for w, _, _, root in ways if not self.tight(out, w, pt, self.touching(out, pt)) and (
+                        u == end or self.clear(out, [last, pt], net, self.touching(out, last, True))) and self.clear(
+                            w, [(last[0] - pt[0] - d * G, 0.0), (0.0, 0.0)], net, root)), None)
+                    if piece:
+                        break
+                else:
+                    return None
+                if u > end:
+                    out.wire(last, pt, net)
+                out.add(piece, *pt)
+                end = u
+        if not all(self.clear(out, [(-d * self.lane * G, y), (0.0, y)], net, self.touching(out, (0.0, y))) for net, y in zip(nets, rows)):
+            return None
+        return out
+
+    def tie(self, d, anchor, tied, ends) -> float | None:
+        """Draw a crystal at the two pins of `anchor` it belongs to; ends: {pin: (its place, boxes it may touch)}. The cost,
+        or None where it has no room. Both wires go straight out and may step up or down once."""
+        key, pins = tied
+        a, b = sorted(ends, key=lambda n: ends[n][0][1])
+        (pt, ta), (pb, tb) = ends[a], ends[b]
+        way = self.shape(anchor, anchor.rot, anchor.mirror).pins[a][2][0]
+        nets = [self.on[f"{anchor.ref}.{n}"] for n in (a, b)]
+        apart = round((pb[1] - pt[1]) / G)
+        best = None
+        nx, ny = REACH[0]
+        x0, y0 = round(pt[0] / G) - (0 if way > 0 else nx), round(pt[1] / G) - ny
+        frame = (x0, y0, nx + 1, 2 * ny + apart + 1)
+        rows, cols = [], []             # how many barred cells there are up to each, along the rows and down the columns
+        for net, touch in zip(nets, (ta, tb)):
+            level, upright = self.walls(d, net, frame, touch)
+            rows.append(np.pad(level.cumsum(1), ((0, 0), (1, 0))).tolist())
+            cols.append(np.pad(upright.cumsum(0), ((1, 0), (0, 0))).tolist())
+        first = 0 if way > 0 else nx    # the pins' column
+
+        def ways(n, j0, j1, i1):
+            """The corners of a wire from the pin in row j0 to column i1 of row j1, in cells, the step near the pin first."""
+            row, col = rows[n], cols[n]
+            for s in range(self.lane, abs(i1 - first)) if j0 != j1 else (0,):
+                c = first + way * s
+                a, b = sorted((first + way, c)) if s else (0, -1)
+                e, f = sorted((c if s else first + way, i1))
+                u, v = sorted((j0, j1))
+                if (b < a or row[j0][b + 1] == row[j0][a]) and row[j1][f + 1] == row[j1][e] and (
+                        not s or col[v + 1][c] == col[u][c]):
+                    yield [(first, j0), (c, j0), (c, j1), (i1, j1)] if s else [(first, j0), (i1, j1)]
+        for piece, low in self.between(key, pins[a], pins[b], way):
+            low = round(low / G)
+            if low < apart:             # its lines are nearer to one another than the pins: no way to draw it yet
+                continue
+            up = low - apart            # rows its upper line may stand over the pin's, as the lower one steps down less
+            open_ = ~self.closed(d, piece, (x0, y0 + ny - up, nx + 1, up + 1))
+            spots = sorted((abs(i - first) + TURN * ((j != up) + (j != 0)), int(j), int(i)) for j, i in zip(*np.nonzero(open_))
+                           if abs(i - first) > self.lane)
+            for cost, j, i in spots:
+                if best and cost >= best[0]:
+                    break
+                top = ny - up + j
+                x, y = (x0 + i) * G, (y0 + top) * G
+                runs = []
+                for n, (j0, j1) in enumerate(((ny, top), (ny + apart, top + low))):
+                    for way_ in ways(n, j0, j1, i):
+                        path = [(round((u + x0) * G, 4), round((v + y0) * G, 4)) for u, v in way_]
+                        if self.clear(piece, [(u - x, v - y) for u, v in path], nets[n],
+                                      self.touching(piece, (0.0, round((j1 - top) * G, 4)))):
+                            runs.append((path, nets[n]))
+                            break
+                    else:
+                        break
+                if len(runs) == 2:
+                    best = (cost, piece, (round(x, 4), round(y, 4)), runs)
+                    break
+        if not best:
+            return None
+        for path, net in best[3]:
+            d.path(path, net)
+        d.add(best[1], *best[2])
+        return best[0]
+
+    def on_its_own(self, key) -> Drawing:
+        """A head's block drawn by itself, once."""
+        if key not in self._alone:
+            self._alone[key] = best_block(self, self.by_key[key])[0]
+        return self._alone[key]
+
     @staticmethod
     def cross(d: Drawing, at):
         d.nc.append(at)
@@ -855,6 +1021,7 @@ class Sheet:
         d = Drawing()
         own = sh.draw(d, 0.0, 0.0, self.head_texts(sh))
         easy, hard = [], []
+        ties = [(tied, {}, {}) for tied in self.ties.get(anchor.key, ())]
         for st in self.stems(sh):
             if st["net"] is None:
                 self.cross(d, st["at"][0])
@@ -874,7 +1041,12 @@ class Sheet:
             k = 2 * self.lane * G
             keep = d.wire(at[0], (at[0][0] + o[0] * k, at[0][1] + o[1] * k), f"\0{st['net']}")
             d.segs.pop()
-            (hard if hung else easy).append((st, hung, touch, at, keep))
+            tied = next((x for x in ties if set(st["pins"]) & set(x[0][1])), None)
+            if tied:
+                tied[1][st["pins"][0]] = (at[0], touch)
+                tied[2][st["pins"][0]] = (st, touch, at, keep)
+            else:
+                (hard if hung else easy).append((st, hung, touch, at, keep))
         lost: list = []
         total, tangled = 0.0, 0
         # names first (each straight out of its pin), then ground and supply signs, then all that carries parts
@@ -896,13 +1068,27 @@ class Sheet:
                 d.drop(keep)
                 total += self.sign_it(d, st, at, touch, lost)
                 tangled += self.tangled(d, st["net"], at)
+        def put_ties():
+            nonlocal total
+            for tied, ends, stems in ties:
+                for st, touch, at, keep in stems.values():
+                    d.drop(keep)
+                cost = self.tie(d, anchor, tied, ends)
+                if cost is None:
+                    lost.append(self.on_its_own(tied[0]))
+                    cost = sum(self.name_it(d, st, at, touch) for st, touch, at, _ in stems.values())
+                total += cost
         if early:
             put_signs()
+        if order % 2:
+            put_ties()
         for st, hung, touch, at, keep in hard:
             d.drop(keep)
             cost = self.carry(d, anchor, st, hung, touch, at, bunch, lost)
             tangled += self.tangled(d, st["net"], at) or cost > TANGLED
             total += cost
+        if not order % 2:
+            put_ties()
         if not early:
             put_signs()
         d.compact()
@@ -1070,7 +1256,7 @@ def least_cuts(wants, share) -> tuple:
         need = math.ceil(share[axis] * want / (2 * G) - 1e-6) * 2 * G - sum(
             mm for a, at, mm in cuts if a == axis and lo < at < hi)
         if need > 0.01:
-            cuts.append((axis, round(hi - 0.1, 4), round(need, 4)))
+            cuts.append((axis, round(hi - G / 2, 4), round(need, 4)))
     return tuple(cuts)
 
 

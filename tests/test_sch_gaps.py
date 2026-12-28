@@ -207,9 +207,45 @@ def test_a_crowded_chip_is_drawn_longer_and_kicad_agrees(work):
     assert parts["U1"]["lib"] == CHIP and _alternates(sch, CHIP), parts["U1"]["lib"]
 
 
+@pytest.mark.parametrize("crystal", ["Device:Crystal", "Device:Crystal_GND2", "Device:Crystal_GND24"])
+def test_a_crystal_stands_at_its_chip_by_wire(work, crystal):
+    """Catches: a crystal and its two capacitors drawn far off, joined to the chip by name only."""
+    sch, nets, power, nc = _chip_sheet(work)
+    SC.add_symbol(sch, crystal, 40, 200, ref="Y1", value="8MHz")
+    two = sorted(p["pin"] for p in SC.get_symbol_pins(sch, "Y1") if p["name"] != "G" and p["type"] == "passive")
+    ends = [q for q in two if q.split(".")[1] in ("1", "3" if "GND" in crystal else "2")]
+    power["GND"] += [p["pin"] for p in SC.get_symbol_pins(sch, "Y1") if p["pin"] not in ends]
+    osc = [p["pin"] for p in SC.get_symbol_pins(sch, "U1") if p["name"].startswith(("PF0", "PF1"))]
+    assert len(osc) == 2 and len(ends) == 2, (osc, ends)
+    for i, (a, b) in enumerate(zip(osc, ends), 1):
+        SC.add_symbol(sch, "Device:C", 60 + 10 * i, 200, ref=f"C9{i}", value="12p")
+        nets[f"OSC_{i}"] = [a, b, f"C9{i}.1"]
+        power["GND"].append(f"C9{i}.2")
+    A.auto_layout_schematic(sch, nets, power=power, no_connect=[q for q in nc if q not in osc])
+    assert not _sheet(Path(sch)), _sheet(Path(sch))
+    named = re.findall(r'\(label "(OSC_\d)"', Path(sch).read_text(encoding="utf-8"))
+    assert len(named) == len(set(named)), named         # one name on each wire, none in place of it
+    got = {n["name"].lstrip("/"): set(n["pins"]) for n in get_netlist(sch)["nets"]}
+    assert all({*nets[f"OSC_{i}"]} in got.values() for i in (1, 2)), got
+    at = {p["pin"]: (p["x_mm"], p["y_mm"]) for r in ("U1", "Y1") for p in SC.get_symbol_pins(sch, r)}
+    assert all(abs(at[a][0] - at[b][0]) + abs(at[a][1] - at[b][1]) < 60 for a, b in zip(osc, ends))
+
+
+def test_a_longer_plug_keeps_its_pins_boxes(work):
+    """Catches: the cut that lets room in between two pins going through the little box drawn at one of them."""
+    text = SC._resolve_symbol("Connector_Generic:Conn_01x04", Path(work))
+    boxes = lambda b: sorted(round(abs(float(a) - float(c)), 3) for a, c in re.findall(  # noqa: E731
+        r"\(start [-\d.]+ ([-\d.]+)\)\s*\(end [-\d.]+ ([-\d.]+)\)", b))
+    ys = sorted({p["y"] for p in SC._lib_pins(S.parse(text), 1)})
+    cuts = C.least_cuts([("y", a, b, 5.0) for a, b in zip(ys, ys[1:])], {"x": 1, "y": 1})
+    longer = L.stretched(text, cuts, "stretched:J", "J")
+    assert len(cuts) == 3 and boxes(longer)[:4] == boxes(text)[:4] == [0.254] * 4, boxes(longer)
+    assert boxes(longer)[4] > boxes(text)[4]
+
+
 def test_room_is_put_in_only_where_it_is_wanted():
     """One cut serves the pins on both sides, and a gap that is wide enough already gets none."""
-    assert C.least_cuts([("y", 0.0, 2.54, 5.0), ("y", 0.0, 2.54, 3.0)], {"x": 1, "y": 1}) == (("y", 2.44, 5.08),)
+    assert C.least_cuts([("y", 0.0, 2.54, 5.0), ("y", 0.0, 2.54, 3.0)], {"x": 1, "y": 1}) == (("y", 1.905, 5.08),)
     assert C.least_cuts([("y", 0.0, 2.54, 5.0)], {"x": 1, "y": 0}) == ()
 
 
