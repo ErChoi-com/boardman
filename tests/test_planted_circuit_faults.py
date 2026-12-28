@@ -263,6 +263,35 @@ def test_a_fixed_regulator_is_held_against_its_rail(work):
               named=lambda c: ["U1 regulator_output", f"fixed {c['part'].split('-')[1]} V"], seeds=range(3))
 
 
+def test_a_fixed_regulator_lifted_by_its_ground_pin_is_not_held_against_its_number(work):
+    """A 78xx with resistors, a diode or an LED in its ground lead gives more than its number says. Catches: L7805 with 470 / 240 ohm to +8V failed as the
+    wrong part; and the check gone for one that does stand on ground, or passing a lifted one as checked."""
+    lifts = {"resistors": ("R1 R 240 0603\nR2 R 470 0603", "R1.1", "R1.2 R2.1", "R2.2"), "LED": ("D1 LED red 0603", "", "D1.A", "D1.K"),
+             "diode": ("D1 Diode:1N4148W 1N4148W Diode_SMD:D_SOD-123", "", "D1.A", "D1.K")}
+
+    def judged(c):
+        parts, top, mid, low = lifts[c["lift"]] if c["lift"] else ("", "", "", "U1.GND")
+        out = D.check_design(_draw(work, f"""J1 Connector_Generic:Conn_01x02 IN {_2}
+J2 Connector_Generic:Conn_01x02 OUT {_2}
+U1 Regulator_Linear:L78{c['volts']:02d} L78{c['volts']:02d} Package_TO_SOT_THT:TO-220-3_Vertical
+{parts}
++24V: J1.1 U1.IN
+GND: J1.2 J2.2 {low}
+RAIL: J2.1 U1.OUT {top}
+{'LIFT: U1.GND ' + mid if c['lift'] else ''}
+""", {"rails": {"+24V": 24, "RAIL": c["rail"]}}))
+        return [f["ok"] for f in out["findings"] if f["check"] == "regulator_output"], [n["why"] for n in out["needs"] if n["check"] == "regulator_output"]
+
+    def holds(c, out):
+        found, why = out
+        if c["lift"]:
+            assert not found and len(why) == 1 and "LIFT" in why[0] and "not on ground" in why[0], out
+        else:
+            assert found == [c["rail"] == c["volts"]] and not why, out
+    todo = [None, *lifts, None]
+    P.postcondition(judged, lambda rng: {"lift": todo.pop(), "volts": (v := rng.choice([5, 12])), "rail": v + rng.choice([0, 0.7, 2.1, 3])}, holds, seeds=range(5))
+
+
 # ----------------------------------------------------------------------------- crystals, LEDs, bases, addresses
 
 _LOGIC = """J1 Connector_Generic:Conn_01x02 IN {h}

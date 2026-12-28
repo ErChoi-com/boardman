@@ -576,10 +576,21 @@ def _output_net(b: _Board, ref: str) -> str | None:
 
 
 _OUT_NAME = re.compile(r"\+?V?_?OUT|VO")
+_GROUND_PIN = re.compile(r"(?!NC).*GND.*|VSS\w*|COM(MON)?|RTN")      # V_{SS}, GND/HS, P-GND, ADJ/GND
+
+
+def _lifted(b: _Board, info: dict) -> str | None:
+    """Why a fixed regulator's output is not its rail's voltage: it is that above its ground pin, which a resistor, a diode or an LED may lift."""
+    at = {(re.sub(r"_?[{}]", "", str(d.get("name", ""))), str(d.get("net", ""))) for d in info["pins"].values()}
+    at = {(name, net) for name, net in at if _GROUND_PIN.fullmatch(name.upper()) and not net.startswith("unconnected-")}
+    if not at:
+        return "which of its pins is its ground isn't known"
+    off = sorted((name, net) for name, net in at if not b.ground(net))
+    return f"its {off[0][0]} pin is on {off[0][1]}, not on ground, and its volts count from there" if off else None
 
 
 def _fixed_regulators(b: _Board, findings, needs):
-    """A fixed regulator against its rail: a 1.8 V part on +3V3 is the wrong part."""
+    """A fixed regulator against its rail: a 1.8 V part on +3V3 is the wrong part. Only with its ground pin on ground."""
     for ref, info in sorted(b.parts.items()):
         names = {str(d.get("name", "")).upper() for d in info.get("pins", {}).values()}
         if ref.startswith("#") or not str(info.get("lib", "")).startswith("Regulator_") or not (out := _output_net(b, ref)) or b.ground(out):
@@ -592,6 +603,9 @@ def _fixed_regulators(b: _Board, findings, needs):
             if not names & set(_FB_PINS) and not re.search(r"\bswitch\b|controller", str(info.get("description", "")), re.I):
                 needs.append({"check": "regulator_output", "part": ref, "why": f"the output voltage of {info.get('value')} isn't known, so it isn't held "
                               f"against {out}: write it in its Value, like '{info.get('value')} 3.3V'"})
+            continue
+        if why := _lifted(b, info):
+            needs.append({"check": "regulator_output", "part": ref, "why": f"{info.get('value')} gives a fixed {volts:g} V, but {why}: not held against {out}"})
             continue
         try:
             want = _want(b.it["regulators"][ref]["want"], rail[0] if rail else None, f"regulators[{ref!r}].want") \
