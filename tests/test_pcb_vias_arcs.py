@@ -307,3 +307,24 @@ def test_hostile_inputs_never_crash(board):
         load(board)  # and the file must still load
 
     P.never_crashes(f, _gen_hostile, allowed=ALLOWED, seeds=range(150))
+
+
+def test_stitching_vias_keep_clear_of_the_nets_own_vias(board):
+    """Mistake caught: a stitching via 0.10 mm from the hole of a ground via that was there already, because copper of the
+    same net was no obstacle (examples/NodeX-F407, one of its layouts)."""
+    from kicad_mcp.pcb.pcb_extra import add_stitching_vias
+    from kicad_mcp.pcb.routing import add_via, add_zone
+    for layer in ("F.Cu", "B.Cu"):
+        add_zone(board, "GND", layer=layer, fill=False)
+    first = add_stitching_vias(board, "GND", pitch_mm=5)["vias_added"]
+
+    def holes():
+        return [(t.GetPosition(), t.GetDrillValue()) for t in load(board).GetTracks() if t.Type() == pcbnew.PCB_VIA_T]
+
+    at = holes()[0][0]
+    delete_tracks(board, net="GND")
+    add_via(board, at.x / 1e6 + 0.05, at.y / 1e6 + 0.4, net="GND")
+    second = add_stitching_vias(board, "GND", pitch_mm=5)["vias_added"]
+    assert first > 5 and second == first - 1, (first, second)
+    rule, h = load(board).GetDesignSettings().m_HoleToHoleMin, holes()
+    assert min((p - q).EuclideanNorm() - (d + e) / 2 for i, (p, d) in enumerate(h) for q, e in h[i + 1:]) >= rule
