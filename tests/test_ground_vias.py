@@ -107,10 +107,10 @@ def test_a_run_that_breaks_leaves_the_board_as_it_was(board, monkeypatch):
 
 
 def test_the_vias_keep_every_rule_the_board_has(board):
-    """Vias put beside pads on a board with rules drawn at random, among holes with and without copper and pads of other
-    nets: judged by KiCad's DRC, before the tool's own look at it takes a wrong one back and leaves the pad without. Each
+    """Vias put beside pads on a board with rules drawn at random, among holes with and without copper and flat pads of
+    other nets: judged by KiCad's DRC, before the tool's own look at it takes a wrong one back and leaves the pad without. Each
     via is as large as its net class says and has the ring the rules ask for.
-    Catches: a ring counted on one side only, another net's hole or a hole without copper too near the via, a hole's
+    Catches: a ring counted on one side only, another net's copper too near the via's hole, another net's hole or a hole without copper too near the via, a hole's
     clearance taken for the copper's."""
     from kicad_mcp.pcb import rules as RU
     from kicad_mcp.pcb.pour_vias import add_pad_vias
@@ -122,12 +122,15 @@ def test_the_vias_keep_every_rule_the_board_has(board):
     placed = [0]
 
     def gen(rng):
+        # half the time wide hole clearances among small rings, so that these and not the copper's decide
+        thin = {"clear": 0.1, "hole_clear": 0.5, "ring": 0.05, "h2h": 0.25, "via": rng.choice([0.5, 0.8]), "drill": 0.3, "min_via": 0.45, "min_hole": 0.2}
+        kinds = ["TestPoint:TestPoint_Pad_D1.0mm", "via"] if (hard := rng.random() < 0.5) else \
+            ["MountingHole:MountingHole_2.2mm_M2", "TestPoint:TestPoint_THTPad_D1.0mm_Drill0.5mm", "TestPoint:TestPoint_Pad_D1.0mm", "via"]
         return {"clear": rng.choice([0.1, 0.2]), "hole_clear": rng.choice([0.2, 0.35, 0.5]), "ring": rng.choice([0.05, 0.15, 0.25]),
                 "h2h": rng.choice([0.25, 0.5]), "via": rng.choice([0.5, 0.6]), "drill": rng.choice([0.2, 0.3]),
-                "min_via": rng.choice([0.45, 0.7]), "min_hole": rng.choice([0.2, 0.35]),
-                "holes": [(rng.choice(["MountingHole:MountingHole_2.2mm_M2", "TestPoint:TestPoint_THTPad_D1.0mm_Drill0.5mm", "via"]), pad, dx, dy)
-                          for pad, dx, dy in ((4, rng.uniform(-3.3, -2.4), rng.uniform(-0.6, 0.6)), (6, rng.uniform(2.4, 3.3), rng.uniform(-0.6, 0.6)),
-                                              (1, rng.uniform(-0.8, 0.8), rng.uniform(-2.4, -1.7)))]}
+                "min_via": rng.choice([0.45, 0.7]), "min_hole": rng.choice([0.2, 0.35]), **(thin if hard else {}),
+                # both sides of each pad, about where a via beside it would go
+                "holes": [(rng.choice(kinds), pad, side * rng.uniform(2.0, 2.8), rng.uniform(-0.5, 0.5)) for pad in (4, 6, 1) for side in (1, -1)]}
 
     def check(c):
         Path(board).write_bytes(clean)
@@ -157,7 +160,7 @@ def test_the_vias_keep_every_rule_the_board_has(board):
         errors = [(d["type"], d["description"]) for d in run_drc(board, severity="error", max_items=200)["details"]
                   if {i["uuid"] for i in d["items"]} & out["uuids"]]
         assert not errors, errors
-    P.for_all(gen, check, seeds=range(12))
+    P.for_all(gen, check, seeds=range(16))
     assert placed[0] >= 18, f"only {placed[0]} vias found room: the test shows little"
 
 

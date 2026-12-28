@@ -294,7 +294,9 @@ tests/
                        constraints layer in order, a term named both hard and soft is refused, and only a better
                        candidate with no hard limit worse than the design has now is written
   test_custom_parts.py generated footprints load, courtyard holds every pad, no pads overlap; generated
-                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly
+                       symbols keep pins on grid, apart and outside the body; hostile patterns refused cleanly; every
+                       pattern pad by pad (number, place, size) against KiCad's own footprint and the numbering rule
+  test_arrange_parts.py  parts moved, turned, lined up, spread and set in a grid stand where the arithmetic says
   test_board_shapes.py outlines close with the right area, cutouts are holes, DXF matches its geometry, SVG rings
                        keep holes, dimensions measure in mm, hostile input refused
   test_highspeed.py    routed USB pair coupled with small skew, bus length group within tolerance, DRC clean
