@@ -820,7 +820,7 @@ def place_dogbone(ctx: Ctx, pad, exclude: frozenset = frozenset(), *, soft: bool
     info = _net_info(ctx, net.name)
     size, drill = info["via"]
     clr = info["clearance"]
-    width, neck = info["width"], info["neck"]
+    width, neck = info["width"], info.get("pin_neck") or info["neck"]
     layer = _layer_of(pad)
     # as broad as the pad and the via's ring, where that fits: it takes no room the two don't take already, and carries the pad's heat and its
     # current's quick changes better
@@ -1060,7 +1060,7 @@ def _share_via(ctx: Ctx, pad, net, info, exclude) -> list[Piece] | None:
             cands.append((round(length, 6), k, v))
     layer = _layer_of(pad)
     for _length, k, v in sorted(cands):
-        stub = _stub_to(ctx, layer, px, py, v, info["width"], info["neck"], net.name, info["clearance"])
+        stub = _stub_to(ctx, layer, px, py, v, info["width"], info.get("pin_neck") or info["neck"], net.name, info["clearance"])
         if stub is None:
             continue
         tok = st.begin()

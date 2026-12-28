@@ -775,7 +775,8 @@ def plan_connections(board, cfg, mode: str = "signals", start: int = 0) -> list[
             necks = [w for w in nc.neck_widths if w < nc.width - 1e-6]
             out.append(ConnV2(idx=base + c.idx, net=c.net, a=a, b=b, est=c.est, role="plane" if c.pour else "signal",
                               width=nc.width, neck=min(necks) if necks else nc.width, clearance=nc.clearance,
-                              via=(nc.via, nc.drill), rank=tuple(c.key[:-1]) + (base + c.idx,), tree_target=True))
+                              via=(nc.via, nc.drill), rank=tuple(c.key[:-1]) + (base + c.idx,), tree_target=True,
+                              pin_neck=nc.pin_neck))
     return out
 
 

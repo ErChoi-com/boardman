@@ -404,5 +404,104 @@ def test_a_supply_with_no_way_at_its_width_is_joined_thinner_and_named(board, mo
     assert held["failed"] and "P" in str(G._drc_json(board)["unconnected_items"])
     r = G.route_board(board, plan=plan, nets=["P"])
     assert not r["failed"] and r["routed"] == r["total"] == 1 and r["power_too_thin"], r
+    assert r["percent"] == 100.0 and r["added"]["tracks"] and "P" in r["nets"] and r["drc"], r
     ts = [t for t in load(board).GetTracks() if t.GetNetname() == "P"]
     assert sum(t.GetLength() for t in ts if t.GetWidth() >= 1e6) > 0.6 * sum(t.GetLength() for t in ts)
+
+
+def test_joining_thinner_at_last_leaves_older_copper_alone(board):
+    """The supply that found no way had a track of the user's own on it. The second try, with the others of its kind movable,
+    lifted that track too and laid it anew."""
+    from kicad_mcp.pcb import board as B, guided_route as G, pcb_extra, routing as R
+    for ref, x, y in (("R1", 110, 120), ("R2", 130, 120), ("R3", 110, 112), ("R4", 113, 126), ("R5", 127, 126)):
+        B.place_footprint(board, "Resistor_SMD:R_0603_1608Metric", ref, "1", x, y)
+    R.assign_net(board, "P", ["R1.2", "R2.1", "R3.2"])
+    R.assign_net(board, "Q", ["R4.2", "R5.1"])
+    pos = lambda r, n: tuple(c / 1e6 for c in load(board).FindFootprintByReference(r).FindPadByNumber(n).GetPosition())  # noqa: E731
+    p1, p3, q4, q5 = pos("R1", "2"), pos("R3", "2"), pos("R4", "2"), pos("R5", "1")
+    R.add_track(board, [p1, (p1[0] + 3, p1[1]), (p1[0] + 3, p3[1]), p3], width_mm=0.5, net="P")
+    bb = load(board).GetBoardEdgesBoundingBox()
+    for y0, y1 in ((bb.GetTop() / 1e6 - 1, 119.45), (120.55, bb.GetBottom() / 1e6 + 1)):       # one gap of 1.1 mm for both
+        pcb_extra.add_keepout(board, [[119.8, y0], [120.2, y0], [120.2, y1], [119.8, y1]], layers=["F.Cu", "B.Cu"])
+    had = {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    R.add_track(board, [q4, (118, 120), (122, 120), q5], width_mm=0.2, net="Q")
+    forget(board)
+    plan = {"global": {"time_budget_s": 10, "layers": ["F.Cu"]}, "nets": {n: {"width": 1.2, "neck": False, "neck_at_pins": True} for n in "PQ"}}
+    out = G._thin_at_last(board, had, plan, None, None, {"failed": [{"net": "P"}], "unrouted_after": 1, "total": 2, "routed": 1})
+    assert had <= {t.m_Uuid.AsString() for t in load(board).GetTracks()}
+    assert out["unrouted_after"] == 0, out
+
+
+def test_a_supply_with_a_pour_still_reaches_it_from_a_tight_pin(board):
+    """A pin 0.5 mm from the next, its supply poured on the other side: the way to the pour's via was searched at the full
+    1 mm only, and the pin stayed cut off."""
+    from kicad_mcp._copper.pcb.guided import session
+    from kicad_mcp.app import save
+    from kicad_mcp.pcb import guided_route as G
+    _row_of_pins(board, 0.5, 9)
+    b = load(board)
+    bb, z = b.GetBoardEdgesBoundingBox(), pcbnew.ZONE(b)
+    z.SetLayer(pcbnew.B_Cu)
+    z.SetNet(b.FindNet("P"))
+    z.Outline().NewOutline()
+    for x, y in ((bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetRight(), bb.GetBottom()), (bb.GetLeft(), bb.GetBottom())):
+        z.Outline().Append(x, y)
+    b.Add(z)
+    save(b, board)
+    G._look(board, None, {})
+    r = session.route(G._pr(board), plan={"nets": {"P": {"width": 1.0, "neck": False, "neck_at_pins": True}}, "global": {"time_budget_s": 10}},
+                      ripup="none", nets=["P"])
+    assert r["routed"] == r["total"] and not r["failed"], r["failed"]
+
+
+def test_a_width_for_each_layer_holds_at_the_pins_too(board, monkeypatch):
+    from kicad_mcp.checks import power_widths as W
+    _row_of_pins(board, 0.5, 9)
+    monkeypatch.setattr(W, "needed_widths", lambda p: {"P": {"amps": 2, "width_mm": 0.8}})
+    monkeypatch.setattr(W, "least_widths", lambda p: {"P": 0.8})
+    user = {"nets": {"P": {"widths": {"F.Cu": 1.0}}}}
+    f = _with_current_widths(board, user)[0]["nets"]["P"]
+    assert "neck" not in f and "neck_at_pins" not in f, f
+
+
+def test_a_current_the_ordinary_width_carries_lowers_no_floor(work):
+    """0.6 A asks 0.16 mm; the router went no thinner than the 0.25 mm of the class, and did once that number stood in its place."""
+    from kicad_mcp.app import iu, save
+    from kicad_mcp.checks.power_widths import least_widths
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 0.6}})
+    b = load(pcb)
+    b.GetDesignSettings().m_TrackMinWidth = iu(0.127)
+    b.GetDesignSettings().m_NetSettings.GetDefaultNetclass().SetTrackWidth(iu(0.25))
+    save(b, pcb)
+    forget(pcb)
+    assert least_widths(pcb) == {} and _with_current_widths(pcb, None) == (None, {})
+
+
+def test_a_plans_wide_net_gets_its_width_back_at_the_pin_too(board, monkeypatch):
+    """Laid at 1 mm because the plan says so, for a current that asks as much: its stub out of a tight pin stayed 0.2 mm along
+    all of its 2 mm, where one laid for the current was widened."""
+    from kicad_mcp.checks import power_widths as W
+    from kicad_mcp.pcb import guided_route as G
+    _row_of_pins(board, 0.5, 9)
+    monkeypatch.setattr(W, "needed_widths", lambda p: {})
+    monkeypatch.setattr(W, "least_widths", lambda p: {"P": 1.0})
+    monkeypatch.setattr(W, "too_thin", lambda p, mine: [])
+    r = G.route_board(board, plan={"global": {"time_budget_s": 10}, "nets": {"P": {"width": 1.0}}}, nets=["P"])
+    assert not r["failed"]
+    assert sum(t.GetLength() for t in load(board).GetTracks() if t.GetWidth() <= 200000) < 0.5e6
+
+
+def test_a_switch_node_inside_a_board_is_judged_by_the_copper_there(work, monkeypatch):
+    """A net the copper check doesn't follow, inside: half the copper, and nothing carries the heat off, so it takes 2.6 times
+    the width at least, but it was held against the width outside."""
+    from kicad_mcp.checks import copper_check as C, power_widths as W
+    from kicad_mcp.pcb import routing as R
+    pcb = _board(work, {**RAIL, "loads": {"VMOT": 1.5}})
+    R.set_copper_layers(pcb, 6)
+    name = next(str(n) for n in load(pcb).GetNetsByName().keys() if str(n).lstrip("/") == "MA1")
+    R.add_track(pcb, [[100, 100], [110, 100]], width_mm=0.6, net=name, layer="F.Cu")
+    R.add_track(pcb, [[100, 100], [110, 100]], width_mm=0.6, net=name, layer="In2.Cu")
+    forget(pcb)
+    monkeypatch.setattr(C, "check_copper_board", lambda *a, **k: {"nets": {}, "findings": []})
+    thin = W.too_thin(pcb)
+    assert [t["layer"] for t in thin] == ["In2.Cu"] and thin[0]["needs_mm"] > 1.2, thin

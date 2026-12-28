@@ -268,7 +268,7 @@ def test_a_routed_board_is_gone_on_from_with_its_copper_movable(board):
     done = {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
     G.route_board(board, ripup="move", plan=plan)
     assert unconnected(board) == 0 and done == {(t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y, t.GetLayer()) for t in load(board).GetTracks()}
-def test_a_supply_that_gives_way_keeps_its_width(board):
+def test_a_supply_that_gives_way_keeps_its_width(board, monkeypatch):
     """Up to three millimetres round an open end was taken up, wide supply tracks with it, and what came back was thin: a
     battery's 1.5 A over 0.13 mm. A net with a stated current may move, but comes back as wide as the plan holds it."""
     _walled_in(board, 1.7, 1.2)
@@ -300,6 +300,15 @@ def test_a_supply_that_gives_way_keeps_its_width(board):
         thin = [t.GetWidth() for t in load(board).GetTracks() if t.GetNetname() == "P" and t.Type() != pcbnew.PCB_VIA_T and t.GetWidth() < 1000000]
         assert wide is None or not thin, thin
         assert wide or uid not in _tracks(board)
+    # and it moves before anything is taken up
+    with open(board, "wb") as f:
+        f.write(was)
+    forget(board)
+    from kicad_mcp._copper.pcb.guided import session
+    seen, route = [], session.route
+    monkeypatch.setattr(session, "route", lambda pr, **k: seen.append(k) or route(pr, **k))
+    G._give_way(board, set(), {**plan, "nets": {"P": {"width": 1.0, "neck": False, "neck_at_pins": True}}}, None, failed, {"P": {"amps": 2, "width_mm": 1.0}})
+    assert seen[0]["ripup"] == "move" and "P" in seen[0]["nets"]
 
 
 def test_what_crosses_a_plane_without_need_is_brought_back(board):

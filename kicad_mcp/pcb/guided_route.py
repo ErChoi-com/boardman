@@ -76,7 +76,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     fuse, a switch node) is routed as wide as IPC-2221 wants, unless the plan or its net class says a width
     (widths_for_current), and nowhere thinner than that but where it leaves a pin whose neighbours stand too close:
     signals go round it. What finds no way at that width even so is joined thinner, and every track of this run that is
-    too thin for the current in it is named (power_too_thin: net, place, amps, width, the width it needs); on four layers and more on the outer ones, unless the plan gives it layers. And each
+    too thin for the current in it is named (power_too_thin: net, place, amps, width, the width it needs). A dry_run leaves out that last
+    step and counts such a connection as failed. On four layers and more these nets go on the outer ones, unless the plan gives them layers. And each
     surface-mount pad of a poured net gets a via of its own down to the pour, in place of the tracks this run strung
     between such pads (pour_vias; false leaves them). What stays open is tried again with this run's copper round it
     taken up (gave_way), and only then across a plane, a supply's before ground's: crosses_planes says what runs where.
@@ -88,6 +89,7 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
     check_not_open(board_path)
     asked = plan
     plan, wide = _with_current_widths(board_path, _clear_of_screws(load(board_path), plan))
+    need = _least(plan, wide)
     had = {t.m_Uuid.AsString() for t in load(board_path).GetTracks()}
     was = Path(board_path).read_bytes()
     given, whole = plan, _kept_whole(load(board_path), plan) if ripup in ("none", "move") and not dry_run else None
@@ -123,7 +125,10 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
         if out.get("written"):
             out.update(_give_way(board_path, had, plan, nets, out, wide.get("widths_for_current")))
         if not dry_run and (out.get("failed") or out.get("unrouted_after")):
-            out.update(_thin_at_last(board_path, had, plan, asked, nets, out))
+            if late := _thin_at_last(board_path, had, plan, asked, nets, out):
+                out.update(late)
+                out.pop("note", None)       # (that nothing was gained)
+                _recount(board_path, had, out)
         crossed = _across_planes(board_path, had, given, nets, out, wide.get("widths_for_current")) if whole and (out.get("failed") or out.get("unrouted_after")) else {}
         out.update(crossed)
         if crossed:
@@ -137,8 +142,8 @@ def route_board(board_path: str, nets: list[str] | None = None, ripup: str = "no
                 out.update(_join_pours(board_path, had, set(out.get("nets") or {})))
             clean = lambda: (drop_islands(board_path, had) + trim_tails(board_path, had), remove_dangling(board_path, had))  # noqa: E731
             tails, n = clean()
-            grown = _widened(board_path, had, wide.get("widths_for_current") or {})
-            if room := _room_for_power(board_path, had, plan, nets, out, wide.get("widths_for_current") or {}):
+            grown = _widened(board_path, had, need)
+            if room := _room_for_power(board_path, had, plan, nets, out, need):
                 grown, tails, n = grown + room, *map(sum, zip((tails, n), clean()))
             if n:
                 out["dangling_stubs_removed"] = n
@@ -170,7 +175,8 @@ def _names(pattern: str, net: str) -> bool:
 def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | None, dict]:
     """The plan with a width for each net whose current is known and that it gives none, and what to report. No track of such
     a net may then go thinner where that would fit better (neck), and one whose class or plan is wider than its current
-    asks no thinner than what it asks (least_widths): the search finds the full width a way, or none."""
+    asks no thinner than what it asks (least_widths): the search finds the full width a way, or none. A net the plan gives
+    a width for each layer (widths, z) is left to it."""
     from ..checks.power_widths import least_widths, needed_widths
     try:
         wide, least = needed_widths(board_path), least_widths(board_path)
@@ -188,16 +194,23 @@ def _with_current_widths(board_path: str, plan: dict | None) -> tuple[dict | Non
         if outer and "layers" not in said[n] and "widths" not in said[n]:
             add[n]["layers"] = outer
     held = {n: {**mine.get(n, {}), **add.get(n, {}), "neck": False if n in add else w, "neck_at_pins": True}
-            for n, w in least.items() if not said[n] & {"neck", "neck_at_pins"}}
+            for n, w in least.items() if not said[n] & {"neck", "neck_at_pins", "widths", "z"}}
     return ({**(plan or {}), "nets": {**mine, **add, **held}} if add or held else plan,
             {"widths_for_current": {n: wide[n] for n in add}} if add else {})
+
+
+def _least(plan: dict | None, wide: dict) -> dict:
+    """{net: {"width_mm"}} no track of this run should be thinner than: the widths given for a current, and those held for one."""
+    held = {n: {"width_mm": f["neck"]} for n, f in ((plan or {}).get("nets") or {}).items()
+            if isinstance(f, dict) and f.get("neck_at_pins") and f.get("neck") and f["neck"] is not True}
+    return {**held, **(wide.get("widths_for_current") or {})}
 
 
 def _thin_at_last(board_path: str, had: set, plan: dict | None, asked: dict | None, nets: list[str] | None, out: dict) -> dict:
     """What a net with a known current has no way for at the width that asks, whatever gave way: joined with a thinner
     track after all, since a warm connection can be put right and the answer names it (power_too_thin), and one left open
-    is only another fault. First that net alone, then with the others of its kind movable and as free. Not a net the
-    caller's own plan says may not go thinner. {} when that closed nothing."""
+    is only another fault. First that net alone, then with the others of its kind movable and as free, but no net with
+    copper from before the run. Not a net the caller's own plan says may not go thinner. {} when that closed nothing."""
     from .._copper.pcb.guided import session
     own = [p for p, f in ((asked or {}).get("nets") or {}).items() if isinstance(f, dict) and {"neck", "neck_at_pins"} & set(f)]
     hold = {n for n, f in ((plan or {}).get("nets") or {}).items()
@@ -208,10 +221,14 @@ def _thin_at_last(board_path: str, had: set, plan: dict | None, asked: dict | No
         mine = sorted({n for u in opens for n in u["nets"]} & hold)
         if not mine:
             break
-        free = mine if ripup == "none" else sorted({*mine, *(n for n in _movable(board_path, plan, nets, had) if n in hold)})
+        may = [n for n in _movable(board_path, plan, nets, had) if n in hold] if ripup == "move" else []
+        if ripup == "move" and not may:
+            break
+        free = {*mine, *may}
         loose = {n: {k: v for k, v in f.items() if k not in ("neck", "neck_at_pins")} if n in free else f for n, f in plan["nets"].items()}
         was = Path(board_path).read_bytes()
-        new = _clean(session.route(_pr(board_path), plan={**plan, "nets": loose}, ripup=ripup, nets=free))
+        new = _clean(session.route(_pr(board_path), plan={**plan, "nets": loose}, ripup=ripup, nets=may or mine,
+                                   **({"still": sorted(free - set(may))} if may else {})))
         forget(board_path)
         now, bad = _look(board_path, nets, out)
         if len(now) >= len(opens) or bad > errors:
@@ -319,8 +336,8 @@ def _heat_first(board_path: str, nets: list[str] | None) -> dict:
 
 
 def _power_first(board_path: str, plan: dict | None, wide: dict, nets: list[str] | None) -> dict:
-    """The nets with a stated current, routed at their full width or not at all while the board is still empty; what
-    doesn't go is left for the main run, which may use thinner track. {} when that closed nothing."""
+    """The nets with a stated current, routed at their full width (but for the stub out of a tight pin) or not at all while the
+    board is still empty; what doesn't go is left for the main run. {} when that closed nothing."""
     from .._copper.pcb.guided import session
     mine = [n for n, w in wide.items() if isinstance(w, dict) and (nets is None or any(_names(p, n) for p in nets))]
     if not mine:

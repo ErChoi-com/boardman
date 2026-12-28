@@ -370,8 +370,17 @@ def widths(board, cfg, x, roles: dict) -> dict[str, tuple[float, float]]:
     return out
 
 
+def _pin_neck(cfg, x, name: str) -> float:
+    """The least width of a net's stub out of a pad its width can't leave (plan ``neck_at_pins``); 0 = none, as under a
+    width rule, which holds at the pads too."""
+    nc = cfg.nets.get(name) if cfg is not None else None
+    cons = x.get("cons") if isinstance(x, dict) else getattr(x, "cons", None)
+    rule = (getattr(cons, "widths", None) or {}).get(name) if getattr(cons, "mode", None) in ("auto", "plan") else None
+    return 0.0 if nc is None or rule is not None and not rule.neck else getattr(nc, "pin_neck", 0.0)
+
+
 def net_table(board, cfg, x=None) -> dict[str, dict]:
-    """Everything S0 decides per net: {net: {role, why, kind, analog, width, neck, clearance, via, skip}}."""
+    """Everything S0 decides per net: {net: {role, why, kind, analog, width, neck, pin_neck, clearance, via, skip}}."""
     bl = buses(board, x)
     r, why = _roles(board, cfg, x, bl)
     w = widths(board, cfg, x, r)
@@ -381,7 +390,7 @@ def net_table(board, cfg, x=None) -> dict[str, dict]:
         nc = cfg.nets.get(n) if cfg is not None else None
         skip = bool(nc is not None and nc.skip)
         out[n] = {"role": r[n], "why": why[n], "kind": net_kind(board, n), "analog": is_analog(board, n),
-                  "width": w[n][0], "neck": w[n][1],
+                  "width": w[n][0], "neck": w[n][1], "pin_neck": _pin_neck(cfg, x, n),
                   "clearance": nc.clearance if nc is not None else net.clearance,
                   "via": (nc.via, nc.drill) if nc is not None else (net.via, net.drill),
                   "skip": skip, "unskipped": bool(nc is not None and not nc.skip and nc.explicit and not net.has_pour
@@ -687,7 +696,7 @@ def _connections(board, cfg, x, table: dict) -> tuple[list[ConnV2], dict]:
             tb = Terminal(x=q(b.x), y=q(b.y), layers=()) if open_b else _terminal(b)
             c = ConnV2(idx=len(conns), net=name, a=_terminal(a), b=tb, est=round(est, 6), role=t["role"],
                        width=t["width"], neck=t["neck"], clearance=t["clearance"], via=tuple(t["via"]),
-                       tree_target=tree_target, pin_neck=getattr(cfg.nets.get(name), "pin_neck", 0.0) if cfg is not None else 0.0)
+                       tree_target=tree_target, pin_neck=t["pin_neck"])
             conns.append(c)
             if forced:
                 decaps.append(c.idx)

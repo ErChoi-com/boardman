@@ -75,8 +75,8 @@ def _senses(b, net: str) -> bool:
 
 
 def _carried(board_path: str) -> list[tuple]:
-    """(net, amps, width in mm its current asks for outside, whether its class width carries it inside too) of every
-    net of the board whose current is known."""
+    """(net, amps, width in mm its current asks for outside, whether its class width carries it inside too, the bare widths
+    without margin or cap it asks for outside and inside) of every net of the board whose current is known."""
     from . import stress
     from ..calc.calculators import board_stackup
     from .copper_check import DT_DEFAULT
@@ -98,10 +98,11 @@ def _carried(board_path: str) -> list[tuple]:
         i = amps.get(name.lstrip("/"))
         if not i:
             continue
-        w = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL * MARGIN
+        bare = ipc2221_area_mil2(i, rise) / (outer / MIL) * MIL
+        within = ipc2221_area_mil2(i, rise, "internal") / (inner / MIL) * MIL if inner else bare
         own = net_class_widths(board, name)["track"] / 1e6
-        inside = not inner or name in poured or ipc2221_area_mil2(i, rise, "internal") / (inner / MIL) * MIL <= own
-        out.append((name, i, min(math.ceil(w * 100) / 100, MAX_WIDTH_MM), inside))    # no wider: 0.54 mm still reaches a pin where 0.6 does not
+        inside = not inner or name in poured or within <= own
+        out.append((name, i, min(math.ceil(bare * MARGIN * 100) / 100, MAX_WIDTH_MM), inside, (bare, within)))    # no wider: 0.54 mm still reaches a pin where 0.6 does not
     return out
 
 
@@ -112,7 +113,7 @@ def needed_widths(board_path: str) -> dict[str, dict]:
     to stay outside. Empty
     with no schematic or no loads in the intent: then no current is known."""
     out, board = {}, load(board_path)
-    for name, i, w, inside in _carried(board_path):
+    for name, i, w, inside, _ in _carried(board_path):
         own = net_class_widths(board, name)["track"] / 1e6
         if w > own:
             out[name] = {"amps": round(i, 3), "width_mm": round(w, 2)}
@@ -123,9 +124,11 @@ def needed_widths(board_path: str) -> dict[str, dict]:
 
 def least_widths(board_path: str) -> dict[str, float]:
     """{board net: mm} below which no track of the net may go, whatever width it is laid at: what its current asks for
-    outside, for every net whose current is known and asks for more than the thinnest track the board allows."""
-    thinnest = load(board_path).GetDesignSettings().m_TrackMinWidth / 1e6
-    return {name: round(w, 2) for name, _, w, _ in _carried(board_path) if w > thinnest}
+    outside, for every net whose current is known and asks for more than the router goes down to by itself (its class or the
+    Default class, the thinner of the two)."""
+    board = load(board_path)
+    floor = lambda n: min(net_class_widths(board, m)["track"] for m in (n, None)) / 1e6  # noqa: E731
+    return {name: round(w, 2) for name, _, w, *_ in _carried(board_path) if w > floor(name)}
 
 
 def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
@@ -135,7 +138,7 @@ def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
     is that check's own verdict: none here means none fails there."""
     from .copper_check import check_copper_board
     from .design_check import load_intent
-    whole = {n: (i, w) for n, i, w, _ in _carried(board_path)}
+    whole = {n: (i, bare) for n, i, _, _, bare in _carried(board_path)}
     if not whole:
         return []
     sch = Path(board_path).with_suffix(".kicad_sch")
@@ -149,8 +152,8 @@ def too_thin(board_path: str, mine: set | None = None) -> list[dict]:
             continue
         if f := over.get(uuid[:8]):
             amps, need = f["value"], w * (f["value"] / f["limit"]) ** (1 / 0.725)       # I = k dT^0.44 A^0.725
-        elif net in whole and net.lstrip("/") not in followed and w < whole[net][1] / MARGIN - 0.01:
-            amps, need = whole[net]
+        elif net in whole and net.lstrip("/") not in followed and w < whole[net][1][pcbnew.IsInnerCopperLayer(t.GetLayer())] - 0.01:
+            amps, need = whole[net][0], whole[net][1][pcbnew.IsInnerCopperLayer(t.GetLayer())]
         else:
             continue
         mid = (t.GetStart() + t.GetEnd()) / 2
